@@ -69,6 +69,27 @@ At start-up, and whenever `vehicle_list` runs, the engine looks in:
 Parts that are not in the mod are looked for in the other mounted content (the `common` vehicle first), as
 BeamNG does.
 
+### Where flexbody meshes are put
+
+BeamNG reads a flexbody's vertices as they are in the Collada file, without the transform of the node that
+holds them, with the file's unit and up axis, and with the jbeam's `pos`, `rot` and `scale` on top. Content
+does not always agree (vertices modelled about the node's origin, an up axis or unit the game ignores, an
+option meant for another part), and a panel read the wrong way would be drawn metres from its nodes. So
+every flexbody is checked against the box of the nodes of its groups: when more than a quarter of its
+vertices lie outside it and another reading (with the node transform, without the unit or up-axis fix,
+without the jbeam placement) fits at least twice as well, that reading is used. A flexbody whose groups'
+nodes are far from most of its vertices (over a metre, with a node of the car three times nearer) is bound
+to the car's nearest nodes instead, since vertices bound to far nodes magnify every movement of them and fly
+off as soon as the car settles.
+
+`vehicle_info` lists what the check found under `drawn.flexbody_placement` (mesh, part, Collada file, the
+share of vertices outside the box as read and as drawn, the reading used, the jbeam pos, rot and scale, the
+node's translation, vertices rebound, the largest bind coefficient) and `drawn.flexbodies_off_their_nodes`
+in words; `vehicle_spawn` returns the counts `flexbodies_replaced` and `flexbodies_off_their_nodes`, and the
+log has a warning per flexbody. A few vertices outside is normal (an engine's gearbox hanging behind its
+nodes). `AUTBOT_FLEX_PLACE=raw` turns the correction off (BeamNG's reading only, still reported), `=node`
+prefers the node transform.
+
 ## Physics profiles
 
     autbot call set_vehicle_physics '{"profile": "arcade"}'
