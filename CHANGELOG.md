@@ -4,6 +4,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cities: buildings and props culled cluster by cluster on the GPU
+- Entity meshes are cut into clusters of up to 124 triangles (meshoptimizer) when they are added. A compute pass
+  culls the clusters against the view (frustum, normal cone, last frame's depth pyramid, too small to cover a
+  pixel) for the camera and shadow cascades 0 to 2, and the survivors are drawn in one indirect call per list.
+  Setting `meshlets` (on by default; off draws each mesh with its own instanced call). Skinned and soft-body meshes
+  and the glass pass stay instanced.
+- Lavapipe, a downtown of 896 buildings from street level: the same picture, frame 1,297 to 1,247 ms, entity draw
+  calls 316 to 4, camera triangles 1.86 M to 1.12 M, shadow cascade 0 triangles 957 k to 26 k (GPU 28.5 to 12.7 ms).
+- The depth pyramid for occlusion culling is built before the glass pass instead of after it.
 ### Ray tracing: less CPU per frame, no lay spikes, pipelines kept between runs
 - Only the passes that trace rays bind the ray tracing structures; culling, bakes, shadow maps and post bind the
   globals without them. wgpu checked every plant instance at submit for each such binding: `render submit` with

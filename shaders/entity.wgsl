@@ -76,6 +76,47 @@ const CLIP_NOWHERE: vec4f = vec4f(2.0, 2.0, 2.0, 1.0);
 
 @vertex
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+    return vs_scene(v, ii);
+}
+
+// The cluster path (src/meshlets.rs): the index is a visible cluster's slot << 6 | the vertex within the cluster; the
+// vertex is read from the entity vertex buffer (treegen.rs Vertex, 8 words) and drawn exactly as `vs` draws it. The
+// vertex buffer is bound as up to four windows of CL_CHUNK_VERTS vertices each (a storage binding may be smaller
+// than the buffer: 128 MiB on some GPUs).
+override CL_CHUNK_VERTS: u32 = 4194304u;
+@group(2) @binding(1) var<storage, read> cl_v0: array<u32>;
+@group(2) @binding(2) var<storage, read> cl_data: array<u32>;
+// per visible cluster: x entity, y its descriptor's word (meshlets.rs DESC_WORDS), z, w the culling's
+@group(2) @binding(3) var<storage, read> cl_vis: array<vec4u>;
+@group(2) @binding(4) var<storage, read> cl_v1: array<u32>;
+@group(2) @binding(5) var<storage, read> cl_v2: array<u32>;
+@group(2) @binding(6) var<storage, read> cl_v3: array<u32>;
+
+@vertex
+fn vs_cluster(@builtin(vertex_index) vi: u32) -> VOut {
+    let rec = cl_vis[vi >> 6u];
+    let g = cl_data[cl_data[rec.y + 8u] + (vi & 63u)];
+    let c = g / CL_CHUNK_VERTS;
+    let b = (g - c * CL_CHUNK_VERTS) * 8u;
+    var w: array<u32, 8>;
+    for (var k = 0u; k < 8u; k++) {
+        switch c {
+            case 0u: { w[k] = cl_v0[b + k]; }
+            case 1u: { w[k] = cl_v1[b + k]; }
+            case 2u: { w[k] = cl_v2[b + k]; }
+            default: { w[k] = cl_v3[b + k]; }
+        }
+    }
+    var v: VIn;
+    v.pos = vec3f(bitcast<f32>(w[0]), bitcast<f32>(w[1]), bitcast<f32>(w[2]));
+    v.normal = unpack4x8snorm(w[3]);
+    v.color = unpack4x8unorm(w[4]);
+    v.uv = vec2f(bitcast<f32>(w[5]), bitcast<f32>(w[6]));
+    v.flags = w[7];
+    return vs_scene(v, rec.x);
+}
+
+fn vs_scene(v: VIn, ii: u32) -> VOut {
     var o = vs_ent(v, ii);
     // clear glass casts no shadow (the light goes through it; the ray tracer leaves it out too), and while the
     // glass pass is on it is drawn there and not here
