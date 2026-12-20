@@ -21,18 +21,19 @@ const RT_MASK_PLANT: u32 = 2u;
 const RT_MASK_ENTITY: u32 = 4u;
 const RT_MASK_ALL: u32 = 0xffu;
 
-// Alpha of the leaf card a candidate hit lies on.
+// Colour and alpha of the leaf card a candidate hit lies on.
 // The leaves sway in the picture but stand still in the acceleration structure: each card's cut-out is slid
 // about a little with the wind instead, so the flecks of sun under a tree flicker as the crown moves.
-fn rt_leaf_alpha(c: RayIntersection) -> f32 {
+fn rt_leaf_rgba(c: RayIntersection) -> vec4f {
     let t = rt_leaf[(c.instance_custom_data & 0x3fffffu) + c.primitive_index];
     let b = c.barycentrics;
     var uv = unpack2x16float(t.x) * (1.0 - b.x - b.y) + unpack2x16float(t.y) * b.x + unpack2x16float(t.z) * b.y;
     let ph = f32((c.instance_index * 7u + c.primitive_index / 4u) % 1024u) * 0.6137;
     let tm = G.cam_pos.w;
     uv += vec2f(sin(tm * 2.3 + ph), cos(tm * 1.7 + ph * 1.3)) * (0.012 * min(G.fog.w, 3.0));
-    return textureSampleLevel(rt_leaf_tex, lin_sampler, uv, i32(t.w), 1.0).a;
+    return textureSampleLevel(rt_leaf_tex, lin_sampler, uv, i32(t.w), 1.0);
 }
+fn rt_leaf_alpha(c: RayIntersection) -> f32 { return rt_leaf_rgba(c).a; }
 
 // Is anything between `o` and `o + d * tmax` (render frame, camera-relative)?
 fn rt_occluded(o_rel: vec3f, d: vec3f, tmin: f32, tmax: f32, mask: u32) -> bool {
@@ -99,4 +100,92 @@ fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 {
     let dd = dist * (1.0 + (ign(frag + vec2f(5.0, 11.0)) - 0.5) * 0.1);
     if (dd < G.rt.y) { return rt_sun_ray(rel, n, dist, frag, RT_MASK_ALL); }
     return -2.0 + rt_sun_ray(rel, n, dist, frag, RT_MASK_TERRAIN);
+}
+
+// ---------------------------------------------------------------------------
+// Global illumination: light probes lit by ray tracing (gi_update in shaders/gi_update.wgsl, Renderer::render).
+// Three cascades of 32 x 16 x 32 probes around the camera (2.5 m, 10 m and 40 m apart; the grid's floor sits a
+// little under the ground below the camera). A probe is a lattice point of the render frame; the grid scrolls
+// with the camera and each lattice point keeps its place in the buffer (toroidal addressing), so moving only
+// refreshes the probes that came into the grid. Per probe four vec4f: the incoming light as a linear (L1)
+// spherical harmonic per colour (x mean radiance, yzw 3 x the mean of radiance times direction), then the
+// lattice point it belongs to and its weight (0 = none yet, or inside the ground).
+// ---------------------------------------------------------------------------
+@group(0) @binding(17) var<storage, read> gi_probes: array<vec4f>;
+const GI_N: vec3i = vec3i(32, 16, 32);
+const GI_PER: u32 = 16384u;
+const GI_CASC: u32 = 3u;
+
+fn gi_spacing(c: u32) -> f32 { return G.gi.z * f32(1u << (2u * c)); }
+
+// The lowest lattice corner of cascade `c` this frame.
+fn gi_base(c: u32) -> vec3i {
+    let s = gi_spacing(c);
+    let h = f32(GI_N.y) * s;
+    let centre = vec3f(G.cam_pos.x, G.light3.x + 0.2 * h, G.cam_pos.z);
+    return vec3i(floor(centre / s)) - GI_N / 2;
+}
+
+fn gi_slot(c: u32, cell: vec3i) -> u32 {
+    let m = ((cell % GI_N) + GI_N) % GI_N;
+    return c * GI_PER + u32((m.y * GI_N.z + m.z) * GI_N.x + m.x);
+}
+
+// Diffuse light (as the ambient term of lit: irradiance / pi) from one cascade at render-frame point `pw`
+// (relative to the frame, not the camera) for normal `n`; w = how much of it to trust (0 outside the grid).
+fn gi_cascade(c: u32, pw: vec3f, n: vec3f) -> vec4f {
+    let s = gi_spacing(c);
+    let base = gi_base(c);
+    let local = pw / s - vec3f(base);
+    let c0 = vec3i(floor(local));
+    if (any(c0 < vec3i(0)) || any(c0 > GI_N - 2)) { return vec4f(0.0); }
+    let f = local - vec3f(c0);
+    let e = min(local, vec3f(GI_N - 1) - local);
+    let fade = smoothstep(0.5, 3.0, min(e.x, min(e.y, e.z)));
+    var acc = vec3f(0.0);
+    var sw = 0.0;
+    var st = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let o = vec3i(vec3u(k & 1u, (k >> 1u) & 1u, k >> 2u));
+        let cell = base + c0 + o;
+        let i = gi_slot(c, cell) * 4u;
+        let p3 = gi_probes[i + 3u];
+        if (p3.w <= 0.0 || any(vec3i(p3.xyz) != cell)) { continue; }
+        let ofs = vec3f(o);
+        let tri = (ofs.x * f.x + (1.0 - ofs.x) * (1.0 - f.x)) * (ofs.y * f.y + (1.0 - ofs.y) * (1.0 - f.y)) * (ofs.z * f.z + (1.0 - ofs.z) * (1.0 - f.z));
+        // probes behind the surface count for less (they see the other side of it)
+        let to = normalize(vec3f(cell) * s - pw + n * 1e-3);
+        let wd = 0.5 + 0.5 * dot(to, n);
+        let w = tri * (wd * wd + 0.05) * p3.w;
+        let r = gi_probes[i];
+        let g = gi_probes[i + 1u];
+        let b = gi_probes[i + 2u];
+        let e3 = vec3f(r.x + dot(r.yzw, n) * (2.0 / 3.0), g.x + dot(g.yzw, n) * (2.0 / 3.0), b.x + dot(b.yzw, n) * (2.0 / 3.0));
+        acc += max(e3, vec3f(0.0)) * w;
+        sw += w;
+        st += tri * p3.w;
+    }
+    if (sw < 1e-5) { return vec4f(0.0); }
+    return vec4f(acc / sw, fade * min(st * 4.0, 1.0));
+}
+
+// Diffuse light at camera-relative point `rel` (render frame) with normal `n`, from the finest cascade that
+// covers it; w = 0 where no probe does (the caller keeps its own estimate there).
+fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f {
+    if (G.gi.x < 0.5) { return vec4f(0.0); }
+    let pw = rel + G.cam_pos.xyz;
+    let v = -normalize(rel + vec3f(0.0, 1e-4, 0.0));
+    var rgb = vec3f(0.0);
+    var a = 0.0;
+    for (var c = 0u; c < GI_CASC; c++) {
+        let s = gi_spacing(c);
+        // off the surface a little, and towards the eye, so a probe just behind it does not leak through
+        let r = gi_cascade(c, pw + n * (0.3 * s) + v * (0.1 * s), n);
+        let k = r.w * (1.0 - a);
+        rgb += r.rgb * k;
+        a += k;
+        if (a > 0.999) { break; }
+    }
+    if (a < 1e-4) { return vec4f(0.0); }
+    return vec4f(rgb / a, a);
 }

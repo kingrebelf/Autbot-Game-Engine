@@ -126,6 +126,10 @@ pub struct Globals {
     pub rt: [f32; 4],
     /// xyz: add to a render-frame point to get it in the acceleration structure's frame. Filled in by the renderer.
     pub rt_off: [f32; 4],
+    /// Global illumination (rt.wgsl gi_ambient): x 1 = on, y bounce strength, z the finest probe spacing (m), w the
+    /// first probe to refresh (filled in by the renderer). (rt_off w carries the probes to refresh a frame to the
+    /// renderer, which puts the debug view there.)
+    pub gi: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -446,6 +450,9 @@ pub struct Renderer {
     p_vbake: Vec<[Lazy<wgpu::ComputePipeline>; 2]>,
     p_terrain_vc: Vec<[Lazy<wgpu::RenderPipeline>; 2]>,
     p_terrain_shadow_vc: Lazy<wgpu::RenderPipeline>,
+    /// global illumination: the light probe refresh (gi_update.wgsl) and its buffers, on GPUs that ray trace
+    p_gi: Option<Lazy<wgpu::ComputePipeline>>,
+    bg_gi: Option<wgpu::BindGroup>,
     /// bit per set of lazy pipelines whose rest is being made in the background (see `warm_pipelines`)
     warmed: std::cell::Cell<u8>,
     /// The threads that make the pipelines not needed yet, and the word that stops them: they are waited for when
@@ -1100,7 +1107,7 @@ impl Renderer {
                 }
             }
         }
-        let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX | rt_usage });
+        let grid_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("grid ib"), contents: bytemuck::cast_slice(&grid_idx), usage: wgpu::BufferUsages::INDEX | rt_usage | if rt_on { wgpu::BufferUsages::STORAGE } else { wgpu::BufferUsages::empty() } });
         let nodes_buf = buf(&device, "nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let shadow_nodes_buf = buf(&device, "shadow nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         let water_nodes_buf = buf(&device, "water nodes", (MAX_NODES * 64) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -1393,6 +1400,23 @@ impl Renderer {
             })
             .collect();
         let p_terrain_vc: Vec<_> = vc_kinds.iter().map(|(_, ms, c)| ms.map(|m| lazy("terrain cached", &l_terrain_vc, m, "vs_cached", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), c))).collect();
+        let (p_gi, bg_gi) = match rt.as_ref() {
+            Some(rt) => {
+                let bgl_gi = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("gi update"), entries: &[storage_entry(3, true, cs), storage_entry(9, true, cs), storage_entry(10, false, cs)] });
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("gi update bg"),
+                    layout: &bgl_gi,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 3, resource: vc_buf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 9, resource: grid_ibuf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 10, resource: rt.gi_out.as_entire_binding() },
+                    ],
+                });
+                let l_gi = layout(&[Some(&bgl_globals), None, Some(&bgl_gi)]);
+                (Some(lazy_compute(&l_gi, &m_terrain, "gi_update", &[])), Some(bg))
+            }
+            None => (None, None),
+        };
         let p_terrain_shadow_vc = lazy("terrain shadow cached", &l_nodes_vc, &m_terrain, "vs_cached_shadow", None, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // water: depth first, then colour at depth-equal, so every pixel is blended exactly once
         // although neighbouring nodes overlap a little at their edges
@@ -1551,6 +1575,8 @@ impl Renderer {
             p_vbake,
             p_terrain_vc,
             p_terrain_shadow_vc,
+            p_gi,
+            bg_gi,
             warmed: std::cell::Cell::new(0),
             warm_threads: Default::default(),
             warm_stop: Default::default(),
@@ -1722,6 +1748,7 @@ impl Renderer {
             entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
+            entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("globals bg"), layout, entries: &entries })
     }
@@ -2719,7 +2746,7 @@ impl Renderer {
                         let fl = |o: usize| f32::from_le_bytes(f.planets[o..o + 4].try_into().unwrap());
                         let at = b * 272;
                         let col = |k: usize| Vec3::new(fl(at + 16 * k), fl(at + 16 * k + 4), fl(at + 16 * k + 8));
-                        crate::raytrace::TerrainInst { slot: *slot, center_rel: Vec3::from(n.center_rel), rot: glam::Mat3::from_cols(col(1), col(2), col(3)) }
+                        crate::raytrace::TerrainInst { slot: *slot, body: b as u32, center_rel: Vec3::from(n.center_rel), rot: glam::Mat3::from_cols(col(1), col(2), col(3)) }
                     })
                     .collect()
             } else {
@@ -2737,8 +2764,27 @@ impl Renderer {
             let bufs = crate::raytrace::RtBuffers { veg_vb: &self.veg_vbuf, ground: &self.vc_buf, grid_ib: &self.grid_ibuf, ent_vb: &self.ent_vbuf, ent_vertices: &self.ent_mesh_cpu.vertices, ent_indices: &self.ent_mesh_cpu.indices };
             rt.prepare(&self.device, &mut enc, cam, f.tile_xf, if on { f.globals.rt[1] } else { 0.0 }, &terrain, &baked, &ents, bufs);
             let off = rt.offset(cam);
-            let g = [[if on { 1.0 } else { 0.0 }, f.globals.rt[1], f.globals.rt[2], f.globals.rt[3]], [off.x, off.y, off.z, 0.0]];
+            // global illumination: refresh a share of the light probes, then hand the result to the shaders
+            let gi_on = on && f.globals.gi[0] > 0.5;
+            let gi_n = (f.globals.gi[3] as u32).clamp(64, crate::raytrace::GI_PROBES);
+            let first = rt.gi_frame(&mut enc, gi_on, gi_n);
+            let g = [
+                [if on && f.globals.misc[2] > 0.0 { 1.0 } else { 0.0 }, f.globals.rt[1], f.globals.rt[2], f.globals.rt[3]],
+                [off.x, off.y, off.z, std::env::var("AUTBOT_GI_DEBUG").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0)],
+                [if gi_on { 1.0 } else { 0.0 }, f.globals.gi[1], f.globals.gi[2], first as f32],
+            ];
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, rt) as u64, bytemuck::cast_slice(&g));
+            if gi_on && let (Some(p), Some(bg)) = (self.p_gi.as_ref(), self.bg_gi.as_ref()) {
+                self.perf.gpu_mark(&mut enc, "gi probes");
+                {
+                    let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("gi probes"), timestamp_writes: None });
+                    cpass.set_pipeline(p.get());
+                    cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                    cpass.set_bind_group(2, bg, &[]);
+                    cpass.dispatch_workgroups(gi_n, 1, 1);
+                }
+                enc.copy_buffer_to_buffer(&rt.gi_out, 0, &rt.gi_probes, 0, None);
+            }
             self.stats.rt = rt.stats;
             self.stats.rt_available = true;
         }

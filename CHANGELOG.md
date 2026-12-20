@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Global illumination
+- On GPUs that can ray trace, the light that does not come straight from the sun is traced too: sky light, the
+  green shade under trees, light bounced off sunlit ground and walls, and dark undersides and overhangs. Three grids
+  of light probes around the camera (2.5 m, 10 m and 40 m apart) are refreshed by rays a share at a time.
+- New settings: `gi` (on), `gi_probes` (set by the presets), `gi_bounce` (2).
+
 ### Ray-traced shadows
 - On GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc), sun shadows are ray traced: the terrain as it
   is drawn, every plant within `rt_distance` with its leaves cut out exactly, and every entity and car. Shadows

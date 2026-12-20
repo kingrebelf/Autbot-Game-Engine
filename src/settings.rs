@@ -96,6 +96,12 @@ pub struct Settings {
     pub rt_distance: f32,
     /// Angular diameter of the sun in degrees (0.53 for the real Sun): the width of traced penumbrae.
     pub sun_angle: f32,
+    /// Global illumination from ray-traced light probes (rt.wgsl, gi_update.wgsl); needs `raytracing`.
+    pub gi: bool,
+    /// Light probes refreshed each frame (of 49,152 in three cascades around the camera).
+    pub gi_probes: f32,
+    /// How strong the bounced light of the GI is (1 = as traced).
+    pub gi_bounce: f32,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -189,6 +195,9 @@ impl Default for Settings {
             raytracing: true,
             rt_distance: 250.0,
             sun_angle: 0.53,
+            gi: true,
+            gi_probes: 2048.0,
+            gi_bounce: 2.0,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -245,6 +254,13 @@ impl Settings {
             "high" => 250.0,
             "ultra" => 400.0,
             _ => 600.0,
+        };
+        self.gi_probes = match name {
+            "low" => 512.0,
+            "medium" => 1024.0,
+            "high" => 2048.0,
+            "ultra" => 4096.0,
+            _ => 8192.0,
         };
         true
     }
@@ -463,6 +479,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("taa", 0.0, 1.0, "", Scope::Quality, "Temporal anti-aliasing."),
     info("raytracing", 0.0, 1.0, "", Scope::Quality, "Ray-traced sun shadows on GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc): soft edges as wide as the sun really makes them, contact shadows, leaves cut out exactly, and mountains shading valleys at any distance. Ignored on other GPUs, which keep the shadow cascades. get_state shows whether it is available. Start with AUTBOT_RAYTRACING=0 to keep it off the GPU entirely."),
     info("rt_distance", 0.0, 2000.0, "m", Scope::Quality, "How far plants and props cast ray-traced shadows; beyond, the shadow cascades take over (terrain is traced at any distance). The presets set it."),
+    info("gi", 0.0, 1.0, "", Scope::Quality, "Global illumination on GPUs that can ray trace: the light of the sky and the sun bounced off the ground, the leaves and everything else, from 49,152 ray-traced light probes in three nested grids around the camera (2.5 m, 10 m and 40 m apart). Shade under trees turns green, sunlit ground lights what stands on it, overhangs and the undersides of things go dark. Needs raytracing; other GPUs keep the estimated sky light."),
+    info("gi_probes", 64.0, 49152.0, "", Scope::Quality, "Light probes refreshed each frame. More reacts faster to moving light and moving fast; the presets set it (high 2048: every probe every 24 frames)."),
+    info("gi_bounce", 0.0, 4.0, "x", Scope::World, "How strong the light bounced by the global illumination is: 1 is the light the rays bring back, which leaves the shade of dense woods very dark because it misses some of the light that scatters about inside the crowns; the default 2 brings that back."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
     info("shadow_update_mid", 1.0, 16.0, "frames", Scope::Quality, "Re-render the third shadow cascade every n-th frame."),

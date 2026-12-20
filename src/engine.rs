@@ -1862,7 +1862,10 @@ impl Engine {
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
             // (the renderer turns it off where the GPU cannot ray trace, and fills in rt_off)
-            rt: [if s.raytracing && s.shadow_strength > 0.0 { 1.0 } else { 0.0 }, s.rt_distance, (s.sun_angle.clamp(0.0, 10.0).to_radians() * 0.5).tan(), 20_000.0],
+            rt: [if s.raytracing && (s.shadow_strength > 0.0 || s.gi) { 1.0 } else { 0.0 }, s.rt_distance, (s.sun_angle.clamp(0.0, 10.0).to_radians() * 0.5).tan(), 20_000.0],
+            // (the renderer fills in w, the first probe to refresh)
+            // (w: the probes to refresh a frame, for the renderer, which puts the first one's number there)
+            gi: [if s.raytracing && s.gi { 1.0 } else { 0.0 }, s.gi_bounce.clamp(0.0, 4.0), 2.5, s.gi_probes.clamp(64.0, 49152.0)],
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
