@@ -45,6 +45,35 @@ pub mod world;
 mod tests {
     /// Assemble a real mod: `AUTBOT_TEST_MOD=/path/to/mod.zip cargo test assemble_real_mod -- --ignored --nocapture`
     #[test]
+    fn door_couplers_start_latched() {
+        let dir = std::env::temp_dir().join(format!("autbot-coupler-{}", std::process::id()));
+        let m = dir.join("vehicles/latchy");
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(
+            m.join("latchy.jbeam"),
+            r#"{"latchy": {"information": {"name": "Latchy"}, "slotType": "main",
+                "controller": [["fileName"], ["advancedCouplerControl", {"name": "door_coupler"}]],
+                "door_coupler": {"groupType": "autoCoupling", "couplerNodes": [
+                    ["cid1", "cid2", "autoCouplingStrength", "autoCouplingRadius", "autoCouplingLockRadius", "autoCouplingSpeed", "couplingStartRadius", "breakGroup"],
+                    ["q1", "d1", 35000, 0.01, 0.005, 0.2, 0.1, "door_latch"],
+                    ["q2", "d2", 35000, 0.01, 0.005, 0.2, 0.1, "door_latch"]]},
+                "nodes": [["id", "posX", "posY", "posZ"], {"nodeWeight": 10},
+                    ["q1", 0, 0, 0.5], ["q2", 0, 1, 0.5], ["d1", 0, 0, 0.5], ["d2", 0.5, 1, 0.5], ["h", 1, 0, 0.5]],
+                "beams": [["id1:", "id2:"], ["q1", "q2"], ["q1", "h"], ["q2", "h"], ["d1", "h"]]}}"#,
+        )
+        .unwrap();
+        let mut v = super::vfs::Vfs::default();
+        v.mount(&dir).unwrap();
+        let d = super::assemble::assemble(&v, "latchy", &Default::default()).unwrap();
+        // q1/d1 meet (closed): latched; q2/d2 are 0.5 m apart (open): not
+        assert_eq!(d.latches, 1);
+        let latch = d.beams.iter().find(|b| b.name == "door_coupler:latch").expect("latch beam");
+        assert_eq!(latch.break_group, "door_latch");
+        assert!((latch.strength - 35000.0).abs() < 1e-6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     #[ignore]
     fn assemble_real_mod() {
         let path = std::env::var("AUTBOT_TEST_MOD").expect("set AUTBOT_TEST_MOD");

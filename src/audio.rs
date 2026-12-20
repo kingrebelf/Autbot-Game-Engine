@@ -69,6 +69,8 @@ struct Line {
     /// sim time it would end if it played at once (used when sound is off)
     end_time: f64,
     finished_at: Option<f64>,
+    /// the entity that says it, if any
+    entity: Option<u32>,
 }
 
 /// The mix as the game set it (on top of the player's volume settings).
@@ -1072,7 +1074,7 @@ pub fn play_dialogue(e: &mut Engine, req: DialogueRequest) -> Result<u64, String
     let priority = req.priority.min(10);
     let id = e.audio.new_id();
     let now = e.time;
-    e.audio.lines.insert(id, Line { status: if e.audio.tx.is_some() { "pending" } else { "playing" }, speaker: req.speaker.clone(), priority, policy: req.policy, end_time: now + seconds, finished_at: None });
+    e.audio.lines.insert(id, Line { status: if e.audio.tx.is_some() { "pending" } else { "playing" }, speaker: req.speaker.clone(), priority, policy: req.policy, end_time: now + seconds, finished_at: None, entity: req.entity });
     if e.audio.tx.is_none() {
         return Ok(id);
     }
@@ -1111,6 +1113,11 @@ pub fn dialogue_status(e: &Engine, handle: u64) -> Option<&'static str> {
         return Some("finished");
     }
     Some(l.status)
+}
+
+/// Lines being spoken now: (speaker, entity that says it). Characters look at whoever speaks (interact/).
+pub fn speaking(e: &Engine) -> Vec<(String, Option<u32>)> {
+    e.audio.lines.iter().filter(|(id, _)| dialogue_status(e, **id) == Some("playing")).map(|(_, l)| (l.speaker.clone(), l.entity)).collect()
 }
 
 /// Rust API: stop a dialogue line (or take it off the queue).

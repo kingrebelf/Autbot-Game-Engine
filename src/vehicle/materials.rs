@@ -176,7 +176,13 @@ pub struct MatLib {
 impl MatLib {
     pub fn load(vfs: &Vfs, files: &[String]) -> MatLib {
         let mut lib = MatLib::default();
+        // BeamNG binds a Collada material to the definition whose `mapTo` names it; the JSON key (or `name`)
+        // is only a fallback. When several map to one name, the newest material version wins (a model can
+        // keep an old version 0 entry beside its version 1.5 one, e.g. the Covet's "covet" -> "covet_old").
+        let mut by_map: HashMap<String, (bool, f64, Value)> = HashMap::new();
+        let mut by_name: HashMap<String, Value> = HashMap::new();
         for f in files {
+            let shared = f.starts_with("vehicles/common/");
             let Ok(text) = vfs.read_text(f) else { continue };
             let Ok(v) = jbeam::parse(&text) else { continue };
             let Some(map) = v.as_object() else { continue };
@@ -186,11 +192,22 @@ impl MatLib {
                 }
                 let name = m.get("name").and_then(|x| x.as_str()).unwrap_or(k).to_lowercase();
                 // later files do not replace a definition (the model's own folder is listed first)
-                lib.defs.entry(name).or_insert_with(|| m.clone());
+                by_name.entry(name).or_insert_with(|| m.clone());
                 if let Some(to) = m.get("mapTo").and_then(|x| x.as_str()) {
-                    lib.defs.entry(to.to_lowercase()).or_insert_with(|| m.clone());
+                    let ver = m.get("version").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let e = by_map.entry(to.to_lowercase()).or_insert((shared, ver, m.clone()));
+                    // the model's own definitions beat shared ones; among equals the newer version wins
+                    if e.0 == shared && ver > e.1 {
+                        *e = (shared, ver, m.clone());
+                    }
                 }
             }
+        }
+        for (k, (_, _, m)) in by_map {
+            lib.defs.insert(k, m);
+        }
+        for (k, m) in by_name {
+            lib.defs.entry(k).or_insert(m);
         }
         lib
     }
@@ -500,4 +517,30 @@ pub fn describe(m: &VMat) -> String {
         "{} {:?} base {:?} map {} palette {} opacity {} mask {} painted {} rough {:.2}",
         m.name, m.kind, m.base.map(|x| (x * 100.0).round() / 100.0), m.base_map.is_some(), m.palette.is_some(), m.paint_opacity.is_some(), m.paint_mask.is_some(), m.painted, m.rough
     )
+}
+
+#[cfg(test)]
+mod map_to_tests {
+    #[test]
+    fn collada_material_binds_by_map_to_and_newest_version() {
+        let dir = std::env::temp_dir().join(format!("autbot-mapto-{}", std::process::id()));
+        let model = dir.join("vehicles/covet");
+        std::fs::create_dir_all(&model).unwrap();
+        std::fs::write(
+            model.join("main.materials.json"),
+            r#"{
+              "covet": {"name": "covet", "mapTo": "covet_old", "Stages": [{"colorMap": "vehicles/covet/covet_d.dds"}]},
+              "covet_main": {"name": "covet_main", "mapTo": "covet", "version": 1.5, "Stages": [{"baseColorFactor": [0.9, 0.1, 0.1, 1]}]},
+              "covet_main_v0": {"name": "covet_main_v0", "mapTo": "covet", "Stages": [{"diffuseColor": [0.1, 0.9, 0.1, 1]}]}
+            }"#,
+        )
+        .unwrap();
+        let mut vfs = super::Vfs::default();
+        vfs.mount(&dir).unwrap();
+        let lib = super::MatLib::load(&vfs, &vfs.list("vehicles/covet"));
+        let d = lib.defs.get("covet").unwrap();
+        assert_eq!(d.get("name").and_then(|x| x.as_str()), Some("covet_main"));
+        assert_eq!(lib.defs.get("covet_old").and_then(|d| d.get("name")).and_then(|x| x.as_str()), Some("covet"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

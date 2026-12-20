@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 392 tools. They are available three ways, with the same names and
+You control a running game engine through 394 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -139,6 +139,20 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `clear_ik_target` lets go, `ik_state` shows what it did. `animation_source: "other.glb"` plays another humanoid's
   clips (retargeted); `retarget_animation {from, to, out?}` writes them into a file; `humanoid_map` shows the bone
   map (override in `data.humanoid_map`). See [docs/IK.md](docs/IK.md).
+- **Rag dolls:** `ragdoll {id, mode: "full"|"powered"|"off", strength?, impulse?: {part|point, vector}, bones?, get_up?}`
+  on any humanoid glTF entity or the player (`id: "player"`, mannequin too): capsules per bone with human joint limits;
+  `powered` follows the animation with a strength and staggers when pushed (a push with no mode is a hit reaction);
+  `full` falls limp and gets up by itself (get-up clip face up or down if the model has one); `bones: "upper"` is a
+  partial rag doll. `ragdoll_state {id}`. In third person long falls (`ragdoll_fall_height`) and cars faster than
+  `ragdoll_vehicle_speed` knock the player down. Events `ragdoll_started`, `ragdoll_settled`, `got_up`, `player_fell`,
+  `vehicle_hit_character`. See [docs/RAGDOLL.md](docs/RAGDOLL.md).
+- **Contextual interactions:** doors (hand on the handle, the leaf swings on its hinge), chairs and benches, vehicle seats
+  (hands on the wheel, feet on the pedals), pickups (one or two hands, carry, drop, throw) and people (look at each
+  other) offer points by themselves; `define_interaction {id, points}` adds your own (approach, facing, seat, hand IK
+  targets, exit, anim). `interact {target | vehicle, actor?, point?, action?}` makes the player or an NPC walk there and
+  use it; `list_interactions {near?}`, `interaction_state`. The player gets an `{interact}` prompt (E / pad west) in
+  third person, steps over or vaults low obstacles and fits its feet to stair treads; speakers of `play_dialogue` are
+  looked at. Events `interaction_started`, `interaction_finished`. See [docs/INTERACTIONS.md](docs/INTERACTIONS.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
   sun at 1 m. Fires and explosions light their surroundings. Up to 4096 per frame (`max_lights`, clustered), no shadows. `list_lights`,
@@ -395,6 +409,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
     set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)
+    ragdoll(id,mode) interact(actor,target)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
     game(op,#{...}) game_var(name) set_game_var(name,value) game_flag(name) money() add_money(n) wanted_level()
     item_count(item) give_item(item,n) take_item(item,n) report_crime(crime) mission_start(id) mission_state(id)

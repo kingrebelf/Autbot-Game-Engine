@@ -1283,7 +1283,7 @@ Simulation detail settings: full_m and max_full (pathfinding, perception), near_
 | `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
 | `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
 | `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
-| `mesh` | string | no | Mesh for resident entities: cylinder (default), a .glb character, or "generated" (Character Studio people, a pool of 48 chosen by sex, age and skin; made on first use, cached in characters/cache/). |
+| `mesh` | string | no | Mesh for resident entities: cylinder (default) or a .glb character. |
 | `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
 | `idle_clip` | string | no | Standing clip (default idle). |
 | `events` | boolean | no | Dynamic city events on or off (default on). |
@@ -1487,7 +1487,7 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 | `level` | string | no | Simulation level to start at: full (soft body), rigid or light (abstract needs a path: use set_vehicle_level after vehicle_path). The level policy may change it unless pin_level. One of: full, rigid, light. |
 | `pin_level` | boolean | no | Keep the given level: the level policy leaves this vehicle alone. |
 
-Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, missing_meshes, missing_textures, flexbodies_replaced, flexbodies_off_their_nodes, level}`
+Returns: `{id, name, model, config, title, position, yaw, mass_kg, nodes, beams, wheels, triangles_drawn, parts_drawn, build_ms, missing_parts, stand_ins, latches, missing_meshes, missing_textures, flexbodies_replaced, flexbodies_off_their_nodes, level}`
 
 ### `vehicle_info`
 
@@ -2628,6 +2628,35 @@ What IK did to an entity last frame: foot contact, locks, ground height and lift
 
 Returns: `{id, foot_ik, feet: {pelvis_offset, feet: {left, right}}, targets}`
 
+### `ragdoll`
+
+Rag doll a character: full (limp: death, a big hit, a fall; gets up by itself once it lies still unless get_up is false), powered (an active rag doll: every part is driven towards the animated pose with strength 0..1, so pushes make it stagger and recover; a push above ragdoll_knockdown m/s of the whole body knocks it down) or off (blend back to the animation; from a full rag doll through a get-up clip when the model has one, face up or down). bones limits a powered rag doll to part of the body (upper, lower, arms, legs or part names) for hit reactions. impulse pushes a part (or the part nearest a point); with no mode on a character that is not ragdolled it is a hit reaction (upper body, recovers and switches off). Works on any humanoid glTF entity and on the player's body (id "player", also the built-in mannequin). Events ragdoll_started, ragdoll_settled, got_up.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | any | no | Entity id of a humanoid glTF model, or "player" (default). |
+| `mode` | string | no | full, powered or off. One of: full, powered, off. |
+| `strength` | number | no | Powered: how hard the parts follow the animation, 0 (limp) to 1 (default 1). Range 0 to 1. |
+| `impulse` | object | no | {vector: [x, y, z] N s, part: pelvis\|spine\|chest\|head\|upper_arm_l\|lower_arm_r\|upper_leg_l\|lower_leg_r..., or point: [x, y, z] (the nearest part, pushed there)}. 75 kg pushed with 150 N s moves at 2 m/s. |
+| `bones` | any | no | Powered: which parts are simulated: "all" (default), "upper", "lower", "arms", "legs", or a list of part names. |
+| `get_up` | boolean | no | Full: get up once it lies still (default true; false stays down, e.g. dead). |
+| `get_up_delay` | number | no | Seconds to lie still before getting up (default 1). Range 0 to 600. |
+| `recover` | number | no | Seconds a hit's weakening takes to wear off (default 1.2). Range 0.05 to 30. |
+| `velocity` | [number, number, number] | no | Start velocity of the whole body [x, y, z] m/s (e.g. thrown). |
+| `mass` | number | no | Body mass in kg (default 75 kg for 1.75 m, scaled with the cube of the height). Range 1 to 5000. |
+
+Returns: `{id, mode, phase, started, knocked_down?}`
+
+### `ragdoll_state`
+
+A character's rag doll: mode, phase (starting, active, settled, getting_up), drive strength now, which parts are simulated, each part's mass, joint, position and speed, how long it has been still, whether it lies face up or down, and the get-up clip chosen. Without id: every rag doll.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | any | no | Entity id or "player"; default: all. |
+
+Returns: `{id, mode, phase, strength, drive, parts: [{name, mass_kg, joint, position, speed, simulated}], face, ...} or {ragdolls: [...]}`
+
 ### `humanoid_map`
 
 Which bone of a glTF model plays each humanoid bone (hips, spine, chest, neck, head, arms, legs, feet, toes, eyes), detected from the bone names (Mixamo, Unreal/Quaternius, Blender/Rigify, VRM, CesiumMan-style numbered chains). Overrides: the entity's data.humanoid_map {bone: node name}, or a file <model>.humanoid.json beside the model. Foot IK, reach targets and retargeting use it.
@@ -2652,6 +2681,82 @@ Retarget clips from one humanoid glTF model onto another (rotations relative to 
 | `out` | string | no | Write the target model with the retargeted clips here (.glb or .gltf). |
 
 Returns: `{from, to, clips: [{name, seconds}], out?, scale, bones}`
+
+## character
+
+### `define_interaction`
+
+Give an entity its own interaction points (saved in its data.interactions, so they travel with scenes): per point an id, kind (door, sit, vehicle, pickup, talk, use), approach [x,y,z] and facing (compass yaw) in the entity's frame (metres, its rotation, not its scale; front = -Z), seat (hip point), hands [{chain: hand_l|hand_r|foot_l|foot_r|head, at}], exit, anim (a clip of the actor's model), radius, prompt, duration. Without points defined, doors, chairs, benches, sofas, pickups (dynamic up to 40 kg), people and vehicles offer points by themselves (list_interactions shows them).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The entity. |
+| `points` | array | no | The points (see the description). [] or clear: true goes back to the automatic ones. |
+| `clear` | boolean | no | Remove the entity's own points. |
+
+Returns: `{id, points}`
+
+### `list_interactions`
+
+What can be used near a place (default: the player): doors, seats, benches, vehicles (their seats), pickups, people and entities with their own points, each with its points in the site frame (approach, facing, seat, hand targets, exit, prompt), plus what the player's prompt points at now.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `near` | [number, number, number] | no | Centre [x, y, z] (default: the player's feet). |
+| `radius` | number | no | Metres (default 10). Range 0.5 to 200. |
+| `id` | integer | no | Only this entity. |
+| `vehicle` | integer | no | Only this vehicle. |
+
+Returns: `{things: [{target, name, kind, points}], focus}`
+
+### `interact`
+
+Make a character use something: it walks to the point (an NPC with its own pathfinding when far), turns, and opens the door and walks through (pass: false only opens; an open door closes), sits down, gets into the vehicle (hands on the wheel, feet on the pedals; the player then drives), picks the thing up (one hand, or both arms and slower when heavy or big), talks (both look at each other), or uses it (reaches, plays the point's anim). action stop stands up, gets out, puts down or ends a talk; throw throws what is carried. Without target: what the player's prompt points at. Events interaction_started, interaction_finished.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `target` | integer | no | Entity to use. |
+| `vehicle` | integer | no | Vehicle to get into. |
+| `actor` | any | no | Entity id of the character, or "player" (default). |
+| `point` | string | no | Which point (default: the nearest free one). |
+| `action` | string | no | use (default), stop, drop or throw. One of: use, stop, drop, throw. |
+| `pass` | boolean | no | Door: walk through after opening (default true). |
+
+Returns: `{actor, target, point, kind, distance_m} or {stopping}`
+
+### `interaction_state`
+
+Interactions going on: per character its target, point, kind, phase (approach, align, enter, hold, exit), time, the pose it is given (sit, carry, bend weights, hand and foot targets, look) and where its body is placed; the player's prompt focus, a step-over or vault in progress, and who looks at whom while someone speaks.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | any | no | Only this character (entity id or "player"). |
+
+Returns: `{sessions, focus, vault, looks}`
+
+### `set_player_character`
+
+Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model "mannequin" (or "") is the built-in body. Saved with scenes. The body is drawn when view is "third" (set_settings {view: "third"}).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `model` | string | no | Path to a .gltf/.glb file, or "mannequin". |
+| `scale` | number | no | Uniform scale of the model (default 1). Range 0.0001 to 1000. |
+| `clips` | object | no | {slot: clip name}, e.g. {"idle": "Survey", "walk": "Walk", "run": "Run"}. "" clears a slot. |
+| `clip_speeds` | object | no | {slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding. |
+| `yaw_offset` | number | no | Degrees added to the model's heading (glTF faces +Z; 180 for a model facing -Z). |
+| `offset` | number | no | Metres to raise (or lower) the model so its feet meet the ground. Range -10 to 10. |
+| `color` | [number, number, number] | no | Colour multiplier [r, g, b] (1,1,1 = the model's own). |
+
+Returns: `{model, scale, clips: {slot: resolved clip or null}, available_clips, warnings}`
+
+### `character_state`
+
+The camera mode (view) and the player's character: grounded, speed, vertical speed, stance (stand/crouch), action (the animation slot: idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim), aiming, sliding, facing, model and clip, and the third-person camera (distance, shoulder, blocked, fov). get_state has the same under 'character'.
+
+No parameters.
+
+Returns: `{view, camera, character: {active, visible, grounded, speed, stance, action, ...}}`
 
 ## particles
 
@@ -4889,78 +4994,4 @@ Move the simulation clock on by days and/or hours at once (sky, orbits, seasons 
 | `hours` | number | no | Hours to skip (added to days). Range 0 to 87600. |
 
 Returns: `{skipped_days, day, time_of_day, now_day}`
-
-## character
-
-### `set_player_character`
-
-Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model "mannequin" (or "") is the built-in body. Saved with scenes. The body is drawn when view is "third" (set_settings {view: "third"}).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `model` | string | no | Path to a .gltf/.glb file, "character:<name>" (a person from create_character, or a preset such as character:ruth), or "mannequin". |
-| `scale` | number | no | Uniform scale of the model (default 1). Range 0.0001 to 1000. |
-| `clips` | object | no | {slot: clip name}, e.g. {"idle": "Survey", "walk": "Walk", "run": "Run"}. "" clears a slot. |
-| `clip_speeds` | object | no | {slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding. |
-| `yaw_offset` | number | no | Degrees added to the model's heading (glTF faces +Z; 180 for a model facing -Z). |
-| `offset` | number | no | Metres to raise (or lower) the model so its feet meet the ground. Range -10 to 10. |
-| `color` | [number, number, number] | no | Colour multiplier [r, g, b] (1,1,1 = the model's own). |
-
-Returns: `{model, scale, clips: {slot: resolved clip or null}, available_clips, warnings}`
-
-### `character_state`
-
-The camera mode (view) and the player's character: grounded, speed, vertical speed, stance (stand/crouch), action (the animation slot: idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim), aiming, sliding, facing, model and clip, and the third-person camera (distance, shoulder, blocked, fov). get_state has the same under 'character'.
-
-No parameters.
-
-Returns: `{view, camera, character: {active, visible, grounded, speed, stance, action, ...}}`
-
-### `create_character`
-
-Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton with idle, walk and run clips; written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `profile` | object | no | The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional. |
-| `preset` | string | no | Start from a preset (character_presets), e.g. ruth, marcus; profile fields go over it. |
-| `seed` | integer | no | Seed for everything the profile leaves out (same seed, same person). Minimum 0. |
-| `name` | string | no | Name (also the registry key for character:<name>). |
-| `describe` | string | no | The person in words, e.g. "a tall weathered old man with a grey beard in a jacket". |
-| `detail` | string | no | crowd (about 24k vertices), standard (default, about 75k) or hero (about 220k). One of: crowd, standard, hero. |
-| `out` | string | no | Also copy the .glb to this path. |
-| `spawn` | object | no | Place it in the world: {position: [x, y, z], yaw?, animation? (idle, walk, run; default idle), snap_to_ground? (default true), body?, lat?, lon?}. |
-
-Returns: `{name, model, path, hash, cached, ms, profile, stats?, entity?}`
-
-### `character_presets`
-
-The Character Studio presets (example people such as Ruth, 72, warm and weathered) with their profiles, and every choice a profile can make: body and face sliders, hair styles, facial hair, garments, patterns, skin tones, colours, detail levels and the blend shape names.
-
-No parameters.
-
-Returns: `{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, skin_tones, colors, details, blend_shapes}`
-
-### `edit_character`
-
-Change a generated character: changes are merged into its profile (objects key by key) and it is made again. With id the entity takes the new body (keeping its place and animation); with name the registered character changes, and the player too if it wears it.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | integer | no | A character entity (made with create_character spawn). Minimum 0. |
-| `name` | string | no | A character's name (or a preset). |
-| `changes` | object | yes | Profile fields to change, e.g. {"age": 70, "hair": {"color": "grey"}, "face": {"jaw_width": 0.5}}. |
-
-Returns: `{name, model, path, hash, cached, ms, profile, entity?}`
-
-### `character_profile`
-
-The profile of a generated character: the input as given, and every value resolved (seeded choices filled in).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | integer | no | A character entity. Minimum 0. |
-| `name` | string | no | A character's name (or a preset). |
-
-Returns: `{id, name, input, profile, path, hash}`
 

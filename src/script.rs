@@ -50,6 +50,10 @@ pub struct ScriptCtx {
     pub ui_requests: Vec<(String, String, serde_json::Value)>,
     /// Particle requests from scripts: (preset, site position, entity to follow, emitter to stop).
     pub particle_requests: Vec<(String, [f64; 3], Option<u32>, Option<u32>)>,
+    /// Rag doll requests from scripts: (entity id or -1 for the player, mode).
+    pub ragdoll_requests: Vec<(i64, String)>,
+    /// Interaction requests from scripts: (actor id or -1 for the player, target entity, point id or "").
+    pub interact_requests: Vec<(i64, i64, String)>,
     /// Each animation graph's state, events and root motion of the last frame (see animgraph).
     pub anim_out: HashMap<u32, crate::animgraph::AnimView>,
     /// The gameplay state scripts may read (vars, money, wanted, items, missions), refreshed every frame.
@@ -107,6 +111,8 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("particles", 4, "particles(preset, x, y, z): start a particle effect (smoke, fire, campfire, sparks, dust, steam, splash, explosion, magic, fireflies, leaves, snow, waterfall_mist, blood)"),
     ("particles_on", 2, "particles_on(preset, id): a particle effect that follows an entity"),
     ("stop_particles", 1, "stop_particles(emitter_id): stop an emitter (ids from the spawn_particles tool or list_particles)"),
+    ("ragdoll", 2, "ragdoll(id, mode): \"full\" (limp, gets up when still), \"powered\" (follows the animation, staggers when pushed) or \"off\" (get up); id -1 is the player"),
+    ("interact", 2, "interact(actor, target): an actor (entity id, -1 the player) uses a door, seat, vehicle, pickup or person (entity id; walks there first)"),
     ("play_anim", 2, "play_anim(id, clip): loop a clip of the entity's glTF model (blends from the last one)"),
     ("play_anim_once", 2, "play_anim_once(id, clip): play a clip once and hold its last pose"),
     ("stop_anim", 1, "stop_anim(id): back to the rest pose"),
@@ -581,6 +587,20 @@ impl Scripts {
         });
         // ---- animation
         crate::animgraph::register(&mut r, &ctx);
+        let c = ctx.clone();
+        r.register_fn("ragdoll", move |id: i64, mode: &str| {
+            let mut c = c.borrow_mut();
+            if c.ragdoll_requests.len() < 64 {
+                c.ragdoll_requests.push((id, mode.to_string()));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("interact", move |actor: i64, target: i64| {
+            let mut c = c.borrow_mut();
+            if c.interact_requests.len() < 64 {
+                c.interact_requests.push((actor, target, String::new()));
+            }
+        });
         let c = ctx.clone();
         r.register_fn("play_anim", move |id: i64, clip: &str| {
             let mut c = c.borrow_mut();
@@ -1184,6 +1204,8 @@ mod tests {
                 "terrain_height" => vec!["0.0", "0.0"],
                 "set_emissive" => vec!["1", "1.0"],
                 "play_anim" | "play_anim_once" => vec!["1", "\"walk\""],
+                "ragdoll" => vec!["1", "\"full\""],
+                "interact" => vec!["-1", "2"],
                 "particles" => vec!["\"smoke\"", "0.0", "0.0", "0.0"],
                 "light_on" => vec!["1", "true"],
                 "set_light" => vec!["1", "1.0", "10.0"],

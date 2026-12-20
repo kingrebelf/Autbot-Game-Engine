@@ -76,6 +76,12 @@ no sliding); `set_ik_target {id, chain: "hand_r", target | entity}` reaches for 
 and `retarget_animation` writes them into a new file. `humanoid_map` shows which bone is which. All of it is
 described in [IK.md](IK.md).
 
+## Rag dolls and interactions
+
+The last stages of the pose are a character's interactions and its rag doll: sitting, carrying, opening doors,
+gripping a steering wheel and looking at whoever talks ([INTERACTIONS.md](INTERACTIONS.md)), and going limp,
+staggering when pushed and getting up again ([RAGDOLL.md](RAGDOLL.md)). Both work on any humanoid glTF model.
+
 ## Colours
 
 On GPUs with texture arrays a model's textures (base colour, normal, metallic-roughness, occlusion, emissive)

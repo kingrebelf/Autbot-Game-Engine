@@ -120,6 +120,13 @@ fn shape_collider(e: &Entity) -> ColliderBuilder {
     }
 }
 
+/// A static collider for an entity whose centre is at `p` (site frame), turned like the entity (rag dolls).
+pub(crate) fn collider_at(e: &Entity, p: DVec3) -> rp::Collider {
+    let mut c = shape_collider(e).translation(rv(p)).friction(0.8).build();
+    c.set_rotation(rq(quat(e.rotation)));
+    c
+}
+
 /// Cast a ray straight down at site (x, z) from height `top` through `depth` metres onto an entity's
 /// collider (the shape the physics gives it) standing at `pos`. Returns the height and normal of the hit
 /// (foot IK stands feet on props and other entities with this).
