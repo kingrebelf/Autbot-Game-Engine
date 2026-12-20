@@ -27,7 +27,7 @@ impl Trs {
     fn mat(&self) -> Mat4 {
         Mat4::from_scale_rotation_translation(self.s, self.r, self.t)
     }
-    fn lerp(&self, o: &Trs, w: f32) -> Trs {
+    pub fn lerp(&self, o: &Trs, w: f32) -> Trs {
         Trs { t: self.t.lerp(o.t, w), r: self.r.slerp(o.r, w), s: self.s.lerp(o.s, w) }
     }
 }
@@ -73,6 +73,8 @@ pub struct Model {
     order: Vec<usize>,
     rest_pose: Vec<Trs>,
     pub clips: Vec<Clip>,
+    /// glTF node names ("" for unnamed nodes), one per node (see animgraph for name lookup)
+    pub names: Vec<String>,
 }
 
 impl Channel {
@@ -158,6 +160,61 @@ impl Model {
             v.pos = p.to_array();
             v.normal = pack_snorm(n) | (v.normal & 0xff00_0000);
         }
+    }
+}
+
+/// Pose access for the animation graph (src/animgraph): sampling one clip into a pose, one node of a
+/// clip, the hierarchy and node names.
+impl Model {
+    pub fn rest_pose(&self) -> &[Trs] {
+        &self.rest_pose
+    }
+    pub fn parent(&self, node: usize) -> Option<usize> {
+        self.parents.get(node).copied().flatten()
+    }
+    /// Overwrite `out` (a pose of every node) with the channels of a clip at time `t`; nodes the clip
+    /// does not move keep what `out` held.
+    pub fn sample_into(&self, clip: usize, t: f32, out: &mut [Trs]) {
+        if let Some(c) = self.clips.get(clip) {
+            for ch in &c.channels {
+                let v = ch.sample(t);
+                let Some(n) = out.get_mut(ch.node) else { continue };
+                match ch.path {
+                    Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
+                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
+                }
+            }
+        }
+    }
+    /// The local transform of one node at time `t` of a clip (the rest pose where the clip does not move it).
+    pub fn sample_node(&self, clip: usize, node: usize, t: f32) -> Trs {
+        let mut n = self.rest_pose.get(node).copied().unwrap_or(Trs { t: Vec3::ZERO, r: Quat::IDENTITY, s: Vec3::ONE });
+        if let Some(c) = self.clips.get(clip) {
+            for ch in c.channels.iter().filter(|ch| ch.node == node) {
+                let v = ch.sample(t);
+                match ch.path {
+                    Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
+                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
+                }
+            }
+        }
+        n
+    }
+    /// Whether any clip moves (translates) this node.
+    pub fn translated(&self, node: usize) -> bool {
+        self.clips.iter().any(|c| c.channels.iter().any(|ch| ch.node == node && ch.path == Path::T))
+    }
+    /// The node's parent chain in the rest pose, as one matrix (identity for a root node).
+    pub fn parent_rest_matrix(&self, node: usize) -> Mat4 {
+        let mut m = Mat4::IDENTITY;
+        let mut p = self.parent(node);
+        while let Some(q) = p {
+            m = self.rest_pose[q].mat() * m;
+            p = self.parent(q);
+        }
+        m
     }
 }
 
@@ -313,7 +370,8 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
         let name = a.name().map(|s| s.to_string()).filter(|s| !s.is_empty()).unwrap_or(format!("clip{ai}"));
         clips.push(Clip { name, duration, channels });
     }
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips })
+    let names = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
+    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, names })
 }
 
 /// One animated entity.
@@ -325,6 +383,14 @@ pub struct Inst {
     /// the pose being blended away from, and how much of the blend is left (1 -> 0)
     from: Option<(Option<usize>, f32, f32)>,
     finished: bool,
+    /// The local pose of every node this frame. Written by `advance` (plain clip) or by the
+    /// animation graph (`animgraph::GraphInst::update`); post-process steps (IK) may change it after
+    /// that; skinning reads it.
+    pub pose: Vec<Trs>,
+    /// The animation graph driving this entity (the entity field `anim_graph`), if it has one.
+    pub graph: Option<Box<crate::animgraph::GraphInst>>,
+    /// The `anim_graph` value the graph was built from (rebuilt when the entity's field changes).
+    pub graph_src: Value,
 }
 
 /// Every animated entity and the models they use.
@@ -335,6 +401,8 @@ pub struct Anims {
     /// GPU vertex ranges of removed entities, kept for the next entity of the same model
     free: HashMap<String, Vec<crate::renderer::MeshRange>>,
     scratch: Vec<Vertex>,
+    /// named animation graphs and graphs made ready for models (see animgraph)
+    pub library: crate::animgraph::Library,
 }
 
 impl Anims {
@@ -351,7 +419,7 @@ impl Anims {
     }
 
     pub fn add(&mut self, id: u32, mesh: &str, range: crate::renderer::MeshRange) {
-        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false });
+        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, pose: vec![], graph: None, graph_src: Value::Null });
     }
 
     /// Follow entity mesh ranges that moved when the renderer closed gaps in its buffer.
@@ -380,6 +448,17 @@ impl Anims {
     /// Returns true once when a clip that does not loop reaches its end.
     pub fn advance(&mut self, id: u32, model: &Model, clip: &str, speed: f32, once: bool, dt: f32) -> bool {
         let Some(i) = self.inst.get_mut(&id) else { return false };
+        let done = Self::advance_clip(i, model, clip, speed, once, dt);
+        // the pose: the clip, blended from the one before
+        let pose = model.pose(i.clip, i.time);
+        i.pose = match i.from {
+            Some((c, t, w)) => Model::blend(&pose, &model.pose(c, t), w.clamp(0.0, 1.0)),
+            None => pose,
+        };
+        done
+    }
+
+    fn advance_clip(i: &mut Inst, model: &Model, clip: &str, speed: f32, once: bool, dt: f32) -> bool {
         let want = model.clip(clip);
         if want != i.clip {
             i.from = Some((i.clip, i.time, 1.0));
@@ -412,12 +491,11 @@ impl Anims {
     /// Skin one entity's vertices for its current pose.
     pub fn skin(&mut self, id: u32, model: &Model) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
         let i = self.inst.get(&id)?;
-        let pose = model.pose(i.clip, i.time);
-        let pose = match i.from {
-            Some((c, t, w)) => Model::blend(&pose, &model.pose(c, t), w.clamp(0.0, 1.0)),
-            None => pose,
-        };
-        model.skin(&pose, &mut self.scratch);
+        if i.pose.len() == model.rest_pose.len() {
+            model.skin(&i.pose, &mut self.scratch);
+        } else {
+            model.skin(&model.rest_pose, &mut self.scratch);
+        }
         Some((i.range, &self.scratch))
     }
 
@@ -444,14 +522,15 @@ fn is_model(mesh: &str) -> bool {
 
 /// Every frame: advance the clips of animated entities and upload their skinned vertices.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
-    let list: Vec<(u32, String, String, f32, bool)> = e
+    let inst = &e.anims.inst;
+    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields)> = e
         .scripts
         .ctx
         .borrow()
         .entities
         .iter()
-        .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || e.anims.inst.contains_key(&x.id)))
-        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once))
+        .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id)))
+        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id))))
         .collect();
     // entities that went away, or changed model, give their vertices back
     let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| !list.iter().any(|l| l.0 == **id && l.1 == i.mesh)).map(|(id, _)| *id).collect();
@@ -459,7 +538,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         e.anims.remove(id);
     }
     let mut finished = vec![];
-    for (id, mesh, clip, speed, once) in list {
+    let mut graphs = crate::animgraph::FrameOut::default();
+    for (id, mesh, clip, speed, once, fields) in list {
         if !e.anims.models.contains_key(&mesh)
             && let Err(err) = crate::agent::check_path(&mesh, None) {
                 e.anims.models.insert(mesh.clone(), Err(err));
@@ -484,12 +564,16 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             };
             e.anims.add(id, &mesh, range);
         }
-        if !clip.is_empty() && model.clip(&clip).is_none() && first {
-            e.console.print(format!("{mesh} has no clip '{clip}' (list_animations)"));
+        // the pose: the entity's animation graph, or else its plain clip
+        if !crate::animgraph::drive(e, id, &mesh, &model, fields, dt, &mut graphs) {
+            if !clip.is_empty() && model.clip(&clip).is_none() && first {
+                e.console.print(format!("{mesh} has no clip '{clip}' (list_animations)"));
+            }
+            if e.anims.advance(id, &model, &clip, speed, once, dt) {
+                finished.push(json!({"id": id, "clip": clip}));
+            }
         }
-        if e.anims.advance(id, &model, &clip, speed, once, dt) {
-            finished.push(json!({"id": id, "clip": clip}));
-        }
+        // (pose post-processing such as IK goes here: it reads and changes e.anims.inst[&id].pose)
         if let Some((range, verts)) = e.anims.skin(id, &model) {
             e.renderer.write_entity_vertices(range, verts);
         }
@@ -497,6 +581,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     for f in finished {
         e.agent.emit(e.time, "animation_finished", f);
     }
+    crate::animgraph::finish(e, graphs);
 }
 
 fn model_of(e: &mut crate::engine::Engine, p: &Value) -> Result<(Option<u32>, String, Arc<Model>), String> {
