@@ -740,9 +740,11 @@ impl Gen<'_> {
                     let class = if j == 0 { &art } else { &street };
                     self.grid_line(class, a, b, "grid");
                 }
+                // country roads from the edge of the grid (section-line roads in North America)
+                let ex = if self.rs.roads.exit_class.is_empty() || !self.rs.roads.classes.contains_key(&self.rs.roads.exit_class) { art.clone() } else { self.rs.roads.exit_class.clone() };
                 for (dir, end) in exits {
                     let start = centre + dir * radius * 0.98;
-                    self.route_road(&art, start, end, "exit", false);
+                    self.route_road(&ex, start, end, "exit", false);
                 }
             }
             "radial" => {

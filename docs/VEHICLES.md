@@ -69,6 +69,27 @@ At start-up, and whenever `vehicle_list` runs, the engine looks in:
 Parts that are not in the mod are looked for in the other mounted content (the `common` vehicle first), as
 BeamNG does.
 
+### Where flexbody meshes are put
+
+BeamNG reads a flexbody's vertices as they are in the Collada file, without the transform of the node that
+holds them, with the file's unit and up axis, and with the jbeam's `pos`, `rot` and `scale` on top. Content
+does not always agree (vertices modelled about the node's origin, an up axis or unit the game ignores, an
+option meant for another part), and a panel read the wrong way would be drawn metres from its nodes. So
+every flexbody is checked against the box of the nodes of its groups: when more than a quarter of its
+vertices lie outside it and another reading (with the node transform, without the unit or up-axis fix,
+without the jbeam placement) fits at least twice as well, that reading is used. A flexbody whose groups'
+nodes are far from most of its vertices (over a metre, with a node of the car three times nearer) is bound
+to the car's nearest nodes instead, since vertices bound to far nodes magnify every movement of them and fly
+off as soon as the car settles.
+
+`vehicle_info` lists what the check found under `drawn.flexbody_placement` (mesh, part, Collada file, the
+share of vertices outside the box as read and as drawn, the reading used, the jbeam pos, rot and scale, the
+node's translation, vertices rebound, the largest bind coefficient) and `drawn.flexbodies_off_their_nodes`
+in words; `vehicle_spawn` returns the counts `flexbodies_replaced` and `flexbodies_off_their_nodes`, and the
+log has a warning per flexbody. A few vertices outside is normal (an engine's gearbox hanging behind its
+nodes). `AUTBOT_FLEX_PLACE=raw` turns the correction off (BeamNG's reading only, still reported), `=node`
+prefers the node transform.
+
 ## Physics profiles
 
     autbot call set_vehicle_physics '{"profile": "arcade"}'
@@ -102,7 +123,8 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
 - **Drivetrain:** engine torque curve and inertia, clutch, gearbox (manual or automatic), differentials (open,
   locked, LSD, viscous), transfer case, brakes with ABS and traction control. Torque reaches the wheel as forces
   on the hub nodes, reacted by the axle.
-- **World:** the ground under each node (terrain, 1 m grid around the car), water (buoyancy and drag), air density
+- **World:** the ground under each node (terrain, 1 m grid around the car; where an architect road is drawn above
+  the terrain, on a bank or over a dip, its surface: see "Road decks" below), water (buoyancy and drag), air density
   and gravity from the planet, tree trunks (a hard hit fells the tree through the destruction system), and every
   entity with `collider: true` (as a box).
 
@@ -185,17 +207,34 @@ throttle gives) and its height within a centimetre.
 4. Hysteresis: a car keeps a level until it is `hysteresis` (15 %) beyond the radius, and wins a budget place
    against a car up to 15 % nearer; it is not demoted again within `min_dwell` (1 s) of a change.
 5. Pinned cars (`set_vehicle_level`) are left alone; procedural cars go no higher than rigid.
+6. Cars whose own driver keeps them clear of each other (`LevelState::interact_only`, set on every traffic car)
+   skip steps 1's near-collision rule against each other and step 3's rigid budget: they go physical only when a
+   physical car that is not such a car (the player's, a parked mod car, a car someone drives with
+   `vehicle_control`) is within 30 m plus 2 s of closing speed, or after a collision. Otherwise they stay light near
+   the camera, where the traffic rules keep them apart.
 
 The settings are part of the vehicle physics settings (`describe_vehicle_physics` shows them under `levels`)
 and are saved with scenes.
+
+### Road decks
+
+Architect roads are drawn as their own meshes: a carriageway level across, never below the highest ground under it
+and evened out along the road, so on a hillside or over a dip it stands above the terrain on a bank (up to a few
+metres). Vehicles stand on the higher of the terrain and the drawn road (`vehicle/decks.rs`): the road meshes
+(entities with `data.kit.r`) are rasterised once into a 1 m height grid (carriageway and sidewalks, not the banks),
+rebuilt when a settlement is built or cleared or a scene is loaded. For a modern town of 8000 (893 road meshes)
+that is 572,800 cells (about 2.3 MB) built in 250 to 280 ms on the CPU, once. Where two roads cross at different heights the upper one is kept. Before this, cars stood on the
+terrain under such roads: drawn sunk into the road or tilted on the bank under it, and rigid ones slid down it and
+stuck.
 
 ## Built-in traffic cars
 
 Traffic does not need a mod: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van"}` builds a
 car from code: a body box and a cabin made of a small lattice of nodes and beams with collision triangles on
 its skin (46 to 50 nodes), four wheels on axle nodes, and a rear-driven powertrain (engine curve, five-speed
-gearbox, open differential, brakes). It is drawn with a mesh made at spawn (painted body, dark glass cabin,
-four wheels) bound to the lattice nodes the way flexbodies are, so the renderer treats it like any vehicle.
+gearbox, open differential, brakes). It is drawn with a mesh made at spawn (painted body, a cabin with dark opaque glass (there is no interior to see through),
+four wheels, lamp lenses for headlights, tail and brake lights, indicators and reversing lights that glow with the
+car's light state) bound to the lattice nodes the way flexbodies are, so the renderer treats it like any vehicle.
 Its wheels have no tyre nodes, so it runs at the rigid, light and abstract levels only. The console command
 `trafficloop [n] [kind]` puts n of them on a 40 m loop round the player. The traffic AI that drives them over the
 road network (`traffic_start`, console `traffic`) is described in [TRAFFIC.md](TRAFFIC.md).

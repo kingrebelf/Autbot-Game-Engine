@@ -12,12 +12,13 @@
 //! - `editor`: the agent tools of the vehicle editor and the hooks world.rs calls
 //! - `levels`: simulation levels (full soft body, rigid, light, abstract), their policy, and stepping all
 //!   vehicles together; `collide`: vehicle-to-vehicle collisions; `procedural`: built-in traffic cars;
-//!   `fleet`: the levels' tools and the Rust API a traffic AI drives
+//!   `fleet`: the levels' tools and the Rust API a traffic AI drives; `decks`: the drawn road surfaces cars drive on
 
 pub mod assemble;
 pub mod collide;
 pub mod dae;
 pub mod dash;
+pub mod decks;
 pub mod def;
 pub mod drivetrain;
 pub mod editor;
@@ -167,6 +168,11 @@ mod tests {
         let t = std::time::Instant::now();
         let mut vis = super::flex::build(&v, &d, &[[0.03, 0.12, 0.55, 1.0]]);
         println!("built in {:?}: {} tris, {} chunks", t.elapsed(), vis.triangles, vis.chunks.len());
+        // every flexbody's vertices against the box of its nodes (what vehicle_info reports as flexbody_placement)
+        for p in &vis.placement {
+            println!("  placement {:30} ({}) as read {:.0}% outside, centre {:.2} m off; used '{}' ({:.0}% outside); rebound {} of {}, max coefficient {:.1}; pos {:?} rot {:?} scale {:?} node {:?}", p.mesh, p.part, p.outside_as_read * 100.0, p.offset_as_read_m, p.used, p.outside_used * 100.0, p.rebound, p.vertices, p.max_coefficient, p.jbeam_pos, p.jbeam_rot, p.jbeam_scale, p.node_translation);
+        }
+        println!("{} of {} flexbodies needed a note", vis.placement.len(), d.flexbodies.len());
         let cfg = super::sim::PhysicsCfg::default();
         let sim = super::sim::Sim::new(&d, glam::DVec3::ZERO, 0.7, &cfg);
         let (fwd, up, left) = sim.axes();

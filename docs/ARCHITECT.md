@@ -97,6 +97,12 @@ The path is simplified and its corners are rounded at the design radius R = V² 
 speed. Bends tighter than that carry an advisory speed, as on real roads. The vertical profile keeps within the
 class's maximum grade, bridges water with clearance and records cuts, fills, bridges, tunnels and fords.
 
+The rules name the class of each kind of road: `roads.arterial_class` for the main roads (in a grid town, the two
+through the centre), `street_class`, `lane_class`, `path_class`, and `exit_class` for the country roads that leave a
+grid town from its edge (empty: the arterial class). A modern North American town has four-lane asphalt main roads
+with sidewalks and paved section-line county roads out of town; from the modern era on, the main roads of towns,
+cities and suburbs are paved (a test holds every combination to it).
+
 Streets form one network. After the streets are laid out (and again once the infill lanes are in), every road end
 that stops short of another road (within 12 m of its edge, ahead of the end or right beside it) is carried on to
 that road's centreline; a street that overshot a junction by less than 30 m is cut back to the crossing; a turning
@@ -156,7 +162,12 @@ plan, with procedural materials in the entity shader, no texture files.
   towers and spires, castles and palaces with crenels, domes and minarets, curtain-wall towers and skyscrapers,
   pyramids, pagodas, stadiums, stone circles, windmills with sails.
 - **Roads** are draped on a road bed: the highest ground across the width, smoothed along the road, so a street never
-  dips under a bump and never floats; verges bank down under the grass. Surfaces by era and region (asphalt with
+  dips under a bump and never floats. Where the bed stands above the ground (a wide road across a hillside, whose
+  cross fall is held to 8 %), the verge is graded down to the ground at 1:2; where the ground falls away too steeply
+  for a bank within 12 m, a concrete retaining wall holds the road up instead (the kit draws any verge steeper than
+  1:1 as a wall). A street meeting a road that stands higher or lower climbs to it at 1 in 12 on average (over at
+  least 12 m and at most 48 m or 45 % of its length), its banks follow it up, and the other road's kerb is dropped
+  across the street's carriageway so the two sidewalks meet. Surfaces by era and region (asphalt with
   lane markings and repairs, setts, flagstones, concrete, gravel, dirt with ruts), with kerbs and pavements where the
   rules give them. Streets and lanes bridge water only (the sea or a river); faster roads also bridge deep dry valleys. Stone bridges are arched, with cutwaters on the piers; later eras build concrete beam bridges. Squares and yards are paved patches draped the same way.
 - **Fields** are crops drawn on the ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and

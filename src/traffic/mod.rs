@@ -290,13 +290,15 @@ pub struct TrafficConfig {
     pub respawn: bool,
     /// a car standing still this long for no good reason counts as deadlocked, s (SUMO teleports jammed cars after 300 s)
     pub stuck_s: f32,
+    /// cars without a body are drawn as simple instanced cars out to this distance from the camera (0: not drawn)
+    pub far_draw_radius: f32,
 }
 
 impl Default for TrafficConfig {
     fn default() -> Self {
         TrafficConfig {
             density: 1.0,
-            max_cars: 200,
+            max_cars: 1000,
             mix: PersonalityMix::default(),
             seed: 1,
             area: None,
@@ -309,6 +311,7 @@ impl Default for TrafficConfig {
             hour: None,
             respawn: true,
             stuck_s: 300.0,
+            far_draw_radius: 1500.0,
         }
     }
 }
@@ -354,6 +357,10 @@ pub struct Stats {
     pub deadlocked: usize,
     pub max_stuck_s: f32,
     pub recovered: u64,
+    /// materialized cars whose body could not follow its lane (stalled, tipped, off the road) and was put back
+    pub bodies_recovered: u64,
+    /// cars drawn as instanced far cars last frame
+    pub far_drawn: usize,
     /// times the hard no-overlap / stop-line clamps had to cut a move short
     pub hard_clamps: u64,
     pub ms_step: f32,

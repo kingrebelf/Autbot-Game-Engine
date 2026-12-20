@@ -12,7 +12,8 @@
 
 use super::def::*;
 use super::flex::{self, Visual};
-use super::materials::{M_VEH, M_VEH_GLASS};
+use super::lights::{F_BRAKE, F_LOWBEAM, F_REVERSE, F_SIGNAL_L, F_SIGNAL_R, F_TAIL};
+use super::materials::{M_VEH, M_VEH_LAMP};
 use crate::treegen::{pack_snorm, Mesh, Vertex};
 use glam::{DVec3, Vec2};
 use serde_json::json;
@@ -228,7 +229,7 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
     let rest: Vec<DVec3> = d.nodes.iter().map(|n| n.pos).collect();
     let body: Vec<u32> = d.nodes.iter().enumerate().filter(|(_, n)| n.collision).map(|(i, _)| i as u32).collect();
     let paint = paints.first().copied().unwrap_or([0.5, 0.5, 0.52, 1.0]);
-    let mut vis = Visual { mesh: Mesh { vertices: vec![], indices: vec![] }, chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: 3, triangles: 0 };
+    let mut vis = Visual { mesh: Mesh { vertices: vec![], indices: vec![] }, chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: 3, triangles: 0, placement: vec![] };
     let vert = |p: DVec3, n: DVec3, col: [f32; 4], mat: u32, rough: f32| Vertex {
         pos: p.as_vec3().to_array(),
         normal: pack_snorm(n.as_vec3()),
@@ -245,7 +246,9 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(DVec3::Z);
         let roofs = t.n.iter().filter(|&&i| roof[i]).count();
         let glass = roofs > 0 && roofs < 3;
-        let (col, mat, rough) = if glass { ([0.02, 0.025, 0.03, 1.0], M_VEH_GLASS, 0.03) } else { (paint, M_VEH, 0.15) };
+        // the glass is drawn opaque (dark, glossy): there is no interior behind it, and see-through car glass
+        // (M_VEH_GLASS, drawn in the glass pass) left only the roof floating over the body
+        let (col, mat, rough) = if glass { ([0.025, 0.03, 0.035, 0.0], M_VEH, 0.04) } else { (paint, M_VEH, 0.15) };
         for &pp in &p {
             let Some(b) = flex::bind(&rest, &body, pp, n) else { continue };
             idx.push(verts.len() as u32);
@@ -254,6 +257,46 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         }
     }
     push(&mut vis, "body".into(), verts, binds, idx);
+    // lamps: lenses on the front and back faces of the body box, lit by the vehicle's light mask (the layer byte
+    // of a lamp vertex is its light function, shaders/entity.wgsl)
+    {
+        let lo = d.nodes.iter().filter(|n| n.collision).fold(DVec3::splat(f64::MAX), |a, n| a.min(n.pos));
+        let hi = d.nodes.iter().filter(|n| n.collision && !n.id.starts_with('r')).fold(DVec3::splat(f64::MIN), |a, n| a.max(n.pos));
+        let (hw, z0, bh) = (hi.x, lo.z, hi.z - lo.z);
+        let (front, back) = (lo.y - 0.01, hi.y + 0.01);
+        let (mut verts, mut binds, mut idx) = (vec![], vec![], vec![]);
+        let lamp = |x: f64, y: f64, z: f64, w: f64, h: f64, out: DVec3, col: [f32; 3], f: u32, verts: &mut Vec<Vertex>, binds: &mut Vec<flex::Bind>, idx: &mut Vec<u32>| {
+            let across = DVec3::X * (w * 0.5);
+            let up = DVec3::Z * (h * 0.5);
+            let c = DVec3::new(x, y, z);
+            let q = [c - across - up, c + across - up, c + across + up, c - across + up];
+            let mut ids = [0u32; 4];
+            for (k, p) in q.iter().enumerate() {
+                let Some(b) = flex::bind(&rest, &body, *p, out) else { return };
+                ids[k] = verts.len() as u32;
+                verts.push(Vertex { pos: p.as_vec3().to_array(), normal: pack_snorm(out.as_vec3()), color: pack_rgba([col[0], col[1], col[2], 1.0]), uv: [0.0, 0.0], flags: M_VEH_LAMP | (230 << 8) | (f << 20) });
+                binds.push(b);
+            }
+            let n = (q[1] - q[0]).cross(q[2] - q[0]);
+            if n.dot(out) >= 0.0 {
+                idx.extend_from_slice(&[ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]]);
+            } else {
+                idx.extend_from_slice(&[ids[0], ids[2], ids[1], ids[0], ids[3], ids[2]]);
+            }
+        };
+        let zl = z0 + bh * 0.68;
+        for side in [1.0, -1.0] {
+            // (+X is the car's left)
+            let sig = if side > 0.0 { F_SIGNAL_L } else { F_SIGNAL_R };
+            lamp(side * hw * 0.68, front, zl, hw * 0.42, bh * 0.16, -DVec3::Y, [0.85, 0.86, 0.8], F_LOWBEAM, &mut verts, &mut binds, &mut idx);
+            lamp(side * hw * 0.93, front, zl, hw * 0.1, bh * 0.14, -DVec3::Y, [0.9, 0.42, 0.03], sig, &mut verts, &mut binds, &mut idx);
+            lamp(side * hw * 0.8, back, zl, hw * 0.26, bh * 0.2, DVec3::Y, [0.32, 0.015, 0.01], F_TAIL, &mut verts, &mut binds, &mut idx);
+            lamp(side * hw * 0.53, back, zl, hw * 0.24, bh * 0.2, DVec3::Y, [0.95, 0.03, 0.02], F_BRAKE, &mut verts, &mut binds, &mut idx);
+            lamp(side * hw * 0.95, back, zl, hw * 0.08, bh * 0.2, DVec3::Y, [0.9, 0.42, 0.03], sig, &mut verts, &mut binds, &mut idx);
+            lamp(side * hw * 0.32, back, zl, hw * 0.12, bh * 0.12, DVec3::Y, [0.8, 0.8, 0.8], F_REVERSE, &mut verts, &mut binds, &mut idx);
+        }
+        push(&mut vis, "lamps".into(), verts, binds, idx);
+    }
     // wheels: a short cylinder round each axle, bound to its axle nodes and the body
     for w in &d.wheels {
         let (a, b) = (rest[w.node1], rest[w.node2]);
@@ -314,6 +357,44 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
     vis
 }
 
+/// The car as one simple mesh for distant traffic (traffic/world.rs draws one instance per car): body, cabin
+/// and lamps in the car frame (right, up, back; the ground under its middle at the origin), without wheels.
+/// The paint is white with alpha 1, so the instance's colour paints it; glass and lamps keep their colours.
+pub fn far_mesh(kind: &str) -> Option<Mesh> {
+    let d = def(kind)?;
+    let vis = visual(&d, &[[1.0, 1.0, 1.0, 1.0]]);
+    let mut keep = vec![false; vis.mesh.vertices.len()];
+    for ch in vis.chunks.iter().filter(|c| !c.name.starts_with("wheel")) {
+        for k in 0..ch.verts.len() {
+            keep[ch.first as usize + k] = true;
+        }
+    }
+    let white = pack_rgba([1.0, 1.0, 1.0, 1.0]);
+    let mut remap = vec![u32::MAX; keep.len()];
+    let mut out = Mesh { vertices: vec![], indices: vec![] };
+    for (i, v) in vis.mesh.vertices.iter().enumerate() {
+        if !keep[i] {
+            continue;
+        }
+        let p = v.pos;
+        let b = |k: u32| ((v.normal >> (8 * k)) & 255) as u8 as i8 as f32 / 127.0;
+        let n = glam::Vec3::new(-b(0), b(2), b(1));
+        let mut w = *v;
+        w.pos = [-p[0], p[2], p[1]];
+        w.normal = pack_snorm(n);
+        w.color = if v.color == white { white } else { v.color & 0x00ff_ffff };
+        remap[i] = out.vertices.len() as u32;
+        out.vertices.push(w);
+    }
+    for t in vis.mesh.indices.chunks(3) {
+        let r: Vec<u32> = t.iter().map(|&i| remap[i as usize]).collect();
+        if r.iter().all(|&i| i != u32::MAX) {
+            out.indices.extend_from_slice(&r);
+        }
+    }
+    Some(out)
+}
+
 fn push(vis: &mut Visual, name: String, verts: Vec<Vertex>, binds: Vec<flex::Bind>, idx: Vec<u32>) {
     if idx.is_empty() {
         return;
@@ -346,7 +427,19 @@ mod tests {
                 assert!(n.dot((p[0] + p[1] + p[2]) / 3.0 - c) > 0.0, "{k}: inward triangle {:?}", t.n);
             }
             let vis = super::visual(&d, &[[0.5, 0.1, 0.1, 1.0]]);
-            assert_eq!(vis.chunks.len(), 5, "{k}: body and four wheels");
+            assert_eq!(vis.chunks.len(), 6, "{k}: body, lamps and four wheels");
+            let lamps = vis.chunks.iter().find(|c| c.name == "lamps").unwrap();
+            assert_eq!(lamps.verts.len(), 48, "{k}: twelve lamp lenses");
+            // nothing is see-through: the cabin has no interior, so clear glass would show only a floating roof
+            assert!(!vis.mesh.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a procedural car");
+            let far = super::far_mesh(k).unwrap();
+            assert!(!far.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a far car");
+            assert!(far.indices.len() / 3 < 120, "{k}: far car {} triangles", far.indices.len() / 3);
+            // upright in the car frame: the roof is up (+y), the ground at y = 0
+            let top = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+            let low = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
+            let s = super::spec(k).unwrap();
+            assert!((top as f64 - (s.wheel_r * 0.75 + s.body_h + s.cabin_h)).abs() < 0.05 && low > 0.0, "{k}: far car from {low} to {top}");
             let dt = super::super::drivetrain::Drivetrain::new(&d);
             assert!(dt.has_engine() && dt.driven[2] && dt.driven[3] && !dt.driven[0]);
         }

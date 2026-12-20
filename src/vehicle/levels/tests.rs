@@ -330,7 +330,7 @@ fn light_cars_keep_their_distance() {
 }
 
 fn pc(id: u32, d: f64, level: Level) -> PolicyCar {
-    PolicyCar { id, pos: DVec3::new(d, 0.0, 0.0), vel: DVec3::ZERO, yaw: 0.0, half_len: 2.2, half_w: 0.9, level, max_level: Level::Full, pinned: None, has_path: false, controlled: false, last_contact: f64::NEG_INFINITY, since: -100.0 }
+    PolicyCar { id, pos: DVec3::new(d, 0.0, 0.0), vel: DVec3::ZERO, yaw: 0.0, half_len: 2.2, half_w: 0.9, level, max_level: Level::Full, pinned: None, has_path: false, controlled: false, last_contact: f64::NEG_INFINITY, since: -100.0, interact_only: false }
 }
 
 #[test]
@@ -589,4 +589,140 @@ fn crash_two_real_cars() {
         }
         println!("-> {to:?}: speed {:.2} -> {:.2} m/s, height {:.3} -> {:.3}, largest acceleration in the next 0.5 s {:.2} m/s^2, deformed {}", before.0.length(), c.sim.com_v.length(), before.1, c.sim.com.y, worst, c.sim.deformed());
     }
+}
+
+/// The drawn procedural car follows its pose at the Light and Rigid levels: every vertex of the visual, written by
+/// flex::update from the nodes in the car frame and placed by the car frame (as vehicle/world.rs draws it), lies in
+/// the car's box at its pose, upright, with the wheels on the ground. Regression test for traffic cars drawn flat,
+/// tilted or sunk.
+#[test]
+fn drawn_procedural_car_follows_its_pose() {
+    let cfg = PhysicsCfg::default();
+    // a gentle slope with a bend
+    let slope = |x: f64, z: f64| 0.04 * x + 0.02 * z;
+    let pts: Vec<DVec3> = (0..=60).map(|k| {
+        let x = k as f64 * 5.0;
+        DVec3::new(x, 0.0, 10.0 * (x / 50.0).sin())
+    }).collect();
+    let path = VehPath::new(pts, vec![], false);
+    for (kind, level) in [("sedan", Level::Light), ("van", Level::Light), ("sedan", Level::Rigid), ("hatch", Level::Rigid)] {
+        let (p, t) = path.at(0.0);
+        let mut c = car(1, kind, p.x, p.z, yaw_of(t).to_degrees(), &cfg);
+        // stand it on the ground as world::spawn does
+        let gap = c.sim.x.iter().map(|q| q.y - slope(q.x, q.z)).fold(f64::MAX, f64::min);
+        c.sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
+        c.st = LevelState::new(&c.sim, &c.def, Level::Rigid);
+        c.sim.ground = Ground::build(150.0, 0.0, 1.0, 400, &slope);
+        let def = c.def.clone();
+        c.st.set_path(Some(path.clone()), &c.sim);
+        c.st.target_speed = 10.0;
+        transition(&mut c.sim, &mut c.st, &def, level, &slope).unwrap();
+        let mut vis = procedural::visual(&def, &[[0.5, 0.1, 0.1, 1.0]]);
+        let rest_lo = def.nodes.iter().map(|n| n.pos.z).fold(f64::MAX, f64::min);
+        let mut fleet = Fleet::default();
+        for k in 0..(12 * 60) {
+            let mut m = muts(std::slice::from_mut(&mut c));
+            fleet.step(&mut m, 1.0 / 60.0, &cfg, &slope, k as f64 / 60.0);
+            if k % 120 != 119 {
+                continue;
+            }
+            // as vehicle/world.rs draw() does it
+            let (f, o) = crate::vehicle::editor::car_frame(&c.sim);
+            let ft = f.transpose();
+            let local: Vec<glam::Vec3> = c.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
+            for (first, verts) in crate::vehicle::flex::update(&mut vis, &local, 0.0008) {
+                for (i, v) in verts.iter().enumerate() {
+                    vis.mesh.vertices[first as usize + i] = *v;
+                }
+            }
+            let world: Vec<DVec3> = vis.mesh.vertices.iter().map(|v| o + f * glam::Vec3::from(v.pos).as_dvec3()).collect();
+            let (pos, yaw, _) = c.st.pose(&c.sim);
+            let fwd = DVec3::new(yaw.sin(), 0.0, -yaw.cos());
+            let right = fwd.cross(DVec3::Y);
+            let g = slope(pos.x, pos.z);
+            let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+            let mut below = 0.0f64;
+            for w in &world {
+                let d = *w - pos;
+                let l = DVec3::new(d.dot(right), w.y - slope(w.x, w.z), d.dot(fwd));
+                lo = lo.min(l);
+                hi = hi.max(l);
+                below = below.max(slope(w.x, w.z) - w.y);
+            }
+            let s = procedural::spec(kind).unwrap();
+            let height = hi.y - lo.y;
+            let want_h = s.body_h + s.cabin_h + s.wheel_r * 0.75 - rest_lo.min(0.0);
+            println!("{kind} {:?} t={:.0}s: pose y-ground {:.2}, drawn box across {:.2}..{:.2} up {:.2}..{:.2} along {:.2}..{:.2}, deepest {:.3}", level, k as f64 / 60.0, pos.y - g, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z, below);
+            assert!((hi.x - lo.x - s.width).abs() < 0.15, "{kind} {level:?}: drawn width {:.2} (want {:.2})", hi.x - lo.x, s.width);
+            assert!((hi.z - lo.z - s.length).abs() < 0.15, "{kind} {level:?}: drawn length {:.2} (want {:.2})", hi.z - lo.z, s.length);
+            assert!((height - want_h).abs() < 0.2, "{kind} {level:?}: drawn height {height:.2} (want {want_h:.2})");
+            assert!(below < 0.12, "{kind} {level:?}: drawn {below:.2} m into the ground");
+            assert!(lo.y > -0.12 && lo.y < 0.15, "{kind} {level:?}: lowest drawn point {:.2} m from the ground", lo.y);
+        }
+    }
+}
+
+/// A queue of traffic cars near the viewer when the leader stops hard. Before `interact_only`, the policy promoted
+/// close-following Light cars to Rigid ("near collision", and the rigid budget near the viewer), and the rigid
+/// autopilot then ran into the car ahead. Traffic cars (interact_only) stay Light and never touch; a car that is
+/// not traffic (the player's) next to them still makes them physical.
+#[test]
+fn traffic_queue_does_not_crash_when_the_leader_stops() {
+    let mut cfg = PhysicsCfg::default();
+    cfg.levels.min_dwell = 0.0;
+    let path = VehPath::new(vec![DVec3::new(0.0, 0.0, 0.0), DVec3::new(600.0, 0.0, 0.0)], vec![], false);
+    let run_queue = |interact_only: bool| -> (usize, usize) {
+        let mut cars: Vec<Car> = (0..6).map(|k| car(k + 1, "sedan", 100.0 - k as f64 * 9.0, 0.0, 90.0, &cfg)).collect();
+        for c in cars.iter_mut() {
+            on_flat_ground(c);
+            c.sim.ground = Ground::build(250.0, 0.0, 1.0, 600, &flat);
+            let def = c.def.clone();
+            c.st.set_path(Some(path.clone()), &c.sim);
+            c.st.target_speed = 13.0;
+            c.st.interact_only = interact_only;
+            transition(&mut c.sim, &mut c.st, &def, Level::Light, &flat).unwrap();
+            c.st.light.speed = 13.0;
+        }
+        let mut fleet = Fleet::default();
+        let mut hits = 0;
+        let mut rigid_seen = 0;
+        for k in 0..(20 * 60) {
+            let t = k as f64 / 60.0;
+            if k == 3 * 60 {
+                cars[0].st.target_speed = 0.0;
+                // (a Light car brakes at its limit; make the stop sudden)
+                cars[0].st.light.speed = 4.0;
+            }
+            let viewer = cars[2].st.pose(&cars[2].sim).0;
+            let mut m = muts(&mut cars);
+            fleet.policy(&mut m, viewer, &cfg.levels, &flat, t);
+            rigid_seen = rigid_seen.max(m.iter().filter(|c| c.st.level.physical()).count());
+            hits += fleet.step(&mut m, 1.0 / 60.0, &cfg, &flat, t).len();
+        }
+        (hits, rigid_seen)
+    };
+    let (old_hits, old_rigid) = run_queue(false);
+    let (new_hits, new_rigid) = run_queue(true);
+    println!("queue, leader stops hard: without interact_only {old_hits} collisions ({old_rigid} cars physical at once); traffic cars {new_hits} collisions ({new_rigid} physical)");
+    assert!(old_rigid > 0, "without the flag the policy makes the queue physical near the viewer");
+    assert_eq!(new_hits, 0, "traffic cars keep apart");
+    assert_eq!(new_rigid, 0, "and stay Light near the viewer");
+    // the player's car (not interact_only) beside them makes the near ones physical
+    let mut cars: Vec<Car> = (0..3).map(|k| car(k + 1, "sedan", 50.0 - k as f64 * 9.0, 0.0, 90.0, &cfg)).collect();
+    for (k, c) in cars.iter_mut().enumerate() {
+        let def = c.def.clone();
+        c.st.set_path(Some(path.clone()), &c.sim);
+        c.st.interact_only = k > 0;
+        if k == 0 {
+            c.st.pinned = Some(Level::Full);
+        }
+        transition(&mut c.sim, &mut c.st, &def, if k == 0 { Level::Full } else { Level::Light }, &flat).unwrap();
+    }
+    let mut fleet = Fleet::default();
+    let mut m = muts(&mut cars);
+    fleet.policy(&mut m, DVec3::new(500.0, 0.0, 0.0), &cfg.levels, &flat, 0.0);
+    let levels: Vec<Level> = m.iter().map(|c| c.st.level).collect();
+    println!("beside a non-traffic car: {levels:?}");
+    // (these test cars may run Full; a procedural traffic car's max_level makes it Rigid)
+    assert!(levels[1].physical() && levels[2].physical(), "{levels:?}");
 }

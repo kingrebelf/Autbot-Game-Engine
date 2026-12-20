@@ -1,0 +1,223 @@
+//! Drawn road surfaces that vehicles drive on.
+//!
+//! The architect draws a road as its own mesh (a kit entity, `data.kit.r`): a carriageway that is level across,
+//! never below the highest ground under it and evened out along the road, so on a hillside or over a dip it
+//! stands above the terrain on a bank. The vehicle simulation used to stand cars on the terrain alone, which put
+//! them under the drawn road there (sunk into it at the Light level, and at the Rigid level sliding down the bank
+//! under the deck until they stuck). Here the road meshes are rasterised once into a sparse height grid, and the
+//! ground the vehicles see (`world::site_ground`) is the higher of the terrain and the drawn road.
+//!
+//! The grid is rebuilt when the architect's plans change (a settlement built or cleared) or a scene is loaded.
+//! A place where two roads cross at different heights (an overpass) keeps the upper one.
+
+use glam::{DVec3, Vec2};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Grid cell, metres.
+pub const CELL: f64 = 1.0;
+const TILE: usize = 64;
+
+/// Bumped when a scene is loaded (engine.rs), so the grid is rebuilt from the entities it brought.
+pub static SCENE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub fn scene_loaded() {
+    SCENE_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+#[derive(Default)]
+pub struct Decks {
+    tiles: HashMap<(i32, i32), Box<[f32]>>,
+    /// what it was built from: (body, architect plans generation, scene epoch)
+    pub key: (usize, u64, u64),
+    pub roads: usize,
+    pub cells: usize,
+    pub build_ms: f64,
+}
+
+impl Decks {
+    fn cell(&self, i: i64, j: i64) -> f32 {
+        let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
+        match self.tiles.get(&(ti, tj)) {
+            Some(t) => t[(j.rem_euclid(TILE as i64) as usize) * TILE + i.rem_euclid(TILE as i64) as usize],
+            None => f32::NAN,
+        }
+    }
+
+    fn put(&mut self, i: i64, j: i64, h: f32) {
+        let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
+        let t = self.tiles.entry((ti, tj)).or_insert_with(|| vec![f32::NAN; TILE * TILE].into_boxed_slice());
+        let k = (j.rem_euclid(TILE as i64) as usize) * TILE + i.rem_euclid(TILE as i64) as usize;
+        if t[k].is_nan() {
+            self.cells += 1;
+            t[k] = h;
+        } else if h > t[k] {
+            t[k] = h;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tiles.is_empty()
+    }
+
+    /// Height of the drawn road at (x, z) in the site frame, if a road is drawn there: bilinear between the cell
+    /// centres that hold one.
+    pub fn height(&self, x: f64, z: f64) -> Option<f64> {
+        if self.tiles.is_empty() {
+            return None;
+        }
+        let fx = x / CELL - 0.5;
+        let fz = z / CELL - 0.5;
+        let (i, j) = (fx.floor() as i64, fz.floor() as i64);
+        let (tx, tz) = (fx - i as f64, fz - j as f64);
+        let mut sum = 0.0;
+        let mut wsum = 0.0;
+        for (di, dj, w) in [(0, 0, (1.0 - tx) * (1.0 - tz)), (1, 0, tx * (1.0 - tz)), (0, 1, (1.0 - tx) * tz), (1, 1, tx * tz)] {
+            let h = self.cell(i + di, j + dj);
+            if !h.is_nan() && w > 1e-6 {
+                sum += h as f64 * w;
+                wsum += w;
+            }
+        }
+        // a point at the very edge of a road (less than a quarter of its neighbourhood covered) is off it
+        (wsum > 0.25).then(|| sum / wsum)
+    }
+
+    /// Rasterise one triangle of a road surface (site frame): every cell whose centre lies in it gets the
+    /// triangle's height there (the highest when several cover it).
+    pub fn add_triangle(&mut self, a: DVec3, b: DVec3, c: DVec3) {
+        let (lo_x, hi_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
+        let (lo_z, hi_z) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
+        if hi_x - lo_x > 400.0 || hi_z - lo_z > 400.0 {
+            return;
+        }
+        let p = |v: DVec3| Vec2::new(v.x as f32, v.z as f32);
+        let (pa, pb, pc) = (p(a), p(b), p(c));
+        let area = (pb - pa).perp_dot(pc - pa);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let i0 = (lo_x / CELL - 0.5).ceil() as i64;
+        let i1 = (hi_x / CELL - 0.5).floor() as i64;
+        let j0 = (lo_z / CELL - 0.5).ceil() as i64;
+        let j1 = (hi_z / CELL - 0.5).floor() as i64;
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let q = Vec2::new(((i as f64 + 0.5) * CELL) as f32, ((j as f64 + 0.5) * CELL) as f32);
+                let w0 = (pb - q).perp_dot(pc - q) / area;
+                let w1 = (pc - q).perp_dot(pa - q) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                    continue;
+                }
+                let h = a.y as f32 * w0 + b.y as f32 * w1 + c.y as f32 * w2;
+                self.put(i, j, h);
+            }
+        }
+    }
+
+    /// Rasterise a road kit's rows (`rows[i][j]`, the points across the road at offset `offsets[j]`, already in the
+    /// site frame). Only the carriageway and sidewalks are taken (|offset| up to the half width + 0.3 m): the verges
+    /// and banks beyond are not driven on.
+    pub fn add_rows(&mut self, rows: &[Vec<DVec3>], offsets: &[f32], half_width: f32) {
+        let keep: Vec<bool> = offsets.windows(2).map(|w| (w[0] + w[1]).abs() * 0.5 <= half_width + 0.3).collect();
+        for r in rows.windows(2) {
+            let (ra, rb) = (&r[0], &r[1]);
+            for (j, k) in keep.iter().enumerate() {
+                if !k || j + 1 >= ra.len() || j + 1 >= rb.len() {
+                    continue;
+                }
+                self.add_triangle(ra[j], ra[j + 1], rb[j + 1]);
+                self.add_triangle(ra[j], rb[j + 1], rb[j]);
+            }
+        }
+        self.roads += 1;
+    }
+}
+
+/// Rows of a road kit entity in the site frame: (rows, offsets, half width). `to_site` turns a point of the
+/// entity's local frame (its rows) into the site frame.
+pub fn kit_rows(data: &serde_json::Value, to_site: &dyn Fn(DVec3) -> DVec3) -> Option<(Vec<Vec<DVec3>>, Vec<f32>, f32)> {
+    let r = data.get("kit")?.get("r")?;
+    let width = r.get("width")?.as_f64()? as f32;
+    let offsets: Vec<f32> = r.get("offsets")?.as_array()?.iter().filter_map(|v| v.as_f64().map(|x| x as f32)).collect();
+    let origin = r.get("origin").and_then(|o| o.as_array()).map(|a| DVec3::new(a.first().and_then(|v| v.as_f64()).unwrap_or(0.0), a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0), a.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0))).unwrap_or(DVec3::ZERO);
+    let rows: Vec<Vec<DVec3>> = r
+        .get("rows")?
+        .as_array()?
+        .iter()
+        .map(|row| {
+            row.as_array()
+                .map(|pts| {
+                    pts.iter()
+                        .filter_map(|p| {
+                            let a = p.as_array()?;
+                            let v = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
+                            Some(to_site(v - origin))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    (rows.len() >= 2 && offsets.len() >= 2).then_some((rows, offsets, width * 0.5))
+}
+
+/// The key the grid for the body in view should have now.
+pub fn wanted_key(e: &crate::engine::Engine) -> (usize, u64, u64) {
+    (e.frame_body, crate::architect::plans_generation(), SCENE_EPOCH.load(Ordering::Relaxed))
+}
+
+/// Build the grid for the body in view from every road kit entity (live or stored by the world streamer).
+pub fn build(e: &crate::engine::Engine) -> Decks {
+    let t0 = std::time::Instant::now();
+    let mut d = Decks { key: wanted_key(e), ..Default::default() };
+    let fb = e.frame_body;
+    let site = e.sites[fb];
+    let home = fb == e.cosmos.home;
+    let bname = e.cosmos.bodies[fb].def.name.clone();
+    for en in crate::world::all_entities(e) {
+        let on_body = if en.body.is_empty() { home } else { en.body == bname };
+        if !on_body || en.data.get("kit").and_then(|k| k.get("r")).is_none() {
+            continue;
+        }
+        let o = DVec3::new(en.position[0] as f64, en.position[1] as f64, en.position[2] as f64);
+        let ob = site.to_body(o);
+        let (ex, eu, ez) = site.axes_at(ob);
+        let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
+        if let Some((rows, offsets, hw)) = kit_rows(&en.data, &to_site) {
+            d.add_rows(&rows, &offsets, hw);
+        }
+    }
+    d.build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if d.roads > 0 {
+        log::info!("road decks: {} roads, {} cells in {:.0} ms", d.roads, d.cells, d.build_ms);
+    }
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deck_heights_from_road_rows() {
+        let mut d = Decks::default();
+        // a 10 m wide road 40 m long along x, rising 1 m in 40 m, 2 m above flat ground; banks out to 9 m
+        let offsets = vec![-9.0f32, -5.0, 0.0, 5.0, 9.0];
+        let rows: Vec<Vec<DVec3>> = (0..=20)
+            .map(|i| {
+                let x = i as f64 * 2.0;
+                let y = 2.0 + x / 40.0;
+                offsets.iter().map(|&o| DVec3::new(x, if o.abs() > 5.0 { 0.0 } else { y }, o as f64)).collect()
+            })
+            .collect();
+        d.add_rows(&rows, &offsets, 5.0);
+        let h = d.height(20.3, 1.7).unwrap();
+        assert!((h - (2.0 + 20.3 / 40.0)).abs() < 0.03, "on the road: {h}");
+        assert!(d.height(20.0, 4.6).is_some(), "near the edge");
+        assert!(d.height(20.0, 7.0).is_none(), "the bank is not taken");
+        assert!(d.height(60.0, 0.0).is_none(), "off the road");
+        assert_eq!(d.roads, 1);
+    }
+}

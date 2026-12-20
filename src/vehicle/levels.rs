@@ -762,6 +762,10 @@ pub struct LevelState {
     pub cost_ms: f64,
     /// how far its lowest node was above (or into) the ground when it last left the soft body
     pub clearance: f64,
+    /// a car whose own driver keeps it clear of cars like it (traffic): it goes Rigid only to interact with a
+    /// physical car that is not such a car (the player's, a parked mod car) or after a collision, never because
+    /// it is near the viewer or close behind another traffic car
+    pub interact_only: bool,
 }
 
 impl LevelState {
@@ -782,6 +786,7 @@ impl LevelState {
             autopilot: true,
             cost_ms: 0.0,
             clearance: 0.0,
+            interact_only: false,
         }
     }
 
@@ -993,7 +998,8 @@ fn autopilot(sim: &mut Sim, st: &mut LevelState, me: u32, nbs: &[Neighbour]) {
     } else {
         c.handbrake = 0.0;
         c.throttle = (err * 0.35).clamp(0.0, 1.0);
-        c.brake = (-err * 0.3).clamp(0.0, 1.0);
+        // firm braking for a small excess (0.3 per m/s let it overshoot stop lines and queues by metres)
+        c.brake = (-err * 0.7).clamp(0.0, 1.0);
     }
 }
 
@@ -1016,6 +1022,8 @@ pub struct PolicyCar {
     pub controlled: bool,
     pub last_contact: f64,
     pub since: f64,
+    /// see `LevelState::interact_only`
+    pub interact_only: bool,
 }
 
 /// The level each car should have, and why.
@@ -1034,6 +1042,11 @@ pub fn decide(cars: &[PolicyCar], viewer: DVec3, driven: Option<u32>, cfg: &Leve
         for j in i + 1..n {
             let (a, b) = (&cars[i], &cars[j]);
             if a.level == Level::Abstract || b.level == Level::Abstract {
+                continue;
+            }
+            // two cars whose drivers keep them apart are not made physical for being close: a queue of Light
+            // traffic cars promoted to Rigid at a stop line is how they used to rear-end each other
+            if a.interact_only && b.interact_only {
                 continue;
             }
             let reach = a.half_len + b.half_len + (a.vel - b.vel).length() * cfg.near_time + 1.0;
@@ -1062,11 +1075,26 @@ pub fn decide(cars: &[PolicyCar], viewer: DVec3, driven: Option<u32>, cfg: &Leve
             if lvl.0 >= floor.0 { lvl } else { floor }
         })
         .collect();
+    // cars that go physical only to interact: next to a physical car that is not one of them (or the driven car)
+    let partner: Vec<bool> = (0..n)
+        .map(|i| {
+            let c = &cars[i];
+            c.interact_only
+                && cars.iter().any(|o| {
+                    !o.interact_only && (o.level.physical() || driven == Some(o.id)) && flat(o.pos - c.pos).length() < 30.0 + c.half_len + o.half_len + (o.vel - c.vel).length() * 2.0
+                })
+        })
+        .collect();
+    for i in 0..n {
+        if cars[i].interact_only && partner[i] && forced[i].is_none() {
+            forced[i] = Some("near a physical car");
+        }
+    }
     // budgets, nearest first
     for (lv, radius, budget, why) in [(Level::Full, cfg.full_radius, cfg.full_budget, "near the viewer"), (Level::Rigid, cfg.rigid_radius, cfg.rigid_budget, "nearby")] {
-        let mut cand: Vec<usize> = (0..n).filter(|&i| forced[i].is_none() && cars[i].pinned.is_none() && cars[i].max_level >= lv && eff(i, lv) <= radius && want[i].0 < lv).collect();
+        let mut cand: Vec<usize> = (0..n).filter(|&i| forced[i].is_none() && !cars[i].interact_only && cars[i].pinned.is_none() && cars[i].max_level >= lv && eff(i, lv) <= radius && want[i].0 < lv).collect();
         cand.sort_by(|&a, &b| eff(a, lv).partial_cmp(&eff(b, lv)).unwrap());
-        let used = (0..n).filter(|&i| forced[i].is_none() && cars[i].pinned.is_none() && want[i].0 == lv).count();
+        let used = (0..n).filter(|&i| forced[i].is_none() && !cars[i].interact_only && cars[i].pinned.is_none() && want[i].0 == lv).count();
         for &i in cand.iter().take(budget.saturating_sub(used)) {
             want[i] = (lv, why);
         }
@@ -1209,6 +1237,7 @@ impl Fleet {
                     controlled: c.st.path.is_none() && (ctl.throttle > 0.0 || ctl.brake > 0.0 || ctl.steer != 0.0),
                     last_contact: c.st.last_contact,
                     since: c.st.since,
+                    interact_only: c.st.interact_only,
                 }
             })
             .collect();
