@@ -645,7 +645,7 @@ pub fn demo(c: &mut Cinematic) -> Sequence {
     // the lamp comes on as Ruth decides, the music swells, the weather closes in
     let decide = ls[3].1 + 1.2;
     s.lights.push(LightTrack { entity: EntityRef::Name("lamp".into()), keys: vec![LightKey { t: 0.0, color: Some("#ffd8a0".into()), brightness: Some(0.0), range: Some(14.0) }, LightKey { t: decide, color: Some("#ffd8a0".into()), brightness: Some(0.0), range: None }, LightKey { t: decide + 1.5, color: Some("#ffc070".into()), brightness: Some(6.0), range: Some(30.0) }], ease: Easing::EaseInOut });
-    s.music.push(MusicKey { t: 0.0, action: "cue".into(), cue: "storm_theme".into(), intensity: 0.35, fade: 2.0 });
+    s.music.push(MusicKey { t: 0.0, action: "cue".into(), cue: "tension".into(), intensity: 0.35, fade: 2.0 });
     s.music.push(MusicKey { t: ls[3].1, action: "intensity".into(), cue: String::new(), intensity: 0.9, fade: 3.0 });
     s.music.push(MusicKey { t: s.duration - 0.5, action: "stop".into(), cue: String::new(), intensity: 0.0, fade: 2.0 });
     s.environment.push(EnvKey { t: 0.0, values: [("time_of_day".to_string(), 19.0), ("wind".to_string(), 0.3), ("cloud_cover".to_string(), 0.5)].into_iter().collect(), weather: None });

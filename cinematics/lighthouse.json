@@ -12094,7 +12094,7 @@
     {
       "t": 0.0,
       "action": "cue",
-      "cue": "storm_theme",
+      "cue": "tension",
       "intensity": 0.35,
       "fade": 2.0
     },

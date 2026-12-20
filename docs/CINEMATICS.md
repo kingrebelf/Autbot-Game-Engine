@@ -111,7 +111,7 @@ begins.
 
     "lights":      [{"entity": "lamp", "keys": [{"t": 16, "color": "#ffc070", "brightness": 6, "range": 30}]}]
     "environment": [{"t": 0, "values": {"time_of_day": 19.0, "wind": 0.3, "cloud_cover": 0.5}, "weather": "storm"}]
-    "music":       [{"t": 0, "action": "cue", "cue": "storm_theme", "intensity": 0.35, "fade": 2},
+    "music":       [{"t": 0, "action": "cue", "cue": "tension", "intensity": 0.35, "fade": 2},
                     {"t": 14.8, "action": "intensity", "intensity": 0.9, "fade": 3}, {"t": 29, "action": "stop"}]
     "sfx":         [{"t": 16.1, "sound": "creak", "position": [-1.2, 2.6, -1], "volume": 0.8}]
     "events":      [{"t": 16, "kind": "emit", "name": "lamp_lit", "data": "lighthouse"},
@@ -120,8 +120,10 @@ begins.
 
 Light keys set the entity's light (it gets one if it has none). Environment values (`time_of_day`,
 `fog_density`, `cloud_cover`, `rain`, `snow`, `wind`) ease between keys; `weather` presets apply when reached.
-A music cue that is a `.wav` path plays on the music bus; any other cue (there is no music system yet) is raised
-as a `cutscene_music` event for the game to act on. `emit` events reach scripts and agents as `script_event`
+A music cue drives the adaptive score ([AUDIO.md](AUDIO.md)): a state name (`explore`, `tension`, `combat`, `chase`,
+`stealth`, `victory`, `calm`, `mission_fail`) starts or changes it on the next bar line at the key's intensity,
+`intensity` keys bring layers in and out, `stop` ends it. A `.wav` path plays on the music bus. Any other cue is
+only raised as a `cutscene_music` event for the game to act on. `emit` events reach scripts and agents as `script_event`
 and `cutscene_event`; `command` runs a console command.
 
 ## Playback
@@ -212,8 +214,9 @@ within a stretch by their expected lengths. Subtitles and lip sync then follow t
 recording. It can only be set in the environment the engine starts in, never by a tool call. If the command
 fails the built-in voice is used.
 
-**Playback.** Lines play through one function, `cinematic::voice::play_line_audio`, which today plays the buffer
-as a sample on the effects bus, placed at the speaking actor.
+**Playback.** Lines play through one function, `cinematic::voice::play_line_audio`, on the dialogue bus
+(`play_dialogue` in [AUDIO.md](AUDIO.md)) at priority 8, placed at the speaking actor: music, ambience and effects
+duck under them, and stopping or skipping the cutscene stops its lines.
 
 ### Realignment and ripple
 
@@ -307,9 +310,5 @@ is rebuilt by `cargo test cinematic_write_demo -- --ignored`.
   limits are reported (`dof.rendered: false`).
 - **Transitions:** one view is rendered, so a dissolve is a soft camera move with a light dip rather than a true
   cross-fade of two pictures; a whip pan swings the view fast without motion blur.
-- **Music:** no music system yet: `.wav` cues play on the music bus, named cues become events, `intensity` is
-  reported in `cutscene_state` and in events.
 - **Streaming:** the world streams around the player, not the cutscene camera; keep cutscenes near the player
   (or move the player there first).
-- **Dialogue audio** goes through the effects bus today (no ducking or priority); `play_line_audio` is the one
-  place to change that.

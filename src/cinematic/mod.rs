@@ -79,11 +79,13 @@ pub struct Cinematic {
     pub last: Option<Frame>,
     /// Overlay widgets are on screen (to take them down once).
     overlay_up: bool,
+    /// Dialogue lines this cutscene started on the dialogue bus (stopped when it stops or is skipped).
+    pub line_handles: Vec<u64>,
 }
 
 impl Default for Cinematic {
     fn default() -> Self {
-        Cinematic { root: PathBuf::from("."), sequences: BTreeMap::new(), voices: BTreeMap::new(), rendered: HashMap::new(), play: None, aspect: 16.0 / 9.0, last: None, overlay_up: false }
+        Cinematic { root: PathBuf::from("."), sequences: BTreeMap::new(), voices: BTreeMap::new(), rendered: HashMap::new(), play: None, aspect: 16.0 / 9.0, last: None, overlay_up: false, line_handles: Vec::new() }
     }
 }
 
@@ -415,6 +417,9 @@ pub fn stop(e: &mut Engine, restore: bool, finished: bool) -> Option<String> {
             let _ = crate::tools::call(e, "set_settings", &json!({"weather": w}));
         }
     }
+    for h in std::mem::take(&mut e.cinematic.line_handles) {
+        crate::audio::stop_dialogue(e, h);
+    }
     overlay::clear(e);
     e.cinematic.overlay_up = false;
     e.scripts.ctx.borrow_mut().cutscene_playing = false;
@@ -490,19 +495,34 @@ fn fire(e: &mut Engine, s: &Sequence, t0: f32, t1: f32) {
                 let mut played = false;
                 if audible {
                     match e.cinematic.render(&line) {
-                        Ok(r) => played = voice::play_line_audio(e, r.audio.clone(), &line.speaker, pos, 10).is_some(),
+                        Ok(r) => {
+                            let h = voice::play_line_audio(e, r.audio.clone(), &line.speaker, pos, 8);
+                            if let Some(h) = h {
+                                e.cinematic.line_handles.push(h);
+                            }
+                            played = h.is_some();
+                        }
                         Err(er) => e.console.print(format!("cutscene {}: line {id}: {er}", s.name)),
                     }
                 }
                 e.agent.emit(now, "cutscene_line", json!({"name": s.name, "line": id, "speaker": line.speaker, "text": line.text, "start": line.start, "duration": line.duration, "entity": actor_id, "audio": played}));
             }
             Fired::Music(k) => {
-                if audible
-                    && k.action == "cue"
-                    && k.cue.to_ascii_lowercase().ends_with(".wav")
-                    && let Err(er) = crate::tools::call(e, "play_sound", &json!({"sound": k.cue, "bus": "music", "volume": k.intensity.clamp(0.0, 4.0)})) {
-                        e.console.print(format!("cutscene {}: music: {}", s.name, er.message));
-                    }
+                if audible {
+                    // a .wav cue plays on the music bus; a state name (explore, tension, combat...) drives the
+                    // adaptive score; intensity and stop act on the score; other names are only events
+                    let call = match k.action.as_str() {
+                        "cue" if k.cue.to_ascii_lowercase().ends_with(".wav") => Some(("play_sound", json!({"sound": k.cue, "bus": "music", "volume": k.intensity.clamp(0.0, 4.0)}))),
+                        "cue" if crate::audio_music::STATES.contains(&k.cue.as_str()) => Some(("set_music", json!({"state": k.cue, "intensity": k.intensity.clamp(0.0, 1.0)}))),
+                        "intensity" => Some(("set_music", json!({"intensity": k.intensity.clamp(0.0, 1.0)}))),
+                        "stop" => Some(("set_music", json!({"state": "off"}))),
+                        _ => None,
+                    };
+                    if let Some((tool, args)) = call
+                        && let Err(er) = crate::tools::call(e, tool, &args) {
+                            e.console.print(format!("cutscene {}: music: {}", s.name, er.message));
+                        }
+                }
                 e.agent.emit(now, "cutscene_music", json!({"name": s.name, "action": k.action, "cue": k.cue, "intensity": k.intensity, "fade": k.fade}));
             }
             Fired::Sfx(k) => {

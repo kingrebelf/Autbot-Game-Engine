@@ -687,10 +687,13 @@ pub fn render_line(l: &DialogueLine, p: &VoiceProfile, audio_root: &std::path::P
     Ok(Rendered { perf, audio: Arc::new(audio) })
 }
 
-/// Play a line's audio. THE ONE PLACE dialogue reaches the mixer: today it goes through the existing sample
-/// path of audio.rs (effects bus, panned from `position`); rewire this to the dialogue bus (priority,
-/// ducking, a voice handle) when it exists. Returns a handle id when the mixer gives one.
+/// Play a line's audio. THE ONE PLACE dialogue reaches the mixer: the dialogue bus of audio.rs (placed at
+/// `position`, ducking music, ambience and effects; a higher priority cuts or waits for a lower line).
+/// Returns the line's handle (`audio::dialogue_playing`, `audio::stop_dialogue`).
 pub fn play_line_audio(e: &mut crate::engine::Engine, audio: Arc<Vec<f32>>, speaker: &str, position: Option<[f32; 3]>, priority: i32) -> Option<u64> {
-    let _ = priority;
-    crate::audio::play_samples(e, audio, synth::RATE as f32, position.map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]), &format!("dialogue:{speaker}")).then_some(0)
+    // dialogue bus: ducks music, ambience and effects; a higher-priority line cuts or waits for a lower one
+    debug_assert_eq!(synth::RATE, 48_000);
+    let mut req = crate::audio::DialogueRequest::buffer(audio, speaker, priority.clamp(0, 10) as u8);
+    req.position = position.map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]);
+    crate::audio::play_dialogue(e, req).ok()
 }
