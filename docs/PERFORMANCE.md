@@ -193,6 +193,15 @@ the latest pose. `render.entities.arena_bytes` gives bytes used and allocated.
 `instance_capacity`, `instance_ceiling`, `arena_bytes`, `arena_grows`; `render.mesh_add_ms` and `mesh_add_max_ms`
 time mesh additions. The HUD shows an `entities` line.
 
+**Measured** (lavapipe software Vulkan, 4 cores, 1280x720, `low` preset; 99,856 one-metre cubes on a 2 km grid
+plus 12 towers 40 m tall, camera 120 m up at the grid's south edge). Before: the nearest 16,384 cubes drawn up to a
+hard edge, the towers (farther than that) missing; 855 draw calls, 586 to 608 ms a frame. After: 9,281 kept (90,587
+under 1.5 px, 8,220 of the kept dissolving), 7,329 drawn in the view in 89 entity draws, every tower drawn; 739 draw
+calls, 566 to 580 ms a frame. With `entity_min_pixels: 0` all 99,868 are kept (the buffer grew to 131,072), 87,158
+drawn, 691 ms a frame: the entity stage's GPU time doubles (112 ms to 223 ms). Selecting 100,000 instances takes
+about 7 ms of CPU on this machine (`ent_draw` test `select_timing_100k`). With a 3,200-entity town loaded, adding
+one glTF mesh took 170 ms before and 0.03 ms after.
+
 **For other passes.** The frame's list (`FrameData::entities`, solid then dissolving, grouped by mesh) comes with
 `entity_bounds` (radius, projected pixels, shadow cascades) in the same order. A pass with its own smaller budget,
 such as a ray-tracing TLAS, takes `ent_draw::largest_first(entity_bounds, n)`.
