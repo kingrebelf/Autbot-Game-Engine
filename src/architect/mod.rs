@@ -418,3 +418,8 @@ pub fn profile_from(p: &Value) -> (Profile, Value) {
     info["profile"] = json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": prof.settlement});
     (prof, info)
 }
+
+/// Bumped whenever a settlement plan is stored or removed (vehicle/decks.rs rebuilds the drawn road surfaces).
+pub fn plans_generation() -> u64 {
+    agent::plans_generation()
+}

@@ -62,6 +62,15 @@ pub struct Manager {
     player: PlayerWatch,
     pub glue_ms: f32,
     pub frame_ms: f32,
+    /// seconds each materialized body (by fleet id) has not followed what its driver wants
+    stall: HashMap<u32, f32>,
+    /// the camera was put somewhere by a tool (screenshot, set_camera, teleport) and has not walked since
+    cam_placed: bool,
+    last_player: Option<DVec3>,
+    /// ground heights for the far cars, every 2 m, filled as they are needed (key: what the ground was built from)
+    far_heights: HashMap<(i32, i32), f32>,
+    far_key: usize,
+    pub far_ms: f32,
 }
 
 #[derive(Default)]
@@ -115,7 +124,22 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
     let b = body(e);
     with(|s| {
         s.pending.remove(&b);
-        s.mgrs.insert(b, Manager { sim, fleet_of: HashMap::new(), paths: HashMap::new(), npc_prev: HashMap::new(), seen_collision: e.time, player: PlayerWatch::default(), glue_ms: 0.0, frame_ms: 0.0 });
+        s.mgrs.insert(b, Manager {
+            sim,
+            fleet_of: HashMap::new(),
+            paths: HashMap::new(),
+            npc_prev: HashMap::new(),
+            seen_collision: e.time,
+            player: PlayerWatch::default(),
+            glue_ms: 0.0,
+            frame_ms: 0.0,
+            stall: HashMap::new(),
+            cam_placed: true,
+            last_player: None,
+            far_heights: HashMap::new(),
+            far_key: 0,
+            far_ms: 0.0,
+        });
     });
     Ok(st)
 }
@@ -199,7 +223,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         }
         m.npc_prev.retain(|k, _| seen.contains(k));
     }
-    if e.vehicles.driving.is_none() {
+    if player_on_foot(e, m) {
         obs.push(Obstacle { id: 0, kind: ObstacleKind::Pedestrian, pos: focus, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.35 });
     }
     for v in e.vehicles.list.iter().filter(|v| !m.fleet_of.contains_key(&v.id)) {
@@ -252,6 +276,53 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             }
             m.paths.remove(&car);
         }
+    }
+    // bodies that cannot follow their lane (stalled with the driver wanting to go, tipped over, off the road or
+    // fallen off it) are taken away: the car drives on abstractly from where its driver has it, and gets a fresh
+    // body on its lane, instead of standing in the lane to be run into
+    {
+        let ground = crate::vehicle::world::site_ground(e, e.frame_body);
+        let mut bad: Vec<(u32, CarId)> = vec![];
+        for (&fid, &car) in &m.fleet_of {
+            let (Some(v), Some(i)) = (e.vehicles.get(fid), m.sim.index_of(car)) else { continue };
+            let c = &m.sim.cars[i];
+            let driving = matches!(c.state, CarState::Driving) && c.maneuver.is_none();
+            let (pos, _, speed) = v.lv.pose(&v.sim);
+            let wants = driving && c.a > 0.3 && v.lv.target_speed > 1.0;
+            let st = m.stall.entry(fid).or_insert(0.0);
+            if wants && speed.abs() < 0.3 {
+                *st += dt;
+            } else {
+                *st = (*st - dt).max(0.0);
+            }
+            let physical = v.lv.level.physical();
+            let tipped = physical && v.sim.axes().1.y < 0.7;
+            let height = pos.y - ground(pos.x, pos.z) - v.lv.shape.com_height;
+            let off_ground = physical && !(-0.6..1.5).contains(&height);
+            let off_path = driving
+                && v.lv.path.as_ref().is_some_and(|p| {
+                    let s = p.project(pos, Some(v.lv.progress), 30.0);
+                    let (q, _) = p.at(s);
+                    DVec3::new(pos.x - q.x, 0.0, pos.z - q.z).length() > 4.0
+                });
+            if *st > 6.0 || (tipped && driving) || off_ground || off_path {
+                bad.push((fid, car));
+            }
+        }
+        for (fid, car) in bad {
+            let _ = crate::vehicle::world::remove(e, fid);
+            m.fleet_of.remove(&fid);
+            m.stall.remove(&fid);
+            m.paths.remove(&car);
+            if let Some(i) = m.sim.index_of(car) {
+                let c = &mut m.sim.cars[i];
+                c.fleet = None;
+                c.external = false;
+                c.level = "abstract";
+            }
+            m.sim.stats.bodies_recovered += 1;
+        }
+        m.stall.retain(|fid, _| m.fleet_of.contains_key(fid));
     }
     m.sim.focus = Some(focus);
     m.sim.hour = m.sim.cfg.hour.unwrap_or(e.settings.time_of_day);
@@ -366,6 +437,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
                     Ok(fid) => {
                         if let Some(veh) = e.vehicles.get_mut(fid) {
                             veh.lv.light.speed = v as f64;
+                            veh.lv.interact_only = true;
                             veh.extra.lights.auto_cancel = false;
                         }
                         m.fleet_of.insert(fid, car);
@@ -395,9 +467,11 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     for (fid, sp) in speeds {
         let _ = fleet::set_target_speed(e, fid, sp);
     }
+    let lamps_on = headlights_wanted(e);
     for (fid, ind, brake, haz) in lights {
         if let Some(v) = e.vehicles.get_mut(fid) {
             let l = &mut v.extra.lights;
+            l.headlights = if lamps_on { crate::vehicle::lights::Headlights::Low } else { crate::vehicle::lights::Headlights::Off };
             if l.indicator != ind {
                 l.set_indicator(ind);
             }
@@ -410,6 +484,33 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     }
     let _ = site;
     m.glue_ms = glue_pre + t_after.elapsed().as_secs_f32() * 1000.0;
+}
+
+/// Drivers switch their headlights on after sunset, before sunrise, and in rain or fog.
+pub fn headlights_wanted(e: &Engine) -> bool {
+    let sun = e.scripts.ctx.borrow().phys.sun_elevation;
+    sun < 4.0 || e.settings.rain > 0.35 || e.settings.fog_density > 0.003
+}
+
+/// The player counts as a pedestrian in the road only on foot: walking (not flying, not in a vehicle), with the
+/// feet near the ground, and having walked since the camera was last put somewhere by a tool (a screenshot,
+/// set_camera or a teleport leaves a camera standing in the road that is nobody).
+fn player_on_foot(e: &Engine, m: &mut Manager) -> bool {
+    let me = e.player_local();
+    let jumped = m.last_player.is_none_or(|p| (p - me).length() > 12.0);
+    m.last_player = Some(me);
+    if jumped {
+        m.cam_placed = true;
+    }
+    if e.vehicles.driving.is_some() || e.player.mode != crate::player::Mode::Walk {
+        return false;
+    }
+    let feet = me.y - crate::vehicle::world::site_ground(e, e.frame_body)(me.x, me.z);
+    let near_ground = feet < 1.0;
+    if near_ground && (e.input.forward != 0.0 || e.input.right != 0.0) {
+        m.cam_placed = false;
+    }
+    near_ground && !m.cam_placed
 }
 
 /// Put a materialized car where its body is: (segment, distance) along the path it was given.
@@ -593,4 +694,107 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
         s.pending = m;
     });
     Ok(())
+}
+
+// ------------------------------------------------------------------ far cars
+
+/// Draw the cars that have no body (abstract and parked ones) out to `far_draw_radius`: one shared simple car mesh
+/// per kind (procedural::far_mesh, under 120 triangles, no wheels), one instance per car, placed from the
+/// traffic simulation's own positions on the ground (decks included), with their paint, headlights and brake
+/// lights. No physics. The renderer draws all instances of a mesh in one instanced draw.
+pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
+    let b = body(e);
+    let Some(mut m) = with(|s| s.mgrs.remove(&b)) else { return };
+    let t0 = std::time::Instant::now();
+    draw_far_with(e, &mut m, b2r, center, ents);
+    m.far_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    e.renderer.perf.cpu("traffic far cars", m.far_ms);
+    with(|s| {
+        if !s.mgrs.contains_key(&b) {
+            s.mgrs.insert(b, m);
+        }
+    });
+}
+
+const FAR_CELL: f32 = 2.0;
+
+fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
+    use crate::renderer::{EntGpu, EntityDraw};
+    use crate::vehicle::lights as vl;
+    use glam::{DMat3, Mat4};
+    m.sim.stats.far_drawn = 0;
+    let radius = m.sim.cfg.far_draw_radius;
+    if radius <= 0.0 {
+        return;
+    }
+    let mut meshes = [None; 3];
+    for (k, kind) in [BodyKind::Sedan, BodyKind::Hatch, BodyKind::Van].into_iter().enumerate() {
+        let name = format!("traffic_far:{}", kind.name());
+        if !e.renderer.ent_meshes.contains_key(&name) {
+            if let Some(mesh) = crate::vehicle::procedural::far_mesh(kind.name()) {
+                e.renderer.add_entity_mesh(&name, &mesh);
+            }
+        }
+        meshes[k] = e.renderer.ent_meshes.get(&name).copied();
+    }
+    let fb = e.frame_body;
+    let site = e.sites[fb];
+    let cam = e.player_local();
+    let key = std::sync::Arc::as_ptr(&e.body_stamps[fb]) as usize ^ (std::sync::Arc::as_ptr(&e.vehicles.decks) as usize).rotate_left(17) ^ fb;
+    if key != m.far_key {
+        m.far_heights.clear();
+        m.far_key = key;
+    }
+    let ground = crate::vehicle::world::site_ground(e, fb);
+    let night = headlights_wanted(e);
+    let blink = (e.time % vl::BLINK_PERIOD) < vl::BLINK_PERIOD * 0.5;
+    let r2 = radius * radius;
+    let c2 = Vec2::new(cam.x as f32, cam.z as f32);
+    let mut n = 0;
+    for c in &m.sim.cars {
+        if c.fleet.is_some() || c.remove {
+            continue;
+        }
+        let Some(p) = c.pos else { continue };
+        if p.distance_squared(c2) > r2 {
+            continue;
+        }
+        let Some(mesh) = meshes[match c.body {
+            BodyKind::Sedan => 0,
+            BodyKind::Hatch => 1,
+            BodyKind::Van => 2,
+        }] else {
+            continue;
+        };
+        let cell = ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32);
+        let y = *m.far_heights.entry(cell).or_insert_with(|| ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
+        let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
+        let wp = site.to_body(pos);
+        let rel = b2r * wp + center;
+        let h = c.heading.normalize_or(Vec2::new(0.0, -1.0));
+        let fwd = DVec3::new(h.x as f64, 0.0, h.y as f64);
+        let frame = DMat3::from_cols(DVec3::new(-fwd.z, 0.0, fwd.x), DVec3::Y, -fwd);
+        let (ex, eu, ez) = site.axes_at(wp);
+        let rot = (b2r * DMat3::from_cols(ex, eu, ez) * frame).as_mat3();
+        let model = Mat4::from_translation(rel.as_vec3()) * Mat4::from_mat3(rot);
+        let parked = matches!(c.state, CarState::Parked { .. });
+        let mut mask = 0u32;
+        if night && !parked {
+            mask |= (1 << vl::F_RUNNING) | (1 << vl::F_TAIL) | (1 << vl::F_LOWBEAM) | (1 << vl::F_GENERIC);
+        }
+        if c.brake && !parked && c.on_road() {
+            mask |= 1 << vl::F_BRAKE;
+        }
+        if blink && (c.hazards || c.indicator != 0) {
+            if c.indicator < 0 || c.hazards {
+                mask |= 1 << vl::F_SIGNAL_L;
+            }
+            if c.indicator > 0 || c.hazards {
+                mask |= 1 << vl::F_SIGNAL_R;
+            }
+        }
+        ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [c.paint[0], c.paint[1], c.paint[2], 1.0], params: [0.0, 0.0, 0.0, mask as f32] } });
+        n += 1;
+    }
+    m.sim.stats.far_drawn = n;
 }

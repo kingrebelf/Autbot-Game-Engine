@@ -53,11 +53,13 @@ pub struct Vehicles {
     defs: HashMap<String, Arc<VehicleDef>>,
     /// steps all vehicles together (collisions, levels policy, timings)
     pub fleet: super::levels::Fleet,
+    /// the drawn road surfaces of the body in view (decks.rs), part of the ground vehicles stand on
+    pub decks: Arc<super::decks::Decks>,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default() }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()) }
     }
 }
 
@@ -259,14 +261,30 @@ pub fn list_models(e: &mut Engine) -> Vec<Value> {
         .collect()
 }
 
-pub(super) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
+/// The ground vehicles stand on: the terrain, or a drawn road where one stands above it (decks.rs).
+pub(crate) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + use<> {
     let rt = &e.cosmos.bodies[b];
     let (site, data, stamps) = (e.sites[b], rt.data.clone(), e.body_stamps[b].clone());
-    move |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64
+    let decks = (e.vehicles.decks.key.0 == b && !e.vehicles.decks.is_empty()).then(|| e.vehicles.decks.clone());
+    move |x: f64, z: f64| {
+        let g = data.height_dir(site.dir(x, z), &stamps) as f64;
+        match decks.as_ref().and_then(|d| d.height(x, z)) {
+            Some(h) => g.max(h),
+            None => g,
+        }
+    }
+}
+
+/// Rebuild the drawn road surfaces when the settlements change, a scene is loaded or the body in view changes.
+pub fn refresh_decks(e: &mut Engine) {
+    if e.vehicles.decks.key != super::decks::wanted_key(e) {
+        e.vehicles.decks = Arc::new(super::decks::build(e));
+    }
 }
 
 pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     e.vehicles.scan();
+    refresh_decks(e);
     let want = p.get("model").and_then(Value::as_str).unwrap_or("").to_lowercase();
     let procedural = want == "procedural";
     let models: Vec<String> = e.vehicles.vfs.models().into_iter().filter(|m| m != "common").collect();
@@ -412,6 +430,9 @@ pub fn remap(vs: &mut Vehicles, moved: &HashMap<u32, MeshRange>) {
 
 pub fn step(e: &mut Engine, dt: f64) {
     if e.vehicles.list.is_empty() || dt <= 0.0 {
+        if dt > 0.0 && crate::traffic::world::running(e) {
+            refresh_decks(e);
+        }
         return;
     }
     let cfg = e.vehicles.cfg.clone();
@@ -419,6 +440,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         return;
     }
     let t0 = std::time::Instant::now();
+    refresh_decks(e);
     let fb = e.frame_body;
     let driving = e.vehicles.driving;
     let input = if e.console.open { crate::player::Input::default() } else { e.input };
@@ -442,7 +464,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         let site = e.sites[fb];
         let com = v.sim.com;
         // the ground under it: a grid of heights, rebuilt when the car nears its edge or the terrain changes
-        let version = Arc::as_ptr(&e.body_stamps[fb]) as usize;
+        let version = Arc::as_ptr(&e.body_stamps[fb]) as usize ^ (Arc::as_ptr(&e.vehicles.decks) as usize).rotate_left(17);
         if !v.sim.ground.covers(com.x, com.z, 20.0) || v.ground_version != version {
             let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground_fn);
             g.sea = rt.data.has_water.then_some(rt.data.sea_level as f64);
@@ -587,7 +609,7 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
     let target = com + up * 0.6;
     let mut cam = target - dir * dist + DVec3::Y * height;
     // never under the ground
-    let g = e.ground_on(body, cam.x, cam.z) as f64;
+    let g = site_ground(e, body)(cam.x, cam.z);
     cam.y = cam.y.max(g + 0.5);
     let eye_h = e.player.eye_height as f64;
     let cam_b = site.to_body(cam);
@@ -665,7 +687,7 @@ pub fn exit(e: &mut Engine) {
         let (_, _, left) = v.sim.axes();
         let mut p = v.sim.com + DVec3::new(left.x, 0.0, left.z).normalize_or(DVec3::X) * 1.8;
         let b = v.body;
-        p.y = e.ground_on(b, p.x, p.z) as f64 + 0.05;
+        p.y = site_ground(e, b)(p.x, p.z) + 0.05;
         let site = e.sites[b];
         let pb = site.to_body(p);
         e.player.pos = pb;

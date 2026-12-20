@@ -12,12 +12,13 @@
 //! - `editor`: the agent tools of the vehicle editor and the hooks world.rs calls
 //! - `levels`: simulation levels (full soft body, rigid, light, abstract), their policy, and stepping all
 //!   vehicles together; `collide`: vehicle-to-vehicle collisions; `procedural`: built-in traffic cars;
-//!   `fleet`: the levels' tools and the Rust API a traffic AI drives
+//!   `fleet`: the levels' tools and the Rust API a traffic AI drives; `decks`: the drawn road surfaces cars drive on
 
 pub mod assemble;
 pub mod collide;
 pub mod dae;
 pub mod dash;
+pub mod decks;
 pub mod def;
 pub mod drivetrain;
 pub mod editor;
