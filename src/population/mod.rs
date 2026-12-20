@@ -60,6 +60,8 @@ impl Default for PopSettings {
 pub struct Body {
     pub entity: u32,
     pub tier: Tier,
+    /// when they first came within a few metres of where they are going (crowds at doors)
+    pub close_since: Option<f64>,
 }
 
 #[derive(Default)]
@@ -689,7 +691,7 @@ fn spawn_body(e: &mut Engine, id: u32, tier: Tier, now: f64) {
         ..Default::default()
     };
     let eid = e.spawn_entity(ent);
-    e.population.bodies.insert(id, Body { entity: eid, tier: Tier::Near });
+    e.population.bodies.insert(id, Body { entity: eid, tier: Tier::Near, close_since: None });
     let _ = foot;
     if tier == Tier::Full {
         set_tier(e, id, Tier::Full, now);
@@ -784,10 +786,15 @@ fn sync_bodies_in(e: &mut Engine, now: f64) {
             t.from = here;
             t.start = now;
             t.arrive = now + (left / speed / 3600.0) as f64;
-            let arrived = left < 1.5 || (b.tier == Tier::Full && agent_done == Some(true) && left < 25.0);
+            // a crowd at a door: close enough, and no point jostling for long
+            let close_since = if left < 12.0 { Some(b.close_since.unwrap_or(now)) } else { None };
+            let arrived = left < 3.0 || (b.tier == Tier::Full && agent_done == Some(true) && left < 25.0) || close_since.is_some_and(|c| now - c > 0.02);
             if arrived || (b.tier == Tier::Full && agent_done == Some(true)) {
                 // arrived (or the path failed: they find their own way in)
                 sim::finish_trip(r, &e.population.places);
+            }
+            if let Some(bb) = e.population.bodies.get_mut(&id) {
+                bb.close_since = if arrived { None } else { close_since };
             }
         }
     }

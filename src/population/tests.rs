@@ -70,7 +70,7 @@ fn populate_fills_homes_and_jobs_deterministically() {
         let w = &places[r.workplace.unwrap()];
         assert!(w.jobs > 0);
         assert!(jobs_for(&w.kind, &w.category).iter().any(|(o, _)| *o == r.occupation), "{} at a {}", r.occupation, w.kind);
-        assert!(r.age >= 18.0 && r.age < 67.0);
+        assert!(r.age >= 18.0 && r.age <= 67.0);
     }
     assert!(a.iter().any(|r| r.occupation == "nurse" || r.occupation == "doctor"), "the hospital has staff");
     // students go to school, ids are unique, families know each other

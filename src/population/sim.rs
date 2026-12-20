@@ -190,8 +190,10 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
     let home = r.home;
     // sleep
     {
-        let s = if night { 6.0 } else { 0.0 } + (1.0 - n.energy).powi(2) * 4.0;
-        options.push((s, Activity::Sleep, home, hours_until(hour, wake).max(0.5), "tired / night".into()));
+        // at night: to bed until morning; in the day only the exhausted nap, for an hour or so
+        let s = if night { 6.0 } else { 0.0 } + (0.4 - n.energy).max(0.0) * 10.0;
+        let how_long = if night { hours_until(hour, wake).max(0.5) } else { 1.0 + (0.4 - n.energy).max(0.0) * 3.0 };
+        options.push((s, Activity::Sleep, home, how_long, if night { "bedtime".into() } else { "exhausted, a nap".into() }));
     }
     // work or school
     if let Some(w) = r.workplace {

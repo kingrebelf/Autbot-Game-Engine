@@ -284,10 +284,36 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
             }
         }
     }
-    // shuffle seats deterministically
-    for i in (1..seats.len()).rev() {
-        let j = rng.below(i + 1);
-        seats.swap(i, j);
+    // every workplace gets its share of the workers there are: order seats by how far down their own
+    // building's list they are (a hospital's first nurse before a mall's hundredth shop assistant)
+    let mut keyed: Vec<(f32, usize)> = vec![];
+    {
+        let mut k_in: std::collections::HashMap<usize, (usize, u32)> = std::collections::HashMap::new();
+        for (i, s) in seats.iter().enumerate() {
+            let e = k_in.entry(s.0).or_insert((0, places[s.0].jobs.max(1)));
+            keyed.push(((e.0 as f32 + rng.f()) / e.1 as f32, i));
+            e.0 += 1;
+        }
+    }
+    // within a building, mix the trades so its first seats are not all one occupation
+    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut seats: Vec<(usize, &'static str, [f32; 2], bool)> = keyed.into_iter().map(|(_, i)| seats[i]).collect();
+    {
+        // interleave each building's trades (they were laid out trade by trade)
+        let mut by_place: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        for (i, s) in seats.iter().enumerate() {
+            by_place.entry(s.0).or_default().push(i);
+        }
+        for idxs in by_place.values() {
+            let mut list: Vec<(usize, &'static str, [f32; 2], bool)> = idxs.iter().map(|&i| seats[i]).collect();
+            for i in (1..list.len()).rev() {
+                let j = rng.below(i + 1);
+                list.swap(i, j);
+            }
+            for (k, &i) in idxs.iter().enumerate() {
+                seats[i] = list[k];
+            }
+        }
     }
     let mut workers: Vec<usize> = (0..people.len()).filter(|&i| people[i].occupation == "unemployed").collect();
     for i in (1..workers.len()).rev() {
