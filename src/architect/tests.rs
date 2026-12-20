@@ -126,7 +126,7 @@ fn stairs_meet_the_code() {
 
 fn check_settlement(g: &dyn Ground, p: &Profile, seed: u64, pop: Option<u32>) -> Result<(usize, usize), String> {
     let rs = lib().resolve(p)?;
-    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false });
+    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, district: String::new() });
     let cache = terrain::HeightCache::new(g, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
     let rep = validate::settlement(&plan, &rs, &cache);
     if !rep.errors.is_empty() {
@@ -272,4 +272,156 @@ fn probe_housing() {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ cities, jobs and distance tiers
+
+/// Land sloping gently down to a sea east of x = 1500.
+struct Coast;
+impl Ground for Coast {
+    fn height(&self, x: f32, _z: f32) -> f32 {
+        70.0 - x * 0.02
+    }
+    fn water_level(&self) -> f32 {
+        40.0
+    }
+}
+
+#[test]
+fn district_layout_has_no_overlaps() {
+    let items: Vec<(String, f32, bool)> = vec![
+        ("core".into(), 450.0, false),
+        ("inner".into(), 500.0, false),
+        ("inner".into(), 420.0, false),
+        ("water".into(), 300.0, true),
+        ("outer".into(), 350.0, false),
+        ("inner".into(), 380.0, false),
+        ("edge".into(), 600.0, false),
+        ("edge".into(), 1200.0, false),
+    ];
+    for g in [&Flat { h: 60.0, water: 40.0 } as &dyn Ground, &Coast as &dyn Ground] {
+        let c = city::layout(g, Vec2::ZERO, &items, 3);
+        let again = city::layout(g, Vec2::ZERO, &items, 3);
+        assert_eq!(c, again, "layout is deterministic");
+        for i in 0..items.len() {
+            for j in i + 1..items.len() {
+                let d = c[i].distance(c[j]);
+                assert!(d + 0.01 >= items[i].1 + items[j].1 + city::DISTRICT_GAP_M, "districts {i} and {j} overlap: {d} < {} + {}", items[i].1, items[j].1);
+            }
+        }
+        // edge districts lie outside everything placed before them
+        let core_extent = c[0].length() + items[0].1;
+        assert!(c[6].length() > core_extent, "edge district inside the core");
+    }
+}
+
+#[test]
+fn jobs_estimates() {
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "city")).unwrap();
+    assert_eq!(rs.jobs.estimate("suburban_house", "residential", "residential", 300.0), 0);
+    let office = rs.jobs.estimate("office_block", "commercial", "business", 6000.0);
+    assert!(office >= 200, "office of 6000 m2 has {office} jobs");
+    assert!(rs.jobs.estimate("warehouse", "industrial", "storage", 3000.0) > 0);
+    assert_eq!(rs.jobs.estimate("city_park", "leisure", "none", 9000.0), 6);
+    // a plain settlement: no district, homes without jobs, workplaces with them
+    let plan = generate(&Flat { h: 60.0, water: 40.0 }, &rs, &Options { population: Some(20000), seed: 2, ..Default::default() });
+    assert!(plan.buildings.iter().all(|b| b.district.is_empty()));
+    assert!(plan.buildings.iter().filter(|b| b.category == "residential").all(|b| b.jobs == 0));
+    assert!(plan.buildings.iter().any(|b| b.jobs > 0), "a town of 20000 has workplaces");
+}
+
+#[test]
+fn city_has_every_district_kind() {
+    let reqs = city::requests(&Value::Null, true).unwrap();
+    let kinds: Vec<&str> = reqs.iter().map(|r| r.kind.as_str()).collect();
+    for k in city::kinds() {
+        assert!(kinds.contains(&k.as_str()), "default city lacks {k}");
+    }
+    let base = profile("modern", "north_america", "middle", "city");
+    let t = std::time::Instant::now();
+    let plan = city::plan_city(&Coast, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.5, max_buildings: 1500, essentials_only: true }).unwrap();
+    eprintln!("city planned in {:.1} s", t.elapsed().as_secs_f32());
+    assert_eq!(plan.districts.len(), reqs.len());
+    // every requested kind appears, with buildings, named on each of its sites
+    for k in city::kinds() {
+        let ds: Vec<&city::District> = plan.districts.iter().filter(|d| d.kind == k).collect();
+        assert!(!ds.is_empty(), "no {k} district");
+        for d in ds {
+            eprintln!("{} ({}): {} buildings, {} jobs, {} households, {:?}", d.name, d.kind, d.plan.buildings.len(), d.plan.buildings.iter().map(|b| b.jobs).sum::<u32>(), d.plan.housed_households, city::district_summary(d)["buildings_by_type"]);
+            eprintln!("   households {} radius {} notes {:?}", d.plan.households, d.plan.radius_m, d.plan.notes);
+            assert!(!d.plan.buildings.is_empty(), "{} has no buildings", d.name);
+            assert!(d.plan.buildings.iter().all(|b| b.district == d.name), "{}: sites carry the district name", d.name);
+        }
+    }
+    // workplaces have jobs, homes have households, pure homes have no jobs
+    let all: Vec<&settlement::Site> = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).collect();
+    for b in &all {
+        if b.category != "residential" {
+            assert!(b.jobs > 0 || matches!(b.building.as_str(), "stone_circle" | "barrow"), "{} has no jobs", b.building);
+        } else {
+            assert_eq!(b.jobs, 0, "home {} has jobs", b.building);
+        }
+    }
+    assert!(all.iter().any(|b| b.households > 0 && b.category == "residential"));
+    assert!(all.iter().filter(|b| b.category == "residential").all(|b| b.households > 0), "every home houses a household");
+    // each district's identity shows in its buildings
+    let has = |kind: &str, types: &[&str]| plan.districts.iter().filter(|d| d.kind == kind).any(|d| d.plan.buildings.iter().any(|b| types.contains(&b.building.as_str())));
+    assert!(has("downtown", &["office_tower", "office_block", "skyscraper"]), "downtown without offices");
+    assert!(has("industrial", &["warehouse", "factory", "rail_yard", "data_center"]), "industrial without warehouses or factories");
+    assert!(has("shopping", &["shop_house", "supermarket", "shopping_mall"]), "shopping without shops");
+    assert!(has("parks", &["city_park", "sports_ground"]), "parks without parks");
+    assert!(has("construction", &["construction_site"]), "no construction sites");
+    assert!(has("airport", &["hangar", "airport_terminal", "regional_airport"]), "airport without hangars or terminal");
+    // no building overlaps another, across districts
+    let obbs: Vec<(usize, geom::Obb)> = plan.districts.iter().enumerate().flat_map(|(i, d)| d.plan.buildings.iter().map(move |b| (i, b.obb))).collect();
+    for (a, (da, oa)) in obbs.iter().enumerate() {
+        for (db, ob) in obbs.iter().skip(a + 1) {
+            if da != db {
+                assert!(!oa.overlaps(ob), "buildings of districts {da} and {db} overlap");
+            }
+        }
+    }
+    let n: usize = all.len() + plan.districts.iter().map(|d| d.plan.features.len()).sum::<usize>();
+    eprintln!("city: {} districts, {} buildings, {} buildings+features, {} arterials", plan.districts.len(), all.len(), n, plan.arterials.len());
+    assert!(!plan.arterials.is_empty());
+}
+
+#[test]
+fn older_eras_get_fitting_districts() {
+    let base = profile("medieval", "western_europe", "middle", "city");
+    let reqs = city::requests(&json!({"districts": ["downtown", "industrial", "airport"]}), false).unwrap();
+    let (rs, _) = city::district_rules(&base, &reqs[0]).unwrap().unwrap();
+    assert!(!rs.district.workplaces.contains_key("office_tower"), "medieval downtown has no office towers");
+    assert!(rs.district.workplaces.contains_key("guildhall"));
+    assert!(city::district_rules(&base, &reqs[2]).unwrap().is_none(), "no airport in the middle ages");
+    assert!(city::requests(&json!({"districts": [{"kind": "dowtown"}]}), false).unwrap_err().contains("downtown"));
+}
+
+#[test]
+fn distance_tiers_pick_the_right_representation() {
+    let s = lod::LodSettings::default();
+    assert_eq!(lod::tier_for(3.0, &s), lod::Tier::Inside);
+    assert_eq!(lod::tier_for(60.0, &s), lod::Tier::Near);
+    assert_eq!(lod::tier_for(300.0, &s), lod::Tier::Facade);
+    assert_eq!(lod::tier_for(1500.0, &s), lod::Tier::Exterior);
+    assert_eq!(lod::tier_for(5000.0, &s), lod::Tier::Cluster);
+    let custom = lod::LodSettings { near_m: 50.0, facade_m: 200.0, cluster_m: 800.0, ..Default::default() };
+    assert_eq!(lod::tier_for(60.0, &custom), lod::Tier::Facade);
+    assert_eq!(lod::tier_for(900.0, &custom), lod::Tier::Cluster);
+}
+
+#[test]
+fn interior_stream_budget_is_respected() {
+    let s = lod::LodSettings { max_interiors: 3, ..Default::default() };
+    let cands: Vec<(u32, f32)> = vec![(1, 90.0), (2, 10.0), (3, 150.0), (4, 40.0), (5, 70.0), (6, 99.0)];
+    let picked = lod::pick_interiors(&cands, &s);
+    assert_eq!(picked, vec![2, 4, 5], "the three nearest within near_m");
+    let none = lod::pick_interiors(&cands, &lod::LodSettings { max_interiors: 0, ..Default::default() });
+    assert!(none.is_empty());
+    let far: Vec<(u32, f32)> = vec![(1, 120.0), (2, 400.0)];
+    assert!(lod::pick_interiors(&far, &s).is_empty(), "nothing beyond near_m");
+    // the merged proxy is one box per building
+    let boxes = vec![(glam::Vec3::new(0.0, 5.0, 0.0), glam::Vec3::new(10.0, 10.0, 8.0), 30.0, [0.5; 3]); 4];
+    let m = lod::proxy_mesh(glam::Vec3::ZERO, &boxes);
+    assert!(m.vertices.len() >= 4 * 20 && !m.indices.is_empty());
 }

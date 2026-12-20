@@ -2,6 +2,7 @@
 
 mod raytrace;
 mod pbr;
+mod texcodec;
 mod agent;
 mod uikit;
 mod arches;
@@ -24,6 +25,8 @@ mod perf;
 mod physics;
 mod player;
 mod postfx;
+mod denoise;
+mod dlss;
 mod biomes;
 mod procgen;
 mod shape;
@@ -469,7 +472,9 @@ fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Instance) -> Re
 }
 
 fn new_instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+    let desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    // (with the `dlss` feature, on Vulkan: an instance carrying the extensions DLSS needs)
+    dlss::new_instance(&desc).unwrap_or_else(|| wgpu::Instance::new(desc))
 }
 
 struct Boot {
@@ -615,6 +620,7 @@ fn run_shot(o: Opts) -> Result<(), String> {
     if crate::pbr::supported() {
         let (n, on_gpu, bytes, largest) = crate::pbr::lib().report();
         println!("textures: {n} registered, {on_gpu} on the GPU, {} MB, largest {largest} px", bytes >> 20);
+        println!("texture streaming: {:?}", crate::pbr::lib().stream_stats());
     }
     if let Some(parent) = std::path::Path::new(&o.out).parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;

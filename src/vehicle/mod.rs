@@ -5,14 +5,21 @@
 //! - `assemble`: parts, slots and a `.pc` configuration into a `VehicleDef`
 //! - `wheels`: hubs and air-filled tyres from `pressureWheels`
 //! - `repair`: stand-ins for stock parts a mod relies on but does not ship
+//! - `levels`: simulation levels (full soft body, rigid, light, abstract), their policy, and stepping all
+//!   vehicles together; `collide`: vehicle-to-vehicle collisions; `procedural`: built-in traffic cars;
+//!   `fleet`: the levels' tools and the Rust API a traffic AI drives
 
 pub mod assemble;
+pub mod collide;
 pub mod dae;
 pub mod def;
 pub mod drivetrain;
+pub mod fleet;
 pub mod flex;
 pub mod jbeam;
+pub mod levels;
 pub mod materials;
+pub mod procedural;
 pub mod repair;
 pub mod sim;
 pub mod vfs;

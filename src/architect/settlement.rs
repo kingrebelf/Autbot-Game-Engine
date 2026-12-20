@@ -84,6 +84,11 @@ pub struct Site {
     pub roof_material: String,
     pub era: String,
     pub region: String,
+    /// The city district this building belongs to ("" in a plain settlement).
+    pub district: String,
+    /// Workplace capacity: jobs the building offers (0 for homes). Estimated from its occupancy and floor area
+    /// with the rules' `jobs` table.
+    pub jobs: u32,
     #[serde(skip)]
     pub obb: Obb,
 }
@@ -149,11 +154,13 @@ pub struct Options {
     pub max_buildings: usize,
     /// Leave out fields and street furniture (faster, fewer entities).
     pub essentials_only: bool,
+    /// District name written on every building (city districts; "" for a plain settlement).
+    pub district: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false }
+        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false, district: String::new() }
     }
 }
 
@@ -210,6 +217,10 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     let households = (pop as f32 / rs.population.household_size.max(1.0)).ceil().max(1.0) as u32;
     let area_ha = pop as f32 / rs.population.density_per_ha.max(1.0);
     let mut radius = (area_ha * 10_000.0 / std::f32::consts::PI).sqrt().clamp(25.0, 9000.0);
+    // a district's workplaces need ground beside the homes
+    if !rs.district.workplaces.is_empty() {
+        radius /= (1.0 - rs.district.workplace_share.clamp(0.0, 0.95)).sqrt();
+    }
     let mut notes = vec![];
     // a big city is planned as its core when it would need more buildings than allowed
     let mean_hh = {
@@ -230,6 +241,9 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         }
         if n > 0.0 { (s / n).max(1.0) } else { 1.0 }
     };
+    // a district with workplaces needs plots for them too: count them as plots that house nobody
+    let wshare = if rs.district.workplaces.is_empty() { 0.0 } else { rs.district.workplace_share.clamp(0.0, 0.95) };
+    let mean_hh = mean_hh * (1.0 - wshare);
     let need_buildings = households as f32 / mean_hh;
     let all_households = households;
     let mut households = households;
@@ -369,6 +383,9 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         gn.plan.notes.push(format!("Removed {} building(s) and {} road(s) that broke a rule while planning.", nb, bad_roads.len()));
     }
     gn.plan.housed_households = gn.plan.buildings.iter().map(|b| b.households).sum();
+    for b in gn.plan.buildings.iter_mut() {
+        b.district = opt.district.clone();
+    }
     // the same note many times over reads as one note with a count
     let mut seen: Vec<(String, usize)> = vec![];
     for n in std::mem::take(&mut gn.plan.notes) {
@@ -1172,6 +1189,8 @@ impl Gen<'_> {
             roof_material,
             era: self.rs.era.clone(),
             region: self.rs.region.clone(),
+            district: String::new(),
+            jobs: self.rs.jobs.estimate(key, &bt.category, &bt.occupancy, o.area() * floors.max(1) as f32),
             obb: o,
         })
     }
@@ -1734,7 +1753,11 @@ impl Gen<'_> {
     fn housing(&mut self, households: u32) -> i64 {
         let tiers: Vec<String> = super::TIERS.iter().rev().map(|s| s.to_string()).collect();
         let mut left = households as i64;
-        let total_plots = self.plan.plots.len();
+        if self.plan.plots.is_empty() {
+            return households as i64;
+        }
+        self.workplaces();
+        let total_plots = if self.rs.district.workplaces.is_empty() { self.plan.plots.len() } else { self.plan.plots.iter().filter(|p| !p.used).count() };
         if total_plots == 0 {
             return households as i64;
         }
@@ -1791,26 +1814,10 @@ impl Gen<'_> {
                     continue;
                 }
                 // rich households take neighbouring plots too, and so do blocks of flats
-                let mut o = self.plan.plots[pid].obb;
                 let Some(first) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
                 let joined = self.rs.buildings.get(&first).map(|bt| plots_for(self.rs, bt)).unwrap_or(1);
                 let take = (tr.plot_scale.round().max(1.0) as usize).max(joined);
-                let mut taken = vec![pid];
-                if take > 1 {
-                    let (road, side, seq) = (self.plan.plots[pid].road, self.plan.plots[pid].side, self.plan.plots[pid].seq);
-                    for k in 1..take {
-                        if let Some(q) = self.plan.plots.iter().find(|q| !q.used && q.road == road && q.side == side && q.seq == seq + k) {
-                            let a = o.to_local(q.obb.c);
-                            if a.y.abs() < 1.0 {
-                                let lo = (-o.half.x).min(a.x - q.obb.half.x);
-                                let hi = o.half.x.max(a.x + q.obb.half.x);
-                                let nc = o.to_world(Vec2::new((lo + hi) * 0.5, 0.0));
-                                o = Obb { c: nc, half: Vec2::new((hi - lo) * 0.5, o.half.y.max(q.obb.half.y)), angle: o.angle };
-                                taken.push(q.id);
-                            }
-                        }
-                    }
-                }
+                let (o, taken) = self.join_plots(pid, take);
                 if let Some(site) = self.try_house(&items, Some(first), o, t, pid, &tr, &l) {
                     hh_left -= site.households as i64;
                     left -= site.households as i64;
@@ -1887,6 +1894,95 @@ impl Gen<'_> {
     /// A home of the tier's mix on a plot: the type the dice pick first, then the others from
     /// smallest up, and last with a smaller back yard and fuller plot (as crowded towns build).
     #[allow(clippy::too_many_arguments)]
+    /// A plot and up to `take - 1` free neighbours along the same side of its street, as one lot.
+    fn join_plots(&self, pid: usize, take: usize) -> (Obb, Vec<usize>) {
+        let mut o = self.plan.plots[pid].obb;
+        let mut taken = vec![pid];
+        if take > 1 {
+            let (road, side, seq) = (self.plan.plots[pid].road, self.plan.plots[pid].side, self.plan.plots[pid].seq);
+            for k in 1..take {
+                if let Some(q) = self.plan.plots.iter().find(|q| !q.used && q.road == road && q.side == side && q.seq == seq + k) {
+                    let a = o.to_local(q.obb.c);
+                    if a.y.abs() < 1.0 {
+                        let lo = (-o.half.x).min(a.x - q.obb.half.x);
+                        let hi = o.half.x.max(a.x + q.obb.half.x);
+                        let nc = o.to_world(Vec2::new((lo + hi) * 0.5, 0.0));
+                        o = Obb { c: nc, half: Vec2::new((hi - lo) * 0.5, o.half.y.max(q.obb.half.y)), angle: o.angle };
+                        taken.push(q.id);
+                    }
+                }
+            }
+        }
+        (o, taken)
+    }
+
+    /// City districts: workplaces (offices, shops, warehouses, hangars...) take their share of the plots before
+    /// the homes, the plots they like best first. Their buildings house nobody (a shop house keeps its flat).
+    fn workplaces(&mut self) {
+        let d = self.rs.district.clone();
+        let items: Vec<(String, f32)> = d.workplaces.iter().filter(|(k, w)| **w > 0.0 && self.rs.buildings.contains_key(*k)).map(|(k, w)| (k.clone(), *w)).collect();
+        if items.is_empty() || d.workplace_share <= 0.0 {
+            return;
+        }
+        let tier = if d.tier.is_empty() { self.rs.wealth.clone() } else { d.tier.clone() };
+        let tr = self.rs.tiers.get(&tier).cloned().unwrap_or_default();
+        let l = self.rs.layout.clone();
+        let free: Vec<usize> = self.plan.plots.iter().filter(|p| !p.used).map(|p| p.id).collect();
+        let mut budget = (free.len() as f32 * d.workplace_share.clamp(0.0, 0.95)).round() as i64;
+        let mut ranked: Vec<(f32, usize)> = free
+            .iter()
+            .map(|&pid| {
+                let p = &self.plan.plots[pid];
+                let s: f32 = d.prefers.iter().map(|(k, w)| w * p.score.get(k).copied().unwrap_or(0.0)).sum();
+                (s, pid)
+            })
+            .collect();
+        for r in ranked.iter_mut() {
+            r.0 += self.rng.f() * 0.25;
+        }
+        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        let mut placed = 0u32;
+        for (_, pid) in ranked {
+            if budget <= 0 {
+                break;
+            }
+            if self.plan.plots[pid].used {
+                continue;
+            }
+            if d.max_workplaces > 0 && placed >= d.max_workplaces {
+                break;
+            }
+            // the kind drawn, else one more draw: falling back to whatever fits would fill a district with its
+            // smallest workplace (a petrol station on every plot)
+            let mut got = None;
+            for _ in 0..2 {
+                let Some(first) = self.rng.weighted(&items).map(|s| s.to_string()) else { break };
+                let take = self.rs.buildings.get(&first).map(|bt| plots_for(self.rs, bt)).unwrap_or(1);
+                let (o, taken) = self.join_plots(pid, take);
+                let w = items.iter().find(|(k, _)| *k == first).map(|x| x.1).unwrap_or(1.0);
+                if let Some(site) = self.try_house(&[(first.clone(), w)], Some(first), o, &tier, pid, &tr, &l) {
+                    got = Some((site, taken));
+                    break;
+                }
+            }
+            if let Some((mut site, taken)) = got {
+                placed += 1;
+                if site.category != "residential" && site.building != "shop_house" {
+                    site.households = 0;
+                    if let Some(bt) = self.rs.buildings.get(&site.building) {
+                        site.occupants = if bt.m2_per_occupant > 0.0 { (site.size[0] * site.size[1] * site.floors as f32 / bt.m2_per_occupant) as u32 } else { 0 };
+                    }
+                }
+                budget -= taken.len() as i64;
+                for q in &taken {
+                    self.plan.plots[*q].used = true;
+                    self.plan.plots[*q].tier = tier.clone();
+                }
+                self.plan.buildings.push(site);
+            }
+        }
+    }
+
     fn try_house(&mut self, items: &[(String, f32)], first: Option<String>, o: Obb, tier: &str, pid: usize, tr: &super::rules::TierRules, l: &super::rules::LayoutRules) -> Option<Site> {
         let first = match first {
             Some(f) => f,

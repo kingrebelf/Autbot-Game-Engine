@@ -800,7 +800,10 @@
    "label": "Town house on a burgage plot",
    "category": "residential",
    "plan": "row",
-   "area_m2": [55, 110],
+   "area_m2": [
+    55,
+    110
+   ],
    "aspect": [
     0.4,
     0.6
@@ -1179,7 +1182,10 @@
    "label": "Monastery",
    "category": "religious",
    "plan": "courtyard",
-   "area_m2": [1600, 5000],
+   "area_m2": [
+    1600,
+    5000
+   ],
    "aspect": [
     0.8,
     1.0
@@ -1450,7 +1456,10 @@
    "plan": "single",
    "form": "windmill",
    "footprint": "round",
-   "area_m2": [70, 130],
+   "area_m2": [
+    70,
+    130
+   ],
    "aspect": [
     1,
     1
@@ -4653,7 +4662,10 @@
    "category": "transport",
    "plan": "corridor",
    "form": "airfield",
-   "area_m2": [500, 1200],
+   "area_m2": [
+    500,
+    1200
+   ],
    "aspect": [
     0.5,
     0.8
@@ -5565,6 +5577,400 @@
      "scale": 2
     }
    ]
+  },
+  "office_tower": {
+   "label": "Office tower",
+   "category": "commercial",
+   "plan": "corridor",
+   "form": "tower_block",
+   "area_m2": [
+    900,
+    2200
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    14,
+    40
+   ],
+   "floor_height_m": 3.9,
+   "occupancy": "business",
+   "m2_per_occupant": 9.3,
+   "roof": "flat",
+   "wall_material": "glass",
+   "color": [
+    0.55,
+    0.64,
+    0.72
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "open_office",
+     "floor": "upper",
+     "scale": 2
+    },
+    {
+     "room": "meeting",
+     "floor": "every"
+    },
+    {
+     "room": "office",
+     "count": 2,
+     "floor": "every"
+    }
+   ],
+   "description": "A downtown glass tower of offices."
+  },
+  "hangar": {
+   "label": "Aircraft hangar",
+   "category": "transport",
+   "plan": "hall",
+   "area_m2": [
+    1800,
+    5000
+   ],
+   "aspect": [
+    0.6,
+    0.9
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 14.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 50,
+   "roof": "curved",
+   "wall_material": "metal",
+   "color": [
+    0.7,
+    0.72,
+    0.74
+   ],
+   "program": [
+    {
+     "room": "hangar",
+     "scale": 4
+    },
+    {
+     "room": "office",
+     "count": 2
+    },
+    {
+     "room": "workshop"
+    }
+   ],
+   "description": "A big metal shed for aircraft beside the apron."
+  },
+  "airport_terminal": {
+   "label": "Airport terminal",
+   "category": "transport",
+   "plan": "corridor",
+   "area_m2": [
+    4000,
+    12000
+   ],
+   "aspect": [
+    0.3,
+    0.5
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "flat",
+   "wall_material": "glass",
+   "color": [
+    0.82,
+    0.86,
+    0.9
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 4
+    },
+    {
+     "room": "waiting",
+     "count": 3,
+     "scale": 2
+    },
+    {
+     "room": "shop",
+     "count": 3
+    },
+    {
+     "room": "office",
+     "count": 4
+    },
+    {
+     "room": "dining_hall"
+    }
+   ],
+   "description": "Check-in halls, gates and shops."
+  },
+  "marina": {
+   "label": "Marina",
+   "category": "leisure",
+   "plan": "corridor",
+   "form": "marina",
+   "area_m2": [
+    600,
+    1800
+   ],
+   "aspect": [
+    0.5,
+    0.9
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 3.5,
+   "occupancy": "business",
+   "m2_per_occupant": 9.3,
+   "roof": "gable",
+   "wall_material": "timber",
+   "color": [
+    0.9,
+    0.9,
+    0.88
+   ],
+   "program": [
+    {
+     "room": "office",
+     "count": 2
+    },
+    {
+     "room": "shop"
+    },
+    {
+     "room": "washroom"
+    }
+   ],
+   "description": "A harbour office and chandlery with pontoons and moored boats on the water in front."
+  },
+  "boathouse": {
+   "label": "Boathouse",
+   "category": "industrial",
+   "plan": "hall",
+   "area_m2": [
+    200,
+    600
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 30,
+   "roof": "gable",
+   "wall_material": "timber",
+   "color": [
+    0.55,
+    0.45,
+    0.35
+   ],
+   "program": [
+    {
+     "room": "workshop",
+     "scale": 2
+    },
+    {
+     "room": "storage"
+    }
+   ]
+  },
+  "construction_site": {
+   "label": "Construction site",
+   "category": "industrial",
+   "plan": "corridor",
+   "form": "construction_site",
+   "area_m2": [
+    600,
+    3000
+   ],
+   "aspect": [
+    0.5,
+    1.0
+   ],
+   "floors": [
+    3,
+    12
+   ],
+   "floor_height_m": 3.5,
+   "occupancy": "factory",
+   "m2_per_occupant": 30,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.72,
+    0.7,
+    0.66
+   ],
+   "program": [
+    {
+     "room": "office"
+    },
+    {
+     "room": "storage"
+    }
+   ],
+   "description": "A fenced lot with a tower crane, a half-built frame in scaffolding and site cabins."
+  },
+  "rail_yard": {
+   "label": "Rail yard",
+   "category": "industrial",
+   "plan": "hall",
+   "form": "rail_yard",
+   "area_m2": [
+    3000,
+    9000
+   ],
+   "aspect": [
+    0.2,
+    0.35
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 100,
+   "roof": "flat",
+   "wall_material": "brick",
+   "color": [
+    0.45,
+    0.4,
+    0.36
+   ],
+   "program": [
+    {
+     "room": "office"
+    },
+    {
+     "room": "workshop"
+    }
+   ],
+   "description": "Sidings of track with wagons and a signal box."
+  },
+  "city_park": {
+   "label": "Park",
+   "category": "leisure",
+   "plan": "single",
+   "form": "park",
+   "area_m2": [
+    3000,
+    12000
+   ],
+   "aspect": [
+    0.6,
+    1.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "timber",
+   "color": [
+    0.36,
+    0.55,
+    0.3
+   ],
+   "program": [
+    {
+     "room": "storage"
+    }
+   ],
+   "description": "Lawns, trees, paths, a pond and benches."
+  },
+  "sports_ground": {
+   "label": "Sports ground",
+   "category": "leisure",
+   "plan": "single",
+   "form": "pitch",
+   "area_m2": [
+    5000,
+    9000
+   ],
+   "aspect": [
+    0.55,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 3.0,
+   "occupancy": "none",
+   "roof": "flat",
+   "wall_material": "timber",
+   "color": [
+    0.3,
+    0.55,
+    0.28
+   ],
+   "program": [
+    {
+     "room": "changing"
+    }
+   ],
+   "description": "A marked pitch with goals and a small stand."
+  },
+  "barn": {
+   "label": "Barn",
+   "category": "agricultural",
+   "plan": "hall",
+   "area_m2": [
+    200,
+    800
+   ],
+   "aspect": [
+    0.4,
+    0.7
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 6.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 50,
+   "roof": "gable",
+   "wall_material": "timber",
+   "color": [
+    0.55,
+    0.22,
+    0.18
+   ],
+   "program": [
+    {
+     "room": "storage",
+     "scale": 3
+    },
+    {
+     "room": "stable"
+    }
+   ],
+   "description": "A farm barn for hay, machinery and animals."
   }
  },
  "rooms": {

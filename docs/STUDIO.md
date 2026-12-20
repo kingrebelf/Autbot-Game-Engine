@@ -5,10 +5,29 @@ Autbot Studio is the visual editor built into the engine window. Press **F1** wh
 you edit the real world in real time, with its lighting, weather and streaming. F1 again (or **Close**) goes back
 to playing, and the camera returns to where the player was.
 
-![Autbot Studio over a village scene](images/studio.png)
+![Autbot Studio, real screenshot: a table selected, the move gizmo, scene tree, inspector, top view and assets](images/studio_real_select.jpg)
 
-*The picture is rendered by `preview_studio` (see below): the real panels and overlays over a still of the engine,
-with a made-up scene in the panels.*
+![The Validation tab after "Validate around camera": one floating cube](images/studio_real_validation.jpg)
+
+![Dragging the move gizmo along X: the arrow turns yellow and the child cup follows the table](images/studio_real_gizmo_drag.jpg)
+
+*Real captures of the engine window at 1920x1080 on an RTX 4090 (Windows 11, Vulkan), main at 3acd6ec, 40-45 fps
+with the Studio open. The older preview picture rendered by `preview_studio` (see below), with sample data in the
+panels, is still at [images/studio.png](images/studio.png).*
+
+### Smoke test of this build (2026-12-20)
+
+Run over the agent API (`POST /rpc`) against the window above:
+
+| Check | Result |
+| --- | --- |
+| `describe_engine` | 213 tools in 31 categories |
+| `place_on_surface` a cup `on` the table | rests on the table top, 9 of 9 contact points |
+| `validate_world` | floating cube flagged (`floating`, 1.59-2.68 m); the table was also flagged `tilted` and `unsupported` while it stood on a 25 degree slope, and passed once the ground was flattened |
+| `undo` / `redo` | the last spawn removed and restored (3 -> 2 -> 3 entities); a gizmo drag undone back to its start |
+| `set_parent` + `hierarchy` | cup under table; the cup follows when the table is dragged |
+| Studio from the API | `studio {open, select, frame}`, `top_view`, `bounds` all applied |
+| Mouse | Validation tab, "Validate around camera" and the X arrow drag work with a real mouse |
 
 **Every edit the Studio makes is an agent tool call.** Moving an entity, renaming it, painting terrain, dropping a
 model: each goes through the same tool registry (`src/tools.rs`) by name, exactly as an AI agent would call it. So
@@ -153,7 +172,7 @@ The panels use egui 0.38 (pure Rust, builds on Windows, Linux and macOS, made fo
 are the Studio's own (`transform-gizmo-egui` needs an older egui). Overlays are drawn in 2D over the frame, so
 boxes and the grid show through objects in front of them.
 
-To render the screenshot above again (Linux, software Vulkan):
+To render the preview picture (`images/studio.png`) again (Linux, software Vulkan):
 
     VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json AUTBOT_STUDIO_PREVIEW=docs/images/studio.png \
       cargo test --release --bin autbot preview_studio -- --ignored
@@ -167,3 +186,6 @@ To render the screenshot above again (Linux, software Vulkan):
 - Overlays are not depth tested.
 - Entities on other bodies than the one in view are listed but not drawn or pickable.
 - glTF models not yet loaded by the renderer are boxed as 1 m cubes until they are.
+- Fixed after the 2026-12-20 real-window test: a `validate_world` run by an agent now fills the Validation tab
+  too; toasts say "1 issue"; the inspector follows a gizmo drag live; the stats HUD (F3) is hidden while the
+  Studio is open (the toolbar shows FPS) and comes back in play-in-editor.

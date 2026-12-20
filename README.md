@@ -25,7 +25,15 @@ browser you drag models from, a terrain brush, time and weather sliders, undo hi
 play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
 the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
 
-![Autbot Studio: scene tree, inspector, gizmo, asset browser and top view (a rendered preview of the panels over a village picture; the panel contents are sample data)](docs/images/studio.png)
+![Autbot Studio, real screenshot: a table selected with the move gizmo, the scene tree, the inspector, the top view and the asset browser](docs/images/studio_real_select.jpg)
+
+| The Validation tab flags the floating cube | Dragging the move gizmo (the cup is a child and follows) |
+| --- | --- |
+| ![Validation tab: "floater (3) floats 2.68 m above the terrain"](docs/images/studio_real_validation.jpg) | ![The table mid-drag along X with its gizmo arrow highlighted](docs/images/studio_real_gizmo_drag.jpg) |
+
+*Real captures of the engine window (1920x1080, RTX 4090, Windows 11, main at 3acd6ec): 40-45 fps with the Studio
+open on the default planet, High preset. The world was built over the agent API: a table, a cup placed on it with
+`place_on_surface`, a cube left floating 2 m up, `clear_area` and `edit_terrain flatten` to level the spot.*
 
 ### Undo, transactions and workspaces for many agents
 
@@ -222,7 +230,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 218 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 224 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
 - **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
@@ -238,8 +246,8 @@ Two things set it apart:
 | Wildlife | Insects, fish, birds, waterfowl, deer, herds of every biome and the wolves and big cats that hunt them, placed by rule and animated in the vertex shader with nothing simulated. Large animals notice you, freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
-| Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
-| Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Lighting | Physically based shading with textured materials, ray-traced sun shadows with a denoiser (soft cascaded shadows without ray tracing), ray-traced light-probe global illumination, up to 4,096 clustered local lights, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts, wet surfaces and reflecting puddles, see-through glass with refraction. |
+| Image | Temporal anti-aliasing and temporal upscaling (or NVIDIA DLSS), bloom, automatic exposure, AgX tone mapping. |
 | Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. With ray tracing on, their shadows follow every pose. |
 | Animation | glTF skeletons driven by JSON animation graphs: state machines with cross-fades, 1D and 2D blend spaces kept in phase, layers with bone masks, additive poses, root motion and events at clip times, authored by agents and scripts without recompiling. |
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
@@ -264,6 +272,60 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
 
 ![GPU-skinned characters and a fox casting ray-traced shadows in their walking pose](docs/images/gpu_skinning_rt_shadows.jpg)
+
+## Graphics: ray tracing, global illumination, textures, lights and weather
+
+On a GPU with hardware ray tracing (RTX, Radeon RX 6000 and newer, on Vulkan or DirectX 12) the engine traces
+its sun shadows and its bounce light, and every GPU gets the textured materials, thousands of lights, wet weather,
+see-through glass and temporal upscaling. Everything here has a setting (`describe_settings`) and turns off
+without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part works.
+
+![Ray-traced sun shadows (top) against the old shadow cascades (bottom)](docs/images/rendering/rt_shadows.jpg)
+
+- **Ray-traced shadows.** One shadow ray per pixel against the terrain, every tree and its leaf cut-outs, and
+  every entity, with soft edges that widen with distance from the caster like a real sun's. A denoiser
+  (accumulation over frames plus edge-aware filtering) halves the grain. GPUs without ray tracing get
+  percentage-closer soft shadows from the cascades instead. Settings `raytracing`, `rt_distance`, `rt_denoise`.
+- **Global illumination.** Light probes in three nested grids around the camera (2.5, 10 and 40 m apart) are
+  refreshed by tracing rays each frame, carrying two bounces of sun and sky light, so the forest floor under a
+  thick canopy is dim and green and a clearing lights the trunks around it. Settings `gi`, `gi_probes`, `gi_bounce`.
+
+![Bounce light: the old estimate (left) and traced light probes (right)](docs/images/rendering/gi_forest_floor.jpg)
+
+- **Textured PBR materials up to 8K.** glTF models and BeamNG vehicles bring their own colour, normal,
+  roughness, metal, occlusion and emissive maps, up to 8192 px. Textures are block-compressed (BC7 colour, BC5
+  normals, BC4 masks; DDS files go up as they are), cached on disk, and streamed a mip level at a time, the models
+  biggest on screen first, inside a memory budget. The sample Nissan Skyline drops from 159 MB of GPU memory to
+  29 MB and looks the same. Settings `texture_size`, `texture_budget`, `texture_compression`, `texture_streaming`.
+
+![A BeamNG car with its own textures](docs/images/rendering/pbr_car.jpg)
+
+- **Thousands of lights.** Street lamps, signs, torches, fires and explosions are sorted into 3,456 screen
+  clusters by a compute pass each frame, so up to 4,096 lights shade a frame (the presets use 512 to 4,096) and
+  each pixel only pays for the few that reach it. Settings `max_lights`, `clustered_lights`.
+
+![1,500 lights at night: the old 64-light limit (left) and clustered lighting (right)](docs/images/rendering/clustered_lights_before_after.jpg)
+
+- **Rain that wets the world, puddles and glass.** Surfaces soak in a minute or two of rain and dry over about a
+  quarter of an hour; rough stone and soil darken, everything gets a water film, and puddles fill gutters, ruts
+  and paving joints, then dips, with ripples while it rains. Puddles reflect the street. Car windows, bus
+  shelters and glTF `BLEND` materials are see-through and bend what is behind them. Settings `wetness`,
+  `puddles`, `glass_refraction`.
+
+![A rainy street before (left) and after (right): puddles that reflect the buildings](docs/images/rendering/wet_street_before_after.jpg)
+
+- **Temporal upscaling and DLSS.** `render_scale` (or `quality`, `balanced`, `performance`) renders fewer pixels
+  and `upscaler = taau` rebuilds the full picture over frames, much sharper than a plain stretch. NVIDIA DLSS
+  Super Resolution is built in with `cargo build --release --features dlss` on Vulkan (steps in
+  [docs/RENDERING.md](docs/RENDERING.md#dlss)); without it, or if it fails, the engine falls back to TAAU.
+
+![Native (left), half resolution with TAAU (middle) and half resolution stretched (right)](docs/images/rendering/taau_crop.jpg)
+
+Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the forest, 600 frames): 26.7 ms a frame
+with ray tracing and GI on, 15.7 ms with `raytracing` off. The GPU work itself is 9.7 ms against 6.0 ms; most of
+the difference is the CPU recording the ray-tracing work, which is the next thing to speed up. Ray tracing is on
+by default where the GPU has it. Not done yet: shadows from local lights, ray-traced reflections beyond puddles,
+DLSS Ray Reconstruction and frame generation, skin and hair shading, HDR display output.
 
 ## Cinematics and voice
 
@@ -324,7 +386,9 @@ Full reference with examples: [docs/PLAYING.md](docs/PLAYING.md).
 
 `--preset auto` picks `high` for a dedicated graphics card, `medium` for integrated graphics and `low` otherwise.
 Change the preset in the Esc menu, with `--preset`, or with the console command `preset ultra`; change any single
-value with `set`. `render_scale` below 1 renders at a lower resolution for more speed.
+value with `set`. `render_scale` below 1 (or `quality`, `balanced`, `performance`) renders fewer pixels and the
+temporal upscaler rebuilds the full picture. These frame times predate ray tracing and GI; see
+[Graphics](#graphics-ray-tracing-global-illumination-textures-lights-and-weather) for the current ones.
 All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Connecting an AI agent
@@ -432,12 +496,8 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Not in this build
 
-So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
-models, more than one simulated star system at a time, caves or overhangs, and verified
-
-So nobody has to look for them: multiplayer, physics for anything but the player, textures on imported
-models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified
-Linux or macOS support.
+So nobody has to look for them: multiplayer, more than one simulated star system at a time, caves or overhangs,
+and verified macOS support.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
 

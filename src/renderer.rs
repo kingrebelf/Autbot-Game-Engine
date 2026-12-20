@@ -133,6 +133,13 @@ pub struct Globals {
     /// first probe to refresh (filled in by the renderer). (rt_off w carries the probes to refresh a frame to the
     /// renderer, which puts the debug view there.)
     pub gi: [f32; 4],
+    /// Ray-traced shadow denoiser (denoise.rs): x 1 = the shaders read last frame's denoised sun visibility, y the
+    /// temporal blend floor, z 1 = the denoiser runs this frame, w 0. x and z are filled in by the renderer.
+    pub denoise: [f32; 4],
+    /// Wet weather (`weather::Wetness`, Settings::wetness / puddles / glass_refraction): x how wet open surfaces are,
+    /// y how full the puddles are (0 with puddles off), z the rain falling now (drops ring the puddles), w 1 = clear
+    /// glass is drawn in the glass pass (the renderer sets 0 where there is none this frame).
+    pub wet: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -252,8 +259,8 @@ pub struct LightGpu {
     pub dir_inner: [f32; 4],
 }
 
-/// Most local lights shading a frame (the nearest are kept).
-pub const MAX_LIGHTS: usize = 64;
+/// Most local lights shading a frame (the nearest are kept; `max_lights` sets how many, lights.rs clusters them).
+pub const MAX_LIGHTS: usize = 4096;
 
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
@@ -265,6 +272,23 @@ pub struct EntityDraw {
 
 /// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i). Only the
 /// entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces).
+/// Whether a vertex belongs to see-through glass (entity.wgsl `clear_glass` and `pbr_blend`): car glass, the
+/// building kit's glass with no room behind it, and textured materials with glTF alphaMode BLEND. `mats`: the
+/// textured materials (pbr.rs).
+pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool {
+    let m = flags & 255;
+    let layer = (flags >> 20) & 255;
+    match m {
+        60 => true,
+        41 => layer == 255,
+        crate::pbr::M_PBR => {
+            let mi = (layer | ((flags >> 16) & 15) << 8) as usize;
+            mats.get(mi).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
+        }
+        _ => false,
+    }
+}
+
 fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool]) -> u32 {
     let mut draws = 0;
     let mut i = 0;
@@ -330,6 +354,8 @@ pub struct FrameData<'a> {
     pub particles: &'a [ParticleGpu],
     /// nearest first
     pub lights: &'a [LightGpu],
+    /// bin the lights into clusters on the GPU (light_clusters.wgsl); else every pixel loops over the first `FALLBACK_LIGHTS`
+    pub lights_clustered: bool,
     pub glyphs: &'a [Glyph],
     /// the minimap image when it changed or exists: (version, cells across, RGBA8 pixels as 0xAABBGGRR,
     /// view: [shift u, shift v, scale, rotation] from the screen's minimap to the image, see text.wgsl)
@@ -371,6 +397,8 @@ pub struct Renderer {
     bgl_globals: wgpu::BindGroupLayout,
     /// Scene bind groups, one per feedback parity (see postfx.rs).
     bg_main: [wgpu::BindGroup; 2],
+    /// As bg_main, with this frame's opaque scene in place of last frame's picture (the glass pass)
+    bg_glass: [wgpu::BindGroup; 2],
     /// Shadow map and sky, but no screen-space feedback (post passes).
     bg_post: wgpu::BindGroup,
     bg_shadow: wgpu::BindGroup,
@@ -380,7 +408,7 @@ pub struct Renderer {
     prev_cam: Vec3,
     /// the player's recent path on foot: (place in the render frame, animation time), oldest first
     scare: Vec<(Vec3, f32)>,
-    /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge).
+    /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge). AUTBOT_CAPTURE_FRAMES sets it.
     pub capture_frames: u32,
     force_adapt: f32,
     // top-down vegetation depth for sky occlusion
@@ -518,12 +546,28 @@ pub struct Renderer {
     rt: Option<crate::raytrace::Rt>,
     /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
     rt_leaf_view: wgpu::TextureView,
+    /// the ray-traced shadow denoiser (denoise.rs), on GPUs that ray trace
+    denoise: Option<crate::denoise::Denoiser>,
+    rt_vis_dummy: wgpu::TextureView,
+    /// `Settings::upscaler` as asked for ("taau", "dlss" or "off"), and what is in effect
+    upscaler: String,
+    pub upscaler_active: &'static str,
+    /// NVIDIA DLSS (dlss.rs): with the `dlss` feature, on Vulkan, where the GPU supports it
+    dlss: Option<crate::dlss::Dlss>,
+    /// the render resolution DLSS asked for (its quality mode's), while it is the upscaler
+    dlss_size: Option<(u32, u32)>,
+    /// re-make the screen targets after this frame (DLSS fell back to TAAU)
+    pending_resize: bool,
     /// BLAS_INPUT when ray tracing, else empty: buffers that acceleration structures are built from
     rt_usage: wgpu::BufferUsages,
     pub ent_mesh_cpu: Mesh,
     /// how far each entity mesh reaches from its origin, by (first index, base vertex): worked out when first
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
     ent_reach: HashMap<(u32, i32), f32>,
+    /// per entity mesh: the textured materials it uses and its radius (pbr.rs streaming priority)
+    ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
+    /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
+    ent_glass: HashMap<(u32, i32), bool>,
     pub ent_meshes: HashMap<String, MeshRange>,
     /// counts rebuilds of the entity vertex buffer (GPU skinning skins every animated entity again after one)
     ent_vbuf_gen: u64,
@@ -533,6 +577,10 @@ pub struct Renderer {
     bg_ent: wgpu::BindGroup,
     particle_buf: wgpu::Buffer,
     lights_buf: wgpu::Buffer,
+    p_light_clusters: wgpu::ComputePipeline,
+    bg_light_clusters: wgpu::BindGroup,
+    /// the lights were binned into clusters this frame
+    lights_binned: bool,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
     // text
@@ -575,6 +623,8 @@ pub struct Renderer {
     p_water_pre_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_water_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_ent: wgpu::RenderPipeline,
+    /// see-through glass over a copy of the opaque scene (entity.wgsl vs_glass / fs_glass)
+    p_ent_glass: wgpu::RenderPipeline,
     /// textured PBR materials (pbr.rs), where the GPU can draw them
     pbr: Option<crate::pbr::PbrGpu>,
     p_ent_shadow: wgpu::RenderPipeline,
@@ -617,6 +667,8 @@ pub struct RenderStats {
     /// MB, largest side loaded)
     pub textures_available: bool,
     pub textures: (usize, usize, u64, u32),
+    /// how the textures are compressed and streamed (pbr.rs)
+    pub texture_stream: crate::pbr::StreamStats,
 }
 
 /// (ground agent) The override constants of the lean pipelines (planet.wgsl, water.wgsl): the terrain without the
@@ -784,19 +836,31 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
         crate::pbr::raise_limits(&mut limits, &al);
     }
     let features = features | pbr;
-    log::info!("textured materials: {}", if pbr.is_empty() { "not available (vertex colours)" } else { "available" });
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
-            label: Some("autbot"),
-            required_features: features,
-            required_limits: limits,
-            // SAFETY: ray queries are an experimental wgpu feature; they are only requested when the adapter has them
-            // (raytrace::device_features), and AUTBOT_RAYTRACING=0 turns them off
-            experimental_features: if rt.is_some() { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-        })
-        .await?;
+    log::info!(
+        "textured materials: {}",
+        if pbr.is_empty() {
+            "not available (vertex colours)"
+        } else if pbr.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
+            "available, BC compressed"
+        } else {
+            "available, RGBA8 (no BC formats on this GPU)"
+        }
+    );
+    let desc = wgpu::DeviceDescriptor {
+        label: Some("autbot"),
+        required_features: features,
+        required_limits: limits.clone(),
+        // SAFETY: ray queries are an experimental wgpu feature; they are only requested when the adapter has them
+        // (raytrace::device_features), and AUTBOT_RAYTRACING=0 turns them off
+        experimental_features: if rt.is_some() { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    };
+    // (with the `dlss` feature on Vulkan the device carries the extensions DLSS needs, see dlss.rs)
+    let (device, queue) = match crate::dlss::request_device(&adapter, &desc, limits) {
+        Some(r) => r.map_err(anyhow::Error::msg)?,
+        None => adapter.request_device(&desc).await?,
+    };
     Ok(GpuInit { instance, adapter, device, queue })
 }
 
@@ -891,6 +955,7 @@ impl Renderer {
         // textured PBR materials (pbr.rs): where the GPU has texture binding arrays
         let pbr_on = device.features().contains(wgpu::Features::TEXTURE_BINDING_ARRAY | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING);
         crate::pbr::set_supported(pbr_on);
+        crate::pbr::set_bc(pbr_on && device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC));
         let mut globals_entries = vec![
                 uniform_entry(0, false, ALL),
                 storage_entry(1, true, ALL),
@@ -936,8 +1001,8 @@ impl Renderer {
                 },
                 // variants inside the biomes (biomes.rs `vary_rows`)
                 uniform_entry(12, false, ALL),
-                // local lights (lights.rs)
-                uniform_entry(11, false, ALL),
+                // local lights and their clusters (lights.rs)
+                storage_entry(11, true, ALL),
                 // last frame's finished colour (for reflections in water)
                 wgpu::BindGroupLayoutEntry {
                     binding: 10,
@@ -969,16 +1034,45 @@ impl Renderer {
         };
         let sky_map_view = depth2d("sky occlusion map", SKY_MAP_RES);
         let dummy_depth2d_view = depth2d("dummy depth 2d", 1);
-        let lights_buf = buf(&device, "lights", (16 + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let lights_buf = buf(&device, "lights", crate::lights::LIGHTS_BUFFER as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        // clustered lights (lights.rs): a compute pass sorts the lights into the clusters of the view
+        let (p_light_clusters, bg_light_clusters) = {
+            let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("light clusters"), entries: &[storage_entry(0, false, wgpu::ShaderStages::COMPUTE)] });
+            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("light clusters"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/light_clusters.wgsl").into()) });
+            let l = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("light clusters"), bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
+            let p = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("light clusters"), layout: Some(&l), module: &m, entry_point: Some("bin"), compilation_options: Default::default(), cache: None });
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("light clusters bg"), layout: &bgl, entries: &[wgpu::BindGroupEntry { binding: 0, resource: lights_buf.as_entire_binding() }] });
+            (p, bg)
+        };
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
         let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
         // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
         let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
         let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
-        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view)))
+        // the ray-traced shadow denoiser (denoise.rs) and the stand-in for its output outside the main pass
+        let rt_vis_dummy = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("rt visibility dummy"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let mut denoise = rt_on.then(|| crate::denoise::Denoiser::new(&device, &module(&device, "denoise", include_str!("../shaders/denoise.wgsl"), true), &bgl_globals, width, height));
+        if let Some(d) = denoise.as_mut() {
+            d.bind(&device, postfx.depth());
+        }
+        let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
+        let make_gv = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| {
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
-        let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
+        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(shadow, sky, fb, occ, &rt_vis_dummy);
+        let bg_main = [make_gv(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view, vis_main)];
+        let bg_glass = [make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(1), &sky_map_view, vis_main)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
         let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
         let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -1503,6 +1597,8 @@ impl Renderer {
             None => l_storage.clone(),
         };
         let p_ent = render("entity", &l_ent, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
+        // (both faces: a car's far windows are seen through its near ones; it writes depth so the nearest wins)
+        let p_ent_glass = render("entity glass", &l_ent, &m_ent, "vs_glass", Some("fs_glass"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
@@ -1539,6 +1635,7 @@ impl Renderer {
             sky_view,
             bgl_globals,
             bg_main,
+            bg_glass,
             bg_post,
             bg_shadow,
             shadow_array_view,
@@ -1546,7 +1643,7 @@ impl Renderer {
             prev_vp: Mat4::IDENTITY,
             prev_cam: Vec3::ZERO,
             scare: Vec::new(),
-            capture_frames: 24,
+            capture_frames: std::env::var("AUTBOT_CAPTURE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(24),
             force_adapt: 0.0,
             sky_map_view,
             dummy_depth2d_view,
@@ -1656,9 +1753,18 @@ impl Renderer {
             ent_ibuf,
             rt,
             rt_leaf_view: leaf_view,
+            denoise,
+            rt_vis_dummy,
+            upscaler: "taau".into(),
+            upscaler_active: "taau",
+            dlss: crate::dlss::Dlss::new(&gpu.device, &gpu.adapter),
+            dlss_size: None,
+            pending_resize: false,
             rt_usage,
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
+            ent_pbr: HashMap::new(),
+            ent_glass: HashMap::new(),
             ent_meshes,
             ent_vbuf_gen: 0,
             skin: crate::skin::Skinner::new(&gpu.device),
@@ -1666,6 +1772,9 @@ impl Renderer {
             bg_ent,
             particle_buf,
             lights_buf,
+            p_light_clusters,
+            bg_light_clusters,
+            lights_binned: false,
             bg_particles,
             p_particle,
             glyph_buf,
@@ -1695,6 +1804,7 @@ impl Renderer {
             p_water_pre_lean,
             p_water_lean,
             p_ent,
+            p_ent_glass,
             pbr,
             p_ent_shadow,
             p_text,
@@ -1788,7 +1898,7 @@ impl Renderer {
         lights: &wgpu::Buffer,
         vary: &wgpu::Buffer,
         earth: &wgpu::TextureView,
-        rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView)>,
+        rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
@@ -1806,11 +1916,12 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
         ];
-        if let Some((rt, leaf)) = rt {
+        if let Some((rt, leaf, vis)) = rt {
             entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
             entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 18, resource: wgpu::BindingResource::TextureView(vis) });
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("globals bg"), layout, entries: &entries })
     }
@@ -1890,9 +2001,13 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view)));
-        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
-        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
+        // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
+        // writes them in its own compute pass with the post bind group)
+        let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
+        let g = |fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view, vis_main), g(self.postfx.feedback(1), &self.sky_map_view, vis_main)];
+        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view, &self.rt_vis_dummy);
+        self.bg_glass = [g(self.postfx.glass_feedback(0), &self.sky_map_view, vis_main), g(self.postfx.glass_feedback(1), &self.sky_map_view, vis_main)];
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -1901,8 +2016,25 @@ impl Renderer {
         }
         self.width = w;
         self.height = h;
+        // DLSS picks the render resolution for its quality mode (from render_scale)
+        self.dlss_size = None;
+        if self.upscaler_active == "dlss"
+            && let Some(d) = self.dlss.as_mut() {
+                match d.configure(&self.device, &self.queue, (w, h), self.render_scale) {
+                    Ok(s) => self.dlss_size = Some(s),
+                    Err(e) => {
+                        log::warn!("DLSS could not start at {w}x{h} ({e}); the temporal upscaler stands in");
+                        self.upscaler_active = "taau";
+                    }
+                }
+            }
         let (rw, rh) = self.internal_size();
-        self.postfx.resize(&self.device, rw, rh);
+        let resolve = crate::postfx::resolve_size((rw, rh), (w, h), self.upscaler_active != "off");
+        self.postfx.resize(&self.device, (rw, rh), resolve);
+        if let Some(d) = self.denoise.as_mut() {
+            d.resize(&self.device, rw, rh);
+            d.bind(&self.device, self.postfx.depth());
+        }
         self.rebuild_scene_groups();
         self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
     }
@@ -1911,6 +2043,9 @@ impl Renderer {
     /// The post pass resamples to the output size; text and HUD stay at output resolution.
     pub fn internal_size(&self) -> (u32, u32) {
         let max = self.device.limits().max_texture_dimension_2d.min(8192);
+        if let Some((w, h)) = self.dlss_size {
+            return (w.clamp(16, max), h.clamp(16, max));
+        }
         let f = |v: u32| ((v as f32 * self.render_scale).round() as u32).clamp(16, max);
         (f(self.width), f(self.height))
     }
@@ -1923,6 +2058,35 @@ impl Renderer {
             self.render_scale = scale;
             self.resize(self.width, self.height);
         }
+    }
+
+    /// Choose how frames rendered below the window's size are brought up to it (`Settings::upscaler`):
+    /// "taau" (temporal upscaling in the TAA pass), "dlss" (NVIDIA DLSS where built in and supported, else
+    /// TAAU), "off" (TAA at the internal size, stretched by the final pass).
+    pub fn set_upscaler(&mut self, name: &str) {
+        if name == self.upscaler {
+            return;
+        }
+        self.upscaler = name.to_string();
+        let active = match name {
+            "off" => "off",
+            "dlss" if self.dlss_available() => "dlss",
+            _ => "taau",
+        };
+        if active != self.upscaler_active {
+            self.upscaler_active = active;
+            self.resize(self.width, self.height);
+        }
+    }
+
+    /// Whether NVIDIA DLSS can run here (built with the `dlss` feature, Vulkan, a GPU and driver that support it).
+    pub fn dlss_available(&self) -> bool {
+        self.dlss.is_some()
+    }
+
+    /// What DLSS can do here, for get_state.
+    pub fn dlss_status(&self) -> &'static str {
+        crate::dlss::status()
     }
 
     pub fn set_shadow_resolution(&mut self, res: u32) {
@@ -2057,6 +2221,7 @@ impl Renderer {
 
     fn upload_entity_meshes(&mut self) {
         self.ent_vbuf_gen += 1;
+        self.ent_glass.clear();
         self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: ENT_VB_USAGE | self.rt_usage });
         self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | self.rt_usage });
         if let Some(rt) = self.rt.as_mut() {
@@ -2072,6 +2237,7 @@ impl Renderer {
             return moved;
         }
         self.ent_reach.clear(); // the ranges move
+        self.ent_pbr.clear();
         // ranges in buffer order (animated entities share one range under several names)
         let mut ranges: Vec<MeshRange> = self.ent_meshes.iter().filter(|(n, _)| !gone.contains(*n)).map(|(_, r)| *r).collect();
         ranges.sort_by_key(|r| r.first_index);
@@ -2123,6 +2289,50 @@ impl Renderer {
         // keep the CPU copy too: the buffer is rebuilt from it whenever meshes are added (vehicles only rewrite
         // the parts that moved, so a rebuild must not bring back their first pose)
         self.ent_mesh_cpu.vertices[start..start + verts.len()].copy_from_slice(verts);
+    }
+
+    /// Tell the texture streamer (pbr.rs) which textured materials the entities in view use, with the size of
+    /// each entity on screen in pixels: the larger, the sooner and the sharper its textures load.
+    fn note_textured_views(ent_pbr: &mut HashMap<(u32, i32), (Vec<u32>, f32)>, cpu: &Mesh, height: u32, f: &FrameData, n_ents: usize, seen: &[bool]) {
+        let vp = f.main_vp;
+        // the projection's vertical scale (the view part of the matrix is a rotation)
+        let proj_y = Vec3::new(vp.x_axis.y, vp.y_axis.y, vp.z_axis.y).length();
+        let focal = proj_y * height as f32 * 0.5;
+        let mut out: Vec<(u32, f32)> = vec![];
+        for (i, e) in f.entities[..n_ents].iter().enumerate() {
+            if !seen.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let key = (e.mesh.first_index, e.mesh.base_vertex);
+            let m = e.mesh;
+            let (mats, radius) = ent_pbr.entry(key).or_insert_with(|| {
+                let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                let mut mats: Vec<u32> = vec![];
+                let mut r2 = 0f32;
+                for i in idx {
+                    if let Some(v) = cpu.vertices.get((m.base_vertex + *i as i32) as usize) {
+                        r2 = r2.max(Vec3::from(v.pos).length_squared());
+                        if v.flags & 255 == crate::pbr::M_PBR {
+                            let mi = ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8);
+                            if !mats.contains(&mi) {
+                                mats.push(mi);
+                            }
+                        }
+                    }
+                }
+                (mats, r2.sqrt())
+            });
+            if mats.is_empty() {
+                continue;
+            }
+            let c = &e.gpu.model;
+            let scale = (0..3).map(|k| Vec3::new(c[k][0], c[k][1], c[k][2]).length_squared()).fold(0.0, f32::max).sqrt();
+            let r = *radius * scale;
+            let d = Vec3::new(c[3][0], c[3][1], c[3][2]).length();
+            let px = if d <= r { focal * 4.0 } else { 2.0 * r / d * focal };
+            out.extend(mats.iter().map(|&mi| (mi, px)));
+        }
+        crate::pbr::lib().note_views(&out);
     }
 
     /// The distance-field font atlas (src/uikit.rs).
@@ -2218,6 +2428,7 @@ impl Renderer {
             let (n, res, b, big) = crate::pbr::lib().report();
             self.stats.textures_available = true;
             self.stats.textures = (n, res, b >> 20, big);
+            self.stats.texture_stream = crate::pbr::lib().stream_stats();
         }
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
@@ -2228,18 +2439,9 @@ impl Renderer {
         let cam = Vec3::new(globals.cam_pos[0], globals.cam_pos[1], globals.cam_pos[2]);
         let frame = self.postfx.frame;
         let taa = globals.light3[2] > 0.5;
-        let halton = |mut i: u32, b: u32| {
-            let (mut f, mut r) = (1.0f32, 0.0f32);
-            while i > 0 {
-                f /= b as f32;
-                r += f * (i % b) as f32;
-                i /= b;
-            }
-            r
-        };
-        let jit = |n: u32| {
-            if taa { [(halton(n % 16 + 1, 2) - 0.5) * 2.0 / rw as f32, (halton(n % 16 + 1, 3) - 0.5) * 2.0 / rh as f32] } else { [0.0, 0.0] }
-        };
+        // (more phases when the temporal upscaler has more output pixels to cover per sample)
+        let phases = crate::postfx::jitter_phases(if self.upscaler_active == "off" { 1.0 } else { rw as f32 / self.width.max(1) as f32 });
+        let jit = |n: u32| if taa { crate::postfx::jitter_ndc(n, phases, rw, rh) } else { [0.0, 0.0] };
         let (j, pj) = (jit(frame), jit(frame.wrapping_sub(1)));
         if let Some((rot, prev_cam)) = f.rebase {
             // the render frame was re-anchored: carry last frame's camera over into the new axes
@@ -2685,15 +2887,46 @@ impl Renderer {
                 let planes = &f.cull_planes[v];
                 *seen = spheres.iter().map(|(c, r)| !r.is_finite() || planes.iter().all(|p| p.truncate().dot(*c) + p.w >= -*r)).collect();
             }
+            // which textured materials are on screen and how large (pbr.rs streams their textures by it)
+            if self.pbr.is_some() && self.postfx.frame % 4 == 0 {
+                let h = self.internal_size().1;
+                Self::note_textured_views(&mut self.ent_pbr, &self.ent_mesh_cpu, h, f, n_ents, &ents_seen[0]);
+            }
+        }
+        // See-through glass in view (Settings::glass_refraction): drawn in the glass pass over a copy of the opaque
+        // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
+        let mut glass_seen: Vec<bool> = vec![];
+        if f.globals.wet[3] > 0.5 && n_ents > 0 {
+            let (cpu, cache) = (&self.ent_mesh_cpu, &mut self.ent_glass);
+            glass_seen = f.entities[..n_ents]
+                .iter()
+                .zip(&ents_seen[0])
+                .map(|(e, &seen)| {
+                    let m = e.mesh;
+                    seen && *cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
+                        let mats = crate::pbr::lib().materials().to_vec();
+                        let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                        idx.iter().any(|i| cpu.vertices.get((m.base_vertex + *i as i32) as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
+                    })
+                })
+                .collect();
+        }
+        let glass_on = glass_seen.iter().any(|b| *b);
+        if f.globals.wet[3] > 0.5 && !glass_on {
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, wet) as u64 + 12, &0f32.to_le_bytes());
         }
         // what the main view sees of animated entities, for their level of detail next frame
         self.skin.observe(f.entities[..n_ents].iter().map(|e| (e.mesh.base_vertex, &e.gpu.model)), &f.cull_planes[0]);
         {
-            // local lights: a count, then the lights (always written, so last frame's never linger)
+            // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
+            // last frame's never linger); the compute pass below fills the clusters
             let n = f.lights.len().min(MAX_LIGHTS);
-            let mut data = vec![0u8; 16 + n * std::mem::size_of::<LightGpu>()];
-            data[..4].copy_from_slice(&(n as u32).to_le_bytes());
-            data[16..].copy_from_slice(bytemuck::cast_slice(&f.lights[..n]));
+            self.lights_binned = f.lights_clustered && n > 0;
+            let h = crate::lights::LIGHTS_HEADER;
+            let mut data = vec![0u8; h + n * std::mem::size_of::<LightGpu>()];
+            data[..16].copy_from_slice(bytemuck::cast_slice(&[n as u32, self.lights_binned as u32, 0, 0]));
+            data[16..h].copy_from_slice(bytemuck::cast_slice(&f.globals.view_proj));
+            data[h..].copy_from_slice(bytemuck::cast_slice(&f.lights[..n]));
             q.write_buffer(&self.lights_buf, 0, &data);
         }
         let n_parts = f.particles.len().min(MAX_PARTICLES);
@@ -2769,6 +3002,12 @@ impl Renderer {
         }
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
+            if self.lights_binned {
+                self.perf.gpu_mark_cp(&mut cpass, "light clusters");
+                cpass.set_pipeline(&self.p_light_clusters);
+                cpass.set_bind_group(0, &self.bg_light_clusters, &[]);
+                cpass.dispatch_workgroups((crate::lights::CLUSTER_X * crate::lights::CLUSTER_Y) as u32, 1, 1);
+            }
             self.perf.gpu_mark_cp(&mut cpass, "sky bake");
             cpass.set_pipeline(&self.p_skybake);
             cpass.set_bind_group(0, &self.bg_skybake, &[]);
@@ -2836,6 +3075,7 @@ impl Renderer {
             }
         }
         // ray tracing: build what changed, lay out the instances, and tell the shaders where the structure is
+        let mut denoise_run = false;
         if let Some(rt) = self.rt.as_mut() {
             let on = f.globals.rt[0] > 0.5 && vc_on;
             let terrain: Vec<crate::raytrace::TerrainInst> = if on {
@@ -2875,6 +3115,12 @@ impl Renderer {
                 [if gi_on { 1.0 } else { 0.0 }, f.globals.gi[1], f.globals.gi[2], first as f32],
             ];
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, rt) as u64, bytemuck::cast_slice(&g));
+            // the shadow denoiser (denoise.rs): runs after the main pass when the sun is traced; the main pass reads
+            // what it made last frame
+            denoise_run = on && f.globals.misc[2] > 0.0 && f.globals.denoise[2] > 0.5 && self.denoise.is_some();
+            let read = denoise_run && valid && self.denoise.as_ref().is_some_and(|d| d.ready);
+            let dn = [if read { 1.0f32 } else { 0.0 }, f.globals.denoise[1], if denoise_run { 1.0 } else { 0.0 }, 0.0];
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, denoise) as u64, bytemuck::cast_slice(&dn));
             if gi_on && let (Some(p), Some(bg)) = (self.p_gi.as_ref(), self.bg_gi.as_ref()) {
                 self.perf.gpu_mark(&mut enc, "gi probes");
                 {
@@ -3122,7 +3368,8 @@ impl Renderer {
                 }
             }
             self.perf.gpu_mark_rp(&mut pass, "particles");
-            if n_parts > 0 {
+            // (with glass in view the particles come after it, in the glass pass: smoke in front of a window stays)
+            if n_parts > 0 && !glass_on {
                 pass.set_pipeline(&self.p_particle);
                 pass.set_bind_group(2, &self.bg_particles, &[]);
                 pass.draw(0..6, 0..n_parts as u32);
@@ -3130,6 +3377,54 @@ impl Renderer {
             }
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
+        }
+        // denoise the ray-traced sun shadows for the next frame's shading (denoise.rs)
+        if let Some(d) = self.denoise.as_mut() {
+            if denoise_run {
+                self.perf.gpu_mark(&mut enc, "rt denoise");
+                d.run(&mut enc, &self.bg_post);
+            } else {
+                d.skip();
+            }
+        }
+        // the glass pass: see-through glass over a copy of the opaque scene, then the particles
+        if glass_on {
+            self.perf.gpu_mark(&mut enc, "glass");
+            self.postfx.copy_scene(&mut enc);
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("glass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: self.postfx.hdr(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: self.postfx.depth(),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
+            pass.set_bind_group(1, &self.bg_pass, &[0]);
+            pass.set_pipeline(&self.p_ent_glass);
+            pass.set_bind_group(2, &self.bg_ent, &[]);
+            if let Some(p) = self.pbr.as_ref() {
+                pass.set_bind_group(3, &p.bg, &[]);
+            }
+            pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
+            pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &glass_seen);
+            if n_parts > 0 {
+                pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
+                pass.set_pipeline(&self.p_particle);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..n_parts as u32);
+                draws += 1;
+            }
         }
         // depth pyramid for next frame's occlusion culling
         if f.cull.occlusion {
@@ -3140,7 +3435,32 @@ impl Renderer {
         }
         // post
         self.perf.gpu_mark(&mut enc, "post");
-        self.postfx.run(&mut enc, &self.bg_post);
+        self.postfx.run_pre(&mut enc, &self.bg_post);
+        // the temporal resolve: DLSS where it is the upscaler (its command buffer goes in the same submit, right
+        // after everything recorded so far), else the TAA / TAAU pass
+        let mut before: Vec<wgpu::CommandBuffer> = vec![];
+        let mut resolved = false;
+        if self.upscaler_active == "dlss"
+            && let Some(d) = self.dlss.as_mut() {
+                self.postfx.run_motion(&mut enc, &self.bg_post);
+                let size = self.postfx.size();
+                let jp = crate::dlss::jitter_pixels(j, size);
+                match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
+                    Ok(cb) => {
+                        let first = std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame after dlss") }));
+                        before.push(first.finish());
+                        before.push(cb);
+                        resolved = true;
+                    }
+                    Err(e) => {
+                        log::warn!("DLSS failed ({e}); the temporal upscaler stands in");
+                        self.upscaler_active = "taau";
+                        self.dlss_size = None;
+                        self.pending_resize = true;
+                    }
+                }
+            }
+        self.postfx.run_post(&mut enc, &self.bg_post, !resolved);
         // tonemap to the output, then HUD text
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3165,8 +3485,12 @@ impl Renderer {
         }
         self.perf.gpu_end(&mut enc);
         self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
-        self.queue.submit(Some(enc.finish()));
+        before.push(enc.finish());
+        self.queue.submit(before);
         self.postfx.end_frame();
+        if std::mem::take(&mut self.pending_resize) {
+            self.resize(self.width, self.height);
+        }
         self.perf.gpu_after_submit(&self.device);
         self.args_peek.after_submit();
         self.update_draw_stats();

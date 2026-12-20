@@ -84,6 +84,8 @@ These describe the world. They are saved in scenes.
 | `snow_cover` | 0 | 0 to 1 | How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest. |
 | `lightning` | 1 | 0 to 2 | How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it. |
 | `rain` | 0 | 0 to 1 | How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. `set_settings {"weather": "rain"}` (console `weather rain`) sets cloud cover, rain, fog and wind together: clear, fair, cloudy, overcast, drizzle, rain, storm, fog, snow, blizzard, changing (see `weather_auto`), or regional (see `weather_regional`, the default). |
+| `wetness` | -1 | -1 to 1 | How wet surfaces are. -1 follows the rain: open surfaces soak within a minute or two of rain and dry over about a quarter of an hour after it stops (faster in sun and wind); porous stone, brick and soil darken most, smooth surfaces get a glossy film. 0 to 1 holds that wetness whatever the weather (1 soaked, with puddles). `get_sky` shows the wetness now. See [RENDERING.md](RENDERING.md#wet-weather-and-puddles). |
+| `puddles` | true | | Puddles in the low spots of level ground, roads, cobbles and paving while surfaces are wet: near-mirror water reflecting the sky and, near the camera, the scene (ray traced where the GPU can), ringed by raindrops while it rains. |
 | `cloud_cover` | 0.35 | 0 to 1 | How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light. |
 | `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |
 | `exposure` | 1 | 0.01 to 20 | Exposure multiplier before tone mapping (on top of automatic exposure). |
@@ -117,11 +119,17 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `raytracing` | true | | Ray-traced sun shadows on GPUs that can ray trace (see [RENDERING.md](RENDERING.md#ray-traced-shadows)). Ignored elsewhere. |
 | `rt_distance` | 250 m | 0 to 2,000 | How far plants and props cast ray-traced shadows; the cascades beyond. Terrain is traced at any distance. The presets set it (low 80, medium 150, high 250, ultra 400, extreme 600). |
 | `sun_angle` | 0.53° | 0 to 10 | Angular diameter of the sun: the width of penumbrae, traced or from the cascades. 0.53 is the real Sun. |
+| `rt_denoise` | on | on/off | Denoise the ray-traced sun shadows: accumulate the rays over frames and filter them along surfaces, so penumbrae are smooth instead of grainy. Shadows of moving things are a frame late. Needs `raytracing`. |
 | `gi` | on | on/off | Global illumination from ray-traced light probes (sky light, shade under trees, bounced light). Needs `raytracing` and a GPU that can ray trace. |
 | `gi_probes` | 2048 | 64 to 49,152 | Light probes refreshed a frame. The presets set it (low 512, medium 1024, high 2048, ultra 4096, extreme 8192). |
 | `gi_bounce` | 2 | 0 to 4 | Strength of the bounced light; 1 is as traced, which leaves dense woods very dark. |
+| `max_lights` | 2048 | 0 to 4,096 | Most local lights (lamps, signs, fires, headlights) shading a frame, nearest first. The presets set it (low 512, medium 1024, high 2048, ultra and extreme 4096). See [RENDERING.md](RENDERING.md#local-lights-clustered). |
+| `clustered_lights` | on | on/off | Sort the local lights into 16 x 9 x 24 view clusters on the GPU so each pixel shades only the lights that reach it. Off: every pixel loops over the 64 nearest. |
 | `texture_size` | 4096 px | 256 to 8,192 | Largest side of model and vehicle textures (8K at most). Presets: low 1K, medium 2K, high 4K, ultra and extreme 8K. |
-| `texture_budget` | 2048 MB | 64 to 32,768 | GPU memory for model and vehicle textures; textures that would not fit load smaller. Presets: 512 MB to 6 GB. |
+| `texture_budget` | 2048 MB | 64 to 32,768 | GPU memory for model and vehicle textures, counted compressed; textures not seen lately lose their top mip levels first. Presets: 512 MB to 6 GB. |
+| `texture_compression` | true | true / false | Block-compress model and vehicle textures (BC7 colour, BC5 normal, BC4 one-channel) where the GPU has BC formats: an 8K map with mips is 85 MB instead of 341 MB. DDS files in BC formats go up as they are; encoded textures are cached in `cache/pbr/`. |
+| `texture_streaming` | true | true / false | Mip streaming: small levels (256 px) first, then larger levels a level at a time, the models largest on screen first. |
+| `glass_refraction` | true | | See-through glass: car windows (the interior and the world behind), bus shelters, lantern glass and glTF `BLEND` materials, drawn after the opaque scene with refraction, tint by thickness and Fresnel reflection. Building windows keep their rooms. Off: that glass is a dark mirror as before. See [RENDERING.md](RENDERING.md#glass-and-refraction). |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
@@ -129,7 +137,8 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `occlusion_culling` | true | | Skip vegetation hidden behind what was drawn last frame. |
 | `ground_cache` | true | | Keep each ground patch's vertices between frames and refresh only those the camera has moved against, the bed under the water likewise, and the grass's tufts until the camera has moved a step. The same picture for far less work; off works them all out again every frame. |
 | `depth_prepass_lods` | 3 | 0 to 4 | Depth pre-pass for this many of the nearest vegetation LODs. 0 = off. |
-| `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. |
+| `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: `native` 1, `ultra_quality` 0.77, `quality` 0.67, `balanced` 0.58, `performance` 0.5, `ultra_performance` 0.33. See [RENDERING.md](RENDERING.md#upscaling-render-scale-taau-and-dlss). |
+| `upscaler` | taau | taau, dlss, off | How a frame rendered below the window's size reaches it: `taau` temporal upscaling (the history at the window's resolution), `dlss` NVIDIA DLSS (builds with the `dlss` feature, Vulkan, RTX; otherwise taau), `off` TAA at the internal size and a plain stretch. |
 | `msaa` | 4 | 1 or 4 | Anti-aliasing samples. **Takes effect after a restart.** |
 
 ## Display settings
