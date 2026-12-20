@@ -411,6 +411,31 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
             }
         }
     }
+    // meshes the model takes from the game's shared content (wheels, tyres, brakes, plates): BeamNG finds
+    // them by node name in any Collada file under vehicles/common, whatever the file is called
+    let still: HashSet<String> = wanted.iter().filter(|w| !meshes.contains_key(*w)).cloned().collect();
+    if !still.is_empty() {
+        let mut common: Vec<String> = vfs.list("vehicles/common").into_iter().filter(|f| f.ends_with(".dae")).collect();
+        common.sort();
+        for f in common {
+            let still: HashSet<String> = wanted.iter().filter(|w| !meshes.contains_key(*w)).cloned().collect();
+            if still.is_empty() {
+                break;
+            }
+            let names = vfs.dae_node_names(&f);
+            let here: HashSet<String> = still.iter().filter(|w| names.contains(*w)).cloned().collect();
+            if here.is_empty() {
+                continue;
+            }
+            let Ok(text) = vfs.read_text(&f) else { continue };
+            if let Ok(list) = dae::load(&text, Some(&here)) {
+                for m in list {
+                    source.entry(m.name.clone()).or_insert_with(|| f.clone());
+                    meshes.entry(m.name.clone()).or_insert(m);
+                }
+            }
+        }
+    }
     let mut mats = MatLib::load(vfs, &d.material_files);
     let mut vm_cache: HashMap<String, super::materials::VMat> = HashMap::new();
     let mut vis = Visual { mesh: Mesh::default(), chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: mats.len(), triangles: 0, placement: vec![] };

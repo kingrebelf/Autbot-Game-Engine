@@ -46,6 +46,10 @@ uuid = { version = "1", optional = true }
 default = []
 dlss = ["dep:dlss_wgpu", "dep:uuid"]
 
+[dev-dependencies]
+# the shader tests compile WGSL to SPIR-V; wgpu turns naga's spv-out on only where Vulkan is built (not macOS)
+naga = { version = "30.0.2", features = ["spv-out"] }
+
 [build-dependencies]
 winresource = "0.1.34"
 

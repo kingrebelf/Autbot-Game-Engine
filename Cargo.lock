@@ -311,6 +311,7 @@ dependencies = [
  "image_dds",
  "log",
  "meshopt",
+ "naga",
  "pollster",
  "rapier3d-f64",
  "rayon",
