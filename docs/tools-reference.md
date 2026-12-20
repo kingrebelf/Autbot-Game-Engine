@@ -319,11 +319,12 @@ Returns: `{materials: [{name, density, restitution, friction, floats_in_water}]}
 
 ### `delete_entity`
 
-Delete one entity.
+Delete one entity. Its children go to its parent (keeping their place) unless children is "delete".
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | yes | Entity id. Minimum 0. |
+| `children` | string | no | reparent (default) or delete (the whole subtree). One of: reparent, delete. |
 
 Returns: `string`
 
@@ -388,6 +389,7 @@ Delete every entity that matches a filter.
 | --- | --- | --- | --- |
 | `filter` | object | yes | Which entities: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
 | `all` | boolean | no | Required to be true when the filter is empty (deletes everything). |
+| `children` | string | no | Children of deleted entities: reparent (default, to the deleted entity's parent) or delete. One of: reparent, delete. |
 
 Returns: `{deleted: [ids]}`
 
@@ -555,7 +557,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace). With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id). With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1773,154 +1775,146 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
-## editing
+## editor
 
-### `undo`
+### `hierarchy`
 
-Undo the last change (a tool call that changed the world, a whole batch, or a whole committed transaction), or the last `steps` steps. With `author`, only that author's changes are undone, and it refuses when a later change by someone else touched the same things (unless `force`). Ctrl+Z in the game window and the console command `undo` do the same.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `steps` | integer | no | How many steps to undo (default 1). Range 1 to 1000. |
-| `author` | string | no | Only undo changes made by this author (an `_agent` name, or "player"). |
-| `force` | boolean | no | With author: undo even if later changes by others touched the same things (their edits to those things are lost). |
-
-Returns: `{undone: [{seq, tool, author}], can_undo, can_redo}`
-
-### `redo`
-
-Redo what undo took back, most recent first. Any new change clears what can be redone. Ctrl+Y (or Ctrl+Shift+Z) and the console command `redo` do the same.
+The entity tree: id, name, mesh, tags and children. Compact for big worlds: limit the depth (deeper levels collapse to a descendant count), start at one root, or filter by text in name, mesh or tag (matches are shown with their ancestors).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `steps` | integer | no | How many steps to redo (default 1). Range 1 to 1000. |
+| `root` | integer | no | Start at this entity (default: every top-level entity). Minimum 0. |
+| `depth` | integer | no | Levels to show (1 = only the roots, with descendant counts). Range 1 to 1000. |
+| `filter` | string | no | Only entities whose name, mesh or a tag contains this text (case-insensitive), with their ancestors. |
+| `limit` | integer | no | Most nodes to return (default 2000). Range 1 to 100000. |
 
-Returns: `{redone: [{seq, tool, author}], can_undo, can_redo}`
+Returns: `{total, parented, returned, truncated, tree: [{id, name, mesh, tags?, children?, descendants?}]}`
 
-### `history`
+### `set_parent`
 
-The change journal, newest first: every tool call that changed the world, with its author, workspace, transaction and what it changed. With `seq`, one change in full (its parameters and each thing before and after).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `limit` | integer | no | Most changes to list (default 50). Range 1 to 10000. |
-| `author` | string | no | Only changes by this author. |
-| `workspace` | string | no | Only changes in this workspace. |
-| `seq` | integer | no | Return this one change in full. Minimum 1. |
-
-Returns: `{changes: [{seq, tool, author, workspace?, transaction?, time, status, summary, keys}], can_undo, can_redo, last_seq, bytes, evicted, open_transactions} or {change}`
-
-### `journal_config`
-
-Settings of the change journal: turn it off or on, change how many changes and how much memory it keeps (oldest changes are dropped first), or clear it.
+Make entities children of another entity (parent 0 makes them top-level again). Children follow their parent wherever it moves (tools, scripts, physics). Loops are refused.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `enabled` | boolean | no | Record changes (default true). |
-| `max_changes` | integer | no | Most changes kept, undone ones included (default 500). Range 1 to 100000. |
-| `max_mb` | integer | no | Most memory the journal may use, estimated, in MB (default 256). Range 1 to 16384. |
-| `clear` | boolean | no | Forget every change (nothing can be undone afterwards). |
+| `ids` | array | yes | The entities to re-parent. |
+| `parent` | integer | yes | The new parent's id, or 0 for none. Minimum 0. |
+| `keep_world` | boolean | no | true (default): they stay where they are. false: their position/rotation/scale are read as relative to the parent. |
 
-Returns: `{enabled, max_changes, max_mb, changes, bytes}`
+Returns: `{ids, parent, keep_world}`
 
-### `begin_transaction`
+### `select`
 
-Start a transaction for the calling author (`_agent`): the changes they make until commit_transaction undo as one step, and abort_transaction reverts them all. One open transaction per author.
+Set the editor selection that the Studio UI and agents share (event selection_changed). ids or filter replace it; add and remove change it; clear empties it first; children adds every descendant.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | string | yes | What the transaction does, e.g. 'build the harbour'. |
+| `ids` | array | no | Select exactly these entities. |
+| `filter` | object | no | Select what query_entities would find: {ids?, tag?, name?, name_contains?, mesh?, near?, radius?, has_script?}. |
+| `add` | array | no | Add these ids to the selection. |
+| `remove` | array | no | Take these ids out of the selection. |
+| `clear` | boolean | no | Empty the selection first. |
+| `children` | boolean | no | Also select every descendant of the selected entities. |
 
-Returns: `{transaction, name, author}`
+Returns: `same as get_selection`
 
-### `commit_transaction`
+### `get_selection`
 
-Close the calling author's open transaction. Its changes stay and undo as one step.
+The selected entities: ids (last is the active one), their combined bounds (approximate: each entity's unit box through its transform) and the pivot transform_entities uses for "center".
 
 No parameters.
 
-Returns: `{transaction, name, changes}`
+Returns: `{ids, count, active, bounds: {min, max, center, size}, pivot, entities}`
 
-### `abort_transaction`
+### `transform_entities`
 
-Revert everything the calling author's open transaction changed and close it. Refuses when later changes by others touched the same things, unless force.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `force` | boolean | no | Abort even if others changed the same things since (their edits to those things are lost). |
-
-Returns: `{transaction, name, reverted}`
-
-### `rollback_changes`
-
-Revert just some changes out of order: everything by one author, in one workspace, in one transaction, or since a seq (filters combine). Changes by others are kept. If a later change by someone else touched the same entity, terrain edit, script or setting, nothing is reverted and the conflicts are listed; pass partial to revert the rest, or force to revert anyway. The rollback is itself a change, so undo takes it back.
+Move, rotate and scale entities like a gizmo does (default: the selection). Children follow. Rotation is Euler degrees [yaw, pitch, roll]; scale is a factor (number or [x,y,z]).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `author` | string | no | Changes by this author. |
-| `workspace` | string | no | Changes in this workspace. |
-| `transaction` | integer | no | Changes in this transaction (its id from begin_transaction or history). Minimum 1. |
-| `since_seq` | integer | no | Changes with this seq or later. Minimum 1. |
-| `force` | boolean | no | Revert conflicting things too (later edits by others to them are lost). |
-| `partial` | boolean | no | Leave conflicting things as they are and revert the rest. |
+| `ids` | array | no | Entities to transform (default: the selection). Children of listed entities move with them. |
+| `translate` | [number, number, number] | no | Offset in metres [x, y, z]. |
+| `rotate` | [number, number, number] | no | Rotation [yaw, pitch, roll] in degrees. |
+| `scale` | any | no | Scale factor: a number or [x, y, z]. Entities also spread from the pivot. |
+| `pivot` | any | no | "center" (default: centre of the entities' positions), "each" (every entity around its own origin) or a point [x, y, z]. |
+| `space` | string | no | world (default): along the world axes. local: along each entity's own axes. One of: world, local. |
+| `snap` | object | no | {move: metres, angle: degrees, scale: step, absolute?: bool}. Rounds the deltas; with absolute: true rounds the resulting positions, angles and scales to the grid instead. |
 
-Returns: `{ok, reverted: [seq], change?, conflicts: [{key, change, later, later_author}]}`
+Returns: `{count, children_moved, entities: [{id, position, rotation, scale}]}`
 
-### `workspace_create`
+### `duplicate_entities`
 
-Create a workspace: a named branch of one agent's work. Changes by its owner are tagged with it (the owner's newest open workspace is used when a call passes no `_workspace`). With a region and claim: true, edits inside the region by other authors are refused.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | string | yes | Workspace name. |
-| `owner` | string | no | Owner (default: the calling `_agent`). |
-| `region` | object | no | Area of the world: {x, z, radius} or {min: [x, z], max: [x, z]} in the site frame. |
-| `claim` | boolean | no | Claim the region at once (needs region). |
-| `description` | string | no | What the workspace is for. |
-
-Returns: `{workspace}`
-
-### `workspace_list`
-
-Every workspace with its owner, region and claim, its changes (active, accepted, reverted), who made them, and conflicts: things its changes touched that later changes outside it touched too.
+Copy entities with everything below them (default: the selection). Copies keep the hierarchy; copied roots stay siblings of the originals. The copies become the selection.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `open_only` | boolean | no | Leave out merged workspaces. |
+| `ids` | array | no | Entities to copy (default: the selection). |
+| `offset` | [number, number, number] | no | Move the copies by [x, y, z] metres (default none). |
+| `select` | boolean | no | Select the copies (default true). |
 
-Returns: `{workspaces: [{name, owner, region, claimed, status, changes, authors, conflicts}]}`
+Returns: `{ids, roots, map: {old: new}}`
 
-### `workspace_claim`
+### `create_prefab`
 
-Claim a workspace's region (optionally giving a new region): edits inside it by other authors are refused unless they pass `_workspace` with its name. Only the owner can claim, unless force.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `name` | string | yes | Workspace name. |
-| `region` | object | no | New region: {x, z, radius} or {min: [x, z], max: [x, z]}. |
-| `force` | boolean | no | Claim although you are not the owner. |
-
-Returns: `{workspace}`
-
-### `workspace_release`
-
-Release a workspace's claim: others may edit its region again. The workspace and its changes stay.
+Save entities (default: the selection) with their children, scripts, data, lights and materials as a reusable prefab in prefabs/<name>.json, relative to the first root's position. With several roots the first becomes the prefab's root.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | string | yes | Workspace name. |
-| `force` | boolean | no | Release although you are not the owner. |
+| `name` | string | yes | Prefab name (letters, digits, _ - . and spaces). |
+| `ids` | array | no | Entities (default: the selection). |
+| `path` | string | no | Write here instead of prefabs/<name>.json (.json). |
+| `overwrite` | boolean | no | Replace an existing file (default true). |
 
-Returns: `{workspace}`
+Returns: `{name, path, entities}`
 
-### `workspace_merge`
+### `spawn_prefab`
 
-Accept a workspace's work: its changes are marked accepted (rollback_changes {workspace} no longer reverts them; undo still can), its claim is released and it is closed.
+Place a copy of a prefab: root entity plus children, all tagged prefab:<name> and linked through data.prefab (for update_prefab). Without a position it lands on the ground in front of the player.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `name` | string | yes | Workspace name. |
-| `force` | boolean | no | Merge although you are not the owner. |
+| `name` | string | no | Prefab name (prefabs/<name>.json). |
+| `path` | string | no | Or the prefab file. |
+| `position` | [number, number, number] | no | Where the prefab's root goes [x, y, z]. |
+| `rotation` | [number, number, number] | no | Turn the whole prefab [yaw, pitch, roll] degrees. |
+| `scale` | any | no | Scale the whole prefab: a number or [x, y, z]. |
+| `snap_to_ground` | boolean | no | Put the root on the terrain; position[1] is then the height above it. |
+| `select` | boolean | no | Select the new root. |
 
-Returns: `{workspace, accepted}`
+Returns: `{name, path, root, ids, position}`
+
+### `list_prefabs`
+
+The prefabs in prefabs/ (or another folder) with their entity count, root mesh and how many instances are in the world.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `dir` | string | no | Folder (default prefabs). |
+
+Returns: `{dir, prefabs: [{name, path, entities, root_mesh, instances}]}`
+
+### `update_prefab`
+
+Push a prefab to every instance in the world. With from, first save that edited instance back to the prefab file. Fields an instance changed itself (overrides) are kept; nodes added to or removed from the prefab are added and removed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Prefab name. |
+| `path` | string | no | Or the prefab file. |
+| `from` | integer | no | Root id of an edited instance to save into the prefab first. Minimum 0. |
+
+Returns: `{path, instances, updated, added, removed, overrides_kept}`
+
+### `hot_reload`
+
+Reload files the world uses when they change on disk, without a restart: glTF/GLB models of entities (and their .bin and textures), .rhai files named by an entity's data.script_file, prefab files of instances, a scene file if given, and extra paths. Polled once a second; on by default. Event hot_reloaded.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | boolean | no | Turn watching on or off. |
+| `paths` | array | no | Extra files to watch (replaces the previous list). With force: reload exactly these. |
+| `scene` | string | no | Watch this scene file and load it again when it changes ("" stops). |
+| `now` | boolean | no | Check the files now instead of waiting for the next poll. |
+| `force` | boolean | no | Reload every watched file (or the given paths) now, changed or not. |
+
+Returns: `{enabled, watching, files, scene, reloaded: [{kind, path, ...}], last}`
 

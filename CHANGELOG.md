@@ -42,6 +42,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   claimed region refuses edits by other authors. `journal_config` sets the limits (500 changes, 256 MB).
   Guide: [docs/EDITING.md](docs/EDITING.md).
 
+### Scene editing: hierarchy, selection, prefabs, hot reload
+- Entities can have a parent (`set_parent`); children follow wherever the parent moves, whether a tool, a script
+  or physics moves it. `hierarchy` shows the tree compactly even for 16,000 entities. Deleting a parent hands its
+  children to the grandparent, or deletes them with `children: "delete"`.
+- A selection shared by the Studio UI and agents (`select`, `get_selection`, event `selection_changed`), and
+  `transform_entities`: move, turn and scale like a gizmo, around the centre, each origin or a point, in world or
+  local space, with snapping. `duplicate_entities` copies with children.
+- Prefabs: `create_prefab` saves entities to `prefabs/<name>.json`, `spawn_prefab` places them (turned, scaled,
+  on the ground), `list_prefabs`, and `update_prefab` pushes changes to every instance while keeping what an
+  instance changed itself.
+- Hot reload: glTF models (and their textures), `.rhai` script files, prefab files and a watched scene reload when
+  they change on disk, without a restart (`hot_reload`, event `hot_reloaded`). See docs/SCENE_EDITING.md.
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

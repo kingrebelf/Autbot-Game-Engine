@@ -131,6 +131,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | undo, redo, transactions, and several agents editing one world | [docs/EDITING.md](docs/EDITING.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
+| edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
@@ -156,6 +157,10 @@ Two things set it apart:
 - **Agents are first-class users.** Everything a player or developer can do is also available through 142 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
+- **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
+  wherever it moves), share one selection, are moved, turned and scaled like a gizmo (pivots, local space,
+  snapping), duplicated with their children and saved as prefabs that update their instances. Models, scripts and
+  prefabs reload when their files change. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
 
 | System | Technique |
 | --- | --- |
@@ -313,6 +318,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
     src/script.rs       Rhai scripting API
+    src/sceneedit/      scene editing: hierarchy, selection, transforms, prefabs, hot reload
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
     src/editor/         change journal: undo/redo, transactions, rollback, workspaces
