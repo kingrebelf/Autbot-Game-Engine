@@ -1773,152 +1773,38 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
-## assets
+## studio
 
-### `asset_roots`
+### `studio`
 
-List, add or remove the folders of the asset library (local folders, mapped drives such as Z:\Assets, or UNC shares such as \\server\share\assets; network roots are allowed because you configure them). Also sets the optional embeddings endpoint and the Blender path. Stored in assets/asset_roots.json. Changes no world state.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `add` | string | no | Folder to add as a root. |
-| `remove` | string | no | Root path or name to remove. |
-| `name` | string | no | With add: a short name for the root. |
-| `licence` | string | no | With add: licence for everything under the root unless a file says otherwise (e.g. CC0, 'Synty EULA'). |
-| `origin` | string | no | With add: where the assets came from (store, author, marketplace). |
-| `embeddings_url` | string | no | OpenAI-compatible embeddings endpoint, e.g. http://max-ai:8080/v1/embeddings (llama-server). "" turns it off (the default). |
-| `embeddings_model` | string | no | Model name sent to the embeddings endpoint. |
-| `blender` | string | no | Path to the Blender executable used to convert FBX, USD and .blend files. Default: found on PATH. |
-
-Returns: `{roots: [{path, name, licence, origin, reachable, indexed}], embeddings_url, blender}`
-
-### `index_assets`
-
-Index the asset library in a background thread (frames keep running): kind, format, size, content hash, mesh stats (vertices, triangles, materials, bounds, units, up axis, bones, clips), texture stats (resolution, channels, PBR role), audio stats, tags and licence. Incremental: unchanged files (same size and modified time) are kept. Returns a job id at once; asset_info {} or index_assets {status: true} shows progress.
+Open or close Autbot Studio, the visual editor in the game window (F1), and set its options. Every edit the Studio makes is an ordinary tool call, so agents and people edit the same way. Returns the same as studio_state.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `root` | string | no | Only this root (path or name). Default: every root. |
-| `full` | boolean | no | Re-read every file, not only new and changed ones. |
-| `wait` | boolean | no | Run to the end before replying (for scripts and small libraries). |
-| `status` | boolean | no | Only report the current job's progress. |
-| `cancel` | boolean | no | Stop the running job (what it finished is kept). |
+| `open` | boolean | no | Open (true) or close (false) the editor. Closing puts the camera back where the player was. |
+| `play` | boolean | no | Play in the editor: hide the panels and let the player walk from the editor camera's spot (Esc returns). |
+| `select` | array | no | Entity ids to select (empty to clear). |
+| `frame` | boolean | no | Move the editor camera to frame the selection. |
+| `gizmo` | string | no | Gizmo tool. One of: translate, rotate, scale. |
+| `space` | string | no | Gizmo axes. One of: world, local. |
+| `snap` | boolean | no | Snap gizmo moves, turns and scales. |
+| `snap_move` | number | no | Move snap step in metres. Range 0.001 to 1000. |
+| `snap_angle` | number | no | Rotation snap step in degrees. Range 0.1 to 180. |
+| `grid` | boolean | no | Draw the ground grid. |
+| `colliders` | boolean | no | Draw collider boxes (green static, orange dynamic). |
+| `bounds` | boolean | no | Draw every entity's bounding box. |
+| `top_view` | boolean | no | Show the second, top-down view. |
+| `physics_preview` | boolean | no | Run the rigid bodies; turning it off puts them back where they were. |
+| `panels` | object | no | Panels to show or hide: {hierarchy, inspector, bottom} booleans. |
+| `camera_speed` | number | no | Editor camera fly speed, m/s. Range 1 to 2000. |
 
-Returns: `{job, state, files_found, processed, reused, analysed, removed, errors, assets}`
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
 
-### `search_assets`
+### `studio_state`
 
-Search the asset index by meaning, offline: words in names, folders and tags with stemming and a built-in concept table (store = shop = market, fridge = refrigerator = cooler, car = vehicle = sedan, era and condition words), BM25 ranking, plus optional embeddings. A query with commas or 'and' is split into groups that share their style words ('weathered American convenience stores, refrigerated displays and period vehicles'). like: path finds similar assets. Each result says why it matched.
+What Autbot Studio shows: whether it is open (and in a window), play-in-editor, the selection, gizmo and snapping, panels, overlays and the editor camera.
 
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `query` | string | no | What to find, in words. |
-| `like` | string | no | Path or id of an asset: find similar ones instead. |
-| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
-| `limit` | integer | no | Results to return (default 20, per group for split queries). Range 1 to 500. |
-| `filters` | object | no | {min_tris, max_tris, has_skeleton, has_animation, licence, origin, format, root, pbr_role, min_size, max_size (largest dimension in metres)}. |
+No parameters.
 
-Returns: `{results: [{id, path, name, kind, score, why, ...}], groups?: [{clause, results}]}`
-
-### `asset_info`
-
-Everything known about one asset (index record, licence, import sidecar, cached thumbnail), read fresh from the file. Without path or id: the index summary (assets per kind, roots) and the progress of a running index job.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `path` | string | no | Asset file path. |
-| `id` | string | no | Asset id from search_assets. |
-
-Returns: `{asset, licence, sidecar?, thumbnail?} or {assets, kinds, roots, job}`
-
-### `import_asset`
-
-Copy or convert an asset into the project (assets/imported/<name>/): glTF/GLB are copied (with their buffers and images), OBJ is converted to GLB, FBX/USD/.blend/DAE are converted through Blender when it is installed. Fixes units to metres (from metadata, or from the size: a 180 m chair is in centimetres) and the up axis to +Y, writes a neutral PBR material description and an .asset.json sidecar (source, licence, scale, LODs, collision). Returns a mesh path that spawn_entity accepts.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `path` | string | yes | Source file (inside a root or local). |
-| `dest` | string | no | Destination folder (default assets/imported/<name>). |
-| `name` | string | no | Name of the imported asset (default: the file name). |
-| `scale` | number | no | Scale to metres, e.g. 0.01 for centimetres. Default: detected. Range 0.000001 to 1000000. |
-| `units` | string | no | Source units instead of a scale. auto (default) detects them. One of: auto, m, cm, mm, in, ft. |
-| `up_axis` | string | no | Source up axis. Default: detected (glTF is +Y). One of: y, z, -y, -z, x, -x. |
-| `generate` | object | no | {lods: true\|[ratios], collision: box\|convex\|convex_decomp\|trimesh, thumbnail: true\|size}. |
-| `compress_textures` | boolean | no | Also write BC7 (colour) / BC5 (normal maps) DDS files with mipmaps next to the textures. |
-| `overwrite` | boolean | no | Replace an earlier import of the same name. |
-
-Returns: `{mesh, dir, sidecar, scale, up_axis, materials, lods?, collision?, thumbnail?}`
-
-### `generate_lods`
-
-Make levels of detail for a glTF/GLB/OBJ mesh with meshoptimizer: one GLB per level (<name>_lod1.glb ...) with triangle counts, error and the screen size (fraction of screen height) below which to switch.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `path` | string | yes | Mesh file. |
-| `levels` | integer | no | Number of reduced levels (default 3). Range 1 to 8. |
-| `ratios` | array | no | Triangle ratios per level, e.g. [0.5, 0.25, 0.1]. Overrides levels. |
-| `out` | string | no | Output folder (default: next to the mesh). |
-
-Returns: `{lods: [{level, path, triangles, ratio, error, screen_size}]}`
-
-### `generate_collision`
-
-Make a collision shape for a mesh: box (bounds), convex (one hull), convex_decomp (V-HACD, several hulls for concave things) or trimesh (welded triangles, for static scenery). Written as <name>.collision.json.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `path` | string | yes | Mesh file. |
-| `kind` | string | no | Shape kind (default convex). One of: box, convex, convex_decomp, trimesh. |
-| `max_hulls` | integer | no | convex_decomp: most hulls (default 16). Range 1 to 256. |
-| `resolution` | integer | no | convex_decomp: voxel resolution (default 64). Range 16 to 256. |
-| `out` | string | no | Output .json path (default next to the mesh). |
-
-Returns: `{kind, path, hulls|half_extents|triangles, ...}`
-
-### `asset_thumbnail`
-
-A PNG preview of a model (software-rendered 3/4 view with vertex and base colours) or a texture, cached in assets/thumbs/. Returned as an image over MCP.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `path` | string | yes | Asset file (model or image). |
-| `size` | integer | no | Square size in pixels (default 256). Range 32 to 1024. |
-| `refresh` | boolean | no | Render again even if cached. |
-
-Returns: `{path, cached, width, height}`
-
-### `find_duplicates`
-
-Find duplicate assets in the index: exact (same content hash and size) and near (same geometry counts and bounds, or the same name with a copy/version suffix and similar size).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `root` | string | no | Only this root (path or name). |
-| `kind` | string | no | Only this kind. One of: model, texture, material, animation, audio, music, prefab. |
-| `limit` | integer | no | Most groups to return (default 100). Range 1 to 10000. |
-
-Returns: `{exact: [{hash, files, bytes_wasted}], near: [{reason, files}], wasted_bytes}`
-
-### `asset_license`
-
-Read or record where an asset came from and its licence. Reads licence files beside the asset, the root's licence and known stores (Kenney, Quaternius, Poly Haven, ambientCG: CC0; Mixamo; Synty; Megascans...). set writes a record to assets/licences.json (the library itself is never written).
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `path` | string | yes | Asset file (or a folder: applies to everything under it). |
-| `set` | object | no | {licence, origin, author, source (URL), notes, confirmed} to record. |
-
-Returns: `{path, licence, origin, author, source, notes, confirmed, from}`
-
-### `check_skeleton`
-
-Compare two skeletons (glTF/GLB files, or bone lists) for animation retargeting: rig type (Mixamo, UE5/Quaternius, Rigify, Unity humanoid...), bones mapped to a common humanoid set, missing and extra bones, hierarchy differences, and whether clips from one will play on the other.
-
-| Parameter | Type | Required | Description |
-| --- | --- | --- | --- |
-| `a` | string | yes | First file (path or id), e.g. the character. |
-| `b` | string | yes | Second file (path or id), e.g. the animation source. |
-
-Returns: `{compatible, rig_a, rig_b, exact_matches, mapped, missing_in_a, missing_in_b, hierarchy_mismatches, mapping}`
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
 

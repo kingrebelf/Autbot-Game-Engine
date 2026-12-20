@@ -2014,6 +2014,21 @@ impl Renderer {
         r
     }
 
+    /// Bounds (min, max) of an uploaded entity mesh in its own frame, from the CPU copy (Studio picking).
+    pub fn entity_mesh_bounds(&self, name: &str) -> Option<([f32; 3], [f32; 3])> {
+        let r = self.ent_meshes.get(name)?;
+        let idx = self.ent_mesh_cpu.indices.get(r.first_index as usize..(r.first_index + r.index_count) as usize)?;
+        let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for i in idx {
+            let v = self.ent_mesh_cpu.vertices.get((r.base_vertex as i64 + *i as i64) as usize)?;
+            for k in 0..3 {
+                lo[k] = lo[k].min(v.pos[k]);
+                hi[k] = hi[k].max(v.pos[k]);
+            }
+        }
+        lo[0].is_finite().then_some((lo, hi))
+    }
+
     /// Add many meshes with one upload (the building kit makes hundreds at once). Names already present are skipped.
     pub fn add_entity_meshes(&mut self, list: &[(String, Mesh)]) {
         let mut any = false;

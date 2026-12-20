@@ -90,6 +90,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (Mixamo, UE5/Quaternius, Rigify) and `asset_license` complete it. See docs/ASSETS.md.
 - New dependencies: `meshopt` (meshoptimizer), `xxhash-rust`; `image_dds` gains its `encode` feature.
 
+### Autbot Studio, the visual editor
+- F1 in the game window (or `autbot studio`, `--studio`, the console command `studio`) opens Autbot Studio over the
+  live world: a scene tree with search and drag to re-parent, an inspector for every entity field (with the Rhai
+  script linted as you type), move/rotate/scale gizmos with world/local axes and snapping, click and box selection,
+  an asset browser to drag models into the view, a terrain brush, time and weather sliders, console, history and
+  validation tabs, play-in-editor, a physics preview that puts things back, collider and bounds overlays, and a
+  top-down second view. Every edit is an ordinary tool call, so it is journaled like an agent's.
+- New agent tools `studio` and `studio_state` open, drive and read the editor (131 tools).
+- The controls screen moved to H only; F1 now opens the editor.
+- Panels are drawn with egui 0.38 (`egui`, `egui-wgpu`, `egui-winit`). See docs/STUDIO.md.
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby

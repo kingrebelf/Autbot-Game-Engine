@@ -142,6 +142,15 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `asset_info {path}`, `asset_license {path, set?}` (check before shipping), `check_skeleton {a, b}` (Mixamo, UE5/Quaternius,
   Rigify bone mapping for retargeting). See [docs/ASSETS.md](docs/ASSETS.md).
 
+## The visual editor (Autbot Studio)
+- A person may be editing in **Autbot Studio** (F1 in the game window; `autbot studio`). Its every edit is an ordinary
+  tool call, so your changes and theirs go through the same tools and the editor shows yours live.
+- `studio {open?, play?, select?, frame?, gizmo?, space?, snap?, grid?, colliders?, bounds?, top_view?, physics_preview?,
+  panels?, camera_speed?}` opens or closes the editor and sets what it shows; `select: [ids]` with `frame: true` points
+  the person at something. `studio_state` reports whether it is open (and in a window), the selection, gizmo, snapping,
+  overlays and the editor camera. While it is open the camera is the editor's; closing it returns the player.
+- Console: `studio [on|off|play|state]`. Guide: [docs/STUDIO.md](docs/STUDIO.md).
+
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
   noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `earth`, `archipelago`, `desert`, `ice`, `moon`).

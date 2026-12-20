@@ -17,6 +17,16 @@ Every picture in this repository was rendered by the engine itself and can be re
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
 version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS).
 
+## Autbot Studio: the editor inside the game
+
+Press **F1** (or run `autbot studio`) and the game window becomes a visual editor over the live world: a scene tree,
+an inspector for every entity field, move/rotate/scale gizmos with snapping, click and box selection, an asset
+browser you drag models from, a terrain brush, time and weather sliders, undo history, the world validator,
+play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
+the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
+
+![Autbot Studio](docs/images/studio.png)
+
 ## Play it in 60 seconds
 
 | System | You need | Launcher |
@@ -84,7 +94,8 @@ under two minutes of flying with `Shift` held.
 | F | fly on / off |
 | N | noclip on / off (fly through everything) |
 | Esc | menu and settings; Esc again resumes |
-| F1 or H | controls screen |
+| F1 | Autbot Studio, the visual editor ([docs/STUDIO.md](docs/STUDIO.md)) |
+| H | controls screen |
 | F2 | screenshot |
 | F3 | HUD on / off |
 | F11 | fullscreen on / off |
@@ -117,6 +128,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | --- | --- |
 | install, start and look around | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
+| edit the world visually (Autbot Studio, F1) | [docs/STUDIO.md](docs/STUDIO.md) |
 | rebind keys, use a gamepad, add game actions | [docs/INPUT.md](docs/INPUT.md) |
 | change the volume, play and record sounds | [docs/AUDIO.md](docs/AUDIO.md) |
 | turn your world into a game you can ship | [docs/GAMES.md](docs/GAMES.md) |
@@ -364,6 +376,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/editor/         change journal: undo/redo, transactions, rollback, workspaces
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
+    src/studio/         Autbot Studio, the visual editor (egui panels, picking, gizmos)
     src/splash.rs       the "Made with Autbot" splash screen and window icon
     assets/branding/    Autbot logo, splash screen and icons (see BRANDING.md)
     shaders/            WGSL shaders, embedded at build time
@@ -375,7 +388,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 ## Not in this build
 
 So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
-models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified
+models, more than one simulated star system at a time, caves or overhangs, and verified
 Linux or macOS support.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -1009,6 +1009,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::validate::tools());
     v.extend(crate::builds::tools());
     v.extend(crate::assets::tools());
+    v.extend(crate::studio::tools());
     v
 }
 

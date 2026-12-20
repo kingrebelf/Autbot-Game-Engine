@@ -180,6 +180,8 @@ pub struct Engine {
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Autbot Studio, the visual editor (see studio/mod.rs).
+    pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
@@ -355,6 +357,7 @@ impl Engine {
             saves: Default::default(),
             game_ui: Default::default(),
             editor: Default::default(),
+            studio: Default::default(),
             anims: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
@@ -375,7 +378,7 @@ impl Engine {
         e.renderer.set_render_scale(e.settings.render_scale);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
-        e.console.print("F1 or H: controls   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
+        e.console.print("H: controls   F1: Autbot Studio   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
         e
     }
 
@@ -1073,8 +1076,13 @@ impl Engine {
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
-    fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
+    pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
+    pub(crate) fn wake_entity(&mut self, id: u32) {
+        self.rigid.remove(&id);
     }
 
     /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
@@ -2294,6 +2302,7 @@ impl Engine {
         let (px, pz) = (p.x as f32, p.z as f32);
         match cmd.as_str() {
             "help" => Ok(HELP.to_string()),
+            "studio" => crate::studio::console(self, args),
             "fly" => {
                 self.need_admin()?;
                 self.player.mode = if self.player.mode == Mode::Fly { Mode::Walk } else { Mode::Fly };
@@ -4124,7 +4133,8 @@ pub fn build_world(settings: &Settings) -> (Vec<Archetype>, Forest) {
 
 pub const HELP: &str = "\
 movement   WASD move, Shift run, Space jump (fly: up), Ctrl/C down, mouse look, wheel = fly speed
-toggles    F fly, N noclip, F1/H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
+toggles    F fly, N noclip, F1 Autbot Studio (editor), H controls, Esc menu, F2 screenshot, F3 hud, F5 quicksave, F9 quickload, F11 fullscreen, ` or T console
+studio [on|off|play|state]     open or close Autbot Studio, the visual editor (also F1)
 fly | noclip | walk            change movement mode (admin); flying speeds up with height, all the way to orbit
 speed <m/s> | speed walk|run|jump <v>
 tp <x> <z> [y]                 teleport in local site coordinates (x east, z south, y above the datum)
