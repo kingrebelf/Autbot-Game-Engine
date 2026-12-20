@@ -138,6 +138,11 @@ pub struct Globals {
     /// y how full the puddles are (0 with puddles off), z the rain falling now (drops ring the puddles), w 1 = clear
     /// glass is drawn in the glass pass (the renderer sets 0 where there is none this frame).
     pub wet: [f32; 4],
+    /// HDR output (hdr.rs, shaders/hdr.wgsl): x 0 SDR, 1 scRGB, 2 HDR10; y headroom (peak / paper white); z paper white
+    /// (nits). Filled in by the renderer, for frames drawn to an HDR window only.
+    pub hdr: [f32; 4],
+    /// Cloud shadows (cloudshadow.rs `uniform`): x half the map's side (m), y how dark (0 = off), z texels, w 0.
+    pub cshadow: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -369,9 +374,28 @@ pub struct FrameData<'a> {
     pub shadow_node_first: [u32; 4],
 }
 
+/// What an HDR window needs (hdr.rs): its encoding, `Globals::hdr`, and the HUD pipeline for its format (the final
+/// pass's is in PostFx).
+pub struct HdrOut {
+    pub mode: crate::hdr::HdrMode,
+    pub uniform: [f32; 4],
+    p_text: wgpu::RenderPipeline,
+}
+
 pub struct Renderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// The window is HDR (`set_hdr`): frames drawn with `render_window` go out in its encoding; every other render
+    /// (screenshots, captures) stays SDR in `out_format`.
+    pub hdr: Option<HdrOut>,
+    /// what the window offers and the display says (set by the window, main.rs)
+    pub hdr_status: crate::hdr::HdrStatus,
+    /// this frame is drawn to the window (`render_window`)
+    to_window: bool,
+    /// cloud shadow map (cloudshadow.rs)
+    cloud: crate::cloudshadow::CloudShadow,
+    m_text: wgpu::ShaderModule,
+    l_text: wgpu::PipelineLayout,
     pub adapter_name: String,
     pub out_format: wgpu::TextureFormat,
     pub width: u32,
@@ -821,6 +845,9 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
     limits.max_buffer_size = al.max_buffer_size;
     limits.max_storage_buffers_per_shader_stage = al.max_storage_buffers_per_shader_stage.min(16);
     limits.max_compute_workgroups_per_dimension = al.max_compute_workgroups_per_dimension;
+    // (the terrain's fragment stage samples 17 textures with ray tracing and the cloud shadow map: past WebGPU's 16, within
+    // what every desktop GPU has, 128 and up on DirectX 12 and Vulkan)
+    limits.max_sampled_textures_per_shader_stage = al.max_sampled_textures_per_shader_stage.min(32).max(limits.max_sampled_textures_per_shader_stage);
     if rt.is_some() {
         crate::raytrace::raise_limits(&mut limits, &al);
     }
@@ -1004,13 +1031,23 @@ impl Renderer {
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
                     count: None,
                 },
+                // the clouds' shadow round the camera (cloudshadow.rs)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 19,
+                    visibility: ALL,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
         ];
         if rt_on {
             globals_entries.extend(crate::raytrace::layout_entries());
         }
         let bgl_globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals"), entries: &globals_entries });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let m_postfx = module(&device, "postfx", include_str!("../shaders/postfx.wgsl"), true);
+        let m_postfx = module(&device, "postfx", &crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl")), true);
+        // cloud shadows (cloudshadow.rs): baked in the compute pass, sampled through binding 19
+        let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals);
+        let cloud_white = crate::cloudshadow::white(&device, &queue);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals, out_format, width, height);
         let depth2d = |label: &str, size: u32| {
             device
@@ -1061,15 +1098,19 @@ impl Renderer {
             d.bind(&device, postfx.depth());
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
-        let make_gv = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view, vis)))
+        let make_gvc = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
+        let make_gv = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(shadow, sky, fb, occ, vis, cloud.view());
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(shadow, sky, fb, occ, &rt_vis_dummy);
+        // (the shadow, culling and sky / cloud bake passes never read the cloud map: they hold a white stand-in, so
+        // the bake can write the map)
+        let make_gw = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gvc(shadow, sky, fb, occ, &rt_vis_dummy, &cloud_white);
         let bg_main = [make_gv(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view, vis_main)];
         let bg_glass = [make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(1), &sky_map_view, vis_main)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
-        let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
-        let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_shadow = make_gw(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
+        let bg_skybake = make_gw(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
 
         let bgl_pass = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("pass"), entries: &[uniform_entry(0, true, ALL)] });
         let bg_pass = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1397,7 +1438,7 @@ impl Renderer {
             Box::new(|| module_shaped(dev, "water shaped", include_str!("../shaders/water.wgsl"))),
             Box::new(|| module(dev, "entity", &ent_src, true)),
             Box::new(|| module(dev, "particle", include_str!("../shaders/particle.wgsl"), true)),
-            Box::new(|| module(dev, "text", include_str!("../shaders/text.wgsl"), false)),
+            Box::new(|| module(dev, "text", &crate::hdr::with_hdr(include_str!("../shaders/text.wgsl")), false)),
             Box::new(|| module(dev, "gully bake", include_str!("../shaders/gully_bake.wgsl"), true)),
         ];
         mod_jobs.par_iter().map(|j| j()).collect()
@@ -1599,7 +1640,8 @@ impl Renderer {
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let p_ent_shadow = render("entity shadow", &l_storage, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow, ms1, &[]);
         let text_target = [Some(wgpu::ColorTargetState { format: out_format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })];
-        let p_text = render("text", &layout(&[Some(&bgl_text)]), &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1, &[]);
+        let l_text = layout(&[Some(&bgl_text)]);
+        let p_text = render("text", &l_text, &m_text, "vs", Some("fs"), &[], &text_target, prim(None), None, ms1, &[]);
 
         let perf = crate::perf::Perf::new(&device, &queue);
         let args_peek = crate::perf::BufferPeek::new(&device, (NUM_SLOTS * 20) as u64);
@@ -1800,6 +1842,12 @@ impl Renderer {
             pbr,
             p_ent_shadow,
             p_text,
+            m_text,
+            l_text,
+            hdr: None,
+            hdr_status: Default::default(),
+            to_window: false,
+            cloud,
             stats: RenderStats::default(),
         };
         r.write_zero_counts();
@@ -1890,6 +1938,7 @@ impl Renderer {
         lights: &wgpu::Buffer,
         vary: &wgpu::Buffer,
         earth: &wgpu::TextureView,
+        cloud: &wgpu::TextureView,
         rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
@@ -1907,6 +1956,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 11, resource: lights.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
+                wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(cloud) },
         ];
         if let Some((rt, leaf, vis)) = rt {
             entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
@@ -1996,7 +2046,7 @@ impl Renderer {
         // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
         // writes them in its own compute pass with the post bind group)
         let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
-        let g = |fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let g = |fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.cloud.view(), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view, vis_main), g(self.postfx.feedback(1), &self.sky_map_view, vis_main)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view, &self.rt_vis_dummy);
         self.bg_glass = [g(self.postfx.glass_feedback(0), &self.sky_map_view, vis_main), g(self.postfx.glass_feedback(1), &self.sky_map_view, vis_main)];
@@ -2406,7 +2456,51 @@ impl Renderer {
         }
     }
 
+    /// Use an HDR window (`hdr::choose`) of the given encoding with the peak and paper white (nits), or none.
+    pub fn set_hdr(&mut self, mode: Option<crate::hdr::HdrMode>, peak: f32, paper: f32) {
+        let same = self.hdr.as_ref().map(|h| h.mode) == mode;
+        if same {
+            if let Some(h) = self.hdr.as_mut() {
+                h.uniform = crate::hdr::uniform(mode, peak, paper);
+            }
+            return;
+        }
+        self.postfx.set_hdr_format(&self.device, mode.map(|m| m.format()));
+        self.hdr = mode.map(|m| {
+            let p_text = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("text hdr"),
+                layout: Some(&self.l_text),
+                vertex: wgpu::VertexState { module: &self.m_text, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState { module: &self.m_text, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: m.format(), blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+                multiview_mask: None,
+                cache: None,
+            });
+            HdrOut { mode: m, uniform: crate::hdr::uniform(Some(m), peak, paper), p_text }
+        });
+    }
+
+    /// Texels on a side of the cloud shadow map (0: off).
+    pub fn cloud_shadow_resolution(&self) -> u32 {
+        self.cloud.resolution()
+    }
+
+    /// Render a frame into the window's surface texture: in its HDR encoding when the window is HDR (`set_hdr`).
+    pub fn render_window(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        self.to_window = true;
+        self.render(f, out);
+        self.to_window = false;
+    }
+
+    /// Render a frame into `out`, a texture of `out_format` (SDR; see `render_window`).
     pub fn render(&mut self, f: &FrameData, out: &wgpu::TextureView) {
+        // the cloud shadow map at the size this frame asks for (0: off)
+        if self.cloud.ensure(&self.device, &self.queue, f.globals.cshadow[2] as u32) {
+            self.rebuild_scene_groups();
+        }
+        let hdr_now = if self.to_window { self.hdr.as_ref().map(|h| h.uniform) } else { None };
         // textures that finished loading go up, a slice a frame (pbr.rs)
         if let Some(p) = self.pbr.as_mut() {
             p.sync(&self.device, &self.queue, 96 << 20);
@@ -2481,6 +2575,11 @@ impl Renderer {
         );
         globals.sky_vp = sky_vp.to_cols_array_2d();
         globals.sky_occ = [SKY_MAP_HALF, if sky_on { 1.0 } else { 0.0 }, texel, globals.sky_occ[3]];
+        // an HDR window: no sRGB step in the final pass, the HDR curve instead (hdr.wgsl)
+        globals.hdr = hdr_now.unwrap_or([0.0; 4]);
+        if hdr_now.is_some() {
+            globals.post[3] = 0.0;
+        }
         q.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         // pass uniforms: 0 = main, 1..4 = cascades
         let mut passes = vec![0u8; (PASS_STRIDE * 6) as usize];
@@ -2920,9 +3019,10 @@ impl Renderer {
         if n_glyphs > 0 {
             q.write_buffer(&self.glyph_buf, 0, bytemuck::cast_slice(&f.glyphs[..n_glyphs]));
         }
-        let srgb = if self.out_format.is_srgb() { 1.0f32 } else { 0.0 };
+        let srgb = if self.out_format.is_srgb() && hdr_now.is_none() { 1.0f32 } else { 0.0 };
         let mv = f.minimap.map(|m| m.3).unwrap_or([0.0, 0.0, 1.0, 0.0]);
-        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32, srgb, 0.0, 0.0, 0.0, mv[0], mv[1], mv[2], mv[3]]));
+        let hu = hdr_now.unwrap_or([0.0; 4]);
+        q.write_buffer(&self.text_screen_buf, 0, bytemuck::cast_slice(&[self.width as f32, self.height as f32, 1.0 / self.width as f32, 1.0 / self.height as f32, srgb, hu[0], hu[2], 0.0, mv[0], mv[1], mv[2], mv[3]]));
         if let Some((ver, n, px, _)) = f.minimap {
             let n = n.min(MINIMAP_TEX);
             if ver != self.minimap_ver && px.len() >= (n * n) as usize {
@@ -2985,6 +3085,10 @@ impl Renderer {
             cpass.set_bind_group(0, &self.bg_skybake, &[]);
             cpass.set_bind_group(1, &self.bg_sky_out, &[]);
             cpass.dispatch_workgroups(SKY_W / 8, SKY_H / 8, 1);
+            if self.cloud.resolution() > 0 {
+                self.perf.gpu_mark_cp(&mut cpass, "cloud shadow");
+                self.cloud.bake(&mut cpass, &self.bg_skybake);
+            }
 
             self.perf.gpu_mark_cp(&mut cpass, "cull");
             // clusters first: tiles that survive get one thread per instance
@@ -3448,9 +3552,12 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.postfx.draw_final(&mut pass, &self.bg_post);
+            self.postfx.draw_final(&mut pass, &self.bg_post, hdr_now.is_some());
             if n_glyphs > 0 {
-                pass.set_pipeline(&self.p_text);
+                pass.set_pipeline(match (&self.hdr, hdr_now) {
+                    (Some(h), Some(_)) => &h.p_text,
+                    _ => &self.p_text,
+                });
                 pass.set_bind_group(0, &self.bg_text, &[]);
                 pass.draw(0..6, 0..n_glyphs as u32);
             }
@@ -3622,7 +3729,7 @@ pub fn hud_preview(bg: &image::RgbaImage, glyphs: &[Glyph], minimap: Option<(u32
     let gb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(glyphs), usage: wgpu::BufferUsages::STORAGE });
     let sb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&[w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32, 1.0, 0.0, 0.0, 0.0, view[0], view[1], view[2], view[3]]), usage: wgpu::BufferUsages::UNIFORM });
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-    let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("text"), source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/text.wgsl").into()) });
+    let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("text"), source: wgpu::ShaderSource::Wgsl(crate::hdr::with_hdr(include_str!("../shaders/text.wgsl")).into()) });
     let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: None,
         layout: None,

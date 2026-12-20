@@ -22,10 +22,12 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
+- [Cloud shadows and light shafts](#cloud-shadows-and-light-shafts)
 - [Volumetric mist and fog](#volumetric-mist-and-fog)
 - [Temporal anti-aliasing](#temporal-anti-aliasing)
 - [Upscaling: render scale, TAAU and DLSS](#upscaling-render-scale-taau-and-dlss)
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
+- [HDR output](#hdr-output)
 - [Terrain, water, vegetation, grass, entities](#terrain-water-vegetation-grass-entities)
 - [Screenshots](#screenshots)
 - [Settings at a glance](#settings-at-a-glance)
@@ -38,7 +40,8 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - **Adapter:** the high-performance GPU is requested (the dedicated card on a laptop).
 - **Shaders:** WGSL, embedded in the executable at build time. `shaders/common.wgsl` and
   `shaders/lighting.wgsl` are shared by every scene shader; `shaders/planet.wgsl` is the terrain generator.
-- **Colour:** the scene is rendered in HDR (16-bit float) and converted for the display in the last pass.
+- **Colour:** the scene is rendered in HDR (16-bit float) and converted for the display in the last pass: to SDR,
+  or on an HDR display to scRGB or HDR10 ([HDR output](#hdr-output)).
 - **Depth:** reverse-Z with an infinite far plane, which is what lets one depth buffer cover a leaf in front of
   the camera and a moon thousands of kilometres away.
 - **Coordinates:** everything on the GPU is relative to the camera ([UNIVERSE.md](UNIVERSE.md#why-f64-and-the-floating-origin)).
@@ -49,7 +52,7 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 
 | # | Pass | What it does |
 | --- | --- | --- |
-| 1 | Compute | Bakes the sky lookup texture. Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
+| 1 | Compute | Bakes the sky lookup texture and the cloud shadow map ([Cloud shadows](#cloud-shadows-and-light-shafts)). Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
 | 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
@@ -392,15 +395,55 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
 - **Atmosphere strength** is a property of each body (`atmosphere`, 0 to 1): Selene has none and a black sky.
 - **Stars** are fixed to the star system and appear when the sky is dark.
 - **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
-- **Clouds:** one cumulus layer, lit by a short march towards the sun. They are part of the sky: they cast no
-  shadows on the ground and you cannot fly through them.
+- **Clouds:** one cumulus layer (1.9 to 3.5 km up), marched along each view ray and lit by a short march towards
+  the sun. Seen from the ground, flown through and looked down on. They cast shadows on everything below them
+  ([Cloud shadows](#cloud-shadows-and-light-shafts)).
 
 From orbit the same shaders draw the atmosphere as a thin shell around the planet.
+
+## Cloud shadows and light shafts
+
+`src/cloudshadow.rs`, `shaders/cloud_shadow.wgsl`, `cloud_shadow_map_at` in `shaders/lighting.wgsl`.
+
+The clouds' shadows drift over the land with them. Each frame a compute pass bakes a **cloud shadow map**: a square
+of 24 x 24 km centred on the camera, laid on the plane across the local up, `cloud_shadow_resolution` texels on a
+side (512 by default: 47 m a texel). For each texel it takes the point in the middle of the cloud layer above it and
+marches the ray to the sun through that point from the base of the layer to its top (10 steps, no more than 12 km
+of a low sun's long path), summing `cloud_shape`, the same density function the sky marches, so the shadows belong
+to the clouds you see and move with them. It stores the sunlight that gets through: `0.08 + 0.92 exp(-0.007 *
+depth)` (the sky's own extinction; the floor is the forward-scattered light of thin cloud).
+
+A point below the clouds finds its texel by following its own ray to the sun up to the middle of the layer, so one
+map serves the valley floor, a tree top and a hill alike, and shadows fall where the sun puts them (long and
+off to the side at a low sun). Who reads it:
+
+- `lit()`: the sun term of every material (terrain, trees, plants, grass, entities, PBR models) is multiplied by it,
+  next to the shadow cascades or ray-traced shadows. Sky light is left as it is: under a cloud the ground is lit by
+  the blue sky, as in life.
+- The water's sun glint, foam and lit depths.
+- The volumetric mist: every step of its march multiplies the cascade shadow by the cloud shadow, so the mist is
+  lit only where sunlight comes through the gaps between clouds, and its shafts (god rays) take the clouds' shape.
+
+The map fades out towards its edge (from 80% of the way out), and the strength fades as the sky closes over: an
+overcast sky already dims the sun everywhere (the engine's `overcast` factor), so the shadows would only count it
+twice. With no atmosphere, cloud shadows off or a fully overcast sky nothing is baked and the shaders read 1. From
+high above the clouds the older deck shadow (`cloud_shadow_deck`, the cloud deck seen from orbit) takes over between
+4 and 12 km above the cloud tops.
+
+Settings: `cloud_shadows` (on), `cloud_shadow_resolution` (low 256, medium and high 512, ultra and extreme 1024).
+`get_state` reports `cloud_shadows`. Cost: one compute dispatch of res^2 threads with 10 density taps each (512: 2.6
+million taps a frame); the scene shaders add one bilinear fetch per lit pixel.
+
+Limits: the mist only reaches `shadow_distance` (it marches the shadow cascades), so the shafts through cloud gaps
+are seen within that range, not as kilometre-long beams across a valley; the screen-space crepuscular rays
+(`crep_rays`) still draw those towards a low sun. Beyond 12 km from the camera the clouds cast no shadow from the
+ground's point of view. The map follows the camera without snapping to its texels: at 47 m a texel the soft edges
+do not crawl visibly, but a cloud edge can shimmer slightly at 256.
 
 ## Volumetric mist and fog
 
 - **Mist** (`mist`): at half resolution, the engine marches along each view ray through a layer of mist near the
-  ground and tests the shadow map at every step. Lit parts of the mist scatter sun light towards the camera, so
+  ground and tests the shadow map (and the [cloud shadow map](#cloud-shadows-and-light-shafts)) at every step. Lit parts of the mist scatter sun light towards the camera, so
   sun shafts appear between trees and under the canopy edge. 0 turns the pass off.
 - **Height fog** (`fog_density`, `fog_falloff`): an analytic exponential fog applied in the scene shaders, tinted
   by the sky lookup. It gives distant ridges their separation.
@@ -500,6 +543,66 @@ not expose. Not done.
    white or over-saturating in bright light; `aces` has more contrast.
 4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
 5. HUD, menu and console text.
+6. On an HDR display, the curve continues above paper white to the display's peak ([HDR output](#hdr-output)).
+
+## HDR output
+
+`src/hdr.rs`, `shaders/hdr.wgsl`, the end of `fs_final` in `shaders/postfx.wgsl`, `fs` in `shaders/text.wgsl`.
+
+On an HDR display the window is presented in HDR. wgpu 30 reports, for each surface format, the colour spaces the
+surface can present it in (`SurfaceCapabilities::format_capabilities`), and the state of the display
+(`Surface::display_hdr_info`; on Windows from DXGI, for DirectX 12 and Vulkan alike: whether the output is in HDR
+mode, its peak and its SDR white level). The engine uses, in order:
+
+1. **scRGB**: `Rgba16Float` with `ExtendedSrgbLinear` (Vulkan `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`, DXGI
+   `G10_NONE_P709`): linear BT.709, 1.0 = 80 nits. What the Windows compositor works in.
+2. **HDR10**: `Rgb10a2Unorm` with `Bt2100Pq` (Vulkan `HDR10_ST2084_EXT`, DXGI `G2084_NONE_P2020`): BT.2020
+   primaries, PQ-encoded absolute nits.
+
+`hdr_output` `auto` (default) uses one when the surface offers it and the display does not say it is in SDR mode
+(DirectX 12 offers both colour spaces whether Windows HDR is on or not, so the display's word decides; on Vulkan
+outside Windows the display says nothing and the drivers list HDR colour spaces only for HDR outputs). `on` uses
+one whenever the surface offers it, `off` never. The display is asked again every two seconds, so switching Windows
+HDR on or off while playing is followed. The console says when HDR output turns on or off; `get_state` reports
+`display` (`hdr`: scrgb, hdr10 or off; what the surface offers; what the display reports; the peak and paper white
+in use).
+
+**The curve.** The final pass makes the SDR picture exactly as before (exposure, AgX or ACES, grading, display
+encoding), then for an HDR window (`hdr_from_display`):
+
+- decodes it to light relative to paper white (gamma 2.2, the engine's own display encoding)
+- leaves everything below a knee of 0.6 of paper white alone, so shadows, mid-tones and colours look as in SDR,
+  only at the paper-white brightness the player chose
+- above the knee continues the curve with a rational segment, slope 1 at the knee, rising monotonically to the
+  peak (`hdr_peak_nits / hdr_paper_white`, 5 by default) at the top of the SDR range: what AgX squeezed into its
+  last few percent (the sun, its glints on water and metal, sunlit cloud, bright sky near the sun) gets the
+  display's headroom. It acts on luminance, so hues are kept; saturated colours below the knee's luminance stay
+  at most at paper white.
+- encodes: scRGB = nits / 80; HDR10 = BT.709 to BT.2020 (BT.2087 matrix), then the ST 2084 PQ curve.
+
+Menus, HUD and console text (`text.wgsl`) are drawn at paper white: their sRGB colours are decoded and encoded the
+same way without the highlight segment. The bloom, exposure and grading are untouched; the SDR path is the same code
+with the HDR step skipped (`Globals::hdr.x` = 0).
+
+Settings: `hdr_output` (auto), `hdr_peak_nits` (1000; 0 = the peak the display reports), `hdr_paper_white` (200;
+0 = Windows' SDR content brightness slider).
+
+**What stays SDR.** Screenshots, `shot`, `capture_build` and every other off-screen render are always SDR in the
+renderer's own format, so pictures look the same on any display. The splash and Autbot Studio (whose painter draws
+SDR) switch the window back to SDR while they are up.
+
+**What is verified, and what is not.** The cloud machines have no display and lavapipe no HDR surface, so the HDR
+window itself has not been seen. Verified: the shader's curve and encoders, run on the GPU into an `Rgba16Float`
+target and read back (`hdr::tests::hdr_curve_on_the_gpu`): black stays 0, below the knee the output is the SDR
+level times paper white, the ramp rises monotonically to exactly the peak (1000 nits) at white, PQ codes match the
+ST 2084 reference points (100 nits 0.508, 1000 nits 0.752), the HUD sits at paper white and hues are kept; the
+choice of format and colour space against surface capabilities (`hdr::tests`); and that SDR output is unchanged:
+the SDR path runs the same code with the HDR step skipped, and a `shot` with `cloud_shadows` off differed from
+main's in 113 of 518,400 pixels by 1/255, less than two runs of main differ from each other on lavapipe. On Ben's RTX 4090 (Windows, Vulkan by default; NVIDIA's driver lists both scRGB and HDR10 when
+Windows HDR is on) the first things to check are that `get_state` shows `display.hdr: "scrgb"` with Windows HDR on,
+that the picture's mid-tones match SDR at about the system's SDR brightness, and that highlights are brighter. wgpu
+does not set HDR metadata (MaxCLL, mastering luminance), so the display or Windows tone maps anything above its own
+peak.
 
 ## Terrain, water, vegetation, grass, entities
 
@@ -545,13 +648,14 @@ and the feedback effects have settled.
 | Shadows | `shadow_resolution`, `shadow_distance`, `shadow_strength`, `shadow_update_near/mid/far`, `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Ambient light | `sky_occlusion`, `ao`, `bounce` |
 | Local lights | `max_lights`, `clustered_lights` |
-| Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale` |
+| Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale`, `cloud_shadows`, `cloud_shadow_resolution` |
 | Anti-aliasing and upscaling | `taa`, `msaa`, `sharpen`, `render_scale`, `upscaler` |
 | Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
 | Wet weather | `rain`, `wetness`, `puddles` |
 | Glass | `glass_refraction` |
 | Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
+| HDR display | `hdr_output`, `hdr_peak_nits`, `hdr_paper_white` |
 
 Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
@@ -560,7 +664,8 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 - Local lights (lamps, fires) cast no shadows; only the star does. At most 4096 shade a frame (`max_lights`). Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
 - Without ray tracing, indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame. With it, traced light probes carry two bounces ([Global illumination](#global-illumination)).
 - Water and puddles reflect only what is on screen (and, for puddles on ray-tracing GPUs, the ground and entities); glass is a single layer.
-- Clouds are not volumes and cast no shadows.
+- Clouds cast shadows within 12 km of the camera only; the mist's shafts through them reach `shadow_distance`.
+- HDR output has not been seen on a real HDR display yet ([HDR output](#hdr-output)); screenshots are SDR.
 - TAA can leave faint trails behind thin fast-moving geometry: there are no per-object motion vectors.
 - Ray-traced shadows are denoised one frame late (see [Shadow denoiser](#shadow-denoiser)).
 - The ground and plants keep their procedural textures; only models and vehicles use texture files.

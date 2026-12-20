@@ -703,6 +703,7 @@ mod tests {
     #[test]
     fn rt_shaders_validate() {
         use wgpu::naga;
+        let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
         for (name, src) in [
             ("terrain", include_str!("../shaders/terrain.wgsl")),
             ("veg", include_str!("../shaders/veg.wgsl")),
@@ -710,7 +711,8 @@ mod tests {
             ("water", include_str!("../shaders/water.wgsl")),
             ("entity", include_str!("../shaders/entity.wgsl")),
             ("sky", include_str!("../shaders/sky.wgsl")),
-            ("postfx", include_str!("../shaders/postfx.wgsl")),
+            ("postfx", postfx.as_str()),
+            ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {

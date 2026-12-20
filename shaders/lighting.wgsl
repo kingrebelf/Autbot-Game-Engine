@@ -740,9 +740,18 @@ fn deck_density(p: WPos, foot: f32, relief: bool) -> vec2f {
 // deck that lies between it and the sun (the same clouds the deck draws, where the ray to the sun crosses the
 // middle of the layer). Fades in from 4 to 12 km above the cloud tops; 1 below that, where the marched clouds
 // are seen from under them.
+// Below that, and blended into it on the way up, the cloud shadow map: the marched clouds' own shadows round the
+// camera (cloud_shadow_map_at).
 fn cloud_shadow(rel: vec3f, up: vec3f) -> f32 {
     let on = smoothstep(CLOUD_TOP + 4000.0, CLOUD_TOP + 12000.0, G.space.x);
-    if (on <= 0.0 || G.space.y < 0.5) { return 1.0; }
+    if (G.space.y < 0.5) { return 1.0; }
+    let near = select(1.0, cloud_shadow_map_at(rel), on < 1.0);
+    if (on <= 0.0) { return near; }
+    return mix(near, cloud_shadow_deck(rel, up), on);
+}
+
+fn cloud_shadow_deck(rel: vec3f, up: vec3f) -> f32 {
+    let on = smoothstep(CLOUD_TOP + 4000.0, CLOUD_TOP + 12000.0, G.space.x);
     let L = G.sun_dir.xyz;
     let cl = dot(up, L);
     let hm = 0.5 * (CLOUD_BASE + CLOUD_TOP);
@@ -752,6 +761,49 @@ fn cloud_shadow(rel: vec3f, up: vec3f) -> f32 {
     let pr = rel + L * min((hm - a) / cl, 20000.0);
     let dens = deck_density(wpos_from_rel(0u, pr), length(pr) * 0.0012, false).x;
     return 1.0 - 0.8 * on * (1.0 - exp(-dens * 2.2));
+}
+
+// ---------------------------------------------------------------- cloud shadow map
+// (src/cloudshadow.rs, shaders/cloud_shadow.wgsl) A square of 2 * G.cshadow.x metres round the camera, laid out on
+// the plane through the camera across the local up: each texel holds the sunlight that gets through the cloud layer
+// along the ray to the sun that crosses the middle of the layer above that texel. A point anywhere below the layer
+// finds its texel by following its own ray to the sun up to that height, so one map serves the ground, a tree top
+// and a hill alike. Baked every frame (the clouds drift); r = transmittance 0..1.
+
+// The map's axes in the render frame: east-ish, north-ish and up at the camera.
+fn cshadow_axes() -> mat3x3f {
+    let up = local_up(vec3f(0.0));
+    var e1 = cross(up, vec3f(0.0, 0.0, 1.0));
+    if (dot(e1, e1) < 1e-6) { e1 = cross(up, vec3f(1.0, 0.0, 0.0)); }
+    e1 = normalize(e1);
+    return mat3x3f(e1, cross(e1, up), up);
+}
+
+// Where on the map (0..1) the ray to the sun from `rel` crosses the middle of the cloud layer; z < 0 when it does
+// not (the point is above the middle, or the sun is down).
+fn cshadow_uv(rel: vec3f) -> vec3f {
+    let L = G.sun_dir.xyz;
+    let hm = 0.5 * (CLOUD_BASE + CLOUD_TOP);
+    let a = altitude(rel);
+    let cl = dot(local_up(rel), L);
+    if (cl <= 0.02 || a >= hm) { return vec3f(0.0, 0.0, -1.0); }
+    let pr = rel + L * ((hm - a) / cl);
+    let ax = cshadow_axes();
+    return vec3f(vec2f(dot(pr, ax[0]), dot(pr, ax[1])) / (2.0 * G.cshadow.x) + 0.5, 1.0);
+}
+
+// Sunlight left at `rel` by the clouds overhead (1 = none in the way, or cloud shadows off). Fades out towards the
+// edge of the map.
+fn cloud_shadow_map_at(rel: vec3f) -> f32 {
+    let k = G.cshadow.y;
+    if (k <= 0.0) { return 1.0; }
+    let m = cshadow_uv(rel);
+    if (m.z < 0.0) { return 1.0; }
+    let edge = max(abs(m.x - 0.5), abs(m.y - 0.5));
+    let fade = 1.0 - smoothstep(0.40, 0.49, edge);
+    if (fade <= 0.0) { return 1.0; }
+    let t = textureSampleLevel(cloud_shadow_tex, lin_sampler, clamp(m.xy, vec2f(0.0), vec2f(1.0)), 0.0).r;
+    return 1.0 - k * fade * (1.0 - t);
 }
 
 fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {

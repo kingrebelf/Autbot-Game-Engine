@@ -130,6 +130,8 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `texture_compression` | true | true / false | Block-compress model and vehicle textures (BC7 colour, BC5 normal, BC4 one-channel) where the GPU has BC formats: an 8K map with mips is 85 MB instead of 341 MB. DDS files in BC formats go up as they are; encoded textures are cached in `cache/pbr/`. |
 | `texture_streaming` | true | true / false | Mip streaming: small levels (256 px) first, then larger levels a level at a time, the models largest on screen first. |
 | `glass_refraction` | true | | See-through glass: car windows (the interior and the world behind), bus shelters, lantern glass and glTF `BLEND` materials, drawn after the opaque scene with refraction, tint by thickness and Fresnel reflection. Building windows keep their rooms. Off: that glass is a dark mirror as before. See [RENDERING.md](RENDERING.md#glass-and-refraction). |
+| `cloud_shadows` | true | true / false | The clouds cast shadows that drift with them over the ground, plants, entities and water, and shape the mist's sun shafts. A compute pass marches the clouds towards the sun over 24 km round the camera each frame. Weaker as the sky closes over (overcast already dims the sun). See [RENDERING.md](RENDERING.md#cloud-shadows-and-light-shafts). |
+| `cloud_shadow_resolution` | 512 px | 64 to 2,048 | Texels on a side of the cloud shadow map (512: 47 m a texel). Presets: low 256, medium and high 512, ultra and extreme 1024. |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
@@ -155,6 +157,9 @@ These are personal taste. The player's choice is remembered.
 | `vignette` | 0.25 | 0 to 1 | Darkening towards the corners. |
 | `white_balance` | 0.15 | -1 to 1 | Colour temperature: -1 cool, +1 warm. |
 | `exposure_speed` | 1.5 /s | 0.05 to 20 | How fast the automatic exposure adapts. |
+| `hdr_output` | auto | auto, on, off | HDR output on an HDR display. `auto`: on when the window's surface offers an HDR format (scRGB, else HDR10) and the display is in HDR mode (Windows HDR on); `on`: whenever the surface offers one; `off`: SDR. Screenshots stay SDR. See [RENDERING.md](RENDERING.md#hdr-output). |
+| `hdr_peak_nits` | 1000 | 0 to 10,000 | The brightest the picture gets on an HDR display (sun, glints, sunlit cloud). 0 = the peak the display reports (Windows), else 1000. |
+| `hdr_paper_white` | 200 | 0 to 1,000 | Brightness of white (paper, menus, HUD text) on an HDR display; the picture below it is as in SDR. 0 = the system's SDR content brightness (Windows), else 200. |
 | `vsync` | false | | Sync to the display refresh rate. **Takes effect after a restart.** |
 | `hud` | true | | Show the stats HUD (`F3`). |
 | `volume` | 0.8 | 0 to 1 | Master volume. 0 is silent. |

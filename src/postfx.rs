@@ -62,6 +62,10 @@ pub struct PostFx {
     p_bloom_up: wgpu::RenderPipeline,
     p_exposure: wgpu::RenderPipeline,
     p_final: wgpu::RenderPipeline,
+    /// the final pass for an HDR window's format (hdr.rs), when there is one
+    p_final_hdr: Option<wgpu::RenderPipeline>,
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
     t: Sized,
     /// Frames rendered since the targets were (re)created.
     pub frame: u32,
@@ -154,7 +158,24 @@ impl PostFx {
         let p_final = pipe("final", "fs_final", &[plain(out_format)]);
 
         let t = Self::make_sized(device, &bgl, &sampler, &dummy, &dummy_dist, &dummy_depth, &exposure, (w, h), (w, h));
-        PostFx { bgl, sampler, dummy, dummy_dist, dummy_depth, exposure, p_vol, p_vol_apply, p_taa, p_motion, p_gi, p_bloom_first, p_bloom_down, p_bloom_up, p_exposure, p_final, t, frame: 0 }
+        PostFx { bgl, sampler, dummy, dummy_dist, dummy_depth, exposure, p_vol, p_vol_apply, p_taa, p_motion, p_gi, p_bloom_first, p_bloom_down, p_bloom_up, p_exposure, p_final, p_final_hdr: None, module: module.clone(), layout: layout.clone(), t, frame: 0 }
+    }
+
+    /// The final pass for an HDR window of `format` (None: no HDR window).
+    pub fn set_hdr_format(&mut self, device: &wgpu::Device, format: Option<wgpu::TextureFormat>) {
+        self.p_final_hdr = format.map(|f| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("final hdr"),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState { module: &self.module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState { module: &self.module, entry_point: Some("fs_final"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: f, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -360,8 +381,9 @@ impl PostFx {
     }
 
     /// Draw the tonemapped image into an already-open output pass.
-    pub fn draw_final(&self, pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup) {
-        pass.set_pipeline(&self.p_final);
+    /// `hdr`: into the HDR window (set_hdr_format), else the SDR output format.
+    pub fn draw_final(&self, pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, hdr: bool) {
+        pass.set_pipeline(if hdr { self.p_final_hdr.as_ref().unwrap_or(&self.p_final) } else { &self.p_final });
         pass.set_bind_group(0, globals, &[]);
         pass.set_bind_group(1, &self.t.bg_final[self.parity()], &[]);
         pass.draw(0..3, 0..1);

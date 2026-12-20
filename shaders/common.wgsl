@@ -66,6 +66,12 @@ struct Globals {
     // wet weather (weather.rs Wetness): x how wet open surfaces are 0..1, y how full the puddles are (0: puddles
     // off), z the rain falling now, w 1 = clear glass is drawn in the glass pass (entity.wgsl fs_glass), not here
     wet: vec4f,
+    // HDR output (hdr.wgsl, src/hdr.rs): x 0 SDR, 1 scRGB, 2 HDR10 (PQ); y headroom (peak / paper white); z paper
+    // white (nits); w unused. Filled in by the renderer, and only for frames drawn to an HDR window.
+    hdr: vec4f,
+    // cloud shadows (lighting.wgsl cloud_shadow_map_at, src/cloudshadow.rs): x half the side of the map (m), y how
+    // dark they may get (0 = off), z texels on a side, w unused
+    cshadow: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)
@@ -80,6 +86,7 @@ const SCARE_N: u32 = 64u;
 @group(0) @binding(7) var fb_depth: texture_2d<f32>;  // last frame: view distance per pixel
 @group(0) @binding(8) var sky_map: texture_depth_2d;  // vegetation seen from straight above
 @group(0) @binding(10) var fb_color: texture_2d<f32>; // last frame: the finished picture before tone mapping
+@group(0) @binding(19) var cloud_shadow_tex: texture_2d<f32>; // the clouds' shadow round the camera (cloudshadow.rs)
 
 const PI: f32 = 3.14159265;
 
