@@ -181,8 +181,15 @@ fn unpack_colour(c: u32) -> vec4f {
     return v;
 }
 
+// An HDR window (screen.flags.y: 1 scRGB, 2 HDR10): the HUD at paper white (screen.flags.z nits), hdr.wgsl.
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
+    let v = fs_sdr(i);
+    if (screen.flags.y > 0.5) { return vec4f(hdr_ui(v.rgb, screen.flags.y, screen.flags.z), v.a); }
+    return v;
+}
+
+fn fs_sdr(i: VOut) -> vec4f {
     if (i.ch == 0u) {
         let cov = select(1.0, shape_cov(i), i.p0 != 0u || i.p1 != 0u);
         if (cov <= 0.0) { discard; }

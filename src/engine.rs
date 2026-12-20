@@ -1665,7 +1665,7 @@ impl Engine {
                     }
                     let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                     let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } })
+                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
                 })
                 .collect())
         };
@@ -1732,7 +1732,7 @@ impl Engine {
                 let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } });
                 }
             }
         }
@@ -1837,7 +1837,7 @@ impl Engine {
                 let Some(&mesh) = self.renderer.ent_meshes.get(&name) else { return };
                 let rel = (b2r * base + center).as_vec3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3((b2r * rot).as_mat3()) * Mat4::from_scale(scale);
-                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0 + above], params: [0.0, rock[0], rock[1], rock[2]] } });
+                ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [color[0], color[1], color[2], 1.0 + above], params: [0.0, rock[0], rock[1], rock[2]], shade: [0.0; 4] } });
             };
             for a in &list {
                 let lod = if a.base.distance(cam) < 700.0 { 0 } else { 1 };
@@ -1975,6 +1975,7 @@ impl Engine {
                 // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
                 [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
             },
+            shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
@@ -1990,6 +1991,8 @@ impl Engine {
             gi: [if s.raytracing && s.gi { 1.0 } else { 0.0 }, s.gi_bounce.clamp(0.0, 4.0), 2.5, s.gi_probes.clamp(64.0, 49152.0)],
             // (the renderer fills in x and z, where the GPU ray traces and the history is good)
             denoise: [0.0, 0.1, if s.raytracing && s.rt_denoise { 1.0 } else { 0.0 }, 0.0],
+            // (the renderer bakes the map at this size, or none when the strength is 0)
+            cshadow: crate::cloudshadow::uniform(s.cloud_shadows, s.cloud_shadow_resolution, overcast, atmosphere),
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
@@ -2139,6 +2142,19 @@ impl Engine {
         Err(format!(
             "mesh '{name}' cannot be used: {why}. Use cube, sphere, cylinder, cone, plane, tree:<species> or a .gltf/.glb path"
         ))
+    }
+
+    /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`).
+    pub fn render_window(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
+        let hud = self.settings.hud;
+        let t = crate::perf::Stopwatch::new();
+        let f = self.build_frame(w, h, hud);
+        self.renderer.perf.cpu("build frame", t.ms());
+        self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
+        self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
+        let t = crate::perf::Stopwatch::new();
+        self.renderer.render_window(&f.as_frame(), out);
+        self.renderer.perf.cpu("render encode", t.ms());
     }
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
@@ -3332,6 +3348,8 @@ impl Engine {
             "frame_ms": self.frame_ms,
             "gpu": self.renderer.adapter_name,
             "resolution": [self.renderer.width, self.renderer.height],
+            "display": self.renderer.hdr_status.json(&self.settings.hdr_output, self.renderer.hdr.as_ref().map(|h| (h.mode, h.uniform))),
+            "cloud_shadows": {"on": self.renderer.cloud_shadow_resolution() > 0, "resolution": self.renderer.cloud_shadow_resolution(), "area_m": 2.0 * crate::cloudshadow::HALF_SIDE},
             "upscaling": {"render_resolution": self.renderer.internal_size(), "upscaler": self.renderer.upscaler_active, "asked": self.settings.upscaler, "dlss": self.renderer.dlss_status()},
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,

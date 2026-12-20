@@ -1,6 +1,7 @@
 //! Hardware ray tracing (wgpu ray queries, Vulkan or DirectX 12).
 //!
-//! One top-level acceleration structure (TLAS) per frame holds what casts shadows and bounces light:
+//! Two top-level acceleration structures (TLAS) hold what casts shadows and bounces light, one for the plants and one
+//! for everything else:
 //!
 //! - **terrain**: one bottom-level structure (BLAS) per place of the ground cache (`vc_bake` in terrain.wgsl), built
 //!   straight from the kept vertices whenever a place is baked, so the rays meet exactly the ground that is drawn;
@@ -12,9 +13,12 @@
 //!   before the TLAS build, so their shadows follow the pose; moving meshes use fast-build BLASes and share a
 //!   per-frame vertex budget (`DYNAMIC_BLAS_VERTICES`).
 //!
-//! The TLAS lives in the render frame of the frame its plants were last laid in, shifted by the camera's move
-//! since (`Globals::rt_off`), so the plant list is only rewritten when tiles stream in or out. The shaders
-//! (rt.wgsl) trace soft sun shadows from it.
+//! Both live in the render frame of the frame the plants were last laid in, shifted by the camera's move since
+//! (`Globals::rt_off`). The plants' TLAS is only laid and built again when tiles in reach stream in or out (or the
+//! camera has moved RELAY_DIST); the main one whenever a terrain or entity BLAS was built or an instance moved.
+//! They are kept apart because wgpu walks every instance of a TLAS on the CPU each time it is built (and the plants
+//! are ~95% of them), while the ground cache rebuilds some terrain BLASes nearly every frame in flight. The shaders
+//! (rt.wgsl) trace the main TLAS, then the plants' within what is left of the ray.
 
 use crate::forest::{Instance, TileXf};
 use crate::treegen::{Archetype, Vertex, MAT_BARK, MAT_CAP, MAT_LEAF, MAT_SOLID, MAT_TRIPLANAR};
@@ -53,7 +57,7 @@ pub fn device_features(adapter: &wgpu::Adapter) -> Option<wgpu::Features> {
         return None;
     }
     let l = adapter.limits();
-    if l.max_tlas_instance_count < 1024 || l.max_acceleration_structures_per_shader_stage < 1 {
+    if l.max_tlas_instance_count < 1024 || l.max_acceleration_structures_per_shader_stage < 2 {
         return None;
     }
     Some(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
@@ -89,10 +93,12 @@ pub fn rt_source(full: &str) -> String {
 }
 
 /// The bind group layout entries rt.wgsl adds to group 0.
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 5] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 6] {
     let vis = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
     [
         wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
+        // the plants' own TLAS
+        wgpu::BindGroupLayoutEntry { binding: 20, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
         wgpu::BindGroupLayoutEntry { binding: 15, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
         wgpu::BindGroupLayoutEntry {
             binding: 16,
@@ -208,7 +214,18 @@ pub struct RtBuffers<'a> {
 }
 
 pub struct Rt {
+    /// The terrain and the entities (and a far-away dummy triangle): built again whenever one of their BLASes was
+    /// built or an instance moved, which while flying is nearly every frame, so it is kept small.
     pub tlas: wgpu::Tlas,
+    /// The plants (after the same dummy): built again only when they are laid again (tiles in reach changed, or
+    /// the camera moved RELAY_DIST). wgpu walks every instance of a TLAS on the CPU whenever it is built, so the
+    /// ~15,000 plants no longer cost that every frame.
+    pub tlas_plants: wgpu::Tlas,
+    /// most instances each TLAS may grow to (MAX_MAIN_INSTANCES, MAX_INSTANCES, or what the device allows)
+    max_main: usize,
+    max_plants: usize,
+    /// a TLAS was made again (grown or shrunk): the bind groups that hold it must be made again
+    regroup: bool,
     pub leaf_tris: wgpu::Buffer,
     dummy: wgpu::Blas,
     dummy_vb: wgpu::Buffer,
@@ -219,29 +236,135 @@ pub struct Rt {
     plants: Vec<Option<PlantAs>>,
     /// every tile slot's instances (Renderer::upload_tiles)
     tiles: Vec<Option<Arc<Vec<Instance>>>>,
-    tiles_version: u64,
+    /// per tile slot: a number that changes whenever the slot's instances do (from `tile_counter`)
+    tile_ver: Vec<u64>,
+    tile_counter: u64,
     // terrain
     terrain_size: wgpu::BlasTriangleGeometrySizeDescriptor,
     terrain: Vec<Option<wgpu::Blas>>,
     // entities
     ents: HashMap<(u32, i32, u32), EntAs>,
     ent_dirty: HashSet<(u32, i32)>,
-    // the instance list: [dummy, plants..., terrain..., entities...]
     /// camera position (Globals::cam_pos) when the plants were last laid
     anchor: Vec3,
     laid: bool,
-    /// what the plants were laid from: tile version, set of tiles, rebase count, reach
-    laid_key: (u64, u64, u64, u32),
-    n_plants_end: usize,
+    /// what the plants were laid from: the tiles in reach, the rebase count and the reach
+    laid_tiles: LaidTiles,
+    laid_key: (u64, u32),
+    /// what the main TLAS was last built from
+    main_list: MainList,
+    /// main TLAS instance list scratch (kept for its allocation)
+    main_scratch: Vec<MainInst>,
+    /// one past the last plant in tlas_plants (1: none, only the dummy)
+    plants_end: usize,
     n_total: usize,
     rebases: u64,
+    /// how many times the plants were laid again, and the main TLAS built (since start; bench)
+    pub plant_lays: u64,
+    pub main_builds: u64,
     pub stats: RtStats,
+    /// CPU time of the last `prepare` (ms): bottom-level setup, laying the instances, recording the builds
+    pub cpu_ms: [f32; 3],
     // global illumination (rt.wgsl, gi_update.wgsl): the probes the shaders read, and the copy gi_update writes
     pub gi_probes: wgpu::Buffer,
     pub gi_out: wgpu::Buffer,
     gi_cursor: u32,
     /// the probes must be emptied before the next refresh (start, rebase, GI switched back on)
     gi_stale: bool,
+}
+
+/// Most instances in the main TLAS (terrain places and entities).
+pub const MAX_MAIN_INSTANCES: u32 = 65_536;
+/// The smallest each TLAS is made. A TLAS is made as large as it needs (a power of two) rather than at its most:
+/// wgpu walks every slot of a TLAS on the CPU each time it is built, used or not (~20 ns a slot).
+const MIN_MAIN: usize = 1024;
+const MIN_PLANTS: usize = 4096;
+
+/// The size a TLAS should be made again at for `need` instances, or None to keep its size `cap`: grown to the
+/// next power of two when too small, shrunk when a quarter or less is used, within `min..=max`.
+fn tlas_cap(need: usize, cap: usize, min: usize, max: usize) -> Option<usize> {
+    let need = need.max(1);
+    let new = if need > cap {
+        need.next_power_of_two()
+    } else if cap > min && need * 4 <= cap {
+        (need * 2).next_power_of_two()
+    } else {
+        return None;
+    };
+    let new = new.clamp(min.min(max), max);
+    (new != cap).then_some(new)
+}
+
+fn make_tlas(device: &wgpu::Device, label: &str, max_instances: usize) -> wgpu::Tlas {
+    device.create_tlas(&wgpu::CreateTlasDescriptor { label: Some(label), max_instances: max_instances as u32, flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, update_mode: wgpu::AccelerationStructureUpdateMode::Build })
+}
+/// How far a tile in reach may drift against the TLAS frame (float noise as the camera moves) before its plants
+/// are laid again (m); and how much its rotation may change.
+const LAID_POS_TOL: f32 = 0.005;
+const LAID_ROT_TOL: f32 = 1e-5;
+
+/// One tile whose plants are in the plants TLAS: its slot, the version of its instances, where it stands against
+/// the TLAS frame and how it is turned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LaidTile {
+    slot: u32,
+    ver: u64,
+    pos: Vec3,
+    rot: [f32; 9],
+}
+
+/// The tiles the plants were laid from. The plants are laid again when this set changes: a tile in reach comes,
+/// goes or gets new instances, or one moves (a felled tree's slot turns while it falls). Tiles that change out of
+/// reach do not count, and nor does float noise in where the tiles stand.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct LaidTiles(Vec<LaidTile>);
+
+impl LaidTiles {
+    fn same_as(&self, o: &LaidTiles) -> bool {
+        self.0.len() == o.0.len()
+            && self.0.iter().zip(&o.0).all(|(a, b)| {
+                a.slot == b.slot && a.ver == b.ver && (a.pos - b.pos).abs().max_element() <= LAID_POS_TOL && a.rot.iter().zip(&b.rot).all(|(x, y)| (x - y).abs() <= LAID_ROT_TOL)
+            })
+    }
+}
+
+/// Which BLAS a main TLAS instance uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MainBlas {
+    Dummy,
+    Terrain(u32),
+    Entity((u32, i32, u32)),
+}
+
+/// One instance of the main TLAS.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MainInst {
+    blas: MainBlas,
+    xf: [f32; 12],
+    data: u32,
+    mask: u8,
+}
+
+/// The main TLAS's instance list as it was last built: the TLAS is built again only when the new list differs,
+/// or when a BLAS it uses was built this frame.
+#[derive(Default)]
+struct MainList {
+    built: Vec<MainInst>,
+    valid: bool,
+}
+
+impl MainList {
+    /// Whether the TLAS must be built from `new`; keeps `new` as the last built list when it must.
+    fn update(&mut self, new: &mut Vec<MainInst>, blas_built: bool) -> bool {
+        if self.valid && !blas_built && self.built == *new {
+            new.clear();
+            return false;
+        }
+        std::mem::swap(&mut self.built, new);
+        new.clear();
+        self.valid = true;
+        true
+    }
 }
 
 /// Probes in all (rt.wgsl GI_PER * GI_CASC), bytes each.
@@ -333,12 +456,9 @@ impl Rt {
             first_vertex.push(fv);
             fv += a.lods.iter().map(|m| m.vertices.len() as u32).sum::<u32>();
         }
-        let tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
-            label: Some("rt tlas"),
-            max_instances: MAX_INSTANCES.min(device.limits().max_tlas_instance_count),
-            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
-        });
+        let dev_max = device.limits().max_tlas_instance_count as usize;
+        let tlas = make_tlas(device, "rt tlas", MIN_MAIN.min(dev_max));
+        let tlas_plants = make_tlas(device, "rt tlas plants", MIN_PLANTS.min(dev_max));
         // a triangle far below everything, so the TLAS is never empty
         let dummy_v: [f32; 9] = [0.0, -1e7, 0.0, 1.0, -1e7, 0.0, 0.0, -1e7, 1.0];
         let dummy_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt dummy"), contents: bytemuck::cast_slice(&dummy_v), usage: wgpu::BufferUsages::BLAS_INPUT });
@@ -415,6 +535,10 @@ impl Rt {
         };
         Rt {
             tlas,
+            tlas_plants,
+            max_main: (MAX_MAIN_INSTANCES as usize).min(dev_max),
+            max_plants: (MAX_INSTANCES as usize).min(dev_max),
+            regroup: false,
             leaf_tris,
             dummy,
             dummy_vb,
@@ -423,18 +547,25 @@ impl Rt {
             veg_index,
             plants,
             tiles: vec![],
-            tiles_version: 0,
+            tile_ver: vec![],
+            tile_counter: 0,
             terrain_size,
             terrain: vec![],
             ents: HashMap::new(),
             ent_dirty: HashSet::new(),
             anchor: Vec3::ZERO,
             laid: false,
-            laid_key: (u64::MAX, 0, 0, 0),
-            n_plants_end: 1,
+            laid_tiles: LaidTiles::default(),
+            laid_key: (u64::MAX, 0),
+            main_list: MainList::default(),
+            main_scratch: vec![],
+            plants_end: 1,
             n_total: 0,
             rebases: 0,
+            plant_lays: 0,
+            main_builds: 0,
             stats: RtStats::default(),
+            cpu_ms: [0.0; 3],
             gi_probes: device.create_buffer(&wgpu::BufferDescriptor { label: Some("gi probes"), size: GI_PROBES as u64 * GI_PROBE_BYTES, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             gi_out: device.create_buffer(&wgpu::BufferDescriptor { label: Some("gi probes out"), size: GI_PROBES as u64 * GI_PROBE_BYTES, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
             gi_cursor: 0,
@@ -463,9 +594,11 @@ impl Rt {
     pub fn init(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("rt init") });
         self.tlas[0] = Some(wgpu::TlasInstance::new(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN));
+        self.tlas_plants[0] = Some(wgpu::TlasInstance::new(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN));
         self.n_total = 1;
+        self.plants_end = 1;
         let entry = wgpu::BlasBuildEntry { blas: &self.dummy, geometry: wgpu::BlasGeometries::TriangleGeometries(vec![geo(&self.dummy_size, &self.dummy_vb, 0, 12, None)]) };
-        enc.build_acceleration_structures([&entry], [&self.tlas]);
+        enc.build_acceleration_structures([&entry], [&self.tlas, &self.tlas_plants]);
         queue.submit([enc.finish()]);
         self.dummy_built = true;
     }
@@ -475,23 +608,27 @@ impl Rt {
         for &slot in cleared {
             if let Some(t) = self.tiles.get_mut(slot as usize) {
                 *t = None;
+                self.tile_counter += 1;
+                self.tile_ver[slot as usize] = self.tile_counter;
             }
         }
         for u in uploads {
             let s = u.slot as usize;
             if self.tiles.len() <= s {
                 self.tiles.resize(s + 1, None);
+                self.tile_ver.resize(s + 1, 0);
             }
             self.tiles[s] = Some(u.instances.clone());
-        }
-        if !uploads.is_empty() || !cleared.is_empty() {
-            self.tiles_version += 1;
+            self.tile_counter += 1;
+            self.tile_ver[s] = self.tile_counter;
         }
     }
 
     pub fn clear_tiles(&mut self) {
         self.tiles.clear();
-        self.tiles_version += 1;
+        self.tile_ver.clear();
+        // (the laid set no longer matches anything: lay again)
+        self.laid = false;
     }
 
     /// The render frame was re-anchored: lay the plants again.
@@ -511,6 +648,12 @@ impl Rt {
         self.ent_dirty.insert((first_index, base_vertex));
     }
 
+    /// Whether a TLAS was made again since the last call: the bind groups that hold the TLASes must be made again
+    /// (before anything traced after `prepare` is recorded).
+    pub fn take_regroup(&mut self) -> bool {
+        std::mem::take(&mut self.regroup)
+    }
+
     /// Add to a render-frame point to get it in the TLAS frame.
     pub fn offset(&self, cam: Vec3) -> Vec3 {
         cam - self.anchor
@@ -522,10 +665,11 @@ impl Rt {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, cam: Vec3, tile_xf: &[TileXf], plant_reach: f32, terrain: &[TerrainInst], baked: &HashSet<u32>, ents: &[EntInst], bufs: RtBuffers) {
         let mut st = RtStats::default();
-        // the tiles with plants in reach (tiles are a few hundred metres across)
-        let mut near_tiles: Vec<u32> = vec![];
-        let mut key_h = 0u64;
+        let t0 = std::time::Instant::now();
+        // the tiles with plants in reach (tiles are a few hundred metres across), and where they stand against the
+        // TLAS frame
         let off_now = cam - self.anchor;
+        let mut laid = LaidTiles(Vec::with_capacity(self.laid_tiles.0.len() + 8));
         if plant_reach > 0.0 {
             for (slot, x) in tile_xf.iter().enumerate() {
                 if x.r == [[0.0; 4]; 3] || self.tiles.get(slot).is_none_or(|t| t.is_none()) {
@@ -533,19 +677,13 @@ impl Rt {
                 }
                 let o = Vec3::new(x.r[0][3], x.r[1][3], x.r[2][3]);
                 if o.length() < plant_reach + 600.0 {
-                    near_tiles.push(slot as u32);
-                    // (and where the tile stands against the anchor, to the centimetre, and how it is turned: a
-                    // felled tree's slot moves while it falls)
-                    let q = |v: f32| (v * 100.0).round() as i64 as u64;
-                    let p = o + off_now;
-                    for v in [slot as u64 + 1, q(p.x), q(p.y), q(p.z), q(x.r[0][0]), q(x.r[1][1]), q(x.r[2][2]), q(x.r[0][1])] {
-                        key_h = key_h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(v);
-                    }
+                    let r = &x.r;
+                    laid.0.push(LaidTile { slot: slot as u32, ver: self.tile_ver.get(slot).copied().unwrap_or(0), pos: o + off_now, rot: [r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2]] });
                 }
             }
         }
-        let key = (self.tiles_version, key_h, self.rebases, plant_reach.to_bits());
-        let relay = !self.laid || key != self.laid_key || (cam - self.anchor).length() > RELAY_DIST;
+        let key = (self.rebases, plant_reach.to_bits());
+        let mut relay = !self.laid || key != self.laid_key || !laid.same_as(&self.laid_tiles) || off_now.length() > RELAY_DIST;
 
         // --- bottom level: what must be (re)built this frame
         let mut builds: Vec<Which> = vec![];
@@ -621,66 +759,107 @@ impl Rt {
         }
         // (dirty meshes not drawn this frame stay dirty: they are rebuilt when they are drawn again)
         st.blas_builds = builds.len() as u32;
+        // (a TLAS must be built after every BLAS it uses: the plants' after a plant BLAS, the main one after any other)
+        relay |= builds.iter().any(|b| matches!(b, Which::Plant(_) | Which::Dummy));
+        let main_blas_built = builds.iter().any(|b| !matches!(b, Which::Plant(_)));
 
-        // --- top level: [dummy, plants (laid again only when tiles change), terrain, entities]
+        // --- top level
+        let t1 = std::time::Instant::now();
         if relay {
             self.anchor = cam;
         }
         let off = cam - self.anchor;
-        let cap = self.tlas.get().len();
-        let mut n = 0usize;
-        macro_rules! put {
-            ($blas:expr, $xf:expr, $data:expr, $mask:expr) => {
-                if n < cap {
-                    self.tlas[n] = Some(wgpu::TlasInstance::new($blas, $xf, $data, $mask));
-                    n += 1;
-                }
-            };
-        }
-        put!(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN);
-        if relay {
-            for &slot in &near_tiles {
-                let x = &tile_xf[slot as usize];
-                let trot = Mat3::from_cols(Vec3::new(x.r[0][0], x.r[0][1], x.r[0][2]), Vec3::new(x.r[1][0], x.r[1][1], x.r[1][2]), Vec3::new(x.r[2][0], x.r[2][1], x.r[2][2]));
-                let o = Vec3::new(x.r[0][3], x.r[1][3], x.r[2][3]);
-                let cam_l = trot.transpose() * (-o);
-                let Some(Some(list)) = self.tiles.get(slot as usize) else { continue };
-                for i in list.iter() {
-                    let Some(Some(p)) = self.plants.get(i.arch() as usize) else { continue };
-                    if Vec3::from(i.pos).distance_squared(cam_l) > plant_reach * plant_reach {
-                        continue;
-                    }
-                    let (m, t) = plant_local(i, p.lies, p.build);
-                    put!(&p.blas, mat3x4(trot * m, trot * t + o + off), KIND_PLANT << 22 | p.leaf_base, MASK_PLANT);
-                }
-            }
-            self.n_plants_end = n;
-            log::debug!("ray tracing: plants laid again: {} in {} tiles", n - 1, near_tiles.len());
-            self.laid = true;
-            self.laid_key = key;
-        } else {
-            n = self.n_plants_end;
-        }
-        st.plants = (self.n_plants_end - 1) as u32;
+        // the main TLAS: [dummy, terrain, entities], built only when its list changed
+        let mut list = std::mem::take(&mut self.main_scratch);
+        list.clear();
+        list.push(MainInst { blas: MainBlas::Dummy, xf: mat3x4(Mat3::IDENTITY, Vec3::ZERO), data: KIND_TERRAIN << 22, mask: MASK_TERRAIN });
         for t in terrain {
-            if let Some(Some(b)) = self.terrain.get(t.slot as usize) {
-                put!(b, mat3x4(t.rot, t.center_rel + off), KIND_TERRAIN << 22 | (t.body & 7) << 19 | (t.slot & 0x7ffff), MASK_TERRAIN);
+            if let Some(Some(_)) = self.terrain.get(t.slot as usize) {
+                list.push(MainInst { blas: MainBlas::Terrain(t.slot), xf: mat3x4(t.rot, t.center_rel + off), data: KIND_TERRAIN << 22 | (t.body & 7) << 19 | (t.slot & 0x7ffff), mask: MASK_TERRAIN });
                 st.terrain += 1;
             }
         }
         for e in ents {
-            if let Some(a) = self.ents.get(&(e.first_index, e.base_vertex, e.index_count)) {
-                put!(&a.blas, mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), KIND_ENTITY << 22, MASK_ENTITY);
+            let k = (e.first_index, e.base_vertex, e.index_count);
+            if self.ents.contains_key(&k) {
+                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22, mask: MASK_ENTITY });
                 st.entities += 1;
             }
         }
-        for i in n..self.n_total {
-            self.tlas[i] = None;
+        list.truncate(self.max_main);
+        if let Some(c) = tlas_cap(list.len(), self.tlas.get().len(), MIN_MAIN, self.max_main) {
+            self.tlas = make_tlas(device, "rt tlas", c);
+            self.n_total = 0;
+            self.main_list.valid = false;
+            self.regroup = true;
         }
-        self.n_total = n;
-        st.instances = n as u32;
+        let build_main = self.main_list.update(&mut list, main_blas_built);
+        self.main_scratch = list;
+        if build_main {
+            let mut n = 0;
+            for m in &self.main_list.built {
+                let blas = match m.blas {
+                    MainBlas::Dummy => Some(&self.dummy),
+                    MainBlas::Terrain(s) => self.terrain.get(s as usize).and_then(|b| b.as_ref()),
+                    MainBlas::Entity(k) => self.ents.get(&k).map(|a| &a.blas),
+                };
+                if let Some(b) = blas {
+                    self.tlas[n] = Some(wgpu::TlasInstance::new(b, m.xf, m.data, m.mask));
+                    n += 1;
+                }
+            }
+            for i in n..self.n_total {
+                self.tlas[i] = None;
+            }
+            self.n_total = n;
+            self.main_builds += 1;
+        }
+        // the plants TLAS: [dummy, plants], laid again only when the tiles in reach changed
+        if relay {
+            for t in &mut laid.0 {
+                t.pos -= off_now;
+            }
+            let kinds: Vec<Option<(bool, bool)>> = self.plants.iter().map(|p| p.as_ref().map(|p| (p.lies, p.build))).collect();
+            let tiles = &self.tiles;
+            // (on the frame's own threads: a few microseconds a plant, ~15,000 plants)
+            let per_tile: Vec<Vec<(u16, [f32; 12])>> = {
+                use rayon::prelude::*;
+                crate::engine::frame_pool().install(|| laid.0.par_iter().map(|lt| lay_tile(&tile_xf[lt.slot as usize], tiles.get(lt.slot as usize).and_then(|t| t.as_deref()).map_or(&[][..], |v| &v[..]), &kinds, plant_reach, off)).collect())
+            };
+            let need = 1 + per_tile.iter().map(|l| l.len()).sum::<usize>();
+            if let Some(c) = tlas_cap(need.min(self.max_plants), self.tlas_plants.get().len(), MIN_PLANTS, self.max_plants) {
+                self.tlas_plants = make_tlas(device, "rt tlas plants", c);
+                self.plants_end = 1;
+                self.regroup = true;
+            }
+            let cap = self.tlas_plants.get().len();
+            self.tlas_plants[0] = Some(wgpu::TlasInstance::new(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN));
+            let mut n = 1usize;
+            'fill: for list in &per_tile {
+                for &(ai, xf) in list {
+                    if n >= cap {
+                        break 'fill;
+                    }
+                    let Some(Some(p)) = self.plants.get(ai as usize) else { continue };
+                    self.tlas_plants[n] = Some(wgpu::TlasInstance::new(&p.blas, xf, KIND_PLANT << 22 | p.leaf_base, MASK_PLANT));
+                    n += 1;
+                }
+            }
+            for i in n..self.plants_end {
+                self.tlas_plants[i] = None;
+            }
+            self.plants_end = n;
+            log::debug!("ray tracing: plants laid again: {} in {} tiles", n - 1, laid.0.len());
+            self.laid = true;
+            self.laid_key = key;
+            self.laid_tiles = laid;
+            self.plant_lays += 1;
+        }
+        st.plants = (self.plants_end - 1) as u32;
+        st.instances = (self.n_total + self.plants_end - 1) as u32;
 
         // --- record the builds
+        let t2 = std::time::Instant::now();
         let vstride = std::mem::size_of::<Vertex>() as u64;
         let mut entries: Vec<wgpu::BlasBuildEntry> = vec![];
         for w in &builds {
@@ -701,7 +880,16 @@ impl Rt {
             };
             entries.push(wgpu::BlasBuildEntry { blas, geometry: wgpu::BlasGeometries::TriangleGeometries(tri) });
         }
-        enc.build_acceleration_structures(entries.iter(), [&self.tlas]);
+        let mut tl: Vec<&wgpu::Tlas> = Vec::with_capacity(2);
+        if build_main {
+            tl.push(&self.tlas);
+        }
+        if relay {
+            tl.push(&self.tlas_plants);
+        }
+        if !entries.is_empty() || !tl.is_empty() {
+            enc.build_acceleration_structures(entries.iter(), tl);
+        }
         drop(entries);
         for w in &builds {
             match *w {
@@ -720,12 +908,118 @@ impl Rt {
             }
         }
         self.stats = st;
+        let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f32() * 1000.0;
+        let t3 = std::time::Instant::now();
+        self.cpu_ms = [ms(t0, t1), ms(t1, t2), ms(t2, t3)];
     }
+}
+
+/// The plants of one tile in reach, as (archetype, TLAS transform) pairs: `kinds` per archetype (lies, varies its
+/// build) or None when it is not traced; `off` the camera's offset against the TLAS frame.
+fn lay_tile(x: &TileXf, list: &[Instance], kinds: &[Option<(bool, bool)>], plant_reach: f32, off: Vec3) -> Vec<(u16, [f32; 12])> {
+    let trot = Mat3::from_cols(Vec3::new(x.r[0][0], x.r[0][1], x.r[0][2]), Vec3::new(x.r[1][0], x.r[1][1], x.r[1][2]), Vec3::new(x.r[2][0], x.r[2][1], x.r[2][2]));
+    let o = Vec3::new(x.r[0][3], x.r[1][3], x.r[2][3]);
+    let cam_l = trot.transpose() * (-o);
+    let mut out = Vec::new();
+    for i in list {
+        let Some(Some((lies, build))) = kinds.get(i.arch() as usize) else { continue };
+        if Vec3::from(i.pos).distance_squared(cam_l) > plant_reach * plant_reach {
+            continue;
+        }
+        let (m, t) = plant_local(i, *lies, *build);
+        out.push((i.arch() as u16, mat3x4(trot * m, trot * t + o + off)));
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use wgpu::util::DeviceExt;
+
+    #[test]
+    fn tlas_is_sized_to_what_it_holds() {
+        use super::tlas_cap;
+        // fits: kept
+        assert_eq!(tlas_cap(600, 1024, 1024, 65536), None);
+        assert_eq!(tlas_cap(1024, 1024, 1024, 65536), None);
+        // too small: the next power of two
+        assert_eq!(tlas_cap(1025, 1024, 1024, 65536), Some(2048));
+        assert_eq!(tlas_cap(14_500, 4096, 4096, 262_144), Some(16_384));
+        // never past the most, never below the least
+        assert_eq!(tlas_cap(70_000, 65536, 1024, 65536), None);
+        assert_eq!(tlas_cap(70_000, 32768, 1024, 65536), Some(65536));
+        assert_eq!(tlas_cap(0, 1024, 1024, 65536), None);
+        // mostly empty: shrunk, with room to grow again
+        assert_eq!(tlas_cap(3000, 65536, 1024, 65536), Some(8192));
+        assert_eq!(tlas_cap(100, 16384, 4096, 262_144), Some(4096));
+        // a quarter used is not yet shrunk the next time round (no flip-flopping)
+        let c = tlas_cap(3000, 65536, 1024, 65536).unwrap();
+        assert_eq!(tlas_cap(3000, c, 1024, 65536), None);
+        // a device that allows fewer than the least
+        assert_eq!(tlas_cap(600, 512, 4096, 512), None);
+    }
+
+    #[test]
+    fn main_tlas_is_built_only_when_its_list_changes() {
+        use super::{MainBlas, MainInst, MainList};
+        let inst = |slot: u32, x: f32| MainInst { blas: MainBlas::Terrain(slot), xf: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], data: slot, mask: 1 };
+        let mut m = MainList::default();
+        // the first list is always built, and is kept
+        let mut l = vec![inst(0, 1.0), inst(1, 2.0)];
+        assert!(m.update(&mut l, false));
+        assert!(l.is_empty() && m.built.len() == 2);
+        // the same list again: nothing to build
+        let mut l = vec![inst(0, 1.0), inst(1, 2.0)];
+        assert!(!m.update(&mut l, false));
+        assert!(l.is_empty() && m.built.len() == 2);
+        // ... unless one of its BLASes was built this frame
+        let mut l = vec![inst(0, 1.0), inst(1, 2.0)];
+        assert!(m.update(&mut l, true));
+        // an instance that moves, one more, one fewer, another BLAS: built
+        for new in [vec![inst(0, 1.0), inst(1, 2.5)], vec![inst(0, 1.0), inst(1, 2.5), inst(2, 0.0)], vec![inst(0, 1.0)], vec![MainInst { blas: MainBlas::Dummy, ..inst(0, 1.0) }]] {
+            let mut l = new.clone();
+            assert!(m.update(&mut l, false));
+            assert_eq!(m.built, new);
+        }
+    }
+
+    #[test]
+    fn plants_are_laid_again_only_when_tiles_in_reach_change() {
+        use super::{LaidTile, LaidTiles};
+        use glam::Vec3;
+        let t = |slot: u32, ver: u64, x: f32| LaidTile { slot, ver, pos: Vec3::new(x, 10.0, -5.0), rot: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+        let a = LaidTiles(vec![t(3, 7, 100.0), t(9, 2, -40.0)]);
+        // float noise in where a tile stands (the camera moved) does not count
+        assert!(a.same_as(&LaidTiles(vec![t(3, 7, 100.0 + 1e-3), t(9, 2, -40.0 - 2e-3)])));
+        // a tile that really moved, got new instances, came or went does
+        assert!(!a.same_as(&LaidTiles(vec![t(3, 7, 100.02), t(9, 2, -40.0)])));
+        assert!(!a.same_as(&LaidTiles(vec![t(3, 8, 100.0), t(9, 2, -40.0)])));
+        assert!(!a.same_as(&LaidTiles(vec![t(3, 7, 100.0)])));
+        assert!(!a.same_as(&LaidTiles(vec![t(3, 7, 100.0), t(9, 2, -40.0), t(11, 1, 0.0)])));
+        assert!(!a.same_as(&LaidTiles(vec![t(3, 7, 100.0), t(10, 2, -40.0)])));
+        // or turned (a felled tree's slot while it falls)
+        let mut r = t(9, 2, -40.0);
+        r.rot[1] = 0.01;
+        assert!(!a.same_as(&LaidTiles(vec![t(3, 7, 100.0), r])));
+        assert!(LaidTiles::default().same_as(&LaidTiles(vec![])));
+    }
+
+    #[test]
+    fn lay_tile_keeps_plants_in_reach() {
+        use glam::{DMat3, DVec3, Vec3};
+        // a tile 50 m east of the camera, unturned; a traced plant at its origin, one 300 m out, one untraced
+        let x = crate::forest::TileXf::new(DMat3::IDENTITY, DVec3::new(50.0, 0.0, 0.0));
+        let near = crate::forest::Instance::new(Vec3::ZERO, 0, 0.0, 1.0);
+        let far = crate::forest::Instance::new(Vec3::new(300.0, 0.0, 0.0), 0, 0.0, 1.0);
+        let other = crate::forest::Instance::new(Vec3::new(1.0, 0.0, 0.0), 1, 0.0, 1.0);
+        let kinds = [Some((false, false)), None];
+        let out = super::lay_tile(&x, &[near, far, other], &kinds, 100.0, Vec3::new(0.0, 0.0, 2.0));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, 0);
+        // translation: tile origin plus the offset against the TLAS frame
+        let o = Vec3::new(out[0].1[3], out[0].1[7], out[0].1[11]);
+        assert!((o - Vec3::new(50.0, 0.0, 2.0)).length() < 1e-3, "{o}");
+    }
 
     #[test]
     fn plant_transform_matches_the_shader() {
@@ -747,6 +1041,7 @@ mod tests {
     #[test]
     fn rt_shaders_validate() {
         use wgpu::naga;
+        let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
         for (name, src) in [
             ("terrain", include_str!("../shaders/terrain.wgsl")),
             ("veg", include_str!("../shaders/veg.wgsl")),
@@ -754,7 +1049,8 @@ mod tests {
             ("water", include_str!("../shaders/water.wgsl")),
             ("entity", include_str!("../shaders/entity.wgsl")),
             ("sky", include_str!("../shaders/sky.wgsl")),
-            ("postfx", include_str!("../shaders/postfx.wgsl")),
+            ("postfx", postfx.as_str()),
+            ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {

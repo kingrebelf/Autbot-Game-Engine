@@ -24,27 +24,42 @@ struct GiHit {
 }
 
 fn gi_trace(o_rel: vec3f, d: vec3f, tmax: f32) -> GiHit {
+    let p = o_rel + G.rt_off.xyz;
+    var o: GiHit;
+    o.t = -1.0;
+    // the terrain and the entities (opaque) first, then the plants up to that hit (rt.wgsl)
     var rq: ray_query;
-    rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_NONE, RT_MASK_ALL, 0.0, tmax, o_rel + G.rt_off.xyz, d));
+    rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_NONE, RT_MASK_ALL, 0.0, tmax, p, d));
+    while (rayQueryProceed(&rq)) {}
+    let hm = rayQueryGetCommittedIntersection(&rq);
+    var tm = tmax;
+    if (hm.kind != RAY_QUERY_INTERSECTION_NONE) {
+        o.t = hm.t;
+        o.custom = hm.instance_custom_data;
+        o.prim = hm.primitive_index;
+        o.bary = hm.barycentrics;
+        tm = hm.t;
+    }
+    var rp: ray_query;
+    rayQueryInitialize(&rp, rt_tlas_plants, RayDesc(RAY_FLAG_NONE, RT_MASK_ALL, 0.0, tm, p, d));
     var leaf = vec4f(0.0);
     var lt = -1.0;
-    while (rayQueryProceed(&rq)) {
-        let c = rayQueryGetCandidateIntersection(&rq);
+    while (rayQueryProceed(&rp)) {
+        let c = rayQueryGetCandidateIntersection(&rp);
         let a = rt_leaf_rgba(c);
         if (a.a > 0.5) {
-            rayQueryConfirmIntersection(&rq);
+            rayQueryConfirmIntersection(&rp);
             leaf = vec4f(a.rgb, 1.0);
             lt = c.t;
         }
     }
-    let h = rayQueryGetCommittedIntersection(&rq);
-    var o: GiHit;
-    o.t = -1.0;
+    let h = rayQueryGetCommittedIntersection(&rp);
     if (h.kind == RAY_QUERY_INTERSECTION_NONE) { return o; }
     o.t = h.t;
     o.custom = h.instance_custom_data;
     o.prim = h.primitive_index;
     o.bary = h.barycentrics;
+    o.leaf = vec4f(0.0);
     if (abs(h.t - lt) <= 1e-4 * max(h.t, 1.0)) { o.leaf = leaf; }
     return o;
 }

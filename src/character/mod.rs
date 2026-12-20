@@ -430,7 +430,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let tint = e.character.cfg.color;
     for (shape, m, col) in e.character.mannequin.pieces(root) {
         let Some(&mesh) = e.renderer.ent_meshes.get(mannequin::mesh_name(shape)) else { continue };
-        ents.push(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [col[0] * tint[0], col[1] * tint[1], col[2] * tint[2], 1.0], params: [0.0; 4] } });
+        ents.push(EntityDraw { mesh, gpu: EntGpu { model: m.to_cols_array_2d(), color: [col[0] * tint[0], col[1] * tint[1], col[2] * tint[2], 1.0], params: [0.0; 4], shade: [0.0; 4] } });
     }
 }
 

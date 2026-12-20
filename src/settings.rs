@@ -190,6 +190,14 @@ pub struct Settings {
     /// See-through glass with refraction (car windows, bus shelters, glTF BLEND materials) in a pass after the
     /// opaque scene; off draws them as before (dark mirrors).
     pub glass_refraction: bool,
+    /// Skin shading model (lighting.wgsl skin_diffuse): pre-integrated subsurface scattering and light through thin
+    /// parts against the sun, for materials marked as skin.
+    pub skin_sss: bool,
+    /// Hair shading model (lighting.wgsl hair_spec): two shifted highlights along the strands and dithered cut-outs,
+    /// for materials marked as hair or fur.
+    pub hair_shading: bool,
+    /// Clear coat (car paint) and sheen (cloth) layers of materials that have them (lighting.wgsl lit_layers).
+    pub material_layers: bool,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -234,6 +242,16 @@ pub struct Settings {
     pub upscaler: String,
     /// Spatiotemporal denoiser for the ray-traced sun shadows (denoise.rs): accumulate, then filter by edges.
     pub rt_denoise: bool,
+    /// The clouds cast moving shadows on the ground, plants, entities, water and the mist (cloudshadow.rs).
+    pub cloud_shadows: bool,
+    /// Texels on a side of the cloud shadow map (it covers 24 km round the camera).
+    pub cloud_shadow_resolution: u32,
+    /// HDR output to the window: one of `HDR_OUTPUTS`. "auto" uses HDR when the display offers it and is in HDR mode.
+    pub hdr_output: String,
+    /// The brightest the picture gets on an HDR display (nits; 0 = what the display reports).
+    pub hdr_peak_nits: f32,
+    /// How bright white paper, menus and HUD text are on an HDR display (nits; 0 = the system's SDR white level).
+    pub hdr_paper_white: f32,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -349,6 +367,9 @@ impl Default for Settings {
             texture_compression: true,
             texture_streaming: true,
             glass_refraction: true,
+            skin_sss: true,
+            hair_shading: true,
+            material_layers: true,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -370,6 +391,11 @@ impl Default for Settings {
             anim_lod_distance: 60.0,
             upscaler: "taau".into(),
             rt_denoise: true,
+            cloud_shadows: true,
+            cloud_shadow_resolution: 512,
+            hdr_output: "auto".into(),
+            hdr_peak_nits: 1000.0,
+            hdr_paper_white: 200.0,
             msaa: 4,
             fov: 70.0,
             vsync: false,
@@ -422,6 +448,11 @@ impl Settings {
             "high" => 2048.0,
             "ultra" => 4096.0,
             _ => 8192.0,
+        };
+        self.cloud_shadow_resolution = match name {
+            "low" => 256,
+            "medium" | "high" => 512,
+            _ => 1024,
         };
         self.max_lights = match name {
             "low" => 512.0,
@@ -558,6 +589,9 @@ impl Settings {
         }
         if !UPSCALERS.contains(&t.upscaler.as_str()) {
             return Err(format!("no upscaler called '{}' (choices: {})", t.upscaler, UPSCALERS.join(", ")));
+        }
+        if !HDR_OUTPUTS.contains(&t.hdr_output.as_str()) {
+            return Err(format!("no hdr_output called '{}' (choices: {})", t.hdr_output, HDR_OUTPUTS.join(", ")));
         }
         *self = t;
         Ok(())
@@ -704,6 +738,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
     info("texture_compression", 0.0, 1.0, "", Scope::Quality, "Block-compress the textures of models and vehicles where the GPU takes BC formats (desktop GPUs): colour maps to BC7, normal maps to BC5, one-channel maps to BC4, a quarter to an eighth of the memory of RGBA8 (an 8K map with its mips is about 85 MB instead of 341 MB). DDS files in a BC format go up as they are. Encoded textures are kept in cache/pbr/ so the next load is instant. Changing it reloads them."),
     info("texture_streaming", 0.0, 1.0, "", Scope::Quality, "Stream the mip levels of model textures: every texture gets its small levels (256 px and below) first, then larger levels a level at a time, the models largest on screen first; within texture_budget the top levels of textures not seen for a while are dropped first. false = each texture's levels go up all at once."),
+    info("skin_sss", 0.0, 1.0, "", Scope::Quality, "Skin shading for materials marked as skin (glTF material named *skin*, KHR_materials_diffuse_transmission, or an entity with data {\"shading\": \"skin\"}): light scatters under the skin, so the terminator and shadow edges glow red on curved parts (nose, ears, lips), with two specular lobes, and thin parts (ears, fingers) glow red when the sun is behind them. Off: plain shading."),
+    info("hair_shading", 0.0, 1.0, "", Scope::Quality, "Hair shading for materials marked as hair or fur (glTF material named *hair*, *fur* or *beard*, KHR_materials_anisotropy, or data {\"shading\": \"hair\"}): two highlights along the strands (a white one shifted to the tip, a coloured broader one to the root), light through the hair against the sun, and dithered cut-out edges that TAA smooths. Off: plain shading and hard cut-outs."),
+    info("material_layers", 0.0, 1.0, "", Scope::Quality, "Layered materials: a clear coat (KHR_materials_clearcoat, car paint, data {\"shading\": \"clearcoat\"}) with its own sharp reflection over the base, a sheen (KHR_materials_sheen, velvet and cloth, data {\"shading\": \"cloth\"}) that lights the rim, and an entity's dirt layer (data {\"dirt\": 0..1}), all reacting to wetness. Off: plain shading."),
     info("glass_refraction", 0.0, 1.0, "", Scope::Quality, "See-through glass: car windows (showing the car's interior and the world behind), bus shelters, lantern glass and glTF materials with alphaMode BLEND are drawn in a pass after the opaque scene, bending what lies behind them by refraction, tinted by the glass's thickness and mirroring the sky by Fresnel. Building windows keep their rooms. Off draws that glass as dark mirrors as before."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
@@ -726,6 +763,11 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gpu_skinning", 0.0, 1.0, "", Scope::Quality, "Skin animated glTF entities with a compute shader: the CPU only works out each pose's bone matrices. Off skins them on the CPU."),
     info("anim_lod_distance", 0.0, 10_000.0, "m", Scope::Quality, "Animated entities in view within this distance (and every one within 20 m) get a new pose every frame; beyond it every 2nd, then 4th (twice as far) and 8th frame (four times as far), and out of view every 16th. 0 = every frame."),
     info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),
+    info("cloud_shadows", 0.0, 1.0, "", Scope::Quality, "The clouds cast shadows that drift over the land with them: on the ground, plants, entities, water and the mist, whose sun shafts then fall through the gaps between clouds. A compute pass marches the clouds towards the sun over 24 km round the camera each frame. Weaker as the sky closes over (an overcast sky already dims the sun everywhere)."),
+    info("cloud_shadow_resolution", 64.0, 2048.0, "px", Scope::Quality, "Texels on a side of the cloud shadow map, which covers 24 km round the camera (512: one texel for 47 m). The presets set it (low 256, medium and high 512, ultra and extreme 1024)."),
+    info("hdr_output", 0.0, 0.0, "", Scope::Display, "HDR output on an HDR display: \"auto\" (default: on when the window's surface offers an HDR format and the display is in HDR mode, Windows HDR on), \"on\" (whenever the surface offers an HDR format) or \"off\". The picture is tone mapped to hdr_peak_nits instead of to white, with menus and HUD text at hdr_paper_white. Screenshots stay SDR. get_state shows `display.hdr`."),
+    info("hdr_peak_nits", 0.0, 10000.0, "nits", Scope::Display, "The brightest the picture gets on an HDR display (the sun, its glints, sunlit cloud): about the display's peak brightness. 0 = what the display reports (Windows), else 1000."),
+    info("hdr_paper_white", 0.0, 1000.0, "nits", Scope::Display, "How bright white paper, menus and HUD text are on an HDR display; the rest of the picture keeps its SDR brightness relative to it, with highlights above it up to hdr_peak_nits. 0 = the system's SDR content brightness (Windows), else 200."),
     info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
@@ -886,6 +928,9 @@ pub fn view_alias(name: &str) -> &str {
 /// Art styles, in the order of the id the shaders see (`G.style.x`).
 /// Ways to bring a frame rendered at `render_scale` up to the window (`Settings::upscaler`).
 pub const UPSCALERS: &[&str] = &["taau", "dlss", "off"];
+
+/// Choices of `Settings::hdr_output`.
+pub const HDR_OUTPUTS: &[&str] = &["auto", "on", "off"];
 
 /// Named render scales (`set_settings {"render_scale": "balanced"}`), the usual upscaler quality modes.
 pub const RENDER_SCALE_PRESETS: &[(&str, f32)] = &[("native", 1.0), ("ultra_quality", 0.77), ("quality", 0.67), ("balanced", 0.58), ("performance", 0.5), ("ultra_performance", 0.33)];

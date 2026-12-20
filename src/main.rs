@@ -28,6 +28,8 @@ mod perf;
 mod physics;
 mod player;
 mod postfx;
+mod hdr;
+mod cloudshadow;
 mod denoise;
 mod dlss;
 mod biomes;
@@ -778,6 +780,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
         &st.veg_instances[1..],
         st.veg_triangles[1..].iter().map(|t| t / 1000).collect::<Vec<_>>()
     );
+    if e.renderer.stats.rt_available {
+        println!("  ray tracing (last frame): {:?}; plants laid {:?} times, main TLAS built {:?} times (since start)", e.renderer.stats.rt, e.renderer.rt_counts().map(|c| c.0), e.renderer.rt_counts().map(|c| c.1));
+    }
     let (gpu, cpu) = e.renderer.perf.report();
     for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
         let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
@@ -818,6 +823,12 @@ struct WinState {
     studio: Option<studio::host::Host>,
     /// (open, playing in the editor) last frame, to grab or free the cursor when it changes.
     studio_was: (bool, bool),
+    /// for the display's HDR state (hdr.rs)
+    adapter: wgpu::Adapter,
+    /// the SDR format the surface was first configured with (and the renderer's `out_format`)
+    sdr_format: wgpu::TextureFormat,
+    /// when to ask the display about HDR again
+    hdr_poll: Instant,
 }
 
 struct App {
@@ -1072,6 +1083,7 @@ impl WinState {
                 ui::UiAction::SaveSettings => self.mark_dirty(),
             }
         }
+        self.update_hdr();
         // vsync can change from the menu, the console or an agent
         let want = present_mode(self.engine.settings.vsync, &self.caps);
         if want != self.config.present_mode {
@@ -1086,6 +1098,41 @@ impl WinState {
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save_config();
         }
+    }
+
+    /// HDR output (hdr.rs): what the setting, the surface and the display allow, re-asked every two seconds (Windows
+    /// HDR can be switched on and off while the game runs). The splash and Autbot Studio draw in SDR, so the window is
+    /// SDR while they are up.
+    fn update_hdr(&mut self) {
+        let now = Instant::now();
+        if now >= self.hdr_poll || !self.engine.renderer.hdr_status.window {
+            self.hdr_poll = now + std::time::Duration::from_secs(2);
+            let info = self.surface.display_hdr_info(&self.adapter);
+            self.engine.renderer.hdr_status = hdr::HdrStatus::from_info(true, hdr::offered(&self.caps.format_capabilities), &info);
+        }
+        let s = &self.engine.settings;
+        let st = &self.engine.renderer.hdr_status;
+        let blocked = self.splash.is_some() || studio::active(&self.engine);
+        let want = if blocked { None } else { hdr::choose(&s.hdr_output, st.offered, st.display_hdr) };
+        let info = wgpu::DisplayHdrInfo { luminance: Some(wgpu::DisplayLuminance { max_nits: st.max_nits, sdr_white_nits: st.sdr_white_nits, ..Default::default() }), ..Default::default() };
+        let (peak, paper) = hdr::levels(s.hdr_peak_nits, s.hdr_paper_white, &info);
+        let have = self.engine.renderer.hdr.as_ref().map(|h| h.mode);
+        if want != have {
+            let (format, space) = match want {
+                Some(m) => (m.format(), m.color_space()),
+                None => (self.sdr_format, wgpu::SurfaceColorSpace::Auto),
+            };
+            self.config.format = format;
+            self.config.color_space = space;
+            self.surface.configure(&self.engine.renderer.device, &self.config);
+            // (Autbot Studio's painter is made for one format: it is made again for the new one)
+            self.studio = None;
+            self.engine.console.print(match want {
+                Some(m) => format!("HDR output on ({}, peak {peak:.0} nits, paper white {paper:.0} nits)", m.name()),
+                None => "HDR output off".to_string(),
+            });
+        }
+        self.engine.renderer.set_hdr(want, peak, paper);
     }
 
     /// Run a console command typed or triggered by the player; remember setting changes.
@@ -1270,6 +1317,9 @@ impl App {
             loading: Some(loading),
             studio: None,
             studio_was: (false, false),
+            adapter: gpu.adapter.clone(),
+            sdr_format: format,
+            hdr_poll: Instant::now(),
         };
         st.engine.studio.window = true;
         if o.command == "studio" {
@@ -1501,7 +1551,7 @@ impl App {
             st.splash = None;
         }
         // the world renders (and streams in) under the splash, which then fades off it
-        st.engine.render_to(&view, w, h);
+        st.engine.render_window(&view, w, h);
         if studio::active(&st.engine)
             && let Some(host) = st.studio.as_mut()
         {
