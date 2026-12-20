@@ -1773,3 +1773,38 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
+## studio
+
+### `studio`
+
+Open or close Autbot Studio, the visual editor in the game window (F1), and set its options. Every edit the Studio makes is an ordinary tool call, so agents and people edit the same way. Returns the same as studio_state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `open` | boolean | no | Open (true) or close (false) the editor. Closing puts the camera back where the player was. |
+| `play` | boolean | no | Play in the editor: hide the panels and let the player walk from the editor camera's spot (Esc returns). |
+| `select` | array | no | Entity ids to select (empty to clear). |
+| `frame` | boolean | no | Move the editor camera to frame the selection. |
+| `gizmo` | string | no | Gizmo tool. One of: translate, rotate, scale. |
+| `space` | string | no | Gizmo axes. One of: world, local. |
+| `snap` | boolean | no | Snap gizmo moves, turns and scales. |
+| `snap_move` | number | no | Move snap step in metres. Range 0.001 to 1000. |
+| `snap_angle` | number | no | Rotation snap step in degrees. Range 0.1 to 180. |
+| `grid` | boolean | no | Draw the ground grid. |
+| `colliders` | boolean | no | Draw collider boxes (green static, orange dynamic). |
+| `bounds` | boolean | no | Draw every entity's bounding box. |
+| `top_view` | boolean | no | Show the second, top-down view. |
+| `physics_preview` | boolean | no | Run the rigid bodies; turning it off puts them back where they were. |
+| `panels` | object | no | Panels to show or hide: {hierarchy, inspector, bottom} booleans. |
+| `camera_speed` | number | no | Editor camera fly speed, m/s. Range 1 to 2000. |
+
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+
+### `studio_state`
+
+What Autbot Studio shows: whether it is open (and in a window), play-in-editor, the selection, gizmo and snapping, panels, overlays and the editor camera.
+
+No parameters.
+
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+

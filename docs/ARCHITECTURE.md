@@ -98,6 +98,7 @@ flowchart TB
 | `src/main.rs` | 1,310 | Command line, run modes, the window and input handling, settings file. |
 | `src/engine.rs` | 2,310 | `Engine`: owns everything, runs `update`, builds the per-frame data, implements the console commands and the core tools. |
 | `src/tools.rs` | 930 | The tool registry: names, parameters, validation, descriptions. Everything an agent can call is listed here once. |
+| `src/studio/` | 3811 | Autbot Studio, the visual editor: egui panels over the engine view, picking, gizmos, inspector; every edit is a tool call (docs/STUDIO.md). |
 | `src/agent.rs` | 1,820 | Agent tools built on the core: queries and bulk edits, batch, raycast, site search, camera paths, stepping and play-tests, recording, events, profiling, linting, scene diff. |
 | `src/api.rs` | 480 | HTTP server threads, request envelope and error codes, the blocking client used by `call` and `mcp`. |
 | `src/mcp.rs` | 440 | MCP server on stdio. |

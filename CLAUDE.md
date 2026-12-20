@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 131 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -99,6 +99,15 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
   `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
   game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
+
+## The visual editor (Autbot Studio)
+- A person may be editing in **Autbot Studio** (F1 in the game window; `autbot studio`). Its every edit is an ordinary
+  tool call, so your changes and theirs go through the same tools and the editor shows yours live.
+- `studio {open?, play?, select?, frame?, gizmo?, space?, snap?, grid?, colliders?, bounds?, top_view?, physics_preview?,
+  panels?, camera_speed?}` opens or closes the editor and sets what it shows; `select: [ids]` with `frame: true` points
+  the person at something. `studio_state` reports whether it is open (and in a window), the selection, gizmo, snapping,
+  overlays and the editor camera. While it is open the camera is the editor's; closing it returns the player.
+- Console: `studio [on|off|play|state]`. Guide: [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
