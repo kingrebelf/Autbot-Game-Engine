@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 213 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -56,6 +56,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
   copies of a mesh by rule (slope, height, forest density, spacing). `query_entities`, `update_entities` and
   `delete_entities` work on filters.
+- **Editing like an editor (Autbot Studio uses the same tools):** `set_parent {ids, parent}` makes children
+  that follow their parent wherever it moves (positions stay world values); `hierarchy {filter?, depth?}` shows
+  the tree. `select {ids | filter | add | remove | clear}` sets the selection shared with the Studio UI;
+  `get_selection` gives bounds and pivot. `transform_entities {translate?, rotate?, scale?, pivot, space, snap}`
+  acts on the selection (or `ids`) like a gizmo; `duplicate_entities {offset}` copies with children.
+  `create_prefab {name}` saves the selection to `prefabs/<name>.json`, `spawn_prefab {name, position, rotation?,
+  scale?, snap_to_ground?}` places it, `update_prefab {name, from?}` pushes changes to every instance (instance
+  overrides kept), `list_prefabs`. Models, `.rhai` files named by `data.script_file` and prefab files reload
+  when they change on disk (`hot_reload`, event `hot_reloaded`). `delete_entity {id, children: "delete"}` removes
+  a subtree. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
 - **Check your work:** `multi_view` photographs a spot from several sides. `scene_snapshot` then `scene_diff`
   shows exactly what changed.
 - **Behaviour:** Rhai scripts. An entity's `script` can define `fn init()` and `fn update(dt)`; the constant `ID`
@@ -77,10 +87,15 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Button prompts:** UI text may hold tokens such as `{interact}`, `{jump}` or `{move}`; they are drawn as the key or
   pad button for the device in use (a key cap, a green A, a blue cross) and switch when the player changes device.
   `prompt_text {text}` reads it as the player sees it; scripts use `ui_prompt(id, action, text)` and `action_label(name)`.
-- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees), all
-  procedural. `play_sound {sound, position}` adds one (`chop`, `thud`, `splash`, `tone`... or a `.wav`); `audio_state`
-  gives meters and what is playing, so you can check sound without ears; `record_audio {path, seconds}` writes a `.wav`.
-  See [docs/AUDIO.md](docs/AUDIO.md).
+- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees, vehicle
+  engines), all procedural. `play_sound {sound, position | entity}` adds a 3D voice (`chop`, `thud`, `splash`, `tone`,
+  `footstep` with `surface` and `shoe`... or a `.wav`) with distance, pan, Doppler and occlusion by terrain and walls.
+  `define_acoustic_zone {name, preset, box, portals}` makes rooms with their own reverb and doors (`set_portal`);
+  `set_mix {bus, volume, mute, solo, lowpass, duck}` mixes six buses; `play_dialogue {path | sound: "babble", speaker,
+  priority, policy}` ducks the rest; `set_music {state, intensity}` (off by default), `music_stinger`;
+  `vehicle_sound`; `set_footsteps {shoe}`; `set_anim_sounds` times sounds to clips. `audio_state` gives meters,
+  placed voices, reverb, dialogue and music in numbers, so you can check sound without ears; `record_audio {path,
+  seconds}` writes a `.wav`. See [docs/AUDIO.md](docs/AUDIO.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.
@@ -96,9 +111,60 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar", anchor, offset, size, text, color, value, max}` puts a game's own
   text, panels and bars on screen (`ui_update`, `ui_remove`, `ui_list`); `ui_toast {text, seconds}` shows a short
   message. Scripts use `ui_text`, `ui_bar`, `ui_remove`, `ui_toast`. Widgets appear in screenshots. See [docs/GAME_UI.md](docs/GAME_UI.md).
+- **Cutscenes and voice:** `create_cutscene {shots: [{framing: "over_shoulder", subject, other, line: {speaker, text}}]}`
+  builds a cutscene from a shot list; `cutscene_create`, `cutscene_add_track`, `cutscene_add_key` and `cutscene_set`
+  edit one (`cinematics/<name>.json`: cameras with lenses, cuts and transitions, actors, dialogue, lights,
+  environment, music, sfx, events). `cutscene_play {name}` takes the camera until it ends (Esc skips);
+  `cutscene_seek`, `cutscene_pause`, `cutscene_state` (camera, FOV, depth of field, subtitle, visemes),
+  `cutscene_preview {name, times}` (screenshots), `cutscene_validate`. Voices: `voice_profile_set {name, profile}`
+  (`voices/<name>.json`), `dialogue_line_set`, `direct_performance {line, emotion, intensity, emphasis, takes}`,
+  `select_take`, `dialogue_preview` (timings, pitch, levels), `generate_facial_animation`, `export_dialogue_wav`.
+  Changing a line re-times it and moves everything after it. Scripts: `play_cutscene(name)`, `cutscene_playing()`.
+  See [docs/CINEMATICS.md](docs/CINEMATICS.md).
 - **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
   `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
   game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
+
+## Undo, transactions and working beside other agents
+- Every tool call that changes the world is journaled. Pass `_agent: "your-name"` on every call (any tool accepts
+  it, and `_workspace`) so your changes carry your name. `history {limit?, author?, seq?}` lists changes.
+- `undo {steps?}` / `redo {steps?}` take back the last call, a whole `batch` or a whole committed transaction
+  (deleted entities return with their ids; terrain edits, scripts, settings and loaded scenes too).
+  `undo {author}` undoes only your last step and refuses if someone else changed the same things since.
+- `begin_transaction {name}` ... `commit_transaction` makes many calls one undo step; `abort_transaction`
+  reverts them all. One open transaction per `_agent`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's. On conflicts (someone later edited the same entity, terrain edit, script or setting) nothing
+  changes and the conflicts are listed: retry with `partial: true` or `force: true`.
+- `workspace_create {name, region: {x, z, radius} | {min, max}, claim: true}` claims an area: edits there by other
+  authors are refused unless they pass `_workspace: name`. `workspace_list`, `workspace_claim`,
+  `workspace_release`, `workspace_merge` (accept the work). Event `changed` reports each journal change.
+- Not journaled: camera, input, UI widgets, sounds, particles, vehicles, nav data. Guide: [docs/EDITING.md](docs/EDITING.md).
+
+## Asset library (Asset Manager)
+- `asset_roots {add, name?, licence?}` adds a library folder: local, a mapped drive or a `\\server\share` (network
+  paths are allowed only inside roots the person configured). `index_assets {}` indexes them in the background
+  (incremental; `asset_info {}` shows progress). Nothing here changes the world.
+- `search_assets {query}` finds assets by meaning offline (stemming, synonyms such as shop = store, cooler = fridge,
+  car = sedan, era and condition words, BM25). Split a shopping list with commas: each clause gets its own `groups`
+  entry and shares style words such as "weathered American". Every result has `why`. `like: path` finds similar ones;
+  `filters: {max_tris, has_skeleton, licence, max_size...}` narrows. `find_duplicates` lists exact and near copies.
+- `import_asset {path, generate: {lods: true, collision: "convex", thumbnail: true}}` copies or converts (OBJ to GLB;
+  FBX/USD/.blend through Blender) into `assets/imported/<name>/`, fixes centimetres and Z-up, writes an
+  `.asset.json` sidecar, and returns a `mesh` path for `spawn_entity`. Check `units_reason`; pass `scale`, `units`
+  or `up_axis` if the guess is wrong.
+- Also: `generate_lods`, `generate_collision {kind: box|convex|convex_decomp|trimesh}`, `asset_thumbnail` (an image),
+  `asset_info {path}`, `asset_license {path, set?}` (check before shipping), `check_skeleton {a, b}` (Mixamo, UE5/Quaternius,
+  Rigify bone mapping for retargeting). See [docs/ASSETS.md](docs/ASSETS.md).
+
+## The visual editor (Autbot Studio)
+- A person may be editing in **Autbot Studio** (F1 in the game window; `autbot studio`). Its every edit is an ordinary
+  tool call, so your changes and theirs go through the same tools and the editor shows yours live.
+- `studio {open?, play?, select?, frame?, gizmo?, space?, snap?, grid?, colliders?, bounds?, top_view?, physics_preview?,
+  panels?, camera_speed?}` opens or closes the editor and sets what it shows; `select: [ids]` with `frame: true` points
+  the person at something. `studio_state` reports whether it is open (and in a window), the selection, gizmo, snapping,
+  overlays and the editor camera. While it is open the camera is the editor's; closing it returns the player.
+- Console: `studio [on|off|play|state]`. Guide: [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
@@ -143,6 +209,25 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+
+## Placement, validation and build checks
+- **Put things where they belong:** `place_on_surface {id | mesh + spawn, near: [x,y,z] | on: id | ray: {origin, dir}}`
+  rests an object by its placement rule: cups on a table top, chairs on the floor turned to open space, vending
+  machines with 1 m free in front, lamps hanging under a ceiling, telephones on a wall, vehicles with all four tyres
+  down and the body on the slope. `near` is a point at or a little above the surface wanted. It moves the entity
+  (snap_to_ground off) and reports the support, contacts and clearances. Prefer it to hand-computing heights.
+- **Rules:** `placement_rules` lists the table (support kinds floor, horizontal_surface, wall, ceiling, terrain,
+  pavement, wheels; clearances; tilt and sink limits; keywords). An entity's rule comes from `data.placement`
+  (`"telephone"` or `{rule, cord_length, allow_overlap, underwater, ignore}`), a `placement:<rule>` tag, or keywords in
+  its name, mesh file and tags. `placement_rules {set: {...}}` adds one. `entity_bounds {ids}` gives world boxes.
+- **Check the world:** `validate_world {region?: {x, z, radius}, ids?, checks?}` lists issues (floating, buried,
+  in_terrain, intersecting, unsupported, wrong_support, tilted, blocked_clearance, inaccessible_door, no_foundation,
+  under_water, bad_transform, light_unattached) with a message and a suggestion; `fix_world {issues | region | ids |
+  all, kinds?, dry_run?}` drops, lifts, nudges, turns and adds plinths, and lists what it could not fix. Run it after
+  building something. Architect towns are checked too (their plan doors).
+- **Builds:** `capture_build {label}` saves views and frame times in `builds/<label>/`; capture the next one with
+  `views_from` and run `compare_builds {a, b}` for SSIM, RMSE, heatmaps and slowdowns; `list_builds`.
+  See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
 
 ## Maps and NPCs
 - **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),

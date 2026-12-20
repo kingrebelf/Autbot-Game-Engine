@@ -319,16 +319,16 @@ impl MatLib {
         let get_s = |k: &str| st.get(k).and_then(|x| x.as_str()).map(|x| x.to_string()).filter(|x| !x.is_empty() && !x.to_lowercase().contains("null.dds"));
         let get_f = |k: &str| st.get(k).and_then(|x| x.as_f64()).map(|x| x as f32);
         let mut lib = crate::pbr::lib();
-        let mut tex = |path: Option<String>, srgb: bool| -> u32 {
+        let mut tex = |path: Option<String>, role: crate::pbr::Role| -> u32 {
             let Some(path) = path else { return crate::pbr::NO_TEX };
             let Some((found, bytes)) = find_file(vfs, model, &path) else { return crate::pbr::NO_TEX };
-            lib.texture(&format!("beamng:{found}"), srgb, move || Some(crate::pbr::Source::Encoded { bytes: Arc::new(bytes), name: found.clone() }))
+            lib.texture(&format!("beamng:{found}"), role, move || Some(crate::pbr::Source::Encoded { bytes: Arc::new(bytes), name: found.clone() }))
         };
         let painted = m.palette.is_some() || m.paint_mask.is_some() || m.painted;
-        let base = if painted || m.base_map.is_none() { crate::pbr::NO_TEX } else { tex(get_s("baseColorMap").or_else(|| get_s("colorMap")).or_else(|| get_s("diffuseMap")), true) };
-        let normal = tex(get_s("normalMap"), false);
-        let rough = tex(get_s("roughnessMap"), false);
-        let metal = tex(get_s("metallicMap"), false);
+        let base = if painted || m.base_map.is_none() { crate::pbr::NO_TEX } else { tex(get_s("baseColorMap").or_else(|| get_s("colorMap")).or_else(|| get_s("diffuseMap")), crate::pbr::Role::Color) };
+        let normal = tex(get_s("normalMap"), crate::pbr::Role::Normal);
+        let rough = tex(get_s("roughnessMap"), crate::pbr::Role::Mask);
+        let metal = tex(get_s("metallicMap"), crate::pbr::Role::Mask);
         let mut flags = crate::pbr::F_NORMAL_DX | crate::pbr::F_ROUGH_RED;
         if base == crate::pbr::NO_TEX {
             flags |= crate::pbr::F_BASE_FROM_VERTEX;

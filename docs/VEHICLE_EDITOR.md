@@ -179,8 +179,9 @@ and the feet on the pedals.
 
 ## Engine sound
 
-The car the player drives has a procedural engine voice built from the tuning's `sound` section (the imported
-one guesses the cylinder count from the engine's data or part names, else 6):
+Every car's engine is voiced by the audio engine (docs/AUDIO.md, `vehicle_sound`), from its rpm, throttle and
+gear changes. The tuning's `sound` section describes the voice as curves (the imported one guesses the cylinder
+count from the engine's data or part names, else 6); the audio engine does not read these curves yet:
 
 | field | meaning |
 | --- | --- |
@@ -189,7 +190,7 @@ one guesses the cylinder count from the engine's data or part names, else 6):
 | `layers` | up to 4: `{name, order (multiple of the firing frequency), gain [[rpm, 0..1]...], load (how much is throttle), roughness (pure tone to buzz)}` |
 | `exhaust`, `crackle`, `intake` | noise with load and rpm, pops on lift-off above 3500 rpm, whine with load |
 
-It plays on the effects bus, so `audio_state` meters it and `record_audio` records it. Other cars are silent for now.
+`src/vehicle/sound.rs` renders these curves offline (tests); wiring them into the audio engine is a follow-up.
 
 ## Boat and aircraft profiles
 
@@ -232,7 +233,7 @@ Console: `carlights`, `carleft`, `carright`, `carhazards`, `tune <name>`.
 - Local lights cast no shadows, and every vehicle's lit lamps share the 64 lights per frame with lamps and fires.
 - Ride height is applied along the spring, not solved for the body height; check `vehicle_state` after.
 - Tyre compounds only scale friction (no wear, heat or surface types beyond `ground_friction`).
-- Only the driven car makes engine sound.
+- The audio engine's engine voices do not read the tuning's sound curves yet.
 - Seats assume front-hinged doors; sliding and gull-wing doors, motorbikes and buses get the generic layout.
 
 ## Testing

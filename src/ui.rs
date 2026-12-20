@@ -1,5 +1,5 @@
 //! In-game overlays drawn with the HUD text renderer: the controls/help screen
-//! (shown at startup, F1 or H) and the pause/settings menu (Esc).
+//! (shown at startup, H) and the pause/settings menu (Esc).
 //!
 //! The overlays only build glyph lists and change engine state; anything that
 //! needs the window (fullscreen, resolution, saving the settings file) is queued

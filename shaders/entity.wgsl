@@ -59,8 +59,39 @@ fn is_decal(m: u32) -> bool {
     return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP || m == M_MARK;
 }
 
+// Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
+// a fountain's water): see-through, drawn in the glass pass (fs_glass) when it is on (G.wet.w). Building windows
+// keep their rooms (glass_room) and are drawn here.
+fn clear_glass(m: u32, layer: u32) -> bool {
+    return m == 60u || (m == M_GLASS && layer == 255u);
+}
+
+// (a triangle whose corners all go here is outside the view and draws nothing)
+const CLIP_NOWHERE: vec4f = vec4f(2.0, 2.0, 2.0, 1.0);
+
 @vertex
 fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+    var o = vs_ent(v, ii);
+    // clear glass casts no shadow (the light goes through it; the ray tracer leaves it out too), and while the
+    // glass pass is on it is drawn there and not here
+    if (clear_glass(v.flags & 255u, (v.flags >> 20u) & 255u) && (P.params.y != 0u || G.wet.w > 0.5)) {
+        o.clip = CLIP_NOWHERE;
+    }
+    return o;
+}
+
+// The glass pass: only clear glass and textured materials (some of which are see-through: pbr_blend) are drawn.
+@vertex
+fn vs_glass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+    var o = vs_ent(v, ii);
+    let m = v.flags & 255u;
+    if (!clear_glass(m, (v.flags >> 20u) & 255u) && m != 63u) {
+        o.clip = CLIP_NOWHERE;
+    }
+    return o;
+}
+
+fn vs_ent(v: VIn, ii: u32) -> VOut {
     let e = ents[ii];
     // model matrix translation is camera-relative (set on the CPU)
     var wp = (e.model * vec4f(v.pos, 1.0)).xyz;
@@ -920,6 +951,33 @@ fn curb(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return mt(base * (0.9 + 0.2 * n) * mix(0.6, 1.0, m), n * 0.001, 0.7);
 }
 
+// How low a spot of a town surface lies, 0 a crest .. 1 the deepest hollow (puddle_cover fills them in that order):
+// broad dips a few metres across that no road is laid without, then each surface's own: the gutters along the kerbs
+// and the wheel ruts of a road, the joints between setts and slabs, the ruts of a dirt track. `h`: the material's
+// relief (Mt.h), `layer` its layer byte.
+fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32) -> f32 {
+    let dip = (vn(uv * 0.31, 261u) * 0.65 + vn(uv * 0.93, 262u) * 0.35) * 0.5 + 0.5;
+    switch mid {
+        case 43u: {
+            let half = f32(layer >> 4u) * 0.5;
+            var gutter = 0.0;
+            var track = 0.0;
+            if (half > 0.5) {
+                gutter = smoothstep(half - 0.9, half - 0.15, abs(uv.y));
+                let lanes = max(layer & 15u, 2u);
+                let lw = max(half * 2.0 / f32(lanes), 2.5);
+                let ly = fract((uv.y + half) / lw) * lw;
+                track = 1.0 - smoothstep(0.2, 0.5, min(abs(ly - lw * 0.28), abs(ly - lw * 0.72)));
+            }
+            return dip * 0.8 + gutter * 0.3 + track * 0.12 - h * 20.0;
+        }
+        case 44u: { return dip * 0.72 + (1.0 - clamp(h / 0.02, 0.0, 1.0)) * 0.3; }
+        case 46u: { return dip * 0.8 + (1.0 - clamp(h / 0.004, 0.0, 1.0)) * 0.22; }
+        case 45u: { return dip * 0.6 + clamp(0.5 - h * 15.0, 0.0, 1.0) * 0.45; }
+        default: { return dip * 0.7; }
+    }
+}
+
 // A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
 // u across, v up, w into the room). The reflection comes from lit() with a glassy surface.
 fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
@@ -1012,6 +1070,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     o.valid = false;
     return o;
 }
+fn pbr_blend(flags: u32) -> bool { return false; }
 // PBR_STUB_END
 
 @fragment
@@ -1115,6 +1174,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     let dhx = dpdx(m.h);
     let dhy = dpdy(m.h);
+    // Puddles in the low spots of level roads, cobbles, paving and dirt while the puddles are full (G.wet.y)
+    var pw = 0.0;
+    let dist = length(i.rel);
+    if (G.wet.y > 0.01 && dist < 300.0 && (mid == M_ASPHALT || mid == M_COBBLE || mid == M_DIRT || mid == M_PAVING || mid == M_CURB)) {
+        let flat = smoothstep(0.990, 0.999, dot(n, local_up(i.rel)));
+        pw = puddle_cover(town_lowness(mid, uv, m.h, layer), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
+    }
     var s = surface_default();
     var add = vec3f(0.0);
     if (mid < 32u) {
@@ -1144,6 +1210,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
         s.ao = i.ao;
         if (p.valid) {
             if (p.cut > 0.0 && p.alpha < p.cut) { discard; }
+            // (a see-through material is drawn in the glass pass)
+            if (G.wet.w > 0.5 && pbr_blend(i.flags)) { discard; }
             s.albedo = clamp(p.albedo, vec3f(0.0), vec3f(1.0));
             s.n = p.n;
             s.rough = p.rough;
@@ -1187,6 +1255,10 @@ fn fs(i: VOut) -> @location(0) vec4f {
         s.f0 = m.f0;
         s.ao = m.ao * mix(1.0, i.ao, 0.85);
         add = m.emit;
+        if (pw > 0.0) {
+            s.up = local_up(i.rel);
+            puddle_surface(&s, pw, wpos_from_rel(0u, i.rel), body_rot(0u), dist);
+        }
     }
     var col = lit(s, i.rel, i.clip.xy);
     col += add + i.color * e.params.x;
@@ -1195,3 +1267,89 @@ fn fs(i: VOut) -> @location(0) vec4f {
 
 @fragment
 fn fs_shadow(i: VOut) {}
+
+// Clear glass and see-through materials, drawn after the opaque scene (Renderer::render, the glass pass) over a copy
+// of it, which binding 10 (fb_color) holds in this pass. What lies behind is seen bent by refraction (Snell's law at
+// the glass, n = 1.5: thin panes shift it only where they curve or are not flat, solid glass more), dimmed and
+// tinted by the glass it crosses (Beer-Lambert: the path through the pane grows at a slant), and lost to the
+// reflection by Fresnel at both faces; the reflection (the sky, the sun's glint, lamps) comes from lit(). Both faces
+// are drawn (a car's far windows are seen through its near ones; the nearest wins the depth test).
+@fragment
+fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let e = ents[i.ent];
+    let uv = i.uv;
+    let dpx = dpdx(i.rel);
+    let dpy = dpdy(i.rel);
+    let dux = dpdx(uv);
+    let duy = dpdy(uv);
+    let mid = i.flags & 255u;
+    let layer = (i.flags >> 20u) & 255u;
+    var n = normalize(i.normal);
+    if (!front) { n = -n; }
+    let dist = length(i.rel);
+    let rd = i.rel / max(dist, 1e-4);
+    var s = surface_default();
+    s.albedo = vec3f(0.0);
+    s.n = n;
+    s.rough = 0.02;
+    s.f0 = 0.04;
+    // per 5 mm of glass: what it lets through; the thickness; how far behind it the bent ray is followed (how
+    // strongly it refracts: a pane's two faces undo each other's bending, a solid lump does not)
+    var tint = vec3f(1.0);
+    var thick = 0.005;
+    var depth = 0.04;
+    var alpha = 0.0;
+    var add = vec3f(0.0);
+    if (mid == 60u) {
+        // car glass: laminated or toughened, 4-5 mm, faintly green
+        tint = vec3f(0.86, 0.92, 0.89);
+        thick = 0.0045;
+    } else if (mid == M_GLASS && layer == 255u) {
+        // the kit's clear glass: its colour is what a pane lets through (the fountain's water: a deeper tint)
+        tint = clamp(i.color, vec3f(0.05), vec3f(1.0));
+        thick = 0.008;
+    } else if (mid == 63u && pbr_blend(i.flags)) {
+        // a glTF material with alphaMode BLEND: a surface of its own colour over what lies behind, by its alpha
+        let p = pbr_surface(i.flags, uv, dux, duy, dpx, dpy, n, i.color, e.color.rgb);
+        alpha = clamp(p.alpha, 0.0, 1.0);
+        s.albedo = clamp(p.albedo, vec3f(0.0), vec3f(1.0));
+        s.n = select(p.n, -p.n, dot(p.n, rd) > 0.0);
+        s.rough = p.rough;
+        s.f0 = p.f0;
+        s.ao = p.ao;
+        add = p.emit;
+        depth = 0.25;
+        thick = 0.0;
+    } else {
+        discard;
+    }
+    n = s.n;
+    let nov = clamp(-dot(rd, n), 1e-3, 1.0);
+    // Fresnel (Schlick) at the near face and again at the far one
+    let F = s.f0 + (1.0 - s.f0) * pow(1.0 - nov, 5.0);
+    // Snell: the ray inside the glass, and how long its path through the pane is
+    var tr = refract(rd, n, 1.0 / 1.5);
+    if (dot(tr, tr) < 1e-6) { tr = rd; }
+    let cos_t = max(-dot(tr, n), 0.05);
+    let through = pow(tint, vec3f(thick / cos_t / 0.005));
+    // the scene behind, looked up where the bent ray lands (or straight behind, if that would leave the screen)
+    let px = i.clip.xy / G.screen.xy;
+    let pc = P.view_proj * vec4f(i.rel + (tr - rd) * depth, 1.0);
+    var suv = pc.xy / max(pc.w, 1e-4) * vec2f(0.5, -0.5) + 0.5;
+    if (pc.w <= 1e-4 || any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { suv = px; }
+    let behind = textureSampleLevel(fb_color, lin_sampler, suv, 0.0).rgb;
+    // the reflection (lit of a black surface), and for a coloured one its own light, by its alpha
+    var s0 = s;
+    s0.albedo = vec3f(0.0);
+    var front_col = lit(s0, i.rel, i.clip.xy);
+    if (alpha > 0.0) {
+        front_col += (lit(s, i.rel, i.clip.xy) - front_col + add) * alpha;
+    }
+    let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha);
+    let t = through * keep;
+    // (what lies behind already carries the fog in front of the glass; the glass's own light is fogged here, and
+    // only by the share of the air's light the glass hides)
+    let air = apply_fog(vec3f(0.0), i.rel);
+    let col = behind * t + apply_fog(front_col, i.rel) - air * dot(t, vec3f(1.0 / 3.0));
+    return vec4f(max(col, vec3f(0.0)), 1.0);
+}
