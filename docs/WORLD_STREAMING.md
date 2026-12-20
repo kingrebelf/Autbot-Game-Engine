@@ -19,7 +19,7 @@ cells, of which only those holding something take memory). The cube is mapped wi
 face edges are not stretched (the largest is about 1.4 times the area of the smallest).
 
 A cell is named by `CellKey {body, layer, face, i, j}`, shown as `body:layer:face:i:j`. `layer` 0 is the
-surface; interiors will get their own layers. An entity belongs to the cell under its site position (`x`, `z`);
+surface; layer 1 holds interiors (see Interiors). An entity belongs to the cell under its site position (`x`, `z`);
 its height does not matter.
 
 ## What streams
@@ -113,13 +113,88 @@ Why one file and not a sidecar per save: it stays one atomic write, agents and `
 always did, and the store's text is the same size inside the scene as beside it. A sidecar makes sense when saves
 approach the 256 MB load limit (about 800,000 entities).
 
-## Catch-up hook
+## Lifecycles: what happens while you are away
 
-When a cell comes back, `world::on_cell_load(engine, cell, elapsed_days)` is called with the simulated days
-since it was last live (`None` the first time). It is where the catch-up simulation of districts nobody watched
-(NPC schedules, crops, decay) will go; today it only records the last loads for `world_stats`.
+"If you damage a storefront, leave town and return three days later, the game should know what happened to that
+storefront." An entity can carry a **lifecycle** (`Entity::lifecycle`, saved with it): the state it is in, when it
+entered that state on the simulation clock (`since`, in days of the home planet: `day + time_of_day / 24`), and
+rules, inline or from a named preset:
 
-## Settings
+```json
+"lifecycle": {"preset": "storefront", "state": "damaged", "since": 12.4}
+"lifecycle": {"state": "damaged", "since": 12.4, "rules": [
+  {"from": "damaged", "to": "boarded", "after_days": 0.5, "set": {"color": [0.42, 0.3, 0.17], "tags_add": ["boarded"]}},
+  {"from": "boarded", "to": "repairing", "after_days": 2, "chance": 0.8},
+  {"from": "repairing", "to": "intact", "after_days": 3, "set": {"restore": true}}]}
+```
+
+A rule fires `after_days` after the entity entered its `from` state. `chance` (default 1) is rolled once per entry
+into that state; when it fails, the next rule from the same state (by `after_days`) is tried, and when all fail the
+entity stays. `set` changes the entity: `color`, `emissive`, `mesh`, `scale`, `scale_factor` (times the original
+scale), `tags_add`, `tags_remove`, `data` (keys merged, null removes), `restore` (the look it had when the lifecycle
+was set) and `remove` (towed away, swept up). A preset's `states` say what entering each state changes.
+
+Presets live in `rules/lifecycle.json` (`lifecycle_presets` lists them): `storefront` (damaged, boarded up half a
+day later, repairs from two days after that, intact three days later), `house` (patched within a day or two, or
+boarded for a week), `vehicle_wreck` (towed within six hours, or rusting for two days first), `litter` and `debris`
+(swept up), `crop` (sown, growing, ripe, harvested or rotten, sown again). A game adds its own, or replaces one, with
+a `rules/lifecycle.json` in its working directory or next to the executable.
+
+**The state at a time is a pure function** of the lifecycle, the entity id and the time: every transition happens at
+exactly `since + after_days`, and each roll is a hash of (seed, id, the time the state was entered, rule). So it
+makes no difference whether you watched or came back later. The same function is applied three ways:
+
+- **Live entities**, a few times a second and at once when the clock jumps (`catchup::tick_live`, about 0.02 ms for
+  60,000 live entities of which none have a lifecycle). Each transition raises `lifecycle_changed {id, from, to,
+  at_day, removed}`.
+- **A cell coming back** is caught up before its entities join the live list (below), with one `cell_caught_up
+  {cell, elapsed_days, changed, removed, transitions}` event.
+- **Reading an unloaded entity**: `get_entity` reports the state it is in now, computed on a copy
+  (`lifecycle_caught_up` lists what happened since it was last seen); the store is not touched.
+
+Tools: `set_lifecycle {id | ids | filter, preset | rules, states?, state?, since?, seed?, clear?}`,
+`lifecycle_presets`, `damage_entity {id | ids | filter, state?, preset?, cause?}` (puts entities in their damaged
+state now; obeys the destruction profile's `causes`, so the `static` profile refuses), and `skip_time {days, hours}`
+(moves the clock on at once; the sky, orbits and seasons follow). Unit tests check that a storefront ticked every
+simulated minute for ten days, with store round trips on the way, ends exactly as one caught up once.
+
+## Catch-up simulation
+
+There is no frame-by-frame simulation of far districts, on purpose: it would cost what the near ones cost. When a
+cell comes back, `world::on_cell_load(engine, cell, elapsed_days, &mut entities)` runs every **catch-up hook** with
+the days since the cell was last live (`None` the first time) and its entities, which a hook may change, add to or
+remove from before anyone sees them. Lifecycles are the built-in hook. Other systems register their own:
+
+```rust
+crate::world::catchup::register(engine, "traffic", Box::new(|e, load| {
+    // load.cell, load.elapsed_days, load.now_days, load.entities
+}));
+```
+
+`world_stats` lists the hooks (`catch_up_hooks`) and the last loads with their elapsed days. A cell's last visit is
+saved (the `world` section) and restored on load, after the far entities have been put away, so a cell visited
+before a save and loaded from it is caught up on the days since it was really last seen.
+
+Tree regrowth (destruction.rs) needs no hook: its records are global, each a time stamp compared with the clock on
+every sweep, so a felled tree grows back on time whether its cell is live or not.
+
+## Interiors
+
+An entity with `interior` set (the name or id of its building) belongs to the **interior layer**: the cell with the
+face, i and j of the surface cell it stands in, layer 1 (`body:1:face:i:j`). Interior cells are live only when the
+camera is within `interior_radius` (80 m) of the interiors in them, measured to a box round the interior parts
+seen in the cell (so it is the building that counts, not the whole 256 m cell), whatever the surface radius; they
+unload at 1.25 times it. Inside the building the distance is 0.
+
+`plan_building {build: true}` gives the rooms, inner walls, floors, furniture, lights and stairs `interior: <name>`;
+the exterior walls, their windows and the roof stay on the surface, so the building is seen from afar
+(`stream_interior: false` turns this off). Any entity can be made interior with `spawn_entity {interior: "inn"}` or
+`update_entity`. Towns from `plan_settlement` draw each building as one kit mesh with no interior, so their live
+count does not change.
+
+Measured on lavapipe (`interior_radius` 80, stream radius 600 m): see the numbers under Measured.
+
+## Settings## Settings
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -130,6 +205,7 @@ since it was last live (`None` the first time). It is where the catch-up simulat
 | `world_memory_mb` | 512 | RAM for stored cells; past it the oldest go to disk. |
 | `live_entity_budget` | 60,000 | Past it the live radius shrinks. |
 | `stream_apply_per_frame` | 20,000 | Most entities brought live per frame. |
+| `interior_radius` | 80 m | Interiors are live only this close to their building; they unload at 1.25 times it. |
 
 All are machine settings (kept with the quality settings, not in saves).
 
@@ -159,4 +235,8 @@ of 620 cells went to disk and came back on a visit; with `live_entity_budget: 10
 - Entities on another body than the camera's are all stored (you see them again when you land there).
 - The renderer still draws at most the nearest 16,384 entities; streaming decides what is live, not what is
   drawn.
-- Interiors (layers above 0), catch-up simulation and per-cell NPC populations are later phases.
+- Per-cell NPC populations are another thread's work; they plug in as a catch-up hook.
+- `query_entities {include_unloaded: true}` returns stored entities as stored (only `get_entity` computes
+  lifecycles on read).
+- Interior boxes only grow: an interior moved far away leaves its old box behind until the next scene load (it
+  then loads a little early, never late).

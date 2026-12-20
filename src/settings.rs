@@ -30,6 +30,8 @@ pub struct Settings {
     pub live_entity_budget: u32,
     /// Most entities brought live per frame (whole cells; at least one cell a frame).
     pub stream_apply_per_frame: u32,
+    /// Interiors (entities with `interior` set) are live only within this many metres of their building.
+    pub interior_radius: f32,
     pub grass_distance: f32,
     pub lod0: f32,
     pub lod1: f32,
@@ -183,6 +185,7 @@ impl Default for Settings {
             world_memory_mb: 512.0,
             live_entity_budget: 60_000,
             stream_apply_per_frame: 20_000,
+            interior_radius: 80.0,
             grass_distance: 55.0,
             lod0: 45.0,
             lod1: 170.0,
@@ -489,6 +492,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("world_memory_mb", 1.0, 1_000_000.0, "MB", Scope::Quality, "RAM for the entities of unloaded cells. Past it the least recently used cells are written to cache/world/ and read back on demand."),
     info("live_entity_budget", 100.0, 10_000_000.0, "", Scope::Quality, "Most live entities. When the cells in the stream radius hold more, the live radius shrinks (get_state world.budget_limited) and grows back when there is room."),
     info("stream_apply_per_frame", 1.0, 10_000_000.0, "", Scope::Quality, "Most entities brought live per frame (whole cells, at least one a frame), so arriving in a town does not stall a frame."),
+    info("interior_radius", 5.0, 5000.0, "m", Scope::Quality, "Interiors (entities with interior set, such as plan_building's rooms and furniture) are kept in their own layer of cells and are live only within this distance of their building (or inside it), whatever the stream radius; they unload at 1.25 times it."),
     info("grass_distance", 0.0, 300.0, "m", Scope::Quality, "Radius for grass tufts. 0 turns grass off."),
     info("lod0", 1.0, 2000.0, "m", Scope::Quality, "Distance up to which trees use the full-detail mesh."),
     info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),

@@ -419,6 +419,23 @@ impl Engine {
 
     fn advance_clock(&mut self, dt: f64) {
         let tod = self.tod() + dt * self.clock_rate() / self.cosmos.clock_day() * 24.0;
+        self.set_clock_hours(tod);
+    }
+
+    /// Move the simulation clock on by `days` of the home planet at once (`skip_time`): the sky, orbits and
+    /// seasons follow, and lifecycles catch up (live ones on the next pass, stored cells as they load).
+    pub fn skip_days(&mut self, days: f64) {
+        let tod = self.tod() + days * 24.0;
+        self.set_clock_hours(tod);
+    }
+
+    /// The hour of the home planet's day in full precision (`time_of_day` is its f32 copy).
+    pub fn clock_hours(&self) -> f64 {
+        self.tod()
+    }
+
+    /// Set the clock from hours past the start of the current day (may run past 24 or below 0).
+    fn set_clock_hours(&mut self, tod: f64) {
         self.day += (tod / 24.0).floor();
         self.tod_exact = tod.rem_euclid(24.0);
         self.tod_synced = (self.tod_exact as f32).min(23.999_998);
@@ -3641,8 +3658,14 @@ impl Engine {
                     None => (crate::world::get(self, id).ok_or(format!("no entity {id}"))?, true),
                 };
                 drop(c);
+                // a lifecycle is reported as it stands now (an unloaded entity's is computed on read)
+                let mut e = e;
+                let caught = crate::world::catchup::read_view(self, &mut e);
                 let mut v = serde_json::to_value(&e).unwrap();
                 v["physics"] = self.entity_physics(&e);
+                if let Some(c) = caught {
+                    v["lifecycle_caught_up"] = c;
+                }
                 if unloaded {
                     // kept in the world store: its cell is far from the camera
                     v["unloaded"] = json!(true);

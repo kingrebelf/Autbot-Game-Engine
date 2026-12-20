@@ -24,7 +24,9 @@
 //! saves list every entity, live or stored, and a `world` section with each cell's last visit (the hook
 //! `on_cell_load` gets the days since, for the catch-up simulation of phase 4).
 
+pub mod catchup;
 pub mod cells;
+pub mod lifecycle;
 pub mod store;
 pub mod stream;
 
@@ -65,6 +67,15 @@ pub struct World {
     pub stats: Stats,
     /// The last cells brought live and the days since their previous visit (the `on_cell_load` hook's input).
     pub recent_loads: Vec<(CellKey, Option<f64>)>,
+    /// Interior (layer 1) cells: the site-frame box [min x, min z, max x, max z] round the interior entities seen
+    /// in each, so an interior loads when the camera is within `interior_radius` of the building, not of the
+    /// whole 256 m cell. It only grows (a stale box loads a little early, never late).
+    pub interior_bounds: HashMap<CellKey, [f64; 4]>,
+    /// Systems called when a cell comes back, with the days since it was last live (see `catchup.rs`).
+    pub catch_up: Vec<(String, catchup::CatchUpFn)>,
+    /// The live lifecycle pass: when it last ran (simulated days) and a real-time throttle.
+    pub lc_last: f64,
+    lc_timer: f64,
 }
 
 #[derive(Default, Clone, serde::Serialize)]
@@ -107,6 +118,10 @@ impl World {
             grow_timer: 0.0,
             stats: Stats::default(),
             recent_loads: vec![],
+            interior_bounds: HashMap::new(),
+            catch_up: catchup::builtin_hooks(),
+            lc_last: f64::NAN,
+            lc_timer: 0.0,
         }
     }
 }
@@ -122,19 +137,89 @@ pub fn streamable(e: &Entity, npc: bool, asleep: bool) -> bool {
     }
 }
 
-fn now(e: &Engine) -> SimTime {
-    SimTime { day: e.day, time: e.settings.time_of_day as f64 }
+pub fn now(e: &Engine) -> SimTime {
+    SimTime { day: e.day, time: e.clock_hours() }
 }
 
 fn body_of(e: &Engine, name: &str) -> usize {
     if name.is_empty() { e.cosmos.home } else { e.cosmos.find(name).unwrap_or(e.cosmos.home) }
 }
 
-/// The cell an entity stands in.
+/// The layer of interiors: an entity with `interior` set (part of a building's inside) is kept in the layer-1 cell
+/// with the face, i and j of the surface cell it stands in.
+pub const INTERIOR_LAYER: u8 = 1;
+
+/// The cell an entity belongs to: the surface cell it stands in, or that cell's interior layer.
 fn key_of(grids: &[CellGrid], sites: &[crate::universe::Site], b: usize, ent: &Entity) -> Option<CellKey> {
     let g = grids.get(b)?;
     let dir = sites.get(b)?.dir(ent.position[0] as f64, ent.position[2] as f64);
-    Some(g.key_of(dir))
+    let mut k = g.key_of(dir);
+    if !ent.interior.is_empty() {
+        k.layer = INTERIOR_LAYER;
+    }
+    Some(k)
+}
+
+/// Distance in the site frame from (x, z) to a box [min x, min z, max x, max z] (0 inside).
+pub fn box_distance(b: &[f64; 4], x: f64, z: f64) -> f64 {
+    let dx = (b[0] - x).max(x - b[2]).max(0.0);
+    let dz = (b[1] - z).max(z - b[3]).max(0.0);
+    dx.hypot(dz)
+}
+
+fn grow_box(bounds: &mut HashMap<CellKey, [f64; 4]>, k: CellKey, ent: &Entity) {
+    let (x, z) = (ent.position[0] as f64, ent.position[2] as f64);
+    // (a part's own size counts: a long wall reaches past its centre)
+    let r = ent.scale[0].abs().max(ent.scale[2].abs()) as f64 * 0.5;
+    let b = bounds.entry(k).or_insert([x, z, x, z]);
+    b[0] = b[0].min(x - r);
+    b[1] = b[1].min(z - r);
+    b[2] = b[2].max(x + r);
+    b[3] = b[3].max(z + r);
+}
+
+/// The interior cells that should be live: those whose interiors come within `r` of the camera at (cx, cz) in the
+/// site frame. Pure, for tests.
+pub fn interior_desired(grid: &CellGrid, eye: DVec3, cx: f64, cz: f64, r: f64, bounds: &HashMap<CellKey, [f64; 4]>) -> Vec<(CellKey, f64)> {
+    let mut out = vec![];
+    if bounds.is_empty() {
+        return out;
+    }
+    for (k, _) in grid.within(eye, r) {
+        let k1 = CellKey { layer: INTERIOR_LAYER, ..k };
+        if let Some(b) = bounds.get(&k1) {
+            let d = box_distance(b, cx, cz);
+            if d <= r {
+                out.push((k1, d));
+            }
+        }
+    }
+    out
+}
+
+/// Is a cell far enough to unload? Surface cells by the live radius; interior cells by `interior_radius`, measured
+/// to the nearest of the entity itself and the interiors' box. Both with the same 1.25 hysteresis.
+#[allow(clippy::too_many_arguments)]
+fn far(grid: &CellGrid, eye: DVec3, k: CellKey, r: f64, r_int: f64, cam: (f64, f64), ent: &Entity, bounds: &HashMap<CellKey, [f64; 4]>, desired: &HashMap<CellKey, f64>) -> bool {
+    if k.layer != INTERIOR_LAYER {
+        return stream::should_unload(grid, eye, k, r, HYSTERESIS, desired);
+    }
+    if desired.contains_key(&k) {
+        return false;
+    }
+    let own = (ent.position[0] as f64 - cam.0).hypot(ent.position[2] as f64 - cam.1);
+    let d = bounds.get(&k).map(|b| box_distance(b, cam.0, cam.1)).unwrap_or(own).min(own);
+    d > r_int * HYSTERESIS
+}
+
+fn interior_radius(e: &Engine) -> f64 {
+    (e.settings.interior_radius as f64).max(5.0)
+}
+
+/// The camera in the site frame of the body it is on (x, z).
+fn cam_xz(e: &Engine) -> (f64, f64) {
+    let l = e.sites[e.frame_body].to_local(e.player.pos);
+    (l.x, l.z)
 }
 
 pub fn entity_key(e: &Engine, ent: &Entity) -> Option<CellKey> {
@@ -189,6 +274,8 @@ fn base_radius(e: &Engine, cell: f64) -> f64 {
 /// Streaming work of one frame. Called at the start of `Engine::update`, also while paused.
 pub fn tick(e: &mut Engine, dt: f32) {
     let t0 = std::time::Instant::now();
+    // lifecycles of live entities move on whether or not anything streams
+    catchup::tick_live(e, dt);
     if !e.settings.world_streaming {
         bring_all_back(e);
         e.world.store.pump(u64::MAX, false);
@@ -243,8 +330,14 @@ pub fn tick(e: &mut Engine, dt: f32) {
 
     // which cells should be live
     let (at, at_r, at_frame) = w.desired_at;
-    if at_frame == 0 || grid.arc(at, eye) > cs * 0.25 || at_r != r || w.frame - at_frame > 30 {
+    let r_int = (e.settings.interior_radius as f64).max(5.0);
+    if at_frame == 0 || grid.arc(at, eye) > (cs * 0.25).min(r_int * 0.25) || at_r != r || w.frame - at_frame > 30 {
         w.desired = stream::desired(&grid, eye, w.velocity, r, e.settings.stream_lookahead_s as f64);
+        // interiors: only near their buildings, whatever the surface radius
+        let l = e.sites[fb].to_local(e.player.pos);
+        for (k, d) in interior_desired(&grid, eye, l.x, l.z, r_int, &w.interior_bounds) {
+            w.desired.insert(k, d);
+        }
         w.desired_at = (eye, r, w.frame);
     }
 
@@ -267,7 +360,6 @@ pub fn tick(e: &mut Engine, dt: f32) {
     ready.sort_by(|a, b| w.desired.get(&a.0).unwrap_or(&f64::MAX).total_cmp(w.desired.get(&b.0).unwrap_or(&f64::MAX)).then(a.0.cmp(&b.0)));
     let per_frame = e.settings.stream_apply_per_frame as usize;
     let mut applied = 0usize;
-    let mut loaded = vec![];
     let mut live_now = live;
     for (k, count) in ready {
         let count = count as usize;
@@ -282,19 +374,17 @@ pub fn tick(e: &mut Engine, dt: f32) {
             w.budget_limited = true;
             break;
         }
-        let Some((ents, last)) = e.world.store.take_live(k) else { continue };
+        let Some((mut ents, last)) = e.world.store.take_live(k) else { continue };
         applied += ents.len();
-        live_now += ents.len();
         e.world.stats.entities_loaded += ents.len() as u64;
         e.world.stats.cells_loaded += 1;
+        // catch the cell up on the days nobody watched before its entities are seen
+        let t = now(e);
+        on_cell_load(e, k, last.map(|l| (t.days() - l.days()).max(0.0)), &mut ents);
+        live_now += ents.len();
         e.scripts.ctx.borrow_mut().entities.extend(ents);
-        loaded.push((k, last));
     }
     e.world.stats.applied_last_frame = applied as u32;
-    let t = now(e);
-    for (k, last) in loaded {
-        on_cell_load(e, k, last.map(|l| (t.days() - l.days()).max(0.0)));
-    }
 
     // unload: a slice of the live list per frame
     let w = &mut e.world;
@@ -330,6 +420,8 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
     let Some(grid) = e.world.grids.get(fb).copied() else { return 0 };
     let eye = e.player.eye();
     let r = e.world.effective_radius;
+    let r_int = interior_radius(e);
+    let cam = cam_xz(e);
     let asleep = e.asleep_ids();
     let t = now(e);
     let mut out: HashMap<CellKey, Vec<Entity>> = HashMap::new();
@@ -339,7 +431,15 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
         if start >= end {
             return 0;
         }
-        let (grids, sites, cosmos, agents, desired) = (&e.world.grids, &e.sites, &e.cosmos, &e.nav.agents, &e.world.desired);
+        // interiors seen live widen their cell's box (the decision below reads the box as it was: a part not
+        // yet in it is judged by its own distance)
+        for ent in c.entities[start..end].iter().filter(|x| !x.interior.is_empty()) {
+            let b = body_of(e, &ent.body);
+            if let Some(k) = key_of(&e.world.grids, &e.sites, b, ent) {
+                grow_box(&mut e.world.interior_bounds, k, ent);
+            }
+        }
+        let (grids, sites, cosmos, agents, desired, bounds) = (&e.world.grids, &e.sites, &e.cosmos, &e.nav.agents, &e.world.desired, &e.world.interior_bounds);
         let slice: &[Entity] = &c.entities[start..end];
         let far: Vec<Option<CellKey>> = {
             use rayon::prelude::*;
@@ -354,7 +454,7 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
                         let b = if ent.body.is_empty() { cosmos.home } else { cosmos.find(&ent.body).unwrap_or(cosmos.home) };
                         let k = key_of(grids, sites, b, ent)?;
                         // on another body than the camera: far, whatever the numbers
-                        if b != fb || stream::should_unload(&grid, eye, k, r, HYSTERESIS, desired) { Some(k) } else { None }
+                        if b != fb || far(&grid, eye, k, r, r_int, cam, ent, bounds, desired) { Some(k) } else { None }
                     })
                     .collect()
             })
@@ -389,9 +489,11 @@ pub fn pending_loads(e: &Engine) -> usize {
 }
 
 /// Called when a cell becomes live again, with the simulated days since it was last live (None: first visit
-/// in this world). Phase 4 fills it: the catch-up simulation of a district nobody watched (NPC schedules, crops,
-/// decay). For now it only keeps a short list for `world_stats`.
-pub fn on_cell_load(e: &mut Engine, cell: CellKey, elapsed_days: Option<f64>) {
+/// in this world) and its entities, before they join the live list: the catch-up simulation of a district nobody
+/// watched. Every registered hook runs (`catchup.rs`: lifecycles are built in; NPC populations, traffic and the
+/// like register their own), and the load is kept in a short list for `world_stats`.
+pub fn on_cell_load(e: &mut Engine, cell: CellKey, elapsed_days: Option<f64>, ents: &mut Vec<Entity>) {
+    catchup::run_hooks(e, cell, elapsed_days, ents);
     let r = &mut e.world.recent_loads;
     r.push((cell, elapsed_days));
     if r.len() > 16 {
@@ -408,7 +510,7 @@ pub fn would_store(e: &Engine, ent: &Entity) -> bool {
     let b = body_of(e, &ent.body);
     let Some(k) = key_of(&e.world.grids, &e.sites, b, ent) else { return false };
     let Some(grid) = e.world.grids.get(e.frame_body) else { return false };
-    b != e.frame_body || stream::should_unload(grid, e.player.eye(), k, e.world.effective_radius.max(1.0), HYSTERESIS, &e.world.desired)
+    b != e.frame_body || far(grid, e.player.eye(), k, e.world.effective_radius.max(1.0), interior_radius(e), cam_xz(e), ent, &e.world.interior_bounds, &e.world.desired)
 }
 
 /// Place an entity (new, or taken out of the store and changed): into the store when its cell is far, else into
@@ -416,6 +518,9 @@ pub fn would_store(e: &Engine, ent: &Entity) -> bool {
 pub fn place(e: &mut Engine, ent: Entity) {
     if would_store(e, &ent)
         && let Some(k) = entity_key(e, &ent) {
+            if k.layer == INTERIOR_LAYER {
+                grow_box(&mut e.world.interior_bounds, k, &ent);
+            }
             e.world.store.add(k, ent);
             return;
         }
@@ -513,8 +618,10 @@ pub fn after_load(e: &mut Engine, world: Option<&Value>, entities_replaced: bool
         e.world.desired_at.2 = 0;
         e.world.effective_radius = 0.0;
         e.world.recent_loads.clear();
+        e.world.interior_bounds.clear();
     }
     rebuild_grids(e);
+    let mut visits = vec![];
     if let Some(cells) = world.and_then(|w| w.get("cells")).and_then(|c| c.as_array())
         && world.and_then(|w| w.get("cell_size")).and_then(|c| c.as_f64()).is_some_and(|c| (c - e.settings.cell_size as f64).abs() < 1e-3) {
             for c in cells {
@@ -525,6 +632,7 @@ pub fn after_load(e: &mut Engine, world: Option<&Value>, entities_replaced: bool
                 let Ok(t) = serde_json::from_value::<SimTime>(c["last_visit"].clone()) else { continue };
                 let k = CellKey { body: b as u16, layer: num("layer").unwrap_or(0) as u8, face: face as u8, i: i as u32, j: j as u32 };
                 e.world.store.set_last_visit(k, t);
+                visits.push((k, t));
             }
         }
     if entities_replaced && e.settings.world_streaming {
@@ -533,6 +641,11 @@ pub fn after_load(e: &mut Engine, world: Option<&Value>, entities_replaced: bool
         let len = e.scripts.ctx.borrow().entities.len();
         scan(e, 0, len);
         e.world.scan_active = false;
+        // (putting a cell away stamps it with the current time; the save's visits are the true ones, so that a
+        // cell coming back is caught up on the days since it was really last seen)
+        for (k, t) in visits {
+            e.world.store.set_last_visit(k, t);
+        }
     }
     let max = e.scripts.ctx.borrow().entities.iter().map(|x| x.id).max().unwrap_or(0).max(e.world.store.max_id);
     let mut c = e.scripts.ctx.borrow_mut();
@@ -602,6 +715,10 @@ pub fn stats_json(e: &Engine) -> Value {
         "camera_speed": w.velocity.length(),
         "lookahead_m": w.velocity.length() * e.settings.stream_lookahead_s as f64,
         "stats": w.stats,
+        "interior_radius": e.settings.interior_radius,
+        "interior_cells": w.interior_bounds.len(),
+        "interior_cells_live": w.interior_bounds.keys().filter(|k| s.is_live(**k)).count(),
+        "catch_up_hooks": w.catch_up.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
         "recent_loads": w.recent_loads.iter().map(|(k, d)| json!({"cell": k.to_string(), "elapsed_days": d})).collect::<Vec<_>>(),
         "errors": s.errors.iter().rev().take(5).collect::<Vec<_>>(),
         "cache_dir": s.dir.display().to_string(),
@@ -630,7 +747,9 @@ pub fn cells_json(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let mut out = vec![];
     let mut total = 0;
-    for (k, d) in grid.within(centre, radius) {
+    let near = grid.within(centre, radius);
+    let both = near.iter().map(|(k, d)| (*k, *d)).chain(near.iter().map(|(k, d)| (CellKey { layer: INTERIOR_LAYER, ..*k }, *d)).filter(|(k, _)| e.world.interior_bounds.contains_key(k) || e.world.store.cells.contains_key(k)));
+    for (k, d) in both.collect::<Vec<_>>() {
         let rec = e.world.store.cells.get(&k);
         let st = rec.map(|c| c.state()).unwrap_or("live");
         let n_live = live.get(&k).copied().unwrap_or(0);
@@ -647,7 +766,7 @@ pub fn cells_json(e: &mut Engine, p: &Value) -> Result<Value, String> {
         }
         let c = site.to_local(grid.center(k) * grid.radius);
         out.push(json!({
-            "cell": k.to_string(), "face": k.face, "i": k.i, "j": k.j, "center": [c.x.round(), c.z.round()], "distance": d.round(),
+            "cell": k.to_string(), "layer": k.layer, "face": k.face, "i": k.i, "j": k.j, "center": [c.x.round(), c.z.round()], "distance": d.round(),
             "state": st, "live_entities": n_live, "stored_entities": stored,
             "ram_bytes": rec.map(|c| c.ram_bytes()).unwrap_or(0), "disk_bytes": rec.map(|c| c.disk_bytes()).unwrap_or(0),
             "last_visit": rec.and_then(|c| c.last_visit), "wanted": e.world.desired.contains_key(&k),
@@ -696,6 +815,9 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .returns("{center, radius, cell_size, total, cells: [{cell, center, distance, state, live_entities, stored_entities, ram_bytes, disk_bytes, last_visit, wanted}]}")
             .run(cells_json),
     ]
+    .into_iter()
+    .chain(catchup::tools())
+    .collect()
 }
 
 #[cfg(test)]
@@ -731,5 +853,95 @@ mod tests {
         assert_eq!(kn, grid.key_of(site.up));
         let d = grid.arc(grid.center(kn), grid.center(kf));
         assert!((d - (10_000f64.hypot(3000.0))).abs() < 400.0, "{d}");
+    }
+
+    #[test]
+    fn interiors_have_their_own_layer() {
+        let site = crate::universe::Site::new(0, 320_000.0, 10.0, 20.0);
+        let grid = CellGrid::new(0, 320_000.0, 256.0);
+        let wall = Entity { position: [40.0, 0.0, 30.0], ..Default::default() };
+        let chair = Entity { interior: "inn".into(), ..wall.clone() };
+        let (kw, kc) = (key_of(&[grid], &[site], 0, &wall).unwrap(), key_of(&[grid], &[site], 0, &chair).unwrap());
+        assert_eq!(kw.layer, 0);
+        assert_eq!(kc.layer, INTERIOR_LAYER);
+        assert_eq!((kc.face, kc.i, kc.j), (kw.face, kw.i, kw.j), "same place, other layer");
+        assert_ne!(kc.to_string(), kw.to_string());
+        // the field is left out of saves unless set, and survives a store round trip
+        assert!(serde_json::to_value(&wall).unwrap().get("interior").is_none());
+        assert_eq!(store::decode(&store::encode(std::slice::from_ref(&chair))).unwrap()[0].interior, "inn");
+    }
+
+    #[test]
+    fn interiors_load_near_their_building_only() {
+        let site = crate::universe::Site::new(0, 320_000.0, 10.0, 20.0);
+        let grid = CellGrid::new(0, 320_000.0, 256.0);
+        let parts: Vec<Entity> = (0..20).map(|i| Entity { interior: "inn".into(), position: [100.0 + i as f32, 1.0, 100.0], ..Default::default() }).collect();
+        let mut bounds = HashMap::new();
+        let k = key_of(&[grid], &[site], 0, &parts[0]).unwrap();
+        for p in &parts {
+            grow_box(&mut bounds, key_of(&[grid], &[site], 0, p).unwrap(), p);
+        }
+        let b = bounds[&k];
+        assert!(b[0] <= 99.6 && b[2] >= 119.4, "{b:?}");
+        let at = |x: f64, z: f64| (site.dir(x, z) * grid.radius, x, z);
+        // 50 m from the building: wanted; 150 m away (same surface cell or not): not
+        let (eye, x, z) = at(60.0, 70.0);
+        assert!(interior_desired(&grid, eye, x, z, 80.0, &bounds).iter().any(|(kk, _)| *kk == k));
+        let (eye, x, z) = at(110.0, -60.0);
+        assert!(interior_desired(&grid, eye, x, z, 80.0, &bounds).is_empty());
+        // unload with hysteresis: kept at 90 m, put away past 100 m
+        let d = HashMap::new();
+        let cam = |x: f64, z: f64| (site.dir(x, z) * grid.radius, (x, z));
+        let (eye, c) = cam(110.0, 10.0);
+        assert!(!far(&grid, eye, k, 1500.0, 80.0, c, &parts[0], &bounds, &d), "90 m: between the radii");
+        let (eye, c) = cam(110.0, -10.0);
+        assert!(far(&grid, eye, k, 1500.0, 80.0, c, &parts[0], &bounds, &d), "110 m: beyond 1.25 x 80");
+        // a surface cell at the same distance stays: the surface radius is 1500 m
+        let surface = CellKey { layer: 0, ..k };
+        assert!(!far(&grid, eye, surface, 1500.0, 80.0, c, &Entity::default(), &bounds, &d));
+        assert_eq!(box_distance(&[0.0, 0.0, 10.0, 10.0], 5.0, 5.0), 0.0);
+        assert_eq!(box_distance(&[0.0, 0.0, 10.0, 10.0], 13.0, 14.0), 5.0);
+    }
+
+    #[test]
+    fn a_stored_cell_is_caught_up_as_it_loads() {
+        use lifecycle::{Library, Lifecycle, Look};
+        let dir = std::env::temp_dir().join(format!("autbot-catchup-test-{}", std::process::id()));
+        let mut s = store::Store::new(dir);
+        let key = CellKey { body: 0, layer: 0, face: 2, i: 5, j: 5 };
+        let mut shop = Entity { id: 1, color: [0.7, 0.1, 0.1], ..Default::default() };
+        shop.lifecycle = Some(Box::new(Lifecycle { preset: "storefront".into(), state: "damaged".into(), since: 1.25, original: Some(Look::of(&shop)), ..Default::default() }));
+        let mut litter = Entity { id: 2, ..Default::default() };
+        litter.lifecycle = Some(Box::new(Lifecycle { preset: "litter".into(), state: "present".into(), since: 1.25, ..Default::default() }));
+        let plain = Entity { id: 3, ..Default::default() };
+        // the camera leaves at day 1.5 (the shop has just been damaged) and comes back three days later
+        let left = SimTime { day: 1.0, time: 12.0 };
+        s.unload(key, vec![shop.clone(), litter.clone(), plain], left);
+        s.pump(u64::MAX, true);
+        // read while unloaded: what get_entity reports (computed on a copy; the store keeps the old state)
+        let mut peek = s.get(1).unwrap();
+        lifecycle::update(&mut peek, 4.5, Library::get());
+        assert_eq!(peek.lifecycle.as_ref().unwrap().state, "repairing");
+        assert_eq!(s.get(1).unwrap().lifecycle.as_ref().unwrap().state, "damaged");
+        s.request_load(key);
+        s.pump(u64::MAX, true);
+        let (mut ents, last) = s.take_live(key).unwrap();
+        let back = SimTime { day: 4.0, time: 12.0 };
+        assert_eq!(back.days() - last.unwrap().days(), 3.0, "elapsed days from the recorded visit");
+        let r = lifecycle::catch_up(&mut ents, back.days(), Library::get());
+        assert_eq!(r.removed, vec![2], "the litter was swept up");
+        let shop_now = ents.iter().find(|e| e.id == 1).unwrap();
+        assert_eq!(shop_now.lifecycle.as_ref().unwrap().state, "repairing", "boarded at 1.75, repairs from 3.75");
+        assert_eq!(shop_now.lifecycle.as_ref().unwrap().since, 3.75);
+        assert!(shop_now.tags.contains(&"scaffolding".to_string()));
+        assert_eq!(ents.len(), 2);
+        // the same as watching it all along
+        let mut watched = shop.clone();
+        let mut t: f64 = 1.5;
+        while t < 4.5 {
+            t += 0.01;
+            lifecycle::update(&mut watched, t.min(4.5), Library::get());
+        }
+        assert_eq!(serde_json::to_value(&watched).unwrap(), serde_json::to_value(shop_now).unwrap());
     }
 }

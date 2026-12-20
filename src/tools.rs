@@ -542,6 +542,8 @@ pub fn entity_fields() -> Vec<Param> {
         string("animation", "Clip of the entity's glTF model to loop (list_animations); \"\" for the rest pose."),
         num("animation_speed", "Playback speed of the clip, 1 as authored; negative plays backwards.").range(-100.0, 100.0),
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
+        any("lifecycle", "What happens to it over game days: {preset: \"storefront\", state: \"damaged\", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets."),
+        string("interior", "Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells)."),
         boolean("stream", "World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream)."),
     ]
 }
@@ -922,6 +924,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("roof", "Put a flat roof on when building."))
             .param(boolean("nav", "With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it."))
             .param(string("name", "Tag suffix for the spawned entities (default 'building')."))
+            .param(boolean("stream_interior", "With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true."))
             .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (every room, door, window, stair flight, railing and item).").choices(&["summary", "full"]))
             .returns("{building, width, depth, floors, levels, stairs, validation, built?}")

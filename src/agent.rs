@@ -549,6 +549,15 @@ fn short_entity(ent: &Entity, wp: Vec3, near: Option<Vec3>) -> Value {
     v
 }
 
+/// Ids of the entities (live and, with `unloaded`, stored) matching a filter object (the keys of query_entities).
+pub(crate) fn filter_ids(e: &Engine, filter: &Value, unloaded: bool) -> Result<Vec<u32>, String> {
+    let fl = Filter::parse(filter)?;
+    if fl.is_empty() {
+        return Err("the filter is empty, which would match every entity".into());
+    }
+    Ok(select(e, &fl, unloaded).into_iter().map(|(ent, _)| ent.id).collect())
+}
+
 /// Do the filter tools reach unloaded entities? `include_unloaded` says; without it, only a filter by `ids` does.
 fn include_unloaded(p: &Value, fl: &Filter) -> bool {
     p["include_unloaded"].as_bool().unwrap_or(fl.ids.is_some())
