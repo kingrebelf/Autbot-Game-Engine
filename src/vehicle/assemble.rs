@@ -717,6 +717,8 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
     // mesh and material files: every .dae of the model, and the common ones it may use
     d.mesh_files = vfs.list(&format!("vehicles/{model}")).into_iter().filter(|f| f.ends_with(".dae")).collect();
     d.material_files = vfs.list(&format!("vehicles/{model}")).into_iter().filter(|f| f.ends_with("materials.json")).collect();
+    // then the game's shared materials (stock wheels, tyres, brakes, plates), which the model's own win over
+    d.material_files.extend(vfs.list("vehicles/common").into_iter().filter(|f| f.ends_with("materials.json")));
     Ok(d)
 }
 

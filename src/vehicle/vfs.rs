@@ -21,6 +21,9 @@ pub struct Vfs {
     index: HashMap<String, (usize, String)>,
     /// normalised paths in mount order (first mount first), for listing
     order: Vec<String>,
+    /// Collada file -> the node names in it (a quick text scan, cached): stock meshes live in shared files
+    /// such as `common/tires/tires.dae` whose names say nothing about the meshes inside
+    dae_names: Mutex<HashMap<String, std::sync::Arc<std::collections::HashSet<String>>>>,
 }
 
 pub fn norm(p: &str) -> String {
@@ -40,7 +43,7 @@ pub fn norm(p: &str) -> String {
 
 impl Default for Vfs {
     fn default() -> Self {
-        Vfs { sources: vec![], index: HashMap::new(), order: vec![] }
+        Vfs { sources: vec![], index: HashMap::new(), order: vec![], dae_names: Mutex::new(HashMap::new()) }
     }
 }
 
@@ -177,7 +180,70 @@ impl Vfs {
         best.cloned()
     }
 
+    /// The names of the `<node>`s in a Collada file, read once and cached.
+    pub fn dae_node_names(&self, path: &str) -> std::sync::Arc<std::collections::HashSet<String>> {
+        let k = norm(path);
+        if let Some(n) = self.dae_names.lock().ok().and_then(|m| m.get(&k).cloned()) {
+            return n;
+        }
+        let names = std::sync::Arc::new(self.read(&k).map(|b| scan_node_names(&b)).unwrap_or_default());
+        if let Ok(mut m) = self.dae_names.lock() {
+            m.insert(k, names.clone());
+        }
+        names
+    }
+
     pub fn source_labels(&self) -> Vec<String> {
         self.sources.iter().map(|s| s.0.clone()).collect()
+    }
+}
+
+/// `name` attributes of `<node ...>` tags, without parsing the XML (shared stock files run to tens of MB).
+pub fn scan_node_names(b: &[u8]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let mut i = 0;
+    while let Some(off) = find(&b[i..], b"<node") {
+        let start = i + off + 5;
+        i = start;
+        if !matches!(b.get(start), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            continue;
+        }
+        let end = find(&b[start..], b">").map(|e| start + e).unwrap_or(b.len());
+        let tag = &b[start..end];
+        let mut get = |attr: &[u8]| -> Option<String> {
+            let mut j = 0;
+            while let Some(o) = find(&tag[j..], attr) {
+                let a = j + o;
+                j = a + attr.len();
+                let before_ok = a == 0 || matches!(tag[a - 1], b' ' | b'\t' | b'\r' | b'\n');
+                if before_ok && tag.get(j) == Some(&b'"') {
+                    let v0 = j + 1;
+                    let v1 = tag[v0..].iter().position(|&c| c == b'"').map(|p| v0 + p)?;
+                    return Some(String::from_utf8_lossy(&tag[v0..v1]).into_owned());
+                }
+            }
+            None
+        };
+        if let Some(n) = get(b"name=").or_else(|| get(b"id=")) {
+            out.insert(n);
+        }
+        i = end;
+    }
+    out
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+#[cfg(test)]
+mod scan_tests {
+    #[test]
+    fn node_names_from_text() {
+        let t = br#"<visual_scene><node id="a1" name="tire_01a_13x5_23" type="NODE"><node id="b"><nodes/></node></node></visual_scene>"#;
+        let n = super::scan_node_names(t);
+        assert!(n.contains("tire_01a_13x5_23"));
+        assert!(n.contains("b"));
+        assert_eq!(n.len(), 2);
     }
 }
