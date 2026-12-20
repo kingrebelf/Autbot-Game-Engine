@@ -139,6 +139,13 @@ pub struct Skinner {
     /// the mesh ranges (first index, base vertex) the last dispatch wrote: their ray tracing BLASes are rebuilt
     /// after it, in the same encoder (Renderer::render, Rt::entity_vertices_changed)
     pub last_ranges: Vec<(u32, i32)>,
+    /// the largest storage buffer one binding may cover (buffers grow to at most this)
+    max_bytes: u64,
+}
+
+/// A buffer size for `len` bytes with room to grow, within the binding limit.
+fn grown(len: u64, max: u64) -> u64 {
+    (len * 2).min(max.max(len))
 }
 
 fn storage(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
@@ -166,6 +173,7 @@ impl Skinner {
             mw_free: HashMap::new(),
             mw_dirty: None,
             mw_grown: false,
+            max_bytes: device.limits().max_storage_buffer_binding_size,
             pal_buf: storage(device, "skin palette", 0),
             pal_cpu: vec![],
             pal_free: HashMap::new(),
@@ -209,7 +217,13 @@ impl Skinner {
             let base = self.src_cpu.len() as u32;
             self.src_cpu.extend_from_slice(&v.verts);
             self.src_dirty = true;
-            let mofs = if v.morph_ofs.len() == v.verts.len() + 1 && !v.morphs.is_empty() {
+            // (morphs that would take the morph buffer past what one binding may hold are left out: the model
+            // still skins, without its blend shapes)
+            let room = (self.morph_cpu.len() + v.morphs.len()) as u64 * std::mem::size_of::<MorphGpu>() as u64 <= self.max_bytes;
+            if !room {
+                log::warn!("{model}: its {} blend shape deltas do not fit the GPU morph buffer; drawn without blend shapes", v.morphs.len());
+            }
+            let mofs = if room && v.morph_ofs.len() == v.verts.len() + 1 && !v.morphs.is_empty() {
                 let at = self.mofs_cpu.len() as u32;
                 let first = self.morph_cpu.len() as u32;
                 self.mofs_cpu.extend(v.morph_ofs.iter().map(|o| o + first));
@@ -317,16 +331,17 @@ impl Skinner {
             self.src_dirty = false;
             let bytes = std::mem::size_of_val(&self.src_cpu[..]) as u64;
             if self.src_buf.size() < bytes {
-                self.src_buf = storage(device, "skin src", bytes * 2);
+                self.src_buf = storage(device, "skin src", grown(bytes, self.max_bytes));
                 rebind = true;
             }
             queue.write_buffer(&self.src_buf, 0, bytemuck::cast_slice(&self.src_cpu));
+            let max = self.max_bytes;
             for (buf, data, label) in [(&mut self.mofs_buf, bytemuck::cast_slice::<u32, u8>(&self.mofs_cpu), "skin morph offsets"), (&mut self.morph_buf, bytemuck::cast_slice::<MorphGpu, u8>(&self.morph_cpu), "skin morphs")] {
                 if data.is_empty() {
                     continue;
                 }
                 if buf.size() < data.len() as u64 {
-                    *buf = storage(device, label, data.len() as u64 * 2);
+                    *buf = storage(device, label, grown(data.len() as u64, max));
                     rebind = true;
                 }
                 queue.write_buffer(buf, 0, data);
@@ -433,6 +448,15 @@ impl Skinner {
 
 #[cfg(test)]
 mod tests {
+    /// Buffers grow with room to spare, but never past what one binding may cover (a crowd of people with
+    /// blend shapes once asked lavapipe for a 164 MB binding over its 128 MB limit).
+    #[test]
+    fn buffers_grow_within_the_binding_limit() {
+        assert_eq!(super::grown(100, 1000), 200);
+        assert_eq!(super::grown(100, 150), 150);
+        assert_eq!(super::grown(200, 150), 200);
+    }
+
     /// The skinning shader parses and validates on the CPU (the same front end the renderer uses at start-up), and
     /// its structs are laid out like the Rust ones.
     #[test]

@@ -682,15 +682,25 @@ fn spawn_body(e: &mut Engine, id: u32, tier: Tier, now: f64) {
     let r = e.population.residents[i].clone();
     let p = sim::position(&r, &e.population.places, now);
     let h = r.looks.height_m.clamp(0.8, 2.1);
-    let glb = e.population.settings.mesh.ends_with(".glb") || e.population.settings.mesh.ends_with(".gltf");
+    let generated = e.population.settings.mesh == "generated";
+    let mesh = if generated {
+        // a Character Studio person from the pool that fits them (sex, age, skin)
+        match crate::charstudio::resident_model(r.female, r.age, r.looks.skin, r.id) {
+            Ok(path) => path,
+            Err(_) => "cylinder".to_string(),
+        }
+    } else {
+        e.population.settings.mesh.clone()
+    };
+    let glb = mesh.ends_with(".glb") || mesh.ends_with(".gltf");
     let (scale, foot) = if glb { ([h / 1.75; 3], 0.0) } else { ([0.42 * h / 1.75, h, 0.42 * h / 1.75], h * 0.5) };
     let y = e.ground(p[0], p[1]) + foot;
     let ent = Entity {
         name: r.name.clone(),
-        mesh: e.population.settings.mesh.clone(),
+        mesh,
         position: [p[0], y, p[1]],
         scale,
-        color: body_color(&r),
+        color: if generated { [1.0; 3] } else { body_color(&r) },
         tags: vec!["npc".into(), "resident".into(), "lod_transient".into(), format!("resident:{id}")],
         data: json!({"resident": id, "occupation": r.occupation, "activity": r.activity.name()}),
         animation: if glb { e.population.settings.walk_clip.clone() } else { String::new() },
@@ -1055,11 +1065,20 @@ pub fn set_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
     ns.max_full = ns.max_full.min(500);
     ns.max_near = ns.max_near.min(2000);
     let changed_mesh = ns.mesh != e.population.settings.mesh;
+    let mut pool = None;
+    if changed_mesh && ns.mesh == "generated" {
+        // make the whole pool now (in parallel) rather than one stall per new face on the street
+        pool = Some(crate::charstudio::warm_resident_pool());
+    }
     e.population.settings = ns;
     if changed_mesh || !e.population.settings.enabled {
         despawn_all(e);
     }
-    Ok(json!({"settings": e.population.settings}))
+    let mut out = json!({"settings": e.population.settings});
+    if let Some(n) = pool {
+        out["generated_pool"] = json!(n);
+    }
+    Ok(out)
 }
 
 pub fn clear_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
@@ -1238,7 +1257,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(int("max_full", "Most residents in the full tier (default 60).").range(0.0, 500.0))
             .param(int("max_near", "Most in the near tier (default 120).").range(0.0, 2000.0))
             .param(num("remote_m", "Beyond this residents are updated in bulk (default 4000).").range(100.0, 1e7))
-            .param(string("mesh", "Mesh for resident entities: cylinder (default) or a .glb character."))
+            .param(string("mesh", "Mesh for resident entities: cylinder (default), a .glb character, or \"generated\" (Character Studio people, a pool of 48 chosen by sex, age and skin; made on first use, cached in characters/cache/)."))
             .param(string("walk_clip", "Walking clip of a glTF character (default walk)."))
             .param(string("idle_clip", "Standing clip (default idle)."))
             .param(boolean("events", "Dynamic city events on or off (default on)."))

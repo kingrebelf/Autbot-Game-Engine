@@ -1075,6 +1075,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::cinematic::tools::tools());
     v.extend(crate::world::tools());
     v.extend(crate::character::tools());
+    v.extend(crate::charstudio::tools());
     v
 }
 

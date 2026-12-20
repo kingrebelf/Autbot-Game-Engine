@@ -536,6 +536,9 @@ fn set_character(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if let Some(m) = p.get("model") {
         let m = m.as_str().ok_or("model must be a path to a .gltf/.glb file, or \"\" / \"mannequin\" for the built-in body")?;
         let m = if m == "mannequin" { "" } else { m };
+        // character:<name>: a Character Studio person (made now if needed)
+        let made = crate::charstudio::model_path(m)?;
+        let m = made.as_str();
         if !m.is_empty() {
             crate::agent::check_path(m, Some(&["gltf", "glb"]))?;
             e.anims.model(m).map_err(|err| format!("cannot load {m}: {err}"))?;
@@ -624,7 +627,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{num, obj, string, Tool};
     vec![
         Tool::new("set_player_character", "character", "Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model \"mannequin\" (or \"\") is the built-in body. Saved with scenes. The body is drawn when view is \"third\" (set_settings {view: \"third\"}).")
-            .param(string("model", "Path to a .gltf/.glb file, or \"mannequin\"."))
+            .param(string("model", "Path to a .gltf/.glb file, \"character:<name>\" (a person from create_character, or a preset such as character:ruth), or \"mannequin\"."))
             .param(num("scale", "Uniform scale of the model (default 1).").range(0.0001, 1000.0))
             .param(obj("clips", "{slot: clip name}, e.g. {\"idle\": \"Survey\", \"walk\": \"Walk\", \"run\": \"Run\"}. \"\" clears a slot."))
             .param(obj("clip_speeds", "{slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding."))

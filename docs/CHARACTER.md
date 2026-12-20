@@ -111,8 +111,12 @@ The field of view outside aiming is the ordinary `fov` setting.
 
 With no model set, the body is a plain **mannequin** built in code (boxes, capsules and a sphere on a small bone
 hierarchy, about 1.8 m tall) and posed procedurally: a walk and run cycle whose stride follows the distance
-covered, crouching, jumping and falling, landing dips, swimming strokes and an aiming arm. It is a placeholder
-until the Character Studio makes proper characters. It is hidden in first person and while driving.
+covered, crouching, jumping and falling, landing dips, swimming strokes and an aiming arm. It is a placeholder.
+It is hidden in first person and while driving.
+
+**Generated people:** `set_player_character {model: "character:<name>"}` uses a person made by the
+[Character Studio](CHARACTER_STUDIO.md) (`create_character`), or a preset such as `character:marcus`. Their
+`idle`, `walk` and `run` clips are found by name and drive the locomotion graph like any other model.
 
 A game sets its own body, a glTF/glb model with animation clips, with `set_player_character`:
 
