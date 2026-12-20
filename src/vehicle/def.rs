@@ -165,6 +165,24 @@ pub struct PropDef {
     pub max: f64,
     pub offset: f64,
     pub multiplier: f64,
+    /// the whole row with its options (lightRange, lightColor, lightBrightness... for SPOTLIGHT props)
+    pub data: Value,
+}
+
+/// A tuning variable a part declares (`variables`: `$spring_F`, `$springheight_F`...), with the value this
+/// configuration resolved it to. Changing one means assembling the vehicle again (`vehicle_tune {vars}`).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct VarDef {
+    pub name: String,
+    pub value: f64,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub unit: String,
+    pub category: String,
+    pub sub_category: String,
+    pub title: String,
+    pub description: String,
 }
 
 /// One powertrain device (`[type, name, inputName, inputIndex, {options}]`), options merged with the part
@@ -210,6 +228,12 @@ pub struct VehicleDef {
     pub mesh_files: Vec<String>,
     pub material_files: Vec<String>,
     pub info: Value,
+    /// `glowMap` of every part merged: mesh material -> {simpleFunction: {electric: weight}, off, on, on_intense}
+    pub glow_map: serde_json::Map<String, Value>,
+    /// the tuning variables of the parts used (see `VarDef`)
+    pub variables: Vec<VarDef>,
+    /// `camerasInternal` rows (driver, hood...): type, x, y, z in vehicle space
+    pub cameras_internal: Vec<(String, DVec3)>,
 }
 
 impl VehicleDef {

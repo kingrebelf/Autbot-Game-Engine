@@ -326,7 +326,7 @@ fn push(vis: &mut Visual, name: String, verts: Vec<Vertex>, binds: Vec<flex::Bin
     nodes.sort_unstable();
     nodes.dedup();
     let last = vec![glam::Vec3::splat(f32::MAX); nodes.len()];
-    vis.chunks.push(flex::Chunk { name, first, binds, verts, nodes, last, dirty: true });
+    vis.chunks.push(flex::Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None });
 }
 
 #[cfg(test)]

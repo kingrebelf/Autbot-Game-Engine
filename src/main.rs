@@ -54,6 +54,8 @@ mod impostor;
 mod vegtex_gpu;
 mod universe;
 mod nav;
+mod roadnet;
+mod traffic;
 mod maps;
 mod navmap_api;
 mod population;

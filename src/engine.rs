@@ -890,6 +890,8 @@ impl Engine {
         self.step_entities(dt as f64);
         // (the chase camera moves the player, so this comes after the player's own update)
         crate::vehicle::world::step(self, dt as f64);
+        crate::roadnet::tools::step(self);
+        crate::traffic::world::step(self, dt as f64);
 
         // scripts
         {
@@ -1699,6 +1701,7 @@ impl Engine {
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
+            crate::vehicle::editor::lights(self, b2r, center, &mut lights);
         }
         if !regen.is_empty() {
             // drawn from the next frame on
@@ -2818,7 +2821,9 @@ impl Engine {
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "world" => crate::world::console(self, args),
-            "carlevels" | "carlevel" | "traffic" => crate::vehicle::fleet::console(self, &cmd, args),
+            "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
+            "carlevels" | "carlevel" | "trafficloop" => crate::vehicle::fleet::console(self, &cmd, args),
+            "traffic" => crate::traffic::tools::console(self, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" | "music" | "mix" | "shoe" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),
@@ -2886,13 +2891,15 @@ impl Engine {
             "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "roads": crate::roadnet::tools::save(self),
+            "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
         })
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 6] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 7] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
@@ -3087,6 +3094,16 @@ impl Engine {
         }
         if let Some(d) = v.get("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("roads") {
+            if let Err(e) = crate::roadnet::tools::load(self, d) {
+                warnings.push(e);
+            }
+        }
+        if let Some(d) = v.get("traffic") {
+            if let Err(e) = crate::traffic::world::load(self, d) {
                 warnings.push(e);
             }
         }

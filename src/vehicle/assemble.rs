@@ -353,6 +353,31 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
     for (k, v) in &opts.vars {
         vars.insert(if k.starts_with('$') { k.clone() } else { format!("${k}") }, *v);
     }
+    // the variables as an editor shows them: declared ranges, and the value this build uses
+    for pl in &placed {
+        let mut st = Map::new();
+        let mut rows = vec![];
+        table(&parts[&pl.part].v["variables"], &mut st, &mut rows);
+        for r in rows {
+            let name = s(&r, "name");
+            if name.is_empty() || d.variables.iter().any(|x| x.name == name) {
+                continue;
+            }
+            let default = f(&r, "default", 0.0);
+            d.variables.push(VarDef {
+                value: vars.get(&name).copied().unwrap_or(default),
+                default,
+                min: f(&r, "min", default),
+                max: f(&r, "max", default),
+                unit: s(&r, "unit"),
+                category: s(&r, "category"),
+                sub_category: s(&r, "subCategory"),
+                title: s(&r, "title"),
+                description: s(&r, "description"),
+                name,
+            });
+        }
+    }
 
     // resolve every placed part's values; work out the node offset each part's nodes get
     let mut missing_vars = vec![];
@@ -391,6 +416,26 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
         }
     }
     d.camera = d.sections.get("cameraChase").cloned().unwrap_or(Value::Null);
+    // glow maps (lamp materials and the electrics that light them) and the interior cameras
+    for (pname, v, off) in &resolved {
+        if let Some(m) = v.get("glowMap").and_then(Value::as_object) {
+            for (k, x) in m {
+                d.glow_map.insert(k.clone(), x.clone());
+            }
+        }
+        let mut st = Map::new();
+        let mut rows = vec![];
+        table(&v["camerasInternal"], &mut st, &mut rows);
+        for r in rows {
+            let ty = s(&r, "type");
+            if let (Some(x), Some(y), Some(z)) = (r.get("x").and_then(num), r.get("y").and_then(num), r.get("z").and_then(num)) {
+                if !ty.is_empty() {
+                    let _ = pname;
+                    d.cameras_internal.push((ty, DVec3::new(x, y, z) + *off));
+                }
+            }
+        }
+    }
 
     // nodes
     let mut node_ix: HashMap<String, usize> = HashMap::new();
@@ -612,6 +657,7 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
                 max: f(&r, "max", 360.0),
                 offset: f(&r, "offset", 0.0),
                 multiplier: f(&r, "multiplier", 1.0),
+                data: Value::Object(r.clone()),
             });
         }
     }

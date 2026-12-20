@@ -53,9 +53,10 @@ const M_CURB: u32 = 55u;
 const M_GRASS: u32 = 56u;
 const M_CROP: u32 = 57u;
 const M_HEDGE: u32 = 58u;
+const M_MARK: u32 = 63u; // road paint (src/roadnet/draw.rs)
 
 fn is_decal(m: u32) -> bool {
-    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP;
+    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP || m == M_MARK;
 }
 
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
@@ -1154,11 +1155,17 @@ fn fs(i: VOut) -> @location(0) vec4f {
             m = mt(base * 0.35, 0.0, max(r, 0.08));
             m.f0 = 0.55;
         }
+        case 63u: {
+            // road paint: flat, a little rougher than the asphalt's own lines
+            m = mt(base, 0.0, 0.6);
+        }
         case 62u: {
-            // lamp lenses and bulbs glow while the lights are on (params.w)
+            // lamp lenses and bulbs glow while their light is on: params.w is a bit mask of the light
+            // functions lit (src/vehicle/lights.rs), the layer byte the lamp's function
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
-            m.emit = base * e.params.w * 6.0;
+            let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
+            m.emit = base * lit * 6.0;
         }
         default: {}
     }

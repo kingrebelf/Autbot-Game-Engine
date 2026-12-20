@@ -4,6 +4,32 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Vehicles, roads and traffic
+- **Car-to-car collisions** in the soft-body system: every collision node against the other car's collision
+  triangles at each 2000 Hz step, equal and opposite impulses, friction; both cars dent. Cars that may touch are
+  stepped together in islands, islands in parallel. Event `vehicle_collision`.
+- **Four simulation levels** (full soft body, rigid, light, abstract) with a distance and budget policy, hysteresis,
+  and seamless switches that keep dents, pose and speed. Built-in procedural sedans, hatchbacks and vans for traffic
+  without mods. Tools `vehicle_levels`, `set_vehicle_level`, `vehicle_path`; event `vehicle_level`; console
+  `carlevels`, `carlevel`, `trafficloop`. See docs/VEHICLES.md.
+- **Vehicle editor back end:** a sparse JSON tuning overlay applied live (torque curve, limits, gears, final drive,
+  per-axle springs, dampers and anti-roll mapped onto the mod's jbeam beams, tyre compounds, brakes and ABS, aero,
+  ballast, damage zones, paint slots, water and aircraft profiles) with derived numbers; named tunings in `tunings/`
+  saved with scenes; working lights and indicators that glow and cast light; dashboard gauges and moving needles and
+  steering wheel; seat, door and pedal positions for characters. Tools `vehicle_tune`, `vehicle_tuning`,
+  `save_tuning`, `list_tunings`, `delete_tuning`, `tuning_options`, `vehicle_lights`, `vehicle_seats`; keys L,
+  comma, period, slash. See docs/VEHICLE_EDITOR.md.
+- **Lane-level road network** (`src/roadnet`): lanes, junctions with connectors per movement, conflicts and
+  priority, signals (fixed and actuated, protected and permissive turns, pedestrian phases, green waves), stop and
+  yield signs, roundabouts, crossings and a sidewalk graph for walkers, kerbside and lot parking, motorway ramps,
+  bridges and tunnels, closures with time windows, density by hour, lane-level routing with an emergency mode,
+  incremental editing, painted markings and signal heads. 17 tools in a new "roads" category; scenes gain `roads`.
+  See docs/ROADS.md.
+- **Traffic AI** (`src/traffic`): IDM car following, MOBIL lane changes and overtaking, five driver personalities,
+  signal, sign, give-way and roundabout rules with conflict-point booking and box clear, pedestrians, crashes and
+  queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
+  near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
+  `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
 ### Living population: residents, daily life, reactions and city events
 - `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
   households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
