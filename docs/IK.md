@@ -100,6 +100,8 @@ clear_ik_target {id: 1}                                # let go of everything
 
 Clips made for one humanoid can play on another, whatever their bone names, bind orientations and proportions.
 
+![One walk clip on three skeletons: Mixamo Xbot (its own), Khronos CesiumMan and the Soldier (retargeted)](images/retarget.jpg)
+
 ```
 spawn_entity {mesh: "models/cesium_man.glb", animation_source: "models/xbot.glb", animation: "walk", ...}
 list_animations {id}                                   # the clips of xbot.glb

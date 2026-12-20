@@ -207,15 +207,20 @@ pub fn look_at(skel: &Skeleton, pose: &mut [Trs], world: &mut Vec<Xf>, bones: &[
     if weight <= 0.0 {
         return;
     }
-    let q = arc(f0, d);
-    let q = if total > max_angle { Quat::IDENTITY.slerp(q, max_angle / total) } else { q };
-    let goal = q * f0;
+    // where to look from the head as it is now (the spine carries it), within the limit of where it looked first
+    let goal = |world: &[Xf]| {
+        let d = target - world[head].t;
+        let a = angle_between(f0, d);
+        let q = arc(f0, d);
+        (if a > max_angle { Quat::IDENTITY.slerp(q, max_angle / a) } else { q }) * f0
+    };
     let mut left: f32 = bones.iter().map(|b| b.1.max(0.0)).sum();
     for &(n, w) in bones {
         if left <= 1e-6 {
             break;
         }
         let cur = world[head].r * fwd_local;
+        let goal = goal(world);
         let share = (w.max(0.0) / left).min(1.0);
         skel.rotate_world(pose, world, n, Quat::IDENTITY.slerp(arc(cur, goal), share * weight));
         left -= w.max(0.0);
@@ -923,6 +928,12 @@ mod tests {
         let f = w[2].r * Vec3::Z;
         assert!(angle_between(f, t - w[2].t) < 0.01, "looks at it: {f}");
         assert!(angle_between(w[0].r * Vec3::Z, Vec3::Z) > 0.05, "the spine takes some of the turn");
+        // a close target low to the side: the turning spine carries the head, and it still ends on target
+        let mut pose = s.rest.clone();
+        let mut w = s.world(&pose);
+        let t = w[2].t + Vec3::new(0.3, -0.4, 0.25);
+        look_at(&s, &mut pose, &mut w, &[(0, 0.3), (1, 0.3), (2, 0.4)], 2, Vec3::Z, t, FRAC_PI_2, 1.0);
+        assert!(angle_between(w[2].r * Vec3::Z, t - w[2].t) < 0.002, "{}", angle_between(w[2].r * Vec3::Z, t - w[2].t));
         // a target beyond the limit: the head stops at the limit
         let mut pose = s.rest.clone();
         let mut w = s.world(&pose);
