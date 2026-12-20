@@ -393,7 +393,7 @@ impl Default for Settings {
             lod_jitter: 0.12,
             occlusion_culling: true,
             ground_cache: true,
-            meshlets: true,
+            meshlets: false,
             tree_thin_pixels: 4.0,
             tree_thin_min_keep: 0.08,
             entity_min_pixels: 1.5,
