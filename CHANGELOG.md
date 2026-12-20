@@ -31,6 +31,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
 
+### Cities of districts, jobs and building distance tiers
+- `plan_city` plans and builds a city of districts with their own identities: a downtown of office towers round a
+  plaza, residential neighbourhoods by wealth, a shopping district with a mall, an industrial estate with warehouses,
+  factories and rail yards, a waterfront with marinas where water is near, parks and sports grounds, construction
+  sites (fenced lot, tower crane, scaffolding), a rural fringe of farms and an airport with terminal and hangars.
+  Districts are laid out round the centre without overlapping, joined by arterial roads and highways, and named on
+  maps and the minimap. Ask for districts by kind (`districts: [{kind, wealth?, population?}]`), in words, or get
+  a full city. Rules in `rules/architect/districts.json`; new building types: office tower, hangar, airport
+  terminal, marina, boathouse, construction site, rail yard, park, sports ground and barn. `clear_city` removes it.
+- Every building in a stored plan now carries `district` and `jobs` (workplace capacity from its use and floor
+  area; 0 for homes), for population simulation.
+- Building distance tiers (`city_lod`): far blocks are drawn as one merged proxy each, nearby buildings get their
+  furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
+  walk in.
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,

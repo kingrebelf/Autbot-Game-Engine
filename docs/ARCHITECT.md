@@ -190,6 +190,85 @@ town needs. A place too big for `max_buildings` is planned as its core, and the 
 households. Settlements whose layout sets `alley_m` (informal settlements) also pack small plots back to back along
 alleys between the streets. Fields are tilted to the ground under them.
 
+## Cities and districts
+
+`plan_city` plans a city as several districts, each with its own identity, joined by arterial roads:
+
+    plan_city {build: true}                                                  # a full modern city round the player
+    plan_city {describe: "a harbour city with a financial district, docks and an airport", seed: 4, build: true}
+    plan_city {districts: [{kind: "downtown"}, {kind: "residential", wealth: "elite"},
+                           {kind: "residential", wealth: "poor", population: 4000}, "industrial", "parks"],
+               era: "industrial", region: "western_europe", name: "millbridge", build: true}
+    get_plan {name: "millbridge"}                 # the city: districts, totals, plan names
+    get_plan {name: "millbridge/downtown"}        # one district in full
+    clear_city {name: "millbridge"}
+
+| Kind | Identity | Ring |
+|---|---|---|
+| `downtown` | office towers and blocks, skyscrapers, hotels, restaurants, high-rise flats on a tight grid round a plaza | core |
+| `residential` | homes by the district's wealth (`wealth` per district), a few corner shops, schools, clinics, churches | inner |
+| `shopping` | shop houses, supermarkets, a mall, cinemas, restaurants, car parks | inner |
+| `parks` | parks (lawns, paths, a pond, trees, benches), sports grounds, sometimes a stadium | inner |
+| `construction` | fenced lots with a tower crane, a rising concrete frame in scaffolding and site cabins | inner |
+| `waterfront` | marinas (pontoons and moored boats), boathouses, restaurants, hotels, flats, a lighthouse; placed on the shore | water |
+| `industrial` | warehouses, factories, rail yards with wagons, data centres, gasometers, workers' terraces | outer |
+| `rural` | farms: barns, a windmill, farmhouses and fields | edge |
+| `airport` | terminal, hangars, warehouses and a regional airport with its runway (when a flat strip is found) | edge |
+
+Each district is planned by the settlement generator with its own rules from `rules/architect/districts.json`: a
+settlement kind, wealth and population, the homes it builds and the workplaces that take a share of its plots (the
+plots they like best: downtown offices take the centre and the main streets, marinas the water's edge). Older eras
+get their own versions (`by_era`): a medieval downtown is guildhalls, market halls and merchants' houses round a
+cathedral; there are no airports before the industrial era.
+
+Without `districts` or district words in `describe` you get a full city: downtown, affluent, middle and working
+residential districts, shopping, industrial, parks, construction, rural fringe, an airport (`airport: false` leaves
+it out) and a waterfront when water lies within about 3.5 km. `population` scales the districts' default sizes;
+`max_buildings` caps any one district (a bigger one is planned as its core).
+
+Layout: the core district stands on the centre (or the driest spot near it); the others are placed ring by ring
+round it, inner kinds first, each on the nearest free spot that is dry and even (the waterfront wants a shore), at
+least 40 m from its neighbours; edge kinds go beyond everything already placed. Arterial roads (highways beyond
+2.5 km) run from each district to its nearest neighbour nearer the centre. Anything one district would build on
+another's roads or buildings, or on an arterial, is left out and noted. The same seed and knobs give the same city.
+
+Every building site in every stored plan (cities and plain settlements) carries `district` (its district's name,
+`""` in a plain settlement) and `jobs`, its workplace capacity: floor area (footprint times floors) divided by the
+floor area per job of its occupancy (offices 20 m2, shops 40, factories 60, warehouses 150...; the `jobs` table in
+`rules/architect/base.json`), fixed counts for parks and construction sites, and 0 for homes. Homes carry
+`households` and `occupants`. Rust code reads every stored plan's buildings with
+`architect::agent::stored_buildings(name)`. Districts are sent to navigation as places of kind `district` when
+the city is built, so maps and the minimap label them and NPCs can be sent there; `nav: true` sends every road and
+building too.
+
+A full city of 11 districts at half the default population plans about 1,500 buildings and 150 street features.
+Built, it takes one entity per building and prop (parks, construction sites, rail yards and marinas take a few
+dozen each) plus road pieces and fields. The build reports `built.entities` per district and in total and never
+goes past `max_entities` (default: what is left of the renderer's 16,384).
+
+## Building distance tiers
+
+Built settlements and cities change what they show with the player's distance (`city_lod` reads and sets it):
+
+| Distance | Tier | What is drawn |
+|---|---|---|
+| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a box per building in its colour; the block's buildings and street props are hidden |
+| `facade_m`..`cluster_m` (500 to 2000 m) | exterior | the building-kit meshes as built |
+| `near_m`..`facade_m` (100 to 500 m) | facade | the same meshes; at this range the kit's glass shows the rooms behind it (interior mapping: walls, floor, ceiling, furniture, curtains, varied per window, some lamps on after dark) |
+| within `near_m` (100 m) of a door | near | the building's furnished interior (floors, walls with doors and windows, stairs, railings, furniture, lights) is spawned inside its shell, nearest buildings first, at most `max_interiors` (3) at once |
+| within `enter_m` (6 m) of the door, or inside | inside | the shell is hidden and stops colliding, so the player walks into the furnished rooms |
+
+    city_lod {}                                   # settings and what is loaded now
+    city_lod {near_m: 60, max_interiors: 2}       # fewer interiors
+    city_lod {cluster_m: 1200}                    # proxies sooner
+    city_lod {enabled: false}                     # everything as built, no interiors
+
+Interiors come from the same floor plans `plan_building` makes (to the era's codes) and are taken away when the
+player walks off (with 20% slack so the edge does not flicker). Parks, pitches, rail yards, construction sites,
+stadiums, airports and buildings over 3,000 m2 of floor or six storeys get none. Proxies and interiors are runtime
+only (tag `lod_transient`): scenes are saved without them and they are rebuilt when needed. Hidden entities are not
+drawn and do not count against the renderer's 16,384. The work runs four times a second from the engine's update.
+
 ## Research behind the rules
 
 - Medieval English town plans (burgage plots, wedge-shaped market places, churches and castles at the centre):

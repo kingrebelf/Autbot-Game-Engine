@@ -800,6 +800,8 @@ impl Engine {
         }
         self.time += dt as f64;
         self.advance_clock(dt as f64);
+        // building distance tiers: block proxies far away, furnished interiors close by
+        crate::architect::lod::tick(self, dt);
         self.frame_times.push(dt);
         if self.frame_times.len() > 60 {
             self.frame_times.remove(0);
@@ -1561,6 +1563,9 @@ impl Engine {
             frame_pool().install(|| list.par_iter()
                 .with_min_len(256)
                 .map(|e| {
+                    if e.hidden {
+                        return Quick::Skip;
+                    }
                     if e.mesh.starts_with("tree:") {
                         return Quick::Slow;
                     }
@@ -2813,7 +2818,8 @@ impl Engine {
             "universe": self.cosmos.universe,
             "day": self.day,
             "terrain_edits": self.stamps,
-            "entities": c.entities,
+            // (the architect's distance-tier proxies and streamed interiors are rebuilt at run time, not saved)
+            "entities": c.entities.iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient")).collect::<Vec<_>>(),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
             "nav": crate::navmap_api::save(self),

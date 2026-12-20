@@ -55,6 +55,67 @@ pub struct RuleSet {
     pub materials: Materials,
     /// Swap one building type for another (a region's church is a temple or mosque).
     pub substitute: BTreeMap<String, String>,
+    /// Workplaces mixed in among the homes (a city district's offices, shops, warehouses). Empty in plain
+    /// settlements, where shops and services come from `civic` and `landmarks`.
+    pub district: DistrictRules,
+    /// How many jobs a building of each kind offers (for population simulation): floor area per job.
+    pub jobs: JobRules,
+}
+
+// ------------------------------------------------------------------ districts and jobs
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DistrictRules {
+    /// Building type -> weight, placed on plots along the streets beside the homes.
+    pub workplaces: BTreeMap<String, f32>,
+    /// Share of the plots that go to workplaces (0..0.95).
+    pub workplace_share: f32,
+    /// What workplaces want from a plot (same scores as the wealth tiers: centre, main_street, water, quiet...).
+    pub prefers: BTreeMap<String, f32>,
+    /// Wealth tier used for the workplaces' finish and colours ("" = the place's wealth).
+    pub tier: String,
+    /// Most workplaces in the district (0 = no limit beyond the share of plots).
+    pub max_workplaces: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JobRules {
+    /// Gross floor area per job by occupancy group (business, mercantile, factory, storage...).
+    pub m2_per_job: BTreeMap<String, f32>,
+    /// Fallback by building category when the occupancy has no entry.
+    pub category_m2_per_job: BTreeMap<String, f32>,
+    /// Building types with a fixed job count (a lighthouse keeper, a park's staff).
+    pub fixed: BTreeMap<String, u32>,
+    /// Every workplace offers at least this many jobs.
+    pub min_jobs: u32,
+}
+
+impl Default for JobRules {
+    fn default() -> Self {
+        let m = |v: &[(&str, f32)]| v.iter().map(|(k, x)| (k.to_string(), *x)).collect();
+        JobRules {
+            m2_per_job: m(&[("business", 20.0), ("mercantile", 40.0), ("restaurant", 20.0), ("bar", 25.0), ("factory", 60.0), ("storage", 150.0), ("educational", 50.0), ("assembly", 90.0), ("worship", 300.0), ("stadium", 600.0), ("hotel", 70.0), ("dormitory", 120.0)]),
+            category_m2_per_job: m(&[("civic", 40.0), ("commercial", 40.0), ("industrial", 80.0), ("transport", 120.0), ("leisure", 150.0), ("religious", 400.0), ("agricultural", 400.0), ("defensive", 120.0)]),
+            fixed: BTreeMap::new(),
+            min_jobs: 1,
+        }
+    }
+}
+
+impl JobRules {
+    /// Jobs in a building: 0 for homes, else floor area over the area per job of its occupancy (or category).
+    pub fn estimate(&self, building: &str, category: &str, occupancy: &str, floor_area_m2: f32) -> u32 {
+        if let Some(n) = self.fixed.get(building) {
+            return *n;
+        }
+        if category == "residential" {
+            return 0;
+        }
+        let per = self.m2_per_job.get(occupancy).or_else(|| self.category_m2_per_job.get(category)).copied().unwrap_or(100.0).max(1.0);
+        ((floor_area_m2 / per).round() as u32).max(self.min_jobs)
+    }
 }
 
 // ------------------------------------------------------------------ site
