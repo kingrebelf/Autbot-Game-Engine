@@ -13,7 +13,7 @@
 use super::def::*;
 use super::flex::{self, Visual};
 use super::lights::{F_BRAKE, F_LOWBEAM, F_REVERSE, F_SIGNAL_L, F_SIGNAL_R, F_TAIL};
-use super::materials::{M_VEH, M_VEH_GLASS, M_VEH_LAMP};
+use super::materials::{M_VEH, M_VEH_LAMP};
 use crate::treegen::{pack_snorm, Mesh, Vertex};
 use glam::{DVec3, Vec2};
 use serde_json::json;
@@ -246,7 +246,9 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(DVec3::Z);
         let roofs = t.n.iter().filter(|&&i| roof[i]).count();
         let glass = roofs > 0 && roofs < 3;
-        let (col, mat, rough) = if glass { ([0.02, 0.025, 0.03, 1.0], M_VEH_GLASS, 0.03) } else { (paint, M_VEH, 0.15) };
+        // the glass is drawn opaque (dark, glossy): there is no interior behind it, and see-through car glass
+        // (M_VEH_GLASS, drawn in the glass pass) left only the roof floating over the body
+        let (col, mat, rough) = if glass { ([0.025, 0.03, 0.035, 0.0], M_VEH, 0.04) } else { (paint, M_VEH, 0.15) };
         for &pp in &p {
             let Some(b) = flex::bind(&rest, &body, pp, n) else { continue };
             idx.push(verts.len() as u32);
@@ -428,7 +430,10 @@ mod tests {
             assert_eq!(vis.chunks.len(), 6, "{k}: body, lamps and four wheels");
             let lamps = vis.chunks.iter().find(|c| c.name == "lamps").unwrap();
             assert_eq!(lamps.verts.len(), 48, "{k}: twelve lamp lenses");
+            // nothing is see-through: the cabin has no interior, so clear glass would show only a floating roof
+            assert!(!vis.mesh.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a procedural car");
             let far = super::far_mesh(k).unwrap();
+            assert!(!far.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a far car");
             assert!(far.indices.len() / 3 < 120, "{k}: far car {} triangles", far.indices.len() / 3);
             // upright in the car frame: the roof is up (+y), the ground at y = 0
             let top = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);

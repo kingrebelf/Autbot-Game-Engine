@@ -32,7 +32,10 @@ Every parameter is in [tools-reference.md](tools-reference.md) under "traffic".
 
 The target number of cars on the road is the sum, over the lanes in the area, of the network's
 `density_on(road, hour)` (vehicles per hour per lane by road class and hour) turned into cars per lane-km at the
-road's speed. This is multiplied by `density` and capped by `max_cars`. The hour follows the game clock unless
+road's speed. This is multiplied by `density` and capped by `max_cars` (default 1000). The default profiles peak
+at 900 vehicles per hour per lane on main roads, 320 on streets and 80 on lanes (8:00 and 17:00), so a modern town
+of 8000 asks for about 800 cars on its roads at rush hour at density 1 (before, 650/220/50 and a cap of 200 cars
+left such a town at a quarter of that, which looked empty on camera). The hour follows the game clock unless
 `hour` is set. `parked_share` of the area's parking spaces start with a car in them.
 
 Each car gets a trip. A share of trips (`parking_trips`) ends in a reserved parking space: the car parks, waits a
@@ -49,7 +52,7 @@ middle of a junction) until the target is met. When the density drops, cars that
 | Lane changes | `lanechange.rs` | MOBIL: the change goes ahead if the car gains more than its threshold plus politeness × the loss of the cars behind, and the new follower need not brake harder than a safe limit. The change is biased towards the lane the route needs. A car in the wrong lane for its turn reroutes after 8 s. |
 | Overtaking | `lanechange.rs` | On two-lane roads where the markings allow it, drivers who overtake (normal and aggressive) pass a car going under 85% of their speed in the opposing lane when the oncoming gap allows it and the pass ends at least 25 m before the lane ends. Any driver goes round a stopped wreck this way. |
 | Lateral | `mod.rs` | Each car has a lateral offset in its lane. It pulls to the kerb for emergency vehicles and swerves round obstacles. It will not move sideways into a car alongside. |
-| Lights | `world.rs` | Indicators before turns and lane changes (a personality's `indicator_use`), brake lights when slowing, and hazards when crashed, broken down or on scene as an emergency vehicle. Materialized cars show them through the vehicle's light state. |
+| Lights | `world.rs` | Indicators before turns and lane changes (a personality's `indicator_use`), brake lights when slowing, and hazards when crashed, broken down or on scene as an emergency vehicle. Headlights (low beam, with tail lights) when the sun is less than 4 degrees up, in rain (`rain` > 0.35) or fog (`fog_density` > 0.003). The procedural cars have lamp lenses that glow with these; materialized cars within 150 m of the camera also cast real light (two headlight spots, tail, brake and indicator lights, through `lights.rs`'s clustered lights), further ones and far cars only glow. |
 
 ### Personalities
 
@@ -93,7 +96,10 @@ as a violation. Entering past a stop sign without stopping is counted in `stop_s
 
 Each step the caller gives the simulation a list of `Obstacle { id, kind: Pedestrian | Vehicle, pos, vel,
 half_len, half_width }`. In the engine this list holds NPC agents, the walking player, and vehicles that traffic
-does not drive (the player's car, parked mod cars). A car stops for a pedestrian ahead in its lane or about to step
+does not drive (the player's car, parked mod cars). The player counts only on foot: walking (not flying, not in
+a vehicle), feet within a metre of the ground, and having moved with the movement keys (or `set_input`) since the
+camera was last put somewhere by a tool. A camera placed by `screenshot`, `set_camera` or a teleport is nobody,
+even standing in a lane. A car stops for a pedestrian ahead in its lane or about to step
 into it. It swerves round an obstacle that is partly in its lane when the next lane is clear, and otherwise brakes,
 up to emergency braking. Pedestrians walking on a crossing, or a pelican crossing that is red for traffic, close the
 crossing to the connectors and lanes over it.
@@ -114,6 +120,20 @@ recorded as a collision violation. The cars behind queue, change lane or overtak
 the car drives on. A car that has not moved for `stuck_s` (300 s, SUMO's teleport time) is counted as deadlocked and
 removed when respawning is on.
 
+A materialized car whose body cannot follow its driver is recovered at once rather than left in the lane to be run
+into: when the driver wants to go (accelerating, cruising speed above 1 m/s) but the body has stood still for 6 s,
+when it is more than 4 m off its path, tipped over, or more than 1.5 m above or 0.6 m below the ground. Its body is
+taken away, the car drives on abstractly from its place on the lane and gets a fresh body there.
+`traffic_state.bodies_recovered` counts them.
+
+Traffic cars are `interact_only` for the vehicle levels ([VEHICLES.md](VEHICLES.md#simulation-levels)): they stay
+at the Light level near the camera, where the traffic rules keep them apart, and become Rigid only next to a
+physical car that is not traffic (the player's car, a parked mod car) or after a collision. Before, the policy
+promoted the nearest twelve to Rigid and made any two close-following traffic cars physical ("near collision");
+the rigid autopilot then overshot stops and cut corners into the next lane, which is where the crashes near the
+camera came from (21 of 554 cars in a short run with 600 cars). Light cars cannot collide, so crashes between
+traffic cars now happen only if someone (the player) is involved.
+
 ## Parking
 
 Trips that end in parking reserve a space (`occupy`) when the trip starts. The car stops alongside the space, drives
@@ -125,9 +145,18 @@ spaces. Traffic marks the spaces it uses with ids that have bit 40 set, so they 
 
 | Distance from the camera | What it is | Cost |
 |---|---|---|
-| within `materialize_radius` (220 m, at most `max_materialized` = 40) | a fleet vehicle at the Light level, given its exact lane path. The fleet's own policy promotes it to Rigid near the player. Its pose is read back into the AI every frame. | the fleet's Light or Rigid cost |
+| within `materialize_radius` (220 m, at most `max_materialized` = 40) | a fleet vehicle at the Light level, given its exact lane path, standing on the drawn road. It goes Rigid only next to the player's car or another non-traffic vehicle. Its pose is read back into the AI every frame. | the fleet's Light or Rigid cost |
 | within `coarse_radius` (300 m) | abstract, updated every frame | about 0.4 µs per car |
 | further | abstract, updated every 0.5 s with the same rules | about 0.6 µs per update |
+
+Cars without a body (abstract and parked ones) within `far_draw_radius` (1500 m, 0 turns it off) are drawn as
+simple instanced cars: one shared mesh per kind (`procedural::far_mesh`: body, cabin and lamps, under 100 triangles,
+no wheels), one instance per car at the simulation's own position and heading, on the ground (road decks
+included, from a 2 m height cache filled as cars reach new cells), in its paint, with headlights at night and brake
+lights and indicators. No physics. So a view from above a busy town looks busy. Cost: in a modern town of 8000 at
+17:00 with about 900 cars, 400 to 860 far cars were drawn (one instanced draw per kind), and `traffic_state` reported
+the CPU side (`ms.far_cars`) at 0.4 to 1.0 ms a frame on a slow container CPU (most of it ground look-ups for cells
+not yet cached); the GPU draws them as three instanced draws of under 100 triangles each; `far_draw_radius: 0` turns it off.
 
 Materialized cars carry the name `traffic:<id>`. Scenes do not save them. A scene saves the traffic settings
 instead (the `traffic` key), and loading it starts the traffic again once the road network is built.
@@ -192,8 +221,9 @@ These need no mod or GPU. Numbers from one run (they vary a little between runs 
 - Abstract cars change lane instantly. The lateral move is only animated for cars near the camera.
 - Materialized cars steer with the fleet's path follower. At the Rigid and Full levels speed is commanded, not
   modelled through the drivetrain exactly.
-- Crash detection in the engine relies on the fleet's collision list. Abstract cars cannot collide with each other,
-  because the rules keep them apart.
+- Crash detection in the engine relies on the fleet's collision list. Abstract and Light cars cannot collide with
+  each other, because the rules keep them apart; only cars made physical next to the player's car can crash.
+- Far cars sit level on the ground at their cell's height: they do not pitch with the slope.
 - The engine glue (materialize, read back, obstacles, player watching) is not covered by the unit tests, which run
   without a GPU.
 - Road network ids depend on hash order, so two runs of the same scene can differ slightly.

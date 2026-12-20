@@ -1959,7 +1959,7 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
 | `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
-| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `max_cars` | integer | no | Most cars on the road at once (default 1000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
 | `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
@@ -1968,6 +1968,7 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `max_materialized` | integer | no | Most cars with a body at once (default 40). |
 | `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+| `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
 
 Returns: `{started, cars, target_on_road, spawned, state}`
 
@@ -1997,7 +1998,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
-| `max_cars` | integer | no | Most cars on the road at once (default 200); parked cars are extra, up to the same number. |
+| `max_cars` | integer | no | Most cars on the road at once (default 1000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
 | `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
@@ -2006,6 +2007,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | `max_materialized` | integer | no | Most cars with a body at once (default 40). |
 | `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
+| `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
 
 Returns: `same as traffic_state`
 
