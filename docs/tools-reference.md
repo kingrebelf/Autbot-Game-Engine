@@ -477,6 +477,9 @@ Hold movement input like a player. Inputs you leave out are released, so {} stop
 | `run` | boolean | no | Hold run. |
 | `jump` | boolean | no | Hold jump. In water: swim up. |
 | `crouch` | boolean | no | Hold crouch. In water: dive and swim down. |
+| `sprint` | boolean | no | Third person: hold sprint. |
+| `walk` | boolean | no | Third person: hold walk (slow). |
+| `aim` | boolean | no | Third person: hold aim (camera over the shoulder, the character faces where the camera looks). |
 | `actions` | array | no | Input actions to hold: game actions from define_action, or press-once actions such as quicksave or fly (each runs once when it starts being held). Use the fields above for movement. |
 
 Returns: `{ok}`
@@ -510,7 +513,7 @@ Scripted play-test: hold inputs for a time, step by step, with fixed time steps,
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `start` | object | no | Where to begin: {x, z, y?, yaw?, pitch?, mode?}. Default: where the player is. |
-| `steps` | array | yes | List of {seconds, forward?, right?, up?, run?, jump?, crouch?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only. |
+| `steps` | array | yes | List of {seconds, forward?, right?, up?, run?, jump?, crouch?, sprint?, walk?, aim?, yaw?, pitch?, look_at?, command?, label?}. Inputs hold for that step only. |
 | `checks` | array | no | Checks to run at the end (same format as assert_state). |
 | `dt` | number | no | Step length in seconds (default 1/60). Range 0.001 to 0.1. |
 | `sample_hz` | number | no | Path samples per simulated second (default 4). Range 0.1 to 60. |
@@ -4884,4 +4887,30 @@ Move the simulation clock on by days and/or hours at once (sky, orbits, seasons 
 | `hours` | number | no | Hours to skip (added to days). Range 0 to 87600. |
 
 Returns: `{skipped_days, day, time_of_day, now_day}`
+
+## character
+
+### `set_player_character`
+
+Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model "mannequin" (or "") is the built-in body. Saved with scenes. The body is drawn when view is "third" (set_settings {view: "third"}).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `model` | string | no | Path to a .gltf/.glb file, or "mannequin". |
+| `scale` | number | no | Uniform scale of the model (default 1). Range 0.0001 to 1000. |
+| `clips` | object | no | {slot: clip name}, e.g. {"idle": "Survey", "walk": "Walk", "run": "Run"}. "" clears a slot. |
+| `clip_speeds` | object | no | {slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding. |
+| `yaw_offset` | number | no | Degrees added to the model's heading (glTF faces +Z; 180 for a model facing -Z). |
+| `offset` | number | no | Metres to raise (or lower) the model so its feet meet the ground. Range -10 to 10. |
+| `color` | [number, number, number] | no | Colour multiplier [r, g, b] (1,1,1 = the model's own). |
+
+Returns: `{model, scale, clips: {slot: resolved clip or null}, available_clips, warnings}`
+
+### `character_state`
+
+The camera mode (view) and the player's character: grounded, speed, vertical speed, stance (stand/crouch), action (the animation slot: idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim), aiming, sliding, facing, model and clip, and the third-person camera (distance, shoulder, blocked, fov). get_state has the same under 'character'.
+
+No parameters.
+
+Returns: `{view, camera, character: {active, visible, grounded, speed, stance, action, ...}}`
 
