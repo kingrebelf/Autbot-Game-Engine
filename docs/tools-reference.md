@@ -2874,7 +2874,7 @@ Returns: `{presets: [{name, about, light}]}`
 
 ### `set_light`
 
-Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it; they cast no shadows.
+Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it. Lights with shadows cast them (setting local_shadows): ray traced where the GPU can, else shadow maps for the nearest few.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2888,6 +2888,8 @@ Give an entity a light, change it, or take it away. Starts from a preset or from
 | `offset` | any | no | [x, y, z] where the light sits in the entity's own frame, metres. |
 | `flicker` | number | no | 0 steady to 1 a guttering flame. Range 0 to 1. |
 | `on` | boolean | no | Switch it on or off. |
+| `shadows` | boolean | no | Cast shadows (presets: on, but candle and neon off). |
+| `size` | number | no | Radius of the glowing part in metres: the larger, the softer its shadows. Range 0 to 2. |
 | `remove` | boolean | no | Take the light away. |
 
 Returns: `{id, light}`
@@ -2900,7 +2902,7 @@ A free-standing light: a small glowing bulb entity with a light (a preset and an
 | --- | --- | --- | --- |
 | `position` | any | yes | [x, y, z] in the site frame, or [x, z] for 2.5 m above the ground. |
 | `preset` | string | no | lamp (default), torch, candle, street, spot, lantern, neon or campfire. |
-| `light` | any | no | Light fields over the preset: color, brightness, range, spot, direction, flicker. |
+| `light` | any | no | Light fields over the preset: color, brightness, range, spot, direction, flicker, shadows, size. |
 | `name` | string | no | Entity name. |
 
 Returns: `{id}`

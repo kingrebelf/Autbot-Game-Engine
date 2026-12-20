@@ -123,6 +123,11 @@ fn vs_scene(v: VIn, ii: u32) -> VOut {
     if (clear_glass(v.flags & 255u, (v.flags >> 20u) & 255u) && (P.params.y != 0u || G.wet.w > 0.5)) {
         o.clip = CLIP_NOWHERE;
     }
+    // (a local light's shadow map, P.params.w = 1, src/local_shadows.rs: roads and paving lie on the ground they would
+    // shadow)
+    if (P.params.w == 1u && is_decal(v.flags & 255u)) {
+        o.clip = CLIP_NOWHERE;
+    }
     return o;
 }
 

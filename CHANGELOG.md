@@ -23,6 +23,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
 
 
+### Shadows from local lights
+- Street lights, lamps, lanterns, torches, spots, camp fires and fires now cast shadows (`local_shadows`, on by
+  default). Lights have two new fields: `shadows` (on in the presets but `candle` and `neon`; off for vehicle lamps)
+  and `size` (radius of the glowing part, which sets how soft the edges are); `set_light {id, shadows, size}`.
+- GPUs that ray trace: at each pixel the brightest shadow-casting lights there, at most `local_shadow_lights`
+  (default 4), get one ray each through the ground, the entities and the plants (leaves cut out), towards a random
+  point of the light; TAA averages the soft edges.
+- Other GPUs (or `raytracing` off): shadow maps for the nearest `local_shadow_maps` lights in view (default 4): six
+  512 x 512 faces for a point light, one for a spot up to 150 degrees, drawn again only when the light or an entity in
+  its reach moves (at most 12 faces a frame). Entities and the near ground cast; plants do not.
+- Lavapipe, 960 x 540, low preset, a night street of three street lights, a lamp and nine props (12 frames): rays
+  2,132 to 2,276 ms a frame (+7 %); shadow maps 543 to 553 ms with nothing moving (+2 %). Both show the same shadows
+  (`night_street_*.jpg`). `get_state` `render.local_shadows` reports the mode, lights with maps and faces drawn.
+- Lights carry one more vec4 on the GPU (64 bytes instead of 48); the lights buffer grows by 64 KB.
 
 ### Meshlets off by default
 - `meshlets` now defaults to off. Measured on an RTX 4090 at 2560 x 1440 in a downtown street: 8.1 ms a frame with it
