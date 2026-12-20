@@ -8,7 +8,10 @@ struct PbrMat {
     emissive: vec4f,  // emissive factor, w alpha cut-off
     pbr: vec4f,       // metallic, roughness, normal scale, occlusion strength
     tex: vec4u,       // base colour, normal, roughness(+metal), occlusion
-    tex2: vec4u,      // emissive, flags, metal (BeamNG), 0
+    tex2: vec4u,      // emissive, flags, metal (BeamNG), shading model (lighting.wgsl SHADE_*)
+    ext: vec4f,       // the shading model's parameters (skin: scattering lengths, strength; hair: shifts, strength, angle)
+    layer: vec4f,     // clear coat amount, clear coat roughness, sheen roughness, 0
+    sheen: vec4f,     // sheen colour, 0
 };
 @group(3) @binding(0) var<storage, read> pbr_mats: array<PbrMat>;
 @group(3) @binding(1) var<storage, read> pbr_resident: array<u32>;
@@ -34,6 +37,10 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     o.n = n_in;
     o.alpha = m.base.a;
     o.cut = m.emissive.w;
+    o.shade = m.tex2.w;
+    o.ext = m.ext;
+    o.layer = m.layer;
+    o.sheen = m.sheen.rgb;
     // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
     // texture streams in, and is the colour of painted car bodies)
     o.albedo = vcol;

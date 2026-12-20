@@ -4,6 +4,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Skin, hair and layered materials
+- Skin shading (`skin_sss`, on): pre-integrated subsurface scattering from the surface's curvature (red
+  terminators and shadow edges on noses, ears and lips), two specular lobes, and light through thin parts read from
+  the shadow map's depth, so ears glow red against the sun. For glTF materials with
+  `KHR_materials_diffuse_transmission` (and `KHR_materials_volume`'s attenuation colour) or "skin" in their name.
+- Hair shading (`hair_shading`, on): Kajiya-Kay with Marschner's two shifted highlights along the strands, light
+  through hair against the sun, and alpha cut-outs dithered per frame for TAA (hair `BLEND` materials are drawn
+  opaque that way instead of sorted). For "hair", "fur", "beard" materials and `KHR_materials_anisotropy` on non-metals.
+- Layered materials (`material_layers`, on): `KHR_materials_clearcoat` (a second smooth lobe with its own sky
+  reflection; BeamNG car paint gets one too), `KHR_materials_sheen` (Charlie sheen for velvet and cloth), and an
+  entity dirt layer, all reacting to wetness: dirt turns to mud, wet cloth loses its sheen.
+- Any entity, primitives included, can opt in through its data: `{"shading": "skin" | "hair" | "cloth" |
+  "clearcoat", "shading_strength", "dirt"}`.
+- Test models in `assets/shading/` (a head with ears, hair cards, car paint, velvet), written by
+  `tools/make_shading_assets.py`. See docs/RENDERING.md, "Skin, hair and layered materials".
+
 ### Cinematics and a voice director
 - Cutscenes (`cinematics/<name>.json`): named cameras with keyframes, lenses (focal length and sensor give the
   field of view; aperture and focus distance give depth-of-field limits), Catmull-Rom, ease or linear motion,
