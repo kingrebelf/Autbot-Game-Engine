@@ -975,12 +975,18 @@ fn size(p: &Value) -> (u32, u32) {
     (p["width"].as_u64().unwrap_or(1280) as u32, p["height"].as_u64().unwrap_or(720) as u32)
 }
 
+/// Save a rendered image as PNG or JPEG (JPEG has no alpha: the image crate refuses RGBA for it).
+pub fn save_image(img: &image::RgbaImage, path: &Path) -> image::ImageResult<()> {
+    let jpeg = path.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("jpg") || x.eq_ignore_ascii_case("jpeg"));
+    if jpeg { image::DynamicImage::ImageRgba8(img.clone()).to_rgb8().save(path) } else { img.save(path) }
+}
+
 /// Render the current view and save it. Returns the absolute path.
 fn shoot(e: &mut Engine, w: u32, h: u32, path: &Path) -> Result<String, String> {
     e.settle(20.0);
     let img = e.screenshot(w, h, false);
     ensure_parent(path)?;
-    img.save(path).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
+    save_image(&img, path).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
     Ok(abs_path(path))
 }
 
@@ -1228,6 +1234,9 @@ fn run_updates(e: &mut Engine, frames: usize, dt: f32) {
     e.agent.paused = false;
     for _ in 0..frames {
         e.update(dt);
+        // (no frame is rendered between these updates: release queued writes and dropped buffers after each one,
+        // for an update in which a traffic car gets or loses its body rebuilds the whole entity vertex buffer)
+        e.renderer.flush_gpu();
     }
     e.agent.paused = was;
 }
@@ -1270,7 +1279,7 @@ fn apply_look(e: &mut Engine, v: &Value) {
 }
 
 pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
-    const STEP_KEYS: &[&str] = &["seconds", "forward", "right", "up", "run", "jump", "crouch", "yaw", "pitch", "look_at", "command", "label"];
+    const STEP_KEYS: &[&str] = &["seconds", "forward", "right", "up", "run", "jump", "crouch", "sprint", "walk", "aim", "yaw", "pitch", "look_at", "command", "label"];
     let steps = p["steps"].as_array().ok_or("steps must be an array")?;
     if steps.is_empty() || steps.len() > 500 {
         return Err("play_test: needs 1 to 500 steps".into());
@@ -1286,7 +1295,7 @@ pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 return Err(format!("steps[{i}]: unknown key '{k}'.{hint} Allowed: {}", STEP_KEYS.join(", ")));
             }
             let ok = match k.as_str() {
-                "run" | "jump" | "crouch" => v.is_boolean(),
+                "run" | "jump" | "crouch" | "sprint" | "walk" | "aim" => v.is_boolean(),
                 "command" | "label" => v.is_string(),
                 "look_at" => v3(s, "look_at").is_some(),
                 _ => v.as_f64().is_some_and(|x| x.is_finite()),
@@ -1357,7 +1366,7 @@ pub fn play_test(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 Err(err) => json!(format!("error: {err}")),
             };
         }
-        e.input = Input { forward: f(s, "forward").unwrap_or(0.0).clamp(-1.0, 1.0), right: f(s, "right").unwrap_or(0.0).clamp(-1.0, 1.0), up: f(s, "up").unwrap_or(0.0).clamp(-1.0, 1.0), run: s["run"].as_bool().unwrap_or(false), jump: s["jump"].as_bool().unwrap_or(false), crouch: s["crouch"].as_bool().unwrap_or(false) };
+        e.input = Input { forward: f(s, "forward").unwrap_or(0.0).clamp(-1.0, 1.0), right: f(s, "right").unwrap_or(0.0).clamp(-1.0, 1.0), up: f(s, "up").unwrap_or(0.0).clamp(-1.0, 1.0), run: s["run"].as_bool().unwrap_or(false), jump: s["jump"].as_bool().unwrap_or(false), crouch: s["crouch"].as_bool().unwrap_or(false), sprint: s["sprint"].as_bool().unwrap_or(false), walk: s["walk"].as_bool().unwrap_or(false), aim: s["aim"].as_bool().unwrap_or(false) };
         let from = ppos(e);
         let n = (f(s, "seconds").unwrap_or(0.0) / dt).round() as usize;
         for _ in 0..n {

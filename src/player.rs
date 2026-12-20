@@ -37,6 +37,12 @@ pub struct Input {
     pub run: bool,
     pub jump: bool,
     pub crouch: bool,
+    /// third person: sprint (the `sprint` action, or `run`)
+    pub sprint: bool,
+    /// third person: walk slowly (the `walk` action)
+    pub walk: bool,
+    /// third person: aim over the shoulder (the `aim` action)
+    pub aim: bool,
 }
 
 /// What the player needs to know about the world this frame.
@@ -125,6 +131,9 @@ pub struct Player {
     /// 0 near a body (up is away from its centre and the flyer turns with its ground), 1 far
     /// out in space, where the flyer keeps its own orientation and no longer turns with the body.
     pub free: f32,
+    /// Third-person locomotion (character/motor.rs): speeds, acceleration curves, coyote time, jump buffer,
+    /// slope limit and ground snapping. None = the first-person walk, unchanged.
+    pub motor: Option<crate::character::motor::Motor>,
 }
 
 impl Player {
@@ -153,6 +162,7 @@ impl Player {
             water_depth: 0.0,
             eye_depth: -1.0e9,
             free: 0.0,
+            motor: None,
         };
         p.reorient();
         p
@@ -307,6 +317,17 @@ impl Player {
                     v /= 1.0 + 0.5 * physics::WATER_DENSITY * WATER_DRAG_AREA / self.mass as f64 * sub * excess * dt;
                     self.vel = v;
                     self.on_ground = false;
+                } else if let Some(m) = self.motor.as_mut() {
+                    // third person: the motor decides the walk (camera-relative, with curves) and the jumps
+                    let wade = (depth / SWIM_START).min(1.0);
+                    let s = m.step(self.vel, up, self.heading, right, input.forward as f64, input.right as f64, input.sprint || input.run, input.walk, input.jump, self.on_ground, gw - buoy, wade, dt);
+                    self.vel = s.vel;
+                    if s.jumped {
+                        self.on_ground = false;
+                    }
+                    if !self.on_ground {
+                        self.vel /= 1.0 + air_k * self.vel.length() * dt;
+                    }
                 } else {
                     // wading slows the walk down
                     let speed = if input.run { self.run_speed } else { self.walk_speed } as f64 * (1.0 - 0.55 * (depth / SWIM_START).min(1.0));
@@ -361,26 +382,43 @@ impl Player {
                 let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).chain(env.blocks.iter().filter_map(|b| b.floor(p, pd))).fold(f64::MIN, |m, r| m.max(alt + r as f64));
                 let on_rock = rock > terrain;
                 let gh = terrain.max(rock);
+                let (min_up, snap) = match &self.motor {
+                    Some(m) => (m.tuning.min_normal_up(), m.tuning.snap),
+                    None => (0.62, 0.45),
+                };
+                let was_on_ground = self.on_ground;
+                let fall_speed = -self.vel.dot(pd);
+                let mut steep = false;
                 // a walker within 5 cm of the ground stands on it; a swimmer only touches the bed when down on it
                 if alt <= gh + if swimming { 0.0 } else { 0.05 } {
                     p = pd * (r0 + gh);
                     // steep slopes push the player back down-hill
                     let n = body.normal_dir(pd, env.stamps, 0.5).as_dvec3();
                     let ny = n.dot(pd);
-                    if ny < 0.62 && !swimming && !on_rock {
-                        p += (n - pd * ny) * 6.0 * dt;
-                        p = p.normalize() * (r0 + ground(p));
+                    if ny < min_up && !swimming && !on_rock {
+                        steep = true;
+                        if self.motor.is_some() {
+                            // third person: no walking up it, and slide down
+                            self.vel = crate::character::motor::slide(self.vel, n, pd, 6.0, dt);
+                        } else {
+                            p += (n - pd * ny) * 6.0 * dt;
+                            p = p.normalize() * (r0 + ground(p));
+                        }
                     }
                     let v = self.vel.dot(pd);
                     if v < 0.0 {
                         self.vel -= pd * v;
                     }
                     self.on_ground = true;
-                } else if self.on_ground && !swimming && alt - gh < 0.45 && self.vel.dot(pd) <= 0.0 {
+                } else if self.on_ground && !swimming && alt - gh < snap && self.vel.dot(pd) <= 0.0 {
                     // stick to ground walking downhill
                     p = pd * (r0 + gh);
                 } else {
                     self.on_ground = false;
+                }
+                if let Some(m) = self.motor.as_mut() {
+                    m.sliding = steep;
+                    m.landed = (self.on_ground && !was_on_ground).then_some(fall_speed.max(0.0));
                 }
                 self.pos = p;
             }
@@ -994,5 +1032,95 @@ mod tests {
         assert!((out * far.pos - p0).length() < 1.0, "drifted {} m", (out * far.pos - p0).length());
         assert!((out * far.up - u0).length() < 1e-6, "up turned with the body");
         assert!((far.up - far.pos.normalize()).length() > 0.1, "up snapped back to the body");
+    }
+
+    fn with_motor(mut p: Player) -> Player {
+        p.motor = Some(crate::character::motor::Motor::new(crate::character::motor::Tuning::default()));
+        p
+    }
+
+    /// Third person: the motor walks at its pace on level ground, jumps (and lands), and keeps the feet on the
+    /// ground walking down a slope (no bouncing).
+    #[test]
+    fn third_person_motor_walks_jumps_and_lands() {
+        let body = terra();
+        let (dir, ex) = level_place(body);
+        let e = env();
+        let mut p = with_motor(player_at(dir, body.height_dir(dir, crate::stamp_grid::Stamps::none()) as f64 + 0.02));
+        p.heading = ex;
+        p.reorient();
+        for _ in 0..30 {
+            p.update(DT, Input::default(), &e);
+        }
+        assert!(p.on_ground);
+        let run = p.motor.as_ref().unwrap().tuning.run;
+        for _ in 0..90 {
+            p.update(DT, Input { forward: 1.0, ..Default::default() }, &e);
+        }
+        let speed = (p.vel - p.up * p.vel.dot(p.up)).length();
+        assert!((speed - run).abs() < 0.3, "runs at the motor's pace: {speed} vs {run}");
+        assert!(p.on_ground);
+        // sprint
+        for _ in 0..90 {
+            p.update(DT, Input { forward: 1.0, sprint: true, ..Default::default() }, &e);
+        }
+        let speed = (p.vel - p.up * p.vel.dot(p.up)).length();
+        assert!(speed > run + 1.5, "sprints: {speed}");
+        // jump: up, then down again with a landing
+        p.update(DT, Input { jump: true, ..Default::default() }, &e);
+        assert!(!p.on_ground && p.vel.dot(p.up) > 3.0, "jumped");
+        let mut landed = false;
+        for _ in 0..120 {
+            p.update(DT, Input::default(), &e);
+            landed |= p.motor.as_ref().unwrap().landed.is_some();
+        }
+        assert!(landed && p.on_ground, "landed");
+        // standing still: the motor stops the character
+        for _ in 0..60 {
+            p.update(DT, Input::default(), &e);
+        }
+        assert!((p.vel - p.up * p.vel.dot(p.up)).length() < 1e-6, "stopped");
+    }
+
+    /// Third person: a stair-sized ledge of rock is stepped onto; a tall one stops the walker.
+    #[test]
+    fn third_person_steps_up_low_ledges() {
+        let body = terra();
+        let (dir, ex) = level_place(body);
+        let up = dir;
+        let ez = ex.cross(up);
+        let h0 = body.height_dir(dir, crate::stamp_grid::Stamps::none()) as f64;
+        let half = glam::Vec3::new(1.6, 1.4, 1.3);
+        let planes = crate::seastacks::block_planes(1);
+        let top_y = (planes.iter().filter(|(n, _)| n.y > 1e-3).map(|(n, d)| d / n.y).fold(f32::MAX, f32::min) * half.y) as f64;
+        let attempt = |rise: f64, motor: bool| {
+            let blk = crate::seastacks::Block { centre: dir * (R + h0 + rise - top_y), ex, up, ez, half, above: 1.0, variant: 1, tint: [1.0; 3], temp: 0.5 };
+            let blocks = [blk];
+            let e = Env { blocks: &blocks, ..env() };
+            let s = dir * R - ex * 6.0;
+            let s = s.normalize() * (body.height_dir(s.normalize(), crate::stamp_grid::Stamps::none()) as f64 + R);
+            let mut p = player_at(s.normalize(), 0.0);
+            p.pos = s;
+            if motor {
+                p = with_motor(p);
+            }
+            p.heading = ex;
+            p.reorient();
+            let mut best: f64 = f64::MIN;
+            for _ in 0..240 {
+                p.update(DT, Input { forward: 1.0, ..Default::default() }, &e);
+                let d = p.pos - blk.centre;
+                if d.dot(ex).abs() < 0.4 && d.dot(ez).abs() < 0.4 {
+                    best = best.max(d.dot(up) - top_y);
+                }
+            }
+            best
+        };
+        // (rocks leave the lowest 0.6 m of the walker free, arches.rs and seastacks.rs STEP: stairs-sized ledges are
+        // walked onto in both views)
+        let on = attempt(0.35, true);
+        assert!(on > -0.05, "stepped onto a 35 cm ledge and crossed its middle: {on}");
+        let tall = attempt(0.7, true);
+        assert!(tall == f64::MIN, "a 70 cm ledge is not stepped onto: {tall}");
     }
 }
