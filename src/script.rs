@@ -50,6 +50,8 @@ pub struct ScriptCtx {
     pub ui_requests: Vec<(String, String, serde_json::Value)>,
     /// Particle requests from scripts: (preset, site position, entity to follow, emitter to stop).
     pub particle_requests: Vec<(String, [f64; 3], Option<u32>, Option<u32>)>,
+    /// A cutscene holds the camera (set by cinematic::tick).
+    pub cutscene_playing: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -102,6 +104,8 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("stop_anim", 1, "stop_anim(id): back to the rest pose"),
     ("set_anim_speed", 2, "set_anim_speed(id, speed): 1 as authored, negative backwards"),
     ("get_anim", 1, "get_anim(id) -> the clip playing, or \"\""),
+    ("play_cutscene", 1, "play_cutscene(name): play a cutscene (cinematics/<name>.json); it takes the camera until it ends"),
+    ("cutscene_playing", 0, "cutscene_playing() -> bool: a cutscene holds the camera"),
     ("player_pos", 0, "player_pos() -> [x,y,z]"),
     ("distance_to_player", 1, "distance_to_player(id) -> metres, or -1 if the entity is gone"),
     ("terrain_height", 2, "terrain_height(x, z) -> metres"),
@@ -565,6 +569,16 @@ impl Scripts {
                 c.entities[i].animation_speed = if speed.is_finite() { speed.clamp(-100.0, 100.0) as f32 } else { 1.0 };
             }
         });
+        let c = ctx.clone();
+        r.register_fn("play_cutscene", move |name: &str| {
+            let mut c = c.borrow_mut();
+            let ok = !name.is_empty() && name.len() <= 64 && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+            if ok && c.commands.len() < 64 {
+                c.commands.push(format!("cutscene play {name}"));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("cutscene_playing", move || -> bool { c.borrow().cutscene_playing });
         let c = ctx.clone();
         r.register_fn("get_anim", move |id: i64| -> String {
             let c = c.borrow();
@@ -1073,6 +1087,7 @@ mod tests {
                 "particles_on" => vec!["\"fire\"", "1"],
                 "stop_particles" => vec!["1"],
                 "stop_anim" | "get_anim" => vec!["1"],
+                "play_cutscene" => vec!["\"intro\""],
                 "set_anim_speed" => vec!["1", "2.0"],
                 "set_dynamic" => vec!["1", "true"],
                 "set_material" => vec!["1", "\"wood\""],

@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 132 tools. They are available three ways, with the same names and
+You control a running game engine through 171 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -77,10 +77,15 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Button prompts:** UI text may hold tokens such as `{interact}`, `{jump}` or `{move}`; they are drawn as the key or
   pad button for the device in use (a key cap, a green A, a blue cross) and switch when the player changes device.
   `prompt_text {text}` reads it as the player sees it; scripts use `ui_prompt(id, action, text)` and `action_label(name)`.
-- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees), all
-  procedural. `play_sound {sound, position}` adds one (`chop`, `thud`, `splash`, `tone`... or a `.wav`); `audio_state`
-  gives meters and what is playing, so you can check sound without ears; `record_audio {path, seconds}` writes a `.wav`.
-  See [docs/AUDIO.md](docs/AUDIO.md).
+- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees, vehicle
+  engines), all procedural. `play_sound {sound, position | entity}` adds a 3D voice (`chop`, `thud`, `splash`, `tone`,
+  `footstep` with `surface` and `shoe`... or a `.wav`) with distance, pan, Doppler and occlusion by terrain and walls.
+  `define_acoustic_zone {name, preset, box, portals}` makes rooms with their own reverb and doors (`set_portal`);
+  `set_mix {bus, volume, mute, solo, lowpass, duck}` mixes six buses; `play_dialogue {path | sound: "babble", speaker,
+  priority, policy}` ducks the rest; `set_music {state, intensity}` (off by default), `music_stinger`;
+  `vehicle_sound`; `set_footsteps {shoe}`; `set_anim_sounds` times sounds to clips. `audio_state` gives meters,
+  placed voices, reverb, dialogue and music in numbers, so you can check sound without ears; `record_audio {path,
+  seconds}` writes a `.wav`. See [docs/AUDIO.md](docs/AUDIO.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.
@@ -96,6 +101,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar", anchor, offset, size, text, color, value, max}` puts a game's own
   text, panels and bars on screen (`ui_update`, `ui_remove`, `ui_list`); `ui_toast {text, seconds}` shows a short
   message. Scripts use `ui_text`, `ui_bar`, `ui_remove`, `ui_toast`. Widgets appear in screenshots. See [docs/GAME_UI.md](docs/GAME_UI.md).
+- **Cutscenes and voice:** `create_cutscene {shots: [{framing: "over_shoulder", subject, other, line: {speaker, text}}]}`
+  builds a cutscene from a shot list; `cutscene_create`, `cutscene_add_track`, `cutscene_add_key` and `cutscene_set`
+  edit one (`cinematics/<name>.json`: cameras with lenses, cuts and transitions, actors, dialogue, lights,
+  environment, music, sfx, events). `cutscene_play {name}` takes the camera until it ends (Esc skips);
+  `cutscene_seek`, `cutscene_pause`, `cutscene_state` (camera, FOV, depth of field, subtitle, visemes),
+  `cutscene_preview {name, times}` (screenshots), `cutscene_validate`. Voices: `voice_profile_set {name, profile}`
+  (`voices/<name>.json`), `dialogue_line_set`, `direct_performance {line, emotion, intensity, emphasis, takes}`,
+  `select_take`, `dialogue_preview` (timings, pitch, levels), `generate_facial_animation`, `export_dialogue_wav`.
+  Changing a line re-times it and moves everything after it. Scripts: `play_cutscene(name)`, `cutscene_playing()`.
+  See [docs/CINEMATICS.md](docs/CINEMATICS.md).
 - **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
   `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
   game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
