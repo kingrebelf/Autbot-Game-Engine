@@ -522,6 +522,7 @@ fn create_prefab(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let ids = target_ids(e, p, "create_prefab")?;
     let pf = prefab::build(&ents(e), &name, &ids)?;
     write_prefab(&path, &pf)?;
+    e.sceneedit.hot.watcher.remember(std::path::Path::new(&path));
     let n = pf.entities.len();
     e.sceneedit.hot.prefabs.insert(path.clone(), pf);
     Ok(json!({"name": name, "path": path, "entities": n}))
@@ -567,6 +568,7 @@ fn spawn_prefab(e: &mut Engine, p: &Value) -> Result<Value, String> {
     };
     sync_now(e);
     e.sceneedit.hot.prefabs.insert(path.clone(), pf.clone());
+    e.sceneedit.hot.watcher.remember(std::path::Path::new(&path));
     if p.get("select").and_then(|v| v.as_bool()).unwrap_or(false) {
         e.sceneedit.selection = vec![ids[0]];
         emit_selection(e);
@@ -631,6 +633,7 @@ fn update_prefab(e: &mut Engine, p: &Value) -> Result<Value, String> {
             };
             renumber(&mut pf, &nodes);
             write_prefab(&path, &pf)?;
+            e.sceneedit.hot.watcher.remember(std::path::Path::new(&path));
             pf
         }
         None => read_prefab(&path)?,

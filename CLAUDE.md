@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 129 tools. They are available three ways, with the same names and
+You control a running game engine through 140 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -56,6 +56,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
   copies of a mesh by rule (slope, height, forest density, spacing). `query_entities`, `update_entities` and
   `delete_entities` work on filters.
+- **Editing like an editor (Autbot Studio uses the same tools):** `set_parent {ids, parent}` makes children
+  that follow their parent wherever it moves (positions stay world values); `hierarchy {filter?, depth?}` shows
+  the tree. `select {ids | filter | add | remove | clear}` sets the selection shared with the Studio UI;
+  `get_selection` gives bounds and pivot. `transform_entities {translate?, rotate?, scale?, pivot, space, snap}`
+  acts on the selection (or `ids`) like a gizmo; `duplicate_entities {offset}` copies with children.
+  `create_prefab {name}` saves the selection to `prefabs/<name>.json`, `spawn_prefab {name, position, rotation?,
+  scale?, snap_to_ground?}` places it, `update_prefab {name, from?}` pushes changes to every instance (instance
+  overrides kept), `list_prefabs`. Models, `.rhai` files named by `data.script_file` and prefab files reload
+  when they change on disk (`hot_reload`, event `hot_reloaded`). `delete_entity {id, children: "delete"}` removes
+  a subtree. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
 - **Check your work:** `multi_view` photographs a spot from several sides. `scene_snapshot` then `scene_diff`
   shows exactly what changed.
 - **Behaviour:** Rhai scripts. An entity's `script` can define `fn init()` and `fn update(dt)`; the constant `ID`

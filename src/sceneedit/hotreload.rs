@@ -34,6 +34,12 @@ impl Watcher {
         self.seen.keys()
     }
 
+    /// Remember a file as it is now (a file this engine just wrote or started using), so a change right
+    /// after it is noticed by the next poll.
+    pub fn remember(&mut self, p: &Path) {
+        self.seen.insert(p.to_path_buf(), stamp(p));
+    }
+
     /// Check `paths`; return those that changed (or appeared, or vanished) since the last poll. A path seen for
     /// the first time is only remembered. Paths no longer in the list are forgotten.
     pub fn poll(&mut self, paths: &[PathBuf]) -> Vec<PathBuf> {

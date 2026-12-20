@@ -111,6 +111,7 @@ impl Links {
         }
         let index: HashMap<u32, usize> = ents.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
         // parents that are gone: the grandparent (as remembered) takes the child, else nobody
+        #[allow(clippy::needless_range_loop)] // (ents[i] is changed inside)
         for i in 0..ents.len() {
             let p = ents[i].parent;
             if p == 0 || (index.contains_key(&p) && p != ents[i].id) {
