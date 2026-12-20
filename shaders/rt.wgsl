@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 @group(0) @binding(14) var rt_tlas: acceleration_structure;
-@group(0) @binding(19) var rt_tlas_plants: acceleration_structure;
+@group(0) @binding(20) var rt_tlas_plants: acceleration_structure;
 // Instance custom data: bits 22-23 what it is (0 plant, 1 terrain, 2 entity); for a plant bits 0-21 are
 // where its leaf triangles start in rt_leaf (only the leaf geometry is not opaque, so only those reach the
 // candidate loops below).

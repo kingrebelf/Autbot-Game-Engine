@@ -98,7 +98,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 6] {
     [
         wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
         // the plants' own TLAS
-        wgpu::BindGroupLayoutEntry { binding: 19, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
+        wgpu::BindGroupLayoutEntry { binding: 20, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
         wgpu::BindGroupLayoutEntry { binding: 15, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
         wgpu::BindGroupLayoutEntry {
             binding: 16,

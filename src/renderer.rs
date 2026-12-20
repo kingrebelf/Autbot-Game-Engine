@@ -396,6 +396,9 @@ pub struct Renderer {
     to_window: bool,
     /// cloud shadow map (cloudshadow.rs)
     cloud: crate::cloudshadow::CloudShadow,
+    /// a white stand-in for the cloud shadow map, bound by the passes that never read it (shadow, culling, sky and
+    /// cloud bakes), so the bake can write the real map
+    cloud_white: wgpu::TextureView,
     m_text: wgpu::ShaderModule,
     l_text: wgpu::PipelineLayout,
     pub adapter_name: String,
@@ -1896,6 +1899,7 @@ impl Renderer {
             hdr_status: Default::default(),
             to_window: false,
             cloud,
+            cloud_white,
             stats: RenderStats::default(),
         };
         r.write_zero_counts();
@@ -2008,7 +2012,7 @@ impl Renderer {
         ];
         if let Some((rt, leaf, vis)) = rt {
             entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
-            entries.push(wgpu::BindGroupEntry { binding: 19, resource: rt.tlas_plants.as_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 20, resource: rt.tlas_plants.as_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
             entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
@@ -2096,12 +2100,14 @@ impl Renderer {
         // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
         // writes them in its own compute pass with the post bind group)
         let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
-        let g = |shadow, sky, fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.cloud.view(), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let gc = |shadow, sky, fb, occ, vis, cloud| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let g = |shadow, sky, fb, occ, vis| gc(shadow, sky, fb, occ, vis, self.cloud.view());
         let main = |fb| g(&self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
         let dummy = self.postfx.dummy_feedback();
         [
-            g(&self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
-            g(&self.dummy_depth_view, &self.dummy_sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
+            // (shadow and sky / cloud bake: the white stand-in, for the bake writes the cloud map)
+            gc(&self.dummy_depth_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
+            gc(&self.dummy_depth_view, &self.dummy_sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy, &self.cloud_white),
             main(self.postfx.feedback(0)),
             main(self.postfx.feedback(1)),
             g(&self.shadow_array_view, &self.sky_view, dummy, &self.dummy_depth2d_view, &self.rt_vis_dummy),
@@ -2124,7 +2130,7 @@ impl Renderer {
     /// sky bake ones, which do not depend on the screen.
     fn rebuild_globals_groups(&mut self) {
         self.rebuild_scene_groups();
-        let g = |shadow, sky, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, self.postfx.dummy_feedback(), occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.cloud.view(), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, &self.rt_vis_dummy)));
+        let g = |shadow, sky, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, self.postfx.dummy_feedback(), occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, &self.cloud_white, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, &self.rt_vis_dummy)));
         self.bg_shadow = g(&self.dummy_depth_view, &self.sky_view, &self.dummy_depth2d_view);
         self.bg_skybake = g(&self.dummy_depth_view, &self.dummy_sky_view, &self.dummy_depth2d_view);
     }
