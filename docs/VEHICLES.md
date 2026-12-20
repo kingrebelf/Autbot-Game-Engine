@@ -289,7 +289,7 @@ tools). The full guide is [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md); in short:
 - The steering wheel, rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
 - `vehicle_seats {id}` gives every seat's hip, head, feet, steering wheel and pedals and every door's hinge and
   handle, with where to stand to get in, in the car frame and the world.
-- The driven car has a procedural engine voice from the tuning's sound curves.
+- Engines are voiced by the audio engine; the tuning's sound curves are stored but not yet used by it.
 
 ## Saving
 
@@ -314,7 +314,7 @@ whole, and a traffic AI gives its cars their routes again.
   pedals, gear levers, fuel and temperature gauges do not move yet.
 - Meshes only in BeamNG's compiled `.cdae` format cannot be read (BeamNG itself writes these for its stock
   vehicles; mods ship `.dae`). `vehicle_info` lists meshes that could not be found.
-- The driven car's engine has a procedural voice; tyres, crashes and other cars are silent.
+- Engines are voiced by the audio engine (docs/AUDIO.md).
 - The R34 (684 nodes, 4,111 beams) simulates about six times faster than real time on one desktop CPU core, so
   a car costs roughly 3 ms per 16 ms frame; a handful at once is the practical limit for now.
 - Gamepad triggers are not mapped to the pedals yet.

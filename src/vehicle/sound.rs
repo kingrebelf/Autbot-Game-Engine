@@ -2,8 +2,11 @@
 //! (`SoundProfile`: cylinders, layers of firing-frequency harmonics whose loudness follows rpm and load,
 //! exhaust noise, crackle on lift-off, intake whine).
 //!
-//! The engine thread turns rpm and throttle into `EngineParams` each frame (`params`); the mixer thread
-//! (audio_dsp.rs) runs an `EngineSynth`, which glides to them so the pitch never steps.
+//! `params` turns rpm and throttle into `EngineParams`; an `EngineSynth` glides to them so the pitch never
+//! steps. The running engine voices every car through the audio engine's own synthesis (src/audio.rs,
+//! `vehicle_engines`), so this synth is kept as the tuning's sound-curve model and its reference renderer
+//! (tests, offline previews) until the audio engine reads tuning curves.
+#![allow(dead_code)]
 
 use super::tuning::{interp, SoundProfile};
 

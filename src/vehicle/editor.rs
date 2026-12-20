@@ -264,17 +264,6 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
     }
 }
 
-/// The engine voice for the car the player drives (or none).
-pub fn engine_sound(e: &Engine) -> crate::vehicle::sound::EngineParams {
-    let Some(v) = e.vehicles.driving.and_then(|id| e.vehicles.get(id)) else { return Default::default() };
-    if !v.sim.drivetrain.has_engine() {
-        return Default::default();
-    }
-    let prof = v.extra.live.tuning.sound.clone().or_else(|| v.extra.live.imported.sound.clone()).unwrap_or_default();
-    let a = v.sim.drivetrain.applied;
-    super::sound::params(&prof, a.rpm, a.throttle, 0.8)
-}
-
 // ------------------------------------------------------------------ tools
 
 fn id_of(e: &Engine, p: &Value) -> Result<u32, String> {
