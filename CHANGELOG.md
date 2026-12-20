@@ -30,6 +30,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
+### Autbot Studio fixes from the first real-window test
+- A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
+- The inspector's transform fields follow a gizmo drag live.
+- The stats HUD (F3) no longer draws under the Studio's panels; it is hidden while the Studio is open.
+- Toasts count correctly ("1 issue").
 
 ### Cities of districts, jobs and building distance tiers
 - `plan_city` plans and builds a city of districts with their own identities: a downtown of office towers round a

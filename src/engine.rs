@@ -2067,7 +2067,8 @@ impl Engine {
     }
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
-        let hud = self.settings.hud;
+        // the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar
+        let hud = self.settings.hud && !crate::studio::active(self);
         let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
         self.renderer.perf.cpu("build frame", t.ms());
