@@ -353,9 +353,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sky_vis = sky_visibility(rel, n, frag, s.sky_vis);
     let ndl_raw = dot(n, L);
     let ndl = clamp((ndl_raw + s.wrap) / (1.0 + s.wrap), 0.0, 1.0);
-    // rain: ground and leaves open to the sky are wet, which darkens them and makes them shine
-    let wet = G.style.w * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * max(dot(n, s.up), 0.0));
-    albedo *= mix(1.0, 0.62, wet);
+    // Wet weather (G.wet.x, weather.rs Wetness: rises while it rains, dries slowly after). What is open to the sky
+    // soaks up the rain: porous things (rough stone, brick, soil, bark, dry leaves) darken most, as water fills
+    // their pores and light is trapped in them; glass, metal and gloss paint hardly darken. Once the pores are
+    // full a film of water lies on top and smooths the highlights; it runs off steep faces. (A puddle's own
+    // surface, g_puddle, is set by its material.)
+    let face_up = max(dot(n, s.up), 0.0);
+    let wet = G.wet.x * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * face_up) * (1.0 - g_puddle);
+    let porous = smoothstep(0.3, 0.85, s.rough) * (1.0 - smoothstep(0.15, 0.4, s.f0));
+    albedo *= mix(1.0, mix(0.86, 0.48, porous), wet);
+    // (far off, a pixel covers bumps the normal does not have: the film smooths what it can see and no more, or
+    // distant wet slopes glint white like snow)
+    let film = smoothstep(0.3 * porous, 0.3 * porous + 0.45, wet) * (0.35 + 0.65 * face_up) * (1.0 - 0.85 * smoothstep(80.0, 600.0, dist));
     // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
     // steeper and sheltered spots bare first.
     // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
@@ -364,7 +373,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let n_up = dot(n, s.up);
     let snowy = smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
-    let rough = mix(mix(s.rough, min(s.rough, 0.38), wet * 0.6), 0.8, snowy);
+    let rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
 
@@ -428,8 +437,92 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     let env = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * G.sun_color.w;
-    col += env * env_brdf(s.f0, rough, nov) * occ * sky_vis * (1.0 - rough * 0.6) * sd;
+    var refl = env * occ * sky_vis * sd;
+    // a puddle near the camera mirrors the scene too (houses, cars, trees, lamps), where the screen or the
+    // ray tracer can tell what the reflected ray meets; the sky elsewhere
+    let mirror = g_puddle * (1.0 - smoothstep(0.06, 0.2, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
+    if (mirror > 0.0) {
+        let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
+        refl = mix(refl, sc.rgb, sc.a * mirror);
+    }
+    col += refl * env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
     return col;
+}
+
+// Standing water at the place being lit, 0..1: a material sets it where a puddle or pool lies (puddle_surface,
+// terrain.wgsl), and lit() then keeps the water's own surface and mirrors the scene in it as well as the sky.
+var<private> g_puddle: f32 = 0.0;
+
+// How far the puddles cover a spot of lowness `low` (0 a crest .. 1 the deepest hollow of the material's
+// relief) on ground whose flatness is `flat` (0 a slope .. 1 level): the water rises through the hollows as the
+// puddles fill (G.wet.y), joining up into sheets in a downpour. 0 with puddles off.
+fn puddle_cover(low: f32, flat: f32) -> f32 {
+    let lv = G.wet.y;
+    if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
+    let t = 1.0 - 0.5 * lv;
+    return smoothstep(t, t + 0.05, low) * flat * smoothstep(0.0, 0.2, lv);
+}
+
+// A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
+// it), smooth (roughness 0.02), water's reflectance (f0 0.02), level, and while it rains ringed by the drops.
+// `wp`, `rot`: the body place and the body's rotation, for the rings.
+fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dist: f32) {
+    if (w <= 0.0) { return; }
+    (*s).albedo = mix((*s).albedo, (*s).albedo * 0.38, w);
+    (*s).rough = mix((*s).rough, 0.02, w);
+    (*s).f0 = mix((*s).f0, 0.02, w);
+    (*s).ao = mix((*s).ao, 1.0, w);
+    var n = normalize(mix((*s).n, (*s).up, w));
+    if (G.wet.z > 0.005 && dist < 25.0) {
+        n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
+    }
+    (*s).n = n;
+    g_puddle = max(g_puddle, w);
+}
+
+// What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
+// mirrored in the lake. rgb colour, a = how much to trust it (0 where the ray leaves the screen
+// or passes behind things).
+fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
+    if (G.light.w < 0.5) { return vec4f(0.0); }
+    let dims = vec2f(textureDimensions(fb_depth));
+    let noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+    let dist = length(rel);
+    var t = max(dist * 0.02, 0.3) * (0.6 + 0.8 * noise);
+    var t_prev = 0.0;
+    for (var k = 0; k < 20; k++) {
+        let p = rel + r * t + G.cam_delta.xyz;
+        let pc = G.prev_view_proj * vec4f(p, 1.0);
+        if (pc.w <= 0.01) { return vec4f(0.0); }
+        let ndc = pc.xy / pc.w;
+        if (any(abs(ndc) > vec2f(1.0))) { return vec4f(0.0); }
+        let uv = ndc * vec2f(0.5, -0.5) + 0.5;
+        let d = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+        let my = length(p);
+        // behind what was on screen there: a hit if the surface is not far in front of the ray
+        if (d > 0.5 && d < my) {
+            if (my - d > (t - t_prev) * 2.5 + my * 0.05) { return vec4f(0.0); }
+            let edge = min(1.0 - abs(ndc.x), 1.0 - abs(ndc.y));
+            let c = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
+            return vec4f(c, smoothstep(0.0, 0.12, edge));
+        }
+        t_prev = t;
+        t *= 1.45;
+    }
+    return vec4f(0.0);
+}
+
+// What a mirror (a puddle) at `rel` with normal `n` reflects along `r`: last frame's picture where it shows the
+// spot (reflect_scene), and where it does not, the first thing the reflected ray meets in the ray tracer's scene
+// (rt_reflect: GPUs that ray trace). a = how much of it to use instead of the sky.
+fn scene_reflection(rel: vec3f, r: vec3f, n: vec3f, frag: vec2f, dist: f32) -> vec4f {
+    var o = reflect_scene(rel, r, frag);
+    if (o.a < 0.99) {
+        let t = rt_reflect(rel + n * (0.03 + dist * 0.001), r, 60.0);
+        let a = o.a + t.a * (1.0 - o.a);
+        if (a > 1e-4) { o = vec4f((o.rgb * o.a + t.rgb * t.a * (1.0 - o.a)) / a, a); }
+    }
+    return o;
 }
 
 // ---------------------------------------------------------------- clouds
@@ -890,4 +983,5 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 // RT_STUB_BEGIN
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
+fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
 // RT_STUB_END

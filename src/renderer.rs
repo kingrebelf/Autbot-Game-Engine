@@ -134,6 +134,10 @@ pub struct Globals {
     /// Ray-traced shadow denoiser (denoise.rs): x 1 = the shaders read last frame's denoised sun visibility, y the
     /// temporal blend floor, z 1 = the denoiser runs this frame, w 0. x and z are filled in by the renderer.
     pub denoise: [f32; 4],
+    /// Wet weather (`weather::Wetness`, Settings::wetness / puddles / glass_refraction): x how wet open surfaces are,
+    /// y how full the puddles are (0 with puddles off), z the rain falling now (drops ring the puddles), w 1 = clear
+    /// glass is drawn in the glass pass (the renderer sets 0 where there is none this frame).
+    pub wet: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -266,6 +270,23 @@ pub struct EntityDraw {
 
 /// Draw entities in runs of the same mesh, one instanced call per run (instance i reads entity i). Only the
 /// entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces).
+/// Whether a vertex belongs to see-through glass (entity.wgsl `clear_glass` and `pbr_blend`): car glass, the
+/// building kit's glass with no room behind it, and textured materials with glTF alphaMode BLEND. `mats`: the
+/// textured materials (pbr.rs).
+pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool {
+    let m = flags & 255;
+    let layer = (flags >> 20) & 255;
+    match m {
+        60 => true,
+        41 => layer == 255,
+        crate::pbr::M_PBR => {
+            let mi = (layer | ((flags >> 16) & 15) << 8) as usize;
+            mats.get(mi).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
+        }
+        _ => false,
+    }
+}
+
 fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool]) -> u32 {
     let mut draws = 0;
     let mut i = 0;
@@ -374,6 +395,8 @@ pub struct Renderer {
     bgl_globals: wgpu::BindGroupLayout,
     /// Scene bind groups, one per feedback parity (see postfx.rs).
     bg_main: [wgpu::BindGroup; 2],
+    /// As bg_main, with this frame's opaque scene in place of last frame's picture (the glass pass)
+    bg_glass: [wgpu::BindGroup; 2],
     /// Shadow map and sky, but no screen-space feedback (post passes).
     bg_post: wgpu::BindGroup,
     bg_shadow: wgpu::BindGroup,
@@ -541,6 +564,8 @@ pub struct Renderer {
     ent_reach: HashMap<(u32, i32), f32>,
     /// per entity mesh: the textured materials it uses and its radius (pbr.rs streaming priority)
     ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
+    /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
+    ent_glass: HashMap<(u32, i32), bool>,
     pub ent_meshes: HashMap<String, MeshRange>,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
@@ -592,6 +617,8 @@ pub struct Renderer {
     p_water_pre_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_water_lean: [Lazy<wgpu::RenderPipeline>; 2],
     p_ent: wgpu::RenderPipeline,
+    /// see-through glass over a copy of the opaque scene (entity.wgsl vs_glass / fs_glass)
+    p_ent_glass: wgpu::RenderPipeline,
     /// textured PBR materials (pbr.rs), where the GPU can draw them
     pbr: Option<crate::pbr::PbrGpu>,
     p_ent_shadow: wgpu::RenderPipeline,
@@ -1039,6 +1066,7 @@ impl Renderer {
         };
         let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(shadow, sky, fb, occ, &rt_vis_dummy);
         let bg_main = [make_gv(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view, vis_main)];
+        let bg_glass = [make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.glass_feedback(1), &sky_map_view, vis_main)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
         let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
         let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -1563,6 +1591,8 @@ impl Renderer {
             None => l_storage.clone(),
         };
         let p_ent = render("entity", &l_ent, &m_ent, "vs", Some("fs"), &vl, &hdr_target, prim(Some(wgpu::Face::Back)), depth_main(true, ge), msaa_state(false), &[]);
+        // (both faces: a car's far windows are seen through its near ones; it writes depth so the nearest wins)
+        let p_ent_glass = render("entity glass", &l_ent, &m_ent, "vs_glass", Some("fs_glass"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]);
         // particles: premultiplied alpha, tested against the depth buffer but not written to it
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
@@ -1599,6 +1629,7 @@ impl Renderer {
             sky_view,
             bgl_globals,
             bg_main,
+            bg_glass,
             bg_post,
             bg_shadow,
             shadow_array_view,
@@ -1727,6 +1758,7 @@ impl Renderer {
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
             ent_pbr: HashMap::new(),
+            ent_glass: HashMap::new(),
             ent_meshes,
             ent_buf,
             bg_ent,
@@ -1764,6 +1796,7 @@ impl Renderer {
             p_water_pre_lean,
             p_water_lean,
             p_ent,
+            p_ent_glass,
             pbr,
             p_ent_shadow,
             p_text,
@@ -1966,6 +1999,7 @@ impl Renderer {
         let g = |fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
         self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view, vis_main), g(self.postfx.feedback(1), &self.sky_map_view, vis_main)];
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view, &self.rt_vis_dummy);
+        self.bg_glass = [g(self.postfx.glass_feedback(0), &self.sky_map_view, vis_main), g(self.postfx.glass_feedback(1), &self.sky_map_view, vis_main)];
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -2178,6 +2212,7 @@ impl Renderer {
     }
 
     fn upload_entity_meshes(&mut self) {
+        self.ent_glass.clear();
         self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | self.rt_usage });
         self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX | self.rt_usage });
         if let Some(rt) = self.rt.as_mut() {
@@ -2843,6 +2878,28 @@ impl Renderer {
                 Self::note_textured_views(&mut self.ent_pbr, &self.ent_mesh_cpu, h, f, n_ents, &ents_seen[0]);
             }
         }
+        // See-through glass in view (Settings::glass_refraction): drawn in the glass pass over a copy of the opaque
+        // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
+        let mut glass_seen: Vec<bool> = vec![];
+        if f.globals.wet[3] > 0.5 && n_ents > 0 {
+            let (cpu, cache) = (&self.ent_mesh_cpu, &mut self.ent_glass);
+            glass_seen = f.entities[..n_ents]
+                .iter()
+                .zip(&ents_seen[0])
+                .map(|(e, &seen)| {
+                    let m = e.mesh;
+                    seen && *cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
+                        let mats = crate::pbr::lib().materials().to_vec();
+                        let idx = cpu.indices.get(m.first_index as usize..(m.first_index + m.index_count) as usize).unwrap_or(&[]);
+                        idx.iter().any(|i| cpu.vertices.get((m.base_vertex + *i as i32) as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
+                    })
+                })
+                .collect();
+        }
+        let glass_on = glass_seen.iter().any(|b| *b);
+        if f.globals.wet[3] > 0.5 && !glass_on {
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, wet) as u64 + 12, &0f32.to_le_bytes());
+        }
         {
             // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
             // last frame's never linger); the compute pass below fills the clusters
@@ -3283,7 +3340,8 @@ impl Renderer {
                 }
             }
             self.perf.gpu_mark_rp(&mut pass, "particles");
-            if n_parts > 0 {
+            // (with glass in view the particles come after it, in the glass pass: smoke in front of a window stays)
+            if n_parts > 0 && !glass_on {
                 pass.set_pipeline(&self.p_particle);
                 pass.set_bind_group(2, &self.bg_particles, &[]);
                 pass.draw(0..6, 0..n_parts as u32);
@@ -3299,6 +3357,45 @@ impl Renderer {
                 d.run(&mut enc, &self.bg_post);
             } else {
                 d.skip();
+            }
+        }
+        // the glass pass: see-through glass over a copy of the opaque scene, then the particles
+        if glass_on {
+            self.perf.gpu_mark(&mut enc, "glass");
+            self.postfx.copy_scene(&mut enc);
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("glass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: self.postfx.hdr(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: self.postfx.depth(),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bg_glass[1 - self.postfx.parity()], &[]);
+            pass.set_bind_group(1, &self.bg_pass, &[0]);
+            pass.set_pipeline(&self.p_ent_glass);
+            pass.set_bind_group(2, &self.bg_ent, &[]);
+            if let Some(p) = self.pbr.as_ref() {
+                pass.set_bind_group(3, &p.bg, &[]);
+            }
+            pass.set_vertex_buffer(0, self.ent_vbuf.slice(..));
+            pass.set_index_buffer(self.ent_ibuf.slice(..), wgpu::IndexFormat::Uint32);
+            draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &glass_seen);
+            if n_parts > 0 {
+                pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
+                pass.set_pipeline(&self.p_particle);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..n_parts as u32);
+                draws += 1;
             }
         }
         // depth pyramid for next frame's occlusion culling

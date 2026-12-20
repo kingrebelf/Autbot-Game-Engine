@@ -17,6 +17,8 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Global illumination](#global-illumination)
 - [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
 - [Local lights (clustered)](#local-lights-clustered)
+- [Wet weather and puddles](#wet-weather-and-puddles)
+- [Glass and refraction](#glass-and-refraction)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -54,6 +56,9 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 | 5 | Shadow denoiser | With ray-traced shadows: one shadow ray a pixel from what the depth buffer saw, accumulated over frames and filtered along surfaces, for the next frame's shading ([below](#shadow-denoiser)). |
 | 6 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
 | 7 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
+| 4b | Glass | Only when see-through glass is in view (`glass_refraction`): the opaque picture is copied, then car glass, the kit's clear glass and glTF `BLEND` materials are drawn over it, then the particles ([Glass and refraction](#glass-and-refraction)). |
+| 5 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
+| 6 | Post-processing | Volumetric mist (half resolution) and its composite, TAA, screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
 Vegetation is drawn before terrain in the main pass because trunks and crowns near the camera hide much of the
 ground, which saves work in the terrain shader. The sky only fills pixels nothing else covered. Water is last
@@ -232,7 +237,8 @@ arrays (desktop Vulkan and DirectX 12, Metal on Apple silicon). The log says `te
   `last_upload_s` (handed to the GPU; a headless engine draws frames only for screenshots). `autbot shot`
   prints the same.
 - **Limits.** 1024 textures and 4096 materials in all. Metals keep the engine's grey reflection (their colour
-  goes into the diffuse). Textures on a second uv set, texture transforms and blended transparency are left out.
+  goes into the diffuse). Textures on a second uv set and texture transforms are left out. Materials with
+  `alphaMode: BLEND` are see-through, drawn in the glass pass ([Glass and refraction](#glass-and-refraction)).
   The ground and the plants keep their procedural textures. `AUTBOT_PBR=0` turns the feature off.
 
 ### Next: full virtual texturing
@@ -282,6 +288,76 @@ Lamps, street lights, signs, torches, fires, explosions and the lamps of entitie
   workgroups (about 1 ms on lavapipe, the CPU rasteriser).
 - **Limits.** Local lights cast no shadows. Lights do not cross bodies. A cluster holding thousands of large
   lights (a few hundred overlapping at one spot) is still slow to shade.
+## Wet weather and puddles
+
+Rain wets the world and it dries again afterwards (`src/weather.rs` `Wetness`, `lit()` in `shaders/lighting.wgsl`).
+
+![A town street in a downpour, before (left) and with wetness and puddles (right)](images/wet_street_puddles.jpg)
+
+- **Wetness over time.** The engine keeps two numbers that follow the rain in real seconds: how wet open surfaces
+  are and how full the puddles are. Surfaces soak within a minute or two of rain (a downpour in about a minute, a
+  drizzle in a few); puddles fill more slowly, to a level set by how hard it rains. When the rain stops the film
+  of water evaporates at a steady rate, a soaked surface drying in about a quarter of an hour under a grey sky
+  (20 minutes in still air) and much faster in sun and wind; puddles last about three times as long as the film. A scene or screenshot that starts in
+  rain starts soaked. `get_sky` shows both under `weather` (`wetness`, `puddles`). `wetness` 0..1 holds a value
+  whatever the weather (-1, the default, follows the rain).
+- **Porous and smooth surfaces.** What is open to the sky (the sky visibility of the surface, so not under trees)
+  and faces up gets wet; steep faces carry less. Porous materials (rough: stone, brick, concrete, soil, bark,
+  thatch) darken most, to about half their brightness, as water fills their pores; smooth ones (glass, metal,
+  gloss paint) hardly darken. Once the pores are full a film of water lies on top and lowers the roughness
+  (to about 0.07 on smooth surfaces, 0.3 on porous ones), so highlights tighten and the sky shows in them. The
+  film's smoothing fades from 80 m to 600 m away, where a pixel covers bumps the normal does not have (else
+  distant wet slopes glint white like snow).
+- **Puddles.** Water collects in the low spots of level ground: on the terrain (open soil and worn ground, not on
+  slopes, sand, rock, the shore or much under trees) and on the building kit's roads, cobbles, paving, dirt tracks
+  and kerbs (materials 43 to 46 and 55; more than about 2 degrees of slope and none lies). Each material has a
+  lowness: broad dips a few metres across from noise, plus its own hollows, the gutters along a road's edges and
+  its wheel ruts, the joints between setts and slabs, the ruts of a dirt track. The water rises through these in
+  order as the puddles fill, so in a drizzle the joints and gutters fill first and in a downpour the dips join up
+  into sheets. A puddle is level (the material's bump is gone), smooth (roughness 0.02), reflects like water
+  (f0 0.02), shows the bed darker through it, and while it rains carries rings from the drops (`rain_rings_fine`).
+  `puddles false` turns them off.
+- **What a puddle reflects.** The sky, from the sky model, everywhere. Within about 80 m of the camera also the
+  scene: last frame's picture, marched along the reflected ray as the water does (`reflect_scene`), and where that
+  cannot tell (the reflected thing is off screen or hidden), on GPUs that ray trace, one ray against the
+  acceleration structure (`rt_reflect` in `shaders/rt.wgsl`) against the ground and the entities (plants are left
+  out: a closest-hit query that tests leaf cards crashed the software Vulkan driver in a fragment shader, and the
+  screen already shows most trees): what it meets is shaded roughly (a plain surface of the kind hit in the light
+  probes' light, and the sun unless a second ray finds it shaded), so buildings and cars darken the sky in the
+  puddle where they stand. Without ray tracing the sky shows there instead.
+
+## Glass and refraction
+
+![A car's side windows with glass_refraction off (left) and on (right): the seats and the street beyond show](images/car_glass_refraction.jpg)
+
+Glass that has something real behind it is see-through (`glass_refraction`, on): car windows (BeamNG material
+`M_VEH_GLASS`, 60), the building kit's glass with no room behind it (bus shelters, lantern glass, the north lights
+of sawtooth roofs, a fountain's water) and glTF materials with `alphaMode: BLEND`. Building windows keep their
+interior-mapped rooms and are not affected.
+
+- **Pass.** After the opaque scene (and the water) the HDR target is copied, and a glass pass draws only those
+  triangles over it (`fs_glass` in `shaders/entity.wgsl`), both faces, writing depth so the nearest pane wins;
+  the particles follow in the same pass so smoke in front of a window stays in front. The opaque pass skips these
+  triangles. No glass in view: no copy and no pass. TAA, bloom and the rest run on the result as usual (the
+  renderer is single-sample, so there is no MSAA resolve to worry about).
+- **Refraction.** The view ray is bent by Snell's law at the glass (n = 1.5); the scene copy is read where the
+  bent ray lands a short way behind the pane (4 cm for panes, whose two faces undo each other's bending, so only
+  curved and wavy glass shifts what is behind it; 25 cm for glTF objects). A lookup that would leave the screen
+  reads straight behind instead.
+- **Absorption.** The light that gets through is tinted by Beer-Lambert over the path through the glass, which
+  grows at a slant: car glass 4.5 mm with a faint green, the kit's glass 8 mm tinted by its colour (the
+  fountain's water a deeper green). Fresnel (Schlick, f0 0.04) takes the reflected share at both faces.
+- **Reflection.** `lit()` with a black, smooth (roughness 0.02) surface gives the sky's reflection, the sun's
+  glint and the lamps' highlights. A glTF `BLEND` material is its own lit colour by its alpha over the refracted
+  scene, plus the reflection.
+- **Shadows.** Clear glass casts no shadow in the cascades and is left out of the ray-tracing acceleration
+  structure, so sunlight reaches a car's seats and a bus shelter's bench. glTF `BLEND` materials still cast
+  cascade shadows.
+- **Limits.** One layer: glass seen through other glass shows the first pane only (both are drawn; the nearer
+  wins). What lies behind is read from the screen, so things off screen are not refracted in. Car glass has one
+  tint for every mod (BeamNG's glass textures say little about it). glTF `BLEND` is see-through only on GPUs with
+  texture arrays (elsewhere it stays opaque, as before), and `KHR_materials_transmission` and `volume` are not
+  read. With `glass_refraction` off this glass is drawn as before, as a dark mirror.
 
 ## Sky occlusion map
 
@@ -474,6 +550,9 @@ and the feedback effects have settled.
 | Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale` |
 | Anti-aliasing and upscaling | `taa`, `msaa`, `sharpen`, `render_scale`, `upscaler` |
 | Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
+| Wet weather | `rain`, `wetness`, `puddles` |
+| Glass | `glass_refraction` |
+| Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
 
 Ranges and defaults: [SETTINGS.md](SETTINGS.md).

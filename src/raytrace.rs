@@ -548,6 +548,8 @@ impl Rt {
             }
         }
         // entities: a BLAS per mesh, built when new, after the buffers were rebuilt or when its vertices moved
+        // (see-through glass is left out: light goes through it, and a puddle's reflection sees past it)
+        let mut mats: Option<Vec<crate::pbr::GpuMaterial>> = None;
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
             if !self.ents.contains_key(&k) {
@@ -555,7 +557,8 @@ impl Rt {
                 let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
                 let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
                 let base = e.base_vertex.max(0) as usize;
-                let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3)))).flatten().copied().collect();
+                let mats = mats.get_or_insert_with(|| crate::pbr::lib().materials().to_vec());
+                let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3) && !crate::renderer::clear_glass_vertex(v.flags, mats)))).flatten().copied().collect();
                 if idx.is_empty() {
                     continue;
                 }

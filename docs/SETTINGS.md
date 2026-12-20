@@ -84,6 +84,8 @@ These describe the world. They are saved in scenes.
 | `snow_cover` | 0 | 0 to 1 | How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest. |
 | `lightning` | 1 | 0 to 2 | How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it. |
 | `rain` | 0 | 0 to 1 | How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. `set_settings {"weather": "rain"}` (console `weather rain`) sets cloud cover, rain, fog and wind together: clear, fair, cloudy, overcast, drizzle, rain, storm, fog, snow, blizzard, changing (see `weather_auto`), or regional (see `weather_regional`, the default). |
+| `wetness` | -1 | -1 to 1 | How wet surfaces are. -1 follows the rain: open surfaces soak within a minute or two of rain and dry over about a quarter of an hour after it stops (faster in sun and wind); porous stone, brick and soil darken most, smooth surfaces get a glossy film. 0 to 1 holds that wetness whatever the weather (1 soaked, with puddles). `get_sky` shows the wetness now. See [RENDERING.md](RENDERING.md#wet-weather-and-puddles). |
+| `puddles` | true | | Puddles in the low spots of level ground, roads, cobbles and paving while surfaces are wet: near-mirror water reflecting the sky and, near the camera, the scene (ray traced where the GPU can), ringed by raindrops while it rains. |
 | `cloud_cover` | 0.35 | 0 to 1 | How much of the sky is cloud: 0 clear, 0.35 fair-weather cumulus (default), 1 overcast, which also hides the sun and greys the light. |
 | `mist` | 0.0018 /m | 0 to 0.05 | Mist density near the ground; it catches sun shafts. 0 turns volumetric light off. |
 | `exposure` | 1 | 0.01 to 20 | Exposure multiplier before tone mapping (on top of automatic exposure). |
@@ -127,6 +129,7 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `texture_budget` | 2048 MB | 64 to 32,768 | GPU memory for model and vehicle textures, counted compressed; textures not seen lately lose their top mip levels first. Presets: 512 MB to 6 GB. |
 | `texture_compression` | true | true / false | Block-compress model and vehicle textures (BC7 colour, BC5 normal, BC4 one-channel) where the GPU has BC formats: an 8K map with mips is 85 MB instead of 341 MB. DDS files in BC formats go up as they are; encoded textures are cached in `cache/pbr/`. |
 | `texture_streaming` | true | true / false | Mip streaming: small levels (256 px) first, then larger levels a level at a time, the models largest on screen first. |
+| `glass_refraction` | true | | See-through glass: car windows (the interior and the world behind), bus shelters, lantern glass and glTF `BLEND` materials, drawn after the opaque scene with refraction, tint by thickness and Fresnel reflection. Building windows keep their rooms. Off: that glass is a dark mirror as before. See [RENDERING.md](RENDERING.md#glass-and-refraction). |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |

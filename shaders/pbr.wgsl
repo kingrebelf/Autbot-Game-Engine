@@ -32,7 +32,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     let fl = m.tex2.y;
     o.valid = true;
     o.n = n_in;
-    o.alpha = 1.0;
+    o.alpha = m.base.a;
     o.cut = m.emissive.w;
     // base colour (the vertex colour already holds the texture sampled at the vertex: it stands in while the
     // texture streams in, and is the colour of painted car bodies)
@@ -89,4 +89,10 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         }
     }
     return o;
+}
+
+// A see-through material (glTF alphaMode BLEND, pbr.rs F_BLEND): the glass pass draws it (entity.wgsl fs_glass).
+fn pbr_blend(flags: u32) -> bool {
+    let mi = ((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u);
+    return (pbr_mats[mi].tex2.y & 8u) != 0u;
 }

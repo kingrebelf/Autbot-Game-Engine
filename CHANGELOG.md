@@ -86,6 +86,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   reprojection and neighbourhood clamping, then filtered along surfaces by three edge-aware a-trous passes
   (SVGF-style), so penumbrae under trees are smooth instead of grainy, also without TAA and while moving.
 - `get_state` has `upscaling` (render resolution, the upscaler in effect, DLSS status).
+### Wet streets, puddles and see-through glass
+- Rain now wets the world over time and it dries again: surfaces soak within a minute or two of rain and dry over
+  about a quarter of an hour after it stops (faster in sun and wind), puddles fill more slowly and last longer. Porous stone,
+  brick and soil darken most; smooth surfaces get a glossy film of water. `get_sky` shows how wet it is.
+- Puddles form in the low spots of level roads, cobbles, paving, dirt tracks and kerbs of towns (gutters and
+  wheel ruts first, then broad dips), as well as on open ground: near-mirror water that reflects the sky and, near
+  the camera, the street around it (from the screen, and ray traced where the GPU can), with rings from the drops
+  while it rains.
+- Car windows, bus shelters, lantern glass and glTF materials with `alphaMode: BLEND` are see-through: drawn after
+  the rest of the scene, they bend what lies behind them by refraction, tint it by the glass's thickness and mirror
+  the sky by Fresnel. A car's interior shows through its windows. Clear glass no longer casts shadows. Building
+  windows keep their rooms.
+- New settings: `wetness` (-1 = follows the rain), `puddles` (on), `glass_refraction` (on).
 
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
