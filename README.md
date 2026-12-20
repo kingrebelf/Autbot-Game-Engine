@@ -208,6 +208,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
 | edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
+| blend and sequence animations with state machines, blend spaces, layers, root motion and events | [docs/ANIMATION_GRAPHS.md](docs/ANIMATION_GRAPHS.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
 | place objects where they physically belong and check a world for floating, buried or blocked things | [docs/PLACEMENT.md](docs/PLACEMENT.md) |
@@ -235,7 +236,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 377 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 381 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -261,6 +262,7 @@ Two things set it apart:
 | Lighting | Physically based shading with textured materials, ray-traced sun shadows with a denoiser (soft cascaded shadows without ray tracing), ray-traced light-probe global illumination, up to 4,096 clustered local lights, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts, wet surfaces and reflecting puddles, see-through glass with refraction. |
 | Image | Temporal anti-aliasing and temporal upscaling (or NVIDIA DLSS), bloom, automatic exposure, AgX tone mapping. |
 | Characters | glTF skeletal animation with blended clips, skinned by a compute shader: the CPU only works out bone matrices, far and unseen characters are posed less often, and crowds of hundreds cost a fraction of a millisecond of CPU. With ray tracing on, their shadows follow every pose. |
+| Animation | glTF skeletons driven by JSON animation graphs: state machines with cross-fades, 1D and 2D blend spaces kept in phase, layers with bone masks, additive poses, root motion and events at clip times, authored by agents and scripts without recompiling. |
 | Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
@@ -281,6 +283,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 | ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
+| ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | |
 
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
 

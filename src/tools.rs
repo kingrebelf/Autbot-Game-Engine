@@ -578,6 +578,8 @@ pub fn entity_fields() -> Vec<Param> {
         string("animation", "Clip of the entity's glTF model to loop (list_animations); \"\" for the rest pose."),
         num("animation_speed", "Playback speed of the clip, 1 as authored; negative plays backwards.").range(-100.0, 100.0),
         boolean("animation_once", "Play the clip once and hold its last pose (event animation_finished)."),
+        any("anim_graph", "Animation graph driving the model instead of animation: a graph object or a define_anim_graph name (docs/ANIMATION_GRAPHS.md); null for none."),
+        obj("anim_params", "Animation graph parameter values, {name: number | bool}."),
         any("lifecycle", "What happens to it over game days: {preset: \"storefront\", state: \"damaged\", since: <day>} or {state, since, rules: [{from, to, after_days, chance?, set?}]}. Easier with set_lifecycle; see lifecycle_presets."),
         string("interior", "Name or id of the building whose interior this is part of: world streaming keeps it live only within interior_radius of the camera (its own layer of cells)."),
         boolean("stream", "World streaming: false keeps the entity live wherever the camera is; true lets it be unloaded with its cell even with a script or while moving. Leave it out for the default (static and resting entities without a script stream)."),
@@ -1050,6 +1052,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::package::tools());
     v.extend(crate::game_ui::tools());
     v.extend(crate::anim::tools());
+    v.extend(crate::animgraph::tools());
     v.extend(crate::particles::tools());
     v.extend(crate::lights::tools());
     v.extend(crate::gameplay_api::tools());

@@ -83,6 +83,7 @@ mod gameplay_api;
 mod rigid;
 mod anim;
 mod skin;
+mod animgraph;
 mod assets;
 mod vehicle;
 mod particles;
