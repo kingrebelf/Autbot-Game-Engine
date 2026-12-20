@@ -237,9 +237,15 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     // the clock jumped (time set by hand, a long skip): put everyone where they would be
     if let Some(c) = st.clock {
-        if now < c - 1e-6 || now - c > 72.0 {
+        if now < c - 1e-6 || now - c > 2.0 {
+            // a jump of hours: everyone has long since gone home in between
             for (r, l) in st.residents.iter_mut().zip(st.last.iter_mut()) {
                 r.trip = None;
+                r.spot = None;
+                if !matches!(r.status, Status::Arrested | Status::Dead) {
+                    r.at = Some(r.home);
+                    r.activity = Activity::Home;
+                }
                 r.until = now;
                 *l = now;
             }

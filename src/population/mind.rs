@@ -128,7 +128,7 @@ pub fn choose(r: &Resident, s: &Stimulus, k: f32, rng: &mut Rng) -> (Reaction, b
         Reaction::Ignore
     };
     // report serious things (and things the player did) when conscientious enough
-    let report = serious && k > 0.25 && rng.chance(0.15 + p.conscientiousness * 0.5);
+    let report = serious && k > 0.12 && rng.chance(0.15 + p.conscientiousness * 0.5);
     (reaction, report)
 }
 

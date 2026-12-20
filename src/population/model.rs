@@ -48,7 +48,7 @@ impl Place {
             &["reading", "culture"]
         } else if self.category == "religious" {
             &["worship"]
-        } else if self.category == "commercial" {
+        } else if self.category == "commercial" && !(has("office") || has("bank") || has("tower") || has("hotel")) {
             &["shopping"]
         } else if self.category == "leisure" {
             &["park", "sport", "socialise"]
