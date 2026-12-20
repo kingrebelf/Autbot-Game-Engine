@@ -372,9 +372,12 @@ fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     (n, c, t)
 }
 
-/// Terrain edits kept free for the player and other tools.
+/// Terrain edits kept free for the player and other tools. (Since the spatial edit grid the cap is 65,536 and no
+/// longer rations towns; this only matters for a world filled near that cap.)
 const STAMP_RESERVE: usize = 32;
-/// Most terrain edits one settlement spends on clearing its fields.
+/// Most terrain edits one settlement spends on clearing its fields. Not a shortage any more: big field clearings
+/// cost every query near them, and fields beyond the biggest ten lose their trees one by one just as well, so
+/// towns are built as they always were.
 const FIELD_STAMPS: usize = 10;
 
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over

@@ -8,7 +8,7 @@
 //! a planet of any size and trees stand along the local up vector. The
 //! renderer gets one camera-relative transform per tile each frame.
 
-use crate::procgen::{self, BodyData, Stamp, WPos};
+use crate::procgen::{self, BodyData, Stamps, WPos};
 use crate::terrain::{cube_dir, face_arc, FACES};
 use bytemuck::{Pod, Zeroable};
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -311,7 +311,7 @@ impl Forest {
     }
 
     /// Request/evict tiles around `cam` (body frame) and collect finished tiles for upload.
-    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Vec<Stamp>>, max_uploads: usize) -> Vec<Upload> {
+    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Stamps>, max_uploads: usize) -> Vec<Upload> {
         let mut uploads = std::mem::take(&mut self.queued);
         if !body.biome.vegetation || (body.radius - self.radius).abs() > 0.5 {
             if (body.radius - self.radius).abs() > 0.5 {
@@ -422,7 +422,7 @@ impl Forest {
 
     /// The instances of a tile as they stand now (edits applied): the resident copy, or
     /// generated on the spot for a tile that is not loaded.
-    pub fn tile_now(&self, key: TileKey, body: &BodyData, stamps: &[Stamp]) -> Arc<Vec<Instance>> {
+    pub fn tile_now(&self, key: TileKey, body: &BodyData, stamps: &Stamps) -> Arc<Vec<Instance>> {
         if let Some(d) = self.data.get(&key) {
             return d.clone();
         }
@@ -463,7 +463,7 @@ impl Forest {
     }
 
     /// Forget every edit and regenerate the resident tiles that had any.
-    pub fn set_edits(&mut self, edits: HashMap<TileKey, HashMap<[i32; 2], InstEdit>>, body: &BodyData, stamps: &[Stamp]) {
+    pub fn set_edits(&mut self, edits: HashMap<TileKey, HashMap<[i32; 2], InstEdit>>, body: &BodyData, stamps: &Stamps) {
         let mut touched: HashSet<TileKey> = self.edits.keys().copied().collect();
         touched.extend(edits.keys().copied());
         self.edits = edits;
@@ -615,12 +615,12 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
 /// Generate one tile. Candidates sit on a jittered lattice in face coordinates
 /// (shared by neighbouring tiles, so there are no seams); a per-tile area
 /// correction keeps the density per square metre the same all over the globe.
-pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Vec<Instance> {
+pub fn generate_tile(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &Stamps) -> Vec<Instance> {
     generate_tile_water(key, depth, cells, body, stamps).0
 }
 
 /// `generate_tile`, and the highest water level met in the tile (`TileGeo::water`).
-pub fn generate_tile_water(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> (Vec<Instance>, f64) {
+pub fn generate_tile_water(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &Stamps) -> (Vec<Instance>, f64) {
     let mut water = f64::NAN;
     let mut out = generate_plants(key, depth, cells, body, stamps, &mut water);
     // (no tree grows through a rock arch or a sea stack: arches.rs)
@@ -660,7 +660,7 @@ fn falling_leaves(out: &mut Vec<Instance>, seed: u32) {
     }
 }
 
-fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp], water: &mut f64) -> Vec<Instance> {
+fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps: &Stamps, water: &mut f64) -> Vec<Instance> {
     let mut out = Vec::with_capacity(TILE_CAP / 2);
     // (the animals first: a crowded tile must not push them out)
     crate::fauna::place(key, depth, body, stamps, &mut out);
@@ -1223,7 +1223,7 @@ fn lie_of_land(body: &BodyData, dir: DVec3, h: f32, slope: f32, river: &procgen:
     (0.8 * hollow + 0.8 * bank.max(shore) - 0.6 * procgen::smoothstep(0.10, 0.22, slope)).clamp(-1.0, 1.0)
 }
 
-fn big_props_near(face: usize, lo: (f64, f64), hi: (f64, f64), body: &BodyData, stamps: &[Stamp]) -> Vec<BigProp> {
+fn big_props_near(face: usize, lo: (f64, f64), hi: (f64, f64), body: &BodyData, stamps: &Stamps) -> Vec<BigProp> {
     let (depth, cells) = lattice_of(body.radius, GROUND_TILE, GROUND_CELL);
     let n = (1i64 << depth) * cells as i64;
     let cell_uv = 2.0 / n as f64;
@@ -1245,7 +1245,7 @@ fn big_props_near(face: usize, lo: (f64, f64), hi: (f64, f64), body: &BodyData, 
 /// The large prop of one ground-cover cell, if it has one. Evaluated in the
 /// frame of the tile that owns the cell, so every tile that asks gets the
 /// identical answer (that tile draws it; its neighbours keep clear of it).
-fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &BodyData, stamps: &[Stamp]) -> Option<BigProp> {
+fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &BodyData, stamps: &Stamps) -> Option<BigProp> {
     let radius = body.radius;
     let seed = body.seed ^ 0x9e37 ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
     let rnd = |k: u32| (procgen::hash3(gx, gy, 1, seed ^ k) >> 8) as f32 * (1.0 / 16_777_216.0);
@@ -1661,7 +1661,7 @@ mod site_tests {
             for face in 0..6u8 {
                 for k in 0..(if layer == 0 { 24 } else { 6 }) {
                     let key = TileKey { layer, face, x: (n / 2 + k * 37) % n, y: (n / 3 + k * 91) % n };
-                    out.extend(generate_tile(key, depth, cells, body, &[]));
+                    out.extend(generate_tile(key, depth, cells, body, crate::procgen::Stamps::none()));
                 }
             }
             out
@@ -1696,11 +1696,11 @@ mod site_tests {
         for face in 0..6u8 {
             for k in 0..60u32 {
                 let key = TileKey { layer: 0, face, x: (n / 2 + k * 131) % n, y: (n / 5 + k * 57) % n };
-                let (a, b) = (generate_tile(key, depth, cells, &world, &[]), generate_tile(key, depth, cells, &over, &[]));
+                let (a, b) = (generate_tile(key, depth, cells, &world, crate::procgen::Stamps::none()), generate_tile(key, depth, cells, &over, crate::procgen::Stamps::none()));
                 let geo = tile_geo(face as usize, depth, key.x, key.y, world.radius);
                 let biome_of = |i: &Instance| {
                     let d = (geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3()).normalize();
-                    let h = world.height_dir(d, &[]);
+                    let h = world.height_dir(d, crate::procgen::Stamps::none());
                     let cp = c.point(&world, crate::procgen::WPos::from_d(d * world.radius), d.as_vec3(), h);
                     (crate::biomes::BIOMES[c.zonal_at(cp)].name, c.azonal_weights(cp, (h - world.zero_level()).max(0.0), 0.0).iter().all(|w| *w < 0.3))
                 };
@@ -1759,7 +1759,7 @@ mod site_tests {
         let c = body.climate.as_ref().unwrap();
         let at = |x: f64, z: f64| {
             let d = site.dir(x, z);
-            let h = body.height_dir(d, &[]);
+            let h = body.height_dir(d, crate::procgen::Stamps::none());
             let cp = c.point(&body, crate::procgen::WPos::from_d(d * body.radius), d.as_vec3(), h);
             (c.name(cp, (h - body.zero_level()).max(0.0), 0.0), crate::biomes::Climate::variant(cp), h)
         };
@@ -1812,7 +1812,7 @@ mod site_tests {
         for j in -30..=30 {
             for i in -30..=30 {
                 let d = site.dir(i as f64 * step, j as f64 * step);
-                let h = body.height_dir(d, &[]);
+                let h = body.height_dir(d, crate::procgen::Stamps::none());
                 if h > body.sea_level {
                     v.push(hollow_at(&body, d));
                 }
@@ -1845,7 +1845,7 @@ mod site_tests {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let key = TileKey { layer: 0, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
-                for i in generate_tile(key, depth, cells, &body, &[]) {
+                for i in generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none()) {
                     *n.entry(i.arch()).or_insert(0u32) += 1;
                 }
             }
@@ -1853,7 +1853,7 @@ mod site_tests {
         let c = body.climate.as_ref().unwrap();
         let up = d0.as_vec3();
         let p = crate::procgen::WPos::from_d(d0 * body.radius);
-        let h = body.height_dir(d0, &[]);
+        let h = body.height_dir(d0, crate::procgen::Stamps::none());
         let cp = c.point(&body, p, up, h);
         let z = c.zonal_at(cp);
         let w = c.azonal_weights(cp, (h - body.zero_level()).max(0.0), 0.0);
@@ -1893,7 +1893,7 @@ mod site_tests {
             // a camera `back` metres south of a place, looking north at it from eye height above ground or water
             let cam = |x: i32, z: i32, back: f64| {
                 let d = site.dir(x as f64, z as f64 + back);
-                let (h, r) = body.height_river(crate::procgen::WPos::from_d(d * body.radius), d.as_vec3(), &[]);
+                let (h, r) = body.height_river(crate::procgen::WPos::from_d(d * body.radius), d.as_vec3(), crate::procgen::Stamps::none());
                 format!("{},{},{:.1},0,-6", x, z + back as i32, (r.wl - h).max(0.0) + 1.6)
             };
             let n = (span / tile / skip as f64) as i32;
@@ -1910,7 +1910,7 @@ mod site_tests {
                     }
                     tiles += 1;
                     let mut out = vec![];
-                    crate::fauna::place(key, depth, &body, &[], &mut out);
+                    crate::fauna::place(key, depth, &body, crate::procgen::Stamps::none(), &mut out);
                     let geo = tile_geo(face, depth, key.x, key.y, body.radius);
                     let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
                     let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
@@ -2002,16 +2002,16 @@ mod site_tests {
                     let east = (site.dir(x0 + 1.0, z0) - d0).normalize();
                     let south = (site.dir(x0, z0 + 1.0) - d0).normalize();
                     let mut per: std::collections::BTreeMap<String, (usize, i32, i32)> = Default::default();
-                    for inst in generate_tile(key, depth, cells, &body, &[]) {
+                    for inst in generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none()) {
                         let p = geo.origin + geo.frame * Vec3::from(inst.pos).as_dvec3();
                         let name = match inst.arch() {
                             ARCH_BOULDER | ARCH_DRYBOULDER | ARCH_FROSTBLOCK => {
                                 // (under a cliff: a block field, as forest.rs under_cliff finds one)
                                 let up = p.normalize();
-                                let h = body.height_dir(up, &[]);
+                                let h = body.height_dir(up, crate::procgen::Stamps::none());
                                 let rise = (0..4).map(|k| {
                                     let a = k as f64 * std::f64::consts::FRAC_PI_2;
-                                    body.height_dir((up * body.radius + geo.frame.x_axis * a.cos() * 18.0 + geo.frame.z_axis * a.sin() * 18.0).normalize(), &[]) - h
+                                    body.height_dir((up * body.radius + geo.frame.x_axis * a.cos() * 18.0 + geo.frame.z_axis * a.sin() * 18.0).normalize(), crate::procgen::Stamps::none()) - h
                                 }).fold(0.0f32, f32::max);
                                 format!("{}/{}", if rise > 12.0 { "blockfield" } else { "boulder" }, body.rock_name(crate::procgen::WPos::from_d(up * body.radius)))
                             }
@@ -2066,7 +2066,7 @@ mod site_tests {
                 for dx in -1..=1 {
                     let key = TileKey { layer: 1, face: face as u8, x: (tx + dx) as u32, y: (ty + dy) as u32 };
                     let geo = tile_geo(face, depth, key.x, key.y, body.radius);
-                    let all = generate_tile(key, depth, cells, &body, &[]);
+                    let all = generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none());
                     let near = |q: [f32; 3], r: f32, arch: u32| all.iter().filter(|i| i.arch() == arch && (Vec3::from(i.pos) - Vec3::from(q)).length() < r).count();
                     for inst in all.iter().copied() {
                         let name = match inst.arch() {
@@ -2081,8 +2081,8 @@ mod site_tests {
                         let (x, z) = (x0 + rel.dot(east), z0 + rel.dot(south));
                         if (x - x0).abs() < 70.0 && (z - z0).abs() < 70.0 {
                             let up = p.normalize();
-                            let n = body.normal_dir(up, &[], 2.0);
-                            println!("{:9} x {:7.1} z {:7.1} scale {:.2} slope {:4.1} deg | within 4 m: leaflitter {} drift {} turf {} forest {:.2}", name, x, z, inst.scale(), n.dot(up.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees(), near(inst.pos, 4.0, ARCH_LEAFLITTER), near(inst.pos, 4.0, ARCH_DRIFT), near(inst.pos, 4.0, ARCH_TURF), body.forest_density(crate::procgen::WPos::from_d(up * body.radius), up.as_vec3(), body.height_dir(up, &[]), 0.0));
+                            let n = body.normal_dir(up, crate::procgen::Stamps::none(), 2.0);
+                            println!("{:9} x {:7.1} z {:7.1} scale {:.2} slope {:4.1} deg | within 4 m: leaflitter {} drift {} turf {} forest {:.2}", name, x, z, inst.scale(), n.dot(up.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees(), near(inst.pos, 4.0, ARCH_LEAFLITTER), near(inst.pos, 4.0, ARCH_DRIFT), near(inst.pos, 4.0, ARCH_TURF), body.forest_density(crate::procgen::WPos::from_d(up * body.radius), up.as_vec3(), body.height_dir(up, crate::procgen::Stamps::none()), 0.0));
                         }
                     }
                 }

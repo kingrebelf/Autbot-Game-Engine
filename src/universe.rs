@@ -945,8 +945,8 @@ impl Cosmos {
             let mut score = -(lat.abs() as f32) * 0.02;
             for (k, (x, z)) in [(0.0, 0.0), (400.0, 0.0), (-400.0, 0.0), (0.0, 400.0), (0.0, -400.0), (2500.0, 2500.0), (-2500.0, 2500.0), (2500.0, -2500.0), (-2500.0, -2500.0), (9000.0, 0.0), (-9000.0, 0.0), (0.0, 9000.0), (0.0, -9000.0)].iter().enumerate() {
                 let dir = site.dir(*x, *z);
-                let h = b.height_dir(dir, &[]);
-                let nrm = b.normal_dir(dir, &[], 2.0);
+                let h = b.height_dir(dir, crate::procgen::Stamps::none());
+                let nrm = b.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
                 let up = dir.as_vec3();
                 let d = b.forest_density(procgen::WPos::from_d(dir * b.radius), up, h, 1.0 - nrm.dot(up));
                 let w = if k == 0 { 3.0 } else if k < 5 { 1.0 } else { 0.5 };

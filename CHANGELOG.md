@@ -160,6 +160,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Without ray tracing, the shadow cascades are contact-hardening too: soft under a high crown, sharp at a trunk's
   foot.
 - New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
+### Terrain edits without the 128 limit
+- Up to 65,536 terrain edits (was 128). Edits are kept in a spatial hash grid (64 m cells, 1024 m cells for big
+  ones) on the CPU and the GPU, so a height query only visits the edits that can reach it: a town can use a flatten
+  per plot and a string of them along each road. The ground is the same, to the bit, as before for the same edits.
+- Adding edits one at a time is cheap (a `batch` of 5,000 `edit_terrain` calls), loading a scene with 10,000 edits
+  takes milliseconds, and `undo_terrain` works as before.
+- Cirque lakes and volcanoes have their own places in the GPU buffer and are no longer limited by the number of
+  edits. See docs/TERRAIN_EDITS.md.
 
 ### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
 - Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player

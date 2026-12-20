@@ -41,7 +41,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Building things
 - **Terrain edits:** `edit_terrain {kind: "flatten", x, z, radius, height?, falloff?}` flattens and clears
   vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only.
-  `undo_terrain` removes the most recent edit. At most 128 edits.
+  `undo_terrain` removes the most recent edit. Up to 65,536 edits: queries only visit the edits near
+  a point, so a town can use one per plot and a string of them along each road.
 - **Entities:** `spawn_entity {mesh, position, rotation, scale, color, emissive, snap_to_ground, script, tags, data, name, collider}`.
   `mesh` is `cube`, `sphere`, `cylinder`, `cone`, `plane`, `tree:<species>` (24 species, see `describe_engine`),
   or a path to a `.gltf`/`.glb` file relative to the engine's working directory. With `snap_to_ground: true`,
