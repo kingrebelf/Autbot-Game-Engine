@@ -17,6 +17,73 @@ Every picture in this repository was rendered by the engine itself and can be re
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
 version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS).
 
+## Autbot Studio: the editor inside the game
+
+Press **F1** (or run `autbot studio`) and the game window becomes a visual editor over the live world: a scene tree,
+an inspector for every entity field, move/rotate/scale gizmos with snapping, click and box selection, an asset
+browser you drag models from, a terrain brush, time and weather sliders, undo history, the world validator,
+play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
+the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
+
+![Autbot Studio, real screenshot: a table selected with the move gizmo, the scene tree, the inspector, the top view and the asset browser](docs/images/studio_real_select.jpg)
+
+| The Validation tab flags the floating cube | Dragging the move gizmo (the cup is a child and follows) |
+| --- | --- |
+| ![Validation tab: "floater (3) floats 2.68 m above the terrain"](docs/images/studio_real_validation.jpg) | ![The table mid-drag along X with its gizmo arrow highlighted](docs/images/studio_real_gizmo_drag.jpg) |
+
+*Real captures of the engine window (1920x1080, RTX 4090, Windows 11, main at 3acd6ec): 40-45 fps with the Studio
+open on the default planet, High preset. The world was built over the agent API: a table, a cup placed on it with
+`place_on_surface`, a cube left floating 2 m up, `clear_area` and `edit_terrain flatten` to level the spot.*
+
+### Undo, transactions and workspaces for many agents
+
+Every change to the world, by an agent, the editor or the player, goes into a change journal: who made it, in
+which workspace and transaction, and each thing before and after. `undo` / `redo` (Ctrl+Z / Ctrl+Y) take back a
+call, a whole `batch` or a whole transaction; `rollback_changes` reverts one agent's work and keeps everyone
+else's, listing conflicts; workspaces let an agent claim an area so others' edits there are refused. Every tool
+accepts `_agent` and `_workspace`. Guide: [docs/EDITING.md](docs/EDITING.md).
+
+### Hierarchy, prefabs and hot reload
+
+Entities form a parent and child hierarchy (children follow their parent however it moves). `select`,
+`transform_entities` (what a gizmo does: move, rotate, scale about a pivot, with snapping) and `duplicate_entities`
+work on the shared selection. `create_prefab` saves a group as `prefabs/<name>.json`, `spawn_prefab` places copies
+and `update_prefab` pushes edits to every copy while keeping each copy's own changes. Models, scripts and prefabs
+reload when their files change, without a restart. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
+
+![One street-lamp prefab placed five times with different turns and sizes](docs/images/scene_editing_prefabs.jpg)
+
+### Physically correct placement and the world validator
+
+Objects rest where they physically can. `place_on_surface {mesh: "models/cup.glb", near: [x, y, z]}` puts a cup on
+the table top under the point, a chair on the floor turned to face open space, a hanging lamp under the ceiling, a
+car with all four tyres on the slope. `validate_world` checks a whole world (16,000 entities in well under a second)
+for floating, buried, intersecting and unsupported objects, the wrong kind of support, blocked clearances,
+unreachable doors, buildings without foundations and lights hanging from nothing; `fix_world` repairs what it can.
+Rules are data (`rules/placement.json`). `capture_build` and `compare_builds` catch visual and frame-time
+regressions between builds. See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
+
+![Placement rules and the world validator](docs/images/placement_validator.png)
+
+### Asset Manager
+
+Point the engine at your asset library (local folders, mapped drives or `\\server\share` paths) and it indexes
+every model, texture, material, animation and sound in the background: triangles, bounds and units, skeletons and
+clips, texture resolution and PBR role, audio length, tags and licence. Search it in plain words, offline:
+
+    autbot call asset_roots '{"add": "Z:/Asset Library"}'
+    autbot call index_assets '{}'
+    autbot call search_assets '{"query": "weathered American convenience stores, refrigerated displays and period vehicles"}'
+
+Synonyms and era words are understood (shop = store, cooler = fridge, car = sedan; weathered, 1950s, retro), a
+list split by commas comes back in groups that share their style words, and every result says why it matched.
+`import_asset` then copies or converts the pick (OBJ, and FBX/USD/.blend through Blender) into the project in
+metres with +Y up, with levels of detail, a collision hull and a thumbnail, ready for `spawn_entity`. Also
+`find_duplicates`, `check_skeleton` (Mixamo, UE5/Quaternius, Rigify retargeting) and `asset_license`.
+See [docs/ASSETS.md](docs/ASSETS.md).
+
+![Thumbnails drawn by the Asset Manager: the example cottage, and a rock with its generated LODs](docs/images/asset_manager.png)
+
 ## Play it in 60 seconds
 
 | System | You need | Launcher |
@@ -84,11 +151,13 @@ under two minutes of flying with `Shift` held.
 | F | fly on / off |
 | N | noclip on / off (fly through everything) |
 | Esc | menu and settings; Esc again resumes |
-| F1 or H | controls screen |
+| F1 | Autbot Studio, the visual editor ([docs/STUDIO.md](docs/STUDIO.md)) |
+| H | controls screen |
 | F2 | screenshot |
 | F3 | HUD on / off |
 | F11 | fullscreen on / off |
 | ` or T | console; Enter runs a command, Esc closes it |
+| Ctrl+Z / Ctrl+Y | undo / redo the last change to the world (also Ctrl+Shift+Z) |
 
 More in [docs/PLAYING.md](docs/PLAYING.md).
 
@@ -116,6 +185,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | --- | --- |
 | install, start and look around | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) |
 | know every control and console command | [docs/PLAYING.md](docs/PLAYING.md) |
+| edit the world visually (Autbot Studio, F1) | [docs/STUDIO.md](docs/STUDIO.md) |
 | rebind keys, use a gamepad, add game actions | [docs/INPUT.md](docs/INPUT.md) |
 | change the volume; play, place, mix and record sounds; dialogue, music, engines, rooms | [docs/AUDIO.md](docs/AUDIO.md) |
 | turn your world into a game you can ship | [docs/GAMES.md](docs/GAMES.md) |
@@ -127,12 +197,19 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
+| undo, redo, transactions, and several agents editing one world | [docs/EDITING.md](docs/EDITING.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
 | build cities of districts, give them residents with jobs, homes, routines and reactions, and city events | [docs/ARCHITECT.md](docs/ARCHITECT.md), [docs/POPULATION.md](docs/POPULATION.md) |
+| edit scenes: parent and child, selection, gizmo transforms, prefabs, hot reload | [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
+| place objects where they physically belong and check a world for floating, buried or blocked things | [docs/PLACEMENT.md](docs/PLACEMENT.md) |
+| capture builds and catch visual and performance regressions | [docs/BUILDS.md](docs/BUILDS.md) |
+
+| index, search and import your asset library (LODs, collision, thumbnails, licences) | [docs/ASSETS.md](docs/ASSETS.md) |
+
 | make cutscenes with cameras, dialogue, subtitles, lip sync and directed voices | [docs/CINEMATICS.md](docs/CINEMATICS.md) |
 | change quality and world settings | [docs/SETTINGS.md](docs/SETTINGS.md) |
 | understand how it works | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/RENDERING.md](docs/RENDERING.md), [docs/VEGETATION.md](docs/VEGETATION.md) |
@@ -153,9 +230,13 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 181 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 226 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, run play-tests, save and load scenes.
+- **An editor's toolkit, for people and agents alike.** Entities form a hierarchy (children follow their parent
+  wherever it moves), share one selection, are moved, turned and scaled like a gizmo (pivots, local space,
+  snapping), duplicated with their children and saved as prefabs that update their instances. Models, scripts and
+  prefabs reload when their files change. See [docs/SCENE_EDITING.md](docs/SCENE_EDITING.md).
 
 | System | Technique |
 | --- | --- |
@@ -168,6 +249,10 @@ Two things set it apart:
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading, soft cascaded shadows, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts. |
 | Image | Temporal anti-aliasing, bloom, automatic exposure, AgX tone mapping. |
+| Placement and validation | A rule table says how each kind of object rests (cups on surfaces, chairs on floors with seat room, lights under ceilings, cars on four tyres, buildings on foundations with reachable doors); `place_on_surface` finds the resting pose and `validate_world` / `fix_world` find and repair floating, buried, intersecting and blocked things over a spatial grid. |
+| Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
+| Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
+
 | Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
 
 ![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
@@ -221,6 +306,7 @@ Press `` ` `` or `T`, type a command, press Enter. `help` lists them all.
     seed <n>                        generate a different world
     spawn <mesh> [x y z]            place an object; delete <id>; entities
     flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain
+    undo [n] | redo [n] | history   take back or redo changes to the world (Ctrl+Z / Ctrl+Y)
     census [r]                      count the vegetation around you
     script <rhai code>              run a line of script
     save <file.json> | load <file.json>
@@ -331,12 +417,17 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/architect/      towns, cities of districts, roads, buildings and interiors by rule; building distance tiers
     src/population/     residents: generation, daily life, perception and reactions, city events
     src/nav/            pathfinding, NPC agents and avoidance
+    src/assets/         Asset Manager: library index, search, duplicates, import, LODs, collision, thumbnails
+
     src/audio.rs        sound: the world heard, 3D voices, dialogue, music and engine tools (audio_*.rs: mixer, spatial, reverb, music, engines, footsteps)
     src/script.rs       Rhai scripting API
+    src/sceneedit/      scene editing: hierarchy, selection, transforms, prefabs, hot reload
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
+    src/editor/         change journal: undo/redo, transactions, rollback, workspaces
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
+    src/studio/         Autbot Studio, the visual editor (egui panels, picking, gizmos)
     src/splash.rs       the "Made with Autbot" splash screen and window icon
     assets/branding/    Autbot logo, splash screen and icons (see BRANDING.md)
     shaders/            WGSL shaders, embedded at build time
@@ -346,6 +437,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     docs/               documentation and docs/images
 
 ## Not in this build
+
+So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
+models, more than one simulated star system at a time, caves or overhangs, and verified
 
 So nobody has to look for them: multiplayer, physics for anything but the player, textures on imported
 models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified

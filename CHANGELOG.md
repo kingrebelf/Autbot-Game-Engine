@@ -111,6 +111,80 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   foot.
 - New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
 
+### Undo, transactions and multi-agent workspaces (Autbot Studio editor core)
+- Every change to the world is recorded in a change journal, whoever makes it (an agent, the editor or the player
+  at the console): the tool, its author (`_agent`, accepted by every tool), its workspace (`_workspace`), its
+  transaction and each changed thing before and after (entities by id, terrain edits, global scripts, settings,
+  and the star system and felled trees for the tools that change them). `history` lists it; the event `changed`
+  reports each new change.
+- `undo` / `redo`, also Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) in the game window and `undo` / `redo` / `history` at
+  the console. A batch is one step; deleted entities come back with their ids; a loaded scene can be undone.
+- Transactions: `begin_transaction`, `commit_transaction` (undoes as one step), `abort_transaction`.
+- `rollback_changes {author | workspace | transaction | since_seq}` reverts just those changes and keeps
+  everyone else's; conflicts with later edits by others are listed (`partial`, `force`).
+- Workspaces: `workspace_create`, `workspace_claim`, `workspace_release`, `workspace_list`, `workspace_merge`. A
+  claimed region refuses edits by other authors. `journal_config` sets the limits (500 changes, 256 MB).
+  Guide: [docs/EDITING.md](docs/EDITING.md).
+
+### Scene editing: hierarchy, selection, prefabs, hot reload
+- Entities can have a parent (`set_parent`); children follow wherever the parent moves, whether a tool, a script
+  or physics moves it. `hierarchy` shows the tree compactly even for 16,000 entities. Deleting a parent hands its
+  children to the grandparent, or deletes them with `children: "delete"`.
+- A selection shared by the Studio UI and agents (`select`, `get_selection`, event `selection_changed`), and
+  `transform_entities`: move, turn and scale like a gizmo, around the centre, each origin or a point, in world or
+  local space, with snapping. `duplicate_entities` copies with children.
+- Prefabs: `create_prefab` saves entities to `prefabs/<name>.json`, `spawn_prefab` places them (turned, scaled,
+  on the ground), `list_prefabs`, and `update_prefab` pushes changes to every instance while keeping what an
+  instance changed itself.
+- Hot reload: glTF models (and their textures), `.rhai` script files, prefab files and a watched scene reload when
+  they change on disk, without a restart (`hot_reload`, event `hot_reloaded`). See docs/SCENE_EDITING.md.
+
+### Physically correct placement and a world validator
+- `place_on_surface` puts an object where it physically belongs, by a rule for its kind: a cup on the table top under
+  the point, a chair on the floor turned to face open space, a vending machine with 1 m free in front, a hanging
+  lamp under the ceiling, a telephone flat on a wall, a car with all four tyres on the ground and its body fitted to
+  the slope. It can spawn and place in one call and reports what holds the object up.
+- The rules are data (`rules/placement.json`, `placement_rules`): supports (floor, horizontal surface, wall,
+  ceiling, terrain, pavement, wheels), clearances, tilt and sink limits, chosen by name, mesh, tags or
+  `data.placement`. `entity_bounds` gives world boxes from primitive and glTF / building-kit mesh bounds.
+- `validate_world` finds floating, buried and intersecting objects, unsupported ones (centre of mass off the
+  support), the wrong kind of support, tilted upright things, blocked clearances, unreachable doors, buildings and
+  walls without foundations, things under water, broken transforms and lights hanging from nothing, including in
+  architect towns. 16,000 entities take well under a second. `fix_world` drops, lifts, nudges apart, turns, adds
+  plinths and lists what it could not fix. See [docs/PLACEMENT.md](docs/PLACEMENT.md).
+
+### Build captures and regression checks
+- `capture_build` renders fixed views of the scene and profiles them into `builds/<label>/` with the git commit,
+  settings and entity counts; `compare_builds` reports per-view SSIM, RMSE, changed pixels, a diff heatmap and
+  frame-time changes and flags regressions; `list_builds`. See [docs/BUILDS.md](docs/BUILDS.md).
+
+### Asset Manager: index, search and import your asset library
+- `asset_roots` adds library folders, including mapped drives and `\\server\share` paths (allowed only inside roots
+  you configure). `index_assets` indexes them in a background thread, incrementally (size and modified time), with
+  content hashes, mesh statistics (triangles, bounds, detected units and up axis, bones, clips), texture resolution
+  and PBR role, WAV duration, tags and licences. 100,000 assets load in about 0.2 s.
+- `search_assets` searches by meaning offline: stemming, a concept table of synonyms, era, condition and region
+  words, BM25 ranking, grouped results for comma-separated shopping lists, `why` for every hit, `like` for similar
+  assets and filters (triangles, skeleton, licence, size). Optional embeddings from an OpenAI-compatible endpoint
+  such as llama-server.
+- `import_asset` copies glTF/GLB, converts OBJ, and converts FBX, USD and .blend through Blender when installed;
+  fixes centimetres and Z-up, describes materials neutrally, can compress textures to BC7/BC5 DDS with mipmaps,
+  and writes an `.asset.json` sidecar. `generate_lods` (meshoptimizer), `generate_collision` (box, convex hull,
+  V-HACD decomposition, trimesh), `asset_thumbnail` (software-rendered PNG), `find_duplicates`, `check_skeleton`
+  (Mixamo, UE5/Quaternius, Rigify) and `asset_license` complete it. See docs/ASSETS.md.
+- New dependencies: `meshopt` (meshoptimizer), `xxhash-rust`; `image_dds` gains its `encode` feature.
+
+### Autbot Studio, the visual editor
+- F1 in the game window (or `autbot studio`, `--studio`, the console command `studio`) opens Autbot Studio over the
+  live world: a scene tree with search and drag to re-parent, an inspector for every entity field (with the Rhai
+  script linted as you type), move/rotate/scale gizmos with world/local axes and snapping, click and box selection,
+  an asset browser to drag models into the view, a terrain brush, time and weather sliders, console, history and
+  validation tabs, play-in-editor, a physics preview that puts things back, collider and bounds overlays, and a
+  top-down second view. Every edit is an ordinary tool call, so it is journaled like an agent's.
+- New agent tools `studio` and `studio_state` open, drive and read the editor (131 tools).
+- The controls screen moved to H only; F1 now opens the editor.
+- Panels are drawn with egui 0.38 (`egui`, `egui-wgpu`, `egui-winit`). See docs/STUDIO.md.
+
 ### Moonlit nights and distance haze
 - Nights are readable: the night sky lights the land a little blue, moonlight is three times stronger and the
   exposure no longer drops so far after dark. Distant moonlit land reads as dim blue-green; the shade under a nearby
