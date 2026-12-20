@@ -2,19 +2,29 @@
 //!
 //! A model is loaded once: its vertices in bind space, the bones that move them (a skin's joints, or
 //! for parts without a skin the node they hang from) and its clips. Each animated entity gets its own
-//! copy of the vertices on the GPU, which is skinned on the CPU every frame it is drawn. Changing
-//! clip blends from the old pose over a quarter of a second.
+//! copy of the vertices in the entity vertex buffer. Every frame it needs a new pose, the CPU works out the
+//! pose and its bone palette (world * inverse bind per bone) and a compute shader skins the vertices on the GPU
+//! (src/skin.rs); [`Model::skin`] is the same on the CPU, used as the fallback and as the reference in tests.
+//! Changing clip blends from the old pose over a quarter of a second.
+//!
+//! The seam for pose generation: [`Anims::pose`] gives an entity's local pose (`&[Trs]`, one per node) and
+//! [`upload_pose`] skins whatever pose it is handed. [`due`] says whether an entity needs a pose this frame
+//! (animation level of detail), so pose work can be skipped for entities far away or out of view.
 
 use crate::treegen::{pack_snorm, Mesh, Vertex, MAT_SOLID};
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Seconds a change of clip takes to blend.
 pub const BLEND: f32 = 0.25;
-/// Most vertices all animated entities may have together (CPU skinning every frame).
-pub const MAX_ANIMATED_VERTICES: usize = 400_000;
+/// Most vertices one animated model may have. How many all animated entities may have together is the setting
+/// `animated_vertex_budget`.
+pub const MAX_MODEL_VERTICES: usize = 1_000_000;
+/// Within this distance (metres) an animated entity gets a new pose every frame, seen or not (its shadow, a camera
+/// that turns).
+pub const NEAR_ALWAYS: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trs {
@@ -24,7 +34,7 @@ pub struct Trs {
 }
 
 impl Trs {
-    fn mat(&self) -> Mat4 {
+    pub fn mat(&self) -> Mat4 {
         Mat4::from_scale_rotation_translation(self.s, self.r, self.t)
     }
     fn lerp(&self, o: &Trs, w: f32) -> Trs {
@@ -73,6 +83,8 @@ pub struct Model {
     order: Vec<usize>,
     rest_pose: Vec<Trs>,
     pub clips: Vec<Clip>,
+    /// farthest a rest-pose vertex is from the origin (culling of animated entities)
+    pub reach: f32,
 }
 
 impl Channel {
@@ -132,17 +144,34 @@ impl Model {
         a.iter().zip(b).map(|(x, y)| x.lerp(y, w)).collect()
     }
 
-    /// The vertices moved by a pose.
-    pub fn skin(&self, pose: &[Trs], out: &mut Vec<Vertex>) {
-        let mut world = vec![Mat4::IDENTITY; pose.len()];
+    /// Bones in the palette ([`Model::palette`]).
+    pub fn bone_count(&self) -> usize {
+        self.bones.len()
+    }
+
+    /// The bone palette of a pose: for every bone, its node's world matrix times its inverse bind matrix.
+    pub fn palette(&self, pose: &[Trs], out: &mut Vec<Mat4>) {
+        let mut world = vec![Mat4::IDENTITY; self.parents.len()];
         for &n in &self.order {
-            let local = pose[n].mat();
+            let local = pose.get(n).unwrap_or(&self.rest_pose[n]).mat();
             world[n] = match self.parents[n] {
                 Some(p) => world[p] * local,
                 None => local,
             };
         }
-        let mats: Vec<Mat4> = self.bones.iter().map(|(n, ib)| world[*n] * *ib).collect();
+        out.clear();
+        out.extend(self.bones.iter().map(|(n, ib)| world[*n] * *ib));
+    }
+
+    /// The vertices moved by a pose (on the CPU).
+    pub fn skin(&self, pose: &[Trs], out: &mut Vec<Vertex>) {
+        let mut mats = vec![];
+        self.palette(pose, &mut mats);
+        self.skin_palette(&mats, out);
+    }
+
+    /// The vertices moved by a bone palette, on the CPU: the reference for shaders/skin.wgsl.
+    pub fn skin_palette(&self, mats: &[Mat4], out: &mut Vec<Vertex>) {
         out.clear();
         out.extend_from_slice(&self.rest.vertices);
         for (v, inf) in out.iter_mut().zip(&self.influences) {
@@ -153,15 +182,28 @@ impl Model {
                 }
             }
             let p = m.transform_point3(Vec3::from(v.pos));
-            let n0 = unpack_snorm(v.normal);
-            let n = m.transform_vector3(n0).normalize_or(Vec3::Y);
+            let n = skin_normal(&m, unpack_snorm(v.normal));
             v.pos = p.to_array();
             v.normal = pack_snorm(n) | (v.normal & 0xff00_0000);
         }
     }
+
+    /// The bind-space vertices and influences as the skinning shader reads them.
+    pub fn gpu_source(&self) -> Vec<crate::skin::SrcVert> {
+        self.rest.vertices.iter().zip(&self.influences).map(|(v, inf)| crate::skin::SrcVert::new(v.pos, v.normal, inf.bones, inf.weights)).collect()
+    }
 }
 
-fn unpack_snorm(n: u32) -> Vec3 {
+/// A normal moved by a (blended) bone matrix: by its inverse transpose, which is the cofactor matrix up to scale
+/// and the sign of the determinant, so non-uniform scale keeps normals perpendicular to the surface.
+pub fn skin_normal(m: &Mat4, n: Vec3) -> Vec3 {
+    let (c0, c1, c2) = (m.x_axis.truncate(), m.y_axis.truncate(), m.z_axis.truncate());
+    let cof = Mat3::from_cols(c1.cross(c2), c2.cross(c0), c0.cross(c1));
+    let sign = if c0.dot(c1.cross(c2)) < 0.0 { -1.0 } else { 1.0 };
+    (cof * n * sign).normalize_or(Vec3::Y)
+}
+
+pub fn unpack_snorm(n: u32) -> Vec3 {
     let f = |x: u32| ((x & 0xff) as u8 as i8) as f32 / 127.0;
     Vec3::new(f(n), f(n >> 8), f(n >> 16))
 }
@@ -242,8 +284,8 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
             if indices.iter().any(|i| *i >= count) || !indices.len().is_multiple_of(3) {
                 continue;
             }
-            if rest.vertices.len() + positions.len() > MAX_ANIMATED_VERTICES {
-                anyhow::bail!("an animated model may have at most {MAX_ANIMATED_VERTICES} vertices");
+            if rest.vertices.len() + positions.len() > MAX_MODEL_VERTICES {
+                anyhow::bail!("an animated model may have at most {MAX_MODEL_VERTICES} vertices");
             }
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let cols = crate::scene::vertex_colors(&prim, &buffers, &images, positions.len());
@@ -313,7 +355,8 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
         let name = a.name().map(|s| s.to_string()).filter(|s| !s.is_empty()).unwrap_or(format!("clip{ai}"));
         clips.push(Clip { name, duration, channels });
     }
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips })
+    let reach = rest.vertices.iter().map(|v| Vec3::from(v.pos).length()).fold(0.0, f32::max);
+    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach })
 }
 
 /// One animated entity.
@@ -325,6 +368,8 @@ pub struct Inst {
     /// the pose being blended away from, and how much of the blend is left (1 -> 0)
     from: Option<(Option<usize>, f32, f32)>,
     finished: bool,
+    /// the rest pose has been uploaded and nothing plays: no new pose is needed
+    rested: bool,
 }
 
 /// Every animated entity and the models they use.
@@ -335,6 +380,13 @@ pub struct Anims {
     /// GPU vertex ranges of removed entities, kept for the next entity of the same model
     free: HashMap<String, Vec<crate::renderer::MeshRange>>,
     scratch: Vec<Vertex>,
+    palette: Vec<Mat4>,
+    /// animation ticks so far (spreads the entities updated at a lower rate over frames)
+    pub frame: u64,
+    /// entities given a new pose by the last tick
+    pub posed: usize,
+    /// vertices of all animated entities
+    pub total_vertices: usize,
 }
 
 impl Anims {
@@ -351,7 +403,7 @@ impl Anims {
     }
 
     pub fn add(&mut self, id: u32, mesh: &str, range: crate::renderer::MeshRange) {
-        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false });
+        self.inst.insert(id, Inst { mesh: mesh.to_string(), range, clip: None, time: 0.0, from: None, finished: false, rested: false });
     }
 
     /// Follow entity mesh ranges that moved when the renderer closed gaps in its buffer.
@@ -382,6 +434,7 @@ impl Anims {
         let Some(i) = self.inst.get_mut(&id) else { return false };
         let want = model.clip(clip);
         if want != i.clip {
+            i.rested = false;
             i.from = Some((i.clip, i.time, 1.0));
             i.clip = want;
             i.time = 0.0;
@@ -409,16 +462,21 @@ impl Anims {
         false
     }
 
-    /// Skin one entity's vertices for its current pose.
-    pub fn skin(&mut self, id: u32, model: &Model) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
+    /// An entity's local pose now (one transform per node of the model): its clip, blended from the old one.
+    pub fn pose(&self, id: u32, model: &Model) -> Option<Vec<Trs>> {
         let i = self.inst.get(&id)?;
         let pose = model.pose(i.clip, i.time);
-        let pose = match i.from {
+        Some(match i.from {
             Some((c, t, w)) => Model::blend(&pose, &model.pose(c, t), w.clamp(0.0, 1.0)),
             None => pose,
-        };
+        })
+    }
+
+    /// Skin one entity's vertices for its current pose on the CPU.
+    pub fn skin(&mut self, id: u32, model: &Model) -> Option<(crate::renderer::MeshRange, &[Vertex])> {
+        let pose = self.pose(id, model)?;
         model.skin(&pose, &mut self.scratch);
-        Some((i.range, &self.scratch))
+        Some((self.inst.get(&id)?.range, &self.scratch))
     }
 
     pub fn state(&self, id: u32, model: &Model) -> Value {
@@ -442,7 +500,51 @@ fn is_model(mesh: &str) -> bool {
     ends(b".gltf") || ends(b".glb")
 }
 
-/// Every frame: advance the clips of animated entities and upload their skinned vertices.
+/// How often an animated entity gets a new pose (animation level of detail), from what the last rendered frame
+/// saw of it (`seen`: inside the main view, distance in metres; None: not drawn yet). Every frame within
+/// `lod_distance` (and within [`NEAR_ALWAYS`] even out of view), then every 2nd, 4th and 8th frame at 2 and 4 times
+/// that distance and beyond, and every 16th frame out of view. `lod_distance` 0 poses everything every frame.
+pub fn lod_every(seen: Option<(bool, f32)>, lod_distance: f32) -> u64 {
+    match seen {
+        _ if lod_distance <= 0.0 => 1,
+        None => 1,
+        Some((_, d)) if d < NEAR_ALWAYS => 1,
+        Some((false, _)) => 16,
+        Some((true, d)) if d < lod_distance => 1,
+        Some((true, d)) if d < lod_distance * 2.0 => 2,
+        Some((true, d)) if d < lod_distance * 4.0 => 4,
+        _ => 8,
+    }
+}
+
+/// Whether entity `id` gets a new pose this frame (deterministic: the frame counter and what was last seen;
+/// entities on the same rate are spread over the frames by id).
+pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
+    let Some(i) = e.anims.inst.get(&id) else { return false };
+    if i.rested {
+        return false;
+    }
+    let every = lod_every(e.renderer.skin.seen.get(&i.range.base_vertex).copied(), e.settings.anim_lod_distance);
+    (e.anims.frame + id as u64).is_multiple_of(every)
+}
+
+/// Skin entity `id` in a pose (local transforms, one per node of its model, as from [`Anims::pose`]): on the GPU,
+/// only its bone palette is uploaded; on the CPU fallback, its skinned vertices.
+pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs]) {
+    let Some(i) = e.anims.inst.get_mut(&id) else { return };
+    i.rested = i.clip.is_none() && i.from.is_none();
+    let range = i.range;
+    if e.renderer.skin.has(id) {
+        model.palette(pose, &mut e.anims.palette);
+        e.renderer.skin.set_palette(id, &e.anims.palette);
+    } else {
+        model.skin(pose, &mut e.anims.scratch);
+        e.renderer.write_entity_vertices(range, &e.anims.scratch);
+    }
+    e.anims.posed += 1;
+}
+
+/// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let list: Vec<(u32, String, String, f32, bool)> = e
         .scripts
@@ -454,10 +556,23 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once))
         .collect();
     // entities that went away, or changed model, give their vertices back
-    let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| !list.iter().any(|l| l.0 == **id && l.1 == i.mesh)).map(|(id, _)| *id).collect();
+    let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
+    let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| ids.get(*id) != Some(&i.mesh.as_str())).map(|(id, _)| *id).collect();
     for id in gone {
         e.anims.remove(id);
+        e.renderer.skin.unregister(id);
     }
+    // GPU skinning, unless it is turned off or the entity vertex buffer is too big to bind
+    let gpu = e.settings.gpu_skinning && e.renderer.gpu_skinning_ok();
+    if !gpu && e.renderer.skin.len() > 0 {
+        e.renderer.skin.clear();
+        for i in e.anims.inst.values_mut() {
+            i.rested = false;
+        }
+    }
+    e.anims.frame += 1;
+    e.anims.posed = 0;
+    let budget = e.settings.animated_vertex_budget as usize;
     let mut finished = vec![];
     for (id, mesh, clip, speed, once) in list {
         if !e.anims.models.contains_key(&mesh)
@@ -475,7 +590,10 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             }
         };
         if !e.anims.inst.contains_key(&id) {
-            if e.anims.vertices() + model.rest.vertices.len() > MAX_ANIMATED_VERTICES {
+            if e.anims.vertices() + model.rest.vertices.len() > budget {
+                if first {
+                    e.console.print(format!("animated entities would pass animated_vertex_budget ({budget} vertices): {mesh} is not animated"));
+                }
                 continue;
             }
             let range = match e.anims.take_free(&mesh) {
@@ -484,16 +602,26 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
             };
             e.anims.add(id, &mesh, range);
         }
+        if gpu && !e.renderer.skin.has(id) {
+            let range = e.anims.inst[&id].range;
+            e.renderer.skin.register(id, &mesh, model.bone_count() as u32, || model.gpu_source(), range);
+            e.anims.inst.get_mut(&id).unwrap().rested = false;
+        }
         if !clip.is_empty() && model.clip(&clip).is_none() && first {
             e.console.print(format!("{mesh} has no clip '{clip}' (list_animations)"));
         }
         if e.anims.advance(id, &model, &clip, speed, once, dt) {
             finished.push(json!({"id": id, "clip": clip}));
         }
-        if let Some((range, verts)) = e.anims.skin(id, &model) {
-            e.renderer.write_entity_vertices(range, verts);
-        }
+        if due(e, id)
+            && let Some(pose) = e.anims.pose(id, &model) {
+                upload_pose(e, id, &model, &pose);
+            }
     }
+    // which ranges the renderer should watch for the level of detail
+    let watch: std::collections::HashMap<i32, f32> = e.anims.inst.values().filter_map(|i| Some((i.range.base_vertex, e.anims.models.get(&i.mesh)?.as_ref().ok()?.reach))).collect();
+    e.renderer.skin.watch = watch;
+    e.anims.total_vertices = e.anims.vertices();
     for f in finished {
         e.agent.emit(e.time, "animation_finished", f);
     }
@@ -678,5 +806,260 @@ pub mod tests {
         // removed ranges are reused
         a.remove(1);
         assert!(a.take_free("bar").is_some() && a.take_free("bar").is_none());
+    }
+
+    /// A made-up model: a chain of `bones` nodes (each a child of the last, moved and turned a little), `n`
+    /// vertices scattered round them with four random weights each and random normals, and a pose with turns,
+    /// moves and non-uniform scales. Deterministic from `seed`.
+    pub fn random_model(n: usize, bones: usize, seed: u64) -> (Model, Vec<Trs>) {
+        let mut st = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let mut rnd = move || {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((st >> 33) as f32) / (1u64 << 31) as f32
+        };
+        let parents: Vec<Option<usize>> = (0..bones).map(|i| if i == 0 { None } else { Some(i - 1) }).collect();
+        let rest_pose: Vec<Trs> = (0..bones).map(|i| Trs { t: Vec3::new(0.0, if i == 0 { 0.0 } else { 0.3 }, 0.0), r: Quat::IDENTITY, s: Vec3::ONE }).collect();
+        let mut world = vec![Mat4::IDENTITY; bones];
+        for i in 0..bones {
+            world[i] = parents[i].map_or(Mat4::IDENTITY, |p| world[p]) * rest_pose[i].mat();
+        }
+        let bone_list: Vec<(usize, Mat4)> = (0..bones).map(|i| (i, world[i].inverse())).collect();
+        let mut rest = Mesh::default();
+        let mut influences = vec![];
+        for _ in 0..n {
+            let p = Vec3::new(rnd() - 0.5, rnd() * 0.3 * bones as f32, rnd() - 0.5);
+            let nn = Vec3::new(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize_or(Vec3::Y);
+            rest.vert(p, nn, Vec3::new(rnd(), rnd(), rnd()), 0.3, [rnd(), rnd()], MAT_SOLID, 0.7);
+            let mut w = [rnd(), rnd(), rnd() * 0.5, if rnd() < 0.5 { 0.0 } else { rnd() * 0.2 }];
+            let t: f32 = w.iter().sum();
+            w.iter_mut().for_each(|x| *x /= t);
+            let b = [0, 1, 2, 3].map(|_| ((rnd() * bones as f32) as usize).min(bones - 1) as u16);
+            influences.push(Influence { bones: b, weights: w });
+        }
+        for k in 0..n as u32 / 3 {
+            rest.tri(k * 3, k * 3 + 1, k * 3 + 2);
+        }
+        let reach = rest.vertices.iter().map(|v| Vec3::from(v.pos).length()).fold(0.0, f32::max);
+        let order: Vec<usize> = (0..bones).collect();
+        let pose: Vec<Trs> = (0..bones)
+            .map(|i| Trs {
+                t: rest_pose[i].t + Vec3::new(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5) * 0.1,
+                r: Quat::from_euler(glam::EulerRot::XYZ, rnd() - 0.5, rnd() - 0.5, rnd() - 0.5),
+                s: Vec3::new(0.8 + rnd() * 0.4, 0.8 + rnd() * 0.4, 0.8 + rnd() * 0.4),
+            })
+            .collect();
+        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach }, pose)
+    }
+
+    #[test]
+    fn palettes_are_world_times_inverse_bind() {
+        let dir = std::env::temp_dir().join(format!("autbot_anim3_{}", std::process::id()));
+        let m = load(&write_bar(&dir)).unwrap();
+        // two joints and the mesh node's own bone (for vertices without weights)
+        assert_eq!(m.bone_count(), 3);
+        let mut pal = vec![];
+        // at rest every bone's palette matrix is the identity: vertices stay where they were bound
+        m.palette(&m.pose(None, 0.0), &mut pal);
+        for x in &pal {
+            assert!(x.abs_diff_eq(Mat4::IDENTITY, 1e-5), "{x:?}");
+        }
+        // bent: the upper bone turns 90 degrees about Z round the joint at y = 1
+        m.palette(&m.pose(Some(0), 1.0), &mut pal);
+        let upper = pal.iter().find(|x| !x.abs_diff_eq(Mat4::IDENTITY, 1e-5)).expect("a moved bone");
+        let want = Mat4::from_translation(Vec3::Y) * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(-Vec3::Y);
+        assert!(upper.abs_diff_eq(want, 1e-5), "{upper:?}");
+        assert!(upper.transform_point3(Vec3::new(0.0, 2.0, 0.0)).abs_diff_eq(Vec3::new(-1.0, 1.0, 0.0), 1e-5));
+        // a short pose (fewer transforms than nodes) uses the rest pose for the others
+        m.palette(&[], &mut pal);
+        assert_eq!(pal.len(), 3);
+        // the made-up chain: each palette matrix is the product down the chain times the inverse bind
+        let (rm, pose) = random_model(10, 5, 7);
+        rm.palette(&pose, &mut pal);
+        let mut w = Mat4::IDENTITY;
+        for (i, x) in pal.iter().enumerate() {
+            w *= pose[i].mat();
+            assert!(x.abs_diff_eq(w * rm.bones[i].1, 1e-4), "bone {i}");
+        }
+    }
+
+    #[test]
+    fn cpu_skinning_keeps_vertex_fields_and_turns_normals_properly() {
+        let (m, pose) = random_model(200, 6, 3);
+        let mut out = vec![];
+        m.skin(&pose, &mut out);
+        for (a, b) in out.iter().zip(&m.rest.vertices) {
+            assert_eq!((a.color, a.uv, a.flags, a.normal >> 24), (b.color, b.uv, b.flags, b.normal >> 24));
+        }
+        // a non-uniform scale: a normal of the plane x = y stays perpendicular to it
+        let m2 = Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
+        let n = skin_normal(&m2, Vec3::new(1.0, -1.0, 0.0).normalize());
+        let tangent = m2.transform_vector3(Vec3::new(1.0, 1.0, 0.0));
+        assert!(n.dot(tangent).abs() < 1e-5 && (n.length() - 1.0).abs() < 1e-5, "{n:?}");
+        // a mirror keeps the normal facing outwards
+        let n = skin_normal(&Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)), Vec3::X);
+        assert!(n.abs_diff_eq(-Vec3::X, 1e-6), "{n:?}");
+    }
+
+    #[test]
+    fn gpu_source_packs_bones_and_weights() {
+        let v = crate::skin::SrcVert::new([1.0, 2.0, 3.0], 0xAB12_3456, [1, 2, 300, 65535], [0.5, 0.25, 0.25, 0.0]);
+        assert_eq!(v.bones, [1 | 2 << 16, 300 | 65535 << 16]);
+        assert_eq!(v.weights[0], 32768 | 16384 << 16);
+        assert_eq!(v.weights[1], 16384);
+        assert_eq!(v.normal, 0xAB12_3456);
+        assert_eq!(std::mem::size_of::<crate::skin::SrcVert>(), 32);
+        let (m, _) = random_model(50, 4, 1);
+        assert_eq!(m.gpu_source().len(), 50);
+    }
+
+    #[test]
+    fn far_and_unseen_entities_are_posed_less_often() {
+        assert_eq!(lod_every(None, 60.0), 1, "not drawn yet: every frame");
+        assert_eq!(lod_every(Some((false, 10.0)), 60.0), 1, "near: every frame even out of view");
+        assert_eq!(lod_every(Some((true, 59.0)), 60.0), 1);
+        assert_eq!(lod_every(Some((true, 61.0)), 60.0), 2);
+        assert_eq!(lod_every(Some((true, 200.0)), 60.0), 4);
+        assert_eq!(lod_every(Some((true, 500.0)), 60.0), 8);
+        assert_eq!(lod_every(Some((false, 500.0)), 60.0), 16);
+        assert_eq!(lod_every(Some((false, 500.0)), 0.0), 1, "0 turns it off");
+    }
+
+    /// The compute shader skins like the CPU: several models and instances in one dispatch, written into
+    /// ranges of a shared vertex buffer with other meshes around them. Needs a GPU (lavapipe will do):
+    /// VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test --release --bin autbot gpu_skinning_matches_cpu -- --ignored
+    #[test]
+    #[ignore]
+    fn gpu_skinning_matches_cpu() {
+        use wgpu::util::DeviceExt;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: None,
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+        let dir = std::env::temp_dir().join(format!("autbot_anim_gpu_{}", std::process::id()));
+        let bar = load(&write_bar(&dir)).unwrap();
+        let bar_pose = bar.pose(Some(0), 0.7);
+        let mut models: Vec<(String, Model, Vec<Trs>)> = vec![("bar".into(), bar, bar_pose)];
+        for (k, (n, b)) in [(1000usize, 20usize), (64, 3), (65, 40), (5000, 60)].into_iter().enumerate() {
+            let (m, p) = random_model(n, b, k as u64 + 11);
+            models.push((format!("random{k}"), m, p));
+        }
+        // a real character too, when one has been downloaded for testing
+        if let Ok(m) = load("/tmp/models/CesiumMan.glb") {
+            let p = m.pose(Some(0), 0.9);
+            models.push(("cesium".into(), m, p));
+        }
+        // the buffer: a filler mesh, then three instances of each model (each in its own pose) with filler between
+        let mut all: Vec<Vertex> = vec![];
+        let filler = |all: &mut Vec<Vertex>, n: usize| all.extend((0..n).map(|i| Vertex { pos: [i as f32, 0.0, 0.0], normal: 7, color: 9, uv: [0.5, 0.5], flags: 3 }));
+        filler(&mut all, 37);
+        let mut skinner = crate::skin::Skinner::new(&device);
+        let mut want: Vec<(usize, Vec<Vertex>)> = vec![];
+        let mut id = 1;
+        for (name, m, pose) in &models {
+            for copy in 0..3 {
+                let base = all.len();
+                all.extend_from_slice(&m.rest.vertices);
+                filler(&mut all, 5 + copy);
+                // each copy in a different pose: the pose blended towards rest
+                let p = Model::blend(pose, &m.pose(None, 0.0), copy as f32 * 0.3);
+                let mut pal = vec![];
+                m.palette(&p, &mut pal);
+                let range = crate::renderer::MeshRange { first_index: id * 1000, index_count: 0, base_vertex: base as i32 };
+                skinner.register(id, name, m.bone_count() as u32, || m.gpu_source(), range);
+                skinner.set_palette(id, &pal);
+                let mut out = vec![];
+                m.skin_palette(&pal, &mut out);
+                want.push((base, out));
+                id += 1;
+            }
+        }
+        let expect_all = all.clone();
+        let vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&all), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC });
+        let read = |vbuf: &wgpu::Buffer| -> Vec<Vertex> {
+            let rb = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: vbuf.size(), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+            let mut enc = device.create_command_encoder(&Default::default());
+            enc.copy_buffer_to_buffer(vbuf, 0, &rb, 0, vbuf.size());
+            queue.submit(Some(enc.finish()));
+            rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            let v: Vec<Vertex> = bytemuck::cast_slice(&rb.slice(..).get_mapped_range().expect("map")).to_vec();
+            v
+        };
+        let mut enc = device.create_command_encoder(&Default::default());
+        skinner.dispatch(&device, &queue, &mut enc, &vbuf, 1);
+        queue.submit(Some(enc.finish()));
+        assert_eq!(skinner.last_jobs, models.len() * 3);
+        let got = read(&vbuf);
+        let check = |got: &[Vertex]| {
+            let mut worst = 0.0f32;
+            for (base, out) in &want {
+                for (k, w) in out.iter().enumerate() {
+                    let g = &got[base + k];
+                    let d = (Vec3::from(g.pos) - Vec3::from(w.pos)).abs().max_element();
+                    worst = worst.max(d);
+                    assert!(d < 1e-3, "vertex {k} of the range at {base}: gpu {:?} cpu {:?}", g.pos, w.pos);
+                    let dn = (unpack_snorm(g.normal) - unpack_snorm(w.normal)).abs().max_element();
+                    assert!(dn <= 2.5 / 127.0, "normal {k} of the range at {base}: gpu {:08x} cpu {:08x}", g.normal, w.normal);
+                    assert_eq!((g.color, g.uv, g.flags, g.normal >> 24), (w.color, w.uv, w.flags, w.normal >> 24), "other fields kept");
+                }
+            }
+            // the filler around them is untouched
+            let mut inside = vec![false; got.len()];
+            for (base, out) in &want {
+                inside[*base..base + out.len()].iter_mut().for_each(|x| *x = true);
+            }
+            for (k, g) in got.iter().enumerate().filter(|(k, _)| !inside[*k]) {
+                assert_eq!(bytemuck::bytes_of(g), bytemuck::bytes_of(&expect_all[k]), "filler vertex {k} changed");
+            }
+            worst
+        };
+        let worst = check(&got);
+        eprintln!("{} entities, {} vertices: largest difference {worst:e} m", skinner.last_jobs, skinner.last_vertices);
+        // nothing new: no work. A rebuilt vertex buffer (new generation): every entity again, from its last palette.
+        let mut enc = device.create_command_encoder(&Default::default());
+        skinner.dispatch(&device, &queue, &mut enc, &vbuf, 1);
+        assert_eq!(skinner.last_jobs, 0);
+        let vbuf2 = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&expect_all), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC });
+        skinner.dispatch(&device, &queue, &mut enc, &vbuf2, 2);
+        queue.submit(Some(enc.finish()));
+        assert_eq!(skinner.last_jobs, models.len() * 3);
+        check(&read(&vbuf2));
+    }
+
+    /// CPU time of one animation frame for 200 characters: CPU skinning (the old path and today's fallback)
+    /// against pose plus bone palette only (what the CPU does with GPU skinning).
+    /// MODEL=/tmp/models/CesiumMan.glb cargo test --release --bin autbot anim_cpu_cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn anim_cpu_cost() {
+        let path = std::env::var("MODEL").unwrap_or("/tmp/models/CesiumMan.glb".into());
+        let m = load(&path).expect("model");
+        let (n, frames) = (200, 30);
+        let mut out = vec![];
+        let mut pal = vec![];
+        let t = std::time::Instant::now();
+        for f in 0..frames {
+            for i in 0..n {
+                let pose = m.pose(Some(0), (f * n + i) as f32 * 0.01);
+                m.skin(&pose, &mut out);
+            }
+        }
+        let cpu = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        let t = std::time::Instant::now();
+        for f in 0..frames {
+            for i in 0..n {
+                let pose = m.pose(Some(0), (f * n + i) as f32 * 0.01);
+                m.palette(&pose, &mut pal);
+            }
+        }
+        let gpu = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        eprintln!("{path}: {} vertices, {} bones; {n} instances: CPU skinning {cpu:.2} ms/frame, pose + palette {gpu:.3} ms/frame", m.rest.vertices.len(), m.bone_count());
     }
 }

@@ -48,6 +48,8 @@ pub const MINIMAP_TEX: u32 = 192;
 /// Entities drawn per frame (the nearest when there are more). Entities that share a mesh are drawn
 /// together in one instanced call, so a town of thousands of boxes costs a few dozen draws.
 pub const MAX_ENTS: usize = 16384;
+/// The entity vertex buffer is also written by the skinning compute shader (src/skin.rs).
+const ENT_VB_USAGE: wgpu::BufferUsages = wgpu::BufferUsages::VERTEX.union(wgpu::BufferUsages::COPY_DST).union(wgpu::BufferUsages::STORAGE);
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
@@ -473,6 +475,10 @@ pub struct Renderer {
     /// drawn, for culling. Infinite for meshes whose vertices are rewritten (animated ones).
     ent_reach: HashMap<(u32, i32), f32>,
     pub ent_meshes: HashMap<String, MeshRange>,
+    /// counts rebuilds of the entity vertex buffer (GPU skinning skins every animated entity again after one)
+    ent_vbuf_gen: u64,
+    /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame
+    pub skin: crate::skin::Skinner,
     ent_buf: wgpu::Buffer,
     bg_ent: wgpu::BindGroup,
     particle_buf: wgpu::Buffer,
@@ -1132,7 +1138,7 @@ impl Renderer {
             ent_mesh_cpu.vertices.extend_from_slice(&m.vertices);
             ent_mesh_cpu.indices.extend_from_slice(&m.indices);
         }
-        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
+        let ent_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&ent_mesh_cpu.vertices), usage: ENT_VB_USAGE });
         let ent_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
 
         // --- text
@@ -1545,6 +1551,8 @@ impl Renderer {
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
             ent_meshes,
+            ent_vbuf_gen: 0,
+            skin: crate::skin::Skinner::new(&gpu.device),
             ent_buf,
             bg_ent,
             particle_buf,
@@ -1886,8 +1894,7 @@ impl Renderer {
         let r = MeshRange { first_index: self.ent_mesh_cpu.indices.len() as u32, index_count: mesh.indices.len() as u32, base_vertex: self.ent_mesh_cpu.vertices.len() as i32 };
         self.ent_mesh_cpu.vertices.extend_from_slice(&mesh.vertices);
         self.ent_mesh_cpu.indices.extend_from_slice(&mesh.indices);
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
-        self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
+        self.upload_entity_meshes();
         self.ent_meshes.insert(name.to_string(), r);
         r
     }
@@ -1911,7 +1918,8 @@ impl Renderer {
     }
 
     fn upload_entity_meshes(&mut self) {
-        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST });
+        self.ent_vbuf_gen += 1;
+        self.ent_vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent vb"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.vertices), usage: ENT_VB_USAGE });
         self.ent_ibuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("ent ib"), contents: bytemuck::cast_slice(&self.ent_mesh_cpu.indices), usage: wgpu::BufferUsages::INDEX });
     }
 
@@ -1949,8 +1957,14 @@ impl Renderer {
                 *r = *nr;
             }
         }
+        self.skin.remap(&moved);
         self.upload_entity_meshes();
         moved
+    }
+
+    /// Whether the entity vertex buffer can be skinned on the GPU (it is bound whole as a storage buffer).
+    pub fn gpu_skinning_ok(&self) -> bool {
+        self.ent_vbuf.size() <= self.device.limits().max_storage_buffer_binding_size
     }
 
     /// Overwrite the vertices of a mesh range in place (animated entities, skinned every frame).
@@ -2521,6 +2535,8 @@ impl Renderer {
                 *seen = spheres.iter().map(|(c, r)| !r.is_finite() || planes.iter().all(|p| p.truncate().dot(*c) + p.w >= -*r)).collect();
             }
         }
+        // what the main view sees of animated entities, for their level of detail next frame
+        self.skin.observe(f.entities[..n_ents].iter().map(|e| (e.mesh.base_vertex, &e.gpu.model)), &f.cull_planes[0]);
         {
             // local lights: a count, then the lights (always written, so last frame's never linger)
             let n = f.lights.len().min(MAX_LIGHTS);
@@ -2589,6 +2605,10 @@ impl Renderer {
         let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        // animated entities: their new poses into the entity vertex buffer, before anything draws it
+        if self.gpu_skinning_ok() {
+            self.skin.dispatch(&self.device, &self.queue, &mut enc, &self.ent_vbuf, self.ent_vbuf_gen);
+        }
         {
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("compute"), timestamp_writes: None });
             self.perf.gpu_mark_cp(&mut cpass, "sky bake");
