@@ -791,7 +791,7 @@ pub fn system_bodies_of(cosmos: &crate::universe::Cosmos, t: f64, here: usize) -
             [1.0, 0.92, 0.7]
         } else {
             // the average colour of the surface, from points spread evenly over the sphere
-            let pb = BodyProbe { data: b.data.clone(), stamps: std::sync::Arc::new(vec![]), site: crate::universe::Site::new(i, b.def.radius, 0.0, 0.0) };
+            let pb = BodyProbe { data: b.data.clone(), stamps: std::sync::Arc::new(Default::default()), site: crate::universe::Site::new(i, b.def.radius, 0.0, 0.0) };
             let mut acc = [0.0f32; 3];
             let k = 120;
             for s in 0..k {
@@ -1492,7 +1492,7 @@ mod tests {
         let sp = cosmos.pick_spawn(home);
         cosmos.bodies[home].def.spawn = Some(sp);
         let site = cosmos.site(home, sp[0], sp[1]);
-        let probe = BodyProbe { data: cosmos.bodies[home].data.clone(), stamps: std::sync::Arc::new(vec![]), site };
+        let probe = BodyProbe { data: cosmos.bodies[home].data.clone(), stamps: std::sync::Arc::new(Default::default()), site };
         (cosmos, probe)
     }
 

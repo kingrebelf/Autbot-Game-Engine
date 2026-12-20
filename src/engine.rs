@@ -15,7 +15,7 @@ use crate::api::ApiRequest;
 use crate::forest::{Forest, TileXf};
 use crate::noise;
 use crate::player::{Env, Input, Mode, Player};
-use crate::procgen::{self, BodyData, GpuStamp, ScatterRule, Stamp, WPos};
+use crate::procgen::{self, BodyData, GpuStamp, ScatterRule, Stamp, Stamps, WPos};
 use crate::renderer::{self, EntGpu, EntityDraw, FrameData, Globals, Glyph, Renderer, NUM_VIEWS};
 use crate::scene::{self, Entity};
 use crate::script::Scripts;
@@ -108,7 +108,9 @@ pub struct Engine {
     /// the local site frame of every body (at its spawn latitude/longitude)
     pub sites: Vec<Site>,
     pub stamps: Vec<StampDef>,
-    pub(crate) body_stamps: Vec<Arc<Vec<Stamp>>>,
+    pub(crate) body_stamps: Vec<Arc<Stamps>>,
+    /// (GPU body, `Stamps::generation`) of the edits last handed to the renderer
+    gpu_edits_key: Vec<(u32, u64)>,
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
@@ -310,7 +312,8 @@ impl Engine {
             cosmos,
             sites,
             stamps: vec![],
-            body_stamps: vec![Arc::new(vec![]); n],
+            body_stamps: vec![Arc::new(Stamps::default()); n],
+            gpu_edits_key: vec![(u32::MAX, 0)],
             tree_normals: Default::default(),
             snap_pos: Default::default(),
             tile_aux: vec![],
@@ -512,12 +515,24 @@ impl Engine {
     pub(crate) fn compile_stamps(&mut self) {
         let mut per: Vec<Vec<Stamp>> = vec![vec![]; self.cosmos.bodies.len()];
         for st in &self.stamps {
-            let b = self.body_or_home(&st.body);
-            let site = &self.sites[b];
-            let center = WPos::from_d(site.dir(st.x as f64, st.z as f64) * site.radius);
-            per[b].push(Stamp { center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff });
+            let (b, s) = self.resolve_stamp(st);
+            per[b].push(s);
         }
-        self.body_stamps = per.into_iter().map(Arc::new).collect();
+        // (each body's list is indexed once here, however many edits it has: see stamp_grid.rs)
+        self.body_stamps = per.into_iter().map(|v| Arc::new(Stamps::new(v))).collect();
+        self.ground_changed();
+    }
+
+    /// The body an edit is on and the edit placed on it.
+    fn resolve_stamp(&self, st: &StampDef) -> (usize, Stamp) {
+        let b = self.body_or_home(&st.body);
+        let site = &self.sites[b];
+        let center = WPos::from_d(site.dir(st.x as f64, st.z as f64) * site.radius);
+        (b, Stamp { center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+    }
+
+    /// Drop what was worked out from the old ground.
+    fn ground_changed(&mut self) {
         self.tree_normals.clear(); // the ground may have changed under them
         self.snap_pos.write().unwrap().clear();
         self.terrain.clear_cache();
@@ -536,7 +551,7 @@ impl Engine {
     }
 
     /// Terrain edits of body `b`, compiled.
-    pub fn body_stamps_of(&self, b: usize) -> Arc<Vec<Stamp>> {
+    pub fn body_stamps_of(&self, b: usize) -> Arc<Stamps> {
         self.body_stamps[b].clone()
     }
 
@@ -1077,7 +1092,7 @@ impl Engine {
     }
 
     /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
-    fn body_pos(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Vec<Stamp>>], snap_pos: &SnapPos, e: &Entity, b: usize) -> DVec3 {
+    fn body_pos(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], snap_pos: &SnapPos, e: &Entity, b: usize) -> DVec3 {
         let site = &sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
         if e.snap_to_ground {
@@ -1268,7 +1283,7 @@ impl Engine {
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
         let mut earth = false; // a body is drawn from the Earth map
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
-        let mut gpu_stamps: Vec<GpuStamp> = vec![];
+        let mut edit_bodies: Vec<(u32, usize)> = vec![]; // (GPU body, body) of the bodies drawn, for their terrain edits
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
         let mut shadow_node_counts = [0u32; 4];
@@ -1356,9 +1371,7 @@ impl Engine {
             for (k, l) in d.layers.iter().enumerate() {
                 layers[gi * procgen::MAX_LAYERS + k] = *l;
             }
-            for st in self.body_stamps[i].iter() {
-                gpu_stamps.push(GpuStamp { ci: [st.center.i.x, st.center.i.y, st.center.i.z, gi as i32], cf: [st.center.f.x, st.center.f.y, st.center.f.z, st.radius], p: [st.height, st.kind, st.falloff, 0.0] });
-            }
+            edit_bodies.push((gi as u32, i));
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
             self.terrain.select(&view, &mut nodes, 8192);
             if i == fb {
@@ -1378,12 +1391,20 @@ impl Engine {
             }
         }
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
-        gpu_stamps.truncate(renderer::MAX_STAMPS.min(255));
+        // The terrain edits of the bodies drawn, with their hash grid (stamp_grid.rs), go to the GPU only when they
+        // change: thousands of them are megabytes.
+        let key: Vec<(u32, u64)> = edit_bodies.iter().map(|&(gi, i)| (gi, self.body_stamps[i].generation())).collect();
+        if key != self.gpu_edits_key {
+            let bodies: Vec<(u32, &Stamps)> = edit_bodies.iter().map(|&(gi, i)| (gi, &*self.body_stamps[i])).collect();
+            let edits = crate::stamp_grid::GpuEdits::build_within(&bodies, self.renderer.stamp_bytes_limit());
+            let ver = key.iter().fold(0u64, |h, (gi, g)| (h ^ g ^ (*gi as u64) << 56).wrapping_mul(0x100_0000_01b3));
+            self.renderer.write_stamp_edits(&edits, ver);
+            self.gpu_edits_key = key;
+        }
         // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
-        // Terrain::tarns_near and tarn_find in planet.wgsl. G.world.w counts the edits + 256 * the lakes.
-        // and then its volcanoes (see procgen::Volcano, volc_get in planet.wgsl): + 65536 * their count
-        let n_edits = gpu_stamps.len();
-        let (n_tarns, n_volc);
+        // Terrain::tarns_near and tarn_find in planet.wgsl, and its volcanoes (see procgen::Volcano, volc_get in
+        // planet.wgsl). Each has its own 256 places in the stamps buffer, whatever the number of edits.
+        let (mut tarns, mut volcs) = (vec![], vec![]);
         {
             let d = &self.cosmos.bodies[fb].data;
             // (only those whose summit can be above the camera's horizon: the rest cost every height on the GPU
@@ -1394,18 +1415,14 @@ impl Engine {
                 let reach = hz(alt) + hz((v.base + v.h * 1.1) as f64) + 1.3 * v.r as f64 / ra;
                 cam_dir.dot(v.up.as_dvec3()).clamp(-1.0, 1.0).acos() < reach * 1.1 + 0.002
             }).collect();
-            let nv = near_v.len().min(renderer::MAX_STAMPS - n_edits).min(255);
-            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take((renderer::MAX_STAMPS - n_edits - nv).min(255)) {
-                gpu_stamps.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
+            for (t, l) in self.terrain.tarns_near(fb as u32, d, cam_dir).iter().take(crate::stamp_grid::GPU_VOLC0) {
+                tarns.push(GpuStamp { ci: [t.c.i.x, t.c.i.y, t.c.i.z, 0], cf: [t.c.f.x, t.c.f.y, t.c.f.z, t.r0], p: [*l, 3.0, 0.0, 0.0] });
             }
-            n_tarns = gpu_stamps.len() - n_edits;
-            for v in near_v.iter().take(nv) {
-                gpu_stamps.push(GpuStamp { ci: [v.c.i.x, v.c.i.y, v.c.i.z, 0], cf: [v.c.f.x, v.c.f.y, v.c.f.z, v.r], p: [v.base, v.h, v.kind as f32 + if v.active { 2.0 } else { 0.0 }, v.crater] });
+            for v in near_v.iter().take(crate::stamp_grid::GPU_VOLC0) {
+                volcs.push(GpuStamp { ci: [v.c.i.x, v.c.i.y, v.c.i.z, 0], cf: [v.c.f.x, v.c.f.y, v.c.f.z, v.r], p: [v.base, v.h, v.kind as f32 + if v.active { 2.0 } else { 0.0 }, v.crater] });
             }
-            n_volc = nv;
         }
-        let stamp_counts = (n_edits + 256 * n_tarns + 65536 * n_volc) as f32;
-        self.renderer.write_stamps(&gpu_stamps);
+        self.renderer.write_stamp_specials(&tarns, &volcs);
         let water_nodes: Vec<Node> = nodes.iter().filter(|n| n.info >> 31 == 1).copied().collect();
         crate::terrain::Terrain::sort_front_to_back(&mut nodes); // (ground agent) nearest first: hidden ground is rejected before it is shaded
 
@@ -1833,7 +1850,7 @@ impl Engine {
             fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
-            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), stamp_counts],
+            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
@@ -2203,9 +2220,11 @@ impl Engine {
         }
     }
 
-    /// The GPU reads at most this many terrain edits; more would make the ground the
-    /// player walks on differ from the ground that is drawn.
-    pub const MAX_TERRAIN_EDITS: usize = 128;
+    /// A sanity cap on terrain edits, not a budget: queries on the CPU and the GPU only visit the edits near the
+    /// point (stamp_grid.rs), so a city's thousands of plot and road edits cost about what a few cost. 65,536 keeps
+    /// the GPU buffer (edits, hash table, index lists) within tens of megabytes even for edits a hundred metres
+    /// across, far under the 128 MB a storage buffer may hold.
+    pub const MAX_TERRAIN_EDITS: usize = 65_536;
 
     fn stamp_room(&self) -> Result<(), String> {
         if self.stamps.len() >= Self::MAX_TERRAIN_EDITS {
@@ -2214,9 +2233,31 @@ impl Engine {
         Ok(())
     }
 
+    /// Add one edit. Only its body's list changes, and the new edit waits in that list's short tail rather than
+    /// re-indexing all of them (`Stamps::pushed`), so a `batch` of thousands of edits stays fast.
     pub fn add_stamp(&mut self, st: StampDef) {
+        let (b, s) = self.resolve_stamp(&st);
         self.stamps.push(st);
-        self.compile_stamps();
+        if b >= self.body_stamps.len() {
+            return self.compile_stamps(); // (a body added since the last compile)
+        }
+        self.body_stamps[b] = Arc::new(self.body_stamps[b].pushed(s));
+        self.ground_changed();
+    }
+
+    /// Remove the most recent edit; false if there is none.
+    pub fn pop_stamp(&mut self) -> bool {
+        let Some(st) = self.stamps.pop() else { return false };
+        let (b, s) = self.resolve_stamp(&st);
+        // (the compiled list ends with this edit unless the bodies changed since: then compile them all)
+        match self.body_stamps.get(b).and_then(|l| l.last()) {
+            Some(l) if l.center.i == s.center.i && l.radius == s.radius && l.height == s.height => {
+                self.body_stamps[b] = Arc::new(self.body_stamps[b].popped());
+                self.ground_changed();
+            }
+            _ => self.compile_stamps(),
+        }
+        true
     }
 
     /// Name to store on things placed on the body the player is on ("" for the home planet).
@@ -2637,10 +2678,9 @@ impl Engine {
                 Ok(format!("{cmd} r={radius} at {:.0} {:.0}", p.x, p.z))
             }
             "undo_terrain" => {
-                if self.stamps.pop().is_none() {
+                if !self.pop_stamp() {
                     return Ok("no terrain edits to undo".into());
                 }
-                self.compile_stamps();
                 Ok(format!("removed last terrain edit ({} left)", self.stamps.len()))
             }
             "census" => {
@@ -2874,24 +2914,21 @@ impl Engine {
         let mut old_stamps: Vec<noise::Stamp> = vec![];
         if legacy {
             let home = self.cosmos.home;
-            let mut stamps = std::mem::take(&mut self.stamps);
-            for i in 0..stamps.len() {
-                let st = &mut stamps[i];
+            let stamps = std::mem::take(&mut self.stamps);
+            self.compile_stamps();
+            // (the edits go back one at a time, each onto the ground the earlier ones made: add_stamp keeps that cheap)
+            for mut st in stamps {
                 if st.kind < 0.5 {
                     st.height -= 1.0e7;
                     let old_h = st.height;
                     // the ground under the edit on the planet, with the earlier edits applied
-                    self.stamps = stamps[..i].to_vec();
-                    self.compile_stamps();
-                    let st = &mut stamps[i];
                     st.height = self.ground_on(home, st.x as f64, st.z as f64) + (old_h - old_ground(st.x, st.z, &old_stamps));
                     old_stamps.push(noise::Stamp { x: st.x, z: st.z, radius: st.radius, height: old_h, kind: st.kind, falloff: st.falloff, _pad0: 0.0, _pad1: 0.0 });
                 } else if st.kind < 1.5 {
                     old_stamps.push(noise::Stamp { x: st.x, z: st.z, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff, _pad0: 0.0, _pad1: 0.0 });
                 }
+                self.add_stamp(st);
             }
-            self.stamps = stamps;
-            self.compile_stamps();
         }
         if let Some(mut ents) = new_ents {
             if legacy {
@@ -4222,7 +4259,7 @@ const STONE_TONE: f32 = 0.6;
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
-fn tile_climate(body: &BodyData, stamps: &[Stamp], geo: &crate::forest::TileGeo) -> [f32; 16] {
+fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
     const STEP: f64 = 60.0;
     let at = |x: f64, z: f64| {
         let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();
@@ -4328,7 +4365,7 @@ mod rock_tests {
         let b = cosmos.home;
         let d = &cosmos.bodies[b].data;
         let step = size / n as f64;
-        let hs: Vec<f32> = (0..n * n).map(|i| d.height_dir(sites[b].dir(cx + ((i % n) as f64 - n as f64 * 0.5) * step, cz + ((i / n) as f64 - n as f64 * 0.5) * step), &[])).collect();
+        let hs: Vec<f32> = (0..n * n).map(|i| d.height_dir(sites[b].dir(cx + ((i % n) as f64 - n as f64 * 0.5) * step, cz + ((i / n) as f64 - n as f64 * 0.5) * step), crate::procgen::Stamps::none())).collect();
         let mut img = image::RgbImage::new(n as u32, n as u32);
         let mut top = 0.0f32;
         for z in 0..n { for x in 0..n {
@@ -4348,7 +4385,7 @@ mod rock_tests {
                 let dir = sites[b].dir(x, z);
                 let mut r = [0.0f32; procgen::MAX_LAYERS];
                 d.height_layers_reg(WPos::from_d(dir * d.radius), dir.as_vec3(), u32::MAX, Some(&mut r));
-                println!("x {x:.0} z {z:.0} h {:.0} rugged {:.3} regs {:?}", d.height_dir(dir, &[]), procgen::rugged_region(WPos::from_d(dir * d.radius), d.seed), r.iter().take(d.layers.len()).map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>());
+                println!("x {x:.0} z {z:.0} h {:.0} rugged {:.3} regs {:?}", d.height_dir(dir, crate::procgen::Stamps::none()), procgen::rugged_region(WPos::from_d(dir * d.radius), d.seed), r.iter().take(d.layers.len()).map(|v| (v * 100.0).round() / 100.0).collect::<Vec<_>>());
             }
         }
         img.save(f[4]).unwrap();
@@ -4368,7 +4405,7 @@ mod rock_tests {
             let dir = sites[b].dir(x, z);
             let mut r = [0.0f32; procgen::MAX_LAYERS];
             d.height_layers_reg(WPos::from_d(dir * d.radius), dir.as_vec3(), u32::MAX, Some(&mut r));
-            (r, d.height_dir(dir, &[]))
+            (r, d.height_dir(dir, crate::procgen::Stamps::none()))
         };
         let (r0, h0) = regs(34726.0, -13853.0);
         println!("layers {}; spawn: h {h0:.0} mountain_mask {:.2} alpine_mask {:.2} crags {:.2}", d.layers.len(), r0[li("mountain_mask")], r0[li("alpine")], r0[li("crags")]);
@@ -4441,7 +4478,7 @@ mod rock_tests {
         for (x, z) in [(0.0, 0.0), (40_000.0, -25_000.0), (-60_000.0, 70_000.0)] {
             let dir = sites[b].dir(x, z);
             let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
-            let c = tile_climate(d, &[], &geo);
+            let c = tile_climate(d, crate::procgen::Stamps::none(), &geo);
             let w = d.rock_kind(WPos::from_d(dir * d.radius));
             // (the place's temperature for the plants' snow: a record, and colder up the mountain)
             assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
@@ -4465,11 +4502,11 @@ mod rock_tests {
             for ix in -160..160 {
                 let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
                 let dir = sites[b].dir(x, z);
-                let (h, wl) = d.height_water_dir(dir, &[]);
+                let (h, wl) = d.height_water_dir(dir, crate::procgen::Stamps::none());
                 let rock = d.rock_name(WPos::from_d(dir * d.radius));
                 *share.entry(rock).or_default() += 1;
                 if d.has_water && h < wl + 2.0 { continue; }
-                let n = d.normal_dir(dir, &[], 2.0);
+                let n = d.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);
                 let deg = n.dot(dir.as_vec3()).clamp(-1.0, 1.0).acos().to_degrees();
                 let top = d.rock_kind(WPos::from_d(dir * d.radius)).iter().fold(0.0f32, |a, w| a.max(*w));
                 if deg > 33.0 && top > 0.45 && top < 0.60 {

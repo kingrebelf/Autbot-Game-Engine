@@ -1765,7 +1765,7 @@ impl BodyData {
         (s, river, alp)
     }
 
-    pub fn height(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> f32 {
+    pub fn height(&self, p: WPos, up: Vec3, stamps: &Stamps) -> f32 {
         apply_stamps(p, self.height_base(p, up), stamps)
     }
 
@@ -1890,7 +1890,7 @@ impl BodyData {
         rivers.iter().fold(f32::MIN, |a, r| a.max(r.wmax)) + 10.0 + 0.3 * arc < self.sea_level
     }
 
-    pub fn height_river(&self, p: WPos, up: Vec3, stamps: &[Stamp]) -> (f32, River) {
+    pub fn height_river(&self, p: WPos, up: Vec3, stamps: &Stamps) -> (f32, River) {
         let (s, mut river) = self.height_layers_river(p, up, u32::MAX);
         let h = match &self.shape {
             Some(sh) if sh.field => {
@@ -1908,7 +1908,7 @@ impl BodyData {
     }
 
     /// `height_river` for a direction from the body centre: (height, water level).
-    pub fn height_water_dir(&self, dir: DVec3, stamps: &[Stamp]) -> (f32, f32) {
+    pub fn height_water_dir(&self, dir: DVec3, stamps: &Stamps) -> (f32, f32) {
         let (h, r) = self.height_river(WPos::from_d(dir * self.radius), dir.as_vec3(), stamps);
         (h, r.wl)
     }
@@ -1919,12 +1919,12 @@ impl BodyData {
     }
 
     /// Height above the datum for a direction from the body centre.
-    pub fn height_dir(&self, dir: DVec3, stamps: &[Stamp]) -> f32 {
+    pub fn height_dir(&self, dir: DVec3, stamps: &Stamps) -> f32 {
         self.height(WPos::from_d(dir * self.radius), dir.as_vec3(), stamps)
     }
 
     /// Surface normal (body frame) at `dir`, by central differences over `eps` metres.
-    pub fn normal_dir(&self, dir: DVec3, stamps: &[Stamp], eps: f32) -> Vec3 {
+    pub fn normal_dir(&self, dir: DVec3, stamps: &Stamps, eps: f32) -> Vec3 {
         let up = dir.as_vec3();
         let (t1, t2) = tangent_basis(up);
         let p = WPos::from_d(dir * self.radius);
@@ -2040,6 +2040,8 @@ pub fn tangent_basis(up: Vec3) -> (Vec3, Vec3) {
 
 // ------------------------------------------------------------------ stamps
 
+pub use crate::stamp_grid::Stamps;
+
 /// A terrain edit resolved onto a body: a circle on the surface.
 /// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only.
 #[derive(Clone, Copy, Debug)]
@@ -2059,8 +2061,10 @@ pub struct GpuStamp {
     pub p: [f32; 4],  // height, kind, falloff, unused
 }
 
-pub fn apply_stamps(p: WPos, mut h: f32, stamps: &[Stamp]) -> f32 {
-    for st in stamps {
+/// The terrain edits on top of a height. Only the edits that can reach `p` are visited (`Stamps::near`, a hash
+/// grid); the rest would change nothing, so this is exactly the loop over all of them, in the order they were made.
+pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
+    for st in stamps.near(p) {
         let d = p.delta(st.center).length();
         let t = 1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d);
         if t <= 0.0 {
@@ -2076,8 +2080,8 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &[Stamp]) -> f32 {
 }
 
 /// True inside flatten/clear edits (no vegetation there).
-pub fn cleared(p: WPos, stamps: &[Stamp]) -> bool {
-    stamps.iter().any(|s| (s.kind >= 1.5 || s.kind < 0.5) && p.delta(s.center).length() < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
+pub fn cleared(p: WPos, stamps: &Stamps) -> bool {
+    stamps.near(p).any(|s| (s.kind >= 1.5 || s.kind < 0.5) && p.delta(s.center).length() < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
 }
 
 // ------------------------------------------------------------------ presets
@@ -2304,7 +2308,7 @@ impl Rng {
 
 /// Scatter up to `count` points inside the circle (`center`, `radius` metres
 /// along the surface) that satisfy `rule`. Same inputs, same points.
-pub fn scatter(body: &BodyData, stamps: &[Stamp], center: DVec3, radius: f64, count: usize, rule: &ScatterRule, seed: u64) -> Vec<ScatterPoint> {
+pub fn scatter(body: &BodyData, stamps: &Stamps, center: DVec3, radius: f64, count: usize, rule: &ScatterRule, seed: u64) -> Vec<ScatterPoint> {
     let mut rng = Rng::new(seed);
     let center = center.normalize();
     let (t1, t2) = tangent_basis(center.as_vec3());
@@ -2435,7 +2439,7 @@ mod tests {
         let (t, b) = preset("earthlike", 320_000.0).unwrap();
         let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
         let sea = body.sea_level;
-        let at = |d: DVec3| body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), &[]);
+        let at = |d: DVec3| body.height_river(WPos::from_d(d * body.radius), d.as_vec3(), crate::procgen::Stamps::none());
         let (mut mid, mut wet, mut upland, mut banks, mut dry_banks) = (0, 0, 0, 0, 0);
         let (mut sides, mut steps) = (0u32, 0u32);
         let mut k = 0u32;
@@ -2493,7 +2497,7 @@ mod tests {
         while nodes < 3000 {
             k += 1;
             let d = DVec3::new(hashf3(k, 0, 0, 9) as f64 - 0.5, hashf3(k, 1, 0, 9) as f64 - 0.5, hashf3(k, 2, 0, 9) as f64 - 0.5).normalize();
-            if body.height_dir(d, &[]) < body.sea_level - 30.0 {
+            if body.height_dir(d, crate::procgen::Stamps::none()) < body.sea_level - 30.0 {
                 continue;
             }
             nodes += 1;
@@ -2502,13 +2506,13 @@ mod tests {
             let (t1, t2) = tangent_basis(d.as_vec3());
             let at = |u: f32, v: f32| (d + ((t1 * u + t2 * v) * arc).as_dvec3() / body.radius).normalize();
             let dirs: Vec<DVec3> = (0..9).map(|i| at((i % 3) as f32 * 0.5 - 0.5, (i / 3) as f32 * 0.5 - 0.5)).collect();
-            let found: Vec<River> = dirs.iter().map(|e| body.height_river(WPos::from_d(*e * body.radius), e.as_vec3(), &[]).1).collect();
+            let found: Vec<River> = dirs.iter().map(|e| body.height_river(WPos::from_d(*e * body.radius), e.as_vec3(), crate::procgen::Stamps::none()).1).collect();
             // (and "no waterfall step here", bit 7: nowhere on the node does a river layer's level reach the steps)
             if body.steps_clear(&found, arc) {
                 steps += 1;
                 for j in 0..80 {
                     let e = at(hashf3(k, j, 3, 9) * 1.1 - 0.55, hashf3(k, j, 4, 9) * 1.1 - 0.55);
-                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), crate::procgen::Stamps::none()).1;
                     assert!(r.wmax < body.sea_level, "a waterfall step can reach a node of {arc} m that was flagged clear of them");
                 }
             }
@@ -2516,14 +2520,14 @@ mod tests {
             if body.delta_clear(&dirs, &found, arc) {
                 for j in 0..40 {
                     let e = at(hashf3(k, j, 5, 9) * 1.1 - 0.55, hashf3(k, j, 6, 9) * 1.1 - 0.55);
-                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                    let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), crate::procgen::Stamps::none()).1;
                     assert!(r.delta == 0.0, "a delta reaches a node of {arc} m that was flagged clear of them");
                 }
             }
             if !body.river_clear(&dirs, &found, arc) {
                 truly += (0..80).all(|j| {
                     let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
-                    body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1.d == f32::MAX
+                    body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), crate::procgen::Stamps::none()).1.d == f32::MAX
                 }) as i32;
                 continue;
             }
@@ -2532,7 +2536,7 @@ mod tests {
             for j in 0..80 {
                 // (a little past the edges too: border vertices reach into the neighbour)
                 let e = at(hashf3(k, j, 1, 9) * 1.1 - 0.55, hashf3(k, j, 2, 9) * 1.1 - 0.55);
-                let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), &[]).1;
+                let r = body.height_river(WPos::from_d(e * body.radius), e.as_vec3(), crate::procgen::Stamps::none()).1;
                 assert!(r.d == f32::MAX, "a river {} m away on a node of {arc} m that was flagged clear", r.d);
             }
         }
@@ -2596,8 +2600,8 @@ mod tests {
             let (t, b) = preset(name, 320_000.0).unwrap();
             let body = BodyData::compile(name, 320_000.0, 1337, &t, &b).unwrap();
             let dir = DVec3::new(0.3, 0.5, -0.8).normalize();
-            let h1 = body.height_dir(dir, &[]);
-            let h2 = body.height_dir(dir, &[]);
+            let h1 = body.height_dir(dir, crate::procgen::Stamps::none());
+            let h2 = body.height_dir(dir, crate::procgen::Stamps::none());
             assert_eq!(h1, h2);
             assert!(h1 >= body.min_height && h1 <= body.max_height, "{name}: {h1} outside [{}, {}]", body.min_height, body.max_height);
         }
@@ -2609,8 +2613,8 @@ mod tests {
         let body = BodyData::compile("t", 320_000.0, 1337, &t, &b).unwrap();
         let rule = ScatterRule { spacing: 5.0, max_slope_deg: 25.0, ..Default::default() };
         let c = DVec3::new(1.0, 0.1, 0.2);
-        let a = scatter(&body, &[], c, 800.0, 50, &rule, 7);
-        let b2 = scatter(&body, &[], c, 800.0, 50, &rule, 7);
+        let a = scatter(&body, crate::procgen::Stamps::none(), c, 800.0, 50, &rule, 7);
+        let b2 = scatter(&body, crate::procgen::Stamps::none(), c, 800.0, 50, &rule, 7);
         assert_eq!(a.len(), b2.len());
         for (p, q) in a.iter().zip(b2.iter()) {
             assert_eq!(p.dir, q.dir);
@@ -2641,7 +2645,7 @@ mod river_probe {
         let (cx, cz, step) = (env("CX", 34726.0), env("CZ", -13853.0), env("STEP", 250.0));
         let at = |x: f64, z: f64| {
             let dir = site.dir(x, z);
-            body.height_river(WPos::from_d(dir * body.radius), dir.as_vec3(), &[])
+            body.height_river(WPos::from_d(dir * body.radius), dir.as_vec3(), crate::procgen::Stamps::none())
         };
         let mut wet = vec![];
         for zi in -40..=40 {

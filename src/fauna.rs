@@ -13,7 +13,7 @@
 //! seasons, not in rain; ground birds by day and not on snow; water birds leave frozen country.
 
 use crate::forest::{tile_geo, Instance, TileKey, TILE_CAP};
-use crate::procgen::{self, smoothstep, BodyData, Stamp, WPos};
+use crate::procgen::{self, smoothstep, BodyData, Stamps, WPos};
 use crate::treegen::{Mesh, ARCH_FAUNA, MAT_FAUNA};
 use glam::{Mat3, Vec2, Vec3};
 
@@ -1031,7 +1031,7 @@ const HUNT_LINE_BUMP: f32 = 1.0;
 
 /// Whether water at `w` (body frame) is sheltered: land within 200 m in at least six of eight directions, as
 /// round a lake, a lagoon or a narrow bay; a straight open coast has it in four or five.
-fn sheltered(body: &BodyData, w: glam::DVec3, frame: &glam::DMat3, stamps: &[Stamp]) -> bool {
+fn sheltered(body: &BodyData, w: glam::DVec3, frame: &glam::DMat3, stamps: &Stamps) -> bool {
     let (ex, ez) = (*frame * glam::DVec3::X, *frame * glam::DVec3::Z);
     let mut land = 0;
     for k in 0..8 {
@@ -1065,7 +1065,7 @@ fn lattice(layer: u8) -> (i32, f32) {
 }
 
 /// The animals of one tile, added to `out` (same tile frame as the plants).
-pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &[Stamp], out: &mut Vec<Instance>) {
+pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &mut Vec<Instance>) {
     let k = scale_of(body);
     if k <= 0.0 || key.layer > 2 || !body.biome.vegetation {
         return;

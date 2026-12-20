@@ -26,6 +26,7 @@ mod player;
 mod postfx;
 mod biomes;
 mod procgen;
+mod stamp_grid;
 mod shape;
 mod renderer;
 mod scene;

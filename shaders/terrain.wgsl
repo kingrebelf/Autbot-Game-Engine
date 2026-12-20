@@ -811,7 +811,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     var vr = vec2u(0u);
     if (VOLC_CODE) { vr = volc_range(); }
     for (var i = vr.x; i < vr.y; i++) {
-        if (stamps[i].ci.w != i32(b)) { continue; }
+        if (stamp_at(i).ci.w != i32(b)) { continue; }
         let v = volc_get(i);
         let g0 = volcano_shape(p0, v, body_seed(b), h.x);
         let g1 = volcano_shape(p1, v, body_seed(b), h.y);
@@ -3027,7 +3027,7 @@ fn volcano_cone(b: u32, p: WPos) -> vec4f {
     var o = vec4f(9.0, 1.0, -1.0, 0.0);
     let r = volc_range();
     for (var k = r.x; k < r.y; k++) {
-        if (stamps[k].ci.w != i32(b)) { continue; }
+        if (stamp_at(k).ci.w != i32(b)) { continue; }
         let v = volc_get(k);
         let dv = vec3f(p.i - v.c.i) + (p.f - v.c.f);
         let vu = volc_up(v);
@@ -3061,7 +3061,7 @@ fn volcano_glow(i: VOut, dist: f32) -> vec3f {
     let p = wpos_from_rel(i.body, i.rel);
     var c = vec3f(0.0);
     for (var k = r.x; k < r.y; k++) {
-        if (stamps[k].ci.w != i32(i.body) || stamps[k].p.z < 1.5) { continue; }
+        if (stamp_at(k).ci.w != i32(i.body) || stamp_at(k).p.z < 1.5) { continue; }
         let v = volc_get(k);
         let dv = vec3f(p.i - v.c.i) + (p.f - v.c.f);
         let vu = volc_up(v);

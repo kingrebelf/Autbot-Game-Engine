@@ -106,6 +106,7 @@ flowchart TB
 | `src/physics.rs` | 570 | Materials, mass and volume of entities, air density, and the rigid-body step for dynamic entities (gravity, buoyancy, drag, ground contact). See [PHYSICS.md](PHYSICS.md). |
 | `src/destruction.rs` | 1,220 | Destruction profiles, the wood toughness model, per-tree change records applied to generated tiles (`Forest::edits`), felling physics, loose slots for falling trees, the destruction tools, console commands and saves. See [DESTRUCTION.md](DESTRUCTION.md). |
 | `src/procgen.rs` | 910 | Seeded 3D noise, terrain recipes, biome rules, scatter rules, presets. Twin of `shaders/planet.wgsl`. |
+| `src/stamp_grid.rs` | 700 | Terrain edits with their spatial hash grid (`Stamps`), and the GPU form of both. See [TERRAIN_EDITS.md](TERRAIN_EDITS.md). |
 | `src/noise.rs` | 190 | Hash and noise helpers shared with `shaders/common.wgsl`. |
 | `src/terrain.rs` | 280 | Quadtree node selection on the six faces of the cube-sphere. |
 | `src/forest.rs` | 560 | Vegetation tiles: request, generate, upload, evict; placement rules; trunk collision; census. |
@@ -258,7 +259,9 @@ Details: [VEGETATION.md](VEGETATION.md).
 
 - **Entities** live in one list owned by the script context, so scripts and the engine see the same data. Each
   belongs to a body. All entity meshes share one vertex and index buffer; a glTF file is appended on first use.
-- **Terrain edits** are a list of up to 128 stamps, uploaded to the GPU and applied in both height functions.
+- **Terrain edits** are a list of up to 65,536 stamps per scene, kept per body with a spatial hash grid
+  (`src/stamp_grid.rs`) that both height functions use, so each query visits only the edits near it. The grid and
+  the edits go to the GPU in one storage buffer, re-sent only when they change. See [TERRAIN_EDITS.md](TERRAIN_EDITS.md).
 - **Scripts** are compiled Rhai programs, cached by source text. See [SCRIPTING.md](SCRIPTING.md).
 - **Events** (entity spawned, player landed, script events, ...) are kept in a ring buffer for `poll_events`.
 - **Scenes** are the JSON form of all of the above plus the universe and settings. See [SCENES.md](SCENES.md).

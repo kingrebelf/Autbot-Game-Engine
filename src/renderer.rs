@@ -14,7 +14,8 @@ pub const NUM_VIEWS: usize = 5;
 pub const NUM_SLOTS: usize = NUM_VIEWS * MAX_ARCH * 4;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-pub const MAX_STAMPS: usize = 128;
+/// The stamps buffer starts with room for the header, the lakes and volcanoes, and a few hundred edits.
+const STAMPS_BUF_MIN: u64 = 64 * 1024;
 /// size of the `Planets` uniform block: 8 bodies, 96 recipe layers, the grass node and cell
 /// Size of the `BiomeVary` uniform block of shaders/planet.wgsl: per body and biome table cell `VARY_VEC4` vec4s.
 pub const VARY_SIZE: u64 = (8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4 * 16) as u64;
@@ -354,7 +355,14 @@ pub struct Renderer {
     /// Internal resolution = window size x render_scale (see `internal_size`).
     pub render_scale: f32,
     globals_buf: wgpu::Buffer,
+    /// Terrain edits with their hash grid, cirque lakes and volcanoes (stamp_grid.rs, `stamp_buf` in planet.wgsl).
+    /// Grows when the edits need more room (the scene bind groups are then made again).
     stamps_buf: wgpu::Buffer,
+    /// its header words as last written: the edits' part from `write_stamp_edits`, the counts of lakes and
+    /// volcanoes from `write_stamp_specials`
+    stamp_head: std::cell::Cell<[[u32; 4]; crate::stamp_grid::GPU_HEAD]>,
+    /// which edits the buffer holds (`Stamps::generation`s, summed by the caller); part of `vc_stamps`
+    stamp_edits_ver: u64,
     planets_buf: wgpu::Buffer,
     vary_buf: wgpu::Buffer,
     /// the Earth map (earth.rs), uploaded the first time a body uses it
@@ -816,7 +824,7 @@ impl Renderer {
 
         // --- shared resources
         let globals_buf = buf(&device, "globals", std::mem::size_of::<Globals>() as u64, wgpu::BufferUsages::UNIFORM | copy_dst);
-        let stamps_buf = buf(&device, "stamps", (MAX_STAMPS * 48) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let stamps_buf = buf(&device, "stamps", STAMPS_BUF_MIN, wgpu::BufferUsages::STORAGE | copy_dst);
         let planets_buf = buf(&device, "planets", PLANETS_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
         let vary_buf = buf(&device, "biome variants", VARY_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
         let earth_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -1521,6 +1529,8 @@ impl Renderer {
             render_scale: 1.0,
             globals_buf,
             stamps_buf,
+            stamp_head: std::cell::Cell::new([[0; 4]; crate::stamp_grid::GPU_HEAD]),
+            stamp_edits_ver: 0,
             planets_buf,
             vary_buf,
             earth_tex,
@@ -1887,6 +1897,15 @@ impl Renderer {
         self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
     }
 
+    /// Re-create every bind group holding the globals (after the stamps buffer grew): the scene's, and the shadow and
+    /// sky bake ones, which do not depend on the screen.
+    fn rebuild_globals_groups(&mut self) {
+        self.rebuild_scene_groups();
+        let g = |shadow, sky, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, self.postfx.dummy_feedback(), occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view);
+        self.bg_shadow = g(&self.dummy_depth_view, &self.sky_view, &self.dummy_depth2d_view);
+        self.bg_skybake = g(&self.dummy_depth_view, &self.dummy_sky_view, &self.dummy_depth2d_view);
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         if w == 0 || h == 0 {
             return;
@@ -1988,15 +2007,56 @@ impl Renderer {
         }
     }
 
-    pub fn write_stamps(&self, stamps: &[crate::procgen::GpuStamp]) {
-        let n = stamps.len().min(MAX_STAMPS);
-        if n > 0 {
-            self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&stamps[..n]));
+    /// Hand the shaders the terrain edits of the bodies drawn and their hash grid (stamp_grid.rs). Only when they
+    /// change: `version` names them. The buffer grows (to a power of two) when they need more room; build `edits`
+    /// within `stamp_bytes_limit` (`GpuEdits::build_within`).
+    pub fn write_stamp_edits(&mut self, edits: &crate::stamp_grid::GpuEdits, version: u64) {
+        let words = edits.words();
+        let limit = self.stamp_bytes_limit();
+        let need = (words.len() * 16) as u64;
+        if need > self.stamps_buf.size() {
+            let size = need.next_power_of_two().max(STAMPS_BUF_MIN).min(limit as u64);
+            self.stamps_buf = self.device.create_buffer(&wgpu::BufferDescriptor { label: Some("stamps"), size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            self.rebuild_globals_groups();
         }
+        // (the lakes and volcanoes keep their counts and records: written each frame by write_stamp_specials)
+        let mut head = self.stamp_head.get();
+        head[0] = [words[0][0], head[0][1], head[0][2], words[0][3]];
+        head[1] = words[1];
+        head[2] = words[2];
+        self.stamp_head.set(head);
+        let first = crate::stamp_grid::GPU_HEAD + 3 * crate::stamp_grid::GPU_SPECIALS;
+        self.queue.write_buffer(&self.stamps_buf, (first * 16) as u64, bytemuck::cast_slice(&words[first..]));
+        self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&head));
+        self.stamp_edits_ver = version;
+    }
+
+    /// The most bytes the stamps buffer may have (what one storage buffer binding may hold).
+    pub fn stamp_bytes_limit(&self) -> usize {
+        let l = self.device.limits();
+        (l.max_storage_buffer_binding_size as u64).min(l.max_buffer_size) as usize
+    }
+
+    /// Hand the shaders the cirque lakes and volcanoes near the camera (at most 256 of each), every frame.
+    pub fn write_stamp_specials(&self, tarns: &[crate::procgen::GpuStamp], volcanoes: &[crate::procgen::GpuStamp]) {
+        use crate::stamp_grid::{GPU_HEAD, GPU_VOLC0};
+        let (tarns, volcanoes) = (&tarns[..tarns.len().min(GPU_VOLC0)], &volcanoes[..volcanoes.len().min(GPU_VOLC0)]);
+        if !tarns.is_empty() {
+            self.queue.write_buffer(&self.stamps_buf, (GPU_HEAD * 16) as u64, bytemuck::cast_slice(tarns));
+        }
+        if !volcanoes.is_empty() {
+            self.queue.write_buffer(&self.stamps_buf, ((GPU_HEAD + 3 * GPU_VOLC0) * 16) as u64, bytemuck::cast_slice(volcanoes));
+        }
+        let mut head = self.stamp_head.get();
+        head[0][1] = tarns.len() as u32;
+        head[0][2] = volcanoes.len() as u32;
+        self.stamp_head.set(head);
+        self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&head));
         // (when the set of them changes the ground under them may: the kept vertices are worked out again. The set, not
-        // the order: the cirque lakes come nearest first and change places as the camera moves.)
-        let mut sum = n as u64;
-        for st in &stamps[..n] {
+        // the order: the cirque lakes come nearest first and change places as the camera moves. The edits by version:
+        // hashing thousands of them every frame would cost more than it saves.)
+        let mut sum = self.stamp_edits_ver.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (tarns.len() as u64) << 8 ^ volcanoes.len() as u64;
+        for st in tarns.iter().chain(volcanoes) {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hash::hash(bytemuck::bytes_of(st), &mut hs);
             sum = sum.wrapping_add(std::hash::Hasher::finish(&hs));
