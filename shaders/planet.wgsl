@@ -121,30 +121,33 @@ fn edit_run(k: vec2u) -> vec2u {
 // The edits that may reach p on GPU body b, in the order they were made: the runs of p's cells in the three grids
 // merged with the list of big edits (edit_next). The others cannot change anything at p. A grid without edits is
 // not looked up. Twin of stamp_grid::Stamps::near.
-struct EditIter { r: array<vec2u, 4> };
+// (four named runs, not an array: FXC, the DX12 shader compiler, cannot write a dynamically indexed local array)
+struct EditIter { r0: vec2u, r1: vec2u, r2: vec2u, r3: vec2u };
 fn edit_iter(b: u32, p: WPos) -> EditIter {
-    var it = EditIter(array<vec2u, 4>(vec2u(0u), vec2u(0u), vec2u(0u), vec2u(0u)));
+    var it = EditIter(vec2u(0u), vec2u(0u), vec2u(0u), vec2u(0u));
     if (stamp_buf[0].x == 0u) { return it; }
     let h1 = stamp_buf[1];
     let levels = stamp_buf[2].x;
-    for (var l = 0u; l < 3u; l++) {
-        if ((levels & (1u << l)) != 0u) { it.r[l] = edit_run(edit_key(b, p, l)); }
-    }
-    it.r[3] = vec2u(h1.z, h1.z + h1.w);
+    if ((levels & 1u) != 0u) { it.r0 = edit_run(edit_key(b, p, 0u)); }
+    if ((levels & 2u) != 0u) { it.r1 = edit_run(edit_key(b, p, 1u)); }
+    if ((levels & 4u) != 0u) { it.r2 = edit_run(edit_key(b, p, 2u)); }
+    it.r3 = vec2u(h1.z, h1.z + h1.w);
     return it;
+}
+// The edit index a run points at, or STAMP_NONE when it is used up.
+fn edit_head(r: vec2u) -> u32 {
+    if (r.x < r.y) { return stamp_word(r.x); }
+    return STAMP_NONE;
 }
 // The next edit's index (edit_at), or STAMP_NONE.
 fn edit_next(it: ptr<function, EditIter>) -> u32 {
-    var k = STAMP_NONE;
-    var best = 4u;
-    for (var l = 0u; l < 4u; l++) {
-        let r = (*it).r[l];
-        if (r.x < r.y) {
-            let w = stamp_word(r.x);
-            if (w < k) { k = w; best = l; }
-        }
-    }
-    if (best < 4u) { (*it).r[best].x += 1u; }
+    let k0 = edit_head((*it).r0);
+    let k1 = edit_head((*it).r1);
+    let k2 = edit_head((*it).r2);
+    let k3 = edit_head((*it).r3);
+    let k = min(min(k0, k1), min(k2, k3));
+    if (k == STAMP_NONE) { return k; }
+    if (k == k0) { (*it).r0.x += 1u; } else if (k == k1) { (*it).r1.x += 1u; } else if (k == k2) { (*it).r2.x += 1u; } else { (*it).r3.x += 1u; }
     return k;
 }
 @group(0) @binding(9) var<uniform> PL: Planets;
