@@ -209,11 +209,13 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 }
 
 // ---------------------------------------------------------------- local lights
-// Lamps, torches, fires and other point and spot lights (engine: lights.rs). Unshadowed.
+// Lamps, torches, fires and other point and spot lights (engine: lights.rs). Those with shadows: see local_shadow.
 struct LocalLight {
     pos_range: vec4f,   // camera-relative position, range in metres (light is gone there)
     color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
     dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
+    shadow: vec4f,      // x first layer of its shadow maps (-1 none), y radius of the glowing part (m), z 1 = casts
+                        // shadows, w 0 = six cube faces, else one map with this tan of half its field of view
 };
 // The lights buffer (lights.rs): n.x light count, n.y 1 = clustered (light_clusters.wgsl filled `grid` and `idx`),
 // vp the view-projection the clusters were cut with; the lights nearest first; per cluster (offset, count) into idx.
@@ -277,25 +279,144 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     return c * li.color.rgb * att;
 }
 
-fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
+// The shadow-casting lights that light this point most (at most G.lshadow.y, src/local_shadows.rs), kept apart
+// while the lights are summed and shadowed at the end: their light here and their index.
+const LS_MAX: u32 = 8u;
+var<private> ls_col: array<vec3f, 8>;
+var<private> ls_idx: array<u32, 8>;
+var<private> ls_n: u32;
+
+fn ls_luma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+// Light `c` of light `i` at this point: added at once, or kept for a shadow when the light casts one and is among
+// the `want` brightest here so far (the dimmest kept one then goes unshadowed instead).
+fn ls_add(i: u32, c: vec3f, want: u32) -> vec3f {
+    if (want == 0u || LL.l[i].shadow.z < 0.5 || all(c <= vec3f(0.0))) { return c; }
+    if (ls_n < want) {
+        ls_col[ls_n] = c;
+        ls_idx[ls_n] = i;
+        ls_n++;
+        return vec3f(0.0);
+    }
+    var lo = 0u;
+    for (var k = 1u; k < ls_n; k++) {
+        if (ls_luma(ls_col[k]) < ls_luma(ls_col[lo])) { lo = k; }
+    }
+    if (ls_luma(c) <= ls_luma(ls_col[lo])) { return c; }
+    let out = ls_col[lo];
+    ls_col[lo] = c;
+    ls_idx[lo] = i;
+    return out;
+}
+
+fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32, frag: vec2f) -> vec3f {
     var col = vec3f(0.0);
     let total = min(LL.n.x, 4096u);
     if (total == 0u) { return col; }
+    ls_n = 0u;
+    let want = select(0u, min(u32(G.lshadow.y), LS_MAX), G.lshadow.x > 0.5);
     let cl = select(-1, light_cluster(rel), LL.n.y == 1u);
     if (cl >= 0) {
         // only the lights whose reach touches this pixel's cluster
         let g = LL.grid[cl];
         for (var j = 0u; j < g.y; j++) {
-            col += shade_local(LL.l[LL.idx[g.x + j]], albedo, n, v, rel, rough, f0, wrap);
+            let i = LL.idx[g.x + j];
+            col += ls_add(i, shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap), want);
         }
     } else {
         // no cluster (off screen, or clustering off): the nearest lights
         let cnt = min(total, LC_FALLBACK);
         for (var i = 0u; i < cnt; i++) {
-            col += shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap);
+            col += ls_add(i, shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap), want);
         }
     }
+    for (var k = 0u; k < ls_n; k++) {
+        col += ls_col[k] * local_shadow(LL.l[ls_idx[k]], ls_idx[k], rel, n, frag);
+    }
     return col;
+}
+
+// ---------------------------------------------------------------- local light shadows
+// (src/local_shadows.rs, docs/RENDERING.md "Shadows of local lights") How much of light `li` (number `i`) reaches the
+// camera-relative point `rel` with normal `n`, 0..1: by a ray where the GPU traces (rt_local_visibility in rt.wgsl),
+// else from the light's shadow maps (none yet: unshadowed).
+@group(0) @binding(23) var local_shadow_tex: texture_depth_2d_array;
+// (local_shadows.rs RES, NEAR)
+const LS_RES: f32 = 512.0;
+const LS_NEAR: f32 = 0.15;
+
+fn local_shadow(li: LocalLight, i: u32, rel: vec3f, n: vec3f, frag: vec2f) -> f32 {
+    if (G.lshadow.x < 1.5) {
+        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
+        return select(1.0, v, v >= 0.0);
+    }
+    if (li.shadow.x < 0.0) { return 1.0; }
+    return local_shadow_map(li, rel, n, frag);
+}
+
+// The face of a light's shadow maps a direction falls in, and the face's axes: forward, right, up
+// (local_shadows.rs `face_axes`; faces +X, -X, +Y, -Y, +Z, -Z).
+fn ls_face(d: vec3f) -> u32 {
+    let a = abs(d);
+    if (a.x >= a.y && a.x >= a.z) { return select(1u, 0u, d.x >= 0.0); }
+    if (a.y >= a.z) { return select(3u, 2u, d.y >= 0.0); }
+    return select(5u, 4u, d.z >= 0.0);
+}
+fn ls_axes(f: u32) -> mat3x3f {
+    switch f {
+        case 0u: { return mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0), vec3f(0.0, 1.0, 0.0)); }
+        case 1u: { return mat3x3f(vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0)); }
+        case 2u: { return mat3x3f(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0)); }
+        case 3u: { return mat3x3f(vec3f(0.0, -1.0, 0.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)); }
+        case 4u: { return mat3x3f(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0)); }
+        default: { return mat3x3f(vec3f(0.0, 0.0, -1.0), vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0)); }
+    }
+}
+// A spot's one map: forward its direction, right and up made from it (local_shadows.rs `spot_axes`).
+fn ls_spot_axes(fwd: vec3f) -> mat3x3f {
+    let up0 = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(fwd.y) > 0.9);
+    let r = normalize(cross(fwd, up0));
+    return mat3x3f(fwd, r, cross(r, fwd));
+}
+
+fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32 {
+    let lp = li.pos_range.xyz;
+    let to = rel - lp;
+    let dist = length(to);
+    let range = li.pos_range.w;
+    let spot = li.shadow.w > 0.0;
+    var tanh = select(1.0, li.shadow.w, spot);
+    // off the surface towards the light by about two texels at this distance
+    let n = select(n_in, -n_in, dot(n_in, to) > 0.0);
+    let texel = 2.0 * tanh * dist / LS_RES;
+    let p = to + n * (texel * 2.0 + 0.01);
+    var layer = u32(li.shadow.x);
+    var ax: mat3x3f;
+    if (spot) {
+        ax = ls_spot_axes(li.dir_inner.xyz);
+    } else {
+        let f = ls_face(p);
+        ax = ls_axes(f);
+        layer += f;
+    }
+    let zv = dot(p, ax[0]);
+    if (zv <= LS_NEAR) { return 1.0; }
+    let uv0 = vec2f(dot(p, ax[1]), dot(p, ax[2])) / (zv * tanh);
+    if (any(abs(uv0) > vec2f(1.0))) { return 1.0; }
+    let a = range / (range - LS_NEAR);
+    let zb = zv * 0.995 - 0.01;
+    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
+    // four taps on a small rotated square (wider for a larger light), clamped into the face; TAA blends the rotation
+    let ang = ign(frag) * 6.2831853;
+    let rad = (1.2 + li.shadow.y * 8.0) / LS_RES;
+    var vis = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let a2 = ang + f32(k) * 1.5707963;
+        let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * rad, vec2f(-0.999), vec2f(0.999));
+        let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+        vis += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), refz);
+    }
+    return vis * 0.25;
 }
 
 // Snow on foliage, 0..1, from the snow lying at the place (0..1) and the shading normal's rise. Unlike the ground's
@@ -496,7 +617,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
     let lwrap = select(select(s.wrap, 0.33, hair), max(s.wrap, 0.3 * s.sss.w), skin);
-    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap) * s.ao;
+    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag) * s.ao;
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
@@ -1192,4 +1313,5 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
+fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 { return -1.0; }
 // RT_STUB_END

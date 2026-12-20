@@ -17,6 +17,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Global illumination](#global-illumination)
 - [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
 - [Local lights (clustered)](#local-lights-clustered)
+- [Shadows of local lights](#shadows-of-local-lights)
 - [Wet weather and puddles](#wet-weather-and-puddles)
 - [Glass and refraction](#glass-and-refraction)
 - [Skin, hair and layered materials](#skin-hair-and-layered-materials)
@@ -317,8 +318,50 @@ Lamps, street lights, signs, torches, fires, explosions and the lamps of entitie
 - **Cost.** A pixel loops over the lights of its cluster: in a town of 3000 scattered lights (2 to 27 m reach),
   the tests measure 8 to 9 per point on average instead of 3000. The binning pass is one dispatch of 144
   workgroups (about 1 ms on lavapipe, the CPU rasteriser).
-- **Limits.** Local lights cast no shadows. Lights do not cross bodies. A cluster holding thousands of large
+- **Limits.** Shadows: see [Shadows of local lights](#shadows-of-local-lights). Lights do not cross bodies. A cluster holding thousands of large
   lights (a few hundred overlapping at one spot) is still slow to shade.
+
+## Shadows of local lights
+
+Lights with `shadows` on (lights.rs; the presets but `candle` and `neon`, fires and explosions, not vehicle lamps) cast
+shadows when the `local_shadows` setting is on (the default). `src/local_shadows.rs` and `local_shadow` in
+`shaders/lighting.wgsl`. Each frame the renderer picks one of two ways (`Globals::lshadow.x`, and `get_state`
+`render.local_shadows.mode`):
+
+- **Rays** (a GPU with ray queries, `raytracing` on, the TLASes built this frame). While `local_lights` sums the
+  lights of a pixel's cluster it keeps apart the shadow-casting ones that light the pixel most, at most
+  `local_shadow_lights` (0 to 8, default 4; low 1, medium 2, high 4, ultra 8): a light that falls out of that short
+  list lights the pixel unshadowed. Each kept light gets one ray (`rt_local_visibility` in `shaders/rt.wgsl`) from the
+  point, pushed off its surface, to a random point of a disc as wide as the light's `size` facing the point, through
+  both TLASes (`rt_occluded`: the ground and the entities, then the plants with their leaf cards cut out by texture,
+  as the sun's rays). The penumbra is as wide as the light makes it; TAA averages the rays over frames (the shadow
+  denoiser is the sun's only). The ray stops 0.15 m (or 1.5 times the light's size) short of the light, so the bulb,
+  lamp head or lantern the light sits in does not shadow it. Only passes that bind the TLASes trace (main, glass,
+  GI); the stub in lighting.wgsl returns "no answer" elsewhere.
+- **Shadow maps** (every other GPU, or `raytracing` off). The nearest shadow-casting lights whose reach touches the
+  view, at most `local_shadow_maps` (0 to 8, default 4, the same per preset), get maps in one depth texture array of
+  8 x 6 layers of 512 x 512 (48 MB, made the first time a frame needs it): six cube faces for a point light (or a spot
+  wider than 150 degrees), one perspective map just wider than the cone for a spot (a 120-degree street light takes
+  one). The faces are drawn after the sun's cascades with the cascades' depth pipelines: the entities whose bounds
+  touch the face and the light's reach (roads and paving left out: they lie on the ground they would shadow) and the
+  ground of the nearest sun cascade from the ground cache (not into a face that looks up). Plants do not cast.
+  `Planner` keeps each light in its slot from frame to frame and draws a light's faces again only when it moves, when
+  the entities in its reach move or change (a fingerprint of their meshes and places relative to the light), or every
+  60 frames, at most 12 faces a frame; a light whose maps are not all drawn yet lights unshadowed. The lookup works the
+  face and its axes out from the direction (`ls_face`, `ls_axes`; the tests check that the matrices the faces are
+  drawn with put every point where the shader looks), offsets the point two texels along its normal and takes four
+  rotated comparison taps, wider for a larger light.
+- **Cost on lavapipe** (the CPU rasteriser, 960 x 540, low preset with `local_shadow_lights` and `local_shadow_maps`
+  at 4, a night street of three street lights, a lamp and nine props, 12 frames): rays 2,132 to 2,276 ms a frame
+  (+7 %); shadow maps with nothing moving 543 to 553 ms (+2 %). The frame that draws all nine faces (three spots and a
+  lamp's six) showed about 110 ms in the `local shadows` GPU timer, mostly the ground. With rays the cost grows with
+  the pixels lit by shadow-casting lights times `local_shadow_lights`; with maps with the faces redrawn (none in a
+  still scene, at most 12 a frame).
+- **Limits.** With rays, only the brightest few lights at a pixel are shadowed. With maps, only the nearest few
+  lights; no plant shadows; the ground casts only within the nearest sun cascade; edges are a fixed few texels soft
+  (not contact-hardening); maps of an animated mesh can lag up to 60 frames unless its transform changes. A light
+  enclosed by a closed mesh is shadowed by it beyond 0.15 m; set `shadows: false` on such lights (vehicle lamps are).
+
 ## Wet weather and puddles
 
 Rain wets the world and it dries again afterwards (`src/weather.rs` `Wetness`, `lit()` in `shaders/lighting.wgsl`).
@@ -829,7 +872,7 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 
 ## Limits
 
-- Local lights (lamps, fires) cast no shadows; only the star does. At most 4096 shade a frame (`max_lights`). Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
+- Local lights cast shadows only from the brightest few at a pixel (rays) or the nearest few lights (maps, no plant shadows). At most 4096 shade a frame (`max_lights`). Emissive entities glow and bloom but do not light their surroundings unless they carry a light.
 - Without ray tracing, indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame. With it, traced light probes carry two bounces ([Global illumination](#global-illumination)).
 - Water and puddles reflect only what is on screen (and, for puddles on ray-tracing GPUs, the ground and entities); glass is a single layer.
 - Clouds cast shadows within 12 km of the camera only; the mist's shafts through them reach `shadow_distance`.

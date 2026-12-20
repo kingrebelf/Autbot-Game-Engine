@@ -1,6 +1,7 @@
 //! Local lights: lamps, torches, street lights, fires. Point and spot lights carried by entities, and
 //! the light of glowing particle effects (fire, explosions). Up to `max_lights` (4096) that matter most to the view
-//! shade the frame (shaders/lighting.wgsl, `local_lights`); they do not cast shadows.
+//! shade the frame (shaders/lighting.wgsl, `local_lights`). Lights with `shadows` cast shadows: by ray tracing on GPUs
+//! that can (the brightest few at each pixel), else from shadow maps for the nearest few (`ShadowPlan` below).
 //!
 //! Clustered shading: each frame a compute pass (shaders/light_clusters.wgsl) sorts the lights into a grid of
 //! `CLUSTER_X` x `CLUSTER_Y` screen tiles by `CLUSTER_Z` depth slices (spaced exponentially) and writes, per
@@ -132,11 +133,15 @@ pub struct EntityLight {
     /// 0 steady .. 1 a guttering flame
     pub flicker: f32,
     pub on: bool,
+    /// casts shadows (the `local_shadows` setting): ray traced where the GPU can, else from shadow maps
+    pub shadows: bool,
+    /// radius of the glowing part, metres: the larger, the softer its shadows' edges
+    pub size: f32,
 }
 
 impl Default for EntityLight {
     fn default() -> Self {
-        EntityLight { color: "#ffd9a8".into(), brightness: 1.0, range: 12.0, spot: 0.0, direction: [0.0, -1.0, 0.0], offset: [0.0; 3], flicker: 0.0, on: true }
+        EntityLight { color: "#ffd9a8".into(), brightness: 1.0, range: 12.0, spot: 0.0, direction: [0.0, -1.0, 0.0], offset: [0.0; 3], flicker: 0.0, on: true, shadows: true, size: 0.1 }
     }
 }
 
@@ -155,25 +160,25 @@ pub fn preset(name: &str) -> Option<EntityLight> {
     let d = EntityLight::default();
     Some(match name {
         "lamp" => d,
-        "torch" => EntityLight { color: "#ffa050".into(), brightness: 0.6, range: 10.0, flicker: 0.6, ..d },
-        "candle" => EntityLight { color: "#ff9a40".into(), brightness: 0.12, range: 4.0, flicker: 0.5, ..d },
-        "street" => EntityLight { color: "#ffd8a0".into(), brightness: 5.0, range: 22.0, spot: 120.0, ..d },
+        "torch" => EntityLight { color: "#ffa050".into(), brightness: 0.6, range: 10.0, flicker: 0.6, size: 0.08, ..d },
+        "candle" => EntityLight { color: "#ff9a40".into(), brightness: 0.12, range: 4.0, flicker: 0.5, shadows: false, size: 0.02, ..d },
+        "street" => EntityLight { color: "#ffd8a0".into(), brightness: 5.0, range: 22.0, spot: 120.0, size: 0.15, ..d },
         "spot" => EntityLight { color: "#ffffff".into(), brightness: 8.0, range: 30.0, spot: 40.0, ..d },
-        "lantern" => EntityLight { color: "#ffb860".into(), brightness: 0.5, range: 9.0, flicker: 0.2, ..d },
-        "neon" => EntityLight { color: "#ff40c0".into(), brightness: 0.8, range: 6.0, ..d },
-        "campfire" => EntityLight { color: "#ff8a30".into(), brightness: 1.5, range: 14.0, flicker: 0.7, offset: [0.0, 0.5, 0.0], ..d },
+        "lantern" => EntityLight { color: "#ffb860".into(), brightness: 0.5, range: 9.0, flicker: 0.2, size: 0.08, ..d },
+        "neon" => EntityLight { color: "#ff40c0".into(), brightness: 0.8, range: 6.0, shadows: false, size: 0.3, ..d },
+        "campfire" => EntityLight { color: "#ff8a30".into(), brightness: 1.5, range: 14.0, flicker: 0.7, offset: [0.0, 0.5, 0.0], size: 0.4, ..d },
         _ => return None,
     })
 }
 
 pub fn check(l: &EntityLight) -> Result<(), String> {
     crate::game_ui::color(&l.color)?;
-    let nums = [l.brightness, l.range, l.spot, l.flicker];
+    let nums = [l.brightness, l.range, l.spot, l.flicker, l.size];
     if nums.iter().chain(l.direction.iter()).chain(l.offset.iter()).any(|x| !x.is_finite()) {
         return Err("light numbers must be finite".into());
     }
-    if !(0.0..=10_000.0).contains(&l.brightness) || !(0.1..=1000.0).contains(&l.range) || !(0.0..=179.0).contains(&l.spot) || !(0.0..=1.0).contains(&l.flicker) {
-        return Err("light: brightness 0..10000, range 0.1..1000 m, spot 0..179 degrees, flicker 0..1".into());
+    if !(0.0..=10_000.0).contains(&l.brightness) || !(0.1..=1000.0).contains(&l.range) || !(0.0..=179.0).contains(&l.spot) || !(0.0..=1.0).contains(&l.flicker) || !(0.0..=2.0).contains(&l.size) {
+        return Err("light: brightness 0..10000, range 0.1..1000 m, spot 0..179 degrees, flicker 0..1, size 0..2 m".into());
     }
     Ok(())
 }
@@ -241,7 +246,12 @@ pub fn gpu(l: &EntityLight, rel: DVec3, axes: DMat3, t: f64, seed: u32) -> Light
     } else {
         (-2.0, 1.0, DVec3::NEG_Y)
     };
-    LightGpu { pos_range: [rel.x as f32, rel.y as f32, rel.z as f32, l.range], color: [c[0] * b, c[1] * b, c[2] * b, outer], dir_inner: [dir.x as f32, dir.y as f32, dir.z as f32, inner] }
+    LightGpu {
+        pos_range: [rel.x as f32, rel.y as f32, rel.z as f32, l.range],
+        color: [c[0] * b, c[1] * b, c[2] * b, outer],
+        dir_inner: [dir.x as f32, dir.y as f32, dir.z as f32, inner],
+        shadow: [-1.0, l.size, if l.shadows { 1.0 } else { 0.0 }, 0.0],
+    }
 }
 
 /// The lights that matter most to the view, at most `max` (and `MAX_LIGHTS`): those whose reach comes nearest the
@@ -265,7 +275,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("light_presets", "lights", "The built-in local lights (lamp, torch, candle, street, spot, lantern, neon, campfire) and every field.")
             .returns("{presets: [{name, about, light}]}")
             .run(|_, _| Ok(json!({"presets": PRESETS.iter().map(|(n, a)| json!({"name": n, "about": a, "light": preset(n)})).collect::<Vec<_>>()}))),
-        Tool::new("set_light", "lights", "Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it; they cast no shadows.")
+        Tool::new("set_light", "lights", "Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it. Lights with shadows cast them (setting local_shadows): ray traced where the GPU can, else shadow maps for the nearest few.")
             .param(int("id", "The entity.").req())
             .param(string("preset", "lamp, torch, candle, street, spot, lantern, neon or campfire."))
             .param(string("color", "#rrggbb."))
@@ -276,6 +286,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(any("offset", "[x, y, z] where the light sits in the entity's own frame, metres."))
             .param(num("flicker", "0 steady to 1 a guttering flame.").range(0.0, 1.0))
             .param(boolean("on", "Switch it on or off."))
+            .param(boolean("shadows", "Cast shadows (presets: on, but candle and neon off)."))
+            .param(num("size", "Radius of the glowing part in metres: the larger, the softer its shadows.").range(0.0, 2.0))
             .param(boolean("remove", "Take the light away."))
             .returns("{id, light}")
             .run(|e, p| {
@@ -297,7 +309,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("spawn_light", "lights", "A free-standing light: a small glowing bulb entity with a light (a preset and any fields), on the ground at [x, z] or at [x, y, z].")
             .param(any("position", "[x, y, z] in the site frame, or [x, z] for 2.5 m above the ground.").req())
             .param(string("preset", "lamp (default), torch, candle, street, spot, lantern, neon or campfire."))
-            .param(any("light", "Light fields over the preset: color, brightness, range, spot, direction, flicker."))
+            .param(any("light", "Light fields over the preset: color, brightness, range, spot, direction, flicker, shadows, size."))
             .param(string("name", "Entity name."))
             .returns("{id}")
             .run(|e, p| {
@@ -359,7 +371,7 @@ mod tests {
         let b = flicker(0.37, 3, 1.0);
         assert!((0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b) && a != b);
         // more than the limit: the ones whose reach is nearest the camera are kept
-        let many: Vec<LightGpu> = (0..100).map(|i| LightGpu { pos_range: [i as f32 * 10.0, 0.0, 0.0, 5.0], color: [1.0, 1.0, 1.0, -2.0], dir_inner: [0.0; 4] }).collect();
+        let many: Vec<LightGpu> = (0..100).map(|i| LightGpu { pos_range: [i as f32 * 10.0, 0.0, 0.0, 5.0], color: [1.0, 1.0, 1.0, -2.0], dir_inner: [0.0; 4], shadow: [-1.0, 0.1, 0.0, 0.0] }).collect();
         let kept = pick(many.clone(), 64);
         assert_eq!(kept.len(), 64);
         assert!(kept.iter().all(|l| l.pos_range[0] < 650.0));
@@ -383,7 +395,7 @@ mod tests {
         let ls: Vec<LightGpu> = (0..n)
             .map(|_| {
                 let p = Vec3::new(r() * 600.0 - 300.0, r() * 30.0 - 6.0, r() * 600.0 - 300.0);
-                LightGpu { pos_range: [p.x, p.y, p.z, 2.0 + r() * 25.0], color: [1.0, 0.8, 0.6, -2.0], dir_inner: [0.0; 4] }
+                LightGpu { pos_range: [p.x, p.y, p.z, 2.0 + r() * 25.0], color: [1.0, 0.8, 0.6, -2.0], dir_inner: [0.0; 4], shadow: [-1.0, 0.1, 0.0, 0.0] }
             })
             .collect();
         pick(ls, MAX_LIGHTS)
@@ -470,7 +482,8 @@ mod tests {
         let full = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/particle.wgsl"));
         let fs = parse(&crate::pbr::with_enable(full));
         let (a, b) = (offsets(&cs, "LightsRW"), offsets(&fs, "LocalLights"));
-        let want = [16u32, LIGHTS_HEADER as u32, (LIGHTS_HEADER + MAX_LIGHTS * 48) as u32, (LIGHTS_HEADER + MAX_LIGHTS * 48 + CLUSTERS * 8) as u32];
+        let ls = std::mem::size_of::<LightGpu>();
+        let want = [16u32, LIGHTS_HEADER as u32, (LIGHTS_HEADER + MAX_LIGHTS * ls) as u32, (LIGHTS_HEADER + MAX_LIGHTS * ls + CLUSTERS * 8) as u32];
         assert_eq!(a.iter().skip(1).map(|x| x.1).collect::<Vec<_>>(), want);
         assert_eq!(b.iter().skip(1).map(|x| x.1).collect::<Vec<_>>(), want);
         assert_eq!(LIGHTS_BUFFER, want[3] as usize + MAX_LIGHT_INDICES * 4);
@@ -499,7 +512,7 @@ mod tests {
         let mut data = vec![0u8; LIGHTS_BUFFER];
         data[..16].copy_from_slice(bytemuck::cast_slice(&[lights.len() as u32, 1, 0, 0]));
         data[16..LIGHTS_HEADER].copy_from_slice(bytemuck::cast_slice(&vp.to_cols_array()));
-        data[LIGHTS_HEADER..LIGHTS_HEADER + lights.len() * 48].copy_from_slice(bytemuck::cast_slice(&lights));
+        data[LIGHTS_HEADER..LIGHTS_HEADER + lights.len() * std::mem::size_of::<LightGpu>()].copy_from_slice(bytemuck::cast_slice(&lights));
         let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &data, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC });
         let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: LIGHTS_BUFFER as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/light_clusters.wgsl").into()) });
@@ -517,7 +530,7 @@ mod tests {
         read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let out: Vec<u32> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();
-        let g0 = (LIGHTS_HEADER + MAX_LIGHTS * 48) / 4;
+        let g0 = (LIGHTS_HEADER + MAX_LIGHTS * std::mem::size_of::<LightGpu>()) / 4;
         let i0 = g0 + CLUSTERS * 2;
         let (grid, idx) = bin(vp, &lights);
         let (mut same, mut differ) = (0usize, 0usize);

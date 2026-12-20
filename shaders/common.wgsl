@@ -75,6 +75,9 @@ struct Globals {
     // shading models of characters and props (lighting.wgsl lit): x 1 = skin scatters light (skin_sss), y 1 = hair
     // has its strand highlights (hair_shading), z 1 = clear coat and sheen layers (material_layers), w unused
     shade: vec4f,
+    // shadows of local lights (lighting.wgsl local_lights, src/local_shadows.rs): x 0 off, 1 ray traced, 2 shadow
+    // maps; y how many shadow-casting lights a pixel shadows (the brightest there); z lights with maps; w unused
+    lshadow: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)
