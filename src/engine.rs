@@ -160,6 +160,9 @@ pub struct Engine {
     /// The rain now or lately: follows `rain` up at once and fades over some minutes after it stops (the air stays
     /// wet: the rainbow after a shower).
     pub rain_after: f32,
+    /// How wet open surfaces are and how full the puddles (weather.rs `Wetness`), following the rain; None until
+    /// the first frame, which starts soaked if it is already raining.
+    pub wetness: Option<crate::weather::Wetness>,
     /// The camera's place for the weather by place (`weather.rs`), from the last frame: (unit direction in the
     /// body frame, the sun's direction there, climate moisture, temperature, winter snow). None off the home planet.
     pub wx_place: Option<(Vec3, Vec3, f32, f32, f32)>,
@@ -348,6 +351,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            wetness: None,
             wx_place: None,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
             shadow_force: false,
@@ -379,6 +383,7 @@ impl Engine {
         };
         e.configure_forest();
         e.renderer.set_render_scale(e.settings.render_scale);
+        e.renderer.set_upscaler(&e.settings.upscaler);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
         e.console.print("H: controls   F1: Autbot Studio   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
@@ -759,8 +764,22 @@ impl Engine {
         }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         self.frame_dt = dt;
+        // model textures: size limit, budget, compression and streaming (pbr.rs; here as well as when a frame is
+        // drawn, so textures registered before the first frame load at the right size)
+        {
+            let s = &self.settings;
+            crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
+        }
         self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
+        self.wetness = Some(match self.wetness {
+            None => crate::weather::Wetness::soaked(self.settings.rain),
+            Some(w) => {
+                // (the sun dries: strong by day under a clear sky)
+                let day = ((self.tod() as f32 - 6.0) / 12.0 * std::f32::consts::PI).sin().max(0.0);
+                w.step(self.settings.rain, dt, day * (1.0 - self.settings.cloud_cover), self.settings.wind)
+            }
+        });
         if !self.ui.windowed {
             // without a window nobody else reads the actions: run press-once actions here
             let (pressed, _) = self.poll_actions();
@@ -1683,7 +1702,7 @@ impl Engine {
             }
             _ => vec![],
         };
-        let lights = crate::lights::pick(lights);
+        let lights = crate::lights::pick(lights, self.settings.max_lights as usize);
         self.lights_drawn = lights.len();
         // sandstone arches and sea stacks (AUDIT W11): placed rock, drawn with the entities, the near meshes within 700 m
         let mut stack_fx = [[0.0f32; 4]; 2 * crate::renderer::STACK_SLOTS];
@@ -1876,6 +1895,15 @@ impl Engine {
                 Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
                 _ => [0.0; 4],
             },
+            wet: {
+                let w = if s.wetness >= 0.0 {
+                    crate::weather::Wetness { surface: s.wetness, puddles: s.wetness }
+                } else {
+                    self.wetness.unwrap_or_default()
+                };
+                // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
+                [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
+            },
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
@@ -1889,11 +1917,13 @@ impl Engine {
             // (the renderer fills in w, the first probe to refresh)
             // (w: the probes to refresh a frame, for the renderer, which puts the first one's number there)
             gi: [if s.raytracing && s.gi { 1.0 } else { 0.0 }, s.gi_bounce.clamp(0.0, 4.0), 2.5, s.gi_probes.clamp(64.0, 49152.0)],
+            // (the renderer fills in x and z, where the GPU ray traces and the history is good)
+            denoise: [0.0, 0.1, if s.raytracing && s.rt_denoise { 1.0 } else { 0.0 }, 0.0],
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
-        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32);
+        crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
@@ -1927,6 +1957,7 @@ impl Engine {
             entities: renderer::order_entities(ents),
             particles,
             lights,
+            lights_clustered: self.settings.clustered_lights,
             glyphs,
             minimap,
             post: [exposure, s.saturation, 0.35, if srgb { 1.0 } else { 0.0 }],
@@ -2291,6 +2322,7 @@ impl Engine {
             self.configure_forest();
         }
         self.renderer.set_render_scale(s.render_scale);
+        self.renderer.set_upscaler(&s.upscaler);
         if s.shadow_resolution != old.shadow_resolution {
             self.renderer.set_shadow_resolution(s.shadow_resolution);
         }
@@ -3132,6 +3164,7 @@ impl Engine {
             "frame_ms": self.frame_ms,
             "gpu": self.renderer.adapter_name,
             "resolution": [self.renderer.width, self.renderer.height],
+            "upscaling": {"render_resolution": self.renderer.internal_size(), "upscaler": self.renderer.upscaler_active, "asked": self.settings.upscaler, "dlss": self.renderer.dlss_status()},
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
             "perf": self.renderer.perf.json(),
@@ -3645,7 +3678,9 @@ impl Engine {
                               "day_length_s": self.cosmos.solar_day(b), "year_s": year, "year_fraction": if year > 0.0 { json!((t / year).rem_euclid(1.0)) } else { Value::Null }},
                     // (the weather where the camera is: by place, from its climate, unless set by hand)
                     "weather": {"by_place": self.settings.weather_regional && !self.settings.weather_auto, "cloud_cover": self.settings.cloud_cover, "rain": self.settings.rain, "snow": self.settings.snow,
-                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3)},
+                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3),
+                                // (how wet the surfaces are and how full the puddles, following the rain: weather.rs Wetness)
+                                "wetness": self.wetness.unwrap_or_default().surface, "puddles": self.wetness.unwrap_or_default().puddles},
                     "sun": {"name": star.map(|s| s.def.name.clone()), "elevation_deg": el, "azimuth_deg": az, "up": el > 0.0, "distance": sky.sun_distance,
                             "angular_diameter": star.map(|s| 2.0 * (s.def.radius / sky.sun_distance.max(1.0)).min(1.0).asin().to_degrees()),
                             "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},
@@ -4101,6 +4136,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
+    pub lights_clustered: bool,
     pub glyphs: Vec<Glyph>,
     pub minimap: Option<(u64, u32, std::sync::Arc<Vec<u32>>, [f32; 4])>,
     pub post: [f32; 4],
@@ -4133,6 +4169,7 @@ impl FrameOwned {
             entities: &self.entities,
             particles: &self.particles,
             lights: &self.lights,
+            lights_clustered: self.lights_clustered,
             glyphs: &self.glyphs,
             minimap: self.minimap.as_ref().map(|(v, n, px, view)| (*v, *n, px.as_slice(), *view)),
             post: self.post,

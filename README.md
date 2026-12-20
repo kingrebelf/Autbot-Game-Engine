@@ -25,7 +25,15 @@ browser you drag models from, a terrain brush, time and weather sliders, undo hi
 play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
 the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
 
-![Autbot Studio: scene tree, inspector, gizmo, asset browser and top view (a rendered preview of the panels over a village picture; the panel contents are sample data)](docs/images/studio.png)
+![Autbot Studio, real screenshot: a table selected with the move gizmo, the scene tree, the inspector, the top view and the asset browser](docs/images/studio_real_select.jpg)
+
+| The Validation tab flags the floating cube | Dragging the move gizmo (the cup is a child and follows) |
+| --- | --- |
+| ![Validation tab: "floater (3) floats 2.68 m above the terrain"](docs/images/studio_real_validation.jpg) | ![The table mid-drag along X with its gizmo arrow highlighted](docs/images/studio_real_gizmo_drag.jpg) |
+
+*Real captures of the engine window (1920x1080, RTX 4090, Windows 11, main at 3acd6ec): 40-45 fps with the Studio
+open on the default planet, High preset. The world was built over the agent API: a table, a cup placed on it with
+`place_on_surface`, a cube left floating 2 m up, `clear_area` and `edit_terrain flatten` to level the spot.*
 
 ### Undo, transactions and workspaces for many agents
 

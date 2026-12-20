@@ -1921,7 +1921,7 @@ Returns: `{presets: [{name, about, light}]}`
 
 ### `set_light`
 
-Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to 64 lights shade a frame (those nearest the view); they cast no shadows.
+Give an entity a light, change it, or take it away. Starts from a preset or from the entity's current light; any field can be given. Lights turn and move with the entity. Up to max_lights (4096) shade a frame, those nearest the view, sorted into clusters so each pixel shades only the lights that reach it; they cast no shadows.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1954,11 +1954,11 @@ Returns: `{id}`
 
 ### `list_lights`
 
-Every entity with a light, and how many lights shade the current frame.
+Every entity with a light, how many lights shade the current frame (fires and explosions included), the most that may (max_lights) and whether they are clustered.
 
 No parameters.
 
-Returns: `{lights: [{id, name, position, light}], drawn}`
+Returns: `{lights: [{id, name, position, light}], drawn, max, clustered}`
 
 ## editing
 

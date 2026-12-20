@@ -94,9 +94,83 @@ pub fn snow_share(temp: f32, winter_snow: f32) -> f32 {
     (1.0 - smoothstep(0.12, 0.26, temp)).max(winter_snow)
 }
 
+/// How wet the world's open surfaces are, and how much water stands in their low spots (both 0..1). Surfaces
+/// get a film of water within a minute or two of rain (sooner the harder it rains); puddles fill more slowly. When
+/// the rain stops the film evaporates at a steady rate, faster in sun and wind, and the puddles, being deeper, last
+/// about three times as long. Real seconds (`Engine::update`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wetness {
+    pub surface: f32,
+    pub puddles: f32,
+}
+
+/// Seconds a soaked surface takes to dry under a grey, still sky (sun and wind shorten it).
+pub const DRY_S: f32 = 1200.0;
+
+impl Wetness {
+    /// The state after it has rained a while at `rain` (a scene or a screenshot that starts in rain).
+    pub fn soaked(rain: f32) -> Self {
+        if rain > 0.02 { Wetness { surface: 1.0, puddles: (0.6 + 0.4 * rain).min(1.0) } } else { Wetness::default() }
+    }
+
+    /// One step of `dt` seconds with rain `rain` (0..1), the sun's strength on the ground `sun` (0 night or
+    /// overcast .. 1 a clear noon) and the wind (the `wind` setting, 1 normal).
+    pub fn step(self, rain: f32, dt: f32, sun: f32, wind: f32) -> Self {
+        let dt = dt.max(0.0);
+        if rain > 0.02 {
+            // (wetting runs towards full: a drizzle soaks too, only more slowly; puddles fill to a level set by the rain)
+            let ks = (0.25 + rain) / 75.0;
+            let kp = (0.1 + rain) / 240.0;
+            let top = (0.6 + 0.4 * rain).min(1.0);
+            let surface = 1.0 - (1.0 - self.surface) * (-ks * dt).exp();
+            let puddles = if self.puddles < top { top - (top - self.puddles) * (-kp * dt).exp() } else { self.puddles };
+            Wetness { surface, puddles }
+        } else {
+            let rate = (1.0 + 2.0 * sun.clamp(0.0, 1.0) + 0.4 * wind.clamp(0.0, 10.0)) / DRY_S;
+            Wetness { surface: (self.surface - rate * dt).max(0.0), puddles: (self.puddles - rate / 3.0 * dt).max(0.0) }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Surfaces wet within minutes of rain, puddles fill more slowly; after the rain the surfaces dry first,
+    /// faster in sun, and the puddles last longer.
+    #[test]
+    fn wetness_rises_and_dries() {
+        let mut w = Wetness::default();
+        for _ in 0..60 {
+            w = w.step(1.0, 1.0, 0.0, 1.0);
+        }
+        assert!(w.surface > 0.5 && w.surface < 1.0, "a minute of downpour: {w:?}");
+        assert!(w.puddles < w.surface, "puddles fill more slowly: {w:?}");
+        let mut d = Wetness::default();
+        for _ in 0..60 {
+            d = d.step(0.15, 1.0, 0.0, 1.0);
+        }
+        assert!(d.surface < w.surface, "a drizzle wets more slowly: {d:?}");
+        for _ in 0..600 {
+            w = w.step(1.0, 1.0, 0.0, 1.0);
+        }
+        assert!(w.surface > 0.99 && w.puddles > 0.9, "soaked: {w:?}");
+        // after: ten minutes of grey sky, then the same in sun
+        let (mut grey, mut sunny) = (w, w);
+        for _ in 0..600 {
+            grey = grey.step(0.0, 1.0, 0.0, 1.0);
+            sunny = sunny.step(0.0, 1.0, 1.0, 1.0);
+        }
+        assert!(grey.surface > 0.2 && grey.surface < 0.8, "drying under cloud: {grey:?}");
+        assert!(sunny.surface < grey.surface, "the sun dries faster: {sunny:?} {grey:?}");
+        assert!(grey.puddles > grey.surface, "puddles outlast the film: {grey:?}");
+        for _ in 0..7200 {
+            grey = grey.step(0.0, 1.0, 0.0, 1.0);
+        }
+        assert_eq!(grey, Wetness::default(), "dry in the end");
+        assert_eq!(Wetness::soaked(0.0), Wetness::default());
+        assert_eq!(Wetness::soaked(0.6).surface, 1.0);
+    }
 
     fn at(lat: f32, lon: f32) -> Vec3 {
         let (la, lo) = (lat.to_radians(), lon.to_radians());
