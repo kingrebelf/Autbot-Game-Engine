@@ -94,8 +94,15 @@ pub struct Shaded {
 
 impl VMat {
     /// Colour and surface at a vertex. `paints` are linear RGBA (alpha unused) from the configuration.
+    #[allow(dead_code)]
     pub fn shade(&self, uv: Vec2, paints: &[[f32; 4]]) -> Shaded {
+        self.shade_with(uv, paints, &[])
+    }
+
+    /// `shade` with a finish per paint slot (metallic, roughness, clear coat) for the painted areas.
+    pub fn shade_with(&self, uv: Vec2, paints: &[[f32; 4]], finish: &[super::flex::Finish]) -> Shaded {
         let mut c = self.base;
+        let mut slot = 0usize;
         if let Some(t) = &self.base_map {
             let s = t.sample(uv);
             c = [c[0] * s[0], c[1] * s[1], c[2] * s[2]];
@@ -107,6 +114,7 @@ impl VMat {
             let p = pal.sample(uv);
             let sum = p[0] + p[1] + p[2];
             if sum > 0.02 {
+                slot = if p[1] > p[0] && p[1] >= p[2] { 1 } else if p[2] > p[0] && p[2] > p[1] { 2 } else { 0 };
                 let (a, b, d) = (paint(0), paint(1), paint(2));
                 pc = [(a[0] * p[0] + b[0] * p[1] + d[0] * p[2]) / sum, (a[1] * p[0] + b[1] * p[1] + d[1] * p[2]) / sum, (a[2] * p[0] + b[2] * p[1] + d[2] * p[2]) / sum];
             }
@@ -125,14 +133,24 @@ impl VMat {
             c[k] = c[k] * (1.0 - paint_w) + pc[k] * paint_w;
         }
         let ao = self.ao_map.as_ref().map(|t| t.sample(uv)[0]).unwrap_or(1.0).clamp(0.0, 1.0);
+        let fin = finish.get(slot).or(finish.first()).copied();
         let (material, rough) = match self.kind {
             Kind::Glass => (M_VEH_GLASS, 0.03),
             Kind::Metal => (M_VEH_METAL, self.rough),
             Kind::Lamp => (M_VEH_LAMP, 0.1),
-            Kind::Paint | Kind::Plastic | Kind::Rubber | Kind::Hidden => {
-                // painted areas get the clear coat's gloss
-                (M_VEH, self.rough * (1.0 - paint_w) + 0.12 * paint_w)
-            }
+            Kind::Paint | Kind::Plastic | Kind::Rubber | Kind::Hidden => match fin {
+                Some(f) if paint_w > 0.5 && f.metallic >= 0.5 => {
+                    // metallic paint: the metal shader darkens its albedo to 35 %, so lift the colour to keep
+                    // the hue's brightness; flakes under a clear coat stay fairly glossy
+                    for k in 0..3 {
+                        c[k] = (c[k] / 0.35 * (0.45 + 0.25 * (1.0 - f.metallic))).min(1.0);
+                    }
+                    (M_VEH_METAL, (f.roughness * (1.0 - f.clearcoat * 0.6)).clamp(0.05, 1.0))
+                }
+                // painted areas get the clear coat's gloss (or the finish's roughness)
+                Some(f) => (M_VEH, self.rough * (1.0 - paint_w) + (f.roughness * (1.0 - f.clearcoat * 0.7)).clamp(0.04, 1.0) * paint_w),
+                None => (M_VEH, self.rough * (1.0 - paint_w) + 0.12 * paint_w),
+            },
         };
         Shaded { color: c, ao, material, layer: (rough.clamp(0.0, 1.0) * 255.0) as u32 }
     }

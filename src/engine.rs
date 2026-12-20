@@ -1619,6 +1619,7 @@ impl Engine {
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
+            crate::vehicle::editor::lights(self, b2r, center, &mut lights);
         }
         if !regen.is_empty() {
             // drawn from the next frame on
@@ -2683,6 +2684,7 @@ impl Engine {
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
+            "carlights" | "carleft" | "carright" | "carhazards" | "tune" => crate::vehicle::editor::console(self, &cmd, args),
             "quicksave" | "quickload" | "savegame" | "loadgame" | "saves" | "autosave" => crate::savegame::console(self, &cmd, args),
             "volume" | "mute" | "sound" | "audio" => crate::audio::console(self, &cmd, args),
             "bind" | "unbind" | "bindings" | "binds" | "resetbinds" | "sensitivity" | "invert" | "prompts" | "pads" | "gamepads" | "padtest" => crate::input::console(self, &cmd, args),

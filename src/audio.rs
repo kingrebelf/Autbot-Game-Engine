@@ -126,7 +126,7 @@ impl AudioState {
         self.cap_rx = Some(cap_rx);
     }
 
-    fn send(&self, c: Cmd) {
+    pub(crate) fn send(&self, c: Cmd) {
         if let Some(tx) = &self.tx {
             let _ = tx.try_send(c);
         }
@@ -297,6 +297,9 @@ pub fn tick(e: &mut Engine, dt: f32) {
         e.audio.last_params = params;
         e.audio.send(Cmd::Params(params));
     }
+    // the driven car's engine
+    let engine = crate::vehicle::editor::engine_sound(e);
+    e.audio.send(Cmd::Engine(engine));
 
     // footsteps and landing
     let p = &e.player;

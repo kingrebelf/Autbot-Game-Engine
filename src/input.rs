@@ -45,6 +45,10 @@ pub const BUILTIN: &[(&str, &[&str], &str)] = &[
     ("minimap", &["key:m", "pad:select"], "minimap on/off"),
     ("vehicle", &["key:v", "pad:up"], "get in or out of the nearest vehicle"),
     ("vehicle_reset", &["key:r"], "repair the vehicle you drive and set it upright"),
+    ("vehicle_lights", &["key:l"], "headlights off, low, high (in a vehicle)"),
+    ("vehicle_indicator_left", &["key:comma"], "left indicator on or off (in a vehicle)"),
+    ("vehicle_indicator_right", &["key:period"], "right indicator on or off (in a vehicle)"),
+    ("vehicle_hazards", &["key:slash"], "hazard lights on or off (in a vehicle)"),
     ("fullscreen", &["key:f11"], "fullscreen on/off"),
     ("menu", &["pad:start"], "open the menu (Esc always does)"),
 ];
@@ -61,6 +65,10 @@ pub fn builtin_command(action: &str) -> Option<&'static str> {
         "minimap" => "minimap",
         "vehicle" => "drive",
         "vehicle_reset" => "carreset",
+        "vehicle_lights" => "carlights",
+        "vehicle_indicator_left" => "carleft",
+        "vehicle_indicator_right" => "carright",
+        "vehicle_hazards" => "carhazards",
         _ => return None,
     })
 }

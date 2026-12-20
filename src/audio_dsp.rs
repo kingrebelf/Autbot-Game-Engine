@@ -70,6 +70,8 @@ pub enum Cmd {
     StopAll,
     /// Record this many frames of the final mix (stereo) and send them back.
     Capture(usize),
+    /// The driven vehicle's engine voice (src/vehicle/sound.rs).
+    Engine(crate::vehicle::sound::EngineParams),
 }
 
 /// Meters the engine reads (f32 bits in atomics; written once per block).
@@ -452,11 +454,12 @@ pub struct Mixer {
     capture: Option<(Vec<f32>, usize)>,
     pub captured: Option<Vec<f32>>,
     blocks: u32,
+    engine: crate::vehicle::sound::EngineSynth,
 }
 
 impl Mixer {
     pub fn new(sr: f32, meters: Arc<Meters>) -> Self {
-        Mixer { sr, target: AmbParams::default(), amb: Ambience::new(), voices: vec![], birds: vec![], seed: 0x2545_f491, muffle: Default::default(), meters, capture: None, captured: None, blocks: 0 }
+        Mixer { sr, target: AmbParams::default(), amb: Ambience::new(), voices: vec![], birds: vec![], seed: 0x2545_f491, muffle: Default::default(), meters, capture: None, captured: None, blocks: 0, engine: crate::vehicle::sound::EngineSynth::new() }
     }
 
     pub fn command(&mut self, c: Cmd) {
@@ -467,6 +470,7 @@ impl Mixer {
                 self.voices.clear();
                 self.birds.clear();
             }
+            Cmd::Engine(p) => self.engine.set(p),
             Cmd::Capture(frames) => self.capture = Some((Vec::with_capacity(frames.min(48_000 * 60) * 2), frames)),
         }
     }
@@ -510,6 +514,9 @@ impl Mixer {
                 bus[BUS_AMBIENCE][0] += s * (1.0 - *pan).min(1.0);
                 bus[BUS_AMBIENCE][1] += s * (1.0 + *pan).min(1.0);
             }
+            let eng = self.engine.next(sr);
+            bus[BUS_EFFECTS][0] += eng;
+            bus[BUS_EFFECTS][1] += eng;
             for v in self.voices.iter_mut() {
                 let (l, r) = v.next(sr);
                 let (gl, gr) = ((1.0 - v.play.pan).min(1.0), (1.0 + v.play.pan).min(1.0));

@@ -1086,10 +1086,12 @@ fn fs(i: VOut) -> @location(0) vec4f {
             m.f0 = 0.55;
         }
         case 62u: {
-            // lamp lenses and bulbs glow while the lights are on (params.w)
+            // lamp lenses and bulbs glow while their light is on: params.w is a bit mask of the light
+            // functions lit (src/vehicle/lights.rs), the layer byte the lamp's function
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
-            m.emit = base * e.params.w * 6.0;
+            let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
+            m.emit = base * lit * 6.0;
         }
         default: {}
     }
