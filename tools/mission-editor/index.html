@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Autbot Mission Editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --bg: #0f1626; --panel: #151e33; --panel2: #1b2640; --line: #2a3756; --text: #dfe6f3; --dim: #8a97b3;
+  --brand: #b8f07a; --red: #ff6b6b; --amber: #ffc861; --blue: #6fb6ff;
+  --font: Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); overflow: hidden; }
+button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; }
+button { padding: 5px 10px; cursor: pointer; }
+button:hover { border-color: var(--brand); }
+button.primary { background: var(--brand); color: #0f1626; border-color: var(--brand); font-weight: 600; }
+button:disabled { opacity: .4; cursor: default; border-color: var(--line); }
+input, select { padding: 4px 6px; }
+textarea { width: 100%; padding: 6px; font: 12px/1.35 var(--mono); resize: vertical; min-height: 60px; }
+textarea.bad, input.bad { border-color: var(--red); }
+#app { display: grid; grid-template-rows: 46px 1fr 210px; grid-template-columns: 1fr 340px; height: 100%; }
+#top { grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#top .logo { font-weight: 700; letter-spacing: .3px; margin-right: 8px; }
+#top .logo span { color: var(--brand); }
+#top .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
+#top .grow { flex: 1; }
+#engine { display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+.dot.on { background: var(--brand); box-shadow: 0 0 6px var(--brand); }
+#canvas { position: relative; overflow: hidden; background:
+  radial-gradient(circle, #1d2945 1px, transparent 1px) 0 0 / 24px 24px, var(--bg); cursor: grab; }
+#canvas.panning { cursor: grabbing; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+#edges path { fill: none; stroke: #4a5b82; stroke-width: 2; }
+#edges path.sel { stroke: var(--brand); }
+#edges text { fill: var(--dim); font-size: 11px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+#edges .drag { stroke: var(--brand); stroke-dasharray: 6 4; }
+.node { position: absolute; width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 4px 14px #0006; cursor: move; user-select: none; }
+.node.sel { border-color: var(--brand); box-shadow: 0 0 0 2px #b8f07a55, 0 4px 14px #0008; }
+.node.unvisited { border-color: var(--red); box-shadow: 0 0 0 2px #ff6b6b44; }
+.node.dead { border-style: dashed; border-color: var(--amber); }
+.node.start .hd::after { content: "START"; margin-left: auto; font-size: 10px; color: var(--brand); letter-spacing: .5px; }
+.node .hd { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-bottom: 1px solid var(--line); border-radius: 9px 9px 0 0; font-weight: 600; }
+.node .hd .ty { font-size: 10px; text-transform: uppercase; letter-spacing: .6px; padding: 1px 6px; border-radius: 4px; color: #0f1626; font-weight: 700; }
+.node .bd { padding: 6px 9px 8px; color: var(--dim); font-size: 12px; max-height: 64px; overflow: hidden; }
+.node .port { position: absolute; right: -7px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--panel2); border: 2px solid var(--brand); cursor: crosshair; }
+.node .port:hover { background: var(--brand); }
+#side { grid-row: 2 / 4; grid-column: 2; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 12px; }
+#side h3 { margin: 4px 0 10px; font-size: 14px; }
+#side label { display: block; margin: 9px 0 3px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+#side input, #side select { width: 100%; }
+#side .row { display: flex; gap: 6px; }
+#side .row > * { flex: 1; }
+#side .hint { color: var(--dim); font-size: 11px; margin-top: 2px; }
+#bottom { grid-column: 1; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+#tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
+#tabs button { border: none; border-radius: 6px 6px 0 0; background: transparent; color: var(--dim); }
+#tabs button.on { background: var(--panel2); color: var(--text); }
+#out { flex: 1; overflow: auto; padding: 8px 12px; font-size: 12px; }
+#out .err { color: var(--red); } #out .warn { color: var(--amber); } #out .ok { color: var(--brand); }
+#out .path { padding: 4px 0; border-bottom: 1px solid #ffffff0d; cursor: pointer; }
+#out .path:hover { background: #ffffff08; }
+#out .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; margin-right: 6px; background: var(--panel2); }
+#modal { position: fixed; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; z-index: 10; }
+#modal .box { width: min(760px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+#modal textarea { height: 50vh; }
+#toast { position: fixed; bottom: 226px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--brand); padding: 7px 14px; border-radius: 8px; display: none; z-index: 11; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="top">
+    <div class="logo">Autbot <span>Mission Editor</span></div>
+    <button id="bNew" title="Start a new mission">New</button>
+    <button id="bOpen" title="Open a mission .json file">Open</button>
+    <button id="bSave" title="Download the mission as .json">Save file</button>
+    <button id="bPaste" title="Paste or copy mission JSON">JSON</button>
+    <div class="sep"></div>
+    <select id="addType" title="Node type to add">
+      <option>objective</option><option>dialogue</option><option>branch</option><option>action</option><option>wait</option>
+      <option>checkpoint</option><option>cinematic</option><option>random</option><option>fail</option><option>end</option>
+    </select>
+    <button id="bAdd">Add node</button>
+    <button id="bLayout" title="Arrange nodes in layers from the start">Auto layout</button>
+    <button id="bUndo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="bRedo" title="Redo (Ctrl+Y)">Redo</button>
+    <button id="bCheck" title="Check the mission (works offline)">Check</button>
+    <div class="grow"></div>
+    <div id="engine">
+      <span class="dot" id="eDot"></span><span id="eText">No engine</span>
+      <select id="eList" title="Missions in the running engine" disabled><option value="">(missions)</option></select>
+      <button id="eLoad" disabled>Load</button>
+      <button id="eSave" class="primary" disabled title="Send to the engine and save to missions/">Save to engine</button>
+      <button id="eSim" disabled title="Play every branch in the engine's simulator">Simulate</button>
+      <button id="ePlay" disabled title="Start the mission in the game">Play</button>
+    </div>
+  </div>
+  <div id="canvas"><div id="world"><svg id="edges" width="1" height="1"></svg></div></div>
+  <div id="side"></div>
+  <div id="bottom">
+    <div id="tabs"><button data-t="check" class="on">Checks</button><button data-t="sim">Simulation</button><button data-t="log">Log</button></div>
+    <div id="out"></div>
+  </div>
+</div>
+<div id="modal"><div class="box">
+  <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><b style="flex:1">Mission JSON</b>
+    <button id="mCopy">Copy</button><button id="mApply" class="primary">Apply</button><button id="mClose">Close</button></div>
+  <textarea id="mText" spellcheck="false"></textarea>
+</div></div>
+<div id="toast"></div>
+<input type="file" id="file" accept=".json,application/json" style="display:none">
+<script>
+"use strict";
+// ---------------------------------------------------------------- model
+const TYPES = {
+  objective: { color: "#b8f07a", sample: { type: "objective", text: "Do something", goals: [{ reach: [0, 0, 0], radius: 5 }] } },
+  dialogue: { color: "#6fb6ff", sample: { type: "dialogue", lines: [{ speaker: "", text: "Hello." }], choices: [] } },
+  branch: { color: "#ffc861", sample: { type: "branch", cases: [] } },
+  action: { color: "#c79bff", sample: { type: "action", actions: [{ do: "toast", text: "Something happens" }] } },
+  wait: { color: "#9aa8c7", sample: { type: "wait", seconds: 3 } },
+  checkpoint: { color: "#5ee0c8", sample: { type: "checkpoint", name: "", save: false } },
+  cinematic: { color: "#ff9ad5", sample: { type: "cinematic", name: "cutscene", seconds: 5 } },
+  random: { color: "#ffa36b", sample: { type: "random", options: [] } },
+  fail: { color: "#ff6b6b", sample: { type: "fail", reason: "Mission failed" } },
+  end: { color: "#e8f5d0", sample: { type: "end", outcome: "done", actions: [] } },
+};
+const SAMPLE = {
+  id: "new_mission", title: "New Mission", category: "story", start: "go",
+  nodes: {
+    go: { type: "objective", text: "Meet the contact", goals: [{ reach: [40, 0, -30], radius: 6 }], next: "talk" },
+    talk: { type: "dialogue", lines: [{ speaker: "Contact", text: "Will you help?" }],
+      choices: [{ text: "Help", next: "help" }, { text: "Walk away", next: "away" }] },
+    help: { type: "end", outcome: "helped", actions: [{ do: "money", amount: 500 }] },
+    away: { type: "end", outcome: "walked" },
+  },
+};
+
+let mission = clone(SAMPLE);
+let selected = null;           // node id, or null for the mission itself
+let undoStack = [], redoStack = [];
+let marks = { unvisited: new Set(), dead: new Set() };
+let view = { x: 40, y: 40, z: 1 };
+let engineOn = false;
+
+function clone(v) { return JSON.parse(JSON.stringify(v)); }
+function layout() { mission.editor = mission.editor || {}; mission.editor.layout = mission.editor.layout || {}; return mission.editor.layout; }
+
+/** Every link out of a node: [{to, label, path}] where path says where the link lives in the node. */
+function exits(n) {
+  const v = [];
+  if (!n) return v;
+  switch (n.type) {
+    case "objective":
+      if (n.next) v.push({ to: n.next, label: n.mode === "any" ? "complete" : "", path: ["next"] });
+      if (n.mode === "any") (n.goals || []).forEach((g, i) => { if (g.next) v.push({ to: g.next, label: goalLabel(g), path: ["goals", i, "next"] }); });
+      if (n.on_timeout) v.push({ to: n.on_timeout, label: "timeout", path: ["on_timeout"] });
+      break;
+    case "dialogue":
+      (n.choices || []).forEach((c, i) => v.push({ to: c.next, label: c.text || ("choice " + i), path: ["choices", i, "next"] }));
+      if (n.next) v.push({ to: n.next, label: "", path: ["next"] });
+      break;
+    case "branch":
+      (n.cases || []).forEach((c, i) => v.push({ to: c.next, label: "if " + short(JSON.stringify(c.if), 22), path: ["cases", i, "next"] }));
+      if (n.else) v.push({ to: n.else, label: "else", path: ["else"] });
+      break;
+    case "random":
+      (n.options || []).forEach((o, i) => v.push({ to: o.next, label: "w" + (o.weight == null ? 1 : o.weight), path: ["options", i, "next"] }));
+      break;
+    case "action": case "wait": case "checkpoint": case "cinematic":
+      if (n.next) v.push({ to: n.next, label: "", path: ["next"] });
+      break;
+  }
+  return v;
+}
+function goalLabel(g) {
+  if (g.text) return g.text;
+  for (const k of ["reach", "reach_actor", "event", "kill", "item", "interact", "when", "survive"]) if (g[k] !== undefined) return k + (typeof g[k] === "string" ? " " + g[k] : "");
+  return "goal";
+}
+function short(s, n) { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+function summary(n) {
+  switch (n.type) {
+    case "objective": return (n.text || "") + ((n.goals || []).length ? " · " + n.goals.map(goalLabel).join(", ") : "") + (n.time_limit ? " · " + n.time_limit + " s" : "");
+    case "dialogue": { const l = (n.lines || [])[0]; return l ? (l.speaker ? l.speaker + ": " : "") + l.text : "(choices)"; }
+    case "branch": return (n.cases || []).length + " case(s)" + (n.else ? " + else" : "");
+    case "action": return (n.actions || []).map(a => a.do).join(", ");
+    case "wait": return (n.seconds || 0) + " s";
+    case "checkpoint": return (n.name || "checkpoint") + (n.save ? " · saves" : "");
+    case "cinematic": return (n.name || "") + " · " + (n.seconds || 0) + " s";
+    case "random": return (n.options || []).length + " option(s)";
+    case "fail": return n.reason || "";
+    case "end": return "outcome: " + (n.outcome || "") + ((n.actions || []).length ? " · " + n.actions.map(a => a.do).join(", ") : "");
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------- history
+function commit() { undoStack.push(JSON.stringify(mission)); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
+function undo() { if (!undoStack.length) return; redoStack.push(JSON.stringify(mission)); mission = JSON.parse(undoStack.pop()); fixSel(); renderAll(); }
+function redo() { if (!redoStack.length) return; undoStack.push(JSON.stringify(mission)); mission = JSON.parse(redoStack.pop()); fixSel(); renderAll(); }
+function fixSel() { if (selected && !(mission.nodes || {})[selected]) selected = null; }
+
+// ---------------------------------------------------------------- layout
+/** Layers by breadth-first distance from the start; unreachable nodes go in a last column. */
+function autoLayout(m) {
+  const nodes = m.nodes || {}, ids = Object.keys(nodes), depth = {};
+  const q = [];
+  if (nodes[m.start]) { depth[m.start] = 0; q.push(m.start); }
+  while (q.length) {
+    const id = q.shift();
+    for (const e of exits(nodes[id])) if (nodes[e.to] && depth[e.to] === undefined) { depth[e.to] = depth[id] + 1; q.push(e.to); }
+  }
+  const maxD = Math.max(0, ...Object.values(depth));
+  const cols = {};
+  for (const id of ids) { const d = depth[id] === undefined ? maxD + 1 : depth[id]; (cols[d] = cols[d] || []).push(id); }
+  const out = {};
+  for (const d of Object.keys(cols)) cols[d].forEach((id, i) => { out[id] = [Number(d) * 270, i * 130 + (Number(d) % 2) * 30]; });
+  return out;
+}
+function ensureLayout() {
+  const L = layout(), missing = Object.keys(mission.nodes || {}).filter(id => !L[id]);
+  if (!missing.length) return;
+  const auto = autoLayout(mission);
+  for (const id of missing) L[id] = auto[id] || [0, 0];
+}
+
+// ---------------------------------------------------------------- local checks (offline)
+function check(m) {
+  const errors = [], warnings = [], nodes = m.nodes || {}, ids = Object.keys(nodes);
+  if (!m.id) errors.push("the mission needs an id");
+  if (!nodes[m.start]) errors.push("start node '" + m.start + "' does not exist");
+  let ends = 0;
+  for (const id of ids) {
+    const n = nodes[id];
+    if (!TYPES[n.type]) { errors.push("node '" + id + "': unknown type '" + n.type + "'"); continue; }
+    for (const e of exits(n)) if (!nodes[e.to]) errors.push("node '" + id + "' leads to '" + e.to + "', which does not exist");
+    if (n.type === "end") ends++;
+    if (n.type === "objective") {
+      if (!(n.goals || []).length) errors.push("node '" + id + "': objective has no goals");
+      if (!n.next && n.mode !== "any") errors.push("node '" + id + "': objective has no next node");
+    }
+    if (n.type === "dialogue" && !(n.choices || []).length && !n.next) errors.push("node '" + id + "': dialogue has no choices and no next");
+    if (["action", "wait", "checkpoint", "cinematic"].includes(n.type) && !n.next) errors.push("node '" + id + "': needs a next node");
+    if (n.type === "branch" && !n.else) warnings.push("node '" + id + "': branch has no else");
+  }
+  if (!ends) errors.push("the mission has no end node");
+  const seen = new Set(), q = nodes[m.start] ? [m.start] : [];
+  while (q.length) { const id = q.shift(); if (seen.has(id)) continue; seen.add(id); exits(nodes[id]).forEach(e => nodes[e.to] && q.push(e.to)); }
+  const unreachable = ids.filter(id => !seen.has(id));
+  unreachable.forEach(id => warnings.push("node '" + id + "' can never be reached from the start"));
+  const canEnd = new Set(ids.filter(id => ["end", "fail"].includes(nodes[id].type)));
+  let grew = true;
+  while (grew) { grew = false; for (const id of ids) if (!canEnd.has(id) && exits(nodes[id]).some(e => canEnd.has(e.to))) { canEnd.add(id); grew = true; } }
+  const dead_ends = ids.filter(id => seen.has(id) && !canEnd.has(id));
+  dead_ends.forEach(id => errors.push("node '" + id + "' can never reach an end or fail node"));
+  return { ok: !errors.length, errors, warnings, unreachable, dead_ends };
+}
+
+// ---------------------------------------------------------------- rendering
+const $ = id => document.getElementById(id);
+const world = $("world"), edgesSvg = $("edges"), canvas = $("canvas");
+
+function renderAll() { ensureLayout(); renderGraph(); renderSide(); updateButtons(); }
+
+function renderGraph() {
+  world.querySelectorAll(".node").forEach(n => n.remove());
+  const L = layout(), nodes = mission.nodes || {};
+  for (const [id, n] of Object.entries(nodes)) {
+    const t = TYPES[n.type] || { color: "#888" };
+    const el = document.createElement("div");
+    el.className = "node" + (id === selected ? " sel" : "") + (id === mission.start ? " start" : "") +
+      (marks.unvisited.has(id) ? " unvisited" : "") + (marks.dead.has(id) ? " dead" : "");
+    el.dataset.id = id;
+    el.style.left = L[id][0] + "px"; el.style.top = L[id][1] + "px";
+    el.innerHTML = '<div class="hd"><span class="ty"></span><span class="nm"></span></div><div class="bd"></div><div class="port" title="Drag to another node to link"></div>';
+    el.querySelector(".ty").textContent = n.type; el.querySelector(".ty").style.background = t.color;
+    el.querySelector(".hd").style.background = t.color + "1a";
+    el.querySelector(".nm").textContent = id;
+    if (n.type === "end" || n.type === "fail") el.querySelector(".port").remove();
+    el.querySelector(".bd").textContent = summary(n);
+    world.appendChild(el);
+  }
+  renderEdges();
+  applyView();
+}
+
+function nodeBox(id) {
+  const el = world.querySelector('.node[data-id="' + CSS.escape(id) + '"]');
+  const L = layout()[id] || [0, 0];
+  return { x: L[0], y: L[1], w: 200, h: el ? el.offsetHeight : 70 };
+}
+
+function renderEdges(drag) {
+  const nodes = mission.nodes || {};
+  let svg = "";
+  let maxX = 0, maxY = 0;
+  for (const [id, n] of Object.entries(nodes)) {
+    const a = nodeBox(id);
+    maxX = Math.max(maxX, a.x + 400); maxY = Math.max(maxY, a.y + 300);
+    const ex = exits(n);
+    ex.forEach((e, i) => {
+      if (!nodes[e.to]) return;
+      const b = nodeBox(e.to);
+      const x1 = a.x + a.w, y1 = a.y + a.h / 2 + (i - (ex.length - 1) / 2) * 8;
+      const x2 = b.x, y2 = b.y + b.h / 2;
+      const back = x2 < x1 + 20;
+      const dx = Math.max(60, Math.abs(x2 - x1) / 2);
+      const d = back
+        ? `M${x1},${y1} C${x1 + 80},${y1} ${x1 + 80},${Math.max(y1, y2) + 90} ${(x1 + x2) / 2},${Math.max(y1, y2) + 90} S${x2 - 80},${y2} ${x2},${y2}`
+        : `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+      const sel = id === selected || e.to === selected ? ' class="sel"' : "";
+      svg += `<path d="${d}"${sel} marker-end="url(#arrow)"/>`;
+      if (e.label) {
+        const mx = back ? (x1 + x2) / 2 : (x1 + x2) / 2, my = back ? Math.max(y1, y2) + 86 : (y1 + y2) / 2 - 4;
+        svg += `<text x="${mx}" y="${my}" text-anchor="middle">${esc(short(e.label, 28))}</text>`;
+      }
+    });
+  }
+  if (drag) svg += `<path class="drag" d="M${drag.x1},${drag.y1} L${drag.x2},${drag.y2}"/>`;
+  edgesSvg.setAttribute("width", maxX); edgesSvg.setAttribute("height", maxY);
+  edgesSvg.innerHTML = '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6a7ca6"/></marker></defs>' + svg;
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function applyView() { world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`; }
+
+// ---------------------------------------------------------------- inspector
+const FIELDS = {
+  objective: [["text", "str", "Shown on the HUD"], ["mode", ["all", "any"], "all goals, or the first goal met"], ["next", "node"], ["time_limit", "num", "seconds (empty = none)"],
+    ["on_timeout", "node", "where to go when time runs out (empty = fail)"], ["marker", "bool"], ["goals", "json", "[{reach:[x,y,z],radius}, {event, where, count}, {kill: tag}, {item}, {interact}, {when: cond}, {survive: s}]"],
+    ["actions", "json", "run when the objective starts"], ["on_complete", "json"], ["fail_if", "json", "[{if: cond, reason}]"]],
+  dialogue: [["lines", "json", "[{speaker, text, mood, voice, seconds}]"], ["choices", "json", "[{text, next, if, actions}]"], ["next", "node", "used when there are no choices"],
+    ["choice_seconds", "num", "timed decision"], ["default_choice", "num"]],
+  branch: [["cases", "json", "[{if: cond, next}] — the first true case wins"], ["else", "node"]],
+  action: [["actions", "json", "[{do: ...}]"], ["next", "node"]],
+  wait: [["seconds", "num"], ["next", "node"]],
+  checkpoint: [["name", "str"], ["save", "bool", "also write a save game"], ["next", "node"]],
+  cinematic: [["name", "str"], ["seconds", "num"], ["skippable", "bool"], ["actions", "json"], ["next", "node"]],
+  random: [["options", "json", "[{weight, next}]"]],
+  fail: [["reason", "str"]],
+  end: [["outcome", "str"], ["actions", "json", "rewards"]],
+};
+const MISSION_FIELDS = [["id", "str"], ["title", "str"], ["description", "text"], ["category", "str", "story, side..."], ["giver", "str"], ["start", "node"],
+  ["locked", "bool", "hidden until an unlock_mission action"], ["repeatable", "bool"], ["retry", ["checkpoint", "start", "none"]], ["time_limit", "num"],
+  ["requires", "json", "condition, e.g. {\"mission\": \"intro\"}"], ["start_when", "json", "condition that starts it, e.g. {\"near\": [x,y,z], \"radius\": 5}"],
+  ["fail_if", "json"], ["on_start", "json"], ["on_complete", "json"], ["on_fail", "json"]];
+
+function renderSide() {
+  const side = $("side");
+  side.innerHTML = "";
+  const n = selected && mission.nodes[selected];
+  const h = document.createElement("h3");
+  h.textContent = n ? "Node" : "Mission";
+  side.appendChild(h);
+  if (n) {
+    addInput(side, "id", "str", selected, v => renameNode(selected, v), "renaming updates every link");
+    addInput(side, "type", Object.keys(TYPES), n.type, v => changeType(selected, v));
+    for (const [k, ty, hint] of FIELDS[n.type] || []) addInput(side, k, ty, n[k], v => setField(n, k, v), hint);
+    const row = document.createElement("div"); row.className = "row"; row.style.marginTop = "12px";
+    row.appendChild(btn("Make start", () => { commit(); mission.start = selected; renderAll(); }));
+    row.appendChild(btn("Delete", () => deleteNode(selected)));
+    side.appendChild(row);
+    addRaw(side, "raw node JSON", n, v => { commit(); mission.nodes[selected] = v; renderAll(); });
+  } else {
+    for (const [k, ty, hint] of MISSION_FIELDS) addInput(side, k, ty, mission[k], v => setField(mission, k, v, k === "id"), hint);
+    const tip = document.createElement("div"); tip.className = "hint"; tip.style.marginTop = "12px";
+    tip.textContent = "Click a node to edit it. Drag from a node's green port to another node to link them. Drag the background to pan, scroll to zoom.";
+    side.appendChild(tip);
+  }
+}
+function btn(t, f) { const b = document.createElement("button"); b.textContent = t; b.onclick = f; return b; }
+function addInput(parent, key, ty, val, onChange, hint) {
+  const lab = document.createElement("label"); lab.textContent = key; parent.appendChild(lab);
+  let el;
+  if (Array.isArray(ty) || ty === "node") {
+    el = document.createElement("select");
+    const opts = ty === "node" ? [""].concat(Object.keys(mission.nodes || {})) : [""].concat(ty);
+    for (const o of opts) { const op = document.createElement("option"); op.value = o; op.textContent = o || "(none)"; el.appendChild(op); }
+    el.value = val == null ? "" : val;
+    el.onchange = () => onChange(el.value === "" ? undefined : el.value);
+  } else if (ty === "bool") {
+    el = document.createElement("select");
+    for (const o of ["", "true", "false"]) { const op = document.createElement("option"); op.value = o; op.textContent = o || "(default)"; el.appendChild(op); }
+    el.value = val == null ? "" : String(val);
+    el.onchange = () => onChange(el.value === "" ? undefined : el.value === "true");
+  } else if (ty === "json" || ty === "text") {
+    el = document.createElement("textarea");
+    el.spellcheck = false;
+    el.value = ty === "text" ? (val || "") : (val === undefined ? "" : JSON.stringify(val, null, 1));
+    el.rows = ty === "text" ? 3 : Math.min(12, Math.max(2, el.value.split("\n").length));
+    el.onchange = () => {
+      if (ty === "text") return onChange(el.value || undefined);
+      if (el.value.trim() === "") { el.classList.remove("bad"); return onChange(undefined); }
+      try { const v = JSON.parse(el.value); el.classList.remove("bad"); onChange(v); } catch (e) { el.classList.add("bad"); toast("Not valid JSON: " + e.message); }
+    };
+  } else {
+    el = document.createElement("input");
+    el.value = val == null ? "" : val;
+    el.onchange = () => {
+      if (el.value === "") return onChange(undefined);
+      if (ty === "num") { const x = Number(el.value); if (isNaN(x)) { el.classList.add("bad"); return; } el.classList.remove("bad"); return onChange(x); }
+      onChange(el.value);
+    };
+  }
+  parent.appendChild(el);
+  if (hint) { const d = document.createElement("div"); d.className = "hint"; d.textContent = hint; parent.appendChild(d); }
+}
+function addRaw(parent, title, obj, onChange) {
+  addInput(parent, title, "json", obj, v => { if (v && typeof v === "object" && TYPES[v.type]) onChange(v); else toast("A node needs a known type"); });
+}
+function setField(obj, k, v, rerenderAll) {
+  commit();
+  if (v === undefined) delete obj[k]; else obj[k] = v;
+  if (rerenderAll) renderAll(); else { renderGraph(); updateButtons(); }
+}
+function renameNode(old, nu) {
+  nu = (nu || "").trim();
+  if (!nu || nu === old) return;
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(nu)) return toast("Ids use letters, digits, '_', '-' and '.'");
+  if (mission.nodes[nu]) return toast("There is already a node '" + nu + "'");
+  commit();
+  const nodes = {};
+  for (const [k, v] of Object.entries(mission.nodes)) nodes[k === old ? nu : k] = v;
+  mission.nodes = nodes;
+  for (const n of Object.values(nodes)) for (const e of exits(n)) if (e.to === old) setPath(n, e.path, nu);
+  if (mission.start === old) mission.start = nu;
+  const L = layout(); L[nu] = L[old]; delete L[old];
+  selected = nu;
+  renderAll();
+}
+function setPath(obj, path, val) { let o = obj; for (let i = 0; i < path.length - 1; i++) o = o[path[i]]; o[path[path.length - 1]] = val; }
+function changeType(id, ty) {
+  commit();
+  const old = mission.nodes[id], n = clone(TYPES[ty].sample);
+  const nx = exits(old)[0];
+  if (nx && ["objective", "action", "wait", "checkpoint", "cinematic", "dialogue"].includes(ty)) n.next = nx.to;
+  if (ty === "dialogue" && n.next) delete n.choices;
+  mission.nodes[id] = n;
+  renderAll();
+}
+function deleteNode(id) {
+  commit();
+  delete mission.nodes[id];
+  delete layout()[id];
+  if (mission.start === id) mission.start = Object.keys(mission.nodes)[0] || "";
+  selected = null;
+  renderAll();
+}
+function addNode(ty) {
+  commit();
+  let i = 1, id = ty;
+  while (mission.nodes[id]) id = ty + "_" + (++i);
+  mission.nodes = mission.nodes || {};
+  mission.nodes[id] = clone(TYPES[ty].sample);
+  const r = canvas.getBoundingClientRect();
+  layout()[id] = [Math.round((r.width / 2 - view.x) / view.z - 100), Math.round((r.height / 2 - view.y) / view.z - 30)];
+  if (!mission.start || !mission.nodes[mission.start]) mission.start = id;
+  selected = id;
+  renderAll();
+}
+/** Link `from` to `to` the way the node type links. */
+function link(from, to) {
+  const n = mission.nodes[from];
+  if (!n || from === to && ["action", "checkpoint"].includes(n.type)) return;
+  commit();
+  switch (n.type) {
+    case "dialogue": (n.choices = n.choices || []).push({ text: "Go to " + to, next: to }); break;
+    case "branch": if (!n.else) n.else = to; else (n.cases = n.cases || []).push({ if: true, next: to }); break;
+    case "random": (n.options = n.options || []).push({ weight: 1, next: to }); break;
+    case "fail": case "end": toast("A " + n.type + " node ends the mission"); undoStack.pop(); return;
+    default: n.next = to;
+  }
+  renderAll();
+}
+
+// ---------------------------------------------------------------- mouse
+let drag = null;
+canvas.addEventListener("mousedown", e => {
+  const port = e.target.closest(".port"), nodeEl = e.target.closest(".node");
+  const p = toWorld(e);
+  if (port) {
+    const id = nodeEl.dataset.id, b = nodeBox(id);
+    drag = { kind: "link", from: id, x1: b.x + b.w, y1: b.y + b.h / 2 };
+  } else if (nodeEl) {
+    const id = nodeEl.dataset.id, L = layout()[id];
+    if (selected !== id) { selected = id; renderAll(); }
+    drag = { kind: "move", id, dx: p.x - L[0], dy: p.y - L[1], moved: false };
+  } else {
+    drag = { kind: "pan", sx: e.clientX - view.x, sy: e.clientY - view.y, moved: false };
+    canvas.classList.add("panning");
+  }
+  e.preventDefault();
+});
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const p = toWorld(e);
+  if (drag.kind === "move") {
+    if (!drag.moved) { commit(); drag.moved = true; }
+    const L = layout();
+    L[drag.id] = [Math.round(p.x - drag.dx), Math.round(p.y - drag.dy)];
+    const el = world.querySelector('.node[data-id="' + CSS.escape(drag.id) + '"]');
+    el.style.left = L[drag.id][0] + "px"; el.style.top = L[drag.id][1] + "px";
+    renderEdges();
+  } else if (drag.kind === "pan") {
+    drag.moved = true;
+    view.x = e.clientX - drag.sx; view.y = e.clientY - drag.sy; applyView();
+  } else if (drag.kind === "link") {
+    renderEdges({ x1: drag.x1, y1: drag.y1, x2: p.x, y2: p.y });
+  }
+});
+window.addEventListener("mouseup", e => {
+  if (!drag) return;
+  canvas.classList.remove("panning");
+  if (drag.kind === "link") {
+    const t = document.elementFromPoint(e.clientX, e.clientY);
+    const target = t && t.closest && t.closest(".node");
+    if (target) link(drag.from, target.dataset.id); else renderEdges();
+  } else if (drag.kind === "pan" && !drag.moved && selected !== null) {
+    selected = null; renderAll();
+  }
+  drag = null;
+});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const z = Math.min(2.5, Math.max(0.25, view.z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+  view.x = mx - (mx - view.x) * z / view.z; view.y = my - (my - view.y) * z / view.z; view.z = z;
+  applyView();
+}, { passive: false });
+function toWorld(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.z, y: (e.clientY - r.top - view.y) / view.z }; }
+window.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); }
+  else if ((e.key === "Delete" || e.key === "Backspace") && selected && !typing) { e.preventDefault(); deleteNode(selected); }
+  else if (e.key === "Escape") { $("modal").style.display = "none"; }
+});
+
+// ---------------------------------------------------------------- bottom panel
+let tab = "check", outputs = { check: "", sim: "<span class='dim'>Simulate needs the engine (run the game with the agent API on and open http://127.0.0.1:7777/missions/editor).</span>", log: "" };
+function setTab(t) { tab = t; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("out").innerHTML = outputs[t]; bindPaths(); }
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setTab(b.dataset.t));
+function log(s) { outputs.log = esc(new Date().toLocaleTimeString() + "  " + s) + "<br>" + outputs.log; if (tab === "log") setTab("log"); }
+function showCheck(r, where) {
+  let h = `<div class="${r.ok ? "ok" : "err"}">${r.ok ? "✓ No errors" : "✗ " + (r.errors || []).length + " error(s)"} <span class="tag">${esc(where)}</span></div>`;
+  for (const e of r.errors || []) h += `<div class="err">• ${esc(e)}</div>`;
+  for (const w of r.warnings || []) h += `<div class="warn">• ${esc(w)}</div>`;
+  if (r.endings) h += `<div>Endings: ${esc(r.endings.join(", "))}</div>`;
+  outputs.check = h;
+  marks.dead = new Set(r.dead_ends || []);
+  marks.unvisited = new Set(r.unreachable || []);
+  renderGraph();
+  setTab("check");
+}
+function showSim(r) {
+  r = r.report || r;
+  const cov = r.node_coverage || {}, ch = r.choice_coverage || {};
+  let h = `<div class="${r.ok ? "ok" : "err"}">${r.ok ? "✓ Every path plays through" : "✗ Problems found"} · ${(r.paths || []).length} path(s): ${r.paths_completed || 0} completed, ${r.paths_failed || 0} failed, ${r.paths_stuck || 0} stuck${r.truncated ? " (cut short)" : ""}</div>`;
+  h += `<div>Nodes visited ${cov.visited}/${cov.total}${(cov.unvisited || []).length ? " — never visited: " + esc(cov.unvisited.join(", ")) : ""}</div>`;
+  h += `<div>Choices taken ${ch.taken}/${ch.total}${(ch.missed || []).length ? " — missed: " + esc(ch.missed.join("; ")) : ""}</div>`;
+  h += `<div>Endings reached: ${esc((r.endings_reached || []).join(", ") || "none")}${(r.endings_unreached || []).length ? " · <span class='warn'>never reached: " + esc(r.endings_unreached.join(", ")) + "</span>" : ""}</div>`;
+  for (const i of r.issues || []) h += `<div class="err">• ${esc(i)}</div>`;
+  (r.paths || []).forEach((p, i) => {
+    const cls = p.result === "completed" ? "ok" : p.result === "failed" ? "warn" : "err";
+    const choices = (p.choices || []).map(c => c[0] + " → " + c[1]).join(" · ") || "no decisions";
+    h += `<div class="path" data-i="${i}"><span class="tag ${cls}">${esc(p.result)}</span>${esc(p.detail || "")} <span class="tag">${p.seconds || 0} s</span>${p.money ? `<span class="tag">$${p.money}</span>` : ""}<br><span style="color:var(--dim)">${esc(choices)}</span></div>`;
+  });
+  outputs.sim = h;
+  simPaths = r.paths || [];
+  marks.unvisited = new Set(cov.unvisited || []);
+  renderGraph();
+  setTab("sim");
+}
+let simPaths = [];
+function bindPaths() {
+  document.querySelectorAll("#out .path").forEach(el => el.onclick = () => {
+    const p = simPaths[Number(el.dataset.i)];
+    if (!p) return;
+    const on = new Set(p.nodes || []);
+    world.querySelectorAll(".node").forEach(n => n.style.opacity = on.has(n.dataset.id) ? 1 : 0.35);
+    setTimeout(() => world.querySelectorAll(".node").forEach(n => n.style.opacity = ""), 2500);
+  });
+}
+
+// ---------------------------------------------------------------- files
+function download() {
+  const blob = new Blob([JSON.stringify(mission, null, 2) + "\n"], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = (mission.id || "mission") + ".json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function load(m, from) {
+  if (!m || typeof m !== "object") return toast("That is not a mission");
+  if (m.mission && !m.nodes) m = m.mission;
+  if (Array.isArray(m.nodes)) { const o = {}; m.nodes.forEach(n => { const id = n.id; const c = Object.assign({}, n); delete c.id; o[id] = c; }); if (!m.start && m.nodes[0]) m.start = m.nodes[0].id; m.nodes = o; }
+  commit(); mission = m; selected = null; marks = { unvisited: new Set(), dead: new Set() };
+  ensureLayout(); renderAll(); fit(); log("loaded " + (m.id || "mission") + " from " + from);
+}
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => { try { load(JSON.parse(t), f.name); } catch (er) { toast("Not valid JSON: " + er.message); } });
+  e.target.value = "";
+};
+function fit() {
+  const L = layout(), pts = Object.values(L);
+  if (!pts.length) return;
+  const minX = Math.min(...pts.map(p => p[0])), minY = Math.min(...pts.map(p => p[1]));
+  const maxX = Math.max(...pts.map(p => p[0])) + 220, maxY = Math.max(...pts.map(p => p[1])) + 110;
+  const r = canvas.getBoundingClientRect();
+  view.z = Math.min(1.2, Math.max(0.3, Math.min(r.width / (maxX - minX + 80), r.height / (maxY - minY + 80))));
+  view.x = 40 - minX * view.z; view.y = 40 - minY * view.z; applyView();
+}
+function toast(s) { const t = $("toast"); t.textContent = s; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 2600); }
+
+// ---------------------------------------------------------------- engine
+async function rpc(method, params) {
+  const r = await fetch("/rpc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, params: params || {} }) });
+  const v = await r.json();
+  if (v.ok === false || v.error) throw new Error(typeof v.error === "string" ? v.error : (v.error && v.error.message) || "error");
+  return v.result !== undefined ? v.result : v;
+}
+async function connect() {
+  if (!location.protocol.startsWith("http")) return;
+  try {
+    const r = await rpc("list_missions", {});
+    const list = Array.isArray(r) ? r : (r.missions || r.defined || []);
+    const sel = $("eList"); sel.innerHTML = '<option value="">(missions)</option>';
+    for (const m of list) { const id = typeof m === "string" ? m : m.id; const o = document.createElement("option"); o.value = id; o.textContent = (m.title ? m.title + " — " : "") + id; sel.appendChild(o); }
+    engineOn = true; $("eDot").classList.add("on"); $("eText").textContent = "Engine";
+  } catch (e) { engineOn = false; $("eText").textContent = "No engine"; }
+  updateButtons();
+}
+function updateButtons() {
+  for (const id of ["eList", "eLoad", "eSave", "eSim", "ePlay"]) $(id).disabled = !engineOn;
+  $("bUndo").disabled = !undoStack.length; $("bRedo").disabled = !redoStack.length;
+}
+async function engineDo(label, f) {
+  try { const r = await f(); log(label + " ok"); return r; } catch (e) { log(label + ": " + e.message); toast(label + ": " + e.message); }
+}
+$("eLoad").onclick = () => { const id = $("eList").value; if (id) engineDo("get_mission " + id, async () => load(await rpc("get_mission", { id }), "the engine")); };
+$("eSave").onclick = () => engineDo("create_mission", async () => {
+  const r = await rpc("create_mission", { mission, save: true });
+  if (r && (r.errors || r.warnings)) showCheck({ ok: !(r.errors || []).length, errors: r.errors, warnings: r.warnings, dead_ends: r.dead_ends, unreachable: r.unreachable }, "engine");
+  toast("Saved to the engine"); connect();
+});
+$("eSim").onclick = () => engineDo("simulate_player", async () => showSim(await rpc("simulate_player", { mission })));
+$("ePlay").onclick = () => engineDo("start_mission", async () => { await rpc("create_mission", { mission, save: false }); await rpc("start_mission", { id: mission.id }); toast("Started in the game"); });
+$("bCheck").onclick = async () => {
+  if (engineOn) {
+    const r = await engineDo("validate_mission", () => rpc("validate_mission", { mission }));
+    if (r) return showCheck(r.report || r, "engine");
+  }
+  showCheck(check(mission), "local");
+};
+
+// ---------------------------------------------------------------- toolbar
+$("bNew").onclick = () => load(clone(SAMPLE), "a template");
+$("bOpen").onclick = () => $("file").click();
+$("bSave").onclick = download;
+$("bPaste").onclick = () => { $("mText").value = JSON.stringify(mission, null, 2); $("modal").style.display = "flex"; };
+$("mClose").onclick = () => $("modal").style.display = "none";
+$("mCopy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText($("mText").value).then(() => toast("Copied")); };
+$("mApply").onclick = () => { try { load(JSON.parse($("mText").value), "pasted JSON"); $("modal").style.display = "none"; } catch (e) { toast("Not valid JSON: " + e.message); } };
+$("bAdd").onclick = () => addNode($("addType").value);
+$("bLayout").onclick = () => { commit(); mission.editor = mission.editor || {}; mission.editor.layout = autoLayout(mission); renderAll(); fit(); };
+$("bUndo").onclick = undo; $("bRedo").onclick = redo;
+
+renderAll();
+fit();
+showCheck(check(mission), "local");
+connect();
+if (typeof module !== "undefined") module.exports = { autoLayout, check, exits };
+</script>
+</body>
+</html>

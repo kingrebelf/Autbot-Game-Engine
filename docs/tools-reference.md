@@ -1773,3 +1773,1147 @@ No parameters.
 
 Returns: `{lights: [{id, name, position, light}], drawn}`
 
+## missions
+
+### `create_mission`
+
+Add or replace a mission from its JSON graph (nodes: objective, dialogue, branch, action, wait, checkpoint, cinematic, random, fail, end). It is validated first: errors refuse it, warnings come back. With save: true it is also written to missions/<id>.json, which the engine reloads whenever the file changes. See docs/MISSIONS.md for the format.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mission` | object | yes | The mission graph: {id, title, start, nodes: {name: {type, ...}}, requires?, start_when?, fail_if?, time_limit?, on_start?, on_complete?, on_fail?}. |
+| `save` | boolean | no | Also write missions/<id>.json (default false). |
+
+Returns: `{id, nodes, endings, warnings, path?}`
+
+### `update_mission`
+
+Change part of a loaded mission: replace or add nodes (a node set to null is removed) and top-level fields such as title, start, requires or time_limit. Validated like create_mission.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `nodes` | object | no | Nodes to add or replace, by name; null removes one. |
+| `set` | object | no | Top-level fields to replace, for example {"title": "...", "time_limit": 300}. |
+| `save` | boolean | no | Also write missions/<id>.json. |
+
+Returns: `{id, nodes, warnings, path?}`
+
+### `validate_mission`
+
+Check a mission without loading it (pass 'mission') or a loaded one (pass 'id'): broken links, unreachable nodes, dead ends and loops with no way out, goals that can never be met, unknown items, factions, weapons or missions, endings.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mission` | object | no | A mission graph. |
+| `id` | string | no | A loaded mission. |
+
+Returns: `{ok, errors, warnings, nodes, endings, unreachable, dead_ends}`
+
+### `simulate_player`
+
+Play a mission automatically down every branch, headless and in moments: every dialogue choice, random pick, alternative goal, timeout and world-dependent branch, standing in for the world (walking to markers, events, kills). Reports each path's choices, nodes, outcome, money and items, which endings were reached, node and choice coverage, and stuck paths. With campaign: true plays every loaded mission in the order their requirements allow. With live: true it plays the mission for real in the running engine instead (teleporting to goals) and returns at once; watch with mission_state and poll_events.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mission` | object | no | A mission graph to test (not loaded). |
+| `id` | string | no | A loaded mission. |
+| `campaign` | boolean | no | Play every loaded mission in dependency order. |
+| `live` | boolean | no | Play it in the running engine (auto-player). |
+| `choices` | array | no | live: the dialogue choices to take, in order (then the first offered). |
+| `max_paths` | integer | no | Paths to explore at most (default 256). Range 1 to 5000. |
+| `max_steps` | integer | no | Steps per path at most (default 500). Range 10 to 100000. |
+
+Returns: `{ok, paths, endings_reached, endings_unreached, node_coverage, choice_coverage, issues}`
+
+### `list_missions`
+
+Every loaded mission with its state (available, locked, active, done, failed), title, category and size, plus the journal.
+
+No parameters.
+
+Returns: `{missions: [{id, title, category, state, outcome, nodes}], active, journal}`
+
+### `get_mission`
+
+A loaded mission's whole graph as JSON (what create_mission takes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+
+Returns: `{mission}`
+
+### `delete_mission`
+
+Unload a mission (and stop it if it runs). With file: true also delete missions/<id>.json.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `file` | boolean | no | Also delete the file. |
+
+Returns: `{removed, file_removed}`
+
+### `start_mission`
+
+Start a mission now (it must be available unless force: true). autoplay: true lets the engine play it (teleporting to goals, taking 'choices' in order).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `force` | boolean | no | Start even if it is locked or done. |
+| `autoplay` | boolean | no | The engine plays it. |
+| `choices` | array | no | autoplay: dialogue choices to take, in order. |
+
+Returns: `{id, node}`
+
+### `stop_mission`
+
+Stop a running mission without completing or failing it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+
+Returns: `{}`
+
+### `retry_mission`
+
+Start a failed (or running) mission again from its last checkpoint, restoring the game state saved there (money, items, variables...).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+
+Returns: `{id, node}`
+
+### `mission_choose`
+
+Pick a dialogue choice (the index as mission_state lists the choices) in the mission waiting for one (or 'id'). The player does the same with keys 1-4 or the d-pad.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `index` | integer | yes | Choice index, from 0. Minimum 0. |
+| `id` | string | no | The mission (default: the one waiting). |
+
+Returns: `{mission, node}`
+
+### `mission_skip`
+
+Skip the current dialogue line, wait or cinematic of a mission (default the followed one).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | no | The mission. |
+
+Returns: `{}`
+
+### `mission_state`
+
+What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | no | The mission (default: the followed one). |
+
+Returns: `{hud, run}`
+
+### `mission_graph`
+
+A mission's graph as a Mermaid flowchart (paste into any Mermaid viewer) or Graphviz DOT, for reviewing the flow. The visual editor is at http://127.0.0.1:7777/missions/editor.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | The mission. |
+| `format` | string | no | mermaid (default) or dot. One of: mermaid, dot. |
+
+Returns: `{text}`
+
+## gameplay
+
+### `gameplay_define`
+
+Load game definitions from JSON: vars, items, shops, money, properties, progression, factions, crimes, law, stealth, weapons, combat, interactions, contacts, activities and missions (any subset; same ids replace). With file, also write gameplay/<file>.json so the game loads it on start (and reloads it when it changes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `defs` | object | yes | Definitions, for example {"items": [{"id": "keycard", "name": "Keycard"}], "shops": [...], "factions": [...]}. |
+| `file` | string | no | Also save as gameplay/<file>.json (letters, digits, '-', '_'). |
+
+Returns: `{warnings, path?}`
+
+### `gameplay_state`
+
+The whole game state: variables, money, missions and journal, inventory, properties, level and skills, reputation and factions, wanted level and police, stealth, health and weapons, interactions, phone, activities.
+
+No parameters.
+
+Returns: `{vars, money, missions, inventory, properties, progression, reputation, law, stealth, combat, interactions, phone, activities}`
+
+### `gameplay_var`
+
+Read a world-state variable, or set it with value (flags are variables set to true). Missions, conditions and scripts share them.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `var` | string | yes | Variable name. |
+| `value` | any | no | New value (number, text, true/false). |
+
+Returns: `{var, value}`
+
+### `gameplay_actions`
+
+Run gameplay actions now, as a mission node would: [{"do": "give_item", "item": "keycard"}, {"do": "money", "amount": 500}, {"do": "wanted", "level": 2}, ...]. See docs/GAMEPLAY.md for every action.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actions` | array | yes | The actions. |
+
+Returns: `{ran}`
+
+### `gameplay_reload`
+
+Load the game's gameplay/*.json and missions/*.json again (all files, or only the changed ones with changed: true). The engine also does this by itself whenever a file changes.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changed` | boolean | no | Only files changed since they were loaded. |
+
+Returns: `{loaded, errors, warnings}`
+
+### `gameplay_reset`
+
+Forget the whole game state and every definition (then reload the folders unless keep_empty: true).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `keep_empty` | boolean | no | Do not reload the folders. |
+
+Returns: `{}`
+
+### `gameplay_hud`
+
+Show or hide the gameplay HUD (objective, dialogue, money and wanted level, interaction prompt, activity, health). A game that draws its own can turn it off and read mission_state instead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `on` | boolean | yes | Show it. |
+
+Returns: `{on}`
+
+## gameplay: items and money
+
+### `inventory_state`
+
+What the player carries, its weight against the limit, equipped items and the containers that hold items.
+
+No parameters.
+
+Returns: `{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}}`
+
+### `inventory_add`
+
+Give the player items. As many as fit the carry limit are added; an `inventory_full` event reports the rest.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{item, count}`
+
+### `inventory_remove`
+
+Take items from the player. Fails if they carry fewer.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{item, count}`
+
+### `inventory_use`
+
+Use one carried item: runs its use_actions and removes it if it is consumed on use.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+
+Returns: `{item, consumed, left}`
+
+### `inventory_drop`
+
+Drop carried items at the player's position (raises `item_dropped`, which the engine may turn into a pickup).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{item, count}`
+
+### `inventory_equip`
+
+Equip a carried item in an equipment slot (the item's own slot unless one is given).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | string | yes | Item id |
+| `slot` | string | no | Slot name (hand, body, head...) |
+
+Returns: `{item, slot}`
+
+### `inventory_unequip`
+
+Empty an equipment slot (the item stays in the inventory).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `slot` | string | yes | Slot name |
+
+Returns: `{item, slot}`
+
+### `inventory_store`
+
+Move carried items into a named container (a stash, car trunk or safehouse locker). Containers are created on first use.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{container, item, count}`
+
+### `inventory_retrieve`
+
+Move items from a named container to the player. All of them must fit the carry limit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+
+Returns: `{container, item, count}`
+
+### `inventory_container`
+
+What a named container holds, and its weight and capacity.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+
+Returns: `{container, items: {item: count}, weight, capacity}`
+
+### `inventory_container_add`
+
+Put items straight into a container (loot in a stash, goods in a trunk) without the player. Optionally set its weight capacity.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `container` | string | yes | Container id |
+| `item` | string | no | Item id |
+| `count` | integer | no | How many (default 1) |
+| `capacity` | number | no | Weight limit in kg (0 = unlimited) |
+
+Returns: `{container, items: {item: count}}`
+
+### `inventory_items`
+
+The item definitions, optionally only one category or tag.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `category` | string | no | Only this category |
+| `tag` | string | no | Only items with this tag |
+
+Returns: `[{id, name, category, weight, value, illegal, slot, usable}]`
+
+### `inventory_define`
+
+Add or replace item definitions (a list of objects with ids, or an object keyed by id). See the inventory module docs for the fields.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `items` | any | yes | Item definitions |
+
+Returns: `{defined: n}`
+
+### `inventory_configure`
+
+Change inventory settings: carry limit in kg (0 = unlimited), slot limit (0 = unlimited) and equipment slot names.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `max_weight` | number | no | Carry limit in kg |
+| `max_slots` | integer | no | Inventory slots |
+| `slots` | array | no | Equipment slot names |
+
+Returns: `{max_weight, max_slots, slots}`
+
+### `economy_state`
+
+The player's money, the debt limit, the game-hour clock and the last transactions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `log` | integer | no | How many recent transactions (default 10, at most 100) |
+
+Returns: `{money, max_debt, game_hours, recent: [{hour, amount, balance, reason}]}`
+
+### `money_add`
+
+Give (positive) or take (negative) money. Fails if the player cannot pay (beyond the debt limit).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | integer | yes | Money to add or take |
+| `reason` | string | no | Shown in the transaction log |
+
+Returns: `{money}`
+
+### `shop_list`
+
+Every shop with whether it is open now, its distance from the player and whether the player is close enough to trade.
+
+No parameters.
+
+Returns: `[{id, name, kind, open, distance, near, fence}]`
+
+### `shop_view`
+
+One shop as the player sees it: open or closed and why, the items for sale with prices and stock, and what it would pay for each carried item.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | yes | Shop id |
+
+Returns: `{id, name, open, closed_reason, near, price_mult, items: [{item, price, stock, available, locked}], buys_from_you: [{item, count, price}], money}`
+
+### `shop_buy`
+
+Buy items at a shop: checks opening hours, distance, conditions, stock, carry room and money, then moves money and items. Raises `item_bought`, or `purchase_failed` with the reason.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | yes | Shop id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+| `remote` | boolean | no | Skip the distance check (phone or web order) |
+
+Returns: `{shop, item, count, price, total, money}`
+
+### `shop_sell`
+
+Sell carried items to a shop at its buying price. Honest shops refuse illegal items; fences take them. Raises `item_sold`, or `sale_failed` with the reason.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | yes | Shop id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+| `remote` | boolean | no | Skip the distance check |
+
+Returns: `{shop, item, count, price, total, money}`
+
+### `shop_restock`
+
+Refill a shop's stock now, or every shop's when no shop is given.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shop` | string | no | Shop id |
+
+Returns: `{restocked}`
+
+### `shop_define`
+
+Add or replace shops (a list of objects with ids, or an object keyed by id). Returns warnings about unknown items.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shops` | any | yes | Shop definitions (see the economy module docs) |
+
+Returns: `{defined, warnings: [..]}`
+
+### `economy_configure`
+
+Change economy settings: debt limit, faction pricing, and recurring wages and bills ([{id, amount, every_hours}]).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `max_debt` | integer | no | How far money may go below 0 |
+| `faction_per_point` | number | no | Price change per point of faction standing (0.01 = 1%) |
+| `faction_min_mult` | number | no | Lowest price multiplier |
+| `faction_max_mult` | number | no | Highest price multiplier |
+| `wages` | array | no | Recurring income |
+| `bills` | array | no | Recurring expenses |
+
+Returns: `the settings`
+
+### `property_state`
+
+Owned properties with stored income, income and upkeep per day, upgrades, heat, parked vehicles and storage; and the ids still for sale.
+
+No parameters.
+
+Returns: `{owned: [{id, name, kind, stored, income_per_day, upkeep_per_day, upgrades, heat, vehicles, capacity, storage}], for_sale: [id]}`
+
+### `property_list`
+
+Every defined property with its price, kind, owner status and whether the player may buy it now.
+
+No parameters.
+
+Returns: `[{id, name, kind, price, owned, available, reason, income_per_day, upgrades: [{id, price, bought}]}]`
+
+### `property_buy`
+
+Buy a property with the player's money (checks its condition, and the distance when it must be bought on site). Raises `property_bought` or `property_purchase_failed`.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+
+Returns: `{property, price, money}`
+
+### `property_sell`
+
+Sell an owned property for its sell_fraction of price and upgrades, plus its stored income.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+
+Returns: `{property, refund, collected, vehicles, money}`
+
+### `property_collect`
+
+Collect a property's stored income (the player must be there unless remote).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `remote` | boolean | no | Skip the distance check |
+
+Returns: `{property, amount, money}`
+
+### `property_upgrade`
+
+Buy an upgrade for an owned property; raises income or capacity and runs the upgrade's actions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `upgrade` | string | yes | Upgrade id |
+
+Returns: `{property, upgrade, income_per_day, money}`
+
+### `property_raid`
+
+Raid an owned property (police or rivals): takes a fraction of its stored income and stored items. Raises `property_raided`.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `fraction` | number | no | 0..1, default the property's raid_loss |
+
+Returns: `{property, income_lost, items_lost: {item: n}}`
+
+### `property_heat`
+
+Add (or with a negative amount, remove) heat on an owned property. At its raid_heat it is raided on the next update.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `amount` | number | yes | Heat to add |
+
+Returns: `{property, heat, raid_heat}`
+
+### `property_give`
+
+Hand a property to the player for free, or take it away with owned false (no money changes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `owned` | boolean | no | Default true |
+
+Returns: `{property, owned}`
+
+### `property_park`
+
+Park a vehicle in an owned garage (up to its capacity), or take it out with retrieve true.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `vehicle` | string | yes | Vehicle id or name |
+| `retrieve` | boolean | no | Take the vehicle out instead |
+
+Returns: `{property, vehicles}`
+
+### `property_store`
+
+Move carried items into an owned property's storage, or out of it with retrieve true (the player must be there unless remote).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `property` | string | yes | Property id |
+| `item` | string | yes | Item id |
+| `count` | integer | no | How many (default 1) |
+| `retrieve` | boolean | no | Take items out instead |
+| `remote` | boolean | no | Skip the distance check |
+
+Returns: `{property, container, items: {item: n}}`
+
+### `property_define`
+
+Add or replace property definitions (a list of objects with ids, or an object keyed by id). See the property module docs for the fields.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `properties` | any | yes | Property definitions |
+
+Returns: `{defined}`
+
+## gameplay: progress and factions
+
+### `progression_state`
+
+Level, XP and progress to the next level, unspent skill points, skills, perks and stats.
+
+No parameters.
+
+Returns: `{level, xp, xp_level_start, xp_next_level, progress, max_level, points, skills: {id: value}, perks: [id], stats: {id: value}}`
+
+### `xp_add`
+
+Give experience points, optionally also training a skill. Level-ups raise `level_up`; their reward actions run on the next update.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | integer | yes | XP to give |
+| `skill` | string | no | Skill that also improves |
+
+Returns: `{level, xp, points}`
+
+### `skill_use`
+
+The player used a skill (drove, shot, swam...): it improves by its gain times amount, more slowly the higher it is.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `skill` | string | yes | Skill id |
+| `amount` | number | no | How much use (default 1) |
+
+Returns: `{skill, value}`
+
+### `skill_spend`
+
+Spend unspent skill points on a skill (each point adds points_per_spend, default 5).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `skill` | string | yes | Skill id |
+| `points` | integer | no | Points to spend (default 1) |
+
+Returns: `{skill, value, points}`
+
+### `perk_unlock`
+
+Unlock a perk if its level, skill, perk and condition requirements hold and the player has the skill points; its actions run on the next update.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `perk` | string | yes | Perk id |
+
+Returns: `{perk, points}`
+
+### `perk_list`
+
+Every perk with whether it is unlocked, what it still needs and its cost.
+
+No parameters.
+
+Returns: `[{id, name, unlocked, cost, missing: [..]}]`
+
+### `stat_add`
+
+Add to a named statistic such as kills or distance_driven (created at 0).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `stat` | string | yes | Stat id |
+| `amount` | number | no | Amount (default 1) |
+
+Returns: `{stat, value}`
+
+### `progression_set_level`
+
+Set the level directly (testing, cheats). XP becomes the minimum for that level; no rewards or points are given.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `level` | integer | yes | Level, 1 to max_level |
+
+Returns: `{level, xp}`
+
+### `progression_define`
+
+Change the XP curve, level rewards, skills and perks (the same object as the `progression` definition key; keys left out keep their values).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `progression` | object | yes | Progression definition |
+
+Returns: `{max_level, skills: [id], perks: [id]}`
+
+### `reputation_state`
+
+The player's reputation axes and every faction's standing, tier and hostility.
+
+No parameters.
+
+Returns: `{axes: {axis: value}, standing: {faction: value}, factions: {id: {name, color, standing, tier, hostile}}}`
+
+### `reputation_change`
+
+Move a reputation axis such as respect, notoriety or a district name by an amount (clamped to the range).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `axis` | string | yes | Axis name, e.g. respect |
+| `amount` | number | yes | Change, positive or negative |
+
+Returns: `{axis, value}`
+
+### `reputation_faction_change`
+
+Change how a faction feels about the player. Allies of the faction get a share of the change and enemies the opposite.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `faction` | string | yes | Faction id |
+| `amount` | number | yes | Change, positive or negative |
+
+Returns: `{faction, standing, tier, hostile}`
+
+### `reputation_faction`
+
+Everything about one faction: definition, standing, tier, hostility, allies and enemies.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `faction` | string | yes | Faction id |
+
+Returns: `{faction: FactionDef, standing, tier, hostile, allies: [id], enemies: [id]}`
+
+### `reputation_set_relation`
+
+Set how two factions feel about each other (-100 enemies .. 100 allies), in both directions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `a` | string | yes | Faction id |
+| `b` | string | yes | Other faction id |
+| `value` | number | yes | -100..100 |
+
+Returns: `{a, b, value}`
+
+### `reputation_territory`
+
+Which faction's territory a point is in (the player's position if none is given).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | [number, number, number] | no | Point in the site frame |
+
+Returns: `{faction: id|null, hostile: bool}`
+
+### `reputation_define`
+
+Add or replace factions (list or object keyed by id), optionally with settings (tiers, range, spread, hostile_on_sight, axes).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `factions` | any | yes | Faction definitions as in the game's factions key |
+
+Returns: `{factions: [id]}`
+
+## gameplay: crime and combat
+
+### `law_state`
+
+The wanted level, heat, pursuit phase (calm, pursuit, search), last known position, search radius and pending witness reports.
+
+No parameters.
+
+Returns: `{wanted, max_wanted, heat, phase, last_known, search_radius, evade_progress, pending_reports, fines, bribe_cost}`
+
+### `law_crimes`
+
+The crime catalog: heat, max stars, witness radius, report delay, fine and reputation effects of each crime.
+
+No parameters.
+
+Returns: `{crimes: {id: CrimeDef}}`
+
+### `law_commit`
+
+Commit a crime at a position (the player's by default). Witnesses nearby may report it, raising the wanted level.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `crime` | string | yes | Crime id, e.g. theft |
+| `position` | [number, number, number] | no | Where it happened (default: the player) |
+| `witnessed` | boolean | no | Seen even without line of sight; reported even if nobody is near |
+
+Returns: `{crime, wanted, heat, pending_reports}`
+
+### `law_define_crimes`
+
+Add or replace crimes (list or object keyed by id). The first definition replaces the default catalog.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `crimes` | any | yes | Crime definitions |
+
+Returns: `{crimes: [id]}`
+
+### `law_configure`
+
+Change law settings such as thresholds, police response, search and evade times, bribe cost or restricted zones. Keys not given are kept.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settings` | object | yes | Settings as in the game's law key |
+
+Returns: `{ok: true}`
+
+### `wanted_set`
+
+Set the wanted level directly, 0 to 5 stars (0 clears it).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `level` | integer | yes | Stars, 0..5 |
+
+Returns: `{wanted}`
+
+### `wanted_bribe`
+
+Pay off the police to drop one star. Returns the cost (bribe cost per star x current stars); the caller takes the money.
+
+No parameters.
+
+Returns: `{cost, wanted}`
+
+### `stealth_state`
+
+Whether the player is detected, and how many observers are alerted, searching or suspicious, with their detection meters.
+
+No parameters.
+
+Returns: `{detected, observers, alerted, searching, suspicious, max_meter, watching: [{id, state, meter}]}`
+
+### `stealth_observer`
+
+The perception state of one observer actor by id.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Actor id |
+
+Returns: `{id, state, meter, target, last_seen} or {id, state: "unaware"}`
+
+### `stealth_noise`
+
+Make a noise (a thrown bottle, a distraction) that observers within its loudness radius hear on the next frame and go to investigate.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | [number, number, number] | no | Where (default: the player) |
+| `loudness` | number | yes | Hearing radius in metres |
+
+Returns: `{queued: true}`
+
+### `stealth_configure`
+
+Change perception settings (fov, ranges, rates, footsteps, noise kinds, disguise rules). Keys not given are kept.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settings` | object | yes | Settings as in the game's stealth key |
+
+Returns: `{ok: true}`
+
+### `stealth_reset`
+
+Make every observer unaware again and clear detection.
+
+No parameters.
+
+Returns: `{ok: true}`
+
+### `combat_state`
+
+The player's health, armour, weapons and ammo, and the tracked NPC fighters.
+
+No parameters.
+
+Returns: `{player, equipped, weapons: [{id, clip, reserve}], actors: [{id, health, armor, dead, tags}], kills}`
+
+### `combat_fire`
+
+Fire the player's equipped weapon at an actor id, at a point, or along a direction (default: where the player faces). Respects fire rate, ammo and reloading, and raises weapon_fired, noise, actor_damaged and actor_killed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `target` | integer | no | Entity id of the actor to shoot. |
+| `position` | [number, number, number] | no | Point to aim at (explosives blow up there). |
+| `direction` | [number, number, number] | no | Direction to fire in; the closest actor in the cone is hit. |
+
+Returns: `{fired, hit, chance, reason, target, damage?, killed?, headshot?}`
+
+### `combat_reload`
+
+Reload the equipped weapon from its reserve (and its ammo item in the inventory).
+
+No parameters.
+
+Returns: `{reloading, seconds}`
+
+### `combat_equip`
+
+Equip an owned weapon, or holster with no weapon.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `weapon` | string | no | Weapon id; leave out to holster. |
+
+Returns: `{equipped}`
+
+### `combat_give_weapon`
+
+Give the player a weapon and reserve ammo (or more ammo for one they own).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `weapon` | string | yes | Weapon id. |
+| `ammo` | integer | no | Reserve rounds (default 0). |
+
+Returns: `{weapon, clip, reserve}`
+
+### `combat_damage`
+
+Apply damage to the player or an actor (scripts, traps, engine events). Armour and resistances apply.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `target` | any | yes | "player" or an actor entity id. |
+| `amount` | number | yes | Damage points. |
+| `type` | string | no | bullet, melee, explosion, fire, fall or vehicle (default bullet). |
+| `by` | string | no | Who did it ("player" makes it a crime hint). |
+
+Returns: `{damage, killed}`
+
+### `combat_heal`
+
+Heal the player (revives a downed player), and optionally give armour.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | number | yes | Health points. |
+| `armor` | number | no | Armour points to add. |
+
+Returns: `{health, armor}`
+
+### `combat_cover`
+
+Find the best cover near a position against a threat position. Cover is good when it lies between the fighter and the threat.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | [number, number, number] | yes | Where the fighter is. |
+| `threat` | [number, number, number] | yes | Where the danger is. |
+| `radius` | number | no | Search radius in metres (default 15). |
+
+Returns: `{position, stand, score, height, distance} or null`
+
+### `combat_decide`
+
+Utility AI for an NPC: scores attack, take_cover, reload, flee, advance and call_backup from its health, ammo, distance to the player, cover and allies, and returns the best. Pass an actor id, or the inputs directly.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | integer | no | Tracked actor id (inputs are read from the world). |
+| `weapon` | string | no | Weapon the actor uses (range, clip). |
+| `inputs` | object | no | {health 0..1, ammo 0..1, distance, weapon_range, in_cover, cover_available, allies, can_see} |
+
+Returns: `{choice, scores, inputs}`
+
+### `combat_npc_attack`
+
+Resolve one shot from an NPC at the player with a weapon definition, using the player's cover, stance and distance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `actor` | integer | yes | Shooter's entity id. |
+| `weapon` | string | yes | Weapon id. |
+
+Returns: `{hit, chance, reason, damage, health}`
+
+### `combat_respawn`
+
+Bring the player back with full health (at the hospital, if configured). Raises player_respawned.
+
+No parameters.
+
+Returns: `{health, position}`
+
+## gameplay: world
+
+### `interact_use`
+
+Use an interaction by id as if the player triggered it (runs its actions, raises interacted). Checks that it is enabled, off cooldown, not used up and its requires condition; force skips those checks; near also demands the player be in reach.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Interaction id. |
+| `force` | boolean | no | Skip availability and condition checks. |
+| `near` | boolean | no | Also require the player to be within its radius. |
+
+Returns: `{id, kind, actions}`
+
+### `interact_add`
+
+Define (or replace) one interaction from its JSON definition.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `interaction` | object | yes | {id, prompt, position\|entity\|actor, radius?, facing?, action?, hold?, cooldown?, once?, requires?, actions, kind?} |
+
+Returns: `{id}`
+
+### `interact_remove`
+
+Remove an interaction by id.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Interaction id. |
+
+Returns: `{removed}`
+
+### `interact_list`
+
+Every interaction with where it is, how far the player is, whether it is available (and why not), and the current focus.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `radius` | number | no | Only those within this many metres of the player. |
+
+Returns: `{focus, interactions: [{id, kind, prompt, position, distance, available, reason, used}]}`
+
+### `phone_state`
+
+The phone as the player sees it: contacts, inbox (with indexes for phone_reply), ringing calls, the call log and apps.
+
+No parameters.
+
+Returns: `{contacts, inbox, unread, ringing, log, apps}`
+
+### `phone_reply`
+
+Send one of a text's replies; its actions run at once.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message` | integer | yes | Inbox index of the message. |
+| `reply` | integer | yes | Index of the reply. |
+
+Returns: `{from, text}`
+
+### `phone_answer`
+
+Answer the ringing call (the oldest, or the one from a contact): its lines play as phone_line events, then its actions run.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | no | Caller id. |
+
+Returns: `{from, lines}`
+
+### `phone_decline`
+
+Decline the ringing call (the oldest, or the one from a contact).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `from` | string | no | Caller id. |
+
+Returns: `{from}`
+
+### `phone_call`
+
+Call a contact in the list: the first of its call_actions whose condition holds plays (lines and actions), or nobody answers.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `contact` | string | yes | Contact id. |
+
+Returns: `{contact, answered, lines?}`
+
+### `phone_read`
+
+Mark a message read, or every message when no index is given.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message` | integer | no | Inbox index. |
+
+Returns: `{unread}`
+
+### `activity_start`
+
+Start a side activity by id (only one runs at a time). Checks it is enabled, repeatable or not done yet, and its requires condition.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | Activity id. |
+| `name` | string | no | Name for the leaderboard entry. |
+| `near` | boolean | no | Also require the player to be at its start marker. |
+
+Returns: `{started, hud}`
+
+### `activity_abort`
+
+Stop the running activity (it counts as failed with reason 'aborted').
+
+No parameters.
+
+Returns: `{aborted}`
+
+### `activity_state`
+
+The running activity: time, time left, checkpoint or count, score and the next marker.
+
+No parameters.
+
+Returns: `{active: {id, kind, elapsed, time_left?, marker?, distance?, ...} | null}`
+
+### `activity_list`
+
+Every activity with its kind, start marker, whether it can start now (and why not), best results, attempts and leaderboard.
+
+No parameters.
+
+Returns: `{activities: [{id, name, kind, start, available, reason, record, leaderboard}]}`
+

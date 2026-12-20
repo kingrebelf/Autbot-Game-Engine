@@ -1,0 +1,89 @@
+{
+  "vars": {"chapter": 1, "ruth_trust": 0},
+  "money": 200,
+  "items": [
+    {"id": "medkit", "name": "Med Kit", "category": "consumable", "weight": 0.5, "max_stack": 5, "value": 60, "consumed_on_use": true, "use_actions": [{"do": "health", "amount": 50}]},
+    {"id": "ammo_9mm", "name": "9mm Rounds", "category": "ammo", "weight": 0.01, "max_stack": 200, "value": 1},
+    {"id": "vest", "name": "Kevlar Vest", "category": "clothing", "weight": 4, "value": 400, "slot": "body"},
+    {"id": "toolkit", "name": "Mechanic's Toolkit", "category": "tool", "weight": 3, "value": 120},
+    {"id": "package", "name": "June's Package", "category": "key", "weight": 2, "value": 0},
+    {"id": "crate", "name": "Dock Crate", "category": "valuable", "weight": 8, "value": 150},
+    {"id": "stolen_watch", "name": "Stolen Watch", "category": "valuable", "weight": 0.1, "value": 300, "illegal": true},
+    {"id": "garage_key", "name": "Garage Key", "category": "key", "weight": 0.05}
+  ],
+  "shops": [
+    {"id": "gunstore", "name": "Liberty Arms", "kind": "weapons", "position": [-20, 0, 64], "radius": 6, "hours": [8, 22],
+     "stock": [{"item": "ammo_9mm", "price": 1}, {"item": "vest", "count": 2, "restock_hours": 48}, "medkit"]},
+    {"id": "hardware", "name": "Bolt & Nut Hardware", "kind": "hardware", "position": [100, 0, 124], "radius": 6, "hours": [7, 20],
+     "stock": ["toolkit", "medkit"]},
+    {"id": "fence", "name": "Back Room at the Pawn Shop", "kind": "fence", "fence": true, "position": [150, 0, 44], "radius": 5,
+     "hours": [20, 4], "faction": "triads", "sell_mult": 0.6, "requires": {"mission": "meet_the_contact", "state": "done"}, "stock": []}
+  ],
+  "factions": {
+    "factions": [
+      {"id": "police", "name": "City Police", "color": "#2e86de", "standing": 0, "hostile_on_sight": -60},
+      {"id": "triads", "name": "Red Lantern Triads", "color": "#c0392b", "standing": -5,
+       "territory": [{"center": [-60, 0, -160], "radius": 80}], "relations": {"police": -80, "drivers": -40}},
+      {"id": "drivers", "name": "Night Drivers", "color": "#f1c40f", "standing": 0, "relations": {"police": -20}}
+    ],
+    "axes": {"respect": 0, "notoriety": 0}
+  },
+  "crimes": [
+    {"id": "trespass", "name": "Trespassing", "heat": 5, "max_stars": 1},
+    {"id": "theft", "name": "Theft", "heat": 12, "max_stars": 2, "fine": 200},
+    {"id": "vehicle_theft", "name": "Car theft", "heat": 20, "max_stars": 2, "fine": 500},
+    {"id": "assault", "name": "Assault", "heat": 25, "max_stars": 2, "fine": 400, "reputation": {"notoriety": 3}},
+    {"id": "shots_fired", "name": "Shots fired", "heat": 15, "max_stars": 2, "witness_radius": 80},
+    {"id": "murder", "name": "Murder", "heat": 80, "max_stars": 4, "fine": 5000, "reputation": {"notoriety": 10}},
+    {"id": "cop_killer", "name": "Killing an officer", "heat": 150, "max_stars": 5, "reputation": {"notoriety": 20}}
+  ],
+  "law": {"sight_range": 60, "evade_seconds_per_star": 10, "bribe_cost_per_star": 800},
+  "weapons": [
+    {"id": "pistol", "name": "9mm Pistol", "kind": "pistol", "damage": 25, "clip": 12, "ammo": "ammo_9mm"},
+    {"id": "bat", "name": "Baseball Bat", "kind": "melee", "damage": 30}
+  ],
+  "combat": {"hospital": [10, 0, 10], "health_by_tag": {"police": 120}, "track_tags": ["enemy", "police", "triads", "debtor"]},
+  "interactions": [
+    {"id": "talk_ruth", "prompt": "{interact} Talk to Ruth", "actor": "ruth", "kind": "talk", "radius": 2.5,
+     "actions": [{"do": "toast", "text": "Ruth: Sit down, kid. Coffee's on me."}]},
+    {"id": "june_package", "prompt": "{interact} Pick up the package", "position": [-52, 0, -150], "kind": "pickup",
+     "actions": [{"do": "toast", "text": "Heavy. Don't ask what's inside."}]},
+    {"id": "diner_door", "prompt": "{interact} Open the door", "position": [40, 0, -32], "kind": "door", "cooldown": 1,
+     "actions": [{"do": "sound", "name": "thud"}]}
+  ],
+  "contacts": {
+    "contacts": [
+      {"id": "ruth", "name": "Ruth", "number": "555-0142",
+       "call_actions": [
+         {"if": {"mission": "meet_the_contact", "state": "done"}, "lines": ["Keep your head down, kid."]},
+         {"lines": ["Come by the diner. We need to talk."]}]},
+      {"id": "june", "name": "June", "number": "555-0199", "hidden": true,
+       "call_actions": [{"lines": ["Got work if you want it. Docks."]}]},
+      {"id": "marco", "name": "Marco", "number": "555-0177", "hidden": true}
+    ],
+    "scheduled": [
+      {"id": "ruth_hello", "from": "ruth", "text": "You in town? Diner on Fifth. Come hungry.", "at_hour": 9},
+      {"id": "june_tip", "from": "june", "text": "Pawn shop back room buys anything after dark. You didn't hear it from me.",
+       "when": {"contact": "june"}}
+    ],
+    "apps": ["map", "contacts", "messages", "bank", "jobs"]
+  },
+  "properties": [
+    {"id": "garage_east", "name": "East Garage", "kind": "garage", "price": 15000, "position": [-120, 0, 98], "radius": 12, "capacity": 4,
+     "income_per_day": 250, "upkeep_per_day": 40, "storage": "garage_east.locker", "storage_kg": 300},
+    {"id": "motel_room", "name": "Starlite Motel, Room 6", "kind": "safehouse", "price": 2500, "position": [200, 0, -90], "radius": 8,
+     "storage": "motel_room.locker", "storage_kg": 80}
+  ],
+  "activities": [
+    {"id": "street_race", "name": "Fifth Street Sprint", "kind": "race", "start": [0, 0, 120], "start_radius": 5,
+     "checkpoints": [[100, 0, 120], [160, 0, 0], [60, 0, -120], [-80, 0, -60], [0, 0, 120]], "checkpoint_radius": 10,
+     "in_vehicle": true, "opponents": 3, "time_limit": 240, "medal_by": "time", "medals": {"gold": 70, "silver": 95, "bronze": 130},
+     "rewards": {"gold": [{"do": "money", "amount": 1500}], "silver": [{"do": "money", "amount": 700}], "bronze": [{"do": "money", "amount": 300}]},
+     "on_complete": [{"do": "xp", "amount": 40, "skill": "driving"}, {"do": "faction", "faction": "drivers", "amount": 5}]},
+    {"id": "docks_delivery", "name": "Dock Run", "kind": "delivery", "pickup": [-60, 0, -150], "dropoff": [150, 0, 44], "item": "crate", "time_limit": 120,
+     "medals": {"gold": 50, "silver": 75, "bronze": 120}, "rewards": {"gold": [{"do": "money", "amount": 400}], "silver": [{"do": "money", "amount": 250}], "bronze": [{"do": "money", "amount": 150}]}},
+    {"id": "pest_control", "name": "Pest Control", "kind": "hunt", "tag": "triads", "count": 3, "time_limit": 300,
+     "on_complete": [{"do": "faction", "faction": "triads", "amount": -10}, {"do": "reputation", "axis": "respect", "amount": 5}]}
+  ],
+  "progression": {"curve": {"base": 100, "growth": 1.4, "max_level": 30}, "rewards": {"3": [{"do": "contact", "contact": "marco"}]}}
+}

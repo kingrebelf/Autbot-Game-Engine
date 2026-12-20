@@ -18,6 +18,27 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of light probes around the camera (2.5 m, 10 m and 40 m apart) are refreshed by rays a share at a time.
 - New settings: `gi` (on), `gi_probes` (set by the presets), `gi_bounce` (2).
 
+### Missions and gameplay systems as data
+- Missions are JSON graphs the engine runs: objectives (reach a place or an actor, events, kills, items,
+  interactions, conditions, survive; all or any, optional bonus goals), dialogue with lines and choices (timed
+  decisions too), branches, actions, waits, checkpoints with retry, cinematics, random picks, failure rules, time
+  limits and alternate endings, with mission dependencies, unlocks and triggers. Files in `missions/` and
+  `gameplay/` load at start and reload by themselves when they change.
+- `validate_mission` finds broken links, dead ends, impossible goals and unknown ids; `simulate_player` plays every
+  branch headless and reports endings, coverage and stuck paths (`campaign: true` for every mission in order,
+  `live: true` to watch the engine play a mission).
+- Gameplay systems configured in JSON, each with its own tools: inventory and containers, money, shops and fences,
+  property and businesses, XP, levels, skills and perks, reputation and factions, crimes, witnesses, wanted
+  levels, police response, pursuit and search, stealth (sight, hearing, detection), combat (weapons, armour, cover,
+  a utility AI helper), interactions with button prompts, a phone (contacts, texts, calls) and side activities
+  (races, deliveries, hunts, medals, leaderboards).
+- A gameplay HUD (objective and distance, dialogue choices on keys 1-4 or the d-pad, money, wanted stars,
+  interaction prompt), script functions (`game(op, map)`, `mission_start`, `give_item`, `money`...), and the
+  whole state in save games and scenes.
+- A visual mission editor in the browser at http://127.0.0.1:7777/missions/editor.
+- `examples/crime-city`: a small crime game whose whole campaign is data (six missions with a branching story,
+  shops, factions, police, phone, three side activities).
+
 ### Ray-traced shadows
 - On GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc), sun shadows are ray traced: the terrain as it
   is drawn, every plant within `rt_distance` with its leaves cut out exactly, and every entity and car. Shadows

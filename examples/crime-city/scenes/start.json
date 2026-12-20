@@ -1,0 +1,26 @@
+{
+  "_about": "Crime City start scene: a diner, a garage, the docks and a pawn shop near the spawn, with townsfolk, police and a few triads. The campaign is in ../missions and ../gameplay.",
+  "universe": {},
+  "settings": {"time_of_day": 16.5},
+  "entities": [
+    {"name": "Ruth's Diner", "mesh": "cube", "position": [40, 3, -38], "scale": [16, 6, 10], "color": [0.78, 0.22, 0.2], "snap_to_ground": true, "collider": true, "tags": ["building", "diner"]},
+    {"name": "Diner sign", "mesh": "cube", "position": [40, 7.5, -32.8], "scale": [8, 1.2, 0.3], "color": [1.0, 0.85, 0.3], "emissive": 2.0, "snap_to_ground": true, "tags": ["sign"]},
+    {"name": "East Garage", "mesh": "cube", "position": [-120, 3.5, 98], "scale": [18, 7, 14], "color": [0.45, 0.47, 0.5], "snap_to_ground": true, "collider": true, "tags": ["building", "garage"]},
+    {"name": "Docks warehouse", "mesh": "cube", "position": [-60, 4, -162], "scale": [24, 8, 12], "color": [0.35, 0.4, 0.48], "snap_to_ground": true, "collider": true, "tags": ["building", "docks"]},
+    {"name": "Pawn shop", "mesh": "cube", "position": [150, 2.5, 40], "scale": [10, 5, 8], "color": [0.55, 0.42, 0.3], "snap_to_ground": true, "collider": true, "tags": ["building", "pawn_shop"]},
+    {"name": "Hardware store", "mesh": "cube", "position": [100, 2.5, 120], "scale": [12, 5, 10], "color": [0.3, 0.5, 0.35], "snap_to_ground": true, "collider": true, "tags": ["building", "shop"]},
+    {"name": "Gun store", "mesh": "cube", "position": [-20, 2.5, 60], "scale": [10, 5, 8], "color": [0.25, 0.25, 0.28], "snap_to_ground": true, "collider": true, "tags": ["building", "shop"]},
+    {"name": "Motel", "mesh": "cube", "position": [200, 3, -90], "scale": [26, 6, 9], "color": [0.85, 0.75, 0.55], "snap_to_ground": true, "collider": true, "tags": ["building", "motel"]},
+    {"name": "Marco's car", "mesh": "cube", "position": [80, 0.75, -64], "scale": [2, 1.5, 4.5], "color": [0.1, 0.3, 0.8], "snap_to_ground": true, "collider": true, "tags": ["vehicle", "marco_car"]}
+  ],
+  "build": [
+    {"method": "edit_terrain", "params": {"kind": "flatten", "x": 0, "z": 0, "radius": 260, "falloff": 60}, "_what": "level ground for the block"},
+    {"method": "spawn_npc", "params": {"count": 1, "name": "Ruth", "at": [44, -30], "profile": "elder", "color": [0.6, 0.3, 0.5], "tags": ["ruth", "civilian"], "wander": 4}},
+    {"method": "spawn_npc", "params": {"count": 1, "name": "Marco", "at": [84, -60], "profile": "walker", "color": [0.2, 0.3, 0.7], "tags": ["marco", "civilian"], "wander": 3}},
+    {"method": "spawn_npc", "params": {"count": 1, "name": "June", "at": [-56, -150], "profile": "walker", "color": [0.9, 0.6, 0.2], "tags": ["june", "civilian"], "wander": 3}},
+    {"method": "spawn_npc", "params": {"count": 12, "at": [20, 0], "spread": 120, "profile": "walker", "tags": ["civilian", "townsfolk"], "wander": 60}},
+    {"method": "spawn_npc", "params": {"count": 2, "at": [-10, 30], "spread": 40, "profile": "soldier", "color": [0.15, 0.2, 0.45], "tags": ["police"], "wander": 80}},
+    {"method": "spawn_npc", "params": {"count": 3, "at": [-70, -170], "spread": 20, "profile": "walker", "color": [0.7, 0.1, 0.1], "tags": ["triads", "enemy"], "wander": 15}}
+  ],
+  "player": {"position": [0, 2, 20], "yaw": 60, "pitch": 0, "mode": "walk"}
+}

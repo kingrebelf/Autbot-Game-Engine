@@ -132,7 +132,7 @@ pub struct Engine {
     pub day: f64,
     /// The hour of the day in full precision. `settings.time_of_day` is its f32 copy;
     /// when someone sets that to another value, the clock follows (see `tod`).
-    tod_exact: f64,
+    pub tod_exact: f64,
     tod_synced: f32,
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
     rigid: HashMap<u32, RigidState>,
@@ -178,6 +178,8 @@ pub struct Engine {
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Missions and gameplay systems (gameplay_api.rs).
+    pub gameplay: crate::gameplay_api::GameplayHost,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -350,6 +352,7 @@ impl Engine {
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            gameplay: Default::default(),
             anims: Default::default(),
             vehicles: Default::default(),
             particles: Default::default(),
@@ -882,6 +885,11 @@ impl Engine {
         crate::savegame::tick(self, dt);
         // game UI: what scripts asked for, and toasts running out
         crate::game_ui::script_requests(self);
+        // missions and gameplay systems: what scripts asked for, then one step of the rules
+        crate::gameplay_api::script_requests(self);
+        let t = crate::perf::Stopwatch::new();
+        crate::gameplay_api::tick(self, dt);
+        self.renderer.perf.cpu("sim gameplay", t.ms());
         // skeletons and moving parts of glTF models
         let t = crate::perf::Stopwatch::new();
         crate::anim::tick(self, dt);
@@ -2744,6 +2752,7 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "destruction": crate::destruction::save(self),
             "vehicles": crate::vehicle::world::save(self),
+            "gameplay": crate::gameplay_api::save(self),
         })
     }
 
@@ -2943,6 +2952,11 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        if let Some(d) = v.get("gameplay") {
+            if let Err(e) = crate::gameplay_api::load(self, d) {
+                warnings.push(e);
+            }
+        }
         // things the scene asks to have built when it loads (towns, buildings, roads by rule), so a start
         // scene can say "a medieval village here" instead of carrying thousands of entities
         if let Some(calls) = v.get("build").and_then(|b| b.as_array()) {
@@ -2982,6 +2996,7 @@ impl Engine {
         }
         let mut ctx = self.scripts.ctx.borrow_mut();
         ctx.actions = self.input_map.now.clone();
+        ctx.game = crate::gameplay_api::script_mirror(self);
         let fam = self.input_map.prompt_family();
         if ctx.input_device != fam.name() || ctx.action_labels.len() != self.input_map.actions().len() || self.input_map.dirty {
             ctx.input_device = fam.name().to_string();
@@ -4154,7 +4169,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nAnimation: play_anim(id,clip), play_anim_once(id,clip), stop_anim(id), set_anim_speed(id,speed), get_anim(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
 Limits: 2,000,000 operations per call, 20,000 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

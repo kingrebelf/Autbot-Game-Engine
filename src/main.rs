@@ -58,6 +58,8 @@ mod audio;
 mod audio_dsp;
 mod package;
 mod game_ui;
+mod gameplay;
+mod gameplay_api;
 mod rigid;
 mod anim;
 mod vehicle;

@@ -129,6 +129,8 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
 | save and load games (slots, quicksave, autosave) | [docs/SAVES.md](docs/SAVES.md) |
 | show a game's own text, bars and messages on screen | [docs/GAME_UI.md](docs/GAME_UI.md) |
+| build missions as data (objectives, dialogue, choices, checkpoints), test every branch, use the visual mission editor | [docs/MISSIONS.md](docs/MISSIONS.md) |
+| add inventory, shops, property, XP, factions, police and wanted levels, stealth, combat, a phone and side activities | [docs/GAMEPLAY.md](docs/GAMEPLAY.md) |
 | play the animation clips of glTF characters and models | [docs/ANIMATION.md](docs/ANIMATION.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
@@ -151,9 +153,15 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 129 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 238 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
-  planets, place objects, attach scripts, run play-tests, save and load scenes.
+  planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
+- **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
+  alternate endings), and inventory, shops, property, XP, factions, crime and the police, stealth, combat,
+  interactions, a phone and side activities are systems configured in JSON. A designer or an agent builds a
+  whole campaign without touching Rust, checks every branch automatically (`simulate_player`) and edits it in a
+  visual mission editor while the game runs. See [docs/MISSIONS.md](docs/MISSIONS.md) and
+  [examples/crime-city](examples/crime-city).
 
 | System | Technique |
 | --- | --- |
@@ -175,6 +183,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | | |
 | --- | --- |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
+| ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 
 ## Console commands
 
@@ -302,6 +311,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/player.rs       first-person controller: walk, fly, noclip, orbit
     src/scene.rs        entities, primitive meshes, glTF import
     src/script.rs       Rhai scripting API
+    src/gameplay/       missions (graphs, validator, simulator) and gameplay systems as pure rules
+    src/gameplay_api.rs gameplay glue: tools, HUD, hot reload of missions/ and gameplay/, saves
+    tools/mission-editor/  the visual mission editor (served at /missions/editor)
     src/settings.rs     settings, ranges, presets, the user settings file
     src/tools.rs        the registry of agent tools; src/agent.rs implements most of them
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
@@ -316,8 +328,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Not in this build
 
-So nobody has to look for them: sound, multiplayer, physics for anything but the player, textures on imported
-models, a graphical editor, more than one simulated star system at a time, caves or overhangs, and verified
+So nobody has to look for them: multiplayer, a full graphical world editor (missions have a visual editor), more than one simulated star system at a time, caves or overhangs, and verified
 Linux or macOS support.
 
 Changes are recorded in [CHANGELOG.md](CHANGELOG.md). To contribute, read [CONTRIBUTING.md](CONTRIBUTING.md).
