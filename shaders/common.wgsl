@@ -54,8 +54,12 @@ struct Globals {
     // ray tracing (raytrace.rs): x 1 = sun shadows traced, y how far plants cast traced shadows (m),
     // z tan of the sun's angular radius, w longest shadow ray (m)
     rt: vec4f,
-    // xyz: add to a render-frame point to get it in the acceleration structure's frame; w 0
+    // xyz: add to a render-frame point to get it in the acceleration structure's frame; w the GI debug view
+    // (AUTBOT_GI_DEBUG, see lit)
     rt_off: vec4f,
+    // global illumination (rt.wgsl gi_ambient): x 1 = on, y how strong the bounced light is (1 = as traced), z the
+    // finest probe spacing (m), w the first probe gi_update refreshes this frame
+    gi: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)

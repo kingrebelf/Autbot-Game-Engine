@@ -3174,3 +3174,5 @@ fn city_lights(i: VOut, hs: f32, sea_w: f32, dist: f32) -> vec3f {
 
 @fragment
 fn fs_shadow(i: VOut) {}
+
+// GI_UPDATE_HERE (ray-traced modules: shaders/gi_update.wgsl, see raytrace::rt_source)

@@ -358,13 +358,21 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;
+    // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
+    // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
+    let gi = gi_ambient(rel, n);
+    // (AUTBOT_GI_DEBUG=1: the probes' light alone, red where none reach; 2: the estimate it replaces)
+    if (G.rt_off.w > 0.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
+    if (gi.w > 0.0) {
+        amb = mix(amb, gi.rgb, gi.w);
+    }
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
     amb += NIGHT_SKY * (G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
-    col += albedo * (amb * occ + ss.rgb * s.ao);
+    col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w));
     if (tr > 0.0) {
         col += s.trans * sky_ambient(-nu) * sky_vis * occ * 0.5 * sd;
     }
@@ -836,4 +844,5 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 // shaders/rt.wgsl in place of this stub (raytrace.rs `with_rt`).
 // RT_STUB_BEGIN
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
+fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 // RT_STUB_END

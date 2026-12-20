@@ -13,6 +13,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [One lighting model](#one-lighting-model)
 - [Shadows](#shadows)
 - [Ray-traced shadows](#ray-traced-shadows)
+- [Global illumination](#global-illumination)
 - [Sky occlusion map](#sky-occlusion-map)
 - [Ambient occlusion and bounce light](#ambient-occlusion-and-bounce-light)
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
@@ -114,6 +115,29 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
 - **Off.** `raytracing: false` uses the cascades with the same contact-hardening blur. `AUTBOT_RAYTRACING=0` at
   start-up keeps ray queries off the GPU entirely (for a driver that misbehaves). The cascades are still drawn
   with ray tracing on: the volumetric mist reads them for its sun shafts.
+
+## Global illumination
+
+With ray tracing available and `gi` on (the default), the diffuse light that does not come straight from the sun
+is traced too (`shaders/gi_update.wgsl`, the end of `shaders/rt.wgsl`): sky light, the shade under trees, light
+bounced off sunlit ground, leaves, trunks, rocks and entities, and the dark under overhangs.
+
+- **Light probes.** Three nested grids of 32 x 16 x 32 probes follow the camera, 2.5 m, 10 m and 40 m apart
+  (80 m, 320 m and 1.3 km across; the floor of each grid sits a little under the ground below the camera). A
+  probe holds the light arriving from every direction as a linear spherical harmonic per colour. The grids scroll
+  with the camera and every lattice point keeps its slot, so moving only fills in the probes that came into view.
+- **Refreshing.** Each frame `gi_probes` probes (2048 on `high`, every probe every 24 frames) cast 64 rays each.
+  A ray that escapes brings back the sky; one that hits finds the colour of what it hit (the ground's own recipe
+  from the ground cache, the leaf texture, bark, entities), lights it with the sun through a shadow ray and with
+  the probes' own light there, so the light bounces again every refresh. Leaves are lit from both sides: light
+  falling on a crown diffuses down through it. New samples are blended into the old (85 %), so the light settles
+  over a few refreshes. A probe that sees the underside of the ground on many rays is buried and gives no light.
+- **Shading.** `lit()` takes the probe light at every pixel from the finest grid that covers it (trilinear, with
+  probes behind the surface weighted down), in place of the estimated sky, canopy and ground light and of the
+  screen-space bounce. Beyond the grids, the estimate stays. SSAO still darkens small creases.
+- **Settings.** `gi` switches it, `gi_probes` sets the refresh rate, `gi_bounce` (2) scales the bounced light: at
+  1 the shade of dense woods is very dark, as only part of the light that scatters about inside the crowns is
+  traced. `AUTBOT_GI_DEBUG=1` shows the probe light alone (red where none reaches), `=2` the estimate it replaces.
 
 ## Sky occlusion map
 

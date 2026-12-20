@@ -74,11 +74,16 @@ pub fn with_rt(device: &wgpu::Device, full: String) -> String {
 /// `full` with the ray tracing code in place of the stub.
 pub fn rt_source(full: &str) -> String {
     let (Some(a), Some(b)) = (full.find("// RT_STUB_BEGIN"), full.find("// RT_STUB_END")) else { return full.to_string() };
-    format!("enable wgpu_ray_query;\n{}{}{}", &full[..a], include_str!("../shaders/rt.wgsl"), &full[b..])
+    let out = format!("enable wgpu_ray_query;\n{}{}{}", &full[..a], include_str!("../shaders/rt.wgsl"), &full[b..]);
+    // (the terrain's modules also refresh the light probes, see gi_update.wgsl)
+    match out.find("// GI_UPDATE_HERE") {
+        Some(g) => format!("{}{}{}", &out[..g], include_str!("../shaders/gi_update.wgsl"), &out[g..]),
+        None => out,
+    }
 }
 
 /// The bind group layout entries rt.wgsl adds to group 0.
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
     let vis = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
     [
         wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
@@ -89,6 +94,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
             ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
             count: None,
         },
+        wgpu::BindGroupLayoutEntry { binding: 17, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
     ]
 }
 
@@ -147,6 +153,8 @@ pub struct RtStats {
 /// The node of the ground cache a terrain instance is made from (Renderer::render).
 pub struct TerrainInst {
     pub slot: u32,
+    /// the body it belongs to (custom data bits 19-21, for gi_update)
+    pub body: u32,
     /// node centre, camera-relative, render frame
     pub center_rel: Vec3,
     /// body -> render rotation
@@ -201,7 +209,17 @@ pub struct Rt {
     n_total: usize,
     rebases: u64,
     pub stats: RtStats,
+    // global illumination (rt.wgsl, gi_update.wgsl): the probes the shaders read, and the copy gi_update writes
+    pub gi_probes: wgpu::Buffer,
+    pub gi_out: wgpu::Buffer,
+    gi_cursor: u32,
+    /// the probes must be emptied before the next refresh (start, rebase, GI switched back on)
+    gi_stale: bool,
 }
+
+/// Probes in all (rt.wgsl GI_PER * GI_CASC), bytes each.
+pub const GI_PROBES: u32 = 16384 * 3;
+const GI_PROBE_BYTES: u64 = 64;
 
 fn mat3x4(m: Mat3, t: Vec3) -> [f32; 12] {
     // row-major 3x4
@@ -386,7 +404,28 @@ impl Rt {
             n_total: 0,
             rebases: 0,
             stats: RtStats::default(),
+            gi_probes: device.create_buffer(&wgpu::BufferDescriptor { label: Some("gi probes"), size: GI_PROBES as u64 * GI_PROBE_BYTES, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            gi_out: device.create_buffer(&wgpu::BufferDescriptor { label: Some("gi probes out"), size: GI_PROBES as u64 * GI_PROBE_BYTES, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }),
+            gi_cursor: 0,
+            gi_stale: true,
         }
+    }
+
+    /// The light probes this frame: empties them when they are stale, returns the first probe to refresh and
+    /// moves the cursor on by `count`. `on` false marks them stale for when GI comes back.
+    pub fn gi_frame(&mut self, enc: &mut wgpu::CommandEncoder, on: bool, count: u32) -> u32 {
+        if !on {
+            self.gi_stale = true;
+            return 0;
+        }
+        if self.gi_stale {
+            enc.clear_buffer(&self.gi_probes, 0, None);
+            enc.clear_buffer(&self.gi_out, 0, None);
+            self.gi_stale = false;
+        }
+        let c = self.gi_cursor;
+        self.gi_cursor = (self.gi_cursor + count) % GI_PROBES;
+        c
     }
 
     /// Build the empty structure (one far-away triangle) so it can be bound before the first frame.
@@ -427,6 +466,7 @@ impl Rt {
     /// The render frame was re-anchored: lay the plants again.
     pub fn rebase(&mut self) {
         self.rebases += 1;
+        self.gi_stale = true;
     }
 
     /// The entity buffers were rebuilt (meshes added or removed): every entity BLAS is made again.
@@ -570,7 +610,7 @@ impl Rt {
         st.plants = (self.n_plants_end - 1) as u32;
         for t in terrain {
             if let Some(Some(b)) = self.terrain.get(t.slot as usize) {
-                put!(b, mat3x4(t.rot, t.center_rel + off), KIND_TERRAIN << 22, MASK_TERRAIN);
+                put!(b, mat3x4(t.rot, t.center_rel + off), KIND_TERRAIN << 22 | (t.body & 7) << 19 | (t.slot & 0x7ffff), MASK_TERRAIN);
                 st.terrain += 1;
             }
         }
