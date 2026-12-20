@@ -119,3 +119,5 @@ thin box named `door` (or with `data.door`) in an opening to have one.
 - The vehicle seat pose is the same for every car; the hands follow the steering wheel's position, not its turning.
 - Carried things do not collide while carried.
 - Getting into a vehicle as an NPC seats the character but does not make it drive (use `vehicle_control` or traffic).
+- An agent calling `vehicle_control` on the player's car takes it over, which ends the player's seat interaction.
+- Step-overs and vaults are found on fairly level ground; running uphill at a fence does not vault it.

@@ -1021,11 +1021,10 @@ pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, Strin
             if e.vehicles.driving.is_some() && crate::interact::vehicle_exit(e) {
                 return Ok("getting out".into());
             }
-            if e.vehicles.driving.is_none() {
-                if let Some(r) = crate::interact::vehicle_enter(e) {
+            if e.vehicles.driving.is_none()
+                && let Some(r) = crate::interact::vehicle_enter(e) {
                     return r;
                 }
-            }
             if e.vehicles.driving.is_some() {
                 exit(e);
                 Ok("out of the vehicle".into())

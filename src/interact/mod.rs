@@ -89,6 +89,8 @@ pub struct Session {
     /// door: walk through after opening; the door's opening (from, to)
     pub pass: bool,
     door: Option<(f32, f32)>,
+    /// a corner to walk round first (the target's own frame)
+    via: Option<Vec3>,
     carry: Option<Carry>,
     saved_anim: Option<(String, bool)>,
     saved_snap: Option<bool>,
@@ -413,6 +415,7 @@ pub fn start(e: &mut Engine, actor: Actor, target: Target, point: Option<&str>, 
         throw: false,
         pass: opts.get("pass").and_then(Value::as_bool).unwrap_or(true),
         door: None,
+        via: None,
         carry: None,
         saved_anim: None,
         saved_snap: None,
@@ -446,7 +449,14 @@ fn goal_of(e: &Engine, s: &Session) -> Option<(Vec3, f32)> {
 
 /// Ask a character's session to end (stand up, get out, drop).
 pub fn stop(e: &mut Engine, actor: Actor, throw: bool) -> Result<Value, String> {
-    let s = e.interact.sessions.iter_mut().find(|s| s.actor == actor).ok_or(format!("{} has no interaction", actor_json(actor)))?;
+    let i = e.interact.sessions.iter().position(|s| s.actor == actor).ok_or(format!("{} has no interaction", actor_json(actor)))?;
+    // not there yet: just stop walking
+    if matches!(e.interact.sessions[i].phase, Phase::Approach | Phase::Align) {
+        let (point, kind) = (e.interact.sessions[i].point.id.clone(), e.interact.sessions[i].point.kind.clone());
+        finish(e, i, "stopped");
+        return Ok(json!({"actor": actor_json(actor), "point": point, "kind": kind, "stopped": true}));
+    }
+    let s = &mut e.interact.sessions[i];
     s.stop = true;
     s.throw = throw;
     let (point, kind) = (s.point.id.clone(), s.point.kind.clone());
@@ -459,6 +469,9 @@ pub fn stop(e: &mut Engine, actor: Actor, throw: bool) -> Result<Value, String> 
 
 fn finish(e: &mut Engine, i: usize, result: &str) {
     let s = e.interact.sessions.remove(i);
+    if let (true, Actor::Ent(id)) = (s.nav, s.actor) {
+        let _ = crate::navmap_api::npc_behave(e, &json!({"id": id, "stop": true}));
+    }
     // put back what the session changed
     if let Actor::Ent(id) = s.actor {
         let mut c = e.scripts.ctx.borrow_mut();
@@ -751,7 +764,14 @@ fn advance(e: &mut Engine, i: usize, dt: f32) -> Result<bool, String> {
                 set_actor(e, actor, feet, yaw, Vec3::ZERO);
             } else {
                 // round the thing rather than through it
-                let (d, dist) = match points::detour(frame.to_local(feet), frame.to_local(goal), lo, hi, 0.45) {
+                if let Some(v) = e.interact.sessions[i].via
+                    && (frame.point(v.to_array()) - feet).with_y(0.0).length() < 0.12 {
+                        e.interact.sessions[i].via = None;
+                    }
+                if e.interact.sessions[i].via.is_none() {
+                    e.interact.sessions[i].via = points::detour(frame.to_local(feet), frame.to_local(goal), lo, hi, 0.45);
+                }
+                let (d, dist) = match e.interact.sessions[i].via {
                     Some(c) => {
                         let w = (frame.point(c.to_array()) - feet).with_y(0.0);
                         (w, w.length().max(1e-3))
@@ -1131,7 +1151,7 @@ fn vault_tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
     }
     let mut profile = vec![];
     let mut tops = vec![];
-    for k in 1..=24 {
+    for k in 1..=36 {
         let d = 0.1 * k as f32;
         let q = feet + fwd * d;
         let g = e.ground_on(fb, q.x as f64, q.z as f64) - feet.y;
@@ -1144,7 +1164,8 @@ fn vault_tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
         tops.push(top > g + 0.2);
         profile.push((d, top));
     }
-    let Some(ob) = points::detect_obstacle(&profile, 0.7) else { return };
+    // (entity colliders hold the walker off at their bounding radius, so a long log stops it well before its face)
+    let Some(ob) = points::detect_obstacle(&profile, 2.4) else { return };
     // only things standing on the ground (logs, fences, crates), not the terrain's own bumps
     let i0 = profile.iter().position(|(d, _)| *d >= ob.start).unwrap_or(0);
     if !tops[i0] {
@@ -1154,7 +1175,7 @@ fn vault_tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
     to.y = e.ground_on(fb, to.x as f64, to.z as f64);
     let top = feet + fwd * ((ob.start + ob.end) * 0.5) + Vec3::Y * ob.height;
     let kind = ob.kind();
-    e.interact.vault = Some(Vault { from: feet, to, top, height: ob.height, t: 0.0, dur: if kind == "vault" { 0.8 } else { 0.55 }, kind, yaw });
+    e.interact.vault = Some(Vault { from: feet, to, top, height: ob.height, t: 0.0, dur: (if kind == "vault" { 0.8f32 } else { 0.55 }).max((to - feet).with_y(0.0).length() / 4.0), kind, yaw });
     let now = e.time;
     e.agent.emit(now, "interaction_started", json!({"actor": "player", "kind": kind, "height_m": r2(ob.height), "depth_m": r2(ob.end - ob.start)}));
 }

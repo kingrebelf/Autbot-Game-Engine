@@ -292,7 +292,8 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 | ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
-| ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | |
+| ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | ![The mannequin sitting on a bench through an interaction point: hips on the seat, shins down, hands on the knees](docs/images/interaction_sit.jpg) |
+| ![The player's body knocked down as a full rag doll, lying face down](docs/images/ragdoll_player.jpg) | |
 
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
 

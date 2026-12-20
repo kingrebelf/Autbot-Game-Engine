@@ -126,7 +126,7 @@ impl Frame {
         let y = yaw_deg.to_radians();
         (self.r * Vec3::new(y.sin(), 0.0, -y.cos())).with_y(0.0).normalize_or(Vec3::NEG_Z)
     }
-    pub fn to_local(&self, p: Vec3) -> Vec3 {
+    pub fn to_local(self, p: Vec3) -> Vec3 {
         self.r.inverse() * (p - self.o)
     }
 }
@@ -158,6 +158,7 @@ fn words(s: &str) -> Vec<String> {
 
 /// What an entity offers by itself, from its name, tags, mesh file, data and placement rule: door, sit,
 /// pickup or talk (None: nothing).
+#[allow(clippy::too_many_arguments)]
 pub fn classify(name: &str, tags: &[String], mesh: &str, data: &Value, rule: &str, dynamic: bool, mass: f32, humanoid: bool) -> Option<&'static str> {
     if data.get("door").is_some_and(|d| !d.is_null()) {
         return Some("door");
@@ -376,7 +377,7 @@ pub fn detour(from: Vec3, to: Vec3, lo: Vec3, hi: Vec3, margin: f32) -> Option<V
     [Vec3::new(l.x, 0.0, l.z), Vec3::new(h.x, 0.0, l.z), Vec3::new(l.x, 0.0, h.z), Vec3::new(h.x, 0.0, h.z)]
         .into_iter()
         .map(|c| c.with_y(from.y))
-        .filter(|c| c.distance(from) > 0.1 && !crosses(from, *c, lo, hi))
+        .filter(|c| c.distance(from) > 0.2 && !crosses(from, *c, lo, hi))
         .min_by(|a, b| (a.distance(from) + a.distance(to)).total_cmp(&(b.distance(from) + b.distance(to))))
 }
 
@@ -409,7 +410,7 @@ pub fn detect_obstacle(profile: &[(f32, f32)], reach: f32) -> Option<Obstacle> {
             if *d - profile[start].0 > 1.2 {
                 return None;
             }
-            return (top >= 0.25 && top <= 1.1).then_some(Obstacle { start: profile[start].0, end: *d, height: top });
+            return (0.25..=1.1).contains(&top).then_some(Obstacle { start: profile[start].0, end: *d, height: top });
         }
         top = top.max(*h);
         if top > 1.1 {

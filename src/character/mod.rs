@@ -442,7 +442,7 @@ fn sync_body(e: &mut Engine) {
     let body = e.frame_body_name();
     let mut c = e.scripts.ctx.borrow_mut();
     if let Some(x) = c.entities.iter_mut().find(|x| x.id == id) {
-        x.position = [local.x as f32, local.y as f32, local.z as f32];
+        x.position = [local.x, local.y, local.z];
         x.rotation = [yaw, 0.0, 0.0];
         x.scale = [s; 3];
         x.snap_to_ground = false;

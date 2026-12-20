@@ -142,6 +142,7 @@ struct Spec {
     upper: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn spec(name: &'static str, bones: &'static [&'static str], tips: &'static [&'static str], parents: &'static [&'static str], share: f32, radius: f32, joint: JointKind, limits: [[f32; 2]; 3], bend: f32, upper: bool) -> Spec {
     Spec { name, bones, tips, parents, share, radius, joint, limits, bend, upper }
 }
@@ -1030,14 +1031,13 @@ pub fn step_all(e: &mut Engine, dt: f32) {
             rd.begin_getup(clip);
         }
         // the player follows the lying body (the camera with it); it cannot walk meanwhile
-        if (key == player || key == PLAYER) && rd.mode == Mode::Full && matches!(rd.phase, Phase::Active | Phase::Settled) && key == player {
-            if let Some(p) = rd.bodies.first() {
+        if key == player && rd.mode == Mode::Full && matches!(rd.phase, Phase::Active | Phase::Settled)
+            && let Some(p) = rd.bodies.first() {
                 let site = e.sites[e.frame_body];
                 let gy = e.ground_on(e.frame_body, p.t.x as f64, p.t.z as f64) as f64;
                 e.player.pos = site.to_body(DVec3::new(p.t.x as f64, gy, p.t.z as f64));
                 e.player.vel = DVec3::ZERO;
             }
-        }
         e.anims.ragdolls.ents.insert(key, rd);
     }
 }
@@ -1461,7 +1461,7 @@ pub mod tests {
             if let Some(p) = s.parent {
                 assert!(p < i, "{} hangs from a later part", s.name);
             }
-            assert_eq!(r.skel.names[s.bone].contains("Leg") || r.skel.names[s.bone].contains("Arm") || r.skel.names[s.bone].contains("Hips") || r.skel.names[s.bone].contains("Spine") || r.skel.names[s.bone].contains("Head"), true, "{}", r.skel.names[s.bone]);
+            assert!(r.skel.names[s.bone].contains("Leg") || r.skel.names[s.bone].contains("Arm") || r.skel.names[s.bone].contains("Hips") || r.skel.names[s.bone].contains("Spine") || r.skel.names[s.bone].contains("Head"), "{}", r.skel.names[s.bone]);
             assert!(s.radius > 0.0 && s.half > 0.0 && s.half < s.length.max(0.05), "{}: {} {} {}", s.name, s.radius, s.half, s.length);
         }
         let share: f32 = d.segs.iter().map(|s| s.share).sum();
