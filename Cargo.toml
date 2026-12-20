@@ -30,6 +30,14 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 roxmltree = "0.21.3"
 image_dds = { version = "0.7.2", default-features = false, features = ["ddsfile", "image"] }
 fontdue = "0.9.5"
+# NVIDIA DLSS (feature `dlss`, off by default: needs the DLSS SDK, the Vulkan SDK and clang to build; see
+# docs/RENDERING.md#dlss). dlss_wgpu 6 is the release for wgpu 30.
+dlss_wgpu = { version = "6.0.1", optional = true }
+uuid = { version = "1", optional = true }
+
+[features]
+default = []
+dlss = ["dep:dlss_wgpu", "dep:uuid"]
 
 [build-dependencies]
 winresource = "0.1.34"

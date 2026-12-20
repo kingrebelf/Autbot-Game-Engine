@@ -131,6 +131,9 @@ pub struct Globals {
     /// first probe to refresh (filled in by the renderer). (rt_off w carries the probes to refresh a frame to the
     /// renderer, which puts the debug view there.)
     pub gi: [f32; 4],
+    /// Ray-traced shadow denoiser (denoise.rs): x 1 = the shaders read last frame's denoised sun visibility, y the
+    /// temporal blend floor, z 1 = the denoiser runs this frame, w 0. x and z are filled in by the renderer.
+    pub denoise: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -378,7 +381,7 @@ pub struct Renderer {
     prev_cam: Vec3,
     /// the player's recent path on foot: (place in the render frame, animation time), oldest first
     scare: Vec<(Vec3, f32)>,
-    /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge).
+    /// Accumulate this many frames for offscreen captures (TAA, AO and exposure converge). AUTBOT_CAPTURE_FRAMES sets it.
     pub capture_frames: u32,
     force_adapt: f32,
     // top-down vegetation depth for sky occlusion
@@ -516,6 +519,18 @@ pub struct Renderer {
     rt: Option<crate::raytrace::Rt>,
     /// the leaf colour array, bound with the globals for ray tracing (leaf cut-outs)
     rt_leaf_view: wgpu::TextureView,
+    /// the ray-traced shadow denoiser (denoise.rs), on GPUs that ray trace
+    denoise: Option<crate::denoise::Denoiser>,
+    rt_vis_dummy: wgpu::TextureView,
+    /// `Settings::upscaler` as asked for ("taau", "dlss" or "off"), and what is in effect
+    upscaler: String,
+    pub upscaler_active: &'static str,
+    /// NVIDIA DLSS (dlss.rs): with the `dlss` feature, on Vulkan, where the GPU supports it
+    dlss: Option<crate::dlss::Dlss>,
+    /// the render resolution DLSS asked for (its quality mode's), while it is the upscaler
+    dlss_size: Option<(u32, u32)>,
+    /// re-make the screen targets after this frame (DLSS fell back to TAAU)
+    pending_resize: bool,
     /// BLAS_INPUT when ray tracing, else empty: buffers that acceleration structures are built from
     rt_usage: wgpu::BufferUsages,
     ent_mesh_cpu: Mesh,
@@ -779,18 +794,21 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
     }
     let features = features | pbr;
     log::info!("textured materials: {}", if pbr.is_empty() { "not available (vertex colours)" } else { "available" });
-    let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor {
-            label: Some("autbot"),
-            required_features: features,
-            required_limits: limits,
-            // SAFETY: ray queries are an experimental wgpu feature; they are only requested when the adapter has them
-            // (raytrace::device_features), and AUTBOT_RAYTRACING=0 turns them off
-            experimental_features: if rt.is_some() { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
-            memory_hints: wgpu::MemoryHints::Performance,
-            trace: wgpu::Trace::Off,
-        })
-        .await?;
+    let desc = wgpu::DeviceDescriptor {
+        label: Some("autbot"),
+        required_features: features,
+        required_limits: limits.clone(),
+        // SAFETY: ray queries are an experimental wgpu feature; they are only requested when the adapter has them
+        // (raytrace::device_features), and AUTBOT_RAYTRACING=0 turns them off
+        experimental_features: if rt.is_some() { unsafe { wgpu::ExperimentalFeatures::enabled() } } else { wgpu::ExperimentalFeatures::disabled() },
+        memory_hints: wgpu::MemoryHints::Performance,
+        trace: wgpu::Trace::Off,
+    };
+    // (with the `dlss` feature on Vulkan the device carries the extensions DLSS needs, see dlss.rs)
+    let (device, queue) = match crate::dlss::request_device(&adapter, &desc, limits) {
+        Some(r) => r.map_err(anyhow::Error::msg)?,
+        None => adapter.request_device(&desc).await?,
+    };
     Ok(GpuInit { instance, adapter, device, queue })
 }
 
@@ -969,10 +987,29 @@ impl Renderer {
         // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
         let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
         let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
-        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view)))
+        // the ray-traced shadow denoiser (denoise.rs) and the stand-in for its output outside the main pass
+        let rt_vis_dummy = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("rt visibility dummy"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let mut denoise = rt_on.then(|| crate::denoise::Denoiser::new(&device, &module(&device, "denoise", include_str!("../shaders/denoise.wgsl"), true), &bgl_globals, width, height));
+        if let Some(d) = denoise.as_mut() {
+            d.bind(&device, postfx.depth());
+        }
+        let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
+        let make_gv = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| {
+            Self::make_globals_bg(&device, &bgl_globals, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
-        let bg_main = [make_g(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view), make_g(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view)];
+        let make_g = |shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(shadow, sky, fb, occ, &rt_vis_dummy);
+        let bg_main = [make_gv(&shadow_array_view, &sky_view, postfx.feedback(0), &sky_map_view, vis_main), make_gv(&shadow_array_view, &sky_view, postfx.feedback(1), &sky_map_view, vis_main)];
         let bg_post = make_g(&shadow_array_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
         let bg_shadow = make_g(&dummy_depth_view, &sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
         let bg_skybake = make_g(&dummy_depth_view, &dummy_sky_view, postfx.dummy_feedback(), &dummy_depth2d_view);
@@ -1540,7 +1577,7 @@ impl Renderer {
             prev_vp: Mat4::IDENTITY,
             prev_cam: Vec3::ZERO,
             scare: Vec::new(),
-            capture_frames: 24,
+            capture_frames: std::env::var("AUTBOT_CAPTURE_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(24),
             force_adapt: 0.0,
             sky_map_view,
             dummy_depth2d_view,
@@ -1650,6 +1687,13 @@ impl Renderer {
             ent_ibuf,
             rt,
             rt_leaf_view: leaf_view,
+            denoise,
+            rt_vis_dummy,
+            upscaler: "taau".into(),
+            upscaler_active: "taau",
+            dlss: crate::dlss::Dlss::new(&gpu.device, &gpu.adapter),
+            dlss_size: None,
+            pending_resize: false,
             rt_usage,
             ent_mesh_cpu,
             ent_reach: HashMap::new(),
@@ -1780,7 +1824,7 @@ impl Renderer {
         lights: &wgpu::Buffer,
         vary: &wgpu::Buffer,
         earth: &wgpu::TextureView,
-        rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView)>,
+        rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
                 wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
@@ -1798,11 +1842,12 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 12, resource: vary.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(earth) },
         ];
-        if let Some((rt, leaf)) = rt {
+        if let Some((rt, leaf, vis)) = rt {
             entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 15, resource: rt.leaf_tris.as_entire_binding() });
             entries.push(wgpu::BindGroupEntry { binding: 16, resource: wgpu::BindingResource::TextureView(leaf) });
             entries.push(wgpu::BindGroupEntry { binding: 17, resource: rt.gi_probes.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 18, resource: wgpu::BindingResource::TextureView(vis) });
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("globals bg"), layout, entries: &entries })
     }
@@ -1882,9 +1927,12 @@ impl Renderer {
 
     /// Re-create the scene bind groups after the shadow map or the screen targets change.
     fn rebuild_scene_groups(&mut self) {
-        let g = |fb, occ| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view)));
-        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view), g(self.postfx.feedback(1), &self.sky_map_view)];
-        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view);
+        // (the main pass reads last frame's denoised shadows; every other pass a stand-in, for the denoiser
+        // writes them in its own compute pass with the post bind group)
+        let vis_main = self.denoise.as_ref().map_or(&self.rt_vis_dummy, |d| d.output());
+        let g = |fb, occ, vis| Self::make_globals_bg(&self.device, &self.bgl_globals, &self.globals_buf, &self.stamps_buf, &self.shadow_array_view, &self.shadow_sampler, &self.sky_view, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        self.bg_main = [g(self.postfx.feedback(0), &self.sky_map_view, vis_main), g(self.postfx.feedback(1), &self.sky_map_view, vis_main)];
+        self.bg_post = g(self.postfx.dummy_feedback(), &self.dummy_depth2d_view, &self.rt_vis_dummy);
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -1893,8 +1941,25 @@ impl Renderer {
         }
         self.width = w;
         self.height = h;
+        // DLSS picks the render resolution for its quality mode (from render_scale)
+        self.dlss_size = None;
+        if self.upscaler_active == "dlss"
+            && let Some(d) = self.dlss.as_mut() {
+                match d.configure(&self.device, &self.queue, (w, h), self.render_scale) {
+                    Ok(s) => self.dlss_size = Some(s),
+                    Err(e) => {
+                        log::warn!("DLSS could not start at {w}x{h} ({e}); the temporal upscaler stands in");
+                        self.upscaler_active = "taau";
+                    }
+                }
+            }
         let (rw, rh) = self.internal_size();
-        self.postfx.resize(&self.device, rw, rh);
+        let resolve = crate::postfx::resolve_size((rw, rh), (w, h), self.upscaler_active != "off");
+        self.postfx.resize(&self.device, (rw, rh), resolve);
+        if let Some(d) = self.denoise.as_mut() {
+            d.resize(&self.device, rw, rh);
+            d.bind(&self.device, self.postfx.depth());
+        }
         self.rebuild_scene_groups();
         self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
     }
@@ -1903,6 +1968,9 @@ impl Renderer {
     /// The post pass resamples to the output size; text and HUD stay at output resolution.
     pub fn internal_size(&self) -> (u32, u32) {
         let max = self.device.limits().max_texture_dimension_2d.min(8192);
+        if let Some((w, h)) = self.dlss_size {
+            return (w.clamp(16, max), h.clamp(16, max));
+        }
         let f = |v: u32| ((v as f32 * self.render_scale).round() as u32).clamp(16, max);
         (f(self.width), f(self.height))
     }
@@ -1915,6 +1983,35 @@ impl Renderer {
             self.render_scale = scale;
             self.resize(self.width, self.height);
         }
+    }
+
+    /// Choose how frames rendered below the window's size are brought up to it (`Settings::upscaler`):
+    /// "taau" (temporal upscaling in the TAA pass), "dlss" (NVIDIA DLSS where built in and supported, else
+    /// TAAU), "off" (TAA at the internal size, stretched by the final pass).
+    pub fn set_upscaler(&mut self, name: &str) {
+        if name == self.upscaler {
+            return;
+        }
+        self.upscaler = name.to_string();
+        let active = match name {
+            "off" => "off",
+            "dlss" if self.dlss_available() => "dlss",
+            _ => "taau",
+        };
+        if active != self.upscaler_active {
+            self.upscaler_active = active;
+            self.resize(self.width, self.height);
+        }
+    }
+
+    /// Whether NVIDIA DLSS can run here (built with the `dlss` feature, Vulkan, a GPU and driver that support it).
+    pub fn dlss_available(&self) -> bool {
+        self.dlss.is_some()
+    }
+
+    /// What DLSS can do here, for get_state.
+    pub fn dlss_status(&self) -> &'static str {
+        crate::dlss::status()
     }
 
     pub fn set_shadow_resolution(&mut self, res: u32) {
@@ -2198,18 +2295,9 @@ impl Renderer {
         let cam = Vec3::new(globals.cam_pos[0], globals.cam_pos[1], globals.cam_pos[2]);
         let frame = self.postfx.frame;
         let taa = globals.light3[2] > 0.5;
-        let halton = |mut i: u32, b: u32| {
-            let (mut f, mut r) = (1.0f32, 0.0f32);
-            while i > 0 {
-                f /= b as f32;
-                r += f * (i % b) as f32;
-                i /= b;
-            }
-            r
-        };
-        let jit = |n: u32| {
-            if taa { [(halton(n % 16 + 1, 2) - 0.5) * 2.0 / rw as f32, (halton(n % 16 + 1, 3) - 0.5) * 2.0 / rh as f32] } else { [0.0, 0.0] }
-        };
+        // (more phases when the temporal upscaler has more output pixels to cover per sample)
+        let phases = crate::postfx::jitter_phases(if self.upscaler_active == "off" { 1.0 } else { rw as f32 / self.width.max(1) as f32 });
+        let jit = |n: u32| if taa { crate::postfx::jitter_ndc(n, phases, rw, rh) } else { [0.0, 0.0] };
         let (j, pj) = (jit(frame), jit(frame.wrapping_sub(1)));
         if let Some((rot, prev_cam)) = f.rebase {
             // the render frame was re-anchored: carry last frame's camera over into the new axes
@@ -2793,6 +2881,7 @@ impl Renderer {
             }
         }
         // ray tracing: build what changed, lay out the instances, and tell the shaders where the structure is
+        let mut denoise_run = false;
         if let Some(rt) = self.rt.as_mut() {
             let on = f.globals.rt[0] > 0.5 && vc_on;
             let terrain: Vec<crate::raytrace::TerrainInst> = if on {
@@ -2832,6 +2921,12 @@ impl Renderer {
                 [if gi_on { 1.0 } else { 0.0 }, f.globals.gi[1], f.globals.gi[2], first as f32],
             ];
             q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, rt) as u64, bytemuck::cast_slice(&g));
+            // the shadow denoiser (denoise.rs): runs after the main pass when the sun is traced; the main pass reads
+            // what it made last frame
+            denoise_run = on && f.globals.misc[2] > 0.0 && f.globals.denoise[2] > 0.5 && self.denoise.is_some();
+            let read = denoise_run && valid && self.denoise.as_ref().is_some_and(|d| d.ready);
+            let dn = [if read { 1.0f32 } else { 0.0 }, f.globals.denoise[1], if denoise_run { 1.0 } else { 0.0 }, 0.0];
+            q.write_buffer(&self.globals_buf, std::mem::offset_of!(Globals, denoise) as u64, bytemuck::cast_slice(&dn));
             if gi_on && let (Some(p), Some(bg)) = (self.p_gi.as_ref(), self.bg_gi.as_ref()) {
                 self.perf.gpu_mark(&mut enc, "gi probes");
                 {
@@ -3088,6 +3183,15 @@ impl Renderer {
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
+        // denoise the ray-traced sun shadows for the next frame's shading (denoise.rs)
+        if let Some(d) = self.denoise.as_mut() {
+            if denoise_run {
+                self.perf.gpu_mark(&mut enc, "rt denoise");
+                d.run(&mut enc, &self.bg_post);
+            } else {
+                d.skip();
+            }
+        }
         // depth pyramid for next frame's occlusion culling
         if f.cull.occlusion {
             self.perf.gpu_mark(&mut enc, "hi-z");
@@ -3097,7 +3201,32 @@ impl Renderer {
         }
         // post
         self.perf.gpu_mark(&mut enc, "post");
-        self.postfx.run(&mut enc, &self.bg_post);
+        self.postfx.run_pre(&mut enc, &self.bg_post);
+        // the temporal resolve: DLSS where it is the upscaler (its command buffer goes in the same submit, right
+        // after everything recorded so far), else the TAA / TAAU pass
+        let mut before: Vec<wgpu::CommandBuffer> = vec![];
+        let mut resolved = false;
+        if self.upscaler_active == "dlss"
+            && let Some(d) = self.dlss.as_mut() {
+                self.postfx.run_motion(&mut enc, &self.bg_post);
+                let size = self.postfx.size();
+                let jp = crate::dlss::jitter_pixels(j, size);
+                match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
+                    Ok(cb) => {
+                        let first = std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame after dlss") }));
+                        before.push(first.finish());
+                        before.push(cb);
+                        resolved = true;
+                    }
+                    Err(e) => {
+                        log::warn!("DLSS failed ({e}); the temporal upscaler stands in");
+                        self.upscaler_active = "taau";
+                        self.dlss_size = None;
+                        self.pending_resize = true;
+                    }
+                }
+            }
+        self.postfx.run_post(&mut enc, &self.bg_post, !resolved);
         // tonemap to the output, then HUD text
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3122,8 +3251,12 @@ impl Renderer {
         }
         self.perf.gpu_end(&mut enc);
         self.args_peek.copy(&mut enc, &self.args_buf, (0..NUM_VIEWS).fold(0, |m, v| m | ((f.cull.views[v].active as u32) << v)));
-        self.queue.submit(Some(enc.finish()));
+        before.push(enc.finish());
+        self.queue.submit(before);
         self.postfx.end_frame();
+        if std::mem::take(&mut self.pending_resize) {
+            self.resize(self.width, self.height);
+        }
         self.perf.gpu_after_submit(&self.device);
         self.args_peek.after_submit();
         self.update_draw_stats();

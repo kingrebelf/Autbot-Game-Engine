@@ -367,6 +367,7 @@ impl Engine {
         };
         e.configure_forest();
         e.renderer.set_render_scale(e.settings.render_scale);
+        e.renderer.set_upscaler(&e.settings.upscaler);
         e.spawn_player_default();
         e.console.print(format!("Autbot Engine {VERSION} on {}", e.renderer.adapter_name));
         e.console.print("F1 or H: controls   Esc: menu   ` (backtick) or T: console, type 'help' for commands.");
@@ -1866,6 +1867,8 @@ impl Engine {
             // (the renderer fills in w, the first probe to refresh)
             // (w: the probes to refresh a frame, for the renderer, which puts the first one's number there)
             gi: [if s.raytracing && s.gi { 1.0 } else { 0.0 }, s.gi_bounce.clamp(0.0, 4.0), 2.5, s.gi_probes.clamp(64.0, 49152.0)],
+            // (the renderer fills in x and z, where the GPU ray traces and the history is good)
+            denoise: [0.0, 0.1, if s.raytracing && s.rt_denoise { 1.0 } else { 0.0 }, 0.0],
             ..bytemuck::Zeroable::zeroed()
         };
         self.wx_place = wx_place;
@@ -2252,6 +2255,7 @@ impl Engine {
             self.configure_forest();
         }
         self.renderer.set_render_scale(s.render_scale);
+        self.renderer.set_upscaler(&s.upscaler);
         if s.shadow_resolution != old.shadow_resolution {
             self.renderer.set_shadow_resolution(s.shadow_resolution);
         }
@@ -3080,6 +3084,7 @@ impl Engine {
             "frame_ms": self.frame_ms,
             "gpu": self.renderer.adapter_name,
             "resolution": [self.renderer.width, self.renderer.height],
+            "upscaling": {"render_resolution": self.renderer.internal_size(), "upscaler": self.renderer.upscaler_active, "asked": self.settings.upscaler, "dlss": self.renderer.dlss_status()},
             "streaming": {"resident_tiles": self.forest.resident_tiles(), "pending_tiles": self.forest.pending_count(), "instances": self.forest.instance_count()},
             "render": self.renderer.stats,
             "perf": self.renderer.perf.json(),

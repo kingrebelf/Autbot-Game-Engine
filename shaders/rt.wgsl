@@ -92,11 +92,53 @@ fn rt_sun_ray(rel: vec3f, n_in: vec3f, dist: f32, frag: vec2f, mask: u32) -> f32
     return 1.0;
 }
 
+// Last frame's denoised sun visibility (denoise.wgsl): x visibility, w signed view distance (negative where only
+// the terrain cast traced shadows, 0 where there was no surface). Bound to a 1 x 1 dummy outside the main pass.
+@group(0) @binding(18) var rt_vis: texture_2d<f32>;
+
+// The denoised visibility at camera-relative point `rel` (at distance `dist`), reprojected into last frame's
+// image; -10 where it does not hold this surface (newly uncovered, off screen, another surface in front then).
+// `near`: whether everything casts traced shadows here (else the terrain alone).
+fn rt_vis_denoised(rel: vec3f, near: bool) -> f32 {
+    let pc = G.prev_view_proj * vec4f(rel + G.cam_delta.xyz, 1.0);
+    if (pc.w <= 0.0) { return -10.0; }
+    let dims_i = vec2i(textureDimensions(rt_vis));
+    let dims = vec2f(dims_i);
+    let b = ((pc.xy / pc.w + G.jitter.zw) * vec2f(0.5, -0.5) + 0.5) * dims - 0.5;
+    let my = length(rel + G.cam_delta.xyz);
+    let b0 = vec2i(floor(b));
+    let f = b - floor(b);
+    var acc = 0.0;
+    var wsum = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let o = vec2i(k & 1, k >> 1u);
+        let q = b0 + o;
+        if (any(q < vec2i(0)) || any(q >= dims_i)) { continue; }
+        let s = textureLoad(rt_vis, q, 0);
+        if (s.w == 0.0 || (s.w > 0.0) != near || abs(abs(s.w) - my) > 0.03 * my + 0.1) { continue; }
+        let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1) + 1e-3;
+        acc += s.x * w;
+        wsum += w;
+    }
+    if (wsum < 0.05) { return -10.0; }
+    return acc / wsum;
+}
+
 // Sun visibility 0..1, or -1 where the shadow map alone decides (ray tracing off). Within `G.rt.y` of the
 // camera everything casts traced shadows; beyond, the plants' shadows come from the cascades and the
 // terrain's still from rays, so mountains shade the valleys below them at any distance.
+// With the denoiser on (G.denoise.x), the denoised visibility of last frame is used wherever it reprojects onto
+// this surface, and a ray is traced only where it does not.
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 {
     if (G.rt.x < 0.5) { return -1.0; }
+    if (G.denoise.x > 0.5 && G.light.w > 0.5) {
+        let near = dist < G.rt.y;
+        let v = rt_vis_denoised(rel, near);
+        if (v >= 0.0) { return select(-2.0 + v, v, near); }
+        // (no history here: the ray below, without the dither, so the mode matches the denoiser's)
+        if (near) { return rt_sun_ray(rel, n, dist, frag, RT_MASK_ALL); }
+        return -2.0 + rt_sun_ray(rel, n, dist, frag, RT_MASK_TERRAIN);
+    }
     let dd = dist * (1.0 + (ign(frag + vec2f(5.0, 11.0)) - 0.5) * 0.1);
     if (dd < G.rt.y) { return rt_sun_ray(rel, n, dist, frag, RT_MASK_ALL); }
     return -2.0 + rt_sun_ray(rel, n, dist, frag, RT_MASK_TERRAIN);

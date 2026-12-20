@@ -4,6 +4,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Temporal upscaling, DLSS and a denoiser for the ray-traced shadows
+- `render_scale` below 1 now upscales temporally (`upscaler: "taau"`, the default): the TAA history is kept at
+  the window's resolution and each frame's jittered samples are resolved into it, with more jitter positions the
+  lower the scale. At 0.5 a quarter of the pixels are shaded and the picture keeps far more detail than the old
+  bilinear stretch (`upscaler: "off"`). Named scales: `render_scale: "quality"`, `"balanced"`, `"performance"`,
+  `"ultra_performance"`.
+- NVIDIA DLSS Super Resolution behind the cargo feature `dlss` (off by default; needs NVIDIA's DLSS SDK, the
+  Vulkan SDK and clang to build, Vulkan only): `upscaler: "dlss"`, quality mode from `render_scale`. Falls back to
+  TAAU where it is not built in or not supported. Not yet run on NVIDIA hardware; see
+  [RENDERING.md](docs/RENDERING.md#dlss) for how to build it and why Ray Reconstruction and Frame Generation are not
+  wired.
+- Ray-traced sun shadows are denoised (`rt_denoise`, on): the one ray a pixel is accumulated over frames with
+  reprojection and neighbourhood clamping, then filtered along surfaces by three edge-aware a-trous passes
+  (SVGF-style), so penumbrae under trees are smooth instead of grainy, also without TAA and while moving.
+- `get_state` has `upscaling` (render resolution, the upscaler in effect, DLSS status).
+
 ### Textured PBR materials up to 8K
 - glTF models and BeamNG vehicles are drawn with their real textures per pixel: base colour, normal, roughness,
   metal, occlusion and emissive maps, with mip maps and anisotropic filtering, up to 8192 pixels across. Before,

@@ -13,6 +13,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [One lighting model](#one-lighting-model)
 - [Shadows](#shadows)
 - [Ray-traced shadows](#ray-traced-shadows)
+- [Shadow denoiser](#shadow-denoiser)
 - [Global illumination](#global-illumination)
 - [Textured materials (PBR, up to 8K)](#textured-materials-pbr-up-to-8k)
 - [Sky occlusion map](#sky-occlusion-map)
@@ -20,6 +21,7 @@ What the renderer draws each frame, how it is lit, and which settings control ea
 - [Sky, sun, stars and clouds](#sky-sun-stars-and-clouds)
 - [Volumetric mist and fog](#volumetric-mist-and-fog)
 - [Temporal anti-aliasing](#temporal-anti-aliasing)
+- [Upscaling: render scale, TAAU and DLSS](#upscaling-render-scale-taau-and-dlss)
 - [Bloom, exposure and tone mapping](#bloom-exposure-and-tone-mapping)
 - [Terrain, water, vegetation, grass, entities](#terrain-water-vegetation-grass-entities)
 - [Screenshots](#screenshots)
@@ -48,8 +50,9 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
 | 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
-| 5 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
-| 6 | Post-processing | Volumetric mist (half resolution) and its composite, TAA, screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
+| 5 | Shadow denoiser | With ray-traced shadows: one shadow ray a pixel from what the depth buffer saw, accumulated over frames and filtered along surfaces, for the next frame's shading ([below](#shadow-denoiser)). |
+| 6 | Hi-Z | Builds a depth pyramid from the finished depth buffer. Next frame's culling uses it to skip hidden vegetation. |
+| 7 | Post-processing | Volumetric mist (half resolution) and its composite, TAA or temporal upscaling (or DLSS), screen-space AO and bounce light (used by the next frame), bloom, automatic exposure, tone mapping, grading and sharpening. HUD and console text last. |
 
 Vegetation is drawn before terrain in the main pass because trunks and crowns near the camera hide much of the
 ground, which saves work in the terrain shader. The sky only fills pixels nothing else covered. Water is last
@@ -105,8 +108,9 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
   - the **entities**: one structure per mesh, rebuilt whenever an animated model or a soft-body car writes new
     vertices.
 - **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
-  real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance; TAA averages
-  the rays over frames.
+  real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance. The
+  [shadow denoiser](#shadow-denoiser) turns the one ray a pixel into a smooth penumbra; without it
+  (`rt_denoise: false`) only TAA averages the rays over frames.
 - **Distance.** Within `rt_distance` everything casts traced shadows. Beyond, the plants' shadows come from the
   cascades and the terrain's still from rays, so mountains shade valleys at any distance, not only within
   `shadow_distance`. The hand-over is dithered.
@@ -116,6 +120,35 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
 - **Off.** `raytracing: false` uses the cascades with the same contact-hardening blur. `AUTBOT_RAYTRACING=0` at
   start-up keeps ray queries off the GPU entirely (for a driver that misbehaves). The cascades are still drawn
   with ray tracing on: the volumetric mist reads them for its sun shafts.
+
+## Shadow denoiser
+
+`rt_denoise` (on), with ray-traced shadows only (`src/denoise.rs`, `shaders/denoise.wgsl`). One ray a pixel gives
+a binary answer, lit or not, so a penumbra is a speckle of lit and unlit pixels that TAA alone has to average,
+and a frame without TAA (or a moving camera, where TAA's history is clamped away) shows the grain. The denoiser
+works like SVGF (Schied et al. 2017):
+
+1. **Trace.** After the main pass, a compute pass reconstructs each pixel's surface and face normal from the
+   depth buffer and traces the same ray `lit()` would (same disc sampling, same bias, same "everything within
+   `rt_distance`, terrain beyond" rule).
+2. **Accumulate.** The result is blended into a per-pixel history reprojected with last frame's camera (taps
+   that saw another surface, judged by view distance, are dropped). The history keeps the mean, the second
+   moment and its length, so it knows its own variance; it is clamped to what the 3 x 3 neighbourhood sees now,
+   so a shadow that moves or a leaf that sways pulls it along at once instead of leaving a ghost. New rays count
+   at least 10% (`denoise.y` in the globals), up to 32 frames.
+3. **Filter.** Three a-trous passes (5 x 5 B-spline, steps of 1, 2 and 4 pixels) smooth along surfaces: a
+   neighbour counts less the further it is in depth, the more its normal differs, and the more its visibility
+   differs relative to the local noise (the variance estimate). Contact shadows and shadow edges on another
+   surface stay sharp; the speckle inside a penumbra goes.
+4. **Use.** The next frame's `lit()` reprojects the surface it shades into that image and uses the denoised
+   visibility where a tap saw the same surface; where none did (a surface just uncovered, the edge of the screen,
+   after a cut) it traces its own ray as before. So the shadows of moving things are one frame late, and newly
+   uncovered ground starts grainy and clears within a few frames.
+
+The forward renderer has no visibility buffer before shading, which is why the denoised result is used one frame
+later instead of the same frame; a deferred visibility pass would need a full depth pre-pass of every material.
+The rays traced are about the same as before (one a pixel in the compute pass; `lit()` now traces only where the
+history misses, and no longer for every overdrawn fragment). Five 16-bit RGBA images at the internal resolution.
 
 ## Global illumination
 
@@ -219,7 +252,81 @@ ghosting. Besides smoothing edges, TAA is what integrates the dithered effects i
 taps, the cross-fade between tree levels of detail and the leaf alpha edges.
 
 `msaa` (1 or 4 samples, restart needed) is available in addition. `sharpen` restores the crispness TAA takes away.
-`render_scale` renders the scene at a fraction (or multiple) of the window's resolution.
+`render_scale` renders the scene at a fraction (or multiple) of the window's resolution; see the next section.
+
+## Upscaling: render scale, TAAU and DLSS
+
+`render_scale` (1) renders the scene at a fraction of the window's resolution: 0.5 draws a quarter of the pixels.
+Names work too: `native` 1, `ultra_quality` 0.77, `quality` 0.67, `balanced` 0.58, `performance` 0.5,
+`ultra_performance` 0.33 (`set_settings {"render_scale": "balanced"}`). Above 1 it supersamples. Text, HUD and
+menus are always drawn at the window's resolution. `upscaler` chooses how the picture gets back up:
+
+- **`taau`** (default): temporal upscaling inside the TAA pass. The history is kept at the window's resolution.
+  Each output pixel takes the frame's samples nearest its centre, weighted by distance (a Gaussian fit of
+  Blackman-Harris, in output pixels); the jitter cycles through more positions the lower the scale (8 per output
+  pixel an input pixel covers, `jitter_phases`: 16 at 1, 32 at 0.5, 64 at 0.33 and below), so every output pixel
+  is hit squarely now and then, and a sample that lands squarely counts for more in the blend. The history is
+  reprojected with motion from the depth and last frame's camera, sampled Catmull-Rom, and clipped to the
+  neighbourhood's colour spread. Bloom, exposure, tone mapping and grading then run at the window's resolution.
+  At `render_scale` 1 the pass is exactly the old TAA.
+- **`off`**: TAA at the internal resolution, then the final pass stretches the picture (bilinear). This is how
+  `render_scale` worked before.
+- **`dlss`**: NVIDIA DLSS Super Resolution ([below](#dlss)). Where it is not built in or not supported it falls
+  back to `taau`; `get_state` shows `upscaling.upscaler` (what is in effect), `upscaling.render_resolution` and
+  `upscaling.dlss` (why not, if not).
+
+Limits: there are no per-object motion vectors, so animated models, cars and swaying leaves are reprojected as if
+they stood still and rely on the colour clipping (faint trails behind fast thin things at low scales). Texture
+LOD is not biased for the lower resolution (wgpu samplers have no mip bias), so textures are a little softer
+than a native frame's at low scales. The AO, bounce light and shadow denoiser work at the internal resolution.
+
+### DLSS
+
+DLSS comes through the [`dlss_wgpu`](https://github.com/bevyengine/dlss_wgpu) crate, the one Bevy uses. Its release
+6.0.1 targets wgpu 30 (this engine's) and DLSS SDK 310.9.1. It works only with wgpu's **Vulkan** backend (no
+DirectX 12 path), so with the feature built in the engine makes a Vulkan instance through `dlss_wgpu` (unless
+`WGPU_BACKEND` names another backend or `AUTBOT_DLSS=0`). It is a cargo feature, `dlss`, off by default, because
+building it needs NVIDIA's SDK.
+
+Building on Windows (Ben's RTX 4090):
+
+1. Read and accept the [DLSS SDK licence](https://github.com/NVIDIA/DLSS/blob/v310.9.1/LICENSE.txt), then
+   `git clone --branch v310.9.1 https://github.com/NVIDIA/DLSS C:\sdk\DLSS`.
+2. Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (its installer sets `VULKAN_SDK`) and LLVM/clang
+   (`winget install LLVM.LLVM`; bindgen needs `libclang`, set `LIBCLANG_PATH=C:\Program Files\LLVM\bin` if it
+   is not found).
+3. In PowerShell: `$env:DLSS_SDK = "C:\sdk\DLSS"` (an absolute path), then
+   `cargo build --release --features dlss`.
+4. Copy `C:\sdk\DLSS\lib\Windows_x86_64\rel\nvngx_dlss.dll` next to `autbot.exe` (and, when shipping, the
+   licence text from section 9.5 of the SDK's `doc/DLSS_Programming_Guide_Release.pdf`).
+5. Run with `--set upscaler=dlss --set render_scale=quality` (or from the console: `set upscaler dlss`).
+   The log says `DLSS Super Resolution: available`; `get_state` shows `upscaling.upscaler: "dlss"`.
+
+On Linux the same with `export DLSS_SDK=...` and `libnvidia-ngx-dlss.so.310.9.1` beside the executable.
+
+What is wired: the HDR scene colour before tone mapping (with DLSS's own auto exposure), the reverse-Z depth,
+camera motion vectors at the render resolution (`fs_motion` in `postfx.wgsl`: unjittered, current minus previous,
+in uv; scaled by minus the render size, as Bevy does), the jitter in render pixels (+y down) and a reset after
+camera cuts. The quality mode follows `render_scale`: 0.9 and above DLAA, 0.62 Quality, 0.54 Balanced, 0.42
+Performance, below that Ultra Performance; the render resolution is the one DLSS asks for. DLSS writes the TAA
+history target at the window's size and bloom, exposure and tone mapping follow as usual. If DLSS fails at run
+time the engine logs it and falls back to `taau`.
+
+**Not verified on hardware.** The integration was built and type-checked against `dlss_wgpu` 6.0.1's API, but
+the cloud machines have no NVIDIA GPU and the SDK cannot be fetched there, so it has not been run. The jitter
+and motion-vector signs follow Bevy's working integration; if the picture smears or shimmers with DLSS, those
+signs are the first thing to check (`dlss::jitter_pixels`, `fs_motion`).
+
+**DLSS Ray Reconstruction** is in `dlss_wgpu` (`DlssRayReconstruction`) but not wired: it replaces the
+denoisers and the upscaler together and needs a G-buffer the forward renderer does not make (diffuse albedo,
+specular albedo, normals, roughness, and the colour of the noisy ray-traced lighting before any denoising). Every
+material shader would have to write those as extra render targets in the main pass. Until then the
+[shadow denoiser](#shadow-denoiser) does that job for the sun's shadows.
+
+**Frame generation** (DLSS 3/4 Frame Generation) is not available to wgpu: NVIDIA ships it through Streamline
+with Reflex, which hooks the swap chain (DirectX 12, and Vulkan only through Streamline's own layer), and
+`dlss_wgpu` does not wrap it. It would need Streamline bindings and control of the present path that wgpu does
+not expose. Not done.
 
 ## Bloom, exposure and tone mapping
 
@@ -277,7 +384,8 @@ and the feedback effects have settled.
 | Shadows | `shadow_resolution`, `shadow_distance`, `shadow_strength`, `shadow_update_near/mid/far`, `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Ambient light | `sky_occlusion`, `ao`, `bounce` |
 | Atmosphere | `mist`, `fog_density`, `fog_falloff`, `time_of_day`, `time_scale` |
-| Anti-aliasing | `taa`, `msaa`, `sharpen`, `render_scale` |
+| Anti-aliasing and upscaling | `taa`, `msaa`, `sharpen`, `render_scale`, `upscaler` |
+| Ray tracing | `raytracing`, `rt_distance`, `sun_angle`, `rt_denoise`, `gi`, `gi_probes`, `gi_bounce` |
 | Image | `bloom`, `exposure`, `exposure_speed`, `tonemap`, `contrast`, `saturation`, `white_balance`, `vignette`, `fov` |
 
 Ranges and defaults: [SETTINGS.md](SETTINGS.md).
@@ -288,7 +396,8 @@ Ranges and defaults: [SETTINGS.md](SETTINGS.md).
 - Indirect light is screen-space: what is off screen does not bounce light, and the effect lags one frame.
 - No reflections of the scene in water.
 - Clouds are not volumes and cast no shadows.
-- TAA can leave faint trails behind thin fast-moving geometry.
+- TAA can leave faint trails behind thin fast-moving geometry: there are no per-object motion vectors.
+- Ray-traced shadows are denoised one frame late (see [Shadow denoiser](#shadow-denoiser)).
 - Entities have a colour, not textures or materials; glTF materials are reduced to their base colour.
 - On Selene, which has no atmosphere, the sky on the night side may still show a faint grey gradient. This is a
   suspected engine fault, listed in [TROUBLESHOOTING.md](TROUBLESHOOTING.md#known-problems).
