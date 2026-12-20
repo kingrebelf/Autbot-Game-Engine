@@ -221,7 +221,7 @@ pub fn bake(a: &Model, am: &HumanoidMap, b: &Model, bm: &HumanoidMap, only: Opti
     }
     let mut out = vec![];
     for (ci, c) in a.clips.iter().enumerate() {
-        if only.is_some_and(|o| !o.iter().any(|n| *n == c.name)) {
+        if only.is_some_and(|o| !o.contains(&c.name)) {
             continue;
         }
         let frames = ((c.duration * BAKE_FPS).ceil() as usize).clamp(1, 100_000);
@@ -625,11 +625,11 @@ mod tests {
         let bin = std::fs::read(dir.join("bar.bin")).unwrap();
         doc["buffers"] = json!([{"byteLength": bin.len()}]);
         let mut js = serde_json::to_vec(&doc).unwrap();
-        while js.len() % 4 != 0 {
+        while !js.len().is_multiple_of(4) {
             js.push(b' ');
         }
         let mut bb = bin.clone();
-        while bb.len() % 4 != 0 {
+        while !bb.len().is_multiple_of(4) {
             bb.push(0);
         }
         let mut g = b"glTF".to_vec();

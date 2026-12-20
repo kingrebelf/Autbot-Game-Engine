@@ -1017,8 +1017,8 @@ mod tests {
     fn foot_planting_blends_in_without_popping_and_flat_ground_changes_nothing() {
         // flat ground at the character's floor: nothing moves
         let (rig, _, world, st) = plant_on_slope(0.0, 10);
-        for n in 0..rig.skel.len() {
-            assert!((world[n].t - rig.rest_world[n].t).length() < 1e-4, "node {} moved", rig.skel.names[n]);
+        for (n, (w, r)) in world.iter().zip(&rig.rest_world).enumerate() {
+            assert!((w.t - r.t).length() < 1e-4, "node {} moved", rig.skel.names[n]);
         }
         assert!(st.pelvis.abs() < 1e-5);
         // once settled, a step down in the ground is followed smoothly
