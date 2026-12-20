@@ -561,6 +561,8 @@ pub struct Renderer {
     /// The threads that make the pipelines not needed yet, and the word that stops them: they are waited for when
     /// the renderer goes (see `Drop`).
     warm_threads: std::cell::RefCell<Vec<std::thread::JoinHandle<()>>>,
+    /// the pipelines of earlier runs, written back when new ones were made (pipecache.rs)
+    pipe_cache: Option<std::sync::Arc<crate::pipecache::PipeCache>>,
     warm_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     vc_slots: crate::shape::BakeSlots,
     /// per place: the node's centre from the camera when it was baked (render frame), and the frame
@@ -801,10 +803,40 @@ fn planet_for(src: &str) -> String {
 }
 
 fn module(device: &wgpu::Device, name: &str, src: &str, with_common: bool) -> wgpu::ShaderModule {
-    let full = crate::pbr::with_enable(if with_common { crate::raytrace::with_rt(device, format!("{}
+    make_module(device, name, module_source(src, with_common, rt_device(device)))
+}
+
+/// Whether this device's scene modules carry the ray tracing code (raytrace::with_rt).
+fn rt_device(device: &wgpu::Device) -> bool {
+    device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+}
+
+/// The full text of a module of `src`: with the shared prefix (common, planet, lighting) when `with_common`, and the
+/// ray tracing code in place of its stub when `rt`. It depends on nothing but its arguments and the shader files
+/// (tests: `module_sources_are_the_same_every_time`), so a driver's cache of the compiled pipelines stays valid from
+/// one run to the next.
+pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
+    let rt_on = |full: String| if rt { crate::raytrace::rt_source(&full) } else { full };
+    crate::pbr::with_enable(if with_common { rt_on(format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() });
+{}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() })
+}
+
+/// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
+/// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
+fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
+    if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in full.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+        let safe: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Err(e) = std::fs::write(std::path::Path::new(&dir).join(format!("{safe}-{h:016x}.wgsl")), &full) {
+            log::warn!("AUTBOT_DUMP_SHADERS: {e}");
+        }
+    }
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
 }
 
@@ -817,6 +849,11 @@ fn module_shaped(device: &wgpu::Device, name: &str, src: &str) -> wgpu::ShaderMo
 /// (ground agent) A module on planet.wgsl with the shape field compiled in or not, the volcano code or not (VOLC_OFF),
 /// the river deltas' or not (DELTA_OFF), and the karst's or not (KARST_ON).
 fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, volc: bool, delta: bool, karst: bool) -> wgpu::ShaderModule {
+    make_module(device, name, module_planet_source(src, shaped, volc, delta, karst, rt_device(device)))
+}
+
+/// The full text of a `module_planet` module (see `module_source`).
+pub fn module_planet_source(src: &str, shaped: bool, volc: bool, delta: bool, karst: bool, rt: bool) -> String {
     const OFF: &str = "const SHAPE_CODE: bool = false;";
     let mut planet = planet_for(src);
     assert!(planet.contains(VOLC_ON), "planet.wgsl lost its VOLC_CODE switch");
@@ -830,19 +867,15 @@ fn module_planet(device: &wgpu::Device, name: &str, src: &str, shaped: bool, vol
     if karst {
         planet = planet.replace(KARST_OFF, KARST_ON);
     }
-    if !shaped {
-        let full = crate::raytrace::with_rt(device, format!("{}
-{}
-{}
-{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
-        return device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) });
+    if shaped {
+        assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
+        planet = planet.replace(OFF, "const SHAPE_CODE: bool = true;");
     }
-    assert!(planet.contains(OFF), "planet.wgsl lost its SHAPE_CODE switch");
-    let full = crate::raytrace::with_rt(device, format!("{}
+    let full = format!("{}
 {}
 {}
-{}", include_str!("../shaders/common.wgsl"), planet.replace(OFF, "const SHAPE_CODE: bool = true;"), include_str!("../shaders/lighting.wgsl"), src));
-    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
+{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
+    if rt { crate::raytrace::rt_source(&full) } else { full }
 }
 
 fn storage_entry(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -912,7 +945,8 @@ pub async fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Insta
     if !pbr.is_empty() {
         crate::pbr::raise_limits(&mut limits, &al);
     }
-    let features = features | pbr;
+    // (a pipeline cache kept between runs where the backend has one, pipecache.rs)
+    let features = features | pbr | crate::pipecache::features(&adapter);
     log::info!(
         "textured materials: {}",
         if pbr.is_empty() {
@@ -954,6 +988,9 @@ impl Renderer {
         total_slots: u32,
     ) -> Self {
         let device = gpu.device.clone();
+        // the pipelines of earlier runs (pipecache.rs); every pipeline below is made through it
+        let pipe_cache = crate::pipecache::PipeCache::open(&device, &gpu.adapter.get_info()).map(std::sync::Arc::new);
+        let pcache: Option<wgpu::PipelineCache> = pipe_cache.as_ref().map(|c| c.cache.clone());
         let queue = gpu.queue.clone();
         let adapter_name = format!("{} ({:?})", gpu.adapter.get_info().name, gpu.adapter.get_info().backend);
         // Anti-aliasing is temporal (see postfx.rs); the scene is rendered single-sample.
@@ -1518,7 +1555,7 @@ impl Renderer {
         let (m_terrain_lp, m_terrain_lp_s, m_grass_s, m_water_s, m_ent, m_particle, m_text, m_gully_bake) = (next(), next(), next(), next(), next(), next(), next(), next());
 
         let compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: pcache.as_ref() })
         };
         let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
         let l_cull = layout(&[Some(&bgl_globals_lite), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
@@ -1531,7 +1568,7 @@ impl Renderer {
         let m_shape_bake = {
             let planet = include_str!("../shaders/planet.wgsl").replace("const SHAPE_CODE: bool = false;", "const SHAPE_CODE: bool = true;");
             let full = crate::raytrace::with_rt(&device, format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), include_str!("../shaders/shape_bake.wgsl")));
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shape bake"), source: wgpu::ShaderSource::Wgsl(full.into()) })
+            make_module(&device, "shape bake", full)
         };
         let p_shape_bake = compute(&layout(&[Some(&bgl_globals_lite), Some(&bgl_shape_bake)]), &m_shape_bake, "bake");
         let p_gully_bake = compute(&layout(&[Some(&bgl_globals_lite), Some(&bgl_gully_bake)]), &m_gully_bake, "bake");
@@ -1584,7 +1621,7 @@ impl Renderer {
                 multisample: ms,
                 fragment: fs_entry.map(|e| wgpu::FragmentState { module: m, entry_point: Some(e), compilation_options: co(), targets }),
                 multiview_mask: None,
-                cache: None,
+                cache: pcache.as_ref(),
             })
         };
         let ms1 = wgpu::MultisampleState::default();
@@ -1620,7 +1657,7 @@ impl Renderer {
                     depth: Option<wgpu::DepthStencilState>,
                     ms: wgpu::MultisampleState,
                     constants: &[(&'static str, f64)]| {
-            let (device, l, m, targets, constants) = (device.clone(), l.clone(), m.clone(), targets.to_vec(), constants.to_vec());
+            let (device, l, m, targets, constants, pc) = (device.clone(), l.clone(), m.clone(), targets.to_vec(), constants.to_vec(), pcache.clone());
             Lazy::new(move || {
                 let co = || wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1632,13 +1669,13 @@ impl Renderer {
                     multisample: ms,
                     fragment: fs_entry.map(|e| wgpu::FragmentState { module: &m, entry_point: Some(e), compilation_options: co(), targets: &targets }),
                     multiview_mask: None,
-                    cache: None,
+                    cache: pc.as_ref(),
                 })
             })
         };
         let lazy_compute = |l: &wgpu::PipelineLayout, m: &wgpu::ShaderModule, entry: &'static str, constants: &[(&'static str, f64)]| {
-            let (device, l, m, constants) = (device.clone(), l.clone(), m.clone(), constants.to_vec());
-            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: None }))
+            let (device, l, m, constants, pc) = (device.clone(), l.clone(), m.clone(), constants.to_vec(), pcache.clone());
+            Lazy::new(move || device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&l), module: &m, entry_point: Some(entry), compilation_options: wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() }, cache: pc.as_ref() }))
         };
         let p_terrain = [&m_terrain, &m_terrain_s, &m_terrain_lp, &m_terrain_lp_s].map(|m| lazy("terrain", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
         let p_terrain_karst = [&m_terrain_k[0], &m_terrain_k[1]].map(|m| lazy("terrain karst", &l_terrain, m, "vs", Some("fs"), &hdr_target, prim(Some(back)), depth_main(true, ge), msaa_state(false), &[]));
@@ -1848,6 +1885,7 @@ impl Renderer {
             bg_gi,
             warmed: std::cell::Cell::new(0),
             warm_threads: Default::default(),
+            pipe_cache,
             warm_stop: Default::default(),
             vc_slots: crate::shape::BakeSlots::new(vc_n),
             vc_meta: vec![([0.0; 3], 0); vc_n],
@@ -2609,7 +2647,10 @@ impl Renderer {
         if !now.is_empty() {
             let t0 = std::time::Instant::now();
             now.par_iter().for_each(|m| m());
-            log::info!("made {} pipeline(s) in {:.2}s", now.len(), t0.elapsed().as_secs_f32());
+            log::info!("made {} pipeline(s) in {:.2}s{}", now.len(), t0.elapsed().as_secs_f32(), if self.pipe_cache.is_some() { " (pipeline cache on)" } else { "" });
+            if let Some(c) = &self.pipe_cache {
+                c.save();
+            }
         }
         let set = 1u8 << (sh | (vc_on as usize) << 1);
         if self.warmed.get() & set == 0 {
@@ -2617,12 +2658,16 @@ impl Renderer {
             let later: Vec<_> = later.into_iter().flatten().collect();
             if !later.is_empty() {
                 let stop = self.warm_stop.clone();
+                let pc = self.pipe_cache.clone();
                 let made = std::thread::Builder::new().name("pipelines".into()).spawn(move || {
                     for m in &later {
                         if stop.load(std::sync::atomic::Ordering::Relaxed) {
                             break;
                         }
                         m();
+                    }
+                    if let Some(c) = pc {
+                        c.save();
                     }
                 });
                 if let Ok(h) = made {
@@ -4049,6 +4094,9 @@ impl Drop for Renderer {
         for h in self.warm_threads.borrow_mut().drain(..) {
             let _ = h.join();
         }
+        if let Some(c) = &self.pipe_cache {
+            c.save();
+        }
     }
 }
 
@@ -4089,5 +4137,68 @@ mod scare_tests {
         fill_scare(&mut out, &[], None, cam, 15.0);
         assert!(out[0][3] > 1e5);
         assert_eq!(out[SCARE_POINTS - 1][3], -1.0);
+    }
+}
+
+#[cfg(test)]
+mod module_source_tests {
+    /// The scene modules' full texts, as Renderer::new builds them, with and without ray tracing.
+    fn sources(rt: bool) -> Vec<(String, String)> {
+        let mut out = vec![];
+        let postfx = crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl"));
+        for (name, src) in [
+            ("terrain", include_str!("../shaders/terrain.wgsl")),
+            ("veg", include_str!("../shaders/veg.wgsl")),
+            ("grass", include_str!("../shaders/grass.wgsl")),
+            ("water", include_str!("../shaders/water.wgsl")),
+            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("sky", include_str!("../shaders/sky.wgsl")),
+            ("postfx", postfx.as_str()),
+            ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
+            ("particle", include_str!("../shaders/particle.wgsl")),
+            ("denoise", include_str!("../shaders/denoise.wgsl")),
+            ("cull", include_str!("../shaders/cull.wgsl")),
+        ] {
+            out.push((name.to_string(), super::module_source(src, true, rt)));
+        }
+        for (name, src) in [("terrain", include_str!("../shaders/terrain.wgsl")), ("water", include_str!("../shaders/water.wgsl"))] {
+            for bits in 0..16u32 {
+                let b = |i: u32| bits >> i & 1 != 0;
+                out.push((format!("{name} planet {bits:04b}"), super::module_planet_source(src, b(0), b(1), b(2), b(3), rt)));
+            }
+        }
+        out
+    }
+
+    /// Building every module's text twice gives the same text: nothing in it changes from one run to the next (a
+    /// time, a hash map's order, a size), which would make every driver compile every pipeline again at each start.
+    #[test]
+    fn module_sources_are_the_same_every_time() {
+        for rt in [false, true] {
+            let (a, b) = (sources(rt), sources(rt));
+            assert_eq!(a.len(), b.len());
+            for ((na, sa), (_, sb)) in a.iter().zip(&b) {
+                assert!(sa == sb, "{na} (rt {rt}): the source differs between two builds");
+            }
+        }
+    }
+
+    /// The SPIR-V naga makes of them is the same twice as well (wgpu hands the driver naga's output: what its cache
+    /// is keyed on). Prints a fingerprint per module, to compare across two runs of the test.
+    #[test]
+    fn module_spirv_is_the_same_every_time() {
+        use wgpu::naga;
+        let spv = |src: &str| -> Vec<u32> {
+            let m = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+            let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&m).expect("valid");
+            let (m, info) = naga::back::pipeline_constants::process_overrides(&m, &info, None, &Default::default()).expect("overrides");
+            naga::back::spv::write_vec(&m, &info, &naga::back::spv::Options::default(), None).expect("spir-v")
+        };
+        for (name, src) in sources(true).into_iter().filter(|(n, _)| ["terrain", "water", "entity", "postfx"].contains(&n.as_str()) || n.ends_with("0111")) {
+            let (a, b) = (spv(&src), spv(&src));
+            assert!(a == b, "{name}: SPIR-V differs between two compiles");
+            let h = a.iter().fold(0xcbf29ce484222325u64, |h, w| (h ^ *w as u64).wrapping_mul(0x100000001b3));
+            println!("spirv {name}: {} words, {h:016x}", a.len());
+        }
     }
 }
