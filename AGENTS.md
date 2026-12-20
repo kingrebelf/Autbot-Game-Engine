@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 325 tools. They are available three ways, with the same names and
+You control a running game engine through 328 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -207,6 +207,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   words; `rules` overrides any rule field. Every plan is validated and anything that breaks a rule is dropped.
 - `plan_building {building, build: true}` plans one interior to the era's codes (doors, stairs with landings and
   railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
+- `plan_city {build: true}` (or `districts: [{kind, wealth?, population?}]`, `describe`) builds a city of districts
+  with their own identities (downtown, residential by wealth, shopping, industrial, waterfront, parks, construction,
+  rural, airport) joined by arterials; each district is the plan `<city>/<district>`, `clear_city` removes it all.
+  Every building site has `district` and `jobs`. `city_lod` sets the distance tiers: block proxies far away,
+  furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
 

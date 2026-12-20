@@ -986,6 +986,37 @@ fn build() -> Vec<Tool> {
             .param(string("name", "Plan name (default 'settlement')."))
             .returns("{name, removed_entities}")
             .run(ar::clear_settlement),
+        Tool::new("plan_city", "architect", "Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.")
+            .params(place_params())
+            .param(arr("districts", "[{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near)."))
+            .param(num("x", "Centre X (default: the player)."))
+            .param(num("z", "Centre Z (default: the player)."))
+            .param(int("population", "Total people; scales the districts' default sizes (districts given a population keep it).").range(1.0, 5.0e7))
+            .param(int("seed", "Variation seed (default 1). Same seed and knobs give the same city.").min(0.0))
+            .param(int("max_buildings", "Most buildings in any one district (default 1500); a bigger district is planned as its core.").range(10.0, 20000.0))
+            .param(boolean("airport", "Include an airport in the default set (default true; never before the industrial era)."))
+            .param(boolean("essentials_only", "Leave out street furniture (fields stay on the rural fringe)."))
+            .param(string("name", "Name to keep the city under (default 'city'). Planning again with the same name replaces it."))
+            .param(boolean("build", "Spawn it in the world."))
+            .param(boolean("clear_vegetation", "When building: clear the forest from the districts and fell trees along the roads (default true)."))
+            .param(boolean("field_planes", "When building: draw fields as flat coloured planes."))
+            .param(boolean("nav", "Also pass every road, building and place to navigation (district names are always sent when building)."))
+            .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
+            .returns("{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}")
+            .run(ar::plan_city),
+        Tool::new("clear_city", "architect", "Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.")
+            .param(string("name", "City name (default 'city')."))
+            .returns("{name, removed_plans, removed_entities}")
+            .run(ar::clear_city),
+        Tool::new("city_lod", "architect", "Building distance tiers for every built settlement and city. Beyond cluster_m each 200 m block is drawn as one merged proxy; facade_m..cluster_m the exterior kit meshes; near_m..facade_m the same with window interiors (rooms behind the glass, lamps at night); within near_m of a door the furnished interior is spawned (nearest first, at most max_interiors); within enter_m of the door the shell opens so the player walks in. Pass any setting to change it; returns the settings and what is loaded now.")
+            .param(num("near_m", "Interiors within this distance of a front door (default 100).").range(0.0, 2000.0))
+            .param(num("facade_m", "Detailed facades within this distance (default 500).").range(0.0, 20000.0))
+            .param(num("cluster_m", "Blocks beyond this distance become merged proxies (default 2000).").range(0.0, 100000.0))
+            .param(num("enter_m", "The shell opens within this distance of the door, or inside the footprint (default 6).").range(0.0, 50.0))
+            .param(int("max_interiors", "Most interiors loaded at once (default 3).").range(0.0, 16.0))
+            .param(boolean("enabled", "Turn the tiers off (everything drawn as built, no interiors) or on."))
+            .returns("{settings, changed, loaded: {blocks_by_tier, clustered_blocks, proxies, interiors, shells_open, entities}}")
+            .run(crate::architect::lod::city_lod),
         // ------------------------------------------------------------ scenes
         Tool::new("save_scene", "scenes", "Save settings, terrain edits, entities, scripts and the player to a .json file.").param(string("path", "File path ending in .json.").req()).returns("{path}"),
         Tool::new("load_scene", "scenes", "Load a scene from a .json file, or from an inline scene object.").param(string("path", "File path.")).param(obj("scene", "Scene object, instead of a path.")).returns("{entities, warnings}"),
