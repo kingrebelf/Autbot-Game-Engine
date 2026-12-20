@@ -227,6 +227,8 @@ pub struct VehicleDef {
     /// the files the vehicle's meshes come from
     pub mesh_files: Vec<String>,
     pub material_files: Vec<String>,
+    /// door, bonnet and boot latches made from the parts' couplers (closed at spawn)
+    pub latches: usize,
     pub info: Value,
     /// `glowMap` of every part merged: mesh material -> {simpleFunction: {electric: weight}, off, on, on_intense}
     pub glow_map: serde_json::Map<String, Value>,
