@@ -90,6 +90,12 @@ pub struct Settings {
     pub white_balance: f32,
     /// Temporal anti-aliasing.
     pub taa: bool,
+    /// Ray-traced sun shadows on GPUs that can ray trace (raytrace.rs); ignored elsewhere.
+    pub raytracing: bool,
+    /// How far plants cast ray-traced shadows (m); beyond, the shadow cascades. Terrain is traced at any distance.
+    pub rt_distance: f32,
+    /// Angular diameter of the sun in degrees (0.53 for the real Sun): the width of traced penumbrae.
+    pub sun_angle: f32,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -180,6 +186,9 @@ impl Default for Settings {
             view_distance: 45.0,
             white_balance: 0.15,
             taa: true,
+            raytracing: true,
+            rt_distance: 250.0,
+            sun_angle: 0.53,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -230,6 +239,13 @@ impl Settings {
         self.shadow_distance = p.7;
         self.msaa = p.8;
         self.tree_thin_pixels = p.9;
+        self.rt_distance = match name {
+            "low" => 80.0,
+            "medium" => 150.0,
+            "high" => 250.0,
+            "ultra" => 400.0,
+            _ => 600.0,
+        };
         true
     }
 
@@ -445,6 +461,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("style", 0.0, 0.0, "", Scope::Display, "Art style of the whole picture: \"photoreal\" (default), \"toon\", \"lowpoly\", \"pixel\", \"sketch\" or \"painterly\". The world stays the same; only how it is drawn changes."),
     info("white_balance", -1.0, 1.0, "", Scope::Display, "Colour temperature: -1 cool, +1 warm."),
     info("taa", 0.0, 1.0, "", Scope::Quality, "Temporal anti-aliasing."),
+    info("raytracing", 0.0, 1.0, "", Scope::Quality, "Ray-traced sun shadows on GPUs that can ray trace (RTX, Radeon RX 6000 and newer, Arc): soft edges as wide as the sun really makes them, contact shadows, leaves cut out exactly, and mountains shading valleys at any distance. Ignored on other GPUs, which keep the shadow cascades. get_state shows whether it is available. Start with AUTBOT_RAYTRACING=0 to keep it off the GPU entirely."),
+    info("rt_distance", 0.0, 2000.0, "m", Scope::Quality, "How far plants and props cast ray-traced shadows; beyond, the shadow cascades take over (terrain is traced at any distance). The presets set it."),
+    info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
     info("shadow_update_mid", 1.0, 16.0, "frames", Scope::Quality, "Re-render the third shadow cascade every n-th frame."),
     info("shadow_update_far", 1.0, 32.0, "frames", Scope::Quality, "Re-render the fourth shadow cascade every n-th frame."),

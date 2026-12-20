@@ -114,6 +114,9 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `shadow_lod_bias` | 1 | 0.25 to 8 | Detail of shadow casters: lower is more detailed. |
 | `shadow_far_lod_bias` | 2.5 | 0.25 to 16 | Extra detail reduction for the farthest shadow cascade. |
 | `shadow_min_texels` | 2 | 0 to 32 | Casters smaller than this in the shadow map are skipped. |
+| `raytracing` | true | | Ray-traced sun shadows on GPUs that can ray trace (see [RENDERING.md](RENDERING.md#ray-traced-shadows)). Ignored elsewhere. |
+| `rt_distance` | 250 m | 0 to 2,000 | How far plants and props cast ray-traced shadows; the cascades beyond. Terrain is traced at any distance. The presets set it (low 80, medium 150, high 250, ultra 400, extreme 600). |
+| `sun_angle` | 0.53° | 0 to 10 | Angular diameter of the sun: the width of penumbrae, traced or from the cascades. 0.53 is the real Sun. |
 | `ao` | 1 | 0 to 2 | Screen-space ambient occlusion strength. 0 turns it off. |
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |

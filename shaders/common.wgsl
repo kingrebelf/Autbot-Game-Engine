@@ -49,6 +49,11 @@ struct Globals {
     // the sea stacks nearest the camera (water.wgsl stack_surf), two rows each: xyz foot at the water line (render
     // frame, from the camera), w radius; xyz the way out to sea (0: none), w height (0 ends the list)
     stacks: array<vec4f, 24>,
+    // ray tracing (raytrace.rs): x 1 = sun shadows traced, y how far plants cast traced shadows (m),
+    // z tan of the sun's angular radius, w longest shadow ray (m)
+    rt: vec4f,
+    // xyz: add to a render-frame point to get it in the acceleration structure's frame; w 0
+    rt_off: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;

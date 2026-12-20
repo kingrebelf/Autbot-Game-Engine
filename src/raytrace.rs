@@ -1,0 +1,749 @@
+//! Hardware ray tracing (wgpu ray queries, Vulkan or DirectX 12).
+//!
+//! One top-level acceleration structure (TLAS) per frame holds what casts shadows and bounces light:
+//!
+//! - **terrain**: one bottom-level structure (BLAS) per place of the ground cache (`vc_bake` in terrain.wgsl), built
+//!   straight from the kept vertices whenever a place is baked, so the rays meet exactly the ground that is drawn;
+//! - **plants**: one BLAS per vegetation archetype (its finest mesh), instanced for every plant of the tiles within
+//!   `rt_distance` of the camera. Bark, rock and caps are opaque; the leaf cards are a second, non-opaque geometry
+//!   that the shaders test against the leaf texture (rt.wgsl `rt_leaf_alpha`);
+//! - **entities**: one BLAS per entity mesh, rebuilt when an animated or soft-body mesh writes new vertices.
+//!
+//! The TLAS lives in the render frame of the frame its plants were last laid in, shifted by the camera's move
+//! since (`Globals::rt_off`), so the plant list is only rewritten when tiles stream in or out. The shaders
+//! (rt.wgsl) trace soft sun shadows from it.
+
+use crate::forest::{Instance, TileXf};
+use crate::treegen::{Archetype, Vertex, MAT_BARK, MAT_CAP, MAT_LEAF, MAT_SOLID, MAT_TRIPLANAR};
+use glam::{Mat3, Mat4, Vec3};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+
+/// What an instance is, in bits 22-23 of its custom data (rt.wgsl).
+pub const KIND_PLANT: u32 = 0;
+pub const KIND_TERRAIN: u32 = 1;
+pub const KIND_ENTITY: u32 = 2;
+/// Instance masks (rt.wgsl RT_MASK_*).
+pub const MASK_TERRAIN: u8 = 1;
+pub const MASK_PLANT: u8 = 2;
+pub const MASK_ENTITY: u8 = 4;
+/// Most instances in the TLAS.
+pub const MAX_INSTANCES: u32 = 262_144;
+/// Most leaf triangles over all archetypes (22 bits of custom data).
+const MAX_LEAF_TRIS: usize = 1 << 22;
+/// Terrain nodes further than this are left out.
+pub const TERRAIN_REACH: f32 = 40_000.0;
+/// Lay the plants again after the camera has moved this far (keeps the TLAS frame near the camera).
+const RELAY_DIST: f32 = 400.0;
+
+/// The features a device needs for ray queries, if this adapter has them and they are not turned off
+/// (`AUTBOT_RAYTRACING=0`).
+pub fn device_features(adapter: &wgpu::Adapter) -> Option<wgpu::Features> {
+    if std::env::var("AUTBOT_RAYTRACING").is_ok_and(|v| v == "0" || v.eq_ignore_ascii_case("off")) {
+        return None;
+    }
+    if !adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+        return None;
+    }
+    let l = adapter.limits();
+    if l.max_tlas_instance_count < 1024 || l.max_acceleration_structures_per_shader_stage < 1 {
+        return None;
+    }
+    Some(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+}
+
+/// Raise the acceleration structure limits of a device request to what the adapter offers.
+pub fn raise_limits(limits: &mut wgpu::Limits, al: &wgpu::Limits) {
+    limits.max_blas_primitive_count = al.max_blas_primitive_count;
+    limits.max_blas_geometry_count = al.max_blas_geometry_count;
+    limits.max_tlas_instance_count = al.max_tlas_instance_count;
+    limits.max_acceleration_structures_per_shader_stage = al.max_acceleration_structures_per_shader_stage;
+    limits.max_buffers_and_acceleration_structures_per_shader_stage = al.max_buffers_and_acceleration_structures_per_shader_stage;
+}
+
+/// A scene module's full source (common + planet + lighting + its own) for this device: on a GPU with ray queries
+/// the stub at the end of lighting.wgsl is replaced by shaders/rt.wgsl and the module enables ray queries.
+pub fn with_rt(device: &wgpu::Device, full: String) -> String {
+    if !device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+        return full;
+    }
+    rt_source(&full)
+}
+
+/// `full` with the ray tracing code in place of the stub.
+pub fn rt_source(full: &str) -> String {
+    let (Some(a), Some(b)) = (full.find("// RT_STUB_BEGIN"), full.find("// RT_STUB_END")) else { return full.to_string() };
+    format!("enable wgpu_ray_query;\n{}{}{}", &full[..a], include_str!("../shaders/rt.wgsl"), &full[b..])
+}
+
+/// The bind group layout entries rt.wgsl adds to group 0.
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+    let vis = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
+    [
+        wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
+        wgpu::BindGroupLayoutEntry { binding: 15, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+        wgpu::BindGroupLayoutEntry {
+            binding: 16,
+            visibility: vis,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
+            count: None,
+        },
+    ]
+}
+
+/// IEEE half from f32 (uvs of leaf cards, 0..1).
+fn f16_bits(x: f32) -> u32 {
+    let b = x.to_bits();
+    let sign = (b >> 16) & 0x8000;
+    let e = ((b >> 23) & 0xff) as i32 - 127 + 15;
+    let m = b & 0x7f_ffff;
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = (m | 0x80_0000) >> (1 - e) as u32;
+        return sign | ((m + 0x1000) >> 13);
+    }
+    if e >= 31 {
+        return sign | 0x7c00;
+    }
+    sign | ((e as u32) << 10) + ((m + 0x1000) >> 13)
+}
+
+/// One plant archetype's BLAS: which index ranges of `veg_index` are its opaque and leaf triangles.
+struct PlantAs {
+    blas: wgpu::Blas,
+    sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor>,
+    /// first index in veg_index, per geometry
+    ranges: Vec<u32>,
+    first_vertex: u32,
+    leaf_base: u32,
+    /// lying props turn onto the ground's slope (FLAG_LIES in veg.wgsl)
+    lies: bool,
+    /// varies its build per tree (veg.wgsl: archetypes with three or more LODs)
+    build: bool,
+    built: bool,
+}
+
+struct EntAs {
+    blas: wgpu::Blas,
+    size: wgpu::BlasTriangleGeometrySizeDescriptor,
+    index: wgpu::Buffer,
+    first_vertex: u32,
+    built: bool,
+}
+
+/// What ray tracing has in it this frame (HUD, `get_state`).
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct RtStats {
+    pub instances: u32,
+    pub terrain: u32,
+    pub plants: u32,
+    pub entities: u32,
+    pub blas_builds: u32,
+}
+
+/// The node of the ground cache a terrain instance is made from (Renderer::render).
+pub struct TerrainInst {
+    pub slot: u32,
+    /// node centre, camera-relative, render frame
+    pub center_rel: Vec3,
+    /// body -> render rotation
+    pub rot: Mat3,
+}
+
+/// An entity this frame (Renderer::render).
+pub struct EntInst {
+    pub first_index: u32,
+    pub index_count: u32,
+    pub base_vertex: i32,
+    /// camera-relative model matrix
+    pub model: Mat4,
+}
+
+/// The renderer's buffers the BLASes are built from.
+pub struct RtBuffers<'a> {
+    pub veg_vb: &'a wgpu::Buffer,
+    pub ground: &'a wgpu::Buffer,
+    pub grid_ib: &'a wgpu::Buffer,
+    pub ent_vb: &'a wgpu::Buffer,
+    pub ent_vertices: &'a [Vertex],
+    pub ent_indices: &'a [u32],
+}
+
+pub struct Rt {
+    pub tlas: wgpu::Tlas,
+    pub leaf_tris: wgpu::Buffer,
+    dummy: wgpu::Blas,
+    dummy_vb: wgpu::Buffer,
+    dummy_size: wgpu::BlasTriangleGeometrySizeDescriptor,
+    dummy_built: bool,
+    // plants
+    veg_index: wgpu::Buffer,
+    plants: Vec<Option<PlantAs>>,
+    /// every tile slot's instances (Renderer::upload_tiles)
+    tiles: Vec<Option<Arc<Vec<Instance>>>>,
+    tiles_version: u64,
+    // terrain
+    terrain_size: wgpu::BlasTriangleGeometrySizeDescriptor,
+    terrain: Vec<Option<wgpu::Blas>>,
+    // entities
+    ents: HashMap<(u32, i32, u32), EntAs>,
+    ent_dirty: HashSet<(u32, i32)>,
+    // the instance list: [dummy, plants..., terrain..., entities...]
+    /// camera position (Globals::cam_pos) when the plants were last laid
+    anchor: Vec3,
+    laid: bool,
+    /// what the plants were laid from: tile version, set of tiles, rebase count, reach
+    laid_key: (u64, u64, u64, u32),
+    n_plants_end: usize,
+    n_total: usize,
+    rebases: u64,
+    pub stats: RtStats,
+}
+
+fn mat3x4(m: Mat3, t: Vec3) -> [f32; 12] {
+    // row-major 3x4
+    [m.x_axis.x, m.y_axis.x, m.z_axis.x, t.x, m.x_axis.y, m.y_axis.y, m.z_axis.y, t.y, m.x_axis.z, m.y_axis.z, m.z_axis.z, t.z]
+}
+
+/// veg_seed in common.wgsl: a plant's own seed.
+pub fn veg_seed(pos: [f32; 3], packed: u32) -> u32 {
+    let mut h = pos[0].to_bits().wrapping_mul(2654435761) ^ (pos[2].to_bits().wrapping_mul(2246822519).wrapping_add(374761393)) ^ packed.wrapping_mul(3266489917);
+    h = (h ^ (h >> 15)).wrapping_mul(2246822519);
+    (h ^ (h >> 13)) & 0xffffff
+}
+
+/// rand_u in common.wgsl.
+pub fn rand_u(x: u32) -> f32 {
+    let mut h = x.wrapping_mul(747796405).wrapping_add(2891336453);
+    h = ((h >> ((h >> 28) + 4)) ^ h).wrapping_mul(277803737);
+    h = (h >> 22) ^ h;
+    (h >> 8) as f32 * (1.0 / 16777216.0)
+}
+
+/// tilt_rot in veg.wgsl as a matrix: the shortest rotation taking +Y to the unit vector g.
+fn tilt_mat(g: Vec3) -> Mat3 {
+    let k = 1.0 / (1.0 + g.y);
+    let f = |v: Vec3| Vec3::new(v.x * (1.0 - g.x * g.x * k) + v.y * g.x - v.z * g.x * g.z * k, -v.x * g.x + v.y * g.y - v.z * g.z, -v.x * g.x * g.z * k + v.y * g.z + v.z * (1.0 - g.z * g.z * k));
+    Mat3::from_cols(f(Vec3::X), f(Vec3::Y), f(Vec3::Z))
+}
+
+/// A plant's transform in its tile's frame, as veg.wgsl `vs` places it (wind, the foot shear of upright plants on
+/// slopes and the per-instance shape of loose stones are left out).
+pub fn plant_local(i: &Instance, lies: bool, build: bool) -> (Mat3, Vec3) {
+    let scale = i.scale();
+    let mut b = Vec3::ONE;
+    if build {
+        let sid = veg_seed(i.pos, i.packed);
+        let s = |e0: f32, e1: f32, x: f32| {
+            let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let wide = (0.96 + 0.22 * rand_u(sid.wrapping_mul(13).wrapping_add(9))) * (1.20 + (1.0 - 1.20) * s(0.55, 1.0, scale));
+        b = Vec3::new(wide, 0.92 + 0.16 * rand_u(sid.wrapping_mul(17).wrapping_add(4)), wide);
+    }
+    let (sn, cs) = i.yaw().sin_cos();
+    // veg.wgsl: rp = (x cs - z sn, y, x sn + z cs)
+    let yaw = Mat3::from_cols(Vec3::new(cs, 0.0, sn), Vec3::Y, Vec3::new(-sn, 0.0, cs));
+    let mut m = yaw * Mat3::from_diagonal(b * scale);
+    let t = i.tilt();
+    if lies && (t.x != 0.0 || t.y != 0.0) {
+        m = tilt_mat(Vec3::new(t.x, 1.0, t.y).normalize()) * m;
+    }
+    (m, Vec3::from(i.pos))
+}
+
+fn geo<'a>(size: &'a wgpu::BlasTriangleGeometrySizeDescriptor, vertex_buffer: &'a wgpu::Buffer, first_vertex: u32, vertex_stride: u64, ib: Option<(&'a wgpu::Buffer, u32)>) -> wgpu::BlasTriangleGeometry<'a> {
+    wgpu::BlasTriangleGeometry { size, vertex_buffer, first_vertex, vertex_stride, index_buffer: ib.map(|x| x.0), first_index: ib.map(|x| x.1), transform_buffer: None, transform_buffer_offset: None }
+}
+
+fn new_blas(device: &wgpu::Device, label: &str, sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor>) -> wgpu::Blas {
+    device.create_blas(
+        &wgpu::CreateBlasDescriptor { label: Some(label), flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, update_mode: wgpu::AccelerationStructureUpdateMode::Build },
+        wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: sizes },
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Which {
+    Dummy,
+    Plant(usize),
+    Terrain(usize),
+    Entity((u32, i32, u32)),
+}
+
+impl Rt {
+    /// `archs`: the vegetation archetypes, whose LOD meshes fill the shared vegetation vertex buffer one after the
+    /// other in this order (Renderer::new); `grid_index_count`: indices of a terrain node.
+    pub fn new(device: &wgpu::Device, archs: &[Archetype], grid_index_count: u32) -> Self {
+        let mut first_vertex = vec![];
+        let mut fv = 0u32;
+        for a in archs {
+            first_vertex.push(fv);
+            fv += a.lods.iter().map(|m| m.vertices.len() as u32).sum::<u32>();
+        }
+        let tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
+            label: Some("rt tlas"),
+            max_instances: MAX_INSTANCES.min(device.limits().max_tlas_instance_count),
+            flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+            update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+        });
+        // a triangle far below everything, so the TLAS is never empty
+        let dummy_v: [f32; 9] = [0.0, -1e7, 0.0, 1.0, -1e7, 0.0, 0.0, -1e7, 1.0];
+        let dummy_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt dummy"), contents: bytemuck::cast_slice(&dummy_v), usage: wgpu::BufferUsages::BLAS_INPUT });
+        let dummy_size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: 3, index_format: None, index_count: None, flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
+        let dummy = new_blas(device, "rt dummy", vec![dummy_size.clone()]);
+        // plants: the finest mesh of each archetype, its triangles regrouped into opaque ones and leaf cards
+        let mut veg_index: Vec<u32> = vec![];
+        let mut leaf: Vec<[u32; 4]> = vec![];
+        let mut plants = vec![];
+        let mut tris = 0usize;
+        for (ai, a) in archs.iter().enumerate() {
+            let Some(m) = a.lods.first().filter(|m| a.casts_shadow && !m.indices.is_empty()) else {
+                plants.push(None);
+                continue;
+            };
+            let mut opaque = vec![];
+            let mut cards = vec![];
+            let mut cards_tri = vec![];
+            for t in m.indices.chunks_exact(3) {
+                let vs = [&m.vertices[t[0] as usize], &m.vertices[t[1] as usize], &m.vertices[t[2] as usize]];
+                match vs[0].flags & 0xff {
+                    MAT_BARK | MAT_TRIPLANAR | MAT_CAP | MAT_SOLID => opaque.extend_from_slice(t),
+                    MAT_LEAF => {
+                        cards.extend_from_slice(t);
+                        let uv = |v: &Vertex| f16_bits(v.uv[0]) | f16_bits(v.uv[1]) << 16;
+                        cards_tri.push([uv(vs[0]), uv(vs[1]), uv(vs[2]), (vs[0].flags >> 20) & 0xff]);
+                    }
+                    // impostors, animals: not traced
+                    _ => {}
+                }
+            }
+            if opaque.is_empty() && cards.is_empty() || leaf.len() + cards_tri.len() > MAX_LEAF_TRIS {
+                plants.push(None);
+                continue;
+            }
+            let lies = m.vertices.iter().any(|v| v.flags & 0x1000_0000 != 0);
+            let mut sizes = vec![];
+            let mut ranges = vec![];
+            let leaf_base = leaf.len() as u32;
+            for (list, is_leaf) in [(&opaque, false), (&cards, true)] {
+                if list.is_empty() {
+                    continue;
+                }
+                ranges.push(veg_index.len() as u32);
+                veg_index.extend_from_slice(list);
+                sizes.push(wgpu::BlasTriangleGeometrySizeDescriptor {
+                    vertex_format: wgpu::VertexFormat::Float32x3,
+                    vertex_count: m.vertices.len() as u32,
+                    index_format: Some(wgpu::IndexFormat::Uint32),
+                    index_count: Some(list.len() as u32),
+                    flags: if is_leaf { wgpu::AccelerationStructureGeometryFlags::empty() } else { wgpu::AccelerationStructureGeometryFlags::OPAQUE },
+                });
+            }
+            leaf.extend_from_slice(&cards_tri);
+            tris += (opaque.len() + cards.len()) / 3;
+            let blas = new_blas(device, "rt plant", sizes.clone());
+            plants.push(Some(PlantAs { blas, sizes, ranges, first_vertex: first_vertex.get(ai).copied().unwrap_or(0), leaf_base, lies, build: a.lods.len() >= 3, built: false }));
+        }
+        log::info!("ray tracing: {} plant archetypes, {} triangles ({} leaf cards)", plants.iter().flatten().count(), tris, leaf.len());
+        if leaf.is_empty() {
+            leaf.push([0; 4]);
+        }
+        if veg_index.is_empty() {
+            veg_index.extend_from_slice(&[0, 0, 0]);
+        }
+        let veg_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt plant indices"), contents: bytemuck::cast_slice(&veg_index), usage: wgpu::BufferUsages::BLAS_INPUT });
+        let leaf_tris = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt leaf triangles"), contents: bytemuck::cast_slice(&leaf), usage: wgpu::BufferUsages::STORAGE });
+        let terrain_size = wgpu::BlasTriangleGeometrySizeDescriptor {
+            vertex_format: wgpu::VertexFormat::Float32x3,
+            vertex_count: crate::renderer::VC_VERTS as u32,
+            index_format: Some(wgpu::IndexFormat::Uint32),
+            index_count: Some(grid_index_count),
+            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+        };
+        Rt {
+            tlas,
+            leaf_tris,
+            dummy,
+            dummy_vb,
+            dummy_size,
+            dummy_built: false,
+            veg_index,
+            plants,
+            tiles: vec![],
+            tiles_version: 0,
+            terrain_size,
+            terrain: vec![],
+            ents: HashMap::new(),
+            ent_dirty: HashSet::new(),
+            anchor: Vec3::ZERO,
+            laid: false,
+            laid_key: (u64::MAX, 0, 0, 0),
+            n_plants_end: 1,
+            n_total: 0,
+            rebases: 0,
+            stats: RtStats::default(),
+        }
+    }
+
+    /// Build the empty structure (one far-away triangle) so it can be bound before the first frame.
+    pub fn init(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("rt init") });
+        self.tlas[0] = Some(wgpu::TlasInstance::new(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN));
+        self.n_total = 1;
+        let entry = wgpu::BlasBuildEntry { blas: &self.dummy, geometry: wgpu::BlasGeometries::TriangleGeometries(vec![geo(&self.dummy_size, &self.dummy_vb, 0, 12, None)]) };
+        enc.build_acceleration_structures([&entry], [&self.tlas]);
+        queue.submit([enc.finish()]);
+        self.dummy_built = true;
+    }
+
+    /// Mirror of Renderer::upload_tiles: the instances of every tile slot.
+    pub fn upload_tiles(&mut self, uploads: &[crate::forest::Upload], cleared: &[u32]) {
+        for &slot in cleared {
+            if let Some(t) = self.tiles.get_mut(slot as usize) {
+                *t = None;
+            }
+        }
+        for u in uploads {
+            let s = u.slot as usize;
+            if self.tiles.len() <= s {
+                self.tiles.resize(s + 1, None);
+            }
+            self.tiles[s] = Some(u.instances.clone());
+        }
+        if !uploads.is_empty() || !cleared.is_empty() {
+            self.tiles_version += 1;
+        }
+    }
+
+    pub fn clear_tiles(&mut self) {
+        self.tiles.clear();
+        self.tiles_version += 1;
+    }
+
+    /// The render frame was re-anchored: lay the plants again.
+    pub fn rebase(&mut self) {
+        self.rebases += 1;
+    }
+
+    /// The entity buffers were rebuilt (meshes added or removed): every entity BLAS is made again.
+    pub fn entity_buffers_changed(&mut self) {
+        self.ents.clear();
+    }
+
+    /// An entity mesh got new vertices (animation, soft-body vehicles).
+    pub fn entity_vertices_changed(&mut self, first_index: u32, base_vertex: i32) {
+        self.ent_dirty.insert((first_index, base_vertex));
+    }
+
+    /// Add to a render-frame point to get it in the TLAS frame.
+    pub fn offset(&self, cam: Vec3) -> Vec3 {
+        cam - self.anchor
+    }
+
+    /// Build what changed and lay out this frame's instances, then record the builds. `cam`: Globals::cam_pos;
+    /// `tile_xf`: this frame's tile transforms; `plant_reach`: how far plants are put in (m); `baked`: the ground
+    /// cache places baked this frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare(&mut self, device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, cam: Vec3, tile_xf: &[TileXf], plant_reach: f32, terrain: &[TerrainInst], baked: &HashSet<u32>, ents: &[EntInst], bufs: RtBuffers) {
+        let mut st = RtStats::default();
+        // the tiles with plants in reach (tiles are a few hundred metres across)
+        let mut near_tiles: Vec<u32> = vec![];
+        let mut key_h = 0u64;
+        let off_now = cam - self.anchor;
+        if plant_reach > 0.0 {
+            for (slot, x) in tile_xf.iter().enumerate() {
+                if x.r == [[0.0; 4]; 3] || self.tiles.get(slot).is_none_or(|t| t.is_none()) {
+                    continue;
+                }
+                let o = Vec3::new(x.r[0][3], x.r[1][3], x.r[2][3]);
+                if o.length() < plant_reach + 600.0 {
+                    near_tiles.push(slot as u32);
+                    // (and where the tile stands against the anchor, to the centimetre, and how it is turned: a
+                    // felled tree's slot moves while it falls)
+                    let q = |v: f32| (v * 100.0).round() as i64 as u64;
+                    let p = o + off_now;
+                    for v in [slot as u64 + 1, q(p.x), q(p.y), q(p.z), q(x.r[0][0]), q(x.r[1][1]), q(x.r[2][2]), q(x.r[0][1])] {
+                        key_h = key_h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(v);
+                    }
+                }
+            }
+        }
+        let key = (self.tiles_version, key_h, self.rebases, plant_reach.to_bits());
+        let relay = !self.laid || key != self.laid_key || (cam - self.anchor).length() > RELAY_DIST;
+
+        // --- bottom level: what must be (re)built this frame
+        let mut builds: Vec<Which> = vec![];
+        if !self.dummy_built {
+            builds.push(Which::Dummy);
+        }
+        for (ai, p) in self.plants.iter().enumerate() {
+            if p.as_ref().is_some_and(|p| !p.built) {
+                builds.push(Which::Plant(ai));
+            }
+        }
+        // terrain: a BLAS per ground cache place, built from its vertices when they were baked
+        let need = terrain.iter().map(|t| t.slot as usize + 1).max().unwrap_or(0);
+        if self.terrain.len() < need {
+            self.terrain.resize_with(need, || None);
+        }
+        for t in terrain {
+            let s = t.slot as usize;
+            let new = self.terrain[s].is_none();
+            if new {
+                self.terrain[s] = Some(new_blas(device, "rt ground", vec![self.terrain_size.clone()]));
+            }
+            if new || baked.contains(&t.slot) {
+                builds.push(Which::Terrain(s));
+            }
+        }
+        // entities: a BLAS per mesh, built when new, after the buffers were rebuilt or when its vertices moved
+        for e in ents {
+            let k = (e.first_index, e.base_vertex, e.index_count);
+            if !self.ents.contains_key(&k) {
+                // (leaf cards and impostors of entity meshes are left out: they would cast solid shadows)
+                let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
+                let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
+                let base = e.base_vertex.max(0) as usize;
+                let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3)))).flatten().copied().collect();
+                if idx.is_empty() {
+                    continue;
+                }
+                let vmax = idx.iter().copied().max().unwrap_or(0) + 1;
+                let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
+                let blas = new_blas(device, "rt entity", vec![size.clone()]);
+                let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
+                self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false });
+            }
+            if let Some(a) = self.ents.get(&k)
+                && (!a.built || self.ent_dirty.contains(&(e.first_index, e.base_vertex)))
+                && !builds.iter().any(|b| matches!(b, Which::Entity(x) if *x == k))
+            {
+                builds.push(Which::Entity(k));
+            }
+        }
+        self.ent_dirty.clear();
+        st.blas_builds = builds.len() as u32;
+
+        // --- top level: [dummy, plants (laid again only when tiles change), terrain, entities]
+        if relay {
+            self.anchor = cam;
+        }
+        let off = cam - self.anchor;
+        let cap = self.tlas.get().len();
+        let mut n = 0usize;
+        macro_rules! put {
+            ($blas:expr, $xf:expr, $data:expr, $mask:expr) => {
+                if n < cap {
+                    self.tlas[n] = Some(wgpu::TlasInstance::new($blas, $xf, $data, $mask));
+                    n += 1;
+                }
+            };
+        }
+        put!(&self.dummy, mat3x4(Mat3::IDENTITY, Vec3::ZERO), KIND_TERRAIN << 22, MASK_TERRAIN);
+        if relay {
+            for &slot in &near_tiles {
+                let x = &tile_xf[slot as usize];
+                let trot = Mat3::from_cols(Vec3::new(x.r[0][0], x.r[0][1], x.r[0][2]), Vec3::new(x.r[1][0], x.r[1][1], x.r[1][2]), Vec3::new(x.r[2][0], x.r[2][1], x.r[2][2]));
+                let o = Vec3::new(x.r[0][3], x.r[1][3], x.r[2][3]);
+                let cam_l = trot.transpose() * (-o);
+                let Some(Some(list)) = self.tiles.get(slot as usize) else { continue };
+                for i in list.iter() {
+                    let Some(Some(p)) = self.plants.get(i.arch() as usize) else { continue };
+                    if Vec3::from(i.pos).distance_squared(cam_l) > plant_reach * plant_reach {
+                        continue;
+                    }
+                    let (m, t) = plant_local(i, p.lies, p.build);
+                    put!(&p.blas, mat3x4(trot * m, trot * t + o + off), KIND_PLANT << 22 | p.leaf_base, MASK_PLANT);
+                }
+            }
+            self.n_plants_end = n;
+            log::debug!("ray tracing: plants laid again: {} in {} tiles", n - 1, near_tiles.len());
+            self.laid = true;
+            self.laid_key = key;
+        } else {
+            n = self.n_plants_end;
+        }
+        st.plants = (self.n_plants_end - 1) as u32;
+        for t in terrain {
+            if let Some(Some(b)) = self.terrain.get(t.slot as usize) {
+                put!(b, mat3x4(t.rot, t.center_rel + off), KIND_TERRAIN << 22, MASK_TERRAIN);
+                st.terrain += 1;
+            }
+        }
+        for e in ents {
+            if let Some(a) = self.ents.get(&(e.first_index, e.base_vertex, e.index_count)) {
+                put!(&a.blas, mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), KIND_ENTITY << 22, MASK_ENTITY);
+                st.entities += 1;
+            }
+        }
+        for i in n..self.n_total {
+            self.tlas[i] = None;
+        }
+        self.n_total = n;
+        st.instances = n as u32;
+
+        // --- record the builds
+        let vstride = std::mem::size_of::<Vertex>() as u64;
+        let mut entries: Vec<wgpu::BlasBuildEntry> = vec![];
+        for w in &builds {
+            let (blas, tri) = match *w {
+                Which::Dummy => (&self.dummy, vec![geo(&self.dummy_size, &self.dummy_vb, 0, 12, None)]),
+                Which::Plant(ai) => {
+                    let Some(p) = self.plants[ai].as_ref() else { continue };
+                    (&p.blas, p.sizes.iter().zip(&p.ranges).map(|(s, r)| geo(s, bufs.veg_vb, p.first_vertex, vstride, Some((&self.veg_index, *r)))).collect())
+                }
+                Which::Terrain(s) => {
+                    let Some(b) = self.terrain[s].as_ref() else { continue };
+                    (b, vec![geo(&self.terrain_size, bufs.ground, s as u32 * crate::renderer::VC_VERTS as u32, crate::renderer::VC_VERT_BYTES as u64, Some((bufs.grid_ib, 0)))])
+                }
+                Which::Entity(k) => {
+                    let Some(a) = self.ents.get(&k) else { continue };
+                    (&a.blas, vec![geo(&a.size, bufs.ent_vb, a.first_vertex, vstride, Some((&a.index, 0)))])
+                }
+            };
+            entries.push(wgpu::BlasBuildEntry { blas, geometry: wgpu::BlasGeometries::TriangleGeometries(tri) });
+        }
+        enc.build_acceleration_structures(entries.iter(), [&self.tlas]);
+        drop(entries);
+        for w in &builds {
+            match *w {
+                Which::Dummy => self.dummy_built = true,
+                Which::Plant(ai) => {
+                    if let Some(p) = self.plants[ai].as_mut() {
+                        p.built = true;
+                    }
+                }
+                Which::Terrain(_) => {}
+                Which::Entity(k) => {
+                    if let Some(a) = self.ents.get_mut(&k) {
+                        a.built = true;
+                    }
+                }
+            }
+        }
+        self.stats = st;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu::util::DeviceExt;
+
+    #[test]
+    fn plant_transform_matches_the_shader() {
+        // yaw a quarter turn: +X goes to +Z (veg.wgsl: rp.z = x sn + z cs)
+        let i = crate::forest::Instance::new(glam::Vec3::new(1.0, 2.0, 3.0), 0, 0.25, 1.0);
+        let (m, t) = super::plant_local(&i, false, false);
+        let p = m * glam::Vec3::X * (1.0 / i.scale()) + t;
+        assert!((p - glam::Vec3::new(1.0, 2.0, 4.0)).length() < 1e-3, "{p}");
+        // tilt_rot takes +Y to g
+        let g = glam::Vec3::new(0.3, 1.0, -0.2).normalize();
+        assert!((super::tilt_mat(g) * glam::Vec3::Y - g).length() < 1e-5);
+        // halves
+        assert_eq!(super::f16_bits(1.0), 0x3c00);
+        assert_eq!(super::f16_bits(0.5), 0x3800);
+        assert_eq!(super::f16_bits(0.0), 0);
+    }
+
+    /// Every scene module must still parse and validate with the ray tracing code in place of the stub (CPU only).
+    #[test]
+    fn rt_shaders_validate() {
+        use wgpu::naga;
+        for (name, src) in [
+            ("terrain", include_str!("../shaders/terrain.wgsl")),
+            ("veg", include_str!("../shaders/veg.wgsl")),
+            ("grass", include_str!("../shaders/grass.wgsl")),
+            ("water", include_str!("../shaders/water.wgsl")),
+            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("sky", include_str!("../shaders/sky.wgsl")),
+            ("postfx", include_str!("../shaders/postfx.wgsl")),
+            ("particle", include_str!("../shaders/particle.wgsl")),
+        ] {
+            let planet = include_str!("../shaders/planet.wgsl");
+            let planet = if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") { planet.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF) } else { planet.to_string() };
+            let full = super::rt_source(&format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
+            assert!(full.starts_with("enable wgpu_ray_query;") && full.contains("rt_tlas"), "{name}: stub not replaced");
+            let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+            let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+            v.validate(&module).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+        }
+    }
+
+    /// One triangle in a BLAS, one TLAS instance, a compute shader that shoots rays at it.
+    #[test]
+    #[ignore]
+    fn ray_query_smoke() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
+        assert!(adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY), "no ray query on {:?}", adapter.get_info());
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: None,
+            required_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY,
+            required_limits: wgpu::Limits::default().using_minimum_supported_acceleration_structure_values(),
+            experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+        let verts: [f32; 9] = [-1.0, 0.0, -1.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.0];
+        let idx: [u32; 3] = [0, 1, 2];
+        let vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&verts), usage: wgpu::BufferUsages::BLAS_INPUT });
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
+        let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: 3, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(3), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
+        let blas = super::new_blas(&device, "t", vec![size.clone()]);
+        let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor { label: None, max_instances: 4, flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, update_mode: wgpu::AccelerationStructureUpdateMode::Build });
+        // raised 2 m, custom data 7
+        tlas[0] = Some(wgpu::TlasInstance::new(&blas, super::mat3x4(glam::Mat3::IDENTITY, glam::Vec3::new(0.0, 2.0, 0.0)), 7, 0xff));
+        let out = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 64, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let src = r#"
+enable wgpu_ray_query;
+@group(0) @binding(0) var acc: acceleration_structure;
+@group(0) @binding(1) var<storage, read_write> out: array<vec4f, 4>;
+@compute @workgroup_size(1)
+fn main() {
+    var rq: ray_query;
+    rayQueryInitialize(&rq, acc, RayDesc(0u, 0xffu, 0.01, 100.0, vec3f(0.0, 10.0, 0.0), vec3f(0.0, -1.0, 0.0)));
+    rayQueryProceed(&rq);
+    let h = rayQueryGetCommittedIntersection(&rq);
+    out[0] = vec4f(f32(h.kind), h.t, f32(h.instance_custom_data), f32(h.primitive_index));
+    var rq2: ray_query;
+    rayQueryInitialize(&rq2, acc, RayDesc(0u, 0xffu, 0.01, 100.0, vec3f(5.0, 10.0, 0.0), vec3f(0.0, -1.0, 0.0)));
+    rayQueryProceed(&rq2);
+    let h2 = rayQueryGetCommittedIntersection(&rq2);
+    out[1] = vec4f(f32(h2.kind), h2.t, 0.0, 0.0);
+}
+"#;
+        let m = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &m, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipe.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: tlas.as_binding() }, wgpu::BindGroupEntry { binding: 1, resource: out.as_entire_binding() }],
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.build_acceleration_structures(
+            &[wgpu::BlasBuildEntry { blas: &blas, geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry { size: &size, vertex_buffer: &vb, first_vertex: 0, vertex_stride: 12, index_buffer: Some(&ib), first_index: Some(0), transform_buffer: None, transform_buffer_offset: None }]) }],
+            [&tlas],
+        );
+        {
+            let mut p = enc.begin_compute_pass(&Default::default());
+            p.set_pipeline(&pipe);
+            p.set_bind_group(0, &bg, &[]);
+            p.dispatch_workgroups(1, 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&out, 0, &read, 0, 64);
+        queue.submit([enc.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let v: Vec<f32> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();
+        assert_eq!(v[0], 1.0, "hit kind");
+        assert!((v[1] - 8.0).abs() < 1e-3, "t {}", v[1]);
+        assert_eq!(v[2], 7.0);
+        assert_eq!(v[4], 0.0, "miss");
+    }
+}
