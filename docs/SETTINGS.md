@@ -117,6 +117,7 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `raytracing` | true | | Ray-traced sun shadows on GPUs that can ray trace (see [RENDERING.md](RENDERING.md#ray-traced-shadows)). Ignored elsewhere. |
 | `rt_distance` | 250 m | 0 to 2,000 | How far plants and props cast ray-traced shadows; the cascades beyond. Terrain is traced at any distance. The presets set it (low 80, medium 150, high 250, ultra 400, extreme 600). |
 | `sun_angle` | 0.53° | 0 to 10 | Angular diameter of the sun: the width of penumbrae, traced or from the cascades. 0.53 is the real Sun. |
+| `rt_denoise` | on | on/off | Denoise the ray-traced sun shadows: accumulate the rays over frames and filter them along surfaces, so penumbrae are smooth instead of grainy. Shadows of moving things are a frame late. Needs `raytracing`. |
 | `gi` | on | on/off | Global illumination from ray-traced light probes (sky light, shade under trees, bounced light). Needs `raytracing` and a GPU that can ray trace. |
 | `gi_probes` | 2048 | 64 to 49,152 | Light probes refreshed a frame. The presets set it (low 512, medium 1024, high 2048, ultra 4096, extreme 8192). |
 | `gi_bounce` | 2 | 0 to 4 | Strength of the bounced light; 1 is as traced, which leaves dense woods very dark. |
@@ -133,7 +134,8 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `occlusion_culling` | true | | Skip vegetation hidden behind what was drawn last frame. |
 | `ground_cache` | true | | Keep each ground patch's vertices between frames and refresh only those the camera has moved against, the bed under the water likewise, and the grass's tufts until the camera has moved a step. The same picture for far less work; off works them all out again every frame. |
 | `depth_prepass_lods` | 3 | 0 to 4 | Depth pre-pass for this many of the nearest vegetation LODs. 0 = off. |
-| `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. |
+| `render_scale` | 1 | 0.25 to 2 | Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: `native` 1, `ultra_quality` 0.77, `quality` 0.67, `balanced` 0.58, `performance` 0.5, `ultra_performance` 0.33. See [RENDERING.md](RENDERING.md#upscaling-render-scale-taau-and-dlss). |
+| `upscaler` | taau | taau, dlss, off | How a frame rendered below the window's size reaches it: `taau` temporal upscaling (the history at the window's resolution), `dlss` NVIDIA DLSS (builds with the `dlss` feature, Vulkan, RTX; otherwise taau), `off` TAA at the internal size and a plain stretch. |
 | `msaa` | 4 | 1 or 4 | Anti-aliasing samples. **Takes effect after a restart.** |
 
 ## Display settings

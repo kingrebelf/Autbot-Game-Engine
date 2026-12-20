@@ -83,7 +83,7 @@ pub fn rt_source(full: &str) -> String {
 }
 
 /// The bind group layout entries rt.wgsl adds to group 0.
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
+pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 5] {
     let vis = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
     [
         wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
@@ -95,6 +95,13 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 4] {
             count: None,
         },
         wgpu::BindGroupLayoutEntry { binding: 17, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
+        // last frame's denoised sun visibility (denoise.rs)
+        wgpu::BindGroupLayoutEntry {
+            binding: 18,
+            visibility: vis,
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+            count: None,
+        },
     ]
 }
 
@@ -702,6 +709,7 @@ mod tests {
             ("sky", include_str!("../shaders/sky.wgsl")),
             ("postfx", include_str!("../shaders/postfx.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {
             let planet = include_str!("../shaders/planet.wgsl");
             let planet = if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") { planet.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF) } else { planet.to_string() };

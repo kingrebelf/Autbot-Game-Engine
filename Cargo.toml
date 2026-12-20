@@ -37,6 +37,14 @@ fontdue = "0.9.5"
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38.1", default-features = false }
 egui-winit = { version = "0.38.1", default-features = false, features = ["clipboard", "wayland", "x11"] }
+# NVIDIA DLSS (feature `dlss`, off by default: needs the DLSS SDK, the Vulkan SDK and clang to build; see
+# docs/RENDERING.md#dlss). dlss_wgpu 6 is the release for wgpu 30.
+dlss_wgpu = { version = "6.0.1", optional = true }
+uuid = { version = "1", optional = true }
+
+[features]
+default = []
+dlss = ["dep:dlss_wgpu", "dep:uuid"]
 
 [build-dependencies]
 winresource = "0.1.34"

@@ -140,6 +140,12 @@ pub struct Settings {
     pub depth_prepass_lods: u32,
     /// Internal resolution as a fraction of the window (0.5 = half, 2.0 = supersampling).
     pub render_scale: f32,
+    /// How a frame rendered below the window's resolution reaches it: one of `UPSCALERS`.
+    /// "taau" resolves the temporal history at the window's size, "dlss" hands the frame to NVIDIA DLSS
+    /// (builds with the `dlss` feature on Vulkan; otherwise TAAU), "off" stretches the picture.
+    pub upscaler: String,
+    /// Spatiotemporal denoiser for the ray-traced sun shadows (denoise.rs): accumulate, then filter by edges.
+    pub rt_denoise: bool,
     // output
     pub msaa: u32,
     pub fov: f32,
@@ -232,6 +238,8 @@ impl Default for Settings {
             tree_thin_min_keep: 0.08,
             depth_prepass_lods: 3,
             render_scale: 1.0,
+            upscaler: "taau".into(),
+            rt_denoise: true,
             msaa: 4,
             fov: 70.0,
             vsync: false,
@@ -414,6 +422,9 @@ impl Settings {
         if !VIEWS.contains(&t.view.as_str()) {
             return Err(format!("no view called '{}' (choices: {})", t.view, VIEWS.join(", ")));
         }
+        if !UPSCALERS.contains(&t.upscaler.as_str()) {
+            return Err(format!("no upscaler called '{}' (choices: {})", t.upscaler, UPSCALERS.join(", ")));
+        }
         *self = t;
         Ok(())
     }
@@ -537,7 +548,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
-    info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples."),
+    info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
+    info("upscaler", 0.0, 0.0, "", Scope::Quality, "How a frame rendered below the window's size reaches it: \"taau\" (default: temporal upscaling, the history is kept at the window's resolution), \"dlss\" (NVIDIA DLSS Super Resolution: RTX GPUs, Vulkan, builds with the dlss feature; elsewhere it falls back to taau) or \"off\" (TAA at the internal size, then a plain stretch)."),
+    info("rt_denoise", 0.0, 1.0, "", Scope::Quality, "Denoise the ray-traced sun shadows: one ray a pixel is accumulated over frames (reprojected, clamped to what the pixel's neighbours see now) and filtered three times along surfaces (depth and normal aware), so penumbrae are smooth instead of grainy. Shadows trail moving things by a frame. Only on GPUs that ray trace."),
     SettingInfo { key: "msaa", min: 1.0, max: 4.0, choices: &[1.0, 4.0], unit: "samples", scope: Scope::Quality, live: false, doc: "Anti-aliasing samples (1 or 4). Takes effect after a restart." },
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
@@ -686,6 +699,12 @@ pub fn weather_at(days: f64, seed: u32) -> (f32, f32, f32, f32) {
 pub const VIEWS: &[&str] = &["first", "iso", "top", "side"];
 
 /// Art styles, in the order of the id the shaders see (`G.style.x`).
+/// Ways to bring a frame rendered at `render_scale` up to the window (`Settings::upscaler`).
+pub const UPSCALERS: &[&str] = &["taau", "dlss", "off"];
+
+/// Named render scales (`set_settings {"render_scale": "balanced"}`), the usual upscaler quality modes.
+pub const RENDER_SCALE_PRESETS: &[(&str, f32)] = &[("native", 1.0), ("ultra_quality", 0.77), ("quality", 0.67), ("balanced", 0.58), ("performance", 0.5), ("ultra_performance", 0.33)];
+
 pub const STYLES: &[&str] = &["photoreal", "toon", "lowpoly", "pixel", "sketch", "painterly"];
 /// Shader id of a style name (0 = photoreal, also for unknown names).
 pub fn style_id(name: &str) -> u32 {
@@ -746,6 +765,12 @@ impl Settings {
             let hint = suggest(key, keys.iter().map(|s| s.as_str())).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
             return Err(format!("unknown setting '{key}'{hint}. Call describe_settings for the list."));
         };
+        // render_scale by name: "quality", "performance", ...
+        if key == "render_scale"
+            && let Some(name) = value.as_str()
+            && let Some(&(_, x)) = RENDER_SCALE_PRESETS.iter().find(|(n, _)| *n == name) {
+                value = serde_json::json!(x);
+            }
         // accept "true"/"12" strings from the console and --set
         if let (Some(s), false) = (value.as_str(), cur.is_string()) {
             value = serde_json::from_str(s).map_err(|_| format!("{key} expects a {}, got \"{s}\"", if cur.is_boolean() { "boolean (true/false)" } else { "number" }))?;
