@@ -15,6 +15,10 @@ const BLOOM_MIPS: u32 = 6;
 
 struct Sized {
     hdr: wgpu::TextureView,
+    hdr_tex: wgpu::Texture,
+    /// The opaque scene copied before the glass pass (Renderer::render), which the glass reads behind itself.
+    scene: wgpu::TextureView,
+    scene_tex: wgpu::Texture,
     depth: wgpu::TextureView,
     vol: wgpu::TextureView,
     hist: [wgpu::TextureView; 2],
@@ -152,7 +156,28 @@ impl PostFx {
         w: u32,
         h: u32,
     ) -> Sized {
-        let hdr = view(device, "hdr", w, h, HDR);
+        let hdr_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr"),
+            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let hdr = hdr_tex.create_view(&Default::default());
+        let scene_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("scene behind the glass"),
+            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let scene = scene_tex.create_view(&Default::default());
         let depth = view(device, "depth", w, h, DEPTH);
         let vol = view(device, "vol", w.div_ceil(2), h.div_ceil(2), HDR);
         let hist = [view(device, "history 0", w, h, HDR), view(device, "history 1", w, h, HDR)];
@@ -184,7 +209,7 @@ impl PostFx {
         let bg_bloom_first = [0, 1].map(|p: usize| bg("bloom first", &hist[p], dummy, dummy, dummy_dist, dummy_depth));
         let bg_bloom_mip = bloom.iter().map(|m| bg("bloom mip", m, dummy, dummy, dummy_dist, dummy_depth)).collect();
         let bg_final = [0, 1].map(|p: usize| bg("final", &hist[p], &bloom[0], exposure, dummy_dist, &depth));
-        Sized { hdr, depth, vol, hist, gi, gid, bloom, bg_vol, bg_vol_apply, bg_taa, bg_gi, bg_bloom_first, bg_bloom_mip, bg_final }
+        Sized { hdr, hdr_tex, scene, scene_tex, depth, vol, hist, gi, gid, bloom, bg_vol, bg_vol_apply, bg_taa, bg_gi, bg_bloom_first, bg_bloom_mip, bg_final }
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, w: u32, h: u32) {
@@ -203,6 +228,18 @@ impl PostFx {
     /// Feedback pair (bounce light + AO, view distance) written on frames of the given parity.
     pub fn feedback(&self, parity: usize) -> (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView) {
         (&self.t.gi[parity], &self.t.gid[parity], &self.t.hist[parity])
+    }
+
+    /// The feedback of the given parity with this frame's opaque scene (copy_scene) in place of last frame's
+    /// picture: what the glass pass binds (entity.wgsl fs_glass reads it as fb_color).
+    pub fn glass_feedback(&self, parity: usize) -> (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView) {
+        (&self.t.gi[parity], &self.t.gid[parity], &self.t.scene)
+    }
+
+    /// Copy the scene drawn so far (the opaque pass) for the glass to see through.
+    pub fn copy_scene(&self, enc: &mut wgpu::CommandEncoder) {
+        let size = self.t.hdr_tex.size();
+        enc.copy_texture_to_texture(self.t.hdr_tex.as_image_copy(), self.t.scene_tex.as_image_copy(), size);
     }
 
     /// Views bound where no feedback is available (shadow and compute passes).

@@ -102,6 +102,36 @@ fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 {
     return -2.0 + rt_sun_ray(rel, n, dist, frag, RT_MASK_TERRAIN);
 }
 
+// What a mirror near the camera (a puddle, lit() scene_reflection) reflects where last frame's picture cannot
+// tell: the first thing along the reflected ray `d` from `o_rel` within `tmax`, roughly lit (a plain surface of the
+// kind hit, facing the ray, in the light probes' light or the sky's, and the sun's unless a second ray finds it in
+// shadow), a = 1; or a = 0 when the ray escapes and the sky shows.
+fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
+    if (G.rt.x < 0.5) { return vec4f(0.0); }
+    // (the ground and the entities, solid: no leaf cards to cut out, so no candidates to test. rt_closest, which
+    // tests the leaves, crashed lavapipe here in a fragment shader; the screen shows most trees anyway)
+    var rq: ray_query;
+    rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, 0.0, tmax, o_rel + G.rt_off.xyz, d));
+    while (rayQueryProceed(&rq)) {}
+    let hq = rayQueryGetCommittedIntersection(&rq);
+    if (hq.kind == RAY_QUERY_INTERSECTION_NONE) { return vec4f(0.0); }
+    let h = vec2f(hq.t, f32(hq.instance_custom_data >> 22u));
+    let hp = o_rel + d * h.x;
+    let n = -d;
+    let up = normalize(hp - G.planet.xyz);
+    // (plants dark green, the ground earth brown, entities, mostly walls, a light grey)
+    var alb = vec3f(0.30, 0.29, 0.27);
+    if (h.y < 0.5) { alb = vec3f(0.07, 0.10, 0.05); } else if (h.y < 1.5) { alb = vec3f(0.13, 0.12, 0.09); }
+    let g = gi_ambient(hp + n * 0.05, n);
+    var light = mix(sky_ambient(align_to_y(n, up)) * 0.6 * sky_day(up), g.rgb, g.w);
+    let L = G.sun_dir.xyz;
+    let lu = dot(up, L);
+    if (lu > 0.0 && !rt_occluded(hp + n * 0.05 + L * 0.05, L, 0.0, G.rt.w, RT_MASK_ALL)) {
+        light += G.sun_color.rgb * G.sun_dir.w * (0.45 * lu);
+    }
+    return vec4f(alb * light, 1.0);
+}
+
 // ---------------------------------------------------------------------------
 // Global illumination: light probes lit by ray tracing (gi_update in shaders/gi_update.wgsl, Renderer::render).
 // Three cascades of 32 x 16 x 32 probes around the camera (2.5 m, 10 m and 40 m apart; the grid's floor sits a

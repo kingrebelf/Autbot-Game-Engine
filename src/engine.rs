@@ -160,6 +160,9 @@ pub struct Engine {
     /// The rain now or lately: follows `rain` up at once and fades over some minutes after it stops (the air stays
     /// wet: the rainbow after a shower).
     pub rain_after: f32,
+    /// How wet open surfaces are and how full the puddles (weather.rs `Wetness`), following the rain; None until
+    /// the first frame, which starts soaked if it is already raining.
+    pub wetness: Option<crate::weather::Wetness>,
     /// The camera's place for the weather by place (`weather.rs`), from the last frame: (unit direction in the
     /// body frame, the sun's direction there, climate moisture, temperature, winter snow). None off the home planet.
     pub wx_place: Option<(Vec3, Vec3, f32, f32, f32)>,
@@ -340,6 +343,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            wetness: None,
             wx_place: None,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
             shadow_force: false,
@@ -749,6 +753,14 @@ impl Engine {
         self.frame_dt = dt;
         self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
+        self.wetness = Some(match self.wetness {
+            None => crate::weather::Wetness::soaked(self.settings.rain),
+            Some(w) => {
+                // (the sun dries: strong by day under a clear sky)
+                let day = ((self.tod() as f32 - 6.0) / 12.0 * std::f32::consts::PI).sin().max(0.0);
+                w.step(self.settings.rain, dt, day * (1.0 - self.settings.cloud_cover), self.settings.wind)
+            }
+        });
         if !self.ui.windowed {
             // without a window nobody else reads the actions: run press-once actions here
             let (pressed, _) = self.poll_actions();
@@ -1852,6 +1864,15 @@ impl Engine {
             weather: match wx_place {
                 Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
                 _ => [0.0; 4],
+            },
+            wet: {
+                let w = if s.wetness >= 0.0 {
+                    crate::weather::Wetness { surface: s.wetness, puddles: s.wetness }
+                } else {
+                    self.wetness.unwrap_or_default()
+                };
+                // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
+                [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
             },
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
@@ -3591,7 +3612,9 @@ impl Engine {
                               "day_length_s": self.cosmos.solar_day(b), "year_s": year, "year_fraction": if year > 0.0 { json!((t / year).rem_euclid(1.0)) } else { Value::Null }},
                     // (the weather where the camera is: by place, from its climate, unless set by hand)
                     "weather": {"by_place": self.settings.weather_regional && !self.settings.weather_auto, "cloud_cover": self.settings.cloud_cover, "rain": self.settings.rain, "snow": self.settings.snow,
-                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3)},
+                                "climate_moisture": self.wx_place.map(|w| w.2), "climate_temperature": self.wx_place.map(|w| w.3),
+                                // (how wet the surfaces are and how full the puddles, following the rain: weather.rs Wetness)
+                                "wetness": self.wetness.unwrap_or_default().surface, "puddles": self.wetness.unwrap_or_default().puddles},
                     "sun": {"name": star.map(|s| s.def.name.clone()), "elevation_deg": el, "azimuth_deg": az, "up": el > 0.0, "distance": sky.sun_distance,
                             "angular_diameter": star.map(|s| 2.0 * (s.def.radius / sky.sun_distance.max(1.0)).min(1.0).asin().to_degrees()),
                             "eclipse": sky.eclipse, "eclipsed_by": sky.eclipsed_by},

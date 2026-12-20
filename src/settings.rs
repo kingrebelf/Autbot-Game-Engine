@@ -55,6 +55,11 @@ pub struct Settings {
     pub snow_cover: f32,
     /// How much lightning a storm carries: 0 none, 1 natural, 2 holds one flash on (for photographs).
     pub lightning: f32,
+    /// How wet surfaces are: -1 follows the rain (they wet while it rains and dry slowly after, `Engine::wetness`),
+    /// 0..1 holds that wetness whatever the weather.
+    pub wetness: f32,
+    /// Puddles form in the low spots of flat ground, roads and paving while surfaces are wet.
+    pub puddles: bool,
     pub exposure: f32,
     pub saturation: f32,
     pub wind: f32,
@@ -106,6 +111,9 @@ pub struct Settings {
     pub texture_size: f32,
     /// Memory for models' textures (MB); textures that would not fit load at a smaller size.
     pub texture_budget: f32,
+    /// See-through glass with refraction (car windows, bus shelters, glTF BLEND materials) in a pass after the
+    /// opaque scene; off draws them as before (dark mirrors).
+    pub glass_refraction: bool,
     /// Re-render the second / third / fourth shadow cascade every n-th frame (1 = every frame).
     /// The first cascade is always current.
     pub shadow_update_near: u32,
@@ -175,6 +183,8 @@ impl Default for Settings {
             snow: 0.0,
             snow_cover: 0.0,
             lightning: 1.0,
+            wetness: -1.0,
+            puddles: true,
             exposure: 1.0,
             saturation: 1.05,
             wind: 1.0,
@@ -204,6 +214,7 @@ impl Default for Settings {
             gi_bounce: 2.0,
             texture_size: 4096.0,
             texture_budget: 2048.0,
+            glass_refraction: true,
             shadow_update_near: 2,
             shadow_update_mid: 2,
             shadow_update_far: 4,
@@ -469,6 +480,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("snow_cover", 0.0, 1.0, "", Scope::World, "How much snow lies: 0 none, 1 everything open to the sky is white. Thin cover whitens flat open ground first; steep and sheltered places stay bare longest."),
     info("lightning", 0.0, 2.0, "", Scope::World, "How much lightning heavy rain carries: 0 none, 1 natural (a strike every several seconds in a storm, with restrikes), 2 holds one flash on so a screenshot can catch it."),
     info("rain", 0.0, 1.0, "", Scope::World, "How hard it rains: 0 dry, 1 a downpour. Rain falls, open ground is wet and shiny and the air is thick. Use with cloud_cover near 1, or set both with the weather preset."),
+    info("wetness", -1.0, 1.0, "", Scope::World, "How wet surfaces are. -1 (default) follows the rain: open surfaces wet over a minute or two of rain (sooner in a downpour) and dry over a quarter of an hour or more after it stops, faster in sun and wind. Porous stone, brick and soil darken most; smooth surfaces get a glossy film of water. 0..1 holds that wetness whatever the weather (1 = soaked, with puddles)."),
+    info("puddles", 0.0, 1.0, "", Scope::World, "Puddles in the low spots of flat ground, roads, cobbles and paving while surfaces are wet (wetness above about a third): near-mirror water reflecting the sky and the scene (ray traced near the camera where the GPU can), with rings from raindrops while it rains."),
     info("exposure", 0.01, 20.0, "x", Scope::World, "Exposure multiplier before tone mapping."),
     info("saturation", 0.0, 3.0, "x", Scope::World, "Colour saturation. 1 is neutral."),
     info("wind", 0.0, 10.0, "x", Scope::World, "Wind strength: vegetation sway and gusts, the sea's chop and whitecaps, the height of the swell and of the surf."),
@@ -497,6 +510,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gi_bounce", 0.0, 4.0, "x", Scope::World, "How strong the light bounced by the global illumination is: 1 is the light the rays bring back, which leaves the shade of dense woods very dark because it misses some of the light that scatters about inside the crowns; the default 2 brings that back."),
     info("texture_size", 256.0, 8192.0, "px", Scope::Quality, "Largest side of the textures of models and vehicles (base colour, normal, roughness, metal, occlusion, emissive maps), drawn per pixel with mip maps on GPUs with texture arrays. Up to 8192 (8K). Textures stream in after a model loads; until then its baked vertex colours stand in. Changing it reloads them. The presets set it (low 1K, medium 2K, high 4K, ultra and extreme 8K)."),
     info("texture_budget", 64.0, 32768.0, "MB", Scope::Quality, "GPU memory for the textures of models and vehicles. A texture that would not fit is loaded at half the size, and again, until it does. The presets set it (512 MB to 6 GB)."),
+    info("glass_refraction", 0.0, 1.0, "", Scope::Quality, "See-through glass: car windows (showing the car's interior and the world behind), bus shelters, lantern glass and glTF materials with alphaMode BLEND are drawn in a pass after the opaque scene, bending what lies behind them by refraction, tinted by the glass's thickness and mirroring the sky by Fresnel. Building windows keep their rooms. Off draws that glass as dark mirrors as before."),
     info("sun_angle", 0.0, 10.0, "deg", Scope::World, "Angular diameter of the sun as seen from the ground, 0.53 for the real Sun. Wider gives softer ray-traced shadows; 0 gives hard ones."),
     info("shadow_update_near", 1.0, 16.0, "frames", Scope::Quality, "Re-render the second shadow cascade every n-th frame."),
     info("shadow_update_mid", 1.0, 16.0, "frames", Scope::Quality, "Re-render the third shadow cascade every n-th frame."),

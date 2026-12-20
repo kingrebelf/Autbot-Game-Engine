@@ -60,6 +60,9 @@ struct Globals {
     // global illumination (rt.wgsl gi_ambient): x 1 = on, y how strong the bounced light is (1 = as traced), z the
     // finest probe spacing (m), w the first probe gi_update refreshes this frame
     gi: vec4f,
+    // wet weather (weather.rs Wetness): x how wet open surfaces are 0..1, y how full the puddles are (0: puddles
+    // off), z the rain falling now, w 1 = clear glass is drawn in the glass pass (entity.wgsl fs_glass), not here
+    wet: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)

@@ -29,6 +29,7 @@ pub const MAX_MATERIALS: usize = 4096;
 pub const F_BASE_FROM_VERTEX: u32 = 1; // the base colour is the vertex colour (painted car bodies)
 pub const F_NORMAL_DX: u32 = 2; // normal map with green pointing down (DirectX, BeamNG)
 pub const F_ROUGH_RED: u32 = 4; // the roughness map is one channel in red (BeamNG), not glTF's green
+pub const F_BLEND: u32 = 8; // glTF alphaMode BLEND: see-through by its alpha, drawn in the glass pass (entity.wgsl fs_glass)
 
 /// One material as the shader reads it (pbr.wgsl PbrMat).
 #[repr(C)]
@@ -169,7 +170,8 @@ impl Lib {
     /// Register a material (deduplicated by `key`); its index for the vertex flags, or None when the table is
     /// full or the GPU cannot draw textures.
     pub fn material(&mut self, key: &str, m: GpuMaterial) -> Option<u32> {
-        if !supported() || !m.has_textures() {
+        // (a see-through material is registered without textures too: the glass pass needs to know it)
+        if !supported() || !m.has_textures() && m.tex2[1] & F_BLEND == 0 {
             return None;
         }
         if let Some(&i) = self.mat_keys.get(key) {
@@ -574,6 +576,90 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(lib().ready.iter().any(|r| r.id == m.tex[0] && r.mips.len() == 2));
+    }
+
+    /// The glass pass and the puddles: the entity module validates in every build (stub or textured materials,
+    /// with or without ray tracing), with the glass pass's entry points and the traced puddle reflection in place.
+    #[test]
+    fn glass_and_puddle_shaders_validate() {
+        use wgpu::naga;
+        let pre = format!("{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"));
+        let ent = include_str!("../shaders/entity.wgsl");
+        let plain = format!("{pre}\n{ent}");
+        let pbr = format!("{pre}\n{}", pbr_source(ent));
+        for (name, full) in [
+            ("plain", plain.clone()),
+            ("pbr", with_enable(pbr.clone())),
+            ("rt", crate::raytrace::rt_source(&plain)),
+            ("pbr+rt", with_enable(crate::raytrace::rt_source(&pbr))),
+        ] {
+            let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+            for ep in ["vs", "vs_glass", "fs", "fs_glass", "fs_shadow"] {
+                assert!(module.entry_points.iter().any(|e| e.name == ep), "{name}: no entry point {ep}");
+            }
+            // the traced reflection replaces the stub where the GPU ray traces; the blend lookup where it has textures
+            assert_eq!(full.contains("RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY"), name.contains("rt"), "{name}: rt_reflect");
+            assert_eq!(full.contains("pbr_mats[mi].tex2.y & 8u"), name.contains("pbr"), "{name}: pbr_blend");
+        }
+        // the shader's blend bit is pbr.rs's
+        assert_eq!(F_BLEND, 8);
+    }
+
+    /// Which vertices are see-through glass: car glass, the kit's glass without a room, BLEND materials.
+    #[test]
+    fn clear_glass_vertices() {
+        let mut mats = vec![GpuMaterial::default(); 300];
+        mats[290].tex2[1] = F_BLEND;
+        let (l, lod) = split_index(290);
+        let pbr = |layer: u32, lod: u32| M_PBR | lod << 16 | layer << 20;
+        use crate::renderer::clear_glass_vertex as cg;
+        assert!(cg(60, &mats));
+        assert!(cg(41 | 255 << 20, &mats));
+        assert!(!cg(41 | 12 << 20, &mats), "a window with a room behind it");
+        assert!(cg(pbr(l, lod), &mats));
+        assert!(!cg(pbr(5, 0), &mats));
+        assert!(!cg(43, &mats));
+    }
+
+    /// A glTF material with alphaMode BLEND and no texture is still registered, marked see-through, with its alpha.
+    #[test]
+    fn gltf_blend_is_marked() {
+        set_supported(true);
+        let dir = std::env::temp_dir().join(format!("pbr_blend_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut buf: Vec<u8> = vec![];
+        for p in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for c in p {
+                buf.extend(c.to_le_bytes());
+            }
+        }
+        for i in [0u16, 1, 2] {
+            buf.extend(i.to_le_bytes());
+        }
+        std::fs::write(dir.join("b.bin"), &buf).unwrap();
+        let gltf = format!(
+            r#"{{"asset":{{"version":"2.0"}},"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],
+            "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1,"material":0}}]}}],
+            "materials":[{{"alphaMode":"BLEND","pbrMetallicRoughness":{{"baseColorFactor":[0.8,0.9,1.0,0.25],"roughnessFactor":0.05}}}}],
+            "buffers":[{{"byteLength":{},"uri":"b.bin"}}],
+            "bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":6}}],
+            "accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},
+              {{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}}]}}"#,
+            buf.len()
+        );
+        let path = dir.join("b.gltf");
+        std::fs::write(&path, gltf).unwrap();
+        let mesh = crate::scene::load_gltf(path.to_str().unwrap()).unwrap();
+        let v = mesh.vertices[0];
+        assert_eq!(v.flags & 255, M_PBR, "a BLEND material is registered without textures");
+        let mi = ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8);
+        let m = lib().materials()[mi as usize];
+        assert_eq!(m.tex2[1] & F_BLEND, F_BLEND);
+        assert!((m.base[3] - 0.25).abs() < 1e-6);
+        assert!(crate::renderer::clear_glass_vertex(v.flags, lib().materials()));
     }
 
     #[test]
