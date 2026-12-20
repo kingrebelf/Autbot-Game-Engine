@@ -135,6 +135,9 @@ A game sets its own body, a glTF/glb model with animation clips, with `set_playe
   `state` (index of the action in the slot list) and `rate` (stretches the fastest clip above its speed) every frame;
   `anim_graph_state {id}` on the body shows them. Other models (no idle, or a single clip) play clips by name as above.
 - The body has `foot_ik` on, so its feet meet slopes and props ([IK.md](IK.md)).
+- The body, the mannequin too, uses things in the world with the `{interact}` button (E, or the west face button):
+  doors, seats, vehicles, pickups and people; it steps over and vaults low obstacles
+  ([INTERACTIONS.md](INTERACTIONS.md)). Long falls and fast cars knock it down as a rag doll ([RAGDOLL.md](RAGDOLL.md)).
 - `yaw_offset` (degrees) turns a model that does not face +Z; `offset` (metres) raises or lowers it so its feet
   meet the ground; `color` tints it.
 - `model: "mannequin"` goes back to the built-in body.
@@ -182,6 +185,5 @@ from `LocoState` (`graph_params`); for models whose clips do not allow a graph i
 
 - Ledges of entities (crates, building parts) cannot be stood on: entity colliders push the walker sideways only,
   as in first person.
-- No vehicle entry or exit animation (the character appears beside the driver's door).
-- No IK foot planting on slopes, no root motion: those come with the animation work.
+- In first person `V` still seats the player at once; the walk to the door and the climb in are third person only.
 - The camera's collision does not see vehicles.

@@ -85,6 +85,8 @@ mod gameplay;
 mod gameplay_api;
 mod rigid;
 mod anim;
+mod ragdoll;
+mod interact;
 mod skin;
 mod animgraph;
 mod ik;
