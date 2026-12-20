@@ -91,7 +91,7 @@ All are listed with their ranges by `describe_settings`, and travel with scenes 
 | `cam_distance` | 3.4 m | head to camera |
 | `cam_height` | 0.95 | orbit point height, fraction of the eye height |
 | `cam_shoulder` | 0.55 m | side offset |
-| `cam_aim_distance` / `cam_aim_shoulder` / `cam_aim_fov` | 1.5 m / 0.7 m / 50° | while aiming |
+| `cam_aim_distance` / `cam_aim_shoulder` / `cam_aim_fov` | 1.9 m / 0.75 m / 50° | while aiming |
 | `cam_sprint_fov` | 6° | extra view at full sprint |
 | `cam_smoothing` | 0.12 s | settling time; 0 = rigid |
 | `cam_pitch_min` / `cam_pitch_max` | -70° / 60° | look limits |

@@ -47,12 +47,6 @@ pub struct LocoState {
     pub landed: Option<f32>,
 }
 
-impl Default for Stance {
-    fn default() -> Self {
-        Stance::Stand
-    }
-}
-
 /// The character: body, facing, camera rig and state.
 pub struct Character {
     /// unit vector along the ground (body frame) the body faces

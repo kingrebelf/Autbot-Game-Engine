@@ -9,9 +9,10 @@
 use glam::DVec3;
 
 /// Standing or crouched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stance {
+    #[default]
     Stand,
     Crouch,
 }

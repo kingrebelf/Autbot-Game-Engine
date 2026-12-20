@@ -101,8 +101,8 @@ Saved in scenes, so a game decides its camera and how its player moves. Details 
 | `cam_distance` | 3.4 m | 0.5 to 20 | Third person: head to camera (the mouse wheel changes it). |
 | `cam_height` | 0.95 | 0.2 to 1.6 | Third person: height of the orbit point, as a fraction of the eye height. |
 | `cam_shoulder` | 0.55 m | 0 to 3 | Third person: side offset over the shoulder. |
-| `cam_aim_distance` | 1.5 m | 0.3 to 10 | Third person: camera distance while aiming. |
-| `cam_aim_shoulder` | 0.7 m | 0 to 3 | Third person: side offset while aiming. |
+| `cam_aim_distance` | 1.9 m | 0.3 to 10 | Third person: camera distance while aiming. |
+| `cam_aim_shoulder` | 0.75 m | 0 to 3 | Third person: side offset while aiming. |
 | `cam_aim_fov` | 50° | 10 to 120 | Third person: field of view while aiming. |
 | `cam_sprint_fov` | 6° | 0 to 30 | Third person: extra field of view at full sprint. |
 | `cam_smoothing` | 0.12 s | 0 to 1 | Third person: how long the camera takes to settle. 0 = rigid. |

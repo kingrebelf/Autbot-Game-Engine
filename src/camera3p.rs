@@ -71,7 +71,7 @@ pub struct Params {
 
 impl Default for Params {
     fn default() -> Self {
-        Params { distance: 3.4, height: 0.95, shoulder: 0.55, aim_distance: 1.5, aim_shoulder: 0.7, fov: 70.0, aim_fov: 50.0, sprint_fov: 6.0, smooth: 0.12, collision: true, radius: 0.22 }
+        Params { distance: 3.4, height: 0.95, shoulder: 0.55, aim_distance: 1.9, aim_shoulder: 0.75, fov: 70.0, aim_fov: 50.0, sprint_fov: 6.0, smooth: 0.12, collision: true, radius: 0.22 }
     }
 }
 

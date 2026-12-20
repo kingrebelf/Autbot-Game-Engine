@@ -1044,7 +1044,7 @@ mod tests {
     #[test]
     fn third_person_motor_walks_jumps_and_lands() {
         let body = terra();
-        let (dir, ex) = level_place(&body);
+        let (dir, ex) = level_place(body);
         let e = env();
         let mut p = with_motor(player_at(dir, body.height_dir(dir, &[]) as f64 + 0.02));
         p.heading = ex;
@@ -1086,7 +1086,7 @@ mod tests {
     #[test]
     fn third_person_steps_up_low_ledges() {
         let body = terra();
-        let (dir, ex) = level_place(&body);
+        let (dir, ex) = level_place(body);
         let up = dir;
         let ez = ex.cross(up);
         let h0 = body.height_dir(dir, &[]) as f64;

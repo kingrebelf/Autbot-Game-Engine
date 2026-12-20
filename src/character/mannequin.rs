@@ -107,7 +107,8 @@ const SKIN: [f32; 3] = [0.82, 0.62, 0.48];
 const SHOES: [f32; 3] = [0.08, 0.07, 0.07];
 
 /// (bone, shape, centre in the bone's space, size, colour)
-const PIECES: &[(Bone, Shape, [f32; 3], [f32; 3], [f32; 3])] = &[
+type Piece = (Bone, Shape, [f32; 3], [f32; 3], [f32; 3]);
+const PIECES: &[Piece] = &[
     (Bone::Pelvis, Shape::Box, [0.0, 0.0, 0.0], [0.34, 0.18, 0.2], TROUSERS),
     (Bone::Spine, Shape::Capsule, [0.0, 0.12, 0.0], [0.3, 0.3, 0.2], SHIRT),
     (Bone::Chest, Shape::Box, [0.0, 0.15, 0.0], [0.4, 0.32, 0.23], SHIRT),
