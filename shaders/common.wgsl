@@ -75,6 +75,13 @@ struct Globals {
     // shading models of characters and props (lighting.wgsl lit): x 1 = skin scatters light (skin_sss), y 1 = hair
     // has its strand highlights (hair_shading), z 1 = clear coat and sheen layers (material_layers), w unused
     shade: vec4f,
+    // shadows of local lights (lighting.wgsl local_lights, src/local_shadows.rs): x 0 off, 1 ray traced, 2 shadow
+    // maps; y how many shadow-casting lights a pixel shadows (the brightest there); z lights with maps; w unused
+    lshadow: vec4f,
+    // ray-traced reflections (rt.wgsl rt_reflection, lit, water.wgsl): x 1 = on (rt_reflections), y the roughness
+    // above which surfaces keep the sky alone (rt_reflection_roughness), z how far from the camera surfaces trace
+    // them (m, rt_reflection_distance), w 1 = the plants show in them (rt_reflection_plants)
+    rtr: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)
