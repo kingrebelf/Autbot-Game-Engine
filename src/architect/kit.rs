@@ -1743,8 +1743,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             let (oa, ob) = (s.offsets[j], s.offsets[j + 1]);
             let mid = (oa + ob) * 0.5;
             let p = [Vec3::from(ra[j]) - origin, Vec3::from(ra[j + 1]) - origin, Vec3::from(rb[j + 1]) - origin, Vec3::from(rb[j]) - origin];
-            // a verge steeper than 1:1 is a retaining wall holding the road up (agent.rs grades banks at 1:2 and
-            // builds a wall where the ground falls away too steeply for one)
+            // a verge steeper than 1:1 is a retaining wall holding the road up
             let steep = |a: Vec3, b: Vec3| (a.y - b.y).abs() > Vec2::new(a.x - b.x, a.z - b.z).length().max(0.01);
             let m = if mid.abs() > hw {
                 if steep(p[0], p[1]) || steep(p[3], p[2]) { wall } else { verge }

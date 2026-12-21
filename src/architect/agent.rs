@@ -67,7 +67,7 @@ struct Stored {
     plan: SettlementPlan,
     params: Value,
     entities: Vec<u32>,
-    /// terrain edits (vegetation clearings) made when it was built
+    /// terrain edits (road beds and vegetation clearings) made when it was built
     stamps: Vec<crate::engine::StampDef>,
     /// trees removed along roads and on outlying sites
     trees: Vec<crate::destruction::ChangeKey>,
@@ -257,9 +257,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let (mut stamps, mut trees) = (vec![], vec![]);
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let budget = p.get("max_entities").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(ENTITY_LIMIT);
-        if p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true) {
-            (stamps, trees) = clear_ground(e, &plan);
-        }
+        (stamps, trees) = prepare_ground(e, &plan, p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true))?;
         let planes = p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false);
         let (built, skipped) = build_settlement(e, &plan, &name, budget, planes);
         ids = built;
@@ -364,8 +362,18 @@ fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     let n = remove_ids(e, &st.entities);
     e.gc_generated_meshes();
     let before = e.stamps.len();
-    let same = |a: &crate::engine::StampDef, b: &crate::engine::StampDef| a.x == b.x && a.z == b.z && a.radius == b.radius && a.kind == b.kind && a.body == b.body;
-    e.stamps.retain(|s| !st.stamps.iter().any(|m| same(s, m)));
+    // Identical edits can belong to separate plans. Remove only this
+    // plan's multiplicity and avoid scanning all edits once per segment.
+    let key = |s: &crate::engine::StampDef| (s.body.clone(), [s.x, s.z, s.radius, s.height, s.kind, s.falloff].map(f32::to_bits), s.road_end.map(|p| p.map(f32::to_bits)));
+    let mut remove = std::collections::HashMap::new();
+    for s in &st.stamps { *remove.entry(key(s)).or_insert(0usize) += 1; }
+    e.stamps.retain(|s| {
+        if let Some(n) = remove.get_mut(&key(s)) && *n > 0 {
+            *n -= 1;
+            return false;
+        }
+        true
+    });
     let c = before - e.stamps.len();
     if c > 0 {
         e.compile_stamps();
@@ -384,11 +392,27 @@ const FIELD_STAMPS: usize = 10;
 
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
 /// groups of fields, and trees taken out along roads and on outlying sites.
-fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>) {
+fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Result<(Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>), String> {
+    let mut edits = road_edits(&plan.roads, &body_name(e), &EngineGround(e));
+    if edits.len() + e.stamps.len() > Engine::MAX_TERRAIN_EDITS {
+        return Err(format!("grading needs {} terrain edits, only {} available", edits.len(), Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len())));
+    }
+    let mut circles = vec![];
+    if clear_veg {
+        let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE);
+        circles = clearings(e, plan, &mut edits, room);
+    }
+    if !edits.is_empty() {
+        e.stamps.extend(edits.iter().cloned());
+        e.compile_stamps();
+    }
+    let trees = if circles.is_empty() { vec![] } else { crate::destruction::remove_trees_near(e, &circles, "construction") };
+    Ok((edits, trees))
+}
+
+fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::StampDef>, mut room: usize) -> Vec<(f32,f32,f32)> {
     use crate::engine::StampDef;
     let body = body_name(e);
-    let mut room = crate::engine::Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len() + STAMP_RESERVE);
-    let mut stamps: Vec<StampDef> = vec![];
     let mut circles: Vec<(f32, f32, f32)> = vec![];
     let centre = Vec2::from(plan.centre);
     let half_diag = |s: [f32; 2]| 0.5 * (s[0] * s[0] + s[1] * s[1]).sqrt();
@@ -448,7 +472,6 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
             field_room -= 1;
             stamps.push(StampDef { road_end: None, x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
             clear.push((c, r + 3.0));
-            room -= 1;
         } else {
             circles.push((c.x, c.y, r + 2.0));
         }
@@ -478,12 +501,7 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
             acc += len;
         }
     }
-    if !stamps.is_empty() {
-        e.stamps.extend(stamps.iter().cloned());
-        e.compile_stamps();
-    }
-    let trees = crate::destruction::remove_trees_near(e, &circles, "construction");
-    (stamps, trees)
+    circles
 }
 
 /// Read a stored settlement plan (the road network builds from its roads and car parks).
@@ -618,9 +636,8 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
     let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era, interior: String::new(), shell: false };
-    let beds = road_beds(pt.e, &plan.roads);
-    for (k, r) in plan.roads.iter().enumerate() {
-        draw_road(&mut pt, r, &beds, k);
+    for r in &plan.roads {
+        draw_road(&mut pt, r);
     }
     // squares: paving draped on the ground
     for s in &plan.squares {
@@ -1132,394 +1149,190 @@ fn roof(pt: &mut Painter, what: &str, data: &Value, c: Vec2, yaw: f32, w: f32, d
     }
 }
 
-/// A road as draped ribbons that follow the ground (no more boxes sinking into hillsides), cut into
-/// pieces of about 160 m. Bridges keep the planned deck level.
-/// Where one end of a road meets another road: on its surface (a junction), or end to end with it
-/// (a street drawn in two pieces).
-struct Join {
-    other: usize,
-    at_end: bool,
-    cont: bool,
-    /// how far back from the end the road comes to the other's level: 12 m, longer where the two beds stand
-    /// far apart in height, so the ramp averages 1 in 12 (1 in 8 at its steepest; see `road_beds`)
-    len: f32,
-}
-
-/// The drawn bed of a road, worked out for every road before any is drawn, so that a street meeting
-/// another can come down (or up) to that road's own surface at the junction.
+/// Rows use the plan stations, including the short final stretch and bends.
+/// The crown fades away on the approach to a shared level junction.
 struct Bed {
     xz: Vec<Vec2>,
-    /// the stretch that is drawn: a side street stops just inside the carriageway it joins
-    sa: f32,
-    sb: f32,
-    n: usize,
-    hw: f32,
-    width: f32,
-    sidewalk: f32,
-    el: Vec<f32>,
-    er: Vec<f32>,
-    lift: Vec<f32>,
-    /// planned surface every SAMPLE_M (bridges)
-    planned: Vec<f32>,
+    dist: Vec<f32>,
+    crown: Vec<f32>,
     bridges: Vec<(f32, f32)>,
-    spans: Vec<(f32, f32, f32, f32)>,
-    joins: Vec<Join>,
-    /// (s, side, carriageway half width) where another road comes in: the kerb is dropped across its mouth
-    mouths: Vec<(f32, f32, f32)>,
-}
-
-fn drawn_sidewalk(r: &super::roads::Road) -> f32 {
-    if r.sidewalk_m > 0.2 && r.width_m > 2.0 * r.sidewalk_m + 2.5 { r.sidewalk_m } else { 0.0 }
 }
 
 impl Bed {
-    fn new(e: &Engine, r: &super::roads::Road, sa: f32, sb: f32) -> Bed {
+    fn new(r: &super::roads::Road) -> Self {
         let xz = r.xz();
-        let len = (sb - sa).max(0.1);
-        let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
-        let n = (len / step).ceil().max(1.0) as usize;
-        let hw = r.width_m * 0.5;
-        // The road bed: real roads are smooth and are cut or filled to it, so the surface is level across, never
-        // below the highest ground under the carriageway (the drawn terrain is only an approximation of the true
-        // ground, so a surface that hugs every bump would be swallowed by it in places), and evened out along
-        // the road. Banks (the verges) run down from its edges to below the grass.
-        // Each row of the bed is a plane across the road through its two edges (so a street on a hillside falls
-        // across with the land instead of standing on a wall), the edges evened out along the road, the cross
-        // fall held to 8%, then lifted wherever the ground pokes above it.
-        let sample = |i: usize, ds: f32, o: f32| -> f32 {
-            let s = (sa + (i as f32 + ds) * len / n as f32).clamp(sa, sb);
-            let (p, tan) = geom::poly_at(&xz, s);
-            let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
-            let q = p + side * o;
-            e.ground(q.x, q.y)
-        };
-        let edge = |o: f32| -> Vec<f32> { (0..=n).map(|i| [-0.5f32, 0.0, 0.5].iter().map(|&ds| sample(i, ds, o)).sum::<f32>() / 3.0).collect() };
-        let smooth = |v: &[f32]| -> Vec<f32> {
-            (0..=n)
-                .map(|i| {
-                    let (a, b) = (i.saturating_sub(4), (i + 4).min(n));
-                    v[a..=b].iter().sum::<f32>() / (b - a + 1) as f32
-                })
-                .collect()
-        };
-        let (mut el, mut er) = (smooth(&edge(-hw)), smooth(&edge(hw)));
-        let max_fall = 0.08 * r.width_m;
-        for i in 0..=n {
-            let (m, d) = ((el[i] + er[i]) * 0.5, (er[i] - el[i]).clamp(-max_fall, max_fall));
-            el[i] = m - d * 0.5;
-            er[i] = m + d * 0.5;
+        let dist = super::grading::stations(&xz);
+        let mut crown: Vec<f32> = r.junction.iter().map(|&flat| if flat { 0.0 } else { 1.0 }).collect();
+        for i in 1..dist.len() {
+            crown[i] = crown[i].min(crown[i - 1] + (dist[i] - dist[i - 1]) / 12.0);
         }
-        let plane = |i: usize, o: f32| el[i] + (er[i] - el[i]) * ((o + hw) / r.width_m.max(0.1));
-        let lift: Vec<f32> = (0..=n)
-            .map(|i| {
-                let mut m = 0.0f32;
-                for ds in [-0.5f32, 0.0, 0.5] {
-                    for k in 0..=4 {
-                        let o = -hw + r.width_m * k as f32 / 4.0;
-                        m = m.max(sample(i, ds, o) - plane(i, o));
-                    }
-                }
-                m
-            })
-            .collect();
-        let lift: Vec<f32> = smooth(&lift).iter().zip(&lift).map(|(a, b)| a.max(*b)).collect();
-        let mut bed = Bed {
-            xz,
-            sa,
-            sb,
-            n,
-            hw,
-            width: r.width_m,
-            sidewalk: drawn_sidewalk(r),
-            el,
-            er,
-            lift,
-            planned: r.points.iter().map(|p| p[1]).collect(),
-            bridges: r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect(),
-            spans: vec![],
-            joins: vec![],
-            mouths: vec![],
-        };
-        // Bridge decks meet the banks: each end is at least as high as the road bed on the bank, the deck
-        // falls no steeper than 6% from there, and the road climbs onto a deck that stands above the bank
-        // on a ramp of the same grade.
-        bed.spans = bed.bridges.iter().map(|&(a, b)| (a, b, bed.bed(bed.row_of(a), 0.0), bed.bed(bed.row_of(b), 0.0))).collect();
-        bed
+        for i in (1..dist.len()).rev() {
+            crown[i - 1] = crown[i - 1].min(crown[i] + (dist[i] - dist[i - 1]) / 12.0);
+        }
+        let bridges = r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect();
+        Self { xz, dist, crown, bridges }
     }
-    fn s_of(&self, i: usize) -> f32 {
-        self.sa + (self.sb - self.sa) * i as f32 / self.n as f32
-    }
-    fn row_of(&self, s: f32) -> usize {
-        (((s - self.sa) / (self.sb - self.sa).max(0.1)) * self.n as f32).round().clamp(0.0, self.n as f32) as usize
-    }
-    fn planned(&self, s: f32) -> f32 {
-        let p = &self.planned;
-        let i = ((s / super::roads::SAMPLE_M).floor().max(0.0) as usize).min(p.len() - 1);
-        let j = (i + 1).min(p.len() - 1);
-        let f = (s / super::roads::SAMPLE_M - i as f32).clamp(0.0, 1.0);
-        p[i] * (1.0 - f) + p[j] * f
-    }
-    fn bed(&self, i: usize, o: f32) -> f32 {
-        let o = o.clamp(-self.hw, self.hw);
-        self.el[i] + (self.er[i] - self.el[i]) * ((o + self.hw) / self.width.max(0.1)) + self.lift[i]
-    }
+
     fn on_bridge(&self, s: f32) -> bool {
         self.bridges.iter().any(|&(a, b)| s >= a && s <= b)
     }
-    fn deck_at(&self, s: f32) -> f32 {
-        let mut d = self.planned(s);
-        for &(a, b, ba, bb) in &self.spans {
-            if s >= a && s <= b {
-                d = d.max(ba - RAMP_G * (s - a)).max(bb - RAMP_G * (b - s));
-            }
-        }
-        d
+
+    fn side(&self, i: usize) -> Vec2 {
+        let tan = (self.xz[(i + 1).min(self.xz.len() - 1)] - self.xz[i.saturating_sub(1)]).normalize_or(Vec2::X);
+        Vec2::new(-tan.y, tan.x)
     }
-    fn approach(&self, s: f32) -> f32 {
-        let mut m = f32::MIN;
-        for &(a, b, _, _) in &self.spans {
-            if s < a {
-                m = m.max(self.deck_at(a) - RAMP_G * (a - s));
-            } else if s > b {
-                m = m.max(self.deck_at(b) - RAMP_G * (s - b));
-            }
-        }
-        m
-    }
-    /// Top of the carriageway in row i at offset o.
-    fn top(&self, i: usize, o: f32) -> f32 {
-        let s = self.s_of(i);
-        if self.on_bridge(s) { self.deck_at(s) + 0.12 } else { (self.bed(i, o) + 0.06).max(self.approach(s) + 0.12) }
-    }
-    /// Top of the carriageway nearest a point (at the road's edge for a point beside it).
-    fn top_at(&self, q: Vec2) -> f32 {
-        let (_, s) = geom::dist_point_poly(q, &self.xz);
-        let (p, t) = geom::poly_at(&self.xz, s);
-        let o = (q - p).dot(Vec2::new(-t.y, t.x)).clamp(-self.hw, self.hw);
-        self.top(self.row_of(s), o)
+
+    fn top(&self, r: &super::roads::Road, i: usize, o: f32) -> f32 {
+        r.points[i][1] - 0.02 * self.crown[i] * o.abs()
     }
 }
 
-const RAMP_G: f32 = 0.06;
+// Leave pavement thickness and a shoulder beyond the mesh so nearby
+// terrain triangles can interpolate across the edge without clipping it.
+const PAVEMENT: f32 = 0.12;
+const SHOULDER: f32 = 2.5;
 
-/// Run per rise of a road's embankment (1:2, a bank that grass and a mower can hold).
-const BANK_RUN: f32 = 2.0;
-/// Widest an embankment gets before the road is held up by a retaining wall instead.
-const BANK_MAX_M: f32 = 12.0;
-/// How far out the foot of a retaining wall stands from the road edge (kit::road draws a verge this steep as a wall).
-pub(crate) const WALL_FOOT_M: f32 = 0.35;
-
-/// How far out from the road edge `e` (going `dir`) the embankment under a road whose edge is at height `top`
-/// meets the ground (0.3 m below it, so it is not lost under the drawn terrain), at most 1 in `BANK_RUN`; at least
-/// `min`. Where no such bank fits within `BANK_MAX_M` the answer is `WALL_FOOT_M`: a retaining wall.
-fn bank_reach(ground: &dyn Fn(f32, f32) -> f32, e: Vec2, dir: Vec2, top: f32, min: f32) -> f32 {
-    let drop_at = |d: f32| {
-        let q = e + dir * d;
-        top - (ground(q.x, q.y) - 0.3)
-    };
-    // first guess from the fill at the edge, then out a metre at a time (the ground may fall away further)
-    let mut d = min.max(drop_at(0.0) * BANK_RUN).min(BANK_MAX_M);
-    loop {
-        if drop_at(d) <= d / BANK_RUN {
-            return d;
-        }
-        if d >= BANK_MAX_M {
-            return WALL_FOOT_M.min(min);
-        }
-        d = (d + 1.0).min(BANK_MAX_M);
-    }
-}
-
-/// Beds for all the roads of a plan, with their junctions: a road whose end lies on another road's
-/// surface stops half a metre inside that road's carriageway and its surface meets that road's; the
-/// other road's kerb is dropped across the mouth. Two roads that end at the same point meet level.
-fn road_beds(e: &Engine, roads: &[super::roads::Road]) -> Vec<Bed> {
-    let xzs: Vec<Vec<Vec2>> = roads.iter().map(|r| r.xz()).collect();
-    let lens: Vec<f32> = xzs.iter().map(|p| geom::poly_len(p)).collect();
-    let mut cuts = vec![];
-    let mut mouths: Vec<Vec<(f32, f32, f32)>> = vec![vec![]; roads.len()];
-    for (k, r) in roads.iter().enumerate() {
-        let (xz, len) = (&xzs[k], lens[k]);
-        let (mut sa, mut sb) = (0.0, len);
-        let mut joins = vec![];
-        if xz.len() >= 2 && len >= 1.0 {
-            for at_end in [false, true] {
-                let e_pt = if at_end { xz[xz.len() - 1] } else { xz[0] };
-                let mut best: Option<(usize, f32, f32)> = None;
-                for (o, ro) in roads.iter().enumerate() {
-                    if o == k || xzs[o].len() < 2 {
-                        continue;
-                    }
-                    let (d, so) = geom::dist_point_poly(e_pt, &xzs[o]);
-                    if d < ro.width_m * 0.5 && best.map(|b| d < b.1).unwrap_or(true) {
-                        best = Some((o, d, so));
-                    }
+fn road_edits(roads: &[super::roads::Road], body: &str, ground: &dyn Ground) -> Vec<crate::engine::StampDef> {
+    let mut edits = vec![];
+    for r in roads {
+        let bed = Bed::new(r);
+        let mut i = 0;
+        while i + 1 < r.points.len() {
+            if bed.on_bridge((bed.dist[i] + bed.dist[i + 1]) * 0.5) || bed.on_bridge(bed.dist[i]) || bed.on_bridge(bed.dist[i + 1]) {
+                i += 1;
+                continue;
+            }
+            // Coalesce short straight runs where the chord stays within
+            // 2 cm vertically and 10 cm horizontally of every station.
+            let mut j = i + 1;
+            while j + 1 < r.points.len() && j - i < 4 && !bed.on_bridge(bed.dist[j + 1]) {
+                let end = j + 1;
+                if !(i + 1..end).all(|k| {
+                    let (d, t) = geom::dist_point_seg(bed.xz[k], bed.xz[i], bed.xz[end]);
+                    d < 0.1 && (r.points[i][1] + t * (r.points[end][1] - r.points[i][1]) - r.points[k][1]).abs() < 0.02
+                }) {
+                    break;
                 }
-                let Some((o, _, so)) = best else { continue };
-                let ox = &xzs[o];
-                let cont = (ox[0].distance(e_pt) < 1.5 || ox[ox.len() - 1].distance(e_pt) < 1.5) && (so < 1.5 || so > lens[o] - 1.5);
-                if !cont {
-                    let ro = &roads[o];
-                    let lim = (ro.width_m * 0.5 - drawn_sidewalk(ro) - 0.5).max(0.4);
-                    let mut t = 0.0;
-                    while t < len * 0.4 {
-                        let (p, _) = geom::poly_at(xz, if at_end { len - t } else { t });
-                        if geom::dist_point_poly(p, ox).0 >= lim {
-                            break;
-                        }
-                        t += 0.25;
-                    }
-                    if at_end {
-                        sb = len - t;
-                    } else {
-                        sa = t;
-                    }
-                    let (q, _) = geom::poly_at(xz, if at_end { (len - 6.0).max(0.0) } else { 6.0f32.min(len) });
-                    let (p, tan) = geom::poly_at(ox, so);
-                    let side = (q - p).dot(Vec2::new(-tan.y, tan.x)).signum();
-                    // (the carriageway's half width: the street's own sidewalks run on to meet this road's)
-                    mouths[o].push((so, side, r.width_m * 0.5 - drawn_sidewalk(r)));
-                }
-                joins.push(Join { other: o, at_end, cont, len: JOIN_M });
+                j = end;
             }
-        }
-        if sb - sa < 1.0 {
-            (sa, sb) = (0.0, len);
-        }
-        cuts.push((sa, sb, joins));
-    }
-    let mut beds: Vec<Bed> = roads
-        .iter()
-        .zip(cuts)
-        .zip(mouths)
-        .map(|((r, (sa, sb, joins)), m)| {
-            let mut b = Bed::new(e, r, sa, sb);
-            b.joins = joins;
-            b.mouths = m;
-            b
-        })
-        .collect();
-    // a street meeting a road that stands higher or lower (a main road on fill across a hillside) climbs to it at
-    // 1 in 12 on average, over at most 45% of its length (and 48 m), instead of a steep ramp in its last 12 m
-    for k in 0..beds.len() {
-        for ji in 0..beds[k].joins.len() {
-            let (other, at_end) = (beds[k].joins[ji].other, beds[k].joins[ji].at_end);
-            let b = &beds[k];
-            let end = if at_end { b.n } else { 0 };
-            let (p, _) = geom::poly_at(&b.xz, b.s_of(end));
-            let dh = (beds[other].top_at(p) - b.top(end, 0.0)).abs();
-            let room = ((b.sb - b.sa) * 0.45).max(JOIN_M);
-            beds[k].joins[ji].len = (dh * 12.0).clamp(JOIN_M, room.min(48.0));
+            let [x, y, z] = r.points[i];
+            let [ex, ey, ez] = r.points[j];
+            let mid = (bed.xz[i] + bed.xz[j]) * 0.5;
+            let side = bed.side(i.midpoint(j)) * (r.width_m * 0.5 + SHOULDER);
+            let mut depth = (i..=j).map(|k| (r.points[k][1] - r.ground[k]).abs()).fold(0.0, f32::max);
+            for q in [mid + side, mid - side] {
+                depth = depth.max(((y + ey) * 0.5 - ground.height(q.x, q.y)).abs());
+            }
+            edits.push(crate::engine::StampDef {
+                x,
+                z,
+                height: y - PAVEMENT,
+                kind: 3.0,
+                body: body.into(),
+                radius: r.width_m * 0.5 + SHOULDER,
+                falloff: (6.0 + 2.5 * depth).min(48.0),
+                road_end: Some([ex, ey - PAVEMENT, ez]),
+            });
+            i = j;
         }
     }
-    beds
+    edits
 }
 
-/// How far back from its end a road comes level with the road it meets (at least).
-const JOIN_M: f32 = 12.0;
+#[test]
+fn road_shoulder_supports_both_edges_over_cuts_and_fills() {
+    use super::rules::RuleSet;
+    use crate::procgen::{Stamp, WPos, apply_stamps};
+    use crate::stamp_grid::Stamps;
+    let g = super::terrain::Flat { h: 75.0, water: 0.0 };
+    let rs = RuleSet::default();
+    let router = Router { g: &g, rs: &rs, seed: 1 };
+    let mut r = router.build(0, "street", &[Vec2::ZERO, Vec2::new(120.0, 0.0)], "test").unwrap();
+    for p in &mut r.points {
+        p[1] += p[0] * 0.05 - 3.0;
+    }
+    let bed = Bed::new(&r);
+    let edits = road_edits(std::slice::from_ref(&r), "Terra", &g);
+    assert!(edits.len() < r.points.len() / 2);
+    let pos = |x: f32, z: f32| WPos::from_d(glam::DVec3::new(x as f64, 320000.0, z as f64));
+    let stamps = Stamps::new(
+        edits
+            .iter()
+            .map(|e| {
+                let [x, y, z] = e.road_end.unwrap();
+                Stamp {
+                    center: pos(e.x, e.z),
+                    radius: e.radius,
+                    height: e.height,
+                    kind: e.kind,
+                    falloff: e.falloff,
+                    road: Some([x - e.x, 0.0, z - e.z, y - e.height]),
+                }
+            })
+            .collect(),
+    );
+    for (i, p) in r.points.iter().enumerate() {
+        for o in [-0.5 * r.width_m, 0.0, 0.5 * r.width_m] {
+            let top = bed.top(&r, i, o);
+            assert!((p[1] - top - 0.02 * o.abs()).abs() < 1e-5);
+            let ground = apply_stamps(pos(p[0], o), 75.0 + o, &stamps);
+            assert!((top - ground - PAVEMENT).abs() < 1e-4);
+        }
+        assert_eq!(apply_stamps(pos(p[0], 40.0), 80.0, &stamps), 80.0);
+    }
+}
 
-fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
+fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
     use super::kit;
-    let bd = &beds[k];
-    let xz = &bd.xz;
-    if xz.len() < 2 || bd.sb - bd.sa < 1.0 {
-        return;
-    }
-    let sidewalk = bd.sidewalk;
+    let bd = Bed::new(r);
+    let n = bd.xz.len().saturating_sub(1);
+    if n == 0 || bd.dist[n] < 1.0 { return; }
+    let hw = r.width_m * 0.5;
+    let sidewalk = if r.sidewalk_m > 0.2 && r.width_m > 2.0 * r.sidewalk_m + 2.5 { r.sidewalk_m } else { 0.0 };
     let offs = kit::road_offsets(r.width_m, sidewalk);
-    let hw = bd.hw;
     let inner = hw - sidewalk;
-    let n = bd.n;
-    let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
-    let piece = (160.0 / step) as usize;
-    let spans = &bd.spans;
-    let bed = |i: usize, o: f32| bd.bed(i, o);
-    let deck_at = |s: f32| bd.deck_at(s);
-    let approach = |s: f32| bd.approach(s);
-    let on_bridge = |s: f32| bd.on_bridge(s);
-    // how far into a junction this row is: 1 at the end that meets another road, 0 from `len` back (a smooth ramp)
-    let join_w = |s: f32, j: &Join| -> f32 {
-        let de = if j.at_end { bd.sb - s } else { s - bd.sa };
-        let x = (1.0 - de / j.len).clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
+    let piece = (160.0 / super::roads::SAMPLE_M) as usize;
     let mut i0 = 0;
     while i0 < n {
         let i1 = (i0 + piece).min(n);
-        let s0 = bd.s_of(i0);
-        let (p0, _) = geom::poly_at(xz, s0);
-        let origin = Vec3::new(p0.x, pt.e.ground(p0.x, p0.y), p0.y);
+        let origin = Vec3::from(r.points[i0]);
         let to_local = pt.local_frame(origin);
         let mut rows = vec![];
         let mut dist = vec![];
         let mut bridge_rows = vec![];
         for i in i0..=i1 {
-            let s = bd.s_of(i);
-            let (p, tan) = geom::poly_at(xz, s);
-            let tan = tan.normalize_or(Vec2::X);
-            let side = Vec2::new(-tan.y, tan.x);
-            let bridge = on_bridge(s);
-            let deck = deck_at(s);
-            // junctions this row is part of, and whether it lies on the other road's surface (there the
-            // street is carriageway only: its sidewalks and banks stop at the other road's edge)
-            let js: Vec<(&Join, f32)> = bd.joins.iter().map(|j| (j, join_w(s, j))).filter(|(_, w)| *w > 0.0).collect();
-            let in_mouth = js.iter().any(|(j, _)| !j.cont && geom::dist_point_poly(p, &beds[j.other].xz).0 < beds[j.other].hw + 0.3);
-            // top of the carriageway at offset o: the bed (or the deck), brought to the other road's own surface at
-            // a junction: just above it where it runs onto that road (so it is not lost under it), level with it
-            // where two pieces meet end to end
-            let carriage_top = |o2: f32| -> f32 {
-                let q = p + side * o2;
-                let mut top = if bridge { deck + 0.12 } else { (bed(i, o2) + 0.06).max(approach(s) + 0.12) };
-                for (j, w) in &js {
-                    let ob = &beds[j.other];
-                    let target = if j.cont {
-                        let end = if j.at_end { n } else { 0 };
-                        0.5 * (bd.top(end, o2) + ob.top_at(q))
-                    } else {
-                        ob.top_at(q) + 0.03
-                    };
-                    top += (target - top) * w;
-                }
-                top
-            };
+            let s = bd.dist[i];
+            let p = bd.xz[i];
+            let side = bd.side(i);
+            let bridge = bd.on_bridge(s);
             let mut row = vec![];
             for &o in &offs {
-                // on a bridge the verges collapse onto the deck edge (empty quads, not drawn): folded under the
-                // deck they would still show through it, as decals are drawn pulled towards the camera
-                // the abutment (5 m back from each bridge end) is walled in stone; the bank starts behind it
-                let at_abutment = spans.iter().any(|&(a, b, _, _)| (s < a && a - s < 4.7) || (s > b && s - b < 4.7));
-                let o2 = if in_mouth && o.abs() > inner + 0.01 {
-                    o.signum() * inner
-                } else if (bridge || at_abutment) && o.abs() > hw + 0.01 {
-                    o.signum() * hw
-                } else if o.abs() > hw + 0.01 {
-                    // where the road stands on fill, the bank is graded down to the ground at 1:2, or the road is
-                    // held up by a retaining wall where the ground falls away too steeply for a bank
-                    let dir = side * o.signum();
-                    let e = p + dir * hw;
-                    // (from the edge as drawn: a street rising to meet a road on fill banks down from its raised end)
-                    let top = carriage_top(o.signum() * hw);
-                    o.signum() * (hw + bank_reach(&|x, z| pt.e.ground(x, z), e, dir, top, o.abs() - hw))
-                } else {
-                    o
-                };
-                let q = p + side * o2;
-                let a = o.abs();
-                // verges bank down below the grass, sidewalks stand a kerb above the carriageway
-                let a2 = o2.abs();
-                let y = if a2 > hw + 0.01 {
-                    if bridge { deck + 0.12 } else if at_abutment { (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12) } else { pt.e.ground(q.x, q.y) - 0.3 }
-                } else {
-                    let top = carriage_top(o2);
-                    // the kerb is dropped across the mouth of a street coming in
-                    let dropped = bd.mouths.iter().any(|&(ms, side, mhw)| (s - ms).abs() < mhw + 0.5 && side * o > 0.0);
-                    top + if sidewalk > 0.0 && a > inner + 0.01 && !in_mouth && !dropped { 0.15 } else { 0.0 }
-                };
+                let verge = o.abs() > hw + 0.01;
+                let offset = if verge && bridge { o.signum() * hw } else { o };
+                let q = p + side * offset;
+                let mut y = bd.top(r, i, offset);
+                if offset.abs() > hw + 0.01 {
+                    // Bury the outside of the verge in the graded shoulder.
+                    y = pt.e.ground(q.x, q.y).min(y) - 0.25;
+                } else if sidewalk > 0.0 && offset.abs() > inner + 0.01 && !r.junction[i] {
+                    y += 0.15;
+                }
                 row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
             }
             rows.push(row);
             dist.push(s);
             bridge_rows.push(bridge);
+        }
+        // Close the exposed pavement at dead ends. These vertical faces
+        // have zero plan area, so they add no slope to vehicle contacts.
+        for end in [0, n] {
+            if (end == 0 && i0 == 0 || end == n && i1 == n) && !r.junction[end] && !bd.on_bridge(bd.dist[end]) {
+                let mut cap = if end == 0 { rows[0].clone() } else { rows.last().unwrap().clone() };
+                for v in &mut cap { v[1] -= 0.6; }
+                let index = if end == 0 { 0 } else { rows.len() };
+                rows.insert(index, cap);
+                dist.insert(index, bd.dist[end]);
+            }
         }
         let spec = kit::RoadSpec { surface: r.surface.clone(), width: r.width_m, lanes: r.lanes, sidewalk, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs.clone(), dist, seed: r.id as u64 };
         let name = format!("arch:r{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
@@ -1531,7 +1344,7 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
         // the bridge's structure: deck edges, parapets, soffit and piers, from the kit
         if bridge_rows.iter().any(|b| *b) {
             let old = matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
-            let mut spans: Vec<(Vec<[[f32; 3]; 2]>, Vec<f32>)> = vec![];
+            let mut spans = vec![];
             let mut cur: (Vec<[[f32; 3]; 2]>, Vec<f32>) = (vec![], vec![]);
             for i in i0..=i1 {
                 if !bridge_rows[i - i0] {
@@ -1541,11 +1354,9 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
                     cur = (vec![], vec![]);
                     continue;
                 }
-                let s = bd.s_of(i);
-                let (p, tan) = geom::poly_at(xz, s);
-                let tan = tan.normalize_or(Vec2::X);
-                let side = Vec2::new(-tan.y, tan.x);
-                let deck = deck_at(s) + 0.12;
+                let p = bd.xz[i];
+                let side = bd.side(i);
+                let deck = bd.top(r, i, hw);
                 let (l, rr) = (p - side * hw, p + side * hw);
                 let g = pt.e.ground(p.x, p.y);
                 cur.0.push([to_local(Vec3::new(l.x, deck, l.y)).to_array(), to_local(Vec3::new(rr.x, deck, rr.y)).to_array()]);
@@ -2069,8 +1880,18 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
         let plan = SettlementPlan { roads: vec![road], stats: json!({"era": rs.era, "region": rs.region}), ..empty_plan() };
+        let (stamps, trees) = prepare_ground(e, &plan, true)?;
         let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
-        out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}")});
+        let mut plans = PLANS.lock().unwrap();
+        let mut key = name.clone();
+        let mut suffix = 1;
+        while plans.contains_key(&key) {
+            suffix += 1;
+            key = format!("{name}-{suffix}");
+        }
+        out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "plan": key, "terrain_edits": stamps.len()});
+        plans.insert(key, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
+        bump();
     }
     Ok(out)
 }
@@ -2249,10 +2070,9 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let art_plan = SettlementPlan { roads: plan.arterials.clone(), stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), ..empty_plan() };
     let mut art_ids = vec![];
     let mut art_trees = vec![];
+    let mut art_stamps = vec![];
     if build && !art_plan.roads.is_empty() {
-        if clear_veg {
-            art_trees = clear_ground(e, &art_plan).1;
-        }
+        (art_stamps, art_trees) = prepare_ground(e, &art_plan, clear_veg)?;
         art_ids = build_settlement(e, &art_plan, &art_key, total_budget / 8, false).0;
         entities_total += art_ids.len();
     }
@@ -2267,9 +2087,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let (mut stamps, mut trees) = (vec![], vec![]);
         let mut sum = city::district_summary(d);
         if build {
-            if clear_veg {
-                (stamps, trees) = clear_ground(e, &d.plan);
-            }
+            (stamps, trees) = prepare_ground(e, &d.plan, clear_veg)?;
             let share = (d.plan.buildings.len() + d.plan.features.len() + 1) as f32 / n_buildings as f32;
             let (b, skipped) = build_settlement(e, &d.plan, &key, ((left_after_roads as f32 * share) as usize).max(50), p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
             sum["entities"] = json!(b.len());
@@ -2286,7 +2104,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         PLANS.lock().unwrap().insert(key.clone(), Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees });
         plans.push(key);
     }
-    PLANS.lock().unwrap().insert(art_key.clone(), Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: vec![], trees: art_trees });
+    PLANS.lock().unwrap().insert(art_key.clone(), Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees });
     plans.push(art_key);
     bump();
     let jobs: u32 = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).map(|b| b.jobs).sum();

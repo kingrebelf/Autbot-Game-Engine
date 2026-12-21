@@ -214,6 +214,9 @@ fn draw(e: &mut Engine, net: &RoadNetwork, roads: Option<&[RoadId]>, lots: bool,
     }
     let js: Option<std::collections::HashSet<JunctionId>> = junctions.map(|j| j.iter().copied().collect());
     remove_tagged(e, |x| x.tags.iter().any(|t| t.starts_with("roadnet:signal:")) && js.as_ref().map(|s| x.tags.iter().any(|t| t.strip_prefix("roadnet:signal:").and_then(|n| n.parse::<u32>().ok()).map(|n| s.contains(&JunctionId(n))).unwrap_or(false))).unwrap_or(true));
+    if road_ids.iter().any(|&id| net.road(id).is_some_and(|r| r.source.starts_with("architect:"))) {
+        crate::vehicle::world::refresh_decks(e);
+    }
     let ground = |x: f32, z: f32| e.ground(x, z);
     // paint sits just above the drawn road: the higher of the lane and the ground round it, plus a little
     let lift = |v: Vec3| {
@@ -223,12 +226,20 @@ fn draw(e: &mut Engine, net: &RoadNetwork, roads: Option<&[RoadId]>, lots: bool,
     let mut meshes = vec![];
     let mut spawn: Vec<Entity> = vec![];
     let mut tris = 0;
-    let mut marks = |m: draw::Markings, tag: String, meshes: &mut Vec<(String, crate::treegen::Mesh)>, spawn: &mut Vec<Entity>| {
+    let mut marks = |m: draw::Markings, tag: String, graded: bool, meshes: &mut Vec<(String, crate::treegen::Mesh)>, spawn: &mut Vec<Entity>| {
         if m.is_empty() {
             return;
         }
         let mut m = m;
-        m.lift(&lift);
+        // A lane stores centreline heights. Follow the same crowned deck
+        // as the wheels for paint at the edges and across junctions.
+        m.lift(&|p| {
+            if graded && let Some(h) = e.vehicles.decks.height(p.x as f64, p.z as f64) {
+                Vec3::new(p.x, h as f32 + 0.03, p.z)
+            } else {
+                lift(p)
+            }
+        });
         let origin = m.tris[0][0];
         let spec = MarkSpec::from(&m, origin);
         let name = format!("arch:m{:x}", hash(&serde_json::to_string(&spec).unwrap_or_default()));
@@ -238,11 +249,11 @@ fn draw(e: &mut Engine, net: &RoadNetwork, roads: Option<&[RoadId]>, lots: bool,
     };
     for &r in &road_ids {
         let lines = net.road(r).map(|x| !x.source.starts_with("architect:")).unwrap_or(true);
-        marks(net.road_markings(r, lines), format!("roadnet:road:{}", r.0), &mut meshes, &mut spawn);
+        marks(net.road_markings(r, lines), format!("roadnet:road:{}", r.0), !lines, &mut meshes, &mut spawn);
     }
     if lots {
         for l in net.lots.iter().flatten() {
-            marks(net.lot_markings(l.id), format!("roadnet:lot:{}", l.id), &mut meshes, &mut spawn);
+            marks(net.lot_markings(l.id), format!("roadnet:lot:{}", l.id), false, &mut meshes, &mut spawn);
         }
     }
     let nm = spawn.len();

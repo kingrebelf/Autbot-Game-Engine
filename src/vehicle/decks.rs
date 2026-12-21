@@ -1,9 +1,8 @@
 //! Drawn road surfaces that vehicles drive on.
 //!
-//! The architect draws a road as its own mesh (a kit entity, `data.kit.r`): a carriageway that is level across,
-//! never below the highest ground under it and evened out along the road, so on a hillside or over a dip it
-//! stands above the terrain on a bank. The vehicle simulation used to stand cars on the terrain alone, which put
-//! them under the drawn road there (sunk into it at the Light level, and at the Rigid level sliding down the bank
+//! The architect draws a road as its own mesh (a kit entity, `data.kit.r`): a crowned carriageway
+//! above the graded ground, including decks that span water or valleys. Terrain alone would put
+//! cars under the drawn road there (sunk into it at the Light level, and at the Rigid level sliding down the bank
 //! under the deck until they stuck). Here the road meshes are rasterised once into a sparse height grid, and the
 //! ground the vehicles see (`world::site_ground`) is the higher of the terrain and the drawn road.
 //!

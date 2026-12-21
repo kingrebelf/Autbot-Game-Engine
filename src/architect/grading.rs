@@ -1,7 +1,7 @@
 //! Fit heights in metres along the centreline. Crossing streets share the
 //! same constraints, including the run needed to round off each approach.
 use super::geom;
-use super::roads::{Road, DECK_CLEARANCE_M};
+use super::roads::{DECK_CLEARANCE_M, Road};
 use super::rules::RoadClass;
 use glam::Vec2;
 use std::collections::{HashMap, VecDeque};
@@ -31,11 +31,7 @@ struct Bounds([f64; 3]);
 
 impl Bounds {
     fn new(h: f32, water: f32, bridges: bool, margin: f32) -> Self {
-        let floor = if bridges && h < water {
-            water + DECK_CLEARANCE_M + margin
-        } else {
-            f32::NEG_INFINITY
-        };
+        let floor = if bridges && h < water { water + DECK_CLEARANCE_M + margin } else { f32::NEG_INFINITY };
         Self([h as f64, -h as f64, floor as f64])
     }
 
@@ -61,41 +57,24 @@ impl Bounds {
 fn smooth(s: &[f32], bounds: &[Bounds], r: f32) -> Vec<f32> {
     let mut area = vec![0.0; s.len()];
     for i in 1..s.len() {
-        area[i] = area[i - 1]
-            + 0.5 * (bounds[i - 1].height() + bounds[i].height()) * (s[i] - s[i - 1]) as f64;
+        area[i] = area[i - 1] + 0.5 * (bounds[i - 1].height() + bounds[i].height()) * (s[i] - s[i - 1]) as f64;
     }
     let integral = |x: f64| {
         let i = s.partition_point(|&v| v as f64 <= x).saturating_sub(1);
         let dx = x - s[i] as f64;
         let h = bounds[i].height();
-        let slope = if dx > 0.0 && i + 1 < s.len() {
-            (bounds[i + 1].height() - h) / (s[i + 1] - s[i]) as f64
-        } else {
-            0.0
-        };
+        let slope = if dx > 0.0 && i + 1 < s.len() { (bounds[i + 1].height() - h) / (s[i + 1] - s[i]) as f64 } else { 0.0 };
         area[i] + dx * (h + 0.5 * dx * slope)
     };
     let r = r as f64;
-    s.iter()
-        .map(|&x| ((integral(x as f64 + r) - integral(x as f64 - r)) / (2.0 * r)) as f32)
-        .collect()
+    s.iter().map(|&x| ((integral(x as f64 + r) - integral(x as f64 - r)) / (2.0 * r)) as f32).collect()
 }
 
-pub(super) fn profile(
-    pts: &[Vec2],
-    ground: &[f32],
-    water: &[f32],
-    cls: &RoadClass,
-    bridges: bool,
-) -> Vec<f32> {
+pub(super) fn profile(pts: &[Vec2], ground: &[f32], water: &[f32], cls: &RoadClass, bridges: bool) -> Vec<f32> {
     let s = stations(pts);
     let g = cls.max_grade_pct.max(0.0) / 100.0;
     let r = radius(cls.design_speed_kmh);
-    let mut bounds: Vec<_> = ground
-        .iter()
-        .zip(water)
-        .map(|(&h, &w)| Bounds::new(h, w, bridges, g * r * 0.5))
-        .collect();
+    let mut bounds: Vec<_> = ground.iter().zip(water).map(|(&h, &w)| Bounds::new(h, w, bridges, g * r * 0.5)).collect();
     for i in 1..s.len() {
         let prev = bounds[i - 1];
         bounds[i].include(prev, (g * (s[i] - s[i - 1])) as f64);
@@ -111,7 +90,7 @@ struct Line {
     offset: usize,
     pts: Vec<Vec2>,
     s: Vec<f32>,
-    // Distance to the nearest junction footprint, negative inside.
+    // Distance to the nearest junction footprint, zero inside.
     distance: Vec<f32>,
 }
 
@@ -122,7 +101,7 @@ impl Line {
             if self.s[j] > at + half {
                 break;
             }
-            self.distance[j] = self.distance[j].min(0.0);
+            self.distance[j] = 0.0;
         }
     }
 }
@@ -161,9 +140,9 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
                         if separated(roads[k], s) || separated(roads[o], os) {
                             continue;
                         }
-                        l.mark(s, ow.max(4.1));
-                        other.mark(os, hw.max(4.1));
-                        links.push((l.offset + i, other.offset + j));
+                        l.mark(s, ow + 2.0);
+                        other.mark(os, hw + 2.0);
+                        links.push((l.offset + i - usize::from(t < 0.5), other.offset + j - usize::from(u < 0.5)));
                     }
                 }
             }
@@ -174,11 +153,7 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
 }
 
 fn separated(r: &Road, s: f32) -> bool {
-    r.structures.iter().any(|st| {
-        matches!(st.kind.as_str(), "bridge" | "tunnel")
-            && s >= st.from_m - 2.0
-            && s <= st.to_m + 2.0
-    })
+    r.structures.iter().any(|st| matches!(st.kind.as_str(), "bridge" | "tunnel") && s >= st.from_m - 2.0 && s <= st.to_m + 2.0)
 }
 
 fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32)> {
@@ -204,18 +179,8 @@ pub(super) fn join(roads: &mut [&mut Road]) {
             let pts = r.xz();
             let offset = bounds.len();
             let margin = r.max_grade_pct * 0.005 * radius(r.design_speed_kmh);
-            bounds.extend(
-                r.ground
-                    .iter()
-                    .zip(&r.water)
-                    .map(|(&h, &w)| Bounds::new(h, w, r.alignment_rules.bridges, margin)),
-            );
-            Line {
-                offset,
-                s: stations(&pts),
-                distance: vec![f32::INFINITY; pts.len()],
-                pts,
-            }
+            bounds.extend(r.ground.iter().zip(&r.water).map(|(&h, &w)| Bounds::new(h, w, r.alignment_rules.bridges, margin)));
+            Line { offset, s: stations(&pts), distance: vec![f32::INFINITY; pts.len()], pts }
         })
         .collect();
     let links = crossings(roads, &mut lines);
@@ -245,16 +210,8 @@ pub(super) fn join(roads: &mut [&mut Road]) {
         // Hold the unsmoothed line level for one filter radius beyond
         // the intersection. Averaging then leaves the shared height exact.
         for i in 1..d.len() {
-            let ds = if d[i].min(d[i - 1]) < rad {
-                0.0
-            } else {
-                l.s[i] - l.s[i - 1]
-            };
-            connect(
-                l.offset + i - 1,
-                l.offset + i,
-                (ds * r.max_grade_pct.max(0.0) * 0.01) as f64,
-            );
+            let ds = if d[i].min(d[i - 1]) < rad { 0.0 } else { l.s[i] - l.s[i - 1] };
+            connect(l.offset + i - 1, l.offset + i, (ds * r.max_grade_pct.max(0.0) * 0.01) as f64);
         }
     }
     // Propagate the same cones as profile(), here also around cycles.
@@ -271,15 +228,10 @@ pub(super) fn join(roads: &mut [&mut Road]) {
         }
     }
     for (r, l) in roads.iter_mut().zip(lines) {
-        let y = smooth(
-            &l.s,
-            &bounds[l.offset..l.offset + l.s.len()],
-            radius(r.design_speed_kmh),
-        );
+        let y = smooth(&l.s, &bounds[l.offset..l.offset + l.s.len()], radius(r.design_speed_kmh));
         for (p, h) in r.points.iter_mut().zip(y) {
             p[1] = h;
         }
-        r.measure(false)
-            .expect("junction adjustment permits additional earthwork");
+        r.measure(false).expect("junction adjustment permits additional earthwork");
     }
 }

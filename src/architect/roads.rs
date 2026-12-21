@@ -55,7 +55,6 @@ pub struct Road {
     pub alignment: String,
     pub length_m: f32,
     /// Centreline [x, y, z] every few metres; y is the finished road surface.
-    #[serde(serialize_with = "ser_pts")]
     pub points: Vec<[f32; 3]>,
     #[serde(skip)]
     pub ground: Vec<f32>,
@@ -71,15 +70,6 @@ pub struct Road {
     pub color: [f32; 3],
     /// What it connects (exit, centre, street...).
     pub role: String,
-}
-
-fn ser_pts<S: serde::Serializer>(p: &[[f32; 3]], s: S) -> Result<S::Ok, S::Error> {
-    use serde::ser::SerializeSeq;
-    let mut q = s.serialize_seq(Some(p.len()))?;
-    for v in p {
-        q.serialize_element(&[r2(v[0]), r2(v[1]), r2(v[2])])?;
-    }
-    q.end()
 }
 
 impl Road {
