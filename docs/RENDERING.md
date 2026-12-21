@@ -448,13 +448,28 @@ covers wet streets and stone, puddles, glass (car windows, shop windows, bus she
 coat, metal, polished floors and water. Elsewhere, and with the setting off, nothing changes: puddles and water
 use the screen-space reflection and other surfaces reflect the sky.
 
-- **Which surfaces.** Every surface shaded by `lit()` whose roughness after the wet film is below
+- **Which surfaces.** Every surface shaded by `lit()` whose own roughness (before rain smooths it) is below
   `rt_reflection_roughness` (0.35; fading in from 0.7 of it), within `rt_reflection_distance` of the camera
   (150 m on high; the presets set it, fading over the last quarter). A clear coat counts by its own roughness, so
   car paint mirrors the street even where the paint under it is rough. Leaves, needles and grass blades keep the
   sky, and so do the plants' and the grass's whole modules (bark, rocks, animals: the code is compiled out of
-  them, `RT_REFLECT` in `lighting.wgsl`). Rain-wet porous ground has a film roughness of about 0.3, so a wet street
-  traces; dry asphalt and soil do not. Water traces with the same distance limit.
+  them, `RT_REFLECT` in `lighting.wgsl`). Water traces with the same distance limit.
+- **Wet surfaces: the film of water.** Rain does not make brick, turf or a painted window frame glossy enough to
+  trace. A wet surface traces through the film of water on it instead (`rt_refl_film` in `lighting.wgsl`; CPU mirror
+  and tests in `raytrace.rs refl_film`): its share of the reflection is how far the rain has smoothed it (`film` in
+  `lit()`), times how well the material holds a film (`g_film`: 1 for roads, paving, roofs, metal and glass, 0.7 for
+  dirt, 0.35 for brick, plaster, stone, siding and timber, 0.1 for turf, green roofs, crops, hedges and thatch; on the
+  terrain 0.1 on grass rising to 0.8 on bare soil and rock, less on sand), and only on level faces (`face_up` 0.55 to
+  0.9: rain runs off walls, frames and embankments). The film's ray is spread as a surface of roughness 0.12
+  (`RT_FILM_ROUGH`), sharper than the wet surface's own, so lamps make streaks in a wet street. The traced light only
+  replaces the sky that share of the reflection would have shown and keeps that reflection's Fresnel weight
+  (`env_brdf` of the wet surface), so the energy is what the sky reflection had: a wet road mirrors the buildings
+  strongly at a grazing angle and hardly when seen from above, wet turf gets a faint sheen and walls none. Before
+  this, glossiness was judged after the rain: a wet asphalt street (about 0.39) fell just above the limit and kept
+  the sky, while turf and painted frames near 0.3 traced at full weight.
+- **Debugging.** `AUTBOT_GI_DEBUG=3` replaces each lit surface by what its reflection did: red the traced weight,
+  green where the hit came from last frame's picture, blue where it was shaded from its kind; grey surfaces do not
+  trace (a puddle that only uses the screen path shows bluish).
 - **One ray a pixel.** The ray leaves along the mirror direction turned by a GGX half vector drawn for that pixel
   and frame (`rt_refl_dir`), so a rough surface's reflection is a blur once TAA has averaged a few frames and a
   smooth one (puddle, glass, coat) stays sharp. There is no separate reflection denoiser: TAA is the temporal filter,
@@ -473,7 +488,8 @@ use the screen-space reflection and other surfaces reflect the sky.
   point is shaded from its kind: the ground a plain earth colour (sand within 2.5 m of the water, snow when it
   lies, darker when wet), an entity the mean colour of its mesh (vertex colours weighted by triangle area) tinted by
   its own colour, with its glow (packed into the 22 free bits of its instance's custom data, `raytrace.rs
-  ent_custom`), a plant its leaf texture or bark brown; lit by the light probes (or the sky's estimate) and by the
+  ent_custom`; glass counts at 15 % of its tint, as seen from outside a window is dark: a reflected curtain-wall
+  tower used to come out a flat pale blue), a plant its leaf texture or bark brown; lit by the light probes (or the sky's estimate) and by the
   sun unless a second ray finds the point in shadow.
 - **Misses and the screen.** Where the traced ray escapes, `lit()` still tries the screen-space march
   (`reflect_scene`) along the same direction, which finds what lies outside the acceleration structure (far hills,
