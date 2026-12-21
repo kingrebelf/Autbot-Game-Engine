@@ -300,9 +300,14 @@ pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
         }
         for v in [a, b, c] {
             let col = v.color.to_le_bytes();
-            let tint = if v.flags & 0xff >= 32 { col[3] as f64 / 255.0 } else { 1.0 };
+            let mat = v.flags & 0xff;
+            let tint = if mat >= 32 { col[3] as f64 / 255.0 } else { 1.0 };
+            // (glass: its vertex colour is the pane's tint, not a colour it shows. Seen from outside a window is the
+            // dim room behind and a faint reflection, dark: counted as a fraction of the tint, or a reflected curtain
+            // wall that the shaders shade as a plain lit surface glowed a flat pale blue)
+            let k = if mat == MAT_GLASS || mat == MAT_CAR_GLASS { GLASS_SEEN } else { 1.0 };
             for j in 0..3 {
-                acc[j] += area * col[j] as f64 / 255.0;
+                acc[j] += area * k * col[j] as f64 / 255.0;
             }
             acc[3] += area * tint;
         }
@@ -312,6 +317,23 @@ pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
         return [0.5, 0.5, 0.5, 1.0];
     }
     acc.map(|a| (a / wsum) as f32)
+}
+
+/// The building kit's window glass and vehicles' glass (entity.wgsl M_GLASS, material 60).
+const MAT_GLASS: u32 = 41;
+const MAT_CAR_GLASS: u32 = 60;
+/// How bright glass looks, as a share of its tint, in the plain colour a reflection ray gives an entity (mesh_mean_color).
+const GLASS_SEEN: f64 = 0.15;
+
+/// How much of a wet surface's reflection its film of water makes (CPU mirror of lighting.wgsl rt_refl_film, kept in
+/// step with it): `film` how far the rain has smoothed it, `hold` how well its material holds a film (g_film),
+/// `face_up` the cosine of its tilt from level, `snowy` snow lying on it.
+pub fn refl_film(film: f32, hold: f32, face_up: f32, snowy: f32) -> f32 {
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    (film * hold).clamp(0.0, 1.0) * smooth(0.55, 0.9, face_up) * (1.0 - snowy)
 }
 
 /// An entity instance's custom data bits 0-21 (rt.wgsl rt_entity_albedo): its mean colour (the mesh's `mean` tinted
@@ -1200,6 +1222,45 @@ mod tests {
         assert!(((c & 63) as f32 / 63.0).powi(2) > 0.6, "untinted kit colour lost");
         // a mesh with no area falls back to grey
         assert_eq!(super::mesh_mean_color(&kit, &[0, 0, 1]), [0.5, 0.5, 0.5, 1.0]);
+        // glass (a curtain wall's pale tint) counts dark: a reflected glass tower is not a pale blue wall
+        let glass = [v([0.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([1.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([0.0, 1.0, 0.0], [140, 158, 168, 0], 41)];
+        let m = super::mesh_mean_color(&glass, &[0, 1, 2]);
+        assert!(m[0] < 0.1 && m[1] < 0.1 && m[2] < 0.12, "{m:?}");
+    }
+
+    /// The share of a wet surface's reflection that its film of water traces (lighting.wgsl rt_refl_film): a wet
+    /// road a lot, wet turf a little, walls and window frames (upright, the rain runs off) nothing, snow nothing.
+    #[test]
+    fn wet_film_reflection_weight() {
+        use super::refl_film;
+        // a soaked level road (film 1, holds a film well)
+        let road = refl_film(1.0, 1.0, 1.0, 0.0);
+        assert!(road > 0.99, "{road}");
+        // soaked turf: a sheen at most
+        let turf = refl_film(1.0, 0.1, 1.0, 0.0);
+        assert!(turf <= 0.1 && turf > 0.0, "{turf}");
+        // brick paving: some
+        let brick = refl_film(1.0, 0.35, 1.0, 0.0);
+        assert!(brick < 0.4, "{brick}");
+        // a wall, a window frame's face, a grass embankment at 45 degrees
+        assert_eq!(refl_film(1.0, 1.0, 0.0, 0.0), 0.0);
+        assert_eq!(refl_film(1.0, 1.0, 0.5, 0.0), 0.0);
+        assert!(refl_film(1.0, 0.1, 0.7071, 0.0) < 0.05);
+        // dry, or under snow
+        assert_eq!(refl_film(0.0, 1.0, 1.0, 0.0), 0.0);
+        assert_eq!(refl_film(1.0, 1.0, 1.0, 1.0), 0.0);
+        // the shader's function is this one, and lit() judges glossiness by the dry roughness (rain alone traces
+        // only through the film)
+        let l = include_str!("../shaders/lighting.wgsl");
+        assert!(l.contains("return clamp(film * hold, 0.0, 1.0) * smoothstep(0.55, 0.9, face_up) * (1.0 - snowy);"), "rt_refl_film out of step with refl_film");
+        assert!(l.contains("let w_dry = rt_refl_weight(rough_dry, dist);"), "lit traces by the wet roughness again");
+        // it never exceeds 1 or the film itself
+        for f in [0.0, 0.3, 0.7, 1.0] {
+            for h in [0.0, 0.5, 1.0, 1.5] {
+                let w = refl_film(f, h, 1.0, 0.0);
+                assert!((0.0..=1.0).contains(&w) && w <= f.max(0.0) * h.max(1.0) + 1e-6);
+            }
+        }
     }
 
     /// Every scene module must still parse and validate with the ray tracing code in place of the stub (CPU only).

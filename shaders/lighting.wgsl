@@ -600,7 +600,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
     let gi = gi_ambient(rel, n);
     // (AUTBOT_GI_DEBUG=1: the probes' light alone, red where none reach; 2: the estimate it replaces)
-    if (G.rt_off.w > 0.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
+    if (G.rt_off.w > 0.5 && G.rt_off.w < 2.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
     if (gi.w > 0.0) {
         amb = mix(amb, gi.rgb, gi.w);
     }
@@ -628,14 +628,25 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // near the camera (the clear coat counts by its own roughness) mirrors the scene along one ray spread over its
     // lobe; where the ray escapes, what the screen-space march finds (things outside the acceleration structure: far
     // hills, plants beyond its reach), else the sky. Leaves and blades (thin, foliage) keep the sky.
+    // What is glossy is judged by the surface's own roughness, before the rain smoothed it: rain does not turn brick,
+    // turf or a painted frame into a mirror. A wet surface instead carries a film of water (rt_refl_film), on the level
+    // parts of what holds one (g_film: roads, paving, roofs; little on turf): the share of its reflection the film
+    // makes shows the scene instead of the sky. Either way the traced light only replaces the sky the reflection
+    // would have shown, and keeps that reflection's Fresnel weight (env_brdf below), so a wet road mirrors the
+    // buildings strongly at a grazing angle and hardly at all looking straight down.
     let thin = s.foliage > 0.5 || s.wrap > 0.0 || !RT_REFLECT;
-    let w_base = select(rt_refl_weight(rough, dist), 0.0, thin);
+    let rough_dry = mix(s.rough, 0.8, snowy);
+    let film_w = rt_refl_film(film, g_film, face_up, snowy);
+    let w_dry = rt_refl_weight(rough_dry, dist);
+    let w_film = film_w * rt_refl_weight(RT_FILM_ROUGH, dist);
+    let w_base = select(max(w_dry, w_film), 0.0, thin);
     let w_coat = select(0.0, rt_refl_weight(s.coat.y, dist), coat > 0.0 && !thin);
     // a puddle near the camera mirrors the scene too (houses, cars, trees, lamps), where the screen or the
     // ray tracer can tell what the reflected ray meets; the sky elsewhere
     let mirror = g_puddle * (1.0 - smoothstep(0.06, 0.2, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
     if (max(w_base, w_coat) > 0.0) {
-        let rr = select(rough, min(rough, s.coat.y), w_coat > w_base);
+        // (the film's lobe is the water's, sharper than the wet surface's own: a street mirrors the lamps as streaks)
+        let rr = select(select(rough, min(rough, RT_FILM_ROUGH), w_film > w_dry), min(rough, s.coat.y), w_coat > w_base);
         let d = rt_refl_dir(n, v, rr, frag);
         var sc = rt_reflection(rel + s.n * (0.03 + dist * 0.001), d, G.rt.w, 0.4 + dist * 0.005);
         if (sc.a < 1.0) {
@@ -644,10 +655,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         }
         refl = mix(refl, sc.rgb, sc.a * w_base);
         env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
+        if (G.rt_off.w > 2.5) { return vec3f(w_base, select(0.0, 1.0, g_rtr_src == 1u), select(0.0, 1.0, g_rtr_src == 2u)); }
     } else if (mirror > 0.0) {
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
+    if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     col += refl * env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
         col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
@@ -751,6 +764,25 @@ const RT_REFLECT: bool = true;
 // Standing water at the place being lit, 0..1: a material sets it where a puddle or pool lies (puddle_surface,
 // terrain.wgsl), and lit() then keeps the water's own surface and mirrors the scene in it as well as the sky.
 var<private> g_puddle: f32 = 0.0;
+
+// How well the surface being lit holds a smooth film of water when wet, 0..1: a material sets it (1 roads, paving,
+// roofs, metal and glass; turf, crops and thatch hardly: the water beads on the blades and soaks into the straw). Only
+// ray-traced reflections use it (rt_refl_film).
+var<private> g_film: f32 = 1.0;
+
+// The roughness of the reflection a film of water on a wet surface gives (rt_refl_film): the water fills the pores
+// but follows the surface's bumps, so it mirrors bright things as streaks rather than sharply.
+const RT_FILM_ROUGH: f32 = 0.12;
+
+// How much of a wet surface's reflection the film of water on it makes, 0..1 (lit: that share traces the scene):
+// `film` how far the rain has smoothed it (lit), `hold` how well it holds a film (g_film), `face_up` how level it is
+// (a mirror film lies only on level faces: rain runs off walls and frames), `snowy` snow lying on it.
+// (CPU mirror for tests: raytrace.rs refl_film)
+fn rt_refl_film(film: f32, hold: f32, face_up: f32, snowy: f32) -> f32 {
+    return clamp(film * hold, 0.0, 1.0) * smoothstep(0.55, 0.9, face_up) * (1.0 - snowy);
+}
+// What rt_reflection found (for AUTBOT_GI_DEBUG=3): 0 nothing, 1 last frame's picture, 2 shaded from its kind
+var<private> g_rtr_src: u32 = 0u;
 
 // How far the puddles cover a spot of lowness `low` (0 a crest .. 1 the deepest hollow of the material's
 // relief) on ground whose flatness is `flat` (0 a slope .. 1 level): the water rises through the hollows as the
