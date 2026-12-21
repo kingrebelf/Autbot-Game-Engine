@@ -7,6 +7,9 @@
 //! and normals into their vertex ranges. When the entity vertex buffer is rebuilt (a mesh was added or removed)
 //! every registered entity is skinned again from its last palette, so none falls back to its rest pose.
 //! Morph targets (blend shapes) are applied in the same pass, in bind space before the bones move the vertex.
+//! Cloth and hair simulation (src/cloth) adds its offsets in the same pass too, after the bones: each simulated
+//! model has a map from its vertices to (up to) three proxy particles with weights, each entity a slot of the
+//! proxies' position and normal offsets; both live in one buffer of words (`cloth`).
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
@@ -71,7 +74,11 @@ struct Job {
     mofs: u32,
     /// first of the entity's morph weights
     mw: u32,
-    pad: u32,
+    /// first word of the model's cloth map (2 words a vertex), and of the entity's cloth offsets (8 words a proxy
+    /// particle), or NONE
+    cmap: u32,
+    cofs: u32,
+    pad: [u32; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +93,9 @@ struct Slot {
     mofs: u32,
     mw: u32,
     targets: u32,
+    cmap: u32,
+    cofs: u32,
+    csize: u32,
 }
 
 /// A model's place in the source buffers.
@@ -125,6 +135,14 @@ pub struct Skinner {
     pal_dirty: Option<(usize, usize)>,
     pal_grown: bool,
     job_buf: wgpu::Buffer,
+    cloth_buf: wgpu::Buffer,
+    cloth_cpu: Vec<u32>,
+    /// model key -> first word of its cloth map
+    cloth_maps: HashMap<String, u32>,
+    /// free cloth offset slots by size (words)
+    cloth_free: HashMap<u32, Vec<u32>>,
+    cloth_dirty: Option<(usize, usize)>,
+    cloth_grown: bool,
     slots: HashMap<u32, Slot>,
     pending: Vec<u32>,
     bind: Option<(wgpu::BindGroup, u64)>,
@@ -180,6 +198,12 @@ impl Skinner {
             pal_dirty: None,
             pal_grown: false,
             job_buf: storage(device, "skin jobs", 0),
+            cloth_buf: storage(device, "skin cloth", 0),
+            cloth_cpu: vec![],
+            cloth_maps: HashMap::new(),
+            cloth_free: HashMap::new(),
+            cloth_dirty: None,
+            cloth_grown: false,
             slots: HashMap::new(),
             pending: vec![],
             bind: None,
@@ -257,7 +281,7 @@ impl Skinner {
                 p
             }
         };
-        self.slots.insert(id, Slot { dst: range.base_vertex.max(0) as u32, first_index: range.first_index, src: sbase, count, pal, bones, mofs: m.mofs, mw, targets: m.targets });
+        self.slots.insert(id, Slot { dst: range.base_vertex.max(0) as u32, first_index: range.first_index, src: sbase, count, pal, bones, mofs: m.mofs, mw, targets: m.targets, cmap: NONE, cofs: NONE, csize: 0 });
     }
 
     pub fn unregister(&mut self, id: u32) {
@@ -265,6 +289,9 @@ impl Skinner {
             self.pal_free.entry(s.bones).or_default().push(s.pal);
             if s.targets > 0 {
                 self.mw_free.entry(s.targets).or_default().push(s.mw);
+            }
+            if s.cofs != NONE {
+                self.cloth_free.entry(s.csize).or_default().push(s.cofs);
             }
             self.pending.retain(|p| *p != id);
         }
@@ -308,6 +335,71 @@ impl Skinner {
             Some((lo, hi)) => (lo.min(a), hi.max(a + n)),
             None => (a, a + n),
         });
+        if !self.pending.contains(&id) {
+            self.pending.push(id);
+        }
+    }
+
+    /// An entity's cloth offsets: for each proxy particle (position offset, 0, normal offset, 0) in model space,
+    /// added after skinning through the model's map (`key` names it; `map` makes it the first time: per vertex of
+    /// the model, `[a | b << 16, c | wa << 16 | wb << 24]` with 8-bit weights, or `[NONE, 0]` for a vertex the
+    /// cloth does not move). None stops it (plain skinning again). It is skinned at the next dispatch.
+    pub fn set_cloth(&mut self, id: u32, key: &str, map: impl FnOnce() -> Vec<[u32; 2]>, deltas: Option<&[[f32; 8]]>) {
+        let Some(s) = self.slots.get(&id).copied() else { return };
+        let Some(d) = deltas else {
+            if s.cofs != NONE {
+                self.cloth_free.entry(s.csize).or_default().push(s.cofs);
+                let sl = self.slots.get_mut(&id).unwrap();
+                sl.cofs = NONE;
+                sl.csize = 0;
+                if !self.pending.contains(&id) {
+                    self.pending.push(id);
+                }
+            }
+            return;
+        };
+        let cmap = *self.cloth_maps.entry(key.to_string()).or_insert_with(|| {
+            let m = map();
+            let at = self.cloth_cpu.len() as u32;
+            self.cloth_cpu.extend(m.iter().flatten());
+            // (a model whose vertex count does not match is padded: its extra vertices stay unmoved)
+            let want = at as usize + s.count as usize * 2;
+            while self.cloth_cpu.len() < want {
+                self.cloth_cpu.extend_from_slice(&[NONE, 0]);
+            }
+            self.cloth_cpu.truncate(want);
+            self.cloth_grown = true;
+            at
+        });
+        let size = (d.len() * 8) as u32;
+        let mut sl = s;
+        if sl.cofs == NONE || sl.csize != size {
+            if sl.cofs != NONE {
+                self.cloth_free.entry(sl.csize).or_default().push(sl.cofs);
+            }
+            sl.cofs = match self.cloth_free.get_mut(&size).and_then(|v| v.pop()) {
+                Some(o) => o,
+                None => {
+                    let o = self.cloth_cpu.len() as u32;
+                    self.cloth_cpu.resize(self.cloth_cpu.len() + size as usize, 0);
+                    self.cloth_grown = true;
+                    o
+                }
+            };
+            sl.csize = size;
+        }
+        sl.cmap = cmap;
+        let a = sl.cofs as usize;
+        for (k, v) in d.iter().enumerate() {
+            for c in 0..8 {
+                self.cloth_cpu[a + k * 8 + c] = v[c].to_bits();
+            }
+        }
+        self.cloth_dirty = Some(match self.cloth_dirty {
+            Some((lo, hi)) => (lo.min(a), hi.max(a + size as usize)),
+            None => (a, a + size as usize),
+        });
+        self.slots.insert(id, sl);
         if !self.pending.contains(&id) {
             self.pending.push(id);
         }
@@ -371,6 +463,21 @@ impl Skinner {
         if let Some((lo, hi)) = self.pal_dirty.take() {
             queue.write_buffer(&self.pal_buf, (lo * 64) as u64, bytemuck::cast_slice(&self.pal_cpu[lo..hi]));
         }
+        if self.cloth_grown {
+            self.cloth_grown = false;
+            let bytes = std::mem::size_of_val(&self.cloth_cpu[..]) as u64;
+            if self.cloth_buf.size() < bytes {
+                self.cloth_buf = storage(device, "skin cloth", grown(bytes, self.max_bytes));
+                rebind = true;
+            }
+            self.cloth_dirty = Some((0, self.cloth_cpu.len()));
+        }
+        if let Some((lo, hi)) = self.cloth_dirty.take() {
+            let hi = hi.min(self.cloth_cpu.len());
+            if lo < hi && (hi * 4) as u64 <= self.cloth_buf.size() {
+                queue.write_buffer(&self.cloth_buf, (lo * 4) as u64, bytemuck::cast_slice(&self.cloth_cpu[lo..hi]));
+            }
+        }
         // jobs, each with its first workgroup; ranges past the end of the vertex buffer are skipped
         let vcount = (vbuf.size() / 32) as u32;
         let mut ids = std::mem::take(&mut self.pending);
@@ -382,7 +489,8 @@ impl Skinner {
             if s.count == 0 || s.dst + s.count > vcount {
                 continue;
             }
-            jobs.push(Job { dst: s.dst, src: s.src, count: s.count, pal: s.pal, wg0: total, mofs: s.mofs, mw: s.mw, pad: 0 });
+            let (cmap, cofs) = if s.cofs != NONE && s.cmap != NONE { (s.cmap, s.cofs) } else { (NONE, NONE) };
+            jobs.push(Job { dst: s.dst, src: s.src, count: s.count, pal: s.pal, wg0: total, mofs: s.mofs, mw: s.mw, cmap, cofs, pad: [0; 3] });
             total += s.count.div_ceil(WG);
             self.last_vertices += s.count as usize;
             self.last_ranges.push((s.first_index, s.dst as i32));
@@ -413,6 +521,7 @@ impl Skinner {
                     wgpu::BindGroupEntry { binding: 5, resource: self.mofs_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 6, resource: self.morph_buf.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 7, resource: self.mw_buf.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: self.cloth_buf.as_entire_binding() },
                 ],
             });
             self.bind = Some((bg, vb_key));

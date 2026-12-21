@@ -8,6 +8,7 @@ mod agent;
 mod camera3p;
 mod character;
 mod charstudio;
+mod cloth;
 mod uikit;
 mod arches;
 mod caves;

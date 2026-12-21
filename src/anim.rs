@@ -112,6 +112,18 @@ pub struct Model {
     /// twist helper bones (node extras `{"twist": {"driver", "axis", "fraction"}}`): each turns about its axis by a
     /// share of its driver's turn about the same axis, spreading a forearm's or upper arm's roll over its length
     twists: Vec<Twist>,
+    /// where each loaded primitive's vertices are in `rest` (cloth.rs finds the garments and hair to simulate)
+    pub prims: Vec<PrimRange>,
+}
+
+/// One glTF primitive's vertices in a model: `rest.vertices[start..start + count]`.
+#[derive(Clone, Debug)]
+pub struct PrimRange {
+    pub mesh: usize,
+    pub prim: usize,
+    pub start: u32,
+    pub count: u32,
+    pub material: String,
 }
 
 /// A twist helper bone: `node` turns about `axis` (its own frame) by `fraction` of `driver`'s twist about that axis.
@@ -338,6 +350,16 @@ impl Model {
         }
     }
 
+    /// A vertex's four bone influences (indices into the palette) and their weights.
+    pub fn influence(&self, v: usize) -> ([u16; 4], [f32; 4]) {
+        self.influences.get(v).map_or(([0; 4], [1.0, 0.0, 0.0, 0.0]), |i| (i.bones, i.weights))
+    }
+
+    /// The palette bones: (node, inverse bind matrix).
+    pub fn bone_nodes(&self) -> &[(usize, Mat4)] {
+        &self.bones
+    }
+
     /// The bind-space vertices, influences and morph targets as the skinning shader reads them.
     pub fn gpu_source(&self) -> crate::skin::Source {
         crate::skin::Source {
@@ -458,6 +480,7 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
         .collect();
 
     let mut rest = Mesh::default();
+    let mut prims: Vec<PrimRange> = vec![];
     let mut influences = vec![];
     // morph targets: each mesh's take a run of the model's weights
     let names_in_file = target_names(path);
@@ -523,6 +546,7 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
             let js: Option<Vec<[u16; 4]>> = reader.read_joints(0).map(|j| j.into_u16().collect());
             let ws: Option<Vec<[f32; 4]>> = reader.read_weights(0).map(|w| w.into_f32().collect());
             let start = rest.vertices.len() as u32;
+            prims.push(PrimRange { mesh: m.index(), prim: prim.index(), start, count, material: prim.material().name().unwrap_or("").to_string() });
             let own = bone(node.index(), Mat4::IDENTITY, &mut bones);
             for (i, p) in positions.iter().enumerate() {
                 let n = normals.as_ref().and_then(|n| n.get(i)).copied().unwrap_or([0.0, 1.0, 0.0]);
@@ -632,7 +656,7 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
     let morph_ofs = morph_offsets(&mut morphs, rest.vertices.len());
     let names: Vec<String> = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
     let twists = node_twists(path, &names);
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs, names, twists })
+    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs, names, twists, prims })
 }
 
 /// Sort morphs by vertex and give each vertex's first (n + 1 offsets).
@@ -750,6 +774,8 @@ pub struct Anims {
     pub ik: crate::ik::IkWorld,
     /// rag dolls (ragdoll.rs)
     pub ragdolls: crate::ragdoll::Ragdolls,
+    /// cloth and hair simulation (cloth/)
+    pub cloth: crate::cloth::ClothWorld,
 }
 
 impl Anims {
@@ -964,7 +990,7 @@ pub fn due(e: &crate::engine::Engine, id: u32) -> bool {
 /// palette and weights are uploaded; on the CPU fallback, its skinned vertices.
 pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: &[Trs], morph: &[f32]) {
     // (nothing plays, no graph and no IK at work: this pose stays until something changes)
-    let ik = e.anims.ik.ents.contains_key(&id) || e.anims.ragdolls.active(id) || e.interact.posing(id);
+    let ik = e.anims.ik.ents.contains_key(&id) || e.anims.ragdolls.active(id) || e.interact.posing(id) || crate::cloth::wants(e, id);
     let Some(i) = e.anims.inst.get_mut(&id) else { return };
     i.rested = i.clip.is_none() && i.from.is_none() && i.graph.is_none() && !ik;
     let range = i.range;
@@ -1094,10 +1120,19 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         // 4. skinning: GPU palette, or CPU fallback
         let morph = e.anims.morph(id, &model);
         upload_pose(e, id, &model, &pose, &morph);
+        // 5. cloth and hair (cloth/): queued with this pose's palette, stepped together after the loop
+        let pal = std::mem::take(&mut e.anims.palette);
+        crate::cloth::queue(e, id, &mesh, &model, &pal);
+        e.anims.palette = pal;
+        let cloth = crate::cloth::wants(e, id);
         if let Some(i) = e.anims.inst.get_mut(&id) {
             i.pose = pose;
+            if cloth {
+                i.rested = false;
+            }
         }
     }
+    crate::cloth::run(e, dt);
     // which ranges the renderer should watch for the level of detail
     let watch: std::collections::HashMap<i32, f32> = e.anims.inst.values().filter_map(|i| Some((i.range.base_vertex, e.anims.models.get(&i.mesh)?.as_ref().ok()?.reach))).collect();
     e.renderer.skin.watch = watch;
@@ -1461,7 +1496,7 @@ pub mod tests {
             })
             .collect();
         let morph_names = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach, morph_names, morph_default: vec![0.5, 0.0, 0.2], morphs, morph_ofs, names: vec![String::new(); bones], twists: vec![] }, pose)
+        (Model { rest, influences, bones: bone_list, parents, order, rest_pose, clips: vec![], reach, morph_names, morph_default: vec![0.5, 0.0, 0.2], morphs, morph_ofs, names: vec![String::new(); bones], twists: vec![], prims: vec![] }, pose)
     }
 
     #[test]
@@ -1593,6 +1628,21 @@ pub mod tests {
                 skinner.set_morph(id, &morph);
                 let mut out = vec![];
                 m.skin_palette(&pal, &morph, &mut out);
+                // the third copy of each model wears cloth: offsets of 7 particles mapped onto its vertices
+                if copy == 2 {
+                    let map: Vec<[u32; 2]> = (0..m.rest.vertices.len() as u32).map(|k| if k % 5 == 4 { [crate::cloth::sim::NONE, 0] } else { [(k % 7) | ((k + 1) % 7) << 16, ((k + 3) % 7) | 100 << 16 | 80 << 24] }).collect();
+                    let off: Vec<[f32; 8]> = (0..7).map(|p| [0.01 * p as f32, -0.02, 0.005 * p as f32, 0.0, 0.0, 0.1 * p as f32 - 0.3, 0.0, 0.0]).collect();
+                    skinner.set_cloth(id, name, || map.clone(), Some(&off));
+                    for (k, v) in out.iter_mut().enumerate() {
+                        if let Some((dp, dn)) = crate::cloth::sim::vertex_offset(map[k], &off) {
+                            v.pos = (Vec3::from(v.pos) + dp).to_array();
+                            let n = unpack_snorm(v.normal) + dn;
+                            if n.length_squared() > 1e-8 {
+                                v.normal = pack_snorm(n.normalize()) | (v.normal & 0xff00_0000);
+                            }
+                        }
+                    }
+                }
                 want.push((base, out));
                 id += 1;
             }

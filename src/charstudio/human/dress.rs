@@ -231,7 +231,8 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
 }
 
 /// Hair, brows, facial hair and clothes for a character.
-pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
+pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers, Vec<super::hair::Tex>) {
+    let mut textures: Vec<super::hair::Tex> = vec![];
     let n = skin.pos.len();
     let mut layers = Layers { reach: vec![0.0; n], covered: vec![0.0; n] };
     let m = &body.marks;
@@ -249,10 +250,10 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
     let mut order: Vec<&Garment> = r.clothing.iter().collect();
     let rank = |k: &str| match k {
         "shirt" => 0,
-        "trousers" | "jeans" | "shorts" | "dress" => 1,
+        "trousers" | "jeans" | "shorts" | "dress" | "skirt" => 1,
         "tshirt" => 2,
         "shoes" | "boots" => 3,
-        "jacket" => 4,
+        "jacket" | "coat" => 4,
         "hat" => 5,
         _ => 6,
     };
@@ -267,6 +268,11 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
         let deepest = if vneck > 0.35 { 0.11 } else { 0.055 };
         let v = if vneck > 0.0 && p.z > neck.z && depth < deepest * h && (p.x).abs() < (depth + 0.008 * h) * vneck { 0.0 } else { 1.0 };
         ring * v
+    };
+    // pin weights of a shell's vertices for the cloth simulation, from the skin vertex under each (`rule`: group,
+    // position along the limb, position)
+    let pin_shell = |p: &mut Piece, rule: &dyn Fn(usize, f32, Vec3) -> f32| {
+        p.pin = p.source.iter().zip(&p.pos).map(|(&sv, &v)| if sv == u32::MAX { 1.0 } else { rule(grp(sv as usize), tt(sv as usize), v).clamp(0.0, 1.0) }).collect();
     };
     for g in order {
         let kind = g.kind.as_str();
@@ -334,9 +340,17 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                     }
                 };
                 let off = |i: usize| if grp(i) == G_TORSO { 0.0045 } else { 0.004 + 0.003 * sstep(0.2, 0.45, tt(i)) * if long { 0.0 } else { 1.0 } };
-                shell(skin, &mut layers, &ShellSpec { name: kind, mat, cover: &cover, offset: &off, smooth: 8, band: (0.7, 2.2), color: &color, hem: true })
+                let mut p = shell(skin, &mut layers, &ShellSpec { name: kind, mat, cover: &cover, offset: &off, smooth: 8, band: (0.7, 2.2), color: &color, hem: true });
+                // the shoulders and collar follow the body; the hem and the cuffs a little freer
+                let end = if long { 1.93 } else { 0.42 };
+                pin_shell(&mut p, &|g, t, v| match g {
+                    G_ARM_L | G_ARM_R => 1.0 - 0.3 * sstep(end - 0.25, end, t),
+                    _ => 1.0 - 0.45 * sstep(m.waist_y, m.hip_y - 0.03 * h, v.y),
+                });
+                p
             }
-            "jacket" => {
+            "jacket" | "coat" => {
+                let coat = kind == "coat";
                 let cover = |i: usize| -> f32 {
                     let p = pn(i);
                     match grp(i) {
@@ -345,8 +359,17 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                         _ => 0.0,
                     }
                 };
-                let off = |_: usize| 0.013;
-                shell(skin, &mut layers, &ShellSpec { name: kind, mat, cover: &cover, offset: &off, smooth: 12, band: (0.8, 1.8), color: &color, hem: true })
+                let off = |_: usize| if coat { 0.016 } else { 0.013 };
+                let mut p = shell(skin, &mut layers, &ShellSpec { name: kind, mat: mat.clone(), cover: &cover, offset: &off, smooth: 12, band: (0.8, 1.8), color: &color, hem: true });
+                pin_shell(&mut p, &|g, t, v| match g {
+                    G_ARM_L | G_ARM_R => 1.0 - 0.35 * sstep(1.5, 1.93, t),
+                    _ => 1.0 - 0.6 * sstep(m.chest_y - 0.02 * h, m.crotch_y + 0.03 * h, v.y),
+                });
+                if coat {
+                    // the coat's skirt: from the hips to below the knees, open at the front
+                    skirt_sheet(body, &mut p, &color, 0.9, m.hip_y + 0.005 * h, m.knee_y - 0.06 * h, 0.022, 0.32);
+                }
+                p
             }
             "trousers" | "jeans" | "shorts" => {
                 let end = if kind == "shorts" { 0.72 } else { 1.95 };
@@ -359,9 +382,15 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                     }
                 };
                 let off = |i: usize| if grp(i) == G_TORSO { 0.005 } else { 0.005 + 0.004 * sstep(0.2, 1.0, tt(i)) };
-                shell(skin, &mut layers, &ShellSpec { name: kind, mat, cover: &cover, offset: &off, smooth: 8, band: (0.8, 2.4), color: &color, hem: true })
+                let mut p = shell(skin, &mut layers, &ShellSpec { name: kind, mat, cover: &cover, offset: &off, smooth: 8, band: (0.8, 2.4), color: &color, hem: true });
+                // the waist and seat follow the body; the legs loosen towards the hems
+                pin_shell(&mut p, &|g, t, _| match g {
+                    G_LEG_L | G_LEG_R => 1.0 - 0.45 * sstep(end * 0.45, end, t),
+                    _ => 1.0,
+                });
+                p
             }
-            "dress" => {
+            "dress" | "skirt" => {
                 let cover = |i: usize| -> f32 {
                     let p = pn(i);
                     match grp(i) {
@@ -370,6 +399,9 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                                 let sx = if s == 0 { 1.0 } else { -1.0 } * m.neck_r * 2.0;
                                 1.0 - sstep(0.012 * h, 0.018 * h, (p.x - sx).abs())
                             });
+                            if kind == "skirt" {
+                                return 1.0 - sstep(m.waist_y - 0.012 * h, m.waist_y, p.y);
+                            }
                             let top = 1.0 - sstep(m.chest_y + 0.035 * h, m.chest_y + 0.05 * h, p.y);
                             top.max(strap.fold(0.0, f32::max) * neck_hole(i, 0.3, 0.0))
                         }
@@ -378,7 +410,8 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
                     }
                 };
                 let off = |_: usize| 0.0045;
-                let mut p = shell(skin, &mut layers, &ShellSpec { name: "dress", mat: mat.clone(), cover: &cover, offset: &off, smooth: 8, band: (0.7, 2.2), color: &color, hem: true });
+                let mut p = shell(skin, &mut layers, &ShellSpec { name: kind, mat: mat.clone(), cover: &cover, offset: &off, smooth: 8, band: (0.7, 2.2), color: &color, hem: true });
+                pin_shell(&mut p, &|_, _, _| 1.0);
                 skirt(body, &mut p, &color, 0.6);
                 p
             }
@@ -408,8 +441,21 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
             "hat" => hat(body, skin, &q, &color),
             _ => continue,
         };
+        let mut piece = piece;
+        if piece.pin.len() == piece.pos.len() && !piece.pin.is_empty() && piece.pin.iter().any(|w| *w < 0.999) {
+            piece.sim = format!("cloth:{kind}");
+        } else {
+            piece.pin.clear();
+        }
         if !piece.pos.is_empty() {
             out.push(piece);
+        }
+    }
+    // (a shirt under a jacket or coat is not simulated: it cannot be seen to move)
+    if r.wears("jacket").is_some() || r.wears("coat").is_some() {
+        for p in out.iter_mut().filter(|p| p.name == "shirt" || p.name == "tshirt") {
+            p.pin.clear();
+            p.sim.clear();
         }
     }
     let hat_on = r.wears("hat").is_some();
@@ -441,12 +487,17 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
         a
     };
     let style = r.hair_style.as_str();
+    // card styles: the shell is a thin dark base under the cards (which give the volume); under a hat, only
+    // the shell shows below it
+    let cards = super::hair::style(style).is_some() && !hat_on;
     if style != "bald" || r.age > 40.0 {
         let (thick, top) = match style {
             "buzz" => (0.0012, 0.0015),
+            "fade" => (0.0008, 0.0025),
+            _ if cards => (0.0022, 0.0035),
             "short" => (0.004, 0.011),
-            "bob" | "long" => (0.006, 0.012),
-            "ponytail" => (0.0035, 0.005),
+            "bob" | "long" | "curly" | "afro" => (0.006, 0.012),
+            "ponytail" | "bun" => (0.0035, 0.005),
             _ => (0.002, 0.003),
         };
         let horseshoe = style == "bald";
@@ -466,10 +517,29 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
             c
         };
         let off = |i: usize| thick + (top - thick) * sstep(0.1, 0.45, q[i].y);
-        let col = |i: usize, p: Vec3| hair_col(p, i, 0.0);
-        let mut p = shell(skin, &mut layers, &ShellSpec { name: "hair", mat: Mat::Hair, cover: &cover, offset: &off, smooth: if style == "buzz" { 1 } else { 6 }, band: (0.8, 2.0), color: &col, hem: style != "buzz" });
+        let col = |i: usize, p: Vec3| {
+            let c = hair_col(p, i, 0.0);
+            let k = if cards { 0.5 } else { 1.0 };
+            let c = [c[0] * k, c[1] * k, c[2] * k, 1.0];
+            if style == "fade" {
+                // a fade: the sides shaved down to the skin
+                let s = 0.85 * (1.0 - sstep(0.02, 0.22, q[i].y));
+                let sc = skin.col[i];
+                return [c[0] + (sc[0] - c[0]) * s, c[1] + (sc[1] - c[1]) * s, c[2] + (sc[2] - c[2]) * s, 1.0];
+            }
+            c
+        };
+        let mut p = shell(skin, &mut layers, &ShellSpec { name: "hair", mat: Mat::Hair, cover: &cover, offset: &off, smooth: if matches!(style, "buzz" | "fade") { 1 } else { 6 }, band: (0.8, 2.0), color: &col, hem: !matches!(style, "buzz" | "fade") });
         hair_uv(&mut p, hf);
-        if !p.pos.is_empty() {
+        if !p.pos.is_empty() && cards {
+            let st = super::hair::style(style).unwrap();
+            let grey = super::hair::grey_share(hc, r.age);
+            let tex = textures.len();
+            textures.push(super::hair::strand_texture("hair", hc, grey, st.wave, r.seed, 256, 512, 4));
+            let c = super::hair::head_cards(r, body, &p, style, tex, hc);
+            out.push(p);
+            out.extend(c);
+        } else if !p.pos.is_empty() {
             if matches!(style, "bob" | "long") && !hat_on {
                 let len = if style == "bob" { 0.42 } else { 0.95 };
                 curtain(body, &mut p, len, &hair_col);
@@ -511,7 +581,7 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
 
     // ---------------- facial hair
     let fstyle = r.facial_hair.as_str();
-    if matches!(fstyle, "beard" | "moustache" | "goatee") && r.sex > 0.3 {
+    if matches!(fstyle, "beard" | "moustache" | "goatee" | "stubble") && r.sex > 0.3 {
         let fc = r.facial_hair_color;
         let mv = m.mouth_v;
         let mw = m.mouth_half;
@@ -551,11 +621,39 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
             let k = 0.55 + 0.7 * s;
             [fc[0] * k, fc[1] * k, fc[2] * k, 1.0]
         };
-        let mut b = shell(skin, &mut layers, &ShellSpec { name: "beard", mat: Mat::Beard, cover: &cover, offset: &off, smooth: 2, band: (0.8, 1.8), color: &col, hem: true });
-        hair_uv(&mut b, hf);
-        b.morph = true;
-        if !b.pos.is_empty() {
-            out.push(b);
+        if fstyle == "stubble" {
+            // a layer of short hairs a fraction of a millimetre off the skin, cut out by its texture (the skin's
+            // own shadow of stubble is tone.rs's)
+            let tex = textures.len();
+            textures.push(super::hair::stubble_texture(fc, r.seed));
+            let white = |_: usize, _: Vec3| [fc[0], fc[1], fc[2], 1.0];
+            let mut b = shell(skin, &mut layers, &ShellSpec { name: "stubble", mat: Mat::Stubble(tex), cover: &cover, offset: &|_| 0.0004, smooth: 0, band: (0.8, 1.5), color: &white, hem: false });
+            let tile = 0.02;
+            for (i, v) in b.pos.iter().enumerate() {
+                let l = hf.local(*v);
+                b.uv[i] = [l.x.atan2(l.z) * 0.36 * hf.hh / tile, -l.y * hf.hh / tile];
+            }
+            b.morph = true;
+            if !b.pos.is_empty() {
+                out.push(b);
+            }
+        } else {
+            let mut b = shell(skin, &mut layers, &ShellSpec { name: "beard", mat: Mat::Beard, cover: &cover, offset: &off, smooth: 2, band: (0.8, 1.8), color: &col, hem: true });
+            hair_uv(&mut b, hf);
+            b.morph = true;
+            if !b.pos.is_empty() {
+                let tex = textures.len();
+                textures.push(super::hair::strand_texture("beard", fc, super::hair::grey_share(fc, r.age), 0.6, r.seed ^ 77, 128, 128, 4));
+                let cards = super::hair::beard_cards(r, body, &b, fstyle, tex, fc);
+                // the shell is the dense base under the cards
+                for c in b.col.iter_mut() {
+                    *c = [c[0] * 0.6, c[1] * 0.6, c[2] * 0.6, 1.0];
+                }
+                out.push(b);
+                if !cards.tris.is_empty() {
+                    out.push(cards);
+                }
+            }
         }
     }
     layers.covered = cloth_cover;
@@ -585,7 +683,7 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers) {
             *v += g * (clear - d);
         });
     }
-    (out, layers)
+    (out, layers, textures)
 }
 
 /// Hair uv: u around the head, v down from the crown (the strand direction the hair shading reads).
@@ -597,7 +695,7 @@ fn hair_uv(p: &mut Piece, hf: &super::body::HeadFrame) {
 }
 
 /// Weights for a point of a hanging piece: the head above the jaw, then the neck and the upper back.
-fn hang_weights(body: &Body, y: f32) -> W {
+pub(super) fn hang_weights(body: &Body, y: f32) -> W {
     let m = &body.marks;
     let (head, neck, chest) = (body.bone("head"), body.bone("neck_01"), body.bone("spine_03"));
     let a = sstep(m.chin_y + 0.02, m.chin_y - 0.04, y);
@@ -610,7 +708,7 @@ fn hang_weights(body: &Body, y: f32) -> W {
 }
 
 /// Push a point out of the body to at least `gap` from it (a few steps along the field's gradient).
-fn clear_of(body: &Body, mut p: Vec3, gap: f32) -> Vec3 {
+pub(super) fn clear_of(body: &Body, mut p: Vec3, gap: f32) -> Vec3 {
     for _ in 0..4 {
         let d = body.dist_with(p, None);
         if d >= gap {
@@ -709,24 +807,34 @@ fn ponytail(body: &Body, p: &mut Piece, col: &dyn Fn(Vec3, usize, f32) -> [f32; 
 /// A skirt hanging from the hips to `drop` of the way to the knees and past them.
 fn skirt(body: &Body, p: &mut Piece, col: &dyn Fn(usize, Vec3) -> [f32; 4], flare: f32) {
     let m = &body.marks;
+    skirt_sheet(body, p, col, flare, m.hip_y + 0.01 * m.height, m.knee_y - 0.02 * m.height, 0.008, 0.0);
+}
+
+/// A hanging sheet round the hips from `top` to `bottom` (heights), `clear` off the body, open at the front by
+/// `open` radians either side (0: closed, a skirt; a coat's tails are open). The top row is pinned for the
+/// cloth simulation, the hem is free.
+#[allow(clippy::too_many_arguments)]
+fn skirt_sheet(body: &Body, p: &mut Piece, col: &dyn Fn(usize, Vec3) -> [f32; 4], flare: f32, top: f32, bottom: f32, clear: f32, open: f32) {
+    let m = &body.marks;
     let h = m.height;
     let segs = 40;
     let rows = 10;
     let base = p.pos.len() as u32;
-    let top = m.hip_y + 0.01 * h;
-    let bottom = m.knee_y - 0.02 * h;
+    if p.pin.len() < p.pos.len() {
+        p.pin.resize(p.pos.len(), 1.0);
+    }
     let (pel, tl, tr) = (body.bone("pelvis"), body.bone("thigh_l"), body.bone("thigh_r"));
     for j in 0..=rows {
         let t = j as f32 / rows as f32;
         let y = top + (bottom - top) * t;
         for i in 0..=segs {
-            let a = std::f32::consts::TAU * i as f32 / segs as f32;
+            let a = open + (std::f32::consts::TAU - 2.0 * open) * i as f32 / segs as f32;
             let d = Vec3::new(a.sin(), 0.0, a.cos());
             // start on the body, then widen; keep clear of hips and thighs
             let start = clear_of(body, Vec3::new(0.0, y, -0.01 * h) + d * 0.05, 0.0);
             let _ = start;
             let mut r = 0.06 * h;
-            while body.dist_with(Vec3::new(0.0, y, -0.01 * h) + d * r, None) < 0.008 && r < 0.4 * h {
+            while body.dist_with(Vec3::new(0.0, y, -0.01 * h) + d * r, None) < clear && r < 0.4 * h {
                 r += 0.004;
             }
             let r = r + flare * 0.05 * h * t * t;
@@ -744,6 +852,7 @@ fn skirt(body: &Body, p: &mut Piece, col: &dyn Fn(usize, Vec3) -> [f32; 4], flar
             w.add(tr, f * (0.5 - 0.5 * side));
             p.weights.push(w);
             p.source.push(u32::MAX);
+            p.pin.push(1.0 - sstep(0.0, 0.35, t));
         }
     }
     let row = segs as u32 + 1;

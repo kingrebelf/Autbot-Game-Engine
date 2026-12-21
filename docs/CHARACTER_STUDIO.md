@@ -80,9 +80,9 @@ Every field is optional. `{}` is refused, so give at least a seed, a preset or o
 | `skin.tone` | pale, fair, light, medium, olive, tan, brown, dark, deep | Or set `melanin` and `redness` (0..1) yourself. |
 | `skin.freckles`, `skin.weathering`, `skin.roughness` | 0 to 1 | Weathering adds age spots, wrinkle lines and redness. |
 | `eyes.color` | a colour name or `[r, g, b]` | Iris colour; the pupil, limbal ring and fibres are added. |
-| `hair` | `{style, color}` or a style name | Styles: bald, buzz, short, bob, long, ponytail. Men over 40 who are "bald" keep a horseshoe. |
-| `facial_hair` | none, stubble, moustache, goatee, beard, or `{style, color}` | Stubble is painted on the skin; the others are shells. |
-| `clothing` | list of `{garment, color, pattern, pattern_color}` | Garments: tshirt, shirt, jacket, trousers, jeans, shorts, dress, shoes, boots, hat. Patterns: plain, stripes, check, denim, knit. One garment per slot (a dress takes the legs too). |
+| `hair` | `{style, color}` or a style name | Styles: bald, buzz, short, fade, bob, long, curly, afro, ponytail, bun. Men over 40 who are "bald" keep a horseshoe. All but bald and buzz are hair cards ([CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)). |
+| `facial_hair` | none, stubble, moustache, goatee, beard, or `{style, color}` | Stubble is painted on the skin and a cut-out layer of short hairs; the others are short cards over a shell. |
+| `clothing` | list of `{garment, color, pattern, pattern_color}` | Garments: tshirt, shirt, jacket, coat, trousers, jeans, shorts, skirt, dress, shoes, boots, hat. Patterns: plain, stripes, check, denim, knit. One garment per slot (a dress takes the legs too; a coat and a jacket are both outerwear). Skirts, dresses, coats and hems are simulated near the camera. |
 | `detail` | crowd, standard, hero | Mesh density. See the numbers below. |
 
 Colours are names from `character_presets` (black, dark_brown, brown, auburn, red, ginger, blonde, platinum, grey,
@@ -112,8 +112,8 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Eyes | A sclera and iris sphere with a pupil, a limbal ring and iris fibres, under a transparent cornea with a bulge (material `cornea`, alpha blended). They are skinned to the bones `eye_l` and `eye_r`. |
 | Mouth | 14 upper and 14 lower teeth on an arch, gums and a tongue. The lower teeth and the tongue move with `jaw_open` and the visemes. |
 | Skin colour | Melanin and haemoglobin give the albedo. Fine mottling, redder lips, cheeks, nose and ears, darker skin under the eyes, wrinkle lines with weathering, freckles, age spots, knuckles and nails are painted in the vertex colours. The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
-| Hair, brows, beards | Shells offset from the skin with a hairline, sideburns and a nape. Bob and long hair add curtains, and the ponytail adds a tail. The materials are named `hair`, `eyebrow`, `eyelash` and `beard`, so the renderer's hair shading applies. Lashes are cards. |
-| Clothes | Offset shells of the covered skin, in layer order (shirt, then trousers or a dress, then t-shirt, shoes, jacket, hat). Each layer stays outside the one beneath, and hems fold back onto that layer. The skin under clothes is removed. Materials are `cloth_<kind>` (sheen) or `leather_<kind>`. |
+| Hair, brows, beards | Hair cards (strips of alpha-tested quads with a generated strand texture whose colour comes from a melanin model, grey strands with age) grown from the scalp by style, clumped and curled, over a thin scalp shell with a hairline, sideburns and a nape; beards and moustaches are short cards over a shell, stubble a cut-out layer. Long hair carries pin weights for the simulation. Brows are shells, lashes cards. The materials (`hair`, `hair_cards`, `beard`, `beard_cards`, `beard_stubble`, `eyebrow`, `eyelash`) get the renderer's hair shading. See [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md). |
+| Clothes | Offset shells of the covered skin, in layer order (shirt, then trousers or a dress, then t-shirt, shoes, jacket, hat). Each layer stays outside the one beneath, and hems fold back onto that layer. The skin under clothes is removed. Skirts hang from the hips, a coat's tails from the hips to below the knees, open at the front. Simulated pieces carry `extras.cloth` and a `_CLOTH_PIN` attribute. Materials are `cloth_<kind>` (sheen) or `leather_<kind>`. |
 | Skeleton | 59 bones in Unreal and Quaternius naming: root, pelvis, spine_01..03, neck_01, head, clavicle, upperarm, upperarm_twist_01, lowerarm, lowerarm_twist_01, hand, finger chains (thumb, index, middle, ring, pinky, three each), thigh, calf, foot and ball on each side, plus eye_l and eye_r. |
 | Weights | Every vertex has at most four influences that sum to 1. Blends across the joints are smooth, with finger chains, a soft torso and limb blend, and Laplacian smoothing. The twist bones take part of the forearm's and the upper arm's roll. Each one has `extras.twist {driver, axis, fraction}` in the file, which the engine applies to any model with such extras. So a turned wrist twists along the forearm instead of pinching at the wrist (no candy-wrapper). |
 | Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. |
@@ -156,11 +156,10 @@ blend shape deltas.
 ## Limits and what comes next
 
 - **Look:** the people read as people at street distance and in a line-up. Close up, faces are smooth and
-  clay-like: there are no pores, normal maps or wrinkle maps, skin detail is vertex colour only, and hair is a shell
+  clay-like: there are no pores, normal maps or wrinkle maps, skin detail is vertex colour only, and hair is cards
   rather than strands. They are not photoreal yet.
-- **No cloth simulation:** clothes are skinned shells that move with the body, and skirts and long hair are rigid
-  with their bones. Next: a cloth solver on the shells (the engine's soft-body solver is a starting point).
-- **No strand hair:** next are hair cards or strands grown from the shells, with the renderer's hair shading.
+- **Cloth and hair** are simulated on a coarse proxy (XPBD with body capsules, [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md));
+  hair is cards, not strands, and the cards cast solid shadows.
 - **No wrinkle maps or dynamic detail:** next are expression wrinkle maps driven by the blend shapes, and sweat,
   dirt, blood and injury layers.
 - **No textures:** everything is vertex colour. Baked albedo, normal and roughness maps would let the crowd detail

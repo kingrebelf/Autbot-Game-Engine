@@ -100,6 +100,16 @@ fn material(m: &Mat, skin_rough: f32, mean: [f32; 3]) -> (String, Value) {
             let sheen = mean.map(|c| (c * 0.6 + 0.015).min(1.0));
             (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(rough), "extensions": {"KHR_materials_sheen": {"sheenColorFactor": sheen, "sheenRoughnessFactor": 0.6}}}))
         }
+        // hair cards and stubble: alpha-tested strand textures (the renderer dithers the cut-out, docs/RENDERING.md)
+        Mat::HairCards(t) | Mat::BeardCards(t) | Mat::Stubble(t) => {
+            let (n, rough, cut) = match m {
+                Mat::HairCards(_) => ("hair_cards", 0.45, 0.4),
+                Mat::BeardCards(_) => ("beard_cards", 0.55, 0.4),
+                _ => ("beard_stubble", 0.6, 0.35),
+            };
+            (n.into(), json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true,
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": t}, "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough}}))
+        }
         Mat::Leather(k) => {
             let n = format!("leather_{k}");
             (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(0.42)}))
@@ -185,6 +195,11 @@ pub fn write(c: &Character) -> Vec<u8> {
                 bin.acc(json!({"bufferView": view, "componentType": 5125, "count": idx.len(), "type": "SCALAR"}))
             };
             let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "COLOR_0": a_col, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_of(p)});
+            // cloth and hair simulation (src/cloth): pin weights per vertex, and what the piece is
+            if !p.sim.is_empty() && p.pin.len() == n {
+                prim["attributes"]["_CLOTH_PIN"] = json!(bin.floats(&p.pin, n, "SCALAR", false));
+                prim["extras"] = json!({"cloth": {"kind": p.sim, "piece": p.name}});
+            }
             if with_morphs {
                 let mut targets = vec![];
                 for m in &c.morphs {
@@ -236,8 +251,22 @@ pub fn write(c: &Character) -> Vec<u8> {
         }
         anims.push(json!({"name": clip.name, "samplers": samplers, "channels": channels}));
     }
+    // ---- images (PNG in the binary chunk), one texture each
+    let mut images = vec![];
+    let mut textures = vec![];
+    for (i, t) in c.textures.iter().enumerate() {
+        let mut png = vec![];
+        let ok = image::codecs::png::PngEncoder::new(&mut png);
+        use image::ImageEncoder;
+        if ok.write_image(&t.rgba, t.w, t.h, image::ExtendedColorType::Rgba8).is_err() {
+            png.clear();
+        }
+        let view = bin.view(&png, None);
+        images.push(json!({"name": t.name, "bufferView": view, "mimeType": "image/png"}));
+        textures.push(json!({"source": i, "sampler": if t.tile { 1 } else { 0 }}));
+    }
     bin.align();
-    let doc = json!({
+    let mut doc = json!({
         "asset": {"version": "2.0", "generator": "Autbot Character Studio", "extras": {"autbot_character": c.profile.to_json(), "generator_version": super::GENERATOR_VERSION}},
         "extensionsUsed": ["KHR_materials_sheen"],
         "scene": 0,
@@ -251,6 +280,11 @@ pub fn write(c: &Character) -> Vec<u8> {
         "bufferViews": bin.views,
         "buffers": [{"byteLength": bin.data.len()}],
     });
+    if !images.is_empty() {
+        doc["images"] = json!(images);
+        doc["textures"] = json!(textures);
+        doc["samplers"] = json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}, {"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]);
+    }
     let mut js = serde_json::to_vec(&doc).unwrap_or_default();
     while !js.len().is_multiple_of(4) {
         js.push(b' ');

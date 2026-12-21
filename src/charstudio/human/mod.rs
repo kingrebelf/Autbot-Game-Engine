@@ -10,6 +10,7 @@ pub mod clips;
 pub mod dress;
 pub mod face;
 pub mod glb;
+pub mod hair;
 pub mod mesher;
 pub mod profile;
 pub mod rig;
@@ -34,6 +35,12 @@ pub enum Mat {
     Cloth(String),
     /// shoes, boots, leather jackets
     Leather(String),
+    /// head hair cards (alpha-tested, the texture `Character::textures[i]`)
+    HairCards(usize),
+    /// beard, moustache and goatee cards
+    BeardCards(usize),
+    /// a stubble layer (alpha-tested, tiling texture)
+    Stubble(usize),
 }
 
 /// One mesh of the character (one glTF primitive).
@@ -57,11 +64,15 @@ pub struct Piece {
     pub source: Vec<u32>,
     /// in the face mesh (gets the blend shapes)
     pub morph: bool,
+    /// pin weights for the cloth and hair simulation (1 follows the skin, 0 free); empty: not simulated
+    pub pin: Vec<f32>,
+    /// what the simulation treats it as: "cloth:<garment>" or "hair" (empty: not simulated)
+    pub sim: String,
 }
 
 impl Piece {
     pub fn new(name: &str, mat: Mat) -> Piece {
-        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false }
+        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false, pin: vec![], sim: String::new() }
     }
     pub fn vertex_weights(&self, i: usize) -> W {
         if let Some(w) = self.weights.get(i) {
@@ -86,6 +97,8 @@ pub struct Character {
     pub pieces: Vec<Piece>,
     pub morphs: Vec<Morph>,
     pub clips: Vec<clips::Clip>,
+    /// images the materials use (hair cards, stubble)
+    pub textures: Vec<hair::Tex>,
     pub stats: Stats,
 }
 
@@ -103,7 +116,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-5";
+pub const GENERATOR_VERSION: &str = "charstudio-6";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
@@ -233,7 +246,7 @@ pub fn generate(r: &profile::Resolved) -> Character {
     let w: Vec<rig::W> = w.iter().map(|x| x.limited()).collect();
     let col = tone::skin_colors(r, &body, &s.pos, &s.nrm);
     let mut pieces = vec![];
-    let (dressed, layers) = {
+    let (dressed, layers, textures) = {
         let skin = dress::Skin { pos: &s.pos, nrm: &s.nrm, tris: &s.tris, w: &w, region: &region, col: &col };
         dress::dress(r, &body, &skin)
     };
@@ -317,7 +330,7 @@ pub fn generate(r: &profile::Resolved) -> Character {
     let vertices = pieces.iter().map(|p| p.pos.len()).sum();
     let triangles = pieces.iter().map(|p| p.tris.len()).sum();
     let stats = Stats { ms_total: t0.elapsed().as_secs_f32() * 1000.0, ms_mesh, raw_vertices: raw.pos.len(), body_vertices: s.pos.len(), vertices, triangles, open_edges: open, skin_edges: edges };
-    Character { profile: r.clone(), body, pieces, morphs, clips, stats }
+    Character { profile: r.clone(), body, pieces, morphs, clips, textures, stats }
 }
 
 /// Distance from a point to the body (tests and clothing checks).

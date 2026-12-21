@@ -116,7 +116,9 @@ It is hidden in first person and while driving.
 
 **Generated people:** `set_player_character {model: "character:<name>"}` uses a person made by the
 [Character Studio](CHARACTER_STUDIO.md) (`create_character`), or a preset such as `character:marcus`. Their
-`idle`, `walk` and `run` clips are found by name and drive the locomotion graph like any other model.
+`idle`, `walk` and `run` clips are found by name and drive the locomotion graph like any other model. Their skirts,
+coats and long hair move with the [cloth and hair simulation](CLOTH_AND_HAIR.md); a game's own model can name its
+cloth in `data.cloth`.
 
 A game sets its own body, a glTF/glb model with animation clips, with `set_player_character`:
 

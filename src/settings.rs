@@ -242,6 +242,12 @@ pub struct Settings {
     // animation
     /// Most vertices all animated glTF entities may have together (each holds its own copy on the GPU).
     pub animated_vertex_budget: u32,
+    /// Simulate the cloth (skirts, coat tails, hems) and long hair of characters near the camera (cloth/).
+    pub cloth: bool,
+    /// Most cloth and hair particles simulated in one frame (nearest characters first).
+    pub cloth_budget: u32,
+    /// Characters within this distance (m) simulate their cloth and hair; it fades to plain skinning over the next quarter.
+    pub cloth_distance: f32,
     /// Skin animated entities with a compute shader (off: on the CPU, the old way).
     pub gpu_skinning: bool,
     /// Animated entities farther than this (metres) get a new pose less often; 0 = every frame.
@@ -402,6 +408,9 @@ impl Default for Settings {
             depth_prepass_lods: 3,
             render_scale: 1.0,
             animated_vertex_budget: 4_000_000,
+            cloth: true,
+            cloth_budget: 40_000,
+            cloth_distance: 15.0,
             gpu_skinning: true,
             anim_lod_distance: 60.0,
             upscaler: "taau".into(),
@@ -779,6 +788,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("entity_shadow_pixels", 0.0, 64.0, "px", Scope::Quality, "Entities smaller than this on screen cast no shadow (casters must also cover shadow_min_texels in their cascade)."),
     info("depth_prepass_lods", 0.0, 4.0, "", Scope::Quality, "Depth pre-pass for this many of the nearest vegetation LODs. 0 = off."),
     info("render_scale", 0.25, 2.0, "x", Scope::Quality, "Internal resolution as a fraction of the window: below 1 is faster, above 1 supersamples. Names work too: native 1, ultra_quality 0.77, quality 0.67, balanced 0.58, performance 0.5, ultra_performance 0.33. Below 1 the upscaler (taau by default) rebuilds the window's resolution over several frames."),
+    info("cloth", 0.0, 1.0, "", Scope::Quality, "Simulate characters' cloth (skirts, coat tails, dresses, hems) and long hair near the camera: particles on a proxy of each garment, pinned where it is sewn or tied, with gravity, wind and the body's capsules (cloth_state, set_cloth). Off: clothes and hair follow the skin."),
+    info("cloth_budget", 0.0, 1_000_000.0, "particles", Scope::Quality, "Most cloth and hair particles simulated per frame, nearest characters first (a dressed person with long hair has a few hundred to two thousand)."),
+    info("cloth_distance", 0.0, 200.0, "m", Scope::Quality, "Characters within this distance simulate their cloth and hair (full detail within 60 % of it, fewer substeps beyond); it fades to plain skinning over the next quarter."),
     info("animated_vertex_budget", 0.0, 50_000_000.0, "vertices", Scope::Quality, "Most vertices all animated glTF entities may have together; entities past it stand still in their rest pose. Each costs 32 bytes on the GPU and 32 in memory per vertex (about 128 MB each for the default 4 million), plus 64 bytes per bone."),
     info("gpu_skinning", 0.0, 1.0, "", Scope::Quality, "Skin animated glTF entities with a compute shader: the CPU only works out each pose's bone matrices. Off skins them on the CPU."),
     info("anim_lod_distance", 0.0, 10_000.0, "m", Scope::Quality, "Animated entities in view within this distance (and every one within 20 m) get a new pose every frame; beyond it every 2nd, then 4th (twice as far) and 8th frame (four times as far), and out of view every 16th. 0 = every frame."),
