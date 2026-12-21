@@ -53,6 +53,12 @@ impl Made {
                 "raw_vertices": s.raw_vertices,
                 "skin_edges": s.skin_edges,
                 "open_edges": s.open_edges,
+                "ms_textures": (s.ms_textures * 10.0).round() / 10.0,
+                "texture_size": s.texture_size,
+                "eye_texture_size": s.eye_texture_size,
+                "texture_kb": s.texture_bytes / 1024,
+                "uv_islands": s.uv_islands,
+                "ms_steps": s.stages.iter().map(|(k, v)| (k.to_string(), json!((v * 10.0).round() / 10.0))).collect::<Map<String, Value>>(),
             });
         }
         v
@@ -191,6 +197,8 @@ fn create(e: &mut Engine, p: &Value) -> Result<Value, String> {
             "position": pos,
             "rotation": [yaw, 0.0, 0.0],
             "snap_to_ground": s.get("snap_to_ground").and_then(Value::as_bool).unwrap_or(true),
+            // (the model's own colours: an entity's colour multiplies its textures, and the default is 0.8)
+            "color": [1.0, 1.0, 1.0],
             "animation": anim,
             "tags": ["character", format!("character:{}", made.name)],
             "data": {"character": made.name, "character_profile": made.input},

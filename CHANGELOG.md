@@ -4,6 +4,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Character Studio: textured skin, real eyes, expression lines
+- Every generated person gets baked textures, written into the `.glb` and cached with it: skin albedo, a normal
+  map with pores, grain, wrinkles and folds, and occlusion plus roughness (oily T-zone, dry cheeks, wet lips and
+  lid margins). The skin is unwrapped into one atlas with the most texels on the face. Sizes: crowd 512,
+  standard 2048, hero 4096. Unused texels are filled with the nearby skin so mip maps do not bleed black.
+- Wrinkles (forehead, frown lines, crow's feet, under the eyes, lid crease, nasolabial folds, lip lines, neck rings)
+  deepen with age and weathering. Expression lines are baked into the blend shapes' normals (`brow_up`, `frown`,
+  `smile`, `cheek_raise`, `sneer`...).
+- Eyes: a textured eyeball with a flat iris disc behind the cornea (fibres, crypts, collarette, limbal ring,
+  pupil, veined sclera), a pink caruncle, lash cards with a strand texture and an alpha cut. The eye sockets are
+  narrower, so the eyes no longer sit in a round hollow.
+- Sculpt: neck tendons, an ear helix and antihelix, a raised lip border and a philtrum in the normal map.
+- `create_character`'s stats add `ms_textures`, `texture_size`, `eye_texture_size`, `texture_kb`, `uv_islands`
+  and `ms_steps`. Generation runs on its own thread pool.
+
 ### Fixed: people turned green under trees; a dark band at necklines
 - **Green cast in the woods.** With ray-traced GI, `gi_bounce` (default 2) multiplied every traced bounce by two,
   so the green of the leaves and the grass was doubled with it, and skin and pale clothes in a wood went grey-green

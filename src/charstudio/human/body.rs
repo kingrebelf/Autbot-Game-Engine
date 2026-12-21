@@ -368,6 +368,16 @@ pub fn build(r: &Resolved) -> Body {
         let c = lerp(neck_base.y, chin, 0.55);
         b.add(G_HEAD, 0.012 * h, ellipsoid(Vec3::new(0.0, c, neck_base.z + neck_r * 0.82 + 0.01 * h * st), Vec3::new(0.011, 0.016, 0.009) * h / 1.75 * (sex - 0.4), Vec3::Y, Vec3::Z));
     }
+    // the tendons at the sides of the neck (sternocleidomastoid), from behind the ear to the top of the breastbone:
+    // they show on lean and older necks and soften with fat
+    let tendon = ((1.0 - fat.max(0.0)) * (0.5 + 0.5 * old) * grown).clamp(0.0, 1.0);
+    if tendon > 0.2 {
+        for s in [1.0f32, -1.0] {
+            let mastoid = hf.p(s * 0.27, -0.36, -0.3);
+            let notch = neck_base + Vec3::new(s * neck_r * 0.22, 0.004 * h, neck_r * 0.92);
+            b.add(G_HEAD, 0.012 * h, cone(mastoid, notch, neck_r * 0.2 * tendon, neck_r * 0.17 * tendon));
+        }
+    }
     let marks_face = face(&mut b, r, &hf, grown, old, fat);
 
     // --- arms
@@ -632,7 +642,9 @@ fn face(b: &mut B, r: &Resolved, f: &HeadFrame, grown: f32, old: f32, fat: f32) 
     let eye_open = [1.12, 1.22, open_h, tilt];
     for (i, c) in eyes.iter().enumerate() {
         let sd = if i == 0 { 1.0 } else { -1.0 };
-        b.sub(g, k(0.035), Shape::Sphere { c: *c + f.dir(Vec3::new(0.0, 0.08 * re, 0.55 * re)) * hh, r: re * 1.85 * hh });
+        // (the pit is only a little wider than the lids: a wider one showed as a round hollow around an almond
+        // opening, goggle-like)
+        b.sub(g, k(0.035), Shape::Sphere { c: *c + f.dir(Vec3::new(0.0, 0.08 * re, 0.38 * re)) * hh, r: re * 1.5 * hh });
         let _ = sd;
     }
     // after the carve: a sphere just under the eyeball (the eyeball hides it) and the lid shell around the
@@ -640,7 +652,7 @@ fn face(b: &mut B, r: &Resolved, f: &HeadFrame, grown: f32, old: f32, fat: f32) 
     for (i, c) in eyes.iter().enumerate() {
         let sd = if i == 0 { 1.0 } else { -1.0 };
         b.late(g, 0.0012, Shape::Sphere { c: *c, r: re * hh - 0.0007 });
-        b.late(g, 0.0016, Shape::Lid { c: *c, r: re * hh + 0.0019, inv: f.rot.inverse(), side: sd, inner: eye_open[0], outer: eye_open[1], half_h: eye_open[2], tilt: eye_open[3] });
+        b.late(g, 0.003, Shape::Lid { c: *c, r: re * hh + 0.0019, inv: f.rot.inverse(), side: sd, inner: eye_open[0], outer: eye_open[1], half_h: eye_open[2], tilt: eye_open[3] });
     }
     // nose: bridge, tip, wings; nostrils carved
     let nl = 1.0 + 0.12 * s("nose_length") + 0.08 * old - 0.25 * child;
@@ -672,6 +684,26 @@ fn face(b: &mut B, r: &Resolved, f: &HeadFrame, grown: f32, old: f32, fat: f32) 
         let up = Vec3::new(0.0, 1.0, -0.25);
         b.add(g, k(0.03), et(c, Vec3::new(0.035, 0.13 * ear, 0.075 * ear), up, Vec3::new(sd * 0.35, 0.0, 1.0)));
         b.sub(g, k(0.012), et(c + f.dir(Vec3::new(sd * 0.04, -0.01, 0.01)) * hh, Vec3::new(0.025, 0.085 * ear, 0.047 * ear), up, Vec3::new(sd * 0.35, 0.0, 1.0)));
+        // the helix (the rolled rim, from the front of the top round the back to the lobe) and the antihelix (the
+        // ridge inside it), added after the bowl is carved
+        let upn = up.normalize();
+        let fwd = Vec3::new(sd * 0.35, 0.0, 1.0).normalize();
+        let side = upn.cross(fwd).normalize() * -sd;
+        let side = if side.x * sd < 0.0 { -side } else { side };
+        let rim = |th: f32, sc: f32, out: f32| -> Vec3 {
+            let l = upn * (0.118 * ear * sc * th.sin()) + fwd * (0.068 * ear * sc * th.cos()) + side * out;
+            c + f.dir(l) * hh
+        };
+        let steps = 9;
+        for i in 0..steps {
+            let (t0, t1) = (1.2 + 3.4 * i as f32 / steps as f32, 1.2 + 3.4 * (i + 1) as f32 / steps as f32);
+            let rr = k(0.012 + 0.004 * (1.0 - ((t0 - 3.1).abs() / 1.8).min(1.0)));
+            b.late(g, k(0.006), cone(rim(t0, 1.0, 0.014), rim(t1, 1.0, 0.014), rr, rr));
+        }
+        for i in 0..5 {
+            let (t0, t1) = (1.7 + 2.2 * i as f32 / 5.0, 1.7 + 2.2 * (i + 1) as f32 / 5.0);
+            b.late(g, k(0.006), cone(rim(t0, 0.62, 0.01), rim(t1, 0.62, 0.01), k(0.008), k(0.008)));
+        }
     }
     let _ = mf;
     FaceMarks { eyes, eye_r: re * hh, eye_open, mouth_v: mv, mouth_half: 0.106 * lw, lip_w: lip_front }

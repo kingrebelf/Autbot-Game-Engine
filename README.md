@@ -282,7 +282,7 @@ Two things set it apart:
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 | Third person | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
-| Character Studio | People made in code from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age, height, weight, muscle, posture, 8 body and 14 face sliders, melanin and haemoglobin skin with freckles and weathering, separate eyes with a cornea, teeth and tongue, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 6 hair styles, beards and 10 layered garments, on a UE-style skeleton with twist bones and idle, walk and run clips. Same seed, same person; cached as `.glb`; residents can wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
+| Character Studio | People made in code from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age, height, weight, muscle, posture, 8 body and 14 face sliders, melanin and haemoglobin skin with freckles and weathering, baked per-person skin textures (albedo, normal map with pores and age wrinkles, occlusion and roughness; 512 to 4096 px, most texels on the face), textured eyes with an iris behind a cornea, lash cards, teeth and tongue, expression lines in the blend shapes, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 6 hair styles, beards and 10 layered garments, on a UE-style skeleton with twist bones and idle, walk and run clips. Same seed, same person; cached as `.glb`; residents can wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
 
 
 ![Character Studio: eight generated people, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
@@ -290,6 +290,7 @@ Two things set it apart:
 | | |
 | --- | --- |
 | ![Face blend shapes: neutral, smile, talking](docs/images/charstudio_face.jpg) | ![Generated people walking, one with a clip retargeted from another model](docs/images/charstudio_walk.jpg) |
+| ![Ruth close up, before and after baked skin and eye textures, in pairs: lamp front, lamp three-quarter, canopy](docs/images/charstudio_face_textures.jpg) | ![Ruth under the forest canopy: green cast and dark neckline before (left), fixed (right)](docs/images/charstudio_canopy.jpg) |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in

@@ -54,6 +54,16 @@ fn sstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How much a head-local point (head units) is on the lips' vermilion, 0..1.
+pub fn lip_mask(m: &super::body::Landmarks, q: Vec3) -> f32 {
+    let dy = q.y - m.mouth_v;
+    let lw = m.mouth_half;
+    let lipx = 1.0 - sstep(lw * 0.75, lw * 1.02, q.x.abs());
+    let upper = (1.0 - sstep(0.018, 0.036, dy)) * sstep(-0.004, 0.004, dy);
+    let lower = (1.0 - sstep(0.024, 0.046, -dy)) * sstep(-0.004, 0.004, -dy);
+    (upper.max(lower) * lipx * sstep(m.lip_w - 0.09, m.lip_w - 0.04, q.z)).clamp(0.0, 1.0)
+}
+
 /// Colour of every skin vertex (linear rgb, alpha 1).
 pub fn skin_colors(r: &Resolved, body: &Body, pos: &[Vec3], nrm: &[Vec3]) -> Vec<[f32; 4]> {
     let m = &body.marks;
@@ -84,12 +94,7 @@ pub fn skin_colors(r: &Resolved, body: &Body, pos: &[Vec3], nrm: &[Vec3]) -> Vec
             blood += blot * 0.1;
             if in_head {
                 // lips: the vermilion, between the mouth line and the lip edges
-                let dy = q.y - m.mouth_v;
-                let lw = m.mouth_half;
-                let lipx = 1.0 - sstep(lw * 0.75, lw * 1.02, q.x.abs());
-                let upper = (1.0 - sstep(0.018, 0.036, dy)) * sstep(-0.004, 0.004, dy);
-                let lower = (1.0 - sstep(0.024, 0.046, -dy)) * sstep(-0.004, 0.004, -dy);
-                let lip = (upper.max(lower) * lipx * sstep(m.lip_w - 0.09, m.lip_w - 0.04, q.z)).clamp(0.0, 1.0);
+                let lip = lip_mask(m, q);
                 blood += lip * (1.1 + 0.3 * (1.0 - r.sex));
                 mel += lip * 0.06;
                 dark *= 1.0 - lip * 0.12;
