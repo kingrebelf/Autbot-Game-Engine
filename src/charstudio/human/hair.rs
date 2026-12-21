@@ -120,7 +120,7 @@ pub fn strand_texture(name: &str, color: [f32; 3], grey: f32, wave: f32, seed: u
                 }
                 // tips taper; the strand lightens a little towards its tip (older, sun-bleached keratin)
                 let taper = 1.0 - sstep(end - 0.18, end, v) * 0.85;
-                let mut c = if gr { melanin_albedo(0.03, 0.02) } else { let a = melanin_albedo(e * (1.0 - 0.18 * v), p * (1.0 - 0.1 * v)); [0, 1, 2].map(|k| (a[k] * tint[k]).min(0.95)) };
+                let mut c = if gr { melanin_albedo(0.03, 0.02) } else { let a = melanin_albedo(e, p); [0, 1, 2].map(|k| (a[k] * tint[k] * (0.92 + 0.25 * v)).min(0.95)) };
                 // darker at the root, where the hair is in its own shadow
                 let root = 0.55 + 0.45 * sstep(0.0, 0.12, v);
                 for x in c.iter_mut() {
