@@ -431,3 +431,60 @@ fn interior_stream_budget_is_respected() {
     let m = lod::proxy_mesh(glam::Vec3::ZERO, &boxes);
     assert!(m.vertices.len() >= 4 * 20 && !m.indices.is_empty());
 }
+
+#[test]
+fn rough_roads_limit_grade_and_vertical_curvature_through_junctions() {
+    struct Rough;
+    impl Ground for Rough {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            80.0 + 0.025*x + 7.0*(x/47.0).sin() + 2.5*(x/3.0).cos() + 3.0*(z/5.0).sin()
+        }
+        fn water_level(&self) -> f32 { 0.0 }
+    }
+    let mut rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    for al in rs.roads.alignments.values_mut() {
+        al.max_cut_m = 50.0;
+        al.max_fill_m = 50.0;
+    }
+    let router = roads::Router { g: &Rough, rs: &rs, seed: 3 };
+    let make = |class, a, b| router.build(0, class, &[a,b], "test").unwrap();
+    let check = |r: &roads::Road, limit: f32, curvature: f32| {
+        let pts = r.xz();
+        let mut prev = None;
+        let mut peak = 0.0f32;
+        let mut change = 0.0f32;
+        for (w,p) in r.points.windows(2).zip(pts.windows(2)) {
+            let ds = p[0].distance(p[1]);
+            let grade = (w[1][1]-w[0][1])/ds;
+            peak = peak.max(grade.abs());
+            if let Some((last,run)) = prev {
+                let delta: f32 = grade-last;
+                change = change.max(delta.abs()*2.0/(run+ds));
+            }
+            prev = Some((grade,ds));
+        }
+        eprintln!("{} peak grade {:.4}%, peak change {:.6}/m",r.class,peak*100.0,change);
+        assert!(peak <= limit + 1e-5 && change <= curvature + 1e-5);
+        assert!((r.steepest_pct - peak*100.0).abs() <= 0.006);
+        assert!(r.structures.iter().any(|s| s.kind == "cut"));
+        assert!(r.structures.iter().any(|s| s.kind == "fill"));
+    };
+    let mut street = make("street", Vec2::new(-193.0,0.0), Vec2::new(294.5,0.0));
+    let mut highway = make("highway", Vec2::new(-320.0,-115.0), Vec2::new(280.0,195.0));
+    let mut tee = make("street", Vec2::new(120.0,0.0), Vec2::new(120.0,-150.0));
+    check(&street,0.08,0.005);
+    check(&highway,0.06,0.06/36.0);
+    grading::join(&mut [&mut street,&mut highway,&mut tee]);
+    check(&street,0.08,0.005);
+    check(&highway,0.06,0.06/36.0);
+    let at = |r: &roads::Road, p: Vec2| {
+        let (_,s) = geom::dist_point_poly(p,&r.xz());
+        let d = grading::stations(&r.xz());
+        let i = d.partition_point(|&x| x<s);
+        assert_eq!(r.points[i][1],r.points[i-1][1]);
+        r.points[i][1]
+    };
+    let x = Vec2::new(-320.0+600.0*115.0/310.0,0.0);
+    assert_eq!(at(&street,x),at(&highway,x));
+    assert_eq!(at(&street,Vec2::new(120.0,0.0)),tee.points[0][1]);
+}

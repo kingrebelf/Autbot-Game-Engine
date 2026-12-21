@@ -432,6 +432,8 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
             }
         }
     }
+    let mut roads: Vec<_> = arterials.iter_mut().chain(districts.iter_mut().flat_map(|d| &mut d.plan.roads)).collect();
+    super::grading::join(&mut roads);
     resolve_conflicts(&mut districts, &arterials, &mut notes);
     let label = format!("{}-district {} city", districts.len(), base.era.replace('_', " "));
     Ok(CityPlan { label, centre: [geom::r2(opt.centre.x), geom::r2(opt.centre.y)], seed: opt.seed, districts, arterials, notes })

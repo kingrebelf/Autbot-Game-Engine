@@ -8,6 +8,7 @@
 //! hedged lane, an alpine pass and an interstate look different.
 
 use super::geom::{self, r2, Rng};
+use super::grading;
 use super::rules::{Alignment, RoadClass, RuleSet};
 use super::terrain::Ground;
 use glam::Vec2;
@@ -58,6 +59,12 @@ pub struct Road {
     pub points: Vec<[f32; 3]>,
     #[serde(skip)]
     pub ground: Vec<f32>,
+    #[serde(skip)]
+    pub water: Vec<f32>,
+    #[serde(skip)]
+    pub junction: Vec<bool>,
+    #[serde(skip)]
+    pub alignment_rules: Alignment,
     pub structures: Vec<Structure>,
     pub bends: Vec<Bend>,
     pub steepest_pct: f32,
@@ -130,7 +137,13 @@ pub struct Router<'a> {
 
 impl Router<'_> {
     fn class(&self, c: &str) -> RoadClass {
-        self.rs.roads.classes.get(c).cloned().unwrap_or_default()
+        let mut cls = self.rs.roads.classes.get(c).cloned().unwrap_or_default();
+        if matches!(c, "highway" | "motorway") || cls.design_speed_kmh >= 90.0 {
+            cls.max_grade_pct = cls.max_grade_pct.min(6.0);
+        } else if cls.lanes > 0 || c == "street" {
+            cls.max_grade_pct = cls.max_grade_pct.min(8.0);
+        }
+        cls
     }
     fn align(&self, c: &RoadClass) -> Alignment {
         self.rs.roads.alignments.get(&c.alignment).cloned().unwrap_or_default()
@@ -305,7 +318,7 @@ impl Router<'_> {
             return false;
         }
         let slow = cls.design_speed_kmh <= 60.0;
-        let y = profile(&ground, SAMPLE_M * 2.0, cls.max_grade_pct / 100.0, &water, al.bridges);
+        let y = grading::profile(&s, &ground, &water, cls, al.bridges);
         y.iter().zip(&ground).all(|(y, h)| {
             let d = y - h;
             (d <= al.max_fill_m || al.bridges || slow) && (-d <= al.max_cut_m || al.tunnels)
@@ -343,56 +356,9 @@ impl Router<'_> {
         let (pts, bends) = fillet(&ctrl, rmin, &al, cls.design_speed_kmh);
         let pts = geom::resample(&pts, SAMPLE_M);
         let (ground, water): (Vec<f32>, Vec<f32>) = pts.iter().map(|p| self.g.height_water(p.x, p.y)).unzip();
-        let y = profile(&ground, SAMPLE_M, cls.max_grade_pct / 100.0, &water, al.bridges);
-        // Town streets and lanes (60 km/h or less) bridge water only: over a dry dip they follow the
-        // ground, steep or not, as old streets do; a viaduct between the houses looks wrong.
-        let slow = cls.design_speed_kmh <= 60.0;
-        // structures
-        let mut kinds = vec![];
-        for (k, (yy, h)) in y.iter().zip(&ground).enumerate() {
-            let d = yy - h;
-            let wet = (k.saturating_sub(2)..=(k + 2).min(ground.len() - 1)).any(|i| ground[i] < water[i]);
-            let kind = if *h < water[k] {
-                if al.bridges { "bridge" } else { "ford" }
-            } else if d > al.max_fill_m && (wet || !slow) {
-                if al.bridges { "bridge" } else { return Err(format!("needs a {:.0} m fill at {:.0} m and bridges are not allowed", d, k as f32 * SAMPLE_M)) }
-            } else if -d > al.max_cut_m {
-                if al.tunnels { "tunnel" } else { return Err(format!("needs a {:.0} m cut at {:.0} m and tunnels are not allowed", -d, k as f32 * SAMPLE_M)) }
-            } else if d > al.max_fill_m {
-                // a slow road over a dry dip: drawn on the ground
-                "grade"
-            } else if d > 0.3 {
-                "fill"
-            } else if d < -0.3 {
-                "cut"
-            } else {
-                "grade"
-            };
-            kinds.push((kind, d.abs()));
-        }
-        let mut structures: Vec<Structure> = vec![];
-        for (k, (kind, m)) in kinds.iter().enumerate() {
-            let s = k as f32 * SAMPLE_M;
-            match structures.last_mut() {
-                Some(last) if last.kind == *kind => {
-                    last.to_m = s;
-                    last.max_m = last.max_m.max(*m);
-                }
-                _ => structures.push(Structure { kind: kind.to_string(), from_m: s, to_m: s, max_m: *m }),
-            }
-        }
-        structures.retain(|s| s.kind != "grade");
-        for s in structures.iter_mut() {
-            s.from_m = r2(s.from_m);
-            s.to_m = r2(s.to_m);
-            s.max_m = r2(s.max_m);
-        }
-        let mut steep = 0.0f32;
-        for w in y.windows(2) {
-            steep = steep.max((w[1] - w[0]).abs() / SAMPLE_M * 100.0);
-        }
-        let points: Vec<[f32; 3]> = pts.iter().zip(&y).map(|(p, y)| [p.x, *y, p.y]).collect();
-        Ok(Road {
+        let y = grading::profile(&pts, &ground, &water, &cls, al.bridges);
+        let points = pts.iter().zip(&y).map(|(p, y)| [p.x, *y, p.y]).collect();
+        let mut road = Road {
             id,
             class: class.to_string(),
             label: cls.label.clone(),
@@ -406,12 +372,17 @@ impl Router<'_> {
             length_m: r2(geom::poly_len(&pts)),
             points,
             ground,
-            structures,
+            water,
+            junction: vec![false; pts.len()],
+            alignment_rules: al,
+            structures: vec![],
             bends,
-            steepest_pct: r2(steep),
+            steepest_pct: 0.0,
             color: cls.color,
             role: role.to_string(),
-        })
+        };
+        road.measure(true)?;
+        Ok(road)
     }
 
     /// Route and build in one go, with the class's own alignment, then fall back
@@ -485,58 +456,57 @@ fn fillet(ctrl: &[Vec2], rmin: f32, al: &Alignment, speed: f32) -> (Vec<Vec2>, V
     (out, bends)
 }
 
-/// Vertical profile: the line closest to the ground whose grade never exceeds
-/// `g` (a Lipschitz fit), raised to clear water where bridges are allowed, and
-/// tied to the ground at both ends.
-pub fn profile(ground: &[f32], ds: f32, g: f32, water: &[f32], bridges: bool) -> Vec<f32> {
-    let n = ground.len();
-    if n == 0 {
-        return vec![];
-    }
-    let step = g * ds;
-    let mut up = ground.to_vec();
-    let mut lo = ground.to_vec();
-    for i in 1..n {
-        up[i] = up[i].min(up[i - 1] + step);
-        lo[i] = lo[i].max(lo[i - 1] - step);
-    }
-    for i in (0..n - 1).rev() {
-        up[i] = up[i].min(up[i + 1] + step);
-        lo[i] = lo[i].max(lo[i + 1] - step);
-    }
-    let mut y: Vec<f32> = up.iter().zip(&lo).map(|(a, b)| (a + b) * 0.5).collect();
-    // smooth vertical curves (an average of Lipschitz lines stays within the grade)
-    let w = 3usize;
-    let src = y.clone();
-    for i in 0..n {
-        let a = i.saturating_sub(w);
-        let b = (i + w).min(n - 1);
-        y[i] = src[a..=b].iter().sum::<f32>() / (b - a + 1) as f32;
-    }
-    if bridges {
-        let mut req: Vec<f32> = ground.iter().zip(water).map(|(h, w)| if h < w { w + DECK_CLEARANCE_M } else { f32::MIN }).collect();
-        for i in 1..n {
-            req[i] = req[i].max(req[i - 1] - step);
+impl Road {
+    /// Refresh quantities after the junctions have been levelled. A street already
+    /// accepted by the router may need extra earthwork to meet its neighbours.
+    pub(super) fn measure(&mut self, strict: bool) -> Result<(), String> {
+        let dist = grading::stations(&self.xz());
+        let y: Vec<_> = self.points.iter().map(|p| p[1]).collect();
+        let (ground, water, al) = (&self.ground, &self.water, &self.alignment_rules);
+        let slow = self.design_speed_kmh <= 60.0;
+        // structures
+        let mut kinds = vec![];
+        for (k, (yy, h)) in y.iter().zip(ground).enumerate() {
+            let d = yy - h;
+            let wet = (k.saturating_sub(2)..=(k + 2).min(ground.len() - 1)).any(|i| ground[i] < water[i]);
+            let kind = if *h < water[k] {
+                if al.bridges { "bridge" } else { "ford" }
+            } else if d > al.max_fill_m && (wet || !slow) && (al.bridges || strict) {
+                if al.bridges { "bridge" } else { return Err(format!("needs a {:.0} m fill at {:.0} m and bridges are not allowed", d, dist[k])) }
+            } else if -d > al.max_cut_m && (al.tunnels || strict) {
+                if al.tunnels { "tunnel" } else { return Err(format!("needs a {:.0} m cut at {:.0} m and tunnels are not allowed", -d, dist[k])) }
+            } else if d > 0.3 {
+                "fill"
+            } else if d < -0.3 {
+                "cut"
+            } else {
+                "grade"
+            };
+            kinds.push((kind, d.abs()));
         }
-        for i in (0..n - 1).rev() {
-            req[i] = req[i].max(req[i + 1] - step);
+        let mut structures: Vec<Structure> = vec![];
+        for (k, (kind, m)) in kinds.iter().enumerate() {
+            let s = dist[k];
+            match structures.last_mut() {
+                Some(last) if last.kind == *kind => {
+                    last.to_m = s;
+                    last.max_m = last.max_m.max(*m);
+                }
+                _ => structures.push(Structure { kind: kind.to_string(), from_m: s, to_m: s, max_m: *m }),
+            }
         }
-        for i in 0..n {
-            y[i] = y[i].max(req[i]);
+        structures.retain(|s| s.kind != "grade");
+        for s in structures.iter_mut() {
+            s.from_m = r2(s.from_m);
+            s.to_m = r2(s.to_m);
+            s.max_m = r2(s.max_m);
         }
-    } else {
-        // fords: the track runs on the stream bed
+        let mut steep = 0.0f32;
+        for (w, ds) in y.windows(2).zip(dist.windows(2)) {
+            steep = steep.max((w[1] - w[0]).abs() / (ds[1] - ds[0]).max(0.001) * 100.0);
+        }
+        self.structures = structures;
+        self.steepest_pct = r2(steep);
+        Ok(())
     }
-    // tie the ends to the ground (junctions), within the grade cones
-    let (h0, h1) = (ground[0], ground[n - 1]);
-    for i in 0..n {
-        let d0 = i as f32 * ds * g;
-        let d1 = (n - 1 - i) as f32 * ds * g;
-        let lo_b = (h0 - d0).max(h1 - d1);
-        let hi_b = (h0 + d0).min(h1 + d1);
-        if lo_b <= hi_b {
-            y[i] = y[i].clamp(lo_b, hi_b);
-        }
-    }
-    y
 }
