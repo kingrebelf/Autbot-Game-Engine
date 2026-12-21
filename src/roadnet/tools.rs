@@ -276,7 +276,12 @@ fn draw(e: &mut Engine, net: &RoadNetwork, roads: Option<&[RoadId]>, lots: bool,
         let id = e.spawn_entity(ent);
         lamps.push(Lamp { entity: id, junction: j, conns, color: k });
     }
-    e.gc_generated_meshes();
+    // During scene build the streaming radius is still zero. The new town's
+    // roads and paint may be in the store until the first update. Collecting
+    // against just the live list now drops their meshes for the first frame.
+    if !e.settings.world_streaming || e.world.effective_radius > 0.0 {
+        e.gc_generated_meshes();
+    }
     let nl = lamps.len();
     with(|s| {
         if js.is_none() {
