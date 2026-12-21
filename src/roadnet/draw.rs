@@ -9,7 +9,7 @@ use super::*;
 use crate::treegen::Mesh;
 
 /// Material id of road paint in the entity shader (shaders/entity.wgsl `M_MARK`).
-pub const M_MARK: u32 = 63;
+pub const M_MARK: u32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Paint {
@@ -376,9 +376,13 @@ pub fn mark_mesh(s: &MarkSpec) -> Mesh {
             break;
         }
         let col = if s.c.get(k).copied().unwrap_or(0) == 1 { yellow } else { white };
-        let p: Vec<Vec3> = t.iter().map(|v| Vec3::from(*v)).collect();
+        let p = [Vec3::from(t[0]), Vec3::from(t[1]), Vec3::from(t[2])];
         let n = (p[1] - p[0]).cross(p[2] - p[0]);
-        let (a, b, c) = (m.vert_ex(p[0], Vec3::Y, col, 0.0, [0.0, 0.0], M_MARK, 1.0, 0, 0), m.vert_ex(p[1], Vec3::Y, col, 0.0, [0.0, 0.0], M_MARK, 1.0, 0, 0), m.vert_ex(p[2], Vec3::Y, col, 0.0, [0.0, 0.0], M_MARK, 1.0, 0, 0));
+        let [a, b, c] = p.map(|v| {
+            // Site metres, so the wear lines up across adjoining paint triangles and meshes.
+            let uv = [v.x + s.origin[0], v.z + s.origin[2]];
+            m.vert(v, Vec3::Y, col, 0.0, uv, M_MARK, 1.0)
+        });
         if n.y >= 0.0 {
             m.tri(a, b, c);
         } else {

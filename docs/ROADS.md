@@ -214,6 +214,16 @@ gets the whole set of `rn:` roads and walkways again each time.
 
 ## Drawing
 
+Architect roads use distance along and across the road in metres. The seed and distance carry across mesh
+boundaries, so the same stones, cracks, tar seals, patches and iron covers stay in place as you move. Old asphalt
+shows more stone. Tyres leave darker, smoother tracks, and dirt gathers in gutters and on the kerb face.
+The shader uses the surface height for bump lighting and fades fine detail as it shrinks below a pixel.
+Both lane stripes and separate paint meshes show fading and chips.
+
+In rain the surface darkens and reflects more light. On level roads, water collects first in ruts, gutters and
+other low spots. To compare the same view dry and soaked, set `wetness` to 0 and then 1 with `set_settings`.
+Set it back to -1 to follow the [weather](RENDERING.md#wet-weather-and-puddles).
+
 Road paint is drawn as decal meshes with their own material (`M_MARK` in shaders/entity.wgsl), on paved roads only:
 lane lines (broken between lanes, solid for the last 25 m before a junction), centre lines (broken where overtaking
 is allowed, otherwise double; yellow with `yellow_centre: true`, otherwise white), edge lines on main roads and up, stop lines and give-way triangles, turn arrows, zebra and signalled crossings, and bay ticks for kerbside

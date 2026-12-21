@@ -47,10 +47,10 @@ pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
 pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 
-/// Materials that lie on the ground: the vertex shader pulls them towards the camera a little so they
+/// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.
 pub fn is_decal(m: u32) -> bool {
-    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_CURB | M_GRASS | M_CROP)
+    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_CURB | M_GRASS | M_CROP | crate::roadnet::draw::M_MARK)
 }
 
 // ------------------------------------------------------------------ mesh builder
@@ -95,7 +95,7 @@ impl Default for Kb {
 
 impl Kb {
     fn v(&mut self, p: Vec3, n: Vec3, uv: [f32; 2], m: &Mat, ao: f32) -> u32 {
-        self.m.vert_ex(p, n, m.col, if m.tint { 1.0 } else { 0.0 }, uv, m.id, ao, 0, m.layer)
+        self.m.vert_ex(p, n, m.col, if m.tint { 1.0 } else { 0.0 }, uv, m.id, ao, m.layer >> 8, m.layer)
     }
 
     /// A quad with its own uvs; wound to face `n`.
@@ -1728,9 +1728,16 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
     let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(2) };
     let origin = Vec3::from(s.origin);
-    // markings: lanes in the layer (0 none, 1 centre line, 2+ lanes), plus half the carriageway width
-    let lanes = if main.id == M_ASPHALT { s.lanes.min(15) } else { 0 };
-    let mm = if main.id == M_ASPHALT { Mat { layer: lanes | (((inner.clamp(0.0, 15.0) * 2.0).round() as u32) << 4), ..main } } else { main };
+    // Asphalt uses the layer byte plus the otherwise unused LOD nibble. Four bits for lanes,
+    // eight for half-width in eighths of a metre. A byte alone wrapped on roads 16 m across.
+    let mm = if main.id == M_ASPHALT {
+        Mat { layer: s.lanes.min(15) | (((inner * 8.0).round().clamp(0.0, 255.0) as u32) << 4), ..main }
+    } else {
+        main
+    };
+    // Every piece of a road shares the same seed and cumulative distances. Offset the texture
+    // along the ribbon so neighbouring roads don't all start with the same patches and cracks.
+    let phase = crate::noise::hashf(s.seed as i32, (s.seed >> 32) as i32, 190) * 2048.0;
     let nrow = s.rows.len();
     if nrow < 2 {
         return k.m;
@@ -1779,7 +1786,19 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             } else {
                 ((oa, ob), (oa, ob))
             };
-            let uv = [[da, va0.0], [da, va0.1], [db, vb0.1], [db, vb0.0]];
+            let mut uv = [[da, va0.0], [da, va0.1], [db, vb0.1], [db, vb0.0]];
+            if matches!(m.id, M_ASPHALT | M_CURB | M_PAVING) {
+                for [u, v] in &mut uv {
+                    *u += phase;
+                    if m.id == M_CURB {
+                        // Height up the kerb face, with different stains on each side.
+                        *v = v.abs() - inner;
+                        if mid < 0.0 {
+                            *u += 173.0;
+                        }
+                    }
+                }
+            }
             if m.id == M_CROP {
                 // fields: the vertex colour carries nearness to the edge (r) and the field's seed (g)
                 let edge = |ri: usize, cj: usize| if ri <= 1 || ri + 2 >= nrow || cj <= 1 || cj + 2 >= cols { 1.0 } else { 0.0 };
@@ -2401,6 +2420,26 @@ mod tests {
 
     fn spec(form: &str, roof: &str, wall: &str) -> KitSpec {
         KitSpec { form: form.into(), category: "residential".into(), building: "house".into(), era: "early_modern".into(), region: "western_europe".into(), tier: "middle".into(), wall: wall.into(), roof_mat: "slate".into(), roof: roof.into(), w: 9.0, d: 7.5, floors: 2, floor_h: 2.9, roof_h: 3.0, plinth: 1.0, roof_color: [0.3, 0.3, 0.33], seed: 7, ..Default::default() }
+    }
+
+    #[test]
+    fn asphalt_keeps_width_and_texture_phase_across_pieces() {
+        let offsets = road_offsets(26.5, 2.0);
+        let piece = |start: f32, seed| {
+            let rows = [0.0, 160.0].map(|z| offsets.iter().map(|&x| [x, 0.0, z]).collect()).to_vec();
+            let spec = RoadSpec { surface: "asphalt".into(), width: 26.5, sidewalk: 2.0, lanes: 6, offsets: offsets.clone(), rows, dist: vec![start, start + 160.0], seed, ..Default::default() };
+            road(&spec, "")
+        };
+        let seam = |start, seed, z| {
+            let mesh = piece(start, seed);
+            let v = mesh.vertices.iter().find(|v| v.flags & 255 == M_ASPHALT && v.pos[2] == z && v.pos[0] == 11.25).unwrap();
+            let layer = ((v.flags >> 20) & 255) | (((v.flags >> 16) & 15) << 8);
+            assert_eq!(layer & 15, 6);
+            assert_eq!((layer >> 4) as f32 / 8.0, v.uv[1]);
+            v.uv
+        };
+        assert_eq!(seam(0.0, 1, 160.0), seam(160.0, 1, 0.0));
+        assert_ne!(seam(0.0, 1, 160.0), seam(0.0, 2, 160.0));
     }
 
     #[test]
