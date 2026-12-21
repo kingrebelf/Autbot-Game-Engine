@@ -32,6 +32,34 @@ fn grid(k: usize, step: f32, class: &str) -> Vec<RoadInput> {
 }
 
 #[test]
+fn skew_crossroads_keep_turns_smooth_and_poles_on_the_walk() {
+    for left_hand in [false, true] {
+        for angle in [18.0f32, 35.0, 90.0] {
+            let (s, c) = angle.to_radians().sin_cos();
+            let inputs = [road(&[(-140.0, 0.0), (140.0, 0.0)], "main"), road(&[(-125.0 * c, -125.0 * s), (48.0 * c, 48.0 * s)], "main")];
+            let n = RoadNetwork::from_inputs(&inputs, Config { left_hand, ..Default::default() }, &flat).0;
+            let heads = n.signal_heads();
+            assert_eq!(heads.len(), 4);
+            for (jid, k, p, _, _) in heads {
+                let leg = &n.junction(jid).unwrap().legs[k];
+                for r in n.roads_iter() {
+                    let gap = geom::project(&r.centre, xz(p)).0 - r.profile.half_carriageway(left_hand);
+                    assert!(gap > 0.07, "pole in carriageway at {angle} degrees");
+                    if r.id == leg.road {
+                        assert!(gap < r.profile.sidewalk_w);
+                    }
+                }
+            }
+            for c in &intersections(&n)[0].connectors {
+                assert!(geom::max_kink(&c.points) < 40f32.to_radians(), "{angle}: {:?}", c.points);
+                assert!(c.points[0].distance(*n.lane(c.from).unwrap().points.last().unwrap()) < 0.001);
+                assert_eq!(*c.points.last().unwrap(), n.lane(c.to).unwrap().points[0]);
+            }
+        }
+    }
+}
+
+#[test]
 fn t_junction_connectors_and_control() {
     let n = build(&[road(&[(-200.0, 0.0), (200.0, 0.0)], "main"), road(&[(0.0, 0.0), (0.0, 200.0)], "street")]);
     let js = intersections(&n);
@@ -503,6 +531,9 @@ fn settlement_plan_gives_a_connected_network() {
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
         let st = n.stats();
         let chk = n.check();
+        for c in n.connectors_iter().filter(|c| c.movement != Movement::UTurn) {
+            assert!(geom::max_kink(&c.points) < 100f32.to_radians(), "{kind}: {:?}", c.id);
+        }
         println!(
             "{era}/{region}/{kind}: {} plan roads -> {} roads, {} junctions ({} intersections), {} lanes ({} km), {} connectors, {} conflicts, {} signals, {} stop, {} yield, {} roundabouts, {} interchanges, {} crossings, {} parking spaces ({} lots of {nl}), build {ms:.0} ms; check: {} errors, {} warnings, largest component {}/{} lanes, walk pieces {}; dups dropped {}, grade separated {}",
             plan.roads.len(), st.roads, st.junctions, st.intersections, st.lanes, st.lane_km, st.connectors, st.conflicts, st.signals, st.stop_controlled, st.yield_controlled, st.roundabouts, st.interchanges, st.crossings, st.parking_spaces, st.lots, chk.errors.len(), chk.warnings.len(), chk.largest_component, chk.lanes, chk.walk_components, rep.duplicates_dropped, rep.grade_separated

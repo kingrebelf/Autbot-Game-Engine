@@ -61,7 +61,7 @@ const M_HEDGE: u32 = 58u;
 const M_MARK: u32 = 63u; // road paint (src/roadnet/draw.rs)
 
 fn is_decal(m: u32) -> bool {
-    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP || m == M_MARK;
+    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_CURB || m == M_GRASS || m == M_CROP || m == M_MARK;
 }
 
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,

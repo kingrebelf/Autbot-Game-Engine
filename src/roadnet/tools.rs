@@ -96,7 +96,8 @@ pub struct LotDef {
 /// An architect settlement plan as builder input: its roads, its car parks (keeping out of the buildings they
 /// surround) and the rules for its era.
 pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name: &str) -> (Vec<RoadInput>, Vec<LotDef>, Config) {
-    let mut roads: Vec<RoadInput> = plan.roads.iter().map(|r| class::from_architect(r, name)).collect();
+    let joined = crate::architect::junctions::reach_roads(&plan.roads, &plan.buildings);
+    let mut roads: Vec<RoadInput> = joined.iter().map(|r| class::from_architect(r, name)).collect();
     // streets that stop at the edge of a square (a market place) run on across it: they meet in its middle
     for sq in &plan.squares {
         let c = Vec2::from(sq.centre);
@@ -275,7 +276,12 @@ fn draw(e: &mut Engine, net: &RoadNetwork, roads: Option<&[RoadId]>, lots: bool,
         let id = e.spawn_entity(ent);
         lamps.push(Lamp { entity: id, junction: j, conns, color: k });
     }
-    e.gc_generated_meshes();
+    // During scene build the streaming radius is still zero. The new town's
+    // roads and paint may be in the store until the first update. Collecting
+    // against just the live list now drops their meshes for the first frame.
+    if !e.settings.world_streaming || e.world.effective_radius > 0.0 {
+        e.gc_generated_meshes();
+    }
     let nl = lamps.len();
     with(|s| {
         if js.is_none() {

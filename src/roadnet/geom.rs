@@ -207,6 +207,64 @@ pub fn bezier(p0: Vec3, t0: Vec2, p3: Vec3, t3: Vec2, n: usize) -> Vec<Vec3> {
         .collect()
 }
 
+/// A cubic can double back between uneven trims. For those turns join two
+/// tangent circles with a straight segment. Try both senses at each end and
+/// take the shortest forward path. Sample arcs by angle, including tight bends.
+pub fn turn_path(a: Vec3, ta: Vec2, b: Vec3, tb: Vec2) -> Vec<Vec3> {
+    let cubic = bezier(a, ta, b, tb, 10);
+    if max_kink(&cubic) < 35f32.to_radians() {
+        return cubic;
+    }
+    let v = xz(b - a);
+    let r = (v.length() * 0.22).clamp(0.8, 3.5);
+    let sweep = |from, to, sign: f32| (turn(from, to) * sign).rem_euclid(std::f32::consts::TAU) * sign;
+    let mut best = f32::INFINITY;
+    let mut path = Vec::new();
+    for sa in [-1.0, 1.0] {
+        for sb in [-1.0, 1.0] {
+            let ca = right(ta) * (sa * r);
+            let cb = v + right(tb) * (sb * r);
+            let delta = cb - ca;
+            // Project the line of centres onto the tangent and its normal.
+            let across = (sb - sa) * r;
+            let along2 = delta.length_squared() - across * across;
+            if along2 < 0.0 || delta.length_squared() < 1e-8 {
+                continue;
+            }
+            let along = along2.sqrt();
+            let t = (delta * along - right(delta) * across) / delta.length_squared();
+            let (u, w) = (sweep(ta, t, sa), sweep(t, tb, sb));
+            let len = along + r * (u.abs() + w.abs());
+            if len >= best {
+                continue;
+            }
+            best = len;
+            path.clear();
+            for (centre, start, angle, sign) in [(ca, ta, u, sa), (cb, t, w, sb)] {
+                let n = (angle.abs() / 12f32.to_radians()).ceil().max(1.0) as usize;
+                for i in 0..=n {
+                    let dir = Vec2::from_angle(angle * i as f32 / n as f32).rotate(start);
+                    let p = centre - right(dir) * (sign * r);
+                    if path.last().is_none_or(|q: &Vec2| q.distance(p) > 0.001) {
+                        path.push(p);
+                    }
+                }
+            }
+        }
+    }
+    if path.len() < 2 {
+        return cubic;
+    }
+    let mut result = vec![a];
+    let mut s = 0.0;
+    for w in path.windows(2) {
+        s += w[0].distance(w[1]);
+        result.push(a + Vec3::new(w[1].x, (b.y - a.y) * s / best, w[1].y));
+    }
+    *result.last_mut().unwrap() = b;
+    result
+}
+
 /// Signed plan angle from heading a to heading b, radians, positive turning right.
 pub fn turn(a: Vec2, b: Vec2) -> f32 {
     b.dot(right(a)).atan2(b.dot(a))

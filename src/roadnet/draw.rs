@@ -288,13 +288,39 @@ impl RoadNetwork {
                 if conns.is_empty() {
                     continue;
                 }
-                let Some(kerb) = self.road(leg.road).and_then(|r| r.lanes.iter().filter(|l| l.to_junction == j.id).min_by_key(|l| l.index)) else { continue };
-                let (q, t) = geom::at(&kerb.points, kerb.length);
-                let side = if lh { -right(t) } else { right(t) };
-                let p = self.road(leg.road).unwrap().profile.clone();
-                let out = kerb.width * 0.5 + p.shoulder_w + p.parking_w[0].max(p.parking_w[1]) + 0.8;
-                let pos = q + v3(side) * out;
-                v.push((j.id, k, pos, -t, conns));
+                let Some(r) = self.road(leg.road) else { continue };
+                let (left, right_edge) = r.profile.kerbs(lh);
+                let walk = r.profile.sidewalk_w;
+                let setback = if walk > 0.2 { (walk * 0.4).min(0.6) } else { 1.2 };
+                // Follow the actual kerb back from the stop line. On a short or skew leg the
+                // nominal stop line can still lie inside another arm of the intersection.
+                let side = if leg.at_b != lh { 1.0 } else { -1.0 };
+                let stop = if leg.at_b { r.trim[1] } else { r.trim[0] };
+                let room = (r.length - r.trim[0] - r.trim[1]).clamp(0.0, 24.0);
+                let spot = [side, -side].into_iter().find_map(|sign| {
+                    let offset = if sign > 0.0 { right_edge + setback } else { left - setback };
+                    (0..=(room * 2.0) as usize).find_map(|step| {
+                        let d = stop + 0.5 * step as f32;
+                        let (p, t) = geom::at(&r.centre, if leg.at_b { r.length - d } else { d });
+                        let pos = p + v3(right(t)) * offset;
+                        let clear = j.legs.iter().all(|other| {
+                            let road = self.road(other.road).unwrap();
+                            // At tangency the distance to the adjoining kerb is
+                            // R + (R - setback) cos(angle between the arms).
+                            let radius = crate::architect::junctions::RETURN_RADIUS;
+                            let margin = if other.road == leg.road {
+                                0.08
+                            } else {
+                                (radius + (radius - setback) * leg.heading.dot(other.heading)).max(1.0)
+                            };
+                            geom::project(&road.centre, xz(pos)).0 >= road.profile.half_carriageway(lh) + margin
+                        });
+                        clear.then_some((pos, if leg.at_b { -t } else { t }))
+                    })
+                });
+                if let Some((pos, facing)) = spot {
+                    v.push((j.id, k, pos, facing, conns));
+                }
             }
         }
         v
