@@ -411,7 +411,7 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
     let mut clear: Vec<(Vec2, f32)> = vec![];
     if town_r > 0.0 && room > 0 {
         let r = town_r + 8.0;
-        stamps.push(StampDef { x: centre.x, z: centre.y, radius: r, height: 0.0, kind: 2.0, falloff: 12.0, body: body.clone() });
+        stamps.push(StampDef { road_end: None, x: centre.x, z: centre.y, radius: r, height: 0.0, kind: 2.0, falloff: 12.0, body: body.clone() });
         clear.push((centre, r));
         room -= 1;
     }
@@ -446,7 +446,7 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
     for (c, r) in groups {
         if field_room > 0 {
             field_room -= 1;
-            stamps.push(StampDef { x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
+            stamps.push(StampDef { road_end: None, x: c.x, z: c.y, radius: r + 3.0, height: 0.0, kind: 2.0, falloff: 8.0, body: body.clone() });
             clear.push((c, r + 3.0));
             room -= 1;
         } else {

@@ -1920,20 +1920,50 @@ fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
 
 // The terrain edits on top of a height: only those that may reach p (edit_iter), in the order they were made.
 // Twin of procgen::apply_stamps.
+// The optional fourth word lives after the ordinary edit records. Match
+// procgen::Stamp::sample in body-fixed metres, including on large planets.
+fn edit_sample(st: StampGpu, p: WPos) -> vec2f {
+    let delta = vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz);
+    if (st.p.w > 0.0) {
+        let road = bitcast<vec4f>(stamp_buf[stamp_buf[2].y + u32(st.p.w) - 1u]);
+        let t = clamp(dot(delta, road.xyz) / max(dot(road.xyz, road.xyz), 1e-6), 0.0, 1.0);
+        return vec2f(length(delta - road.xyz * t), st.p.x + t * road.w);
+    }
+    return vec2f(length(delta), st.p.x);
+}
+
 fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
     var h = h_in;
+    var best = 1e30;
+    var bed = 0.0;
+    var weight = 0.0;
     var it = edit_iter(b, p);
     loop {
         let k = edit_next(&it);
         if (k == STAMP_NONE) { break; }
         let st = edit_at(k);
         if (st.ci.w != i32(b)) { continue; }
-        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
+        let bed_sample = edit_sample(st, p);
+        let d = bed_sample.x;
         let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
         if (t <= 0.0) { continue; }
+        if (st.p.w > 0.0) {
+            let score = d / st.cf.w;
+            if (score < best) {
+                best = score;
+                bed = bed_sample.y - 0.02 * d;
+            }
+            weight = max(weight, t);
+            continue;
+        }
+        if (st.p.y < 1.5 && weight > 0.0) {
+            h = mix(h, bed, weight);
+            best = 1e30;
+            weight = 0.0;
+        }
         if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
     }
-    return h;
+    return mix(h, bed, weight);
 }
 
 // ----------------------------------------------------------------- shape multipliers, baked
@@ -1982,7 +2012,8 @@ fn vegetation_mask(b: u32, p: WPos) -> f32 {
         let st = edit_at(k);
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5)) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
-        let d = length(vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz));
+        let bed_sample = edit_sample(st, p);
+        let d = bed_sample.x;
         m = min(m, smoothstep(st.cf.w + extra * 0.6, st.cf.w + extra + 2.0, d));
     }
     return m;
