@@ -337,6 +337,45 @@ fn profile_tool(e: &mut Engine, p: &Value) -> Result<Value, String> {
     Ok(json!({"id": id, "name": name, "input": input, "profile": r.to_json(), "path": cache_path(&r), "hash": format!("{:016x}", r.hash())}))
 }
 
+pub const DETAIL_CHANNELS: [&str; 4] = ["dirt", "sweat", "blood", "injury"];
+
+/// Four six-bit weights fit exactly in the unused float of Ent.shade (entity.wgsl).
+pub fn pack_detail(detail: &Value) -> f32 {
+    let mut bits = 0u32;
+    for (i, k) in DETAIL_CHANNELS.iter().enumerate() {
+        let amount = detail[k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+        bits |= ((amount * 63.0).round() as u32) << (i * 6);
+    }
+    bits as f32
+}
+
+fn patch_detail(data: &mut Value, p: &Value) -> Result<(), String> {
+    if !(data.is_object() || data.is_null()) || !(data["character_detail"].is_object() || data["character_detail"].is_null()) {
+        return Err("data and data.character_detail must be objects".into());
+    }
+    for k in DETAIL_CHANNELS {
+        if let Some(v) = p.get(k) {
+            data["character_detail"][k] = v.clone();
+        }
+    }
+    Ok(())
+}
+
+fn set_detail(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let id = &p["id"];
+    let entity = crate::tools::call(e, "get_entity", &json!({"id": id})).map_err(|er| er.message)?;
+    let mut data = entity["data"].clone();
+    patch_detail(&mut data, p)?;
+    if data != entity["data"] {
+        crate::tools::call(e, "update_entity", &json!({"id": id, "data": data})).map_err(|er| er.message)?;
+    }
+    let mut out = json!({"id": id});
+    for k in DETAIL_CHANNELS {
+        out[k] = json!(data["character_detail"][k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
+    }
+    Ok(out)
+}
+
 fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
     let list: Vec<Value> = human::profile::presets().into_iter().map(|(n, d, v)| json!({"name": n, "description": d, "profile": v})).collect();
     Ok(json!({
@@ -357,7 +396,7 @@ fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
-    use crate::tools::{int, obj, string, Tool};
+    use crate::tools::{int, num, obj, string, Tool};
     vec![
         Tool::new("create_character", "character", "Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton with idle, walk and run clips; written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.")
             .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional."))
@@ -379,6 +418,14 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(obj("changes", "Profile fields to change, e.g. {\"age\": 70, \"hair\": {\"color\": \"grey\"}, \"face\": {\"jaw_width\": 0.5}}.").req())
             .returns("{name, model, path, hash, cached, ms, profile, updated, entity?, player?}")
             .run(edit),
+        Tool::new("set_character_detail", "character", "Change one entity's skin without regenerating the model. Omitted channels keep their values. Pass id alone to read all four. Saved in data.character_detail.")
+            .param(int("id", "Entity with a skin material.").range(0.0, u32::MAX as f64).req())
+            .param(num("dirt", "Rough patches of grime.").range(0.0, 1.0))
+            .param(num("sweat", "Damp sheen and beads.").range(0.0, 1.0))
+            .param(num("blood", "Fresh blood spatters.").range(0.0, 1.0))
+            .param(num("injury", "Bruising and abrasions.").range(0.0, 1.0))
+            .returns("{id, dirt, sweat, blood, injury}")
+            .run(set_detail),
         Tool::new("character_profile", "character", "The profile of a generated character: the input as given, and every value resolved (seeded choices filled in).")
             .param(int("id", "A character entity.").min(0.0))
             .param(string("name", "A character's name (or a preset)."))

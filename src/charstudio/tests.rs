@@ -630,3 +630,26 @@ fn named_edits_follow_copies_and_keep_instance_state() {
     }
     assert_eq!(copies[2].mesh, copy.mesh);
 }
+
+#[test]
+fn character_detail_is_local_bounded_and_saved() {
+    use crate::scene::Entity;
+    let tool = crate::tools::find("set_character_detail").unwrap();
+    let mut copy = Entity { data: json!({"character": "ada", "hp": 12}), ..Entity::default() };
+    let clean = copy.clone();
+    for (i, k) in super::DETAIL_CHANNELS.iter().enumerate() {
+        for bad in [json!(-0.01), json!(1.1), json!("high")] {
+            assert!(tool.validate(&json!({"id": 3, (*k): bad})).is_err());
+        }
+        let change = json!({"id": 3, (*k): 1.0});
+        tool.validate(&change).unwrap();
+        super::patch_detail(&mut copy.data, &change).unwrap();
+        assert_eq!(copy.shade()[3] as u32, (1 << (6 * (i + 1))) - 1);
+    }
+    let mut loaded: Entity = serde_json::from_slice(&serde_json::to_vec(&copy).unwrap()).unwrap();
+    super::patch_detail(&mut loaded.data, &json!({"dirt": 0, "sweat": 0.5})).unwrap();
+    assert_eq!(loaded.data["hp"], 12);
+    assert_eq!(loaded.data["character_detail"]["blood"], 1.0);
+    assert_eq!(loaded.shade()[3] as u32, (63 << 18) | (63 << 12) | (32 << 6));
+    assert_eq!(clean.shade()[3], 0.0);
+}

@@ -40,6 +40,22 @@ path of your choice. The cache can be deleted at any time, because every file is
 Entities made with `spawn` keep their profile in `data.character_profile`, so `edit_character` and
 `character_profile` work on them after a scene is saved and loaded.
 
+## Skin detail during play
+
+Select a model in Studio and open **Look > Skin detail**. Each slider runs from 0 to 1.
+Agents can use the same controls, for example
+
+```
+set_character_detail {id: 12, dirt: 0.7, sweat: 0.9, blood: 0.4, injury: 0.6}
+set_character_detail {id: 12, blood: 0}
+set_character_detail {id: 12}
+```
+
+Omitted values stay as they were. The last call reads all four. Dirt adds rough grime, sweat adds sheen,
+blood adds wet spatters and injury adds bruising and abrasions. The marks follow the material's skin UVs
+through poses and expressions. They need skin shading and usable UVs. They are cosmetic and do not set health.
+Scenes keep the values in `data.character_detail`. Copies can share a GLB and have different marks.
+
 ## The profile
 
 Every field is optional. `{}` is refused, so give at least a seed, a preset or one field.
@@ -210,6 +226,4 @@ lower row is her neckline, where the dark outline and the navy band of the dress
   translucency at the lid edge beyond roughness.
 - **Cloth and hair** are simulated on a coarse proxy (XPBD with body capsules, [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md));
   hair is cards, not strands, and the cards cast solid shadows.
-- **No dynamic detail:** expression lines are baked into the blend shapes' normals; there is no sweat, dirt, blood or
-  injury layer yet.
 - **Speed:** see Numbers; the standard detail is well above the 0.2 s target.

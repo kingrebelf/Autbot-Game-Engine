@@ -184,7 +184,8 @@ impl Entity {
             None => 0.0,
         };
         let num = |k: &str, def: f64, hi: f64| d.get(k).and_then(|v| v.as_f64()).filter(|x| x.is_finite()).map_or(def, |x| x.clamp(0.0, hi)) as f32;
-        [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), 0.0]
+        let detail = d.get("character_detail").map_or(0.0, crate::charstudio::pack_detail);
+        [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), detail]
     }
 }
 

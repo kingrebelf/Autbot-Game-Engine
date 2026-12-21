@@ -641,6 +641,23 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     commit |= done(&labeled(ui, "emissive", |ui| ui.add(egui::DragValue::new(&mut f.emissive).speed(0.05).range(0.0..=1000.0))));
     commit |= done(&labeled(ui, "animation", |ui| ui.add(egui::TextEdit::singleline(&mut f.animation).hint_text("clip name").desired_width(120.0))));
     ui.add_space(4.0);
+    if (f.mesh.ends_with(".glb") || f.mesh.ends_with(".gltf") || src["data"]["shading"] == "skin")
+        && let Ok(mut data) = serde_json::from_str::<Value>(if f.data.trim().is_empty() { "null" } else { &f.data })
+        && (data.is_null() || data.is_object())
+        && (data["character_detail"].is_null() || data["character_detail"].is_object())
+    {
+        ui.collapsing("Skin detail", |ui| {
+            for k in crate::charstudio::DETAIL_CHANNELS {
+                let mut value = data["character_detail"][k].as_f64().unwrap_or(0.0);
+                let response = labeled(ui, k, |ui| ui.add(egui::Slider::new(&mut value, 0.0..=1.0)));
+                if response.changed() {
+                    data["character_detail"][k] = json!(value);
+                    f.data = serde_json::to_string_pretty(&data).unwrap();
+                }
+                commit |= done(&response);
+            }
+        });
+    }
     heading(ui, "Physics");
     ui.horizontal(|ui| {
         ui.add_space(62.0);
