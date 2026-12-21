@@ -189,3 +189,8 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 - The proxy is coarse (5 cm): folds smaller than that come only from the skinned shell.
 - Hair under a hat stays a shell. Brows and lashes are not cards.
 - Cards are drawn opaque with a dithered cut-out; without TAA they look grainy.
+- Dark hair reads lighter and greyer than its texture in daylight (the strands' highlights and the sky's reflection
+  on many thin cards); the textures themselves hold the asked colour. Short spiky styles (afro, fade's top) look
+  like spikes more than like coils.
+- A coat over a skirt: both are simulated but not against each other, so the skirt can show through the coat's
+  open front and seams when they swing.
