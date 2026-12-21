@@ -193,11 +193,11 @@ pub fn build(src: &ModelSrc) -> ClothModel {
     // bending: neighbours on opposite sides
     let mut bend_set: HashMap<(u32, u32), ()> = HashMap::new();
     // (the three straightest pairs through each particle: enough to hold a sheet's or a strand's shape)
-    for i in 0..n {
+    for (i, nbi) in nb.iter().enumerate().take(n) {
         let pi = m.rest[i];
         let mut pairs: Vec<(f32, u32, u32)> = vec![];
-        for (x, &j) in nb[i].iter().enumerate() {
-            for &k in &nb[i][x + 1..] {
+        for (x, &j) in nbi.iter().enumerate() {
+            for &k in &nbi[x + 1..] {
                 let (dj, dk) = (m.rest[j as usize] - pi, m.rest[k as usize] - pi);
                 let c = dj.dot(dk) / (dj.length() * dk.length()).max(1e-9);
                 if c < -0.6 {

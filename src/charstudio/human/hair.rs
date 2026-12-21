@@ -82,6 +82,7 @@ pub fn grey_share(color: [f32; 3], age: f32) -> f32 {
 /// A strand texture: `cols` card variants side by side, strands running down v (root at the top). Each strand has
 /// its own melanin (around the fitted concentrations), width, waviness and length (tips end at different
 /// places and taper); grey strands come in with `grey`.
+#[allow(clippy::too_many_arguments)]
 pub fn strand_texture(name: &str, color: [f32; 3], grey: f32, wave: f32, seed: u64, w: u32, h: u32, cols: u32) -> Tex {
     let mut rng = Rng::new(seed ^ 0x51a7_d00d);
     // the pigmented strands' colour, so that the mean with the grey ones is the asked colour
@@ -216,7 +217,7 @@ pub fn style(name: &str) -> Option<Style> {
         "fade" => Style { len: 0.05, cards: 300, lift: 0.4, ..base },
         "bob" => Style { len: 0.2, segs: 7, cards: 520, lift: 0.15, droop: 1.0, volume: 0.014, clump: 0.5, width: 0.02, dynamic: true, ..base },
         "long" => Style { len: 0.46, segs: 11, cards: 640, lift: 0.12, droop: 1.2, volume: 0.012, clump: 0.6, width: 0.022, dynamic: true, ..base },
-        "curly" => Style { len: 0.2, segs: 12, cards: 620, lift: 0.45, droop: 0.55, volume: 0.022, curl_r: 0.012, curl_f: 28.0, frizz: 0.15, clump: 0.65, width: 0.016, dynamic: true, wave: 0.4, ..base },
+        "curly" => Style { len: 0.2, segs: 12, cards: 620, lift: 0.45, droop: 0.55, volume: 0.022, curl_r: 0.012, curl_f: 28.0, frizz: 0.15, clump: 0.65, width: 0.016, dynamic: true, wave: 0.4 },
         "afro" => Style { len: 0.11, segs: 7, cards: 950, lift: 0.95, droop: 0.04, volume: 0.035, curl_r: 0.006, curl_f: 55.0, frizz: 0.4, clump: 0.3, width: 0.018, wave: 1.0, ..base },
         "ponytail" => Style { len: 0.3, segs: 6, cards: 380, lift: 0.05, droop: 0.0, volume: 0.005, clump: 0.3, width: 0.018, ..base },
         "bun" => Style { len: 0.3, segs: 6, cards: 340, lift: 0.05, droop: 0.0, volume: 0.005, clump: 0.3, width: 0.018, ..base },
@@ -237,6 +238,7 @@ fn clear(body: &Body, p: Vec3, gap: f32) -> Vec3 {
 
 /// Grow a strand from a root (with the scalp normal there): combed along `comb`, towards `gather` if given (it
 /// ends there), pulled down, kept `gap0 .. gap0 + volume` clear of the head and out of the face.
+#[allow(clippy::too_many_arguments)]
 fn grow(body: &Body, root: Vec3, nrm: Vec3, comb: Vec3, gather: Option<Vec3>, st: &Style, len: f32, segs: usize, keep_face: bool) -> Vec<Vec3> {
     let hf = &body.marks.head;
     let seg = len / segs as f32;
@@ -331,6 +333,7 @@ fn roots(p: &Piece, n: usize, rng: &mut Rng, keep: &dyn Fn(Vec3) -> bool) -> Vec
 /// Cards from strands: a ribbon along each strand, flat to `out`, both faces, texture column `col[i]` of `cols`.
 /// `pin` gives a vertex's pin weight from its distance along the strand (None: not simulated); `weights` a
 /// vertex's skin weights from (strand, point).
+#[allow(clippy::too_many_arguments)]
 fn ribbons(name: &str, mat: Mat, strands: &[Strand], width: f32, cols: u32, col: &[u32], color: [f32; 4], pin: Option<&dyn Fn(f32) -> f32>, weights: &dyn Fn(usize, Vec3) -> W) -> Piece {
     let mut p = Piece::new(name, mat);
     for side in 0..2 {
@@ -437,7 +440,7 @@ pub fn head_cards(r: &Resolved, body: &Body, scalp: &Piece, name: &str, tex: usi
     let len_of = |p: Vec3| -> f32 {
         match gather {
             Some(g) => (g - p).length() * 1.25 + 0.01,
-            None => st.len * (0.85 + 0.3 * sstep(-0.5, 0.3, -hf.local(p).z)) * if name == "afro" { 1.0 } else { 1.0 },
+            None => st.len * (0.85 + 0.3 * sstep(-0.5, 0.3, -hf.local(p).z)),
         }
     };
     use rayon::prelude::*;

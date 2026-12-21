@@ -166,7 +166,9 @@ fn long_haired() -> &'static human::Character {
 }
 
 /// The character's pieces as one model (what the engine loads from its .glb), with its simulated parts.
-fn as_model(c: &human::Character) -> (Vec<Vec3>, Vec<[u32; 3]>, Vec<([u16; 4], [f32; 4])>, Vec<PartSrc>, Vec<u32>) {
+type Flat = (Vec<Vec3>, Vec<[u32; 3]>, Vec<([u16; 4], [f32; 4])>, Vec<PartSrc>, Vec<u32>);
+
+fn as_model(c: &human::Character) -> Flat {
     let (mut pos, mut tris, mut inf, mut parts, mut body) = (vec![], vec![], vec![], vec![], vec![]);
     for p in &c.pieces {
         let base = pos.len() as u32;

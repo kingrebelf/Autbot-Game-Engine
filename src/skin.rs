@@ -391,8 +391,8 @@ impl Skinner {
         sl.cmap = cmap;
         let a = sl.cofs as usize;
         for (k, v) in d.iter().enumerate() {
-            for c in 0..8 {
-                self.cloth_cpu[a + k * 8 + c] = v[c].to_bits();
+            for (c, x) in v.iter().enumerate() {
+                self.cloth_cpu[a + k * 8 + c] = x.to_bits();
             }
         }
         self.cloth_dirty = Some(match self.cloth_dirty {
