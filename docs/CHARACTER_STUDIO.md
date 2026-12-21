@@ -113,7 +113,7 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Mouth | 14 upper and 14 lower teeth on an arch, gums and a tongue. The lower teeth and the tongue move with `jaw_open` and the visemes. |
 | Skin colour | Melanin and haemoglobin give the albedo. Fine mottling, redder lips, cheeks, nose and ears, darker skin under the eyes, wrinkle lines with weathering, freckles, age spots, knuckles and nails are painted in the vertex colours. The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
 | Hair, brows, beards | Shells offset from the skin with a hairline, sideburns and a nape. Bob and long hair add curtains, and the ponytail adds a tail. The materials are named `hair`, `eyebrow`, `eyelash` and `beard`, so the renderer's hair shading applies. Lashes are cards. |
-| Clothes | Offset shells of the covered skin, in layer order (shirt, then trousers or a dress, then t-shirt, shoes, jacket, hat). Each layer stays outside the one beneath, and hems fold back onto that layer. The skin under clothes is removed. Materials are `cloth_<kind>` (sheen) or `leather_<kind>`. |
+| Clothes | Offset shells of the covered skin, in layer order (shirt, then trousers or a dress, then t-shirt, shoes, jacket, hat). Each layer stays outside the one beneath, and hems fold back onto that layer in the cloth's own colour, facing out of the opening. Necklines: a crew ring (t-shirt), a V that closes to a point (a shirt's short collar opening, a jacket's front to the breastbone), a scoop (a dress's bodice). The skin under clothes is removed; every garment edge lies over skin or a garment beneath. Materials are `cloth_<kind>` (sheen) or `leather_<kind>`. |
 | Skeleton | 59 bones in Unreal and Quaternius naming: root, pelvis, spine_01..03, neck_01, head, clavicle, upperarm, upperarm_twist_01, lowerarm, lowerarm_twist_01, hand, finger chains (thumb, index, middle, ring, pinky, three each), thigh, calf, foot and ball on each side, plus eye_l and eye_r. |
 | Weights | Every vertex has at most four influences that sum to 1. Blends across the joints are smooth, with finger chains, a soft torso and limb blend, and Laplacian smoothing. The twist bones take part of the forearm's and the upper arm's roll. Each one has `extras.twist {driver, axis, fraction}` in the file, which the engine applies to any model with such extras. So a turned wrist twists along the forearm instead of pinching at the wrist (no candy-wrapper). |
 | Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. |
@@ -149,9 +149,22 @@ blend shape deltas.
 - The twist bones take half a roll and ignore a swing.
 - Every blend shape and viseme name, and the aliases, are present.
 - Clothes stay outside the body, and the jacket stays over the shirt.
+- A V-neck narrows as it goes down and is closed below its point; no garment edge lies over a hole in the skin; rolled hems are not darker than their cloth.
+- Skin stays skin-coloured (hue 5 to 42 degrees) for every tone under a woodland's light as the GI probes compute it, at the same brightness as before; the old probe light reproduces the green cast.
 - Height, weight, leg length, age and sex move the body the way they say.
 - The same seed gives byte-identical files.
 - Bad profiles give helpful errors.
+
+## In the woods
+
+Under trees most of the light on a person is bounced light: with ray-traced global illumination it comes from the
+probes (docs/RENDERING.md), which see leaves and grass. `gi_bounce` (default 2) used to double that bounce
+together with its colour, which turned skin and pale clothes grey-green in the spawn forest. The part above 1 is
+now added as grey light at the same brightness (the forest is as bright as before, the cast is halved), and skin
+albedo has the blue absorption of carotene and the dermis that every real skin has, so fair skin is warm, not
+pink-grey. Before and after, Ruth under the spawn's canopy at 9:30 (lavapipe, `medium`, GI on):
+
+![Ruth under the canopy before (left: green) and after the fix (right)](images/charstudio_canopy.jpg)
 
 ## Limits and what comes next
 

@@ -208,7 +208,9 @@ bounced off sunlit ground, leaves, trunks, rocks and entities, and the dark unde
   screen-space bounce. Beyond the grids, the estimate stays. SSAO still darkens small creases.
 - **Settings.** `gi` switches it, `gi_probes` sets the refresh rate, `gi_bounce` (2) scales the bounced light: at
   1 the shade of dense woods is very dark, as only part of the light that scatters about inside the crowns is
-  traced. `AUTBOT_GI_DEBUG=1` shows the probe light alone (red where none reaches), `=2` the estimate it replaces.
+  traced. What it adds above 1 is grey light at the brightness of the traced bounce, not more of the bounce's own
+  colour: multiplying the colour doubled the green of the leaves and the grass and turned skin and pale clothes in
+  a wood grey-green. `AUTBOT_GI_DEBUG=1` shows the probe light alone (red where none reaches), `=2` the estimate it replaces.
 
 ## Textured materials (PBR, up to 8K)
 
