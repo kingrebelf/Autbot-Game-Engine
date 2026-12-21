@@ -201,6 +201,177 @@ fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
 }
 
 // ---------------------------------------------------------------------------
+// Ray-traced reflections (Settings rt_reflections; G.rtr: x on, y roughness limit, z distance, w plants).
+// A glossy surface near the camera (lit: wet streets, puddles, glass, car paint and its clear coat, metal, polished
+// floors; water.wgsl: lakes and the sea) sends one ray a pixel along its reflection, spread over the GGX lobe of its
+// roughness with a new random direction every frame so TAA averages the rough ones into a blur. What the ray hits:
+// - is taken from last frame's picture where that shows the very point hit (reprojected, and the depth there is
+//   that point's), so whatever is on screen reflects fully shaded, lamps, shadows and all;
+// - else shaded from its kind: the ground a plain earth or sand colour, an entity its mesh's mean colour tinted by
+//   its own (custom data, raytrace.rs ent_custom) and its glow, a plant its leaf texture's colour or bark; lit by the
+//   light probes (or the sky) and the sun unless a second ray finds the point in shadow.
+// a = 0 where the ray escapes: the caller shows the sky (or what the screen-space march finds, see lit).
+// ---------------------------------------------------------------------------
+
+// How much of a surface of roughness `rough` at distance `dist` takes the traced reflection, 0..1.
+fn rt_refl_weight(rough: f32, dist: f32) -> f32 {
+    if (G.rt.x < 0.5 || G.rtr.x < 0.5) { return 0.0; }
+    let lim = G.rtr.y;
+    return (1.0 - smoothstep(lim * 0.7, lim + 1e-4, rough)) * (1.0 - smoothstep(G.rtr.z * 0.75, G.rtr.z + 1e-3, dist));
+}
+
+// The reflected ray of a surface of normal `n` and roughness `rough` seen along `v` (towards the eye): the mirror
+// direction turned by a GGX-distributed half vector (a new one each frame and pixel).
+fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f {
+    let r = reflect(-v, n);
+    let a = rough * rough;
+    if (a < 0.002) { return r; }
+    let u1 = ign(frag + vec2f(17.0, 3.0));
+    let u2 = fract(ign(frag + vec2f(41.0, 29.0)) + 0.618034 * (G.cam_delta.w % 32.0));
+    let ct = sqrt((1.0 - u1) / (1.0 + (a * a - 1.0) * u1));
+    let st = sqrt(max(1.0 - ct * ct, 0.0));
+    let ph = u2 * 6.2831853;
+    let t1 = normalize(cross(n, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.9)));
+    let t2 = cross(n, t1);
+    let h = normalize(t1 * (st * cos(ph)) + t2 * (st * sin(ph)) + n * ct);
+    let d = reflect(-v, h);
+    // (a direction turned into the surface would only find the surface itself)
+    return select(r, d, dot(d, n) > 0.02);
+}
+
+// An entity's colour and glow from its instance custom data (raytrace.rs ent_custom).
+fn rt_entity_albedo(c: u32) -> vec4f {
+    let q = vec3f(f32(c & 63u), f32((c >> 6u) & 63u), f32((c >> 12u) & 63u)) / 63.0;
+    let g = f32((c >> 18u) & 15u) * 0.5;
+    return vec4f(q * q, g * g);
+}
+
+// The point `p_rel` (camera-relative, this frame) in last frame's picture, if that shows it: rgb, a = 1; else a = 0.
+fn rt_refl_screen(p_rel: vec3f) -> vec4f {
+    if (G.light.w < 0.5) { return vec4f(0.0); }
+    let p = p_rel + G.cam_delta.xyz;
+    let pc = G.prev_view_proj * vec4f(p, 1.0);
+    if (pc.w <= 0.01) { return vec4f(0.0); }
+    let ndc = pc.xy / pc.w;
+    if (any(abs(ndc) > vec2f(0.99))) { return vec4f(0.0); }
+    let uv = ndc * vec2f(0.5, -0.5) + 0.5;
+    let dims = vec2f(textureDimensions(fb_depth));
+    let d = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+    let my = length(p);
+    // (the acceleration structure's ground is a coarser cut of the drawn one: allow for it)
+    if (d < 0.5 || abs(d - my) > 0.02 * my + 0.2) { return vec4f(0.0); }
+    return vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, 1.0);
+}
+
+// A plant along a ray (acceleration structure frame) within `tmax`, the first the traversal accepts (not always the
+// nearest): rgb its colour (the leaf texture's, or bark brown), w the distance, or w = -1 for none. This is the query
+// the shadow rays make (rt_occluded): a closest-hit query that tests the leaf cards (rt_closest) crashed the software
+// Vulkan driver in a fragment shader, and so did these queries in a loop.
+fn rt_plant_any(o: vec3f, d: vec3f, tmax: f32) -> vec4f {
+    var rp: ray_query;
+    rayQueryInitialize(&rp, rt_tlas_plants, RayDesc(RAY_FLAG_TERMINATE_ON_FIRST_HIT, RT_MASK_PLANT, 0.0, tmax, o, d));
+    var col = vec3f(0.16, 0.13, 0.10);
+    while (rayQueryProceed(&rp)) {
+        let c = rayQueryGetCandidateIntersection(&rp);
+        let a = rt_leaf_rgba(c);
+        if (a.a > 0.5) {
+            col = a.rgb;
+            rayQueryConfirmIntersection(&rp);
+        }
+    }
+    let h = rayQueryGetCommittedIntersection(&rp);
+    if (h.kind == RAY_QUERY_INTERSECTION_NONE) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    return vec4f(col, h.t);
+}
+
+// The nearest plant along a ray, or near it: any hit, then any short of that one.
+fn rt_plant_hit(o: vec3f, d: vec3f, tmax: f32) -> vec4f {
+    let h1 = rt_plant_any(o, d, tmax);
+    if (h1.w < 0.0) { return h1; }
+    let h2 = rt_plant_any(o, d, h1.w * 0.999);
+    return select(h1, h2, h2.w >= 0.0);
+}
+
+// The reflection along `d` from `o_rel` (camera-relative, already off the surface) within `tmax`; see above.
+// `ground_gap`: how far (m) the ray must have risen over its start before the ground can stop it (0: at once).
+fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
+    if (G.rt.x < 0.5) { return vec4f(0.0); }
+    let o = o_rel + G.rt_off.xyz;
+    var t = -1.0;
+    var custom = 0u;
+    var leaf = vec4f(0.0);
+    // the ground and the entities: solid
+    var rq: ray_query;
+    rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, 0.0, tmax, o, d));
+    while (rayQueryProceed(&rq)) {}
+    let hm = rayQueryGetCommittedIntersection(&rq);
+    if (hm.kind != RAY_QUERY_INTERSECTION_NONE) {
+        t = hm.t;
+        custom = hm.instance_custom_data;
+    }
+    // (the ground in the acceleration structure is a coarser cut of the drawn one, and stands a little above it in
+    // places: a ray leaving a puddle at a low angle met it within a metre or two and mirrored the grass beside the
+    // puddle. So the ground counts only once the ray has risen `ground_gap` over its start; a hit on it before that
+    // is passed and the ray goes on from there.)
+    let rise = dot(d, normalize(o_rel - G.planet.xyz));
+    let tmin_g = min(ground_gap / max(rise, 0.03), 30.0);
+    if (t > 0.0 && t < tmin_g && (custom >> 22u) == 1u) {
+        t = -1.0;
+        var rq2: ray_query;
+        rayQueryInitialize(&rq2, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, tmin_g, tmax, o, d));
+        while (rayQueryProceed(&rq2)) {}
+        let h2 = rayQueryGetCommittedIntersection(&rq2);
+        if (h2.kind != RAY_QUERY_INTERSECTION_NONE) {
+            t = h2.t;
+            custom = h2.instance_custom_data;
+        }
+    }
+    // the plants, up to that hit: the leaf cards cut out by their texture
+    if (G.rtr.w > 0.5) {
+        let ph = rt_plant_hit(o, d, select(tmax, t, t > 0.0));
+        if (ph.w > 0.0) {
+            t = ph.w;
+            custom = 0u;
+            leaf = vec4f(ph.rgb, 1.0);
+        }
+    }
+    if (t < 0.0) { return vec4f(0.0); }
+    let p = o_rel + d * t;
+    let scr = rt_refl_screen(p);
+    if (scr.a > 0.0) { g_rtr_src = 1u; return scr; }
+    g_rtr_src = 2u;
+    // off screen or hidden there: a plain surface of the kind hit
+    let kind = custom >> 22u;
+    let up = normalize(p - G.planet.xyz);
+    var n = -d;
+    var alb = vec3f(0.16, 0.13, 0.10);
+    var glow = 0.0;
+    if (kind == 2u) {
+        let e = rt_entity_albedo(custom & 0x3fffffu);
+        alb = e.rgb;
+        glow = e.w;
+    } else if (kind == 1u) {
+        // the ground (seen from above: lit as level ground): earth and grass, sand by the water, darker when wet
+        n = up;
+        let h = altitude(p) - G.world.y;
+        alb = mix(vec3f(0.30, 0.27, 0.19), vec3f(0.11, 0.12, 0.07), smoothstep(0.5, 2.5, h));
+        alb = mix(alb, vec3f(0.86, 0.88, 0.92), min(max(G.season_c.y, snow_lying()) * 1.6, 1.0) * 0.8);
+        alb *= 1.0 - 0.4 * G.wet.x;
+    } else if (leaf.a > 0.0) {
+        alb = leaf.rgb;
+    }
+    let g = gi_ambient(p + n * 0.05, n);
+    var light = mix(sky_ambient(align_to_y(n, up)) * 0.6 * sky_day(up), g.rgb, g.w);
+    let L = G.sun_dir.xyz;
+    let lu = dot(up, L);
+    let ndl = select(0.45 * lu, max(dot(n, L), 0.0), kind == 1u);
+    if (lu > 0.0 && ndl > 0.0 && !rt_occluded(p + n * (0.05 + t * 0.001) + L * 0.05, L, 0.0, G.rt.w, select(RT_MASK_TERRAIN | RT_MASK_ENTITY, RT_MASK_ALL, G.rtr.w > 0.5))) {
+        light += G.sun_color.rgb * G.sun_dir.w * ndl * cloud_shadow(p, up);
+    }
+    return vec4f(alb * (light + vec3f(glow)), 1.0);
+}
+
+// ---------------------------------------------------------------------------
 // Global illumination: light probes lit by ray tracing (gi_update in shaders/gi_update.wgsl, Renderer::render).
 // Three cascades of 32 x 16 x 32 probes around the camera (2.5 m, 10 m and 40 m apart; the grid's floor sits a
 // little under the ground below the camera). A probe is a lattice point of the render frame; the grid scrolls
@@ -286,4 +457,31 @@ fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f {
     }
     if (a < 1e-4) { return vec4f(0.0); }
     return vec4f(rgb / a, a);
+}
+
+// Shadows of local lights (lighting.wgsl local_shadow, src/local_shadows.rs): whether light at `lp` (camera-relative,
+// its glowing part `radius` metres across) reaches the point `rel` with normal `n_in`: 1 or 0, or -1 where the GPU does
+// not trace this frame. One ray to a random point of the light's disc as seen from the point, so the penumbra is as
+// wide as the light makes it; TAA averages the rays over frames. The ray stops short of the light (by 0.15 m, more for a
+// large one), so the bulb, lamp head or lantern the light sits in does not shadow it.
+fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 {
+    if (G.lshadow.x < 0.5 || G.lshadow.x > 1.5) { return -1.0; }
+    let to = lp - rel;
+    let dist = length(to);
+    let L = to / max(dist, 1e-4);
+    let r1 = ign(frag);
+    let r2 = fract(ign(frag + vec2f(31.0, 7.0)) + 0.618034 * (G.cam_delta.w % 32.0));
+    let t1 = normalize(cross(L, select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(L.y) > 0.9)));
+    let t2 = cross(L, t1);
+    let a = r2 * 6.2831853;
+    let tgt = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt(r1) * radius);
+    let n = select(n_in, -n_in, dot(n_in, L) < 0.0);
+    let bias = 0.02 + length(rel) * 0.0012;
+    let o = rel + n * bias;
+    let seg = tgt - o;
+    let len = length(seg);
+    let tmax = len - max(0.15, radius * 1.5);
+    if (tmax <= bias) { return 1.0; }
+    if (rt_occluded(o, seg / len, bias * 0.5, tmax, RT_MASK_ALL)) { return 0.0; }
+    return 1.0;
 }

@@ -160,7 +160,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   looked at. Events `interaction_started`, `interaction_finished`. See [docs/INTERACTIONS.md](docs/INTERACTIONS.md).
 - **Lights:** `spawn_light {position, preset}` (lamp, torch, candle, street, spot, lantern, neon, campfire) or
   `set_light {id, preset?, color, brightness, range, spot, flicker, on}` on any entity; `brightness: 1` is the noon
-  sun at 1 m. Fires and explosions light their surroundings. Up to 4096 per frame (`max_lights`, clustered), no shadows. `list_lights`,
+  sun at 1 m. Fires and explosions light their surroundings. Up to 4096 per frame (`max_lights`, clustered). Lights with `shadows` (the presets but candle and neon)
+  cast shadows: ray traced on GPUs that can, else shadow maps for the nearest few (`local_shadows`, `set_light {shadows, size}`). `list_lights`,
   `light_presets`. Scripts: `light_on`, `set_light`, `set_light_color`. See [docs/LIGHTS.md](docs/LIGHTS.md).
 - **Particles:** `spawn_particles {preset, position | entity, style?}` starts smoke, fire, campfire, sparks, dust, steam,
   splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,

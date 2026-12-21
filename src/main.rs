@@ -99,6 +99,7 @@ mod assets;
 mod vehicle;
 mod particles;
 mod lights;
+mod local_shadows;
 mod prompts;
 mod placement;
 mod validate;

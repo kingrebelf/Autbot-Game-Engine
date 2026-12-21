@@ -209,11 +209,13 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 }
 
 // ---------------------------------------------------------------- local lights
-// Lamps, torches, fires and other point and spot lights (engine: lights.rs). Unshadowed.
+// Lamps, torches, fires and other point and spot lights (engine: lights.rs). Those with shadows: see local_shadow.
 struct LocalLight {
     pos_range: vec4f,   // camera-relative position, range in metres (light is gone there)
     color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
     dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
+    shadow: vec4f,      // x first layer of its shadow maps (-1 none), y radius of the glowing part (m), z 1 = casts
+                        // shadows, w 0 = six cube faces, else one map with this tan of half its field of view
 };
 // The lights buffer (lights.rs): n.x light count, n.y 1 = clustered (light_clusters.wgsl filled `grid` and `idx`),
 // vp the view-projection the clusters were cut with; the lights nearest first; per cluster (offset, count) into idx.
@@ -277,25 +279,144 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     return c * li.color.rgb * att;
 }
 
-fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
+// The shadow-casting lights that light this point most (at most G.lshadow.y, src/local_shadows.rs), kept apart
+// while the lights are summed and shadowed at the end: their light here and their index.
+const LS_MAX: u32 = 8u;
+var<private> ls_col: array<vec3f, 8>;
+var<private> ls_idx: array<u32, 8>;
+var<private> ls_n: u32;
+
+fn ls_luma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
+
+// Light `c` of light `i` at this point: added at once, or kept for a shadow when the light casts one and is among
+// the `want` brightest here so far (the dimmest kept one then goes unshadowed instead).
+fn ls_add(i: u32, c: vec3f, want: u32) -> vec3f {
+    if (want == 0u || LL.l[i].shadow.z < 0.5 || all(c <= vec3f(0.0))) { return c; }
+    if (ls_n < want) {
+        ls_col[ls_n] = c;
+        ls_idx[ls_n] = i;
+        ls_n++;
+        return vec3f(0.0);
+    }
+    var lo = 0u;
+    for (var k = 1u; k < ls_n; k++) {
+        if (ls_luma(ls_col[k]) < ls_luma(ls_col[lo])) { lo = k; }
+    }
+    if (ls_luma(c) <= ls_luma(ls_col[lo])) { return c; }
+    let out = ls_col[lo];
+    ls_col[lo] = c;
+    ls_idx[lo] = i;
+    return out;
+}
+
+fn local_lights(albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32, frag: vec2f) -> vec3f {
     var col = vec3f(0.0);
     let total = min(LL.n.x, 4096u);
     if (total == 0u) { return col; }
+    ls_n = 0u;
+    let want = select(0u, min(u32(G.lshadow.y), LS_MAX), G.lshadow.x > 0.5);
     let cl = select(-1, light_cluster(rel), LL.n.y == 1u);
     if (cl >= 0) {
         // only the lights whose reach touches this pixel's cluster
         let g = LL.grid[cl];
         for (var j = 0u; j < g.y; j++) {
-            col += shade_local(LL.l[LL.idx[g.x + j]], albedo, n, v, rel, rough, f0, wrap);
+            let i = LL.idx[g.x + j];
+            col += ls_add(i, shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap), want);
         }
     } else {
         // no cluster (off screen, or clustering off): the nearest lights
         let cnt = min(total, LC_FALLBACK);
         for (var i = 0u; i < cnt; i++) {
-            col += shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap);
+            col += ls_add(i, shade_local(LL.l[i], albedo, n, v, rel, rough, f0, wrap), want);
         }
     }
+    for (var k = 0u; k < ls_n; k++) {
+        col += ls_col[k] * local_shadow(LL.l[ls_idx[k]], ls_idx[k], rel, n, frag);
+    }
     return col;
+}
+
+// ---------------------------------------------------------------- local light shadows
+// (src/local_shadows.rs, docs/RENDERING.md "Shadows of local lights") How much of light `li` (number `i`) reaches the
+// camera-relative point `rel` with normal `n`, 0..1: by a ray where the GPU traces (rt_local_visibility in rt.wgsl),
+// else from the light's shadow maps (none yet: unshadowed).
+@group(0) @binding(23) var local_shadow_tex: texture_depth_2d_array;
+// (local_shadows.rs RES, NEAR)
+const LS_RES: f32 = 512.0;
+const LS_NEAR: f32 = 0.15;
+
+fn local_shadow(li: LocalLight, i: u32, rel: vec3f, n: vec3f, frag: vec2f) -> f32 {
+    if (G.lshadow.x < 1.5) {
+        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
+        return select(1.0, v, v >= 0.0);
+    }
+    if (li.shadow.x < 0.0) { return 1.0; }
+    return local_shadow_map(li, rel, n, frag);
+}
+
+// The face of a light's shadow maps a direction falls in, and the face's axes: forward, right, up
+// (local_shadows.rs `face_axes`; faces +X, -X, +Y, -Y, +Z, -Z).
+fn ls_face(d: vec3f) -> u32 {
+    let a = abs(d);
+    if (a.x >= a.y && a.x >= a.z) { return select(1u, 0u, d.x >= 0.0); }
+    if (a.y >= a.z) { return select(3u, 2u, d.y >= 0.0); }
+    return select(5u, 4u, d.z >= 0.0);
+}
+fn ls_axes(f: u32) -> mat3x3f {
+    switch f {
+        case 0u: { return mat3x3f(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0), vec3f(0.0, 1.0, 0.0)); }
+        case 1u: { return mat3x3f(vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0)); }
+        case 2u: { return mat3x3f(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, -1.0)); }
+        case 3u: { return mat3x3f(vec3f(0.0, -1.0, 0.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0)); }
+        case 4u: { return mat3x3f(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0)); }
+        default: { return mat3x3f(vec3f(0.0, 0.0, -1.0), vec3f(-1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0)); }
+    }
+}
+// A spot's one map: forward its direction, right and up made from it (local_shadows.rs `spot_axes`).
+fn ls_spot_axes(fwd: vec3f) -> mat3x3f {
+    let up0 = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(fwd.y) > 0.9);
+    let r = normalize(cross(fwd, up0));
+    return mat3x3f(fwd, r, cross(r, fwd));
+}
+
+fn local_shadow_map(li: LocalLight, rel: vec3f, n_in: vec3f, frag: vec2f) -> f32 {
+    let lp = li.pos_range.xyz;
+    let to = rel - lp;
+    let dist = length(to);
+    let range = li.pos_range.w;
+    let spot = li.shadow.w > 0.0;
+    var tanh = select(1.0, li.shadow.w, spot);
+    // off the surface towards the light by about two texels at this distance
+    let n = select(n_in, -n_in, dot(n_in, to) > 0.0);
+    let texel = 2.0 * tanh * dist / LS_RES;
+    let p = to + n * (texel * 2.0 + 0.01);
+    var layer = u32(li.shadow.x);
+    var ax: mat3x3f;
+    if (spot) {
+        ax = ls_spot_axes(li.dir_inner.xyz);
+    } else {
+        let f = ls_face(p);
+        ax = ls_axes(f);
+        layer += f;
+    }
+    let zv = dot(p, ax[0]);
+    if (zv <= LS_NEAR) { return 1.0; }
+    let uv0 = vec2f(dot(p, ax[1]), dot(p, ax[2])) / (zv * tanh);
+    if (any(abs(uv0) > vec2f(1.0))) { return 1.0; }
+    let a = range / (range - LS_NEAR);
+    let zb = zv * 0.995 - 0.01;
+    let refz = a * (zb - LS_NEAR) / max(zb, LS_NEAR);
+    // four taps on a small rotated square (wider for a larger light), clamped into the face; TAA blends the rotation
+    let ang = ign(frag) * 6.2831853;
+    let rad = (1.2 + li.shadow.y * 8.0) / LS_RES;
+    var vis = 0.0;
+    for (var k = 0; k < 4; k++) {
+        let a2 = ang + f32(k) * 1.5707963;
+        let q = clamp(uv0 + vec2f(cos(a2), sin(a2)) * rad, vec2f(-0.999), vec2f(0.999));
+        let uv = vec2f(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+        vis += textureSampleCompareLevel(local_shadow_tex, shadow_sampler, uv, i32(layer), refz);
+    }
+    return vis * 0.25;
 }
 
 // Snow on foliage, 0..1, from the snow lying at the place (0..1) and the shading normal's rise. Unlike the ground's
@@ -479,7 +600,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
     let gi = gi_ambient(rel, n);
     // (AUTBOT_GI_DEBUG=1: the probes' light alone, red where none reach; 2: the estimate it replaces)
-    if (G.rt_off.w > 0.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
+    if (G.rt_off.w > 0.5 && G.rt_off.w < 2.5) { return select(amb, gi.rgb + vec3f(0.3 * (1.0 - gi.w), 0.0, 0.0), G.rt_off.w < 1.5); }
     if (gi.w > 0.0) {
         amb = mix(amb, gi.rgb, gi.w);
     }
@@ -496,22 +617,53 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
 
     // lamps, torches and fires (skin and hair wrap their light a little further round)
     let lwrap = select(select(s.wrap, 0.33, hair), max(s.wrap, 0.3 * s.sss.w), skin);
-    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap) * s.ao;
+    col += local_lights(albedo, n, v, rel, rough, s.f0, lwrap, frag) * s.ao;
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
     let env = sky_radiance(normalize(vec3f(r.x, max(r.y, 0.02), r.z))) * G.sun_color.w;
     var refl = env * occ * sky_vis * sd;
+    var env_coat = env * sky_vis * sd;
+    // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
+    // near the camera (the clear coat counts by its own roughness) mirrors the scene along one ray spread over its
+    // lobe; where the ray escapes, what the screen-space march finds (things outside the acceleration structure: far
+    // hills, plants beyond its reach), else the sky. Leaves and blades (thin, foliage) keep the sky.
+    // What is glossy is judged by the surface's own roughness, before the rain smoothed it: rain does not turn brick,
+    // turf or a painted frame into a mirror. A wet surface instead carries a film of water (rt_refl_film), on the level
+    // parts of what holds one (g_film: roads, paving, roofs; little on turf): the share of its reflection the film
+    // makes shows the scene instead of the sky. Either way the traced light only replaces the sky the reflection
+    // would have shown, and keeps that reflection's Fresnel weight (env_brdf below), so a wet road mirrors the
+    // buildings strongly at a grazing angle and hardly at all looking straight down.
+    let thin = s.foliage > 0.5 || s.wrap > 0.0 || !RT_REFLECT;
+    let rough_dry = mix(s.rough, 0.8, snowy);
+    let film_w = rt_refl_film(film, g_film, face_up, snowy);
+    let w_dry = rt_refl_weight(rough_dry, dist);
+    let w_film = film_w * rt_refl_weight(RT_FILM_ROUGH, dist);
+    let w_base = select(max(w_dry, w_film), 0.0, thin);
+    let w_coat = select(0.0, rt_refl_weight(s.coat.y, dist), coat > 0.0 && !thin);
     // a puddle near the camera mirrors the scene too (houses, cars, trees, lamps), where the screen or the
     // ray tracer can tell what the reflected ray meets; the sky elsewhere
     let mirror = g_puddle * (1.0 - smoothstep(0.06, 0.2, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
-    if (mirror > 0.0) {
+    if (max(w_base, w_coat) > 0.0) {
+        // (the film's lobe is the water's, sharper than the wet surface's own: a street mirrors the lamps as streaks)
+        let rr = select(select(rough, min(rough, RT_FILM_ROUGH), w_film > w_dry), min(rough, s.coat.y), w_coat > w_base);
+        let d = rt_refl_dir(n, v, rr, frag);
+        var sc = rt_reflection(rel + s.n * (0.03 + dist * 0.001), d, G.rt.w, 0.4 + dist * 0.005);
+        if (sc.a < 1.0) {
+            let m = reflect_scene(rel, d, frag);
+            sc = vec4f(m.rgb, m.a);
+        }
+        refl = mix(refl, sc.rgb, sc.a * w_base);
+        env_coat = mix(env_coat, sc.rgb, sc.a * w_coat);
+        if (G.rt_off.w > 2.5) { return vec3f(w_base, select(0.0, 1.0, g_rtr_src == 1u), select(0.0, 1.0, g_rtr_src == 2u)); }
+    } else if (mirror > 0.0) {
         let sc = scene_reflection(rel, reflect(-v, n), s.n, frag, dist);
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
+    if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
     col += refl * env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
-        col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env * sky_vis * sd, amb * occ, nov, occ);
+        col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
     }
     return col;
 }
@@ -605,9 +757,32 @@ fn shadow_gap(rel: vec3f, n: vec3f, view_dist: f32) -> f32 {
     return max(lp.z - zb, 0.0) * m_per_z;
 }
 
+// Whether lit() may trace a reflection (rt_refl_weight) in this module: raytrace.rs rt_source makes it false in the
+// modules that carry the RT_NO_REFLECTIONS marker comment (the plants' and the grass's), so their pipelines do not carry the code.
+const RT_REFLECT: bool = true;
+
 // Standing water at the place being lit, 0..1: a material sets it where a puddle or pool lies (puddle_surface,
 // terrain.wgsl), and lit() then keeps the water's own surface and mirrors the scene in it as well as the sky.
 var<private> g_puddle: f32 = 0.0;
+
+// How well the surface being lit holds a smooth film of water when wet, 0..1: a material sets it (1 roads, paving,
+// roofs, metal and glass; turf, crops and thatch hardly: the water beads on the blades and soaks into the straw). Only
+// ray-traced reflections use it (rt_refl_film).
+var<private> g_film: f32 = 1.0;
+
+// The roughness of the reflection a film of water on a wet surface gives (rt_refl_film): the water fills the pores
+// but follows the surface's bumps, so it mirrors bright things as streaks rather than sharply.
+const RT_FILM_ROUGH: f32 = 0.12;
+
+// How much of a wet surface's reflection the film of water on it makes, 0..1 (lit: that share traces the scene):
+// `film` how far the rain has smoothed it (lit), `hold` how well it holds a film (g_film), `face_up` how level it is
+// (a mirror film lies only on level faces: rain runs off walls and frames), `snowy` snow lying on it.
+// (CPU mirror for tests: raytrace.rs refl_film)
+fn rt_refl_film(film: f32, hold: f32, face_up: f32, snowy: f32) -> f32 {
+    return clamp(film * hold, 0.0, 1.0) * smoothstep(0.55, 0.9, face_up) * (1.0 - snowy);
+}
+// What rt_reflection found (for AUTBOT_GI_DEBUG=3): 0 nothing, 1 last frame's picture, 2 shaded from its kind
+var<private> g_rtr_src: u32 = 0u;
 
 // How far the puddles cover a spot of lowness `low` (0 a crest .. 1 the deepest hollow of the material's
 // relief) on ground whose flatness is `flat` (0 a slope .. 1 level): the water rises through the hollows as the
@@ -1192,4 +1367,8 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
+fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 { return -1.0; }
+fn rt_refl_weight(rough: f32, dist: f32) -> f32 { return 0.0; }
+fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f { return reflect(-v, n); }
+fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f { return vec4f(0.0); }
 // RT_STUB_END

@@ -123,6 +123,11 @@ fn vs_scene(v: VIn, ii: u32) -> VOut {
     if (clear_glass(v.flags & 255u, (v.flags >> 20u) & 255u) && (P.params.y != 0u || G.wet.w > 0.5)) {
         o.clip = CLIP_NOWHERE;
     }
+    // (a local light's shadow map, P.params.w = 1, src/local_shadows.rs: roads and paving lie on the ground they would
+    // shadow)
+    if (P.params.w == 1u && is_decal(v.flags & 255u)) {
+        o.clip = CLIP_NOWHERE;
+    }
     return o;
 }
 
@@ -1241,6 +1246,14 @@ fn shade(i: VOut) -> vec4f {
     }
     if (wall) {
         m.alb = weather(m.alb, uv, fw, mid);
+    }
+    // how well it holds a film of water when wet (lighting.wgsl g_film, ray-traced reflections): turf, crops, hedges
+    // and thatch hardly (the water beads on the blades, soaks into the straw), porous walling and timber a little
+    switch mid {
+        case 39u, 50u, 56u, 57u, 58u: { g_film = 0.1; }
+        case 32u, 33u, 34u, 35u, 36u, 48u, 53u, 54u: { g_film = 0.35; }
+        case 45u: { g_film = 0.7; }
+        default: {}
     }
     let dhx = dpdx(m.h);
     let dhy = dpdy(m.h);

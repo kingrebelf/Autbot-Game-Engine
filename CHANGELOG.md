@@ -22,6 +22,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Tools `cloth_state`, `set_cloth`; settings `cloth`, `cloth_budget`, `cloth_distance`. See
   [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md).
 
+### Ray-traced reflections on wet surfaces fixed
+- Rain no longer turns facades, painted window frames and grass into mirrors: what traces a reflection is judged by
+  a surface's own roughness. A wet surface traces through its film of water instead, by how well its material holds
+  one (roads, paving and roofs well, brick a little, turf hardly) and only on level faces, with the wet reflection's
+  own Fresnel weight, so the traced light replaces the sky it would have shown rather than adding a full mirror.
+- Wet asphalt now mirrors the buildings, lamp heads and lit windows (it was just over the roughness limit and showed
+  only the sky). Glass counts dark in a reflected building's plain colour, so a curtain-wall tower seen in a
+  reflection is no longer a flat pale blue.
+- `AUTBOT_GI_DEBUG=3` shows what each surface's reflection did (traced weight, screen hit, plain-shaded hit).
+
 ### Character Studio: people made from a profile
 - `create_character {profile | preset | seed | describe}` makes a rigged, animated person in code, with no art
   files. The body is a signed distance field of about 200 blended shapes, meshed with surface nets on a graded grid
@@ -41,6 +51,39 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
 
 
+### Shadows from local lights
+- Street lights, lamps, lanterns, torches, spots, camp fires and fires now cast shadows (`local_shadows`, on by
+  default). Lights have two new fields: `shadows` (on in the presets but `candle` and `neon`; off for vehicle lamps)
+  and `size` (radius of the glowing part, which sets how soft the edges are); `set_light {id, shadows, size}`.
+- GPUs that ray trace: at each pixel the brightest shadow-casting lights there, at most `local_shadow_lights`
+  (default 4), get one ray each through the ground, the entities and the plants (leaves cut out), towards a random
+  point of the light; TAA averages the soft edges.
+- Other GPUs (or `raytracing` off): shadow maps for the nearest `local_shadow_maps` lights in view (default 4): six
+  512 x 512 faces for a point light, one for a spot up to 150 degrees, drawn again only when the light or an entity in
+  its reach moves (at most 12 faces a frame). Entities and the near ground cast; plants do not.
+- Lavapipe, 960 x 540, low preset, a night street of three street lights, a lamp and nine props (12 frames): rays
+  2,132 to 2,276 ms a frame (+7 %); shadow maps 543 to 553 ms with nothing moving (+2 %). Both show the same shadows
+  (`night_street_*.jpg`). `get_state` `render.local_shadows` reports the mode, lights with maps and faces drawn.
+- Lights carry one more vec4 on the GPU (64 bytes instead of 48); the lights buffer grows by 64 KB.
+### Ray-traced reflections
+- On GPUs that ray trace, glossy surfaces near the camera mirror the scene along a traced ray: rain-wet streets and
+  stone, puddles, glass (car windows, shop windows, bus shelters), car paint and its clear coat, metal, polished floors
+  and water. One ray a pixel, spread over the surface's GGX lobe and averaged by TAA. A hit that last frame's picture
+  shows takes its colour from there (fully lit); others are shaded plainly from their kind (ground, the entity's
+  mean colour and glow, the plant's leaf colour) in the light probes' light and the sun, with a shadow ray. Where the
+  ray escapes the screen-space march still fills in, then the sky. Puddles no longer show the bright sky under a car
+  or beside a wall the screen cannot see.
+- Settings `rt_reflections` (on), `rt_reflection_roughness` (0.35), `rt_reflection_distance` (150 m on high; the
+  presets set it: 60 to 400 m) and `rt_reflection_plants` (on). Off, and on GPUs without ray queries, nothing changes.
+- Plants are traced with any-hit queries (twice, to come near the nearest leaf): a closest-hit query that tests the
+  leaf cards crashed lavapipe in a fragment shader, and so did those queries in a loop.
+- Lavapipe, 960 x 540, low preset, rainy town (mean of two alternating runs): street 996 ms off, 1,009 ms on; a car
+  filling the view 1,259 against 1,458 ms (+16 %); a sea shore (one run each) 1,044 against 1,352 ms. Not measured on
+  hardware ray tracing yet.
+- The plants' and the grass's pipelines leave the reflection code out: on lavapipe, carrying it made the near plants'
+  pass up to 8 times slower in the rain (14 to 112 ms) even with their tracing switched off at run time.
+- `docs/RENDERING.md` [Ray-traced reflections](docs/RENDERING.md#ray-traced-reflections); stale Limits lines fixed
+  (water reflections, meshlets now off by default).
 
 ### Meshlets off by default
 - `meshlets` now defaults to off. Measured on an RTX 4090 at 2560 x 1440 in a downtown street: 8.1 ms a frame with it

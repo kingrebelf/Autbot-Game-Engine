@@ -2605,6 +2605,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // (standing water near the camera mirrors the scene: lit)
     g_puddle = pool_w;
+    // (and a wet film lies on bare soil, mud and rock, hardly on turf: lit, ray-traced reflections)
+    g_film = mix(0.1, 0.8, clamp(soil_w + bare_w + rock_w + peb_w, 0.0, 1.0)) * (1.0 - 0.6 * sand_w);
     // The volcanoes (g_volc, see volcano_cone): the upper cone bare grey ash, black basalt where the lava field and its
     // tongues lie (the climate's lava, raised there), fraying out about two thirds of the way down; the snow slides
     // off its dark rock and melts on warm ground: only a cap at the summit (none in an active crater) and streaks in

@@ -81,10 +81,17 @@ pub fn with_rt(device: &wgpu::Device, full: String) -> String {
     rt_source(&full)
 }
 
+/// lighting.wgsl's switch for traced reflections in lit() (see `rt_source`).
+pub const RT_REFLECT_ON: &str = "const RT_REFLECT: bool = true;";
+
 /// `full` with the ray tracing code in place of the stub.
 pub fn rt_source(full: &str) -> String {
     let (Some(a), Some(b)) = (full.find("// RT_STUB_BEGIN"), full.find("// RT_STUB_END")) else { return full.to_string() };
-    let out = format!("enable wgpu_ray_query;\n{}{}{}", &full[..a], include_str!("../shaders/rt.wgsl"), &full[b..]);
+    let mut out = format!("enable wgpu_ray_query;\n{}{}{}", &full[..a], include_str!("../shaders/rt.wgsl"), &full[b..]);
+    // (the plants and the grass trace no reflections: wet bark and rocks would, at a cost, for little)
+    if out.contains("// RT_NO_REFLECTIONS") {
+        out = out.replace(RT_REFLECT_ON, "const RT_REFLECT: bool = false;");
+    }
     // (the terrain's modules also refresh the light probes, see gi_update.wgsl)
     match out.find("// GI_UPDATE_HERE") {
         Some(g) => format!("{}{}{}", &out[..g], include_str!("../shaders/gi_update.wgsl"), &out[g..]),
@@ -160,6 +167,9 @@ struct EntAs {
     /// its vertices move (skinned characters, soft-body vehicles): made again with PREFER_FAST_BUILD the first time
     /// they do, since it is rebuilt every time they move
     dynamic: bool,
+    /// the mesh's mean colour (vertex colours weighted by triangle area) and how much of it the entity's colour tints
+    /// (entity.wgsl vs_ent), for what a ray-traced reflection shows of it (`ent_custom`)
+    mean: [f32; 4],
 }
 
 /// Vertices of moving entity meshes (skinned characters, soft-body vehicles) whose BLASes may be rebuilt in one
@@ -201,6 +211,8 @@ pub struct EntInst {
     pub base_vertex: i32,
     /// camera-relative model matrix
     pub model: Mat4,
+    /// the entity's colour (EntGpu color rgb) and glow (params x)
+    pub color: [f32; 4],
 }
 
 /// The renderer's buffers the BLASes are built from.
@@ -273,6 +285,67 @@ pub struct Rt {
     gi_cursor: u32,
     /// the probes must be emptied before the next refresh (start, rebase, GI switched back on)
     gi_stale: bool,
+}
+
+/// The mean colour of a mesh's triangles `idx` (into `verts`), weighted by their area: rgb, and in w how much of it the
+/// entity's own colour tints (1 for plain materials, the vertex alpha for the building kit's, see entity.wgsl vs_ent).
+pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
+    let mut acc = [0.0f64; 4];
+    let mut wsum = 0.0f64;
+    for t in idx.chunks_exact(3) {
+        let (Some(a), Some(b), Some(c)) = (verts.get(t[0] as usize), verts.get(t[1] as usize), verts.get(t[2] as usize)) else { continue };
+        let area = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos)).length() as f64 * 0.5;
+        if !(area > 0.0) {
+            continue;
+        }
+        for v in [a, b, c] {
+            let col = v.color.to_le_bytes();
+            let mat = v.flags & 0xff;
+            let tint = if mat >= 32 { col[3] as f64 / 255.0 } else { 1.0 };
+            // (glass: its vertex colour is the pane's tint, not a colour it shows. Seen from outside a window is the
+            // dim room behind and a faint reflection, dark: counted as a fraction of the tint, or a reflected curtain
+            // wall that the shaders shade as a plain lit surface glowed a flat pale blue)
+            let k = if mat == MAT_GLASS || mat == MAT_CAR_GLASS { GLASS_SEEN } else { 1.0 };
+            for j in 0..3 {
+                acc[j] += area * k * col[j] as f64 / 255.0;
+            }
+            acc[3] += area * tint;
+        }
+        wsum += area * 3.0;
+    }
+    if wsum <= 0.0 {
+        return [0.5, 0.5, 0.5, 1.0];
+    }
+    acc.map(|a| (a / wsum) as f32)
+}
+
+/// The building kit's window glass and vehicles' glass (entity.wgsl M_GLASS, material 60).
+const MAT_GLASS: u32 = 41;
+const MAT_CAR_GLASS: u32 = 60;
+/// How bright glass looks, as a share of its tint, in the plain colour a reflection ray gives an entity (mesh_mean_color).
+const GLASS_SEEN: f64 = 0.15;
+
+/// How much of a wet surface's reflection its film of water makes (CPU mirror of lighting.wgsl rt_refl_film, kept in
+/// step with it): `film` how far the rain has smoothed it, `hold` how well its material holds a film (g_film),
+/// `face_up` the cosine of its tilt from level, `snowy` snow lying on it.
+pub fn refl_film(film: f32, hold: f32, face_up: f32, snowy: f32) -> f32 {
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    (film * hold).clamp(0.0, 1.0) * smooth(0.55, 0.9, face_up) * (1.0 - snowy)
+}
+
+/// An entity instance's custom data bits 0-21 (rt.wgsl rt_entity_albedo): its mean colour (the mesh's `mean` tinted
+/// by the entity's colour) as 6 bits a channel of the square root, and its glow (EntGpu params x) as 4 bits of
+/// 2 x its square root.
+pub fn ent_custom(mean: [f32; 4], color: [f32; 4]) -> u32 {
+    let ch = |j: usize| {
+        let c = mean[j] * (1.0 + (color[j] - 1.0) * mean[3]);
+        (c.clamp(0.0, 1.0).sqrt() * 63.0).round() as u32
+    };
+    let glow = ((color[3].max(0.0).sqrt() * 2.0).round() as u32).min(15);
+    ch(0) | ch(1) << 6 | ch(2) << 12 | glow << 18
 }
 
 /// Most instances in the main TLAS (terrain places and entities).
@@ -799,7 +872,8 @@ impl Rt {
                 let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
                 let blas = new_blas(device, "rt entity", vec![size.clone()]);
                 let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
-                self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false });
+                let mean = mesh_mean_color(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
+                self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, mean });
             }
             if builds.iter().any(|b| matches!(b, Which::Entity(x) if *x == k)) {
                 continue;
@@ -854,8 +928,8 @@ impl Rt {
         }
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
-            if self.ents.contains_key(&k) {
-                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22, mask: MASK_ENTITY });
+            if let Some(a) = self.ents.get(&k) {
+                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(a.mean, e.color), mask: MASK_ENTITY });
                 st.entities += 1;
             }
         }
@@ -1123,6 +1197,72 @@ mod tests {
         assert_eq!(super::f16_bits(0.0), 0);
     }
 
+    /// What a reflection ray shows of an entity: its mesh's mean colour tinted by its own, and its glow, packed into
+    /// the 22 free bits of its instance's custom data (decoded as rt.wgsl rt_entity_albedo does).
+    #[test]
+    fn entity_reflection_colour_packs() {
+        use crate::treegen::Vertex;
+        let v = |p: [f32; 3], c: [u8; 4], m: u32| Vertex { pos: p, normal: 0, color: u32::from_le_bytes(c), uv: [0.0; 2], flags: m };
+        // a red triangle of area 2 and a white one of area 0.5 (plain materials: the entity colour tints all of it)
+        let verts = [v([0.0, 0.0, 0.0], [255, 0, 0, 255], 0), v([2.0, 0.0, 0.0], [255, 0, 0, 255], 0), v([0.0, 2.0, 0.0], [255, 0, 0, 255], 0), v([0.0, 0.0, 1.0], [255, 255, 255, 255], 0), v([1.0, 0.0, 1.0], [255, 255, 255, 255], 0), v([0.0, 1.0, 1.0], [255, 255, 255, 255], 0)];
+        let m = super::mesh_mean_color(&verts, &[0, 1, 2, 3, 4, 5]);
+        assert!((m[0] - 1.0).abs() < 1e-5 && (m[1] - 0.2).abs() < 1e-5 && (m[3] - 1.0).abs() < 1e-5, "{m:?}");
+        let c = super::ent_custom(m, [0.5, 1.0, 1.0, 4.0]);
+        assert!(c < 1 << 22);
+        let dec = |k: u32| ((c >> (6 * k)) & 63) as f32 / 63.0;
+        let rgb = [dec(0).powi(2), dec(1).powi(2), dec(2).powi(2)];
+        assert!((rgb[0] - 0.5).abs() < 0.03 && (rgb[1] - 0.2).abs() < 0.03 && (rgb[2] - 0.2).abs() < 0.03, "{rgb:?}");
+        let glow = (((c >> 18) & 15) as f32 * 0.5).powi(2);
+        assert!((glow - 4.0).abs() < 0.01, "{glow}");
+        // the building kit's materials (32 and up) are tinted by the vertex alpha only
+        let kit = [v([0.0, 0.0, 0.0], [200, 200, 200, 0], 40), v([1.0, 0.0, 0.0], [200, 200, 200, 0], 40), v([0.0, 1.0, 0.0], [200, 200, 200, 0], 40)];
+        let m = super::mesh_mean_color(&kit, &[0, 1, 2]);
+        assert!(m[3].abs() < 1e-5);
+        let c = super::ent_custom(m, [0.0, 0.0, 0.0, 0.0]);
+        assert!(((c & 63) as f32 / 63.0).powi(2) > 0.6, "untinted kit colour lost");
+        // a mesh with no area falls back to grey
+        assert_eq!(super::mesh_mean_color(&kit, &[0, 0, 1]), [0.5, 0.5, 0.5, 1.0]);
+        // glass (a curtain wall's pale tint) counts dark: a reflected glass tower is not a pale blue wall
+        let glass = [v([0.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([1.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([0.0, 1.0, 0.0], [140, 158, 168, 0], 41)];
+        let m = super::mesh_mean_color(&glass, &[0, 1, 2]);
+        assert!(m[0] < 0.1 && m[1] < 0.1 && m[2] < 0.12, "{m:?}");
+    }
+
+    /// The share of a wet surface's reflection that its film of water traces (lighting.wgsl rt_refl_film): a wet
+    /// road a lot, wet turf a little, walls and window frames (upright, the rain runs off) nothing, snow nothing.
+    #[test]
+    fn wet_film_reflection_weight() {
+        use super::refl_film;
+        // a soaked level road (film 1, holds a film well)
+        let road = refl_film(1.0, 1.0, 1.0, 0.0);
+        assert!(road > 0.99, "{road}");
+        // soaked turf: a sheen at most
+        let turf = refl_film(1.0, 0.1, 1.0, 0.0);
+        assert!(turf <= 0.1 && turf > 0.0, "{turf}");
+        // brick paving: some
+        let brick = refl_film(1.0, 0.35, 1.0, 0.0);
+        assert!(brick < 0.4, "{brick}");
+        // a wall, a window frame's face, a grass embankment at 45 degrees
+        assert_eq!(refl_film(1.0, 1.0, 0.0, 0.0), 0.0);
+        assert_eq!(refl_film(1.0, 1.0, 0.5, 0.0), 0.0);
+        assert!(refl_film(1.0, 0.1, 0.7071, 0.0) < 0.05);
+        // dry, or under snow
+        assert_eq!(refl_film(0.0, 1.0, 1.0, 0.0), 0.0);
+        assert_eq!(refl_film(1.0, 1.0, 1.0, 1.0), 0.0);
+        // the shader's function is this one, and lit() judges glossiness by the dry roughness (rain alone traces
+        // only through the film)
+        let l = include_str!("../shaders/lighting.wgsl");
+        assert!(l.contains("return clamp(film * hold, 0.0, 1.0) * smoothstep(0.55, 0.9, face_up) * (1.0 - snowy);"), "rt_refl_film out of step with refl_film");
+        assert!(l.contains("let w_dry = rt_refl_weight(rough_dry, dist);"), "lit traces by the wet roughness again");
+        // it never exceeds 1 or the film itself
+        for f in [0.0, 0.3, 0.7, 1.0] {
+            for h in [0.0, 0.5, 1.0, 1.5] {
+                let w = refl_film(f, h, 1.0, 0.0);
+                assert!((0.0..=1.0).contains(&w) && w <= f.max(0.0) * h.max(1.0) + 1e-6);
+            }
+        }
+    }
+
     /// Every scene module must still parse and validate with the ray tracing code in place of the stub (CPU only).
     #[test]
     fn rt_shaders_validate() {
@@ -1144,6 +1284,9 @@ mod tests {
             let planet = if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") { planet.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF) } else { planet.to_string() };
             let full = super::rt_source(&format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
             assert!(full.starts_with("enable wgpu_ray_query;") && full.contains("rt_tlas"), "{name}: stub not replaced");
+            assert!(full.contains("fn rt_reflection(") && !full.contains("ground_gap: f32) -> vec4f { return"), "{name}: reflection stub left in");
+            // (the plants' and the grass's modules leave reflections out; the rest keep them)
+            assert_eq!(full.contains(super::RT_REFLECT_ON), !matches!(name, "veg" | "grass"), "{name}: RT_REFLECT");
             let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
             let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
             v.validate(&module).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
