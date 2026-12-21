@@ -38,6 +38,11 @@ where two roads cross at the same level. Roads that cross more than 3.5 m apart 
 a bridge or in a tunnel, pass over each other without a junction. Roads are then cut at their junctions, so every road
 in the network runs from one junction (`a`) to another (`b`).
 
+For settlement roads, the drawing and lane network extend a short street along its heading to the first road
+ahead, up to 15 m beyond that road's edge. Buildings and grade separations block the extension. The asphalt
+continues through the opening. Kerbs turn around the corners and the sidewalk and verge stop at the mouth.
+A T keeps the far sidewalk intact. A crossroads opens both sides of each road.
+
 ## Road classes
 
 The class sets the cross-section and the speed. Anything given on the road wins.
@@ -70,7 +75,8 @@ speed limit, its stop line, the bridges and tunnels along it, and its successor 
 
 A junction has a polygon (where the carriageways overlap), a leg per road with the trim (how far the road is cut back
 so the turns fit), and a connector lane for every movement allowed from each approach lane: `Straight`, `Left`,
-`Right`, `UTurn`, plus `Merge` and `Diverge` on ramps. Connectors are Bezier curves, with a speed from their curvature
+`Right`, `UTurn`, plus `Merge` and `Diverge` on ramps. Most connectors are Bezier curves. Where a sharp turn would
+double back, two circular arcs meet a straight tangent. Speed comes from curvature
 (v = sqrt(a r) for the tightest radius r, a = 2.5 m/s², between 3 and 40 m/s).
 
 Turns are mapped lane by lane: left turns from the inner lanes, right turns from the kerb lane, straight on from the
@@ -193,8 +199,8 @@ Road paint is drawn as decal meshes with their own material (`M_MARK` in shaders
 lane lines (broken between lanes, solid for the last 25 m before a junction), centre lines (broken where overtaking
 is allowed, otherwise double; yellow with `yellow_centre: true`, otherwise white), edge lines on main roads and up, stop lines and give-way triangles, turn arrows, zebra and signalled crossings, and bay ticks for kerbside
 and lot parking. Each road's paint is one entity tagged `roadnet`; scenes keep the spec and rebuild the mesh on load.
-Signal heads stand at the kerb beside the stop line of each signalled approach: a pole, a head and three lamps that light red, yellow
-and green as the signal runs.
+Signal poles stand just behind the kerb on the corner sidewalk, or on the verge where there is no sidewalk.
+On a skew approach the pole moves back from the stop line to clear the adjoining road.
 
 ## Checking
 
@@ -208,13 +214,13 @@ and green as the signal runs.
 - overlapping parking spaces;
 - how many separate pieces the walking graph has.
 
-Numbers from the tests, on architect plans:
+Results for the seed 4 settlement tests on flat ground. All three have zero errors and no sharp turn warnings.
 
-| Settlement | Roads | Junctions | Lanes | Connectors | Signals | Parking spaces | Largest connected part | Build |
+| Settlement | Roads | Junctions | Lanes | Connectors | Signals | Parking spaces | Largest connected part | Warnings |
 |---|---|---|---|---|---|---|---|---|
-| modern North American town, 8000 people | 466 | 346 | 932 (81 km) | 2167 | 23 | 641 | 930 of 932 lanes | about 30 ms |
-| modern Western European city | 272 | 240 | 544 (31 km) | 1094 | 4 (+2 roundabouts) | 17,607 | 536 of 544 lanes | about 70 ms |
-| medieval village | 15 | 15 | 30 | - | 0 | 0 | 30 of 30 lanes | - |
+| modern North American town, 8000 people | 464 | 342 | 1004 (85 km) | 2239 | 23 | 894 | 1002 of 1004 lanes | 1 |
+| modern Western European city | 283 | 242 | 566 (31 km) | 1167 | 3 (+3 roundabouts) | 17,605 | 566 of 566 lanes | 0 |
+| medieval village | 15 | 15 | 30 | 56 | 0 | 0 | 30 of 30 lanes | 0 |
 
 ## Saved with scenes
 
@@ -257,5 +263,4 @@ The queries on `RoadNetwork` (src/roadnet/mod.rs):
   roads far from the site may show gaps.
 - Navigation receives the whole set of road-network roads after every edit; only the network geometry is rebuilt
   incrementally.
-- A few junctions with very acute angles give right-turn connectors that kink; `road_network_check` lists them as
-  warnings. In the test settlements a handful of short roads are left out of the main connected part.
+- Two lanes in the test town remain outside the main connected part.
