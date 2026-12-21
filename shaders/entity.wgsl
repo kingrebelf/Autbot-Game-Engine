@@ -735,7 +735,7 @@ fn solar(uv: vec2f, fw: f32) -> Mt {
 // ------------------------------------------------------------------ ground
 
 // One integer hash per feature point gives jitter and stone colour. Compare squared
-// distances in the loop. Only the larger, fractured cells need the second distance.
+// distances in the loop. The gap between the nearest two gives the chipped edges.
 fn road_cells(p: vec2f, seed: u32) -> vec3f {
     let cell = vec2i(floor(p));
     let f = fract(p);
@@ -767,6 +767,10 @@ fn line_aa(d: f32, width: f32, footprint: f32) -> f32 {
 fn paint_coverage(uv: vec2f, fw: f32, age: f32) -> f32 {
     let worn = vn(uv * vec2f(0.83, 2.7), 196u) * (1.0 - smoothstep(0.12, 0.45, fw));
     var keep = clamp(0.96 - age * (0.28 + 0.22 * worn), 0.4, 1.0);
+    if (fw < 0.08) {
+        let scuff = smoothstep(0.38, 0.88, vn(uv * 14.0, 231u) + worn * 0.32);
+        keep *= 1.0 - scuff * age * 0.63 * (1.0 - smoothstep(0.022, 0.08, fw));
+    }
     if (fw < 0.017) {
         let chip = smoothstep(0.35, 0.73, vn(uv * 73.0, 230u) + worn * 0.24);
         keep *= 1.0 - chip * age * (1.0 - smoothstep(0.004, 0.017, fw));
@@ -816,7 +820,7 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, yellow: bool) -> Mt {
             let lo = vec2f(0.7 + 2.4 * h1(cell, 211u), 0.38 + 0.65 * h1(cell, 212u));
             let hi = min(lo + vec2f(1.3 + 3.9 * h1(cell, 213u), 0.85 + 1.6 * h1(cell, 214u)), vec2f(8.4, 3.12));
             let edge = min(f - lo, hi - f);
-            let pd = min(edge.x, edge.y);
+            let pd = min(edge.x, edge.y) + 0.014 * vn(uv * 6.8, 216u) * mid_fade;
             let aa = clamp(fw * 0.5, 0.003, 0.36);
             age = mix(age, age * 0.42 * h1(cell, 215u), repairs * smoothstep(-aa, aa, pd));
             seam = line_aa(pd, 0.043, fw) * mid_fade;
@@ -834,13 +838,21 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, yellow: bool) -> Mt {
     }
     var rough = mix(0.74, 0.9, age) + 0.035 * stain;
     var h = -track * 0.003;
+    if (fw < 0.09) {
+        // Clumps of coarse mix are still visible after the individual stones disappear.
+        let mix_noise = fbm_aa(uv * 8.4, 3u, 212u, 8.4, fw);
+        b *= 1.0 + 0.19 * mix_noise;
+        rough += 0.042 * mix_noise;
+        h += 0.00053 * mix_noise;
+    }
     if (near > 0.0) {
-        let c = road_cells(uv * 68.0, 192u);
-        let stone = 1.0 - smoothstep(0.24, 0.49, c.x);
-        let sand = vn(uv * 245.0, 207u) * (1.0 - smoothstep(0.002, 0.006, fw));
-        let grain = stone * (0.45 + c.y) - 0.4;
-        b *= 1.0 + near * ((0.4 + 0.56 * age) * grain + 0.23 * sand);
-        h += near * (0.00093 * grain + 0.00021 * sand);
+        let c = road_cells(rot2(uv) * 43.0, 192u);
+        let sand = vn(uv * 225.0, 207u) * (1.0 - smoothstep(0.002, 0.007, fw));
+        let edge = min(c.z, 0.37 + 0.32 * fract(c.y * 17.0) - c.x) + 0.12 * sand;
+        let stone = smoothstep(0.0, 0.22, edge);
+        let grain = stone * (c.y * 1.38 - 0.26) - 0.2;
+        b *= 1.0 + near * ((0.47 + 0.6 * age) * grain + 0.37 * sand);
+        h += near * (0.00062 * grain + 0.00035 * sand);
         rough -= grain * 0.11 * near;
     }
 
@@ -854,8 +866,8 @@ fn asphalt(uv: vec2f, base: vec3f, px: vec2f, layer: u32, yellow: bool) -> Mt {
     b *= mix(vec3f(1.0), vec3f(0.72, 0.58, 0.43), grime);
     rough = mix(rough, 0.96, grime);
     if (gutter * near > 0.0) {
-        let grit = smoothstep(0.45, 0.88, vn(uv * 40.0, 210u));
-        b = mix(b, vec3f(0.18, 0.15, 0.1), grit * gutter * near);
+        let grit = smoothstep(0.54, 0.92, vn(uv * 76.0, 210u));
+        b = mix(b, vec3f(0.13, 0.105, 0.074), grit * gutter * near * 0.62);
     }
 
     if (mid_fade > 0.0 && !repaved) {
