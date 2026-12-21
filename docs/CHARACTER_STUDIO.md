@@ -160,10 +160,11 @@ The table was measured with short hair. Hair cards add most for long hair: a wom
 coat over a skirt and boots has 109,133 vertices and 163,189 triangles at standard detail (0.9 s inside a running
 engine) and 38,153 vertices and 56,667 triangles at crowd detail (0.36 s).
 
-Where the standard detail's time goes (`stats.ms_steps` in `create_character`'s answer): mesh 370 ms, simplify 165, weights 80, clothes 120, face and blend shapes 55, UV layout 120, skin bake 515 (about 110 of it JPEG encoding), eyes 15.
-A cache hit takes about a millisecond. The target was under 200 ms per person: the crowd detail is close to it, and the
-standard and hero details are not. The mesh (distance field near the surface), the simplifier and the texture bake
-are the big parts; the bake is parallel over bands of rows. Generation runs on its own thread pool (`charstudio`),
+On Windows MSVC, uncached standard Ruth originally took 586 and 603 ms to generate, plus 18 to 19 ms to write
+the GLB. The generator now samples each grid node only in its owning block, reuses garment boundaries, packs
+UVs by skyline runs while building morphs, and encodes skin textures in parallel JPEG strips at the same quality.
+Use the ignored `generation_times` test for a breakdown on your machine. A cache hit skips all these stages.
+Generation runs on its own thread pool (`charstudio`),
 never on rayon's global pool, which the frame uses. Population uses the crowd detail and a pre-made pool, so play
 does not stall on it.
 
