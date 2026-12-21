@@ -22,6 +22,34 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Tools `cloth_state`, `set_cloth`; settings `cloth`, `cloth_budget`, `cloth_distance`. See
   [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md).
 
+### Character Studio: textured skin, real eyes, expression lines
+- Every generated person gets baked textures, written into the `.glb` and cached with it: skin albedo, a normal
+  map with pores, grain, wrinkles and folds, and occlusion plus roughness (oily T-zone, dry cheeks, wet lips and
+  lid margins). The skin is unwrapped into one atlas with the most texels on the face. Sizes: crowd 512,
+  standard 2048, hero 4096. Unused texels are filled with the nearby skin so mip maps do not bleed black.
+- Wrinkles (forehead, frown lines, crow's feet, under the eyes, lid crease, nasolabial folds, lip lines, neck rings)
+  deepen with age and weathering. Expression lines are baked into the blend shapes' normals (`brow_up`, `frown`,
+  `smile`, `cheek_raise`, `sneer`...).
+- Eyes: a textured eyeball with a flat iris disc behind the cornea (fibres, crypts, collarette, limbal ring,
+  pupil, veined sclera), a pink caruncle, lash cards with a strand texture and an alpha cut. The eye sockets are
+  narrower, so the eyes no longer sit in a round hollow.
+- Sculpt: neck tendons, an ear helix and antihelix, a raised lip border and a philtrum in the normal map.
+- `create_character`'s stats add `ms_textures`, `texture_size`, `eye_texture_size`, `texture_kb`, `uv_islands`
+  and `ms_steps`. Generation runs on its own thread pool.
+
+### Fixed: people turned green under trees; a dark band at necklines
+- **Green cast in the woods.** With ray-traced GI, `gi_bounce` (default 2) multiplied every traced bounce by two,
+  so the green of the leaves and the grass was doubled with it, and skin and pale clothes in a wood went grey-green
+  (measured on Ruth under the spawn's canopy: her legs went from (232, 220, 220) to (186, 186, 186) sRGB, a
+  cardigan to lime). What `gi_bounce` adds above 1 is now grey light at the brightness of the traced bounce: the
+  shade is as bright as before, with half the colour cast. Skin albedo also absorbs some blue in every tone
+  (carotene and the dermis), so fair skin is warm instead of pink-grey (blue was as high as green).
+- **Dark band at necklines.** The rolled hems of garments were painted at 60 % of the cloth's colour and lit
+  along the outer face's normal, which outlined every neckline and cuff in a dark line; they now keep the cloth's
+  colour and face out of the opening. A dress showed a straight navy band across the bust under an open
+  cardigan: its bodice now rises to a scoop neckline. V-necks (shirts, jackets) close to a point as they go down,
+  instead of widening from a pinch below the collar into a deep teardrop.
+
 ### Ray-traced reflections on wet surfaces fixed
 - Rain no longer turns facades, painted window frames and grass into mirrors: what traces a reflection is judged by
   a surface's own roughness. A wet surface traces through its film of water instead, by how well its material holds

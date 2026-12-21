@@ -346,8 +346,8 @@ pub fn eyes(body: &Body, iris: [f32; 3], age: f32) -> (Piece, Piece) {
     let m = &body.marks;
     let mut eye = Piece::new("eyes", super::Mat::Eye);
     let mut cornea = Piece::new("cornea", super::Mat::Cornea);
-    let iris_a = 0.5f32; // half angle of the iris (radians)
-    let pupil_a = 0.15f32;
+    let iris_a = super::bake::IRIS_A; // half angle of the iris (radians)
+    let pupil_a = super::bake::PUPIL_A;
     let sclera = if age > 60.0 { [0.62, 0.58, 0.5] } else { [0.72, 0.68, 0.64] };
     for (i, c) in m.eyes.iter().enumerate() {
         let side = if i == 0 { 1.0 } else { -1.0 };
@@ -375,9 +375,23 @@ pub fn eyes(body: &Body, iris: [f32; 3], age: f32) -> (Piece, Piece) {
             [c3[0], c3[1], c3[2], 1.0]
         };
         let start = eye.pos.len();
-        sphere_piece(&mut eye, *c, m.eye_r, rot, 18, 28, &col, std::f32::consts::PI);
-        for _ in start..eye.pos.len() {
+        sphere_piece(&mut eye, *c, m.eye_r, rot, 24, 36, &col, std::f32::consts::PI);
+        let inv = rot.inverse();
+        for k in start..eye.pos.len() {
             eye.bone.push(body.bone(if i == 0 { "eye_l" } else { "eye_r" }));
+            // (the baked eye texture: bake.rs eye_uv; the vertex colours stand in while it loads)
+            let d = inv * eye.nrm[k];
+            eye.uv[k] = super::bake::eye_uv(d);
+            // the iris is not on the ball's surface but a flat, slightly dished disc behind the cornea: so the
+            // cornea's bulge stands in front of it with clear depth between (parallax, and light caught in it)
+            let a = d.z.clamp(-1.0, 1.0).acos();
+            if a < iris_a {
+                let plane = iris_a.cos();
+                let dish = 0.035 * (1.0 - (a / iris_a).powi(2));
+                let l = d * (plane / d.z.max(1e-3)) - Vec3::Z * dish;
+                eye.pos[k] = *c + rot * (l * m.eye_r);
+                eye.nrm[k] = rot * Vec3::new(d.x * 0.25, d.y * 0.25, 1.0).normalize();
+            }
         }
         // the cornea: a cap of a smaller sphere bulging in front of the iris
         let rc = m.eye_r * 0.66;
@@ -527,12 +541,13 @@ pub fn lashes(body: &Body, color: [f32; 3]) -> Piece {
                 row.push((root, root + out * l));
             }
             let base = p.pos.len() as u32;
-            for (a, b) in &row {
-                for q in [a, b] {
+            for (k, (a, b)) in row.iter().enumerate() {
+                for (tip, q) in [a, b].into_iter().enumerate() {
                     p.pos.push(hf.p(q.x, q.y, q.z));
                     p.nrm.push(hf.dir(Vec3::new(0.0, if upper { 1.0 } else { -1.0 }, 0.3).normalize()));
                     p.col.push(col);
-                    p.uv.push([0.0, 0.0]);
+                    // (strands run root to tip along v in the lash texture, bake.rs bake_lashes)
+                    p.uv.push([k as f32 / n as f32 * if upper { 2.0 } else { 1.3 } + if upper { 0.0 } else { 0.37 }, tip as f32]);
                     p.surf.push(Surf::Skin);
                 }
             }
@@ -549,4 +564,77 @@ pub fn lashes(body: &Body, color: [f32; 3]) -> Piece {
     let _ = lid_open;
     p.bone = vec![body.bone("head"); p.pos.len()];
     p
+}
+
+/// Expression lines a blend shape brings (frowning makes the lines between the brows, raising the brows the forehead
+/// lines, smiling crow's feet and a deeper fold from the nose to the mouth): the change of a vertex's normal at
+/// full weight, from a height field of grooves (metres). Baked into the blend shapes' normals, so the lines come
+/// and go with the weights at no cost in the renderer.
+pub fn expression_normal(b: &Body, name: &str, p: Vec3, n: Vec3) -> Vec3 {
+    let hf = &b.marks.head;
+    let field = |pp: Vec3| expression_height(b, name, hf.local(pp));
+    let e = 0.0006;
+    let h0 = field(p);
+    if name.is_empty() {
+        return Vec3::ZERO;
+    }
+    let g = Vec3::new(field(p + Vec3::X * e) - h0, field(p + Vec3::Y * e) - h0, field(p + Vec3::Z * e) - h0) / e;
+    if g.length_squared() < 1e-8 {
+        return Vec3::ZERO;
+    }
+    let gt = g - n * n.dot(g);
+    (n - gt).normalize_or(n) - n
+}
+
+/// The grooves an expression adds, as a height in metres at a head-local point (head units).
+pub fn expression_height(b: &Body, name: &str, q: Vec3) -> f32 {
+    let m = &b.marks;
+    let groove = |d: f32, w: f32| gauss(d * d, w);
+    let front = sstep(-0.02, 0.08, q.z);
+    match name {
+        "brow_up" | "brow_inner_up" => {
+            let wide = if name == "brow_up" { 0.24 } else { 0.13 };
+            let fore = sstep(0.12, 0.17, q.y) * (1.0 - sstep(0.34, 0.4, q.y)) * (1.0 - sstep(wide - 0.06, wide, q.x.abs())) * front;
+            let ph = q.y * 95.0 + (q.x * 7.0).sin() * 0.8 - if name == "brow_inner_up" { q.x.abs() * 6.0 } else { 0.0 };
+            -fore * groove(ph.sin(), 0.25) * 0.0011
+        }
+        "frown" | "brow_down" => {
+            let gl = (1.0 - sstep(0.01, 0.03, (q.x.abs() - 0.035).abs())) * sstep(0.03, 0.06, q.y) * (1.0 - sstep(0.15, 0.19, q.y)) * front;
+            let bridge = (1.0 - sstep(0.04, 0.07, q.x.abs())) * groove(((q.y - 0.03) * 140.0).sin(), 0.3) * sstep(-0.02, 0.0, q.y) * (1.0 - sstep(0.05, 0.07, q.y)) * front;
+            -(gl * 0.0012 + bridge * 0.0004)
+        }
+        "smile" | "smile_left" | "cheek_raise" | "eyes_narrow" => {
+            let mut h = 0.0;
+            for (k, sd) in [1.0f32, -1.0].into_iter().enumerate() {
+                if name == "smile_left" && sd < 0.0 {
+                    continue;
+                }
+                let eye = m.head.local(m.eyes[k]);
+                let re = m.eye_r / m.head.hh;
+                let corner = Vec3::new(sd * (eye.x.abs() + re * 1.25), eye.y - 0.01, eye.z - 0.03);
+                let d = q - corner;
+                let near = gauss(d.length_squared(), 0.05) * sstep(0.0, 0.015, d.x * sd);
+                h -= near * groove((d.y.atan2(d.x * sd) * 7.0).sin(), 0.3) * 0.0009;
+                // lines under the lower lid as the cheek rises
+                let de = q - eye;
+                let rr = (de.x * de.x + de.y * de.y).sqrt();
+                h -= sstep(0.0, -0.02, de.y) * groove((rr / re - 1.7) * 5.0, 0.5) * 0.0004;
+                if name != "eyes_narrow" {
+                    // the fold from the nose to the mouth deepens
+                    let a = Vec3::new(sd * 0.075, -0.19, 0.13);
+                    let bb = Vec3::new(sd * 0.15, -0.37, 0.065);
+                    let t = ((q - a).dot(bb - a) / (bb - a).length_squared()).clamp(0.0, 1.0);
+                    let dl = (q - (a + (bb - a) * t)).length();
+                    h -= groove(dl, 0.01) * 0.0018 * (1.0 - 0.4 * t);
+                }
+            }
+            h
+        }
+        "sneer" => {
+            // lines across the bridge of the nose
+            let nose = (1.0 - sstep(0.05, 0.09, q.x.abs())) * sstep(-0.12, -0.08, q.y) * (1.0 - sstep(0.0, 0.03, q.y)) * front;
+            -nose * groove((q.y * 120.0).sin(), 0.3) * 0.0006
+        }
+        _ => 0.0,
+    }
 }

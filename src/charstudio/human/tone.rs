@@ -39,14 +39,29 @@ pub fn albedo(melanin: f32, blood: f32) -> [f32; 3] {
     let ch = 0.25 + 0.7 * blood.max(0.0);
     let sm = [0.45, 0.62, 0.85];
     let sh = [0.03, 0.55, 0.42];
+    // carotene, bilirubin and the dermis's own yellow absorb blue in every skin, so even the fairest is warmer
+    // than pink: without it fair skin came out with as much blue as green, grey-pink, and went grey-green
+    // under the green light of a wood
+    let sy = [0.0, 0.08, 0.55];
+    let cy = 0.5 * (1.0 - 0.5 * melanin.clamp(0.0, 1.0));
     let base = [0.95, 0.9, 0.85];
     let k = 0.8;
-    [0, 1, 2].map(|i| base[i] * (-(cm * sm[i] + ch * sh[i])).exp() * k)
+    [0, 1, 2].map(|i| base[i] * (-(cm * sm[i] + ch * sh[i] + cy * sy[i])).exp() * k)
 }
 
 fn sstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// How much a head-local point (head units) is on the lips' vermilion, 0..1.
+pub fn lip_mask(m: &super::body::Landmarks, q: Vec3) -> f32 {
+    let dy = q.y - m.mouth_v;
+    let lw = m.mouth_half;
+    let lipx = 1.0 - sstep(lw * 0.75, lw * 1.02, q.x.abs());
+    let upper = (1.0 - sstep(0.018, 0.036, dy)) * sstep(-0.004, 0.004, dy);
+    let lower = (1.0 - sstep(0.024, 0.046, -dy)) * sstep(-0.004, 0.004, -dy);
+    (upper.max(lower) * lipx * sstep(m.lip_w - 0.09, m.lip_w - 0.04, q.z)).clamp(0.0, 1.0)
 }
 
 /// Colour of every skin vertex (linear rgb, alpha 1).
@@ -79,12 +94,7 @@ pub fn skin_colors(r: &Resolved, body: &Body, pos: &[Vec3], nrm: &[Vec3]) -> Vec
             blood += blot * 0.1;
             if in_head {
                 // lips: the vermilion, between the mouth line and the lip edges
-                let dy = q.y - m.mouth_v;
-                let lw = m.mouth_half;
-                let lipx = 1.0 - sstep(lw * 0.75, lw * 1.02, q.x.abs());
-                let upper = (1.0 - sstep(0.018, 0.036, dy)) * sstep(-0.004, 0.004, dy);
-                let lower = (1.0 - sstep(0.024, 0.046, -dy)) * sstep(-0.004, 0.004, -dy);
-                let lip = (upper.max(lower) * lipx * sstep(m.lip_w - 0.09, m.lip_w - 0.04, q.z)).clamp(0.0, 1.0);
+                let lip = lip_mask(m, q);
                 blood += lip * (1.1 + 0.3 * (1.0 - r.sex));
                 mel += lip * 0.06;
                 dark *= 1.0 - lip * 0.12;

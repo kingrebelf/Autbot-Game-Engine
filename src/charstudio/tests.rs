@@ -264,3 +264,333 @@ fn the_tools_are_registered() {
     assert_ne!(a["seed"], b["seed"]);
     resolve(a);
 }
+
+/// Ruth's look (dress under an open cardigan), made once for the neckline checks.
+fn ruth() -> &'static human::Character {
+    static C: OnceLock<human::Character> = OnceLock::new();
+    C.get_or_init(|| human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"}))))
+}
+
+#[test]
+fn a_v_neck_closes_downwards_and_leaves_no_gap_to_the_skin() {
+    let c = ruth();
+    let m = &c.body.marks;
+    let h = m.height;
+    let neck = c.body.at("neck_01");
+    let jacket = c.pieces.iter().find(|p| p.name == "jacket").expect("Ruth wears a cardigan");
+    // the opening's half width at a depth below the neck: the nearest jacket vertex to the middle, in front
+    let half = |depth: f32| -> f32 {
+        jacket.pos.iter().filter(|p| p.z > neck.z && (neck.y - depth * h - p.y).abs() < 0.006 * h).map(|p| p.x.abs()).fold(f32::MAX, f32::min)
+    };
+    let (a, b, c2, closed) = (half(0.035), half(0.07), half(0.1), half(0.16));
+    assert!(a > b && b > c2, "the V must narrow downwards: half widths {a:.3} {b:.3} {c2:.3} m");
+    assert!(closed < 0.012 * h, "below its point the cardigan is closed: {closed:.3} m");
+    // every edge of every garment lies over something: its skin is still there, or a garment beneath covers it
+    // (a hidden patch of skin with nothing over it is a hole into the body, which renders as a dark band)
+    let skin = c.pieces.iter().find(|p| p.name == "skin").unwrap();
+    let mut kept = vec![false; skin.pos.len()];
+    for t in &skin.tris {
+        for &v in t {
+            kept[v as usize] = true;
+        }
+    }
+    let cloth: Vec<&human::Piece> = c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) && !p.source.is_empty()).collect();
+    let mut covered_by = vec![0u32; skin.pos.len()];
+    for p in &cloth {
+        for &s in &p.source {
+            if s != u32::MAX {
+                covered_by[s as usize] += 1;
+            }
+        }
+    }
+    for p in &cloth {
+        let mut count = std::collections::HashMap::new();
+        for t in &p.tris {
+            for k in 0..3 {
+                let (x, y) = (t[k], t[(k + 1) % 3]);
+                *count.entry((x.min(y), x.max(y))).or_insert(0) += 1;
+            }
+        }
+        let mut bad = 0;
+        let mut total = 0;
+        for ((x, y), n) in count {
+            if n != 1 {
+                continue;
+            }
+            for v in [x, y] {
+                let Some(&s) = p.source.get(v as usize).filter(|s| **s != u32::MAX) else { continue };
+                total += 1;
+                if !kept[s as usize] && covered_by[s as usize] < 2 {
+                    bad += 1;
+                }
+            }
+        }
+        assert!(bad * 200 <= total, "{}: {bad} of {total} edge vertices lie over a hole", p.name);
+    }
+    // the rolled edges are the garment's colour, not a dark outline
+    for p in &cloth {
+        let n = p.source.len().min(p.col.len());
+        let lum = |c: &[f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let mean = p.col[..n].iter().map(lum).sum::<f32>() / n.max(1) as f32;
+        let darkest = p.col[..n].iter().map(lum).fold(f32::MAX, f32::min);
+        assert!(darkest > mean * 0.55, "{}: a vertex is far darker than the cloth ({darkest} against {mean})", p.name);
+    }
+}
+
+/// The probe light of the global illumination (shaders/gi_update.wgsl) for a ray's traced bounce: `gi_bounce`
+/// above 1 adds grey light at the bounce's brightness (it used to multiply the bounce's own colour).
+fn gi_probe(sky: [f32; 3], traced: [f32; 3], bounce: f32, neutral: bool) -> [f32; 3] {
+    let lum = 0.2126 * traced[0] + 0.7152 * traced[1] + 0.0722 * traced[2];
+    [0, 1, 2].map(|i| sky[i] + if neutral { traced[i] + lum * (bounce - 1.0) } else { traced[i] * bounce })
+}
+
+fn hue_deg(c: [f32; 3]) -> f32 {
+    // (hue of the colour as displayed: sRGB-ish gamma, then HSV)
+    let c = c.map(|x| x.max(0.0).powf(1.0 / 2.2));
+    let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    let d = (mx - mn).max(1e-6);
+    let h = if mx == c[0] { ((c[1] - c[2]) / d).rem_euclid(6.0) } else if mx == c[1] { (c[2] - c[0]) / d + 2.0 } else { (c[0] - c[1]) / d + 4.0 };
+    h * 60.0
+}
+
+#[test]
+fn skin_stays_skin_coloured_in_the_green_light_under_trees() {
+    // a woodland's shade: a little blue sky through the gaps, the rest bounced off leaves and grass, as the GI
+    // probes see it (the default gi_bounce is 2)
+    let sky = [0.19, 0.25, 0.35];
+    let leaf = [0.08, 0.2, 0.04];
+    let grass = [0.17, 0.2, 0.07];
+    let traced = [0, 1, 2].map(|i| (leaf[i] + grass[i]) * 2.0);
+    let old = gi_probe(sky, traced, 2.0, false);
+    let new = gi_probe(sky, traced, 2.0, true);
+    let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    assert!((lum(old) - lum(new)).abs() < 1e-4, "the change keeps the light's brightness");
+    for (tone, mel, red) in profile::TONES.iter().map(|t| (t.0, t.1, t.2)) {
+        let a = human::tone::albedo(mel, red);
+        // the skin itself: red above green above blue, with blue well under green (fair skin is not pink-grey)
+        assert!(a[0] > a[1] && a[1] > a[2] && a[2] < a[1] * 0.85, "{tone}: albedo {a:?}");
+        let lit = [0, 1, 2].map(|i| a[i] * new[i]);
+        let h = hue_deg(lit);
+        assert!((5.0..42.0).contains(&h), "{tone}: skin under the canopy has hue {h:.0} (skin is about 10 to 40)");
+    }
+    // the old probe light turned fair skin yellow-green
+    let fair = human::tone::albedo(0.1, 0.5);
+    let h_old = hue_deg([0, 1, 2].map(|i| fair[i] * old[i]));
+    assert!(h_old > 50.0, "the old light should reproduce the green cast (hue {h_old:.0})");
+}
+
+/// Ruth at the standard detail (2048 skin atlas), made once.
+fn ruth_standard() -> &'static human::Character {
+    static C: OnceLock<human::Character> = OnceLock::new();
+    C.get_or_init(|| human::generate(&resolve(json!({"preset": "ruth"}))))
+}
+
+fn decode(im: &human::bake::Image) -> image::RgbaImage {
+    image::load_from_memory(&im.bytes).unwrap_or_else(|e| panic!("{}: {e}", im.name)).to_rgba8()
+}
+
+#[test]
+fn the_skin_uvs_fit_the_atlas_without_overlaps_and_the_face_gets_the_most_texels() {
+    for c in [ruth(), ruth_standard()] {
+        let skin = c.pieces.iter().find(|p| p.name == "skin").unwrap();
+        assert_eq!(skin.uv.len(), skin.pos.len());
+        assert!(skin.uv.iter().all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])), "a uv outside 0..1");
+        let size = c.stats.texture_size as usize;
+        // rasterise every triangle at the atlas size: no texel centre lies in two triangles that share no vertex
+        let mut owner = vec![u32::MAX; size * size];
+        let mut clashes = 0usize;
+        let mut face_clashes = 0usize;
+        let mut face_texels = 0usize;
+        let mut face_area = 0.0f32;
+        let hf = &c.body.marks.head;
+        for (ti, t) in skin.tris.iter().enumerate() {
+            let p = t.map(|v| glam::Vec2::from(skin.uv[v as usize]) * size as f32);
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let cen = (skin.pos[t[0] as usize] + skin.pos[t[1] as usize] + skin.pos[t[2] as usize]) / 3.0;
+            let q = hf.local(cen);
+            let face = q.z > 0.0 && q.x.abs() < 0.25 && q.y > -0.5 && q.y < 0.35;
+            if face {
+                face_area += (skin.pos[t[1] as usize] - skin.pos[t[0] as usize]).cross(skin.pos[t[2] as usize] - skin.pos[t[0] as usize]).length() * 0.5;
+            }
+            let lo = p[0].min(p[1]).min(p[2]).max(glam::Vec2::ZERO);
+            let hi = p[0].max(p[1]).max(p[2]).min(glam::Vec2::splat(size as f32 - 1.0));
+            for y in lo.y as usize..=hi.y as usize {
+                for x in lo.x as usize..=hi.x as usize {
+                    let c2 = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = (p[1] - c2).perp_dot(p[2] - c2) / area;
+                    let w1 = (p[2] - c2).perp_dot(p[0] - c2) / area;
+                    if w0 < 0.0 || w1 < 0.0 || w0 + w1 > 1.0 {
+                        continue;
+                    }
+                    if face {
+                        face_texels += 1;
+                    }
+                    let o = &mut owner[y * size + x];
+                    if *o != u32::MAX && !skin.tris[*o as usize].iter().any(|k| t.contains(k)) {
+                        clashes += 1;
+                        if face {
+                            face_clashes += 1;
+                        }
+                    }
+                    *o = ti as u32;
+                }
+            }
+        }
+        let used = owner.iter().filter(|o| **o != u32::MAX).count();
+        assert_eq!(face_clashes, 0, "{}: texels of the face are shared by two triangles", c.stats.texture_size);
+        assert!(clashes * 1000 <= used, "{}: {clashes} of {used} texels overlap", c.stats.texture_size);
+        assert!(used * 100 >= size * size * 45, "the atlas is badly filled: {used} of {}", size * size);
+        // texel density: the face's is the highest (texels per square centimetre)
+        let face_density = face_texels as f32 / (face_area * 1e4);
+        let body_area: f32 = skin.tris.iter().map(|t| (skin.pos[t[1] as usize] - skin.pos[t[0] as usize]).cross(skin.pos[t[2] as usize] - skin.pos[t[0] as usize]).length() * 0.5).sum();
+        let mean_density = used as f32 / (body_area * 1e4);
+        assert!(face_density > mean_density * 3.0, "the face gets {face_density:.0} texels/cm2 against {mean_density:.0} on average");
+    }
+}
+
+#[test]
+fn textures_have_their_sizes_and_the_same_seed_gives_the_same_bytes() {
+    let crowd = ruth();
+    let names: Vec<&str> = crowd.images.iter().map(|i| i.name).collect();
+    for n in ["skin_albedo", "skin_normal", "skin_orm", "eye_albedo", "lash_strands"] {
+        assert!(names.contains(&n), "missing {n}: {names:?}");
+    }
+    let side = |c: &human::Character, n: &str| decode(c.images.iter().find(|i| i.name == n).unwrap()).width();
+    assert_eq!(side(crowd, "skin_albedo"), 512);
+    assert_eq!(side(crowd, "eye_albedo"), 256);
+    let std = ruth_standard();
+    assert_eq!(side(std, "skin_normal"), 2048);
+    assert_eq!(side(std, "eye_albedo"), 512);
+    assert_eq!(human::bake::sizes("hero"), (4096, 1024));
+    // deterministic
+    let again = human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"})));
+    for (a, b) in crowd.images.iter().zip(&again.images) {
+        assert!(a.bytes == b.bytes, "{} differs between two builds", a.name);
+    }
+    // the skin albedo is skin-coloured on the face and the normal map is mostly flat with detail
+    let alb = decode(std.images.iter().find(|i| i.name == "skin_albedo").unwrap());
+    let nor = decode(std.images.iter().find(|i| i.name == "skin_normal").unwrap());
+    let skin = std.pieces.iter().find(|p| p.name == "skin").unwrap();
+    let hf = &std.body.marks.head;
+    let (mut n, mut warm, mut bumpy) = (0, 0, 0);
+    for (i, p) in skin.pos.iter().enumerate() {
+        let q = hf.local(*p);
+        if !(q.z > 0.05 && q.x.abs() < 0.2 && q.y > -0.1 && q.y < 0.3) {
+            continue;
+        }
+        let uv = skin.uv[i];
+        let (x, y) = ((uv[0] * 2048.0) as u32, (uv[1] * 2048.0) as u32);
+        let a = alb.get_pixel(x.min(2047), y.min(2047));
+        let nn = nor.get_pixel(x.min(2047), y.min(2047));
+        n += 1;
+        if a[0] > a[1] && a[1] > a[2] {
+            warm += 1;
+        }
+        if (nn[0] as i32 - 128).abs() + (nn[1] as i32 - 128).abs() > 3 {
+            bumpy += 1;
+        }
+    }
+    assert!(n > 100 && warm * 10 >= n * 9, "forehead texels: {warm} of {n} are skin-coloured");
+    assert!(bumpy * 3 >= n, "forehead texels: only {bumpy} of {n} have relief");
+}
+
+#[test]
+fn wrinkles_deepen_with_age() {
+    let depth = |age: f32| -> f32 {
+        let r = resolve(json!({"seed": 3, "sex": "female", "age": age, "detail": "crowd", "skin": {"weathering": 0.2}}));
+        let b = body::build(&r);
+        let a = human::bake::wrinkle_age(&r);
+        // the deepest groove over the forehead, the crow's feet and the cheeks
+        let mut d = 0.0f32;
+        for i in 0..60 {
+            for j in 0..60 {
+                let q = Vec3::new(-0.35 + 0.7 * i as f32 / 59.0, -0.45 + 0.85 * j as f32 / 59.0, 0.1);
+                d = d.max(-human::bake::wrinkles(&b, q, a));
+            }
+        }
+        d
+    };
+    let (young, mid, old) = (depth(22.0), depth(45.0), depth(78.0));
+    assert!(young < mid && mid < old, "wrinkle depth by age: {young} {mid} {old}");
+    assert!(old > 2.0 * young, "old skin is much more lined: {young} against {old}");
+}
+
+#[test]
+fn the_eyes_have_their_parts() {
+    let c = ruth_standard();
+    for n in ["eyes", "cornea", "lashes", "teeth"] {
+        assert!(c.pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
+    }
+    let eyes = c.pieces.iter().find(|p| p.name == "eyes").unwrap();
+    assert!(eyes.uv.iter().all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
+    // the eye texture: a black pupil in the middle, the iris (Ruth's are blue) round it, white towards the rim
+    let img = decode(c.images.iter().find(|i| i.name == "eye_albedo").unwrap());
+    let s = img.width() as f32;
+    let at = |a: f32| {
+        let r = a / std::f32::consts::PI * 0.5 * s;
+        let mut sum = [0u32; 3];
+        for k in 0..16 {
+            let t = k as f32 / 16.0 * std::f32::consts::TAU;
+            let p = img.get_pixel((s * 0.5 + r * t.cos()) as u32, (s * 0.5 + r * t.sin()) as u32);
+            for ch in 0..3 {
+                sum[ch] += p[ch] as u32;
+            }
+        }
+        sum.map(|x| x / 16)
+    };
+    let (pupil, iris, sclera) = (at(0.05), at((human::bake::PUPIL_A + human::bake::IRIS_A) * 0.5), at(1.2));
+    assert!(pupil.iter().all(|c| *c < 20), "pupil {pupil:?}");
+    assert!(iris[2] > iris[0] && iris.iter().sum::<u32>() < sclera.iter().sum::<u32>(), "iris {iris:?} sclera {sclera:?}");
+    assert!(sclera.iter().all(|c| *c > 150), "sclera {sclera:?}");
+    // the lashes are alpha-tested strand cards
+    let lash = decode(c.images.iter().find(|i| i.name == "lash_strands").unwrap());
+    let cover = lash.pixels().filter(|p| p[3] > 100).count() as f32 / (lash.width() * lash.height()) as f32;
+    assert!((0.08..0.6).contains(&cover), "lash coverage {cover}");
+    // the lids close: the blink moves the upper lid down past the eye's middle
+    let blink = c.morphs.iter().find(|m| m.name == "blink").unwrap();
+    let skin = c.pieces.iter().position(|p| p.name == "skin").unwrap();
+    let down = blink.deltas[skin].iter().map(|d| -d.1.y).fold(0.0f32, f32::max);
+    let up = blink.deltas[skin].iter().map(|d| d.1.y).fold(0.0f32, f32::max);
+    let m = &c.body.marks;
+    let opening = 2.0 * (m.eye_r + 0.0019) * m.eye_open[2].sin();
+    assert!(down + up > opening * 0.95, "the lids travel {down} + {up} m to close an opening of {opening} m");
+}
+
+#[test]
+fn expressions_bring_their_lines() {
+    let c = ruth();
+    let skin = c.pieces.iter().position(|p| p.name == "skin").unwrap();
+    let turn = |name: &str| -> f32 {
+        let m = c.morphs.iter().find(|m| m.name == name).unwrap();
+        m.deltas[skin].iter().map(|d| d.2.length()).sum::<f32>()
+    };
+    // the brow raise's normals change more than its smooth movement alone would: the forehead lines
+    let b = &c.body;
+    let fore = b.marks.head.p(0.0, 0.25, 0.12);
+    let n = b.marks.head.dir(Vec3::Z);
+    let line = (0..40).map(|k| human::face::expression_normal(b, "brow_up", fore + b.marks.head.dir(Vec3::Y) * (k as f32 * 0.001), n).length()).fold(0.0f32, f32::max);
+    assert!(line > 0.05, "brow_up makes no forehead lines ({line})");
+    assert!(turn("brow_up") > 0.0 && turn("smile") > 0.0 && turn("frown") > 0.0);
+}
+
+/// Generation time per detail, step by step (run alone: `cargo test --release --bin autbot generation_times -- --ignored --nocapture`).
+#[test]
+#[ignore]
+fn generation_times() {
+    for detail in ["crowd", "standard", "hero"] {
+        for _ in 0..2 {
+            let r = resolve(json!({"preset": "ruth", "detail": detail}));
+            let t = std::time::Instant::now();
+            let c = human::generate(&r);
+            let g = t.elapsed().as_secs_f32() * 1000.0;
+            let t = std::time::Instant::now();
+            let bytes = human::glb::write(&c);
+            let w = t.elapsed().as_secs_f32() * 1000.0;
+            let steps: Vec<String> = c.stats.stages.iter().map(|(k, v)| format!("{k} {v:.0}")).collect();
+            eprintln!("{detail}: {g:.0} ms + write {w:.0} ms; {} vertices, {} KB file, {} KB textures; {}", c.stats.vertices, bytes.len() / 1024, c.stats.texture_bytes / 1024, steps.join(", "));
+        }
+    }
+}
