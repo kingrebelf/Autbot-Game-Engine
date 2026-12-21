@@ -179,6 +179,10 @@ does not stall on it.
 - Every blend shape and viseme name, and the aliases, are present.
 - Clothes stay outside the body, and the jacket stays over the shirt.
 - A V-neck narrows as it goes down and is closed below its point; no garment edge lies over a hole in the skin; rolled hems are not darker than their cloth.
+- Skin in shade lets no light through and gets no red lift from the far tail of a soft shadow; an ear against the sun
+  still glows; the shaders weigh it the same way (`pbr::skin_transmission`, `skin_diffuse`).
+- A bob has 700 to 800 cards with more than 380 tips beside the face; hair cards carry occlusion (roots darker than
+  tips, the engine loads it); a cardigan lies under 8.5 mm off the body over the shoulders and stays outside it.
 - Skin stays skin-coloured (hue 5 to 42 degrees) for every tone under a woodland's light as the GI probes compute it, at the same brightness as before; the old probe light reproduces the green cast.
 - Height, weight, leg length, age and sex move the body the way they say.
 - The skin's UVs lie in [0, 1]; no two face triangles share a texel, and at most 0.1% of all texels overlap; the atlas is at least 45% filled; the face gets more than three times the mean texel density.
@@ -201,6 +205,28 @@ lower row is her neckline, where the dark outline and the navy band of the dress
 
 ![Ruth under the canopy before (left: green, dark neckline) and after the fixes (right)](images/charstudio_canopy.jpg)
 
+## Close up in the woods: the neck, hair and shoulders
+
+Ruth at 1 m (lavapipe, `medium`, 9:30 under the canopy; below, black hair at noon in the open), before (left) and
+after (right):
+
+![Ruth's neck and chin without the orange glow, a finer bob, black hair that stays dark](images/charstudio_polish.jpg)
+
+- **The red-orange smear on the neck** was the skin's shading, not its texture (the baked albedo around the neck
+  is clean). In shade under hair, a chin or a collar, three skin terms added red light: the reddened shadow edge
+  (`skin_diffuse` raises the sun's visibility to a power, which lifted the faint tail of soft shadows from 0.05 to
+  0.3 in red), the screen-space curvature that sets how far the red wraps (constant over a triangle, reading 100/m
+  and more on the long triangles of a simplified neck: now capped at 35/m, an ear's), and light through thin skin
+  (the shadow map's gap counted the air under a collar or hair cards as skin: now only faces turned from the sun,
+  and the gap is taken to the nearest occluder of the map's texels). The edge's red now stays in the penumbra.
+- **Hair** carries its occlusion per vertex (see [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)); black hair's crown at noon
+  went from a luminance of 0.135 to 0.065 (the cream cardigan beside it: 0.48).
+- **Shoulders**: a jacket or cardigan is 9.5 mm off the body (was 13), and two thirds of that over the shoulders and
+  upper arms; Ruth's cardigan averages 4.7 mm over the shoulders and 7.6 mm over the chest (both were about 10).
+- **The cardigan under the canopy** is still a little yellow-green: measured on its lit side, its green-to-red ratio
+  is 1.32 to 1.35 against 0.92 in open sun (the cloth's own 0.91). That is the probes' light bounced off leaves and
+  grass (the doubled bounce of the old cast is gone since the fix above), so it was left as it is.
+
 ## Limits and what comes next
 
 - **Look:** close up the skin now has pores, wrinkles, oily and dry areas and its own occlusion, and the eyes have a
@@ -213,3 +239,8 @@ lower row is her neckline, where the dark outline and the navy band of the dress
   injury layer yet.
 - **Speed:** see Numbers; the standard detail is well above the 0.2 s target.
 - `edit_character` on a named character does not change entities already spawned from it. Pass their `id`.
+- **Skin shading on coarse triangles:** the curvature that sets the skin's red wrap is still estimated per triangle
+  on screen, so it is capped rather than smooth; under some lights the neck's large triangles can still show faint
+  facets. A curvature baked per vertex would fix it.
+- **The back of the neck** has a thin fin of skin about 2.5 cm long at the height where the meshing grid changes
+  density (seen in profile, above the collar); it is not fixed yet.

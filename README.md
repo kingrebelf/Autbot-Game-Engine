@@ -292,7 +292,7 @@ Two things set it apart:
 | | |
 | --- | --- |
 | ![Face blend shapes: neutral, smile, talking](docs/images/charstudio_face.jpg) | ![Generated people walking, one with a clip retargeted from another model](docs/images/charstudio_walk.jpg) |
-| ![Ruth close up, before and after baked skin and eye textures, in pairs: lamp front, lamp three-quarter, canopy](docs/images/charstudio_face_textures.jpg) | ![Ruth under the forest canopy: green cast and dark neckline before (left), fixed (right)](docs/images/charstudio_canopy.jpg) |
+| ![Ruth close up, before and after baked skin and eye textures, in pairs: lamp front, lamp three-quarter, canopy](docs/images/charstudio_face_textures.jpg) | ![Ruth close up before (left) and after (right): the red-orange glow on her neck and chin gone, finer bob; below, black hair in daylight no longer grey](docs/images/charstudio_polish.jpg) |
 | ![A coat and a skirt swinging mid-walk](docs/images/cloth_walk.jpg) | ![Hair cards: short, fade, bob, long, curly, afro, ponytail, bun](docs/images/hair_styles.jpg) |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.

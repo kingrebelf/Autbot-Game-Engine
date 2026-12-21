@@ -217,7 +217,9 @@ pub fn style(name: &str) -> Option<Style> {
     Some(match name {
         "short" => base,
         "fade" => Style { len: 0.05, cards: 300, lift: 0.4, ..base },
-        "bob" => Style { len: 0.2, segs: 7, cards: 520, lift: 0.15, droop: 1.0, volume: 0.014, clump: 0.5, width: 0.02, dynamic: true, ..base },
+        // (more and narrower cards than the other long styles: a bob's sides are seen close up at the cheeks, where
+        // 520 cards of 2 cm read as a few thick strands)
+        "bob" => Style { len: 0.2, segs: 7, cards: 760, lift: 0.15, droop: 1.0, volume: 0.014, clump: 0.42, width: 0.013, dynamic: true, ..base },
         "long" => Style { len: 0.46, segs: 11, cards: 640, lift: 0.12, droop: 1.2, volume: 0.012, clump: 0.6, width: 0.022, dynamic: true, ..base },
         "curly" => Style { len: 0.2, segs: 12, cards: 620, lift: 0.45, droop: 0.55, volume: 0.022, curl_r: 0.012, curl_f: 28.0, frizz: 0.15, clump: 0.65, width: 0.016, dynamic: true, wave: 0.4 },
         "afro" => Style { len: 0.11, segs: 7, cards: 950, lift: 0.95, droop: 0.04, volume: 0.035, curl_r: 0.006, curl_f: 55.0, frizz: 0.4, clump: 0.3, width: 0.018, wave: 1.0, ..base },
@@ -300,10 +302,17 @@ fn curl(pts: &mut [Vec3], out: Vec3, r: f32, f: f32, phase: f32) {
     }
 }
 
-/// Roots spread over a shell's triangles by area: (position, normal, a source vertex of the triangle).
-fn roots(p: &Piece, n: usize, rng: &mut Rng, keep: &dyn Fn(Vec3) -> bool) -> Vec<(Vec3, Vec3, usize)> {
+/// Roots spread over a shell's triangles by area times `weight` at the triangle's centre: (position, normal, a source
+/// vertex of the triangle).
+fn roots(p: &Piece, n: usize, rng: &mut Rng, keep: &dyn Fn(Vec3) -> bool, weight: &dyn Fn(Vec3) -> f32) -> Vec<(Vec3, Vec3, usize)> {
     let tris: Vec<[u32; 3]> = p.tris.iter().copied().filter(|t| t.iter().all(|&v| keep(p.pos[v as usize]))).collect();
-    let areas: Vec<f32> = tris.iter().map(|t| (p.pos[t[1] as usize] - p.pos[t[0] as usize]).cross(p.pos[t[2] as usize] - p.pos[t[0] as usize]).length() * 0.5).collect();
+    let areas: Vec<f32> = tris
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|v| p.pos[v as usize]);
+            (b - a).cross(c - a).length() * 0.5 * weight((a + b + c) / 3.0).max(0.0)
+        })
+        .collect();
     let total: f32 = areas.iter().sum();
     if tris.is_empty() || total <= 0.0 {
         return vec![];
@@ -414,7 +423,14 @@ pub fn head_cards(r: &Resolved, body: &Body, scalp: &Piece, name: &str, tex: usi
     let n = ((st.cards as f32) * k) as usize;
     let part = *rng.pick(&[-0.13f32, 0.0, 0.13, 0.13, 99.0]);
     let keep: Box<dyn Fn(Vec3) -> bool> = if name == "fade" { Box::new(|p: Vec3| hf.local(p).y > 0.2) } else { Box::new(|_| true) };
-    let rs = roots(scalp, n, &mut rng, &*keep);
+    let long = matches!(name, "bob" | "long" | "curly");
+    // long styles: half as many roots again over the sides and the back as over the crown, where the hair hangs
+    // in view beside the face and would otherwise thin out into clumps
+    let side_w = |p: Vec3| -> f32 {
+        let q = hf.local(p);
+        if long { 1.0 + 0.5 * sstep(0.3, 0.7, q.x.abs()) + 0.3 * sstep(0.2, 0.6, -q.z) * sstep(0.2, -0.2, q.y) } else { 1.0 }
+    };
+    let rs = roots(scalp, n, &mut rng, &*keep, &side_w);
     let gather = match name {
         "ponytail" => Some(hf.p(0.0, 0.05, -0.74)),
         "bun" => Some(hf.p(0.0, 0.38, -0.66)),
@@ -436,9 +452,8 @@ pub fn head_cards(r: &Resolved, body: &Body, scalp: &Piece, name: &str, tex: usi
         };
         (c - nrm * c.dot(nrm)).normalize_or(-hz)
     };
-    let long = matches!(name, "bob" | "long" | "curly");
-    // guides: one clump in six
-    let nclump = (rs.len() / 6).max(1);
+    // guides: one clump in six (one in four for long styles: smaller clumps, more of them)
+    let nclump = (rs.len() / if long { 4 } else { 6 }).max(1);
     let len_of = |p: Vec3| -> f32 {
         match gather {
             Some(g) => (g - p).length() * 1.25 + 0.01,
@@ -459,6 +474,10 @@ pub fn head_cards(r: &Resolved, body: &Body, scalp: &Piece, name: &str, tex: usi
         .collect();
     // each card follows the nearest guide
     let jitter: Vec<(Vec3, f32, u32)> = (0..rs.len()).map(|_| (Vec3::new(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5), 0.85 + 0.3 * rng.f(), (rng.u64() % 4) as u32)).collect();
+    // how tightly each clump gathers (some locks are loose, some tight), and for each card a share of that: a
+    // quarter of the cards hang loose between the clumps, so the tips do not all meet in a few thick strands
+    let clump_k: Vec<f32> = (0..nclump).map(|_| 0.55 + 0.8 * rng.f()).collect();
+    let card_k: Vec<f32> = (0..rs.len()).map(|_| if rng.f() < 0.25 { 0.25 * rng.f() } else { 0.7 + 0.3 * rng.f() }).collect();
     let cards: Vec<Strand> = rs
         .par_iter()
         .enumerate()
@@ -476,7 +495,8 @@ pub fn head_cards(r: &Resolved, body: &Body, scalp: &Piece, name: &str, tex: usi
             for (kk, gp) in g.pts.iter().enumerate() {
                 let t = kk as f32 / (nn - 1).max(1) as f32;
                 let tt = t * lscale.min(1.0);
-                let mut q = *gp + off * (1.0 - st.clump * tt.powf(0.7)) + j * st.frizz * 0.03 * tt * tt;
+                let ck = (st.clump * clump_k[gi] * card_k[i]).min(0.9);
+                let mut q = *gp + off * (1.0 - ck * tt.powf(0.7)) + j * st.frizz * 0.03 * tt * tt;
                 if kk > 0 {
                     q = clear(body, q, 0.002 + st.volume * 0.6 * t.sqrt());
                 }
@@ -555,7 +575,53 @@ pub fn head_cards(r: &Resolved, body: &Body, scalp: &Piece, name: &str, tex: usi
         out.push(ribbons(if name == "ponytail" { "ponytail_cards" } else { "bun_cards" }, Mat::HairCards(tex), &tails, if name == "ponytail" { 0.024 } else { 0.02 }, 4, &tcol, color, tp, wf));
     }
     out.retain(|p| !p.tris.is_empty());
+    // (all of the head's cards together: a ponytail's tail lies over the cards of the nape)
+    occlude_cards(&mut out, body);
     out
+}
+
+/// Occlusion of hair cards, per vertex: how deep in the hair a point lies and how near its strand's root (roots sit
+/// at the scalp, under every card). Without it every layer of cards takes the whole sky's light and its
+/// reflection, and dark hair reads grey. The depth is measured the way the hair is layered, away from the body:
+/// the point's distance from the skin against the farthest any card gets within a couple of centimetres of it
+/// (the outside of the hair there).
+pub fn occlude_cards(pieces: &mut [Piece], body: &Body) {
+    use rayon::prelude::*;
+    const CELL: f32 = 0.013;
+    let key = |q: Vec3| (q / CELL).floor().as_ivec3();
+    let dist: Vec<Vec<f32>> = pieces.iter().map(|p| p.pos.par_iter().map(|&q| body.dist_with(q, None)).collect()).collect();
+    let mut outer: std::collections::HashMap<glam::IVec3, f32> = std::collections::HashMap::new();
+    for (p, d) in pieces.iter().zip(&dist) {
+        for (q, d) in p.pos.iter().zip(d) {
+            let e = outer.entry(key(*q)).or_insert(f32::MIN);
+            *e = e.max(*d);
+        }
+    }
+    for (p, d) in pieces.iter_mut().zip(&dist) {
+        p.occl = p
+            .pos
+            .iter()
+            .zip(&p.uv)
+            .zip(d)
+            .map(|((&q, uv), &dq)| {
+                let k = key(q);
+                let mut top = dq;
+                for x in -1..=1 {
+                    for y in -1..=1 {
+                        for z in -1..=1 {
+                            if let Some(o) = outer.get(&(k + glam::IVec3::new(x, y, z))) {
+                                top = top.max(*o);
+                            }
+                        }
+                    }
+                }
+                let depth = (top - dq).max(0.0);
+                // (v runs root to tip, 0.01 .. 0.99)
+                let root = 0.55 + 0.45 * sstep(0.0, 0.35, uv[1]);
+                ((0.35 + 0.65 * (-depth / 0.012).exp()) * root).clamp(0.15, 1.0)
+            })
+            .collect();
+    }
 }
 
 /// Short cards over a beard, moustache or goatee shell (which hides the skin under them). They are in the face
@@ -569,7 +635,7 @@ pub fn beard_cards(r: &Resolved, body: &Body, shell: &Piece, style: &str, tex: u
         "goatee" => 180.0,
         _ => 120.0,
     }) * share(&r.detail)) as usize;
-    let rs = roots(shell, n, &mut rng, &|_| true);
+    let rs = roots(shell, n, &mut rng, &|_| true, &|_| 1.0);
     let len = if style == "beard" { 0.028 } else { 0.014 };
     let st = Style { len, segs: 3, cards: n, lift: 0.35, droop: 0.6, volume: 0.003, curl_r: 0.0, curl_f: 0.0, frizz: 0.2, clump: 0.0, width: 0.008, dynamic: false, wave: 0.6 };
     use rayon::prelude::*;
@@ -598,5 +664,6 @@ pub fn beard_cards(r: &Resolved, body: &Body, shell: &Piece, style: &str, tex: u
         p.source[i] = shell.source.get(src.get(si).copied().unwrap_or(0)).copied().unwrap_or(u32::MAX);
     }
     p.morph = true;
+    occlude_cards(std::slice::from_mut(&mut p), body);
     p
 }

@@ -521,6 +521,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let model = s.shade & 15u;
     let skin = model == SHADE_SKIN && G.shade.x > 0.5;
     let hair = model == SHADE_HAIR && G.shade.y > 0.5;
+    // the occlusion of hair (cards carry it per vertex): light hair scatters light on into the strands beneath
+    // (Marschner's multiple scattering), so the deeper strands of blond or grey hair stay lit, while dark hair
+    // absorbs it and only its outer strands show. The surface's own occlusion, eased by the hair's brightness.
+    let s_ao = select(s.ao, mix(s.ao, 1.0, min(sqrt(max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.0)) * 1.3, 1.0)), hair);
     let coat = select(0.0, clamp(s.coat.x, 0.0, 1.0), (s.shade & SHADE_COAT) != 0u && G.shade.z > 0.5);
     // (wet cloth loses its sheen: the water fills the pile)
     let sheen = select(vec3f(0.0), s.sheen, (s.shade & SHADE_SHEEN) != 0u && G.shade.z > 0.5) * (1.0 - 0.85 * wet);
@@ -533,7 +537,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         col = albedo * sun * skin_diffuse(ndl_raw, sh, s.sss, s.coat.w);
     } else if (hair) {
         // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round
-        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * sh;
+        // (the strands above shade those below: half the cards' occlusion, the shadow map has the rest)
+        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * sh * mix(1.0, s_ao, 0.5);
     }
 
     // direct specular (GGX)
@@ -553,7 +558,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
     }
     if (hair) {
-        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s.ao;
+        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
     }
     // light through thin skin (ears, nostrils, fingers against the sun) and through hair: how much of the body
     // lies between the point and the sun is read from the shadow map (the depth of the first surface the sun
@@ -567,9 +572,13 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             // (a point in the shade lies at least 5 mm into skin: the map's texels, a few centimetres, cannot tell an
             // ear's thickness from nothing at its edges)
             let through = exp(-max(gap, select(0.0, 0.005, skin)) * 100.0 / mfp);
-            // (skin: only thin parts, which are the curved ones: an ear's faces curve at 30/m and more, a head at 10;
-            // a chord past the terminator of anything broader is the body's own shadow)
-            let k = select(pow(max(dot(-v, L), 0.0), 4.0) * 0.3 * s.sss.z, clamp(0.3 - ndl_raw, 0.0, 1.0) * s.sss.w * smoothstep(18.0, 35.0, s.coat.w), skin);
+            // (skin: only thin parts, which are the curved ones: an ear's faces curve at 30/m and more, a head at 10,
+            // a neck or a chin at about 20; a chord past the terminator of anything broader is the body's own shadow.
+            // And only faces turned from the sun: a face towards it that is in shadow is shaded by something else
+            // (the chin, a collar, hair cards a few millimetres off the neck), and the gap the map gives is air, not
+            // skin: that lit the neck under the hair and the throat under the chin red-orange. skin_transmission in
+            // src/pbr.rs is the same weight, tested.)
+            let k = select(pow(max(dot(-v, L), 0.0), 4.0) * 0.3 * s.sss.z, clamp(-ndl_raw * 2.0, 0.0, 1.0) * s.sss.w * smoothstep(24.0, 40.0, s.coat.w), skin);
             // (only where the point is in shadow: a lit face is the first surface itself)
             col += albedo * through * sun * sun_open * k * (1.0 - clamp(shv, 0.0, 1.0));
         }
@@ -584,7 +593,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
-    let occ = s.ao * ss.a;
+    let occ = s_ao * ss.a;
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.90, 1.0, 0.78), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
@@ -661,7 +670,16 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
-    col += refl * env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
+    var refl_w = env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
+    if (hair) {
+        // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
+        // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
+        // matters most for dark hair, whose own colour is nearly black). Card normals point out of the head, so
+        // the crown and the silhouette are seen at grazing angles: Fresnel is not allowed to climb to a mirror
+        // there, or every layer of cards reflects the whole sky and black hair turns grey.
+        refl_w = env_brdf(s.f0, rough, max(nov, 0.4)) * (1.0 - rough * 0.6) * s.sss.z * 0.6 * s_ao;
+    }
+    col += refl * refl_w;
     if (coat > 0.0 || dot(sheen, sheen) > 0.0) {
         col = col * base_keep + lit_layers(coat, s.coat.y, sheen, s.coat.z, n, v, L, sun * sh * s.ao, env_coat, amb * occ, nov, occ);
     }
@@ -705,7 +723,12 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
 fn skin_diffuse(ndl: f32, sh: f32, sss: vec4f, curv: f32) -> vec3f {
     let w = clamp(sss.rgb * sss.w * (0.08 + curv * 0.012), vec3f(0.0), vec3f(1.0));
     let d = pow(clamp((vec3f(ndl) + w) / (1.0 + w), vec3f(0.0), vec3f(1.0)), 1.0 + w);
-    let shc = pow(vec3f(clamp(sh, 0.0, 1.0)), 1.0 / (1.0 + 3.0 * w));
+    // the shadow's edge reddened (light scattered a few millimetres into the shade), within the penumbra only: the
+    // power lifts a visibility of 0.05 to 0.3 in red, and the long faint tail of a soft shadow (a collar's, the
+    // chin's, hair cards' over the neck) then lit whole shaded areas orange, triangle by triangle where the
+    // shadow map's own noise lies
+    let shl = clamp(sh, 0.0, 1.0);
+    let shc = mix(vec3f(shl), pow(vec3f(shl), 1.0 / (1.0 + 3.0 * w)), smoothstep(0.1, 0.4, shl));
     return d * shc;
 }
 
@@ -754,7 +777,11 @@ fn shadow_gap(rel: vec3f, n: vec3f, view_dist: f32) -> f32 {
         z[i] = textureLoad(shadow_map, vec2i(clamp(i0 + o, vec2f(0.0), dims - 1.0)), c, 0);
     }
     let zb = mix(mix(z[0], z[1], w.x), mix(z[2], z[3], w.x), w.y);
-    return max(lp.z - zb, 0.0) * m_per_z;
+    // (never less than the gap to the nearest of the four: at the edge of a chin's or a collar's shadow the blend
+    // mixes the occluder's depth with the depth of the skin beyond it and reads a few millimetres, as if the skin
+    // there were as thin as an ear)
+    let zmin = min(min(z[0], z[1]), min(z[2], z[3]));
+    return max(lp.z - mix(zb, zmin, 0.75), 0.0) * m_per_z;
 }
 
 // Whether lit() may trace a reflection (rt_refl_weight) in this module: raytrace.rs rt_source makes it false in the

@@ -542,6 +542,8 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
             }
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let cols = crate::scene::vertex_colors(&prim, &buffers, &images, positions.len());
+            // ambient occlusion per vertex, if the file has it (`_OCCLUSION`, 0..1: Character Studio's hair cards)
+            let occl = crate::scene::vertex_occlusion(&prim, &buffers, positions.len());
             let pbr = crate::scene::gltf_pbr(path, &prim, &buffers, &images);
             let js: Option<Vec<[u16; 4]>> = reader.read_joints(0).map(|j| j.into_u16().collect());
             let ws: Option<Vec<[f32; 4]>> = reader.read_weights(0).map(|w| w.into_f32().collect());
@@ -553,10 +555,10 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
                 match &pbr {
                     Some((mi, uv)) => {
                         let (layer, lod) = crate::pbr::split_index(*mi);
-                        rest.vert_ex(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, 1.0, lod, layer);
+                        rest.vert_ex(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, occl.as_ref().map_or(1.0, |o| o[i]), lod, layer);
                     }
                     None => {
-                        rest.vert(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
+                        rest.vert(Vec3::from(*p), Vec3::from(n), cols[i], 0.0, [0.0, 0.0], MAT_SOLID, occl.as_ref().map_or(1.0, |o| o[i]));
                     }
                 }
                 let mut inf = Influence { bones: [own; 4], weights: [1.0, 0.0, 0.0, 0.0] };

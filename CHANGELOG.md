@@ -4,6 +4,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Character Studio: close-up fixes (neck glow, hair, shoulders)
+- Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
+  an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow
+  edge lifted the faint tail of soft shadows (a visibility of 0.05 became 0.3 in red), the screen-space curvature
+  read 100/m and more on long triangles (now capped at an ear's 35/m), and light "through" thin skin counted the air
+  between the skin and a collar or hair cards as skin (now only faces turned from the sun, and the gap is read to
+  the nearest occluder of the shadow map's texels).
+- Dark hair stays dark in daylight. Hair cards carry their occlusion per vertex (`_OCCLUSION`: depth in the hair
+  and nearness to the root), which the engine's glTF loader reads for any model. Hair shading uses it for the sky,
+  the highlights and half the sun, eased for light hair (which scatters light on into its strands), and the sky's
+  reflection in hair no longer climbs to a mirror at grazing angles. Black hair's crown at noon: luminance 0.135
+  to 0.065.
+- A bob is 760 cards of 1.3 cm (was 520 of 2 cm), with more roots over the sides and back, one guide per four
+  cards and looser, varied clumps, so the sides read as many locks instead of a few thick strands. Ruth: hair
+  card vertices 16,640 to 24,320, the whole person 90,599 to 98,279.
+- Jackets and cardigans lie closer (9.5 mm off the body, two thirds of that over the shoulders and upper arms;
+  coats 13 mm), so the shoulders no longer look padded.
+- Generator version `charstudio-10`: cached people are made again.
+
 ### Cloth and hair cards
 - Clothes and long hair move. Skirts swing, coat tails lag and blow, hems and cuffs settle, and long hair (long, bob,
   curly, the ponytail's tail) hangs, sways and blows in the wind. It is XPBD with small steps on a coarse proxy of

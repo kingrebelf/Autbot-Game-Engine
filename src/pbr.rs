@@ -45,6 +45,27 @@ pub const SKIN_SSS: [f32; 4] = [1.0, 0.37, 0.18, 1.0];
 /// angle from the texture's v axis (radians; glTF anisotropy's direction is u: -pi/2).
 pub const HAIR_SPEC: [f32; 4] = [-0.08, 0.12, 1.0, 0.0];
 
+/// Light through thin skin against the sun, as lighting.wgsl `lit()` weighs it (before the sun's colour, the
+/// albedo and the shadow): `ndl` the cosine to the sun, `gap` metres of matter the shadow map says lie towards the
+/// sun, `curv` the surface's curvature (1/m), `mfp` the channel's scattering length (SKIN_SSS times a quarter) and
+/// `strength` SKIN_SSS's w. Only faces turned away from the sun on thin, strongly curved parts (ears, nostrils,
+/// fingers): a face towards the sun that lies in shadow is shaded by something else (the chin, a collar, hair a
+/// few millimetres off the neck), and the gap is air. Kept in step with the shader by a test.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn skin_transmission(ndl: f32, gap: f32, curv: f32, mfp: f32, strength: f32) -> f32 {
+    let ss = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    if ndl >= 0.3 || gap < 0.0 {
+        return 0.0;
+    }
+    let through = (-(gap.max(0.005)) * 100.0 / mfp.max(0.01)).exp();
+    // (entity.wgsl caps the screen-space curvature at 35/m)
+    let k = (-ndl * 2.0).clamp(0.0, 1.0) * strength * ss(24.0, 40.0, curv.min(35.0));
+    through * k
+}
+
 /// One material as the shader reads it (pbr.wgsl PbrMat).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]

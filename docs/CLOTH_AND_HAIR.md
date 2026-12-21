@@ -28,17 +28,25 @@ thin, dark scalp shell that hides the skin between them.
 
 How a style is grown (`src/charstudio/human/hair.rs`):
 
-- **Roots** are spread over the scalp shell by area (400 to 950 cards at standard detail, 0.4 times that at crowd
-  detail, 1.6 times at hero). A **fade** grows cards only on the top; its sides are a shell shaded from the hair
+- **Roots** are spread over the scalp shell by area (300 to 950 cards at standard detail, 0.4 times that at crowd
+  detail, 1.6 times at hero; a bob 760). Long styles put half as many roots again over the sides and the back,
+  where the hair hangs beside the face. A **fade** grows cards only on the top; its sides are a shell shaded from the hair
   colour down to the skin.
-- **Guides**: one root in six grows a guide strand. It leaves the scalp at the style's `lift`, is combed away
+- **Guides**: one root in six grows a guide strand (one in four for long styles). It leaves the scalp at the style's `lift`, is combed away
   from the parting (picked by seed: left, middle, right or none) or towards a gather point (ponytail, bun), is
   pulled down by gravity (`droop`) and kept `volume` clear of the head by the body's distance field. Long hair is
   kept out of the face. Curly and afro strands are curled round their own axis (radius and turns per metre).
-- **Clumping and frizz**: every card follows the guide nearest its root, closer towards the tip; noise grows
-  towards the tip, and the tips end at different lengths.
+- **Clumping and frizz**: every card follows the guide nearest its root, closer towards the tip; each clump
+  gathers more or less tightly, and a quarter of the cards hang loose between the clumps; noise grows towards the
+  tip, and the tips end at different lengths.
+- **Occlusion**: each card vertex carries how much of the light the hair around it lets in (the `_OCCLUSION`
+  attribute, 0.15 to 1): its depth in the hair (its distance from the skin against the outermost card within a
+  couple of centimetres) and its nearness to the root. The engine's glTF loader reads `_OCCLUSION` on any model as
+  the vertices' ambient occlusion. The hair shading uses it for the sky's light and reflection, the highlights
+  and half the sun, eased by the hair's brightness: light hair scatters light on into the strands beneath, dark
+  hair does not, so black hair stays black and grey hair stays light.
 - **Cards**: a ribbon along the strand, lying flat to the head, both faces modelled (the renderer culls back faces),
-  1.6 to 2.4 cm wide at the root, tapering. The texture's **v axis runs root to tip**, which is the strand
+  1.3 cm (bob) to 2.4 cm wide at the root, tapering. The texture's **v axis runs root to tip**, which is the strand
   direction the renderer's hair shading reads (Kajiya-Kay with Marschner's shifted highlights,
   [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials)). The material `hair_cards` is `alphaMode: MASK`,
   which the renderer dithers round its cut-off so TAA softens it.
@@ -189,8 +197,8 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 - The proxy is coarse (5 cm): folds smaller than that come only from the skinned shell.
 - Hair under a hat stays a shell. Brows and lashes are not cards.
 - Cards are drawn opaque with a dithered cut-out; without TAA they look grainy.
-- Dark hair reads lighter and greyer than its texture in daylight (the strands' highlights and the sky's reflection
-  on many thin cards); the textures themselves hold the asked colour. Short spiky styles (afro, fade's top) look
+- Dark hair keeps its colour in daylight now (occlusion per card vertex), but the occlusion is a per-vertex estimate,
+  not traced: hair under a hat brim or against a collar is not darkened by them. Short spiky styles (afro, fade's top) look
   like spikes more than like coils.
 - A coat over a skirt: both are simulated but not against each other, so the skirt can show through the coat's
   open front and seams when they swing.
