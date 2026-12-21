@@ -83,7 +83,7 @@ impl Bin {
 /// A material by name (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an explicit
 /// sheen of its own colour, dimmed: the renderer's default for a cloth name with no sheen is a bright one meant for
 /// white base colours, which washes dark vertex-coloured fabric out.
-fn material(m: &Mat, skin_rough: f32, mean: [f32; 3], tex: &dyn Fn(&str) -> Option<usize>) -> (String, Value) {
+fn material(m: &Mat, skin_rough: f32, mean: [f32; 3], tex: &dyn Fn(&str) -> Option<usize>, hair_base: usize) -> (String, Value) {
     let pbr = |rough: f32| json!({"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough});
     match m {
         Mat::Skin => {
@@ -124,6 +124,16 @@ fn material(m: &Mat, skin_rough: f32, mean: [f32; 3], tex: &dyn Fn(&str) -> Opti
             let rough = if k.contains("denim") { 0.9 } else { 0.85 };
             let sheen = mean.map(|c| (c * 0.6 + 0.015).min(1.0));
             (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(rough), "extensions": {"KHR_materials_sheen": {"sheenColorFactor": sheen, "sheenRoughnessFactor": 0.6}}}))
+        }
+        // hair cards and stubble: alpha-tested strand textures (the renderer dithers the cut-out, docs/RENDERING.md)
+        Mat::HairCards(t) | Mat::BeardCards(t) | Mat::Stubble(t) => {
+            let (n, rough, cut) = match m {
+                Mat::HairCards(_) => ("hair_cards", 0.45, 0.4),
+                Mat::BeardCards(_) => ("beard_cards", 0.55, 0.4),
+                _ => ("beard_stubble", 0.6, 0.35),
+            };
+            (n.into(), json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true,
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": hair_base + t}, "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough}}))
         }
         Mat::Leather(k) => {
             let n = format!("leather_{k}");
@@ -166,7 +176,20 @@ pub fn write(c: &Character) -> Vec<u8> {
         let view = bin.view(&im.bytes, None);
         images.push(json!({"name": im.name, "bufferView": view, "mimeType": im.mime}));
     }
-    let textures: Vec<Value> = (0..images.len()).map(|i| json!({"source": i, "sampler": 0})).collect();
+    let mut textures: Vec<Value> = (0..images.len()).map(|i| json!({"source": i, "sampler": 0})).collect();
+    // the hair's strand textures (hair.rs) as PNG after them: `Mat::HairCards(t)` is texture `hair_base + t`;
+    // strands clamp (sampler 1), the stubble tiles (sampler 0)
+    let hair_base = images.len();
+    for t in &c.textures {
+        let mut png = vec![];
+        use image::ImageEncoder;
+        if image::codecs::png::PngEncoder::new(&mut png).write_image(&t.rgba, t.w, t.h, image::ExtendedColorType::Rgba8).is_err() {
+            png.clear();
+        }
+        let view = bin.view(&png, None);
+        textures.push(json!({"source": images.len(), "sampler": if t.tile { 0 } else { 1 }}));
+        images.push(json!({"name": t.name, "bufferView": view, "mimeType": "image/png"}));
+    }
     let tex = |name: &str| c.images.iter().position(|i| i.name == name);
     let textured = |m: &Mat| match m {
         Mat::Skin => tex("skin_albedo").is_some(),
@@ -180,7 +203,7 @@ pub fn write(c: &Character) -> Vec<u8> {
     let mut mat_of = |p: &super::Piece| -> usize {
         let n = p.col.len().max(1) as f32;
         let mean = p.col.iter().fold([0.0f32; 3], |a, c| [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]);
-        let (n, v) = material(&p.mat, c.profile.skin_roughness * 0.5 + 0.3, mean, &tex);
+        let (n, v) = material(&p.mat, c.profile.skin_roughness * 0.5 + 0.3, mean, &tex, hair_base);
         if let Some(i) = mat_names.iter().position(|x| *x == n) {
             return i;
         }
@@ -228,6 +251,11 @@ pub fn write(c: &Character) -> Vec<u8> {
             if !textured(&p.mat) {
                 let a_col = bin.floats(&col, n, "VEC4", false);
                 prim["attributes"]["COLOR_0"] = json!(a_col);
+            }
+            // cloth and hair simulation (src/cloth): pin weights per vertex, and what the piece is
+            if !p.sim.is_empty() && p.pin.len() == n {
+                prim["attributes"]["_CLOTH_PIN"] = json!(bin.floats(&p.pin, n, "SCALAR", false));
+                prim["extras"] = json!({"cloth": {"kind": p.sim, "piece": p.name}});
             }
             if with_morphs {
                 let mut targets = vec![];
@@ -292,7 +320,7 @@ pub fn write(c: &Character) -> Vec<u8> {
         "materials": mats,
         "images": images,
         "textures": textures,
-        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}, {"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
         "animations": anims,
         "accessors": bin.accessors,
         "bufferViews": bin.views,

@@ -1,0 +1,586 @@
+//! The cloth and hair solver: a proxy particle mesh per model, simulated with extended position-based dynamics
+//! (XPBD, small steps: several substeps of one or two constraint passes each), and the map that carries the
+//! particles' offsets to the render mesh.
+//!
+//! Pure (no engine types), so it can be tested and timed on its own; mod.rs drives it from the animation tick.
+//!
+//! - **Proxy.** The render vertices of each simulated part (a garment, the long hair) are clustered on a grid
+//!   (`cell` metres): one particle per occupied cell, at the members' mean, with their mean pin weight and the
+//!   skin influences of the member nearest the mean. Render triangles give the stretch edges and the proxy
+//!   triangles; two neighbours of a particle on opposite sides of it give a bending constraint (works for
+//!   sheets and for the chains hair cards make alike).
+//! - **Pins.** Each particle has a target: its rest position moved by the bones (linear blend skinning). Pin 1
+//!   follows it exactly; between 0 and 1 a soft attachment pulls it there (stiffer as the pin rises) and a tether
+//!   keeps it within `max_dist * (1 - pin)`; pin 0 hangs free on the tether alone.
+//! - **Forces.** Gravity, air drag towards the wind (along the surface normal for sheets, all round for hair),
+//!   and damping.
+//! - **Collisions.** Capsules from the skeleton (one per bone with enough skin under it, sized from the skin's
+//!   distances to the bone, so it lies inside the body), the floor, and a seat when the character sits.
+//! - **Map.** Each render vertex takes the offsets (simulated minus target) of the three nearest particles among
+//!   its own cluster's and its neighbours', weighted by inverse squared distance; normals likewise. The skinning
+//!   shader adds them after the bones (shaders/skin.wgsl), so the render mesh never leaves the skinning path.
+
+use glam::{Mat4, Vec3};
+use std::collections::HashMap;
+
+pub const NONE: u32 = u32::MAX;
+
+/// A part to simulate: render vertices `start..start + count` of the model, with a pin weight each.
+#[derive(Clone, Debug)]
+pub struct PartSrc {
+    pub name: String,
+    /// "cloth:<garment>" or "hair"
+    pub kind: String,
+    pub start: u32,
+    pub count: u32,
+    pub pin: Vec<f32>,
+}
+
+/// A bone for the collision capsules: its palette index, its head in bind space, and the farthest of its
+/// children (None for a leaf: a sphere is fitted round its skin instead).
+#[derive(Clone, Debug)]
+pub struct BoneSrc {
+    pub palette: u16,
+    pub name: String,
+    pub head: Vec3,
+    pub tail: Option<Vec3>,
+}
+
+/// What a model gives the builder.
+pub struct ModelSrc<'a> {
+    pub pos: &'a [Vec3],
+    pub tris: &'a [[u32; 3]],
+    pub inf: &'a dyn Fn(usize) -> ([u16; 4], [f32; 4]),
+    pub parts: Vec<PartSrc>,
+    pub bones: Vec<BoneSrc>,
+    /// vertices of the body (not simulated): the capsules are fitted to them
+    pub body: Vec<u32>,
+    /// grid cell of the proxy for cloth and for hair (m)
+    pub cell_cloth: f32,
+    pub cell_hair: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Capsule {
+    pub palette: u16,
+    pub name: String,
+    pub a: Vec3,
+    pub b: Vec3,
+    pub r: f32,
+}
+
+/// One simulated part of a model: its particles are `first..first + count` of the model's.
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: String,
+    pub kind: String,
+    pub first: u32,
+    pub count: u32,
+    pub render_vertices: u32,
+    pub hair: bool,
+}
+
+/// The proxy of a model, built once.
+#[derive(Clone, Debug, Default)]
+pub struct ClothModel {
+    pub parts: Vec<Part>,
+    pub rest: Vec<Vec3>,
+    pub pin: Vec<f32>,
+    pub inf: Vec<([u16; 4], [f32; 4])>,
+    /// part of each particle
+    pub part_of: Vec<u16>,
+    /// (i, j, rest length)
+    pub edges: Vec<(u32, u32, f32)>,
+    pub bends: Vec<(u32, u32, f32)>,
+    pub tris: Vec<[u32; 3]>,
+    pub capsules: Vec<Capsule>,
+    /// per bending constraint: whether it is hair (stiffer)
+    pub bend_hair: Vec<bool>,
+    /// per model vertex: [a | b << 16, c | wa << 16 | wb << 24] or [NONE, 0]
+    pub map: Vec<[u32; 2]>,
+    /// lowest bind-space height of the model (the floor at rest)
+    pub floor: f32,
+}
+
+fn sstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> (f32, Vec3) {
+    let ab = b - a;
+    let t = if ab.length_squared() > 1e-12 { ((p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+    let c = a + ab * t;
+    ((p - c).length(), c)
+}
+
+/// Build a model's proxy, map and capsules.
+pub fn build(src: &ModelSrc) -> ClothModel {
+    let mut m = ClothModel { floor: src.pos.iter().map(|p| p.y).fold(f32::MAX, f32::min), ..Default::default() };
+    m.map = vec![[NONE, 0]; src.pos.len()];
+    if m.floor == f32::MAX {
+        m.floor = 0.0;
+    }
+    // vertex -> part (one part per vertex)
+    let mut owner: HashMap<u32, (usize, f32)> = HashMap::new();
+    for (pi, p) in src.parts.iter().enumerate() {
+        for k in 0..p.count {
+            owner.insert(p.start + k, (pi, p.pin.get(k as usize).copied().unwrap_or(1.0)));
+        }
+    }
+    let mut cluster_of: HashMap<u32, u32> = HashMap::new();
+    for (pi, p) in src.parts.iter().enumerate() {
+        let hair = p.kind == "hair";
+        let cell = if hair { src.cell_hair } else { src.cell_cloth };
+        let first = m.rest.len() as u32;
+        let mut cells: HashMap<(i32, i32, i32), u32> = HashMap::new();
+        let mut members: Vec<Vec<u32>> = vec![];
+        for k in 0..p.count {
+            let v = p.start + k;
+            let q = src.pos[v as usize] / cell;
+            let key = (q.x.floor() as i32, q.y.floor() as i32, q.z.floor() as i32);
+            let c = *cells.entry(key).or_insert_with(|| {
+                members.push(vec![]);
+                members.len() as u32 - 1
+            });
+            members[c as usize].push(v);
+            cluster_of.insert(v, first + c);
+        }
+        for mem in &members {
+            let mean = mem.iter().map(|&v| src.pos[v as usize]).sum::<Vec3>() / mem.len() as f32;
+            let pin = mem.iter().map(|&v| owner[&v].1).sum::<f32>() / mem.len() as f32;
+            let near = *mem.iter().min_by(|a, b| (src.pos[**a as usize] - mean).length_squared().total_cmp(&(src.pos[**b as usize] - mean).length_squared())).unwrap();
+            m.rest.push(mean);
+            // (a cluster that holds any fully pinned vertex is pinned: a waistband stays a waistband)
+            let any_pinned = mem.iter().any(|&v| owner[&v].1 >= 0.999);
+            m.pin.push(if any_pinned { 1.0 } else { pin.clamp(0.0, 1.0) });
+            m.inf.push((src.inf)(near as usize));
+            m.part_of.push(pi as u16);
+        }
+        m.parts.push(Part { name: p.name.clone(), kind: p.kind.clone(), first, count: members.len() as u32, render_vertices: p.count, hair });
+    }
+    // edges and proxy triangles from the render triangles of the parts
+    let mut edge_set: HashMap<(u32, u32), ()> = HashMap::new();
+    let mut tri_set: HashMap<[u32; 3], [u32; 3]> = HashMap::new();
+    for t in src.tris {
+        let (Some(&a), Some(&b), Some(&c)) = (cluster_of.get(&t[0]), cluster_of.get(&t[1]), cluster_of.get(&t[2])) else { continue };
+        for (x, y) in [(a, b), (b, c), (c, a)] {
+            if x != y {
+                edge_set.insert((x.min(y), x.max(y)), ());
+            }
+        }
+        if a != b && b != c && c != a {
+            let mut k = [a, b, c];
+            k.sort_unstable();
+            tri_set.entry(k).or_insert([a, b, c]);
+        }
+    }
+    let mut edges: Vec<(u32, u32)> = edge_set.into_keys().collect();
+    edges.sort_unstable();
+    let mut tris: Vec<[u32; 3]> = tri_set.into_values().collect();
+    tris.sort_unstable();
+    m.tris = tris;
+    let n = m.rest.len();
+    let mut nb: Vec<Vec<u32>> = vec![vec![]; n];
+    for &(a, b) in &edges {
+        nb[a as usize].push(b);
+        nb[b as usize].push(a);
+    }
+    // (constraints between two pinned particles do nothing)
+    let pinned = |i: u32| m.pin[i as usize] >= 0.999;
+    let edges: Vec<(u32, u32)> = edges.into_iter().filter(|&(a, b)| !(pinned(a) && pinned(b))).collect();
+    m.edges = edges.iter().map(|&(a, b)| (a, b, (m.rest[a as usize] - m.rest[b as usize]).length())).collect();
+    // bending: neighbours on opposite sides
+    let mut bend_set: HashMap<(u32, u32), ()> = HashMap::new();
+    // (the three straightest pairs through each particle: enough to hold a sheet's or a strand's shape)
+    for (i, nbi) in nb.iter().enumerate().take(n) {
+        let pi = m.rest[i];
+        let mut pairs: Vec<(f32, u32, u32)> = vec![];
+        for (x, &j) in nbi.iter().enumerate() {
+            for &k in &nbi[x + 1..] {
+                let (dj, dk) = (m.rest[j as usize] - pi, m.rest[k as usize] - pi);
+                let c = dj.dot(dk) / (dj.length() * dk.length()).max(1e-9);
+                if c < -0.6 {
+                    pairs.push((c, j, k));
+                }
+            }
+        }
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for &(_, j, k) in pairs.iter().take(3) {
+            bend_set.insert((j.min(k), j.max(k)), ());
+        }
+    }
+    let mut bends: Vec<(u32, u32)> = bend_set.into_keys().filter(|&(a, b)| !(m.pin[a as usize] >= 0.999 && m.pin[b as usize] >= 0.999)).collect();
+    bends.sort_unstable();
+    m.bends = bends.iter().map(|&(a, b)| (a, b, (m.rest[a as usize] - m.rest[b as usize]).length())).collect();
+    // the map: three nearest particles among the vertex's cluster and its neighbours
+    for (&v, &c) in &cluster_of {
+        let p = src.pos[v as usize];
+        let mut cand: Vec<(f32, u32)> = std::iter::once(c).chain(nb[c as usize].iter().copied()).map(|q| ((m.rest[q as usize] - p).length(), q)).collect();
+        cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+        cand.truncate(3);
+        while cand.len() < 3 {
+            cand.push(cand[0]);
+        }
+        let w: Vec<f32> = cand.iter().map(|(d, _)| 1.0 / (d * d + 1e-6)).collect();
+        let s: f32 = w.iter().sum();
+        let wa = ((w[0] / s) * 255.0).round().clamp(0.0, 255.0) as u32;
+        let wb = ((w[1] / s) * 255.0).round().clamp(0.0, 255.0 - wa as f32) as u32;
+        m.map[v as usize] = [cand[0].1 | cand[1].1 << 16, cand[2].1 | wa << 16 | wb << 24];
+    }
+    // capsules: the skin under each bone, its distances from the bone (a low percentile: inside the body)
+    let mut by_bone: HashMap<u16, Vec<Vec3>> = HashMap::new();
+    for &v in &src.body {
+        let (b, w) = (src.inf)(v as usize);
+        let k = (0..4).max_by(|x, y| w[*x].total_cmp(&w[*y])).unwrap_or(0);
+        by_bone.entry(b[k]).or_default().push(src.pos[v as usize]);
+    }
+    for bone in &src.bones {
+        let Some(pts) = by_bone.get(&bone.palette) else { continue };
+        if pts.len() < 12 {
+            continue;
+        }
+        let (a, b) = match bone.tail {
+            Some(t) if (t - bone.head).length() > 0.02 => (bone.head, t),
+            _ => {
+                let c = pts.iter().sum::<Vec3>() / pts.len() as f32;
+                (c, c)
+            }
+        };
+        let mut d: Vec<f32> = pts.iter().map(|p| seg_dist(*p, a, b).0).collect();
+        d.sort_by(|x, y| x.total_cmp(y));
+        let r = d[d.len() / 5] * 0.92;
+        if r < 0.01 {
+            continue;
+        }
+        // (the ends pulled in by the radius, so a capsule does not stick out past the joint into the next limb)
+        let (a2, b2) = if a != b {
+            let dir = (b - a).normalize();
+            let l = (b - a).length();
+            let cut = (r * 0.5).min(l * 0.25);
+            (a + dir * cut, b - dir * cut)
+        } else {
+            (a, b)
+        };
+        m.capsules.push(Capsule { palette: bone.palette, name: bone.name.clone(), a: a2, b: b2, r });
+    }
+    finish(&mut m);
+    m
+}
+
+/// The per-particle capsule lists and per-constraint flags (after the capsules or pins change).
+pub fn finish(m: &mut ClothModel) {
+    m.bend_hair = m.bends.iter().map(|b| m.parts[m.part_of[b.0 as usize] as usize].hair).collect();
+}
+
+/// Per-entity settings of the solver.
+#[derive(Clone, Copy, Debug)]
+pub struct Params {
+    /// 0 soft .. 1 stiff (stretch and bending)
+    pub stiffness: f32,
+    /// velocity damping per second
+    pub damping: f32,
+    /// gravity in model space (m/s²)
+    pub gravity: Vec3,
+    /// wind in model space (m/s)
+    pub wind: Vec3,
+    pub substeps: usize,
+    pub iterations: usize,
+    /// how far a free particle may stray from its target (m, at pin 0)
+    pub max_dist: f32,
+    /// collision margin outside the capsules (m)
+    pub thickness: f32,
+    /// a seat under the thighs: (min x, max x, min z, max z, height), model space
+    pub seat: Option<[f32; 5]>,
+    pub floor: Option<f32>,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params { stiffness: 0.8, damping: 0.6, gravity: Vec3::new(0.0, -9.81, 0.0), wind: Vec3::ZERO, substeps: 4, iterations: 1, max_dist: 0.35, thickness: 0.006, seat: None, floor: None }
+    }
+}
+
+/// One entity's simulation state (model space).
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    pub x: Vec<Vec3>,
+    pub v: Vec<Vec3>,
+    /// last targets (rest positions moved by the bones)
+    pub target: Vec<Vec3>,
+    /// parts switched off (they follow the skin)
+    pub off: Vec<bool>,
+    pub steps: u64,
+}
+
+impl State {
+    pub fn new(m: &ClothModel) -> State {
+        State { x: vec![], v: vec![], target: vec![], off: vec![false; m.parts.len()], steps: 0 }
+    }
+    pub fn ready(&self) -> bool {
+        !self.x.is_empty()
+    }
+}
+
+/// Targets of the particles for a palette (linear blend skinning of their rest positions).
+pub fn targets(m: &ClothModel, pal: &[Mat4], out: &mut Vec<Vec3>) {
+    out.clear();
+    out.extend(m.rest.iter().zip(&m.inf).map(|(p, (b, w))| {
+        let mut q = Vec3::ZERO;
+        let mut tw = 0.0;
+        for k in 0..4 {
+            if w[k] > 0.0
+                && let Some(mat) = pal.get(b[k] as usize)
+            {
+                q += mat.transform_point3(*p) * w[k];
+                tw += w[k];
+            }
+        }
+        if tw > 1e-6 { q / tw } else { *p }
+    }));
+}
+
+/// Put every particle on its target, at rest (first frame, teleports).
+pub fn reset(m: &ClothModel, st: &mut State, pal: &[Mat4]) {
+    targets(m, pal, &mut st.target);
+    st.x = st.target.clone();
+    st.v = vec![Vec3::ZERO; st.x.len()];
+    if st.off.len() != m.parts.len() {
+        st.off = vec![false; m.parts.len()];
+    }
+}
+
+/// Move every particle by `f` (the entity moved: keeps a share of their place in the world, inertia).
+pub fn shift(st: &mut State, f: impl Fn(Vec3) -> Vec3) {
+    for x in st.x.iter_mut() {
+        *x = f(*x);
+    }
+}
+
+/// Advance a state by `dt` seconds towards the pose `pal`.
+pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32) {
+    if !st.ready() || st.x.len() != m.rest.len() {
+        reset(m, st, pal);
+        return;
+    }
+    let n = m.rest.len();
+    let t0 = std::mem::take(&mut st.target);
+    let mut t1 = Vec::with_capacity(n);
+    targets(m, pal, &mut t1);
+    let caps: Vec<(Vec3, Vec3, f32)> = m
+        .capsules
+        .iter()
+        .map(|c| {
+            let mat = pal.get(c.palette as usize).copied().unwrap_or(Mat4::IDENTITY);
+            (mat.transform_point3(c.a), mat.transform_point3(c.b), c.r + prm.thickness)
+        })
+        .collect();
+    let subs = prm.substeps.max(1);
+    let h = (dt / subs as f32).max(1e-5);
+    // per particle: inverse mass (0 pinned), tether radius, attachment compliance
+    let off = |i: usize| st.off.get(m.part_of[i] as usize).copied().unwrap_or(false);
+    let inv: Vec<f32> = (0..n).map(|i| if m.pin[i] >= 0.999 || off(i) { 0.0 } else { 1.0 }).collect();
+    let tether: Vec<f32> = (0..n).map(|i| prm.max_dist * (1.0 - m.pin[i])).collect();
+    let attach: Vec<f32> = (0..n).map(|i| if m.pin[i] > 0.05 { 1e-4 * ((1.0 - m.pin[i]) / m.pin[i]).powi(2) } else { -1.0 }).collect();
+    let soft = 1.0 - prm.stiffness.clamp(0.0, 1.0);
+    let c_stretch = 1e-8 + soft * 2e-5;
+    let damp = (-prm.damping.max(0.0) * h).exp();
+    let mut prev = vec![Vec3::ZERO; n];
+    let mut nrm = vec![Vec3::ZERO; n];
+    // normals of the sheet (for the wind), once a frame
+    for t in &m.tris {
+        let f = (st.x[t[1] as usize] - st.x[t[0] as usize]).cross(st.x[t[2] as usize] - st.x[t[0] as usize]);
+        for &k in t {
+            nrm[k as usize] += f;
+        }
+    }
+    for x in nrm.iter_mut() {
+        *x = x.normalize_or_zero();
+    }
+    // broad phase, once a frame: the capsules within reach of each free particle (it moves less than 15 cm a frame)
+    let near: Vec<[u16; 6]> = (0..n)
+        .map(|i| {
+            let mut out = [u16::MAX; 6];
+            if inv[i] == 0.0 {
+                return out;
+            }
+            let mut k = 0;
+            for (ci, &(ca, cb, r)) in caps.iter().enumerate() {
+                if k < 6 && seg_dist(st.x[i], ca, cb).0 < r + 0.15 {
+                    out[k] = ci as u16;
+                    k += 1;
+                }
+            }
+            out
+        })
+        .collect();
+    for s in 0..subs {
+        let a = (s + 1) as f32 / subs as f32;
+        for i in 0..n {
+            let tg = t0[i].lerp(t1[i], a);
+            prev[i] = st.x[i];
+            if inv[i] == 0.0 {
+                st.v[i] = (tg - st.x[i]) / h;
+                st.x[i] = tg;
+                continue;
+            }
+            let rel = prm.wind - st.v[i];
+            let nn = nrm[i];
+            let hair = m.parts[m.part_of[i] as usize].hair;
+            let drag = if hair || nn == Vec3::ZERO { rel * 0.35 } else { nn * rel.dot(nn) * 1.2 + rel * 0.08 };
+            st.v[i] = (st.v[i] + (prm.gravity + drag) * h) * damp;
+            st.x[i] += st.v[i] * h;
+        }
+        for _ in 0..prm.iterations.max(1) {
+            let at = c_stretch / (h * h);
+            for &(i, j, l) in &m.edges {
+                let (i, j) = (i as usize, j as usize);
+                let w = inv[i] + inv[j];
+                if w == 0.0 {
+                    continue;
+                }
+                let d = st.x[i] - st.x[j];
+                let len = d.length();
+                if len < 1e-9 {
+                    continue;
+                }
+                let c = len - l;
+                let g = d / len * (-c / (w + at));
+                st.x[i] += g * inv[i];
+                st.x[j] -= g * inv[j];
+            }
+            let (ab_hair, ab_cloth) = (2e-6 * (0.2 + 4.0 * soft) / (h * h), 3e-5 * (0.2 + 4.0 * soft) / (h * h));
+            for (k, &(i, j, l)) in m.bends.iter().enumerate() {
+                let (i, j) = (i as usize, j as usize);
+                let w = inv[i] + inv[j];
+                if w == 0.0 {
+                    continue;
+                }
+                let ab = if m.bend_hair.get(k).copied().unwrap_or(false) { ab_hair } else { ab_cloth };
+                let d = st.x[i] - st.x[j];
+                let len = d.length();
+                if len < 1e-9 {
+                    continue;
+                }
+                let c = len - l;
+                let g = d / len * (-c / (w + ab));
+                st.x[i] += g * inv[i];
+                st.x[j] -= g * inv[j];
+            }
+            for i in 0..n {
+                if inv[i] == 0.0 {
+                    continue;
+                }
+                let tg = t0[i].lerp(t1[i], a);
+                // soft attachment towards the target
+                if attach[i] >= 0.0 {
+                    let d = st.x[i] - tg;
+                    let k = 1.0 / (1.0 + attach[i] / (h * h));
+                    st.x[i] -= d * k;
+                }
+                // the tether
+                let d = st.x[i] - tg;
+                let l = d.length();
+                if l > tether[i] {
+                    st.x[i] = tg + d * (tether[i] / l);
+                }
+            }
+        }
+        // collisions: the capsules near each particle, the floor, a seat
+        for i in 0..n {
+            if inv[i] == 0.0 {
+                continue;
+            }
+            let tg = t0[i].lerp(t1[i], a);
+            {
+                for &k in &near[i] {
+                    let Some(&(ca, cb, r)) = caps.get(k as usize) else { break };
+                    let (dist, c) = seg_dist(st.x[i], ca, cb);
+                    if dist < r {
+                        let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
+                        st.x[i] = c + dir * r;
+                    }
+                }
+                if let Some(f) = prm.floor
+                    && st.x[i].y < f
+                {
+                    st.x[i].y = f;
+                }
+                if let Some([x0, x1, z0, z1, y]) = prm.seat {
+                    let p = st.x[i];
+                    if p.x > x0 && p.x < x1 && p.z > z0 && p.z < z1 && p.y < y && p.y > y - 0.25 {
+                        st.x[i].y = y;
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            if inv[i] > 0.0 {
+                st.v[i] = (st.x[i] - prev[i]) / h;
+            }
+        }
+    }
+    st.target = t1;
+    st.steps += 1;
+    // a state that went wrong (it should not) starts again rather than spreading NaNs
+    if st.x.iter().any(|p| !p.is_finite()) {
+        reset(m, st, pal);
+    }
+}
+
+/// Offsets for the skinning shader: per particle (position offset, 0, normal offset, 0) times `fade`.
+pub fn offsets(m: &ClothModel, st: &State, fade: f32, out: &mut Vec<[f32; 8]>) {
+    out.clear();
+    let n = m.rest.len();
+    if st.x.len() != n || st.target.len() != n {
+        out.resize(n, [0.0; 8]);
+        return;
+    }
+    let mut ns = vec![Vec3::ZERO; n];
+    let mut nt = vec![Vec3::ZERO; n];
+    for t in &m.tris {
+        let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let fs = (st.x[b] - st.x[a]).cross(st.x[c] - st.x[a]);
+        let ft = (st.target[b] - st.target[a]).cross(st.target[c] - st.target[a]);
+        for k in [a, b, c] {
+            ns[k] += fs;
+            nt[k] += ft;
+        }
+    }
+    for i in 0..n {
+        let d = (st.x[i] - st.target[i]) * fade;
+        let dn = if ns[i] != Vec3::ZERO && nt[i] != Vec3::ZERO { (ns[i].normalize() - nt[i].normalize()) * fade } else { Vec3::ZERO };
+        out.push([d.x, d.y, d.z, 0.0, dn.x, dn.y, dn.z, 0.0]);
+    }
+}
+
+/// A render vertex's offset through the map (the CPU twin of the shader).
+pub fn vertex_offset(map: [u32; 2], off: &[[f32; 8]]) -> Option<(Vec3, Vec3)> {
+    if map[0] == NONE {
+        return None;
+    }
+    let ids = [map[0] & 0xffff, map[0] >> 16, map[1] & 0xffff];
+    let wa = ((map[1] >> 16) & 0xff) as f32 / 255.0;
+    let wb = (map[1] >> 24) as f32 / 255.0;
+    let ws = [wa, wb, (1.0 - wa - wb).max(0.0)];
+    let mut dp = Vec3::ZERO;
+    let mut dn = Vec3::ZERO;
+    for k in 0..3 {
+        let o = off.get(ids[k] as usize)?;
+        dp += Vec3::new(o[0], o[1], o[2]) * ws[k];
+        dn += Vec3::new(o[4], o[5], o[6]) * ws[k];
+    }
+    Some((dp, dn))
+}
+
+/// Free particles of a model (pin under 1).
+pub fn free_particles(m: &ClothModel) -> usize {
+    m.pin.iter().filter(|p| **p < 0.999).count()
+}
+
+/// The pin weight a vertex gets from its distance to the nearest of some bone segments (glTF characters without
+/// painted pins): 1 within `radius * 0.3`, falling to 0 at `radius`.
+pub fn pin_from_bones(p: Vec3, segs: &[(Vec3, Vec3)], radius: f32) -> f32 {
+    let d = segs.iter().map(|(a, b)| seg_dist(p, *a, *b).0).fold(f32::MAX, f32::min);
+    1.0 - sstep(radius * 0.3, radius, d)
+}

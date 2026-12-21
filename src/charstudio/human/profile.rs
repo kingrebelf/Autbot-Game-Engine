@@ -14,9 +14,9 @@ pub const FACE: &[&str] = &[
 ];
 /// Body proportion sliders, each -1 .. 1.
 pub const BODY: &[&str] = &["shoulder_width", "hip_width", "leg_length", "arm_length", "head_size", "neck_length", "torso_length", "chest"];
-pub const HAIR_STYLES: &[&str] = &["bald", "buzz", "short", "bob", "long", "ponytail"];
+pub const HAIR_STYLES: &[&str] = &["bald", "buzz", "short", "bob", "long", "ponytail", "fade", "curly", "afro", "bun"];
 pub const FACIAL_HAIR: &[&str] = &["none", "stubble", "moustache", "goatee", "beard"];
-pub const GARMENTS: &[&str] = &["tshirt", "shirt", "jacket", "trousers", "jeans", "shorts", "dress", "shoes", "boots", "hat"];
+pub const GARMENTS: &[&str] = &["tshirt", "shirt", "jacket", "trousers", "jeans", "shorts", "dress", "shoes", "boots", "hat", "coat", "skirt"];
 pub const PATTERNS: &[&str] = &["plain", "stripes", "check", "denim", "knit"];
 pub const DETAILS: &[&str] = &["crowd", "standard", "hero"];
 const TOP: &[&str] = &["preset", "name", "seed", "describe", "sex", "age", "height", "weight", "muscle", "posture", "body", "face", "skin", "eyes", "hair", "facial_hair", "clothing", "detail"];
@@ -237,8 +237,8 @@ fn name_in(v: &Value, what: &str, list: &[&str]) -> Result<String, String> {
 pub fn slot(kind: &str) -> &'static str {
     match kind {
         "tshirt" | "shirt" => "top",
-        "jacket" => "outer",
-        "trousers" | "jeans" | "shorts" => "legs",
+        "jacket" | "coat" => "outer",
+        "trousers" | "jeans" | "shorts" | "skirt" => "legs",
         "dress" => "dress",
         "shoes" | "boots" => "feet",
         "hat" => "head",
@@ -334,6 +334,9 @@ fn apply_words(text: &str, o: &mut Map<String, Value>) {
             set_in(o, "hair", "style", json!(st));
         }
     }
+    if has("curly-haired") {
+        set_in(o, "hair", "style", json!("curly"));
+    }
     if has("long-haired") {
         set_in(o, "hair", "style", json!("long"));
     }
@@ -362,7 +365,7 @@ fn apply_words(text: &str, o: &mut Map<String, Value>) {
     let mut outfit: Vec<Value> = vec![];
     for g in GARMENTS {
         let plural = format!("{g}s");
-        if has(g) || has(&plural) || (*g == "tshirt" && (has("t-shirt") || has("tee"))) || (*g == "trousers" && (has("pants") || has("slacks"))) || (*g == "jacket" && (has("coat") || has("blazer"))) || (*g == "hat" && has("cap")) {
+        if has(g) || has(&plural) || (*g == "tshirt" && (has("t-shirt") || has("tee"))) || (*g == "trousers" && (has("pants") || has("slacks"))) || (*g == "jacket" && has("blazer")) || (*g == "coat" && (has("overcoat") || has("trench") || has("raincoat"))) || (*g == "hat" && has("cap")) {
             outfit.push(json!({"garment": g}));
         }
     }
@@ -721,6 +724,8 @@ fn default_color(kind: &str, rng: &mut Rng) -> ([f32; 3], &'static str) {
         "shoes" => (pick(rng, &["black", "brown", "white", "tan_leather"]), "plain"),
         "boots" => (pick(rng, &["black", "brown", "tan_leather"]), "plain"),
         "hat" => (pick(rng, &["black", "navy", "khaki", "red", "grey"]), "plain"),
+        "coat" => (pick(rng, &["charcoal", "khaki", "navy", "black", "brown", "cream"]), "plain"),
+        "skirt" => (pick(rng, &["navy", "black", "burgundy", "charcoal", "khaki", "green"]), if rng.f() < 0.3 { "check" } else { "plain" }),
         _ => ([0.5; 3], "plain"),
     }
 }

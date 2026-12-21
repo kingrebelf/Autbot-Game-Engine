@@ -11,6 +11,7 @@ pub mod clips;
 pub mod dress;
 pub mod face;
 pub mod glb;
+pub mod hair;
 pub mod mesher;
 pub mod profile;
 pub mod rig;
@@ -36,6 +37,12 @@ pub enum Mat {
     Cloth(String),
     /// shoes, boots, leather jackets
     Leather(String),
+    /// head hair cards (alpha-tested, the texture `Character::textures[i]`)
+    HairCards(usize),
+    /// beard, moustache and goatee cards
+    BeardCards(usize),
+    /// a stubble layer (alpha-tested, tiling texture)
+    Stubble(usize),
 }
 
 /// One mesh of the character (one glTF primitive).
@@ -59,11 +66,15 @@ pub struct Piece {
     pub source: Vec<u32>,
     /// in the face mesh (gets the blend shapes)
     pub morph: bool,
+    /// pin weights for the cloth and hair simulation (1 follows the skin, 0 free); empty: not simulated
+    pub pin: Vec<f32>,
+    /// what the simulation treats it as: "cloth:<garment>" or "hair" (empty: not simulated)
+    pub sim: String,
 }
 
 impl Piece {
     pub fn new(name: &str, mat: Mat) -> Piece {
-        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false }
+        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false, pin: vec![], sim: String::new() }
     }
     pub fn vertex_weights(&self, i: usize) -> W {
         if let Some(w) = self.weights.get(i) {
@@ -90,6 +101,8 @@ pub struct Character {
     pub clips: Vec<clips::Clip>,
     /// baked textures (bake.rs): skin albedo, normal and ORM; the eyes; the lashes
     pub images: Vec<bake::Image>,
+    /// strand textures of the hair cards, beard cards and stubble (hair.rs), written as PNG after `images`
+    pub textures: Vec<hair::Tex>,
     pub stats: Stats,
 }
 
@@ -117,7 +130,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-8";
+pub const GENERATOR_VERSION: &str = "charstudio-9";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
@@ -268,7 +281,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     lap = std::time::Instant::now();
     let col = tone::skin_colors(r, &body, &s.pos, &s.nrm);
     let mut pieces = vec![];
-    let (dressed, layers) = {
+    let (dressed, layers, textures) = {
         let skin = dress::Skin { pos: &s.pos, nrm: &s.nrm, tris: &s.tris, w: &w, region: &region, col: &col };
         dress::dress(r, &body, &skin)
     };
@@ -392,19 +405,19 @@ fn generate_here(r: &profile::Resolved) -> Character {
         images.push(bake::bake_eye(r.eye_color, r.age, r.seed as u32, eye_size));
         images.push(bake::bake_lashes(r.hair_color, r.seed as u32));
         stages.push(("bake eyes", lap.elapsed().as_secs_f32() * 1000.0));
-        finish(r, body, pieces, morphs, images, t0, t_tex, ms_mesh, raw.pos.len(), s.pos.len(), open, edges, skin_size, eye_size, islands, stages)
+        finish(r, body, pieces, morphs, images, textures, t0, t_tex, ms_mesh, raw.pos.len(), s.pos.len(), open, edges, skin_size, eye_size, islands, stages)
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish(r: &profile::Resolved, body: body::Body, pieces: Vec<Piece>, morphs: Vec<Morph>, images: Vec<bake::Image>, t0: std::time::Instant, t_tex: std::time::Instant, ms_mesh: f32, raw: usize, body_vertices: usize, open: usize, edges: usize, skin_size: u32, eye_size: u32, uv_islands: usize, stages: Vec<(&'static str, f32)>) -> Character {
+fn finish(r: &profile::Resolved, body: body::Body, pieces: Vec<Piece>, morphs: Vec<Morph>, images: Vec<bake::Image>, textures: Vec<hair::Tex>, t0: std::time::Instant, t_tex: std::time::Instant, ms_mesh: f32, raw: usize, body_vertices: usize, open: usize, edges: usize, skin_size: u32, eye_size: u32, uv_islands: usize, stages: Vec<(&'static str, f32)>) -> Character {
     let ms_textures = t_tex.elapsed().as_secs_f32() * 1000.0;
     let clips = clips::make(&body, r.posture, r.age);
     let vertices = pieces.iter().map(|p| p.pos.len()).sum();
     let triangles = pieces.iter().map(|p| p.tris.len()).sum();
     let texture_bytes = images.iter().map(|i| i.bytes.len()).sum();
     let stats = Stats { ms_total: t0.elapsed().as_secs_f32() * 1000.0, ms_mesh, raw_vertices: raw, body_vertices, vertices, triangles, open_edges: open, skin_edges: edges, ms_textures, texture_size: skin_size, eye_texture_size: eye_size, texture_bytes, uv_islands, stages };
-    Character { profile: r.clone(), body, pieces, morphs, clips, images, stats }
+    Character { profile: r.clone(), body, pieces, morphs, clips, images, textures, stats }
 }
 
 /// Distance from a point to the body (tests and clothing checks).

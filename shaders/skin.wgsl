@@ -20,7 +20,11 @@ struct Job {
     wg0: u32,   // first workgroup of this job (jobs are sorted by it)
     mofs: u32,  // first of the model's morph offsets (one per vertex and one more), or 0xffffffff: no morphs
     mw: u32,    // first of the instance's morph weights
+    cmap: u32,  // first word of the model's cloth map (2 a vertex), or 0xffffffff
+    cofs: u32,  // first word of the instance's cloth offsets (8 a proxy particle), or 0xffffffff
     p0: u32,
+    p1: u32,
+    p2: u32,
 }
 
 struct Morph {
@@ -50,6 +54,12 @@ struct Params {
 @group(0) @binding(5) var<storage, read> mofs: array<u32>;
 @group(0) @binding(6) var<storage, read> morphs: array<Morph>;
 @group(0) @binding(7) var<storage, read> mw: array<f32>;
+// cloth and hair simulation (src/cloth): models' vertex -> particle maps and instances' particle offsets
+@group(0) @binding(8) var<storage, read> cloth: array<u32>;
+
+fn cloth_at(o: u32) -> vec3<f32> {
+    return vec3<f32>(bitcast<f32>(cloth[o]), bitcast<f32>(cloth[o + 1u]), bitcast<f32>(cloth[o + 2u]));
+}
 
 fn snorm8(x: u32) -> f32 {
     let b = i32(x & 0xffu);
@@ -108,7 +118,7 @@ fn skin(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
             n0 += vec3<f32>(d.dnx, d.dny, d.dnz) * w;
         }
     }
-    let p = (m * vec4<f32>(p0, 1.0)).xyz;
+    var p = (m * vec4<f32>(p0, 1.0)).xyz;
     // normals by the inverse transpose (the cofactor matrix, signed by the determinant), so that non-uniform
     // scale keeps them perpendicular to the surface
     let c0 = m[0].xyz;
@@ -122,6 +132,29 @@ fn skin(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
         n = n / l;
     } else {
         n = vec3<f32>(0.0, 1.0, 0.0);
+    }
+    // cloth: the offsets of up to three proxy particles, weighted, after the bones (model space)
+    if (j.cofs != 0xffffffffu) {
+        let e0 = cloth[j.cmap + 2u * i];
+        let e1 = cloth[j.cmap + 2u * i + 1u];
+        if (e0 != 0xffffffffu) {
+            let ids = vec3<u32>(e0 & 0xffffu, e0 >> 16u, e1 & 0xffffu);
+            let wa = f32((e1 >> 16u) & 0xffu) / 255.0;
+            let wb = f32(e1 >> 24u) / 255.0;
+            let ws = vec3<f32>(wa, wb, max(1.0 - wa - wb, 0.0));
+            var dp = vec3<f32>(0.0);
+            var dn = vec3<f32>(0.0);
+            for (var k = 0u; k < 3u; k++) {
+                let o = j.cofs + ids[k] * 8u;
+                dp += cloth_at(o) * ws[k];
+                dn += cloth_at(o + 4u) * ws[k];
+            }
+            p += dp;
+            let nn = n + dn;
+            if (dot(nn, nn) > 1e-8) {
+                n = normalize(nn);
+            }
+        }
     }
     let o = (j.dst + i) * 8u;
     dst[o] = bitcast<u32>(p.x);
