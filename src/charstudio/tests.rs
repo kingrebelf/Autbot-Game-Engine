@@ -264,3 +264,117 @@ fn the_tools_are_registered() {
     assert_ne!(a["seed"], b["seed"]);
     resolve(a);
 }
+
+/// Ruth's look (dress under an open cardigan), made once for the neckline checks.
+fn ruth() -> &'static human::Character {
+    static C: OnceLock<human::Character> = OnceLock::new();
+    C.get_or_init(|| human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"}))))
+}
+
+#[test]
+fn a_v_neck_closes_downwards_and_leaves_no_gap_to_the_skin() {
+    let c = ruth();
+    let m = &c.body.marks;
+    let h = m.height;
+    let neck = c.body.at("neck_01");
+    let jacket = c.pieces.iter().find(|p| p.name == "jacket").expect("Ruth wears a cardigan");
+    // the opening's half width at a depth below the neck: the nearest jacket vertex to the middle, in front
+    let half = |depth: f32| -> f32 {
+        jacket.pos.iter().filter(|p| p.z > neck.z && (neck.y - depth * h - p.y).abs() < 0.006 * h).map(|p| p.x.abs()).fold(f32::MAX, f32::min)
+    };
+    let (a, b, c2, closed) = (half(0.035), half(0.07), half(0.1), half(0.16));
+    assert!(a > b && b > c2, "the V must narrow downwards: half widths {a:.3} {b:.3} {c2:.3} m");
+    assert!(closed < 0.012 * h, "below its point the cardigan is closed: {closed:.3} m");
+    // every edge of every garment lies over something: its skin is still there, or a garment beneath covers it
+    // (a hidden patch of skin with nothing over it is a hole into the body, which renders as a dark band)
+    let skin = c.pieces.iter().find(|p| p.name == "skin").unwrap();
+    let mut kept = vec![false; skin.pos.len()];
+    for t in &skin.tris {
+        for &v in t {
+            kept[v as usize] = true;
+        }
+    }
+    let cloth: Vec<&human::Piece> = c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) && !p.source.is_empty()).collect();
+    let mut covered_by = vec![0u32; skin.pos.len()];
+    for p in &cloth {
+        for &s in &p.source {
+            if s != u32::MAX {
+                covered_by[s as usize] += 1;
+            }
+        }
+    }
+    for p in &cloth {
+        let mut count = std::collections::HashMap::new();
+        for t in &p.tris {
+            for k in 0..3 {
+                let (x, y) = (t[k], t[(k + 1) % 3]);
+                *count.entry((x.min(y), x.max(y))).or_insert(0) += 1;
+            }
+        }
+        let mut bad = 0;
+        let mut total = 0;
+        for ((x, y), n) in count {
+            if n != 1 {
+                continue;
+            }
+            for v in [x, y] {
+                let Some(&s) = p.source.get(v as usize).filter(|s| **s != u32::MAX) else { continue };
+                total += 1;
+                if !kept[s as usize] && covered_by[s as usize] < 2 {
+                    bad += 1;
+                }
+            }
+        }
+        assert!(bad * 200 <= total, "{}: {bad} of {total} edge vertices lie over a hole", p.name);
+    }
+    // the rolled edges are the garment's colour, not a dark outline
+    for p in &cloth {
+        let n = p.source.len().min(p.col.len());
+        let lum = |c: &[f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let mean = p.col[..n].iter().map(lum).sum::<f32>() / n.max(1) as f32;
+        let darkest = p.col[..n].iter().map(lum).fold(f32::MAX, f32::min);
+        assert!(darkest > mean * 0.55, "{}: a vertex is far darker than the cloth ({darkest} against {mean})", p.name);
+    }
+}
+
+/// The probe light of the global illumination (shaders/gi_update.wgsl) for a ray's traced bounce: `gi_bounce`
+/// above 1 adds grey light at the bounce's brightness (it used to multiply the bounce's own colour).
+fn gi_probe(sky: [f32; 3], traced: [f32; 3], bounce: f32, neutral: bool) -> [f32; 3] {
+    let lum = 0.2126 * traced[0] + 0.7152 * traced[1] + 0.0722 * traced[2];
+    [0, 1, 2].map(|i| sky[i] + if neutral { traced[i] + lum * (bounce - 1.0) } else { traced[i] * bounce })
+}
+
+fn hue_deg(c: [f32; 3]) -> f32 {
+    // (hue of the colour as displayed: sRGB-ish gamma, then HSV)
+    let c = c.map(|x| x.max(0.0).powf(1.0 / 2.2));
+    let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    let d = (mx - mn).max(1e-6);
+    let h = if mx == c[0] { ((c[1] - c[2]) / d).rem_euclid(6.0) } else if mx == c[1] { (c[2] - c[0]) / d + 2.0 } else { (c[0] - c[1]) / d + 4.0 };
+    h * 60.0
+}
+
+#[test]
+fn skin_stays_skin_coloured_in_the_green_light_under_trees() {
+    // a woodland's shade: a little blue sky through the gaps, the rest bounced off leaves and grass, as the GI
+    // probes see it (the default gi_bounce is 2)
+    let sky = [0.19, 0.25, 0.35];
+    let leaf = [0.08, 0.2, 0.04];
+    let grass = [0.17, 0.2, 0.07];
+    let traced = [0, 1, 2].map(|i| (leaf[i] + grass[i]) * 2.0);
+    let old = gi_probe(sky, traced, 2.0, false);
+    let new = gi_probe(sky, traced, 2.0, true);
+    let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    assert!((lum(old) - lum(new)).abs() < 1e-4, "the change keeps the light's brightness");
+    for (tone, mel, red) in profile::TONES.iter().map(|t| (t.0, t.1, t.2)) {
+        let a = human::tone::albedo(mel, red);
+        // the skin itself: red above green above blue, with blue well under green (fair skin is not pink-grey)
+        assert!(a[0] > a[1] && a[1] > a[2] && a[2] < a[1] * 0.85, "{tone}: albedo {a:?}");
+        let lit = [0, 1, 2].map(|i| a[i] * new[i]);
+        let h = hue_deg(lit);
+        assert!((5.0..42.0).contains(&h), "{tone}: skin under the canopy has hue {h:.0} (skin is about 10 to 40)");
+    }
+    // the old probe light turned fair skin yellow-green
+    let fair = human::tone::albedo(0.1, 0.5);
+    let h_old = hue_deg([0, 1, 2].map(|i| fair[i] * old[i]));
+    assert!(h_old > 50.0, "the old light should reproduce the green cast (hue {h_old:.0})");
+}

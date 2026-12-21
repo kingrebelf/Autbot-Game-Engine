@@ -180,8 +180,13 @@ fn gi_update(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
         }
         var amb_hit = gi_at_hit(hp + n * 0.05, n, up);
         if (thin) { amb_hit += gi_at_hit(hp - n * 0.05, -n, up); }
-        // (G.gi.y: the bounce setting, gi_bounce; 1 = as traced)
-        rad = alb * (direct + amb_hit) * G.gi.y;
+        // (G.gi.y: the bounce setting, gi_bounce; 1 = as traced. What it adds above 1 stands for light the rays
+        // miss, scattered about many times inside the crowns and off the ground; it is added grey, at the
+        // brightness of what was traced: multiplying the traced colour instead doubled the leaves' and the
+        // grass's green and turned everything in the shade, skin most visibly, green)
+        let traced = alb * (direct + amb_hit);
+        rad = traced + vec3f(dot(traced, vec3f(0.2126, 0.7152, 0.0722)) * max(G.gi.y - 1.0, 0.0));
+        if (G.gi.y < 1.0) { rad = traced * G.gi.y; }
     }
     // (no single ray may swamp the average: a sliver of sun through a gap would light the whole probe)
     rad = min(rad, vec3f(max(dot(sun, vec3f(0.3333)) * 0.5 + 2.0 * G.sun_color.w, 1e-3)));

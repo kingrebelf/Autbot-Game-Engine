@@ -4,6 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fixed: people turned green under trees; a dark band at necklines
+- **Green cast in the woods.** With ray-traced GI, `gi_bounce` (default 2) multiplied every traced bounce by two,
+  so the green of the leaves and the grass was doubled with it, and skin and pale clothes in a wood went grey-green
+  (measured on Ruth under the spawn's canopy: her legs went from (232, 220, 220) to (186, 186, 186) sRGB, a
+  cardigan to lime). What `gi_bounce` adds above 1 is now grey light at the brightness of the traced bounce: the
+  shade is as bright as before, with half the colour cast. Skin albedo also absorbs some blue in every tone
+  (carotene and the dermis), so fair skin is warm instead of pink-grey (blue was as high as green).
+- **Dark band at necklines.** The rolled hems of garments were painted at 60 % of the cloth's colour and lit
+  along the outer face's normal, which outlined every neckline and cuff in a dark line; they now keep the cloth's
+  colour and face out of the opening. A dress showed a straight navy band across the bust under an open
+  cardigan: its bodice now rises to a scoop neckline. V-necks (shirts, jackets) close to a point as they go down,
+  instead of widening from a pinch below the collar into a deep teardrop.
+
 ### Ray-traced reflections on wet surfaces fixed
 - Rain no longer turns facades, painted window frames and grass into mirrors: what traces a reflection is judged by
   a surface's own roughness. A wet surface traces through its film of water instead, by how well its material holds

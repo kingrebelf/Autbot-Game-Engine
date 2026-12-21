@@ -39,9 +39,14 @@ pub fn albedo(melanin: f32, blood: f32) -> [f32; 3] {
     let ch = 0.25 + 0.7 * blood.max(0.0);
     let sm = [0.45, 0.62, 0.85];
     let sh = [0.03, 0.55, 0.42];
+    // carotene, bilirubin and the dermis's own yellow absorb blue in every skin, so even the fairest is warmer
+    // than pink: without it fair skin came out with as much blue as green, grey-pink, and went grey-green
+    // under the green light of a wood
+    let sy = [0.0, 0.08, 0.55];
+    let cy = 0.5 * (1.0 - 0.5 * melanin.clamp(0.0, 1.0));
     let base = [0.95, 0.9, 0.85];
     let k = 0.8;
-    [0, 1, 2].map(|i| base[i] * (-(cm * sm[i] + ch * sh[i])).exp() * k)
+    [0, 1, 2].map(|i| base[i] * (-(cm * sm[i] + ch * sh[i] + cy * sy[i])).exp() * k)
 }
 
 fn sstep(a: f32, b: f32, x: f32) -> f32 {
