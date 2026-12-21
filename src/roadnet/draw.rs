@@ -305,7 +305,14 @@ impl RoadNetwork {
                         let pos = p + v3(right(t)) * offset;
                         let clear = j.legs.iter().all(|other| {
                             let road = self.road(other.road).unwrap();
-                            let margin = if other.road == leg.road { 0.08 } else { 1.0 };
+                            // At tangency the distance to the adjoining kerb is
+                            // R + (R - setback) cos(angle between the arms).
+                            let radius = crate::architect::junctions::RETURN_RADIUS;
+                            let margin = if other.road == leg.road {
+                                0.08
+                            } else {
+                                (radius + (radius - setback) * leg.heading.dot(other.heading)).max(1.0)
+                            };
                             geom::project(&road.centre, xz(pos)).0 >= road.profile.half_carriageway(lh) + margin
                         });
                         clear.then_some((pos, if leg.at_b { -t } else { t }))

@@ -4,6 +4,7 @@
 
 use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
 use super::geom::{self, Obb};
+use super::junctions::{Edge, Mouth, reach_roads, separated};
 use super::roads::{CostField, Router};
 use super::settlement::{generate, Options, SettlementPlan};
 use super::terrain::Ground;
@@ -461,7 +462,7 @@ fn clear_ground(e: &mut Engine, plan: &SettlementPlan) -> (Vec<crate::engine::St
         }
     }
     // roads: a corridor a few metres wider than the carriageway
-    for road in &plan.roads {
+    for road in &reach_roads(&plan.roads, &plan.buildings) {
         let r = road.width_m * 0.5 + 3.0;
         let step = (r * 0.8).max(2.0);
         let xz = road.xz();
@@ -618,8 +619,9 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
     let mut pt = Painter { e, tags: vec!["architect".into(), format!("settlement:{name}")], body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], region, era, interior: String::new(), shell: false };
-    let beds = road_beds(pt.e, &plan.roads);
-    for (k, r) in plan.roads.iter().enumerate() {
+    let roads = reach_roads(&plan.roads, &plan.buildings);
+    let beds = road_beds(&|x, z| pt.e.ground(x, z), &roads);
+    for (k, r) in roads.iter().enumerate() {
         draw_road(&mut pt, r, &beds, k);
     }
     // squares: paving draped on the ground
@@ -1132,13 +1134,11 @@ fn roof(pt: &mut Painter, what: &str, data: &Value, c: Vec2, yaw: f32, w: f32, d
     }
 }
 
-/// A road as draped ribbons that follow the ground (no more boxes sinking into hillsides), cut into
-/// pieces of about 160 m. Bridges keep the planned deck level.
-/// Where one end of a road meets another road: on its surface (a junction), or end to end with it
-/// (a street drawn in two pieces).
+/// A road brought to the height of another at distance s.
 struct Join {
     other: usize,
-    at_end: bool,
+    s: f32,
+    overlap: f32,
     cont: bool,
     /// how far back from the end the road comes to the other's level: 12 m, longer where the two beds stand
     /// far apart in height, so the ramp averages 1 in 12 (1 in 8 at its steepest; see `road_beds`)
@@ -1149,9 +1149,7 @@ struct Join {
 /// another can come down (or up) to that road's own surface at the junction.
 struct Bed {
     xz: Vec<Vec2>,
-    /// the stretch that is drawn: a side street stops just inside the carriageway it joins
-    sa: f32,
-    sb: f32,
+    len: f32,
     n: usize,
     hw: f32,
     width: f32,
@@ -1159,16 +1157,11 @@ struct Bed {
     el: Vec<f32>,
     er: Vec<f32>,
     lift: Vec<f32>,
-    /// planned surface every SAMPLE_M (bridges)
-    planned: Vec<f32>,
-    /// metres the drawn line was lengthened at its start to reach the road it meets (the plan's distances
-    /// along the road, for its planned heights and bridges, are this much less)
-    shift: f32,
+    planned: Vec<(f32, f32)>,
     bridges: Vec<(f32, f32)>,
     spans: Vec<(f32, f32, f32, f32)>,
     joins: Vec<Join>,
-    /// (s, side, carriageway half width) where another road comes in: the kerb is dropped across its mouth
-    mouths: Vec<(f32, f32, f32)>,
+    mouths: Vec<Mouth>,
 }
 
 fn drawn_sidewalk(r: &super::roads::Road) -> f32 {
@@ -1176,8 +1169,9 @@ fn drawn_sidewalk(r: &super::roads::Road) -> f32 {
 }
 
 impl Bed {
-    fn new(e: &Engine, r: &super::roads::Road, xz: Vec<Vec2>, shift: f32, sa: f32, sb: f32) -> Bed {
-        let len = (sb - sa).max(0.1);
+    fn new(ground: &dyn Fn(f32, f32) -> f32, r: &super::roads::Road) -> Bed {
+        let xz = r.xz();
+        let len = geom::poly_len(&xz).max(0.1);
         let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
         let n = (len / step).ceil().max(1.0) as usize;
         let hw = r.width_m * 0.5;
@@ -1189,11 +1183,11 @@ impl Bed {
         // across with the land instead of standing on a wall), the edges evened out along the road, the cross
         // fall held to 8%, then lifted wherever the ground pokes above it.
         let sample = |i: usize, ds: f32, o: f32| -> f32 {
-            let s = (sa + (i as f32 + ds) * len / n as f32).clamp(sa, sb);
+            let s = ((i as f32 + ds) * len / n as f32).clamp(0.0, len);
             let (p, tan) = geom::poly_at(&xz, s);
             let side = Vec2::new(-tan.y, tan.x).normalize_or(Vec2::X);
             let q = p + side * o;
-            e.ground(q.x, q.y)
+            ground(q.x, q.y)
         };
         let edge = |o: f32| -> Vec<f32> { (0..=n).map(|i| [-0.5f32, 0.0, 0.5].iter().map(|&ds| sample(i, ds, o)).sum::<f32>() / 3.0).collect() };
         let smooth = |v: &[f32]| -> Vec<f32> {
@@ -1225,10 +1219,17 @@ impl Bed {
             })
             .collect();
         let lift: Vec<f32> = smooth(&lift).iter().zip(&lift).map(|(a, b)| a.max(*b)).collect();
+        // End extensions are not necessarily one SAMPLE_M long.
+        let mut station = 0.0;
+        let planned = r.points.iter().enumerate().map(|(i, p)| {
+            if i > 0 {
+                station += xz[i].distance(xz[i - 1]);
+            }
+            (station, p[1])
+        }).collect();
         let mut bed = Bed {
             xz,
-            sa,
-            sb,
+            len,
             n,
             hw,
             width: r.width_m,
@@ -1236,9 +1237,8 @@ impl Bed {
             el,
             er,
             lift,
-            planned: r.points.iter().map(|p| p[1]).collect(),
-            shift,
-            bridges: r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0 + shift, st.to_m + 2.0 + shift)).collect(),
+            planned,
+            bridges: r.structures.iter().filter(|st| st.kind == "bridge").map(|st| (st.from_m - 2.0, st.to_m + 2.0)).collect(),
             spans: vec![],
             joins: vec![],
             mouths: vec![],
@@ -1249,19 +1249,15 @@ impl Bed {
         bed.spans = bed.bridges.iter().map(|&(a, b)| (a, b, bed.bed(bed.row_of(a), 0.0), bed.bed(bed.row_of(b), 0.0))).collect();
         bed
     }
-    fn s_of(&self, i: usize) -> f32 {
-        self.sa + (self.sb - self.sa) * i as f32 / self.n as f32
-    }
     fn row_of(&self, s: f32) -> usize {
-        (((s - self.sa) / (self.sb - self.sa).max(0.1)) * self.n as f32).round().clamp(0.0, self.n as f32) as usize
+        (s / self.len * self.n as f32).round().clamp(0.0, self.n as f32) as usize
     }
     fn planned(&self, s: f32) -> f32 {
-        let s = (s - self.shift).max(0.0);
         let p = &self.planned;
-        let i = ((s / super::roads::SAMPLE_M).floor().max(0.0) as usize).min(p.len() - 1);
-        let j = (i + 1).min(p.len() - 1);
-        let f = (s / super::roads::SAMPLE_M - i as f32).clamp(0.0, 1.0);
-        p[i] * (1.0 - f) + p[j] * f
+        let j = p.partition_point(|&(d, _)| d < s).min(p.len() - 1);
+        let i = j.saturating_sub(1);
+        let f = ((s - p[i].0) / (p[j].0 - p[i].0).max(0.001)).clamp(0.0, 1.0);
+        p[i].1 + (p[j].1 - p[i].1) * f
     }
     fn bed(&self, i: usize, o: f32) -> f32 {
         let o = o.clamp(-self.hw, self.hw);
@@ -1290,17 +1286,21 @@ impl Bed {
         }
         m
     }
-    /// Top of the carriageway in row i at offset o.
-    fn top(&self, i: usize, o: f32) -> f32 {
-        let s = self.s_of(i);
-        if self.on_bridge(s) { self.deck_at(s) + 0.12 } else { (self.bed(i, o) + 0.06).max(self.approach(s) + 0.12) }
+    fn top(&self, s: f32, o: f32) -> f32 {
+        if self.on_bridge(s) {
+            return self.deck_at(s) + 0.12;
+        }
+        let row = (s / self.len).clamp(0.0, 1.0) * self.n as f32;
+        let i = (row as usize).min(self.n - 1);
+        let y = self.bed(i, o);
+        (y + (self.bed(i + 1, o) - y) * (row - i as f32) + 0.06).max(self.approach(s) + 0.12)
     }
     /// Top of the carriageway nearest a point (at the road's edge for a point beside it).
     fn top_at(&self, q: Vec2) -> f32 {
         let (_, s) = geom::dist_point_poly(q, &self.xz);
         let (p, t) = geom::poly_at(&self.xz, s);
         let o = (q - p).dot(Vec2::new(-t.y, t.x)).clamp(-self.hw, self.hw);
-        self.top(self.row_of(s), o)
+        self.top(s, o)
     }
 }
 
@@ -1334,255 +1334,184 @@ fn bank_reach(ground: &dyn Fn(f32, f32) -> f32, e: Vec2, dir: Vec2, top: f32, mi
     }
 }
 
-/// Beds for all the roads of a plan, with their junctions: a road whose end lies on another road's
-/// surface stops half a metre inside that road's carriageway and its surface meets that road's; the
-/// other road's kerb is dropped across the mouth. Two roads that end at the same point meet level.
-fn road_beds(e: &Engine, roads: &[super::roads::Road]) -> Vec<Bed> {
-    let (xzs, shifts) = reach_roads(roads);
-    let lens: Vec<f32> = xzs.iter().map(|p| geom::poly_len(p)).collect();
-    let mut cuts = vec![];
-    let mut mouths: Vec<Vec<(f32, f32, f32)>> = vec![vec![]; roads.len()];
-    for (k, r) in roads.iter().enumerate() {
-        let (xz, len) = (&xzs[k], lens[k]);
-        let (mut sa, mut sb) = (0.0, len);
-        let mut joins = vec![];
-        if xz.len() >= 2 && len >= 1.0 {
-            for at_end in [false, true] {
-                let e_pt = if at_end { xz[xz.len() - 1] } else { xz[0] };
-                let mut best: Option<(usize, f32, f32)> = None;
-                for (o, ro) in roads.iter().enumerate() {
-                    if o == k || xzs[o].len() < 2 {
-                        continue;
-                    }
-                    let (d, so) = geom::dist_point_poly(e_pt, &xzs[o]);
-                    if d < ro.width_m * 0.5 && best.map(|b| d < b.1).unwrap_or(true) {
-                        best = Some((o, d, so));
-                    }
-                }
-                let Some((o, _, so)) = best else { continue };
-                let ox = &xzs[o];
-                let cont = (ox[0].distance(e_pt) < 1.5 || ox[ox.len() - 1].distance(e_pt) < 1.5) && (so < 1.5 || so > lens[o] - 1.5);
-                if !cont {
-                    let ro = &roads[o];
-                    let lim = (ro.width_m * 0.5 - drawn_sidewalk(ro) - 0.5).max(0.4);
-                    let mut t = 0.0;
-                    while t < len * 0.4 {
-                        let (p, _) = geom::poly_at(xz, if at_end { len - t } else { t });
-                        if geom::dist_point_poly(p, ox).0 >= lim {
-                            break;
-                        }
-                        t += 0.25;
-                    }
-                    if at_end {
-                        sb = len - t;
-                    } else {
-                        sa = t;
-                    }
-                    let (q, _) = geom::poly_at(xz, if at_end { (len - 6.0).max(0.0) } else { 6.0f32.min(len) });
-                    let (p, tan) = geom::poly_at(ox, so);
-                    let side = (q - p).dot(Vec2::new(-tan.y, tan.x)).signum();
-                    // (the carriageway's half width: the street's own sidewalks run on to meet this road's)
-                    mouths[o].push((so, side, r.width_m * 0.5 - drawn_sidewalk(r)));
-                }
-                joins.push(Join { other: o, at_end, cont, len: JOIN_M });
+/// Find contacts on the original polylines, before sampling the mesh. An interior
+/// crossing opens both sides of each street. A T opens only its approach side.
+fn road_beds(ground: &dyn Fn(f32, f32) -> f32, roads: &[super::roads::Road]) -> Vec<Bed> {
+    let mut beds: Vec<_> = roads.iter().map(|r| Bed::new(ground, r)).collect();
+    let bounds: Vec<_> = beds.iter().map(|b| super::junctions::bounds(&b.xz)).collect();
+    for i in 0..beds.len() {
+        for j in i + 1..beds.len() {
+            if (bounds[i].0.max(bounds[j].0) - bounds[i].1.min(bounds[j].1)).max_element() > 0.1 {
+                continue;
             }
-        }
-        if sb - sa < 1.0 {
-            (sa, sb) = (0.0, len);
-        }
-        cuts.push((sa, sb, joins));
-    }
-    let mut beds: Vec<Bed> = roads
-        .iter()
-        .zip(cuts)
-        .zip(mouths)
-        .enumerate()
-        .map(|(k, ((r, (sa, sb, joins)), m))| {
-            let mut b = Bed::new(e, r, xzs[k].clone(), shifts[k], sa, sb);
-            b.joins = joins;
-            b.mouths = m;
-            b
-        })
-        .collect();
-    // a street meeting a road that stands higher or lower (a main road on fill across a hillside) climbs to it at
-    // 1 in 12 on average, over at most 45% of its length (and 48 m), instead of a steep ramp in its last 12 m
-    for k in 0..beds.len() {
-        for ji in 0..beds[k].joins.len() {
-            let (other, at_end) = (beds[k].joins[ji].other, beds[k].joins[ji].at_end);
-            let b = &beds[k];
-            let end = if at_end { b.n } else { 0 };
-            let (p, _) = geom::poly_at(&b.xz, b.s_of(end));
-            let dh = (beds[other].top_at(p) - b.top(end, 0.0)).abs();
-            let room = ((b.sb - b.sa) * 0.45).max(JOIN_M);
-            beds[k].joins[ji].len = (dh * 12.0).clamp(JOIN_M, room.min(48.0));
+            let (left, right) = beds.split_at_mut(j);
+            let (a, b) = (&mut left[i], &mut right[0]);
+            let mut hits = vec![];
+            // Include ends explicitly: a projected endpoint can miss a segment
+            // intersection by a few ulps, and continuations can be collinear.
+            for (x, y, swap) in [(&*a, &*b, false), (&*b, &*a, true)] {
+                for s in [0.0, x.len] {
+                    let (d, t) = geom::dist_point_poly(geom::poly_at(&x.xz, s).0, &y.xz);
+                    if d <= 0.1 {
+                        hits.push(if swap { (t, s) } else { (s, t) });
+                    }
+                }
+            }
+            let mut sa = 0.0;
+            for wa in a.xz.windows(2) {
+                let la = wa[0].distance(wa[1]);
+                let (lo, hi) = (wa[0].min(wa[1]), wa[0].max(wa[1]));
+                if lo.cmple(bounds[j].1).all() && hi.cmpge(bounds[j].0).all() {
+                    let mut sb = 0.0;
+                    for wb in b.xz.windows(2) {
+                        let lb = wb[0].distance(wb[1]);
+                        if let Some((_, u, v)) = geom::seg_intersect(wa[0], wa[1], wb[0], wb[1]) {
+                            hits.push((sa + u * la, sb + v * lb));
+                        }
+                        sb += lb;
+                    }
+                }
+                sa += la;
+            }
+            for m in 0..hits.len() {
+                let (s, t) = hits[m];
+                if hits[..m].iter().any(|&(u, v)| (s - u).abs() < 0.2 && (t - v).abs() < 0.2)
+                    || separated(&roads[i], s) || separated(&roads[j], t) || (a.planned(s) - b.planned(t)).abs() > 3.5 {
+                    continue;
+                }
+                a.meet(s, b, t, j, a.width < b.width);
+                b.meet(t, a, s, i, b.width <= a.width);
+            }
         }
     }
     beds
 }
 
-/// How far back from its end a road comes level with the road it meets (at least).
-const JOIN_M: f32 = 12.0;
-
-/// Gap (beyond the other road's edge) across which a road end heading at another road is carried on to it.
-const REACH_M: f32 = 15.0;
-
-/// The roads' lines, with every end that stops short of a road it heads for carried on to that road's centre line
-/// (a plan may end a street at the edge of the road it meets, or a few metres short: drawn as it is, the street
-/// would stop in the grass with that road's sidewalk and verge across its mouth). Also how far each line was
-/// lengthened at its start.
-fn reach_roads(roads: &[super::roads::Road]) -> (Vec<Vec<Vec2>>, Vec<f32>) {
-    let orig: Vec<Vec<Vec2>> = roads.iter().map(|r| r.xz()).collect();
-    let mut out = orig.clone();
-    let mut shifts = vec![0.0f32; roads.len()];
-    for (k, xz) in orig.iter().enumerate() {
-        if xz.len() < 2 || geom::poly_len(xz) < 2.0 {
-            continue;
-        }
-        for at_end in [false, true] {
-            let (e_pt, prev) = if at_end { (xz[xz.len() - 1], xz[xz.len() - 2]) } else { (xz[0], xz[1]) };
-            let dir = (e_pt - prev).normalize_or(Vec2::ZERO);
-            // already on a road (or carried on from one end to the next: a street drawn in pieces)
-            let on = orig.iter().enumerate().any(|(o, ox)| o != k && ox.len() >= 2 && geom::dist_point_poly(e_pt, ox).0 < roads[o].width_m * 0.5);
-            if on || dir == Vec2::ZERO {
+impl Bed {
+    fn meet(&mut self, s: f32, other: &Bed, t: f32, id: usize, minor: bool) {
+        let end = s.min(self.len - s) < 0.2;
+        let other_end = t.min(other.len - t) < 0.2;
+        let (_, tangent) = geom::poly_at(&self.xz, s);
+        let (_, arm) = geom::poly_at(&other.xz, t);
+        let inner = self.hw - self.sidewalk;
+        let half = other.hw - other.sidewalk;
+        let mut overlap = 0.0f32;
+        for (room, dir) in [(t, -arm), (other.len - t, arm)] {
+            if room < 0.2 {
                 continue;
             }
-            let mut best: Option<(f32, Vec2)> = None;
-            for (o, ox) in orig.iter().enumerate() {
-                if o == k || ox.len() < 2 {
-                    continue;
+            if let Some(mut mouth) = Mouth::new(s, tangent, inner, dir, half) {
+                overlap = overlap.max((mouth.lo - s).abs()).max((mouth.hi - s).abs());
+                if s < 0.2 {
+                    mouth.lo = mouth.lo.min(-1.0);
                 }
-                let (d, so) = geom::dist_point_poly(e_pt, ox);
-                if d >= roads[o].width_m * 0.5 + REACH_M {
-                    continue;
+                if self.len - s < 0.2 {
+                    mouth.hi = mouth.hi.max(self.len + 1.0);
                 }
-                let (q, _) = geom::poly_at(ox, so);
-                let to = q - e_pt;
-                // heading at it, within 40 degrees
-                if to.length() < 0.1 || to.normalize().dot(dir) < 0.77 {
-                    continue;
-                }
-                if best.map(|b| d < b.0).unwrap_or(true) {
-                    best = Some((d, q));
-                }
-            }
-            if let Some((_, q)) = best {
-                if at_end {
-                    out[k].push(q);
-                } else {
-                    shifts[k] = q.distance(e_pt);
-                    out[k].insert(0, q);
-                }
+                self.mouths.push(mouth);
             }
         }
+        // Keep the through road's level. Ease the minor street onto that
+        // surface before it overlaps, including the wide end of a skew cut.
+        if end || (!other_end && minor) {
+            let dh = (self.top(s, 0.0) - other.top(t, 0.0)).abs();
+            let len = (dh * 12.0).clamp(12.0, (self.len * 0.45).clamp(12.0, 48.0));
+            self.joins.push(Join { other: id, s, overlap: overlap.min(self.len * 0.45), cont: end && other_end, len });
+        }
     }
-    (out, shifts)
+
+    fn rows(&self) -> Vec<f32> {
+        let mut rows: Vec<_> = (0..=self.n).map(|i| self.len * i as f32 / self.n as f32).collect();
+        for m in &self.mouths {
+            m.samples(&mut rows);
+        }
+        rows.retain(|s| *s >= 0.0 && *s <= self.len);
+        rows.sort_unstable_by(f32::total_cmp);
+        rows.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+        rows
+    }
+
+    fn edge(&self, s: f32, side: f32) -> Edge {
+        self.mouths.iter().filter(|m| m.side == side).filter_map(|m| m.edge(s))
+            .max_by(|a, b| a.open.cmp(&b.open).then(a.out.total_cmp(&b.out))).unwrap_or_default()
+    }
+}
+
+/// One cross-section in site coordinates. Collapse the outside columns exactly
+/// onto the asphalt edge in an opening, so the kit can omit whole strips there.
+fn road_row(beds: &[Bed], k: usize, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) -> Vec<Vec3> {
+    let bd = &beds[k];
+    let (p, tan) = geom::poly_at(&bd.xz, s);
+    let side = tan.perp();
+    let inner = bd.hw - bd.sidewalk;
+    let edges = [bd.edge(s, -1.0), bd.edge(s, 1.0)];
+    let deck = bd.on_bridge(s) || bd.spans.iter().any(|&(a, b, _, _)| s > a - 4.7 && s < b + 4.7);
+    let top = |q: Vec2, o: f32| {
+        let mut y = bd.top(s, o);
+        for j in &bd.joins {
+            let x = (1.0 - ((s - j.s).abs() - j.overlap) / j.len).clamp(0.0, 1.0);
+            if x > 0.0 {
+                let other = beds[j.other].top_at(q);
+                let target = if j.cont { (y + other) * 0.5 } else { other + 0.015 };
+                y += (target - y) * x * x * (3.0 - 2.0 * x);
+            }
+        }
+        y
+    };
+    offs.iter().map(|&o| {
+        let sign = o.signum();
+        let e = edges[usize::from(o > 0.0)];
+        let normal = side * sign;
+        let outside = o.abs() >= inner - 0.001;
+        let kerb = if outside {
+            p + normal * (inner + e.out) + tan * e.along
+        } else {
+            p + side * o
+        };
+        let dir = normal * e.turn.cos() + tan * e.turn.sin();
+        // Keep the back of a tight return and its bank inside the arc.
+        // Beyond the centre of the circle consecutive rows would fold over.
+        let limit = if e.radius > 0.0 { e.radius } else { f32::INFINITY };
+        let walk = if outside && !e.open { (o.abs() - inner).clamp(0.0, bd.sidewalk.min(limit * 0.9)) } else { 0.0 };
+        let mut q = kerb + dir * walk;
+        let offset = if outside { (inner + walk) * sign } else { o };
+        let mut y = top(q, offset) + if walk > 0.01 { 0.15 } else { 0.0 };
+        if o.abs() > bd.hw + 0.01 && !deck && !e.open {
+            let run = bank_reach(ground, q, dir, y, o.abs() - bd.hw).min(limit - walk);
+            q += dir * run;
+            y = ground(q.x, q.y) - 0.3;
+        }
+        Vec3::new(q.x, y, q.y)
+    }).collect()
 }
 
 fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
     use super::kit;
     let bd = &beds[k];
     let xz = &bd.xz;
-    if xz.len() < 2 || bd.sb - bd.sa < 1.0 {
+    if xz.len() < 2 || bd.len < 1.0 {
         return;
     }
     let sidewalk = bd.sidewalk;
     let offs = kit::road_offsets(r.width_m, sidewalk);
     let hw = bd.hw;
-    let inner = hw - sidewalk;
-    let n = bd.n;
-    let step = if r.width_m > 6.0 { 2.5 } else { 2.0 };
-    let piece = (160.0 / step) as usize;
-    let spans = &bd.spans;
-    let bed = |i: usize, o: f32| bd.bed(i, o);
-    let deck_at = |s: f32| bd.deck_at(s);
-    let approach = |s: f32| bd.approach(s);
-    let on_bridge = |s: f32| bd.on_bridge(s);
-    // how far into a junction this row is: 1 at the end that meets another road, 0 from `len` back (a smooth ramp)
-    let join_w = |s: f32, j: &Join| -> f32 {
-        let de = if j.at_end { bd.sb - s } else { s - bd.sa };
-        let x = (1.0 - de / j.len).clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
+    let stations = bd.rows();
+    let n = stations.len() - 1;
     let mut i0 = 0;
     while i0 < n {
-        let i1 = (i0 + piece).min(n);
-        let s0 = bd.s_of(i0);
+        let i1 = (stations.partition_point(|&s| s <= stations[i0] + 160.0) - 1).max(i0 + 1);
+        let s0 = stations[i0];
         let (p0, _) = geom::poly_at(xz, s0);
         let origin = Vec3::new(p0.x, pt.e.ground(p0.x, p0.y), p0.y);
         let to_local = pt.local_frame(origin);
         let mut rows = vec![];
         let mut dist = vec![];
         let mut bridge_rows = vec![];
-        for i in i0..=i1 {
-            let s = bd.s_of(i);
-            let (p, tan) = geom::poly_at(xz, s);
-            let tan = tan.normalize_or(Vec2::X);
-            let side = Vec2::new(-tan.y, tan.x);
-            let bridge = on_bridge(s);
-            let deck = deck_at(s);
-            // junctions this row is part of, and whether it lies on the other road's surface (there the
-            // street is carriageway only: its sidewalks and banks stop at the other road's edge)
-            let js: Vec<(&Join, f32)> = bd.joins.iter().map(|j| (j, join_w(s, j))).filter(|(_, w)| *w > 0.0).collect();
-            let in_mouth = js.iter().any(|(j, _)| !j.cont && geom::dist_point_poly(p, &beds[j.other].xz).0 < beds[j.other].hw + 0.3);
-            // top of the carriageway at offset o: the bed (or the deck), brought to the other road's own surface at
-            // a junction: just above it where it runs onto that road (so it is not lost under it), level with it
-            // where two pieces meet end to end
-            let carriage_top = |o2: f32| -> f32 {
-                let q = p + side * o2;
-                let mut top = if bridge { deck + 0.12 } else { (bed(i, o2) + 0.06).max(approach(s) + 0.12) };
-                for (j, w) in &js {
-                    let ob = &beds[j.other];
-                    let target = if j.cont {
-                        let end = if j.at_end { n } else { 0 };
-                        0.5 * (bd.top(end, o2) + ob.top_at(q))
-                    } else {
-                        ob.top_at(q) + 0.03
-                    };
-                    top += (target - top) * w;
-                }
-                top
-            };
-            let mut row = vec![];
-            for &o in &offs {
-                // on a bridge the verges collapse onto the deck edge (empty quads, not drawn): folded under the
-                // deck they would still show through it, as decals are drawn pulled towards the camera
-                // the abutment (5 m back from each bridge end) is walled in stone; the bank starts behind it
-                let at_abutment = spans.iter().any(|&(a, b, _, _)| (s < a && a - s < 4.7) || (s > b && s - b < 4.7));
-                // across the mouth of a street coming in, this road's sidewalk and verge give way to the street's
-                // carriageway (the street's own sidewalks run on to this road's kerb line and turn the corner)
-                let open_mouth = sidewalk > 0.0 && bd.mouths.iter().any(|&(ms, side, mhw)| (s - ms).abs() < mhw && side * o > 0.0);
-                let o2 = if (in_mouth || open_mouth) && o.abs() > inner + 0.01 {
-                    o.signum() * inner
-                } else if (bridge || at_abutment) && o.abs() > hw + 0.01 {
-                    o.signum() * hw
-                } else if o.abs() > hw + 0.01 {
-                    // where the road stands on fill, the bank is graded down to the ground at 1:2, or the road is
-                    // held up by a retaining wall where the ground falls away too steeply for a bank
-                    let dir = side * o.signum();
-                    let e = p + dir * hw;
-                    // (from the edge as drawn: a street rising to meet a road on fill banks down from its raised end)
-                    let top = carriage_top(o.signum() * hw);
-                    o.signum() * (hw + bank_reach(&|x, z| pt.e.ground(x, z), e, dir, top, o.abs() - hw))
-                } else {
-                    o
-                };
-                let q = p + side * o2;
-                let a = o.abs();
-                // verges bank down below the grass, sidewalks stand a kerb above the carriageway
-                let a2 = o2.abs();
-                let y = if a2 > hw + 0.01 {
-                    if bridge { deck + 0.12 } else if at_abutment { (bed(i, o.signum() * hw) + 0.06).max(approach(s) + 0.12) } else { pt.e.ground(q.x, q.y) - 0.3 }
-                } else {
-                    let top = carriage_top(o2);
-                    // the kerb is dropped across the mouth of a street coming in
-                    let dropped = bd.mouths.iter().any(|&(ms, side, mhw)| (s - ms).abs() < mhw + 0.5 && side * o > 0.0);
-                    top + if sidewalk > 0.0 && a > inner + 0.01 && !in_mouth && !dropped { 0.15 } else { 0.0 }
-                };
-                row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
-            }
-            rows.push(row);
+        for &s in &stations[i0..=i1] {
+            let row = road_row(beds, k, s, &offs, &|x, z| pt.e.ground(x, z));
+            rows.push(row.into_iter().map(|v| to_local(v).to_array()).collect());
             dist.push(s);
-            bridge_rows.push(bridge);
+            bridge_rows.push(bd.on_bridge(s));
         }
         let spec = kit::RoadSpec { surface: r.surface.clone(), width: r.width_m, lanes: r.lanes, sidewalk, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs.clone(), dist, seed: r.id as u64 };
         let name = format!("arch:r{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
@@ -1604,11 +1533,11 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, beds: &[Bed], k: usize) {
                     cur = (vec![], vec![]);
                     continue;
                 }
-                let s = bd.s_of(i);
+                let s = stations[i];
                 let (p, tan) = geom::poly_at(xz, s);
                 let tan = tan.normalize_or(Vec2::X);
                 let side = Vec2::new(-tan.y, tan.x);
-                let deck = deck_at(s) + 0.12;
+                let deck = bd.deck_at(s) + 0.12;
                 let (l, rr) = (p - side * hw, p + side * hw);
                 let g = pt.e.ground(p.x, p.y);
                 cur.0.push([to_local(Vec3::new(l.x, deck, l.y)).to_array(), to_local(Vec3::new(rr.x, deck, rr.y)).to_array()]);
@@ -2194,7 +2123,7 @@ pub fn nav_settlement(plan: &SettlementPlan) -> Value {
     let mut places: Vec<Value> = plan.squares.iter().map(|s| json!({"name": s.kind.replace('_', " "), "kind": s.kind, "pos": s.centre})).collect();
     places.extend(plan.buildings.iter().filter(|b| b.landmark || b.households == 0 && b.category != "agricultural").map(|b| json!({"name": format!("{} {}", b.label, b.id), "kind": b.building, "pos": b.door})));
     places.extend(plan.features.iter().filter(|f| matches!(f.kind.as_str(), "well" | "fountain" | "standpipe" | "pump" | "bus_stop" | "metro_entrance")).map(|f| json!({"name": f.kind.replace('_', " "), "kind": f.kind, "pos": [f.pos[0], f.pos[2]]})));
-    json!({"roads": nav_roads(&plan.roads), "buildings": buildings, "places": places})
+    json!({"roads": nav_roads(&reach_roads(&plan.roads, &plan.buildings)), "buildings": buildings, "places": places})
 }
 
 /// A floor plan in the navigation format, placed in the world by `o`.
@@ -2414,4 +2343,86 @@ pub fn clear_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     bump();
     Ok(json!({"name": name, "removed_plans": rec.plans.len(), "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
+}
+
+#[cfg(test)]
+mod road_tests {
+    use super::*;
+    use crate::architect::{kit, roads::{Road, Structure}, terrain::Flat};
+
+    fn street(a: Vec2, b: Vec2) -> Road {
+        let rs = Library::get().resolve(&Default::default()).unwrap();
+        let ground = Flat { h: 60.0, water: 40.0 };
+        let router = Router { g: &ground, rs: &rs, seed: 1 };
+        let mut r = router.build(1, &rs.roads.street_class, &[a, b], "test").unwrap();
+        r.width_m = 10.0;
+        r.sidewalk_m = 2.0;
+        r
+    }
+
+    fn main_road() -> Road {
+        street(-Vec2::X * 50.0, Vec2::X * 50.0)
+    }
+
+    #[test]
+    fn extend_only_towards_an_at_grade_street() {
+        for gap in [0.0, 4.0, 15.0, 15.5] {
+            let mut side = street(Vec2::Y * (5.0 + gap), Vec2::Y * 80.0);
+            side.structures.push(Structure { kind: "bridge".into(), from_m: 35.0, to_m: 45.0, max_m: 3.0 });
+            let joined = reach_roads(&[main_road(), side], &[]);
+            let extra = if gap <= 15.0 { gap + 5.0 } else { 0.0 };
+            assert!((joined[1].points[0][2] - (gap + 5.0 - extra)).abs() < 0.001);
+            assert!((joined[1].structures[0].from_m - 35.0 - extra).abs() < 0.001);
+        }
+        let parallel = street(Vec2::new(-20.0, 9.0), Vec2::new(20.0, 9.0));
+        let mut elevated = street(Vec2::Y * 60.0, Vec2::Y * 9.0);
+        elevated.points.last_mut().unwrap()[1] += 6.0;
+        for r in [parallel, elevated] {
+            assert_eq!(reach_roads(&[main_road(), r.clone()], &[])[1].points, r.points);
+        }
+    }
+
+    #[test]
+    fn t_mouth_is_asphalt_with_matching_round_returns() {
+        let roads = reach_roads(&[main_road(), street(Vec2::Y * 9.0, Vec2::Y * 65.0)], &[]);
+        let flat = |_, _| 60.0;
+        let beds = road_beds(&flat, &roads);
+        let offsets = kit::road_offsets(10.0, 2.0);
+        let row = |k, s| road_row(&beds, k, s, &offsets, &flat);
+        let centre = row(0, 50.0);
+        assert!(centre[7..].iter().all(|p| *p == centre[7]));
+        assert!(centre[2].y > centre[3].y + 0.14, "far kerb stays up");
+        assert!(row(1, 0.0)[5].distance(centre[5]) < 0.02);
+        for (s, j) in [(47.0, 7), (53.0, 3)] {
+            let p = row(0, s)[7];
+            assert!(p.distance(row(1, 3.0)[j]) < 0.02);
+            let radius = Vec2::new(p.x.abs() - 6.5, p.z - 6.5).length();
+            assert!((radius - 3.5).abs() < 0.001);
+        }
+        let dist = beds[0].rows();
+        let rows = dist.iter().map(|&s| row(0, s).iter().map(|v| v.to_array()).collect()).collect();
+        let mesh = kit::road(&kit::RoadSpec { width: 10.0, sidewalk: 2.0, surface: "asphalt".into(), rows, dist, offsets, ..Default::default() }, "");
+        assert!(mesh.vertices.iter().any(|v| v.flags & 255 == kit::M_CURB));
+        for v in &mesh.vertices {
+            if v.pos[0].abs() < 2.99 && v.pos[2] > 0.0 {
+                assert_eq!(v.flags & 255, kit::M_ASPHALT);
+            }
+        }
+    }
+
+    #[test]
+    fn through_crossing_opens_all_four_arms_unless_bridged() {
+        let mut roads = [main_road(), street(Vec2::new(-30.0, -40.0), Vec2::new(30.0, 40.0))];
+        let flat = |_, _| 60.0;
+        let beds = road_beds(&flat, &roads);
+        for b in &beds {
+            assert_eq!(b.mouths.len(), 2);
+            for side in [-1.0, 1.0] {
+                assert!(b.edge(50.0, side).open);
+                assert!(!b.edge(65.0, side).open);
+            }
+        }
+        roads[0].structures.push(Structure { kind: "bridge".into(), from_m: 40.0, to_m: 60.0, max_m: 5.0 });
+        assert!(road_beds(&flat, &roads).iter().all(|b| b.mouths.is_empty()));
+    }
 }

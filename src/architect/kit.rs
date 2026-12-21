@@ -50,7 +50,7 @@ pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 /// Materials that lie on the ground: the vertex shader pulls them towards the camera a little so they
 /// win the depth test against the terrain under them at every distance.
 pub fn is_decal(m: u32) -> bool {
-    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_GRASS | M_CROP)
+    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_CURB | M_GRASS | M_CROP)
 }
 
 // ------------------------------------------------------------------ mesh builder
@@ -1739,9 +1739,18 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     for i in 0..nrow - 1 {
         let (ra, rb) = (&s.rows[i], &s.rows[i + 1]);
         let (da, db) = (s.dist[i], s.dist[i + 1]);
+        // A mouth row folds all the outside columns onto the asphalt edge.
+        // Stop the strip at the last intact row, without a diagonal wedge
+        // of pavement or grass. Interrupt the procedural lane paint here too.
+        let edge = if s.sidewalk > 0.2 { 3 } else { 1 };
+        let open = |row: &[[f32; 3]]| cols > edge && (row[0] == row[edge] || row[cols - 1] == row[cols - 1 - edge]);
+        let junction = open(ra) || open(rb);
         for j in 0..cols - 1 {
             let (oa, ob) = (s.offsets[j], s.offsets[j + 1]);
             let mid = (oa + ob) * 0.5;
+            if mid.abs() > inner && (ra[j] == ra[j + 1] || rb[j] == rb[j + 1]) {
+                continue;
+            }
             let p = [Vec3::from(ra[j]) - origin, Vec3::from(ra[j + 1]) - origin, Vec3::from(rb[j + 1]) - origin, Vec3::from(rb[j]) - origin];
             // a verge steeper than 1:1 is a retaining wall holding the road up (agent.rs grades banks at 1:2 and
             // builds a wall where the ground falls away too steeply for one)
@@ -1752,6 +1761,8 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 walk
             } else if s.sidewalk > 0.2 && mid.abs() > inner {
                 curb
+            } else if junction {
+                main
             } else {
                 mm
             };
