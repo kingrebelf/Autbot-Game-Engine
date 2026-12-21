@@ -106,9 +106,7 @@ cities and suburbs are paved (a test holds every combination to it).
 Streets form one network. After the streets are laid out (and again once the infill lanes are in), every road end
 that stops short of another road (within 12 m of its edge, ahead of the end or right beside it) is carried on to
 that road's centreline; a street that overshot a junction by less than 30 m is cut back to the crossing; a turning
-circle is kept only where a street really ends. When drawn, a street that ends on another stops half a metre inside
-its carriageway, its last 12 m come level with that road's surface, and the other road's kerb is dropped across the
-mouth. Two pieces of one street that meet end to end meet level.
+circle is kept only where a street really ends. At a junction the streets meet at one height and the kerbs drop across the crossing.
 
 To make a plan's roads drivable, call `road_network_build {settlement: "<name>"}`: it builds lanes, junctions with
 signals and signs, crossings, sidewalks and parking from the plan's roads and car parks, with rules from its era.
@@ -161,13 +159,8 @@ plan, with procedural materials in the entity shader, no texture files.
   metal or green roofing, with ridge caps and chimneys. Landmarks are drawn by form: churches and cathedrals with
   towers and spires, castles and palaces with crenels, domes and minarets, curtain-wall towers and skyscrapers,
   pyramids, pagodas, stadiums, stone circles, windmills with sails.
-- **Roads** are draped on a road bed: the highest ground across the width, smoothed along the road, so a street never
-  dips under a bump and never floats. Where the bed stands above the ground (a wide road across a hillside, whose
-  cross fall is held to 8 %), the verge is graded down to the ground at 1:2; where the ground falls away too steeply
-  for a bank within 12 m, a concrete retaining wall holds the road up instead (the kit draws any verge steeper than
-  1:1 as a wall). A street meeting a road that stands higher or lower climbs to it at 1 in 12 on average (over at
-  least 12 m and at most 48 m or 45 % of its length), its banks follow it up, and the other road's kerb is dropped
-  across the street's carriageway so the two sidewalks meet. Surfaces by era and region (asphalt with
+- **Roads** follow the [graded centreline](ROADS.md#how-the-architect-grades-a-road). The architect cuts and
+  fills the ground to support the pavement and blends both banks into the hillside. Surfaces by era and region (asphalt with
   lane markings and repairs, setts, flagstones, concrete, gravel, dirt with ruts), with kerbs and pavements where the
   rules give them. Streets and lanes bridge water only (the sea or a river); faster roads also bridge deep dry valleys. Stone bridges are arched, with cutwaters on the piers; later eras build concrete beam bridges. Squares and yards are paved patches draped the same way.
 - **Fields** are crops drawn on the ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and

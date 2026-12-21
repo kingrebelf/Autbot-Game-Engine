@@ -38,10 +38,29 @@ where two roads cross at the same level. Roads that cross more than 3.5 m apart 
 a bridge or in a tunnel, pass over each other without a junction. Roads are then cut at their junctions, so every road
 in the network runs from one junction (`a`) to another (`b`).
 
-For settlement roads, the drawing and lane network extend a short street along its heading to the first road
-ahead, up to 15 m beyond that road's edge. Buildings and grade separations block the extension. The asphalt
-continues through the opening. Kerbs turn around the corners and the sidewalk and verge stop at the mouth.
+For settlement roads, the planner extends a short street along its heading to the first road
+ahead, up to 15 m beyond that road's edge. Buildings and grade separations block the extension.
+Grading, terrain edits, pavement and lanes all follow the extended centreline. The asphalt continues through
+the opening. Kerbs turn around the corners and the sidewalk and verge stop at the mouth.
 A T keeps the far sidewalk intact. A crossroads opens both sides of each road.
+
+## How the architect grades a road
+
+`plan_road`, `plan_settlement` and `plan_city` fit a smooth centreline to the land. The planner measures distance
+around bends and limits the rise between samples. Streets allow up to 8% grade and highways up to 6%. A
+stricter class limit still applies. Averaging over 32 m on a typical street and 72 m on a highway rounds crests
+and dips. At those limits the grade can change by at most 0.5 and 0.17 percentage points per metre respectively.
+At-grade crossings and T-junctions in the same plan share a level surface. Closely spaced junctions can make
+a whole block level. Bridge decks keep clearance over water.
+
+With `build: true`, the architect cuts high ground and fills hollows under the pavement. The road drops 2 cm
+per metre from the crown on each side, easing to level at junctions. Beyond the shoulder, the banks blend
+back into the hillside. Deeper cuts and higher fills get wider banks. Bridge spans stay open. The terrain edits
+are saved with the scene. To remove a standalone road and its earthworks, pass the returned `built.plan` name
+to `clear_settlement`.
+
+`road_network_build` uses the finished heights from an architect plan. Supplying your own polylines to that
+tool builds lanes and markings only and leaves terrain unchanged.
 
 ## Road classes
 

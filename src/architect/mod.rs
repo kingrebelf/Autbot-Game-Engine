@@ -15,6 +15,7 @@ pub mod agent;
 pub mod city;
 pub mod floorplan;
 pub mod geom;
+mod grading;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod lod;

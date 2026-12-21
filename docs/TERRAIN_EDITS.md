@@ -1,10 +1,15 @@
 # Terrain edits
 
-A terrain edit is a circle on a body's surface that flattens the ground to a height (`flatten`), lifts or lowers it
+A brush edit is a circle on a body's surface that flattens the ground to a height (`flatten`), lifts or lowers it
 (`raise`) or only clears vegetation (`clear`). Agents make them with `edit_terrain` (and `undo_terrain`), the
 console with `flatten`, `raise` and `clear`, the architect when it builds a town. Scenes and save games keep them
 as a list (`terrain_edits`, see [SCENES.md](SCENES.md)). This page explains how they are stored and why there can
 be tens of thousands of them.
+
+The architect also uses short sloping segments for [road beds](ROADS.md#how-the-architect-grades-a-road).
+These edits store the start and end of the bed (`kind: 3`, `road_end: [x, y, z]`). The grid includes the whole
+segment. Where segments overlap, the closest centreline relative to road width sets the height. The bank
+with the strongest influence sets the blend with the original ground.
 
 ## Limits
 
@@ -51,6 +56,7 @@ One storage buffer (`stamp_buf`, binding 1 of the globals) holds:
 | records 0..256 | the cirque lakes near the camera (written every frame) |
 | records 256..512 | the volcanoes above the horizon (written every frame) |
 | records 512.. | the edits of the bodies being drawn, 48 bytes each |
+| road segments | one extra vec4 per road edit for the body-fixed offset and rise to the other end |
 | hash table | one vec4u per slot: key (cell, grid level, GPU body), first index, count; at most half full |
 | index words | each cell's edits, ascending, then the big list |
 

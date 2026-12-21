@@ -395,6 +395,8 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         }
     }
     gn.plan.notes = seen.into_iter().map(|(n, c)| if c > 1 { format!("{n} (x{c})") } else { n }).collect();
+    super::junctions::reach_roads(&mut gn.plan.roads, &gn.plan.buildings, ground);
+    super::grading::join(&mut gn.plan.roads.iter_mut().collect::<Vec<_>>());
     gn.stats();
     gn.plan
 }

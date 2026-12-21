@@ -2042,10 +2042,12 @@ pub fn tangent_basis(up: Vec3) -> (Vec3, Vec3) {
 
 pub use crate::stamp_grid::Stamps;
 
-/// A terrain edit resolved onto a body: a circle on the surface.
+/// A terrain edit resolved onto a body: a circle or road segment on the surface.
 /// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only.
 #[derive(Clone, Copy, Debug)]
 pub struct Stamp {
+    /// Body-fixed chord and rise to the other end of a graded road.
+    pub road: Option<[f32; 4]>,
     pub center: WPos,
     pub radius: f32,
     pub height: f32,
@@ -2058,17 +2060,54 @@ pub struct Stamp {
 pub struct GpuStamp {
     pub ci: [i32; 4], // xyz centre (integer metres), w body index
     pub cf: [f32; 4], // xyz centre fraction, w radius
-    pub p: [f32; 4],  // height, kind, falloff, unused
+    pub p: [f32; 4],  // height, kind, falloff, 1-based road index or 0
+}
+
+impl Stamp {
+    /// Distance, interpolated height and longitudinal weight. Limit the end
+    /// blend so banks of wide roads cannot dam streams under bridges.
+    fn sample(&self, p: WPos) -> (f32, f32, f32) {
+        let delta = p.delta(self.center);
+        if let Some([x, y, z, rise]) = self.road {
+            let axis = Vec3::new(x, y, z);
+            let len2 = axis.length_squared().max(1e-6);
+            let u = delta.dot(axis) / len2;
+            let t = u.clamp(0.0, 1.0);
+            let over = (u-t).abs() * len2.sqrt();
+            ((delta - axis * t).length(), self.height + t * rise, 1.0 - smoothstep(2.0, 6.0, over))
+        } else {
+            (delta.length(), self.height, 1.0)
+        }
+    }
 }
 
 /// The terrain edits on top of a height. Only the edits that can reach `p` are visited (`Stamps::near`, a hash
 /// grid); the rest would change nothing, so this is exactly the loop over all of them, in the order they were made.
 pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
+    // One continuous bed per run of road edits. The nearest centreline
+    // controls elevation, the widest bank controls the blend. Applying
+    // overlapping capsules in sequence would make a step at each sample.
+    let mut best = f32::INFINITY;
+    let (mut bed, mut weight) = (0.0, 0.0f32);
     for st in stamps.near(p) {
-        let d = p.delta(st.center).length();
-        let t = 1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d);
+        let (d, height, end) = st.sample(p);
+        let t = end * (1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d));
         if t <= 0.0 {
             continue;
+        }
+        if st.road.is_some() {
+            let score = d / st.radius;
+            if score < best {
+                best = score;
+                bed = height - 0.02 * d;
+            }
+            weight = weight.max(t);
+            continue;
+        }
+        if st.kind < 1.5 && weight > 0.0 {
+            h = mix(h, bed, weight);
+            best = f32::INFINITY;
+            weight = 0.0;
         }
         if st.kind < 0.5 {
             h = mix(h, st.height, t);
@@ -2076,12 +2115,12 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
             h += st.height * t;
         }
     }
-    h
+    if weight > 0.0 { mix(h, bed, weight) } else { h }
 }
 
 /// True inside flatten/clear edits (no vegetation there).
 pub fn cleared(p: WPos, stamps: &Stamps) -> bool {
-    stamps.near(p).any(|s| (s.kind >= 1.5 || s.kind < 0.5) && p.delta(s.center).length() < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
+    stamps.near(p).any(|s| (s.kind >= 1.5 || s.kind < 0.5) && s.sample(p).0 < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
 }
 
 // ------------------------------------------------------------------ presets

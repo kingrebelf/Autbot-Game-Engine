@@ -70,6 +70,9 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
+    /// Other end [x,y,z] of a graded road segment (kind 3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub road_end: Option<[f32; 3]>,
     pub x: f32,
     pub z: f32,
     pub radius: f32,
@@ -575,7 +578,11 @@ impl Engine {
         let b = self.body_or_home(&st.body);
         let site = &self.sites[b];
         let center = WPos::from_d(site.dir(st.x as f64, st.z as f64) * site.radius);
-        (b, Stamp { center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        let road = st.road_end.map(|[x, y, z]| {
+            let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
+            end.delta(center).extend(y - st.height).to_array()
+        });
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
     }
 
     /// Drop what was worked out from the old ground.
@@ -2842,7 +2849,7 @@ impl Engine {
                     "raise" => (1.0, f(1).unwrap_or(5.0)),
                     _ => (2.0, 0.0),
                 };
-                self.add_stamp(StampDef { x: px, z: pz, radius, height, kind, falloff: radius * 0.5, body: self.frame_body_name() });
+                self.add_stamp(StampDef { road_end: None, x: px, z: pz, radius, height, kind, falloff: radius * 0.5, body: self.frame_body_name() });
                 Ok(format!("{cmd} r={radius} at {:.0} {:.0}", p.x, p.z))
             }
             "undo_terrain" => {
@@ -3047,7 +3054,7 @@ impl Engine {
             Some(st) => {
                 let mut stamps: Vec<StampDef> = serde_json::from_value(st.clone()).map_err(|e| format!("terrain_edits: {e}"))?;
                 let before = stamps.len();
-                stamps.retain(|s| [s.x, s.z, s.radius, s.height, s.kind, s.falloff].iter().all(|f| f.is_finite()) && s.radius > 0.0);
+                stamps.retain(|s| [s.x, s.z, s.radius, s.height, s.kind, s.falloff].iter().all(|f| f.is_finite()) && s.radius > 0.0 && s.road_end.is_none_or(|p| p.iter().all(|v| v.is_finite())));
                 if stamps.len() != before {
                     warnings.push(format!("terrain_edits: skipped {} edit(s) with missing or non-finite numbers", before - stamps.len()));
                 }
@@ -3733,7 +3740,7 @@ impl Engine {
                 let height = num("height").unwrap_or_else(|| if kind == 0.0 { self.ground_on(b, x as f64, z as f64) } else { 0.0 });
                 let falloff = num("falloff").unwrap_or(radius * 0.5);
                 self.stamp_room()?;
-                self.add_stamp(StampDef { x, z, radius, height, kind, falloff, body: self.body_name_for(b) });
+                self.add_stamp(StampDef { road_end: None, x, z, radius, height, kind, falloff, body: self.body_name_for(b) });
                 Ok(json!({"edits": self.stamps.len()}))
             }
             "undo_terrain" => self.exec("undo_terrain").map(Value::String),

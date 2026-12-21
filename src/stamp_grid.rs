@@ -52,7 +52,8 @@ const AXIS_MASK: u32 = 0x7_FFFF;
 /// radius + falloff (at least 0.01), the vegetation mask at radius + falloff / 2 + 2 m (planet.wgsl
 /// vegetation_mask). Plus 2 m for the f32 arithmetic of the distance and a fraction a shader may not have wrapped.
 pub fn reach(st: &Stamp) -> f64 {
-    st.radius.max(0.0) as f64 + (st.falloff.max(0.01) as f64).max(st.falloff as f64 * 0.5 + 2.0) + 2.0
+    let length = st.road.map_or(0.0, |[x, y, z, _]| glam::Vec3::new(x, y, z).length());
+    length as f64 + st.radius.max(0.0) as f64 + (st.falloff.max(0.01) as f64).max(st.falloff as f64 * 0.5 + 2.0) + 2.0
 }
 
 /// The cell of a point in grid `level`: its integer metres, shifted (arithmetic, so it floors below zero).
@@ -220,6 +221,11 @@ fn fold_hash(mut h: u64, st: &Stamp) -> u64 {
     for v in [st.center.i.x as u32, st.center.i.y as u32, st.center.i.z as u32, st.center.f.x.to_bits(), st.center.f.y.to_bits(), st.center.f.z.to_bits(), st.radius.to_bits(), st.height.to_bits(), st.kind.to_bits(), st.falloff.to_bits()] {
         h = (h ^ v as u64).wrapping_mul(0x100_0000_01b3);
     }
+    if let Some(road) = st.road {
+        for v in road {
+            h = (h ^ v.to_bits() as u64).wrapping_mul(0x100_0000_01b3);
+        }
+    }
     h
 }
 
@@ -334,6 +340,7 @@ pub const GPU_HEAD: usize = 3;
 #[derive(Default)]
 pub struct GpuEdits {
     pub edits: Vec<crate::procgen::GpuStamp>,
+    roads: Vec<[f32; 4]>,
     pub grid: Grid,
 }
 
@@ -341,9 +348,14 @@ impl GpuEdits {
     /// `bodies`: (GPU body index, its edits), in GPU body order. The GPU body index rides in each record and key.
     pub fn build(bodies: &[(u32, &Stamps)]) -> GpuEdits {
         let mut edits = vec![];
+        let mut roads = vec![];
         for (gi, st) in bodies {
             for s in st.iter() {
-                edits.push(crate::procgen::GpuStamp { ci: [s.center.i.x, s.center.i.y, s.center.i.z, *gi as i32], cf: [s.center.f.x, s.center.f.y, s.center.f.z, s.radius], p: [s.height, s.kind, s.falloff, 0.0] });
+                let road = s.road.map_or(0.0, |v| {
+                    roads.push(v);
+                    roads.len() as f32
+                });
+                edits.push(crate::procgen::GpuStamp { ci: [s.center.i.x, s.center.i.y, s.center.i.z, *gi as i32], cf: [s.center.f.x, s.center.f.y, s.center.f.z, s.radius], p: [s.height, s.kind, s.falloff, road] });
             }
         }
         let mut k = 0u32;
@@ -352,7 +364,7 @@ impl GpuEdits {
             (gi, s, k - 1)
         });
         let grid = Grid::build(items);
-        GpuEdits { edits, grid }
+        GpuEdits { edits, grid, roads }
     }
 
     /// `build`, leaving out the last edits (with a warning) until the buffer fits in `limit` bytes. Only edits far
@@ -381,13 +393,15 @@ impl GpuEdits {
     pub fn words(&self) -> Vec<[u32; 4]> {
         let n = self.edits.len();
         let edits_at = GPU_HEAD + 3 * (GPU_SPECIALS);
-        let table_at = edits_at + 3 * n;
+        let roads_at = edits_at + 3 * n;
+        let table_at = roads_at + self.roads.len();
         let idx_at = table_at + self.grid.table.len();
         let words: Vec<u32> = self.grid.idx.iter().chain(self.grid.big.iter()).copied().collect();
         let mut out = vec![[0u32; 4]; idx_at + words.len().div_ceil(4).max(1)];
         out[0] = [n as u32, 0, 0, (self.grid.table.len() as u32).saturating_sub(1)];
         out[1] = [table_at as u32, idx_at as u32, self.grid.idx.len() as u32, self.grid.big.len() as u32];
-        out[2] = [self.grid.levels, 0, 0, 0];
+        out[2] = [self.grid.levels, roads_at as u32, 0, 0];
+        out[roads_at..table_at].copy_from_slice(bytemuck::cast_slice(&self.roads));
         for (k, e) in self.edits.iter().enumerate() {
             let b: &[[u32; 4]; 3] = bytemuck::cast_ref(e);
             out[edits_at + 3 * k..edits_at + 3 * k + 3].copy_from_slice(b);
@@ -401,7 +415,7 @@ impl GpuEdits {
 
     /// Bytes the buffer needs.
     pub fn bytes(&self) -> usize {
-        (GPU_HEAD + 3 * (GPU_SPECIALS + self.edits.len()) + 1) * 16 + self.grid.bytes()
+        (GPU_HEAD + 3 * (GPU_SPECIALS + self.edits.len()) + self.roads.len() + 1) * 16 + self.grid.bytes()
     }
 }
 
@@ -448,7 +462,7 @@ pub(crate) mod tests {
                 let huge = k % 997 == 500;
                 let giant = k % 2999 == 1500;
                 let rad = if giant { 30_000.0 } else if huge { 2500.0 } else if big { 150.0 + 400.0 * r.f() } else { 3.0 + 30.0 * r.f() };
-                Stamp { center: WPos::from_d(d * radius), radius: rad as f32, height: (40.0 + 80.0 * r.f()) as f32, kind: (k % 3) as f32, falloff: (rad * r.f()) as f32 }
+                Stamp { road: None, center: WPos::from_d(d * radius), radius: rad as f32, height: (40.0 + 80.0 * r.f()) as f32, kind: (k % 3) as f32, falloff: (rad * r.f()) as f32 }
             })
             .collect()
     }
@@ -660,6 +674,40 @@ struct ParRep { n: u32 };
             m = m.min(crate::procgen::smoothstep(st.radius + extra * 0.6, st.radius + extra + 2.0, p.delta(st.center).length()));
         }
         m
+    }
+
+    #[test]
+    fn graded_segments_meet_across_cells_and_blend_cut_and_fill() {
+        use crate::procgen::{apply_stamps, cleared};
+        use glam::Vec3;
+        let start = WPos::from_d(glam::DVec3::new(59.75, 6371000.0, 0.5));
+        let a = Stamp { center: start, radius: 5.0, height: 60.0, kind: 3.0, falloff: 10.0, road: Some([8.0, 0.0, 0.0, 0.4]) };
+        let b = Stamp { center: start.add(Vec3::X * 8.0), height: 60.4, ..a };
+        let st = Stamps::new(vec![a, b]);
+        let mut pts = vec![];
+        for i in 0..=64 {
+            let x = i as f32 * 0.25;
+            for z in [0.0, 4.0, 10.0, 15.0] {
+                let p = start.add(Vec3::new(x, 0.0, z));
+                assert_eq!(cleared(p, &st), z < 5.0);
+                for h in [55.0, 65.0] {
+                    let bed = 60.0 + x * 0.05 - z * 0.02;
+                    let expected = if z <= 5.0 { bed } else if z == 10.0 { (h + bed) * 0.5 } else { h };
+                    assert!((apply_stamps(p, h, &st) - expected).abs() < 1e-5);
+                    pts.push((0, p, h));
+                }
+            }
+        }
+        // The far bank must stop before the stream under a bridge.
+        let beyond = start.add(Vec3::X * 22.0);
+        assert_eq!(apply_stamps(beyond, 42.0, &st), 42.0);
+        let gpu = GpuEdits::build(&[(0, &st)]);
+        if let Some((out, _)) = gpu_eval(&gpu.words(), &pts, 1) {
+            for ((_, p, h), v) in pts.into_iter().zip(out) {
+                assert!((apply_stamps(p, h, &st) - v[0]).abs() < 1e-4);
+                assert_eq!(cleared(p, &st), v[1] == 0.0);
+            }
+        }
     }
 
     /// The GPU's ground under 5,000 edits on two bodies (small plots and roads, some big ones) is the CPU's,
