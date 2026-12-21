@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Ray-traced reflections on wet surfaces fixed
+- Rain no longer turns facades, painted window frames and grass into mirrors: what traces a reflection is judged by
+  a surface's own roughness. A wet surface traces through its film of water instead, by how well its material holds
+  one (roads, paving and roofs well, brick a little, turf hardly) and only on level faces, with the wet reflection's
+  own Fresnel weight, so the traced light replaces the sky it would have shown rather than adding a full mirror.
+- Wet asphalt now mirrors the buildings, lamp heads and lit windows (it was just over the roughness limit and showed
+  only the sky). Glass counts dark in a reflected building's plain colour, so a curtain-wall tower seen in a
+  reflection is no longer a flat pale blue.
+- `AUTBOT_GI_DEBUG=3` shows what each surface's reflection did (traced weight, screen hit, plain-shaded hit).
+
 ### Character Studio: people made from a profile
 - `create_character {profile | preset | seed | describe}` makes a rigged, animated person in code, with no art
   files. The body is a signed distance field of about 200 blended shapes, meshed with surface nets on a graded grid

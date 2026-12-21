@@ -338,7 +338,8 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     if (t < 0.0) { return vec4f(0.0); }
     let p = o_rel + d * t;
     let scr = rt_refl_screen(p);
-    if (scr.a > 0.0) { return scr; }
+    if (scr.a > 0.0) { g_rtr_src = 1u; return scr; }
+    g_rtr_src = 2u;
     // off screen or hidden there: a plain surface of the kind hit
     let kind = custom >> 22u;
     let up = normalize(p - G.planet.xyz);
