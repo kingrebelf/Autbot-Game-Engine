@@ -341,7 +341,13 @@ impl Router<'_> {
             return Err("road needs two points".into());
         }
         let tol = (self.rs.roads.router_cell_m * 0.6).max(1.5);
-        let ctrl = if al.straight_segments || raw.len() <= 3 { raw.to_vec() } else { geom::simplify(raw, tol) };
+        let mut ctrl = if al.straight_segments || raw.len() <= 3 { raw.to_vec() } else { geom::simplify(raw, tol) };
+        // The corner of a survey-grid L coincides with an endpoint
+        // on an axis-aligned road. Never fillet a zero-length leg.
+        ctrl.dedup_by(|a, b| a.distance_squared(*b) < 1e-6);
+        if ctrl.len() < 2 {
+            return Err("road needs two distinct points".into());
+        }
         let rmin = cls.min_radius_m();
         let (pts, bends) = fillet(&ctrl, rmin, &al, cls.design_speed_kmh);
         let pts = geom::resample(&pts, SAMPLE_M);

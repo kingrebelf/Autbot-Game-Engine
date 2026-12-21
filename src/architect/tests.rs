@@ -490,3 +490,18 @@ fn rough_roads_limit_grade_and_vertical_curvature_through_junctions() {
     assert_eq!(at(&street, x), at(&highway, x));
     assert_eq!(at(&street, Vec2::new(120.0, 0.0)), tee.points[0][1]);
 }
+
+#[test]
+fn straight_survey_roads_have_finite_profiles_on_both_axes() {
+    let mut rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    rs.roads.classes.get_mut("street").unwrap().alignment = "section_line".into();
+    let g = Flat { h: 90.0, water: 40.0 };
+    let router = roads::Router { g: &g, rs: &rs, seed: 3 };
+    for end in [Vec2::X * 305.0, Vec2::Y * 305.0] {
+        let r = router.road(0, "street", Vec2::ZERO, end, &roads::CostField::default(), "test").unwrap();
+        assert_eq!(r.length_m, 305.0);
+        assert!(r.bends.is_empty());
+        assert!(r.points.len() > 75);
+        assert!(r.points.iter().all(|p| p[1] == 90.0 && p.iter().all(|v| v.is_finite())));
+    }
+}
