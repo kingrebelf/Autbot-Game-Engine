@@ -252,6 +252,10 @@ pub fn write(c: &Character) -> Vec<u8> {
                 let a_col = bin.floats(&col, n, "VEC4", false);
                 prim["attributes"]["COLOR_0"] = json!(a_col);
             }
+            // occlusion per vertex (hair cards): the engine's loader takes it as the vertex's ambient occlusion
+            if p.occl.len() == n {
+                prim["attributes"]["_OCCLUSION"] = json!(bin.floats(&p.occl, n, "SCALAR", false));
+            }
             // cloth and hair simulation (src/cloth): pin weights per vertex, and what the piece is
             if !p.sim.is_empty() && p.pin.len() == n {
                 prim["attributes"]["_CLOTH_PIN"] = json!(bin.floats(&p.pin, n, "SCALAR", false));

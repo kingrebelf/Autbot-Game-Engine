@@ -1154,8 +1154,11 @@ fn shade(i: VOut) -> vec4f {
     let duy = dpdy(uv);
     let mid = i.flags & 255u;
     let layer = (i.flags >> 20u) & 255u;
-    // how curved the surface is (1/m), for skin: the turn of the normal over the distance between pixels
-    let curv = length(fwidth(normalize(i.normal))) / max(length(fwidth(i.rel)), 1e-5);
+    // how curved the surface is (1/m), for skin: the turn of the normal over the distance between pixels. Capped at
+    // an ear's 35/m: the screen derivatives are constant over a triangle, and on a long triangle whose corners'
+    // normals differ (a simplified neck, the throat under the chin) they read 100/m and more, which wrapped the
+    // red of skin_diffuse right round to faces turned from the sun and lit the neck orange, triangle by triangle
+    let curv = min(length(fwidth(normalize(i.normal))) / max(length(fwidth(i.rel)), 1e-5), 35.0);
     let base = i.color;
     var m = mt(base, 0.0, 0.65);
     // the shading model (lighting.wgsl Surface::shade) and its parameters, from a textured material or the entity

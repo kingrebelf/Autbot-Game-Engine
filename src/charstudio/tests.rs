@@ -594,3 +594,120 @@ fn generation_times() {
         }
     }
 }
+
+#[test]
+fn skin_lets_light_through_only_where_it_is_thin() {
+    use crate::pbr::{skin_transmission, SKIN_SSS};
+    let mfp = SKIN_SSS[0] * 0.25;
+    let ss = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    // the weight before: any face up to 0.3 towards the sun, curvature from 18/m
+    let old = |ndl: f32, gap: f32, curv: f32| (-(gap.max(0.005)) * 100.0 / mfp).exp() * (0.3 - ndl).clamp(0.0, 1.0) * ss(18.0, 35.0, curv);
+    let new = |ndl: f32, gap: f32, curv: f32| skin_transmission(ndl, gap, curv, mfp, SKIN_SSS[3]);
+    // the side of the neck under a bob, a little towards the sun and shaded by cards 4 mm off it, on a coarse
+    // triangle whose screen-space curvature reads 28/m: it glowed red-orange
+    let neck = (0.15, 0.0, 28.0);
+    assert!(old(neck.0, neck.1, neck.2) > 0.01, "the old weight lit the neck: {}", old(neck.0, neck.1, neck.2));
+    assert_eq!(new(neck.0, neck.1, neck.2), 0.0, "skin facing the sun in another thing's shadow lets no light through");
+    // the throat under the chin, turned a little away: a broad part (a neck curves at about 20/m)
+    assert!(new(-0.1, 0.006, 20.0) < 1e-4);
+    // the skin under a cardigan's collar, 6 mm below it
+    assert_eq!(new(0.2, 0.006, 30.0), 0.0);
+    // an ear against the sun still glows red, and more than green would
+    let ear = new(-0.6, 0.004, 60.0);
+    assert!(ear > 0.1, "an ear against the sun lets light through: {ear}");
+    assert!(skin_transmission(-0.6, 0.004, 60.0, SKIN_SSS[1] * 0.25, 1.0) < ear * 0.5);
+    // the wrapped diffuse light of skin (lighting.wgsl skin_diffuse, written out): red wraps round the terminator by
+    // the curvature. The screen-space estimate read 100/m and more on long triangles of the neck, which wrapped red
+    // right round to faces turned from the sun; capped at an ear's 35/m it stays at the terminator.
+    let wrap = |ndl: f32, curv: f32, c: usize| {
+        let w = (SKIN_SSS[c] * SKIN_SSS[3] * (0.08 + curv * 0.012)).clamp(0.0, 1.0);
+        ((ndl + w) / (1.0 + w)).clamp(0.0, 1.0).powf(1.0 + w)
+    };
+    assert!(wrap(-0.4, 150.0, 0) > 0.08 && wrap(-0.4, 150.0, 0) > 1.5 * wrap(-0.4, 150.0, 1), "the old glow");
+    assert!(wrap(-0.4, 35.0, 0) < 0.04, "a neck turned from the sun stays dark: {}", wrap(-0.4, 35.0, 0));
+    assert!(wrap(-0.05, 35.0, 0) > 2.0 * wrap(-0.05, 35.0, 1), "the terminator keeps its red");
+    // the shadow's edge: reddened within the penumbra, not in its faint tail (lighting.wgsl skin_diffuse)
+    let edge = |sh: f32, c: usize, curv: f32| {
+        let w = (SKIN_SSS[c] * SKIN_SSS[3] * (0.08 + curv * 0.012)).clamp(0.0, 1.0);
+        sh + (sh.powf(1.0 / (1.0 + 3.0 * w)) - sh) * ss(0.1, 0.4, sh)
+    };
+    let old_edge = |sh: f32, c: usize, curv: f32| sh.powf(1.0 / (1.0 + 3.0 * (SKIN_SSS[c] * SKIN_SSS[3] * (0.08 + curv * 0.012)).clamp(0.0, 1.0)));
+    assert!(old_edge(0.05, 0, 35.0) > 0.25, "the old tail lifted red to {}", old_edge(0.05, 0, 35.0));
+    assert!(edge(0.05, 0, 35.0) < 0.06, "the faint tail of a shadow stays dark: {}", edge(0.05, 0, 35.0));
+    assert!(edge(0.5, 0, 35.0) > edge(0.5, 1, 35.0) + 0.1, "the penumbra keeps its red rim");
+    assert!(include_str!("../../shaders/lighting.wgsl").contains("smoothstep(0.1, 0.4, shl)"), "skin_diffuse's edge changed: update the test");
+    let ent = include_str!("../../shaders/entity.wgsl");
+    assert!(ent.contains("max(length(fwidth(i.rel)), 1e-5), 35.0)"), "entity.wgsl no longer caps the curvature at 35/m");
+    // the shader weighs it the same way, and reads the gap to the nearest occluder of the shadow map's texels
+    let wgsl = include_str!("../../shaders/lighting.wgsl");
+    assert!(wgsl.contains("let w = clamp(sss.rgb * sss.w * (0.08 + curv * 0.012), vec3f(0.0), vec3f(1.0));"), "skin_diffuse changed: update the test's copy");
+    for s in ["clamp(-ndl_raw * 2.0, 0.0, 1.0) * s.sss.w * smoothstep(24.0, 40.0, s.coat.w)", "mix(zb, zmin, 0.75)"] {
+        assert!(wgsl.contains(s), "lighting.wgsl no longer has `{s}`: keep pbr::skin_transmission in step");
+    }
+}
+
+#[test]
+fn hair_cards_fill_the_sides_and_carry_their_occlusion() {
+    let c = ruth_standard();
+    let hf = &c.body.marks.head;
+    let cards = c.pieces.iter().find(|p| p.name == "hair_cards").expect("a bob has cards");
+    // a bob: 760 cards at standard detail (8 points a strand, two vertices each, both faces), narrower than before
+    let n = cards.pos.len() / 32;
+    assert!((700..=800).contains(&n), "{n} cards");
+    assert!(cards.pos.len() < 26_000, "{} card vertices", cards.pos.len());
+    // beside the face (below the eyes, out from the cheeks) the hair is many narrow locks, not a few broad ribbons:
+    // count the cards whose tips hang there (one face of each card; the tip's two vertices) and the 6 mm cells
+    // their tips fall in (520 cards of 2 cm before: 281 tips there in 243 cells)
+    let half = cards.pos.len() / 2;
+    let tips: Vec<Vec3> = (0..half).filter(|&i| cards.uv[i][1] > 0.95 && i % 2 == 0).map(|i| (cards.pos[i] + cards.pos[i + 1]) * 0.5).filter(|p| (p.x - hf.p(0.0, 0.0, 0.0).x).abs() > 0.075 && p.y < 1.5).collect();
+    let cells: std::collections::HashSet<[i32; 3]> = tips.iter().map(|p| (*p / 0.006).floor().as_ivec3().to_array()).collect();
+    assert!(tips.len() > 380 && cells.len() > 330, "{} tips beside the face in {} cells", tips.len(), cells.len());
+    // occlusion: one value a vertex, in range; roots darker than tips; the inner cards darker than the outer
+    assert_eq!(cards.occl.len(), cards.pos.len());
+    assert!(cards.occl.iter().all(|o| (0.15..=1.0).contains(o)));
+    let mean = |f: &dyn Fn(usize) -> bool| {
+        let v: Vec<f32> = (0..cards.pos.len()).filter(|&i| f(i)).map(|i| cards.occl[i]).collect();
+        v.iter().sum::<f32>() / v.len().max(1) as f32
+    };
+    let (root, tip) = (mean(&|i| cards.uv[i][1] < 0.1), mean(&|i| cards.uv[i][1] > 0.9));
+    assert!(root < tip - 0.2, "roots {root:.2}, tips {tip:.2}");
+    // (the outside of the hair is open to the sky, the inside is not)
+    let mut sorted = cards.occl.clone();
+    sorted.sort_by(f32::total_cmp);
+    let p90 = sorted[sorted.len() * 9 / 10];
+    assert!(mean(&|_| true) < 0.65 && p90 > 0.65 && sorted[sorted.len() - 1] > 0.95, "mean {:.2}, 90th percentile {p90:.2}", mean(&|_| true));
+    // the engine takes it as the vertices' ambient occlusion
+    let path = written(c, "ruth_occl.glb");
+    let model = crate::anim::load(&path).expect("loads");
+    let pr = model.prims.iter().find(|p| p.material == "hair_cards").expect("hair cards in the model");
+    let ao: Vec<u32> = (pr.start..pr.start + pr.count).map(|i| (model.rest.vertices[i as usize].flags >> 8) & 255).collect();
+    assert!(ao.iter().any(|a| *a < 120) && ao.iter().any(|a| *a > 240), "vertex occlusion not loaded: {:?}", &ao[..8]);
+    let skin = model.prims.iter().find(|p| p.material == "skin").unwrap();
+    assert!((skin.start..skin.start + skin.count).all(|i| (model.rest.vertices[i as usize].flags >> 8) & 255 == 255), "skin has no occlusion attribute");
+}
+
+#[test]
+fn jackets_lie_close_over_the_shoulders() {
+    let c = ruth_standard();
+    let m = &c.body.marks;
+    let jacket = c.pieces.iter().find(|p| p.name == "jacket").expect("Ruth's cardigan");
+    let (mut cap, mut chest) = (vec![], vec![]);
+    for v in &jacket.pos {
+        let d = human::body_distance(&c.body, *v);
+        assert!(d > -0.003, "cardigan vertex {:.1} mm inside the body", -d * 1000.0);
+        if v.y > m.shoulder_y - 0.04 && v.x.abs() > m.neck_r * 2.8 {
+            cap.push(d);
+        } else if v.y < m.chest_y && v.y > m.chest_y - 0.1 {
+            chest.push(d);
+        }
+    }
+    let avg = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+    assert!(cap.len() > 100 && chest.len() > 100);
+    // (it was about 10 mm everywhere: the shoulders looked padded)
+    eprintln!("cardigan: shoulders {:.1} mm, chest {:.1} mm off the body", avg(&cap) * 1000.0, avg(&chest) * 1000.0);
+    assert!(avg(&cap) < 0.0085, "shoulders {:.1} mm off the body", avg(&cap) * 1000.0);
+    assert!(avg(&chest) < 0.0105 && avg(&chest) > 0.005, "chest {:.1} mm off the body", avg(&chest) * 1000.0);
+}

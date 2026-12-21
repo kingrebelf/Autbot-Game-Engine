@@ -70,11 +70,14 @@ pub struct Piece {
     pub pin: Vec<f32>,
     /// what the simulation treats it as: "cloth:<garment>" or "hair" (empty: not simulated)
     pub sim: String,
+    /// occlusion per vertex, 0..1 (hair cards: the strands above and the root's depth in the hair; written as the
+    /// `_OCCLUSION` attribute, which the renderer multiplies into its ambient and specular light); empty: none
+    pub occl: Vec<f32>,
 }
 
 impl Piece {
     pub fn new(name: &str, mat: Mat) -> Piece {
-        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false, pin: vec![], sim: String::new() }
+        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false, pin: vec![], sim: String::new(), occl: vec![] }
     }
     pub fn vertex_weights(&self, i: usize) -> W {
         if let Some(w) = self.weights.get(i) {
@@ -130,7 +133,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-9";
+pub const GENERATOR_VERSION: &str = "charstudio-10";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {

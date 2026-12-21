@@ -518,6 +518,13 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
     s
 }
 
+/// A primitive's `_OCCLUSION` attribute (ambient occlusion per vertex, 0..1), if it has one of the right length.
+pub fn vertex_occlusion(prim: &gltf::Primitive, buffers: &[gltf::buffer::Data], n: usize) -> Option<Vec<f32>> {
+    let a = prim.get(&gltf::Semantic::Extras("OCCLUSION".into()))?;
+    let v: Vec<f32> = gltf::accessor::Iter::<f32>::new(a, |b: gltf::Buffer| buffers.get(b.index()).map(|d| &d.0[..]))?.map(|x| if x.is_finite() { x.clamp(0.0, 1.0) } else { 1.0 }).collect();
+    (v.len() == n).then_some(v)
+}
+
 /// Colour of each vertex of a primitive: its colour attribute times the material's base colour, times
 /// its base colour texture sampled at the vertex (the engine draws vertex colours, not textures).
 pub fn vertex_colors(prim: &gltf::Primitive, buffers: &[gltf::buffer::Data], images: &[gltf::image::Data], n: usize) -> Vec<Vec3> {

@@ -394,7 +394,19 @@ pub fn dress(r: &Resolved, body: &Body, skin: &Skin) -> (Vec<Piece>, Layers, Vec
                         _ => 0.0,
                     }
                 };
-                let off = |_: usize| if coat { 0.016 } else { 0.013 };
+                // (over the shoulders and the tops of the arms the cloth lies on the body: the same offset there as
+                // over the chest made a jacket's or a cardigan's shoulders look padded and boxy, because the offset
+                // grows the convex shoulder cap in every direction and the smoothing squares it off)
+                let off = |i: usize| {
+                    let base = if coat { 0.013 } else { 0.0095 };
+                    let p = pn(i);
+                    let cap = match grp(i) {
+                        G_TORSO => sstep(m.chest_y, m.shoulder_y - 0.01 * h, p.y) * sstep(m.neck_r * 1.6, m.neck_r * 2.6, p.x.abs()),
+                        G_ARM_L | G_ARM_R => 1.0 - sstep(0.25, 0.6, tt(i)),
+                        _ => 0.0,
+                    };
+                    base * (1.0 - 0.35 * cap)
+                };
                 let mut p = shell(skin, &mut layers, &ShellSpec { name: kind, mat: mat.clone(), cover: &cover, offset: &off, smooth: 12, band: (0.8, 1.8), color: &color, hem: true });
                 pin_shell(&mut p, &|g, t, v| match g {
                     G_ARM_L | G_ARM_R => 1.0 - 0.35 * sstep(1.5, 1.93, t),
