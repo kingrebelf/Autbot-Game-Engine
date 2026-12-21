@@ -29,7 +29,7 @@ set_population {mesh: "generated"}
 | --- | --- |
 | `create_character {profile? , preset?, seed?, name?, describe?, detail?, out?, spawn?}` | Makes the person, or finds them in the cache. Returns `name`, `model` (`character:<name>`), the `.glb` `path`, `hash`, the resolved `profile`, `stats` (vertices, triangles, milliseconds, texture sizes and kilobytes, UV islands, and `ms_steps` per stage) and with `spawn` the `entity`. |
 | `character_presets` | The presets with their profiles, and every choice a profile can make: sliders, hair styles, garments, patterns, tones, colours, blend shape names. |
-| `edit_character {id or name, changes}` | Merges `changes` into the profile and makes the person again. An entity gets the new body in place and keeps its clip. A named character is changed in the registry, and the player too if the player wears it. |
+| `edit_character {id or name, changes}` | Merges `changes` into the profile and makes the person again. An ID edits one copy. A name updates all linked copies, even in unloaded cells, and the player if wearing it. The reply counts the entities in `updated`. Each keeps its position, clip and custom data. |
 | `character_profile {id or name}` | The profile as it was given, and every value resolved. |
 | `set_player_character {model: "character:<name>"}` | Uses a generated person (or a preset, e.g. `character:marcus`) as the player's body. |
 | `set_population {mesh: "generated"}` | Residents wear generated people. They come from a pool of 48 chosen by sex, age band and skin band, all made at once on the first call (a few seconds) and cached. |
@@ -212,4 +212,3 @@ lower row is her neckline, where the dark outline and the navy band of the dress
 - **No dynamic detail:** expression lines are baked into the blend shapes' normals; there is no sweat, dirt, blood or
   injury layer yet.
 - **Speed:** see Numbers; the standard detail is well above the 0.2 s target.
-- `edit_character` on a named character does not change entities already spawned from it. Pass their `id`.

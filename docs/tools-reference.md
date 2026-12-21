@@ -2785,7 +2785,7 @@ Returns: `{presets: [{name, description, profile}], sliders, hair_styles, facial
 
 ### `edit_character`
 
-Change a generated character: changes are merged into its profile (objects key by key) and it is made again. With id the entity takes the new body (keeping its place and animation); with name the registered character changes, and the player too if it wears it.
+Change a generated character: changes are merged into its profile (objects key by key) and it is made again. An id changes one entity. A name updates all linked copies (including unloaded ones) and the player if wearing it. Copies keep their position and animation.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2793,7 +2793,7 @@ Change a generated character: changes are merged into its profile (objects key b
 | `name` | string | no | A character's name (or a preset). |
 | `changes` | object | yes | Profile fields to change, e.g. {"age": 70, "hair": {"color": "grey"}, "face": {"jaw_width": 0.5}}. |
 
-Returns: `{name, model, path, hash, cached, ms, profile, entity?}`
+Returns: `{name, model, path, hash, cached, ms, profile, updated, entity?, player?}`
 
 ### `character_profile`
 

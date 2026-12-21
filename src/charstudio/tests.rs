@@ -594,3 +594,39 @@ fn generation_times() {
         }
     }
 }
+
+#[test]
+fn named_edits_follow_copies_and_keep_instance_state() {
+    use super::{Made, linked, replace_body};
+    use crate::scene::Entity;
+
+    let name = super::key("Ada Bell");
+    let made = Made {
+        name: "ada".into(), path: "new.glb".into(), hash: 0, input: json!({"age": 43}),
+        resolved: Value::Null, stats: None, ms: 0.0,
+    };
+    let copy = Entity {
+        name: "Shopkeeper".into(), mesh: "old.glb".into(), animation: "walk".into(),
+        position: [1.0, 2.0, 3.0], tags: vec!["character:ada_bell".into(), "vendor".into()],
+        data: json!({"character": name, "character_profile": {"age": 40}, "cash": 15}),
+        ..Entity::default()
+    };
+    let mut other = copy.clone();
+    other.data["character"] = json!("beth");
+    let mut copies = [copy.clone(), serde_json::from_value(serde_json::to_value(&copy).unwrap()).unwrap(), other];
+    for ent in &mut copies {
+        if linked(ent, &name, "old.glb") {
+            replace_body(ent, &name, &made);
+        }
+    }
+    for ent in &copies[..2] {
+        assert_eq!(ent.mesh, made.path);
+        assert_eq!(ent.data["character_profile"], made.input);
+        assert_eq!(ent.data["cash"], 15);
+        assert_eq!(ent.tags, ["character:ada", "vendor"]);
+        assert_eq!(ent.position, copy.position);
+        assert_eq!(ent.animation, copy.animation);
+        assert!(linked(ent, "ada", "new.glb"));
+    }
+    assert_eq!(copies[2].mesh, copy.mesh);
+}
