@@ -536,7 +536,7 @@ impl RoadNetwork {
                 })
                 .collect()
         } else {
-            geom::bezier(p0, t0, p3, t3, 10)
+            geom::turn_path(p0, t0, p3, t3)
         };
         if pts.len() < 2 {
             pts = vec![p0, p3];
