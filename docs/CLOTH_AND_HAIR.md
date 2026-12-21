@@ -149,7 +149,18 @@ them. Capsules are fitted to the primitives whose material is named `skin`, or t
 
 ## Numbers
 
-NUMBERS
+Measured headless on lavapipe (software Vulkan) on a 4-core cloud machine, so the rendering shares the CPU with
+the simulation; `cloth_state {}` gives `ms`, the whole cloth step of a frame (all characters, on the frame pool).
+
+| Characters | Model | Particles (free) each | Cloth ms a frame |
+| --- | --- | --- | --- |
+| 1 | standard, long hair, coat over a skirt (109k vertices) | 1,912 (1,267) | about 1.0 |
+| 10 | the same | 1,912 (1,267) | about 3.2 |
+| 50 | crowd detail, the same clothes (38k vertices) | 1,686 (1,096) | 7.5 for the nearest 36 within the default budget (the other 14 plainly skinned); 9.5 for all 50 with `cloth_budget: 60000` |
+
+One character's own step is 0.4 to 0.8 ms on one core (4 substeps). Building the proxy of a model takes 15 to 45 ms
+once, when it first appears. The GPU cost is the three extra reads per simulated vertex in the skinning pass.
+Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt about 340, trousers about 470.
 
 ## Tests
 

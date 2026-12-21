@@ -116,7 +116,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-6";
+pub const GENERATOR_VERSION: &str = "charstudio-7";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {

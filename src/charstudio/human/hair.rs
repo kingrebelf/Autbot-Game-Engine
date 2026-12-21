@@ -91,15 +91,17 @@ pub fn strand_texture(name: &str, color: [f32; 3], grey: f32, wave: f32, seed: u
     // two pigments cannot make every colour: what they miss is made up by a tint over all strands, so their mean
     // is the asked colour while their variation (and the grey) still follows the pigments
     let fit = melanin_albedo(eu, pheo);
-    let tint: [f32; 3] = [0, 1, 2].map(|k| (natural[k] / fit[k].max(1e-5)).clamp(0.1, 10.0));
+    // (black hair's blue is many orders of magnitude off: the tint may be large)
+    let tint: [f32; 3] = [0, 1, 2].map(|k| (natural[k] / fit[k].max(1e-12)).clamp(0.05, 1e6));
     let mut acc = vec![[0.0f32; 4]; (w * h) as usize];
     let cw = w / cols;
     for col in 0..cols {
         // the last variant is sparse (flyaways at the edge of a clump)
-        let n = if col == cols - 1 { cw / 5 } else { cw * 2 / 5 };
+        // (dense enough that a card reads as a lock of hair, not a few threads, once mip-mapped and dithered)
+        let n = if col == cols - 1 { cw / 4 } else { cw * 9 / 10 };
         for _ in 0..n {
             let x0 = (col * cw) as f32 + 1.5 + rng.f() * (cw as f32 - 3.0);
-            let width = 0.7 + rng.f() * 0.9;
+            let width = 0.8 + rng.f() * 1.0;
             let amp = (0.4 + rng.f() * 1.6) * (1.0 + 3.0 * wave);
             let freq = (1.5 + rng.f() * 2.5) * (1.0 + 4.0 * wave);
             let ph = rng.f() * 6.283;
@@ -172,8 +174,8 @@ pub fn stubble_texture(color: [f32; 3], seed: u64) -> Tex {
             a[i] = a[i].max(0.9 - 0.3 * t / len);
         }
     }
-    let (eu, pheo) = melanin_fit(color);
-    let c = melanin_albedo(eu * 1.1, pheo);
+    // a little darker than the hair (short hairs seen end on), in the hair's own colour
+    let c: [f32; 3] = color.map(|x| (x * 0.85).min(0.95));
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for x in &a {
         rgba.extend_from_slice(&[to_srgb(c[0]), to_srgb(c[1]), to_srgb(c[2]), (x * 255.0) as u8]);

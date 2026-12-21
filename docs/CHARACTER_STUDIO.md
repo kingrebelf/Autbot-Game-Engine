@@ -133,6 +133,10 @@ These are from a release build on a 4-core machine with no other load. The peopl
 | standard | about 75,000 | about 120,000 | about 48,000 | about 0.7 s (0.6 to 1.2 s inside a running engine) |
 | hero | about 220,000 | about 340,000 | about 135,000 | about 1.8 s |
 
+The table was measured with short hair. Hair cards add most for long hair: a woman with long hair, a t-shirt, a
+coat over a skirt and boots has 109,133 vertices and 163,189 triangles at standard detail (0.9 s inside a running
+engine) and 38,153 vertices and 56,667 triangles at crowd detail (0.36 s).
+
 A cache hit takes about a millisecond. The target was under 200 ms per person: the crowd detail reaches it, and the
 standard and hero details do not yet. Most of the time goes into evaluating the distance field near the surface
 and into simplifying the mesh. The `.glb` is about 5 MB at crowd detail and 16 MB at standard, most of it the
