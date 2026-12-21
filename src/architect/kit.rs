@@ -47,10 +47,10 @@ pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
 pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 
-/// Materials that lie on the ground: the vertex shader pulls them towards the camera a little so they
+/// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.
 pub fn is_decal(m: u32) -> bool {
-    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_GRASS | M_CROP)
+    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_GRASS | M_CROP | M_CURB | crate::roadnet::draw::M_MARK)
 }
 
 // ------------------------------------------------------------------ mesh builder

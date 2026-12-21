@@ -58,10 +58,10 @@ const M_CURB: u32 = 55u;
 const M_GRASS: u32 = 56u;
 const M_CROP: u32 = 57u;
 const M_HEDGE: u32 = 58u;
-const M_MARK: u32 = 63u; // road paint (src/roadnet/draw.rs)
+const M_MARK: u32 = 64u; // road paint (src/roadnet/draw.rs)
 
 fn is_decal(m: u32) -> bool {
-    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP || m == M_MARK;
+    return m == M_ASPHALT || m == M_COBBLE || m == M_DIRT || m == M_PAVING || m == M_GRASS || m == M_CROP || m == M_MARK || m == M_CURB;
 }
 
 // Clear glass (src/vehicle/materials.rs car glass, and kit glass with no room behind it: bus shelters, lantern glass,
@@ -147,19 +147,20 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // model matrix translation is camera-relative (set on the CPU)
     var wp = (e.model * vec4f(v.pos, 1.0)).xyz;
     let m = v.flags & 255u;
-    // ground-hugging surfaces (roads, paving) move a little towards the camera along the view ray: the
-    // picture does not change, but they win the depth test against the terrain under them at any distance
+    // Keep clip.w and the interpolated position intact in the camera pass. Moving the vertices
+    // along their view rays changes perspective interpolation and makes road grain swim.
+    var depth_scale = 1.0;
     if (is_decal(m)) {
         if (P.params.y == 0u) {
-            // the drawn terrain is a level of detail of the true ground: allow 0.25 m plus 0.6 % of the distance
-            let d = length(wp);
-            wp *= 1.0 - min(0.3 / max(d, 1.0) + 0.006, 0.5);
+            // Same reverse-Z depth bias as pulling the surface forward 0.3 m + 0.6% of distance.
+            depth_scale = 1.0 - min(0.3 / max(length(wp), 1.0) + 0.006, 0.5);
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
         }
     }
     var o: VOut;
     o.clip = P.view_proj * vec4f(wp, 1.0);
+    o.clip.z /= depth_scale;
     o.rel = wp;
     // normals go through the cofactor matrix, so non-uniform scale (kit buildings are unit meshes scaled to
     // their size) keeps them right
@@ -1230,7 +1231,7 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base * 0.35, 0.0, max(r, 0.08));
             m.f0 = 0.55;
         }
-        case 63u: {
+        case M_MARK: {
             // road paint: flat, a little rougher than the asphalt's own lines
             m = mt(base, 0.0, 0.6);
         }

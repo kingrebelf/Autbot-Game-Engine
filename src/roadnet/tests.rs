@@ -546,14 +546,25 @@ fn settlement_plan_gives_a_connected_network() {
     }
 }
 
+#[test]
+fn road_paint_uses_site_metres_and_a_dedicated_material() {
+    let spec = draw::MarkSpec { origin: [10.0, 5.0, -8.0], v: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 2.0]], c: vec![1] };
+    let mesh = draw::mark_mesh(&spec);
+    assert_ne!(draw::M_MARK, crate::pbr::M_PBR);
+    assert_eq!(mesh.vertices.len(), 3);
+    for v in mesh.vertices {
+        assert_eq!(v.flags & 255, draw::M_MARK);
+        assert_eq!(v.uv, [v.pos[0] + 10.0, v.pos[2] - 8.0]);
+    }
+}
+
 /// The entity shader carries the road paint material (`M_MARK`): it must still parse and validate, built the
 /// way renderer::module builds it (CPU only, the same naga front end the renderer uses).
 #[test]
 fn entity_shader_with_road_paint_validates() {
     use wgpu::naga;
     let src = include_str!("../../shaders/entity.wgsl");
-    assert!(src.contains("const M_MARK: u32 = 63u;"));
-    assert_eq!(crate::roadnet::draw::M_MARK, 63);
+    assert!(src.contains(&format!("const M_MARK: u32 = {}u;", draw::M_MARK)));
     let full = format!("{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/planet.wgsl"), include_str!("../../shaders/lighting.wgsl"), src);
     let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("entity.wgsl: {}", e.emit_to_string(&full)));
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
