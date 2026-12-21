@@ -83,16 +83,41 @@ impl Bin {
 /// A material by name (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an explicit
 /// sheen of its own colour, dimmed: the renderer's default for a cloth name with no sheen is a bright one meant for
 /// white base colours, which washes dark vertex-coloured fabric out.
-fn material(m: &Mat, skin_rough: f32, mean: [f32; 3]) -> (String, Value) {
+fn material(m: &Mat, skin_rough: f32, mean: [f32; 3], tex: &dyn Fn(&str) -> Option<usize>) -> (String, Value) {
     let pbr = |rough: f32| json!({"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough});
     match m {
-        Mat::Skin => ("skin".into(), json!({"name": "skin", "pbrMetallicRoughness": pbr(skin_rough)})),
-        Mat::Eye => ("eye".into(), json!({"name": "eye", "pbrMetallicRoughness": pbr(0.25)})),
+        Mat::Skin => {
+            let mut v = json!({"name": "skin", "pbrMetallicRoughness": pbr(skin_rough)});
+            if let (Some(a), Some(n), Some(o)) = (tex("skin_albedo"), tex("skin_normal"), tex("skin_orm")) {
+                // (the ORM map holds the roughness itself: the factor is 1)
+                v["pbrMetallicRoughness"] = json!({"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0,
+                    "baseColorTexture": {"index": a}, "metallicRoughnessTexture": {"index": o}});
+                v["normalTexture"] = json!({"index": n, "scale": 1.0});
+                v["occlusionTexture"] = json!({"index": o, "strength": 1.0});
+            }
+            ("skin".into(), v)
+        }
+        Mat::Eye => {
+            let mut v = json!({"name": "eye", "pbrMetallicRoughness": pbr(0.25)});
+            if let Some(a) = tex("eye_albedo") {
+                v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": a});
+            }
+            ("eye".into(), v)
+        }
+        Mat::Lash => {
+            let mut v = json!({"name": "eyelash", "pbrMetallicRoughness": pbr(0.6)});
+            if let Some(a) = tex("lash_strands") {
+                v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": a});
+                v["alphaMode"] = json!("MASK");
+                v["alphaCutoff"] = json!(0.4);
+                v["doubleSided"] = json!(true);
+            }
+            ("eyelash".into(), v)
+        }
         Mat::Cornea => ("cornea".into(), json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 0.08], "metallicFactor": 0.0, "roughnessFactor": 0.03}})),
         Mat::Teeth => ("teeth".into(), json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.35)})),
         Mat::Hair => ("hair".into(), json!({"name": "hair", "pbrMetallicRoughness": pbr(0.5)})),
         Mat::Brow => ("eyebrow".into(), json!({"name": "eyebrow", "pbrMetallicRoughness": pbr(0.6)})),
-        Mat::Lash => ("eyelash".into(), json!({"name": "eyelash", "pbrMetallicRoughness": pbr(0.6)})),
         Mat::Beard => ("beard".into(), json!({"name": "beard", "pbrMetallicRoughness": pbr(0.6)})),
         Mat::Cloth(k) => {
             let n = format!("cloth_{k}");
@@ -135,13 +160,27 @@ pub fn write(c: &Character) -> Vec<u8> {
         let view = bin.view(bytemuck::cast_slice(&ibm), None);
         bin.acc(json!({"bufferView": view, "componentType": 5126, "count": nb, "type": "MAT4"}))
     };
+    // ---- images and textures (baked maps, bake.rs)
+    let mut images: Vec<Value> = vec![];
+    for im in &c.images {
+        let view = bin.view(&im.bytes, None);
+        images.push(json!({"name": im.name, "bufferView": view, "mimeType": im.mime}));
+    }
+    let textures: Vec<Value> = (0..images.len()).map(|i| json!({"source": i, "sampler": 0})).collect();
+    let tex = |name: &str| c.images.iter().position(|i| i.name == name);
+    let textured = |m: &Mat| match m {
+        Mat::Skin => tex("skin_albedo").is_some(),
+        Mat::Eye => tex("eye_albedo").is_some(),
+        Mat::Lash => tex("lash_strands").is_some(),
+        _ => false,
+    };
     // ---- materials
     let mut mats: Vec<Value> = vec![];
     let mut mat_names: Vec<String> = vec![];
     let mut mat_of = |p: &super::Piece| -> usize {
         let n = p.col.len().max(1) as f32;
         let mean = p.col.iter().fold([0.0f32; 3], |a, c| [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]);
-        let (n, v) = material(&p.mat, c.profile.skin_roughness * 0.5 + 0.3, mean);
+        let (n, v) = material(&p.mat, c.profile.skin_roughness * 0.5 + 0.3, mean, &tex);
         if let Some(i) = mat_names.iter().position(|x| *x == n) {
             return i;
         }
@@ -173,7 +212,6 @@ pub fn write(c: &Character) -> Vec<u8> {
             let idx: Vec<u32> = p.tris.iter().flatten().copied().collect();
             let a_pos = bin.floats(&pos, n, "VEC3", true);
             let a_nrm = bin.floats(&nrm, n, "VEC3", false);
-            let a_col = bin.floats(&col, n, "VEC4", false);
             let a_uv = bin.floats(&uv, n, "VEC2", false);
             let a_j = {
                 let view = bin.view(bytemuck::cast_slice(&joints), Some(34962));
@@ -184,7 +222,13 @@ pub fn write(c: &Character) -> Vec<u8> {
                 let view = bin.view(bytemuck::cast_slice(&idx), Some(34963));
                 bin.acc(json!({"bufferView": view, "componentType": 5125, "count": idx.len(), "type": "SCALAR"}))
             };
-            let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "COLOR_0": a_col, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_of(p)});
+            let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_of(p)});
+            // (a textured piece's colour is its texture: glTF multiplies COLOR_0 into it, so it is left out; loaders
+            // sample the texture at the vertices for their stand-in)
+            if !textured(&p.mat) {
+                let a_col = bin.floats(&col, n, "VEC4", false);
+                prim["attributes"]["COLOR_0"] = json!(a_col);
+            }
             if with_morphs {
                 let mut targets = vec![];
                 for m in &c.morphs {
@@ -246,6 +290,9 @@ pub fn write(c: &Character) -> Vec<u8> {
         "skins": [{"joints": (0..nb).collect::<Vec<_>>(), "inverseBindMatrices": ibm_acc, "skeleton": 0}],
         "meshes": meshes,
         "materials": mats,
+        "images": images,
+        "textures": textures,
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
         "animations": anims,
         "accessors": bin.accessors,
         "bufferViews": bin.views,

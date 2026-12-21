@@ -27,7 +27,7 @@ set_population {mesh: "generated"}
 
 | Tool | What it does |
 | --- | --- |
-| `create_character {profile? , preset?, seed?, name?, describe?, detail?, out?, spawn?}` | Makes the person, or finds them in the cache. Returns `name`, `model` (`character:<name>`), the `.glb` `path`, `hash`, the resolved `profile`, `stats` (vertices, triangles, milliseconds) and with `spawn` the `entity`. |
+| `create_character {profile? , preset?, seed?, name?, describe?, detail?, out?, spawn?}` | Makes the person, or finds them in the cache. Returns `name`, `model` (`character:<name>`), the `.glb` `path`, `hash`, the resolved `profile`, `stats` (vertices, triangles, milliseconds, texture sizes and kilobytes, UV islands, and `ms_steps` per stage) and with `spawn` the `entity`. |
 | `character_presets` | The presets with their profiles, and every choice a profile can make: sliders, hair styles, garments, patterns, tones, colours, blend shape names. |
 | `edit_character {id or name, changes}` | Merges `changes` into the profile and makes the person again. An entity gets the new body in place and keeps its clip. A named character is changed in the registry, and the player too if the player wears it. |
 | `character_profile {id or name}` | The profile as it was given, and every value resolved. |
@@ -108,35 +108,60 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Part | How it is made |
 | --- | --- |
 | Body | A signed distance field of about 200 blended shapes: an elliptical torso loft, round cones for the limbs, ellipsoids for the muscles and fat, a palm and jointed fingers and thumbs, feet, and a sculpted head. It is meshed by surface nets on a graded grid (fine at the face and hands), pulled onto the surface and simplified (meshoptimizer), with the face kept at full density. The result is one closed skin. |
-| Face | Carved eye sockets with eyelids around separate eyeballs, a nose with nostrils, lips, a mouth slit with a cavity, ears with a concha. |
-| Eyes | A sclera and iris sphere with a pupil, a limbal ring and iris fibres, under a transparent cornea with a bulge (material `cornea`, alpha blended). They are skinned to the bones `eye_l` and `eye_r`. |
+| Face | Carved eye sockets with eyelids around separate eyeballs (the lids close fully), a nose with nostrils, lips with a raised vermilion border, a philtrum, nasolabial folds and an upper-lid crease, cheekbones and a jaw by the sliders, a mouth slit with a cavity, ears with a concha, a helix rim and an antihelix. The neck has the two sternocleidomastoid tendons (stronger on lean and older people) and an Adam's apple on men. |
+| Eyes | A sclera ball with a flat, slightly dished iris disc set behind a transparent cornea with a bulge (material `cornea`, alpha blended), so the iris sits back in the eye as it does in life. The eye has its own texture (`eye_albedo`): a sclera with fine veins that is pinker at the corners, iris fibres, crypts and a collarette in the iris colour, a dark limbal ring and a pupil. The skin texture adds the pink caruncle in the inner corner and a wet, glossy lid margin (the tear line). Lashes are alpha-cut cards with a strand texture (`lash_strands`). They are skinned to the bones `eye_l` and `eye_r`. |
 | Mouth | 14 upper and 14 lower teeth on an arch, gums and a tongue. The lower teeth and the tongue move with `jaw_open` and the visemes. |
-| Skin colour | Melanin and haemoglobin give the albedo. Fine mottling, redder lips, cheeks, nose and ears, darker skin under the eyes, wrinkle lines with weathering, freckles, age spots, knuckles and nails are painted in the vertex colours. The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
+| Skin colour | Melanin, haemoglobin and carotene give the albedo. Fine mottling, redder lips, cheeks, nose and ears, darker skin under the eyes, freckles, age spots, knuckles and nails are painted per vertex and then baked into the skin's textures (below). The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
+| Skin textures | Each person gets their own baked maps, written into the `.glb` as JPEG images: `skin_albedo`, `skin_normal` (pores, grain, wrinkles and folds) and `skin_orm` (occlusion from the mesh's creases, pores and grooves in R, roughness in G: an oily T-zone, drier cheeks, wet lips and lid margins). The skin is unwrapped into one atlas with the most texels on the face: a front chart for the face, box charts for the rest of the head, and charts per limb for the body, packed tightly and padded so mip maps do not bleed. Sizes: crowd 512, standard 2048, hero 4096 (eyes 256, 512, 1024). They are cached with the mesh. |
+| Wrinkles | Forehead lines, frown lines, crow's feet, lines under the eyes, the lid crease, nasolabial folds, lip lines and neck rings, as height in the normal map. They deepen with age (from about 22 to 80) and with `weathering`. |
 | Hair, brows, beards | Shells offset from the skin with a hairline, sideburns and a nape. Bob and long hair add curtains, and the ponytail adds a tail. The materials are named `hair`, `eyebrow`, `eyelash` and `beard`, so the renderer's hair shading applies. Lashes are cards. |
 | Clothes | Offset shells of the covered skin, in layer order (shirt, then trousers or a dress, then t-shirt, shoes, jacket, hat). Each layer stays outside the one beneath, and hems fold back onto that layer in the cloth's own colour, facing out of the opening. Necklines: a crew ring (t-shirt), a V that closes to a point (a shirt's short collar opening, a jacket's front to the breastbone), a scoop (a dress's bodice). The skin under clothes is removed; every garment edge lies over skin or a garment beneath. Materials are `cloth_<kind>` (sheen) or `leather_<kind>`. |
 | Skeleton | 59 bones in Unreal and Quaternius naming: root, pelvis, spine_01..03, neck_01, head, clavicle, upperarm, upperarm_twist_01, lowerarm, lowerarm_twist_01, hand, finger chains (thumb, index, middle, ring, pinky, three each), thigh, calf, foot and ball on each side, plus eye_l and eye_r. |
 | Weights | Every vertex has at most four influences that sum to 1. Blends across the joints are smooth, with finger chains, a soft torso and limb blend, and Laplacian smoothing. The twist bones take part of the forearm's and the upper arm's roll. Each one has `extras.twist {driver, axis, fraction}` in the file, which the engine applies to any model with such extras. So a turned wrist twists along the forearm instead of pinching at the wrist (no candy-wrapper). |
-| Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. |
+| Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. Expression lines come with the shapes: `brow_up` creases the forehead, `frown` and `brow_down` the space between the brows, `smile` and `cheek_raise` bring crow's feet and deepen the nasolabial folds, `sneer` wrinkles the nose. They are baked into the shapes' normal deltas, so they cost nothing at run time and fade in with the weight. |
 | Clips | `idle` (8 s, breathing and weight shifts), `walk` (about 1.1 s a cycle) and `run`, made for the body's own proportions and posture. |
 
 ![Face blend shapes: neutral, smile + cheek_raise, aa + brow_up + eyes_wide](images/charstudio_face.jpg)
 
 ![Kenji (orange cap) walks with the Xbot test model's walk retargeted through animation_source; Amara (red top) walks with her own generated clip](images/charstudio_walk.jpg)
 
+## Close up
+
+Ruth (hero detail) at about a metre, lit by a lamp, before and after the textures: the skin has pores, forehead and
+under-eye lines, a lid crease and nasolabial folds from the normal map, and the eyes an iris with fibres behind the
+cornea, a veined sclera and lashes. Three pairs, each before then after: front and three-quarter under a lamp, and
+under the canopy in the morning, where the old eyes sat in round dark hollows.
+
+![Ruth close up: before (left), with baked skin and eye textures (right)](images/charstudio_face_textures.jpg)
+
+How the maps are made (`src/charstudio/human/uv.rs`, `bake.rs`): the skin is cut into charts (a front projection
+for the face, six box projections for the rest of the head, and per-limb box charts for the body), smoothed, grown
+into islands with an exact triangle-overlap test, turned to their smallest bounding box and packed into a skyline
+with the scale found by bisection. The face gets about seven times the body's texel density. Seams duplicate
+vertices, and the blend shapes follow. Each texel is rasterised in parallel bands: the vertex colour, then pores
+(3D noise at 0.4 to 0.9 mm, denser on the nose and cheeks), grain and mottling, thread veins, the analytic wrinkles
+in head space, occlusion from the mesh's concavity and roughness by region. Normals come from the height of
+neighbouring texels of the same island. Islands are padded, unused texels are filled with the average of the
+nearest skin (push-pull) so far mip levels stay skin coloured, and the maps are encoded as JPEG. The renderer
+compresses them to BC7 and BC5 and streams them like any glTF texture.
+
 ## Numbers
 
-These are from a release build on a 4-core machine with no other load. The people are dressed adults.
+These are from a release build on a 4-core machine (lavapipe, no GPU), with other work running at the same time.
+Ruth, dressed:
 
-| Detail | Vertices (all pieces) | Triangles | Body skin vertices | Generation |
-| --- | --- | --- | --- | --- |
-| crowd | about 24,000 | about 39,000 | about 13,000 | about 0.2 s |
-| standard | about 75,000 | about 120,000 | about 48,000 | about 0.7 s (0.6 to 1.2 s inside a running engine) |
-| hero | about 220,000 | about 340,000 | about 135,000 | about 1.8 s |
+| Detail | Vertices (all pieces) | Skin texture | Eye texture | Generation | `.glb` | Textures in the file | On the GPU (BC7/BC5, mips) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| crowd | about 26,000 | 512 | 256 | about 0.34 s | about 5.3 MB | about 0.2 MB | about 1 MB |
+| standard | about 75,000 | 2048 | 512 | about 1.45 s | about 16 MB | about 2.6 MB | about 17 MB |
+| hero | about 191,000 | 4096 | 1024 | about 3.9 s | about 39 MB | about 9.4 MB | about 68 MB |
 
-A cache hit takes about a millisecond. The target was under 200 ms per person: the crowd detail reaches it, and the
-standard and hero details do not yet. Most of the time goes into evaluating the distance field near the surface
-and into simplifying the mesh. The `.glb` is about 5 MB at crowd detail and 16 MB at standard, most of it the
-blend shape deltas.
+Where the standard detail's time goes (`stats.ms_steps` in `create_character`'s answer): mesh 370 ms, simplify 165, weights 80, clothes 120, face and blend shapes 55, UV layout 120, skin bake 515 (about 110 of it JPEG encoding), eyes 15.
+A cache hit takes about a millisecond. The target was under 200 ms per person: the crowd detail is close to it, and the
+standard and hero details are not. The mesh (distance field near the surface), the simplifier and the texture bake
+are the big parts; the bake is parallel over bands of rows. Generation runs on its own thread pool (`charstudio`),
+never on rayon's global pool, which the frame uses. Population uses the crowd detail and a pre-made pool, so play
+does not stall on it.
 
 ## Tests
 
@@ -152,6 +177,11 @@ blend shape deltas.
 - A V-neck narrows as it goes down and is closed below its point; no garment edge lies over a hole in the skin; rolled hems are not darker than their cloth.
 - Skin stays skin-coloured (hue 5 to 42 degrees) for every tone under a woodland's light as the GI probes compute it, at the same brightness as before; the old probe light reproduces the green cast.
 - Height, weight, leg length, age and sex move the body the way they say.
+- The skin's UVs lie in [0, 1]; no two face triangles share a texel, and at most 0.1% of all texels overlap; the atlas is at least 45% filled; the face gets more than three times the mean texel density.
+- Textures have their sizes per detail (crowd 512, standard 2048, hero 4096; eyes 256, 512, 1024), and the same seed gives byte-identical images.
+- Wrinkles deepen with age: the deepest groove over the forehead, eyes and cheeks grows from 22 to 45 to 78 years, and is more than twice as deep at 78 as at 22.
+- The eyes have their parts (sclera, iris disc behind the cornea, pupil, cornea, lash cards with UVs), and the lids close fully with `blink`.
+- Expression shapes bring their lines: `brow_up` bends the forehead's normals into lines, and `brow_up`, `smile` and `frown` carry normal deltas on the skin.
 - The same seed gives byte-identical files.
 - Bad profiles give helpful errors.
 
@@ -169,16 +199,14 @@ lower row is her neckline, where the dark outline and the navy band of the dress
 
 ## Limits and what comes next
 
-- **Look:** the people read as people at street distance and in a line-up. Close up, faces are smooth and
-  clay-like: there are no pores, normal maps or wrinkle maps, skin detail is vertex colour only, and hair is a shell
-  rather than strands. They are not photoreal yet.
+- **Look:** close up the skin now has pores, wrinkles, oily and dry areas and its own occlusion, and the eyes have a
+  real iris behind a cornea. It is still not photoreal: the face's shapes are simple (cheeks and jaw are smooth
+  blends, the lids are a thin shell), the eyes sit a little wide and round, and there is no wetness or
+  translucency at the lid edge beyond roughness. Hair is a shell.
 - **No cloth simulation:** clothes are skinned shells that move with the body, and skirts and long hair are rigid
   with their bones. Next: a cloth solver on the shells (the engine's soft-body solver is a starting point).
 - **No strand hair:** next are hair cards or strands grown from the shells, with the renderer's hair shading.
-- **No wrinkle maps or dynamic detail:** next are expression wrinkle maps driven by the blend shapes, and sweat,
-  dirt, blood and injury layers.
-- **No textures:** everything is vertex colour. Baked albedo, normal and roughness maps would let the crowd detail
-  look like the hero detail.
-- **Speed:** the standard detail takes about 0.7 s (the target was 0.2 s). Population uses the crowd detail and a
-  pre-made pool, so play does not stall on it.
+- **No dynamic detail:** expression lines are baked into the blend shapes' normals; there is no sweat, dirt, blood or
+  injury layer yet.
+- **Speed:** see Numbers; the standard detail is well above the 0.2 s target.
 - `edit_character` on a named character does not change entities already spawned from it. Pass their `id`.

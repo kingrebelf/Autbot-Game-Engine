@@ -5,6 +5,7 @@
 //! (mesher.rs) -> skin weights (rig.rs) -> eyes, teeth, lashes, brows, blend shapes (face.rs) -> skin colour
 //! (tone.rs) -> hair and clothes (dress.rs) -> clips (clips.rs). glb.rs writes the result as a glTF binary.
 
+pub mod bake;
 pub mod body;
 pub mod clips;
 pub mod dress;
@@ -15,6 +16,7 @@ pub mod profile;
 pub mod rig;
 pub mod sdf;
 pub mod tone;
+pub mod uv;
 
 use glam::Vec3;
 use rig::W;
@@ -86,6 +88,8 @@ pub struct Character {
     pub pieces: Vec<Piece>,
     pub morphs: Vec<Morph>,
     pub clips: Vec<clips::Clip>,
+    /// baked textures (bake.rs): skin albedo, normal and ORM; the eyes; the lashes
+    pub images: Vec<bake::Image>,
     pub stats: Stats,
 }
 
@@ -100,10 +104,20 @@ pub struct Stats {
     /// edges of the closed skin (before covered parts are hidden) used by other than two triangles
     pub open_edges: usize,
     pub skin_edges: usize,
+    /// time spent laying out the uvs and baking the textures, and the atlas sides
+    pub ms_textures: f32,
+    pub texture_size: u32,
+    pub eye_texture_size: u32,
+    /// bytes of the encoded images
+    pub texture_bytes: usize,
+    /// islands in the skin's uv layout
+    pub uv_islands: usize,
+    /// milliseconds per step
+    pub stages: Vec<(&'static str, f32)>,
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-6";
+pub const GENERATOR_VERSION: &str = "charstudio-8";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
@@ -200,13 +214,29 @@ pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
     n.into_iter().map(|v| v.normalize_or(Vec3::Y)).collect()
 }
 
-/// Make a character from a resolved profile.
+/// The generator's own worker threads. Generation is waited for (a tool call, the resident pool), so it does
+/// not share rayon's global pool, where a waiting thread would pick up unrelated jobs (engine.rs `frame_pool`).
+pub fn pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("charstudio {i}")).build().expect("charstudio thread pool")
+    })
+}
+
+/// Make a character from a resolved profile (on the generator's pool).
 pub fn generate(r: &profile::Resolved) -> Character {
+    pool().install(|| generate_here(r))
+}
+
+fn generate_here(r: &profile::Resolved) -> Character {
     let t0 = std::time::Instant::now();
     let body = body::build(r);
     let g = grid(&body, &r.detail);
     let raw = mesher::mesh(&body, &g);
     let ms_mesh = t0.elapsed().as_secs_f32() * 1000.0;
+    let mut stages: Vec<(&'static str, f32)> = vec![("mesh", ms_mesh)];
+    let mut lap = std::time::Instant::now();
     // keep the eyelids and the lips as fine as they were meshed
     let m = &body.marks;
     let lock: Vec<bool> = raw
@@ -215,7 +245,8 @@ pub fn generate(r: &profile::Resolved) -> Character {
         .map(|p| {
             let q = m.head.local(*p);
             // the front of the face keeps its full density (brows, lids, lips, nose)
-            q.z > -0.12 && q.y > -0.62 && q.y < 0.32 && q.x.abs() < 0.3
+            // (and the ears, whose rims and folds a coarser mesh loses)
+            (q.z > -0.12 && q.y > -0.62 && q.y < 0.32 && q.x.abs() < 0.3) || (q.x.abs() > 0.28 && q.x.abs() < 0.45 && (q.y + 0.05).abs() < 0.2 && (q.z + 0.29).abs() < 0.14)
         })
         .collect();
     let (target, err) = match r.detail.as_str() {
@@ -225,12 +256,16 @@ pub fn generate(r: &profile::Resolved) -> Character {
     };
     let s = mesher::simplify(&raw, target, err * m.height / 1.75, &lock);
     let (open, edges) = open_edges(&s.tris);
+    stages.push(("simplify", lap.elapsed().as_secs_f32() * 1000.0));
+    lap = std::time::Instant::now();
     // skin weights and where each vertex is
     let wr = rig::weights(&body, &s.pos);
     let mut w: Vec<rig::W> = wr.iter().map(|x| x.0).collect();
     let region: Vec<rig::Region> = wr.iter().map(|x| x.1).collect();
     rig::smooth(&mut w, &s.tris, 3, 0.5);
     let w: Vec<rig::W> = w.iter().map(|x| x.limited()).collect();
+    stages.push(("weights", lap.elapsed().as_secs_f32() * 1000.0));
+    lap = std::time::Instant::now();
     let col = tone::skin_colors(r, &body, &s.pos, &s.nrm);
     let mut pieces = vec![];
     let (dressed, layers) = {
@@ -250,6 +285,8 @@ pub fn generate(r: &profile::Resolved) -> Character {
         }
         h
     };
+    stages.push(("dress", lap.elapsed().as_secs_f32() * 1000.0));
+    lap = std::time::Instant::now();
     let mut skin = Piece::new("skin", Mat::Skin);
     skin.pos = s.pos.clone();
     skin.nrm = s.nrm.clone();
@@ -261,6 +298,7 @@ pub fn generate(r: &profile::Resolved) -> Character {
     skin.morph = true;
     pieces.push(skin);
     let (eyes, cornea) = face::eyes(&body, r.eye_color, r.age);
+    let ao = bake::concavity(&s.pos, &s.nrm, &s.tris);
     let mut teeth = face::mouth(&body, r.age);
     teeth.morph = true;
     let mut lashes = face::lashes(&body, r.hair_color);
@@ -295,7 +333,7 @@ pub fn generate(r: &profile::Resolved) -> Character {
                         let mut out = vec![];
                         for i in 0..p.pos.len() {
                             let (dp, dn) = if p.name == "skin" {
-                                (skin_d[i], if touched[i] { n1[i] - n0[i] } else { Vec3::ZERO })
+                                (skin_d[i], if touched[i] { n1[i] - n0[i] + face::expression_normal(&body, name, s.pos[i], n1[i]) } else { Vec3::ZERO })
                             } else if let Some(&src) = p.source.get(i).filter(|v| **v != u32::MAX) {
                                 (skin_d[src as usize], Vec3::ZERO)
                             } else {
@@ -313,11 +351,60 @@ pub fn generate(r: &profile::Resolved) -> Character {
             })
             .collect()
     };
+    // ---- the skin's uv layout and baked textures; eyes and lashes
+    stages.push(("face and morphs", lap.elapsed().as_secs_f32() * 1000.0));
+    lap = std::time::Instant::now();
+    let t_tex = std::time::Instant::now();
+    let (skin_size, eye_size) = bake::sizes(&r.detail);
+    let mut images = vec![];
+    {
+        let groups: Vec<u8> = region.iter().map(|x| x.group).collect();
+        let un = uv::unwrap(&s.pos, &pieces[0].tris, &groups, &body.marks.head, skin_size);
+        let islands = un.islands.len();
+        stages.push(("uv layout", lap.elapsed().as_secs_f32() * 1000.0));
+        lap = std::time::Instant::now();
+        let old = &pieces[0];
+        let mut sk = Piece::new("skin", Mat::Skin);
+        sk.pos = un.remap.iter().map(|&v| old.pos[v as usize]).collect();
+        sk.nrm = un.remap.iter().map(|&v| old.nrm[v as usize]).collect();
+        sk.col = un.remap.iter().map(|&v| old.col[v as usize]).collect();
+        sk.weights = un.remap.iter().map(|&v| old.weights[v as usize]).collect();
+        sk.surf = un.remap.iter().map(|&v| old.surf[v as usize]).collect();
+        sk.uv = un.uv.clone();
+        sk.tris = un.tris.clone();
+        sk.morph = true;
+        let ao_n: Vec<f32> = un.remap.iter().map(|&v| ao[v as usize]).collect();
+        // the blend shapes follow the split vertices
+        let mut news: Vec<Vec<u32>> = vec![vec![]; old.pos.len()];
+        for (n, &v) in un.remap.iter().enumerate() {
+            news[v as usize].push(n as u32);
+        }
+        let mut morphs = morphs;
+        for mo in morphs.iter_mut() {
+            let mut d: Vec<(u32, Vec3, Vec3)> = mo.deltas[0].iter().flat_map(|&(i, dp, dn)| news[i as usize].iter().map(move |&n| (n, dp, dn))).collect();
+            d.sort_by_key(|x| x.0);
+            mo.deltas[0] = d;
+        }
+        images.extend(bake::bake_skin(r, &body, &bake::SkinIn { pos: &sk.pos, col: &sk.col, ao: &ao_n }, &un));
+        pieces[0] = sk;
+        stages.push(("bake skin", lap.elapsed().as_secs_f32() * 1000.0));
+        lap = std::time::Instant::now();
+        images.push(bake::bake_eye(r.eye_color, r.age, r.seed as u32, eye_size));
+        images.push(bake::bake_lashes(r.hair_color, r.seed as u32));
+        stages.push(("bake eyes", lap.elapsed().as_secs_f32() * 1000.0));
+        return finish(r, body, pieces, morphs, images, t0, t_tex, ms_mesh, raw.pos.len(), s.pos.len(), open, edges, skin_size, eye_size, islands, stages);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(r: &profile::Resolved, body: body::Body, pieces: Vec<Piece>, morphs: Vec<Morph>, images: Vec<bake::Image>, t0: std::time::Instant, t_tex: std::time::Instant, ms_mesh: f32, raw: usize, body_vertices: usize, open: usize, edges: usize, skin_size: u32, eye_size: u32, uv_islands: usize, stages: Vec<(&'static str, f32)>) -> Character {
+    let ms_textures = t_tex.elapsed().as_secs_f32() * 1000.0;
     let clips = clips::make(&body, r.posture, r.age);
     let vertices = pieces.iter().map(|p| p.pos.len()).sum();
     let triangles = pieces.iter().map(|p| p.tris.len()).sum();
-    let stats = Stats { ms_total: t0.elapsed().as_secs_f32() * 1000.0, ms_mesh, raw_vertices: raw.pos.len(), body_vertices: s.pos.len(), vertices, triangles, open_edges: open, skin_edges: edges };
-    Character { profile: r.clone(), body, pieces, morphs, clips, stats }
+    let texture_bytes = images.iter().map(|i| i.bytes.len()).sum();
+    let stats = Stats { ms_total: t0.elapsed().as_secs_f32() * 1000.0, ms_mesh, raw_vertices: raw, body_vertices, vertices, triangles, open_edges: open, skin_edges: edges, ms_textures, texture_size: skin_size, eye_texture_size: eye_size, texture_bytes, uv_islands, stages };
+    Character { profile: r.clone(), body, pieces, morphs, clips, images, stats }
 }
 
 /// Distance from a point to the body (tests and clothing checks).
