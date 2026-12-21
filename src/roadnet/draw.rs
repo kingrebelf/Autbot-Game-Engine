@@ -292,7 +292,10 @@ impl RoadNetwork {
                 let (q, t) = geom::at(&kerb.points, kerb.length);
                 let side = if lh { -right(t) } else { right(t) };
                 let p = self.road(leg.road).unwrap().profile.clone();
-                let out = kerb.width * 0.5 + p.shoulder_w + p.parking_w[0].max(p.parking_w[1]) + 0.8;
+                // on the sidewalk, 0.6 m behind the kerb face (where poles stand clear of wing mirrors), or out on
+                // the verge where there is no sidewalk
+                let behind = if p.sidewalk_w > 0.3 { (p.sidewalk_w * 0.4).clamp(0.4, 0.6) } else { 1.2 };
+                let out = kerb.width * 0.5 + p.shoulder_w + p.parking_w[0].max(p.parking_w[1]) + behind;
                 let pos = q + v3(side) * out;
                 v.push((j.id, k, pos, -t, conns));
             }
