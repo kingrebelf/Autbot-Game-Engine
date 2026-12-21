@@ -392,7 +392,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
         images.push(bake::bake_eye(r.eye_color, r.age, r.seed as u32, eye_size));
         images.push(bake::bake_lashes(r.hair_color, r.seed as u32));
         stages.push(("bake eyes", lap.elapsed().as_secs_f32() * 1000.0));
-        return finish(r, body, pieces, morphs, images, t0, t_tex, ms_mesh, raw.pos.len(), s.pos.len(), open, edges, skin_size, eye_size, islands, stages);
+        finish(r, body, pieces, morphs, images, t0, t_tex, ms_mesh, raw.pos.len(), s.pos.len(), open, edges, skin_size, eye_size, islands, stages)
     }
 }
 
