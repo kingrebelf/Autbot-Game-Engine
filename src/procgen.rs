@@ -2042,7 +2042,7 @@ pub fn tangent_basis(up: Vec3) -> (Vec3, Vec3) {
 
 pub use crate::stamp_grid::Stamps;
 
-/// A terrain edit resolved onto a body: a circle on the surface.
+/// A terrain edit resolved onto a body: a circle or road segment on the surface.
 /// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only.
 #[derive(Clone, Copy, Debug)]
 pub struct Stamp {
@@ -2064,15 +2064,19 @@ pub struct GpuStamp {
 }
 
 impl Stamp {
-    /// Distance to the finite segment and interpolated crown height.
-    fn sample(&self, p: WPos) -> (f32, f32) {
+    /// Distance, interpolated height and longitudinal weight. Limit the end
+    /// blend so banks of wide roads cannot dam streams under bridges.
+    fn sample(&self, p: WPos) -> (f32, f32, f32) {
         let delta = p.delta(self.center);
         if let Some([x, y, z, rise]) = self.road {
             let axis = Vec3::new(x, y, z);
-            let t = (delta.dot(axis) / axis.length_squared().max(1e-6)).clamp(0.0, 1.0);
-            ((delta - axis * t).length(), self.height + t * rise)
+            let len2 = axis.length_squared().max(1e-6);
+            let u = delta.dot(axis) / len2;
+            let t = u.clamp(0.0, 1.0);
+            let over = (u-t).abs() * len2.sqrt();
+            ((delta - axis * t).length(), self.height + t * rise, 1.0 - smoothstep(2.0, 6.0, over))
         } else {
-            (delta.length(), self.height)
+            (delta.length(), self.height, 1.0)
         }
     }
 }
@@ -2086,8 +2090,8 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
     let mut best = f32::INFINITY;
     let (mut bed, mut weight) = (0.0, 0.0f32);
     for st in stamps.near(p) {
-        let (d, height) = st.sample(p);
-        let t = 1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d);
+        let (d, height, end) = st.sample(p);
+        let t = end * (1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d));
         if t <= 0.0 {
             continue;
         }

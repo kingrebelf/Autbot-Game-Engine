@@ -698,6 +698,9 @@ struct ParRep { n: u32 };
                 }
             }
         }
+        // The far bank must stop before the stream under a bridge.
+        let beyond = start.add(Vec3::X * 22.0);
+        assert_eq!(apply_stamps(beyond, 42.0, &st), 42.0);
         let gpu = GpuEdits::build(&[(0, &st)]);
         if let Some((out, _)) = gpu_eval(&gpu.words(), &pts, 1) {
             for ((_, p, h), v) in pts.into_iter().zip(out) {

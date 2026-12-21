@@ -1922,14 +1922,17 @@ fn terrain_height(b: u32, p: WPos, up: vec3f) -> f32 {
 // Twin of procgen::apply_stamps.
 // The optional fourth word lives after the ordinary edit records. Match
 // procgen::Stamp::sample in body-fixed metres, including on large planets.
-fn edit_sample(st: StampGpu, p: WPos) -> vec2f {
+fn edit_sample(st: StampGpu, p: WPos) -> vec3f {
     let delta = vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz);
     if (st.p.w > 0.0) {
         let road = bitcast<vec4f>(stamp_buf[stamp_buf[2].y + u32(st.p.w) - 1u]);
-        let t = clamp(dot(delta, road.xyz) / max(dot(road.xyz, road.xyz), 1e-6), 0.0, 1.0);
-        return vec2f(length(delta - road.xyz * t), st.p.x + t * road.w);
+        let len2 = max(dot(road.xyz, road.xyz), 1e-6);
+        let u = dot(delta, road.xyz) / len2;
+        let t = clamp(u, 0.0, 1.0);
+        let over = abs(u - t) * sqrt(len2);
+        return vec3f(length(delta - road.xyz * t), st.p.x + t * road.w, 1.0 - smoothstep(2.0, 6.0, over));
     }
-    return vec2f(length(delta), st.p.x);
+    return vec3f(length(delta), st.p.x, 1.0);
 }
 
 fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
@@ -1945,7 +1948,7 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
         if (st.ci.w != i32(b)) { continue; }
         let bed_sample = edit_sample(st, p);
         let d = bed_sample.x;
-        let t = 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d);
+        let t = bed_sample.z * (1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d));
         if (t <= 0.0) { continue; }
         if (st.p.w > 0.0) {
             let score = d / st.cf.w;

@@ -239,7 +239,7 @@ fn clear_and_flatten_stamps_remove_vegetation() {
     let before = generate_tile(key, depth, cells, &body, crate::procgen::Stamps::none());
     let geo = crate::forest::tile_geo(key.face as usize, depth, key.x, key.y, body.radius);
     let centre = geo.origin.normalize() * body.radius;
-    let clear = PStamp { center: WPos::from_d(centre), radius: 400.0, height: 0.0, kind: 2.0, falloff: 0.0 };
+    let clear = PStamp { road: None, center: WPos::from_d(centre), radius: 400.0, height: 0.0, kind: 2.0, falloff: 0.0 };
     assert!(generate_tile(key, depth, cells, &body, &crate::procgen::Stamps::new(vec![clear])).is_empty());
     let small = PStamp { radius: 10.0, ..clear };
     let after = generate_tile(key, depth, cells, &body, &crate::procgen::Stamps::new(vec![small]));
