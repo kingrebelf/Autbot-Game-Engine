@@ -11,6 +11,7 @@ pub mod human;
 mod tests;
 
 use crate::engine::Engine;
+use crate::scene::Entity;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -78,6 +79,20 @@ pub fn cache_path(r: &human::profile::Resolved) -> String {
 
 /// Resolve a profile and make sure its `.glb` exists (made now, or found in the cache). `out` also copies it there.
 pub fn make(input: &Value, out: Option<&str>) -> Result<Made, String> {
+    let made = build(input, out)?;
+    register(&made);
+    Ok(made)
+}
+
+fn register(made: &Made) {
+    registry().lock().unwrap().insert(made.name.clone(), (made.input.clone(), made.path.clone()));
+}
+
+fn key(name: &str) -> String {
+    name.trim().to_lowercase().replace(' ', "_")
+}
+
+fn build(input: &Value, out: Option<&str>) -> Result<Made, String> {
     let t0 = std::time::Instant::now();
     let r = human::profile::resolve(input)?;
     let path = cache_path(&r);
@@ -99,8 +114,7 @@ pub fn make(input: &Value, out: Option<&str>) -> Result<Made, String> {
         }
         std::fs::copy(&path, o).map_err(|e| format!("cannot write {o}: {e}"))?;
     }
-    let name = if r.name.is_empty() { format!("character_{}", r.seed) } else { r.name.to_lowercase().replace(' ', "_") };
-    registry().lock().unwrap().insert(name.clone(), (input.clone(), path.clone()));
+    let name = if r.name.is_empty() { format!("character_{}", r.seed) } else { key(&r.name) };
     Ok(Made { name, path, hash: r.hash(), input: input.clone(), resolved: r.to_json(), stats, ms: t0.elapsed().as_secs_f32() * 1000.0 })
 }
 
@@ -108,7 +122,7 @@ pub fn make(input: &Value, out: Option<&str>) -> Result<Made, String> {
 /// Anything else is returned as it is.
 pub fn model_path(m: &str) -> Result<String, String> {
     let Some(name) = m.strip_prefix("character:") else { return Ok(m.to_string()) };
-    let key = name.trim().to_lowercase();
+    let key = key(name);
     if let Some((_, path)) = registry().lock().unwrap().get(&key)
         && std::path::Path::new(path).exists()
     {
@@ -222,9 +236,15 @@ fn find(e: &mut Engine, p: &Value) -> Result<(Option<u64>, String, Value), Strin
         let prof = d.get("character_profile").cloned().ok_or(format!("entity {id} is not a generated character (no data.character_profile)"))?;
         return Ok((Some(id), d["character"].as_str().unwrap_or("").to_string(), prof));
     }
-    let name = p.get("name").and_then(Value::as_str).ok_or("give id (an entity) or name (a character)")?.to_lowercase();
+    let name = key(p.get("name").and_then(Value::as_str).ok_or("give id (an entity) or name (a character)")?);
     if let Some((input, _)) = registry().lock().unwrap().get(&name) {
         return Ok((None, name, input.clone()));
+    }
+    // After a restart the session registry is empty, but scenes keep the input on each copy.
+    if let Some(input) = find_copy(e, |ent| {
+        (ent.data["character"] == name).then(|| ent.data.get("character_profile").cloned()).flatten()
+    })? {
+        return Ok((None, name, input));
     }
     if human::profile::presets().iter().any(|x| x.0 == name) {
         return Ok((None, name.clone(), json!({"preset": name})));
@@ -232,26 +252,81 @@ fn find(e: &mut Engine, p: &Value) -> Result<(Option<u64>, String, Value), Strin
     Err(format!("no character named '{name}'"))
 }
 
+// Visit stored cells one at a time. Never bring a distant character back into the live scene to edit it.
+fn find_copy<T>(e: &Engine, mut visit: impl FnMut(&Entity) -> Option<T>) -> Result<Option<T>, String> {
+    if let Some(v) = e.scripts.ctx.borrow().entities.iter().find_map(&mut visit) {
+        return Ok(Some(v));
+    }
+    for (&cell, state) in &e.world.store.cells {
+        if !state.live && state.count > 0
+            && let Some(v) = e.world.store.read(cell)?.iter().find_map(&mut visit) {
+            return Ok(Some(v));
+        }
+    }
+    Ok(None)
+}
+
+fn linked(ent: &Entity, name: &str, old: &str) -> bool {
+    if let Some(k) = ent.data["character"].as_str() {
+        return k == name && ent.data.get("character_profile").is_some();
+    }
+    // A caller can also spawn the returned cache path directly.
+    ent.mesh == old && (ent.data.is_null() || ent.data.is_object()) && !ent.tags.iter().any(|t| t == crate::character::BODY_TAG)
+}
+
+fn replace_body(ent: &mut Entity, name: &str, made: &Made) {
+    ent.mesh.clone_from(&made.path);
+    ent.data["character"] = json!(made.name);
+    ent.data["character_profile"] = made.input.clone();
+    if name != made.name {
+        let tag = format!("character:{name}");
+        for t in &mut ent.tags {
+            if *t == tag {
+                *t = format!("character:{}", made.name);
+            }
+        }
+    }
+}
+
 fn edit(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let (id, name, input) = find(e, p)?;
     let changes = p.get("changes").and_then(Value::as_object).ok_or("changes must be an object of profile fields, e.g. {\"age\": 60, \"hair\": {\"color\": \"grey\"}}")?;
     let mut o = input.as_object().cloned().unwrap_or_default();
     human::profile::merge(&mut o, changes);
-    // (a renamed character would lose its place in the registry: the name stays unless changes set it)
-    if !o.contains_key("name") && !name.is_empty() && !name.starts_with("character_") {
-        o.insert("name".into(), json!(name));
-    }
-    let old = registry().lock().unwrap().get(&name).map(|x| x.1.clone());
-    let made = make(&Value::Object(o), None)?;
+    let old = cache_path(&human::profile::resolve(&input)?);
+    let made = build(&Value::Object(o), None)?;
     let mut out = made.to_json();
+    let mut ids = std::collections::HashSet::new();
     if let Some(id) = id {
-        crate::tools::call(e, "update_entity", &json!({"id": id, "mesh": made.path, "data": {"character": made.name, "character_profile": made.input}})).map_err(|er| er.message)?;
+        ids.insert(id as u32);
         out["entity"] = json!(id);
+    } else {
+        find_copy::<()>(e, |ent| {
+            if linked(ent, &name, &old) {
+                ids.insert(ent.id);
+            }
+            None
+        })?;
     }
-    // the player wearing the old file wears the new one
-    if id.is_none() && old.is_some_and(|o| o == e.character.cfg.model && o != made.path) {
-        crate::tools::call(e, "set_player_character", &json!({"model": made.path})).map_err(|er| er.message)?;
-        out["player"] = json!(true);
+    if !ids.is_empty() {
+        e.check_mesh(&made.path)?;
+        crate::world::edit_stored(e, &ids, |ent| {
+            replace_body(ent, &name, &made);
+            Ok(true)
+        })?;
+        for ent in &mut e.scripts.ctx.borrow_mut().entities {
+            if ids.contains(&ent.id) {
+                replace_body(ent, &name, &made);
+            }
+        }
+    }
+    out["updated"] = json!(ids.len());
+    if id.is_none() {
+        if old == e.character.cfg.model && old != made.path {
+            crate::tools::call(e, "set_player_character", &json!({"model": made.path})).map_err(|er| er.message)?;
+            out["player"] = json!(true);
+        }
+        register(&made);
     }
     Ok(out)
 }
@@ -260,6 +335,45 @@ fn profile_tool(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let (id, name, input) = find(e, p)?;
     let r = human::profile::resolve(&input)?;
     Ok(json!({"id": id, "name": name, "input": input, "profile": r.to_json(), "path": cache_path(&r), "hash": format!("{:016x}", r.hash())}))
+}
+
+pub const DETAIL_CHANNELS: [&str; 4] = ["dirt", "sweat", "blood", "injury"];
+
+/// Four six-bit weights fit exactly in the unused float of Ent.shade (entity.wgsl).
+pub fn pack_detail(detail: &Value) -> f32 {
+    let mut bits = 0u32;
+    for (i, k) in DETAIL_CHANNELS.iter().enumerate() {
+        let amount = detail[k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+        bits |= ((amount * 63.0).round() as u32) << (i * 6);
+    }
+    bits as f32
+}
+
+fn patch_detail(data: &mut Value, p: &Value) -> Result<(), String> {
+    if !(data.is_object() || data.is_null()) || !(data["character_detail"].is_object() || data["character_detail"].is_null()) {
+        return Err("data and data.character_detail must be objects".into());
+    }
+    for k in DETAIL_CHANNELS {
+        if let Some(v) = p.get(k) {
+            data["character_detail"][k] = v.clone();
+        }
+    }
+    Ok(())
+}
+
+fn set_detail(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let id = &p["id"];
+    let entity = crate::tools::call(e, "get_entity", &json!({"id": id})).map_err(|er| er.message)?;
+    let mut data = entity["data"].clone();
+    patch_detail(&mut data, p)?;
+    if data != entity["data"] {
+        crate::tools::call(e, "update_entity", &json!({"id": id, "data": data})).map_err(|er| er.message)?;
+    }
+    let mut out = json!({"id": id});
+    for k in DETAIL_CHANNELS {
+        out[k] = json!(data["character_detail"][k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0));
+    }
+    Ok(out)
 }
 
 fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
@@ -282,7 +396,7 @@ fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
-    use crate::tools::{int, obj, string, Tool};
+    use crate::tools::{int, num, obj, string, Tool};
     vec![
         Tool::new("create_character", "character", "Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton with idle, walk and run clips; written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.")
             .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional."))
@@ -298,12 +412,20 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("character_presets", "character", "The Character Studio presets (example people such as Ruth, 72, warm and weathered) with their profiles, and every choice a profile can make: body and face sliders, hair styles, facial hair, garments, patterns, skin tones, colours, detail levels and the blend shape names.")
             .returns("{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, skin_tones, colors, details, blend_shapes}")
             .run(presets_tool),
-        Tool::new("edit_character", "character", "Change a generated character: changes are merged into its profile (objects key by key) and it is made again. With id the entity takes the new body (keeping its place and animation); with name the registered character changes, and the player too if it wears it.")
+        Tool::new("edit_character", "character", "Change a generated character: changes are merged into its profile (objects key by key) and it is made again. An id changes one entity. A name updates all linked copies (including unloaded ones) and the player if wearing it. Copies keep their position and animation.")
             .param(int("id", "A character entity (made with create_character spawn).").min(0.0))
             .param(string("name", "A character's name (or a preset)."))
             .param(obj("changes", "Profile fields to change, e.g. {\"age\": 70, \"hair\": {\"color\": \"grey\"}, \"face\": {\"jaw_width\": 0.5}}.").req())
-            .returns("{name, model, path, hash, cached, ms, profile, entity?}")
+            .returns("{name, model, path, hash, cached, ms, profile, updated, entity?, player?}")
             .run(edit),
+        Tool::new("set_character_detail", "character", "Change one entity's skin without regenerating the model. Omitted channels keep their values. Pass id alone to read all four. Saved in data.character_detail.")
+            .param(int("id", "Entity with a skin material.").range(0.0, u32::MAX as f64).req())
+            .param(num("dirt", "Rough patches of grime.").range(0.0, 1.0))
+            .param(num("sweat", "Damp sheen and beads.").range(0.0, 1.0))
+            .param(num("blood", "Fresh blood spatters.").range(0.0, 1.0))
+            .param(num("injury", "Bruising and abrasions.").range(0.0, 1.0))
+            .returns("{id, dirt, sweat, blood, injury}")
+            .run(set_detail),
         Tool::new("character_profile", "character", "The profile of a generated character: the input as given, and every value resolved (seeded choices filled in).")
             .param(int("id", "A character entity.").min(0.0))
             .param(string("name", "A character's name (or a preset)."))

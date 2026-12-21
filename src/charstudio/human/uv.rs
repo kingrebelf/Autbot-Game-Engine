@@ -12,6 +12,7 @@
 
 use super::body::{HeadFrame, G_HEAD};
 use glam::{Vec2, Vec3};
+use rayon::prelude::*;
 
 /// What part of the body an island covers (its texel density).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,7 +269,7 @@ pub fn unwrap(pos: &[Vec3], tris: &[[u32; 3]], group: &[u8], hf: &HeadFrame, siz
     }
     // turn each island to its smallest bounding box (the projection axes turn about the chart's axis)
     let island_axes: Vec<(Vec3, Vec3)> = islands
-        .iter()
+        .par_iter()
         .map(|(c, list)| {
             let (_, u, v, _) = axes[*c];
             let pts: Vec<Vec2> = list.iter().flat_map(|&t| tris[t as usize]).map(|k| Vec2::new(pos[k as usize].dot(u), pos[k as usize].dot(v))).collect();
@@ -317,37 +318,44 @@ pub fn unwrap(pos: &[Vec3], tris: &[[u32; 3]], group: &[u8], hf: &HeadFrame, siz
     let n_cols = size as usize;
     let pack = |k: f32| -> Option<Vec<Vec2>> {
         let mut at = vec![Vec2::ZERO; rects.len()];
-        let mut sky = vec![0.0f32; n_cols];
+        let mut sky = vec![(0usize, 0.0f32)];
         for &i in &order {
             let r = rects[i].1 * k + Vec2::splat(2.0 * pad);
             let (rw, rh) = (r.x.ceil() as usize, r.y.ceil());
             if rw > n_cols {
                 return None;
             }
-            // the lowest window of rw columns (sliding maximum)
-            let mut dq: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+            // Only a run boundary can improve the lowest window. Within a run, sliding
+            // right loses no height on the left and can only add height on the right.
             let mut best = (f32::MAX, 0usize);
-            for x in 0..n_cols {
-                while dq.back().is_some_and(|&b| sky[b] <= sky[x]) {
-                    dq.pop_back();
+            for (start, &(x, mut top)) in sky.iter().enumerate() {
+                if x + rw > n_cols {
+                    break;
                 }
-                dq.push_back(x);
-                if dq[0] + rw <= x {
-                    dq.pop_front();
+                for &(next, h) in &sky[start + 1..] {
+                    if next >= x + rw || top >= best.0 {
+                        break;
+                    }
+                    top = top.max(h);
                 }
-                if x + 1 >= rw {
-                    let top = sky[dq[0]];
-                    if top < best.0 {
-                        best = (top, x + 1 - rw);
+                if top < best.0 {
+                    best = (top, start);
+                    if top == 0.0 {
+                        break;
                     }
                 }
             }
             if best.0 + rh > s {
                 return None;
             }
-            at[i] = Vec2::new(best.1 as f32, best.0);
-            for c in sky.iter_mut().skip(best.1).take(rw) {
-                *c = best.0 + rh;
+            let x = sky[best.1].0;
+            at[i] = Vec2::new(x as f32, best.0);
+            let end = sky.partition_point(|&(start, _)| start < x + rw);
+            let next_h = sky[end - 1].1;
+            sky[best.1].1 = best.0 + rh;
+            sky.drain(best.1 + 1..end);
+            if x + rw < n_cols && sky.get(best.1 + 1).is_none_or(|p| p.0 != x + rw) {
+                sky.insert(best.1 + 1, (x + rw, next_h));
             }
         }
         Some(at)

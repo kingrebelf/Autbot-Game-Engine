@@ -521,7 +521,10 @@ fn wrinkles_deepen_with_age() {
 #[test]
 fn the_eyes_have_their_parts() {
     let c = ruth_standard();
-    for n in ["eyes", "cornea", "lashes", "teeth"] {
+    let glb = gltf::Gltf::open(written(ruth(), "cornea.glb")).unwrap();
+    let cornea = glb.materials().find(|m| m.name() == Some("cornea")).unwrap();
+    assert_eq!(crate::scene::gltf_shading(&cornea).ext[0], 0.0026);
+    for n in ["eyes", "cornea", "lashes", "teeth", "tear_line"] {
         assert!(c.pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
     }
     let eyes = c.pieces.iter().find(|p| p.name == "eyes").unwrap();
@@ -710,4 +713,63 @@ fn jackets_lie_close_over_the_shoulders() {
     eprintln!("cardigan: shoulders {:.1} mm, chest {:.1} mm off the body", avg(&cap) * 1000.0, avg(&chest) * 1000.0);
     assert!(avg(&cap) < 0.0085, "shoulders {:.1} mm off the body", avg(&cap) * 1000.0);
     assert!(avg(&chest) < 0.0105 && avg(&chest) > 0.005, "chest {:.1} mm off the body", avg(&chest) * 1000.0);
+}
+
+#[test]
+fn named_edits_follow_copies_and_keep_instance_state() {
+    use super::{Made, linked, replace_body};
+    use crate::scene::Entity;
+
+    let name = super::key("Ada Bell");
+    let made = Made {
+        name: "ada".into(), path: "new.glb".into(), hash: 0, input: json!({"age": 43}),
+        resolved: Value::Null, stats: None, ms: 0.0,
+    };
+    let copy = Entity {
+        name: "Shopkeeper".into(), mesh: "old.glb".into(), animation: "walk".into(),
+        position: [1.0, 2.0, 3.0], tags: vec!["character:ada_bell".into(), "vendor".into()],
+        data: json!({"character": name, "character_profile": {"age": 40}, "cash": 15}),
+        ..Entity::default()
+    };
+    let mut other = copy.clone();
+    other.data["character"] = json!("beth");
+    let mut copies = [copy.clone(), serde_json::from_value(serde_json::to_value(&copy).unwrap()).unwrap(), other];
+    for ent in &mut copies {
+        if linked(ent, &name, "old.glb") {
+            replace_body(ent, &name, &made);
+        }
+    }
+    for ent in &copies[..2] {
+        assert_eq!(ent.mesh, made.path);
+        assert_eq!(ent.data["character_profile"], made.input);
+        assert_eq!(ent.data["cash"], 15);
+        assert_eq!(ent.tags, ["character:ada", "vendor"]);
+        assert_eq!(ent.position, copy.position);
+        assert_eq!(ent.animation, copy.animation);
+        assert!(linked(ent, "ada", "new.glb"));
+    }
+    assert_eq!(copies[2].mesh, copy.mesh);
+}
+
+#[test]
+fn character_detail_is_local_bounded_and_saved() {
+    use crate::scene::Entity;
+    let tool = crate::tools::find("set_character_detail").unwrap();
+    let mut copy = Entity { data: json!({"character": "ada", "hp": 12}), ..Entity::default() };
+    let clean = copy.clone();
+    for (i, k) in super::DETAIL_CHANNELS.iter().enumerate() {
+        for bad in [json!(-0.01), json!(1.1), json!("high")] {
+            assert!(tool.validate(&json!({"id": 3, (*k): bad})).is_err());
+        }
+        let change = json!({"id": 3, (*k): 1.0});
+        tool.validate(&change).unwrap();
+        super::patch_detail(&mut copy.data, &change).unwrap();
+        assert_eq!(copy.shade()[3] as u32, (1 << (6 * (i + 1))) - 1);
+    }
+    let mut loaded: Entity = serde_json::from_slice(&serde_json::to_vec(&copy).unwrap()).unwrap();
+    super::patch_detail(&mut loaded.data, &json!({"dirt": 0, "sweat": 0.5})).unwrap();
+    assert_eq!(loaded.data["hp"], 12);
+    assert_eq!(loaded.data["character_detail"]["blood"], 1.0);
+    assert_eq!(loaded.shade()[3] as u32, (63 << 18) | (63 << 12) | (32 << 6));
+    assert_eq!(clean.shade()[3], 0.0);
 }

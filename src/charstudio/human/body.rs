@@ -606,23 +606,34 @@ fn face(b: &mut B, r: &Resolved, f: &HeadFrame, grown: f32, old: f32, fat: f32) 
     let chin = s("chin");
     b.add(g, k(0.1), e(p(0.0, -0.2, -0.08), Vec3::new(0.225 * jw, 0.24, 0.26)));
     for sd in [1.0f32, -1.0] {
-        b.add(g, k(0.09), cone(p(sd * 0.225 * jw, -0.24, -0.26), p(sd * 0.075 * (1.0 + 0.1 * chin), -0.455 - 0.012 * chin, 0.04), k(0.035 + 0.01 * sex), k(0.035)));
+        // Broad masseter at the angle, then the jaw tapers along the mandible to the chin.
+        let angle = p(sd * 0.213 * jw, -0.28 + 0.025 * child, -0.225);
+        b.add(g, k(0.065), et(p(sd * 0.193 * jw, -0.197, -0.197),
+            Vec3::new(0.055 + 0.01 * sex + 0.012 * fatp, 0.137, 0.089), Vec3::new(0.0, 1.0, -0.24), Vec3::Z));
+        b.add(g, k(0.082), cone(angle, p(sd * 0.075 * (1.0 + 0.1 * chin), -0.447 - 0.012 * chin, 0.04), k(0.043 + 0.008 * sex), k(0.036)));
     }
     b.add(g, k(0.09), e(p(0.0, -0.44 - 0.015 * chin + 0.02 * child, 0.055 + 0.02 * chin - 0.02 * child), Vec3::new(0.11 + 0.025 * chin + 0.02 * sex, 0.065, 0.075)));
+    // Fill the plane between the mandibular ridge and cheek so the gonial angle
+    // reads as a change in slope rather than a separate knob under the cheek.
+    b.add(g, k(0.08), e(p(0.0, -0.313, -0.088), Vec3::new(0.221 * jw, 0.142, 0.211)));
     // jowls and double chin with weight and age
     let jowl = 0.4 * old + 0.6 * fatp;
     if jowl > 0.15 {
         b.add(g, k(0.08), e(p(0.0, -0.45, -0.14), Vec3::new(0.15, 0.035 + 0.045 * jowl, 0.12)));
         for sd in [1.0f32, -1.0] {
-            b.add(g, k(0.06), e(p(sd * 0.17, -0.36 - 0.03 * old, -0.02), Vec3::new(0.06, 0.06, 0.07) * (0.4 + 0.6 * jowl)));
+            b.add(g, k(0.085), e(p(sd * 0.141, -0.329 - 0.024 * old, -0.017), Vec3::new(0.068, 0.084, 0.086) * (0.4 + 0.6 * jowl)));
         }
     }
     // cheekbones and cheeks (fuller in children and heavier people, hollow in the old)
     let cb = 1.0 + 0.25 * s("cheekbones");
     for sd in [1.0f32, -1.0] {
-        b.add(g, k(0.08), e(p(sd * 0.2, -0.07, 0.0), Vec3::new(0.085, 0.05, 0.085) * cb));
+        // The zygomatic arch recedes towards the ear. Keep a separate, softer cheek pad below.
+        let high = p(sd * 0.185, -0.096 + 0.026 * (cb - 1.0), 0.036);
+        b.add(g, k(0.052), cone(high, p(sd * (0.252 + 0.05 * (cb - 1.0)), -0.063, -0.145), k(0.064 * cb), k(0.046 * cb)));
         let full = 0.6 + 0.6 * child + 0.6 * fatp - 0.4 * old;
-        b.add(g, k(0.1), e(p(sd * 0.16, -0.2, 0.0), Vec3::new(0.1, 0.1, 0.1 * full.max(0.3))));
+        b.add(g, k(0.071), et(p(sd * 0.163, -0.175 - 0.041 * old, 0.006),
+            Vec3::new(0.078 + 0.018 * full, 0.114, 0.056 + 0.046 * full),
+            Vec3::new(sd * 0.28, 1.0, 0.12), Vec3::Z));
     }
     // maxilla and the muzzle around the mouth
     b.add(g, k(0.07), e(p(0.0, -0.26, 0.02), Vec3::new(0.155, 0.12, 0.135)));
@@ -635,24 +646,21 @@ fn face(b: &mut B, r: &Resolved, f: &HeadFrame, grown: f32, old: f32, fat: f32) 
 
     // eyes: carved sockets, lids around the eyeball
     let re = 0.0118 * lerp(0.93, 1.0, grown) * (1.0 + 0.05 * s("eye_size")) / hh;
-    let es = 0.137 * (1.0 + 0.07 * s("eye_spacing")) + 0.008 * child;
-    let eyes = [p(es, 0.0, 0.0), p(-es, 0.0, 0.0)];
+    let es = 0.133 * (1.0 + 0.07 * s("eye_spacing")) + 0.008 * child;
+    let eyes = [p(es, 0.0, 0.052), p(-es, 0.0, 0.052)];
     let tilt = 0.12 * s("eye_tilt");
-    let open_h = (0.41 + 0.06 * s("eye_size") + 0.06 * child - 0.08 * old).clamp(0.25, 0.6);
-    let eye_open = [1.12, 1.22, open_h, tilt];
-    for (i, c) in eyes.iter().enumerate() {
-        let sd = if i == 0 { 1.0 } else { -1.0 };
-        // (the pit is only a little wider than the lids: a wider one showed as a round hollow around an almond
-        // opening, goggle-like)
-        b.sub(g, k(0.035), Shape::Sphere { c: *c + f.dir(Vec3::new(0.0, 0.08 * re, 0.38 * re)) * hh, r: re * 1.5 * hh });
-        let _ = sd;
+    let open_h = (0.36 + 0.06 * s("eye_size") + 0.06 * child - 0.08 * old).clamp(0.25, 0.6);
+    let eye_open = [1.04, 1.16, open_h, tilt];
+    for c in eyes {
+        // A deeper cut at the bridge leaves the medial corner visible.
+        b.sub(g, k(0.021), e(c + f.dir(Vec3::new(0.0, -0.035, 0.67)) * (re * hh), Vec3::new(1.23, 0.78 + open_h * 0.27, 1.78) * re));
     }
     // after the carve: a sphere just under the eyeball (the eyeball hides it) and the lid shell around the
     // opening
     for (i, c) in eyes.iter().enumerate() {
         let sd = if i == 0 { 1.0 } else { -1.0 };
-        b.late(g, 0.0012, Shape::Sphere { c: *c, r: re * hh - 0.0007 });
-        b.late(g, 0.003, Shape::Lid { c: *c, r: re * hh + 0.0019, inv: f.rot.inverse(), side: sd, inner: eye_open[0], outer: eye_open[1], half_h: eye_open[2], tilt: eye_open[3] });
+        b.late(g, 0.0012, Shape::Sphere { c: *c, r: re * hh * 0.72 });
+        b.late(g, 0.0055, Shape::Lid { c: *c, r: re * hh + 0.0019, inv: f.rot.inverse(), side: sd, inner: eye_open[0], outer: eye_open[1], half_h: eye_open[2], tilt: eye_open[3] });
     }
     // nose: bridge, tip, wings; nostrils carved
     let nl = 1.0 + 0.12 * s("nose_length") + 0.08 * old - 0.25 * child;

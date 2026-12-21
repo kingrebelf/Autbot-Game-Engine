@@ -95,27 +95,25 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
     let off: Vec<f32> = src.iter().map(|&v| (s.offset)(v as usize) * (0.6 + 0.4 * sstep(0.5, 0.9, cov[v as usize]))).collect();
     let mut pos: Vec<Vec3> = src.iter().zip(&off).map(|(&v, o)| skin.pos[v as usize] + skin.nrm[v as usize] * *o).collect();
     let nb = adjacency(pos.len(), &local);
-    let boundary: Vec<bool> = {
-        let mut count = std::collections::HashMap::new();
-        for t in &local {
-            for k in 0..3 {
-                let (a, b) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
-                *count.entry((a, b)).or_insert(0) += 1;
-            }
+    // Smoothing, edge relaxation and the folded hem all use the same boundary.
+    let mut count = std::collections::HashMap::with_capacity(local.len() * 2);
+    for t in &local {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
         }
-        let mut b = vec![false; pos.len()];
-        for ((a, c), k) in count {
-            if k == 1 {
-                b[a as usize] = true;
-                b[c as usize] = true;
-            }
+    }
+    let mut bn: Vec<Vec<u32>> = vec![vec![]; pos.len()];
+    for (&(a, b), &c) in &count {
+        if c == 1 {
+            bn[a as usize].push(b);
+            bn[b as usize].push(a);
         }
-        b
-    };
+    }
     for _ in 0..s.smooth {
         let old = pos.clone();
         for i in 0..pos.len() {
-            if nb[i].is_empty() || boundary[i] {
+            if nb[i].is_empty() || !bn[i].is_empty() {
                 continue;
             }
             let avg = nb[i].iter().map(|&j| old[j as usize]).sum::<Vec3>() / nb[i].len() as f32;
@@ -124,20 +122,6 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
     }
     // even out ragged edges: boundary vertices move towards their boundary neighbours
     {
-        let mut bn: Vec<Vec<u32>> = vec![vec![]; pos.len()];
-        let mut count = std::collections::HashMap::new();
-        for t in &local {
-            for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                *count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
-            }
-        }
-        for ((a, b), c) in count {
-            if c == 1 {
-                bn[a as usize].push(b);
-                bn[b as usize].push(a);
-            }
-        }
         for _ in 0..6 {
             let old = pos.clone();
             for i in 0..pos.len() {
@@ -187,13 +171,6 @@ fn shell(skin: &Skin, layers: &mut Layers, s: &ShellSpec) -> Piece {
     p.tris = local.clone();
     // hems: each open edge folds back to the skin, or to the layer beneath
     if s.hem {
-        let mut count = std::collections::HashMap::new();
-        for t in &local {
-            for k in 0..3 {
-                let (a, b) = (t[k], t[(k + 1) % 3]);
-                *count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
-            }
-        }
         let mut inner = std::collections::HashMap::new();
         let mut strip_n: std::collections::HashMap<u32, Vec3> = std::collections::HashMap::new();
         for t in &local {

@@ -2785,7 +2785,7 @@ Returns: `{presets: [{name, description, profile}], sliders, hair_styles, facial
 
 ### `edit_character`
 
-Change a generated character: changes are merged into its profile (objects key by key) and it is made again. With id the entity takes the new body (keeping its place and animation); with name the registered character changes, and the player too if it wears it.
+Change a generated character: changes are merged into its profile (objects key by key) and it is made again. An id changes one entity. A name updates all linked copies (including unloaded ones) and the player if wearing it. Copies keep their position and animation.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2793,7 +2793,21 @@ Change a generated character: changes are merged into its profile (objects key b
 | `name` | string | no | A character's name (or a preset). |
 | `changes` | object | yes | Profile fields to change, e.g. {"age": 70, "hair": {"color": "grey"}, "face": {"jaw_width": 0.5}}. |
 
-Returns: `{name, model, path, hash, cached, ms, profile, entity?}`
+Returns: `{name, model, path, hash, cached, ms, profile, updated, entity?, player?}`
+
+### `set_character_detail`
+
+Change one entity's skin without regenerating the model. Omitted channels keep their values. Pass id alone to read all four. Saved in data.character_detail.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Entity with a skin material. Range 0 to 4294967295. |
+| `dirt` | number | no | Rough patches of grime. Range 0 to 1. |
+| `sweat` | number | no | Damp sheen and beads. Range 0 to 1. |
+| `blood` | number | no | Fresh blood spatters. Range 0 to 1. |
+| `injury` | number | no | Bruising and abrasions. Range 0 to 1. |
+
+Returns: `{id, dirt, sweat, blood, injury}`
 
 ### `character_profile`
 

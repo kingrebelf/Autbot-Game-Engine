@@ -29,7 +29,7 @@ set_population {mesh: "generated"}
 | --- | --- |
 | `create_character {profile? , preset?, seed?, name?, describe?, detail?, out?, spawn?}` | Makes the person, or finds them in the cache. Returns `name`, `model` (`character:<name>`), the `.glb` `path`, `hash`, the resolved `profile`, `stats` (vertices, triangles, milliseconds, texture sizes and kilobytes, UV islands, and `ms_steps` per stage) and with `spawn` the `entity`. |
 | `character_presets` | The presets with their profiles, and every choice a profile can make: sliders, hair styles, garments, patterns, tones, colours, blend shape names. |
-| `edit_character {id or name, changes}` | Merges `changes` into the profile and makes the person again. An entity gets the new body in place and keeps its clip. A named character is changed in the registry, and the player too if the player wears it. |
+| `edit_character {id or name, changes}` | Merges `changes` into the profile and makes the person again. An ID edits one copy. A name updates all linked copies, even in unloaded cells, and the player if wearing it. The reply counts the entities in `updated`. Each keeps its position, clip and custom data. |
 | `character_profile {id or name}` | The profile as it was given, and every value resolved. |
 | `set_player_character {model: "character:<name>"}` | Uses a generated person (or a preset, e.g. `character:marcus`) as the player's body. |
 | `set_population {mesh: "generated"}` | Residents wear generated people. They come from a pool of 48 chosen by sex, age band and skin band, all made at once on the first call (a few seconds) and cached. |
@@ -39,6 +39,22 @@ the generator version. Asking again for the same profile costs only a file check
 path of your choice. The cache can be deleted at any time, because every file is made again from its profile.
 Entities made with `spawn` keep their profile in `data.character_profile`, so `edit_character` and
 `character_profile` work on them after a scene is saved and loaded.
+
+## Skin detail during play
+
+Select a model in Studio and open **Look > Skin detail**. Each slider runs from 0 to 1.
+Agents can use the same controls, for example
+
+```
+set_character_detail {id: 12, dirt: 0.7, sweat: 0.9, blood: 0.4, injury: 0.6}
+set_character_detail {id: 12, blood: 0}
+set_character_detail {id: 12}
+```
+
+Omitted values stay as they were. The last call reads all four. Dirt adds rough grime, sweat adds sheen,
+blood adds wet spatters and injury adds bruising and abrasions. The marks follow the material's skin UVs
+through poses and expressions. They need skin shading and usable UVs. They are cosmetic and do not set health.
+Scenes keep the values in `data.character_detail`. Copies can share a GLB and have different marks.
 
 ## The profile
 
@@ -108,8 +124,8 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Part | How it is made |
 | --- | --- |
 | Body | A signed distance field of about 200 blended shapes: an elliptical torso loft, round cones for the limbs, ellipsoids for the muscles and fat, a palm and jointed fingers and thumbs, feet, and a sculpted head. It is meshed by surface nets on a graded grid (fine at the face and hands), pulled onto the surface and simplified (meshoptimizer), with the face kept at full density. The result is one closed skin. |
-| Face | Carved eye sockets with eyelids around separate eyeballs (the lids close fully), a nose with nostrils, lips with a raised vermilion border, a philtrum, nasolabial folds and an upper-lid crease, cheekbones and a jaw by the sliders, a mouth slit with a cavity, ears with a concha, a helix rim and an antihelix. The neck has the two sternocleidomastoid tendons (stronger on lean and older people) and an Adam's apple on men. |
-| Eyes | A sclera ball with a flat, slightly dished iris disc set behind a transparent cornea with a bulge (material `cornea`, alpha blended), so the iris sits back in the eye as it does in life. The eye has its own texture (`eye_albedo`): a sclera with fine veins that is pinker at the corners, iris fibres, crypts and a collarette in the iris colour, a dark limbal ring and a pupil. The skin texture adds the pink caruncle in the inner corner and a wet, glossy lid margin (the tear line). Lashes are alpha-cut cards with a strand texture (`lash_strands`). They are skinned to the bones `eye_l` and `eye_r`. |
+| Face | Carved eye sockets with eyelids around separate eyeballs (the lids close fully), a nose with nostrils, lips with a raised vermilion border, a philtrum, nasolabial folds and an upper-lid crease, a raised cheek arch over a softer pad, and a jaw that tapers from the masseter to the chin, a mouth slit with a cavity, ears with a concha, a helix rim and an antihelix. The neck has the two sternocleidomastoid tendons (stronger on lean and older people) and an Adam's apple on men. |
+| Eyes | A sclera ball with a flat, slightly dished iris disc set behind a transparent cornea with a bulge (material `cornea`, alpha blended), so the iris sits back in the eye as it does in life. The eye has its own texture (`eye_albedo`): a sclera with fine veins that is pinker at the corners, iris fibres, crypts and a collarette in the iris colour, a dark limbal ring and a pupil. The skin texture adds the pink inner corner. A transparent curved strip along each lower lid catches the light. Both strips together add 150 vertices and 192 triangles and follow the blink. Lashes are alpha-cut cards with a strand texture (`lash_strands`). The eyeballs and corneas follow `eye_l` and `eye_r`. The lids, lashes and tear lines follow the head and facial expressions. |
 | Mouth | 14 upper and 14 lower teeth on an arch, gums and a tongue. The lower teeth and the tongue move with `jaw_open` and the visemes. |
 | Skin colour | Melanin, haemoglobin and carotene give the albedo. Fine mottling, redder lips, cheeks, nose and ears, darker skin under the eyes, freckles, age spots, knuckles and nails are painted per vertex and then baked into the skin's textures (below). The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
 | Skin textures | Each person gets their own baked maps, written into the `.glb` as JPEG images: `skin_albedo`, `skin_normal` (pores, grain, wrinkles and folds) and `skin_orm` (occlusion from the mesh's creases, pores and grooves in R, roughness in G: an oily T-zone, drier cheeks, wet lips and lid margins). The skin is unwrapped into one atlas with the most texels on the face: a front chart for the face, box charts for the rest of the head, and charts per limb for the body, packed tightly and padded so mip maps do not bleed. Sizes: crowd 512, standard 2048, hero 4096 (eyes 256, 512, 1024). They are cached with the mesh. |
@@ -160,10 +176,12 @@ The table was measured with short hair. Hair cards add most for long hair: a wom
 coat over a skirt and boots has 109,133 vertices and 163,189 triangles at standard detail (0.9 s inside a running
 engine) and 38,153 vertices and 56,667 triangles at crowd detail (0.36 s).
 
-Where the standard detail's time goes (`stats.ms_steps` in `create_character`'s answer): mesh 370 ms, simplify 165, weights 80, clothes 120, face and blend shapes 55, UV layout 120, skin bake 515 (about 110 of it JPEG encoding), eyes 15.
-A cache hit takes about a millisecond. The target was under 200 ms per person: the crowd detail is close to it, and the
-standard and hero details are not. The mesh (distance field near the surface), the simplifier and the texture bake
-are the big parts; the bake is parallel over bands of rows. Generation runs on its own thread pool (`charstudio`),
+On Windows MSVC, the median time to generate standard Ruth fell from 590 to 429 ms (16 uncached runs
+per version). Including GLB encoding, it fell from 608 to 445 ms. The skin bake fell from 216 to 135 ms.
+The generator now samples each grid node only in its owning block, reuses garment boundaries, packs
+UVs by skyline runs while building morphs, and encodes skin textures in parallel JPEG strips at the same quality.
+Use the ignored `generation_times` test for a breakdown on your machine. A cache hit skips all these stages.
+Generation runs on its own thread pool (`charstudio`),
 never on rayon's global pool, which the frame uses. Population uses the crowd detail and a pre-made pool, so play
 does not stall on it.
 
@@ -189,8 +207,12 @@ does not stall on it.
 - Textures have their sizes per detail (crowd 512, standard 2048, hero 4096; eyes 256, 512, 1024), and the same seed gives byte-identical images.
 - Wrinkles deepen with age: the deepest groove over the forehead, eyes and cheeks grows from 22 to 45 to 78 years, and is more than twice as deep at 78 as at 22.
 - The eyes have their parts (sclera, iris disc behind the cornea, pupil, cornea, lash cards with UVs), and the lids close fully with `blink`.
+- Ruth, Marcus, Lena and Maya have clear sight lines from the inset pupil and less than 0.1 mm between
+  the upper and lower lid curves at three points per eye with a full blink.
 - Expression shapes bring their lines: `brow_up` bends the forehead's normals into lines, and `brow_up`, `smile` and `frown` carry normal deltas on the skin.
 - The same seed gives byte-identical files.
+- Editing a character by name updates linked copies and preserves their positions, animation clips and custom data.
+- Each copy keeps its own skin detail settings across saves. The tool rejects values outside the range 0 to 1.
 - Bad profiles give helpful errors.
 
 ## In the woods
@@ -229,16 +251,11 @@ after (right):
 
 ## Limits and what comes next
 
-- **Look:** close up the skin now has pores, wrinkles, oily and dry areas and its own occlusion, and the eyes have a
-  real iris behind a cornea. It is still not photoreal: the face's shapes are simple (cheeks and jaw are smooth
-  blends, the lids are a thin shell), the eyes sit a little wide and round, and there is no wetness or
-  translucency at the lid edge beyond roughness.
+- **Face** uses procedural forms. The tear line uses the cornea material and follows the lower lid.
+  It does not simulate fluid. Skin detail uses the UV atlas, so marks can break at chart seams.
 - **Cloth and hair** are simulated on a coarse proxy (XPBD with body capsules, [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md));
   hair is cards, not strands, and the cards cast solid shadows.
-- **No dynamic detail:** expression lines are baked into the blend shapes' normals; there is no sweat, dirt, blood or
-  injury layer yet.
 - **Speed:** see Numbers; the standard detail is well above the 0.2 s target.
-- `edit_character` on a named character does not change entities already spawned from it. Pass their `id`.
 - **Skin shading on coarse triangles:** the curvature that sets the skin's red wrap is still estimated per triangle
   on screen, so it is capped rather than smooth; under some lights the neck's large triangles can still show faint
   facets. A curvature baked per vertex would fix it.

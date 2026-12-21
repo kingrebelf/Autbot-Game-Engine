@@ -7,7 +7,8 @@ struct PassU { view_proj: mat4x4f, params: vec4u };
 // transform never uses the matrix's w row)
 struct Ent { model: mat4x4f, color: vec4f, params: vec4f, shade: vec4f }; // params.x emissive; y, z, w: sea rock's splash height, sea-bird lime and place temperature (sea_rock); for sea rock color.a - 1 is how far the origin stands over the water; y below 0: cave rock, z its wetness (cave_rock)
 // shade (engine.rs entity_shade, from the entity's data): x the shading model of its plain materials (0 standard,
-// 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes)
+// 1 skin, 2 hair, 3 cloth, 4 clear coat), y its dirt 0..1, z the model's strength (1 = as it comes),
+// w four 6-bit skin controls from charstudio::pack_detail
 @group(1) @binding(0) var<uniform> P: PassU;
 @group(2) @binding(0) var<storage, read> ents: array<Ent>;
 
@@ -1593,6 +1594,9 @@ fn shade(i: VOut) -> vec4f {
         s.sheen = sh_sheen;
         if ((shade & 15u) == SHADE_SKIN) {
             s.f0 = 0.028;
+            if (e.shade.w > 0.0) {
+                skin_detail(&s, uv, fw, u32(e.shade.w));
+            }
         }
         if ((shade & 15u) == SHADE_HAIR) {
             s.tangent = strand_dir(s.n, dpx, dpy, dux, duy, normalize(e.model[1].xyz), sh_ext.w);
@@ -1628,6 +1632,33 @@ fn strand_dir(n: vec3f, dpx: vec3f, dpy: vec3f, dux: vec2f, duy: vec2f, up: vec3
         t = cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9));
     }
     return normalize(t);
+}
+
+// Anchor the marks in the skin atlas so they follow both skinning and facial expressions.
+// Fade unresolved frequencies continuously toward their mean as a pixel covers more skin.
+fn skin_detail(s: ptr<function, Surface>, uv: vec2f, fw: f32, bits: u32) {
+    let controls = vec4f(vec4u(bits, bits >> 6u, bits >> 12u, bits >> 18u) & vec4u(63u)) / 63.0;
+    let mottle = vn(uv * 13.0, 817u) * (1.0 - smoothstep(0.25, 1.0, fw * 13.0));
+    let grain = vn(uv * 78.0, 819u) * (1.0 - smoothstep(0.25, 1.0, fw * 78.0));
+    let speck = vn(uv * 330.0, 823u) * (1.0 - smoothstep(0.25, 1.0, fw * 330.0));
+    let grime = controls.x * smoothstep(-0.5, 0.9, mottle + grain * 0.55 + speck * 0.35);
+    (*s).albedo = mix((*s).albedo, vec3f(0.094, 0.058, 0.031), grime);
+    (*s).rough = mix((*s).rough, 0.9, grime);
+
+    let bruise = controls.w * smoothstep(0.26, 0.86, -mottle + 0.18 * grain);
+    let graze = bruise * smoothstep(0.12, 0.72, grain + 0.4 * speck);
+    (*s).albedo *= mix(vec3f(1.0), vec3f(0.54, 0.25, 0.48), bruise);
+    (*s).albedo = mix((*s).albedo, vec3f(0.31, 0.048, 0.032), graze);
+
+    let sweat = controls.y * clamp(0.58 + grain * 0.28 + smoothstep(0.32, 0.68, speck), 0.0, 1.0);
+    (*s).albedo *= 1.0 - 0.16 * sweat;
+    (*s).rough = mix((*s).rough, min((*s).rough, 0.09), sweat);
+    (*s).f0 = mix((*s).f0, 0.042, sweat);
+
+    let stain = controls.z * smoothstep(0.36, 0.61, grain - 0.28 * mottle + 0.42 * speck);
+    (*s).albedo = mix((*s).albedo, vec3f(0.24, 0.008, 0.005) * (0.84 - grain * 0.4), stain);
+    (*s).rough = mix((*s).rough, 0.18, stain);
+    (*s).sss.w *= 1.0 - max(grime, stain);
 }
 
 // Dirt over an entity (Ent shade.y, 0..1): patches from noise in the entity's own frame (metres), gathering low
@@ -1707,7 +1738,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
         s.f0 = p.f0;
         s.ao = p.ao;
         add = p.emit;
-        depth = 0.25;
+        // Plain blended materials can specify a short optical path (scene.rs, cornea).
+        depth = select(0.25, p.ext.x, p.shade == 0u && p.ext.x > 0.0);
         thick = 0.0;
     } else {
         discard;

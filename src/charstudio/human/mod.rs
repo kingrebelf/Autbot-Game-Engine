@@ -133,7 +133,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-10";
+pub const GENERATOR_VERSION: &str = "charstudio-12";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
@@ -208,7 +208,7 @@ pub fn grid(b: &body::Body, detail: &str) -> mesher::Grid {
 
 /// Edges used by other than exactly two triangles (0 for a closed, manifold surface), and the edge count.
 pub fn open_edges(tris: &[[u32; 3]]) -> (usize, usize) {
-    let mut count: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    let mut count: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::with_capacity(tris.len() * 2);
     for t in tris {
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
@@ -271,18 +271,17 @@ fn generate_here(r: &profile::Resolved) -> Character {
         _ => (40_000, 0.00025),
     };
     let s = mesher::simplify(&raw, target, err * m.height / 1.75, &lock);
-    let (open, edges) = open_edges(&s.tris);
     stages.push(("simplify", lap.elapsed().as_secs_f32() * 1000.0));
     lap = std::time::Instant::now();
     // skin weights and where each vertex is
-    let wr = rig::weights(&body, &s.pos);
+    let ((open, edges), wr) = rayon::join(|| open_edges(&s.tris), || rig::weights(&body, &s.pos));
     let mut w: Vec<rig::W> = wr.iter().map(|x| x.0).collect();
     let region: Vec<rig::Region> = wr.iter().map(|x| x.1).collect();
     rig::smooth(&mut w, &s.tris, 3, 0.5);
     let w: Vec<rig::W> = w.iter().map(|x| x.limited()).collect();
     stages.push(("weights", lap.elapsed().as_secs_f32() * 1000.0));
     lap = std::time::Instant::now();
-    let col = tone::skin_colors(r, &body, &s.pos, &s.nrm);
+    let (col, ao) = rayon::join(|| tone::skin_colors(r, &body, &s.pos, &s.nrm), || bake::concavity(&s.pos, &s.nrm, &s.tris));
     let mut pieces = vec![];
     let (dressed, layers, textures) = {
         let skin = dress::Skin { pos: &s.pos, nrm: &s.nrm, tris: &s.tris, w: &w, region: &region, col: &col };
@@ -314,7 +313,6 @@ fn generate_here(r: &profile::Resolved) -> Character {
     skin.morph = true;
     pieces.push(skin);
     let (eyes, cornea) = face::eyes(&body, r.eye_color, r.age);
-    let ao = bake::concavity(&s.pos, &s.nrm, &s.tris);
     let mut teeth = face::mouth(&body, r.age);
     teeth.morph = true;
     let mut lashes = face::lashes(&body, r.hair_color);
@@ -323,12 +321,13 @@ fn generate_here(r: &profile::Resolved) -> Character {
     pieces.push(lashes);
     pieces.push(eyes);
     pieces.push(cornea);
+    pieces.push(face::tear_line(&body));
     pieces.extend(dressed);
     // blend shapes over every piece in the face mesh
     let fields = face::Fields { m: &body.marks };
     let names = face::morph_names();
     let skin_tris = &s.tris;
-    let morphs: Vec<Morph> = {
+    let make_morphs = || -> Vec<Morph> {
         use rayon::prelude::*;
         names
             .par_iter()
@@ -368,16 +367,19 @@ fn generate_here(r: &profile::Resolved) -> Character {
             .collect()
     };
     // ---- the skin's uv layout and baked textures; eyes and lashes
-    stages.push(("face and morphs", lap.elapsed().as_secs_f32() * 1000.0));
+    stages.push(("face", lap.elapsed().as_secs_f32() * 1000.0));
     lap = std::time::Instant::now();
     let t_tex = std::time::Instant::now();
     let (skin_size, eye_size) = bake::sizes(&r.detail);
     let mut images = vec![];
     {
         let groups: Vec<u8> = region.iter().map(|x| x.group).collect();
-        let un = uv::unwrap(&s.pos, &pieces[0].tris, &groups, &body.marks.head, skin_size);
+        let (un, morphs) = rayon::join(
+            || uv::unwrap(&s.pos, &pieces[0].tris, &groups, &body.marks.head, skin_size),
+            make_morphs,
+        );
         let islands = un.islands.len();
-        stages.push(("uv layout", lap.elapsed().as_secs_f32() * 1000.0));
+        stages.push(("uv layout and morphs", lap.elapsed().as_secs_f32() * 1000.0));
         lap = std::time::Instant::now();
         let old = &pieces[0];
         let mut sk = Piece::new("skin", Mat::Skin);

@@ -88,9 +88,11 @@ pub fn wrinkles(b: &Body, q: Vec3, age: f32) -> f32 {
         // crow's feet: rays from the outer corner
         let corner = Vec3::new(sd * (eye.x.abs() + re * 1.25), eye.y - 0.01, eye.z - 0.03);
         let d = q - corner;
-        let near = gauss(d.length_squared(), 0.045) * sstep(0.0, 0.02, d.x * sd);
-        let rays = groove((d.y.atan2(d.x * sd) * 7.0).sin(), 0.3);
-        h -= near * rays * 0.00028 * age;
+        if d.x * sd > 0.0 && age > 0.0 {
+            let near = gauss(d.length_squared(), 0.045) * sstep(0.0, 0.02, d.x * sd);
+            let rays = groove((d.y.atan2(d.x * sd) * 7.0).sin(), 0.3);
+            h -= near * rays * 0.00028 * age;
+        }
         // under the eye: arcs below the lower lid
         let de = q - eye;
         let rr = (de.x * de.x + de.y * de.y).sqrt();
@@ -326,15 +328,13 @@ pub fn bake_skin(r: &Resolved, b: &Body, s: &SkinIn, un: &Unwrap) -> Vec<Image> 
     // samples a metre away do not blend black into thin parts of the atlas (the walls of the eye sockets, the
     // nostrils, the lips' inner edge); normals flat
     let (alb_f, orm_f) = rayon::join(|| fill_empty(&alb, &mask, size), || fill_empty(&orm, &mask, size));
-    for i in 0..size * size {
+    alb.par_chunks_exact_mut(3).zip(orm.par_chunks_exact_mut(3)).zip(nor.par_chunks_exact_mut(3)).enumerate().for_each(|(i, ((a, o), n))| {
         if !mask[i] {
-            alb[i * 3..i * 3 + 3].copy_from_slice(&alb_f[i]);
-            orm[i * 3..i * 3 + 3].copy_from_slice(&orm_f[i]);
-            nor[i * 3] = 128;
-            nor[i * 3 + 1] = 128;
-            nor[i * 3 + 2] = 255;
+            a.copy_from_slice(&alb_f[i]);
+            o.copy_from_slice(&orm_f[i]);
+            n.copy_from_slice(&[128, 128, 255]);
         }
-    }
+    });
     let enc = |name: &'static str, px: &[u8]| Image { name, bytes: jpeg(px, size as u32), mime: "image/jpeg" };
     let ((a, n), o) = rayon::join(|| rayon::join(|| enc("skin_albedo", &alb), || enc("skin_normal", &nor)), || enc("skin_orm", &orm));
     vec![a, n, o]
@@ -436,11 +436,66 @@ fn dilate(maps: &mut [&mut Vec<u8>], mask: &mut [bool], size: usize, n: usize) {
     }
 }
 
-fn jpeg(rgb: &[u8], size: u32) -> Vec<u8> {
+fn encode_rgb(rgb: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut out = vec![];
     let mut e = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
-    let _ = e.encode(rgb, size, size, image::ExtendedColorType::Rgb8);
+    e.encode(rgb, width, height, image::ExtendedColorType::Rgb8).expect("RGB atlas dimensions");
     out
+}
+
+// JPEG restart intervals reset DC prediction. Encode whole rows of 8x8 blocks independently
+// and join their scans in order. Only use this for the encoder's baseline 4:4:4 layout with
+// identical tables in every strip. Fall back to the ordinary encoder if that ever changes.
+fn jpeg(rgb: &[u8], size: u32) -> Vec<u8> {
+    const ROWS: u32 = 64;
+    if size < 1024 || !size.is_multiple_of(ROWS) {
+        return encode_rgb(rgb, size, size);
+    }
+    let strips: Vec<_> = rgb.par_chunks_exact((size * ROWS * 3) as usize)
+        .map(|rows| encode_rgb(rows, size, ROWS)).collect();
+    join_scans(&strips, size as u16, ROWS as u16).unwrap_or_else(|| encode_rgb(rgb, size, size))
+}
+
+fn join_scans(strips: &[Vec<u8>], size: u16, rows: u16) -> Option<Vec<u8>> {
+    let first = strips.first()?;
+    let mut pos = 2;
+    let mut height = None;
+    let scan = loop {
+        let marker = first.get(pos..pos + 2)?;
+        let len = u16::from_be_bytes(first.get(pos + 2..pos + 4)?.try_into().ok()?) as usize;
+        match marker {
+            [255, 192] if len == 17 && [11, 14, 17].iter().all(|k| first.get(pos + k) == Some(&0x11)) => height = Some(pos + 5),
+            [255, 218] if len == 12 => break pos,
+            [255, 224 | 219 | 196] => {}
+            _ => return None,
+        }
+        pos += 2 + len;
+    };
+    let header = first.get(..scan + 14)?;
+    let mut out = first[..scan].to_vec();
+    let h = height?;
+    out[h..h + 2].copy_from_slice(&size.to_be_bytes());
+    out.extend_from_slice(&[255, 221, 0, 4]); // DRI in minimum coded units
+    out.extend_from_slice(&((size / 8) * (rows / 8)).to_be_bytes());
+    out.extend_from_slice(&header[scan..]);
+    for (i, strip) in strips.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(&[255, 208 + ((i - 1) % 8) as u8]);
+        }
+        let data = strip.strip_prefix(header)?.strip_suffix(&[255, 217])?;
+        out.extend_from_slice(data);
+    }
+    out.extend_from_slice(&[255, 217]);
+    Some(out)
+}
+
+#[test]
+fn restarted_scans_decode_like_a_single_scan() {
+    let pixels: Vec<_> = (0..1024 * 1024 * 3).map(|i| (i ^ (i >> 11)) as u8).collect();
+    let parallel = jpeg(&pixels, 1024);
+    assert!(parallel.windows(2).any(|w| w == [255, 221]));
+    let decode = |bytes: &[u8]| image::load_from_memory(bytes).unwrap().to_rgb8();
+    assert!(decode(&parallel) == decode(&encode_rgb(&pixels, 1024, 1024)));
 }
 
 fn png_rgba(px: &[u8], w: u32, h: u32) -> Vec<u8> {

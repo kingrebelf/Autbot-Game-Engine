@@ -80,7 +80,8 @@ impl W {
     }
 
     pub fn top4(&self) -> ([u16; 4], [f32; 4]) {
-        let mut idx: Vec<usize> = (0..self.n as usize).collect();
+        let mut indices = [0, 1, 2, 3, 4, 5, 6, 7];
+        let idx = &mut indices[..self.n as usize];
         idx.sort_by(|a, b| self.w[*b].partial_cmp(&self.w[*a]).unwrap_or(std::cmp::Ordering::Equal));
         let mut b = [0u16; 4];
         let mut w = [0.0f32; 4];
@@ -294,6 +295,7 @@ pub fn weights(body: &Body, pos: &[Vec3]) -> Vec<(W, Region)> {
 
 /// Smooth weights over the mesh: each pass moves every vertex part of the way to its neighbours' average.
 pub fn smooth(w: &mut [W], tris: &[[u32; 3]], passes: usize, amount: f32) {
+    use rayon::prelude::*;
     let n = w.len();
     let mut nb: Vec<Vec<u32>> = vec![vec![]; n];
     for t in tris {
@@ -307,9 +309,9 @@ pub fn smooth(w: &mut [W], tris: &[[u32; 3]], passes: usize, amount: f32) {
     }
     for _ in 0..passes {
         let old = w.to_vec();
-        for i in 0..n {
+        w.par_iter_mut().enumerate().for_each(|(i, weight)| {
             if nb[i].is_empty() {
-                continue;
+                return;
             }
             let mut avg = W::default();
             let f = 1.0 / nb[i].len() as f32;
@@ -318,7 +320,7 @@ pub fn smooth(w: &mut [W], tris: &[[u32; 3]], passes: usize, amount: f32) {
             }
             let mut x = old[i].scaled(1.0 - amount);
             x.mix(&avg, amount);
-            w[i] = x;
-        }
+            *weight = x;
+        });
     }
 }

@@ -184,7 +184,8 @@ impl Entity {
             None => 0.0,
         };
         let num = |k: &str, def: f64, hi: f64| d.get(k).and_then(|v| v.as_f64()).filter(|x| x.is_finite()).map_or(def, |x| x.clamp(0.0, hi)) as f32;
-        [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), 0.0]
+        let detail = d.get("character_detail").map_or(0.0, crate::charstudio::pack_detail);
+        [model, num("dirt", 0.0, 1.0), num("shading_strength", 1.0, 4.0), detail]
     }
 }
 
@@ -491,6 +492,10 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
             s.ext[2] = num(aniso, "anisotropyStrength", 1.0).clamp(0.0, 1.0).max(0.2);
             s.ext[3] = num(aniso, "anisotropyRotation", 0.0) - std::f32::consts::FRAC_PI_2;
         }
+    }
+    if name == "cornea" && mat.alpha_mode() == gltf::material::AlphaMode::Blend && s.shade == 0 {
+        // Refraction distance to the iris, in metres. The glass pass otherwise assumes 25 cm.
+        s.ext[0] = 0.0026;
     }
     let cc = ext("KHR_materials_clearcoat");
     if cc.is_some_and(|_| num(cc, "clearcoatFactor", 0.0) > 0.0) {

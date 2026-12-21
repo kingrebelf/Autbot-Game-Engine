@@ -181,20 +181,20 @@ pub fn mesh(body: &Body, g: &Grid) -> Raw {
             slots[bi] = Some(b);
         }
     }
-    let blocks: Vec<BlockOut> = slots.into_iter().map(|b| b.unwrap_or(BlockOut { vals: None, inside: false, parts: vec![] })).collect();
-    // node values: each active block evaluates the nodes it owns (local 0..B, and B on the grid's last
-    // block), then takes its far faces from the neighbours that own them, or evaluates them itself
+    let mut blocks: Vec<BlockOut> = slots.into_iter().map(|b| b.unwrap_or(BlockOut { vals: None, inside: false, parts: vec![] })).collect();
+    // val() always addresses the block owning a node, including on shared faces.
+    // Only the last block on an axis needs its high face stored.
     let n1 = B + 1;
-    let own: Vec<Option<Vec<f32>>> = blocks
-        .par_iter()
+    blocks
+        .par_iter_mut()
         .enumerate()
-        .map(|(bi, b)| {
-            b.vals.as_ref()?;
+        .for_each(|(bi, b)| {
+            let Some(v) = &mut b.vals else { return };
             let (ix, iy, iz) = (bi % bx, (bi / bx) % by, bi / (bx * by));
             let (i0, j0, k0) = (ix * B, iy * B, iz * B);
             let lim = |_: usize, last: bool| if last { B } else { B - 1 };
             let (li, lj, lk) = (lim(i0, ix == bx - 1), lim(j0, iy == by - 1), lim(k0, iz == bz - 1));
-            let mut v = vec![f32::NAN; n1 * n1 * n1];
+            v.resize(n1 * n1 * n1, f32::NAN);
             for k in 0..=lk {
                 for j in 0..=lj {
                     for i in 0..=li {
@@ -202,37 +202,7 @@ pub fn mesh(body: &Body, g: &Grid) -> Raw {
                     }
                 }
             }
-            Some(v)
-        })
-        .collect();
-    let filled: Vec<Option<Vec<f32>>> = (0..nb)
-        .into_par_iter()
-        .map(|bi| {
-            let mut v = own[bi].clone()?;
-            let (ix, iy, iz) = (bi % bx, (bi / bx) % by, bi / (bx * by));
-            for k in 0..n1 {
-                for j in 0..n1 {
-                    for i in 0..n1 {
-                        let at = i + n1 * (j + n1 * k);
-                        if !v[at].is_nan() {
-                            continue;
-                        }
-                        let (gi, gj, gk) = (ix * B + i, iy * B + j, iz * B + k);
-                        let (ox, oy, oz) = ((gi / B).min(bx - 1), (gj / B).min(by - 1), (gk / B).min(bz - 1));
-                        let ob = ox + bx * (oy + by * oz);
-                        let from = own[ob].as_ref().map(|o| o[(gi - ox * B) + n1 * ((gj - oy * B) + n1 * (gk - oz * B))]);
-                        v[at] = match from {
-                            Some(x) if !x.is_nan() => x,
-                            _ => body.dist_with(coord(gi, gj, gk), Some(&blocks[bi].parts)),
-                        };
-                    }
-                }
-            }
-            Some(v)
-        })
-        .collect();
-    drop(own);
-    let blocks: Vec<BlockOut> = blocks.into_iter().zip(filled).map(|(b, v)| BlockOut { vals: v, ..b }).collect();
+        });
     let val = |i: usize, j: usize, k: usize| -> f32 {
         let (ix, iy, iz) = ((i / B).min(bx - 1), (j / B).min(by - 1), (k / B).min(bz - 1));
         let b = &blocks[ix + bx * (iy + by * iz)];
