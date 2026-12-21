@@ -7,7 +7,7 @@
 //! jaw open, pucker, widen, press, lower lip under the teeth, and tongue forward.
 
 use super::body::{Body, Landmarks};
-use super::sdf::lid_open;
+use super::sdf::lid_curve;
 use super::Piece;
 use glam::{Quat, Vec3};
 
@@ -136,10 +136,9 @@ impl Fields<'_> {
         if tt > 1.35 {
             return Vec3::ZERO;
         }
-        let hgt = half_h * (1.0 - (th / tm).powi(2)).max(0.0).powf(0.55);
-        let mid = tilt * th - 0.06 + 0.05 * th / tm;
+        let (mid, hgt) = lid_curve(th, th / tm, half_h, tilt);
         let radial = 1.0 - sstep(1.15, 2.5, rho / re);
-        let corner = 1.0 - sstep(0.85, 1.3, tt);
+        let corner = 1.0 - sstep(0.96, 1.3, tt);
         let (dphi, fall) = if ph > mid {
             // upper lid: the margin travels down to meet the lower one
             let above = ph - (mid + hgt);
@@ -152,9 +151,9 @@ impl Fields<'_> {
         if a == 0.0 {
             return Vec3::ZERO;
         }
-        // turn about the eye's left-right axis (down for the upper lid)
-        let r = Quat::from_axis_angle(Vec3::X, -a);
-        (r * v) - v
+        // Travel along the meridian so the margins also meet away from the pupil.
+        let (sn, cs) = (ph + a).sin_cos();
+        Vec3::new(side * th.sin() * cs, sn, th.cos() * cs) * rho - v
     }
 
     fn brow(&self, q: Vec3, up: f32, together: f32) -> Vec3 {
@@ -513,6 +512,47 @@ pub fn mouth(body: &Body, age: f32) -> Piece {
     p
 }
 
+/// A curved strip of tear fluid along each lower lid, tapered towards both corners.
+/// The inner edge meets the eye, the outer edge follows the rim. Like lashes it
+/// follows the head and blink morphs, so looking around cannot turn it with the iris.
+pub fn tear_line(body: &Body) -> Piece {
+    let m = &body.marks;
+    let [inner, outer, half_h, tilt] = m.eye_open;
+    let mut p = Piece::new("tear_line", super::Mat::Cornea);
+    p.morph = true;
+    const STEPS: u32 = 24;
+    for (&centre, side) in m.eyes.iter().zip([1.0, -1.0]) {
+        for i in 0..=STEPS {
+            let t = 1.92 * (i as f32 / STEPS as f32 - 0.5);
+            let th = t * if t > 0.0 { outer } else { inner };
+            let (mid, h) = lid_curve(th, t, half_h, tilt);
+            let axis = Vec3::new(side * th.sin(), 0.0, th.cos());
+            let first = p.pos.len() as u32;
+            for (j, (lift, depth, slope)) in [(0.052, 0.0006, 0.8), (0.02, 0.0018, 0.4), (-0.012, 0.002, -0.15)].into_iter().enumerate() {
+                let ph = mid - h + lift * (1.0 - t * t);
+                let radial = axis * ph.cos() + Vec3::Y * ph.sin();
+                p.pos.push(centre + m.head.dir(radial) * (m.eye_r + depth));
+                p.nrm.push(m.head.dir((radial + Vec3::Y * slope).normalize()));
+                p.col.push([0.96, 0.88, 0.84, 1.0]);
+                p.uv.push([t * 0.5 + 0.5, j as f32 * 0.5]);
+            }
+            if i > 0 {
+                for a in [first - 3, first - 2] {
+                    let mut quad = [[a, a + 1, a + 3], [a + 1, a + 4, a + 3]];
+                    for tri in &mut quad {
+                        if side < 0.0 {
+                            tri.swap(1, 2);
+                        }
+                    }
+                    p.tris.extend(quad);
+                }
+            }
+        }
+    }
+    p.bone = vec![body.bone("head"); p.pos.len()];
+    p
+}
+
 /// Eyelashes: thin cards along each lid margin, both faces.
 pub fn lashes(body: &Body, color: [f32; 3]) -> Piece {
     let m = &body.marks;
@@ -530,8 +570,7 @@ pub fn lashes(body: &Body, color: [f32; 3]) -> Piece {
             for k in 0..=n {
                 let tt = -0.92 + 1.84 * k as f32 / n as f32;
                 let th = if tt > 0.0 { tt * outer } else { tt * inner };
-                let hgt = half_h * (1.0 - tt * tt).max(0.0).powf(0.55);
-                let mid = tilt * th - 0.06 + 0.05 * tt;
+                let (mid, hgt) = lid_curve(th, tt, half_h, tilt);
                 let ph = if upper { mid + hgt * 0.98 } else { mid - hgt * 0.98 };
                 let dir = Vec3::new(side * th.sin() * ph.cos(), ph.sin(), th.cos() * ph.cos());
                 let root = cl + dir * r;
@@ -561,7 +600,6 @@ pub fn lashes(body: &Body, color: [f32; 3]) -> Piece {
             }
         }
     }
-    let _ = lid_open;
     p.bone = vec![body.bone("head"); p.pos.len()];
     p
 }
@@ -636,5 +674,46 @@ pub fn expression_height(b: &Body, name: &str, q: Vec3) -> f32 {
             -nose * groove((q.y * 120.0).sin(), 0.3) * 0.0006
         }
         _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::{body, profile};
+    use serde_json::json;
+
+    #[test]
+    fn iris_clearance_and_lid_closure() {
+        for preset in ["ruth", "marcus", "lena", "maya"] {
+            let body = body::build(&profile::resolve(&json!({"preset": preset})).unwrap());
+            let m = &body.marks;
+            let [inner, outer, h, tilt] = m.eye_open;
+            let fields = Fields { m };
+            for (&eye, side) in m.eyes.iter().zip([1.0, -1.0]) {
+                // Even the recessed centre of the iris must be in front of the skin.
+                for step in 0..12 {
+                    let p = eye + m.head.dir(Vec3::Z) * (0.83 * m.eye_r + step as f32 * 0.002);
+                    assert!(body.dist_with(p, None) > 0.0, "{preset} blocked pupil");
+                }
+                for t in [-0.7, 0.0, 0.7] {
+                    let th = t * if t > 0.0 { outer } else { inner };
+                    let (mid, half) = lid_curve(th, t, h, tilt);
+                    let closed = |ph: f32| {
+                        let d = Vec3::new(side * th.sin() * ph.cos(), ph.sin(), th.cos() * ph.cos());
+                        let p = eye + m.head.dir(d) * (m.eye_r + 0.0019);
+                        p + fields.delta("blink", p, Surf::Skin)
+                    };
+                    let gap = closed(mid + half).distance(closed(mid - half));
+                    assert!(gap < 0.0001, "{preset}: gap {gap} at {t}");
+                }
+            }
+            let tear = tear_line(&body);
+            assert!(tear.morph && tear.pos.len() == 150 && tear.tris.len() == 192);
+            for tri in &tear.tris {
+                let [a, b, c] = tri.map(|i| tear.pos[i as usize]);
+                assert!((b - a).cross(c - a).dot(tear.nrm[tri[0] as usize]) > 0.0);
+            }
+        }
     }
 }

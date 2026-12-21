@@ -130,7 +130,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-10";
+pub const GENERATOR_VERSION: &str = "charstudio-11";
 
 /// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
 pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
@@ -318,6 +318,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
     pieces.push(lashes);
     pieces.push(eyes);
     pieces.push(cornea);
+    pieces.push(face::tear_line(&body));
     pieces.extend(dressed);
     // blend shapes over every piece in the face mesh
     let fields = face::Fields { m: &body.marks };

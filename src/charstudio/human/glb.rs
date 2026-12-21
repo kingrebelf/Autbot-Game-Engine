@@ -114,7 +114,7 @@ fn material(m: &Mat, skin_rough: f32, mean: [f32; 3], tex: &dyn Fn(&str) -> Opti
             }
             ("eyelash".into(), v)
         }
-        Mat::Cornea => ("cornea".into(), json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 0.08], "metallicFactor": 0.0, "roughnessFactor": 0.03}})),
+        Mat::Cornea => ("cornea".into(), json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 0.025], "metallicFactor": 0.0, "roughnessFactor": 0.03}})),
         Mat::Teeth => ("teeth".into(), json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.35)})),
         Mat::Hair => ("hair".into(), json!({"name": "hair", "pbrMetallicRoughness": pbr(0.5)})),
         Mat::Brow => ("eyebrow".into(), json!({"name": "eyebrow", "pbrMetallicRoughness": pbr(0.6)})),

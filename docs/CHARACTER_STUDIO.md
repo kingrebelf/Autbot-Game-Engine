@@ -124,8 +124,8 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Part | How it is made |
 | --- | --- |
 | Body | A signed distance field of about 200 blended shapes: an elliptical torso loft, round cones for the limbs, ellipsoids for the muscles and fat, a palm and jointed fingers and thumbs, feet, and a sculpted head. It is meshed by surface nets on a graded grid (fine at the face and hands), pulled onto the surface and simplified (meshoptimizer), with the face kept at full density. The result is one closed skin. |
-| Face | Carved eye sockets with eyelids around separate eyeballs (the lids close fully), a nose with nostrils, lips with a raised vermilion border, a philtrum, nasolabial folds and an upper-lid crease, cheekbones and a jaw by the sliders, a mouth slit with a cavity, ears with a concha, a helix rim and an antihelix. The neck has the two sternocleidomastoid tendons (stronger on lean and older people) and an Adam's apple on men. |
-| Eyes | A sclera ball with a flat, slightly dished iris disc set behind a transparent cornea with a bulge (material `cornea`, alpha blended), so the iris sits back in the eye as it does in life. The eye has its own texture (`eye_albedo`): a sclera with fine veins that is pinker at the corners, iris fibres, crypts and a collarette in the iris colour, a dark limbal ring and a pupil. The skin texture adds the pink caruncle in the inner corner and a wet, glossy lid margin (the tear line). Lashes are alpha-cut cards with a strand texture (`lash_strands`). They are skinned to the bones `eye_l` and `eye_r`. |
+| Face | Carved eye sockets with eyelids around separate eyeballs (the lids close fully), a nose with nostrils, lips with a raised vermilion border, a philtrum, nasolabial folds and an upper-lid crease, a raised cheek arch over a softer pad, and a jaw that tapers from the masseter to the chin, a mouth slit with a cavity, ears with a concha, a helix rim and an antihelix. The neck has the two sternocleidomastoid tendons (stronger on lean and older people) and an Adam's apple on men. |
+| Eyes | A sclera ball with a flat, slightly dished iris disc set behind a transparent cornea with a bulge (material `cornea`, alpha blended), so the iris sits back in the eye as it does in life. The eye has its own texture (`eye_albedo`): a sclera with fine veins that is pinker at the corners, iris fibres, crypts and a collarette in the iris colour, a dark limbal ring and a pupil. The skin texture adds the pink inner corner. A transparent curved strip along each lower lid catches the light. Both strips together add 150 vertices and 192 triangles and follow the blink. Lashes are alpha-cut cards with a strand texture (`lash_strands`). The eyeballs and corneas follow `eye_l` and `eye_r`. The lids, lashes and tear lines follow the head and facial expressions. |
 | Mouth | 14 upper and 14 lower teeth on an arch, gums and a tongue. The lower teeth and the tongue move with `jaw_open` and the visemes. |
 | Skin colour | Melanin, haemoglobin and carotene give the albedo. Fine mottling, redder lips, cheeks, nose and ears, darker skin under the eyes, freckles, age spots, knuckles and nails are painted per vertex and then baked into the skin's textures (below). The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
 | Skin textures | Each person gets their own baked maps, written into the `.glb` as JPEG images: `skin_albedo`, `skin_normal` (pores, grain, wrinkles and folds) and `skin_orm` (occlusion from the mesh's creases, pores and grooves in R, roughness in G: an oily T-zone, drier cheeks, wet lips and lid margins). The skin is unwrapped into one atlas with the most texels on the face: a front chart for the face, box charts for the rest of the head, and charts per limb for the body, packed tightly and padded so mip maps do not bleed. Sizes: crowd 512, standard 2048, hero 4096 (eyes 256, 512, 1024). They are cached with the mesh. |
@@ -176,8 +176,9 @@ The table was measured with short hair. Hair cards add most for long hair: a wom
 coat over a skirt and boots has 109,133 vertices and 163,189 triangles at standard detail (0.9 s inside a running
 engine) and 38,153 vertices and 56,667 triangles at crowd detail (0.36 s).
 
-On Windows MSVC, uncached standard Ruth originally took 586 and 603 ms to generate, plus 18 to 19 ms to write
-the GLB. The generator now samples each grid node only in its owning block, reuses garment boundaries, packs
+On Windows MSVC, the median time to generate standard Ruth fell from 590 to 429 ms (16 uncached runs
+per version). Including GLB encoding, it fell from 608 to 445 ms. The skin bake fell from 216 to 135 ms.
+The generator now samples each grid node only in its owning block, reuses garment boundaries, packs
 UVs by skyline runs while building morphs, and encodes skin textures in parallel JPEG strips at the same quality.
 Use the ignored `generation_times` test for a breakdown on your machine. A cache hit skips all these stages.
 Generation runs on its own thread pool (`charstudio`),
@@ -202,6 +203,8 @@ does not stall on it.
 - Textures have their sizes per detail (crowd 512, standard 2048, hero 4096; eyes 256, 512, 1024), and the same seed gives byte-identical images.
 - Wrinkles deepen with age: the deepest groove over the forehead, eyes and cheeks grows from 22 to 45 to 78 years, and is more than twice as deep at 78 as at 22.
 - The eyes have their parts (sclera, iris disc behind the cornea, pupil, cornea, lash cards with UVs), and the lids close fully with `blink`.
+- Ruth, Marcus, Lena and Maya have clear sight lines from the inset pupil and less than 0.1 mm between
+  the upper and lower lid curves at three points per eye with a full blink.
 - Expression shapes bring their lines: `brow_up` bends the forehead's normals into lines, and `brow_up`, `smile` and `frown` carry normal deltas on the skin.
 - The same seed gives byte-identical files.
 - Bad profiles give helpful errors.
@@ -220,10 +223,8 @@ lower row is her neckline, where the dark outline and the navy band of the dress
 
 ## Limits and what comes next
 
-- **Look:** close up the skin now has pores, wrinkles, oily and dry areas and its own occlusion, and the eyes have a
-  real iris behind a cornea. It is still not photoreal: the face's shapes are simple (cheeks and jaw are smooth
-  blends, the lids are a thin shell), the eyes sit a little wide and round, and there is no wetness or
-  translucency at the lid edge beyond roughness.
+- **Face** uses procedural forms. The tear line uses the cornea material and follows the lower lid.
+  It does not simulate fluid. Skin detail uses the UV atlas, so marks can break at chart seams.
 - **Cloth and hair** are simulated on a coarse proxy (XPBD with body capsules, [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md));
   hair is cards, not strands, and the cards cast solid shadows.
 - **Speed:** see Numbers; the standard detail is well above the 0.2 s target.

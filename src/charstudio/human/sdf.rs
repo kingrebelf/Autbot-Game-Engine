@@ -49,6 +49,13 @@ pub enum Shape {
     Lid { c: Vec3, r: f32, inv: Quat, side: f32, inner: f32, outer: f32, half_h: f32, tilt: f32 },
 }
 
+/// Latitude of the centre and half-height at longitude th. The upper arch peaks
+/// towards the nose and the lower one towards the temple, tapering at the corners.
+pub fn lid_curve(th: f32, t: f32, half_h: f32, tilt: f32) -> (f32, f32) {
+    let h = half_h * (1.0 - t * t).max(0.0).powf(0.78);
+    (tilt * th - 0.045 + 0.075 * t - 0.24 * t * h, h)
+}
+
 /// How far a direction from the eye centre (head frame) lies outside the lid opening, in radians (negative
 /// inside). Shared by the lid shape, the blink blend shape and the colours.
 pub fn lid_open(dir: Vec3, side: f32, inner: f32, outer: f32, half_h: f32, tilt: f32) -> f32 {
@@ -56,9 +63,7 @@ pub fn lid_open(dir: Vec3, side: f32, inner: f32, outer: f32, half_h: f32, tilt:
     let ph = dir.y.clamp(-1.0, 1.0).asin();
     let tm = if th > 0.0 { outer } else { inner };
     let tt = th / tm;
-    let hgt = half_h * (1.0 - tt * tt).max(0.0).powf(0.55);
-    // the opening's middle line: tilted, and higher towards the inner corner's upper lid curve
-    let mid = tilt * th - 0.06 + 0.05 * tt;
+    let (mid, hgt) = lid_curve(th, tt, half_h, tilt);
     if tt.abs() >= 1.0 {
         return (ph - mid).abs() + (tt.abs() - 1.0) * tm;
     }

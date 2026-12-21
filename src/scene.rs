@@ -493,6 +493,10 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
             s.ext[3] = num(aniso, "anisotropyRotation", 0.0) - std::f32::consts::FRAC_PI_2;
         }
     }
+    if name == "cornea" && mat.alpha_mode() == gltf::material::AlphaMode::Blend && s.shade == 0 {
+        // Refraction distance to the iris, in metres. The glass pass otherwise assumes 25 cm.
+        s.ext[0] = 0.0026;
+    }
     let cc = ext("KHR_materials_clearcoat");
     if cc.is_some_and(|_| num(cc, "clearcoatFactor", 0.0) > 0.0) {
         s.shade |= SHADE_COAT;

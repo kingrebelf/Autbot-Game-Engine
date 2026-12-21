@@ -521,7 +521,10 @@ fn wrinkles_deepen_with_age() {
 #[test]
 fn the_eyes_have_their_parts() {
     let c = ruth_standard();
-    for n in ["eyes", "cornea", "lashes", "teeth"] {
+    let glb = gltf::Gltf::open(written(ruth(), "cornea.glb")).unwrap();
+    let cornea = glb.materials().find(|m| m.name() == Some("cornea")).unwrap();
+    assert_eq!(crate::scene::gltf_shading(&cornea).ext[0], 0.0026);
+    for n in ["eyes", "cornea", "lashes", "teeth", "tear_line"] {
         assert!(c.pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
     }
     let eyes = c.pieces.iter().find(|p| p.name == "eyes").unwrap();
