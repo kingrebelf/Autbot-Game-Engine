@@ -152,8 +152,12 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     var depth_scale = 1.0;
     if (is_decal(m)) {
         if (P.params.y == 0u) {
-            // Same reverse-Z depth bias as pulling the surface forward 0.3 m + 0.6% of distance.
-            depth_scale = 1.0 - min(0.3 / max(length(wp), 1.0) + 0.006, 0.5);
+            // Reverse-Z bias equivalent to 0.3 m + 0.6% of distance. Cap the near-road
+            // bias at a common fraction: a crossing spans several narrower road triangles,
+            // and otherwise its distant corners can leave its middle under the asphalt.
+            let street = m == M_ASPHALT || m == M_PAVING || m == M_CURB || m == M_MARK;
+            let d = max(length(wp), select(1.0, 6.0, street));
+            depth_scale = 1.0 - (0.3 / d + 0.006);
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
         }
