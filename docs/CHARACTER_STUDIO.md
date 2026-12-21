@@ -162,9 +162,10 @@ probes (docs/RENDERING.md), which see leaves and grass. `gi_bounce` (default 2) 
 together with its colour, which turned skin and pale clothes grey-green in the spawn forest. The part above 1 is
 now added as grey light at the same brightness (the forest is as bright as before, the cast is halved), and skin
 albedo has the blue absorption of carotene and the dermis that every real skin has, so fair skin is warm, not
-pink-grey. Before and after, Ruth under the spawn's canopy at 9:30 (lavapipe, `medium`, GI on):
+pink-grey. Before (left) and after (right), Ruth under the spawn's canopy at 9:30 (lavapipe, `medium`, GI on); the
+lower row is her neckline, where the dark outline and the navy band of the dress are gone:
 
-![Ruth under the canopy before (left: green) and after the fix (right)](images/charstudio_canopy.jpg)
+![Ruth under the canopy before (left: green, dark neckline) and after the fixes (right)](images/charstudio_canopy.jpg)
 
 ## Limits and what comes next
 
