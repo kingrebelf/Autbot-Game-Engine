@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 398 tools. They are available three ways, with the same names and
+You control a running game engine through 400 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -122,6 +122,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
   `set_player_character {model: "character:<name>"}`; `set_population {mesh: "generated"}` for residents.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
+- **Cloth and hair:** clothes and long hair of characters are simulated (XPBD on a coarse proxy, collisions with
+  capsules fitted to the skeleton, wind, inertia, teleport resets; offsets added in GPU skinning). Character Studio
+  marks skirts, coats, hems and long hair itself; any glTF names its parts in `data.cloth {materials, pin}`.
+  `cloth_state {id?}`, `set_cloth {id, garment?, enabled?, stiffness?, damping?, wind_scale?, reset?}`; settings `cloth`,
+  `cloth_budget`, `cloth_distance`. Hair is alpha-tested cards. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md).
 - **Animation:** glTF models play their clips: `list_animations {id}`, `play_animation {id, clip, speed?, once?}`,
   `animation_state {id}` (or the entity fields `animation`, `animation_speed`, `animation_once`). Changing clip blends;
   `once` raises `animation_finished`. Scripts: `play_anim`, `play_anim_once`, `stop_anim`, `set_anim_speed`, `get_anim`.

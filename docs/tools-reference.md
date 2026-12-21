@@ -2806,6 +2806,32 @@ The profile of a generated character: the input as given, and every value resolv
 
 Returns: `{id, name, input, profile, path, hash}`
 
+### `cloth_state`
+
+Cloth and hair simulation: with id, one character's (whether it is simulated, level of detail, distance, particles, collision capsules, each simulated part with its pinned particles and how far it moved, resets, milliseconds); without, the totals (simulated characters, particles, ms this frame, over budget) and every model's proxy. Skirts, coat tails, dresses, shirt and jacket hems and long hair (Character Studio) move; glTF characters name their own parts in data.cloth.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | no | A character entity (optional). Minimum 0. |
+
+Returns: `{id, simulated, lod, distance, fade, particles, capsules, parts: [{name, kind, particles, pinned, enabled, max_offset}], resets, ms, settings} or {enabled, budget, distance, simulated, particles, ms, models}`
+
+### `set_cloth`
+
+Tune one character's cloth and hair simulation: enabled (all of it, or with garment only that part: a garment kind such as skirt or coat, hair, or a part name from cloth_state), stiffness 0..1 (stretch and bending), damping per second, wind_scale (0 no wind), reset (put everything back on the body now). Lasts until the engine stops.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | The character entity. Minimum 0. |
+| `garment` | string | no | A part to switch: a garment kind (skirt, coat, dress, jacket, shirt, trousers...), hair, or a part name from cloth_state. |
+| `enabled` | boolean | no | Simulate (true) or plain skinning (false); for the garment if given. |
+| `stiffness` | number | no | 0 soft .. 1 stiff (default 0.8). Range 0 to 1. |
+| `damping` | number | no | Velocity damping per second (default 0.6). Range 0 to 50. |
+| `wind_scale` | number | no | How much the wind moves it (default 1). Range 0 to 10. |
+| `reset` | boolean | no | Put every particle back on the body now. |
+
+Returns: `the character's cloth_state`
+
 ## particles
 
 ### `particle_presets`

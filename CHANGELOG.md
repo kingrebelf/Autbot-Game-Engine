@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cloth and hair cards
+- Clothes and long hair move. Skirts swing, coat tails lag and blow, hems and cuffs settle, and long hair (long, bob,
+  curly, the ponytail's tail) hangs, sways and blows in the wind. It is XPBD with small steps on a coarse proxy of
+  each garment (5 cm cells; 3.2 cm for hair), pinned to the skin by per-vertex pin weights, colliding with capsules
+  fitted to the skeleton, the floor and a seat when sitting. It feels the gust field the trees sway in and the
+  entity's motion (inertia), and resets on teleports. The offsets go into the GPU skinning pass, so shadows,
+  culling and ray-traced BLAS rebuilds see them. It runs within `cloth_distance` (15 m, fading out over the next
+  quarter) and within `cloth_budget` (40,000 free particles, nearest first), on the frame pool.
+- Character Studio hair is now **hair cards**: alpha-tested ribbons with generated strand textures (each strand
+  with its own melanin, width, wave and length, grey strands with age, v running root to tip for the hair
+  shading), clumped to guide strands with frizz, over a thin dark scalp shell. There are new styles `fade`,
+  `curly`, `afro` and `bun` (10 in all), and new garments `coat` and `skirt` (12). Beards, moustaches and goatees
+  are short cards and stubble is a cut-out layer.
+- `.glb` files carry `_CLOTH_PIN` and `extras.cloth`. Any glTF character can name its cloth in `data.cloth
+  {materials | meshes | primitives, kind, pin: "vertex_color" | "bone_distance" | number}`.
+- Tools `cloth_state`, `set_cloth`; settings `cloth`, `cloth_budget`, `cloth_distance`. See
+  [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md).
+
 ### Character Studio: people made from a profile
 - `create_character {profile | preset | seed | describe}` makes a rigged, animated person in code, with no art
   files. The body is a signed distance field of about 200 blended shapes, meshed with surface nets on a graded grid
