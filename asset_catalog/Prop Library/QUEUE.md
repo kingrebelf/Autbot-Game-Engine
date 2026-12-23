@@ -238,7 +238,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 217 | Grenade | P2 |  | 08.03 Firearms – 1860 to modern/Grenade | BUILT v1.0 (modern): smooth round olive grenade with scalloped collar, steel cap, pressed lever, pin and pull ring, plus a matching vented smoke canister with orange band; damaged placeholder quality, revisit |
 | 218 | Mine | P2 |  | 08.03 Firearms – 1860 to modern/Mine | queued |
 | 219 | Explosives | P2 |  | 08.03 Firearms – 1860 to modern/Explosives | queued |
-| 220 | C4 | P2 | yes | 08.03 Firearms – 1860 to modern/C4 | queued |
+| 220 | C4 | P2 | yes | 08.03 Firearms – 1860 to modern/C4 | BUILT v1.0 (modern): placeable charge of three film-wrapped blocks with webbing straps, olive housing, display and red-guarded switch, plus a handheld remote; off / safe / armed indicators; clean / worn / damaged; damaged placeholder quality, revisit |
 | 221 | Rocket Launcher | P2 |  | 08.03 Firearms – 1860 to modern/Rocket Launcher | queued |
 | 222 | Attachments Scopes | P2 |  | 08.03 Firearms – 1860 to modern/Attachments Scopes | queued |
 | 223 | Suppressors | P2 |  | 08.03 Firearms – 1860 to modern/Suppressors | queued |
