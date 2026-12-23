@@ -240,7 +240,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 219 | Explosives | P2 |  | 08.03 Firearms – 1860 to modern/Explosives | queued |
 | 220 | C4 | P2 | yes | 08.03 Firearms – 1860 to modern/C4 | BUILT v1.0 (modern): placeable charge of three film-wrapped blocks with webbing straps, olive housing, display and red-guarded switch, plus a handheld remote; off / safe / armed indicators; clean / worn / damaged; damaged placeholder quality, revisit |
 | 221 | Rocket Launcher | P2 |  | 08.03 Firearms – 1860 to modern/Rocket Launcher | queued |
-| 222 | Attachments Scopes | P2 |  | 08.03 Firearms – 1860 to modern/Attachments Scopes | queued |
+| 222 | Attachments Scopes | P2 |  | 08.03 Firearms – 1860 to modern/Attachments Scopes | BUILT v1.0 (modern): micro red dot, open reflex sight and variable scope; clean / worn / damaged (damaged is placeholder quality) |
 | 223 | Suppressors | P2 |  | 08.03 Firearms – 1860 to modern/Suppressors | queued |
 | 224 | Grips | P2 |  | 08.03 Firearms – 1860 to modern/Grips | queued |
 | 225 | Magazines | P2 |  | 08.03 Firearms – 1860 to modern/Magazines | queued |
