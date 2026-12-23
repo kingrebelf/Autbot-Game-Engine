@@ -228,7 +228,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 207 | Storage Chest Tiers | P2 |  | 06.02 Crafting stations (survival-RPG)/Storage Chest Tiers | BUILT v1.2 (modern survival): three storage upgrade tiers, each with an open variant: T1 scrap plank crate with rope handles and strap hinges, T2 reinforced olive footlocker with guards, bands and padlock, T3 welded steel strongbox with struts and spoked lock; wood grain reads ripply (revisit); damaged placeholder |
 | 208 | Fabricator, 3D Printer | P2 | yes | 06.02 Crafting stations (survival-RPG)/Fabricator, 3D Printer | PAUSED mid-build 2026-12-21: fix round 2 of 3 not done; v1.0 work files kept at D:/Claude_folder/prop_build/fabricator_modern |
 | 209 | Crossbow | P2 | yes | 08.02 Ranged – pre-gunpowder & early/Crossbow | queued |
-| 210 | Sling | P2 |  | 08.02 Ranged – pre-gunpowder & early/Sling | queued |
+| 210 | Sling | P2 |  | 08.02 Ranged – pre-gunpowder & early/Sling | BUILT (medieval: braided flax sling with leather pouch v1.0) |
 | 211 | Javelin | P2 |  | 08.02 Ranged – pre-gunpowder & early/Javelin | queued |
 | 212 | Throwing Knives, Axes | P2 |  | 08.02 Ranged – pre-gunpowder & early/Throwing Knives, Axes | queued |
 | 213 | Flintlock Pistol, Musket | P2 | yes | 08.02 Ranged – pre-gunpowder & early/Flintlock Pistol, Musket | queued |
