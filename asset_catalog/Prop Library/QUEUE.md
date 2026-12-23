@@ -230,7 +230,7 @@ Order: wave 1 = hand tools, containers/barrels/lockers, hand weapons; wave 2 = o
 | 209 | Crossbow | P2 | yes | 08.02 Ranged – pre-gunpowder & early/Crossbow | BUILT v1.0 (medieval): walnut hand-spanned crossbow with bone-inlaid track, antler nut, forged iron lock, stirrup and steel prod lashed with hemp cord, plus a matching bolt; clean cocked variant; no animation clips yet; damaged placeholder |
 | 210 | Sling | P2 |  | 08.02 Ranged – pre-gunpowder & early/Sling | BUILT (medieval: braided flax sling with leather pouch v1.0) |
 | 211 | Javelin | P2 |  | 08.02 Ranged – pre-gunpowder & early/Javelin | BUILT v1.0 (medieval): ash javelin with forged socketed leaf-blade iron head, rivet and leather thong grip; damaged placeholder |
-| 212 | Throwing Knives, Axes | P2 |  | 08.02 Ranged – pre-gunpowder & early/Throwing Knives, Axes | queued |
+| 212 | Throwing Knives, Axes | P2 |  | 08.02 Ranged – pre-gunpowder & early/Throwing Knives, Axes | BUILT v1.0 (medieval): wrapped leaf knife with ring pommel, plain steel knife, francisca with ash haft, all-steel hurlbat; clean / worn / damaged; damaged placeholder quality, revisit |
 | 213 | Flintlock Pistol, Musket | P2 | yes | 08.02 Ranged – pre-gunpowder & early/Flintlock Pistol, Musket | queued |
 | 214 | SMG | P2 |  | 08.03 Firearms – 1860 to modern/SMG | queued |
 | 215 | LMG | P2 |  | 08.03 Firearms – 1860 to modern/LMG | queued |
