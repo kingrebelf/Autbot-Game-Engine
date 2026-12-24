@@ -954,7 +954,7 @@ pub fn find_sites(e: &mut Engine, p: &Value) -> Result<Value, String> {
 
 // ---------------------------------------------------------------- camera and images
 
-struct CamSave {
+pub(crate) struct CamSave {
     pos: glam::DVec3,
     heading: glam::DVec3,
     up: glam::DVec3,
@@ -964,11 +964,11 @@ struct CamSave {
     tod: f32,
 }
 
-fn cam_save(e: &Engine) -> CamSave {
+pub(crate) fn cam_save(e: &Engine) -> CamSave {
     CamSave { pos: e.player.pos, heading: e.player.heading, up: e.player.up, pitch: e.player.pitch, mode: e.player.mode, vel: e.player.vel, tod: e.settings.time_of_day }
 }
 
-fn cam_restore(e: &mut Engine, s: &CamSave, restore_time: bool) {
+pub(crate) fn cam_restore(e: &mut Engine, s: &CamSave, restore_time: bool) {
     e.player.pos = s.pos;
     e.player.heading = s.heading;
     e.player.up = s.up;
@@ -1007,7 +1007,10 @@ pub fn save_image(img: &image::RgbaImage, path: &Path) -> image::ImageResult<()>
 /// Render the current view and save it. Returns the absolute path.
 fn shoot(e: &mut Engine, w: u32, h: u32, path: &Path) -> Result<String, String> {
     e.settle(20.0);
+    // (in third person too: from where the tool put the eye, not from behind the character)
+    e.photo = (e.settings.view == "third").then(|| (e.player.eye(), e.player.forward()));
     let img = e.screenshot(w, h, false);
+    e.photo = None;
     ensure_parent(path)?;
     save_image(&img, path).map_err(|err| format!("cannot save {}: {err}", path.display()))?;
     Ok(abs_path(path))
