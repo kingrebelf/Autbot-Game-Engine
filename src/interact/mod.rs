@@ -247,8 +247,8 @@ fn ground_at(e: &Engine, a: Actor, p: Vec3) -> f32 {
 /// Height of a character's hips above its feet, metres.
 fn hip_height(e: &mut Engine, a: Actor) -> f32 {
     let mesh_scale = match a {
-        Actor::Player if e.character.cfg.model.is_empty() => return 0.95 * e.character.cfg.scale,
-        Actor::Player => Some((e.character.cfg.model.clone(), e.character.cfg.scale)),
+        Actor::Player if e.character.body_model().is_empty() => return 0.95 * e.character.cfg.scale,
+        Actor::Player => Some((e.character.body_model().to_string(), e.character.cfg.scale)),
         Actor::Ent(id) => entity(e, id).map(|x| (x.mesh.clone(), (x.scale[0] + x.scale[1] + x.scale[2]) / 3.0)),
     };
     let Some((mesh, s)) = mesh_scale else { return 0.95 };
@@ -616,7 +616,7 @@ fn player_prompt(e: &mut Engine, pressed: bool, input: &crate::player::Input) {
     let focus = if can { find_focus(e) } else { None };
     match &focus {
         Some((_, _, prompt)) => {
-            let q = json!({"kind": "text", "anchor": "bottom", "offset": [0.0, -200.0], "background": "#000000a0", "layer": 50, "text": prompt});
+            let q = json!({"kind": "prompt", "anchor": "bottom", "offset": [0.0, -200.0], "layer": 50, "text": prompt, "fade_in": 0.12});
             let r = if e.interact.prompt_up { e.game_ui.update(PROMPT_ID, &json!({"text": prompt})) } else { e.game_ui.show(PROMPT_ID, &q) };
             e.interact.prompt_up = r.is_ok();
         }
@@ -690,6 +690,7 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
         let lb = crate::placement::local_box(e, &x);
         (lb.max.x - lb.min.x) * x.scale[0].abs()
     };
+    let before = entity(e, id).map_or(0.0, |x| door_open(&x));
     let mut c = e.scripts.ctx.borrow_mut();
     let Some(x) = c.entities.iter_mut().find(|x| x.id == id) else { return };
     if !x.data.is_object() {
@@ -716,6 +717,20 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
     let was = x.data["door"].get("collider").and_then(Value::as_bool).unwrap_or(true);
     // an open door no longer blocks the doorway (a leaf in motion would shove whoever opened it)
     x.collider = was && open < 0.3;
+    drop(c);
+    // it leaves its frame, or falls shut
+    let open = r2(open);
+    let what = if before <= 0.0 && open > 0.0 {
+        "door_opened"
+    } else if before > 0.0 && open <= 0.0 {
+        "door_closed"
+    } else {
+        return;
+    };
+    let now = e.time;
+    let up = if entity(e, id).is_some_and(|x| x.snap_to_ground) { e.ground(closed[0], closed[2]) } else { 0.0 };
+    let at = [closed[0], p.y + up, closed[2]];
+    e.agent.emit(now, what, json!({"id": id, "position": at}));
 }
 
 /// One session's frame. Ok(true): finished.
@@ -1187,7 +1202,7 @@ fn conversations(e: &mut Engine, layers: &mut HashMap<u32, Layer>) {
         return;
     }
     let fb = e.frame_body;
-    let player = actor_xf(e, Actor::Player).map(|x| x.0).filter(|_| e.settings.view != "first" || !e.character.cfg.model.is_empty());
+    let player = actor_xf(e, Actor::Player).map(|x| x.0).filter(|_| e.settings.view != "first" || !e.character.body_model().is_empty());
     let pk = crate::ragdoll::player_key(e);
     // characters who can look: (layer key, head position)
     let mut people: Vec<(u32, Value, Vec3)> = vec![];

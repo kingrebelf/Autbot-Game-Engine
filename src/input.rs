@@ -210,7 +210,7 @@ impl Raw {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct InputConfig {
-    /// Only actions whose bindings differ from the defaults.
+    /// Only actions whose bindings differ from the defaults (a game's own actions too).
     pub bindings: BTreeMap<String, Vec<String>>,
     pub mouse_sensitivity: f32,
     pub invert_y: bool,
@@ -250,7 +250,7 @@ pub struct Custom {
 #[derive(Default)]
 pub struct InputMap {
     pub cfg: InputConfig,
-    /// Game-defined actions (define_action); not saved to the player's file.
+    /// Game-defined actions (define_action). The game defines them each time it runs; what the player changed is in `cfg`.
     pub custom: BTreeMap<String, Custom>,
     /// Actions an agent holds down through `set_input {actions}`.
     pub agent_held: HashSet<String>,
@@ -286,8 +286,12 @@ impl InputMap {
         let mut keep = BTreeMap::new();
         for (a, bs) in std::mem::take(&mut self.cfg.bindings) {
             if !BUILTIN.iter().any(|b| b.0 == a) {
-                notes.push(format!("input: unknown action '{a}' ignored"));
-                continue;
+                if keep.len() >= 512 || check_action_name(&a).is_err() {
+                    notes.push(format!("input: unknown action '{a}' ignored"));
+                    continue;
+                }
+                // a game's own action: the player's choice waits here until the game defines it
+                log::info!("input: bindings for '{a}' kept for the game that defines it");
             }
             let ok: Vec<String> = bs.iter().filter_map(|b| normalize(b).map_err(|e| notes.push(format!("input: {a}: {e}"))).ok()).collect();
             keep.insert(a, ok);
@@ -332,7 +336,7 @@ impl InputMap {
         BUILTIN.iter().any(|b| b.0 == a) || self.custom.contains_key(a)
     }
 
-    fn defaults(&self, a: &str) -> Vec<String> {
+    pub fn defaults(&self, a: &str) -> Vec<String> {
         if let Some(b) = BUILTIN.iter().find(|b| b.0 == a) {
             return b.1.iter().map(|s| normalize(s).unwrap_or_else(|_| s.to_string())).collect();
         }
@@ -362,9 +366,7 @@ impl InputMap {
                 dedup.push(b);
             }
         }
-        if let Some(c) = self.custom.get_mut(action) {
-            c.defaults = dedup.clone();
-        } else if dedup == self.defaults(action) {
+        if dedup == self.defaults(action) {
             self.cfg.bindings.remove(action);
         } else {
             self.cfg.bindings.insert(action.to_string(), dedup.clone());
@@ -749,7 +751,12 @@ mod tests {
         let cfg: InputConfig = serde_json::from_value(json!({"bindings": {"jump": ["j", "nonsense:x"], "warp": ["k"]}, "mouse_sensitivity": 99.0})).unwrap();
         let mut m = InputMap { cfg, ..Default::default() };
         let notes = m.sanitize();
-        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        // a game's own action is not known yet when the file is read: the player's key waits for it
+        m.define("warp", &["key:x".into()], "").unwrap();
+        assert_eq!(m.bindings("warp"), vec!["key:keyk"]);
+        m.bind("warp", &["key:x".into()]).unwrap();
+        assert!(!m.cfg.bindings.contains_key("warp"), "back to the game's own default");
         assert_eq!(m.bindings("jump"), vec!["key:keyj"]);
         assert_eq!(m.cfg.mouse_sensitivity, 10.0);
     }

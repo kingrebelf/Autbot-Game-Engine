@@ -194,6 +194,8 @@ pub struct Engine {
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Gamepad rumble: what the player should feel now (rumble.rs).
+    pub rumble: crate::rumble::Rumble,
     /// Missions and gameplay systems (gameplay_api.rs).
     pub gameplay: crate::gameplay_api::GameplayHost,
     /// Autbot Studio, the visual editor (see studio/mod.rs).
@@ -438,6 +440,7 @@ impl Engine {
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            rumble: Default::default(),
             gameplay: Default::default(),
             editor: Default::default(),
             studio: Default::default(),
@@ -910,6 +913,7 @@ impl Engine {
             let s = &self.settings;
             crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         }
+        crate::audio::menu_tick(self);
         self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
         self.wetness = Some(match self.wetness {
@@ -1096,6 +1100,7 @@ impl Engine {
         // cutscenes: camera, actors, lights, dialogue, subtitles
         self.guarded("cutscenes", |e| crate::cinematic::tick(e, dt));
         self.game_ui.tick(dt);
+        crate::rumble::tick(self, dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
         self.guarded("audio", |e| crate::audio::tick(e, dt));
@@ -1541,7 +1546,7 @@ impl Engine {
         let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
-        let mut earth = false; // a body is drawn from the Earth map
+        let mut map: Option<crate::geomap::MapSrc> = None; // the nearest body that is drawn from a map: its map
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
         let mut edit_bodies: Vec<(u32, usize)> = vec![]; // (GPU body, body) of the bodies drawn, for their terrain edits
         let mut nodes: Vec<Node> = vec![];
@@ -1565,8 +1570,10 @@ impl Engine {
                 let c = b2r.col(k);
                 [c.x as f32, c.y as f32, c.z as f32, w]
             };
-            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3 | ((d.crest * 256.0) as i32) << 8;
-            earth |= d.earth;
+            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3 | (d.geo.is_some() as i32) << 4 | ((d.crest * 256.0) as i32) << 8;
+            if map.is_none() {
+                map = if d.earth { Some(crate::geomap::MapSrc::Earth) } else { d.geo.clone().map(crate::geomap::MapSrc::Simulated) };
+            }
             let bi = &d.biome;
             planets.extend_from_slice(bytemuck::bytes_of(&BodyGpu {
                 center: [center.x as f32, center.y as f32, center.z as f32, d.radius as f32],
@@ -1615,7 +1622,8 @@ impl Engine {
                     s
                 },
             }));
-            shaped |= d.shape.as_ref().is_some_and(|s| s.field);
+            // (and a simulated planet: GEO_CODE in planet.wgsl)
+            shaped |= d.shape.as_ref().is_some_and(|s| s.field) || d.geo.is_some();
             if let (0, Some(l)) = (gi, d.shape.as_ref().and_then(|s| s.lut_gpu())) {
                 shape_lut.copy_from_slice(&l);
             }
@@ -2188,11 +2196,27 @@ impl Engine {
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
+        (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
+        let mut ui = std::mem::take(&mut self.game_ui);
+        ui.project(|p, on_ground| {
+            // a place in the site frame -> clip space (the camera is the origin of the render frame)
+            let y = if on_ground { self.ground(p[0] as f32, p[2] as f32) as f64 + p[1] } else { p[1] };
+            let rel = (a * (self.site().to_body(DVec3::new(p[0], y, p[2])) - eye)).as_vec3();
+            let q = vp * rel.extend(1.0);
+            [q.x, q.y, q.w, rel.length()]
+        });
+        self.game_ui = ui;
         self.game_ui.glyphs(width, height, &self.input_map, &mut glyphs);
         let mut minimap = None;
         if with_hud {
             minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
             glyphs.extend(self.hud_glyphs(width, height));
+        } else if !self.nav.capturing && !crate::studio::active(self) {
+            // the statistics are off; the map, a menu and the console are part of the game
+            if !self.cinematic.takes_input() {
+                minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
+            }
+            glyphs.extend(self.overlay_glyphs(width, height));
         } else if !self.nav.capturing && (self.console.open || self.ui.captures_input()) {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
@@ -2221,7 +2245,7 @@ impl Engine {
             biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
             lean_terrain: self.lean_terrain,
-            earth,
+            map,
             tile_xf,
             tile_aux,
             entities: entities.ents,
@@ -2752,6 +2776,32 @@ impl Engine {
                         }
                         let v = self.api("get_body", &json!({"body": name}))?;
                         Ok(format!("{name} shape: {}   walkable (under 30 degrees): {:.0}% of the land   (presets: {})", v["shape_in_effect"], v["walkability"].as_f64().unwrap_or(0.0) * 100.0, crate::shape::SHAPE_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+                    }
+                    // a planet simulated from its seed: planet simulate 42 ocean:0.7 age:2 | planet report | planet find harbour
+                    Some("simulate") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        let mut call = json!({"body": name, "geology": {}});
+                        for (i, w) in args[1..].iter().enumerate() {
+                            match w.split_once(':') {
+                                Some((k, v)) => call["geology"][k] = json!(v.parse::<f64>().map_err(|_| format!("'{w}': expected a number after ':'"))?),
+                                None if i == 0 => {
+                                    call["seed"] = json!(w.parse::<u32>().map_err(|_| format!("'{w}': expected a seed (a whole number)"))?);
+                                    call["biomes"] = json!("all");
+                                }
+                                None => return Err("usage: planet simulate [seed] [ocean:0.62 plates:14 uplift:1 age:1 rain:1 warmth:0 contrast:1 lakes:1]".into()),
+                            }
+                        }
+                        let t0 = std::time::Instant::now();
+                        self.api("set_terrain", &call)?;
+                        Ok(format!("{name}: simulated in {:.0} s   (planet report, planet find river_mouth)", t0.elapsed().as_secs_f32()))
+                    }
+                    Some("report") => {
+                        let v = self.api("planet_report", &json!({"count": 1}))?;
+                        Ok(format!("{}: {:.0}% land, highest {} m at {}, longest river {} km (mouth {}), {} lakes, biggest {} km2 at {}", v["body"].as_str().unwrap_or(""), v["land_share"].as_f64().unwrap_or(0.0) * 100.0, v["highest"]["height_m"], v["highest"]["at"], v["rivers"][0]["length_km"], v["rivers"][0]["mouth"], v["lake_count"], v["lakes"][0]["area_km2"], v["lakes"][0]["at"]))
+                    }
+                    Some("find") => {
+                        let v = self.api("find_places", &json!({"kind": args.get(1).copied().unwrap_or(""), "count": 5}))?;
+                        Ok(v["places"].as_array().unwrap().iter().map(|p| format!("{} {} ({} m)", p["lat"], p["lon"], p["height_m"])).collect::<Vec<_>>().join("   "))
                     }
                     Some("biomes") => Ok(crate::biomes::BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")),
                     Some("new") => {
@@ -4310,7 +4360,7 @@ impl Engine {
                         Some(b) => {
                             let mut v = serde_json::to_value(&*b).unwrap();
                             for (k, val) in patch.as_object().unwrap() {
-                                v[k] = val.clone();
+                                v[k] = if k == "geology" && val.is_object() { json!(crate::geology::GeoRules::patched(b.geology.as_ref(), val)?) } else { val.clone() };
                             }
                             *b = serde_json::from_value(v).map_err(|e| e.to_string())?;
                         }
@@ -4431,12 +4481,33 @@ impl Engine {
                             body.shape = Some(r);
                         }
                     }
+                    // how a simulated planet was made; asking for it on another planet makes it a simulated one
+                    if let Some(t) = patch.get("geology") {
+                        if t.is_null() {
+                            body.geology = None;
+                        } else {
+                            body.geology = Some(crate::geology::GeoRules::patched(body.geology.as_ref(), t)?);
+                            if body.terrain.as_ref().is_some_and(|t| t.geology.is_none()) || body.terrain.is_none() && body.preset != "simulated" {
+                                body.preset = "simulated".into();
+                                body.terrain = None;
+                                body.biome = None;
+                            }
+                        }
+                    }
                     Ok(())
                 })?;
                 if reseed.is_some() && on_it {
                     self.spawn_player_default();
                 }
                 self.api("get_body", &json!({"body": name}))
+            }
+            "planet_report" => {
+                let b = self.api_body(p)?;
+                crate::planet_tools::planet_report(self, b, p)
+            }
+            "find_places" => {
+                let b = self.api_body(p)?;
+                crate::planet_tools::find_places(self, b, p)
             }
             "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "flora": crate::biomes::flora_help(), "shape": crate::shape::shape_help(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
             "procgen_presets" => {
@@ -4560,7 +4631,7 @@ pub struct FrameOwned {
     pub biome_vary: Vec<u8>,
     pub shaped: bool,
     pub lean_terrain: bool,
-    pub earth: bool,
+    pub map: Option<crate::geomap::MapSrc>,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 16]>,
     pub entities: Vec<EntityDraw>,
@@ -4597,7 +4668,7 @@ impl FrameOwned {
             biome_vary: &self.biome_vary,
             shaped: self.shaped,
             lean_terrain: self.lean_terrain,
-            earth: self.earth,
+            map: self.map.as_ref(),
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
@@ -4653,6 +4724,7 @@ preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
 planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | planet flora off   size and density of plants (presets: earth jurassic carboniferous ice_age miniature overgrown)
+planet simulate [seed] [ocean:0.62 plates:14 uplift:1 age:1 rain:1 warmth:0 contrast:1 lakes:1] | planet report | planet find <harbour|river_mouth|confluence|waterfall|pass|peak|lake|valley|plain|island>   a planet made by plates, rain and rivers (docs/PLANETS.md); what is on it; fly to a place
 planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 flatness:1 cliffiness:1 max_slope:0 valley_width:1 taiga.ruggedness:2 ...] | planet shape off   how drastic or level the terrain is (presets: default gentle flat dramatic plateau playable)
 planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities
@@ -4686,7 +4758,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), ragdoll(id,mode) (full|powered|off; -1 the player), interact(actor,target) (doors, seats, vehicles, pickups; -1 the player), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), ragdoll(id,mode) (full|powered|off; -1 the player), interact(actor,target) (doors, seats, vehicles, pickups; -1 the player), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_notify(title,text,icon) (a notice at the left edge), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo, rumble(strength,seconds) (shakes the gamepad).
 Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

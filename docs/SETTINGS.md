@@ -108,6 +108,9 @@ Saved in scenes, so a game decides its camera and how its player moves. Details 
 | `cam_aim_shoulder` | 0.75 m | 0 to 3 | Third person: side offset while aiming. |
 | `cam_aim_fov` | 50° | 10 to 120 | Third person: field of view while aiming. |
 | `cam_sprint_fov` | 6° | 0 to 30 | Third person: extra field of view at full sprint. |
+| `cam_lead` | 0.45 m | 0 to 3 | Third person: how far the view leads the character at full sprint. 0 = off. |
+| `cam_recenter` | 1.2 s | 0 to 20 | Third person with a gamepad: time without touching the look stick before the camera swings behind a moving character. 0 = never. |
+| `cam_handheld` | 0 | 0 to 1 | Third person: movement of a hand-held camera. |
 | `cam_smoothing` | 0.12 s | 0 to 1 | Third person: how long the camera takes to settle. 0 = rigid. |
 | `cam_pitch_min` / `cam_pitch_max` | -70° / 60° | -89 to 0 / 0 to 89 | Third person: look limits. |
 | `cam_collision` | on | | Third person: pull the camera in when terrain, trunks, rocks or entities block the view of the character. |
@@ -115,6 +118,7 @@ Saved in scenes, so a game decides its camera and how its player moves. Details 
 | `char_run_speed` | 4.2 m/s | 0.1 to 30 | Third person: default pace. |
 | `char_sprint_speed` | 7 m/s | 0.1 to 40 | Third person: sprint (`Shift`). |
 | `char_crouch_speed` | 1.6 m/s | 0.1 to 20 | Third person: crouched. |
+| `char_aim_speed` | 2.6 m/s | 0 to 30 | Third person: fastest pace while aiming. 0 = no limit. |
 | `char_accel` / `char_decel` | 18 / 22 m/s² | 0.5 to 200 | Third person: speeding up and slowing down on the ground. |
 | `char_air_control` | 0.25 | 0 to 1 | Third person: steering in the air, as a fraction of `char_accel`. |
 | `char_jump_speed` | 5.6 m/s | 0 to 30 | Third person: upward speed of a jump. |
@@ -219,14 +223,18 @@ These are personal taste. The player's choice is remembered.
 | `hdr_peak_nits` | 1000 | 0 to 10,000 | The brightest the picture gets on an HDR display (sun, glints, sunlit cloud). 0 = the peak the display reports (Windows), else 1000. |
 | `hdr_paper_white` | 200 | 0 to 1,000 | Brightness of white (paper, menus, HUD text) on an HDR display; the picture below it is as in SDR. 0 = the system's SDR content brightness (Windows), else 200. |
 | `vsync` | false | | Sync to the display refresh rate. **Takes effect after a restart.** |
-| `hud` | true | | Show the stats HUD (`F3`). |
+| `hud` | true | | Show the stats HUD (`F3`). The minimap and the game's own HUD stay when it is off. |
+| `hud_scale` | 1 | 0.7 to 1.5 | Size of the game's HUD, prompts and minimap. Also in the Esc menu. |
+| `subtitle_scale` | 1 | 0.8 to 2 | Size of dialogue and subtitles. Also in the Esc menu. |
+| `rumble` | 1 | 0 to 1 | Strength of gamepad rumble; 0 is off. Also in the Esc menu. See [INPUT.md](INPUT.md#rumble). |
 | `volume` | 0.8 | 0 to 1 | Master volume. 0 is silent. |
-| `volume_ambience` | 1 | 0 to 1 | Wind, leaves, water, birds and insects. |
-| `volume_effects` | 1 | 0 to 1 | Footsteps, chopping, falling trees, splashes. |
+| `volume_ambience` | 1 | 0 to 1 | Wind, rain, thunder, leaves, water, birds and insects. |
+| `volume_effects` | 1 | 0 to 1 | Footsteps, shots, blasts, impacts, doors, crowds, falling trees, splashes. |
 | `volume_music` | 0.7 | 0 to 1 | Music played by games. |
 | `volume_ui` | 0.6 | 0 to 1 | Interface sounds. See [AUDIO.md](AUDIO.md). |
 | `volume_dialogue` | 1 | 0 to 1 | Characters speaking and narration. |
-| `volume_vehicles` | 0.9 | 0 to 1 | Vehicle engines. |
+| `volume_vehicles` | 0.9 | 0 to 1 | Vehicle engines, tyres, horns and sirens. |
+| `headphones` | off | on or off | Place sounds for headphones: the far ear hears them later and duller, as it does with a head in between. Off is for loudspeakers. |
 
 What the rendering settings do is explained in [RENDERING.md](RENDERING.md).
 

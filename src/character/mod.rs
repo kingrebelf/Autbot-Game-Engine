@@ -4,12 +4,17 @@
 //! - `motor.rs`: the locomotion rules (speeds, curves, coyote time, jump buffer, slopes, steps); `player.rs`
 //!   runs them inside its own physics when the view is "third".
 //! - `animation.rs`: `drive_animation`, the only place that talks to the animation system.
-//! - `mannequin.rs`: the built-in body drawn when a game sets no model.
+//! - `body.rs`: what the body does on top of its clips: leaning, landing, aiming, looking.
+//! - `mannequin.rs`: the plain built-in body, drawn while the default person is being made (or when a game asks for it).
+//!
+//! With no model set the player is a person made by the Character Studio (`DEFAULT_BODY`), generated on another thread
+//! the first time the body is seen and kept in the character cache.
 //!
 //! First person stays the default (`view: "first"`); `view: "third"` (console `view 3p`, the toggle_view action)
 //! switches. Docs: docs/CHARACTER.md.
 
 pub mod animation;
+pub mod body;
 pub mod mannequin;
 pub mod motor;
 
@@ -24,6 +29,25 @@ use serde_json::{json, Value};
 
 /// Tag of the entity that is the player's glTF body (not saved with scenes; recreated when missing).
 pub const BODY_TAG: &str = "player_body";
+
+/// Who the player is until a game says otherwise (a Character Studio preset).
+pub const DEFAULT_BODY: &str = "character:marcus";
+/// `ModelCfg::model` of the plain built-in mannequin.
+pub const MANNEQUIN: &str = "mannequin";
+
+/// What the thread that makes the default body hands over: the file and its loaded model.
+type MadeBody = Result<(String, std::sync::Arc<crate::anim::Model>), String>;
+
+/// The default body: made on another thread, the mannequin stands in until it is there.
+#[derive(Default)]
+pub enum DefaultBody {
+    #[default]
+    NotYet,
+    Making(std::sync::mpsc::Receiver<MadeBody>),
+    Ready(String),
+    /// could not be made: the mannequin it is
+    Failed,
+}
 
 /// What the character is doing, for animation and the agent API.
 #[derive(Clone, Debug, Default)]
@@ -45,6 +69,14 @@ pub struct LocoState {
     pub air_time: f32,
     /// landed this frame at this falling speed
     pub landed: Option<f32>,
+    /// 0..1: how far the arms have come up to aim
+    pub aim_w: f32,
+    /// degrees a second the body turns on the spot (+ to the right)
+    pub turn: f32,
+    /// falling speed of a landing just now (0 a quarter of a second later)
+    pub fall: f32,
+    /// idle variation to start (1.. in `animation::FIDGETS`), 0 none, -1 stop
+    pub fidget: f32,
 }
 
 /// The character: body, facing, camera rig and state.
@@ -64,7 +96,18 @@ pub struct Character {
     /// the clip the glTF body plays now
     pub clip: Option<String>,
     /// (model and clip map, its default locomotion graph or None when its clips play by name)
-    pub graph: Option<(String, Option<serde_json::Value>)>,
+    pub graph: Option<(String, Option<(serde_json::Value, animation::Gaits)>)>,
+    pub default_body: DefaultBody,
+    /// leaning, landing, aiming, looking (body.rs)
+    pub moves: body::Dynamics,
+    /// turning on the spot to face the aim
+    turning: bool,
+    /// smoothed horizontal velocity in the body's own frame (right, ahead), for the direction the legs work in
+    course: [crate::camera3p::Spring; 2],
+    /// where the camera looked last frame, how long nobody has turned it, and how fast it swings back by itself
+    cam_was: Option<(DVec3, f32)>,
+    left_alone: f64,
+    swing: [f64; 2],
     land_timer: f32,
     was_driving: bool,
     meshes_ready: bool,
@@ -78,7 +121,7 @@ impl Default for Character {
     fn default() -> Self {
         Character {
             facing: DVec3::X,
-            cfg: ModelCfg::mannequin(),
+            cfg: ModelCfg::standard(),
             body_entity: None,
             cam: Rig::default(),
             state: LocoState { action: "idle", ..Default::default() },
@@ -87,12 +130,70 @@ impl Default for Character {
             visible: false,
             clip: None,
             graph: None,
+            default_body: DefaultBody::NotYet,
+            moves: Default::default(),
+            turning: false,
+            course: Default::default(),
+            cam_was: None,
+            left_alone: 0.0,
+            swing: [0.0; 2],
             land_timer: 0.0,
             was_driving: false,
             meshes_ready: false,
             pose: vec![],
             place: None,
         }
+    }
+}
+
+impl Character {
+    /// The glTF model the body is drawn with; "" for the mannequin.
+    pub fn body_model(&self) -> &str {
+        match (self.cfg.model.as_str(), &self.default_body) {
+            (MANNEQUIN, _) => "",
+            ("", DefaultBody::Ready(path)) => path,
+            (m, _) => m,
+        }
+    }
+}
+
+/// Make the default body the first time it is needed, on another thread (a second or so, once: then it is cached).
+fn default_body(e: &mut Engine) {
+    if !e.character.visible || !e.character.cfg.model.is_empty() || cfg!(test) {
+        return;
+    }
+    match &e.character.default_body {
+        DefaultBody::NotYet => {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let make = move || {
+                let made = crate::charstudio::model_path(DEFAULT_BODY).and_then(|path| {
+                    let m = crate::anim::load(&path).map_err(|e| e.to_string())?;
+                    // (the clips a player uses at once are fitted here too, not in the first frames)
+                    for c in ["idle", "walk_slow", "walk", "walk_fast", "jog", "run", "sprint", "jump", "fall", "land_soft"] {
+                        m.pose(m.clip(c), 0.0);
+                    }
+                    Ok((path, std::sync::Arc::new(m)))
+                });
+                let _ = tx.send(made);
+            };
+            e.character.default_body = match std::thread::Builder::new().name("player body".into()).spawn(make) {
+                Ok(_) => DefaultBody::Making(rx),
+                Err(_) => DefaultBody::Failed,
+            };
+        }
+        DefaultBody::Making(rx) => match rx.try_recv() {
+            Ok(Ok((path, model))) => {
+                e.anims.models.entry(path.clone()).or_insert(Ok(model));
+                e.character.default_body = DefaultBody::Ready(path);
+            }
+            Ok(Err(err)) => {
+                e.console.print(format!("the default player body could not be made ({err}): using the mannequin"));
+                e.character.default_body = DefaultBody::Failed;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => e.character.default_body = DefaultBody::Failed,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        },
+        _ => {}
     }
 }
 
@@ -107,6 +208,7 @@ pub fn tuning(s: &crate::settings::Settings) -> Tuning {
         run: s.char_run_speed as f64,
         sprint: s.char_sprint_speed as f64,
         crouch: s.char_crouch_speed as f64,
+        aim: s.char_aim_speed as f64,
         accel: s.char_accel as f64,
         decel: s.char_decel as f64,
         air_control: s.char_air_control as f64,
@@ -133,6 +235,8 @@ pub fn cam_params(s: &crate::settings::Settings) -> Params {
         smooth: s.cam_smoothing as f64,
         collision: s.cam_collision,
         radius: 0.22,
+        lead: s.cam_lead as f64,
+        handheld: s.cam_handheld as f64,
     }
 }
 
@@ -157,8 +261,10 @@ pub fn pre_update(e: &mut Engine, input: &crate::player::Input) {
         t.run *= k;
         t.sprint *= k;
         let low_rock = blocked_above(e);
+        recenter(e, input);
         let m = e.player.motor.get_or_insert_with(|| Motor::new(t));
         m.tuning = t;
+        m.aiming = input.aim && !e.player.swimming;
         // hold crouch to crouch on land (in water crouch dives, as before)
         let want = if input.crouch && !e.player.swimming { Stance::Crouch } else { Stance::Stand };
         if want == Stance::Stand && m.stance == Stance::Crouch && low_rock {
@@ -174,6 +280,42 @@ pub fn pre_update(e: &mut Engine, input: &crate::player::Input) {
     if e.settings.view == "third" && e.vehicles.driving.is_none() {
         let (lo, hi) = (e.settings.cam_pitch_min.min(e.settings.cam_pitch_max), e.settings.cam_pitch_max.max(e.settings.cam_pitch_min));
         e.player.pitch = e.player.pitch.clamp(lo.to_radians(), hi.to_radians());
+    }
+}
+
+/// With a gamepad, a camera left alone swings round behind a character on the move, and tips with the slope.
+/// The mouse is never second-guessed.
+fn recenter(e: &mut Engine, input: &crate::player::Input) {
+    use crate::prompts::Family;
+    let wait = e.settings.cam_recenter as f64;
+    let (heading, pitch) = (e.player.heading, e.player.pitch);
+    let dt = e.frame_dt as f64;
+    let ch = &mut e.character;
+    let moved = ch.cam_was.replace((heading, pitch)).is_none_or(|(h, p)| h.dot(heading) < 1.0 - 1e-7 || (p - pitch).abs() > 2e-4);
+    let pad = !matches!(e.input_map.device, Family::Keyboard);
+    if wait <= 0.0 || !pad || moved || input.aim {
+        ch.left_alone = 0.0;
+        ch.swing = [0.0; 2];
+        return;
+    }
+    ch.left_alone += dt;
+    let v = e.player.vel - e.player.up * e.player.vel.dot(e.player.up);
+    let speed = v.length();
+    let off = signed_angle(heading, v, e.player.up);
+    // (running towards the camera is meant: no swinging round then)
+    let on = ch.left_alone > wait && speed > 1.0 && off.abs() < 2.4;
+    let grade = e.player.motor.as_ref().map_or(0.0, |m| m.grade);
+    let want_pitch = (grade.atan() * 0.6 - 0.14).clamp(-0.6, 0.35) as f32;
+    let k = if on { (speed / 5.0).min(1.0) } else { 0.0 };
+    // speeds that ease in and out: slower the closer it is
+    let want = [(off * 1.1).clamp(-1.4, 1.4) * k, ((want_pitch - pitch) as f64 * 0.8).clamp(-0.5, 0.5) * k];
+    for (s, w) in ch.swing.iter_mut().zip(want) {
+        *s += (w - *s) * (1.0 - (-dt * 4.0).exp());
+    }
+    let (yaw, tip) = (ch.swing[0] * dt, ch.swing[1] * dt);
+    if yaw.abs() + tip.abs() > 1e-7 {
+        e.player.turn(yaw as f32, tip as f32);
+        e.character.cam_was = Some((e.player.heading, e.player.pitch));
     }
 }
 
@@ -214,19 +356,36 @@ pub fn tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
     let speed = horiz.length();
     let aiming = input.aim && third && !driving && !e.player.swimming;
     let rate = (e.settings.char_turn_rate as f64).to_radians();
-    let f = &mut e.character.facing;
-    if aiming {
+    let top = (e.settings.char_sprint_speed as f64).max(0.1);
+    let before = e.character.facing;
+    let ch = &mut e.character;
+    let f = &mut ch.facing;
+    if aiming && speed < 0.3 {
+        // standing and aiming: the arms and the chest follow the camera, the feet step round when it goes too far
+        let off = signed_angle(*f, e.player.heading, up).abs();
+        ch.turning = if ch.turning { off > 0.08 } else { off > 0.9 };
+        if ch.turning {
+            *f = motor::turn_towards(*f, e.player.heading, up, (off * 5.0).clamp(0.9, 4.0).min(rate), dt as f64);
+        }
+    } else if aiming {
         *f = motor::turn_towards(*f, e.player.heading, up, rate * 1.5, dt as f64);
     } else if speed > 0.3 && (e.player.mode == crate::player::Mode::Walk) {
-        *f = motor::turn_towards(*f, horiz, up, rate, dt as f64);
+        // the faster it goes, the wider it turns: full rate from a standstill, half at a sprint
+        let off = signed_angle(*f, horiz, up).abs();
+        let k = 1.0 - 0.5 * (speed / top).min(1.0);
+        *f = motor::turn_towards(*f, horiz, up, (rate * k).min((off * 14.0).max(rate * 0.1)), dt as f64);
     } else {
         *f = motor::turn_towards(*f, *f, up, rate, dt as f64);
+    }
+    if !(aiming && speed < 0.3) {
+        ch.turning = false;
     }
     if e.character.facing.dot(up).abs() > 0.9 || !e.character.facing.is_finite() {
         e.character.facing = e.player.heading;
     }
     // state
-    let st = loco_state(e, speed as f32, aiming, dt);
+    let mut st = loco_state(e, speed as f32, aiming, dt);
+    move_body(e, &mut st, before, horiz, dt);
     e.character.state = st.clone();
     // camera
     if third && !driving {
@@ -234,9 +393,42 @@ pub fn tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
     }
     // body
     e.character.visible = e.settings.view != "first" && (!driving || crate::interact::seated_in_vehicle(e));
+    default_body(e);
     sync_body(e);
     animation::drive_animation(e, &st, dt);
     pose_mannequin(e, dt);
+}
+
+/// The angle from one horizontal direction to another about `up`, radians (+ to the right).
+fn signed_angle(from: DVec3, to: DVec3, up: DVec3) -> f64 {
+    let flat = |v: DVec3| (v - up * v.dot(up)).normalize_or_zero();
+    let (a, b) = (flat(from), flat(to));
+    b.cross(a).dot(up).atan2(a.dot(b))
+}
+
+/// The body's own movement for this frame (body.rs), and what the graph is told of it.
+fn move_body(e: &mut Engine, st: &mut LocoState, before: DVec3, horiz: DVec3, dt: f32) {
+    let up = e.player.up;
+    let busy = e.interact.sessions.iter().any(|s| s.actor == crate::interact::Actor::Player);
+    let pitch = e.player.pitch;
+    let heading = e.player.heading;
+    let ch = &mut e.character;
+    let f = ch.facing;
+    let right = f.cross(up);
+    let (vr, va) = (horiz.dot(right), horiz.dot(f));
+    // the direction the legs work in: from the velocity smoothed a little, so a change of keys passes through the blend
+    ch.course[0].step(vr, 0.09, dt as f64);
+    ch.course[1].step(va, 0.09, dt as f64);
+    if st.speed > 0.15 {
+        st.direction = (ch.course[0].x as f32).atan2(ch.course[1].x as f32).to_degrees();
+    }
+    let spin = (signed_angle(before, f, up).to_degrees() as f32 / dt.max(1e-3)).clamp(-720.0, 720.0);
+    st.turn = if st.speed < 0.3 && st.aiming && ch.turning { spin } else { 0.0 };
+    let yaw = -signed_angle(f, heading, up) as f32;
+    ch.moves.track(st, glam::Vec2::new(-vr as f32, va as f32), glam::Vec2::new(yaw, pitch), dt);
+    st.aim_w = ch.moves.aim_w.x.clamp(0.0, 1.0) as f32;
+    st.fall = ch.moves.fall;
+    st.fidget = ch.moves.fidget(busy || st.aiming);
 }
 
 /// Where the character's body stands (site frame, model space: feet at the origin, facing +Z): the player's
@@ -257,7 +449,7 @@ pub fn player_place(e: &Engine) -> crate::skeleton::Xf {
 
 /// The built-in mannequin's pose through the pose stages: interactions (sit, carry, reach, look), then the rag doll.
 fn pose_mannequin(e: &mut Engine, dt: f32) {
-    if !e.character.cfg.model.is_empty() {
+    if !e.character.body_model().is_empty() {
         e.character.pose.clear();
         e.character.place = None;
         return;
@@ -315,7 +507,7 @@ fn loco_state(e: &mut Engine, speed: f32, aiming: bool, dt: f32) -> LocoState {
     } else {
         "sprint"
     };
-    LocoState { grounded, speed, vertical, direction, stance, action, swimming: p.swimming, aiming, sliding: m.is_some_and(|m| m.sliding), air_time, landed }
+    LocoState { grounded, speed, vertical, direction, stance, action, swimming: p.swimming, aiming, sliding: m.is_some_and(|m| m.sliding), air_time, landed, ..Default::default() }
 }
 
 fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f32) {
@@ -331,6 +523,8 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
         aim: input.aim && !pl.swimming,
         sprint: ((speed - e.settings.char_run_speed) / (e.settings.char_sprint_speed - e.settings.char_run_speed).max(0.1)).clamp(0.0, 1.0) as f64,
         side: if e.character.left_shoulder { -1.0 } else { 1.0 },
+        vel: pl.vel - pl.up * pl.vel.dot(pl.up),
+        grade: pl.motor.as_ref().map_or(0.0, |m| m.grade),
     };
     let data = e.cosmos.bodies[fb].data.clone();
     let stamps = e.body_stamps[fb].clone();
@@ -410,7 +604,7 @@ fn body_axes(e: &Engine) -> (DVec3, DVec3, DVec3) {
 
 /// Keep the glTF body entity in step with the player (or hidden); create it when missing.
 fn sync_body(e: &mut Engine) {
-    let model = e.character.cfg.model.clone();
+    let model = e.character.body_model().to_string();
     if model.is_empty() {
         if let Some(id) = e.character.body_entity.take() {
             e.scripts.ctx.borrow_mut().entities.retain(|x| x.id != id);
@@ -449,7 +643,7 @@ fn sync_body(e: &mut Engine) {
 
 /// Draw the built-in mannequin (third person and the 2.5D views; a glTF body is drawn as an entity).
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
-    if !e.character.visible || !e.character.cfg.model.is_empty() {
+    if !e.character.visible || !e.character.body_model().is_empty() {
         return;
     }
     if !e.character.meshes_ready {
@@ -496,10 +690,16 @@ pub fn state_json(e: &Engine) -> Value {
         "character": {
             "active": active(e), "visible": e.character.visible, "grounded": s.grounded, "speed": r2(s.speed as f64), "vertical_speed": r2(s.vertical as f64),
             "stance": s.stance, "action": s.action, "direction": r2(s.direction as f64), "swimming": s.swimming, "aiming": s.aiming, "sliding": s.sliding,
-            "facing_yaw_deg": r2(facing_yaw(e) as f64), "model": if e.character.cfg.model.is_empty() { "mannequin".to_string() } else { e.character.cfg.model.clone() },
+            "facing_yaw_deg": r2(facing_yaw(e) as f64), "model": model_name(e),
             "clip": e.character.clip, "entity": e.character.body_entity,
         }
     })
+}
+
+/// The body in use as the tools name it: the model's file, or "mannequin".
+fn model_name(e: &Engine) -> String {
+    let m = e.character.body_model();
+    if m.is_empty() { MANNEQUIN.into() } else { m.into() }
 }
 
 fn r2(x: f64) -> f64 {
@@ -515,12 +715,12 @@ fn facing_yaw(e: &Engine) -> f32 {
 
 /// Saved with scenes: the model config (the mannequin saves nothing).
 pub fn save(e: &Engine) -> Value {
-    if e.character.cfg == ModelCfg::mannequin() { Value::Null } else { serde_json::to_value(&e.character.cfg).unwrap_or(Value::Null) }
+    if e.character.cfg == ModelCfg::standard() { Value::Null } else { serde_json::to_value(&e.character.cfg).unwrap_or(Value::Null) }
 }
 
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     if v.is_null() {
-        e.character.cfg = ModelCfg::mannequin();
+        e.character.cfg = ModelCfg::standard();
         return Ok(());
     }
     set_character(e, v).map(|_| ())
@@ -529,12 +729,12 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
 fn set_character(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cfg = e.character.cfg.clone();
     if let Some(m) = p.get("model") {
-        let m = m.as_str().ok_or("model must be a path to a .gltf/.glb file, or \"\" / \"mannequin\" for the built-in body")?;
-        let m = if m == "mannequin" { "" } else { m };
+        let m = m.as_str().ok_or("model must be a path to a .gltf/.glb file, \"mannequin\" for the plain built-in body, or \"default\" for the default person")?;
+        let m = if m == "default" { "" } else { m };
         // character:<name>: a Character Studio person (made now if needed)
         let made = crate::charstudio::model_path(m)?;
         let m = made.as_str();
-        if !m.is_empty() {
+        if !m.is_empty() && m != MANNEQUIN {
             crate::agent::check_path(m, Some(&["gltf", "glb"]))?;
             e.anims.model(m).map_err(|err| format!("cannot load {m}: {err}"))?;
         }
@@ -585,7 +785,8 @@ fn set_character(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let mut warnings = vec![];
     let mut clips = vec![];
-    if !cfg.model.is_empty() {
+    let plain = cfg.model.is_empty() || cfg.model == MANNEQUIN;
+    if !plain {
         let model = e.anims.model(&cfg.model)?;
         clips = model.clips.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
         for (slot, name) in &cfg.clips {
@@ -596,10 +797,10 @@ fn set_character(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let resolved: serde_json::Map<String, Value> = animation::SLOTS
         .iter()
-        .map(|s| (s.to_string(), if cfg.model.is_empty() { json!("procedural") } else { json!(animation::resolve_clip(s, &cfg.clips, &clips).map(|c| c.0)) }))
+        .map(|s| (s.to_string(), if plain { json!("built in") } else { json!(animation::resolve_clip(s, &cfg.clips, &clips).map(|c| c.0)) }))
         .collect();
     e.character.cfg = cfg.clone();
-    Ok(json!({"model": if cfg.model.is_empty() { "mannequin".to_string() } else { cfg.model.clone() }, "scale": cfg.scale, "clips": resolved, "available_clips": clips, "warnings": warnings,
+    Ok(json!({"model": if cfg.model.is_empty() { "default".to_string() } else { cfg.model.clone() }, "scale": cfg.scale, "clips": resolved, "available_clips": clips, "warnings": warnings,
               "note": if e.settings.view == "third" { "" } else { "the body is drawn in third person: set_settings {view: \"third\"} or the console 'view 3p'" }}))
 }
 
@@ -621,8 +822,8 @@ pub fn console(e: &mut Engine, cmd: &str, _args: &[&str]) -> Result<String, Stri
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{num, obj, string, Tool};
     vec![
-        Tool::new("set_player_character", "character", "Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model \"mannequin\" (or \"\") is the built-in body. Saved with scenes. The body is drawn when view is \"third\" (set_settings {view: \"third\"}).")
-            .param(string("model", "Path to a .gltf/.glb file, \"character:<name>\" (a person from create_character, or a preset such as character:ruth), or \"mannequin\"."))
+        Tool::new("set_player_character", "character", "Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, swim_idle, aim, roll, walk_back, walk_left, walk_right) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. People made by create_character bring the whole clip library and need no map. model \"default\" (or \"\") is the default person (preset marcus), \"mannequin\" the plain built-in figure. Saved with scenes. The body is drawn when view is \"third\" (set_settings {view: \"third\"}).")
+            .param(string("model", "Path to a .gltf/.glb file, \"character:<name>\" (a person from create_character, or a preset such as character:ruth), \"default\" or \"mannequin\"."))
             .param(num("scale", "Uniform scale of the model (default 1).").range(0.0001, 1000.0))
             .param(obj("clips", "{slot: clip name}, e.g. {\"idle\": \"Survey\", \"walk\": \"Walk\", \"run\": \"Run\"}. \"\" clears a slot."))
             .param(obj("clip_speeds", "{slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding."))

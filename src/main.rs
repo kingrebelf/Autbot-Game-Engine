@@ -75,6 +75,9 @@ mod population;
 mod destruction;
 mod editor;
 mod earth;
+mod geology;
+mod geomap;
+mod planet_tools;
 mod savegame;
 mod input;
 mod audio;
@@ -83,11 +86,17 @@ mod audio_engine_synth;
 #[cfg(test)]
 mod audio_figures;
 mod audio_foley;
+mod audio_fx;
 mod audio_music;
+mod audio_nature;
+mod audio_prim;
 mod audio_reverb;
 mod audio_spatial;
 mod package;
 mod game_ui;
+mod widgets;
+mod bindui;
+mod rumble;
 mod gameplay;
 mod gameplay_api;
 mod rigid;
@@ -878,6 +887,11 @@ struct WinState {
     focused: bool,
     /// Gamepads (None if the system's gamepad service could not start).
     gilrs: Option<gilrs::Gilrs>,
+    /// Rumble: the motors, and the pad the player used last.
+    motors: rumble::Motors,
+    pad: Option<gilrs::GamepadId>,
+    /// Stick directions pushed all the way in a menu (each counts once until it comes back).
+    stick_held: Vec<String>,
     /// Keyboard movement last frame; the engine's input is only overwritten when the
     /// keyboard is in use, so `set_input` from an agent keeps working in a window.
     kbd_active: bool,
@@ -996,6 +1010,9 @@ impl WinState {
         let mut events = vec![];
         while let Some(ev) = g.next_event() {
             let pad = g.gamepad(ev.id);
+            if matches!(ev.event, gilrs::EventType::ButtonPressed(..)) || self.pad.is_none() {
+                self.pad = Some(ev.id);
+            }
             events.push((ev.event, prompts::pad_family(pad.vendor_id(), pad.name()), pad.name().to_string()));
         }
         let list_changed = events.iter().any(|(e, _, _)| matches!(e, gilrs::EventType::Connected | gilrs::EventType::Disconnected));
@@ -1024,6 +1041,8 @@ impl WinState {
             }
             self.engine.input_map.gamepads = pads.iter().map(|p| p.name.clone()).collect();
             self.engine.input_map.pad_info = pads;
+            self.engine.rumble.supported = g.gamepads().any(|(_, p)| p.is_connected() && p.is_ff_supported());
+            self.motors.pads_changed();
         }
         let dz = self.engine.input_map.cfg.deadzone;
         for (ev, fam, pad_name) in events {
@@ -1052,18 +1071,7 @@ impl WinState {
                     } else if self.engine.ui.help_open {
                         self.close_overlays_and_play();
                     } else if self.engine.ui.menu_open {
-                        match name {
-                            "up" => self.engine.ui.move_sel(-1),
-                            "down" => self.engine.ui.move_sel(1),
-                            "left" => ui::activate(&mut self.engine, -1),
-                            "right" => ui::activate(&mut self.engine, 1),
-                            "south" => ui::activate(&mut self.engine, 0),
-                            "east" | "start" => self.engine.ui.close_menu(&mut self.engine.agent),
-                            _ => {}
-                        }
-                        if !self.engine.ui.captures_input() {
-                            self.set_capture(true);
-                        }
+                        self.menu_pad(name);
                     } else if !self.engine.console.open {
                         self.engine.input_raw.press(format!("pad:{name}"));
                     }
@@ -1092,6 +1100,15 @@ impl WinState {
                         self.engine.input_map.note_device(fam);
                     }
                     if self.engine.ui.captures_input() || self.engine.console.open {
+                        // in a menu a full push of a stick counts as one press
+                        let src = format!("{name}{}", if v >= 0.0 { '+' } else { '-' });
+                        if v.abs() < 0.4 {
+                            self.stick_held.retain(|s| !s.starts_with(name));
+                        } else if v.abs() > 0.7 && self.engine.ui.menu_open && !self.engine.ui.help_open && !self.stick_held.contains(&src) {
+                            self.stick_held.retain(|s| !s.starts_with(name));
+                            self.stick_held.push(src.clone());
+                            self.menu_pad(&src);
+                        }
                         continue;
                     }
                     self.engine.input_raw.axis(name, v, dz);
@@ -1100,6 +1117,36 @@ impl WinState {
                 _ => {}
             }
         }
+    }
+
+    /// A pad control pressed while the pause menu is open.
+    fn menu_pad(&mut self, name: &str) {
+        let e = &mut self.engine;
+        if e.ui.binds.is_some() {
+            bindui::press(e, &format!("pad:{name}"));
+            return;
+        }
+        match name {
+            "up" | "ly+" => e.ui.move_sel(-1),
+            "down" | "ly-" => e.ui.move_sel(1),
+            "left" | "lx-" => ui::activate(e, -1),
+            "right" | "lx+" => ui::activate(e, 1),
+            "south" => ui::activate(e, 0),
+            "east" | "start" => e.ui.close_menu(&mut e.agent),
+            _ => {}
+        }
+        if !e.ui.captures_input() {
+            self.set_capture(true);
+        }
+    }
+
+    /// Send the rumble of this frame to the pad in the player's hands.
+    fn drive_rumble(&mut self, dt: f32) {
+        let (low, high) = self.engine.rumble.step(dt);
+        let Some(g) = self.gilrs.as_mut() else { return };
+        // nothing shakes while the game is in the background
+        let on = self.focused as i32 as f32;
+        self.motors.drive(g, self.pad, low * on, high * on);
     }
 
     fn resize(&mut self, w: u32, h: u32) {
@@ -1380,6 +1427,9 @@ impl App {
             captured: false,
             focused: true,
             gilrs: start_gamepads(),
+            motors: Default::default(),
+            pad: None,
+            stick_held: vec![],
             kbd_active: false,
             cursor: (0.0, 0.0),
             cfg: b.cfg,
@@ -1480,6 +1530,13 @@ impl App {
             if !pressed {
                 return;
             }
+            if let Some(b) = &st.engine.ui.binds {
+                // a held key moves through the list, but never binds itself
+                if !repeat || (!b.listening() && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown)) {
+                    bindui::press(&mut st.engine, &format!("key:{}", format!("{code:?}").to_ascii_lowercase()));
+                }
+                return;
+            }
             match code {
                 KeyCode::Escape => {
                     if !repeat {
@@ -1575,6 +1632,10 @@ impl App {
         st.engine.nav.live = true;
         st.engine.update(dt);
         st.engine.nav.live = false;
+        st.drive_rumble(dt);
+        if let Some(b) = st.engine.ui.binds.as_mut() {
+            b.tick(dt);
+        }
         if let Some(load) = st.loading.as_mut() {
             // nobody sees the world yet: stream it in faster than during play
             st.engine.stream(256);
@@ -1719,7 +1780,10 @@ impl ApplicationHandler for App {
                 st.cursor = (position.x as f32, position.y as f32);
                 if st.engine.ui.menu_open && !st.engine.ui.help_open
                     {
-                        if st.engine.ui.dragging {
+                        let (w, h) = (st.config.width, st.config.height);
+                        if let Some(b) = st.engine.ui.binds.as_mut() {
+                            b.hover(&st.engine.input_map, w, h, st.cursor.0, st.cursor.1);
+                        } else if st.engine.ui.dragging {
                             // a held slider follows the mouse, wherever the cursor wanders
                             let l = ui::menu_layout(st.config.width, st.config.height);
                             let f = ((st.cursor.0 - l.value_x) / (l.value_w - ui::SLIDER_NUM * l.k)).clamp(0.0, 1.0);
@@ -1735,11 +1799,14 @@ impl ApplicationHandler for App {
                     s.skip();
                 } else if st.engine.ui.help_open {
                     st.close_overlays_and_play();
+                } else if st.engine.ui.binds.is_some() {
+                    let (w, h) = (st.config.width, st.config.height);
+                    bindui::click(&mut st.engine, w, h, st.cursor.0, st.cursor.1);
                 } else if st.engine.ui.menu_open {
                     if let Some((row, back)) = ui::menu_hit(st.config.width, st.config.height, st.cursor.0, st.cursor.1) {
                         st.engine.ui.menu_sel = row;
                         // value rows: click the label to step forward, the value's left side to step back
-                        let has_value = !matches!(ui::ROWS[row], ui::Row::Resume | ui::Row::Controls | ui::Row::Quit);
+                        let has_value = !matches!(ui::ROWS[row], ui::Row::Resume | ui::Row::Controls | ui::Row::Bindings | ui::Row::Quit);
                         let on_track = ui::slider_at(st.config.width, st.config.height, st.cursor.0).filter(|_| ui::is_slider(ui::ROWS[row]));
                         if let Some(f) = on_track {
                             ui::set_slider(&mut st.engine, f);
@@ -1774,18 +1841,24 @@ impl ApplicationHandler for App {
                 }
                 if state == ElementState::Released {
                     st.engine.input_raw.release(&format!("mouse:{name}"));
+                } else if st.engine.ui.binds.as_ref().is_some_and(|b| b.listening()) {
+                    bindui::press(&mut st.engine, &format!("mouse:{name}"));
                 } else if st.captured && !st.engine.console.open && !st.engine.ui.captures_input() && st.splash.is_none() {
                     st.engine.input_raw.press(format!("mouse:{name}"));
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if st.engine.ui.captures_input() || st.engine.console.open {
-                    return;
-                }
                 let d = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
+                if let Some(b) = st.engine.ui.binds.as_mut() {
+                    b.wheel(&st.engine.input_map, d);
+                    return;
+                }
+                if st.engine.ui.captures_input() || st.engine.console.open {
+                    return;
+                }
                 if d.is_finite() && st.engine.settings.view == "third" && st.engine.player.mode == Mode::Walk && st.engine.vehicles.driving.is_none() {
                     // third person: the wheel zooms the camera in and out
                     st.engine.settings.cam_distance = (st.engine.settings.cam_distance * 0.9f32.powf(d.clamp(-10.0, 10.0))).clamp(0.8, 12.0);

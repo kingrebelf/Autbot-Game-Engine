@@ -426,6 +426,10 @@ impl Player {
                 }
                 if let Some(m) = self.motor.as_mut() {
                     m.sliding = steep;
+                    if self.on_ground && was_on_ground {
+                        let (l0, l1) = (self.pos.length(), p.length());
+                        m.walked(p.distance(self.pos * (l1 / l0.max(1.0))), l1 - l0);
+                    }
                     m.landed = (self.on_ground && !was_on_ground).then_some(fall_speed.max(0.0));
                 }
                 self.pos = p;

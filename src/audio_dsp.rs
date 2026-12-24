@@ -1,27 +1,33 @@
-//! The audio mixer: procedural ambience (wind, leaves, water, birds, insects),
-//! procedural one-shot sounds (footsteps by surface and shoe, chops, creaks,
-//! crashes, splashes, thuds, tones), WAV playback, vehicle engines, adaptive
-//! music and dialogue, mixed on buses (with mute, solo, low-pass and sidechain
-//! ducking) and a reverb send, with meters.
+//! The audio mixer: procedural ambience (audio_nature.rs), procedural sounds
+//! (footsteps in audio_foley.rs, effects in audio_fx.rs), WAV playback, vehicle
+//! engines, adaptive music and dialogue, mixed on buses (with mute, solo,
+//! low-pass and sidechain ducking) and a reverb send, through a look-ahead
+//! limiter, with meters.
 //!
 //! Every voice can be placed in 3D: the engine (audio.rs, audio_spatial.rs)
-//! works out each voice's gain, equal-power pan, Doppler rate, low-pass
-//! (occlusion and air absorption) and reverb send every frame and sends them as
-//! `Cmd::Update`; the mixer glides to them sample by sample, and reads the
-//! voice at a fractional rate for the Doppler shift.
+//! works out each voice's gain, pan, Doppler rate, low-pass (occlusion and air
+//! absorption) and reverb send every frame and sends them as `Cmd::Update`; the
+//! mixer glides to them, and reads the voice at a fractional rate for the
+//! Doppler shift. A voice can also start late, by the time its sound needs to
+//! arrive. On loudspeakers a voice is panned by level; on headphones by what a
+//! head does: the far ear hears it later and duller.
 //!
-//! Everything here runs on the audio thread and never allocates in steady state
-//! except when a sound starts. The engine talks to it only through `Cmd`s and
-//! hears back through `Event`s.
+//! Everything here runs on the audio thread, in pieces of `BLOCK` frames, and
+//! neither allocates nor frees memory there: the engine builds voices
+//! (`Voice::boxed`) and gets the finished ones back to drop. The engine talks to
+//! it only through `Cmd`s and hears back through `Event`s.
 
 #![allow(clippy::needless_range_loop)] // per-channel DSP reads clearest with indices
 
-use crate::audio_engine_synth::{EngineSynth, Profile};
+use crate::audio_engine_synth::{EngineSynth, Profile, Road};
 use crate::audio_foley::{Footstep, Shoe, Surface};
+use crate::audio_fx::{Fx, FxSynth};
 use crate::audio_music::{Music, Stem};
+use crate::audio_nature::Nature;
+pub use crate::audio_nature::AmbParams;
+use crate::audio_prim::{glide, lp_a, sin1, Lp1, BLOCK};
 use crate::audio_reverb::{Reverb, ReverbParams};
 use crossbeam_channel::Sender;
-use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -37,47 +43,38 @@ pub const BUSES: [&str; NBUS] = ["ambience", "effects", "music", "ui", "dialogue
 pub const METER_REVERB: usize = 6;
 pub const METER_MASTER: usize = 7;
 pub const MAX_VOICES: usize = 96;
+/// Voices that gave way to others and are fading out in a few milliseconds.
+const MAX_LEAVING: usize = 16;
 pub const MAX_DIALOGUE_QUEUE: usize = 16;
+/// The loudest sample the mix lets through (-1 dBFS).
+pub const CEILING: f32 = 0.891;
 
 pub fn bus_index(name: &str) -> Option<usize> {
     BUSES.iter().position(|b| *b == name)
-}
-
-/// What the ambience should sound like now; sent by the engine every frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AmbParams {
-    /// 0..2: wind strength where the listener is (more on peaks and in the air).
-    pub wind: f32,
-    /// 0..1: trees and bushes around (leaf rustle, birds).
-    pub forest: f32,
-    /// 0..1: open water close by (lapping, swell).
-    pub water: f32,
-    /// 0..1: birdsong (day, trees).
-    pub birds: f32,
-    /// 0..1: insects (warm nights).
-    pub insects: f32,
-    /// The listener's head is under water: everything is muffled.
-    pub underwater: bool,
-    /// Bus gains (already including the master volume), 0..1.
-    pub bus_gain: [f32; NBUS],
 }
 
 /// A sound to start.
 #[derive(Clone, Debug)]
 pub enum Sound {
     Footstep { surface: Surface, shoe: Shoe },
-    Thud { freq: f32 },
-    Chop,
-    Creak,
-    Crash,
-    Splash,
+    /// an effect; `seconds` limits one that loops (0 = until stopped)
+    Fx { fx: Fx, seconds: f32 },
     Tone { freq: f32, seconds: f32 },
     Sample { data: Arc<Vec<f32>>, channels: usize, rate: f32 },
     /// A running engine (loops until stopped); rpm and load are its first values.
     Engine { profile: Profile, rpm: f32, load: f32 },
 }
 
-pub const PROCEDURAL: &[&str] = &["footstep", "thud", "chop", "creak", "crash", "splash", "tone"];
+impl From<Fx> for Sound {
+    fn from(fx: Fx) -> Sound {
+        Sound::Fx { fx, seconds: 0.0 }
+    }
+}
+
+/// The sounds `play_sound` knows by name, besides `.wav` files.
+pub fn procedural() -> Vec<&'static str> {
+    ["footstep", "thud", "chop", "creak", "crash", "splash", "tone"].into_iter().chain(crate::audio_fx::NAMED.iter().map(|x| x.0)).collect()
+}
 
 /// Where a voice sits for the listener, worked out by the engine every frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,12 +151,14 @@ pub struct Play {
     pub lowpass: f32,
     pub send: f32,
     pub rate: f32,
+    /// seconds before it is heard (sound takes 3 seconds a kilometre)
+    pub delay: f32,
     pub dialogue: Option<DialogueTag>,
 }
 
 impl Play {
     pub fn new(sound: Sound, gain: f32, pan: f32, bus: usize, name: &str) -> Self {
-        Play { sound, gain, pan, pitch: 1.0, bus, name: name.to_string(), id: 0, looping: false, lowpass: 20_000.0, send: 0.0, rate: 1.0, dialogue: None }
+        Play { sound, gain, pan, pitch: 1.0, bus, name: name.to_string(), id: 0, looping: false, lowpass: 20_000.0, send: 0.0, rate: 1.0, delay: 0.0, dialogue: None }
     }
     pub fn with_spatial(mut self, s: Spatial) -> Self {
         self.gain = s.gain;
@@ -209,16 +208,24 @@ pub enum MusicCmd {
 
 pub enum Cmd {
     Params(AmbParams),
+    /// Start a sound, building it here (tests; the engine sends `Start`).
     Play(Play),
+    /// Start a sound the engine built (`Voice::boxed`), so nothing is allocated here.
+    Start(Box<Voice>),
     StopAll,
-    /// Record this many frames of the final mix (stereo) and send them back.
-    Capture(usize),
+    /// Record this many frames of the final mix (stereo) into the buffer (which has room for them)
+    /// and send it back.
+    Capture(Vec<f32>, usize),
     /// New placement of a voice.
     Update(u64, Spatial),
     /// Stop a voice (quick fade), or take a dialogue line off the queue.
     Stop(u64),
     /// Engine voice: rpm, load (throttle 0..1), a gear shift happened.
     Engine { id: u64, rpm: f32, load: f32, shift: bool },
+    /// How the car around an engine voice moves over the road.
+    Road(u64, Road),
+    /// Headphones: place voices by what a head does to sound instead of by level alone.
+    Headphones(bool),
     Mix(MixParams),
     Reverb(ReverbParams),
     Music(MusicCmd),
@@ -252,8 +259,33 @@ pub struct Meters {
     pub dialogue_active: AtomicU32,
     pub dialogue_queued: AtomicU32,
     pub blocks: AtomicU32,
+    /// how much the limiter turns the mix down now, dB
+    pub limit_db: AtomicU32,
+    /// share of real time the mixer needs (0.1 = 10%)
+    pub cpu: AtomicU32,
     /// names of the voices playing, written now and then (not real-time critical)
-    pub playing: std::sync::Mutex<Vec<String>>,
+    pub playing: std::sync::Mutex<Vec<Name>>,
+}
+
+/// A voice's name, held in place so that listing them allocates nothing.
+#[derive(Clone, Copy)]
+pub struct Name {
+    len: u8,
+    b: [u8; 47],
+}
+impl Name {
+    pub fn new(s: &str) -> Self {
+        let mut len = s.len().min(47);
+        while !s.is_char_boundary(len) {
+            len -= 1;
+        }
+        let mut b = [0; 47];
+        b[..len].copy_from_slice(&s.as_bytes()[..len]);
+        Name { len: len as u8, b }
+    }
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.b[..self.len as usize]).unwrap_or("")
+    }
 }
 
 fn store(a: &AtomicU32, v: f32) {
@@ -269,87 +301,6 @@ impl Meters {
     }
 }
 
-// ------------------------------------------------------------------ building blocks
-
-#[derive(Clone, Copy)]
-struct Rng(u32);
-impl Rng {
-    fn next(&mut self) -> f32 {
-        // xorshift32 -> -1..1
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.0 = x;
-        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
-    }
-    fn unit(&mut self) -> f32 {
-        self.next() * 0.5 + 0.5
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct OnePole {
-    y: f32,
-}
-impl OnePole {
-    fn lp(&mut self, x: f32, fc: f32, sr: f32) -> f32 {
-        let a = 1.0 - (-TAU * fc.clamp(1.0, sr * 0.45) / sr).exp();
-        self.y += a * (x - self.y);
-        self.y
-    }
-    fn hp(&mut self, x: f32, fc: f32, sr: f32) -> f32 {
-        x - self.lp(x, fc, sr)
-    }
-}
-
-/// RBJ band-pass (constant 0 dB peak gain).
-#[derive(Clone, Copy, Default)]
-struct Bp {
-    x1: f32,
-    x2: f32,
-    y1: f32,
-    y2: f32,
-}
-impl Bp {
-    fn run(&mut self, x: f32, fc: f32, q: f32, sr: f32) -> f32 {
-        let w = TAU * fc.clamp(10.0, sr * 0.45) / sr;
-        let alpha = w.sin() / (2.0 * q.max(0.1));
-        let a0 = 1.0 + alpha;
-        let (b0, b2) = (alpha / a0, -alpha / a0);
-        let (a1, a2) = (-2.0 * w.cos() / a0, (1.0 - alpha) / a0);
-        let y = b0 * x + b2 * self.x2 - a1 * self.y1 - a2 * self.y2;
-        self.x2 = self.x1;
-        self.x1 = x;
-        self.y2 = self.y1;
-        self.y1 = y;
-        y
-    }
-}
-
-/// A slowly wandering random value 0..1 (gusts, swells).
-#[derive(Clone, Copy)]
-struct Wander {
-    v: f32,
-    target: f32,
-    t: f32,
-}
-impl Wander {
-    fn new() -> Self {
-        Wander { v: 0.5, target: 0.5, t: 0.0 }
-    }
-    fn run(&mut self, rng: &mut Rng, rate_hz: f32, sr: f32) -> f32 {
-        self.t -= 1.0 / sr;
-        if self.t <= 0.0 {
-            self.target = rng.unit();
-            self.t = (0.5 + rng.unit()) / rate_hz;
-        }
-        let a = 1.0 - (-TAU * rate_hz * 0.5 / sr).exp();
-        self.v += a * (self.target - self.v);
-        self.v
-    }
-}
-
 // ------------------------------------------------------------------ voices
 
 /// The sound itself, at its own rate (the voice resamples it for Doppler).
@@ -358,145 +309,127 @@ struct Gen {
     pitch: f32,
     t: f32,
     dur: f32,
-    rng: Rng,
-    f1: OnePole,
-    f2: OnePole,
-    bp: Bp,
-    bp2: Bp,
     phase: f32,
-    /// per-sound random detail (decided at start)
-    vary: f32,
     /// sample read position (frames)
     pos: f64,
     looping: bool,
     foot: Option<Box<Footstep>>,
+    fx: Option<Box<FxSynth>>,
     engine: Option<Box<EngineSynth>>,
 }
 
-fn duration(s: &Sound) -> f32 {
-    match s {
-        Sound::Footstep { .. } => 1.0, // from the footstep model
-        Sound::Thud { .. } => 0.5,
-        Sound::Chop => 0.35,
-        Sound::Creak => 1.8,
-        Sound::Crash => 2.2,
-        Sound::Splash => 0.9,
-        Sound::Tone { seconds, .. } => *seconds,
-        Sound::Sample { data, channels, rate } => data.len() as f32 / (*channels).max(1) as f32 / rate.max(1.0),
-        Sound::Engine { .. } => f32::INFINITY,
-    }
+/// Four-point, third-order Hermite interpolation between `b` and `c`.
+#[inline]
+fn hermite(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32 {
+    let c1 = (c - a) * 0.5;
+    let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
+    let c3 = (d - a) * 0.5 + 1.5 * (b - c);
+    ((c3 * u + c2) * u + c1) * u + b
 }
 
 impl Gen {
     fn new(sound: Sound, pitch: f32, looping: bool, seed: u32, sr: f32) -> Self {
-        let mut rng = Rng(seed | 1);
-        let vary = rng.unit();
         let p = pitch.max(0.05);
-        let mut dur = duration(&sound) / p;
-        let foot = match &sound {
+        let (mut foot, mut fx, mut engine) = (None, None, None);
+        let dur = match &sound {
+            // a pitched step or effect is the same recipe at another sample rate
             Sound::Footstep { surface, shoe } => {
-                let f = Footstep::new(*surface, *shoe, vary, seed, sr / p);
-                dur = f.dur / p;
-                Some(Box::new(f))
+                let f = Footstep::new(*surface, *shoe, (seed >> 8) as u8 as f32 / 255.0, seed, sr / p);
+                let d = f.dur / p;
+                foot = Some(Box::new(f));
+                d
             }
-            _ => None,
-        };
-        let engine = match &sound {
+            Sound::Fx { fx: f, seconds } => {
+                let f = FxSynth::new(*f, if looping { 0.0 } else { *seconds * p }, seed, sr / p);
+                let d = f.dur / p;
+                fx = Some(Box::new(f));
+                d
+            }
+            Sound::Tone { seconds, .. } => *seconds / p,
+            Sound::Sample { data, channels, rate } => data.len() as f32 / (*channels).max(1) as f32 / rate.max(1.0) / p,
             Sound::Engine { profile, rpm, load } => {
                 let mut e = EngineSynth::new(*profile, sr, seed);
                 e.set(*rpm, *load, false);
                 e.settle();
-                Some(Box::new(e))
+                engine = Some(Box::new(e));
+                f32::INFINITY
             }
-            _ => None,
         };
-        Gen { sound, pitch: p, t: 0.0, dur, rng, f1: OnePole::default(), f2: OnePole::default(), bp: Bp::default(), bp2: Bp::default(), phase: 0.0, vary, pos: 0.0, looping, foot, engine }
+        Gen { sound, pitch: p, t: 0.0, dur, phase: 0.0, pos: 0.0, looping, foot, fx, engine }
     }
 
     fn done(&self) -> bool {
         !self.looping && self.t >= self.dur
     }
 
-    /// One sample (a stereo pair for stereo samples), advancing time.
-    fn next(&mut self, sr: f32) -> (f32, f32) {
-        let t = self.t;
-        let p = self.pitch;
-        self.t += 1.0 / sr;
+    fn stereo(&self) -> bool {
+        matches!(&self.sound, Sound::Sample { channels, .. } if *channels > 1)
+    }
+
+    /// The next samples; the right ear's only for stereo files.
+    fn fill(&mut self, l: &mut [f32], r: &mut [f32], sr: f32) {
+        let n = l.len();
+        let t0 = self.t;
+        self.t += n as f32 / sr;
         if let Some(e) = self.engine.as_mut() {
-            let s = e.next();
-            return (s, s);
+            for o in l.iter_mut() {
+                *o = e.next();
+            }
+            return;
         }
         if let Some(f) = self.foot.as_mut() {
-            let s = f.next(sr / p);
-            return (s, s);
+            for c in l.chunks_mut(BLOCK) {
+                f.fill(c);
+            }
+            return;
         }
-        let n = self.rng.next();
-        let v = self.vary;
-        let s = match &self.sound {
-            Sound::Footstep { .. } | Sound::Engine { .. } => 0.0,
-            Sound::Thud { freq } => {
-                let f = freq * p * (1.0 - 0.5 * (t / 0.3).min(1.0));
-                self.phase += TAU * f / sr;
-                (self.phase.sin() * 0.9 + self.f1.lp(n, 250.0, sr) * 0.6) * (-t / 0.12).exp()
+        if let Some(f) = self.fx.as_mut() {
+            for c in l.chunks_mut(BLOCK) {
+                f.fill(c, sr / self.pitch);
             }
-            Sound::Chop => {
-                // axe into wood: sharp transient, woody resonances, a short split crackle
-                let click = n * (-t / 0.003).exp();
-                let body = self.bp.run(click, 380.0 * p + 120.0 * v, 6.0, sr) * 3.0 + self.bp2.run(click, 1250.0 * p, 5.0, sr) * 1.5;
-                body * (-t / 0.09).exp() * 2.0 + self.f1.lp(n, 3000.0, sr) * (-t / 0.02).exp() * 0.5
-            }
-            Sound::Creak => {
-                // fibres tearing as the trunk starts to lean: a rough, wavering tone that rises
-                let wob = (t * (7.0 + 5.0 * v)).sin() * 0.15 + n * 0.05;
-                let f = (90.0 + 50.0 * v) * p * (1.0 + wob + t * 0.25);
-                self.phase += TAU * f / sr;
-                let saw = (self.phase / TAU).fract() * 2.0 - 1.0;
-                let crack = if self.rng.unit() < 0.004 * (1.0 + t) { 3.0 } else { 0.0 };
-                let a = (t / 0.6).min(1.0) * (1.0 - (t / self.dur).powi(4)).max(0.0);
-                (self.bp.run(saw, 420.0, 2.5, sr) * 1.6 + self.f1.lp(n * crack, 2500.0, sr)) * a
-            }
-            Sound::Crash => {
-                // a tree hits the ground: deep thump, branches breaking, leaves settling
-                self.phase += TAU * 48.0 * p * (1.0 - 0.4 * (t / 0.5).min(1.0)) / sr;
-                let thump = self.phase.sin() * (-t / 0.25).exp() * 1.2;
-                let snaps = if self.rng.unit() < 0.02 * (-t / 0.5).exp() { 1.0 } else { 0.0 };
-                let branches = self.bp.run(n * snaps * 6.0, 1800.0, 2.0, sr);
-                let leaves = self.f1.hp(n, 2500.0, sr) * (-t / 0.8).exp() * 0.35;
-                let rumble = self.f2.lp(n, 300.0, sr) * (-t / 0.6).exp() * 0.8;
-                thump + branches + leaves + rumble
-            }
-            Sound::Splash => {
-                let burst = self.f1.lp(n, 2200.0, sr) * (-t / 0.12).exp();
-                let bubble_f = 500.0 + 700.0 * ((t * 23.0).sin() * 0.5 + 0.5) * v;
-                self.phase += TAU * bubble_f * p / sr;
-                burst * 1.2 + self.phase.sin() * 0.12 * (-t / 0.3).exp() * ((t * 40.0).sin().max(0.0))
-            }
+            return;
+        }
+        match &self.sound {
             Sound::Tone { freq, .. } => {
-                self.phase = (self.phase + TAU * freq * p / sr) % TAU;
-                let env = if self.looping { (t / 0.005).min(1.0) } else { (t / 0.005).min(1.0) * (-t / (self.dur * 0.4)).exp() };
-                self.phase.sin() * env * 0.5
+                let d = freq * self.pitch / sr;
+                for (i, o) in l.iter_mut().enumerate() {
+                    let t = t0 + i as f32 / sr;
+                    self.phase = (self.phase + d).fract();
+                    let mut env = (t / 0.005).min(1.0);
+                    if !self.looping {
+                        env *= (-t / (self.dur * 0.4)).exp() * ((self.dur - t) / 0.01).clamp(0.0, 1.0);
+                    }
+                    *o = sin1(self.phase) * env * 0.5;
+                }
             }
             Sound::Sample { data, channels, rate } => {
                 let ch = (*channels).max(1);
-                let frames = data.len() / ch;
-                if frames == 0 {
-                    return (0.0, 0.0);
-                }
-                let mut i = self.pos as usize;
-                self.pos += (*rate as f64 / sr as f64) * p as f64;
-                if i >= frames {
-                    if !self.looping {
-                        return (0.0, 0.0);
+                let frames = (data.len() / ch) as i64;
+                let step = (*rate as f64 / sr as f64) * self.pitch as f64;
+                let get = |i: i64, c: usize| -> f32 {
+                    let i = if self.looping { i.rem_euclid(frames.max(1)) } else { i };
+                    if i < 0 || i >= frames { 0.0 } else { data[i as usize * ch + c] }
+                };
+                for i in 0..n {
+                    if frames == 0 || (!self.looping && self.pos >= frames as f64) {
+                        l[i] = 0.0;
+                        r[i.min(r.len() - 1)] = 0.0;
+                        continue;
                     }
-                    self.pos %= frames as f64;
-                    i %= frames;
+                    let k = self.pos.floor();
+                    let (u, k) = ((self.pos - k) as f32, k as i64);
+                    l[i] = if u == 0.0 { get(k, 0) } else { hermite(get(k - 1, 0), get(k, 0), get(k + 1, 0), get(k + 2, 0), u) };
+                    if ch > 1 {
+                        r[i] = if u == 0.0 { get(k, 1) } else { hermite(get(k - 1, 1), get(k, 1), get(k + 1, 1), get(k + 2, 1), u) };
+                    }
+                    self.pos += step;
+                    if self.looping && self.pos >= frames as f64 {
+                        self.pos %= frames as f64;
+                    }
                 }
-                let l = data[i * ch];
-                let r = if ch > 1 { data[i * ch + 1] } else { l };
-                return (l, r);
             }
-        };
-        (s, s)
+            _ => {}
+        }
     }
 }
 
@@ -510,115 +443,280 @@ pub fn pan_gains(gain: f32, pan: f32) -> (f32, f32) {
 
 #[inline]
 fn lp_coef(fc: f32, sr: f32) -> f32 {
-    if fc >= 19_000.0 { 1.0 } else { 1.0 - (-TAU * fc.max(20.0) / sr).exp() }
+    if fc >= 19_000.0 { 1.0 } else { lp_a(fc.max(20.0), sr) }
 }
 
-struct Voice {
-    id: u64,
+/// A head between the ears (Brown and Duda's sphere): the ear turned away hears a sound up to 0.7 ms
+/// later and loses the highs the head is in the way of; the ear turned to it gains some.
+struct Head {
+    line: [f32; 64],
+    i: usize,
+    /// per ear: delay (samples), shelf gain at high frequencies, filter state
+    delay: [f32; 2],
+    alpha: [f32; 2],
+    z: [f32; 2],
+    fresh: bool,
+}
+
+impl Head {
+    const RADIUS: f32 = 0.0875;
+    fn new() -> Self {
+        Head { line: [0.0; 64], i: 0, delay: [0.0; 2], alpha: [1.0; 2], z: [0.0; 2], fresh: true }
+    }
+    /// (delay in seconds, high-frequency gain) for an ear at `x` = cosine of the angle between the
+    /// ear's axis and the source (-1 behind the head .. 1 straight into it).
+    fn ear(x: f32) -> (f32, f32) {
+        let th = x.clamp(-1.0, 1.0).acos();
+        let c = Self::RADIUS / 343.0;
+        let half = std::f32::consts::FRAC_PI_2;
+        let d = if th < half { c * (1.0 - th.cos()) } else { c * (1.0 + th - half) };
+        // the far ear is dullest at 150 degrees and a little brighter right behind
+        (d, 1.05 + 0.95 * (th * 1.2).cos())
+    }
+    fn run(&mut self, x: &[f32], pan: f32, l: &mut [f32], r: &mut [f32], sr: f32) {
+        let n = x.len();
+        let ears = [Self::ear(-pan), Self::ear(pan)];
+        let want: [(f32, f32); 2] = std::array::from_fn(|c| ((ears[c].0 * sr).min(60.0), ears[c].1));
+        if self.fresh {
+            self.fresh = false;
+            (self.delay, self.alpha) = ([want[0].0, want[1].0], [want[0].1, want[1].1]);
+        }
+        let k = 0.06f32; // about 20 ms: a head turn, not a jump
+        let from = (self.delay, self.alpha);
+        for c in 0..2 {
+            self.delay[c] += (want[c].0 - self.delay[c]) * k;
+            self.alpha[c] += (want[c].1 - self.alpha[c]) * k;
+        }
+        let beta = 2.0 * 343.0 / Self::RADIUS;
+        let (k2, inv) = (2.0 * sr, 1.0 / (2.0 * sr + beta));
+        let a1 = (beta - k2) * inv;
+        let start = self.i;
+        for c in 0..2 {
+            let out: &mut [f32] = if c == 0 { &mut *l } else { &mut *r };
+            let (d0, dd) = (from.0[c], (self.delay[c] - from.0[c]) / n as f32);
+            let al = self.alpha[c];
+            let (b0, b1) = ((al * k2 + beta) * inv, (beta - al * k2) * inv);
+            let mut z = self.z[c];
+            let mut i = start;
+            for (j, o) in out.iter_mut().enumerate() {
+                self.line[i] = x[j];
+                let d = d0 + dd * j as f32;
+                let k = d as usize;
+                let u = d - k as f32;
+                let a = self.line[(i + 64 - k) & 63];
+                let b = self.line[(i + 63 - k) & 63];
+                let s = a + (b - a) * u;
+                let y = b0 * s + z;
+                z = b1 * s - a1 * y;
+                *o += y;
+                i = (i + 1) & 63;
+            }
+            self.z[c] = z;
+        }
+        self.i = (start + n) & 63;
+    }
+}
+
+/// The most source samples one piece can take (a rate of 4).
+const SRC: usize = BLOCK * 4 + 8;
+
+/// A sound being played. The engine builds it (`boxed`); the mixer renders it and hands it back.
+pub struct Voice {
+    pub id: u64,
     bus: usize,
-    name: String,
+    name: Name,
     dialogue: Option<DialogueTag>,
     sound: Gen,
-    // fractional-rate reader
+    /// samples to wait before it starts (the time its sound is on its way)
+    delay: u32,
+    // fractional-rate reader: the last four source samples and where between the middle two we are
     frac: f32,
-    prev: (f32, f32),
-    cur: (f32, f32),
+    hist: [[f32; 4]; 2],
     // placement now, and where it is going
-    gl: f32,
-    gr: f32,
+    gain: f32,
+    pan: f32,
     send: f32,
     rate: f32,
     lp_a: f32,
-    t_gl: f32,
-    t_gr: f32,
-    t_send: f32,
-    t_rate: f32,
+    to: Spatial,
     t_lp_a: f32,
     lp: [[f32; 2]; 2],
+    head: Head,
     /// stopping: fades out, then ends (quietly when it was interrupted)
     fading: bool,
     fade: f32,
+    fade_seconds: f32,
     silent_end: bool,
+    /// how loud it has been lately: the quietest voice gives way when there are too many
+    loud: f32,
+    age: u32,
 }
 
 impl Voice {
-    fn new(play: Play, seed: u32, sr: f32) -> Self {
-        let (gl, gr) = pan_gains(play.gain, play.pan);
+    /// Build a voice, on any thread but the audio thread.
+    pub fn boxed(play: Play, seed: u32, sr: f32) -> Box<Voice> {
         let lp_a = lp_coef(play.lowpass, sr);
         let rate = play.rate.clamp(0.25, 4.0);
         let sound = Gen::new(play.sound, play.pitch, play.looping, seed, sr);
-        Voice {
+        Box::new(Voice {
             id: play.id,
             bus: play.bus.min(NBUS - 1),
-            name: play.name,
+            name: Name::new(&play.name),
             dialogue: play.dialogue,
             sound,
-            frac: 1.0,
-            prev: (0.0, 0.0),
-            cur: (0.0, 0.0),
-            gl,
-            gr,
+            delay: (play.delay.clamp(0.0, 120.0) * sr) as u32,
+            frac: 0.0,
+            hist: [[0.0; 4]; 2],
+            gain: play.gain,
+            pan: play.pan,
             send: play.send,
             rate,
             lp_a,
-            t_gl: gl,
-            t_gr: gr,
-            t_send: play.send,
-            t_rate: rate,
+            to: Spatial { gain: play.gain, pan: play.pan, rate, lowpass: play.lowpass, send: play.send },
             t_lp_a: lp_a,
             lp: [[0.0; 2]; 2],
+            head: Head::new(),
             fading: false,
             fade: 1.0,
+            fade_seconds: 0.04,
             silent_end: false,
-        }
+            loud: play.gain,
+            age: 0,
+        })
     }
 
     fn update(&mut self, s: Spatial, sr: f32) {
-        let (gl, gr) = pan_gains(s.gain, s.pan);
-        self.t_gl = gl;
-        self.t_gr = gr;
-        self.t_send = s.send.clamp(0.0, 1.0);
-        self.t_rate = s.rate.clamp(0.25, 4.0);
+        self.to = Spatial { rate: s.rate.clamp(0.25, 4.0), send: s.send.clamp(0.0, 1.0), ..s };
         self.t_lp_a = lp_coef(s.lowpass, sr);
+        if self.delay > 0 {
+            // still on its way: it arrives where things are by then
+            (self.gain, self.pan, self.send, self.rate, self.lp_a) = (s.gain, s.pan, self.to.send, self.to.rate, self.t_lp_a);
+            self.loud = s.gain;
+        }
     }
 
-    /// One output sample: (left, right, reverb send).
-    #[inline]
-    fn next(&mut self, sr: f32, k_gain: f32, k_rate: f32) -> (f32, f32, f32) {
-        self.gl += (self.t_gl - self.gl) * k_gain;
-        self.gr += (self.t_gr - self.gr) * k_gain;
-        self.send += (self.t_send - self.send) * k_gain;
-        self.lp_a += (self.t_lp_a - self.lp_a) * k_gain;
-        self.rate += (self.t_rate - self.rate) * k_rate;
-        // read the sound at a fractional rate (linear interpolation)
-        self.frac += self.rate;
-        while self.frac >= 1.0 {
-            self.frac -= 1.0;
-            self.prev = self.cur;
-            self.cur = self.sound.next(sr);
+    fn stop(&mut self, seconds: f32) {
+        self.fading = true;
+        self.fade_seconds = self.fade_seconds.min(seconds);
+        if self.delay > 0 {
+            self.fade = 0.0;
         }
-        let f = self.frac;
-        let mut l = self.prev.0 + (self.cur.0 - self.prev.0) * f;
-        let mut r = self.prev.1 + (self.cur.1 - self.prev.1) * f;
-        if self.lp_a < 0.999 || self.t_lp_a < 0.999 {
-            let a = self.lp_a;
-            self.lp[0][0] += a * (l - self.lp[0][0]);
-            self.lp[0][1] += a * (self.lp[0][0] - self.lp[0][1]);
-            self.lp[1][0] += a * (r - self.lp[1][0]);
-            self.lp[1][1] += a * (self.lp[1][0] - self.lp[1][1]);
-            l = self.lp[0][1];
-            r = self.lp[1][1];
+    }
+
+    /// Add the next `l.len()` (at most `BLOCK`) samples: left, right and the reverb send.
+    fn render(&mut self, l: &mut [f32], r: &mut [f32], send: &mut [f32], sr: f32, headphones: bool) {
+        let mut from = 0;
+        if self.delay > 0 {
+            let d = (self.delay as usize).min(l.len());
+            self.delay -= d as u32;
+            from = d;
+            if from == l.len() {
+                return;
+            }
+        }
+        let (l, r, send) = (&mut l[from..], &mut r[from..], &mut send[from..]);
+        let n = l.len();
+        self.age = self.age.saturating_add(n as u32);
+        let tau = |s: f32| 1.0 - (-(n as f32) / (s * sr)).exp();
+        let (kg, kr) = (tau(0.02), tau(0.06));
+        let rate1 = self.rate + (self.to.rate - self.rate) * kr;
+        let rate = (self.rate + rate1) * 0.5;
+        self.rate = rate1;
+        // read the source at a fractional rate
+        let stereo = self.sound.stereo();
+        let ears = if stereo { 2 } else { 1 };
+        let end = self.frac + rate * n as f32;
+        let need = end as usize;
+        let mut src = [[0.0f32; SRC]; 2];
+        {
+            let (a, b) = src.split_at_mut(1);
+            let (a, b) = (&mut a[0], &mut b[0]);
+            a[..4].copy_from_slice(&self.hist[0]);
+            b[..4].copy_from_slice(&self.hist[1]);
+            let mut at = 4;
+            while at < 4 + need {
+                let m = (4 + need - at).min(BLOCK);
+                self.sound.fill(&mut a[at..at + m], &mut b[at..at + m], sr);
+                at += m;
+            }
+        }
+        let mut x = [[0.0f32; BLOCK]; 2];
+        for c in 0..ears {
+            let s = &src[c];
+            if rate == 1.0 && self.frac == 0.0 {
+                x[c][..n].copy_from_slice(&s[1..1 + n]);
+            } else {
+                for (i, o) in x[c][..n].iter_mut().enumerate() {
+                    let p = self.frac + rate * i as f32;
+                    let k = p as usize;
+                    *o = hermite(s[k], s[k + 1], s[k + 2], s[k + 3], p - k as f32);
+                }
+            }
+            self.hist[c].copy_from_slice(&s[need..need + 4]);
+        }
+        self.frac = end - need as f32;
+        // occlusion and air
+        let a0 = self.lp_a;
+        self.lp_a += (self.t_lp_a - self.lp_a) * kg;
+        if self.t_lp_a - self.lp_a < 1e-3 && self.t_lp_a >= 1.0 {
+            self.lp_a = 1.0;
+        }
+        for c in 0..ears {
+            let z = &mut self.lp[c];
+            if a0 < 1.0 || self.lp_a < 1.0 {
+                let da = (self.lp_a - a0) / n as f32;
+                let mut a = a0;
+                for o in x[c][..n].iter_mut() {
+                    a += da;
+                    z[0] += a * (*o - z[0]);
+                    z[1] += a * (z[0] - z[1]);
+                    *o = z[1];
+                }
+            } else {
+                *z = [x[c][n - 1]; 2];
+            }
+        }
+        // level, with the fade of a stopped voice
+        let g0 = self.gain;
+        self.gain += (self.to.gain - self.gain) * kg;
+        let (f0, f1) = if self.fading {
+            let f = self.fade;
+            self.fade -= n as f32 / (self.fade_seconds * sr);
+            (f.max(0.0), self.fade.max(0.0))
         } else {
-            self.lp = [[l, l], [r, r]];
+            (1.0, 1.0)
+        };
+        let (ga, gb) = (g0 * f0, self.gain * f1);
+        let step = (gb - ga) / n as f32;
+        let mut peak = 0.0f32;
+        for c in 0..ears {
+            for (i, o) in x[c][..n].iter_mut().enumerate() {
+                *o *= ga + step * i as f32;
+                peak = peak.max(o.abs());
+            }
         }
-        if self.fading {
-            self.fade -= 1.0 / (0.04 * sr);
-            let g = self.fade.max(0.0);
-            l *= g;
-            r *= g;
+        self.loud = peak.max(self.loud * (1.0 - n as f32 / (0.15 * sr)));
+        let p0 = self.pan;
+        self.pan += (self.to.pan - self.pan) * kg;
+        let s0 = self.send;
+        self.send += (self.to.send - self.send) * kg;
+        if self.send > 0.0 || s0 > 0.0 {
+            for i in 0..n {
+                let m = if stereo { (x[0][i] + x[1][i]) * 0.5 } else { x[0][i] };
+                send[i] += m * (s0 + (self.send - s0) * i as f32 / n as f32);
+            }
         }
-        let (l, r) = (l * self.gl, r * self.gr);
-        (l, r, (l + r) * 0.5 * self.send)
+        if headphones && !stereo && self.bus != BUS_UI {
+            self.head.run(&x[0][..n], self.pan, l, r, sr);
+            return;
+        }
+        let ((l0, r0), (l1, r1)) = (pan_gains(1.0, p0), pan_gains(1.0, self.pan));
+        let (dl, dr) = ((l1 - l0) / n as f32, (r1 - r0) / n as f32);
+        let (a, b) = (&x[0], if stereo { &x[1] } else { &x[0] });
+        for i in 0..n {
+            l[i] += a[i] * (l0 + dl * i as f32);
+            r[i] += b[i] * (r0 + dr * i as f32);
+        }
     }
 
     fn done(&self) -> bool {
@@ -626,129 +724,100 @@ impl Voice {
     }
 }
 
-// ------------------------------------------------------------------ ambience
+// ------------------------------------------------------------------ the limiter
 
-struct Ambience {
-    rng: [Rng; 2],
-    wind_lp: [OnePole; 2],
-    wind_lp2: [OnePole; 2],
-    gust: Wander,
-    leaves_bp: [Bp; 2],
-    flutter: Wander,
-    water_lp: [OnePole; 2],
-    swell: Wander,
-    /// smoothed parameters (no zipper noise)
-    cur: AmbParams,
-    bird_wait: f32,
-    insect_phase: f32,
-    insect_wait: f32,
+/// Keeps the mix under `CEILING` without the crunch of clipping: it hears each peak 3 ms before it lets
+/// it out, has turned down by then, and comes back over a fifth of a second.
+struct Limiter {
+    line: Vec<[f32; 2]>,
+    held: Vec<f32>,
+    sum: f64,
+    i: usize,
+    gain: f32,
+    hold: usize,
+    release: f32,
 }
 
-impl Ambience {
+impl Limiter {
+    fn new(sr: f32) -> Self {
+        let n = (sr * 0.003) as usize + 1;
+        Limiter { line: vec![[0.0; 2]; n], held: vec![1.0; n], sum: n as f64, i: 0, gain: 1.0, hold: 0, release: glide(0.2, sr) }
+    }
+    #[inline]
+    fn run(&mut self, x: [f32; 2]) -> [f32; 2] {
+        let n = self.line.len();
+        let peak = x[0].abs().max(x[1].abs());
+        let want = if peak > CEILING { CEILING / peak } else { 1.0 };
+        if want <= self.gain {
+            self.gain = want;
+            self.hold = n;
+        } else if self.hold > 0 {
+            self.hold -= 1;
+        } else {
+            self.gain += (want - self.gain) * self.release;
+        }
+        // the average of the last n gains reaches a peak's gain just as the peak comes out
+        self.sum += (self.gain - self.held[self.i]) as f64;
+        self.held[self.i] = self.gain;
+        let y = std::mem::replace(&mut self.line[self.i], x);
+        self.i += 1;
+        if self.i == n {
+            self.i = 0;
+            self.sum = self.held.iter().map(|g| *g as f64).sum(); // no drift
+        }
+        let g = (self.sum / n as f64) as f32;
+        [(y[0] * g).clamp(-1.0, 1.0), (y[1] * g).clamp(-1.0, 1.0)]
+    }
+}
+
+/// Tiny numbers at the end of a filter's tail are slow to work with: treat them as zero while mixing.
+struct NoDenormals {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    old: u64,
+}
+impl NoDenormals {
+    #[allow(unsafe_code)]
     fn new() -> Self {
-        Ambience {
-            rng: [Rng(0x1234_5678), Rng(0x9abc_def1)],
-            wind_lp: Default::default(),
-            wind_lp2: Default::default(),
-            gust: Wander::new(),
-            leaves_bp: Default::default(),
-            flutter: Wander::new(),
-            water_lp: Default::default(),
-            swell: Wander::new(),
-            cur: AmbParams::default(),
-            bird_wait: 1.0,
-            insect_phase: 0.0,
-            insect_wait: 0.0,
-        }
-    }
-
-    fn smooth(&mut self, target: &AmbParams, sr: f32) {
-        let a = 1.0 - (-1.0 / (0.4 * sr)).exp();
-        let c = &mut self.cur;
-        c.wind += a * (target.wind - c.wind);
-        c.forest += a * (target.forest - c.forest);
-        c.water += a * (target.water - c.water);
-        c.birds += a * (target.birds - c.birds);
-        c.insects += a * (target.insects - c.insects);
-        for i in 0..NBUS {
-            c.bus_gain[i] += a * 4.0 * (target.bus_gain[i] - c.bus_gain[i]);
-        }
-        c.underwater = target.underwater;
-    }
-
-    /// Stereo ambience sample; may start bird calls as voices.
-    fn next(&mut self, sr: f32, starts: &mut Vec<Play>) -> (f32, f32) {
-        let c = self.cur;
-        let gust = self.gust.run(&mut self.rng[0], 0.25, sr);
-        let w = (c.wind * (0.55 + 0.9 * gust)).max(0.0);
-        let mut out = [0.0f32; 2];
-        let flutter = self.flutter.run(&mut self.rng[1], 6.0, sr);
-        let swell = self.swell.run(&mut self.rng[0], 0.15, sr);
-        for ch in 0..2 {
-            let n = self.rng[ch].next();
-            // wind: brown-ish noise whose brightness rises with speed
-            let fc = 120.0 + 900.0 * w.min(2.0);
-            let wind = self.wind_lp2[ch].lp(self.wind_lp[ch].lp(n, fc, sr), fc * 1.5, sr) * 3.0;
-            let mut s = wind * (w.powf(1.5) * 0.32).min(0.6);
-            // leaves: bright rustle in gusts, where there are trees
-            let leaves = self.leaves_bp[ch].run(n, 4200.0, 0.7, sr);
-            s += leaves * c.forest * (w.min(1.5) * (0.3 + 0.7 * flutter)) * 0.09;
-            // water lapping
-            let lap = self.water_lp[ch].lp(n, 380.0 + 300.0 * swell, sr) * 2.5;
-            s += lap * c.water * (0.25 + 0.75 * swell * swell) * 0.35;
-            out[ch] = s;
-        }
-        // birds: calls start at random, more of them where it is wooded in daylight
-        self.bird_wait -= 1.0 / sr;
-        if self.bird_wait <= 0.0 {
-            self.bird_wait = 0.4 + 6.0 * self.rng[1].unit() / (0.05 + c.birds * 3.0);
-            if c.birds > 0.03 && !c.underwater {
-                let r = &mut self.rng[1];
-                let base = 2200.0 + 2600.0 * r.unit();
-                let notes = 2 + (r.unit() * 6.0) as usize;
-                let (gain, pan) = ((0.05 + 0.1 * r.unit()) * c.birds.min(1.0), r.next() * 0.9);
-                starts.push(Play::new(Sound::Tone { freq: 0.0, seconds: 0.0 }, gain, pan, BUS_AMBIENCE, &format!("bird:{base:.0}:{notes}")));
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut old = 0u32;
+            // SAFETY: reads and writes this thread's floating point control word (MXCSR); only the
+            // flush-to-zero and denormals-are-zero bits change, and `drop` puts it back.
+            unsafe {
+                std::arch::asm!("stmxcsr [{}]", in(reg) &mut old, options(nostack));
+                let new = old | 0x8040;
+                std::arch::asm!("ldmxcsr [{}]", in(reg) &new, options(nostack));
             }
+            NoDenormals { old: old as u64 }
         }
-        // insects: a steady pulsing chirr on warm nights
-        if c.insects > 0.01 {
-            self.insect_wait -= 1.0 / sr;
-            if self.insect_wait < -0.25 {
-                self.insect_wait = 0.25 + 0.5 * self.rng[0].unit();
+        #[cfg(target_arch = "aarch64")]
+        {
+            let mut old = 0u64;
+            // SAFETY: as above, with FPCR's flush-to-zero bit.
+            unsafe {
+                std::arch::asm!("mrs {}, fpcr", out(reg) old, options(nomem, nostack));
+                std::arch::asm!("msr fpcr, {}", in(reg) old | (1 << 24), options(nomem, nostack));
             }
-            let on = if self.insect_wait < 0.0 { ((-self.insect_wait) * 33.0 * TAU).sin().max(0.0) } else { 0.0 };
-            self.insect_phase += TAU * 4600.0 / sr;
-            let s = self.insect_phase.sin() * on * c.insects * 0.025;
-            out[0] += s;
-            out[1] += s * 0.7;
+            NoDenormals { old }
         }
-        (out[0], out[1])
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        NoDenormals {}
     }
 }
-
-/// A bird call: a run of short whistled notes that glide.
-struct Bird {
-    base: f32,
-    notes: usize,
-    t: f32,
-    phase: f32,
-    rng: Rng,
-    shape: f32,
-}
-impl Bird {
-    fn dur(&self) -> f32 {
-        self.notes as f32 * 0.13
-    }
-    fn next(&mut self, sr: f32) -> f32 {
-        let t = self.t;
-        self.t += 1.0 / sr;
-        let k = (t / 0.13) as usize;
-        let u = (t / 0.13).fract();
-        let up = if (k as f32 * 1.7 + self.shape * 5.0).sin() > 0.0 { 1.0 } else { -1.0 };
-        let f = self.base * (1.0 + up * 0.25 * u + 0.08 * ((k * 7) % 5) as f32 / 5.0) + 60.0 * self.rng.next();
-        self.phase += TAU * f / sr;
-        let env = (u / 0.12).min(1.0) * ((0.75 - u) / 0.2).clamp(0.0, 1.0);
-        self.phase.sin() * env
+impl Drop for NoDenormals {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: puts back the word `new` read.
+        unsafe {
+            let old = self.old as u32;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &old, options(nostack));
+        }
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: puts back the word `new` read.
+        unsafe {
+            std::arch::asm!("msr fpcr, {}", in(reg) self.old, options(nomem, nostack));
+        }
     }
 }
 
@@ -757,51 +826,66 @@ impl Bird {
 pub struct Mixer {
     pub sr: f32,
     target: AmbParams,
-    amb: Ambience,
-    voices: Vec<Voice>,
-    birds: Vec<(Bird, f32, f32)>, // bird, gain, pan
+    pub nature: Nature,
+    voices: Vec<Box<Voice>>,
     seed: u32,
-    muffle: [OnePole; 2],
+    /// 0 above water .. 1 under it (glides), and its low-pass
+    deep: f32,
+    muffle: [Lp1; 2],
     meters: Arc<Meters>,
     capture: Option<(Vec<f32>, usize)>,
     pub captured: Option<Vec<f32>>,
     blocks: u32,
     pub mix: MixParams,
+    pub headphones: bool,
+    bus_gain: [f32; NBUS],
     /// mute/solo gain per bus now (glides, no clicks)
     ms_gain: [f32; NBUS],
+    /// gain of each bus at the end of the last piece
+    last_gain: [f32; NBUS],
     bus_lp: [[f32; 2]; NBUS],
     /// ducking: how much each bus's key is "on" now, and the gain it leaves each bus
     key: [f32; NBUS],
     duck_db: [f32; NBUS],
     pub reverb: Reverb,
     pub music: Music,
+    limiter: Limiter,
     events: Option<Sender<Event>>,
+    trash: Option<Sender<Box<Voice>>>,
     pub dialogue_max: usize,
-    queue: Vec<Play>,
+    queue: Vec<Box<Voice>>,
 }
 
 impl Mixer {
     pub fn new(sr: f32, meters: Arc<Meters>) -> Self {
+        if let Ok(mut l) = meters.playing.lock() {
+            l.reserve(MAX_VOICES + MAX_LEAVING + 16);
+        }
         Mixer {
             sr,
             target: AmbParams::default(),
-            amb: Ambience::new(),
-            voices: Vec::with_capacity(MAX_VOICES + 8),
-            birds: Vec::with_capacity(8),
+            nature: Nature::new(sr),
+            voices: Vec::with_capacity(MAX_VOICES + MAX_LEAVING + 8),
             seed: 0x2545_f491,
+            deep: 0.0,
             muffle: Default::default(),
             meters,
             capture: None,
             captured: None,
             blocks: 0,
             mix: MixParams::default(),
+            headphones: false,
+            bus_gain: [0.0; NBUS],
             ms_gain: [1.0; NBUS],
+            last_gain: [0.0; NBUS],
             bus_lp: [[0.0; 2]; NBUS],
             key: [0.0; NBUS],
             duck_db: [0.0; NBUS],
             reverb: Reverb::new(sr),
             music: Music::new(sr),
+            limiter: Limiter::new(sr),
             events: None,
+            trash: None,
             dialogue_max: 2,
             queue: Vec::with_capacity(MAX_DIALOGUE_QUEUE + 1),
         }
@@ -817,30 +901,47 @@ impl Mixer {
         self.events = Some(tx);
     }
 
+    /// Where finished voices go to be dropped (a bounded channel; full, they are dropped here).
+    pub fn set_trash(&mut self, tx: Sender<Box<Voice>>) {
+        self.trash = Some(tx);
+    }
+
     fn emit(&self, e: Event) {
         if let Some(tx) = &self.events {
             let _ = tx.try_send(e);
         }
     }
 
+    fn retire(&self, v: Box<Voice>) {
+        if let Some(tx) = &self.trash {
+            let _ = tx.try_send(v);
+        }
+    }
+
     pub fn command(&mut self, c: Cmd) {
         match c {
             Cmd::Params(p) => self.target = p,
-            Cmd::Play(p) => self.start(p),
+            Cmd::Play(p) => {
+                let seed = self.next_seed();
+                self.start(Voice::boxed(p, seed, self.sr));
+            }
+            Cmd::Start(v) => self.start(v),
             Cmd::StopAll => {
-                for v in self.voices.iter() {
-                    if v.id != 0 {
-                        self.emit(Event::Ended(v.id));
+                for i in 0..self.voices.len() {
+                    let v = &mut self.voices[i];
+                    v.stop(0.012);
+                    let id = if v.silent_end { 0 } else { v.id };
+                    v.silent_end = true;
+                    if id != 0 {
+                        self.emit(Event::Ended(id));
                     }
                 }
-                for q in self.queue.iter() {
+                while let Some(q) = self.queue.pop() {
                     self.emit(Event::Dropped(q.id));
+                    self.retire(q);
                 }
-                self.voices.clear();
-                self.birds.clear();
-                self.queue.clear();
             }
-            Cmd::Capture(frames) => self.capture = Some((Vec::with_capacity(frames.min(48_000 * 60) * 2), frames)),
+            Cmd::Capture(buf, frames) => self.capture = Some((buf, frames)),
             Cmd::Update(id, s) => {
                 let sr = self.sr;
                 if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
@@ -849,10 +950,11 @@ impl Mixer {
             }
             Cmd::Stop(id) => {
                 if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
-                    v.fading = true;
+                    v.stop(0.04);
                 }
                 if let Some(i) = self.queue.iter().position(|q| q.id == id) {
-                    self.queue.remove(i);
+                    let q = self.queue.remove(i);
+                    self.retire(q);
                     self.emit(Event::Dropped(id));
                 }
             }
@@ -861,6 +963,12 @@ impl Mixer {
                     e.set(rpm, load, shift);
                 }
             }
+            Cmd::Road(id, r) => {
+                if let Some(e) = self.voices.iter_mut().find(|v| v.id == id).and_then(|v| v.sound.engine.as_mut()) {
+                    e.set_road(r);
+                }
+            }
+            Cmd::Headphones(on) => self.headphones = on,
             Cmd::Mix(m) => self.mix = m,
             Cmd::Reverb(p) => self.reverb.target = p.clamped(),
             Cmd::Music(m) => match m {
@@ -886,45 +994,45 @@ impl Mixer {
         self.seed
     }
 
-    fn start(&mut self, p: Play) {
-        if let Some(rest) = p.name.strip_prefix("bird:") {
-            let mut it = rest.split(':');
-            let base = it.next().and_then(|s| s.parse().ok()).unwrap_or(3000.0);
-            let notes = it.next().and_then(|s| s.parse().ok()).unwrap_or(3);
-            let seed = self.next_seed();
-            if self.birds.len() < 8 {
-                self.birds.push((Bird { base, notes, t: 0.0, phase: 0.0, rng: Rng(seed | 1), shape: (seed % 97) as f32 / 97.0 }, p.gain, p.pan));
-            }
-            return;
-        }
-        if p.dialogue.is_some() {
-            self.admit_dialogue(p);
-            return;
-        }
-        self.start_voice(p);
+    fn start(&mut self, v: Box<Voice>) {
+        if v.dialogue.is_some() { self.admit_dialogue(v) } else { self.start_voice(v) }
     }
 
-    fn start_voice(&mut self, p: Play) {
-        if self.voices.len() >= MAX_VOICES {
-            // make room: the oldest one-shot, else the oldest that is not dialogue
-            let i = self.voices.iter().position(|v| v.dialogue.is_none() && !v.sound.looping).or_else(|| self.voices.iter().position(|v| v.dialogue.is_none()));
-            match i {
-                Some(i) => {
-                    let v = self.voices.remove(i);
-                    if v.id != 0 {
-                        self.emit(Event::Ended(v.id));
-                    }
+    /// Make room when every voice is taken: the one you would miss least fades out in 5 ms.
+    fn make_room(&mut self, new: &Voice) -> bool {
+        let busy = self.voices.iter().filter(|v| !v.fading).count();
+        if busy < MAX_VOICES {
+            return true;
+        }
+        let worth = |v: &Voice| v.loud.max(if v.age < 2400 { v.gain * 0.5 } else { 0.0 }) + if v.sound.looping { 0.05 } else { 0.0 } + if v.bus == BUS_UI { 1.0 } else { 0.0 };
+        let quietest = self.voices.iter().enumerate().filter(|(_, v)| !v.fading && v.dialogue.is_none()).min_by(|a, b| worth(a.1).total_cmp(&worth(b.1))).map(|(i, _)| i);
+        let Some(i) = quietest else { return false };
+        if new.dialogue.is_none() && worth(&self.voices[i]) > worth(new).max(new.gain) {
+            return false;
+        }
+        if self.voices.len() >= MAX_VOICES + MAX_LEAVING {
+            // too many are leaving already: the one furthest gone goes now
+            if let Some(j) = self.voices.iter().enumerate().filter(|(_, v)| v.fading).min_by(|a, b| a.1.fade.total_cmp(&b.1.fade)).map(|(j, _)| j) {
+                let gone = self.voices.remove(j);
+                if gone.id != 0 && !gone.silent_end {
+                    self.emit(Event::Ended(gone.id));
                 }
-                None => {
-                    self.emit(Event::Dropped(p.id));
-                    return;
-                }
+                self.retire(gone);
+                return self.make_room(new);
             }
         }
-        let seed = self.next_seed();
-        let id = p.id;
-        let dialogue = p.dialogue.is_some();
-        self.voices.push(Voice::new(p, seed, self.sr));
+        self.voices[i].stop(0.005);
+        true
+    }
+
+    fn start_voice(&mut self, v: Box<Voice>) {
+        let (id, dialogue) = (v.id, v.dialogue.is_some());
+        if !self.make_room(&v) {
+            self.emit(if dialogue { Event::Dropped(id) } else { Event::Ended(id) });
+            self.retire(v);
+            return;
+        }
+        self.voices.push(v);
         if dialogue {
             self.emit(Event::Started(id));
         }
@@ -945,9 +1053,9 @@ impl Mixer {
         None
     }
 
-    fn admit_dialogue(&mut self, p: Play) {
-        let tag = p.dialogue.clone().expect("dialogue");
-        let Some(b) = self.blocker(&tag) else {
+    fn admit_dialogue(&mut self, p: Box<Voice>) {
+        let Some(tag) = p.dialogue.as_ref() else { return };
+        let Some(b) = self.blocker(tag) else {
             self.start_voice(p);
             return;
         };
@@ -956,23 +1064,26 @@ impl Mixer {
         let outranks = tag.priority > theirs || (same_speaker && tag.priority == theirs && tag.policy == Policy::Interrupt);
         if outranks && tag.policy != Policy::Queue {
             let v = &mut self.voices[b];
-            v.fading = true;
+            v.stop(0.04);
             v.silent_end = true;
             let id = v.id;
             self.emit(Event::Interrupted(id));
             self.start_voice(p);
         } else if tag.policy == Policy::Drop {
             self.emit(Event::Dropped(p.id));
+            self.retire(p);
         } else {
             if self.queue.len() >= MAX_DIALOGUE_QUEUE {
                 // the queue is full: the lowest priority waiting line goes (maybe this one)
                 let (i, low) = self.queue.iter().enumerate().map(|(i, q)| (i, q.dialogue.as_ref().map(|d| d.priority).unwrap_or(0))).min_by_key(|x| x.1).unwrap_or((0, 0));
                 if low >= tag.priority {
                     self.emit(Event::Dropped(p.id));
+                    self.retire(p);
                     return;
                 }
                 let q = self.queue.remove(i);
                 self.emit(Event::Dropped(q.id));
+                self.retire(q);
             }
             self.emit(Event::Queued(p.id));
             self.queue.push(p);
@@ -984,7 +1095,7 @@ impl Mixer {
         while !self.queue.is_empty() {
             let mut best: Option<(usize, u8)> = None;
             for (i, q) in self.queue.iter().enumerate() {
-                let tag = q.dialogue.as_ref().expect("dialogue");
+                let Some(tag) = q.dialogue.as_ref() else { continue };
                 if self.blocker(tag).is_none() && best.is_none_or(|(_, p)| tag.priority > p) {
                     best = Some((i, tag.priority));
                 }
@@ -997,117 +1108,162 @@ impl Mixer {
 
     /// Fill an interleaved buffer with `channels` channels (1 or more; extra channels get the left/right pair repeated).
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
+        let _fast = NoDenormals::new();
+        let t0 = std::time::Instant::now();
         let ch = channels.max(1);
-        let sr = self.sr;
-        let mut starts = vec![];
+        let frames = out.len() / ch;
         let mut peak = [0.0f32; 8];
         let mut sq = [0.0f32; 8];
-        let frames = out.len() / ch;
-        let k_gain = 1.0 - (-1.0 / (0.02 * sr)).exp();
-        let k_rate = 1.0 - (-1.0 / (0.06 * sr)).exp();
-        let k_ms = 1.0 - (-1.0 / (0.01 * sr)).exp();
-        let k_att = 1.0 - (-1.0 / (self.mix.attack.max(0.005) * sr)).exp();
-        let k_rel = 1.0 - (-1.0 / (self.mix.release.max(0.005) * sr)).exp();
-        // per block: what keys the ducking, mute/solo, bus filters
-        let mut keyed = [false; NBUS];
-        for v in self.voices.iter() {
-            if !v.fading {
-                keyed[v.bus] = true;
+        let mut deepest = 1.0f32;
+        for piece in out[..frames * ch].chunks_mut(BLOCK * ch) {
+            self.piece(piece, ch, &mut peak, &mut sq);
+            deepest = deepest.min(self.limiter.gain);
+        }
+        let m = &self.meters;
+        if frames > 0 {
+            for i in 0..8 {
+                store(&m.peak[i], peak[i]);
+                store(&m.rms[i], (sq[i] / frames as f32).sqrt());
             }
+            let load_now = t0.elapsed().as_secs_f32() / (frames as f32 / self.sr);
+            store(&m.cpu, load(&m.cpu) * 0.95 + load_now * 0.05);
+        }
+        store(&m.limit_db, -20.0 * deepest.log10());
+        for b in 0..NBUS {
+            store(&m.duck_db[b], self.duck_db[b]);
+        }
+        let mu = &self.music;
+        let vals = [mu.volume * mu.on as i32 as f32, mu.state as f32, mu.bar() as f32, mu.beat() as f32, mu.intensity, mu.layer_gain[0], mu.layer_gain[1], mu.layer_gain[2], mu.layer_gain[3], mu.bpm()];
+        for (a, v) in m.music.iter().zip(vals) {
+            store(a, v);
+        }
+        let r = self.reverb.cur;
+        for (a, v) in m.reverb.iter().zip([r.decay, r.size, r.damping, r.wet, r.predelay]) {
+            store(a, v);
+        }
+        m.voices.store(self.voices.len() as u32 + self.nature.singing, Ordering::Relaxed);
+        m.dialogue_active.store(self.voices.iter().filter(|v| v.dialogue.is_some() && !v.fading).count() as u32, Ordering::Relaxed);
+        m.dialogue_queued.store(self.queue.len() as u32, Ordering::Relaxed);
+        self.blocks = self.blocks.wrapping_add(1);
+        m.blocks.store(self.blocks, Ordering::Relaxed);
+        if self.blocks.is_multiple_of(8)
+            && let Ok(mut l) = m.playing.try_lock()
+        {
+            l.clear();
+            // (within the capacity reserved in `new`)
+            l.extend(self.voices.iter().filter(|v| v.delay == 0).map(|v| v.name));
+            l.extend((0..self.nature.singing.min(15)).map(|_| Name::new("bird")));
+        }
+    }
+
+    /// At most `BLOCK` frames.
+    fn piece(&mut self, out: &mut [f32], ch: usize, peak: &mut [f32; 8], sq: &mut [f32; 8]) {
+        let sr = self.sr;
+        let n = out.len() / ch;
+        let dt = n as f32 / sr;
+        let ease = |seconds: f32| 1.0 - (-dt / seconds.max(1e-4)).exp();
+        let mut bus = [[[0.0f32; BLOCK]; 2]; NBUS];
+        let mut send = [[0.0f32; BLOCK]; NBUS];
+        // the ambience, the voices and the music, each on its bus
+        {
+            let [l, r] = &mut bus[BUS_AMBIENCE];
+            self.nature.render(&self.target, &mut l[..n], &mut r[..n], &mut send[BUS_AMBIENCE][..n], sr);
+        }
+        let mut keyed = [false; NBUS];
+        for v in self.voices.iter_mut() {
+            keyed[v.bus] |= !v.fading && v.delay == 0;
+            let [l, r] = &mut bus[v.bus];
+            v.render(&mut l[..n], &mut r[..n], &mut send[v.bus][..n], sr, self.headphones);
+        }
+        for i in 0..n {
+            let (l, r) = self.music.next();
+            bus[BUS_MUSIC][0][i] += l;
+            bus[BUS_MUSIC][1][i] += r;
+            send[BUS_MUSIC][i] += (l + r) * 0.06;
+        }
+        // sidechain ducking, mute and solo, bus volumes
+        let (att, rel) = (ease(self.mix.attack.max(0.005)), ease(self.mix.release.max(0.005)));
+        for b in 0..NBUS {
+            let want = keyed[b] as i32 as f32;
+            self.key[b] += (want - self.key[b]) * if want > self.key[b] { att } else { rel };
         }
         let any_solo = self.mix.solo.iter().any(|s| *s);
-        let ms_target: [f32; NBUS] = std::array::from_fn(|b| if self.mix.mute[b] || (any_solo && !self.mix.solo[b]) { 0.0 } else { 1.0 });
-        let bus_lp_a: [f32; NBUS] = std::array::from_fn(|b| lp_coef(self.mix.lowpass[b], sr));
-        let duck_any = self.mix.duck.iter().flatten().any(|d| *d > 0.0);
-        self.reverb.update(frames);
-        for f in 0..frames {
-            self.amb.smooth(&self.target, sr);
-            let g = self.amb.cur.bus_gain;
-            let mut bus = [[0.0f32; 2]; NBUS];
-            let mut send = [0.0f32; NBUS];
-            let (al, ar) = self.amb.next(sr, &mut starts);
-            bus[BUS_AMBIENCE][0] += al;
-            bus[BUS_AMBIENCE][1] += ar;
-            send[BUS_AMBIENCE] += (al + ar) * 0.04;
-            for (b, gain, pan) in self.birds.iter_mut() {
-                let s = b.next(sr) * *gain;
-                bus[BUS_AMBIENCE][0] += s * (1.0 - *pan).min(1.0);
-                bus[BUS_AMBIENCE][1] += s * (1.0 + *pan).min(1.0);
-                send[BUS_AMBIENCE] += s * 0.15;
+        self.reverb.update(n);
+        let mut mix = [[0.0f32; BLOCK]; 2];
+        let mut rv = [0.0f32; BLOCK];
+        for b in 0..NBUS {
+            self.duck_db[b] = (0..NBUS).map(|s| self.mix.duck[s][b] * self.key[s]).sum();
+            let on = if self.mix.mute[b] || (any_solo && !self.mix.solo[b]) { 0.0 } else { 1.0 };
+            self.ms_gain[b] += (on - self.ms_gain[b]) * ease(0.01);
+            if self.ms_gain[b] < 1e-5 {
+                self.ms_gain[b] = 0.0;
             }
-            for v in self.voices.iter_mut() {
-                let (l, r, s) = v.next(sr, k_gain, k_rate);
-                bus[v.bus][0] += l;
-                bus[v.bus][1] += r;
-                send[v.bus] += s;
+            self.bus_gain[b] += (self.target.bus_gain[b] - self.bus_gain[b]) * ease(0.1);
+            let duck = if self.duck_db[b] > 0.01 { (-self.duck_db[b] * 0.115_129_25).exp() } else { 1.0 };
+            let g0 = self.last_gain[b];
+            let g1 = self.bus_gain[b] * self.ms_gain[b] * duck;
+            self.last_gain[b] = g1;
+            if g0 == 0.0 && g1 == 0.0 {
+                continue;
             }
-            let (ml, mr) = self.music.next();
-            bus[BUS_MUSIC][0] += ml;
-            bus[BUS_MUSIC][1] += mr;
-            send[BUS_MUSIC] += (ml + mr) * 0.06;
-            // sidechain ducking
-            if duck_any {
-                for b in 0..NBUS {
-                    let want = keyed[b] as i32 as f32;
-                    let k = if want > self.key[b] { k_att } else { k_rel };
-                    self.key[b] += (want - self.key[b]) * k;
-                }
-                for t in 0..NBUS {
-                    let mut db = 0.0;
-                    for s in 0..NBUS {
-                        db += self.mix.duck[s][t] * self.key[s];
+            let a = lp_coef(self.mix.lowpass[b], sr);
+            let step = (g1 - g0) / n as f32;
+            for c in 0..2 {
+                let x = &mut bus[b][c];
+                if a < 1.0 {
+                    let z = &mut self.bus_lp[b][c];
+                    for s in x[..n].iter_mut() {
+                        *z += a * (*s - *z);
+                        *s = *z;
                     }
-                    self.duck_db[t] = db;
                 }
+                let (mut p, mut e) = (0.0f32, 0.0f32);
+                for i in 0..n {
+                    let s = x[i] * (g0 + step * i as f32);
+                    mix[c][i] += s;
+                    p = p.max(s.abs());
+                    e += s * s;
+                }
+                peak[b] = peak[b].max(p);
+                sq[b] += e * 0.5;
             }
-            let mut mix = [0.0f32; 2];
-            let mut rv_in = 0.0f32;
-            for b in 0..NBUS {
-                self.ms_gain[b] += (ms_target[b] - self.ms_gain[b]) * k_ms;
-                let duck = if self.duck_db[b] > 0.01 { (-self.duck_db[b] * 0.115_129_25).exp() } else { 1.0 };
-                let gain = g[b] * self.ms_gain[b] * duck;
-                if gain == 0.0 {
-                    continue;
-                }
-                let a = bus_lp_a[b];
-                for c in 0..2 {
-                    let mut s = bus[b][c];
-                    if a < 1.0 {
-                        self.bus_lp[b][c] += a * (s - self.bus_lp[b][c]);
-                        s = self.bus_lp[b][c];
-                    }
-                    let s = s * gain;
-                    mix[c] += s;
-                    peak[b] = peak[b].max(s.abs());
-                    sq[b] += s * s * 0.5;
-                }
-                rv_in += send[b] * gain;
+            for i in 0..n {
+                rv[i] += send[b][i] * (g0 + step * i as f32);
             }
-            // the reverb return
-            let (rl, rr) = self.reverb.process(rv_in, rv_in);
-            mix[0] += rl;
-            mix[1] += rr;
+        }
+        // under water only the low end gets through
+        self.deep += (self.nature.cur.underwater as i32 as f32 - self.deep) * ease(0.05);
+        let muffled = self.deep > 1e-3;
+        if muffled {
+            for m in self.muffle.iter_mut() {
+                m.set(20_000.0 * (350.0f32 / 20_000.0).powf(self.deep), sr);
+            }
+        }
+        for i in 0..n {
+            let (rl, rr) = self.reverb.process(rv[i], rv[i]);
             peak[METER_REVERB] = peak[METER_REVERB].max(rl.abs().max(rr.abs()));
             sq[METER_REVERB] += (rl * rl + rr * rr) * 0.5;
-            // under water: only the low end gets through
-            let fc = if self.amb.cur.underwater { 350.0 } else { 20_000.0 };
+            let mut x = [mix[0][i] + rl, mix[1][i] + rr];
+            if muffled {
+                let k = 1.0 + 0.4 * self.deep;
+                x = [self.muffle[0].lp(x[0]) * k, self.muffle[1].lp(x[1]) * k];
+            }
+            let y = self.limiter.run(x);
             for c in 0..2 {
-                let m = if self.amb.cur.underwater { self.muffle[c].lp(mix[c], fc, sr) * 1.4 } else { self.muffle[c].lp(mix[c], fc, sr) };
-                // gentle limiter
-                mix[c] = (m * 0.9).tanh();
-                peak[METER_MASTER] = peak[METER_MASTER].max(mix[c].abs());
-                sq[METER_MASTER] += mix[c] * mix[c] * 0.5;
+                peak[METER_MASTER] = peak[METER_MASTER].max(y[c].abs());
+                sq[METER_MASTER] += y[c] * y[c] * 0.5;
             }
-            let o = &mut out[f * ch..(f + 1) * ch];
-            for (i, s) in o.iter_mut().enumerate() {
-                *s = mix[i % 2];
-            }
+            let o = &mut out[i * ch..(i + 1) * ch];
             if ch == 1 {
-                o[0] = (mix[0] + mix[1]) * 0.5;
+                o[0] = (y[0] + y[1]) * 0.5;
+            } else {
+                for (k, s) in o.iter_mut().enumerate() {
+                    *s = y[k % 2];
+                }
             }
             if let Some((buf, want)) = self.capture.as_mut() {
-                buf.push(mix[0]);
-                buf.push(mix[1]);
+                buf.push(y[0]);
+                buf.push(y[1]);
                 if buf.len() / 2 >= *want {
                     self.captured = self.capture.take().map(|c| c.0);
                 }
@@ -1123,47 +1279,13 @@ impl Mixer {
                 if v.id != 0 && !v.silent_end {
                     self.emit(Event::Ended(v.id));
                 }
+                self.retire(v);
             } else {
                 i += 1;
             }
         }
         if dialogue_ended || !self.queue.is_empty() {
             self.pump_queue();
-        }
-        self.birds.retain(|(b, _, _)| b.t < b.dur());
-        for p in starts {
-            self.start(p);
-        }
-        let m = &self.meters;
-        if frames > 0 {
-            for i in 0..8 {
-                store(&m.peak[i], peak[i]);
-                store(&m.rms[i], (sq[i] / frames as f32).sqrt());
-            }
-        }
-        for b in 0..NBUS {
-            store(&m.duck_db[b], self.duck_db[b]);
-        }
-        let mu = &self.music;
-        let vals = [mu.volume * mu.on as i32 as f32, mu.state as f32, mu.bar() as f32, mu.beat() as f32, mu.intensity, mu.layer_gain[0], mu.layer_gain[1], mu.layer_gain[2], mu.layer_gain[3], mu.bpm()];
-        for (a, v) in m.music.iter().zip(vals) {
-            store(a, v);
-        }
-        let r = self.reverb.cur;
-        for (a, v) in m.reverb.iter().zip([r.decay, r.size, r.damping, r.wet, r.predelay]) {
-            store(a, v);
-        }
-        m.voices.store((self.voices.len() + self.birds.len()) as u32, Ordering::Relaxed);
-        m.dialogue_active.store(self.voices.iter().filter(|v| v.dialogue.is_some() && !v.fading).count() as u32, Ordering::Relaxed);
-        m.dialogue_queued.store(self.queue.len() as u32, Ordering::Relaxed);
-        self.blocks = self.blocks.wrapping_add(1);
-        m.blocks.store(self.blocks, Ordering::Relaxed);
-        if self.blocks.is_multiple_of(8)
-            && let Ok(mut l) = m.playing.try_lock()
-        {
-            l.clear();
-            l.extend(self.voices.iter().map(|v| v.name.clone()));
-            l.extend(self.birds.iter().map(|_| "bird".to_string()));
         }
     }
 }
@@ -1237,11 +1359,13 @@ pub(crate) mod tests {
     #[test]
     fn every_procedural_sound_makes_sound_and_ends() {
         let mut sounds = vec![
-            Sound::Thud { freq: 80.0 },
-            Sound::Chop,
-            Sound::Creak,
-            Sound::Crash,
-            Sound::Splash,
+            Fx::Thud(80.0).into(),
+            Fx::Chop.into(),
+            Fx::Creak.into(),
+            Fx::Crash.into(),
+            Fx::Splash(0.6).into(),
+            Fx::Gunshot(crate::audio_fx::Gun::Rifle).into(),
+            Sound::Fx { fx: Fx::Horn, seconds: 0.5 },
             Sound::Tone { freq: 880.0, seconds: 0.2 },
             Sound::Sample { data: Arc::new(vec![0.5; 4800]), channels: 1, rate: 48_000.0 },
         ];
@@ -1252,7 +1376,7 @@ pub(crate) mod tests {
             let mut m = mixer();
             m.command(Cmd::Params(unity()));
             m.command(Cmd::Play(play(s.clone())));
-            let out = render(&mut m, 2.5);
+            let out = render(&mut m, 4.5);
             let r = rms(&out);
             assert!(r > 1e-4 && out.iter().all(|x| x.is_finite() && x.abs() <= 1.0), "{s:?}: rms {r}");
             assert!(m.voices.is_empty(), "{s:?} did not end");
@@ -1263,7 +1387,7 @@ pub(crate) mod tests {
     fn pan_moves_sound_to_one_side() {
         let mut m = mixer();
         m.command(Cmd::Params(unity()));
-        m.command(Cmd::Play(Play::new(Sound::Chop, 1.0, 1.0, BUS_EFFECTS, "t")));
+        m.command(Cmd::Play(Play::new(Fx::Chop.into(), 1.0, 1.0, BUS_EFFECTS, "t")));
         let out = render(&mut m, 0.3);
         let l: Vec<f32> = out.iter().step_by(2).copied().collect();
         let r: Vec<f32> = out.iter().skip(1).step_by(2).copied().collect();
@@ -1292,7 +1416,7 @@ pub(crate) mod tests {
     fn capture_records_the_mix() {
         let mut m = mixer();
         m.command(Cmd::Params(AmbParams { wind: 1.0, ..unity() }));
-        m.command(Cmd::Capture(4800));
+        m.command(Cmd::Capture(Vec::with_capacity(9600), 4800));
         render(&mut m, 0.2);
         assert_eq!(m.captured.as_ref().map(|c| c.len()), Some(9600));
     }
@@ -1332,7 +1456,7 @@ pub(crate) mod tests {
     #[test]
     fn audio_occlusion_lowpass_removes_high_frequencies() {
         let noise: Vec<f32> = {
-            let mut r = Rng(77);
+            let mut r = crate::audio_prim::Rng::new(77);
             (0..48_000).map(|_| r.next() * 0.3).collect()
         };
         let measure = |lp: f32| {
@@ -1479,7 +1603,7 @@ pub(crate) mod tests {
             let mut m = mixer();
             m.reverb.set_now(crate::audio_reverb::preset("hall").unwrap());
             m.command(Cmd::Params(unity()));
-            let mut p = Play::new(Sound::Chop, 1.0, 0.0, BUS_EFFECTS, "chop");
+            let mut p = Play::new(Fx::Chop.into(), 1.0, 0.0, BUS_EFFECTS, "chop");
             p.send = send;
             m.command(Cmd::Play(p));
             render(&mut m, 0.5);
@@ -1501,7 +1625,7 @@ pub(crate) mod tests {
         m.command(Cmd::Music(MusicCmd::Intensity(1.0)));
         m.command(Cmd::Music(MusicCmd::On(true)));
         let noise: Arc<Vec<f32>> = Arc::new({
-            let mut r = Rng(3);
+            let mut r = crate::audio_prim::Rng::new(3);
             (0..96_000).map(|_| r.next() * 0.1).collect()
         });
         for i in 0..64u64 {

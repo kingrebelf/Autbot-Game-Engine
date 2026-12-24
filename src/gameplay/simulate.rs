@@ -178,6 +178,8 @@ impl State {
                 "mission_failed" if e.data.get("id").and_then(|x| x.as_str()) == Some(id) => {
                     self.report.result = "failed".into();
                     self.report.detail = e.data["reason"].as_str().unwrap_or("").to_string();
+                    // the way it went, up to the node it failed at
+                    self.report.nodes = serde_json::from_value(e.data["path"].clone()).unwrap_or_default();
                 }
                 _ => {}
             }
@@ -582,6 +584,14 @@ fn satisfy(id: &str, node_id: &str, i: usize, g: &super::mission::Goal, st: &mut
                 Some(GoalKind::Kill) => GameEvent::new("actor_killed", json!({"id": 0, "tags": [g.kill.clone().unwrap_or_default()], "by": "player"})),
                 _ => GameEvent::new("interacted", json!({"id": g.interact.clone().unwrap_or_default(), "by": "player"})),
             };
+            // an activity that is said to have ended has ended (it may be started again later)
+            if ev.kind.starts_with("activity_") && st.g.activities.active.is_some() && st.g.activities.active.as_deref() == ev.data["id"].as_str() {
+                let done = st.g.activities.active.take();
+                st.g.activities.run = None;
+                if ev.kind == "activity_completed" {
+                    st.g.activities.done.extend(done);
+                }
+            }
             let evs: Vec<GameEvent> = (0..need.min(1000)).map(|_| ev.clone()).collect();
             st.tick(id, 0.1, &[], &evs);
         }
@@ -603,11 +613,12 @@ fn satisfy(id: &str, node_id: &str, i: usize, g: &super::mission::Goal, st: &mut
             let c: &Cond = g.when.as_ref().ok_or("goal without a condition")?;
             let w = view(st.time, st.pos, &[], &[]);
             if !c.eval(&st.g, &w) {
-                if c.world_dependent() && opts.assume_world {
+                if opts.assume_world && (c.world_dependent() || c.achievable()) {
                     if let Some(r) = st.g.missions.active.get_mut(id) {
                         if let Some(m) = r.met.get_mut(i) {
                             *m = true;
                         }
+                        r.force(i);
                     }
                     st.report.assumed.push(format!("{node_id}: {}", c.raw()));
                 } else {
@@ -760,6 +771,8 @@ mod tests {
         let r = simulate(&m, &Gameplay::default(), &SimOptions::default());
         assert_eq!(r.paths.len(), 4, "{:#?}", r.paths.iter().map(|p| (&p.choices, &p.result)).collect::<Vec<_>>());
         assert_eq!(r.paths_failed, 1);
+        let lost = r.paths.iter().find(|p| p.result == "failed").unwrap();
+        assert_eq!(lost.nodes, ["o", "caught"], "a failed way is told up to where it failed");
         assert!(r.ok, "{:?}", r.issues);
     }
 

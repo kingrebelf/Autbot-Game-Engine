@@ -2,13 +2,16 @@
 //!
 //! A four-stroke engine fires `cylinders` times every two crank revolutions, so
 //! its fundamental is `rpm * cylinders / 120` Hz. Each firing is a pressure
-//! pulse (sharper under load), with a per-cylinder level that gives each layout
-//! its character (the cross-plane V8's uneven burble, the flat-six's rasp, the
-//! V12's smooth wail), through exhaust and intake resonances. On top: intake
-//! noise, a turbo's whistle and blow-off valve, crackles and pops on lift-off,
-//! and a dip when the gearbox shifts. Electric motors whine instead.
+//! pulse down one of two exhaust pipes (sharper under load, never twice the
+//! same), whose echoes give the car resonances that stay put as the revs climb;
+//! the order the banks fire in gives each layout its character (the cross-plane
+//! V8's uneven burble, the V12's smooth wail). A silencer opens with the
+//! throttle. On top: the intake, valve gear, a turbo's whistle and blow-off
+//! valve, crackles and pops on lift-off, and a dip when the gearbox shifts.
+//! Electric motors whine instead. Under it all the car itself: tyres on the
+//! road, wind, and the squeal or scrabble of a skid.
 
-use std::f32::consts::TAU;
+use crate::audio_prim::{glide, sin1, Bq, Lp1, Pink, Rng, Wander};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -84,40 +87,61 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Bp {
-    x1: f32,
-    x2: f32,
-    y1: f32,
-    y2: f32,
-}
-impl Bp {
-    #[inline]
-    fn run(&mut self, x: f32, c: &BpCoef) -> f32 {
-        let y = c.b0 * x - c.b0 * self.x2 - c.a1 * self.y1 - c.a2 * self.y2;
-        self.x2 = self.x1;
-        self.x1 = x;
-        self.y2 = self.y1;
-        self.y1 = y;
-        y
-    }
-}
-#[derive(Clone, Copy, Default)]
-struct BpCoef {
-    b0: f32,
-    a1: f32,
-    a2: f32,
-}
-impl BpCoef {
-    fn new(fc: f32, q: f32, sr: f32) -> Self {
-        let w = TAU * fc.clamp(10.0, sr * 0.45) / sr;
-        let alpha = w.sin() / (2.0 * q.max(0.1));
-        let a0 = 1.0 + alpha;
-        BpCoef { b0: alpha / a0, a1: -2.0 * w.cos() / a0, a2: (1.0 - alpha) / a0 }
+/// Which exhaust bank each cylinder in the firing order empties into: a cross-plane V8 fires twice
+/// running into the same bank, which is its burble.
+fn banks(l: Layout) -> &'static [usize] {
+    match l {
+        Layout::V8 => &[0, 1, 1, 0, 1, 0, 0, 1],
+        Layout::V6 | Layout::Flat6 | Layout::V12 => &[0, 1],
+        _ => &[0],
     }
 }
 
-/// One running engine.
+const PIPE: usize = 1024;
+
+/// An exhaust pipe: a pressure wave runs to its open end, comes back upside down and duller, and meets
+/// the next one. That gives an engine resonances that stay put while its pitch climbs.
+struct Pipe {
+    buf: [f32; PIPE],
+    i: usize,
+    len: usize,
+    lp: f32,
+    /// the exhaust valve opening: two smoothing stages turn each firing into a rounded pulse
+    y1: f32,
+    y2: f32,
+}
+
+impl Pipe {
+    fn new(seconds: f32, sr: f32) -> Self {
+        Pipe { buf: [0.0; PIPE], i: 0, len: ((seconds * sr) as usize).clamp(8, PIPE - 1), lp: 0.0, y1: 0.0, y2: 0.0 }
+    }
+    #[inline]
+    fn run(&mut self, fire: f32, a: f32, refl: f32) -> f32 {
+        self.y1 += a * (fire - self.y1);
+        self.y2 += a * (self.y1 - self.y2);
+        let back = self.buf[(self.i + PIPE - self.len) % PIPE];
+        self.lp += 0.32 * (back - self.lp);
+        let y = self.y2 - self.lp * refl;
+        self.buf[self.i] = y;
+        self.i = (self.i + 1) % PIPE;
+        y
+    }
+}
+
+/// How the car is moving over the road: tyres, wind and skidding.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Road {
+    /// m/s
+    pub speed: f32,
+    /// how fast the worst tyre slides over the ground, m/s
+    pub slip: f32,
+    /// 1 paved (tyres squeal) .. 0 loose (they scrabble)
+    pub hard: f32,
+    /// 0..1
+    pub wet: f32,
+}
+
+/// One running engine, and the car under it.
 pub struct EngineSynth {
     pub profile: Profile,
     sr: f32,
@@ -127,32 +151,55 @@ pub struct EngineSynth {
     pub load_target: f32,
     /// position in the 720-degree cycle, 0..1
     cycle: f64,
-    rng: u32,
-    dc: f32,
-    lp: f32,
-    exhaust: Bp,
-    intake: Bp,
-    bov: Bp,
-    ex_c: BpCoef,
-    in_c: BpCoef,
-    bov_c: BpCoef,
-    coef_timer: u32,
+    rng: Rng,
+    pipes: [Pipe; 2],
+    bank: &'static [usize],
+    muffler: Bq,
+    tone: Bq,
+    intake: Bq,
+    valves: Bq,
+    pink: Pink,
+    dc: Lp1,
+    out_hp: Lp1,
+    puff: f32,
+    tick: f32,
+    timer: u32,
+    /// slow wandering of the idle
+    hunt: Wander,
     spool: f32,
     whistle: f32,
+    bov: Bq,
     bov_env: f32,
     pops: f32,
     pop_env: f32,
-    pop_lp: f32,
     dip: f32,
     /// load a moment ago (lift-off detection)
     load_slow: f32,
-    whine: [f32; 3],
+    whine: [f32; 4],
+    /// smoothing coefficients (fixed for the sample rate)
+    k_rpm: f32,
+    k_load: f32,
+    k_slow: f32,
+    k_dip: f32,
+    k_pop: f32,
+    // the road
+    road: Road,
+    road_t: Road,
+    tyre: Bq,
+    air: Lp1,
+    scrub: Bq,
+    squeal_ph: f32,
+    squeal_f: f32,
+    squeal: f32,
+    wob: Wander,
     pub last_shift: bool,
 }
 
 impl EngineSynth {
     pub fn new(profile: Profile, sr: f32, seed: u32) -> Self {
         let idle = profile.idle_rpm.max(1.0);
+        // hot gas carries sound at about 500 m/s: 1.5 to 3 m of pipe, there and back
+        let pipe = (1.55 / profile.exhaust_fc.max(200.0)).clamp(0.002, 0.008);
         EngineSynth {
             profile,
             sr,
@@ -161,25 +208,43 @@ impl EngineSynth {
             load: 0.0,
             load_target: 0.0,
             cycle: 0.0,
-            rng: seed | 1,
-            dc: 0.0,
-            lp: 0.0,
-            exhaust: Bp::default(),
-            intake: Bp::default(),
-            bov: Bp::default(),
-            ex_c: BpCoef::new(profile.exhaust_fc.max(50.0), 1.2, sr),
-            in_c: BpCoef::new(1800.0, 0.9, sr),
-            bov_c: BpCoef::new(3200.0, 1.5, sr),
-            coef_timer: 0,
+            rng: Rng::new(seed),
+            pipes: [Pipe::new(pipe, sr), Pipe::new(pipe * 1.09, sr)],
+            bank: banks(profile.layout),
+            muffler: Bq::lp(900.0, 0.7, sr),
+            tone: Bq::bp(profile.exhaust_fc.max(50.0), 1.1, sr),
+            intake: Bq::bp(900.0, 0.8, sr),
+            valves: Bq::bp(3100.0, 1.6, sr),
+            pink: Pink::default(),
+            dc: Lp1::new(16.0, sr),
+            out_hp: Lp1::new(24.0, sr),
+            puff: 0.0,
+            tick: 0.0,
+            timer: 0,
+            hunt: Wander::default(),
             spool: 0.0,
             whistle: 0.0,
+            bov: Bq::bp(3200.0, 1.2, sr),
             bov_env: 0.0,
             pops: 0.0,
             pop_env: 0.0,
-            pop_lp: 0.0,
             dip: 0.0,
             load_slow: 0.0,
-            whine: [0.0; 3],
+            whine: [0.0; 4],
+            k_rpm: glide(0.03, sr),
+            k_load: glide(0.04, sr),
+            k_slow: glide(0.25, sr),
+            k_dip: 1.0 - 1.0 / (0.12 * sr),
+            k_pop: 1.0 - 1.0 / (0.010 * sr),
+            road: Road::default(),
+            road_t: Road::default(),
+            tyre: Bq::bp(850.0, 0.6, sr),
+            air: Lp1::new(300.0, sr),
+            scrub: Bq::bp(1200.0, 0.8, sr),
+            squeal_ph: 0.0,
+            squeal_f: 800.0,
+            squeal: 0.0,
+            wob: Wander::default(),
             last_shift: false,
         }
     }
@@ -194,11 +259,16 @@ impl EngineSynth {
         self.last_shift = shift;
     }
 
+    pub fn set_road(&mut self, r: Road) {
+        self.road_t = Road { speed: r.speed.clamp(0.0, 120.0), slip: r.slip.clamp(0.0, 40.0), hard: r.hard.clamp(0.0, 1.0), wet: r.wet.clamp(0.0, 1.0) };
+    }
+
     /// Jump to the targets (no glide), for tests and the first frame.
     pub fn settle(&mut self) {
         self.rpm = self.rpm_target;
         self.load = self.load_target;
         self.load_slow = self.load;
+        self.road = self.road_t;
     }
 
     #[cfg(test)]
@@ -206,70 +276,137 @@ impl EngineSynth {
         self.rpm
     }
 
+    /// Filters and slow things, every 32 samples.
+    fn control(&mut self) {
+        const N: f32 = 32.0;
+        let (p, sr) = (self.profile, self.sr);
+        let dt = N / sr;
+        let rev = (self.rpm / p.redline.max(1.0)).clamp(0.0, 1.2);
+        let load = self.load;
+        // the silencer lets more through the harder it is blown
+        self.muffler.set_lp(420.0 + 2300.0 * load * (0.4 + 0.6 * rev) + 900.0 * rev, 0.75, sr);
+        self.tone.set_bp(p.exhaust_fc * (0.9 + 0.25 * rev), 1.1, sr);
+        self.intake.set_bp(650.0 + 1900.0 * rev, 0.8, sr);
+        self.hunt.step(&mut self.rng, 0.9, dt);
+        let (r, t) = (&mut self.road, self.road_t);
+        let k = 1.0 - (-dt / 0.06).exp();
+        r.speed += (t.speed - r.speed) * k;
+        r.slip += (t.slip - r.slip) * k;
+        r.hard += (t.hard - r.hard) * k;
+        r.wet += (t.wet - r.wet) * k;
+        self.tyre.set_bp(620.0 + 9.0 * r.speed + 500.0 * r.wet, 0.55, sr);
+        self.air.set(120.0 + 16.0 * r.speed, sr);
+        self.scrub.set_bp(700.0 + 60.0 * r.slip, 0.7, sr);
+        // tyres squeal once they slide: the pitch drifts and drops as they slide faster
+        let w = self.wob.step(&mut self.rng, 5.0, dt);
+        self.squeal_f = (930.0 - 14.0 * r.slip) * (0.90 + 0.2 * w);
+        let on = ((r.slip - 1.6) / 3.0).clamp(0.0, 1.0) * r.hard * (1.0 - 0.8 * r.wet) * (r.speed + r.slip).min(6.0) / 6.0;
+        self.squeal += (on * (0.55 + 0.7 * w) - self.squeal) * (1.0 - (-dt / 0.03).exp());
+    }
+
+    /// Tyres, wind and skidding (0 for a car that stands still).
     #[inline]
-    fn noise(&mut self) -> f32 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    fn rolling(&mut self, n: f32, pink: f32) -> f32 {
+        let r = self.road;
+        if r.speed < 0.3 && r.slip < 0.3 {
+            return 0.0;
+        }
+        let v = r.speed / 30.0; // 108 km/h
+        // rolling noise grows with about the cube of the speed's root: +9 dB for twice as fast
+        let g = v * v.sqrt();
+        let mut s = self.tyre.run(n) * g * (0.13 + 0.10 * (1.0 - r.hard) + 0.12 * r.wet) + self.air.lp(pink) * g * v * 0.42;
+        if r.slip > 0.8 {
+            let k = ((r.slip - 0.8) / 6.0).min(1.0);
+            s += self.scrub.run(n) * k * (0.22 + 0.45 * (1.0 - r.hard));
+            if self.squeal > 1e-4 {
+                let d = self.squeal_f / self.sr;
+                self.squeal_ph = (self.squeal_ph + d * (1.0 + 0.05 * n)).fract();
+                // stick, slip: a leaning wave with a rough edge
+                s += (sin1(self.squeal_ph) + 0.42 * sin1(self.squeal_ph * 2.0) + 0.22 * sin1(self.squeal_ph * 3.0)) * self.squeal * 0.16 * (0.85 + 0.3 * n);
+            }
+        }
+        s
     }
 
     pub fn next(&mut self) -> f32 {
+        if self.timer == 0 {
+            self.timer = 32;
+            self.control();
+        }
+        self.timer -= 1;
         let sr = self.sr;
         let p = self.profile;
-        self.rpm += (self.rpm_target - self.rpm) * (1.0 - (-1.0 / (0.03 * sr)).exp());
-        self.load += (self.load_target - self.load) * (1.0 - (-1.0 / (0.04 * sr)).exp());
+        self.rpm += (self.rpm_target - self.rpm) * self.k_rpm;
+        self.load += (self.load_target - self.load) * self.k_load;
         let lifted = self.load_slow - self.load;
-        self.load_slow += (self.load - self.load_slow) * (1.0 / (0.25 * sr));
+        self.load_slow += (self.load - self.load_slow) * self.k_slow;
         let rpm = self.rpm.max(0.0);
         let load = self.load;
         let rev = (rpm / p.redline.max(1.0)).clamp(0.0, 1.2);
         // a shift dip
-        self.dip *= 1.0 - 1.0 / (0.12 * sr);
+        self.dip *= self.k_dip;
         let dip = 1.0 - 0.65 * self.dip;
+        let n = self.rng.next();
+        let pink = self.pink.run(n);
+        let road = self.rolling(n, pink);
 
         if p.layout == Layout::Electric {
+            // the motor's slot order, its harmonics, the reduction gear, and the inverter's carrier
             let f = p.fundamental(rpm);
-            for (k, m) in [1.0f32, 2.0, 3.5].iter().enumerate() {
+            let mut s = 0.0;
+            for (k, (m, g)) in [(1.0f32, 0.5), (2.0, 0.2 * (0.3 + load)), (3.5, 0.09 * load), (0.37, 0.16)].into_iter().enumerate() {
                 self.whine[k] = (self.whine[k] + f * m / sr).fract();
+                if f * m < sr * 0.45 {
+                    s += sin1(self.whine[k]) * g;
+                }
             }
-            let n = self.noise();
-            self.lp += (n - self.lp) * 0.05;
-            let s = (self.whine[0] * TAU).sin() * 0.5 + (self.whine[1] * TAU).sin() * 0.2 * (0.3 + load) + (self.whine[2] * TAU).sin() * 0.08 * load + self.lp * 0.15 * (0.2 + rev);
-            return s * (0.25 + 0.5 * load + 0.25 * rev) * dip * 0.6;
+            self.whistle = (self.whistle + 8000.0 / sr).fract();
+            s += sin1(self.whistle) * (0.6 + 0.4 * sin1(self.whine[0])) * 0.03 * load;
+            let spin = (rpm / 400.0).min(1.0);
+            return s * spin * (0.10 + 0.34 * load + 0.24 * rev) * dip * 0.34 + road;
         }
 
-        // the firing cycle
+        // the crank turns; each cylinder that fires sends a pulse down its pipe
         let cyl = p.cylinders.max(1) as f64;
-        self.cycle = (self.cycle + rpm as f64 / 120.0 / sr as f64).fract();
-        let fire = self.cycle * cyl;
-        let k = fire as usize;
-        let u = (fire - k as f64) as f32;
-        let level = p.pattern[k % 8];
-        // a smooth pulse per firing: raised cosine, sharper (more harmonics) under load and at revs
-        let sharp = 1.0 + 3.0 * load + 1.5 * rev;
-        let rc = 0.5 - 0.5 * (TAU * u).cos();
-        let pulse = rc.powf(sharp) * level;
-        // remove the pulse train's DC
-        self.dc += (pulse - self.dc) * (1.0 - (-TAU * 15.0 / sr).exp());
-        let pulse = pulse - self.dc;
-        let fund = p.fundamental(rpm);
-
-        // filter coefficients follow rpm, now and then
-        if self.coef_timer == 0 {
-            self.coef_timer = 64;
-            self.ex_c = BpCoef::new(p.exhaust_fc * (0.85 + 0.4 * rev) + fund * 0.5, 1.4, sr);
-            self.in_c = BpCoef::new(900.0 + 2200.0 * rev, 0.8, sr);
+        let idle = (1.0 - (rpm - p.idle_rpm) / 1200.0).clamp(0.0, 1.0);
+        let turn = rpm as f64 * (1.0 + (self.hunt.v - 0.5) as f64 * 0.05 * idle as f64) / 120.0 / sr as f64;
+        let before = self.cycle * cyl;
+        self.cycle += turn;
+        let after = self.cycle * cyl;
+        let mut fire = [0.0f32; 2];
+        if rpm > 60.0 && after.floor() > before.floor() {
+            let k = after.floor() as usize % p.cylinders.max(1) as usize;
+            // no two burns are alike, least of all at idle
+            let burn = p.pattern[k % 8] * (1.0 + self.rng.next() * (0.05 + 0.17 * idle));
+            // an impulse as strong as the time between firings is long, so the pulses fill the cycle
+            fire[self.bank[k % self.bank.len()]] = burn * (1.0 / (turn * cyl)) as f32;
+            self.tick = 1.0;
         }
-        self.coef_timer -= 1;
-
-        let n = self.noise();
-        let exhaust = self.exhaust.run(pulse, &self.ex_c) * (0.6 + 0.8 * load);
-        let intake = self.intake.run(n * (0.3 + pulse.max(0.0)), &self.in_c) * (0.05 + 0.25 * load) * rev;
-        let body = pulse * (0.9 + 0.3 * load);
-        let mut s = body + exhaust * 1.2 + intake;
+        if self.cycle >= 1.0 {
+            self.cycle -= 1.0;
+        }
+        // the valve is open for a fixed part of the turn, so the pulse shortens with revs, and a cylinder
+        // full of pressure opens it with a crack
+        let width = 0.16 / (1.0 + 1.9 * load * load + 0.4 * rev);
+        let a = (turn as f32 * cyl.min(8.0) as f32 / width).min(0.6);
+        let refl = 0.14 + 0.38 * load;
+        let mut gas = self.pipes[0].run(fire[0], a, refl);
+        if self.bank.len() > 1 {
+            let other = self.pipes[1].run(fire[1], a, refl);
+            gas += other;
+        }
+        self.puff += (gas - self.puff) * 0.05;
+        let gas = self.dc.hp(gas);
+        // out through the silencer; hard driving saturates the gas column (the growl)
+        let drive = 0.35 + 0.9 * load;
+        let x = (gas * 0.55 + self.tone.run(gas) * (0.3 + 0.9 * load)) * drive;
+        let x = x / (1.0 + 0.55 * x.abs());
+        let exhaust = self.muffler.run(x) / drive.sqrt();
+        // the engine breathing in, and its valve gear ticking over
+        let intake = self.intake.run(n) * (0.35 + self.puff.clamp(0.0, 1.5)) * (0.05 + 0.42 * load) * (0.15 + rev);
+        self.tick *= 0.995;
+        let valves = self.valves.run(n) * (0.018 + 0.09 * self.tick) * (0.5 + 0.9 * rev);
+        let mut s = exhaust * (6.0 / cyl as f32).powf(0.3) * (0.62 + 0.10 * load - 0.10 * rev) + intake + valves;
 
         // turbo: spools with rpm and load, whistles, and dumps through the blow-off valve on lift
         if p.turbo {
@@ -280,26 +417,27 @@ impl EngineSynth {
                 self.bov_env = self.spool;
                 self.spool *= 0.3;
             }
-            self.whistle = (self.whistle + (2500.0 + 7500.0 * self.spool) / sr).fract();
-            s += (self.whistle * TAU).sin() * self.spool * self.spool * 0.06;
-            self.bov_env *= 1.0 - 1.0 / (0.3 * sr);
-            s += self.bov.run(n, &self.bov_c) * self.bov_env * 0.9;
+            self.whistle = (self.whistle + (2500.0 + 7500.0 * self.spool) * (1.0 + 0.01 * n) / sr).fract();
+            s += (sin1(self.whistle) * 0.022 + n * 0.012) * self.spool * self.spool;
+            self.bov_env *= 1.0 - 1.0 / (0.16 * sr);
+            s += self.bov.run(n) * self.bov_env * 0.42;
         }
 
-        // crackles and pops after lifting off at revs
+        // crackles and pops after lifting off at revs: fuel burning in the hot pipe
         if lifted > 0.3 && rpm > p.redline * 0.45 {
             self.pops = 1.0;
         }
         self.pops *= 1.0 - 1.0 / (0.9 * sr);
-        if self.pops > 0.05 && load < 0.15 && (self.noise() * 0.5 + 0.5) < 0.0009 * self.pops {
-            self.pop_env = 0.6 + 0.4 * (self.noise() * 0.5 + 0.5);
+        if self.pops > 0.05 && load < 0.15 && self.rng.unit() < 14.0 * self.pops / sr {
+            let k = self.rng.unit();
+            self.pop_env = 0.35 + 0.65 * k * k;
+            // it goes down the pipe like any other pulse
+            self.pipes[0].y1 += self.pop_env * 1.1;
         }
-        self.pop_env *= 1.0 - 1.0 / (0.012 * sr);
-        self.pop_lp += (n * self.pop_env - self.pop_lp) * 0.35;
-        s += self.pop_lp * 3.0;
+        self.pop_env *= self.k_pop;
+        s += self.tone.run(n * self.pop_env) * 0.7;
 
-        let idle_quiet = 0.35 + 0.45 * load + 0.2 * rev.min(1.0);
-        s * idle_quiet * dip * 0.5
+        self.out_hp.hp(s) * dip * (0.27 - 0.10 * load) + road
     }
 }
 

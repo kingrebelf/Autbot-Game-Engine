@@ -500,6 +500,18 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
     g_wl = sea;
     g_alp = 0.0;
     g_delta = 0.0;
+    var geo0: GeoAt;
+    var geo1: GeoAt;
+    var geo2: GeoAt;
+    if (geo_on(b)) {
+        geo0 = geo_at(b, p0, up, !g_river_off);
+        geo1 = geo_at(b, p1, normalize(vec3f(p1.i) + p1.f), !g_river_off);
+        geo2 = geo_at(b, p2, normalize(vec3f(p2.i) + p2.f), !g_river_off);
+        e0 = geo0.e;
+        e1 = geo1.e;
+        e2 = geo2.e;
+        em_set = true;
+    }
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -512,10 +524,10 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         // a point whose mask is zero skips the layer (its register stays zero, its height unchanged)
         var live = mf != vec3f(0.0);
         if (noise >= 6u && !em_set) {
+            em_set = true;
             e0 = earth_sample(up);
             e1 = earth_sample(normalize(vec3f(p1.i) + p1.f));
             e2 = earth_sample(normalize(vec3f(p2.i) + p2.f));
-            em_set = true;
         }
         if (noise == 8u) {
             let d = vec3f(earth_coast(e0.x, h.x, sea, l.v.y), earth_coast(e1.x, h.y, sea, l.v.y), earth_coast(e2.x, h.z, sea, l.v.y)) * mf;
@@ -534,7 +546,9 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             if (noise == 4u) { dry = h > vec3f(sea + l.x.x - 0.9 * (l.x.y - l.x.x)); }
             if (!any(and3(mf > vec3f(-jn), dry))) { continue; }
             // (the region is the same at the three points to one part in a million: asked once)
-            if (rugged < -8.0) { rugged = rugged_region3(p0, body_seed(b)); }
+            if (rugged < -8.0) {
+                if (geo_on(b)) { rugged = geo_rugged(e0.w); } else { rugged = rugged_region3(p0, body_seed(b)); }
+            }
             let core = crag_region(rugged);
             if (noise == 5u) {
                 mf = clamp(mf, vec3f(0.0), vec3f(1.0)) * bl * core;
@@ -555,6 +569,29 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
             live = mf > vec3f(0.0);
         }
         if (!any(live)) { continue; }
+        if (GEO_CODE && noise == 9u) {
+            // a simulated planet's rivers and lakes (see terrain_layers_raw in planet.wgsl)
+            reg[i] = vec3f(0.0);
+            gks = l.x.x;
+            if (g_river_off) { continue; }
+            let c0 = geo_cut(geo0, h.x, sea, l.x.x, l.v.x);
+            let c1 = geo_cut(geo1, h.y, sea, l.x.x, l.v.x);
+            let c2 = geo_cut(geo2, h.z, sea, l.x.x, l.v.x);
+            let t = vec3f(c0.x, c1.x, c2.x);
+            h = vec3f(c0.y, c1.y, c2.y);
+            rcut = t;
+            let keep = 1.0 - t;
+            s_mtn *= keep;
+            s_rug *= keep;
+            s_carve *= keep;
+            s_tc = s_tc * keep + t * h;
+            let cutting = t > vec3f(0.0);
+            s_pbw += select(vec3f(0.0), vec3f(l.x.w), cutting);
+            s_pbt += select(vec3f(0.0), l.x.w * h, cutting);
+            g_wl = c0.z;
+            reg[i] = t;
+            continue;
+        }
         let k = i32(l.u.y);
         let n = l.u.z;
         let oct = l.u.w;
@@ -705,6 +742,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else if (noise == 6u) { v = vec3f(e0.x, e1.x, e2.x); }
         else if (noise == 7u) { v = vec3f(e0.w, e1.w, e2.w); }
+        else if (GEO_CODE && noise == 10u) { v = vec3f(geo0.open * geo_low(e0.x), geo1.open * geo_low(e1.x), geo2.open * geo_low(e2.x)); }
         else { v = fbm3_3(p0, p1, p2, k, n, oct, s, false); }
         if (remap == 1u) { v = smoothstep(vec3f(l.v.y), vec3f(l.v.z), v); }
         else if (remap == 2u) { v = max(v * 0.5 + 0.5, vec3f(0.0)); }
@@ -970,6 +1008,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     // Fade noise detail finer than the grid can show at this distance (a
     // function of position only, so neighbouring nodes agree on shared edges).
     g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+    g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
     g_tribd = g_lmin * 128.0;
     // Border vertices reach a little into the neighbouring node. Neighbours compute the
     // shared edge from different origins, so without the overlap rounding leaves hairline
@@ -994,6 +1033,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             g = gm;
             gp = node_grid(node, g);
             g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
             g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
             h = node_height(b, slot, s, g, k, gp.wp);
@@ -1003,6 +1043,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         if (is_edge) {
             gp = node_grid(node, g + edge * 0.04);
             g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
             g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
             h = node_height(b, slot, s, g + edge * 0.04, k, gp.wp);
@@ -1049,6 +1090,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
                 g = gm;
                 gp = node_grid(node, g);
                 g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+                g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
                 g_tribd = g_lmin * 128.0;
                 t1 = tangent_x(gp.dir);
                 t2 = cross(gp.dir, t1);
@@ -2099,7 +2141,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                 let bt = f32(hi - lo) * 0.3;
                 let f = clamp((tc - f32(lo)) / f32(hi - lo), 0.0, 1.0);
                 // one bed in four is flush with the sheet; ledges also die out along the face
-                let stepped = step(0.25, hashf(lo, 17, 74u)) * smoothstep(-0.6, -0.2, broken + (hashf(lo, 23, 74u) - 0.5) * 0.7);
+                let stepped = step(0.25, hashf(lo, 17, 74u)) * smoothstep(-0.25, 0.25, broken + (hashf(lo, 23, 74u) - 0.5) * 0.7);
                 cut = near_bed * stepped * rk_bed;
                 if (cut > 0.0) {
                     // The steps are fixed on the rock: which part of a bed is riser and which is tread
@@ -2121,7 +2163,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
                         side = 0.5 * max(lip, 1.0 - smoothstep(0.0, 0.05, q));
                         st_n = normalize(mix(bedn, riser_n, 0.5 * lip));
                         if (su > 0.02 && sh < 0.0) { st_lit = 1.0 - cut * (1.0 - smoothstep(0.85, 1.15, q * su / max(bt * -sh, 1e-3))); }
-                        st_occ = 1.0 - cut * 0.55 * (1.0 - smoothstep(0.0, 0.35 * bt, q));
+                        st_occ = 1.0 - cut * 0.38 * (1.0 - smoothstep(0.0, 0.35 * bt, q));
                     } else {
                         lip = 1.0 - smoothstep(0.0, 0.09, (rho - f) / rho * bt);
                         side = 1.0 - 0.5 * max(lip, 1.0 - smoothstep(0.0, 0.05, hr));
@@ -2302,6 +2344,31 @@ fn terrain_material(i0: VOut) -> GroundMat {
             rk.b = vec4f(rk.b.xyz, rk.b.w * (1.0 - 0.5 * jc));
             joint_g *= rock_w;
         }
+        // Broken rock: a face is not a sheet with lines on it but the scars of the blocks that have come off it. Two
+        // sizes of fracture facet (2 m and half a metre), each lying at its own angle, with a
+        // crack open along some of their edges. Massive granite and columned basalt have their own forms and show less.
+        {
+            // (a thing of the near view: from across a valley a face covered in them read as cobbles)
+            let fa = (1.0 - smoothstep(0.05, 0.22, fpx)) * (1.0 - smoothstep(25.0, 90.0, dist));
+            if (fa > 0.0) {
+                let fk = dot(rk_k, vec4f(0.80, 1.0, 0.85, 0.50)) * rock_w * mix(0.35, 1.0, smoothstep(0.30, 0.65, var2));
+                let fw3 = vnoise3(wp, 1, 1u, 88u);
+                let fp = wpos_add(wp, fw3.yzw * 0.35);
+                let open = smoothstep(-0.15, 0.35, fw3.x);
+                let c1 = cells3n(fp, 1, 1u, 89u);
+                let a1 = c1.id * 81.7;
+                joint_g += vec3f(cos(a1), sin(c1.id * 193.0) * 0.6, sin(a1)) * (0.40 * fa * fk);
+                var ft = mix(1.0, (0.96 + 0.08 * c1.id) * (1.0 - 0.45 * open * (1.0 - smoothstep(0.0, max(0.035, fpx * 0.6), c1.d))), fa);
+                let fb = fa * (1.0 - smoothstep(0.03, 0.10, fpx));
+                if (fb > 0.0) {
+                    let c2 = cells3n(fp, 2, 0u, 90u);
+                    let a2 = c2.id * 67.3;
+                    joint_g += vec3f(cos(a2), sin(c2.id * 151.0) * 0.6, sin(a2)) * (0.36 * fb * fk);
+                    ft *= mix(1.0, (0.97 + 0.06 * c2.id) * (1.0 - 0.30 * (1.0 - open) * (1.0 - smoothstep(0.0, max(0.03, fpx * 1.2), c2.d))), fb);
+                }
+                rk.a = vec4f(rk.a.rgb * mix(1.0, ft, fk), rk.a.a);
+            }
+        }
         // rain-washed faces are paler, sheltered and seeping ones darker and greener
         // broad weathering: darker damp bands and paler rain-washed ribs, 10 to 60 m across
         let wth = clamp(patch_n * 1.3 - var1 * 0.3, 0.0, 1.0);
@@ -2325,7 +2392,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (painted shadow only where the face itself takes the sun: on a face already in shade it
         // darkened the rock a second time)
         st_lit = mix(1.0, st_lit, smoothstep(-0.05, 0.20, dot(geo_n, G.sun_dir.xyz)));
-        rk.a = vec4f(mix(rk.a.rgb * (mix(0.40, 1.0, st_lit) * st_occ * (1.0 + 0.14 * st_lip)), g.a.rgb * (0.65 + 0.3 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
+        rk.a = vec4f(mix(rk.a.rgb * (mix(0.62, 1.0, st_lit) * mix(1.0, st_occ, 0.45) * (1.0 + 0.14 * st_lip)), g.a.rgb * (0.65 + 0.3 * var1) * mix(0.6, 1.0, st_lit), st_soil * (1.0 - smoothstep(0.3, 0.8, bs.e.w))), rk.a.a);
         rk.b = vec4f(rk.b.xyz, rk.b.w * st_occ);
         // The rock's own colour and grain.
         {
@@ -2696,8 +2763,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
             ice = mix(ice, vec3f(0.20, 0.19, 0.18), max(lat * 0.85, med * 0.7 * smoothstep(0.1, 0.4, gz) * (1.0 - smoothstep(0.85, 1.0, gz))));
             // crevasses: across the flow, so along the contours; where it steepens (icefalls) and at the margins
             let cw = smoothstep(0.06, 0.22, slope) + 0.6 * (1.0 - smoothstep(0.0, 0.03, gf));
-            let cu = fract((h + 9.0 * en) * (1.0 / 13.0));
-            let crev = (smoothstep(0.80, 0.86, cu) - smoothstep(0.90, 0.96, cu)) * min(cw, 1.0) * (1.0 - smoothstep(0.9, 1.15, gz));
+            // (each a gash some tens of metres long, slantwise to its neighbours and closed at both ends; unbroken they
+            // were the contour lines of a map)
+            let gash = vnoise3(wp, 1, 5u, 0x9a5u).x;
+            let bend = vnoise3(wp, 1, 6u, 0x9a6u).x;
+            let cu = fract((h + 9.0 * en + 16.0 * bend) * (1.0 / 13.0));
+            let wide = 0.05 * smoothstep(0.05, 0.45, gash);
+            let crev = select(0.0, smoothstep(0.88 - wide, 0.89, cu) - smoothstep(0.89, 0.90 + wide, cu), wide > 0.001) * smoothstep(0.05, 0.25, gash) * min(cw, 1.0) * (1.0 - smoothstep(0.9, 1.15, gz));
             // (far off the lines are finer than a pixel: their average darkens and blues the ice)
             let cf = 1.0 - smoothstep(1500.0, 5000.0, dist);
             ice = mix(ice, vec3f(0.12, 0.22, 0.32), crev * cf + 0.12 * min(cw, 1.0) * (1.0 - cf));
@@ -2711,7 +2783,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Detail normal from the textures (already a world-space offset, see GroundTex),
     // plus the low-frequency lumps.
     var n = geo_n;
-    if (strata_w > 0.0) { n = normalize(mix(geo_n, strata_n, strata_w * (1.0 - snow_amt * 0.6))); }
+    if (strata_w > 0.0) { n = normalize(mix(geo_n, strata_n, strata_w * (1.0 - snow_amt))); }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt * 0.7)));
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
     if (lump_fade > 0.0) {

@@ -156,6 +156,8 @@ struct BiomeVary { rows: array<vec4f, 4088> };
 @group(0) @binding(12) var<uniform> BV: BiomeVary;
 // The Earth map (src/earth.rs): per pixel of a 4096 x 2048 latitude/longitude grid, elevation + 11000 m,
 // temperature, moisture and relief (0..65535). Read only on bodies with flag 8 (their recipe has earth layers).
+// On a planet simulated from its seed (flag 16, src/geomap.rs) its own map instead, 4096 x 4096: that, and under it
+// the rivers and lakes.
 @group(0) @binding(13) var earth_map: texture_2d<u32>;
 
 // ----------------------------------------------------------------- positions
@@ -501,8 +503,8 @@ fn earth_on(b: u32) -> bool { return (body_flags(b) & 8u) != 0u; }
 
 // ----------------------------------------------------------------- the Earth map (twin of src/earth.rs)
 
-fn earth_texel(x: i32, y: i32) -> vec4f {
-    let t = textureLoad(earth_map, vec2i(x, y), 0);
+fn earth_texel(c: vec2i) -> vec4f {
+    let t = textureLoad(earth_map, c, 0);
     return vec4f(f32(t.x) - 11000.0, vec3f(t.yzw) / 65535.0);
 }
 
@@ -520,8 +522,8 @@ fn earth_sample(up: vec3f) -> vec4f {
     let xi1 = (xi0 + 1) % 4096;
     let yi0 = clamp(i32(y0), 0, 2047);
     let yi1 = clamp(i32(y0) + 1, 0, 2047);
-    let top = mix(earth_texel(xi0, yi0), earth_texel(xi1, yi0), fx);
-    let bot = mix(earth_texel(xi0, yi1), earth_texel(xi1, yi1), fx);
+    let top = mix(earth_texel(vec2i(xi0, yi0)), earth_texel(vec2i(xi1, yi0)), fx);
+    let bot = mix(earth_texel(vec2i(xi0, yi1)), earth_texel(vec2i(xi1, yi1)), fx);
     return mix(top, bot, fy);
 }
 
@@ -536,6 +538,180 @@ fn earth_coast(e: f32, h: f32, sea: f32, band: f32) -> f32 {
 fn earth_tm(e: vec4f, alt: f32, d1: f32, d2: f32, d3: f32) -> vec2f {
     return vec2f(e.y - (alt - max(e.x, 0.0)) * (1.0 / 8500.0) + 0.018 * d3 + 0.012 * d1, e.z + 0.018 * d2 - 0.012 * d3);
 }
+
+// ----------------------------------------------------------------- a simulated planet's map (twin of src/geomap.rs)
+
+// Compiled in with the shape field (SHAPE_CODE): frames with a simulated planet are drawn with those pipelines, and no
+// other planet pays for it. (The gully bake, which has no second set, has it on: see renderer::GEO_OFF.)
+const GEO_CODE: bool = SHAPE_CODE;
+fn geo_on(b: u32) -> bool { return GEO_CODE && (body_flags(b) & 16u) != 0u; }
+
+// What the map says about a place (GeoAt in geomap.rs, without what only the CPU asks for).
+struct GeoAt {
+    e: vec4f,       // height above the sea (m), temperature, moisture, relief
+    open: f32,      // 0 on a valley's floor and in a lake, 1 away from them
+    d: f32,         // metres to the nearest river's line
+    reach: f32,     // how far its valley may reach
+    hw: f32,        // half its width
+    lv: f32,        // its level above the sea
+    fall: f32,      // metres it falls a metre
+    lake: f32,      // how much of a lake is here
+    lake_lv: f32,
+};
+// half the width a river must have to show on the grid drawn here (0: draw it as it is); the terrain and the water set it alike
+var<private> g_geo_wide: f32 = 0.0;
+// which way the river runs there (body space), for the water's shader
+var<private> g_geo_flow: vec3f = vec3f(0.0);
+
+fn geo_wide(rel: vec3f) -> f32 { return max(length(rel) - 150.0, 0.0) * (0.5 / 128.0); }
+
+fn geo_angle(t: f32) -> f32 {
+    let s = t * t;
+    return (512.0 / 0.7854096) * t * (0.999866 + s * (-0.3302995 + s * (0.180141 + s * (-0.085133 + s * 0.0208351))));
+}
+// (whole cells, the rest): the angle whose tangent is a / b
+fn geo_octant(a: f32, b: f32) -> vec2f {
+    if (a <= b) { return vec2f(0.0, geo_angle(a / max(b, 1e-20))); }
+    return vec2f(1024.0, -geo_angle(b / a));
+}
+fn geo_w(f: f32, k: i32) -> f32 {
+    let t = f - 0.5;
+    if (k == 0) { return 0.75 - t * t; }
+    let u = 0.5 + f32(k) * t;
+    return 0.5 * u * u;
+}
+fn geo_cell(c: vec2i) -> vec2i { return vec2i(((c.x % 4096) + 4096) % 4096, clamp(c.y, 0, 2047)); }
+
+fn geo_at(b: u32, p: WPos, up: vec3f, water: bool) -> GeoAt {
+    let r0 = sqrt(up.x * up.x + up.z * up.z);
+    var ox = geo_octant(abs(up.z), abs(up.x));
+    if (up.x < 0.0) { ox = vec2f(2048.0 - ox.x, -ox.y); }
+    if (up.z > 0.0) { ox = -ox; }
+    var oy = geo_octant(abs(up.y), r0);
+    if (up.y > 0.0) { oy = -oy; }
+    let off = vec2f(ox.y, oy.y);
+    let f0 = floor(off);
+    var c = vec2i(2048, 1024) + vec2i(vec2f(ox.x, oy.x)) + vec2i(f0);
+    var f = off - f0;
+    let my = 3.14159265 * PL.bodies[b].center.w / 2048.0;
+    let r = max(r0, 0.02);
+    let mx = my * r;
+    let east = vec3f(up.z, 0.0, -up.x) / r;
+    let north = vec3f(-up.y * up.x / r, r, -up.y * up.z / r);
+    // (three curls that bend the grid's lines, see PlanetMap::at)
+    let wn = i32(round(log2(my)));
+    let unit = exp2(f32(wn));
+    let sd = body_seed(b) ^ 0x6e0bu;
+    var g = vnoise3(p, 1, u32(max(wn + 2, 1)), sd).yzw * 0.30;
+    if (water) { g += vnoise3(p, 1, u32(max(wn, 1)), sd).yzw * 0.085 + vnoise3(p, 1, u32(max(wn - 2, 1)), sd).yzw * 0.020; }
+    else { g += vnoise3(p, 1, u32(max(wn, 1)), sd).yzw * 0.085; }
+    let w = vec2f(dot(g, north), -dot(g, east)) * unit;
+    f += vec2f(w.x / mx, -w.y / my);
+    let fl = floor(f);
+    c += vec2i(fl);
+    f -= fl;
+    var o: GeoAt;
+    o.e = vec4f(0.0);
+    for (var j = -1; j <= 1; j++) {
+        for (var k = -1; k <= 1; k++) {
+            o.e += geo_w(f.x, k) * geo_w(f.y, j) * earth_texel(geo_cell(c + vec2i(k, j)));
+        }
+    }
+    o.open = 1.0;
+    o.d = 1e30;
+    o.reach = 0.0;
+    o.hw = 0.0;
+    o.lv = 0.0;
+    o.fall = 0.0;
+    o.lake = 0.0;
+    o.lake_lv = 0.0;
+    g_geo_flow = vec3f(0.0);
+    if (!water) { return o; }
+    o.reach = 0.75 * min(mx, my);
+    var lk = vec2f(0.0);
+    var s = 0.0;
+    var best = 1e30;
+    for (var j = -1; j <= 1; j++) {
+        for (var k = -1; k <= 1; k++) {
+            let t = textureLoad(earth_map, geo_cell(c + vec2i(k, j)) + vec2i(0, 2048), 0);
+            if (t.w > 0u) {
+                let q = geo_w(f.x, k) * geo_w(f.y, j);
+                lk += vec2f(q, q * f32(t.w - 1u) * 0.125);
+            }
+            if ((t.y & 8u) == 0u) { continue; }
+            // (the neighbour downstream: E NE N NW W SW S SE)
+            let way = i32(t.y & 7u);
+            let nx = select(select(-1, 0, way == 2 || way == 6), 1, way <= 1 || way == 7);
+            let ny = select(select(-1, 0, way == 0 || way == 4), 1, way >= 5);
+            let t2 = textureLoad(earth_map, geo_cell(c + vec2i(k + nx, j + ny)) + vec2i(0, 2048), 0);
+            let a = (vec2f(f32(k), f32(j)) + vec2f(f32((t.y >> 4u) & 63u), f32(t.y >> 10u)) / 63.0 - f) * vec2f(mx, my);
+            let ab = (vec2f(f32(k + nx), f32(j + ny)) + vec2f(f32((t2.y >> 4u) & 63u), f32(t2.y >> 10u)) / 63.0 - f) * vec2f(mx, my) - a;
+            let l2 = max(dot(ab, ab), 1.0);
+            let u = clamp(-dot(a, ab) / l2, 0.0, 1.0);
+            let e = a + ab * u;
+            let d2 = dot(e, e);
+            let l0 = f32(t.x) * 0.125;
+            let l1 = f32(t2.x) * 0.125;
+            let h0 = f32(t.z) * 0.03125;
+            let h1 = select(h0, f32(t2.z) * 0.03125, (t2.y & 8u) != 0u);
+            let gw = 1.0 / ((d2 + 625.0) * (d2 + 625.0));
+            s += gw;
+            o.lv += gw * mix(l0, l1, u);
+            o.hw += gw * mix(h0, h1, u);
+            if (d2 < best) {
+                best = d2;
+                let l = sqrt(l2);
+                o.fall = max(l0 - l1, 0.0) / l;
+                g_geo_flow = (east * ab.x - north * ab.y) / l;
+            }
+        }
+    }
+    if (s > 0.0) {
+        o.lv /= s;
+        o.hw = o.hw / s;
+        o.d = sqrt(best);
+        // (seen from afar: a river narrower than the grid is drawn as wide as the grid can hold, and one much narrower not at all)
+        if (g_geo_wide > 0.0) {
+            if (o.hw < 0.12 * g_geo_wide) { o.d = 1e30; }
+            o.hw = max(o.hw, g_geo_wide * smoothstep(0.12, 0.3, o.hw / g_geo_wide));
+        }
+        o.hw = min(o.hw, 0.25 * o.reach);
+        o.open = smoothstep(1.6 * o.hw + 4.0, o.reach, sqrt(best));
+    }
+    if (lk.x > 0.0) {
+        o.lake = lk.x;
+        o.lake_lv = lk.y / lk.x;
+        o.open *= 1.0 - smoothstep(0.0, 0.5, lk.x);
+    }
+    return o;
+}
+
+// (twins of geomap::low and geomap::damp)
+fn geo_low(e: f32) -> f32 { return mix(0.12, 1.0, smoothstep(0.0, 70.0, abs(e))); }
+fn geo_damp(open: f32, m: f32) -> f32 { return m + max(0.75 - m, 0.0) * 0.55 * (1.0 - smoothstep(0.05, 0.45, open)); }
+
+// How the rivers and lakes cut the ground: (the share cut, the height left, the level of the water). Twin of geomap::cut.
+fn geo_cut(g: GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> vec3f {
+    var o = vec3f(0.0, h, sea);
+    if (g.d < g.reach) {
+        let lv = sea + g.lv * ks;
+        let depth = min(0.2 * g.hw + 0.6, 6.0);
+        let fp = 1.6 * g.hw + 4.0;
+        let wall = min(30.0 + 2.2 * max(h - lv - 1.0, 0.0), g.reach - fp);
+        let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e.x);
+        let bed = 1.0 - smoothstep(0.35 * g.hw, g.hw, g.d);
+        o = vec3f(t, mix(h, lv + 1.0 - (1.0 + depth) * bed, t), sea + g.lv * ks * t);
+    }
+    if (g.lake > 0.0) {
+        let lv = g.lake_lv * ks;
+        let rim = max(o.y, sea + lv + 1.0 - 30.0 * g.lake);
+        o = vec3f(max(o.x, smoothstep(0.0, 0.3, g.lake)), mix(o.y, rim, smoothstep(0.0, 0.04, g.lake)), max(o.z, sea + lv * smoothstep(0.0, 0.02, g.lake)));
+    }
+    return o;
+}
+
+// How rugged a region is, by its map (procgen::geo_rugged).
+fn geo_rugged(relief: f32) -> f32 { return (relief - 0.5) * 0.9; }
 
 // ----------------------------------------------------------------- rivers
 // Twin of the river code in procgen.rs (see there): keep the numbers the same.
@@ -1248,6 +1424,12 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
     g_rflow = vec3f(0.0);
     g_rfall = 0.0;
     g_rpool = 0.0;
+    var geo: GeoAt;
+    if (geo_on(b)) {
+        geo = geo_at(b, p, up, g_octcap >= 3u && !g_river_off);
+        em = geo.e;
+        em_set = true;
+    }
     for (var i = 0u; i < count; i++) {
         let l = PL.layers[first + i];
         let noise = l.u.x & 0xffu;
@@ -1272,7 +1454,9 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
             if (l.x.y > l.x.x) { bl = smoothstep(sea + l.x.x, sea + l.x.y, h); }
             // (a belt's range crosses lakes and shallow seas: see height_layers_reg)
             if (bl <= 0.0 && (noise == 5u || h <= sea + l.x.x - 0.9 * (l.x.y - l.x.x))) { continue; }
-            if (rugged < -8.0) { rugged = rugged_region(p, body_seed(b)); }
+            if (rugged < -8.0) {
+                if (geo_on(b)) { rugged = geo_rugged(em.w); } else { rugged = rugged_region(p, body_seed(b)); }
+            }
             let core = crag_region(rugged);
             if (noise == 5u) {
                 mf = min(mf, 1.0) * bl * core;
@@ -1293,6 +1477,29 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
                 g_alp = mf;
             }
             if (mf <= 0.0) { continue; }
+        }
+        if (GEO_CODE && noise == 9u) {
+            // a simulated planet's rivers and lakes (see height_layers_raw)
+            reg[i] = 0.0;
+            gks = l.x.x;
+            if (g_octcap < 3u || g_river_off) { continue; }
+            let c = geo_cut(geo, h, sea, l.x.x, l.v.x);
+            if (c.x > 0.0 || c.y != h) {
+                h = c.y;
+                rcut = c.x;
+                let keep = 1.0 - c.x;
+                s.mtn *= keep;
+                s.rug *= keep;
+                s.carve *= keep;
+                s.tc = s.tc * keep + c.x * c.y;
+                s.pbw += l.x.w;
+                s.pbt += l.x.w * c.y;
+                g_wl = c.z;
+                g_rfall = smoothstep(0.06, 0.15, geo.fall) * c.x;
+                if (g_flow_on) { g_rflow = g_geo_flow * (clamp(0.2 + 60.0 * geo.fall, 0.0, 1.0) * c.x * (1.0 - geo.lake)); }
+            }
+            reg[i] = c.x;
+            continue;
         }
         let k = i32(l.u.y);
         let n = l.u.z;
@@ -1433,6 +1640,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
         else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else if (noise == 6u) { v = em.x; }
         else if (noise == 7u) { v = em.w; }
+        else if (GEO_CODE && noise == 10u) { v = geo.open * geo_low(geo.e.x); }
         else { v = fbm3(p, k, n, oct, sd); }
         // (the remap's slope, for the gullies' slope: plain and unit remaps only)
         var dr = select(0.0, 1.0, remap == 0u);
@@ -2109,7 +2317,9 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let keep_l = g_lmin;
     g_lmin = f32(0);
     g_octcap = 2u;
-    let hu = max(terrain_height_base(b, wpos_add(p, east * (-wind * PL.bodies[b].az2.y)), up), zl);
+    // (a simulated planet's rain has met its mountains already)
+    var hu = max(h, zl);
+    if (!geo_on(b)) { hu = max(terrain_height_base(b, wpos_add(p, east * (-wind * PL.bodies[b].az2.y)), up), zl); }
     g_octcap = 99u;
     g_lmin = keep_l;
     let hh = max(h, zl);
@@ -2145,6 +2355,13 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
             far = 1.0;
             tm = mix(hm, tm, vec2f(sqrt(w), w));
         }
+    }
+    // (a simulated planet's climate comes from its own winds and rain, see geology.rs)
+    if (geo_on(b)) {
+        let g = geo_at(b, p, up, !g_river_off);
+        tm = earth_tm(g.e, alt, d1, d2, d3) + PL.bodies[b].az2.zw;
+        tm.y = geo_damp(g.open, tm.y);
+        far = 1.0;
     }
     // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
     if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); far = 0.0; }
@@ -2374,6 +2591,8 @@ fn forest_density(b: u32, p: WPos, up: vec3f, h: f32, slope: f32) -> f32 {
 // The terrain hands them to its pixels, which colour far ground and far canopy by them: slow fields
 // like these cost the vertex shader nothing more here, and cost a great deal anywhere else.
 var<private> g_forest_fields: vec2f = vec2f(0.0);
+// how far the clearings' field moves the edge of the woods (procgen.rs has the same number)
+const WOOD_FRAY: f32 = 0.26;
 
 // The same with the biome's tree cover already known (below 0: this body has no biomes).
 fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> f32 {
@@ -2381,7 +2600,10 @@ fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> 
     let kn = PL.bodies[b].layers.z;
     let bi = PL.bodies[b].biome0;
     let nr = fbm3(p, i32(kn & 0xffffu), kn >> 16u, 4u, body_seed(b) ^ 0x77u);
-    let n = nr * 0.5 + 0.5;
+    // natural clearings and glades inside the forest; the same field frays the edge of the woods, which would else be
+    // a smooth curve, as if cut out with scissors
+    let cl = fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u);
+    let n = nr * 0.5 + 0.5 - cl * WOOD_FRAY;
     var d = smoothstep(bi.x, bi.y, n);
     var glades = 1.0;
     if (bf >= 0.0) {
@@ -2395,8 +2617,6 @@ fn forest_density_f(b: u32, p: WPos, up: vec3f, h: f32, slope: f32, bf: f32) -> 
     // (g_wl: the water level at the terrain point this height came from, see "rivers")
     d *= smoothstep(g_wl + 1.5, g_wl + 5.0, h);
     d *= 1.0 - smoothstep(0.45, 0.75, slope);
-    // natural clearings and glades inside the forest
-    let cl = fbm3(p, 3, 9u, 3u, body_seed(b) ^ 0x79u);
     g_forest_fields = vec2f(nr, cl);
     d *= 1.0 - smoothstep(0.60, 0.72, cl * 0.5 + 0.5) * glades;
     return d * vegetation_mask(b, p);

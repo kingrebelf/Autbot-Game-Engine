@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 400 tools. They are available three ways, with the same names and
+You control a running game engine through 406 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -101,9 +101,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Button prompts:** UI text may hold tokens such as `{interact}`, `{jump}` or `{move}`; they are drawn as the key or
   pad button for the device in use (a key cap, a green A, a blue cross) and switch when the player changes device.
   `prompt_text {text}` reads it as the player sees it; scripts use `ui_prompt(id, action, text)` and `action_label(name)`.
-- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees, vehicle
-  engines), all procedural. `play_sound {sound, position | entity}` adds a 3D voice (`chop`, `thud`, `splash`, `tone`,
-  `footstep` with `surface` and `shoe`... or a `.wav`) with distance, pan, Doppler and occlusion by terrain and walls.
+- **Sound:** the world sounds itself (wind, rain, thunder, water, wildlife, footsteps, trees, engines, shots, crashes,
+  doors, sirens, crowds, menus), all procedural. `play_sound {sound, position | entity}` adds a 3D voice (`gunshot`,
+  `explosion`, `impact` with `material`, `glass_break`, `siren`, `cheer`, `ui_click`, `footstep` with `surface` and
+  `shoe`... or a `.wav`) with distance, pan, Doppler, the speed of sound and occlusion by terrain and walls.
   `define_acoustic_zone {name, preset, box, portals}` makes rooms with their own reverb and doors (`set_portal`);
   `set_mix {bus, volume, mute, solo, lowpass, duck}` mixes six buses; `play_dialogue {path | sound: "babble", speaker,
   priority, policy}` ducks the rest; `set_music {state, intensity}` (off by default), `music_stinger`;
@@ -112,13 +113,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   seconds}` writes a `.wav`. See [docs/AUDIO.md](docs/AUDIO.md).
 - **Third person:** `set_settings {view: "third"}` (console `view 3p`, key `Tab`) shows the player's character over the
   shoulder; first person is the default. `set_player_character {model, scale, clips: {idle, walk, run, sprint, jump, fall,
-  land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a built-in
-  mannequin). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
+  land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a generated
+  person, `marcus`; `"mannequin"` is a plain figure). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
   `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
   spawn?: {position, animation?}}` makes a rigged, animated person with no art files: body, face (eyes, teeth, 28 blend
   shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
-  and idle, walk and run clips, as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
+  and 94 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
   `set_player_character {model: "character:<name>"}`; `set_population {mesh: "generated"}` for residents.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
@@ -167,9 +168,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,
   color, glow...}`). `update_particles`, `stop_particles`, `list_particles`, `particle_presets`. Scripts: `particles`,
   `particles_on`, `stop_particles`. See [docs/PARTICLES.md](docs/PARTICLES.md).
-- **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar", anchor, offset, size, text, color, value, max}` puts a game's own
-  text, panels and bars on screen (`ui_update`, `ui_remove`, `ui_list`); `ui_toast {text, seconds}` shows a short
-  message. Scripts use `ui_text`, `ui_bar`, `ui_remove`, `ui_toast`. Widgets appear in screenshots. See [docs/GAME_UI.md](docs/GAME_UI.md).
+- **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar"|"dialogue"|"tracker"|"marker"|"counter"|"stars"|"ammo"|"prompt"|"icon"|"banner",
+  anchor, offset, size, title, text, items, icon, color, value, max}` puts a game's own interface on screen (`ui_update`,
+  `ui_remove`, `ui_list`); `ui_toast {text, seconds}` shows a short message, `ui_notify {title, text, icon}` a notice in the
+  feed. A `marker` stands on a `position` in the world and on the minimap (`route: true` draws the way). Scripts use `ui_text`,
+  `ui_bar`, `ui_remove`, `ui_toast`, `ui_notify`. `rumble {low, high, seconds}` shakes the pad. Widgets appear in screenshots. See [docs/GAME_UI.md](docs/GAME_UI.md).
 - **Cutscenes and voice:** `create_cutscene {shots: [{framing: "over_shoulder", subject, other, line: {speaker, text}}]}`
   builds a cutscene from a shot list; `cutscene_create`, `cutscene_add_track`, `cutscene_add_key` and `cutscene_set`
   edit one (`cinematics/<name>.json`: cameras with lenses, cuts and transitions, actors, dialogue, lights,
@@ -227,7 +230,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 
 ## Planets and procedural generation
 - `get_body {body}` returns a body's full definition, including its terrain recipe: a base height plus up to 12
-  noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `earth`, `archipelago`, `desert`, `ice`, `moon`).
+  noise layers. `procgen_presets` lists the built-in recipes (`earthlike`, `simulated`, `earth`, `archipelago`, `desert`, `ice`, `moon`).
 - `set_terrain {body, preset | terrain | biome | seed | biomes | climate | flora | shape}` changes how a body is generated.
 - **A new planet in one call:** `set_terrain {body: "Terra", seed: 42, biomes: {"forest": 3, "tundra": 1, "hot_desert": 1}}`
   (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 27 Earth biomes
@@ -249,6 +252,12 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `gentle`, `flat`, `dramatic`, `plateau`, `playable` (console: `planet shape gentle`, `planet shape relief:0.5
   taiga.ruggedness:2`, `planet new 42 all shape:gentle`). `get_body` shows `shape_in_effect` and `walkability`
   (share of the land under 30 degrees). The slope cap holds for at least 99% of the land and lowers mountains to do it.
+- **A planet simulated from its seed (the most realistic land):** `set_terrain {body: "Terra", seed: 42, preset:
+  "simulated", biomes: "all"}` (console `planet simulate 42`) moves plates, raises mountains, rains on them and lets
+  rivers wear them down to the sea; takes 20 to 40 s once, then it is cached. `geology` in `set_terrain`/`define_body`
+  sets the rules (`ocean`, `age`, `rain`, `lakes` ...) and land forms by hand (`features`: a range, rift, sea, lake along
+  a path). `planet_report` describes it and draws maps of it; `find_places {kind: "harbour"}` finds where to build
+  (river_mouth, confluence, pass, valley, plain ...). Scene `scenes/genesis.json`. See [docs/PLANETS.md](docs/PLANETS.md).
 - **The real Earth:** `scenes/earth.json` is the Earth at its real size (6,371 km) with real coasts, mountains, sea
   floor and biomes from data (preset `earth`, layer kinds `earth`, `earth_relief`, `earth_coast`), the Sun and the Moon.
   Console `cities` / `city tokyo` builds one of ten major cities at its real place (it moves the spawn site there
@@ -378,7 +387,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `simulate_player {mission}` plays every branch headless and reports endings, coverage and stuck paths
   (`campaign: true` for every mission in order, `live: true` to watch the engine play it).
 - **Play:** `start_mission`, `mission_state`, `mission_choose {index}`, `mission_skip`, `retry_mission`, `list_missions`.
-  The visual editor is at http://127.0.0.1:7777/missions/editor.
+  The visual editor is at http://127.0.0.1:7777/missions/editor. `gameplay_ids` lists the item, actor and
+  mission names to use; the condition `{"dead": "tag"}` is met when every actor with the tag is dead. The player retries a
+  failed mission with Backspace or d-pad up.
 - **Systems as data:** `gameplay_define {defs, file?}` loads items, shops, properties, progression, factions, crimes,
   law, stealth, weapons, interactions, phone contacts and side activities; `gameplay_state` shows it all; every
   system operation is a tool (`shop_buy`, `wanted_set`, `combat_fire`, `interact_use`, `phone_reply`,
@@ -412,6 +423,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
     time_of_day() day() sun_elevation() player_in_water() player_underwater() action_down(name) action_value(name) action_label(name) input_device()
     play_sound(name) play_sound_at(name,x,y,z) ui_text(id,text) ui_bar(id,label,value,max) ui_remove(id) ui_toast(text,seconds) ui_prompt(id,action,text)
+    ui_notify(title,text,icon) rumble(strength,seconds)
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
     set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)

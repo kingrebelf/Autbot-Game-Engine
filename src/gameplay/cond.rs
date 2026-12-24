@@ -21,6 +21,7 @@
 //! - `{"time_between": [20, 6]}`: solar hours, wrapping past midnight
 //! - `{"near": [x, y, z], "radius": 10}`: the player is within `radius` metres (horizontal)
 //! - `{"near_actor": "tag", "radius": 10}`: the player is near an actor with that tag
+//! - `{"dead": "marco"}`: an actor with that tag was killed (for "keep him alive" missions)
 //! - `{"in_vehicle": true}`, `{"detected": true}` (a guard or witness has spotted the player)
 //! - `{"script": "rhai expression"}`: evaluated by the engine's scripting
 
@@ -53,6 +54,8 @@ pub enum Node {
     TimeBetween(f64, f64),
     Near { pos: [f64; 3], radius: f64 },
     NearActor { tag: String, radius: f64 },
+    /// An actor with this tag was killed (and its body is still around).
+    Dead(String),
     InVehicle(bool),
     Detected(bool),
     Script(String),
@@ -124,7 +127,7 @@ impl<'de> Deserialize<'de> for Cond {
     }
 }
 
-const FORMS: &str = "all, any, not, flag, var, item, money, rep, faction, wanted, level, skill, health, mission, owns, weapon, contact, activity, time_between, near, near_actor, in_vehicle, detected, script";
+const FORMS: &str = "all, any, not, flag, var, item, money, rep, faction, wanted, level, skill, health, mission, owns, weapon, contact, activity, time_between, near, near_actor, dead, in_vehicle, detected, script";
 
 fn num(v: &Value, what: &str) -> Result<f64, String> {
     v.as_f64().ok_or_else(|| format!("condition '{what}' needs a number, got {v}"))
@@ -137,6 +140,11 @@ fn s(v: &Value, what: &str) -> Result<String, String> {
 impl Cond {
     pub fn always() -> Cond {
         Cond::default()
+    }
+
+    /// `{"item": item}`: the player carries at least one.
+    pub fn carrying(item: &str) -> Cond {
+        Cond { node: Node::Item { item: item.into(), op: Op::Ge, count: 1.0 }, raw: serde_json::json!({"item": item}) }
     }
 
     pub fn parse(v: &Value) -> Result<Cond, String> {
@@ -269,6 +277,10 @@ impl Cond {
             known(&["near_actor", "radius"])?;
             return Ok(Node::NearActor { tag: s(x, "near_actor")?, radius: o.get("radius").map(|r| num(r, "radius")).transpose()?.unwrap_or(5.0) });
         }
+        if let Some(x) = o.get("dead") {
+            known(&["dead"])?;
+            return Ok(Node::Dead(s(x, "dead")?));
+        }
         if let Some(x) = o.get("in_vehicle") {
             known(&["in_vehicle"])?;
             return Ok(Node::InVehicle(x.as_bool().ok_or("in_vehicle needs true or false")?));
@@ -318,12 +330,14 @@ impl Cond {
             Node::Skill { skill, op, value } => op.test(g.progression.skill(skill), *value),
             Node::Health { op, value } => op.test(g.combat.player.health, *value),
             Node::Mission { mission, state, outcome } => {
+                // "done" stays true while a repeatable mission is played again (or that try fails):
+                // it was done, and what it opened stays open
+                let holds = |st: &str, oc: Option<&str>| (st == state.as_str() || state.as_str() == "done" && oc.is_some()) && outcome.as_ref().is_none_or(|o| oc == Some(o.as_str()));
                 if g.missions_out {
                     let (st, oc) = g.mission_view.get(mission).cloned().unwrap_or(("locked".into(), None));
-                    return st == *state && outcome.as_ref().is_none_or(|o| oc.as_deref() == Some(o.as_str()));
+                    return holds(&st, oc.as_deref());
                 }
-                let st = g.missions.state_of(mission, g, w);
-                st == *state && outcome.as_ref().is_none_or(|o| g.missions.outcome(mission) == Some(o.as_str()))
+                holds(&g.missions.state_of(mission, g, w), g.missions.outcome(mission))
             }
             Node::Owns(p) => g.property.owns(p),
             Node::Weapon(x) => g.combat.has_weapon(x),
@@ -338,6 +352,7 @@ impl Cond {
             }
             Node::Near { pos, radius } => dist2d(w.player_pos, *pos) <= *radius,
             Node::NearActor { tag, radius } => w.actors.iter().any(|a| a.has_tag(tag) && dist2d(a.pos, w.player_pos) <= *radius),
+            Node::Dead(tag) => g.combat.actors.values().any(|f| f.dead && f.tags.iter().any(|t| t == tag)),
             Node::InVehicle(b) => w.player_in_vehicle == *b,
             Node::Detected(b) => g.stealth.detected() == *b,
             Node::Script(src) => match w.eval_script {
@@ -354,8 +369,42 @@ impl Cond {
         match &self.node {
             Node::All(c) | Node::Any(c) => c.iter().any(|c| c.world_dependent()),
             Node::Not(c) => c.world_dependent(),
-            Node::TimeBetween(..) | Node::Near { .. } | Node::NearActor { .. } | Node::InVehicle(_) | Node::Detected(_) | Node::Script(_) | Node::Health { .. } | Node::Wanted { .. } => true,
+            Node::TimeBetween(..) | Node::Near { .. } | Node::NearActor { .. } | Node::Dead(_) | Node::InVehicle(_) | Node::Detected(_) | Node::Script(_) | Node::Health { .. } | Node::Wanted { .. } => true,
             _ => false,
+        }
+    }
+
+    /// True when the condition is about a passing moment (where the player is, the hour, a script)
+    /// and not about how things stand. A `when` goal on a moment stays met once it held; one on how
+    /// things stand (no wanted level, enough money) must still hold when the objective completes.
+    pub fn momentary(&self) -> bool {
+        match &self.node {
+            Node::All(c) | Node::Any(c) => c.iter().any(|c| c.momentary()),
+            Node::Not(c) => c.momentary(),
+            Node::TimeBetween(..) | Node::Near { .. } | Node::NearActor { .. } | Node::Dead(_) | Node::InVehicle(_) | Node::Script(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The place a condition is about: a point, or the tag of an actor to be near.
+    pub fn place(&self) -> Option<(Option<[f64; 3]>, Option<&str>)> {
+        match &self.node {
+            Node::Near { pos, .. } => Some((Some(*pos), None)),
+            Node::NearActor { tag, .. } => Some((None, Some(tag))),
+            Node::All(c) | Node::Any(c) => c.iter().find_map(|c| c.place()),
+            _ => None,
+        }
+    }
+
+    /// Something ordinary play can bring about (earning money, buying an item, losing the police), so
+    /// the simulator may assume it. A flag or a mission's state needs something in the game to set it.
+    pub fn achievable(&self) -> bool {
+        match &self.node {
+            Node::All(c) => c.iter().all(|c| c.achievable()),
+            Node::Any(c) => c.iter().any(|c| c.achievable()),
+            Node::Not(c) => c.achievable(),
+            Node::Const(_) | Node::Mission { .. } | Node::Flag { .. } | Node::Var { .. } => false,
+            _ => true,
         }
     }
 
@@ -368,6 +417,7 @@ impl Cond {
             Node::Item { item, .. } => out.push(("item", item.clone())),
             Node::Faction { faction, .. } | Node::Standing { faction, .. } => out.push(("faction", faction.clone())),
             Node::Mission { mission, .. } => out.push(("mission", mission.clone())),
+            Node::NearActor { tag, .. } | Node::Dead(tag) => out.push(("actor", tag.clone())),
             Node::Owns(p) => out.push(("property", p.clone())),
             Node::Weapon(w) => out.push(("weapon", w.clone())),
             Node::Contact(c) => out.push(("contact", c.clone())),
