@@ -56,7 +56,7 @@ All passes are recorded into one command buffer per frame (`Renderer::render`).
 
 | # | Pass | What it does |
 | --- | --- | --- |
-| 1 | Compute | Bakes the sky lookup texture and the cloud shadow map ([Cloud shadows](#cloud-shadows-and-light-shafts)). Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
+| 1 | Compute | Bakes the sky lookup texture and the cloud shadow map ([Cloud shadows](#cloud-shadows-and-light-shafts)). Marches the clouds at half size. Sorts the local lights into clusters ([Local lights](#local-lights-clustered)). Culls vegetation tiles, then instances, and chooses levels of detail ([VEGETATION.md](VEGETATION.md#culling)). Prepares the grass grid. |
 | 2 | Shadow cascades | Depth of terrain, vegetation and entities as seen from the sun, in up to four cascades. Far cascades are not redrawn every frame. |
 | 3 | Sky occlusion map | Depth of the vegetation around the camera, seen from straight above. |
 | 4 | Main | Depth pre-pass for near vegetation, then near vegetation, far vegetation (impostors), entities, terrain, grass, sky, water. |
@@ -643,6 +643,11 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
   is five steps towards the sun with three orders of scattering, which gives bright edges, dark bases and a silver
   lining. High thin cirrus lies at 9 km. Clouds are seen from the ground, flown through and looked down on, and cast
   shadows on everything below them ([Cloud shadows](#cloud-shadows-and-light-shafts)).
+  The march runs in a compute pass at half the picture's width and height (`src/sky_clouds.rs`, `clouds_half` in
+  `shaders/sky.wgsl`). Each half-size pixel marches the ray of one of its four full-size pixels, a different one each
+  frame, so the anti-aliasing gathers them all. Pixels that last frame's depth pyramid shows to be behind the ground or
+  the woods are skipped. The sky pass blends the four nearest half-size pixels, and marches the clouds itself where one
+  of them was skipped. The sky's colour, the stars, the cirrus and the far cloud deck are worked out at full size.
 
 From orbit the same shaders draw the atmosphere as a thin shell around the planet.
 

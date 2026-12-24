@@ -516,7 +516,7 @@ fn settlement_plan_gives_a_connected_network() {
     use crate::architect::{Library, Profile as AP};
     let lib = Library::get();
     for (era, region, wealth, kind, pop) in [("modern", "north_america", "middle", "town", Some(8000)), ("modern", "western_europe", "middle", "city", None), ("medieval", "western_europe", "middle", "village", None)] {
-        let rs = lib.resolve(&AP { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: kind.into(), overrides: serde_json::Value::Null }).unwrap();
+        let rs = lib.resolve(&AP { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: kind.into(), year: crate::architect::epoch::year_in(era), technology: 10.0, overrides: serde_json::Value::Null }).unwrap();
         let g = Flat { h: 60.0, water: 40.0 };
         let plan = generate(&g, &rs, &Options { population: pop, seed: 4, max_buildings: 600, ..Default::default() });
         let t0 = std::time::Instant::now();

@@ -6,3 +6,4 @@ for f in $R/src/architect/*.rs; do b=$(basename $f); case $b in agent.rs|lod.rs|
 sed -e '/pub mod agent;/d' -e '/pub mod lod;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' -e 's/agent::plans_generation()/0/' $R/src/architect/mod.rs > /tmp/m.$$; put /tmp/m.$$ $L/src/architect/mod.rs; rm /tmp/m.$$
 for f in $R/rules/architect/*.json; do put $f $L/rules/architect/$(basename $f); done
 put $R/src/noise.rs $L/src/noise.rs
+mkdir -p $L/assets; cp -ru $R/assets/fonts $L/assets/
