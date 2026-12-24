@@ -314,30 +314,91 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     }
 }
 
-/// Draw entities `range` in runs of the same mesh, one instanced call per run (instance i reads entity i). Only
-/// the entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces). Returns the draw
-/// calls, the instances drawn and their triangles.
-fn draw_entity_runs(pass: &mut wgpu::RenderPass, ents: &[EntityDraw], seen: &[bool], range: std::ops::Range<usize>) -> (u32, u32, u64) {
-    let (mut draws, mut drawn, mut tris) = (0, 0, 0u64);
-    let mut i = range.start;
-    let ents = &ents[..range.end];
-    while i < ents.len() {
-        if !seen[i] {
-            i += 1;
-            continue;
+/// The order the plants' lists are drawn in and where each pass's run of draw arguments lies (cull.wgsl `finalize` lays
+/// the arguments out in this order).
+#[derive(Default, Clone, PartialEq, Debug)]
+struct VegDraws {
+    /// Slot of each place, NUM_SLOTS of them (u32::MAX: nothing).
+    order: Vec<u32>,
+    /// Per view (first place, count) of: the camera's near levels (depth pre-pass) and its others; a cascade's opaque
+    /// lists and its cut-out ones.
+    runs: [[(u32, u32); 2]; NUM_VIEWS],
+}
+
+impl VegDraws {
+    /// `args`: the template of draw arguments, `cutout[a][l]`: that mesh has cut-out cards, `pre`: how many of the
+    /// nearest levels the camera's depth pre-pass draws.
+    fn new(args: &[u32], cutout: &[Vec<bool>], pre: usize) -> Self {
+        let mut d = VegDraws { order: Vec::with_capacity(NUM_SLOTS), runs: [[(0, 0); 2]; NUM_VIEWS] };
+        for v in 0..NUM_VIEWS {
+            for part in 0..2 {
+                let first = d.order.len() as u32;
+                // (the nearest level of every kind first, then the next: roughly front to back, so the depth test
+                // throws out most of what lies behind before its cut-out is read; the picture does not depend on the order)
+                for l in 0..4 {
+                    for (a, c) in cutout.iter().enumerate() {
+                        let slot = (v * MAX_ARCH + a) * 4 + l;
+                        let second = if v == 0 { l >= pre } else { c.get(l).copied().unwrap_or(false) };
+                        if l < c.len() && args[slot * 5] != 0 && second == (part == 1) {
+                            d.order.push(slot as u32);
+                        }
+                    }
+                }
+                d.runs[v][part] = (first, d.order.len() as u32 - first);
+            }
         }
-        let m = ents[i].mesh;
-        let mut j = i + 1;
-        while j < ents.len() && seen[j] && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
-            j += 1;
-        }
-        pass.draw_indexed(m.first_index..m.first_index + m.index_count, m.base_vertex, i as u32..j as u32);
-        draws += 1;
-        drawn += (j - i) as u32;
-        tris += (j - i) as u64 * (m.index_count / 3) as u64;
-        i = j;
+        d.order.resize(NUM_SLOTS, u32::MAX);
+        d
     }
-    (draws, drawn, tris)
+}
+
+/// Draw arguments the CPU writes (DrawIndexedIndirect): every pass's entity draws of a frame go up in one buffer and
+/// each pass draws its run of them with one call.
+#[derive(Default)]
+struct EntRuns {
+    args: Vec<[u32; 5]>,
+}
+
+/// One pass's run in `EntRuns`: the first arguments, how many, the instances drawn and their triangles.
+#[derive(Default, Clone, Copy)]
+struct EntRun {
+    first: u32,
+    draws: u32,
+    drawn: u32,
+    tris: u64,
+}
+
+impl EntRuns {
+    /// Entities `range` in runs of the same mesh, one instanced draw per run (instance i reads entity i). Only the
+    /// entities marked in `seen` are drawn (a run with unseen ones in it is drawn in pieces).
+    fn add(&mut self, ents: &[EntityDraw], seen: &[bool], range: std::ops::Range<usize>) -> EntRun {
+        let mut r = EntRun { first: self.args.len() as u32, ..Default::default() };
+        let mut i = range.start;
+        let ents = &ents[..range.end];
+        while i < ents.len() {
+            if !seen[i] {
+                i += 1;
+                continue;
+            }
+            let m = ents[i].mesh;
+            let mut j = i + 1;
+            while j < ents.len() && seen[j] && ents[j].mesh.first_index == m.first_index && ents[j].mesh.base_vertex == m.base_vertex && ents[j].mesh.index_count == m.index_count {
+                j += 1;
+            }
+            self.args.push([m.index_count, (j - i) as u32, m.first_index, m.base_vertex as u32, i as u32]);
+            r.draws += 1;
+            r.drawn += (j - i) as u32;
+            r.tris += (j - i) as u64 * (m.index_count / 3) as u64;
+            i = j;
+        }
+        r
+    }
+}
+
+fn draw_args(pass: &mut wgpu::RenderPass, args: &wgpu::Buffer, first: u32, count: u32) {
+    if count > 0 {
+        pass.multi_draw_indexed_indirect(args, first as u64 * 20, count);
+    }
 }
 
 pub struct FrameData<'a> {
@@ -494,6 +555,14 @@ pub struct Renderer {
     inst_buf: wgpu::Buffer,
     counts_buf: wgpu::Buffer,
     args_buf: wgpu::Buffer,
+    /// the same in drawing order (VegDraws), with the buffer of that order
+    veg_draws_buf: wgpu::Buffer,
+    veg_order_buf: wgpu::Buffer,
+    veg_draws: VegDraws,
+    /// (low-poly meshes, pre-pass levels) `veg_draws` was made for
+    veg_draws_key: Option<(bool, u32)>,
+    /// draw arguments of the frame's entities (EntRuns)
+    ent_args_buf: wgpu::Buffer,
     args_template: Vec<u32>,
     /// The same draw slots pointing at the meshes of the low-poly art style (`Archetype::lowpoly`);
     /// `args_live` is whichever of the two this frame draws from.
@@ -1376,6 +1445,9 @@ impl Renderer {
         let slots_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("slots"), contents: bytemuck::cast_slice(&slots), usage: wgpu::BufferUsages::STORAGE });
         let visible_buf = buf(&device, "visible", offset as u64 * 4, wgpu::BufferUsages::STORAGE);
         let args_buf = buf(&device, "args", (NUM_SLOTS * 20) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC | copy_dst);
+        let veg_draws_buf = buf(&device, "veg draws", (NUM_SLOTS * 20) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let veg_order_buf = buf(&device, "veg draw order", (NUM_SLOTS * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let ent_args_buf = buf(&device, "entity draws", 1024 * 20, wgpu::BufferUsages::INDIRECT | copy_dst);
         let cull_buf = buf(&device, "cull params", std::mem::size_of::<CullParams>() as u64, wgpu::BufferUsages::UNIFORM | copy_dst);
         let inst_bytes = total_slots as u64 * TILE_CAP as u64 * 16;
         let inst_buf = buf(&device, "instances", inst_bytes, wgpu::BufferUsages::STORAGE | copy_dst);
@@ -1397,6 +1469,8 @@ impl Renderer {
                 uniform_entry(6, false, cs),
                 storage_entry(7, true, cs),
                 storage_entry(8, true, cs),
+                storage_entry(9, false, cs),
+                storage_entry(10, true, cs),
             ],
         });
         let bgl_tiles = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1410,7 +1484,7 @@ impl Renderer {
             label: Some("veg"),
             entries: &[storage_entry(0, true, vf), storage_entry(1, true, vf), storage_entry(2, true, vf), storage_entry(3, true, vf), storage_entry(4, true, vf)],
         });
-        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf, &tile_aux_buf);
+        let (bg_cull, bg_veg) = Self::make_veg_groups(&device, &bgl_cull, &bgl_veg, &inst_buf, &counts_buf, &arch_buf, &slots_buf, &args_buf, &visible_buf, &cull_buf, &tile_list_buf, &tile_xf_buf, &tile_aux_buf, &veg_draws_buf, &veg_order_buf);
         let bg_tiles = Self::make_tile_group(&device, &bgl_tiles, &counts_buf, &tile_bounds_buf, &tile_list_buf, &tile_dispatch_buf, &cull_buf, &tile_xf_buf);
 
         // --- terrain
@@ -1877,6 +1951,11 @@ impl Renderer {
             inst_buf,
             counts_buf,
             args_buf,
+            veg_draws_buf,
+            veg_order_buf,
+            veg_draws: VegDraws::default(),
+            veg_draws_key: None,
+            ent_args_buf,
             args_template,
             args_template_lp,
             lod_cutout_lp,
@@ -2080,6 +2159,8 @@ impl Renderer {
         tile_list: &wgpu::Buffer,
         tile_xf: &wgpu::Buffer,
         tile_aux: &wgpu::Buffer,
+        veg_draws: &wgpu::Buffer,
+        veg_order: &wgpu::Buffer,
     ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         fn e(b: u32, buf: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry { binding: b, resource: buf.as_entire_binding() }
@@ -2087,7 +2168,7 @@ impl Renderer {
         let bg_cull = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("cull bg"),
             layout: bgl_cull,
-            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list), e(8, tile_xf)],
+            entries: &[e(0, inst), e(1, counts), e(2, arch), e(3, slots), e(4, args), e(5, visible), e(6, cull), e(7, tile_list), e(8, tile_xf), e(9, veg_draws), e(10, veg_order)],
         });
         let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg bg"), layout: bgl_veg, entries: &[e(0, inst), e(1, visible), e(2, arch), e(3, tile_xf), e(4, tile_aux)] });
         (bg_cull, bg_veg)
@@ -2381,7 +2462,7 @@ impl Renderer {
         self.tile_bounds_buf = tb;
         self.tile_list_buf = tl;
         self.bg_tiles = Self::make_tile_group(&self.device, &self.bgl_tiles, &self.counts_buf, &self.tile_bounds_buf, &self.tile_list_buf, &self.tile_dispatch_buf, &self.cull_buf, &self.tile_xf_buf);
-        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf, &self.tile_aux_buf);
+        let (a, b) = Self::make_veg_groups(&self.device, &self.bgl_cull, &self.bgl_veg, &self.inst_buf, &self.counts_buf, &self.arch_buf, &self.slots_buf, &self.args_buf, &self.visible_buf, &self.cull_buf, &self.tile_list_buf, &self.tile_xf_buf, &self.tile_aux_buf, &self.veg_draws_buf, &self.veg_order_buf);
         self.bg_cull = a;
         self.bg_veg = b;
         self.write_zero_counts();
@@ -2938,6 +3019,13 @@ impl Renderer {
         // art style 2 (low-poly) draws every vegetation slot from its purpose-built mesh
         self.lowpoly = f.globals.style[0] > 1.5 && f.globals.style[0] < 2.5;
         q.write_buffer(&self.args_buf, 0, bytemuck::cast_slice(if self.lowpoly { &self.args_template_lp } else { &self.args_template }));
+        let key = (self.lowpoly, f.cull.prepass_lods);
+        if self.veg_draws_key != Some(key) {
+            self.veg_draws_key = Some(key);
+            let (args, cutout) = if self.lowpoly { (&self.args_template_lp, &self.lod_cutout_lp) } else { (&self.args_template, &self.lod_cutout) };
+            self.veg_draws = VegDraws::new(args, cutout, f.cull.prepass_lods as usize);
+            q.write_buffer(&self.veg_order_buf, 0, bytemuck::cast_slice(&self.veg_draws.order));
+        }
         let total_threads = self.total_slots * TILE_CAP as u32;
         // thinned instances are drawn larger: tiles need that much slack; and the farthest any archetype is drawn
         let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
@@ -3513,8 +3601,31 @@ impl Renderer {
             run
         };
         let mut draws = 0u32;
-        let args_live = if self.lowpoly { &self.args_template_lp } else { &self.args_template };
-        let cutout_live = if self.lowpoly { &self.lod_cutout_lp } else { &self.lod_cutout };
+        // every pass's entity draws, in one buffer
+        let mut runs = EntRuns::default();
+        let ents = &f.entities[..n_ents];
+        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass) = ([EntRun::default(); 3], EntRun::default(), EntRun::default(), EntRun::default());
+        let mut run_local = vec![];
+        if n_ents > 0 {
+            for c in 0..3 {
+                if f.cull.views[c + 1].active {
+                    run_shadow[c] = runs.add(ents, &ents_seen[c + 1], 0..n_ents);
+                }
+            }
+            run_main = runs.add(ents, &ents_seen[0], 0..n_solid);
+            run_fade = runs.add(ents, &ents_seen[0], n_solid..n_ents);
+            if glass_on {
+                run_glass = runs.add(ents, &glass_seen, 0..n_ents);
+            }
+            run_local = ls_faces.iter().map(|(_, seen)| runs.add(ents, seen, 0..n_ents)).collect();
+        }
+        if !runs.args.is_empty() {
+            let need = runs.args.len() as u64 * 20;
+            if self.ent_args_buf.size() < need {
+                self.ent_args_buf = buf(&self.device, "entity draws", need.next_power_of_two(), wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST);
+            }
+            q.write_buffer(&self.ent_args_buf, 0, bytemuck::cast_slice(&runs.args));
+        }
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         // animated entities: their new poses into the entity vertex buffer, before anything draws it
@@ -3761,29 +3872,23 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
             // opaque meshes first, without a fragment shader; cut-out foliage after
-            for cutout in [false, true] {
-                pass.set_pipeline(if cutout { &self.p_veg_shadow } else { &self.p_veg_shadow_opaque });
-                for a in 0..self.lod_ranges.len() {
-                    for l in 0..self.lod_ranges[a].len() {
-                        let slot = ((c + 1) * MAX_ARCH + a) * 4 + l;
-                        if args_live[slot * 5] == 0 || cutout_live[a][l] != cutout {
-                            continue;
-                        }
-                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                        draws += 1;
-                    }
-                }
+            for (part, p) in [&self.p_veg_shadow_opaque, &self.p_veg_shadow].into_iter().enumerate() {
+                let (first, n) = self.veg_draws.runs[c + 1][part];
+                pass.set_pipeline(p);
+                draw_args(&mut pass, &self.veg_draws_buf, first, n);
+                draws += n;
             }
             if n_ents > 0 && c < 3 {
                 pass.set_pipeline(&self.p_ent_shadow);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
                 pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                let (d, n, t) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[c + 1], 0..n_ents);
-                draws += d;
-                ent_stats.draws_shadow += d;
-                ent_stats.drawn_shadow[c] = n;
-                ent_stats.triangles_shadow[c] = t;
+                let r = run_shadow[c];
+                draw_args(&mut pass, &self.ent_args_buf, r.first, r.draws);
+                draws += r.draws;
+                ent_stats.draws_shadow += r.draws;
+                ent_stats.drawn_shadow[c] = r.drawn;
+                ent_stats.triangles_shadow[c] = r.tris;
                 if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[2 + c]) {
                     pass.set_pipeline(self.p_ent_shadow_cl.get());
                     ml.draw(&mut pass, 2 + c);
@@ -3797,7 +3902,7 @@ impl Renderer {
             self.perf.gpu_mark(&mut enc, "local shadows");
             let first_cnode = (f.shadow_node_first[0] as usize).min(n_snodes);
             let n_cnodes = (f.shadow_node_counts[0] as usize).min(n_snodes - first_cnode);
-            for (face, seen) in &ls_faces {
+            for (i, (face, _)) in ls_faces.iter().enumerate() {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("local light shadow"),
                     color_attachments: &[],
@@ -3820,12 +3925,13 @@ impl Renderer {
                     pass.draw_indexed(0..self.grid_index_count, 0, first_cnode as u32..(first_cnode + n_cnodes) as u32);
                     draws += 1;
                 }
-                if n_ents > 0 && seen.iter().any(|b| *b) {
+                if let Some(r) = run_local.get(i).filter(|r| r.draws > 0) {
                     pass.set_pipeline(&self.p_ent_local_shadow);
                     pass.set_bind_group(2, &self.bg_ent, &[]);
                     pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
                     pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                    draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], seen, 0..n_ents).0;
+                    draw_args(&mut pass, &self.ent_args_buf, r.first, r.draws);
+                    draws += r.draws;
                 }
             }
         }
@@ -3850,16 +3956,9 @@ impl Renderer {
             pass.set_bind_group(3, &self.bg_vegtex, &[]);
             pass.set_vertex_buffer(0, self.veg_vbuf.slice(..));
             pass.set_index_buffer(self.veg_ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            for a in 0..self.lod_ranges.len() {
-                for l in 0..self.lod_ranges[a].len() {
-                    let slot = (4 * MAX_ARCH + a) * 4 + l;
-                    if args_live[slot * 5] == 0 {
-                        continue;
-                    }
-                    pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                    draws += 1;
-                }
-            }
+            let [(first, n0), (_, n1)] = self.veg_draws.runs[4];
+            draw_args(&mut pass, &self.veg_draws_buf, first, n0 + n1);
+            draws += n0 + n1;
         }
         // main pass
         self.perf.gpu_mark(&mut enc, "main begin");
@@ -3904,18 +4003,9 @@ impl Renderer {
                     self.perf.gpu_mark_rp(&mut pass, "veg far");
                 }
                 pass.set_pipeline([&self.p_veg_pre, &self.p_veg_equal, &self.p_veg][stage]);
-                // (the nearest level of every kind first, then the next: roughly front to back, so the depth test
-                // throws out most of what lies behind before its cut-out is read; the picture does not depend on the order)
-                for l in 0..4 {
-                    for a in 0..self.lod_ranges.len() {
-                        let slot = a * 4 + l;
-                        if l >= self.lod_ranges[a].len() || args_live[slot * 5] == 0 || (l < pre) != (stage < 2) {
-                            continue;
-                        }
-                        pass.draw_indexed_indirect(&self.args_buf, slot as u64 * 20);
-                        draws += 1;
-                    }
-                }
+                let (first, n) = self.veg_draws.runs[0][(stage == 2) as usize];
+                draw_args(&mut pass, &self.veg_draws_buf, first, n);
+                draws += n;
             }
             self.perf.gpu_mark_rp(&mut pass, "entities");
             if n_ents > 0 {
@@ -3926,28 +4016,26 @@ impl Renderer {
                 }
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
                 pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-                let (d, n, t) = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], 0..n_solid);
+                draw_args(&mut pass, &self.ent_args_buf, run_main.first, run_main.draws);
                 let mut dc = 0;
                 if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[0]) {
                     pass.set_pipeline(self.p_ent_cl.get());
                     ml.draw(&mut pass, 0);
                     dc += 1;
                 }
-                let (d2, n2, t2) = if n_solid < n_ents {
+                if n_solid < n_ents {
                     pass.set_pipeline(&self.p_ent_fade);
                     pass.set_bind_group(2, &self.bg_ent, &[]);
-                    let r = draw_entity_runs(&mut pass, &f.entities[..n_ents], &ents_seen[0], n_solid..n_ents);
+                    draw_args(&mut pass, &self.ent_args_buf, run_fade.first, run_fade.draws);
                     if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[1]) {
                         pass.set_pipeline(self.p_ent_fade_cl.get());
                         ml.draw(&mut pass, 1);
                         dc += 1;
                     }
-                    r
-                } else {
-                    (0, 0, 0)
-                };
-                draws += d + d2 + dc;
-                (ent_stats.draws, ent_stats.drawn, ent_stats.triangles) = (d + d2 + dc, n + n2, t + t2);
+                }
+                let d = run_main.draws + run_fade.draws + dc;
+                draws += d;
+                (ent_stats.draws, ent_stats.drawn, ent_stats.triangles) = (d, run_main.drawn + run_fade.drawn, run_main.tris + run_fade.tris);
             }
             self.perf.gpu_mark_rp(&mut pass, "terrain");
             if n_nodes > 0 {
@@ -4060,7 +4148,8 @@ impl Renderer {
             }
             pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
             pass.set_index_buffer(self.ent_arena.ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            draws += draw_entity_runs(&mut pass, &f.entities[..n_ents], &glass_seen, 0..n_ents).0;
+            draw_args(&mut pass, &self.ent_args_buf, run_glass.first, run_glass.draws);
+            draws += run_glass.draws;
             if n_parts > 0 {
                 pass.set_bind_group(0, &self.bg_main[1 - self.postfx.parity()], &[]);
                 pass.set_pipeline(&self.p_particle);
@@ -4388,6 +4477,51 @@ mod scare_tests {
     use super::*;
 
     /// The record keeps where the player was near, however old, and drops what is both old and far behind.
+    #[test]
+    fn every_plant_list_is_drawn_once_in_its_pass() {
+        // three kinds: opaque + cut-out levels, cut-out only, and one with a level that has no list
+        let cutout = vec![vec![false, true, true, true], vec![true], vec![false, true]];
+        let mut args = vec![0u32; NUM_SLOTS * 5];
+        let mut live = vec![];
+        for v in 0..NUM_VIEWS {
+            for (a, c) in cutout.iter().enumerate() {
+                for l in 0..c.len() {
+                    if !(v > 0 && a == 2 && l == 1) {
+                        let slot = (v * MAX_ARCH + a) * 4 + l;
+                        args[slot * 5] = 3;
+                        live.push(slot as u32);
+                    }
+                }
+            }
+        }
+        let d = VegDraws::new(&args, &cutout, 2);
+        assert_eq!(d.order.len(), NUM_SLOTS);
+        let mut drawn: Vec<u32> = d.order.iter().copied().filter(|&s| s != u32::MAX).collect();
+        // the camera: near levels first (each level of every kind together), then the others
+        let of = |v: usize, p: usize| d.order[d.runs[v][p].0 as usize..][..d.runs[v][p].1 as usize].to_vec();
+        assert_eq!(of(0, 0), vec![0, 4, 8, 1, 9]);
+        assert_eq!(of(0, 1), vec![2, 3]);
+        // a cascade: opaque, then cut-out
+        let c1 = (MAX_ARCH * 4) as u32;
+        assert_eq!(of(1, 0), vec![c1, c1 + 8]);
+        assert_eq!(of(1, 1), vec![c1 + 4, c1 + 1, c1 + 2, c1 + 3]);
+        drawn.sort();
+        assert_eq!(drawn, live);
+    }
+
+    #[test]
+    fn entity_runs_skip_the_unseen_and_split_by_mesh() {
+        let mesh = |first_index| MeshRange { first_index, index_count: 6, base_vertex: 7, radius: 1.0 };
+        let e = |m| EntityDraw { mesh: mesh(m), gpu: EntGpu::zeroed() };
+        let ents = [e(0), e(0), e(0), e(12), e(12)];
+        let mut runs = EntRuns::default();
+        let a = runs.add(&ents, &[true, false, true, true, true], 0..5);
+        assert_eq!((a.first, a.draws, a.drawn, a.tris), (0, 3, 4, 8));
+        assert_eq!(runs.args, vec![[6, 1, 0, 7, 0], [6, 1, 0, 7, 2], [6, 2, 12, 7, 3]]);
+        let b = runs.add(&ents, &[true; 5], 0..3);
+        assert_eq!((b.first, b.draws, b.drawn), (3, 1, 3));
+    }
+
     #[test]
     fn the_path_keeps_near_places_and_forgets_far_old_ones() {
         let mut path: Vec<(Vec3, f32)> = (0..10).map(|k| (Vec3::new(k as f32 * 10.0, 0.0, 0.0), k as f32)).collect();
