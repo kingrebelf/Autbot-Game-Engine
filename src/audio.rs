@@ -932,7 +932,7 @@ fn vehicle_engines(e: &mut Engine) {
         .filter(|v| v.body == e.frame_body)
         .map(|v| {
             let a = &v.sim.drivetrain.applied;
-            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.throttle as f32, a.gear, v.sim.com)
+            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.load as f32, a.gear, v.sim.com)
         })
         .collect();
     let mut keep = vec![];

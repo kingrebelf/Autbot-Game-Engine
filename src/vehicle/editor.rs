@@ -515,7 +515,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     vec![
         Tool::new("vehicle_tune", "vehicles", "Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redline, rev limiter, inertia, tcs), gearbox (ratios, reverse, final drive, shift points, auto/manual), suspension per axle (spring rate, bump and rebound damping, ride height, anti-roll), tyres (compound, grip, pressures), brakes (torque, front bias, parking, ABS), aero (Cd, frontal area, downforce front/rear), ballast, damage zones, paint, engine sound curves, boat and aircraft profiles, and jbeam vars. Fields merge into the vehicle's current tuning (null clears one); everything applies live except vars, which assemble the vehicle again in place, and paint, which redraws it. See docs/VEHICLE_EDITOR.md.")
             .param(int("id", "Vehicle id (default: the one driven, or the only one)."))
-            .param(obj("engine", "{torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs}"))
+            .param(obj("engine", "{torque_curve: [[rpm, Nm]...], torque_scale, boost_psi, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs}"))
             .param(obj("gearbox", "{ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto|manual}"))
             .param(obj("suspension", "{front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}}"))
             .param(obj("tyres", "{compound: stock|street|sport|slick|offroad|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi}"))

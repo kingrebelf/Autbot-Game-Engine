@@ -29,9 +29,11 @@ pub struct Gauges {
     pub clutch: f64,
     /// steering wheel angle, degrees (+ right)
     pub steering_wheel_deg: f64,
-    /// no fuel model yet: always null
+    /// share of the tank left, 0..1
     pub fuel: Option<f64>,
-    /// no thermal model yet: always null
+    /// turbo or supercharger pressure, psi (null without one)
+    pub boost_psi: Option<f64>,
+    /// coolant and oil, where the engine has thermals
     pub water_temp_c: Option<f64>,
     pub oil_temp_c: Option<f64>,
     pub tells: Vec<&'static str>,
@@ -77,7 +79,28 @@ pub fn gauges(s: &Sim, lights: &LightState, redline: f64, abs_on: bool) -> Gauge
     if s.wheels.iter().any(|w| w.punctured) {
         tells.push("tyre");
     }
-    if s.wheels.iter().any(|w| w.broken_axle) || s.damage.groups.iter().any(|g| g.contains("engine") || g.contains("radiator")) {
+    if s.aids.esc_active {
+        tells.push("esc");
+    }
+    let en = s.drivetrain.engine.as_ref();
+    if let Some(e) = en {
+        let t = &e.thermal;
+        if !e.running {
+            tells.push(if e.damage.seized { "engine_failed" } else { "stalled" });
+        }
+        if t.on && (t.coolant > 112.0 || t.coolant_left < t.coolant_volume * 0.5) {
+            tells.push("temp");
+        }
+        if t.oil_left < t.oil_volume * 0.5 || !e.running {
+            tells.push("oil");
+        }
+        if e.fuel < e.fuel_capacity * 0.1 {
+            tells.push("lowfuel");
+        }
+    }
+    let r1 = |x: f64| (x * 10.0).round() / 10.0;
+    let engine_hurt = en.is_some_and(|e| e.damage.head_gasket_blown || e.damage.piston_rings_damaged || e.damage.knocks > 0.3 || e.turbo.as_ref().is_some_and(|t| t.broken));
+    if engine_hurt || s.wheels.iter().any(|w| w.broken_axle) || s.damage.groups.iter().any(|g| g.contains("engine") || g.contains("radiator")) {
         tells.push("checkengine");
     }
     Gauges {
@@ -89,9 +112,10 @@ pub fn gauges(s: &Sim, lights: &LightState, redline: f64, abs_on: bool) -> Gauge
         brake: (a.brake * 100.0).round() / 100.0,
         clutch: (a.clutch * 100.0).round() / 100.0,
         steering_wheel_deg: (s.steer_now * STEERING_WHEEL_LOCK).round(),
-        fuel: None,
-        water_temp_c: None,
-        oil_temp_c: None,
+        fuel: en.map(|e| (e.fuel / e.fuel_capacity * 1000.0).round() / 1000.0),
+        boost_psi: en.filter(|e| e.turbo.is_some() || e.sc.is_some()).map(|e| r1(e.boost_psi())),
+        water_temp_c: en.filter(|e| e.thermal.on).map(|e| r1(e.thermal.coolant)),
+        oil_temp_c: en.filter(|e| e.thermal.on).map(|e| r1(e.thermal.oil)),
         tells,
     }
 }
@@ -106,6 +130,10 @@ pub fn electric(func: &str, g: &Gauges) -> Option<f64> {
         "throttle" => g.throttle,
         "brake" => g.brake,
         "clutch" => g.clutch,
+        "turboBoost" | "boost" => g.boost_psi?,
+        "fuel" => g.fuel?,
+        "watertemp" => g.water_temp_c?,
+        "oiltemp" => g.oil_temp_c?,
         _ => return None,
     })
 }
@@ -114,7 +142,7 @@ pub fn electric(func: &str, g: &Gauges) -> Option<f64> {
 pub fn animate(vis: &mut Visual, d: &VehicleDef, g: &Gauges) -> usize {
     let mut n = 0;
     for ch in vis.chunks.iter_mut() {
-        let Some(r) = ch.rig.as_mut() else { continue };
+        let Some(r) = ch.rig.as_mut().filter(|r| r.func != "wheel") else { continue };
         let Some(p) = d.props.get(r.prop) else { continue };
         let Some(v) = electric(&r.func, g) else { continue };
         let (lo, hi) = (p.min.min(p.max), p.max.max(p.min));
@@ -133,7 +161,7 @@ pub fn animate(vis: &mut Visual, d: &VehicleDef, g: &Gauges) -> usize {
 
 /// The props the dashboard drives, for `vehicle_info`/`vehicle_state`.
 pub fn rigs(vis: &Visual) -> Value {
-    json!(vis.chunks.iter().filter_map(|c| c.rig.as_ref().map(|r| json!({"mesh": c.name, "func": r.func, "angle_deg": (r.angle.to_degrees() * 10.0).round() / 10.0}))).collect::<Vec<_>>())
+    json!(vis.chunks.iter().filter_map(|c| c.rig.as_ref().filter(|r| r.func != "wheel").map(|r| json!({"mesh": c.name, "func": r.func, "angle_deg": (r.angle.to_degrees() * 10.0).round() / 10.0}))).collect::<Vec<_>>())
 }
 
 #[cfg(test)]

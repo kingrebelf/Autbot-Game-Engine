@@ -13,6 +13,8 @@ pub struct NodeDef {
     pub sliding_friction: f64,
     pub collision: bool,
     pub self_collision: bool,
+    /// hits the ground and fixed things (`staticCollision`); `collision` off means it hits nothing at all
+    pub static_collision: bool,
     pub groups: Vec<String>,
     /// tread node of a generated tyre
     pub tire: bool,
@@ -70,7 +72,60 @@ pub struct BeamDef {
     /// breakGroupType 1: broken when its group breaks, but its own breaking leaves the group whole
     pub break_group_passive: bool,
     pub deform_group: String,
+    /// relative change of length that fires the deform group (`deformationTriggerRatio`)
+    pub deform_ratio: f64,
+    /// `dampCutoffHz` / `beamDampCutoffHz`: damping fades above this frequency (0: none)
+    pub damp_cutoff_hz: f64,
+    /// `beamDampVelocitySplitRebound`, m/s (infinite: use `damp_split`)
+    pub damp_split_rebound: f64,
+    /// `boundZone`: metres over which the bump stop reaches its full stiffness
+    pub bound_zone: f64,
+    /// seconds the precompression takes to build up after spawning
+    pub precompression_time: f64,
+    /// breaking this beam leaves the triangles along it whole (`disableTriangleBreaking`)
+    pub disable_triangle_breaking: bool,
     pub name: String,
+}
+
+impl Default for BeamDef {
+    fn default() -> Self {
+        BeamDef {
+            a: 0,
+            b: 0,
+            kind: BeamKind::Normal,
+            spring: 1.0e6,
+            damp: 100.0,
+            deform: f64::MAX,
+            strength: f64::MAX,
+            precompression: 1.0,
+            precompression_range: 0.0,
+            short_bound: 1.0,
+            long_bound: 1.0,
+            short_range: None,
+            long_range: None,
+            limit_spring: 0.0,
+            limit_damp: 0.0,
+            limit_damp_rebound: 0.0,
+            damp_rebound: 100.0,
+            damp_fast: f64::NAN,
+            damp_rebound_fast: f64::NAN,
+            damp_split: f64::INFINITY,
+            spring_expansion: 1.0e6,
+            damp_expansion: 100.0,
+            deform_limit: f64::INFINITY,
+            deform_limit_expansion: f64::INFINITY,
+            break_group: String::new(),
+            break_group_passive: false,
+            deform_group: String::new(),
+            deform_ratio: 0.02,
+            damp_cutoff_hz: 0.0,
+            damp_split_rebound: f64::INFINITY,
+            bound_zone: 1.0,
+            precompression_time: 0.0,
+            disable_triangle_breaking: false,
+            name: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -112,7 +167,21 @@ pub struct TriangleDef {
     pub collision: bool,
 }
 
-#[derive(Clone, Debug)]
+/// The tyre coefficients of a `pressureWheels` row; None where the mod does not say. (The defaults BeamNG
+/// documents: `stribeckExponent` 1.75, `softnessCoef` 0.6, `treadCoef` 1; the load sensitivity ones have none.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub struct TireCoefs {
+    pub stribeck_vel_mult: Option<f64>,
+    pub stribeck_exponent: Option<f64>,
+    pub tread: Option<f64>,
+    pub softness: Option<f64>,
+    /// friction factor with no load, its fall per newton, and the floor at full load
+    pub no_load: Option<f64>,
+    pub load_slope: Option<f64>,
+    pub full_load: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct WheelDef {
     pub name: String,
     pub node1: usize,
@@ -135,6 +204,11 @@ pub struct WheelDef {
     /// beams whose breaking cuts the drive (half shafts)
     pub axle_beams: Vec<String>,
     pub speedo: bool,
+    pub brake: super::aids::BrakeDef,
+    pub tire: TireCoefs,
+    /// on the front axle half of the wheels; on the car's right
+    pub front: bool,
+    pub right: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +221,9 @@ pub struct FlexDef {
     pub scale: DVec3,
     pub non_flex: Vec<String>,
     pub deform_group: String,
+    /// material names swapped when the deform group fires (cracked glass, a dead lamp, "invis")
+    pub deform_base: String,
+    pub deform_damaged: String,
     pub part: String,
 }
 
@@ -223,6 +300,8 @@ pub struct VehicleDef {
     /// parts the configuration asks for that are not in the mod (and what stands in for them)
     pub missing: Vec<String>,
     pub substitutes: Vec<String>,
+    /// jbeam sections the parts have that this importer does not read, with how many parts have them
+    pub ignored: Vec<(String, usize)>,
     pub warnings: Vec<String>,
     /// the files the vehicle's meshes come from
     pub mesh_files: Vec<String>,
@@ -239,6 +318,17 @@ pub struct VehicleDef {
 }
 
 impl VehicleDef {
+    /// Which wheels are at the front: ahead of the middle of the wheelbase (-y is forward).
+    pub fn sides(&mut self) {
+        let y = |d: &VehicleDef, w: &WheelDef| (d.nodes[w.node1].pos.y + d.nodes[w.node2].pos.y) * 0.5;
+        let ys: Vec<f64> = self.wheels.iter().map(|w| y(self, w)).collect();
+        let (lo, hi) = ys.iter().fold((f64::MAX, f64::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
+        for (w, v) in self.wheels.iter_mut().zip(ys) {
+            w.front = v < (lo + hi) * 0.5;
+            w.right = self.nodes[w.node1].pos.x + self.nodes[w.node2].pos.x < 0.0;
+        }
+    }
+
     pub fn mass(&self) -> f64 {
         self.nodes.iter().map(|n| n.mass).sum()
     }

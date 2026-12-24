@@ -30,6 +30,9 @@ pub struct EngineTune {
     /// multiplies the torque curve (1.2 = 20 % more torque and power)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub torque_scale: Option<f64>,
+    /// the boost the wastegate holds, psi (turbocharged engines)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boost_psi: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_rpm: Option<f64>,
     /// where the rev counter's red zone starts (and the highest automatic upshift)
@@ -758,6 +761,7 @@ pub fn imported(def: &VehicleDef) -> Tuning {
         engine: Some(EngineTune {
             torque_curve: Some(dt.curve().iter().map(|c| [c.0, r2(c.1)]).collect()),
             torque_scale: Some(1.0),
+            boost_psi: dt.boost_limit().map(r2),
             idle_rpm: Some(dt.idle_rpm),
             redline_rpm: Some(dt.max_rpm),
             rev_limiter_rpm: Some(dt.max_rpm),
@@ -882,6 +886,9 @@ impl Live {
         if sim.drivetrain.has_engine() {
             let scale = ee.torque_scale.unwrap_or(1.0);
             let curve: Vec<(f64, f64)> = ee.torque_curve.clone().unwrap_or_default().iter().map(|p| (p[0], p[1] * scale)).collect();
+            if let Some(b) = ee.boost_psi {
+                sim.drivetrain.set_boost_limit(b);
+            }
             let shift_up = t.gearbox.as_ref().and_then(|g| g.shift_up_rpm).or_else(|| t.engine.as_ref().and_then(|e| e.redline_rpm).map(|r| r * 0.97));
             sim.drivetrain.set_engine(curve, ee.idle_rpm.unwrap_or(800.0), ee.rev_limiter_rpm.unwrap_or(6500.0), ee.inertia.unwrap_or(0.15), shift_up);
             if t.engine.is_some() {
@@ -1123,7 +1130,18 @@ pub fn derived(def: &VehicleDef, eff: &Tuning, masses: &[f64]) -> Value {
     let g = eff.gearbox.clone().unwrap_or_default();
     let scale = e.torque_scale.unwrap_or(1.0);
     let limit = e.rev_limiter_rpm.unwrap_or(6500.0);
-    let curve: Vec<(f64, f64)> = e.torque_curve.clone().unwrap_or_default().iter().map(|p| (p[0], p[1] * scale)).filter(|p| p.0 <= limit + 1.0).collect();
+    let mut dt = Drivetrain::new(def);
+    let curve: Vec<(f64, f64)> = e.torque_curve.clone().unwrap_or_default().iter().map(|p| (p[0], p[1] * scale)).collect();
+    // what reaches the clutch: with the boost it settles at, less the engine's own friction
+    let curve: Vec<(f64, f64)> = if dt.has_engine() && !curve.is_empty() {
+        if let Some(b) = e.boost_psi {
+            dt.set_boost_limit(b);
+        }
+        dt.set_engine(curve, e.idle_rpm.unwrap_or(800.0), limit, e.inertia.unwrap_or(0.15), None);
+        (0..=(limit / 100.0) as usize).map(|i| (i as f64 * 100.0, dt.full_torque(i as f64 * 100.0).max(0.0))).collect()
+    } else {
+        curve
+    };
     let (mut tq, mut tq_rpm, mut pw, mut pw_rpm) = (0.0, 0.0, 0.0, 0.0);
     // sample finely between the points
     let tq_at = |rpm: f64| interp(&curve, rpm);
@@ -1150,7 +1168,6 @@ pub fn derived(def: &VehicleDef, eff: &Tuning, masses: &[f64]) -> Value {
     let b = Bounds::of(def);
     let left_share = (0.5 + (com.x - b.center().x) / b.size().x.max(0.5)).clamp(0.0, 1.0);
     // driven wheel radius
-    let dt = Drivetrain::new(def);
     let radius = mean(def.wheels.iter().enumerate().filter(|(i, _)| dt.driven.get(*i).copied().unwrap_or(false)).map(|(_, w)| w.radius)).or_else(|| mean(def.wheels.iter().map(|w| w.radius))).unwrap_or(0.32);
     let fd = g.final_drive.unwrap_or(1.0);
     let ratios = g.ratios.clone().unwrap_or_default();
@@ -1302,7 +1319,7 @@ mod tests {
     }
 
     fn node(id: &str, p: DVec3, wheel: Option<usize>) -> NodeDef {
-        NodeDef { id: id.into(), pos: p, mass: 10.0, friction: 1.0, sliding_friction: 0.8, collision: true, self_collision: false, groups: vec![], tire: false, wheel }
+        NodeDef { id: id.into(), pos: p, mass: 10.0, friction: 1.0, sliding_friction: 0.8, collision: true, self_collision: false, static_collision: true, groups: vec![], tire: false, wheel }
     }
 
     #[test]
@@ -1341,12 +1358,7 @@ mod tests {
     }
 
     pub(crate) fn beam(a: usize, b: usize) -> BeamDef {
-        BeamDef {
-            a, b, kind: BeamKind::Normal, spring: 1e6, damp: 100.0, deform: 1e5, strength: 2e5, precompression: 1.0, precompression_range: 0.0,
-            short_bound: 1.0, long_bound: 1.0, short_range: None, long_range: None, limit_spring: 0.0, limit_damp: 0.0, limit_damp_rebound: 0.0,
-            damp_rebound: 100.0, damp_fast: f64::NAN, damp_rebound_fast: f64::NAN, damp_split: f64::INFINITY, spring_expansion: 1e6, damp_expansion: 100.0,
-            deform_limit: f64::INFINITY, deform_limit_expansion: f64::INFINITY, break_group: String::new(), break_group_passive: false, deform_group: String::new(), name: String::new(),
-        }
+        BeamDef { a, b, deform: 1e5, strength: 2e5, ..Default::default() }
     }
 
     #[test]

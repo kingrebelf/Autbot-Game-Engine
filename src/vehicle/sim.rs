@@ -31,6 +31,18 @@ pub struct PhysicsCfg {
     /// multiplies tyre and ground friction
     pub grip: f64,
     pub abs: bool,
+    /// stability control: brakes single wheels to hold the yaw rate the steering asks for
+    pub esc: bool,
+    /// ABS only on the wheels the mod gives it (`enableABS`); false: `abs` counts for every wheel
+    pub mod_aids: bool,
+    /// brakes heat up and fade where the mod gives them thermals
+    pub brake_fade: bool,
+    /// the engine, turbo, radiator and shafts can be damaged (over-revving, over-torque, overheating, crashes)
+    pub engine_damage: bool,
+    /// a dragged-down engine stalls (it restarts by itself while the gearbox shifts by itself)
+    pub engine_stall: bool,
+    /// fuel is burnt and can run out
+    pub fuel_use: bool,
     /// traction control: cuts the engine while the driven wheels spin
     pub tcs: bool,
     /// automatic gear changes; false: the driver (or an agent) shifts
@@ -65,6 +77,12 @@ impl PhysicsCfg {
             breaking: true,
             grip: 1.0,
             abs: true,
+            esc: false,
+            mod_aids: false,
+            brake_fade: true,
+            engine_damage: true,
+            engine_stall: true,
+            fuel_use: false,
             tcs: false,
             auto_gearbox: true,
             steering_assist: true,
@@ -75,8 +93,8 @@ impl PhysicsCfg {
         };
         Some(match name {
             "softbody" => base,
-            "durable" => PhysicsCfg { damage: false, breaking: false, ..base },
-            "arcade" => PhysicsCfg { damage: false, breaking: false, grip: 1.35, tcs: true, ..base },
+            "durable" => PhysicsCfg { damage: false, breaking: false, engine_damage: false, ..base },
+            "arcade" => PhysicsCfg { damage: false, breaking: false, grip: 1.35, tcs: true, esc: true, brake_fade: false, engine_damage: false, engine_stall: false, ..base },
             "off" => PhysicsCfg { damage: false, breaking: false, ..base },
             _ => return None,
         })
@@ -159,6 +177,10 @@ pub struct Wheel {
     pub load: f64,
     pub abs_cut: f64,
     pub broken_axle: bool,
+    /// the powertrain can drive it
+    pub driven: bool,
+    /// brake pressure, heat and the aids' state (aids.rs)
+    pub aid: super::aids::WheelAid,
     axle_beams: Vec<u32>,
 }
 
@@ -300,6 +322,10 @@ pub struct Sim {
     /// steady forces (N) added to each node every step until changed: aero, boat and aircraft profiles
     /// from the vehicle's tuning (tuning.rs); empty for none
     pub extra_force: Vec<DVec3>,
+    pub aids: super::aids::Aids,
+    pub deform: super::deform::Deform,
+    /// triangle drag and lift as built (a torn triangle loses them)
+    aero0: Vec<(f64, f64)>,
 }
 
 fn len_or(v: DVec3) -> (f64, DVec3) {
@@ -451,8 +477,13 @@ impl Sim {
             let fwd_dir = to_site(DVec3::new(0.0, -1.0, 0.0), yaw, DVec3::ZERO);
             let sgn = if a.cross(DVec3::Y).dot(fwd_dir) >= 0.0 { 1.0 } else { -1.0 };
             let axle_beams = d.beams.iter().enumerate().filter(|(_, b)| !b.name.is_empty() && w.axle_beams.contains(&b.name)).map(|(i, _)| i as u32).collect();
-            wheels.push(Wheel { def: w.clone(), fwd: sgn, omega: 0.0, drive: 0.0, brake: 0.0, punctured: false, contacts: 0, slip: 0.0, load: 0.0, abs_cut: 0.0, broken_axle: false, axle_beams });
+            wheels.push(Wheel { def: w.clone(), fwd: sgn, omega: 0.0, drive: 0.0, brake: 0.0, punctured: false, contacts: 0, slip: 0.0, load: 0.0, abs_cut: 0.0, broken_axle: false, driven: false, aid: Default::default(), axle_beams });
         }
+        let drivetrain = Drivetrain::new(d);
+        for (w, on) in wheels.iter_mut().zip(&drivetrain.driven) {
+            w.driven = *on;
+        }
+        let aids = super::aids::Aids::new(d);
         let refn = [d.ref_nodes[0].unwrap_or(0), d.ref_nodes[1].unwrap_or(0), d.ref_nodes[2].unwrap_or(0), d.ref_nodes[3].unwrap_or(0)];
         let torsion = d
             .torsion
@@ -474,7 +505,7 @@ impl Sim {
             inv_m,
             fric: d.nodes.iter().map(|nd| nd.friction).collect(),
             sfric: d.nodes.iter().map(|nd| nd.sliding_friction).collect(),
-            collide: d.nodes.iter().map(|nd| nd.collision).collect(),
+            collide: d.nodes.iter().map(|nd| nd.collision && nd.static_collision).collect(),
             beams,
             groups,
             group_broken: vec![false; ng],
@@ -484,7 +515,10 @@ impl Sim {
             aero: d.triangles.clone(),
             wheels,
             dt_rest: 0.0,
-            drivetrain: Drivetrain::new(d),
+            drivetrain,
+            aids,
+            deform: super::deform::Deform::new(d),
+            aero0: d.triangles.iter().map(|t| (t.drag, t.lift)).collect(),
             controls: Controls::default(),
             steer_now: 0.0,
             ground: Ground::empty(),
@@ -574,12 +608,42 @@ impl Sim {
         let speed = self.speed();
         self.drivetrain.frame(&self.controls, speed, cfg, &self.wheels, dt);
         self.steering(dt, cfg, speed);
-        // ABS: ease a wheel's brake while it locks up
-        let brake = self.drivetrain.applied.brake;
-        for w in self.wheels.iter_mut() {
-            let locking = cfg.abs && brake > 0.1 && speed.abs() > 3.0 && w.contacts > 0 && (w.omega * w.def.radius).abs() < speed.abs() * 0.82;
-            w.abs_cut = if locking { (w.abs_cut + dt * 25.0).min(0.85) } else { (w.abs_cut - dt * 12.0).max(0.0) };
+        // what bent or broke since the last frame reaches the machinery (deform.rs)
+        self.deform.scan(&self.beams, self.damage.broken, &mut self.drivetrain, &mut self.aero, &mut self.news, cfg.engine_damage);
+    }
+
+    /// The brake and stability controllers, at their own rate (aids.rs). Speeds come from the reference nodes
+    /// and the axles, so it costs next to nothing.
+    fn aids_step(&mut self, h: f64, cfg: &PhysicsCfg) {
+        let m = self.motion();
+        let (fwd, x, v) = (self.axes().0, &self.x, &self.v);
+        let hub = |w: &Wheel| {
+            let (a, b) = (w.def.node1, w.def.node2);
+            let ax = x[b] - x[a];
+            let mut dir = ax.cross(DVec3::Y).normalize_or(fwd);
+            if dir.dot(fwd) < 0.0 {
+                dir = -dir;
+            }
+            (v[a] + v[b]).dot(dir) * 0.5
+        };
+        let mu = cfg.ground_friction * cfg.grip;
+        if let Some(cut) = self.aids.step(h, &mut self.wheels, &self.drivetrain.applied, self.steer_now, cfg, m, hub, mu) {
+            self.drivetrain.cut = cut;
         }
+    }
+
+    /// Speed forward and to the left, and yaw rate (positive turning right), from the reference nodes.
+    pub fn motion(&self) -> super::aids::Motion {
+        let (f, up, left) = self.axes();
+        let [r, b, l, _] = self.refn;
+        let v = self.v[r];
+        let back = self.x[b] - self.x[r];
+        // a turn to the right swings the back node to the left
+        let yb = (self.v[b] - v).dot(left) / back.length().max(0.05);
+        let side = self.x[l] - self.x[r];
+        let ys = (self.v[l] - v).dot(f) / side.length().max(0.05);
+        let _ = up;
+        super::aids::Motion { speed: self.com_v.dot(f), side: self.com_v.dot(left), yaw_rate: if back.length() > side.length() { yb } else { ys } }
     }
 
     fn steering(&mut self, dt: f64, cfg: &PhysicsCfg, speed: f64) {
@@ -625,6 +689,7 @@ impl Sim {
         if cfg.aero > 0.0 {
             self.aero_step(cfg.aero);
         }
+        self.aids_step(h, cfg);
         self.wheels_step(h, cfg);
         // contact forces from where things are now (spring-damper ground, Coulomb friction)
         self.contacts(h, cfg);
@@ -938,10 +1003,7 @@ impl Sim {
             w.drive = if w.broken_axle { 0.0 } else { drive_torques.get(wi).copied().unwrap_or(0.0) };
             // brakes: torque against the spin, eased in near standstill so it does not chatter
             let ctl = &self.drivetrain.applied;
-            let mut bt = w.def.brake_torque * ctl.brake * (1.0 - w.abs_cut) + w.def.parking_torque * ctl.handbrake;
-            if bt <= 0.0 && w.def.parking_torque <= 0.0 && ctl.handbrake > 0.0 && w.def.brake_torque > 0.0 && wi >= 2 {
-                bt = w.def.brake_torque * ctl.handbrake * 0.6;
-            }
+            let bt = super::aids::brake_torque(&w.def, &w.aid, w.abs_cut, ctl.handbrake, wi >= 2, cfg.brake_fade);
             w.brake = bt;
             // the torque that would stop the hub this step, no more than the brake can give: stable at any
             // brake strength and still holds a parked car on a slope
@@ -1126,7 +1188,13 @@ impl Sim {
         for w in self.wheels.iter_mut() {
             w.punctured = false;
             w.broken_axle = false;
+            w.aid = Default::default();
         }
+        for (t, k) in self.aero.iter_mut().zip(&self.aero0) {
+            (t.drag, t.lift) = *k;
+        }
+        self.drivetrain.repair();
+        self.deform.reset();
         self.damage = Damage::default();
         self.update_com();
     }

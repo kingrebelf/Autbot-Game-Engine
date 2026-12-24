@@ -4,6 +4,9 @@
 //! - `jbeam`: the relaxed JSON BeamNG uses, and its `$variables` and expressions
 //! - `assemble`: parts, slots and a `.pc` configuration into a `VehicleDef`
 //! - `wheels`: hubs and air-filled tyres from `pressureWheels`
+//! - `drivetrain` (pedals, gears, clutch), `engine` (torque, boost, heat, fuel, damage), `driveline` (shafts and
+//!   differentials as a flat plan), `aids` (brakes, ABS, ESC, traction control), `deform` (what breaks when a
+//!   deform group fires)
 //! - `repair`: stand-ins for stock parts a mod relies on but does not ship
 //! - `tuning`: the editable overlay (engine, gearbox, suspension, tyres, brakes, aero, ballast, damage
 //!   zones, paint, sound, boat and aircraft profiles) and how it is applied to a running vehicle
@@ -14,14 +17,18 @@
 //!   vehicles together; `collide`: vehicle-to-vehicle collisions; `procedural`: built-in traffic cars;
 //!   `fleet`: the levels' tools and the Rust API a traffic AI drives; `decks`: the drawn road surfaces cars drive on
 
+pub mod aids;
 pub mod assemble;
 pub mod collide;
 pub mod dae;
 pub mod dash;
 pub mod decks;
 pub mod def;
+pub mod deform;
+pub mod driveline;
 pub mod drivetrain;
 pub mod editor;
+pub mod engine;
 pub mod fleet;
 pub mod flex;
 pub mod jbeam;
@@ -31,11 +38,14 @@ pub mod materials;
 pub mod procedural;
 pub mod profiles;
 pub mod repair;
+pub mod rig;
 pub mod seats;
 pub mod sim;
 pub mod sound;
 #[cfg(test)]
 mod testcar;
+#[cfg(test)]
+mod sweep;
 pub mod tuning;
 pub mod vfs;
 pub mod wheels;

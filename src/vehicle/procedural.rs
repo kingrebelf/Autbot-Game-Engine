@@ -46,40 +46,11 @@ pub fn spec(kind: &str) -> Option<Spec> {
 }
 
 fn node(id: String, pos: DVec3, mass: f64) -> NodeDef {
-    NodeDef { id, pos, mass, friction: 0.5, sliding_friction: 0.4, collision: true, self_collision: false, groups: vec!["body".into()], tire: false, wheel: None }
+    NodeDef { id, pos, mass, friction: 0.5, sliding_friction: 0.4, collision: true, self_collision: false, static_collision: true, groups: vec!["body".into()], tire: false, wheel: None }
 }
 
 fn beam(a: usize, b: usize, k: f64, c: f64, deform: f64, strength: f64) -> BeamDef {
-    BeamDef {
-        a,
-        b,
-        kind: BeamKind::Normal,
-        spring: k,
-        damp: c,
-        deform,
-        strength,
-        precompression: 1.0,
-        precompression_range: 0.0,
-        short_bound: 1.0,
-        long_bound: 1.0,
-        short_range: None,
-        long_range: None,
-        limit_spring: 0.0,
-        limit_damp: 0.0,
-        limit_damp_rebound: 0.0,
-        damp_rebound: c,
-        damp_fast: f64::NAN,
-        damp_rebound_fast: f64::NAN,
-        damp_split: f64::INFINITY,
-        spring_expansion: k,
-        damp_expansion: c,
-        deform_limit: f64::INFINITY,
-        deform_limit_expansion: f64::INFINITY,
-        break_group: String::new(),
-        break_group_passive: false,
-        deform_group: String::new(),
-        name: String::new(),
-    }
+    BeamDef { a, b, spring: k, damp: c, deform, strength, damp_rebound: c, spring_expansion: k, damp_expansion: c, ..Default::default() }
 }
 
 /// A procedural car of a kind (`sedan`, `hatch`, `van`), in BeamNG's vehicle frame (+X left, +Y back, +Z up,
@@ -185,24 +156,18 @@ pub fn def(kind: &str) -> Option<VehicleDef> {
             name: name.into(),
             node1: inner,
             node2: outer,
-            arm: None,
-            torque_arm: None,
-            torque_coupling: None,
             dir: 1.0,
             radius: s.wheel_r,
             width: 0.2,
             hub_radius: s.wheel_r * 0.6,
-            hub_nodes: vec![],
-            tire_nodes: vec![],
             brake_torque: if rear { 1400.0 } else { 2200.0 } * s.mass / 1300.0,
             parking_torque: if rear { 1500.0 } else { 0.0 },
             pressure_psi: 30.0,
-            has_tire: false,
-            pressure_tris: vec![],
-            axle_beams: vec![],
             speedo: true,
+            ..Default::default()
         });
     }
+    d.sides();
     let t = s.torque;
     let dev = |kind: &str, name: &str, input: &str, idx: i64, data: serde_json::Value| DeviceDef { kind: kind.into(), name: name.into(), input: input.into(), input_index: idx, data };
     d.devices = vec![
@@ -298,22 +263,26 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         push(&mut vis, "lamps".into(), verts, binds, idx);
     }
     // wheels: a short cylinder round each axle, bound to its axle nodes and the body
-    for w in &d.wheels {
+    for (wi, w) in d.wheels.iter().enumerate() {
         let (a, b) = (rest[w.node1], rest[w.node2]);
         let axis = (b - a).normalize_or(DVec3::X);
         let c = b - axis * (w.width * 0.5);
         let u = DVec3::Z;
         let v = axis.cross(u);
-        let mut cand: Vec<u32> = vec![w.node1 as u32, w.node2 as u32];
-        let mut near: Vec<(f64, u32)> = body.iter().map(|&i| ((rest[i as usize] - c).length(), i)).collect();
-        near.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
-        cand.extend(near.iter().take(4).map(|x| x.1));
+        // one frame for the whole wheel (its axle and the body node above it), so it can be turned and steered
+        let above = body.iter().copied().max_by(|&i, &j| {
+            let q = |i: u32| { let d = rest[i as usize] - a; d.cross(axis).length() / (1.0 + d.length()) };
+            q(i).total_cmp(&q(j))
+        }).unwrap_or(0);
+        let nodes = [w.node1 as u32, w.node2 as u32, above];
+        let m = flex::frame(rest[w.node1], rest[w.node2], rest[above as usize]);
+        let inv = m.inverse();
         let (mut verts, mut binds, mut idx) = (vec![], vec![], vec![]);
-        let segs = 16;
+        let segs = 20;
         let dark = [0.03, 0.03, 0.032, 1.0];
         let rim = [0.35, 0.35, 0.36, 1.0];
         let add = |p: DVec3, n: DVec3, col: [f32; 4], verts: &mut Vec<Vertex>, binds: &mut Vec<flex::Bind>| -> Option<u32> {
-            let bd = flex::bind(&rest, &cand, p, n)?;
+            let bd = flex::Bind { n: nodes, c: (inv * (p - a)).as_vec3().to_array(), nc: (inv * n).as_vec3().to_array() };
             verts.push(vert(p, n, col, M_VEH, 0.85));
             binds.push(bd);
             Some(verts.len() as u32 - 1)
@@ -330,9 +299,13 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
                 add(c + hw + r1 * w.radius, r1, dark, &mut verts, &mut binds),
                 add(c - hw + r1 * w.radius, r1, dark, &mut verts, &mut binds),
             ];
-            // outer face fan
-            let f: Vec<Option<u32>> = vec![add(c + hw, axis, rim, &mut verts, &mut binds), add(c + hw + r0 * w.radius, axis, rim, &mut verts, &mut binds), add(c + hw + r1 * w.radius, axis, rim, &mut verts, &mut binds)];
-            if q.iter().chain(f.iter()).any(|x| x.is_none()) {
+            // outer face fan: five spokes, so that one sees it turn
+            let rim = if s % 4 < 2 { rim } else { [0.05, 0.05, 0.055, 1.0] };
+            let rr = w.radius * 0.68;
+            let f: Vec<Option<u32>> = vec![add(c + hw, axis, rim, &mut verts, &mut binds), add(c + hw + r0 * rr, axis, rim, &mut verts, &mut binds), add(c + hw + r1 * rr, axis, rim, &mut verts, &mut binds)];
+            // and the sidewall round it
+            let sw: Vec<Option<u32>> = [(r0, rr), (r0, w.radius), (r1, w.radius), (r1, rr)].iter().map(|(r, k)| add(c + hw + *r * *k, axis, dark, &mut verts, &mut binds)).collect();
+            if q.iter().chain(f.iter()).chain(sw.iter()).any(|x| x.is_none()) {
                 ok = false;
                 break;
             }
@@ -340,6 +313,8 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
             let f: Vec<u32> = f.into_iter().flatten().collect();
             idx.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
             idx.extend_from_slice(&[f[0], f[1], f[2]]);
+            let sw: Vec<u32> = sw.into_iter().flatten().collect();
+            idx.extend_from_slice(&[sw[0], sw[1], sw[2], sw[0], sw[2], sw[3]]);
         }
         if ok {
             // wind every triangle to face away from the wheel centre
@@ -352,6 +327,9 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
                 }
             }
             push(&mut vis, format!("wheel {}", w.name), verts, binds, idx);
+            if let Some(ch) = vis.chunks.last_mut() {
+                ch.rig = Some(flex::Rig::wheel(wi, c.as_vec3(), axis.as_vec3(), m.as_mat3(), a.as_vec3()));
+            }
         }
     }
     vis
@@ -407,7 +385,7 @@ fn push(vis: &mut Visual, name: String, verts: Vec<Vertex>, binds: Vec<flex::Bin
     nodes.sort_unstable();
     nodes.dedup();
     let last = vec![glam::Vec3::splat(f32::MAX); nodes.len()];
-    vis.chunks.push(flex::Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None });
+    vis.chunks.push(flex::Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None, damage: vec![] });
 }
 
 #[cfg(test)]
