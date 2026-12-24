@@ -68,7 +68,7 @@ pub struct Manager {
     cam_placed: bool,
     last_player: Option<DVec3>,
     /// ground heights for the far cars, every 2 m, filled as they are needed (key: what the ground was built from)
-    far_heights: HashMap<(i32, i32), f32>,
+    far_heights: HashMap<(i32, i32, i32), f32>,
     far_key: usize,
     pub far_ms: f32,
 }
@@ -297,7 +297,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             }
             let physical = v.lv.level.physical();
             let tipped = physical && v.sim.axes().1.y < 0.7;
-            let height = pos.y - ground(pos.x, pos.z) - v.lv.shape.com_height;
+            let height = pos.y - crate::vehicle::decks::from_height(pos.y, || ground(pos.x, pos.z)) - v.lv.shape.com_height;
             let off_ground = physical && !(-0.6..1.5).contains(&height);
             let off_path = driving
                 && v.lv.path.as_ref().is_some_and(|p| {
@@ -505,7 +505,7 @@ fn player_on_foot(e: &Engine, m: &mut Manager) -> bool {
     if e.vehicles.driving.is_some() || e.player.mode != crate::player::Mode::Walk {
         return false;
     }
-    let feet = me.y - crate::vehicle::world::site_ground(e, e.frame_body)(me.x, me.z);
+    let feet = me.y - crate::vehicle::decks::from_height(me.y, || crate::vehicle::world::site_ground(e, e.frame_body)(me.x, me.z));
     let near_ground = feet < 1.0;
     if near_ground && (e.input.forward != 0.0 || e.input.right != 0.0) {
         m.cam_placed = false;
@@ -768,8 +768,11 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         }] else {
             continue;
         };
-        let cell = ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32);
-        let y = *m.far_heights.entry(cell).or_insert_with(|| ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32);
+        // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
+        let cell = ((p.x / FAR_CELL).round() as i32, (p.y / FAR_CELL).round() as i32, (c.y / 4.0).round() as i32);
+        let y = *m.far_heights.entry(cell).or_insert_with(|| {
+            crate::vehicle::decks::from_height(c.y as f64 + 1.0, || ground(cell.0 as f64 * FAR_CELL as f64, cell.1 as f64 * FAR_CELL as f64) as f32)
+        });
         let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
         let wp = site.to_body(pos);
         let rel = b2r * wp + center;

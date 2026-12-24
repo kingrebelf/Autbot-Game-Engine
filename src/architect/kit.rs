@@ -46,6 +46,10 @@ pub const M_CURB: u32 = 55; // granite / concrete kerb
 pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
 pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
+/// A paved highway (highways/draw.rs). Colour: r = distance to the edge of the paving / 16 m, g = wear, b = lane paint;
+/// alpha = edge paint. Layer: lanes (4 bits), lane width in steps of 0.15 m from 2.7 m (3), concrete, yellow centre,
+/// centre style (2 bits: none, dashed, no overtaking), left-hand traffic.
+pub const M_HIGHWAY: u32 = 66;
 
 /// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
 pub const M_GLOW: u32 = 65;
@@ -53,7 +57,7 @@ pub const M_GLOW: u32 = 65;
 /// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.
 pub fn is_decal(m: u32) -> bool {
-    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_CURB | M_GRASS | M_CROP | crate::roadnet::draw::M_MARK)
+    matches!(m, M_ASPHALT | M_COBBLE | M_DIRT | M_PAVING | M_CURB | M_GRASS | M_CROP | M_HIGHWAY | crate::roadnet::draw::M_MARK)
 }
 
 // ------------------------------------------------------------------ mesh builder
@@ -278,11 +282,11 @@ pub struct KitSpec {
     /// the name over the door ("" = none, or a made-up scrawl on a shop) and the year its letters belong to
     #[serde(skip_serializing_if = "String::is_empty")]
     pub sign: String,
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(skip_serializing_if = "no_year")]
     pub year: i32,
 }
 
-fn is_zero(v: &i32) -> bool {
+fn no_year(v: &i32) -> bool {
     *v == 0
 }
 
@@ -893,6 +897,16 @@ pub struct BridgeSpec {
     /// local height of the ground (or river bed) under each station
     pub ground: Vec<f32>,
     pub seed: u64,
+    /// longest span wanted, m (0 = about 14 for concrete, 11 for stone); long spans get a deeper deck
+    #[serde(skip_serializing_if = "is_zero")]
+    pub span: f32,
+    /// stretches along the bridge, m, where no pier may stand (a road or a rail track passes there)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<[f32; 2]>,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 fn wid_of(l: Vec3, r: Vec3) -> f32 {
@@ -904,7 +918,7 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
     let stone = s.kind == "stone";
     let body = if stone { Mat::new(M_STONE, [0.58, 0.55, 0.5]) } else { Mat::new(M_CONCRETE, [0.6, 0.6, 0.58]) };
     let cope = if stone { Mat::new(M_STONE, [0.66, 0.63, 0.58]).layer(2) } else { Mat::new(M_CONCRETE, [0.68, 0.68, 0.66]) };
-    let (depth, ph, pw) = if stone { (0.9f32, 0.95f32, 0.4f32) } else { (0.8, 1.05, 0.3) };
+    let (depth, ph, pw) = if stone { (0.9f32, 0.95f32, 0.4f32) } else { ((s.span / 20.0).clamp(0.8, 2.2), 1.05, 0.3) };
     let n = s.edges.len();
     if n < 2 {
         return k.m;
@@ -919,12 +933,16 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
     }
     let total = dist[n - 1];
     // supports: the two abutments and piers about every 14 m (stone arches: 9-13 m) where the deck is clear
-    let target = if stone { (11.0 + (s.seed % 3) as f32).min(total) } else { 14.0 };
+    let target = if stone { (11.0 + (s.seed % 3) as f32).min(total) } else if s.span > 0.0 { s.span } else { 14.0 };
     let mut sup = vec![0usize];
+    let barred = |d: f32| s.keep.iter().any(|k| d > k[0] && d < k[1]);
     for i in 1..n - 1 {
         let (l, r) = pts(i);
         let clear = (l.y + r.y) * 0.5 - depth - ground(i);
-        if dist[i] - dist[*sup.last().unwrap()] >= target && total - dist[i] >= target * 0.6 && clear > 1.2 {
+        let since = dist[i] - dist[*sup.last().unwrap()];
+        // the last place before a stretch that has to stay open takes a pier early
+        let before = since >= target * 0.35 && i + 2 < n && barred(dist[i + 1]) && !s.keep.is_empty();
+        if (since >= target || before) && total - dist[i] >= target * 0.6 && clear > 1.2 && !barred(dist[i]) {
             sup.push(i);
         }
     }
@@ -1012,7 +1030,7 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
         }
         let (l, r) = pts(i);
         let c = (l + r) * 0.5;
-        let spring = c.y - depth - rise_of[si - 1].min(rise_of[si]);
+        let spring = l.y.min(r.y) - depth - rise_of[si - 1].min(rise_of[si]);
         let across = Vec3::new(r.x - l.x, 0.0, r.z - l.z);
         let wid = across.length();
         let ax = across / wid.max(1e-3);
@@ -1023,7 +1041,7 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
             continue;
         }
         let th = if stone { 1.8 } else { 1.2 };
-        k.obox(Vec3::new(c.x, (top + bot) * 0.5, c.z), [ax, Vec3::Y, along], Vec3::new(wid * 0.5 - if stone { 0.0 } else { 0.8 }, (top - bot) * 0.5, th * 0.5), &body);
+        k.obox(Vec3::new(c.x, (top + bot) * 0.5, c.z), [ax, Vec3::Y, along], Vec3::new(wid * 0.5 - if stone { 0.0 } else { 0.8f32.min(wid * 0.2) }, (top - bot) * 0.5, th * 0.5), &body);
         if stone {
             // pointed cutwaters up- and downstream, up to a little below the springing
             let ct = (top - 0.6).max(bot + 0.5);
@@ -1052,13 +1070,13 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
         let ax = across / wid.max(1e-3);
         let g = ground(end);
         let len = 5.0f32;
-        let top = c.y - 0.06;
+        let top = l.y.min(r.y) - 0.06;
         let bot = g - 2.0;
         if top - bot > 0.4 {
             k.obox(c + back * (len * 0.5 - 0.3) + Vec3::Y * ((top + bot) * 0.5 - c.y), [ax, Vec3::Y, back], Vec3::new(wid * 0.5, (top - bot) * 0.5, len * 0.5), &body);
         }
         for sd in [-1.0f32, 1.0] {
-            let e = c + ax * sd * (wid * 0.5 - pw * 0.5);
+            let e = c + ax * sd * (wid * 0.5 - pw * 0.5) + Vec3::Y * (if sd < 0.0 { l.y } else { r.y } - c.y);
             // parapet over the abutment
             k.obox(e + back * (len * 0.5 - 0.3) + Vec3::Y * (ph * 0.5), [ax, Vec3::Y, back], Vec3::new(pw * 0.5, ph * 0.5, len * 0.5), &body);
             k.obox(e + back * (len * 0.5 - 0.3) + Vec3::Y * (ph + 0.04), [ax, Vec3::Y, back], Vec3::new(pw * 0.5 + 0.05, 0.04, len * 0.5), &cope);
@@ -1071,7 +1089,7 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
                 let f0 = i as f32 / steps as f32;
                 let f1 = (i + 1) as f32 / steps as f32;
                 let p = start + dir * (wl * (f0 + f1) * 0.5);
-                let wtop = c.y + ph - (c.y + ph - (g + 0.4)) * f1;
+                let wtop = e.y + ph - (e.y + ph - (g + 0.4)) * f1;
                 let wbot = g - 1.5;
                 if wtop - wbot < 0.2 {
                     break;
@@ -1127,6 +1145,14 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     if let Some(i) = k.get("i") {
         // interiors and furniture (interior.rs)
         return super::interior::from_recipe(i);
+    }
+    if let Some(h) = k.get("h") {
+        // a stretch of highway
+        return serde_json::from_value(h.clone()).ok().map(|s| super::highways::draw::mesh(&s));
+    }
+    if let Some(h) = k.get("hp") {
+        // what stands beside one: rails, posts, signs
+        return serde_json::from_value(h.clone()).ok().map(|s| super::highways::pieces::unit(&s));
     }
     if let Some(r) = k.get("r") {
         let region = k.get("region").and_then(|v| v.as_str()).unwrap_or("");
@@ -1200,7 +1226,7 @@ mod bridge_tests {
     #[test]
     fn bridge_faces_point_out() {
         let edges: Vec<[[f32; 3]; 2]> = (0..6).map(|i| [[i as f32 * 3.0, 5.0, -3.0], [i as f32 * 3.0, 5.0, 3.0]]).collect();
-        let s = BridgeSpec { kind: "stone".into(), edges, ground: vec![0.0; 6], seed: 1 };
+        let s = BridgeSpec { kind: "stone".into(), edges, ground: vec![0.0; 6], seed: 1, ..Default::default() };
         let m = bridge(&s);
         // side faces of the deck and parapets face away from the road
         let (mut neg, mut pos) = (0, 0);

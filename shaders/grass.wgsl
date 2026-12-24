@@ -181,13 +181,18 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         // bare ground comes in patches (the same field terrain.wgsl bares the turf with), snow and rock carry none
         let pn = fbm3(wp, 3, 6u, 2u, 23u) * 0.275 + fbm3(wp, 5, 5u, 2u, 22u) * 0.225 + 0.5;
         let tb = bs.a.w * 1.4 - 0.2;
-        amount *= (1.0 - smoothstep(tb - 0.2, tb + 0.2, pn)) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
+        // Dry grassland has no clean bare patches: tussocks stand a stride apart in the open soil, where the plants of
+        // the turf (clump_of) have their middles; further off, where a card is a whole plant, one card in three.
+        let dry_turf = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.06, 0.30, bs.a.w) * (1.0 - smoothstep(0.3, 0.7, bs.b.w));
+        var tussock = 0.34 * dry_turf;
+        if (mul == 1 && dry_turf > 0.0) { tussock = 0.85 * dry_turf * (1.0 - smoothstep(0.8, 1.3, distance(clump_of(ci, jitter).at, vec2f(ci) + jitter))); }
+        amount *= max(1.0 - smoothstep(tb - 0.2, tb + 0.2, pn), tussock) * (1.0 - smoothstep(0.3, 0.7, bs.d.z)) * (1.0 - smoothstep(0.4, 0.8, bs.e.y));
         // open water of the pools carries no grass (reeds stand in the shallow rim), and where heather
         // or sage covers the ground the grass is thin (the same fields terrain.wgsl paints them with)
         if (bs.e.z > 0.0) { amount *= 1.0 - smoothstep(0.83 - 0.5 * bs.e.z, 0.88 - 0.5 * bs.e.z, pn) * (1.0 - smoothstep(0.02, 0.07, slope)); }
         if (bs.f.w > 0.0) {
             let st = 0.5 + (0.5 - bs.f.w) * 0.6;
-            amount *= 1.0 - 0.75 * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
+            amount *= 1.0 - mix(0.75, 0.35, dry_turf) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
         }
     }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)

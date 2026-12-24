@@ -1,23 +1,21 @@
 //! The character generator: profile in, rigged and skinned human out. Pure (no engine types), so it can be
 //! tested and timed on its own.
 //!
-//! Steps: resolve the profile (profile.rs) -> joints and distance-field parts (body.rs) -> a closed surface
-//! (mesher.rs) -> skin weights (rig.rs) -> eyes, teeth, lashes, brows, blend shapes (face.rs) -> skin colour
-//! (tone.rs) -> hair and clothes (dress.rs) -> clips (clips.rs). glb.rs writes the result as a glTF binary.
+//! Steps: resolve the profile (profile.rs) -> shape MakeHuman's CC0 base mesh and place the skeleton (body.rs, data
+//! from pack.rs) -> skin weights (rig.rs) -> clothes, hair, beard, eyes and teeth fitted to that body (wear.rs) ->
+//! blend shapes (face.rs) -> level of detail (here). glb.rs writes the result as a glTF binary; the clips are the
+//! engine's (clips.rs).
 
-pub mod bake;
 pub mod body;
 pub mod clips;
-pub mod dress;
 pub mod face;
 pub mod glb;
-pub mod hair;
-pub mod mesher;
+pub mod pack;
 pub mod profile;
 pub mod rig;
+/// Distance shapes: people no longer use them, the large animals (beasts.rs) are modelled from them.
 pub mod sdf;
-pub mod tone;
-pub mod uv;
+pub mod wear;
 
 use glam::Vec3;
 use rig::W;
@@ -29,20 +27,19 @@ pub enum Mat {
     Eye,
     Cornea,
     Teeth,
-    Hair,
+    Tongue,
     Brow,
     Lash,
+    /// a beard, moustache or stubble (cut-out strands)
     Beard,
+    /// head hair (cut-out strands)
+    HairCards,
     /// cloth of a garment kind (fabric sheen)
     Cloth(String),
-    /// shoes, boots, leather jackets
+    /// shoes, boots
     Leather(String),
-    /// head hair cards (alpha-tested, the texture `Character::textures[i]`)
-    HairCards(usize),
-    /// beard, moustache and goatee cards
-    BeardCards(usize),
-    /// a stubble layer (alpha-tested, tiling texture)
-    Stubble(usize),
+    /// a smooth hard surface with this roughness (a hard hat, a cap's glossy peak)
+    Plain(String, f32),
 }
 
 /// One mesh of the character (one glTF primitive).
@@ -50,41 +47,117 @@ pub enum Mat {
 pub struct Piece {
     pub name: String,
     pub mat: Mat,
+    /// colour and normal pictures by their name in the pack (pack.rs; empty: none), and what tints the colour
+    pub tex: String,
+    pub nor: String,
+    pub tint: [f32; 3],
     pub pos: Vec<Vec3>,
     pub nrm: Vec<Vec3>,
-    /// linear rgb and alpha
-    pub col: Vec<[f32; 4]>,
     pub uv: Vec<[f32; 2]>,
     pub tris: Vec<[u32; 3]>,
-    /// skin weights per vertex (empty: `bone` instead)
     pub weights: Vec<W>,
-    /// one bone per vertex, for rigid pieces
-    pub bone: Vec<usize>,
-    /// how the face's blend shapes move each vertex (empty: the piece has no blend shapes)
-    pub surf: Vec<face::Surf>,
-    /// for pieces made from the skin (clothes, hair shells): the skin vertex under each vertex
-    pub source: Vec<u32>,
+    /// the base-mesh vertices each vertex is bound to, and how much to each
+    pub refs: Vec<[u16; 3]>,
+    pub ref_w: Vec<[f32; 3]>,
+    /// which vertex of the packed asset it was (seams split vertices)
+    pub bound: Vec<u16>,
     /// in the face mesh (gets the blend shapes)
     pub morph: bool,
     /// pin weights for the cloth and hair simulation (1 follows the skin, 0 free); empty: not simulated
     pub pin: Vec<f32>,
     /// what the simulation treats it as: "cloth:<garment>" or "hair" (empty: not simulated)
     pub sim: String,
-    /// occlusion per vertex, 0..1 (hair cards: the strands above and the root's depth in the hair; written as the
-    /// `_OCCLUSION` attribute, which the renderer multiplies into its ambient and specular light); empty: none
+    /// occlusion per vertex, 0..1 (inside the mouth, under the lids, deep in the hair; written as the `_OCCLUSION`
+    /// attribute, which the renderer multiplies into its ambient and specular light); empty: none
     pub occl: Vec<f32>,
 }
 
 impl Piece {
     pub fn new(name: &str, mat: Mat) -> Piece {
-        Piece { name: name.into(), mat, pos: vec![], nrm: vec![], col: vec![], uv: vec![], tris: vec![], weights: vec![], bone: vec![], surf: vec![], source: vec![], morph: false, pin: vec![], sim: String::new(), occl: vec![] }
+        Piece { name: name.into(), mat, tex: String::new(), nor: String::new(), tint: [1.0; 3], pos: vec![], nrm: vec![], uv: vec![], tris: vec![], weights: vec![], refs: vec![], ref_w: vec![], bound: vec![], morph: false, pin: vec![], sim: String::new(), occl: vec![] }
     }
-    pub fn vertex_weights(&self, i: usize) -> W {
-        if let Some(w) = self.weights.get(i) {
-            *w
-        } else {
-            W::one(self.bone.get(i).copied().unwrap_or(0))
+
+    /// Drop the vertices no triangle uses.
+    pub fn compact(&mut self) {
+        let mut new = vec![u32::MAX; self.pos.len()];
+        let mut keep: Vec<usize> = vec![];
+        for t in self.tris.iter_mut() {
+            for i in t.iter_mut() {
+                let n = &mut new[*i as usize];
+                if *n == u32::MAX {
+                    *n = keep.len() as u32;
+                    keep.push(*i as usize);
+                }
+                *i = *n;
+            }
         }
+        fn pick<T: Clone>(v: &mut Vec<T>, keep: &[usize]) {
+            if !v.is_empty() {
+                *v = keep.iter().map(|&i| v[i].clone()).collect();
+            }
+        }
+        pick(&mut self.pos, &keep);
+        pick(&mut self.nrm, &keep);
+        pick(&mut self.uv, &keep);
+        pick(&mut self.weights, &keep);
+        pick(&mut self.refs, &keep);
+        pick(&mut self.ref_w, &keep);
+        pick(&mut self.bound, &keep);
+        pick(&mut self.pin, &keep);
+        pick(&mut self.occl, &keep);
+    }
+
+    /// Fewer triangles, `error` metres off at most (meshoptimizer; vertices stay where they were).
+    fn simplify(&mut self, target: usize, error: f32) {
+        self.simplify_but(target, error, &[]);
+    }
+
+    /// The same, with vertices that stay whatever they cost (empty: none).
+    fn simplify_but(&mut self, target: usize, error: f32, lock: &[bool]) {
+        if self.tris.len() <= target {
+            return;
+        }
+        let pos: Vec<[f32; 3]> = self.pos.iter().map(|p| p.to_array()).collect();
+        let (lo, hi) = self.pos.iter().fold((Vec3::MAX, Vec3::MIN), |a, p| (a.0.min(*p), a.1.max(*p)));
+        let extent = (hi - lo).max_element().max(1e-3);
+        let idx: Vec<u32> = self.tris.iter().flatten().copied().collect();
+        let Ok(adapter) = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&pos), 12, 0) else { return };
+        let (n, e, o) = (target * 3, error / extent, meshopt::SimplifyOptions::None);
+        let out = if lock.is_empty() { meshopt::simplify(&idx, &adapter, n, e, o, None) } else { meshopt::simplify_with_locks(&idx, &adapter, lock, n, e, o, None) };
+        self.tris = out.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+        self.compact();
+    }
+
+    /// Each triangle into four, the new vertices lifted onto the curve the normals describe (Phong tessellation).
+    fn subdivide(&mut self) {
+        let mut mids: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+        let old = std::mem::take(&mut self.tris);
+        let mut tris = Vec::with_capacity(old.len() * 4);
+        for t in &old {
+            let mut m = [0u32; 3];
+            for k in 0..3 {
+                let (a, b) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
+                m[k] = *mids.entry((a, b)).or_insert_with(|| {
+                    let (i, j) = (a as usize, b as usize);
+                    let mid = (self.pos[i] + self.pos[j]) * 0.5;
+                    let on = |p: Vec3, n: Vec3| mid - n * (mid - p).dot(n);
+                    let curved = (on(self.pos[i], self.nrm[i]) + on(self.pos[j], self.nrm[j])) * 0.5;
+                    self.pos.push(mid.lerp(curved, 0.6));
+                    self.nrm.push((self.nrm[i] + self.nrm[j]).normalize_or(Vec3::Y));
+                    self.uv.push([(self.uv[i][0] + self.uv[j][0]) * 0.5, (self.uv[i][1] + self.uv[j][1]) * 0.5]);
+                    let mut w = W::default();
+                    w.mix(&self.weights[i], 0.5);
+                    w.mix(&self.weights[j], 0.5);
+                    self.weights.push(w.limited());
+                    // (only the skin is divided: its vertices are single base vertices, a midpoint is two)
+                    self.refs.push([self.refs[i][0], self.refs[j][0], self.refs[j][0]]);
+                    self.ref_w.push([0.5, 0.5, 0.0]);
+                    (self.pos.len() - 1) as u32
+                });
+            }
+            tris.extend([[t[0], m[0], m[2]], [m[0], t[1], m[1]], [m[2], m[1], t[2]], [m[0], m[1], m[2]]]);
+        }
+        self.tris = tris;
     }
 }
 
@@ -101,122 +174,24 @@ pub struct Character {
     pub body: body::Body,
     pub pieces: Vec<Piece>,
     pub morphs: Vec<Morph>,
-    pub clips: Vec<clips::Clip>,
-    /// baked textures (bake.rs): skin albedo, normal and ORM; the eyes; the lashes
-    pub images: Vec<bake::Image>,
-    /// strand textures of the hair cards, beard cards and stubble (hair.rs), written as PNG after `images`
-    pub textures: Vec<hair::Tex>,
     pub stats: Stats,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
     pub ms_total: f32,
-    pub ms_mesh: f32,
-    pub raw_vertices: usize,
+    /// vertices of the skin that shows
     pub body_vertices: usize,
     pub vertices: usize,
     pub triangles: usize,
-    /// edges of the closed skin (before covered parts are hidden) used by other than two triangles
-    pub open_edges: usize,
-    pub skin_edges: usize,
-    /// time spent laying out the uvs and baking the textures, and the atlas sides
-    pub ms_textures: f32,
-    pub texture_size: u32,
-    pub eye_texture_size: u32,
-    /// bytes of the encoded images
-    pub texture_bytes: usize,
-    /// islands in the skin's uv layout
-    pub uv_islands: usize,
+    /// pictures it is drawn with (shared with everyone who uses the same)
+    pub textures: usize,
     /// milliseconds per step
     pub stages: Vec<(&'static str, f32)>,
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-12";
-
-/// Grid spacings for a level of detail: (coarse, face, mouth, hands), metres for a 1.75 m person.
-pub fn spacings(detail: &str) -> (f32, f32, f32, f32) {
-    let m = match detail {
-        "crowd" => 2.0,
-        "hero" => 0.75,
-        _ => 1.0,
-    };
-    (0.01 * m, 0.0021 * m, 0.0008 * m.min(1.5), 0.0028 * m)
-}
-
-/// The grid for a body: fine over the head (finest along the mouth line) and the hands, coarse elsewhere.
-/// Each layer of the grid has its own x and z spacing, so the fine columns stay where they are needed.
-pub fn grid(b: &body::Body, detail: &str) -> mesher::Grid {
-    let m = &b.marks;
-    let k = m.height / 1.75;
-    let (coarse, face, mouth, hands) = spacings(detail);
-    let (coarse, face, mouth, hands) = (coarse * k, face * k, mouth * k, hands * k);
-    let hf = &m.head;
-    let hh = hf.hh;
-    let o = hf.origin;
-    let mouth_y = hf.p(0.0, m.mouth_v, 0.0).y;
-    let hl = b.at("hand_l");
-    let tip = b.at("middle_03_l");
-    let hc = (hl + tip) * 0.5;
-    let hr = (hl - tip).length() * 0.65 + 0.03 * k;
-    let w = tip.x.abs() + 0.07 * k;
-    // how much of the head's and the hands' fine spacing a height gets (fading over a few cm)
-    let head_lo = m.chin_y - 0.14 * hh;
-    let fade = 0.05 * k;
-    let head_s = |y: f32| ((y - (head_lo - fade)) / fade).clamp(0.0, 1.0);
-    let hand_s = |y: f32| (1.0 - ((y - hc.y).abs() - hr) / fade).clamp(0.0, 1.0);
-    let band = |x: f32, a: f32, b2: f32, h: f32| -> f32 {
-        let d = if x < a { a - x } else if x > b2 { x - b2 } else { 0.0 };
-        h + 0.35 * d
-    };
-    let mix = |a: f32, b2: f32, t: f32| a + (b2 - a) * t;
-    let hx = move |x: f32, y: f32| -> f32 {
-        let mut h = coarse;
-        let s = head_s(y);
-        if s > 0.0 {
-            h = h.min(mix(coarse, band(x, -0.42 * hh, 0.42 * hh, face), s));
-        }
-        let t = hand_s(y);
-        if t > 0.0 {
-            h = h.min(mix(coarse, band(x.abs(), hc.x.abs() - hr, hc.x.abs() + hr, hands), t));
-        }
-        h
-    };
-    let hz = move |z: f32, y: f32| -> f32 {
-        let mut h = coarse;
-        let s = head_s(y);
-        if s > 0.0 {
-            h = h.min(mix(coarse, band(z, o.z - 0.55 * hh, o.z + 0.35 * hh, face), s));
-        }
-        let t = hand_s(y);
-        if t > 0.0 {
-            h = h.min(mix(coarse, band(z, hc.z - hr, hc.z + hr, hands), t));
-        }
-        h
-    };
-    let yb: Vec<mesher::Band> = vec![(head_lo, m.crown_y, face), (mouth_y - 0.035 * hh, mouth_y + 0.035 * hh, mouth), (hc.y - hr, hc.y + hr, hands)];
-    let pad = 0.03 * k;
-    let ys = mesher::axis(-pad, m.crown_y + pad, coarse, &yb);
-    let (zlo, zhi) = (-0.22 * m.height, 0.22 * m.height);
-    let nx = ys.iter().map(|&y| mesher::count(-w, w, &|x| hx(x, y))).max().unwrap_or(2);
-    let nz = ys.iter().map(|&y| mesher::count(zlo, zhi, &|z| hz(z, y))).max().unwrap_or(2);
-    let xs = ys.iter().map(|&y| mesher::spread(-w, w, nx, &|x| hx(x, y))).collect();
-    let zs = ys.iter().map(|&y| mesher::spread(zlo, zhi, nz, &|z| hz(z, y))).collect();
-    mesher::Grid { ys, xs, zs }
-}
-
-/// Edges used by other than exactly two triangles (0 for a closed, manifold surface), and the edge count.
-pub fn open_edges(tris: &[[u32; 3]]) -> (usize, usize) {
-    let mut count: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::with_capacity(tris.len() * 2);
-    for t in tris {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            *count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
-        }
-    }
-    (count.values().filter(|c| **c != 2).count(), count.len())
-}
+pub const GENERATOR_VERSION: &str = "charstudio-25";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -240,193 +215,188 @@ pub fn pool() -> &'static rayon::ThreadPool {
     })
 }
 
+/// Skin's diffuse colour (linear) from what is in it: melanin, blood, and the dermis's own yellow (Beer-Lambert).
+pub fn albedo(melanin: f32, blood: f32) -> [f32; 3] {
+    let cm = 0.1 + 3.2 * melanin.clamp(0.0, 1.0).powf(1.3);
+    let ch = 0.25 + 0.7 * blood.max(0.0);
+    let cy = 0.5 * (1.0 - 0.5 * melanin.clamp(0.0, 1.0));
+    let (sm, sh, sy) = ([0.47, 0.61, 0.73], [0.03, 0.55, 0.42], [0.0, 0.08, 0.55]);
+    let base = [0.95, 0.9, 0.85];
+    [0, 1, 2].map(|i| base[i] * (-(cm * sm[i] + ch * sh[i] + cy * sy[i])).exp() * 0.8)
+}
+
+/// The photographed skin nearest a person, its relief, and the tint that takes it to their tone.
+pub fn skin_look(r: &profile::Resolved) -> (String, String, [f32; 3]) {
+    // (weathered skin looks older than it is)
+    let usual = ((r.age - 30.0) / 50.0).clamp(0.0, 1.0) * 0.8;
+    let looks = r.age + (r.weathering - usual) * 22.0 * rig::sstep(18.0, 35.0, r.age);
+    let age = if looks < 37.0 { "young" } else if looks < 60.0 { "middleage" } else { "old" };
+    let race = if r.melanin > 0.7 { "african" } else if r.ancestry[2] > r.ancestry[0] { "asian" } else { "caucasian" };
+    let sex = if r.sex >= 0.5 { "male" } else { "female" };
+    let mut tex = format!("skin_{age}_{race}_{sex}");
+    let mean = pack::pack().skin_mean(&tex).1;
+    let want = albedo(r.melanin, r.redness);
+    let tint = [0, 1, 2].map(|i| (want[i] / mean[i]).clamp(0.0, 1.0));
+    if r.hair_style == "bald" {
+        tex += "|bald";
+    }
+    if r.freckles > 0.05 {
+        tex += &format!("|f{:.1}", r.freckles);
+    }
+    (tex, format!("skin_{age}_{sex}_n"), tint)
+}
+
 /// Make a character from a resolved profile (on the generator's pool).
 pub fn generate(r: &profile::Resolved) -> Character {
     pool().install(|| generate_here(r))
 }
 
 fn generate_here(r: &profile::Resolved) -> Character {
+    use rayon::prelude::*;
     let t0 = std::time::Instant::now();
-    let body = body::build(r);
-    let g = grid(&body, &r.detail);
-    let raw = mesher::mesh(&body, &g);
-    let ms_mesh = t0.elapsed().as_secs_f32() * 1000.0;
-    let mut stages: Vec<(&'static str, f32)> = vec![("mesh", ms_mesh)];
-    let mut lap = std::time::Instant::now();
-    // keep the eyelids and the lips as fine as they were meshed
-    let m = &body.marks;
-    let lock: Vec<bool> = raw
-        .pos
-        .iter()
-        .map(|p| {
-            let q = m.head.local(*p);
-            // the front of the face keeps its full density (brows, lids, lips, nose)
-            // (and the ears, whose rims and folds a coarser mesh loses)
-            (q.z > -0.12 && q.y > -0.62 && q.y < 0.32 && q.x.abs() < 0.3) || (q.x.abs() > 0.28 && q.x.abs() < 0.45 && (q.y + 0.05).abs() < 0.2 && (q.z + 0.29).abs() < 0.14)
-        })
-        .collect();
-    let (target, err) = match r.detail.as_str() {
-        "crowd" => (14_000, 0.0006),
-        "hero" => (90_000, 0.00012),
-        _ => (40_000, 0.00025),
+    let mut lap = t0;
+    let mut stages: Vec<(&'static str, f32)> = vec![];
+    let mut mark = |name: &'static str| {
+        stages.push((name, lap.elapsed().as_secs_f32() * 1000.0));
+        lap = std::time::Instant::now();
     };
-    let s = mesher::simplify(&raw, target, err * m.height / 1.75, &lock);
-    stages.push(("simplify", lap.elapsed().as_secs_f32() * 1000.0));
-    lap = std::time::Instant::now();
-    // skin weights and where each vertex is
-    let ((open, edges), wr) = rayon::join(|| open_edges(&s.tris), || rig::weights(&body, &s.pos));
-    let mut w: Vec<rig::W> = wr.iter().map(|x| x.0).collect();
-    let region: Vec<rig::Region> = wr.iter().map(|x| x.1).collect();
-    rig::smooth(&mut w, &s.tris, 3, 0.5);
-    let w: Vec<rig::W> = w.iter().map(|x| x.limited()).collect();
-    stages.push(("weights", lap.elapsed().as_secs_f32() * 1000.0));
-    lap = std::time::Instant::now();
-    let (col, ao) = rayon::join(|| tone::skin_colors(r, &body, &s.pos, &s.nrm), || bake::concavity(&s.pos, &s.nrm, &s.tris));
-    let mut pieces = vec![];
-    let (dressed, layers, textures) = {
-        let skin = dress::Skin { pos: &s.pos, nrm: &s.nrm, tris: &s.tris, w: &w, region: &region, col: &col };
-        dress::dress(r, &body, &skin)
+    let p = pack::pack();
+    let mut body = body::build(r);
+    mark("body");
+    let w = rig::base_weights(&body, &body.v);
+    mark("weights");
+    let (mut pieces, covered, nrm) = {
+        let mut ward = wear::Wardrobe::new(&body, &w);
+        let clothes = wear::dress(r, &mut ward);
+        let mut all = wear::face_parts(r, &ward);
+        all.extend(wear::beard(r, &ward));
+        all.extend(wear::hair(r, &ward, &clothes));
+        all.extend(clothes);
+        (all, ward.covered, ward.nrm)
     };
-    // the skin, without what clothes hide (a vertex is hidden when it and its neighbours are covered)
-    let hidden: Vec<bool> = {
-        let cov: Vec<bool> = layers.covered.iter().map(|c| *c >= 0.5).collect();
-        let mut h = cov.clone();
-        for t in &s.tris {
-            for k in 0..3 {
-                if !cov[t[(k + 1) % 3] as usize] || !cov[t[(k + 2) % 3] as usize] {
-                    h[t[k] as usize] = false;
-                }
+    mark("clothes and hair");
+    // --- the skin that shows
+    let mut skin = Piece::new("skin", Mat::Skin);
+    (skin.tex, skin.nor, skin.tint) = skin_look(r);
+    skin.pos = p.body_v.iter().map(|&v| body.v[v as usize]).collect();
+    skin.nrm = p.body_v.iter().map(|&v| nrm[v as usize]).collect();
+    skin.uv = p.body_uv.clone();
+    skin.weights = p.body_v.iter().map(|&v| w[v as usize].limited()).collect();
+    skin.refs = p.body_v.iter().map(|&v| [v; 3]).collect();
+    skin.ref_w = vec![[1.0, 0.0, 0.0]; skin.pos.len()];
+    skin.bound = p.body_v.clone();
+    skin.tris = p.body_tri.iter().copied().filter(|t| !t.iter().all(|&i| covered[p.body_v[i as usize] as usize])).collect();
+    skin.morph = true;
+    skin.compact();
+    // --- level of detail
+    let size = r.height / 1.75;
+    match r.detail.as_str() {
+        "crowd" => {
+            // (the lids and the lips keep their vertices, so that a face in a crowd can still blink and talk)
+            let lock = face::lids_and_lips();
+            let lock: Vec<bool> = skin.bound.iter().map(|&v| lock[v as usize]).collect();
+            skin.simplify_but(4_000, 0.0035 * size, &lock);
+            pieces.par_iter_mut().for_each(|x| {
+                let (n, e) = match (&x.mat, x.name.as_str()) {
+                    (Mat::Teeth, _) => (500, 0.003),
+                    (Mat::Tongue, _) => (120, 0.003),
+                    (Mat::Eye, _) => (500, 0.0004),
+                    (Mat::Cornea, _) => (250, 0.0003),
+                    (Mat::HairCards, _) => (2_600, 0.004),
+                    (Mat::Beard, _) => (2_600, 0.002),
+                    (Mat::Lash | Mat::Brow, _) => (200, 0.001),
+                    _ => (1_300, 0.004),
+                };
+                x.simplify(n, e * size);
+            });
+        }
+        "hero" => skin.subdivide(),
+        _ => {
+            if let Some(t) = pieces.iter_mut().find(|x| x.mat == Mat::Teeth) {
+                t.simplify(2_600, 0.0008 * size);
             }
         }
-        h
-    };
-    stages.push(("dress", lap.elapsed().as_secs_f32() * 1000.0));
-    lap = std::time::Instant::now();
-    let mut skin = Piece::new("skin", Mat::Skin);
-    skin.pos = s.pos.clone();
-    skin.nrm = s.nrm.clone();
-    skin.col = col;
-    skin.uv = vec![[0.0, 0.0]; s.pos.len()];
-    skin.tris = s.tris.iter().copied().filter(|t| !t.iter().all(|&v| hidden[v as usize])).collect();
-    skin.weights = w.clone();
-    skin.surf = vec![face::Surf::Skin; s.pos.len()];
-    skin.morph = true;
-    pieces.push(skin);
-    let (eyes, cornea) = face::eyes(&body, r.eye_color, r.age);
-    let mut teeth = face::mouth(&body, r.age);
-    teeth.morph = true;
-    let mut lashes = face::lashes(&body, r.hair_color);
-    lashes.morph = true;
-    pieces.push(teeth);
-    pieces.push(lashes);
-    pieces.push(eyes);
-    pieces.push(cornea);
-    pieces.push(face::tear_line(&body));
-    pieces.extend(dressed);
-    // blend shapes over every piece in the face mesh
-    let fields = face::Fields { m: &body.marks };
-    let names = face::morph_names();
-    let skin_tris = &s.tris;
-    let make_morphs = || -> Vec<Morph> {
-        use rayon::prelude::*;
-        names
-            .par_iter()
-            .map(|name| {
-                // the skin first; shells made from it copy its movement
-                let skin_d: Vec<Vec3> = s.pos.iter().map(|p| fields.delta(name, *p, face::Surf::Skin)).collect();
-                let moved: Vec<Vec3> = s.pos.iter().zip(&skin_d).map(|(p, d)| *p + *d).collect();
-                let touched: Vec<bool> = skin_d.iter().map(|d| d.length_squared() > 1e-12).collect();
-                let tris: Vec<[u32; 3]> = skin_tris.iter().copied().filter(|t| t.iter().any(|&v| touched[v as usize])).collect();
-                let n0 = mesh_normals(&s.pos, &tris);
-                let n1 = mesh_normals(&moved, &tris);
-                let deltas = pieces
-                    .iter()
-                    .map(|p| {
-                        if !p.morph {
-                            return vec![];
-                        }
-                        let mut out = vec![];
-                        for i in 0..p.pos.len() {
-                            let (dp, dn) = if p.name == "skin" {
-                                (skin_d[i], if touched[i] { n1[i] - n0[i] + face::expression_normal(&body, name, s.pos[i], n1[i]) } else { Vec3::ZERO })
-                            } else if let Some(&src) = p.source.get(i).filter(|v| **v != u32::MAX) {
-                                (skin_d[src as usize], Vec3::ZERO)
-                            } else {
-                                (fields.delta(name, p.pos[i], p.surf.get(i).copied().unwrap_or(face::Surf::Skin)), Vec3::ZERO)
-                            };
-                            // (movements under a tenth of a millimetre are left out: the fields' tails would double the data)
-                            if dp.length_squared() > 1e-8 {
-                                out.push((i as u32, dp, dn));
-                            }
-                        }
-                        out
-                    })
-                    .collect();
-                Morph { name: name.to_string(), deltas }
-            })
-            .collect()
-    };
-    // ---- the skin's uv layout and baked textures; eyes and lashes
-    stages.push(("face", lap.elapsed().as_secs_f32() * 1000.0));
-    lap = std::time::Instant::now();
-    let t_tex = std::time::Instant::now();
-    let (skin_size, eye_size) = bake::sizes(&r.detail);
-    let mut images = vec![];
-    {
-        let groups: Vec<u8> = region.iter().map(|x| x.group).collect();
-        let (un, morphs) = rayon::join(
-            || uv::unwrap(&s.pos, &pieces[0].tris, &groups, &body.marks.head, skin_size),
-            make_morphs,
-        );
-        let islands = un.islands.len();
-        stages.push(("uv layout and morphs", lap.elapsed().as_secs_f32() * 1000.0));
-        lap = std::time::Instant::now();
-        let old = &pieces[0];
-        let mut sk = Piece::new("skin", Mat::Skin);
-        sk.pos = un.remap.iter().map(|&v| old.pos[v as usize]).collect();
-        sk.nrm = un.remap.iter().map(|&v| old.nrm[v as usize]).collect();
-        sk.col = un.remap.iter().map(|&v| old.col[v as usize]).collect();
-        sk.weights = un.remap.iter().map(|&v| old.weights[v as usize]).collect();
-        sk.surf = un.remap.iter().map(|&v| old.surf[v as usize]).collect();
-        sk.uv = un.uv.clone();
-        sk.tris = un.tris.clone();
-        sk.morph = true;
-        let ao_n: Vec<f32> = un.remap.iter().map(|&v| ao[v as usize]).collect();
-        // the blend shapes follow the split vertices
-        let mut news: Vec<Vec<u32>> = vec![vec![]; old.pos.len()];
-        for (n, &v) in un.remap.iter().enumerate() {
-            news[v as usize].push(n as u32);
-        }
-        let mut morphs = morphs;
-        for mo in morphs.iter_mut() {
-            let mut d: Vec<(u32, Vec3, Vec3)> = mo.deltas[0].iter().flat_map(|&(i, dp, dn)| news[i as usize].iter().map(move |&n| (n, dp, dn))).collect();
-            d.sort_by_key(|x| x.0);
-            mo.deltas[0] = d;
-        }
-        images.extend(bake::bake_skin(r, &body, &bake::SkinIn { pos: &sk.pos, col: &sk.col, ao: &ao_n }, &un));
-        pieces[0] = sk;
-        stages.push(("bake skin", lap.elapsed().as_secs_f32() * 1000.0));
-        lap = std::time::Instant::now();
-        images.push(bake::bake_eye(r.eye_color, r.age, r.seed as u32, eye_size));
-        images.push(bake::bake_lashes(r.hair_color, r.seed as u32));
-        stages.push(("bake eyes", lap.elapsed().as_secs_f32() * 1000.0));
-        finish(r, body, pieces, morphs, images, textures, t0, t_tex, ms_mesh, raw.pos.len(), s.pos.len(), open, edges, skin_size, eye_size, islands, stages)
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn finish(r: &profile::Resolved, body: body::Body, pieces: Vec<Piece>, morphs: Vec<Morph>, images: Vec<bake::Image>, textures: Vec<hair::Tex>, t0: std::time::Instant, t_tex: std::time::Instant, ms_mesh: f32, raw: usize, body_vertices: usize, open: usize, edges: usize, skin_size: u32, eye_size: u32, uv_islands: usize, stages: Vec<(&'static str, f32)>) -> Character {
-    let ms_textures = t_tex.elapsed().as_secs_f32() * 1000.0;
-    let clips = clips::make(&body, r.posture, r.age);
-    let vertices = pieces.iter().map(|p| p.pos.len()).sum();
-    let triangles = pieces.iter().map(|p| p.tris.len()).sum();
-    let texture_bytes = images.iter().map(|i| i.bytes.len()).sum();
-    let stats = Stats { ms_total: t0.elapsed().as_secs_f32() * 1000.0, ms_mesh, raw_vertices: raw, body_vertices, vertices, triangles, open_edges: open, skin_edges: edges, ms_textures, texture_size: skin_size, eye_texture_size: eye_size, texture_bytes, uv_islands, stages };
-    Character { profile: r.clone(), body, pieces, morphs, clips, images, textures, stats }
-}
-
-/// Distance from a point to the body (tests and clothing checks).
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn body_distance(b: &body::Body, p: Vec3) -> f32 {
-    b.dist_with(p, None)
+    pieces.retain(|x| !x.tris.is_empty());
+    pieces.insert(0, skin);
+    mark("detail");
+    // --- soles on the ground
+    let low = pieces.iter().flat_map(|x| &x.pos).map(|q| q.y).fold(f32::MAX, f32::min);
+    body.lift(-low);
+    for x in pieces.iter_mut() {
+        x.pos.iter_mut().for_each(|q| q.y -= low);
+    }
+    // --- blend shapes
+    // (the tongue lies on the floor of the mouth: it goes where the lower front teeth go, its root less)
+    let jaw = face::movement("jaw_open");
+    let lower: Vec<usize> = pieces.iter().filter(|x| x.mat == Mat::Teeth).flat_map(|x| x.refs.iter().map(|q| q[0] as usize)).filter(|&v| jaw[v].y < -0.11).collect();
+    let morphs: Vec<Morph> = face::morph_names()
+        .par_iter()
+        .map(|name| {
+            let mut d = face::movement(name);
+            d.iter_mut().for_each(|x| *x *= body.unit);
+            // the skin's normals turn with it
+            let touched: Vec<[u32; 3]> = p.skin_tri.iter().copied().filter(|t| t.iter().any(|&v| d[v as usize].length_squared() > 1e-12)).collect();
+            let moved: Vec<Vec3> = body.v.iter().zip(&d).map(|(a, b)| *a + *b).collect();
+            let mut turn = vec![Vec3::ZERO; d.len()];
+            for t in &touched {
+                let f = |v: &[Vec3]| (v[t[1] as usize] - v[t[0] as usize]).cross(v[t[2] as usize] - v[t[0] as usize]);
+                let (a, b) = (f(&body.v), f(&moved));
+                for &k in t {
+                    // (weighted by area on both sides: the change of the summed normal)
+                    turn[k as usize] += b - a;
+                }
+            }
+            let mut size = vec![0.0f32; d.len()];
+            for t in &p.skin_tri {
+                let a = (body.v[t[1] as usize] - body.v[t[0] as usize]).cross(body.v[t[2] as usize] - body.v[t[0] as usize]);
+                for &k in t {
+                    size[k as usize] += a.dot(nrm[k as usize]);
+                }
+            }
+            for i in 0..turn.len() {
+                if turn[i] != Vec3::ZERO {
+                    let n = (nrm[i] + turn[i] / size[i].max(1e-9)).normalize_or(nrm[i]);
+                    turn[i] = n - nrm[i];
+                }
+            }
+            let floor = lower.iter().map(|&v| d[v]).sum::<Vec3>() / lower.len().max(1) as f32;
+            let deltas = pieces
+                .iter()
+                .map(|x| {
+                    if !x.morph {
+                        return vec![];
+                    }
+                    if x.mat == Mat::Tongue {
+                        let (lo, hi) = x.pos.iter().fold((f32::MAX, f32::MIN), |a, q| (a.0.min(q.z), a.1.max(q.z)));
+                        let moved = |q: &Vec3| floor * (0.6 + 0.6 * (q.z - lo) / (hi - lo).max(1e-6));
+                        return if floor.length_squared() > 1e-8 { x.pos.iter().enumerate().map(|(i, q)| (i as u32, moved(q), Vec3::ZERO)).collect() } else { vec![] };
+                    }
+                    let on_skin = matches!(x.mat, Mat::Skin | Mat::Beard);
+                    (0..x.pos.len())
+                        .filter_map(|i| {
+                            let mix = |v: &[Vec3]| (0..3).map(|k| v[x.refs[i][k] as usize] * x.ref_w[i][k]).sum::<Vec3>();
+                            let dp = mix(&d);
+                            // (movements under a tenth of a millimetre are left out)
+                            (dp.length_squared() > 1e-8).then(|| (i as u32, dp, if on_skin { mix(&turn) } else { Vec3::ZERO }))
+                        })
+                        .collect()
+                })
+                .collect();
+            Morph { name: name.to_string(), deltas }
+        })
+        .collect();
+    mark("blend shapes");
+    let mut names: Vec<&str> = pieces.iter().flat_map(|x| [x.tex.as_str(), x.nor.as_str()]).filter(|n| !n.is_empty()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let stats = Stats {
+        ms_total: t0.elapsed().as_secs_f32() * 1000.0,
+        body_vertices: pieces[0].pos.len(),
+        vertices: pieces.iter().map(|x| x.pos.len()).sum(),
+        triangles: pieces.iter().map(|x| x.tris.len()).sum(),
+        textures: names.len(),
+        stages,
+    };
+    Character { profile: r.clone(), body, pieces, morphs, stats }
 }

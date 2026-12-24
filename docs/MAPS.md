@@ -47,6 +47,7 @@ player. World maps show the places navigation knows about.
 
 ## Overlays
 
+- World maps show the cities, roads and ferries of [`plan_world`](HIGHWAYS.md#a-whole-planet) (`cities: false` hides them).
 - `markers: [{pos: [x, z], label, icon, color, size}]` (on world maps `lat`/`lon` instead of `pos`). Icons: `pin`,
   `dot`, `star`, `flag`, `x`, `house`, `castle`, `skull`, `tree`, `ring`, or the path of a `.png` of your own.
 - `routes: [{to, from?, profile?, color?, label?}]` are planned with [navigation](NAVIGATION.md) and drawn; the

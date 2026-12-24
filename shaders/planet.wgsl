@@ -229,35 +229,56 @@ fn lattice(p: WPos, k: i32, n: u32, shift: vec3i) -> Lattice {
     return Lattice(a >> vec3u(n), (vec3f(a & vec3i(mask)) + (fk - fi)) * (1.0 / f32(1u << n)));
 }
 
-// 3D value noise with analytic derivatives: (value in [-1,1], gradient per cell).
-fn vnoise3_raw(p: WPos, k: i32, n: u32, s: u32, shift: vec3i) -> vec4f {
-    let l = lattice(p, k, n, shift);
-    let c = l.c;
-    let f = l.f;
+struct Corners { a: vec4f, b: vec4f };   // v000 v100 v010 v110 | v001 v101 v011 v111
+
+fn hash_fin(h_in: vec4u) -> vec4f {
+    var h = h_in;
+    h ^= h >> vec4u(15u);
+    h *= 0x2c1b3c6du;
+    h ^= h >> vec4u(12u);
+    h *= 0x297a2d39u;
+    h ^= h >> vec4u(15u);
+    return vec4f(h >> vec4u(8u)) * (1.0 / 16777216.0) * 2.0 - 1.0;
+}
+
+// The eight corner values of a lattice cell: the same numbers as hashf3 * 2 - 1 on each corner
+// ((c + 1) * K = c * K + K in wrapping arithmetic, so the multiplies are shared).
+fn noise_corners(c: vec3i, s: u32) -> Corners {
+    let u = bitcast<vec3u>(c);
+    let x0 = u.x * 0x8da6b343u;
+    let x1 = x0 + 0x8da6b343u;
+    let y0 = (u.y * 0xd8163841u) ^ (s * 0x9e3779b1u);
+    let y1 = (u.y * 0xd8163841u + 0xd8163841u) ^ (s * 0x9e3779b1u);
+    let z0 = u.z * 0xcb1ab31fu;
+    let z1 = z0 + 0xcb1ab31fu;
+    let q = vec4u(x0 ^ y0, x1 ^ y0, x0 ^ y1, x1 ^ y1);
+    return Corners(hash_fin(q ^ vec4u(z0)), hash_fin(q ^ vec4u(z1)));
+}
+
+// 3D value noise with analytic derivatives on given corners: (value in [-1,1], gradient per cell).
+fn noise_at(q: Corners, f: vec3f) -> vec4f {
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let v000 = hashf3(c, s) * 2.0 - 1.0;
-    let v100 = hashf3(c + vec3i(1, 0, 0), s) * 2.0 - 1.0;
-    let v010 = hashf3(c + vec3i(0, 1, 0), s) * 2.0 - 1.0;
-    let v110 = hashf3(c + vec3i(1, 1, 0), s) * 2.0 - 1.0;
-    let v001 = hashf3(c + vec3i(0, 0, 1), s) * 2.0 - 1.0;
-    let v101 = hashf3(c + vec3i(1, 0, 1), s) * 2.0 - 1.0;
-    let v011 = hashf3(c + vec3i(0, 1, 1), s) * 2.0 - 1.0;
-    let v111 = hashf3(c + vec3i(1, 1, 1), s) * 2.0 - 1.0;
-    let x00 = v000 + (v100 - v000) * u.x;
-    let x10 = v010 + (v110 - v010) * u.x;
-    let x01 = v001 + (v101 - v001) * u.x;
-    let x11 = v011 + (v111 - v011) * u.x;
+    let x00 = q.a.x + (q.a.y - q.a.x) * u.x;
+    let x10 = q.a.z + (q.a.w - q.a.z) * u.x;
+    let x01 = q.b.x + (q.b.y - q.b.x) * u.x;
+    let x11 = q.b.z + (q.b.w - q.b.z) * u.x;
     let y0 = x00 + (x10 - x00) * u.y;
     let y1 = x01 + (x11 - x01) * u.y;
     let v = y0 + (y1 - y0) * u.z;
-    let ax = (v100 - v000) + ((v110 - v010) - (v100 - v000)) * u.y;
-    let bx = (v101 - v001) + ((v111 - v011) - (v101 - v001)) * u.y;
+    let ax = (q.a.y - q.a.x) + ((q.a.w - q.a.z) - (q.a.y - q.a.x)) * u.y;
+    let bx = (q.b.y - q.b.x) + ((q.b.w - q.b.z) - (q.b.y - q.b.x)) * u.y;
     let dx = du.x * (ax + (bx - ax) * u.z);
     let ay = x10 - x00;
     let dy = du.y * (ay + ((x11 - x01) - ay) * u.z);
     let dz = du.z * (y1 - y0);
     return vec4f(v, dx, dy, dz);
+}
+
+// 3D value noise with analytic derivatives: (value in [-1,1], gradient per cell).
+fn vnoise3_raw(p: WPos, k: i32, n: u32, s: u32, shift: vec3i) -> vec4f {
+    let l = lattice(p, k, n, shift);
+    return noise_at(noise_corners(l.c, s), l.f);
 }
 
 fn vnoise3(p: WPos, k: i32, n: u32, s: u32) -> vec4f {
@@ -2145,7 +2166,15 @@ fn edit_sample(st: StampGpu, p: WPos) -> vec3f {
         if (st.p.y > 3.5) { return vec3f(length(delta), st.p.x + u * road.w, 1.0); } // a disc of sloping plane
         let t = clamp(u, 0.0, 1.0);
         let over = abs(u - t) * sqrt(len2);
-        return vec3f(length(delta - road.xyz * t), st.p.x + t * road.w, 1.0 - smoothstep(2.0, 6.0, over));
+        let off = delta - road.xyz * t;
+        var height = st.p.x + t * road.w;
+        if (st.p.y > 3.0) {
+            // a banked bed: level along the road, sloping across it (the crown is taken back)
+            let right = cross(road.xyz, normalize(vec3f(st.ci.xyz)));
+            let across = clamp(dot(off, right) / max(length(right), 1e-6), -st.cf.w, st.cf.w);
+            height += 0.02 * length(off) - (st.p.y - 3.25) * across;
+        }
+        return vec3f(length(off), height, 1.0 - smoothstep(2.0, 6.0, over));
     }
     return vec3f(length(delta), st.p.x, 1.0);
 }
@@ -2338,16 +2367,17 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let sc = PL.bodies[b].tint_b;
     let mode = u32(sc.w);
     if (sc.w > 0.0 && (mode & 3u) != 3u) {
-        tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y);
+        // (a simulated planet keeps Earth's lapse for its alpine rule; its showcase cools as fast as any)
+        tm = showcase_tm(nt, nm, d1, d2, d3, alt, select(cl4.y, SHOWCASE_LAPSE, geo_on(b)));
         if ((mode & 3u) == 2u) {
             let w = showcase_far(length(up - sc.xyz) * PL.bodies[b].center.w, nt, d1);
-            if (w > 0.0) {
+            far = w;
+            if (w > 0.0 && !geo_on(b)) {
                 let f = mode >> 2u;
                 let ntf = fbm3(p, i32(f & 3u) * 2 + 1, (f >> 2u) & 31u, 3u, seed ^ 0xc1u);
                 let nmf = fbm3(p, i32((f >> 7u) & 3u) * 2 + 1, (f >> 9u) & 31u, 4u, seed ^ 0xc2u);
                 let fr = far_remap(b, far_tm(asin(min(lat, 1.0)) * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, PL.bodies[b].az2.z, climate_gradient(b), PL.bodies[b].az2.w));
                 tm = mix(tm, fr, vec2f(sqrt(w), w));
-                far = w;
             }
         }
     } else {
@@ -2365,9 +2395,17 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     // (a simulated planet's climate comes from its own winds and rain, see geology.rs)
     if (geo_on(b)) {
         let g = geo_at(b, p, up, !g_river_off);
-        tm = earth_tm(g.e, alt, d1, d2, d3) + PL.bodies[b].az2.zw;
-        tm.y = geo_damp(g.open, tm.y);
-        far = 1.0;
+        var f = earth_tm(g.e, alt, d1, d2, d3) + PL.bodies[b].az2.zw;
+        f.y = geo_damp(g.open, f.y);
+        if (sc.w > 0.0 && (mode & 3u) != 3u) {
+            // (the showcase round the spawn, greener by its rivers too; the planet's own climate beyond)
+            if (far > 0.0) { f = far_remap(b, f); }
+            tm.y = geo_damp(g.open, tm.y);
+            tm = mix(tm, f, vec2f(sqrt(far), far));
+        } else {
+            far = 1.0;
+            tm = f;
+        }
     }
     // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
     if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); far = 0.0; }
@@ -2395,6 +2433,7 @@ fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: 
     let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE - 0.22 * smoothstep(1800.0, 2800.0, alt) + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     return vec2f(t, mix(m, 0.5, 1.0 - smoothstep(0.02, 0.12, t)));
 }
+const SHOWCASE_LAPSE: f32 = 0.000625;
 const FAR_LAVA: f32 = 1.2;
 const FAR_LOCAL: f32 = 0.8;
 

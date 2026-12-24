@@ -13,6 +13,16 @@ the moon. Nothing is stored on disk: terrain, trees and whole planets are genera
 | ![On the forest floor before noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
 | ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet from space](docs/images/globe.jpg) |
 
+You start in a glade by a river, on a planet whose mountains, valleys and coasts were made by plates, rain and running
+water. Every biome of the Earth, from rainforest to ice, lies within about 7 km, and seven towns stand on ground that suits
+them: a Roman town, a walled medieval village, a desert market town, an Edo town, a mill town, a suburb and a city of the
+near future.
+
+| | |
+| --- | --- |
+| ![Just above the start: the wetland valley, terraced fields, the Roman town and the snow peak](docs/images/start/valley.jpg) | ![The Roman town among its fields, below the mountain](docs/images/start/roman_town.jpg) |
+| ![The walled desert town in its sand basin, ringed by red cliffs](docs/images/start/desert_town.jpg) | ![The medieval village at the foot of the wooded slopes](docs/images/start/medieval_village.jpg) |
+
 Every picture in this repository was rendered by the engine itself and can be regenerated with one command
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
 version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS).
@@ -197,6 +207,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | drive BeamNG vehicle mods with soft-body damage and handling; crashes between cars; simulation levels | [docs/VEHICLES.md](docs/VEHICLES.md) |
 | tune a vehicle: engine, gears, suspension, tyres, aero, damage zones, paint, lights, seats | [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md) |
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
+| join towns and cities by highways, winding roads, gravel tracks or Roman roads, on a map or a whole planet | [docs/HIGHWAYS.md](docs/HIGHWAYS.md) |
 | fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
 | make a planet by plates, rain and rivers, and find places on it | [docs/PLANETS.md](docs/PLANETS.md) |
@@ -216,7 +227,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | knock characters down as rag dolls, make them stagger when pushed and get up again | [docs/RAGDOLL.md](docs/RAGDOLL.md) |
 | let characters open doors, sit, get into cars, pick things up, vault fences and face whoever talks | [docs/INTERACTIONS.md](docs/INTERACTIONS.md) |
 | play in third person, tune the character controller and camera, give a game its player model | [docs/CHARACTER.md](docs/CHARACTER.md) |
-| make rigged, animated people from a profile (body, face, blend shapes, skin, hair, clothes) with no art files | [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md) |
+| make rigged, animated people from a profile (body, face, blend shapes, skin, hair, clothes) from measured shapes and photographed skins, all built in | [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md) |
 | make skirts, coats and long hair swing and blow in the wind, give hair cards to characters | [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
@@ -245,7 +256,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 410 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 414 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -281,8 +292,8 @@ Two things set it apart:
 | World streaming | The surface is cut into 256 m cells; entities of far cells are unloaded into a world store (RAM, then disk) and come back as the camera nears, with a look-ahead along its velocity. 50,000 entities over 20 km cost 1.8 ms of CPU a frame instead of 27 ms. Saves keep every entity. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md). |
 | Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
 | Third person | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
-| Character Studio | People made in code from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age, height, weight, muscle, posture, 8 body and 14 face sliders, melanin and haemoglobin skin with freckles and weathering, baked per-person skin textures (albedo, normal map with pores and age wrinkles, occlusion and roughness; 512 to 4096 px, most texels on the face), textured eyes with an iris behind a cornea, lash cards, teeth and tongue, expression lines in the blend shapes, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 10 hair styles as hair cards, beards and stubble, and 12 layered garments, on a UE-style skeleton with twist bones and idle, walk and run clips. Same seed, same person; cached as `.glb`; residents can wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
-| Cloth and hair | Skirts, coats, hems and long hair are simulated (XPBD on a coarse proxy, pinned to the skin, capsule collisions from the skeleton, wind, inertia, teleport resets) and added in the GPU skinning pass; level of detail by distance and a particle budget. Hair is alpha-tested cards with generated strand textures (melanin per strand, grey with age), clumping and frizz. `cloth_state`, `set_cloth`. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md). |
+| Character Studio | People from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age (2 to 100), ancestry, height, weight, muscle, posture, 8 body and 14 face sliders, with seeded facial differences so no two seeds look alike. Bodies and faces come from measured shapes, skin from eighteen photographed skins tinted by a melanin and haemoglobin model, all CC0 and built in. Eyes behind corneas, lashes, brows, teeth and tongue, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 10 hair styles, beards and stubble, and 19 fitted, layered garments, on a UE-style skeleton with twist bones. A dressed person takes about a tenth of a second to make, 1.4 MB for a crowd and 3 MB up close. Same seed, same person; residents wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
+| Cloth and hair | Skirts, coats, hems and long hair are simulated (XPBD on a coarse proxy, pinned to the skin, capsule collisions from the skeleton, wind, inertia, teleport resets) and added in the GPU skinning pass; level of detail by distance and a particle budget. Hair is cut-out strand sheets that lie on collars and stay under hats. `cloth_state`, `set_cloth`. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md). |
 
 ![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
 
@@ -293,13 +304,12 @@ Two things set it apart:
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
 
-![Character Studio: eight generated people, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
+![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
 | | |
 | --- | --- |
-| ![Face blend shapes: neutral, smile, talking](docs/images/charstudio_face.jpg) | ![Generated people walking, one with a clip retargeted from another model](docs/images/charstudio_walk.jpg) |
-| ![Ruth close up, before and after baked skin and eye textures, in pairs: lamp front, lamp three-quarter, canopy](docs/images/charstudio_face_textures.jpg) | ![Ruth close up before (left) and after (right): the red-orange glow on her neck and chin gone, finer bob; below, black hair in daylight no longer grey](docs/images/charstudio_polish.jpg) |
-| ![A coat and a skirt swinging mid-walk](docs/images/cloth_walk.jpg) | ![Hair cards: short, fade, bob, long, curly, afro, ponytail, bun](docs/images/hair_styles.jpg) |
+| ![A generated face close up: at rest and smiling](docs/images/charstudio_face.jpg) | ![Generated people walking and running, each clip fitted to the body and the age](docs/images/charstudio_walk.jpg) |
+| ![A coat and a skirt swinging mid-walk](docs/images/cloth_walk.jpg) | ![Hair styles: short, fade, bob, long, curly, afro, ponytail, bun](docs/images/hair_styles.jpg) |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.
 The look is semi-realistic, not photoreal. Known problems are listed in
@@ -312,7 +322,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
 | ![A side street of a planned North American town: lawns to the pavement, picket fences, smooth asphalt with a yellow centre line](docs/images/towns/street.jpg) | ![The same street after dark: lit rooms and street lamps](docs/images/towns/night.jpg) |
 | ![The town from the air: a full street grid on land graded for it among wooded hills](docs/images/towns/air.jpg) | ![The kitchen of one of its houses, walked into from the street](docs/images/towns/kitchen.jpg) |
-| ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
+| ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents of a planned city walking to work on the pavement at half past eight](docs/images/residents_street.jpg) |
 | ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | ![The mannequin sitting on a bench through an interaction point: hips on the seat, shins down, hands on the knees](docs/images/interaction_sit.jpg) |
 | ![The player's body knocked down as a full rag doll, lying face down](docs/images/ragdoll_player.jpg) | |
 
@@ -515,6 +525,16 @@ Tyres know what they stand on: asphalt, gravel, grass, mud, sand, snow and ice e
 road slippery, and wheels throw up smoke, spray and dust. Cars, crates, water and trees share one physical world: a car
 scatters cones, is stopped by a concrete block, floats for half a minute in a lake and goes down by the nose, and a tree
 that falls on it dents the roof.
+
+`plan_highways {build: true}` joins every town, port and lone place by a whole road network in seconds: motorways with
+slip roads, main and secondary roads, winding roads with hairpins for racing, lanes, gravel tracks or paved Roman roads,
+as the period, region, traffic and land call for. Bends are banked and open gradually, bridges cross rivers and other
+roads, barriers and signs stand where they are needed, and surfaces age. `plan_world` lays out the cities and main roads
+of a whole planet, and `build_world_area` builds the part round you. Guide: [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
+
+| | |
+| --- | --- |
+| ![A motorway between a wood and a marsh, planned by plan_highways](docs/images/highways/motorway_air.jpg) | ![Cities and main roads planned for a whole planet by plan_world](docs/images/highways/planet_map.jpg) |
 
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports

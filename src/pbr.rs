@@ -107,6 +107,8 @@ pub enum Source {
     Encoded { bytes: Arc<Vec<u8>>, name: String },
     /// decoded pixels, RGBA8
     Rgba { w: u32, h: u32, px: Arc<Vec<u8>> },
+    /// made on the loader's thread from what the program carries (Character Studio's shared pictures, by name)
+    Made { key: Arc<Vec<u8>>, make: fn(&str) -> Option<image::RgbaImage> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -726,6 +728,7 @@ fn source_bytes(source: &Source) -> (&[u8], u64) {
     match source {
         Source::Encoded { bytes, .. } => (bytes, 0),
         Source::Rgba { w, h, px } => (px, (*w as u64) << 32 | *h as u64),
+        Source::Made { key, .. } => (key, 1),
     }
 }
 
@@ -776,6 +779,7 @@ fn decoded(source: &Source, max: u32, bc: bool) -> Option<image::RgbaImage> {
     let img = match source {
         Source::Encoded { bytes, name } => decode(bytes, name, max),
         Source::Rgba { w, h, px } => image::RgbaImage::from_raw(*w, *h, px.as_ref().clone()),
+        Source::Made { key, make } => make(std::str::from_utf8(key).ok()?.split('\0').next()?),
     }?;
     let img = fit(img, max);
     if bc && (img.width() % 4 != 0 || img.height() % 4 != 0) {

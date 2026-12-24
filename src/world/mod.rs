@@ -186,9 +186,10 @@ fn parents_of(ents: &[Entity]) -> HashSet<u32> {
 
 pub fn streamable(e: &Entity, npc: bool, asleep: bool) -> bool {
     // NPCs; run-time stand-ins that their owners spawn and remove by distance themselves (the population's resident
-    // bodies, the architect's block proxies and opened interiors: tag `lod_transient`, never saved); and children of
-    // another entity, which follow their parent every frame (sceneedit/xform.rs)
-    if npc || e.parent != 0 || e.tags.iter().any(|t| t == "lod_transient") {
+    // bodies, the architect's block proxies and opened interiors: tag `lod_transient`, never saved); the player's own
+    // body, which character/mod.rs moves every frame; and children of another entity, which follow their parent every
+    // frame (sceneedit/xform.rs)
+    if npc || e.parent != 0 || e.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG) {
         return false;
     }
     match e.stream {
@@ -1003,6 +1004,10 @@ mod tests {
         assert!(streamable(&t, false, true));
         t.tags.push("lod_transient".into());
         assert!(!streamable(&t, false, true), "run-time stand-ins stay with their owner");
+        // (stored, it would be missed and made again every frame, wherever the player is far from the site's origin)
+        let body = crate::character::body_entity("a.glb", [1.0; 3], "Terra".into(), glam::Vec3::new(3000.0, 50.0, 0.0));
+        assert!(!streamable(&body, false, true), "the player's body stays live");
+        assert_eq!(body.position, [3000.0, 50.0, 0.0], "and starts where the player is");
     }
 
     #[test]

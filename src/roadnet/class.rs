@@ -19,6 +19,8 @@ pub struct Profile {
     pub shoulder_w: f32,
     /// kerbside parking strip on the left and right of a->b (0 = none)
     pub parking_w: [f32; 2],
+    /// all lanes moved sideways by this much (positive right of a->b), to make room for parking on one side
+    pub shift: f32,
     pub sidewalk_w: f32,
     /// speed limit, m/s
     pub speed: f32,
@@ -91,6 +93,7 @@ impl Profile {
             median_w,
             shoulder_w,
             parking_w: [0.0; 2],
+            shift: 0.0,
             sidewalk_w,
             speed: kmh / 3.6,
             vehicles,
@@ -129,10 +132,10 @@ impl Profile {
         let w = self.lane_w;
         if forward {
             let inner = if self.lanes_back == 0 { -n * w * 0.5 } else { self.median_w * 0.5 };
-            side * (inner + (n - index as f32 - 0.5) * w)
+            self.shift + side * (inner + (n - index as f32 - 0.5) * w)
         } else {
             let inner = if self.lanes_fwd == 0 { -m * w * 0.5 } else { self.median_w * 0.5 };
-            -side * (inner + (m - index as f32 - 0.5) * w)
+            self.shift - side * (inner + (m - index as f32 - 0.5) * w)
         }
     }
 
@@ -178,8 +181,11 @@ impl Profile {
     }
 
     /// Fit kerbside parking into the shoulders (two metres or more a side); called for roads of fixed width.
-    pub fn fit_parking(&mut self, allowed: bool) {
+    /// With room for one side only the lanes move over, so the kerbs stay where they were: not on a road whose
+    /// lines are already painted (`painted`), which then has no parking.
+    pub fn fit_parking(&mut self, allowed: bool, painted: bool) {
         self.parking_w = [0.0; 2];
+        self.shift = 0.0;
         if !allowed || !self.vehicles || !(2..=3).contains(&self.rank) || self.sidewalk_w < 0.5 || self.divided() {
             return;
         }
@@ -187,11 +193,11 @@ impl Profile {
         if self.shoulder_w >= 2.0 {
             self.parking_w = [2.0, 2.0];
             self.shoulder_w -= 2.0;
-        } else if spare >= 2.0 {
+        } else if spare >= 2.0 && !painted {
             self.parking_w = [0.0, 2.0];
             // the shoulders go to the parking strip
             self.shoulder_w = (spare - 2.0) * 0.5;
-            // keep the kerbs where they were: shift nothing, the strip is on the right
+            self.shift = -1.0;
         }
     }
 }
@@ -212,6 +218,9 @@ pub struct RoadInput {
     pub width: Option<f32>,
     pub speed_kmh: Option<f32>,
     pub sidewalk_m: Option<f32>,
+    /// width of one lane and of the strip between the two directions, where they are known
+    pub lane_m: Option<f32>,
+    pub median_m: Option<f32>,
     /// kerbside parking (default: by rule)
     pub parking: Option<bool>,
     pub name: String,
@@ -278,13 +287,20 @@ impl RoadInput {
         }
         if let Some(w) = self.width {
             fit_width(&mut p, w);
-            p.fit_parking(parking_allowed && self.parking != Some(false));
+            p.fit_parking(parking_allowed && self.parking != Some(false), self.source.starts_with("architect:"));
         } else {
             match self.parking {
                 Some(false) => p.parking_w = [0.0; 2],
                 Some(true) if p.vehicles => p.parking_w = [2.2, 2.2],
                 _ if !parking_allowed => p.parking_w = [0.0; 2],
                 _ => {}
+            }
+        }
+        if let Some(l) = self.lane_m.filter(|_| p.vehicles) {
+            p.lane_w = l.clamp(1.2, 6.0);
+            p.median_w = self.median_m.unwrap_or(p.median_w).max(0.0);
+            if let Some(w) = self.width {
+                p.shoulder_w = ((w - 2.0 * p.sidewalk_w - p.median_w - p.lanes() as f32 * p.lane_w) * 0.5).max(0.0);
             }
         }
         p

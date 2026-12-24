@@ -106,7 +106,7 @@ pub fn jobs_for(kind: &str, category: &str) -> &'static [(&'static str, f32)] {
     if k.contains("fire") {
         return &[("firefighter", 1.0)];
     }
-    if k.contains("office") || k.contains("bank") || k.contains("town_hall") || k.contains("city_hall") || k.contains("court") {
+    if k.contains("office") || k.contains("skyscraper") || k.contains("tower") && category == "commercial" || k.contains("bank") || k.contains("town_hall") || k.contains("city_hall") || k.contains("court") {
         return &[("office worker", 0.55), ("manager", 0.15), ("accountant", 0.15), ("security guard", 0.05), ("receptionist", 0.1)];
     }
     if k.contains("tavern") || k.contains("inn") || k.contains("pub") || k.contains("bar") || k.contains("restaurant") || k.contains("cafe") || k.contains("hotel") {
@@ -251,6 +251,8 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
                     plan_day: -1,
                     status: Status::Ok,
                     spot: None,
+                    walk: None,
+                    with: None,
                 };
                 members.push(people.len());
                 people.push(r);

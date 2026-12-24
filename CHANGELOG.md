@@ -19,6 +19,49 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Big public buildings can be entered in towns. Interiors are now worked out on another thread and arrive a little at a time;
   walking up to a house used to stop the game for the time it took to plan it.
 
+### The player's body far from the start
+- In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
+  there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It
+  now stays with the player anywhere, and lost ones in a saved game are dropped when it loads.
+
+### The start world stands on simulated land
+- `scenes/showcase.json` now uses a planet made by plates, rain and rivers. You start in a wood by a river, 4 km from the
+  coast, with snow peaks of 1,775 m on the horizon; all 27 biomes still lie within about 7 km.
+- Its seven towns have new places that suit them, chosen with the new town planner on the real land.
+- `climate.showcase_km` works on simulated planets: the many-biome region lies round the spawn, and the climate the
+  simulation worked out takes over beyond it. Before, the setting did nothing there.
+- A town's outer fields keep off cliffs and out of streams: they were placed by the heights at the edge of the town's
+  own map, so some ran up a rock face.
+- The first flight after an update no longer stops while the pipelines for karst ground are made: they are made at the
+  start with the others (worst frame on a V100: 44.7 s before, 50 ms now).
+
+### Highways: whole road networks between towns, on any planet
+- `plan_highways` joins every planned town, village, port and works by a network of roads in one call and in a few
+  seconds: motorways, dual carriageways, main and secondary roads, winding scenic roads, lanes, gravel and dirt tracks,
+  tracks on a surveyed grid, turnpikes and Roman roads. Era, region, traffic and land decide; an agent can ask for anything.
+- The roads are made to be driven and raced on: bends that open and close gradually, banking, climbs and crests that suit
+  the speed, hairpins on steep slopes, bridges, over- and underpasses, slip roads and flared junctions.
+- Barriers stand where leaving the road would hurt (steel, concrete, timber, stone), with speed limits, bend chevrons, direction
+  signs, delineators, pole lines, hedges and avenue trees. Surfaces age: cracks, patches, potholes, broken edges.
+- Freight: where a port or a works sends many trucks, the road has two lanes each way, gentle climbs and no hairpins.
+- `plan_world` lays out cities and the roads and ferries between them for a whole planet; `build_world_area` builds the part round
+  the player. World maps show both.
+- Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
+
+### People who look like people
+- Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
+  skins (MakeHuman's CC0 data, 27.6 MB, built into the program), in place of blended ellipsoids and painted textures.
+  Profiles, presets, bone names, blend shapes, hair and garment names stay as they were; every person looks different
+  from before.
+- New: `ancestry` in the profile; garments suit, vest, leggings, overalls, cap, hardhat and police_cap; facial
+  differences drawn from the seed.
+- Garments are fitted to the body and layered with a gap, hair lies on collars and stays under hats, tongues follow the
+  jaw, and faces at crowd detail can blink and talk.
+- Nobody goes unclothed at any age: missing clothes are filled in, and every skin has underwear painted in.
+- Making a dressed person takes 0.09 to 0.17 s (was 0.34 to 3.9 s), a third of the vertices and a fifth to a third of
+  the file size. Skin, hair and cloth pictures are shared between people.
+- Files in `characters/cache/` are made again on first use.
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or
@@ -88,6 +131,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Only the grass in view is drawn.
 - Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
 
+### A steppe that looks like one
+- Dry steppe grows feather grass, fescue and bunchgrass in tussocks with bare soil between them, sage and a few flowers;
+  it had patches tens of metres wide with nothing on them. Its turf is cured straw instead of moss green, and bunchgrass is
+  no longer orange. Other dry grassland gets tussocks in its bare patches too.
+- Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
+  bush in twenty was faded or missing at any distance.
+
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
   are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
@@ -116,6 +166,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
 - Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
 
+### Residents on the street
+- Residents walk on the pavements: a graph of sidewalks, corners and crossings built off the frame from the road
+  network (or from the architect's roads), with routes round buildings. They come out in front of doors instead of on
+  the wall line, wait for the walk signal and for cars, keep right, queue, overtake and walk beside their family.
+- Offices no longer empty as one clump: people leave over some twenty minutes, one after another through the door, at
+  their own pace; many go out for lunch. Family go out together and small children are taken to school.
+- They can be seen doing things: talking in rings with turns to speak, sitting on benches, queueing, window shopping,
+  phoning, eating, working outdoors, playing.
+- The default mesh is `generated`: Character Studio people dressed for their age, job, means and season, made in the
+  background (never a stall, never a cylinder), at most 48 models.
+- Reactions read on screen: a jump, then running along the streets in different directions, crouching, phoning for
+  help, rings of onlookers, a stumble when the player runs into someone.
+- `trigger_event` draws a crowd scaled to who is around, on open ground, in a ring (a performance had none before).
+- NPCs turn smoothly and character models face the way they walk (they walked backwards).
+- The navigation world is no longer copied every frame.
 
 ### People move like people
 - Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
@@ -229,6 +294,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are gone; a bribe costs money and is refused without it; an arrest takes illegal items; one kill is one crime.
 - `mission_state` goals have `kind`, `progress`, `position`, `distance`; new condition `{"dead": "tag"}`.
 - Crime City: all six missions rewritten, every branch playable to its end by a person, not only by the simulator.
+
 ### One physical world: cars, crates, water and trees
 - Vehicles and dynamic entities push each other with equal and opposite impulses (soft and rigid levels): crates are
   thrown, cones scatter, a boulder shoves a car, a heavy block stops it, a crate rides on the roof. Before, cars drove
@@ -243,6 +309,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   onto ledges, rafts and boats; stand on moving things and ride along.
 - Rigid bodies cost less: 2000 scattered on terrain about 19 ms a frame while falling (was about 36), 2000 stacked and
   asleep 0.5 ms (was 2.3).
+
 ### Vehicles: suspension, engines and brakes closer to BeamNG
 - Suspension arms no longer bend for good on the first hard launch. The solver softens links too stiff for its step
   rate and made them yield at the same stretch, so a 65 kN arm bent at 11 kN: every car toed its rear wheels 14 to 24
@@ -277,6 +344,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the land above zero, so on most land nobody saw them.
 - The soft body costs half of what it did (a full Skyline R34: 2.76 to 1.34 ms a frame on a slow cloud processor): beams are worked out four at a time (AVX2 and FMA where the processor has them).
 - Cars and falling trees break fences, posts, windows and walls (see below) and lose only the energy that took.
+
 ### Destruction, phases 2 to 4: objects, buildings and explosions
 - **Objects break.** Crates, windows, fences, lamp posts, signs, benches, bins, walls: anything of a known material,
   or whose tags, name or model say what it is. Each takes the energy its material and section really take, times the

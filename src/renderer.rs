@@ -124,7 +124,8 @@ pub struct Globals {
     /// rainbow), y the weather clock (days, wrapped: `weather::clock`), z the angle the fronts have drifted, w 0
     pub sky_fx: [f32; 4],
     /// Weather by place: x 1 when each place has its own weather (`Settings::weather_regional`), 0 when the
-    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`), w 0
+    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`), w a roof over the camera
+    /// 0..1 (`audio_world::roof_over`): it keeps the falling rain and snow off the picture
     pub weather: [f32; 4],
     /// The sea stacks (and the piers of sea arches) nearest the camera, for the surf round them (water.wgsl
     /// stack_surf), two rows each: xyz the foot at the water line relative to the camera in the render frame, w its
@@ -1038,7 +1039,17 @@ fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderM
             log::warn!("AUTBOT_DUMP_SHADERS: {e}");
         }
     }
-    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
+    let desc = wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) };
+    // wgpu gives every loop a counter that ends it after 2^64 turns, for shaders from strangers. The driver then
+    // no longer unrolls the short ones, which cost 7% of the GPU's frame (V100, 1440p high). These shaders are the
+    // engine's own, so the counters are left out; the other checks (reads outside a buffer, division by zero) stay.
+    // (DirectX 12 keeps them: its compiler unrolls by itself, and has not been timed without them.)
+    // AUTBOT_SHADER_CHECKS=1 puts the counters back, to find a shader that hangs.
+    let mut checks = wgpu::ShaderRuntimeChecks::checked();
+    checks.force_loop_bounding = device.adapter_info().backend == wgpu::Backend::Dx12 || std::env::var("AUTBOT_SHADER_CHECKS").is_ok_and(|v| v == "1");
+    // SAFETY: every loop in shaders/ must end: a `for` counts up to a finite bound (NaN ends it too), a `while` halves
+    // a range or walks a list of known length, and a ray query runs out of candidates.
+    unsafe { device.create_shader_module_trusted(desc, checks) }
 }
 
 /// (ground agent) The same module with the terrain shape field compiled in (`SHAPE_CODE` in planet.wgsl).
@@ -3023,7 +3034,10 @@ impl Renderer {
         if vc_on {
             now.push(self.p_terrain_shadow_vc.maker());
             // (the full ones first of all: they stand in for the others, see `ground_kind`)
-            let (draw, bake) = (draw | 1, bake | 1);
+            // (karst has no stand-in, so with the first set it is made too, or the first flight over it would stop
+            // the world until it is there)
+            let first = if self.warmed.get() & (1u8 << (sh | 2)) == 0 { 1 | 1 << 7 } else { 1 };
+            let (draw, bake) = (draw | first, bake | first);
             for k in 0..self.p_vbake.len() {
                 if draw >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_terrain_vc[k][sh].maker());
                 if bake >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_vbake[k][sh].maker());

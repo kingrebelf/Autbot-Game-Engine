@@ -158,6 +158,7 @@ too steep for it or the edge of town. What it follows while it is traced is the 
 A street that ends in the open gets a turning circle when cars use it. At a junction the streets meet at one height and the kerbs drop across the crossing.
 
 Main roads run on into the country at both ends, over the hill or round it, so a town is never an island of streets.
+The roads from one town to the next start where these end: see [HIGHWAYS.md](HIGHWAYS.md).
 
 ### Grading the land
 
