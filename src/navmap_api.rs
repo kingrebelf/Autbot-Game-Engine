@@ -40,7 +40,7 @@ pub struct MinimapCfg {
 
 impl Default for MinimapCfg {
     fn default() -> Self {
-        MinimapCfg { enabled: true, style: json!("minimap"), radius_m: 250.0, size: 0.2, rotate: false, round: true, corner: "bottom-right".into(), cells: 160, labels: true }
+        MinimapCfg { enabled: true, style: json!("minimap"), radius_m: 250.0, size: 0.2, rotate: false, round: true, corner: "bottom-right".into(), cells: 288, labels: true }
     }
 }
 
@@ -59,6 +59,23 @@ struct MiniCache {
     extent: f32,
     /// changes whenever the image does (the renderer uploads it then)
     ver: u64,
+    /// the route the image shows (`RouteState::rev`)
+    route: u64,
+}
+
+/// The way to the marker the player is sent to, drawn on the minimap.
+#[derive(Default)]
+struct RouteState {
+    /// where the route leads, on which body, and by car or on foot
+    goal: Option<(P2, usize, bool)>,
+    points: Vec<P2>,
+    color: Option<[f32; 3]>,
+    /// changes whenever the points do
+    rev: u64,
+    /// being planned on another thread
+    job: Option<std::sync::mpsc::Receiver<Vec<P2>>>,
+    /// when it was last planned
+    time: f64,
 }
 
 static MINIMAP_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -80,6 +97,7 @@ pub struct NavState {
     /// that they come out the same every time)
     pub live: bool,
     plans: Vec<PlanJob>,
+    route: RouteState,
     pub frame: u64,
     /// where the player was last frame and when (for their velocity in avoidance)
     prev_player: Option<(P2, f64)>,
@@ -995,6 +1013,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
         c.nav_world = Some(w);
     }
     if e.nav.minimap.enabled {
+        refresh_route(e);
         refresh_minimap(e);
     }
 }
@@ -1172,6 +1191,85 @@ fn pack(c: [f32; 3], a: f32) -> u32 {
     (b(a) << 24) | (b(c[2]) << 16) | (b(c[1]) << 8) | b(c[0])
 }
 
+/// Distance from `p` to the line through `pts`, and the segment it is nearest to.
+fn off_route(p: P2, pts: &[P2]) -> (f32, usize) {
+    let mut best = (f32::INFINITY, 0);
+    for (i, s) in pts.windows(2).enumerate() {
+        let (a, b) = (s[0], s[1]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len2 = d[0] * d[0] + d[1] * d[1];
+        let t = if len2 > 1e-6 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let q = crate::nav::world::dist(p, [a[0] + d[0] * t, a[1] + d[1] * t]);
+        if q < best.0 {
+            best = (q, i);
+        }
+    }
+    best
+}
+
+/// Plan the way to the marker with `route`, on another thread, when there is one worth planning: again when the
+/// goal moves, the player strays or changes between walking and driving, and never more than every two seconds.
+fn refresh_route(e: &mut Engine) {
+    let p = player_xyz(e);
+    let me = [p[0], p[2]];
+    let driving = e.vehicles.driving.is_some();
+    let want = e.game_ui.widgets.values().filter(|w| w.kind == "marker" && w.route && w.visible).find_map(|w| {
+        let q = w.position?;
+        Some(([q[0] as f32, q[2] as f32], crate::game_ui::color(&w.color).ok()))
+    });
+    let far = |q: P2| crate::nav::world::dist(q, me);
+    let want = want.filter(|(q, _)| (25.0..6000.0).contains(&far(*q)));
+    let r = &mut e.nav.route;
+    let Some((goal, color)) = want else {
+        if r.goal.is_some() || !r.points.is_empty() {
+            *r = RouteState { rev: r.rev + 1, ..Default::default() };
+        }
+        return;
+    };
+    if let Some(rx) = &r.job {
+        match rx.try_recv() {
+            Ok(points) => {
+                r.points = points;
+                r.rev += 1;
+                r.job = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => r.job = None,
+        }
+    }
+    r.color = color.map(|c| [(c & 255) as f32 / 255.0, (c >> 8 & 255) as f32 / 255.0, (c >> 16 & 255) as f32 / 255.0]);
+    let body = e.frame_body;
+    let same = r.goal.is_some_and(|(g, b, d)| b == body && d == driving && crate::nav::world::dist(g, goal) < 15.0);
+    let strayed = !r.points.is_empty() && off_route(me, &r.points).0 > 35.0;
+    // (no way was found: try again now and then, from wherever the player is by then)
+    let stale = r.points.is_empty() && e.time - r.time > 15.0;
+    if same && !strayed && !stale || e.time - r.time < 2.0 && r.goal.is_some() && r.time <= e.time {
+        return;
+    }
+    if !same {
+        r.points.clear();
+        r.rev += 1;
+    }
+    r.goal = Some((goal, body, driving));
+    r.time = e.time;
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.job = Some(rx);
+    let (w, g) = (world(e), probe(e));
+    std::thread::spawn(move || {
+        let profile = Profile::preset(if driving { "car" } else { "walker" }).unwrap_or_default();
+        let (a, b) = (locate(&w, me, None), locate(&w, goal, None));
+        let end = |x: End| if driving { End::Out(x.p2()) } else { x };
+        let points = Planner { ground: &g, world: &w, profile: &profile, cell: None }.plan(&end(a), &end(b)).map(|r| r.waypoints.iter().map(|q| [q.x, q.z]).collect()).unwrap_or_default();
+        let _ = tx.send(points);
+    });
+}
+
+/// Which corner the minimap is in and how much of it (height, in pixels at 1080p and normal HUD size) it takes.
+pub fn minimap_space(e: &Engine) -> Option<(String, f32)> {
+    let m = &e.nav.minimap;
+    (m.enabled && !e.nav.mini.colors.is_empty()).then(|| (m.corner.clone(), m.size * 1080.0 + 62.0))
+}
+
 fn refresh_minimap(e: &mut Engine) {
     let m = e.nav.minimap.clone();
     let p = player_xyz(e);
@@ -1183,7 +1281,10 @@ fn refresh_minimap(e: &mut Engine) {
     let same = !c.colors.is_empty() && c.body == e.frame_body && c.radius == m.radius_m && c.n == m.cells;
     // the image slides under the arrow, so it only needs redrawing before its spare edge runs out
     let spare = c.extent - m.radius_m;
-    let fresh = same && c.rev == rev && moved < spare * 0.35 && turn < 25.0 && e.time - c.time < 10.0;
+    let route = e.nav.route.rev;
+    // with a route the image is drawn again a little sooner, so the line starts at the player
+    let reach = if e.nav.route.points.is_empty() { spare * 0.35 } else { (spare * 0.35).min(m.radius_m * 0.04) };
+    let fresh = same && c.rev == rev && c.route == route && moved < reach && turn < 25.0 && e.time - c.time < 10.0;
     if fresh || same && e.time - c.time < 0.12 {
         return;
     }
@@ -1217,11 +1318,19 @@ fn refresh_minimap(e: &mut Engine) {
     let spec = AreaSpec { center: [p[0], p[2]], size_m: extent * 2.0, width: m.cells, height: m.cells, heading, labels: false, bare: true, ..Default::default() };
     let (tx, rx) = std::sync::mpsc::channel();
     e.nav.mini_job = Some(rx);
+    let r = &e.nav.route;
+    let mut ov = Overlay::default();
+    if r.points.len() > 1 {
+        // what lies behind the player is not shown
+        let (_, at) = off_route(spec.center, &r.points);
+        let points = std::iter::once(spec.center).chain(r.points[at + 1..].iter().copied()).collect();
+        ov.routes.push(RouteLine { points, color: r.color, label: String::new() });
+    }
     std::thread::spawn(move || {
-        let (cv, _) = maps::render_area(&g, &w, &spec, &st, &Overlay::default());
+        let (cv, _) = maps::render_area(&g, &w, &spec, &st, &ov);
         let colors = std::sync::Arc::new(cv.px.iter().map(|c| pack(*c, 1.0)).collect());
         let ver = MINIMAP_VER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let _ = tx.send(MiniCache { center: spec.center, heading, rev, time, body, n: spec.width, colors, radius: m.radius_m, extent, ver });
+        let _ = tx.send(MiniCache { center: spec.center, heading, rev, time, body, n: spec.width, colors, radius: m.radius_m, extent, ver, route });
     });
 }
 
@@ -1240,6 +1349,8 @@ fn minimap_style(v: &Value) -> Style {
     s.vignette = 0.0;
     s.round = false;
     s.pixelate = 0;
+    s.route_width = 5.0;
+    s.route_dash = None;
     s
 }
 
@@ -1341,9 +1452,21 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     let ctx = e.scripts.ctx.borrow();
     let npcs: Vec<P2> = e.nav.agents.keys().filter_map(|id| ctx.entities.iter().find(|x| x.id == *id)).map(|x| [x.position[0], x.position[2]]).collect();
     let heading = if m.rotate { e.yaw_deg() } else { 0.0 };
-    let view = MiniView { cfg: m, heading, radius: m.radius_m, n: c.n, image_center: c.center, image_heading: c.heading, image_extent: c.extent, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)).map(|w| &**w), npcs: &npcs };
+    let blips: Vec<Blip> = e.game_ui.widgets.values().filter(|w| w.kind == "marker" && w.visible).filter_map(|w| {
+        let q = w.position?;
+        Some(Blip { at: [q[0] as f32, q[2] as f32], color: crate::game_ui::color(&w.color).unwrap_or(u32::MAX), main: w.route })
+    }).collect();
+    let view = MiniView { scale: e.settings.hud_scale, blips: &blips, cfg: m, heading, radius: m.radius_m, n: c.n, image_center: c.center, image_heading: c.heading, image_extent: c.extent, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)).map(|w| &**w), npcs: &npcs };
     draw_minimap(&view, w, h, g);
     Some((c.ver, c.n, c.colors.clone(), minimap_image_view(&view)))
+}
+
+/// Something to go to: a marker of the game UI.
+pub struct Blip {
+    pub at: P2,
+    pub color: u32,
+    /// the one the route leads to (drawn larger)
+    pub main: bool,
 }
 
 /// Everything the minimap frame needs, apart from the image itself.
@@ -1364,6 +1487,9 @@ pub struct MiniView<'a> {
     pub style: &'a Style,
     pub world: Option<&'a NavWorld>,
     pub npcs: &'a [P2],
+    pub blips: &'a [Blip],
+    /// the player's HUD size
+    pub scale: f32,
 }
 
 /// How the shader finds the minimap image under the screen minimap (see shaders/text.wgsl):
@@ -1383,7 +1509,7 @@ pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
     let st = v.style;
     // one "unit" is a pixel at 1440p, so the frame keeps its look at every resolution
     let u = (h as f32 / 1440.0).max(0.6);
-    let size = (h as f32 * m.size).round();
+    let size = (h as f32 * m.size * v.scale).min(w.min(h) as f32 * 0.9).round();
     let margin = (24.0 * u).round();
     let x0 = if m.corner.ends_with("left") { margin } else { w as f32 - size - margin };
     let y0 = if m.corner.starts_with("bottom") { h as f32 - size - margin - 44.0 * u } else { margin };
@@ -1432,10 +1558,12 @@ pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
     if let Some(wd) = v.world.filter(|_| m.labels) {
         let chh = (11.0 * u).round().max(8.0);
         let pad = (4.0 * u).round();
-        let mut taken: Vec<[f32; 4]> = vec![[center[0] - 12.0 * u, center[1] - 12.0 * u, center[0] + 12.0 * u, center[1] + 12.0 * u]];
+        let around = |q: [f32; 2], s: f32| [q[0] - s * u, q[1] - s * u, q[0] + s * u, q[1] + s * u];
+        let mut taken: Vec<[f32; 4]> = vec![around(center, 14.0)];
+        taken.extend(v.blips.iter().map(|b| around(to_px(b.at), 13.0)));
         let mut drawn = 0;
         for l in minimap_labels(wd, [p[0], p[2]], v.radius) {
-            if drawn >= 12 {
+            if drawn >= 8 {
                 break;
             }
             let sz = if l.big { (chh * 1.2).round() } else { chh };
@@ -1463,6 +1591,22 @@ pub fn draw_minimap(v: &MiniView, w: u32, h: u32, g: &mut Vec<Glyph>) {
             }
             let ink = if l.big { pack([1.0, 0.93, 0.72], 1.0) } else { pack(st.ink.0, 1.0) };
             smooth_text(g, [q[0] + dot * 0.5, cy + 0.5 * u], &l.text, sz, ink);
+        }
+    }
+    // where to go: on the spot, or on the rim in its direction when it is off the map
+    for b in v.blips {
+        let q = to_px(b.at);
+        let d = (if b.main { 22.0 } else { 18.0 } * u).round();
+        let edge = r - ring_w - d * 0.35;
+        let (dx, dy) = (q[0] - center[0], q[1] - center[1]);
+        let over = if m.round { dx.hypot(dy) } else { dx.abs().max(dy.abs()) } / edge.max(1.0);
+        let (q, d) = if over > 1.0 { ([center[0] + dx / over, center[1] + dy / over], (d * 0.85).round()) } else { (q, d) };
+        let o = d + 5.0 * u;
+        g.push(quad([q[0] - o * 0.5, q[1] - o * 0.5], [o, o], pack([0.05, 0.06, 0.08], 0.9), o, 0.0));
+        g.push(quad([q[0] - d * 0.5, q[1] - d * 0.5], [d, d], b.color | 0xff00_0000, d, 0.0));
+        if over <= 1.0 {
+            let c = d * 0.36;
+            g.push(quad([q[0] - c * 0.5, q[1] - c * 0.5], [c, c], pack([0.05, 0.06, 0.08], 0.9), c, 0.0));
         }
     }
     // the player: an arrow pointing where they face
@@ -1526,7 +1670,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(boolean("rotate", "Heading up instead of north up."))
             .param(boolean("round", "Round (default) or square."))
             .param(string("corner", "Where on screen.").choices(&["top-right", "top-left", "bottom-right", "bottom-left"]))
-            .param(int("cells", "Detail: pixels across the map image, smoothed on screen (16-192, default 160).").range(16.0, 192.0))
+            .param(int("cells", "Detail: pixels across the map image, smoothed on screen (16-384, default 288).").range(16.0, 384.0))
             .param(boolean("labels", "Name districts, hospitals, schools, police, shops, stations and other buildings, and places; houses when zoomed in (default true)."))
             .returns("the minimap settings")
             .run(set_minimap),
@@ -1824,14 +1968,27 @@ mod tests {
         // one HUD frame: the image drawn around `img_at` with `img_heading`, shown for the player at `player` facing `heading`
         let frame = |cfg: &MinimapCfg, st: &Style, heading: f32, img_at: P2, img_heading: f32| {
             let extent = minimap_extent(cfg);
-            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: img_at, size_m: extent * 2.0, width: cfg.cells, height: cfg.cells, heading: img_heading, labels: false, bare: true, ..Default::default() }, st, &Overlay::default());
+            let goal = [c[0] + 180.0, c[1] - 30.0];
+            let profile = Profile::preset("walker").unwrap();
+            let route = Planner { ground: &g, world: &w, profile: &profile, cell: None }.plan(&End::Out(img_at), &End::Out(goal)).unwrap();
+            let ov = Overlay { routes: vec![RouteLine { points: route.waypoints.iter().map(|q| [q.x, q.z]).collect(), color: Some([1.0, 0.82, 0.4]), label: String::new() }], ..Default::default() };
+            let blips = [Blip { at: goal, color: 0xff66_d1ff, main: true }, Blip { at: [c[0] - 400.0, c[1] - 200.0], color: 0xffff_c47f, main: false }];
+            let (cv, _) = maps::render_area(&g, &w, &AreaSpec { center: img_at, size_m: extent * 2.0, width: cfg.cells, height: cfg.cells, heading: img_heading, labels: false, bare: true, ..Default::default() }, st, &ov);
             let px: Vec<u32> = cv.px.iter().map(|q| pack(*q, 1.0)).collect();
-            let view = MiniView { cfg, heading, radius: cfg.radius_m, n: cfg.cells, image_center: img_at, image_heading: img_heading, image_extent: extent, player, yaw_deg: 35.0, style: st, world: Some(&w), npcs: &npcs };
+            let view = MiniView { scale: 1.0, blips: &blips, cfg, heading, radius: cfg.radius_m, n: cfg.cells, image_center: img_at, image_heading: img_heading, image_extent: extent, player, yaw_deg: 35.0, style: st, world: Some(&w), npcs: &npcs };
             let mut glyphs = vec![];
             draw_minimap(&view, bw, bh, &mut glyphs);
             let n = glyphs.len();
             (crate::renderer::hud_preview(&bg, &glyphs, Some((cfg.cells, &px)), minimap_image_view(&view)), n)
         };
+        for cells in [160, 288, 384] {
+            let st = minimap_style(&json!("minimap"));
+            let t = std::time::Instant::now();
+            for _ in 0..5 {
+                maps::render_area(&g, &w, &AreaSpec { center: c, size_m: 625.0, width: cells, height: cells, labels: false, bare: true, ..Default::default() }, &st, &Overlay::default());
+            }
+            println!("minimap image {cells} x {cells}: {:.0} ms", t.elapsed().as_secs_f64() * 200.0);
+        }
         for (name, radius, style, rotate) in [("town", 250.0, "minimap", false), ("zoomed", 110.0, "minimap", false), ("heading_up", 250.0, "minimap", true), ("dark", 250.0, "dark", false)] {
             let cfg = MinimapCfg { radius_m: radius, style: json!(style), rotate, ..Default::default() };
             let st = minimap_style(&cfg.style);

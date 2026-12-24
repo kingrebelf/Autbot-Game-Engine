@@ -8,25 +8,30 @@
   "requires": {"mission": "meet_the_contact", "state": "done", "outcome": "helped"},
   "start_when": {"near": [80, 0, -60], "radius": 8},
   "start": "find",
-  "fail_if": [{"if": {"flag": "marco_dead"}, "reason": "Marco is dead"}],
+  "fail_if": [{"if": {"dead": "marco"}, "reason": "Marco is dead"}],
   "retry": "checkpoint",
   "nodes": {
-    "find": {"type": "objective", "text": "Find Marco behind the diner", "goals": [{"reach": [80, 0, -60], "radius": 6}], "next": "ride"},
+    "find": {"type": "objective", "text": "Find Marco behind the diner", "goals": [{"reach": [80, 0, -60], "radius": 6, "text": "Look by the blue car"}], "next": "ride"},
     "ride": {"type": "dialogue",
       "lines": [
-        {"speaker": "Marco", "text": "Ruth sent you? Thank God. They're right behind me.", "mood": "scared"},
-        {"speaker": "Marco", "text": "East garage. Go, go, go!", "mood": "urgent"}
+        {"speaker": "Marco", "text": "Ruth sent you? Thank God. I counted three of them, and I stopped counting.", "mood": "scared"},
+        {"speaker": "Marco", "text": "East garage. I know the man with the keys. Go, go, go!", "mood": "urgent"}
       ],
       "next": "start_cp"},
-    "start_cp": {"type": "checkpoint", "name": "the getaway", "next": "chase"},
-    "chase": {"type": "objective", "text": "Lose the triads and reach the east garage", "mode": "any",
+    "start_cp": {"type": "checkpoint", "name": "the getaway", "next": "ambush"},
+    "ambush": {"type": "action", "actions": [
+      {"do": "tool", "method": "delete_entities", "params": {"filter": {"tag": "chasers"}}},
+      {"do": "tool", "method": "spawn_npc", "params": {"count": 3, "at": [70, -90], "spread": 6, "profile": "runner", "color": [0.7, 0.1, 0.1], "tags": ["triads", "enemy", "chasers"], "follow": "player"}},
+      {"do": "tool", "method": "npc_behave", "params": {"tag": "marco", "follow": "player", "distance": 3}}], "next": "head_start"},
+    "head_start": {"type": "wait", "seconds": 2, "next": "chase"},
+    "chase": {"type": "objective", "text": "Get Marco to the east garage", "mode": "any",
       "goals": [
         {"reach": [-120, 0, 90], "radius": 10, "text": "Reach the east garage", "next": "safe"},
-        {"event": "triads_shaken", "text": "Shake off the triads", "next": "detour"}
+        {"when": {"not": {"near_actor": "chasers", "radius": 80}}, "text": "Or shake off the triads", "next": "detour"}
       ],
-      "time_limit": 150, "on_timeout": "caught",
-      "actions": [{"do": "tool", "method": "spawn_npc", "params": {"count": 3, "at": [70, -70], "profile": "runner", "tags": ["triads", "enemy", "chasers"], "follow": "player"}}]},
-    "detour": {"type": "objective", "text": "Now get to the garage", "goals": [{"reach": [-120, 0, 90], "radius": 10}], "next": "safe",
+      "time_limit": 150, "on_timeout": "caught"},
+    "detour": {"type": "objective", "text": "You lost them. Walk Marco to the garage", "goals": [{"reach": [-120, 0, 90], "radius": 10, "text": "Reach the east garage"}], "next": "safe",
+      "actions": [{"do": "set", "var": "clean_getaway", "value": true}],
       "on_complete": [{"do": "reputation", "axis": "respect", "amount": 5}]},
     "caught": {"type": "fail", "reason": "The triads caught up with Marco"},
     "safe": {"type": "checkpoint", "name": "the garage", "save": true, "next": "world"},
@@ -35,7 +40,17 @@
       {"do": "faction", "faction": "triads", "amount": -15},
       {"do": "faction", "faction": "drivers", "amount": 10},
       {"do": "give_item", "item": "garage_key"},
-      {"do": "tool", "method": "delete_entities", "params": {"tag": "chasers"}}], "next": "done"},
+      {"do": "tool", "method": "delete_entities", "params": {"filter": {"tag": "chasers"}}},
+      {"do": "tool", "method": "npc_behave", "params": {"tag": "marco", "wander": 3, "center": [-116, 86]}}], "next": "thanks"},
+    "thanks": {"type": "dialogue",
+      "lines": [
+        {"speaker": "Marco", "text": "I owe you a car. I owe you several cars.", "mood": "relieved"},
+        {"speaker": "Marco", "text": "Give me a minute with the owner, then come back in. There's something we should talk about.", "mood": "warm"}
+      ],
+      "next": "done"},
     "done": {"type": "end", "outcome": "marco_safe", "actions": [{"do": "money", "amount": 800}, {"do": "xp", "amount": 120}]}
-  }
+  },
+  "on_fail": [
+    {"do": "tool", "method": "delete_entities", "params": {"filter": {"tag": "chasers"}}},
+    {"do": "tool", "method": "npc_behave", "params": {"tag": "marco", "goto": [84, -60]}}]
 }

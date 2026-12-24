@@ -175,6 +175,8 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("ui_bar", 4, "ui_bar(id, label, value, max): show or change a bar such as health or stamina"),
     ("ui_remove", 1, "ui_remove(id): take a widget off the screen"),
     ("ui_toast", 2, "ui_toast(text, seconds): a short message that fades"),
+    ("ui_notify", 3, "ui_notify(title, text, icon): a notice in the feed at the left edge; icon is a picture name such as \"bag\", \"chat\" or \"star\""),
+    ("rumble", 2, "rumble(strength, seconds): shake the player's gamepad, strength 0..1 (nothing happens without one)"),
     ("ui_prompt", 3, "ui_prompt(id, action, text): a button prompt at the bottom of the screen, e.g. ui_prompt(\"door\", \"interact\", \"Open\") shows [E] Open, or [Square] Open on a PlayStation pad"),
     ("game", 2, "game(op, #{...}): run a gameplay operation (shop_buy, wanted_set, combat_fire, activity_start... any gameplay tool) after the scripts ran"),
     ("game_var", 1, "game_var(name) -> a world-state variable shared with missions (() if unset)"),
@@ -837,6 +839,21 @@ impl Scripts {
                 c.ui_requests.push(("toast".into(), String::new(), serde_json::json!({"text": text, "seconds": seconds})));
             }
         });
+        let c = ctx.clone();
+        r.register_fn("ui_notify", move |title: &str, text: &str, icon: &str| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                let icon = if icon.is_empty() { "warning" } else { icon };
+                c.ui_requests.push(("notify".into(), String::new(), serde_json::json!({"title": title, "text": text, "icon": icon})));
+            }
+        });
+        let c = ctx.clone();
+        r.register_fn("rumble", move |strength: f64, seconds: f64| {
+            let mut c = c.borrow_mut();
+            if c.ui_requests.len() < 256 {
+                c.ui_requests.push(("rumble".into(), String::new(), serde_json::json!({"strength": strength, "seconds": seconds})));
+            }
+        });
         // gameplay framework (gameplay_api.rs): reads come from a copy made each frame, changes are queued
         fn game_push(c: &Rc<RefCell<ScriptCtx>>, op: &str, p: serde_json::Value) {
             let mut c = c.borrow_mut();
@@ -1288,6 +1305,8 @@ mod tests {
                 "ui_bar" => vec!["\"a\"", "\"b\"", "1.0", "2.0"],
                 "ui_remove" => vec!["\"a\""],
                 "ui_toast" => vec!["\"a\"", "2.0"],
+                "ui_notify" => vec!["\"a\"", "\"b\"", "\"bag\""],
+                "rumble" => vec!["0.5", "0.2"],
                 "ui_prompt" => vec!["\"a\"", "\"jump\"", "\"Jump\""],
                 "game" => vec!["\"inventory_state\"", "#{}"],
                 "game_var" | "game_flag" | "item_count" | "report_crime" | "mission_start" | "mission_state" => vec!["\"x\""],

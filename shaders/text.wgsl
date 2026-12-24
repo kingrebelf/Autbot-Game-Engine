@@ -1,6 +1,6 @@
 // HUD / console text and shapes: instanced quads.
 //
-// ch 32..127: a character from the distance-field font atlas (src/uikit.rs). The quad is the glyph's
+// ch 32..223: a character (ASCII, then Latin-1 from 128 on) from the distance-field font atlas (src/uikit.rs). The quad is the glyph's
 //   whole atlas cell. pad0 bits 0-7 = the face (1 Inter, 2 monospaced), bits 8-15 = extra weight
 //   (0 = as designed, 255 = bold). pad1 = colour of a soft halo behind the text (alpha 0 = none).
 // ch = 0: a solid panel. pad0 = corner radius in pixels (f32 bits; half the size = a disc),
@@ -11,11 +11,15 @@
 //   filled with the colour and outlined in white.
 // ch = ICON: a button-prompt icon (src/prompts.rs) in the colour, anti-aliased. pad0 = which icon
 //   (1 cross, 2 circle, 3 square, 4 triangle, 5 d-pad, 6 mouse, 7 menu lines, 8 view squares),
-//   9 chevron left, 10 chevron right, 11 check mark),
+//   9 chevron left, 10 chevron right, 11 check mark, 12 star, 13 star outline, 14 waypoint, 15 heart, 16 shield,
+//   17 bolt, 18 bullet, 19 speech bubble, 20 flag, 21 bag, 22 up chevrons, 23 warning, 24 crosshair, 25 person,
+//   26 circle outline, 27 clock, 28 car, 29 lock),
 //   pad1 = its variant (d-pad: the arm lit, 0 up 1 right 2 down 3 left; mouse: the button lit,
 //   0 left 1 right 2 middle).
 // ch = SHADOW: the soft shadow of a rounded rectangle. The quad is the rectangle grown by the blur
 //   on every side; pad0 = corner radius, pad1 = blur in pixels (both f32 bits).
+// ch = BAND: a rectangle whose colour fades away towards its left and right ends.
+//   pad0 = the share of the width that fades at each end (f32 bits).
 // ch = GRADIENT: a rounded rectangle whose colour runs from the colour (top) to pad1 (bottom,
 //   a packed colour). pad0 = corner radius (f32 bits).
 //
@@ -27,7 +31,8 @@ const ARROW: u32 = 0xFFFFFF02u;
 const ICON: u32 = 0xFFFFFF03u;
 const SHADOW: u32 = 0xFFFFFF04u;
 const GRADIENT: u32 = 0xFFFFFF05u;
-// the font atlas: 16 x 12 cells of 64 px, the distance field reaching 6 px each way
+const BAND: u32 = 0xFFFFFF06u;
+// the font atlas: 16 x 24 cells of 64 px, the distance field reaching 6 px each way
 const FONT_CELL: f32 = 64.0;
 const FONT_SPREAD: f32 = 6.0;
 const FONT_EM: f32 = 40.0;
@@ -112,6 +117,41 @@ fn sd_tri(q: vec2f, r: f32) -> f32 {
     return -length(p) * sign(p.y);
 }
 
+fn sd_tri3(p: vec2f, a: vec2f, b: vec2f, c: vec2f) -> f32 {
+    // a filled triangle, corners in either order
+    let e = min(min(sd_seg(p, a, b), sd_seg(p, b, c)), sd_seg(p, c, a));
+    let s0 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    let s1 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+    let s2 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+    let inside = (s0 >= 0.0 && s1 >= 0.0 && s2 >= 0.0) || (s0 <= 0.0 && s1 <= 0.0 && s2 <= 0.0);
+    return select(e, -e, inside);
+}
+
+/// a five-pointed star of outer radius r, pointing up the screen; rf = how fat its arms are
+fn sd_star(q: vec2f, r: f32, rf: f32) -> f32 {
+    let k1 = vec2f(0.809016994, -0.587785252);
+    let k2 = vec2f(-k1.x, k1.y);
+    var p = vec2f(abs(q.x), -q.y);
+    p = p - 2.0 * max(dot(k1, p), 0.0) * k1;
+    p = p - 2.0 * max(dot(k2, p), 0.0) * k2;
+    p = vec2f(abs(p.x), p.y - r);
+    let ba = rf * vec2f(-k1.y, k1.x) - vec2f(0.0, 1.0);
+    let h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
+    return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+}
+
+fn sd_heart(q: vec2f) -> f32 {
+    // (the shape is 1.2 tall: scaled and flipped so its tip points down the screen)
+    let k = 1.62;
+    let p = vec2f(abs(q.x), 0.92 - q.y) / k;
+    if (p.y + p.x > 1.0) {
+        return (length(p - vec2f(0.25, 0.75)) - sqrt(2.0) / 4.0) * k;
+    }
+    let m = vec2f(0.5 * max(p.x + p.y, 0.0));
+    let d = min(dot(p - vec2f(0.0, 1.0), p - vec2f(0.0, 1.0)), dot(p - m, p - m));
+    return sqrt(d) * sign(p.x - p.y) * k;
+}
+
 /// signed distance to a prompt icon; p is -1..1 across the glyph's shorter side, y down
 fn icon_sd(id: u32, v: u32, p: vec2f) -> f32 {
     switch id {
@@ -169,6 +209,71 @@ fn icon_sd(id: u32, v: u32, p: vec2f) -> f32 {
         case 11u: {
             return min(sd_seg(p, vec2f(-0.62, 0.02), vec2f(-0.2, 0.46)), sd_seg(p, vec2f(-0.2, 0.46), vec2f(0.64, -0.46))) - 0.14;
         }
+        case 12u: { return sd_star(p - vec2f(0.0, 0.06), 0.96, 0.46) - 0.02; }
+        case 13u: { return abs(sd_star(p - vec2f(0.0, 0.06), 0.9, 0.46)) - 0.06; }
+        case 14u: {
+            // a diamond with a hole
+            let d = (abs(p.x) + abs(p.y) - 0.86) * 0.7071;
+            return max(d - 0.04, 0.2 - (abs(p.x) + abs(p.y)) * 0.7071);
+        }
+        case 15u: { return sd_heart(p); }
+        case 16u: {
+            let q = vec2f(abs(p.x), p.y);
+            return max(max(q.x - 0.7, -0.86 - q.y), length(q - vec2f(-0.55, -0.1)) - 1.25);
+        }
+        case 17u: {
+            return min(sd_tri3(p, vec2f(0.3, -0.95), vec2f(-0.58, 0.16), vec2f(0.12, 0.16)), sd_tri3(p, vec2f(-0.3, 0.95), vec2f(0.58, -0.16), vec2f(-0.12, -0.16)));
+        }
+        case 18u: {
+            let nose = max(sd_round_rect(p - vec2f(0.0, -0.12), vec2f(0.32, 0.82), 0.32), p.y - 0.12);
+            return min(nose, sd_round_rect(p - vec2f(0.0, 0.58), vec2f(0.32, 0.34), 0.06));
+        }
+        case 19u: {
+            let body = sd_round_rect(p - vec2f(0.0, -0.14), vec2f(0.9, 0.62), 0.24);
+            var d = min(body, sd_tri3(p, vec2f(-0.5, 0.3), vec2f(-0.05, 0.4), vec2f(-0.55, 0.92)));
+            d = max(d, 0.13 - length(vec2f(p.x - clamp(round(p.x / 0.42), -1.0, 1.0) * 0.42, p.y + 0.14)));
+            return d;
+        }
+        case 20u: {
+            return min(sd_seg(p, vec2f(-0.55, -0.85), vec2f(-0.55, 0.9)) - 0.09, sd_tri3(p, vec2f(-0.5, -0.88), vec2f(0.78, -0.4), vec2f(-0.5, 0.1)));
+        }
+        case 21u: {
+            let handle = max(abs(sd_round_rect(p - vec2f(0.0, -0.42), vec2f(0.34, 0.42), 0.3)) - 0.08, p.y + 0.3);
+            return min(sd_round_rect(p - vec2f(0.0, 0.26), vec2f(0.76, 0.6), 0.16), handle);
+        }
+        case 22u: {
+            let q = vec2f(abs(p.x), p.y);
+            return min(sd_seg(q, vec2f(0.0, -0.62), vec2f(0.6, 0.0)), sd_seg(q, vec2f(0.0, 0.02), vec2f(0.6, 0.64))) - 0.13;
+        }
+        case 23u: {
+            let t = sd_tri3(p, vec2f(0.0, -0.78), vec2f(0.82, 0.68), vec2f(-0.82, 0.68)) - 0.1;
+            let mark = min(sd_seg(p, vec2f(0.0, -0.22), vec2f(0.0, 0.2)) - 0.1, length(p - vec2f(0.0, 0.48)) - 0.11);
+            return max(t, -mark);
+        }
+        case 24u: {
+            let q = abs(p);
+            return min(sd_seg(q, vec2f(0.45, 0.0), vec2f(0.9, 0.0)), sd_seg(q, vec2f(0.0, 0.45), vec2f(0.0, 0.9))) - 0.055;
+        }
+        case 25u: {
+            let body = max(length((p - vec2f(0.0, 0.95)) * vec2f(1.0, 0.95)) - 0.82, p.y - 0.85);
+            return min(length(p - vec2f(0.0, -0.45)) - 0.4, body);
+        }
+        case 26u: { return abs(length(p) - 0.74) - 0.085; }
+        case 27u: {
+            let hands = min(sd_seg(p, vec2f(0.0), vec2f(0.0, -0.45)), sd_seg(p, vec2f(0.0), vec2f(0.34, 0.16))) - 0.09;
+            return min(abs(length(p) - 0.8) - 0.09, hands);
+        }
+        case 28u: {
+            let cabin = sd_round_rect(p - vec2f(0.0, -0.3), vec2f(0.56, 0.36), 0.2);
+            let body = sd_round_rect(p - vec2f(0.0, 0.18), vec2f(0.9, 0.34), 0.14);
+            let wheels = length(vec2f(abs(p.x) - 0.5, p.y - 0.5)) - 0.22;
+            let glass = sd_round_rect(p - vec2f(0.0, -0.34), vec2f(0.38, 0.18), 0.08);
+            return max(min(min(cabin, body), wheels), -glass);
+        }
+        case 29u: {
+            let bow = max(abs(sd_round_rect(p - vec2f(0.0, -0.4), vec2f(0.38, 0.5), 0.38)) - 0.1, p.y + 0.1);
+            return min(sd_round_rect(p - vec2f(0.0, 0.36), vec2f(0.68, 0.5), 0.12), bow);
+        }
         default: {
             return 1e9;
         }
@@ -211,6 +316,12 @@ fn fs_sdr(i: VOut) -> vec4f {
         if (cov <= 0.0) { discard; }
         let c = mix(i.color, unpack_colour(i.p1), smoothstep(0.0, 1.0, i.uv.y));
         return vec4f(c.rgb, c.a * cov);
+    }
+    if (i.ch == BAND) {
+        let f = max(bitcast<f32>(i.p0), 0.001);
+        let a = i.color.a * smoothstep(0.0, f, min(i.uv.x, 1.0 - i.uv.x));
+        if (a <= 0.0) { discard; }
+        return vec4f(i.color.rgb, a);
     }
     if (i.ch == MINIMAP) {
         let cov = shape_cov(i);
@@ -256,10 +367,10 @@ fn fs_sdr(i: VOut) -> vec4f {
         return vec4f(i.color.rgb, i.color.a * cov);
     }
     // text: one cell of the distance-field atlas
-    if (i.ch < 32u || i.ch > 127u) { discard; }
+    if (i.ch < 32u || i.ch > 223u) { discard; }
     let idx = i.ch - 32u;
     let face = max(i.p0 & 0xffu, 1u) - 1u;
-    let cell = vec2f(f32(idx % 16u), f32(idx / 16u + min(face, 1u) * 6u));
+    let cell = vec2f(f32(idx % 16u), f32(idx / 16u + min(face, 1u) * 12u));
     let dims = vec2f(textureDimensions(atlas));
     let inner = clamp(i.uv, vec2f(0.5 / FONT_CELL), vec2f(1.0 - 0.5 / FONT_CELL));
     let sd = textureSampleLevel(atlas, lin, (cell + inner) * FONT_CELL / dims, 0.0).r;

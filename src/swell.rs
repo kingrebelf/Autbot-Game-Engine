@@ -131,6 +131,25 @@ const FALLS_STEP: f64 = 8.0;
 const FALLS_PER_FRAME: usize = 24;
 const FALLS_MAX: usize = 6;
 
+impl Falls {
+    /// The nearest running water of the last scan: metres to it, and whether it falls there.
+    pub fn nearest(&self, x: f64, z: f64) -> Option<(f64, bool)> {
+        let (cx, cz) = self.centre?;
+        let half = (FALLS_N / 2) as f64;
+        let mut best: Option<(f64, bool)> = None;
+        for (i, wl) in self.grid.iter().enumerate().filter(|(_, wl)| !wl.is_nan()) {
+            let _ = wl;
+            let (px, pz) = (cx + ((i % FALLS_N) as f64 - half) * FALLS_STEP, cz + ((i / FALLS_N) as f64 - half) * FALLS_STEP);
+            // (a fall is heard from further off than a brook)
+            let d = (px - x).hypot(pz - z) * if self.drop[i] { 0.5 } else { 1.0 };
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, self.drop[i]));
+            }
+        }
+        best
+    }
+}
+
 pub fn falls_tick(e: &mut crate::engine::Engine) {
     let fb = e.frame_body;
     let d = e.body().clone();

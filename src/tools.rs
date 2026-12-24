@@ -1088,6 +1088,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::audio::tools());
     v.extend(crate::package::tools());
     v.extend(crate::game_ui::tools());
+    v.extend(crate::rumble::tools());
     v.extend(crate::anim::tools());
     v.extend(crate::animgraph::tools());
     v.extend(crate::ik::tools());

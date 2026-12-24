@@ -312,7 +312,8 @@ pub struct Goal {
     pub bonus_var: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GoalKind {
     Reach,
     ReachActor,
@@ -524,6 +525,25 @@ pub struct Checkpoint {
     pub node: String,
     pub name: String,
     pub state: Value,
+    /// Where the player stood; `retry` puts them back there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 3]>,
+    /// Seconds the mission had run (its time limit keeps counting from there).
+    #[serde(default)]
+    pub elapsed: f64,
+    /// What missions had done by then (see [`Done`]): what others did later survives a retry.
+    #[serde(default)]
+    pub seq: u64,
+}
+
+/// Actions a mission ran. A retry goes back to an old copy of the game state; what other missions
+/// gave the player since then is done again from this list, so retrying one mission never takes
+/// back the reward of another.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Done {
+    pub seq: u64,
+    pub mission: String,
+    pub actions: Vec<Action>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -566,6 +586,33 @@ pub struct Run {
     pub auto_choices: Vec<usize>,
     /// Goals the auto-player stood in for (not done for real).
     pub simulated: Vec<String>,
+    /// Goals the auto-player or the simulator declared met: these are not checked again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub forced: Vec<bool>,
+    /// The choices on offer now (indices in the node), as they were last checked with the world.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub offered: Vec<usize>,
+    /// Retries so far.
+    pub attempts: u32,
+    /// This node's warning was given (once is enough).
+    #[serde(skip)]
+    warned: bool,
+    /// The mission was reported to run in circles.
+    #[serde(skip)]
+    looped: bool,
+    /// Events of the next tick that happened before the current node was entered.
+    #[serde(skip)]
+    since: usize,
+}
+
+impl Run {
+    /// Count goal `i` as met whatever the game state says (the auto-player and the simulator).
+    pub fn force(&mut self, i: usize) {
+        if self.forced.len() <= i {
+            self.forced.resize(i + 1, false);
+        }
+        self.forced[i] = true;
+    }
 }
 
 impl Default for Run {
@@ -589,6 +636,12 @@ impl Default for Run {
             autoplay: AutoPlay::Off,
             auto_choices: vec![],
             simulated: vec![],
+            forced: vec![],
+            offered: vec![],
+            attempts: 0,
+            warned: false,
+            looped: false,
+            since: 0,
         }
     }
 }
@@ -607,6 +660,12 @@ pub struct Failure {
     pub time: f64,
     /// Where `retry` starts and the state it restores.
     pub retry: Option<Checkpoint>,
+    #[serde(default)]
+    pub attempts: u32,
+    /// Its `start_when` stopped holding since it failed, so it may start by itself again (the
+    /// player walked away from the marker and came back).
+    #[serde(default)]
+    pub armed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -630,6 +689,9 @@ pub struct Missions {
     pub focus: Option<String>,
     pub journal: Vec<JournalEntry>,
     pub rng: u64,
+    /// Counts what missions did, and the part of it an open checkpoint may need (see [`Done`]).
+    pub seq: u64,
+    pub done: Vec<Done>,
 }
 
 /// Restore point: the game state minus the missions themselves.
@@ -638,31 +700,155 @@ pub fn snapshot(g: &Gameplay) -> Value {
     if let Some(o) = v.as_object_mut() {
         o.remove("missions");
         o.remove("time");
+        // definitions are not state: `restore` keeps the current ones
+        for (system, keys) in DEFINITIONS {
+            if let Some(s) = o.get_mut(*system).and_then(|s| s.as_object_mut()) {
+                keys.iter().for_each(|k| {
+                    s.remove(*k);
+                });
+            }
+        }
     }
     v
 }
 
+/// What each system holds that comes from the game's files and not from playing.
+const DEFINITIONS: &[(&str, &[&str])] = &[
+    ("inventory", &["defs", "config"]),
+    ("economy", &["shops", "config", "start_money"]),
+    ("property", &["defs"]),
+    ("progression", &["config"]),
+    ("reputation", &["factions", "config"]),
+    ("law", &["crimes", "config", "custom_crimes"]),
+    ("stealth", &["config"]),
+    ("combat", &["weapons", "config"]),
+    ("interact", &["defs"]),
+    ("phone", &["contacts", "scheduled", "apps"]),
+    ("activities", &["defs"]),
+];
+
 pub fn restore(g: &mut Gameplay, state: &Value) {
     if let Ok(mut back) = serde_json::from_value::<Gameplay>(state.clone()) {
-        back.missions = std::mem::take(&mut g.missions);
+        use std::mem::{swap, take};
+        back.missions = take(&mut g.missions);
         back.time = g.time;
         // definitions may have changed since the checkpoint (hot reload): keep the current ones
-        back.inventory.defs = std::mem::take(&mut g.inventory.defs);
-        back.economy.shops = std::mem::take(&mut g.economy.shops);
-        back.reputation.factions = std::mem::take(&mut g.reputation.factions);
-        back.law.crimes = std::mem::take(&mut g.law.crimes);
-        back.combat.weapons = std::mem::take(&mut g.combat.weapons);
-        back.property.defs = std::mem::take(&mut g.property.defs);
-        back.phone.contacts = std::mem::take(&mut g.phone.contacts);
-        back.activities.defs = std::mem::take(&mut g.activities.defs);
-        back.phone.scheduled = std::mem::take(&mut g.phone.scheduled);
-        back.combat.config = std::mem::take(&mut g.combat.config);
-        back.interact.defs = std::mem::take(&mut g.interact.defs);
+        swap(&mut back.inventory.defs, &mut g.inventory.defs);
+        swap(&mut back.inventory.config, &mut g.inventory.config);
+        swap(&mut back.economy.shops, &mut g.economy.shops);
+        swap(&mut back.economy.config, &mut g.economy.config);
+        swap(&mut back.economy.start_money, &mut g.economy.start_money);
+        swap(&mut back.property.defs, &mut g.property.defs);
+        swap(&mut back.progression.config, &mut g.progression.config);
+        swap(&mut back.reputation.factions, &mut g.reputation.factions);
+        swap(&mut back.reputation.config, &mut g.reputation.config);
+        swap(&mut back.law.crimes, &mut g.law.crimes);
+        swap(&mut back.law.config, &mut g.law.config);
+        swap(&mut back.law.custom_crimes, &mut g.law.custom_crimes);
+        swap(&mut back.stealth.config, &mut g.stealth.config);
+        swap(&mut back.combat.weapons, &mut g.combat.weapons);
+        swap(&mut back.combat.config, &mut g.combat.config);
+        swap(&mut back.interact.defs, &mut g.interact.defs);
+        swap(&mut back.phone.contacts, &mut g.phone.contacts);
+        swap(&mut back.phone.scheduled, &mut g.phone.scheduled);
+        swap(&mut back.phone.apps, &mut g.phone.apps);
+        swap(&mut back.activities.defs, &mut g.activities.defs);
+        // what the runtime is in the middle of
+        back.missions_out = g.missions_out;
+        back.mission_ops = take(&mut g.mission_ops);
+        back.mission_view = take(&mut g.mission_view);
+        back.carried = take(&mut g.carried);
+        back.out_base = g.out_base;
         *g = back;
     }
 }
 
+/// The part of an action list that changes the game state a checkpoint keeps (not messages, sounds,
+/// spawns and other things in the world, which a retry does not undo).
+fn state_changes(actions: &[Action]) -> Vec<Action> {
+    actions
+        .iter()
+        .filter_map(|a| match a {
+            Action::If { cond, then, otherwise } => {
+                let (then, otherwise) = (state_changes(then), state_changes(otherwise));
+                (!then.is_empty() || !otherwise.is_empty()).then(|| Action::If { cond: cond.clone(), then, otherwise })
+            }
+            Action::Set { .. }
+            | Action::Add { .. }
+            | Action::GiveItem { .. }
+            | Action::TakeItem { .. }
+            | Action::Money { .. }
+            | Action::Reputation { .. }
+            | Action::Faction { .. }
+            | Action::Xp { .. }
+            | Action::GiveWeapon { .. }
+            | Action::Property { .. }
+            | Action::Text { .. }
+            | Action::Contact { .. }
+            | Action::Enable { .. } => Some(a.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a list of actions gives the player: money, experience, items, weapons, properties.
+fn rewards(actions: &[Action], g: &Gameplay, w: &WorldView, r: &mut Value) {
+    fn bump(r: &mut Value, group: &str, id: &str, n: u32) {
+        let old = r[group][id].as_u64().unwrap_or(0);
+        r[group][id] = json!(old + n as u64);
+    }
+    for a in actions {
+        match a {
+            Action::Money { amount, .. } => r["money"] = json!(r["money"].as_i64().unwrap_or(0).saturating_add(*amount)),
+            Action::Xp { amount, .. } => r["xp"] = json!(r["xp"].as_u64().unwrap_or(0).saturating_add(*amount)),
+            Action::GiveItem { item, count } => bump(r, "items", item, *count),
+            Action::GiveWeapon { weapon, .. } => bump(r, "weapons", weapon, 1),
+            Action::Property { property, owned: true } => bump(r, "properties", property, 1),
+            Action::If { cond, then, otherwise } => rewards(if cond.eval(g, w) { then } else { otherwise }, g, w, r),
+            _ => {}
+        }
+    }
+}
+
+/// Nodes a run remembers in its `path` (a mission that loops for hours must not grow for ever).
+const MAX_PATH: usize = 2000;
+/// Entries of [`Missions::done`] kept.
+const MAX_DONE: usize = 512;
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
 impl Missions {
+    /// Run a mission's actions and remember what they changed for as long as a checkpoint needs it.
+    fn act(&mut self, id: &str, actions: &[Action], g: &mut Gameplay, w: &WorldView, out: &mut Out) {
+        if actions.is_empty() {
+            return;
+        }
+        g.run_actions(actions, w, out);
+        let kept = state_changes(actions);
+        if !kept.is_empty() {
+            self.seq += 1;
+            self.done.push(Done { seq: self.seq, mission: id.into(), actions: kept });
+            if self.done.len() > MAX_DONE {
+                self.done.remove(0);
+            }
+        }
+    }
+
+    /// Forget what no open checkpoint can go back past.
+    fn prune_done(&mut self) {
+        let oldest = self.active.values().filter_map(|r| r.checkpoint.as_ref()).chain(self.failed.values().filter_map(|f| f.retry.as_ref())).map(|c| c.seq).min();
+        match oldest {
+            Some(s) => self.done.retain(|d| d.seq > s),
+            None => self.done.clear(),
+        }
+    }
+
+    fn checkpoint(&self, node: &str, name: &str, elapsed: f64, g: &Gameplay, w: &WorldView) -> Checkpoint {
+        Checkpoint { node: node.into(), name: name.into(), state: snapshot(g), position: Some(w.player_pos), elapsed, seq: self.seq }
+    }
+
     pub fn add(&mut self, m: Mission) {
         // a running mission whose current node vanished goes back to the start
         if let Some(run) = self.active.get_mut(&m.id) {
@@ -676,6 +862,7 @@ impl Missions {
 
     pub fn remove(&mut self, id: &str) -> bool {
         self.active.remove(id);
+        self.failed.remove(id);
         if self.focus.as_deref() == Some(id) {
             self.focus = self.active.keys().next().cloned();
         }
@@ -759,18 +946,25 @@ impl Missions {
         let run = Run {
             mission: id.into(),
             node: def.start.clone(),
-            checkpoint: Some(Checkpoint { node: def.start.clone(), name: "start".into(), state: snapshot(g) }),
+            checkpoint: Some(self.checkpoint(&def.start, "start", 0.0, g, w)),
             autoplay,
             auto_choices,
             ..Default::default()
         };
         self.active.insert(id.into(), run);
         self.focus = Some(id.into());
-        g.mission_view.insert(id.into(), ("active".into(), None));
+        g.mission_view.insert(id.into(), ("active".into(), self.outcome(id).map(String::from)));
         out.event("mission_started", json!({"id": id, "title": def.display_title(), "category": def.category}));
         self.log(g.time, id, "started", &def.display_title());
-        if depth <= super::MAX_ACTION_DEPTH {
-            g.run_actions(&def.on_start, w, out);
+        if depth <= super::MAX_ACTION_DEPTH && !def.on_start.is_empty() {
+            self.act(id, &def.on_start, g, w, out);
+        }
+        // a retry from the start keeps what `on_start` gave (and does not run it again)
+        if !def.on_start.is_empty() {
+            let cp = self.checkpoint(&def.start, "start", 0.0, g, w);
+            if let Some(run) = self.active.get_mut(id) {
+                run.checkpoint = Some(cp);
+            }
         }
         // the first node runs at once, so a mission that opens with dialogue shows it this frame
         self.advance(id, 0.0, w, &[], g, out);
@@ -784,7 +978,14 @@ impl Missions {
             if self.focus.as_deref() == Some(id) {
                 self.focus = self.active.keys().next().cloned();
             }
+            self.prune_done();
         }
+    }
+
+    /// The mission the player can try again with one key: the one that failed last, if it can be
+    /// retried and failed less than `within` seconds ago.
+    pub fn retry_offer(&self, now: f64, within: f64) -> Option<&str> {
+        self.failed.iter().filter(|(k, f)| f.retry.is_some() && now - f.time <= within && self.defs.contains_key(*k)).max_by(|a, b| a.1.time.total_cmp(&b.1.time)).map(|(k, _)| k.as_str())
     }
 
     /// Start again from the last checkpoint (or the start) of a failed or running mission.
@@ -793,30 +994,47 @@ impl Missions {
         if def.retry == Retry::None {
             return Err(format!("mission '{id}' cannot be retried"));
         }
-        let cp = match (self.failed.get(id), self.active.get(id)) {
-            (Some(f), _) => f.retry.clone(),
-            (None, Some(r)) => r.checkpoint.clone(),
+        let (cp, attempts) = match (self.failed.get(id), self.active.get(id)) {
+            (Some(f), _) => (f.retry.clone(), f.attempts),
+            (None, Some(r)) => (r.checkpoint.clone(), r.attempts),
             _ => return Err(format!("mission '{id}' is not failed or running")),
         };
-        let mut cp = cp.unwrap_or(Checkpoint { node: def.start.clone(), name: "start".into(), state: snapshot(g) });
-        if def.retry == Retry::Start {
+        let mut cp = cp.unwrap_or_else(|| self.checkpoint(&def.start, "start", 0.0, g, w));
+        // a hot reload may have taken the checkpoint's node away
+        if def.retry == Retry::Start || !def.nodes.contains_key(&cp.node) {
             cp.node = def.start.clone();
         }
         restore(g, &cp.state);
+        // this mission's own later actions are undone with the state; the others' are not
+        self.done.retain(|d| d.seq <= cp.seq || d.mission != id);
+        let mut quiet = Out::default();
+        for d in self.done.iter().filter(|d| d.seq > cp.seq) {
+            g.run_actions(&d.actions, w, &mut quiet);
+        }
         self.failed.remove(id);
         let old = self.active.remove(id);
+        // the clock goes on from the checkpoint, but always leaves a fair part of the limit
+        let elapsed = def.time_limit.map_or(cp.elapsed, |t| cp.elapsed.min(t * 0.75));
         let run = Run {
             mission: id.into(),
             node: cp.node.clone(),
             checkpoint: Some(cp.clone()),
+            elapsed,
+            attempts: attempts + 1,
             autoplay: old.as_ref().map(|o| o.autoplay).unwrap_or_default(),
             auto_choices: old.map(|o| o.auto_choices).unwrap_or_default(),
             ..Default::default()
         };
         self.active.insert(id.into(), run);
         self.focus = Some(id.into());
-        out.event("mission_retried", json!({"id": id, "node": cp.node, "checkpoint": cp.name}));
-        self.advance(id, 0.0, w, &[], g, out);
+        g.mission_view.insert(id.into(), ("active".into(), self.outcome(id).map(String::from)));
+        out.event("mission_retried", json!({"id": id, "node": cp.node, "checkpoint": cp.name, "attempt": attempts + 1}));
+        // back to where the checkpoint was, or a goal the player failed next to would be met at once
+        let pos = cp.position.unwrap_or(w.player_pos);
+        if dist2d(pos, w.player_pos) > 2.0 {
+            out.effect(Effect::Teleport { position: pos });
+        }
+        self.advance(id, 0.0, &WorldView { player_pos: pos, ..*w }, &[], g, out);
         Ok(cp.node)
     }
 
@@ -825,7 +1043,11 @@ impl Missions {
         let id = self.waiting_id(id)?;
         let offered = self.offered_choices(&id, g, w);
         let Some((_, real)) = offered.iter().find(|(shown, _)| *shown == index) else {
-            return Err(format!("mission '{id}' offers choices 0..{}", offered.len().saturating_sub(1)));
+            return Err(if offered.is_empty() {
+                format!("mission '{id}' offers no choice now (their conditions do not hold)")
+            } else {
+                format!("mission '{id}' offers choices 0..{}", offered.len() - 1)
+            });
         };
         let real = *real;
         if let Some(run) = self.active.get_mut(&id) {
@@ -871,17 +1093,41 @@ impl Missions {
     pub fn offered_choices(&self, id: &str, g: &Gameplay, w: &WorldView) -> Vec<(usize, usize)> {
         let Some(run) = self.active.get(id) else { return vec![] };
         let Some(NodeDef::Dialogue { choices, .. }) = self.defs.get(id).and_then(|d| d.nodes.get(&run.node)) else { return vec![] };
+        if run.awaiting_choice && !run.offered.is_empty() {
+            // what the runtime last offered: the HUD, the keys and the tools then always agree
+            return run.offered.iter().copied().filter(|i| *i < choices.len()).enumerate().collect();
+        }
         choices.iter().enumerate().filter(|(_, c)| c.cond.as_ref().is_none_or(|k| k.eval(g, w))).map(|(i, _)| i).enumerate().collect()
     }
 
     /// Every frame: start missions whose trigger holds, then move each running one along.
     pub fn tick(&mut self, dt: f64, w: &WorldView, events: &[GameEvent], g: &mut Gameplay, out: &mut Out) {
+        self.tick_from(dt, w, events, 0, g, out);
+    }
+
+    /// `tick` with the first `carried` events kept from before this frame: a mission node entered in
+    /// the meantime skips the ones that happened before it.
+    pub fn tick_from(&mut self, dt: f64, w: &WorldView, events: &[GameEvent], carried: usize, g: &mut Gameplay, out: &mut Out) {
+        let running: Vec<String> = self.active.keys().cloned().collect();
+        // a mission that failed starts by itself again only after its trigger was left
+        let left: Vec<String> = self
+            .failed
+            .iter()
+            .filter(|(_, f)| !f.armed)
+            .filter(|(id, _)| self.defs.get(*id).and_then(|d| d.start_when.as_ref()).is_some_and(|c| !c.eval(g, w)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in left {
+            if let Some(f) = self.failed.get_mut(&id) {
+                f.armed = true;
+            }
+        }
         let starts: Vec<String> = self
             .defs
             .values()
             .filter(|d| d.start_when.is_some() && !self.active.contains_key(&d.id))
             .filter(|d| !self.completed.contains_key(&d.id) || d.repeatable)
-            .filter(|d| !self.failed.contains_key(&d.id))
+            .filter(|d| self.failed.get(&d.id).is_none_or(|f| f.armed))
             .filter(|d| self.available(d, g, w) && d.start_when.as_ref().is_some_and(|c| c.eval(g, w)))
             .map(|d| d.id.clone())
             .collect();
@@ -890,9 +1136,10 @@ impl Missions {
                 out.event("action_failed", json!({"error": e}));
             }
         }
-        let ids: Vec<String> = self.active.keys().cloned().collect();
-        for id in ids {
-            self.advance(&id, dt, w, events, g, out);
+        for id in running {
+            let Some(run) = self.active.get_mut(&id) else { continue };
+            let skip = std::mem::take(&mut run.since).min(carried).min(events.len());
+            self.advance(&id, dt, w, &events[skip..], g, out);
         }
     }
 
@@ -907,6 +1154,7 @@ impl Missions {
         let mut dt = dt;
         let mut events = events;
         let mut result: Option<Result<String, String>> = None; // Ok(outcome) / Err(reason)
+        let mut won = json!({});
         // mission-wide failure rules and time limit
         if let Some(r) = def.fail_if.iter().find(|r| r.cond.eval(g, w)) {
             result = Some(Err(if r.reason.is_empty() { "Mission failed".into() } else { r.reason.clone() }));
@@ -917,7 +1165,9 @@ impl Missions {
         while result.is_none() {
             steps += 1;
             if steps > MAX_STEPS_PER_FRAME {
-                out.event("mission_warning", json!({"id": id, "node": run.node, "warning": "too many instant steps in one frame (a loop?)"}));
+                if !std::mem::replace(&mut run.looped, true) {
+                    out.event("mission_warning", json!({"id": id, "node": run.node, "warning": "too many instant steps in one frame (a loop?)"}));
+                }
                 break;
             }
             let Some(node) = def.nodes.get(&run.node).cloned() else {
@@ -928,7 +1178,12 @@ impl Missions {
             if first {
                 run.entered = true;
                 run.node_time = 0.0;
+                run.offered.clear();
+                run.since = g.events_so_far(out);
                 run.path.push(run.node.clone());
+                if run.path.len() > MAX_PATH {
+                    run.path.drain(..MAX_PATH / 4);
+                }
                 out.event("mission_node", json!({"id": id, "node": run.node, "type": node.type_name()}));
             } else {
                 run.node_time += dt;
@@ -938,10 +1193,14 @@ impl Missions {
                     if first {
                         run.progress = vec![0; goals.len()];
                         run.met = vec![false; goals.len()];
+                        run.forced = vec![];
                         out.event("objective_started", json!({"id": id, "node": run.node, "text": text, "goals": goals.iter().map(|g| g.label()).collect::<Vec<_>>()}));
                         self.log(g.time, id, "objective", text);
-                        g.run_actions(actions, w, out);
+                        self.act(id, actions, g, w, out);
                     }
+                    // the mission may have been changed while this objective was running
+                    run.progress.resize(goals.len(), 0);
+                    run.met.resize(goals.len(), false);
                     if let Some(r) = fail_if.iter().find(|r| r.cond.eval(g, w)) {
                         result = Some(Err(if r.reason.is_empty() { "Objective failed".into() } else { r.reason.clone() }));
                         None
@@ -957,7 +1216,7 @@ impl Missions {
                             }
                         }
                     } else {
-                        let winner = self.update_goals(id, &mut run, goals, w, events, g, out);
+                        let winner = self.update_goals(id, &mut run, goals, *mode, w, events, g, out);
                         let required: Vec<usize> = (0..goals.len()).filter(|&i| !goals[i].optional).collect();
                         let done = match mode {
                             GoalMode::All => required.iter().all(|&i| run.met[i]),
@@ -965,7 +1224,7 @@ impl Missions {
                         };
                         if done {
                             out.event("objective_completed", json!({"id": id, "node": run.node, "text": text}));
-                            g.run_actions(on_complete, w, out);
+                            self.act(id, on_complete, g, w, out);
                             let via = winner.and_then(|i| goals[i].next.clone()).filter(|_| *mode == GoalMode::Any);
                             match via.or_else(|| next.clone()) {
                                 Some(n) => Some(n),
@@ -1012,27 +1271,36 @@ impl Missions {
                             }
                         }
                     } else {
+                        run.choice = run.choice.filter(|c| *c < choices.len());
                         let offered: Vec<usize> = choices.iter().enumerate().filter(|(_, c)| c.cond.as_ref().is_none_or(|k| k.eval(g, w))).map(|(i, _)| i).collect();
-                        if !run.awaiting_choice {
+                        run.offered.clone_from(&offered);
+                        if !run.awaiting_choice && !offered.is_empty() {
                             run.awaiting_choice = true;
                             run.line_time = 0.0;
                             out.event(
                                 "dialogue_choices",
                                 json!({"id": id, "node": run.node, "choices": offered.iter().enumerate().map(|(shown, &i)| json!({"index": shown, "text": choices[i].text})).collect::<Vec<_>>()}),
                             );
-                        } else if !first {
+                        } else if !first && run.awaiting_choice {
                             run.line_time += dt;
                         }
                         if auto && run.choice.is_none() {
-                            let k = run.choices.iter().filter(|_| true).count();
+                            let k = run.choices.len();
                             let want = run.auto_choices.get(k).copied().unwrap_or(0);
                             run.choice = offered.get(want).or(offered.first()).copied();
                         }
                         if run.choice.is_none() && choice_seconds.is_some_and(|s| run.line_time >= s) {
                             run.choice = Some(*default_choice).filter(|c| offered.contains(c)).or(offered.first().copied());
                         }
-                        if offered.is_empty() {
-                            out.event("mission_warning", json!({"id": id, "node": run.node, "warning": "no choice is available"}));
+                        if offered.is_empty() && next.is_some() {
+                            // nothing to choose: the dialogue's own `next` is the way on
+                            run.awaiting_choice = false;
+                            next.clone()
+                        } else if offered.is_empty() {
+                            if !run.warned {
+                                run.warned = true;
+                                out.event("mission_warning", json!({"id": id, "node": run.node, "warning": "no choice is available"}));
+                            }
                             None
                         } else if let Some(c) = run.choice.take() {
                             run.awaiting_choice = false;
@@ -1040,7 +1308,7 @@ impl Missions {
                             run.choices.push((run.node.clone(), c));
                             out.event("choice_made", json!({"id": id, "node": run.node, "index": c, "text": ch.text}));
                             self.log(g.time, id, "choice", &ch.text);
-                            g.run_actions(&ch.actions, w, out);
+                            self.act(id, &ch.actions, g, w, out);
                             Some(ch.next.clone())
                         } else {
                             None
@@ -1060,7 +1328,7 @@ impl Missions {
                     },
                 },
                 NodeDef::Action { actions, next } => {
-                    g.run_actions(actions, w, out);
+                    self.act(id, actions, g, w, out);
                     Some(next.clone())
                 }
                 NodeDef::Wait { seconds, next } => {
@@ -1073,7 +1341,9 @@ impl Missions {
                 }
                 NodeDef::Checkpoint { name, save, next } => {
                     let label = if name.is_empty() { run.node.clone() } else { name.clone() };
-                    run.checkpoint = Some(Checkpoint { node: next.clone(), name: label.clone(), state: snapshot(g) });
+                    if def.retry != Retry::Start {
+                        run.checkpoint = Some(self.checkpoint(next, &label, run.elapsed, g, w));
+                    }
                     out.event("checkpoint_reached", json!({"id": id, "name": label}));
                     if *save {
                         out.effect(Effect::Save { slot: "checkpoint".into() });
@@ -1083,7 +1353,7 @@ impl Missions {
                 NodeDef::Cinematic { name, seconds, actions, skippable, next } => {
                     if first {
                         out.event("cinematic_started", json!({"id": id, "name": name, "seconds": seconds}));
-                        g.run_actions(actions, w, out);
+                        self.act(id, actions, g, w, out);
                     }
                     let finished = events.iter().any(|e| e.kind == "cinematic_finished" && e.data.get("name").and_then(|n| n.as_str()) == Some(name.as_str()));
                     if run.node_time >= *seconds || finished || (run.skip && *skippable) || run.autoplay == AutoPlay::On {
@@ -1096,11 +1366,10 @@ impl Missions {
                 }
                 NodeDef::Random { options } => {
                     let total: f64 = options.iter().map(|o| o.weight.max(0.0)).sum();
-                    self.rng = self.rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                    let mut r = ((self.rng >> 33) as f64 / (1u64 << 31) as f64) * total;
-                    let mut pick = options.last().map(|o| o.next.clone());
-                    for o in options {
-                        r -= o.weight.max(0.0);
+                    let mut r = self.roll(g.time) * total;
+                    let mut pick = options.iter().rfind(|o| o.weight > 0.0).or(options.last()).map(|o| o.next.clone());
+                    for o in options.iter().filter(|o| o.weight > 0.0) {
+                        r -= o.weight;
                         if r < 0.0 {
                             pick = Some(o.next.clone());
                             break;
@@ -1113,7 +1382,8 @@ impl Missions {
                     None
                 }
                 NodeDef::End { outcome, actions } => {
-                    g.run_actions(actions, w, out);
+                    rewards(actions, g, w, &mut won);
+                    self.act(id, actions, g, w, out);
                     result = Some(Ok(outcome.clone()));
                     None
                 }
@@ -1123,6 +1393,7 @@ impl Missions {
                     run.node = n;
                     run.entered = false;
                     run.skip = false;
+                    run.warned = false;
                     // events and time belong to the node that used them
                     dt = 0.0;
                     events = &[];
@@ -1136,27 +1407,35 @@ impl Missions {
             }
             Some(Ok(outcome)) => {
                 let times = self.completed.get(id).map(|c| c.times).unwrap_or(0) + 1;
-                out.event("mission_completed", json!({"id": id, "title": def.display_title(), "outcome": outcome, "seconds": run.elapsed, "path": run.path, "simulated": run.simulated}));
+                rewards(&def.on_complete, g, w, &mut won);
+                out.event(
+                    "mission_completed",
+                    json!({"id": id, "title": def.display_title(), "outcome": outcome, "seconds": run.elapsed, "path": run.path, "simulated": run.simulated, "rewards": won, "attempts": run.attempts}),
+                );
                 self.log(g.time, id, "completed", &format!("{} ({})", def.display_title(), if outcome.is_empty() { "done" } else { &outcome }));
                 g.mission_view.insert(id.into(), ("done".into(), Some(outcome.clone())));
                 self.completed.insert(id.to_string(), Completion { outcome, time: g.time, times, path: run.path.clone() });
                 self.failed.remove(id);
-                g.run_actions(&def.on_complete, w, out);
+                self.act(id, &def.on_complete, g, w, out);
                 out.effect(Effect::UiRemove { prefix: format!("mission.{id}") });
                 if self.focus.as_deref() == Some(id) {
                     self.focus = self.active.keys().next().cloned();
                 }
+                self.prune_done();
             }
             Some(Err(reason)) => {
-                out.event("mission_failed", json!({"id": id, "title": def.display_title(), "reason": reason, "node": run.node, "path": run.path}));
-                self.log(g.time, id, "failed", &reason);
                 let retry = match def.retry {
                     Retry::None => None,
                     _ => run.checkpoint.clone(),
                 };
-                g.mission_view.insert(id.into(), ("failed".into(), None));
-                self.failed.insert(id.to_string(), Failure { reason, time: g.time, retry });
-                g.run_actions(&def.on_fail, w, out);
+                out.event(
+                    "mission_failed",
+                    json!({"id": id, "title": def.display_title(), "reason": reason, "node": run.node, "path": run.path, "can_retry": retry.is_some(), "checkpoint": retry.as_ref().map(|c| c.name.clone()), "attempts": run.attempts}),
+                );
+                self.log(g.time, id, "failed", &reason);
+                g.mission_view.insert(id.into(), ("failed".into(), self.outcome(id).map(String::from)));
+                self.failed.insert(id.to_string(), Failure { reason, time: g.time, retry, attempts: run.attempts, armed: false });
+                self.act(id, &def.on_fail, g, w, out);
                 out.effect(Effect::UiRemove { prefix: format!("mission.{id}") });
                 if self.focus.as_deref() == Some(id) {
                     self.focus = self.active.keys().next().cloned();
@@ -1167,11 +1446,23 @@ impl Missions {
 
     /// Update each goal of an objective; returns the index of a goal met this frame.
     #[allow(clippy::too_many_arguments)]
-    fn update_goals(&mut self, id: &str, run: &mut Run, goals: &[Goal], w: &WorldView, events: &[GameEvent], g: &Gameplay, out: &mut Out) -> Option<usize> {
+    fn update_goals(&mut self, id: &str, run: &mut Run, goals: &[Goal], mode: GoalMode, w: &WorldView, events: &[GameEvent], g: &mut Gameplay, out: &mut Out) -> Option<usize> {
         let mut winner = None;
         let auto = run.autoplay == AutoPlay::On;
         for (i, goal) in goals.iter().enumerate() {
             if run.met.get(i).copied().unwrap_or(true) {
+                // with several goals to meet, one about how things stand must still hold at the end:
+                // the item was sold again, the police are back
+                let holds = match goal.kind() {
+                    _ if mode == GoalMode::Any || goal.optional || run.forced.get(i).copied().unwrap_or(false) => true,
+                    Some(GoalKind::Item) => g.inventory.count(goal.item.as_deref().unwrap_or("")) >= goal.count,
+                    Some(GoalKind::When) => goal.when.as_ref().is_none_or(|c| c.momentary() || c.eval(g, w)),
+                    _ => true,
+                };
+                if !holds {
+                    run.met[i] = false;
+                    out.event("goal_lost", json!({"id": id, "node": run.node, "goal": i, "text": goal.label()}));
+                }
                 continue;
             }
             let met = match goal.kind() {
@@ -1196,7 +1487,7 @@ impl Missions {
                 Some(GoalKind::Event) | Some(GoalKind::Kill) | Some(GoalKind::Interact) => {
                     let n = events.iter().filter(|e| goal.matches_event(e)).count() as u32;
                     if n > 0 {
-                        run.progress[i] += n;
+                        run.progress[i] = run.progress[i].saturating_add(n);
                         out.event("objective_progress", json!({"id": id, "node": run.node, "goal": i, "count": run.progress[i].min(goal.count), "of": goal.count}));
                     }
                     run.progress[i] >= goal.count
@@ -1210,13 +1501,15 @@ impl Missions {
             let met = met
                 || (auto && run.node_time >= 0.5 && !matches!(goal.kind(), Some(GoalKind::Reach) | Some(GoalKind::ReachActor)) && {
                     run.simulated.push(format!("{}:{}", run.node, goal.label()));
+                    run.force(i);
                     true
                 });
             if met {
                 run.met[i] = true;
                 if goal.optional {
                     if let Some(v) = &goal.bonus_var {
-                        out.event("var_changed", json!({"var": v, "value": true}));
+                        let set = [Action::Set { var: v.clone(), value: json!(true) }];
+                        self.act(id, &set, g, w, out);
                     }
                     out.event("bonus_met", json!({"id": id, "node": run.node, "goal": i, "text": goal.label()}));
                 } else if winner.is_none() {
@@ -1227,55 +1520,126 @@ impl Missions {
         winner
     }
 
+    /// The next random number, 0..1. The game's clock is mixed in, so two games do not both take
+    /// the same way through a `random` node.
+    fn roll(&mut self, time: f64) -> f64 {
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng ^ time.to_bits();
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Where a goal is in the world now, if it is anywhere: the point to reach, the nearest actor to
+    /// find or take out, the interaction to use, the place a condition names.
+    pub fn goal_position(goal: &Goal, g: &Gameplay, w: &WorldView) -> Option<[f64; 3]> {
+        let nearest = |tag: &str| {
+            w.actors
+                .iter()
+                .filter(|a| a.has_tag(tag) && g.combat.actors.get(&a.id).is_none_or(|f| !f.dead))
+                .min_by(|a, b| dist2d(a.pos, w.player_pos).total_cmp(&dist2d(b.pos, w.player_pos)))
+                .map(|a| a.pos)
+        };
+        match goal.kind()? {
+            GoalKind::Reach => goal.reach,
+            GoalKind::ReachActor => nearest(goal.reach_actor.as_deref()?),
+            GoalKind::Kill => nearest(goal.kill.as_deref()?),
+            GoalKind::Interact => match g.interact.defs.get(goal.interact.as_deref()?)?.place() {
+                (Some(p), _) => Some(p),
+                (None, Some(tag)) => nearest(tag),
+                _ => None,
+            },
+            GoalKind::When => match goal.when.as_ref()?.place()? {
+                (Some(p), _) => Some(p),
+                (None, tag) => nearest(tag?),
+            },
+            _ => None,
+        }
+    }
+
+    /// Everything the HUD can show about one goal.
+    fn goal_view(i: usize, goal: &Goal, run: &Run, marker: bool, g: &Gameplay, w: &WorldView) -> Value {
+        let met = run.met.get(i).copied().unwrap_or(false);
+        let counted = run.progress.get(i).copied().unwrap_or(0).min(goal.count);
+        let mut v = json!({"text": goal.label(), "met": met, "optional": goal.optional, "kind": goal.kind()});
+        let mut progress = 0.0;
+        if goal.count > 1 {
+            let n = if goal.kind() == Some(GoalKind::Item) { g.inventory.count(goal.item.as_deref().unwrap_or("")).min(goal.count) } else { counted };
+            v["count"] = json!(n);
+            v["of"] = json!(goal.count);
+            progress = n as f64 / goal.count as f64;
+        }
+        if let Some(s) = goal.survive {
+            v["seconds_left"] = json!(round1((s - run.node_time).max(0.0)));
+            progress = if s > 0.0 { (run.node_time / s).clamp(0.0, 1.0) } else { 1.0 };
+        }
+        v["progress"] = json!(if met { 1.0 } else { (progress * 1000.0).round() / 1000.0 });
+        if matches!(goal.kind(), Some(GoalKind::Reach) | Some(GoalKind::ReachActor)) {
+            v["radius"] = json!(goal.radius);
+        }
+        if marker {
+            if let Some(p) = Self::goal_position(goal, g, w) {
+                v["marker"] = json!(p);
+                v["position"] = json!(p);
+                v["distance"] = json!(round1(dist2d(w.player_pos, p)));
+                if goal.kind() == Some(GoalKind::ReachActor) {
+                    v["actor"] = json!(true);
+                }
+            }
+        }
+        v
+    }
+
     /// What the HUD shows for the followed mission: title, objective, goals with progress and
     /// marker positions, the dialogue line and choices.
     pub fn hud(&self, g: &Gameplay, w: &WorldView) -> Option<Value> {
-        let id = self.focus.as_ref()?;
+        self.view_of(self.focus.as_ref()?, g, w)
+    }
+
+    /// What the HUD would show for one running mission.
+    pub fn view_of(&self, id: &str, g: &Gameplay, w: &WorldView) -> Option<Value> {
         let run = self.active.get(id)?;
         let def = self.defs.get(id)?;
         let node = def.nodes.get(&run.node)?;
-        let mut v = json!({"id": id, "title": def.display_title(), "node": run.node, "type": node.type_name(), "elapsed": run.elapsed});
+        let mut v = json!({"id": id, "title": def.display_title(), "node": run.node, "type": node.type_name(), "elapsed": run.elapsed, "attempts": run.attempts});
         if let Some(t) = def.time_limit {
             v["time_left"] = json!((t - run.elapsed).max(0.0));
+            v["time_total"] = json!(t);
         }
         match node {
-            NodeDef::Objective { text, goals, marker, time_limit, .. } => {
+            NodeDef::Objective { text, goals, marker, time_limit, mode, .. } => {
                 v["objective"] = json!(text);
                 if let Some(t) = time_limit {
                     v["time_left"] = json!((t - run.node_time).max(0.0));
+                    v["time_total"] = json!(t);
                 }
-                v["goals"] = json!(goals
-                    .iter()
-                    .enumerate()
-                    .map(|(i, gl)| {
-                        let mut gv = json!({"text": gl.label(), "met": run.met.get(i).copied().unwrap_or(false), "optional": gl.optional});
-                        if gl.count > 1 {
-                            gv["count"] = json!(run.progress.get(i).copied().unwrap_or(0).min(gl.count));
-                            gv["of"] = json!(gl.count);
-                        }
-                        if *marker {
-                            if let Some(p) = gl.reach {
-                                gv["marker"] = json!(p);
-                                gv["distance"] = json!((dist2d(w.player_pos, p) * 10.0).round() / 10.0);
-                            } else if let Some(tag) = &gl.reach_actor {
-                                if let Some(a) = w.actors.iter().find(|a| a.has_tag(tag)) {
-                                    gv["marker"] = json!(a.pos);
-                                    gv["distance"] = json!((dist2d(w.player_pos, a.pos) * 10.0).round() / 10.0);
-                                }
-                            }
-                        }
-                        gv
-                    })
-                    .collect::<Vec<_>>());
+                let views: Vec<Value> = goals.iter().enumerate().map(|(i, gl)| Self::goal_view(i, gl, run, *marker, g, w)).collect();
+                let required: Vec<&Value> = views.iter().filter(|v| v["optional"] != json!(true)).collect();
+                // how far along: the average of the goals, or the best one when any will do
+                let each = required.iter().map(|v| v["progress"].as_f64().unwrap_or(0.0));
+                let progress = if *mode == GoalMode::Any { each.fold(0.0, f64::max) } else if required.is_empty() { 0.0 } else { each.sum::<f64>() / required.len() as f64 };
+                v["progress"] = json!((progress * 1000.0).round() / 1000.0);
+                // the place to go next: the nearest goal still open
+                let near = required.iter().filter(|v| v["met"] == json!(false) && !v["marker"].is_null()).min_by(|a, b| a["distance"].as_f64().unwrap_or(0.0).total_cmp(&b["distance"].as_f64().unwrap_or(0.0)));
+                if let Some(n) = near {
+                    v["marker"] = n["marker"].clone();
+                    v["distance"] = n["distance"].clone();
+                }
+                v["goals"] = json!(views);
             }
-            NodeDef::Dialogue { lines, choices, .. } => {
+            NodeDef::Dialogue { lines, choices, choice_seconds, .. } => {
                 // the last line stays up while the player picks a choice
                 if let Some(l) = lines.get(run.line).or(if run.awaiting_choice { lines.last() } else { None }) {
                     v["speaker"] = json!(l.speaker);
+                    v["mood"] = json!(l.mood);
                     v["line"] = json!(l.text);
                 }
                 if run.awaiting_choice {
                     let offered = self.offered_choices(id, g, w);
+                    if let Some(s) = choice_seconds {
+                        v["choice_seconds"] = json!(s);
+                        v["choice_time_left"] = json!((s - run.line_time).max(0.0));
+                    }
                     v["choices"] = json!(offered.iter().map(|(shown, real)| json!({"index": shown, "text": choices[*real].text})).collect::<Vec<_>>());
                 }
             }
@@ -1289,8 +1653,8 @@ impl Missions {
         json!({
             "defined": self.defs.values().map(|d| json!({"id": d.id, "title": d.display_title(), "category": d.category, "nodes": d.nodes.len()})).collect::<Vec<_>>(),
             "active": self.active.values().map(|r| json!({"id": r.mission, "node": r.node, "elapsed": r.elapsed, "awaiting_choice": r.awaiting_choice, "autoplay": r.autoplay})).collect::<Vec<_>>(),
-            "completed": self.completed.iter().map(|(k, c)| json!({"id": k, "outcome": c.outcome, "times": c.times})).collect::<Vec<_>>(),
-            "failed": self.failed.iter().map(|(k, f)| json!({"id": k, "reason": f.reason, "can_retry": f.retry.is_some()})).collect::<Vec<_>>(),
+            "completed": self.completed.iter().map(|(k, c)| json!({"id": k, "outcome": c.outcome, "times": c.times, "time": c.time})).collect::<Vec<_>>(),
+            "failed": self.failed.iter().map(|(k, f)| json!({"id": k, "reason": f.reason, "can_retry": f.retry.is_some(), "checkpoint": f.retry.as_ref().map(|c| c.name.as_str()), "attempts": f.attempts})).collect::<Vec<_>>(),
             "focus": self.focus,
             "journal": self.journal.iter().rev().take(20).collect::<Vec<_>>(),
         })
