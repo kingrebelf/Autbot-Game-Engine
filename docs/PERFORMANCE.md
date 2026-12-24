@@ -89,6 +89,9 @@ first second after start is not representative.
 | Far thinning | Trees smaller than a few pixels are thinned out and the survivors enlarged. | `tree_thin_pixels`, `tree_thin_min_keep` |
 | Depth pre-pass | The nearest vegetation is drawn to depth first, so the expensive leaf shading runs once per pixel instead of once per overlapping leaf. | `depth_prepass_lods` |
 | Shadow scheduling | Only the nearest shadow cascade is redrawn every frame; the others every 2nd or 4th frame. | `shadow_update_near/mid/far` |
+| Shadow casters by what they shade | A plant or prop is left out of a cascade when its shadow, swept away from the sun as far as the cascade is read, cannot touch anything the camera sees. The picture is the same to the pixel. | `shadow_caster_culling` |
+| One draw call per pass | All plant meshes of a pass go in one multi-draw, and so do its entities, in an order that puts the nearest first. | |
+| Empty card pixels | Far trees are cards that are mostly empty: the empty part is thrown out before it is lit. | |
 | Cheaper shadow casters | Shadows use lower levels of detail, and casters too small to matter are skipped. | `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
@@ -163,7 +166,11 @@ Three things keep the start short:
   same from run to run (test `module_sources_are_the_same_every_time`); `AUTBOT_DUMP_SHADERS=<folder>` writes
   every scene module as `<label>-<fingerprint>.wgsl`, so two runs can be compared file by file.
 - **Towns are built on all cores.** Clearing the trees from a town's ground and reading its height grid were most
-  of the time a scene's `build` list took.
+  of the time a scene's `build` list took. Planning is quick as well: the road router weighs only the cells near
+  a building or an old road against it, and a plot is checked only against the stretches of road beside it.
+- **A frame does not wait for a rare ground shader.** Until the slimmer pipeline of a kind of ground is ready, the
+  full one draws it: the picture is the same.
+- **Mesh clusters on demand.** Building parts are cut into clusters only when `meshlets` is on.
 
 ## Entities at city scale
 
