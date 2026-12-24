@@ -12,6 +12,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   simulation worked out takes over beyond it. Before, the setting did nothing there.
 - A town's outer fields keep off cliffs and out of streams: they were placed by the heights at the edge of the town's
   own map, so some ran up a rock face.
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or
