@@ -309,6 +309,15 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     })
 }
 
+/// A few threads for work in play that nobody waits for and that shares itself out (the minimap).
+pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+    })
+}
+
 /// The meshes of the sandstone arches, sea arches, sea stacks and their fallen blocks: every variant at both levels
 /// of detail. Making them takes over a second on one core, and it used to happen in the frame that first came near
 /// one (a 1.2 s stop in a fast flight). They are made once per process, on all cores, on a thread started with the
