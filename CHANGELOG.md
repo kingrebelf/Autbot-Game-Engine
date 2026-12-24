@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Every lane of a road can be used
+- Where a road forks, widens at a junction or begins there, all its lanes now have a way in and a way on. Before, some
+  of them stayed empty.
+- `plan_highways` no longer counts the streets of a city's port, airport and industrial zone twice, which tangled the
+  lanes there into junctions with dozens of arms.
+
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
   bus, from the nearest stop, or by car, and come home in the evening. In a test town of 5,293 people 236 are without

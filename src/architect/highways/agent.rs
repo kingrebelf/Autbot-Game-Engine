@@ -362,8 +362,9 @@ pub fn get_highways(_e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, String)> {
     store::with_network(name, |n| {
         let inputs = n.ways.iter().map(|w| road_input(n, w, name)).collect();
-        let plans = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect::<Vec<_>>();
-        (inputs, plans)
+        // (each plan once: a city's port or airport is a place of its own and also one of the city's plans)
+        let plans: BTreeSet<String> = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect();
+        (inputs, plans.into_iter().collect::<Vec<_>>())
     })
     .map(|(i, mut p)| {
         // (a bare point has no plan)

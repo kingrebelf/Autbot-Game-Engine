@@ -103,6 +103,32 @@ fn t_junction_connectors_and_control() {
 }
 
 #[test]
+fn every_lane_can_be_entered_and_left_where_roads_fork_or_widen() {
+    let wide = |pts: &[(f32, f32)], class: &str, lanes: u32| RoadInput { lanes: Some(lanes), ..road(pts, class) };
+    for left_hand in [false, true] {
+        for lanes in [4, 6] {
+            for angle in [15.0f32, 25.0, 50.0, 90.0, 120.0] {
+                for class in ["street", "main", "motorway"] {
+                    let end = |deg: f32| (200.0 * deg.to_radians().cos(), 200.0 * deg.to_radians().sin());
+                    // a stem that forks into a wide road and a narrow one, on either side
+                    for side in [-1.0, 1.0] {
+                        let inputs = [road(&[(-200.0, 0.0), (0.0, 0.0)], "main"), wide(&[(0.0, 0.0), end(side * angle)], class, lanes), road(&[(0.0, 0.0), end(-side * 5.0)], "main")];
+                        let n = RoadNetwork::from_inputs(&inputs, Config { left_hand, ..Default::default() }, &flat).0;
+                        let rep = n.check();
+                        assert!(rep.ok, "{class} {lanes} lanes at {angle} (left hand {left_hand}): {:?}", rep.errors);
+                        for j in n.junctions_iter() {
+                            if let Some(s) = &j.signal {
+                                assert!(s.violations(j).is_empty(), "{:?}", s.violations(j));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn four_way_signals_never_give_conflicting_greens() {
     for (a, b, lanes) in [("main", "main", None), ("avenue", "main", None), ("main", "street", Some(4))] {
         let mut r1 = road(&[(-200.0, 0.0), (200.0, 0.0)], a);
