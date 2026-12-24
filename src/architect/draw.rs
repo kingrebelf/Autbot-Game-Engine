@@ -238,8 +238,8 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     super::signs::draw_signs(&mut pt, plan, name);
     if plan.facility.is_none() {
-        let trees = super::yards::draw_yards(&mut pt, plan);
-        super::props::dress(&mut pt, plan, &trees);
+        let (trees, fences) = super::yards::draw_yards(&mut pt, plan);
+        super::props::dress(&mut pt, plan, &trees, &fences);
     }
     super::sitedraw::draw(&mut pt, plan);
     pt.upload();

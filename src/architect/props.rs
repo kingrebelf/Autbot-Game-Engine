@@ -444,7 +444,7 @@ impl<'a> Dresser<'a, '_, '_> {
                     continue;
                 }
                 let Some(x) = self.pick(&r.kind, seed) else { continue };
-                // (the nearest place with room, up and down the street and across it)
+                // facing the pavement and the road, with room up and down the street or across it
                 for (dt, s) in [(0.0, side), (3.0, side), (-3.0, side), (0.0, -side), (6.0, side), (-6.0, side)] {
                     let (p, tan) = geom::poly_at(&pts, (at + dt).clamp(4.0, len - 4.0));
                     let n = Vec2::new(-tan.y, tan.x) * s;
@@ -452,7 +452,7 @@ impl<'a> Dresser<'a, '_, '_> {
                     if r.urban && !self.place.urban(q, plan) {
                         continue;
                     }
-                    if self.put(x, q, geom::seg_angle(-n).to_degrees(), None, 0.0) {
+                    if self.put(x, q, geom::seg_angle(n).to_degrees(), None, 0.0) {
                         break;
                     }
                 }
@@ -511,15 +511,16 @@ impl<'a> Dresser<'a, '_, '_> {
     }
 }
 
-/// Put the library's props round a town that has been drawn. `trees`: where its garden and street trees stand.
-pub(super) fn dress(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2]) {
+/// Put the library's props round a town that has been drawn. `trees`, `fences`: where its trees stand and its
+/// fences and hedges run.
+pub(super) fn dress(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &[(Vec2, Vec2)]) {
     let pack = Pack::get();
     if !pack.props.is_empty() {
-        dress_with(pt, plan, trees, pack);
+        dress_with(pt, plan, trees, fences, pack);
     }
 }
 
-fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], pack: &Pack) {
+fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &[(Vec2, Vec2)], pack: &Pack) {
     let mut place = Place(HashMap::new());
     for (i, b) in plan.buildings.iter().enumerate() {
         let r = Vec2::splat(b.obb.half.length() + 0.1);
@@ -545,6 +546,9 @@ fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], pack: &Pa
     }
     for t in trees {
         place.take(Obb { c: *t, half: Vec2::splat(0.6), angle: 0.0 });
+    }
+    for &(a, b) in fences {
+        place.take(Obb { c: (a + b) * 0.5, half: Vec2::new(0.35, a.distance(b) * 0.5), angle: geom::seg_angle(b - a) });
     }
     // the ways to the doors stay open
     for b in &plan.buildings {

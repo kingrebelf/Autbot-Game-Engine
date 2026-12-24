@@ -13,7 +13,7 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOGUE = os.path.join(HERE, "..", "..", "rules", "architect", "props.json")
-VERSION = 1
+VERSION = 2
 COMP = {5120: ("b", 1), 5121: ("B", 1), 5122: ("h", 2), 5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -188,6 +188,8 @@ class Pack:
                 if q.get("mode", 4) != 4:
                     continue
                 mi = q.get("material")
+                if mi is None and js.get("materials"):
+                    continue  # (a hull for bumping into, not meant to be seen)
                 if mi is not None and is_glass(js["materials"][mi]) and not self.item.get("keep_glass"):
                     continue
                 if mi not in mats:
