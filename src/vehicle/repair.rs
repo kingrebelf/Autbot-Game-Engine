@@ -175,7 +175,7 @@ fn drivetrain(d: &mut VehicleDef) {
                 if outputs.len() < 2 || (says(d, "rwd") && !says(d, "awd")) {
                     ("shaft", src, json!({"stand_in": true}), format!("{h}: a plain output shaft (one driven axle)"))
                 } else {
-                    ("splitShaft", src, json!({"splitType": "viscous", "viscousCoef": 40.0, "viscousTorque": 2500.0, "stand_in": true}), format!("{h}: a transfer case that drives the rear and brings the front in as the rear slips"))
+                    ("splitShaft", src, json!({"splitType": "viscous", "viscousCoef": 40.0, "viscousTorque": 2500.0, "onDemand": true, "stand_in": true}), format!("{h}: a transfer case that drives the rear and brings the front in as the rear slips"))
                 }
             } else if low.contains("converter") {
                 ("torqueConverter", engine.clone(), json!({"stand_in": true}), format!("{h}: a torque converter"))

@@ -230,9 +230,17 @@ fn rigid_car_stands_drives_brakes_and_steers() {
     println!("steering right: heading {:.1} -> {:.1}", y0.to_degrees(), y1.to_degrees());
     assert!(y1 > y0 + 0.2, "turns right");
     c.sim.controls = Controls { brake: 1.0, ..Default::default() };
-    run(&mut fleet, std::slice::from_mut(&mut c), 4.0, &cfg, &flat, 9.0);
-    println!("after braking: {:.2} m/s", c.sim.com_v.length());
-    assert!(c.sim.com_v.length() < 0.5, "stops: {}", c.sim.com_v.length());
+    // a held pedal selects reverse 0.3 s after the car stands, so look for the stop itself
+    let mut stopped = None;
+    for k in 1..=40 {
+        run(&mut fleet, std::slice::from_mut(&mut c), 0.1, &cfg, &flat, 9.0 + k as f64 * 0.1);
+        if c.sim.com_v.length() < 0.3 {
+            stopped = Some(k as f64 * 0.1);
+            break;
+        }
+    }
+    println!("braking: stopped after {stopped:?} s, {:.2} m/s", c.sim.com_v.length());
+    assert!(stopped.is_some(), "stops: {}", c.sim.com_v.length());
     assert!(c.sim.x.iter().all(|x| x.is_finite()));
 }
 

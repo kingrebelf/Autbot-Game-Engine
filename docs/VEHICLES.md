@@ -250,13 +250,13 @@ Every vehicle runs at one of four levels, chosen per vehicle every frame:
 
 | Level | For | What is simulated | Cost per car (R34) |
 | --- | --- | --- | --- |
-| `full` | the player's car, cars in or near a crash, a few close by | the soft body: every node and beam at 2000 Hz, dents and breakage | about 2.8 ms a frame* |
+| `full` | the player's car, cars in or near a crash, a few close by | the soft body: every node and beam at 2000 Hz, dents and breakage | about 1.4 ms a frame* |
 | `rigid` | nearby cars you might hit | one rigid body (mass and inertia from the nodes, the car's kept shape with its dents), a spring-damper suspension and tyre forces per wheel, the car's own engine, gearbox, differentials and brakes, contacts with the ground, trees, colliders and other cars | about 0.04 ms |
 | `light` | ordinary visible traffic | a kinematic car on a path (bicycle model, acceleration, braking and cornering limits, slows for the car ahead), on the ground, drawn but not deformed | about 0.003 ms |
 | `abstract` | traffic far away | position along its route and its speed only; not drawn | under 0.001 ms |
 
-\* from the test below with the test profile's `opt-level = 1`; a release build is about three times
-faster. A procedural car costs 0.24 ms at full, 0.03 ms rigid.
+\* a full Skyline R34 (684 nodes, 4,111 beams) with an optimised build on a 2.1 GHz cloud processor core
+(`step_cost_real_mod`); it was 2.8 ms before beams were worked out four at a time. A procedural car costs 0.24 ms at full, 0.03 ms rigid.
 
 The rigid level drives on the car's own suspension: shortly after a car is spawned a **virtual rig** (`rig.rs`)
 clamps its body in the background and pushes the wheels, about 1 s of CPU once per model and configuration, to
@@ -439,8 +439,8 @@ whole, and a traffic AI gives its cars their routes again.
 - Meshes only in BeamNG's compiled `.cdae` format cannot be read (BeamNG itself writes these for its stock
   vehicles; mods ship `.dae`). `vehicle_info` lists meshes that could not be found.
 - Engines are voiced by the audio engine (docs/AUDIO.md).
-- The R34 (684 nodes, 4,111 beams) simulates about six times faster than real time on one desktop CPU core, so
-  a car costs roughly 3 ms per 16 ms frame; a handful at once is the practical limit for now.
+- The R34 (684 nodes, 4,111 beams) simulates about twelve times faster than real time on one slow server core
+  (1.4 ms of a 16 ms frame); about ten full cars at once is the practical limit, the rest run at lighter levels.
 - Gamepad triggers are not mapped to the pedals yet.
 
 ## Testing

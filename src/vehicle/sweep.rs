@@ -177,9 +177,10 @@ fn drive(d: &VehicleDef) -> Row {
     run(&mut s, &cfg, 14.0, |s| {
         tt += 1.0 / 60.0;
         let v = s.speed();
-        s.controls.throttle = ((16.7 - v) * 0.4).clamp(0.0, 0.8);
-        s.controls.steer = ((tt - 5.0) * 0.07).clamp(0.0, 0.55);
         let m = s.motion();
+        // up to speed as a careful driver does, held straight; then the wheel is wound on
+        s.controls.throttle = ((16.7 - v) * 0.4).clamp(0.0, if tt < 5.0 { 0.35 } else { 0.8 });
+        s.controls.steer = if tt < 5.0 { (-s.axes().0.x * 2.0 - m.yaw_rate * 0.3).clamp(-0.4, 0.4) } else { ((tt - 5.0) * 0.07).clamp(0.0, 0.55) };
         ay += (m.yaw_rate * m.speed / 9.81 - ay) * 0.05;
         // what it holds, not the swing of a spin
         if (m.side / m.speed.max(1.0)).abs() < 0.14 {

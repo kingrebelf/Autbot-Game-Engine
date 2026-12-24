@@ -572,7 +572,7 @@ impl RigidBody {
             let t = (mount.y - gh) * n.y / cosd;
             let len = t - wh.radius;
             let Some(sw) = sim.wheels.get_mut(wi) else { continue };
-            let bt = super::aids::brake_torque(&sw.def, &sw.aid, sw.abs_cut, applied.handbrake, wi >= 2, cfg.brake_fade);
+            let bt = super::aids::brake_torque(&sw.def, &sw.aid, sw.abs_cut, applied.handbrake, !sw.def.front, cfg.brake_fade);
             let drive = if sw.broken_axle { 0.0 } else { torques.get(wi).copied().unwrap_or(0.0) };
             sw.drive = drive;
             sw.brake = bt;

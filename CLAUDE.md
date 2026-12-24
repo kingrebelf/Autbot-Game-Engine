@@ -370,6 +370,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- Tyres grip by what they stand on (asphalt, gravel, grass, mud, sand, snow, ice) and how wet it is;
+  `vehicle_state.wheels[].surface` names it.
 - Cars also push, and are stopped by, dynamic and static entities, falling trees and logs; in deep water they float
   for half a minute, flood, stall and sink (`vehicle_state.water`).
 - **Cars crash into each other** (node against triangle every solver step, both cars dent, event `vehicle_collision`).

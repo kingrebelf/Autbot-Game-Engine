@@ -1028,7 +1028,7 @@ impl Sim {
             w.drive = if w.broken_axle { 0.0 } else { drive_torques.get(wi).copied().unwrap_or(0.0) };
             // brakes: torque against the spin, eased in near standstill so it does not chatter
             let ctl = &self.drivetrain.applied;
-            let bt = super::aids::brake_torque(&w.def, &w.aid, w.abs_cut, ctl.handbrake, wi >= 2, cfg.brake_fade);
+            let bt = super::aids::brake_torque(&w.def, &w.aid, w.abs_cut, ctl.handbrake, !w.def.front, cfg.brake_fade);
             w.brake = bt;
             // the torque that would stop the hub this step, no more than the brake can give: stable at any
             // brake strength and still holds a parked car on a slope

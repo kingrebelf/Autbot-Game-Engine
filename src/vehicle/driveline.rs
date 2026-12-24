@@ -62,7 +62,8 @@ pub enum Lock {
     /// clutch pack: preload plus a share of the input torque, a different share when coasting
     Lsd { preload: f64, lock: f64, coast: f64 },
     /// torque proportional to the slip (N m per rad/s)
-    Viscous { coef: f64, max: f64 },
+    /// (`one_way`: only while the first output runs faster, as on-demand four-wheel drive)
+    Viscous { coef: f64, max: f64, one_way: bool },
     /// solid, up to this torque
     Locked { max: f64 },
     /// electronically closed as slip builds
@@ -77,7 +78,7 @@ impl Lock {
                 let lock = val(d, "lsdLockCoef", if ty == "torsen" { 0.4 } else { 0.2 }).max(0.0);
                 Lock::Lsd { preload: val(d, "lsdPreload", if ty == "torsen" { 0.0 } else { 50.0 }).max(0.0), lock, coast: val(d, "lsdRevLockCoef", lock).max(0.0) }
             }
-            "viscous" => Lock::Viscous { coef: val(d, "viscousCoef", 10.0).max(0.0), max: val(d, "viscousTorque", val(d, "viscousCoef", 10.0) * 40.0).max(0.0) },
+            "viscous" => Lock::Viscous { coef: val(d, "viscousCoef", 10.0).max(0.0), max: val(d, "viscousTorque", val(d, "viscousCoef", 10.0) * 40.0).max(0.0), one_way: d.get("onDemand").and_then(Value::as_bool).unwrap_or(false) },
             "locked" | "welded" | "spool" | "dually" => Lock::Locked { max: val(d, "lockTorque", 10_000.0).max(0.0) },
             // an electronic clutch pack; torque vectoring is one too as far as slip is concerned
             "activeLock" | "torqueVectoring" | "electronicLock" => Lock::Active { max: val(d, "activeLockTorque", val(d, "lockTorque", 1200.0)).max(0.0) },
@@ -102,7 +103,7 @@ impl Lock {
         match *self {
             Lock::Open => 0.0,
             Lock::Lsd { preload, lock, coast } => preload + if t_in >= 0.0 { lock * t_in } else { -coast * t_in },
-            Lock::Viscous { coef, max } => (coef * dw.abs()).min(max),
+            Lock::Viscous { coef, max, .. } => (coef * dw.abs()).min(max),
             Lock::Locked { max } => max,
             Lock::Active { max } => max * (0.05 + dw.abs() * 0.2).min(1.0),
         }
@@ -392,7 +393,11 @@ impl Plan {
             let r = &self.rows[d.row.0 as usize..d.row.1 as usize];
             let dw: f64 = r.iter().map(|&(i, x)| x * w[i as usize]).sum();
             let t = match d.lock {
-                Lock::Viscous { coef, max } => d.c.viscous(dw, coef, max, d.inv_i, h),
+                Lock::Viscous { one_way: true, .. } if dw * dir <= 0.0 => {
+                    d.c.torque = 0.0;
+                    0.0
+                }
+                Lock::Viscous { coef, max, .. } => d.c.viscous(dw, coef, max, d.inv_i, h),
                 l => d.c.solve(dw, l.capacity(d.t_in * dir, dw), d.inv_i, h),
             };
             d.t_in = 0.0;
@@ -471,10 +476,10 @@ mod tests {
         assert!(w[0] > 50.0 && (t[1] - 700.0).abs() < 10.0, "lsd 0.2 {w:?} {t:?}");
         let (w, _) = bench(Lock::Locked { max: 1.0e4 }, 1000.0, [100.0, 1500.0]);
         assert!(w[0] > 10.0 && (w[0] - w[1]).abs() < 0.05, "locked: together {w:?}");
-        let (w, _) = bench(Lock::Viscous { coef: 50.0, max: 1.0e5 }, 250.0, ice);
+        let (w, _) = bench(Lock::Viscous { coef: 50.0, max: 1.0e5, one_way: false }, 250.0, ice);
         assert!(w[0] > 5.0 && w[0] < 20.0, "viscous: some slip {w:?}");
         // absurd stiffness stays put
-        bench(Lock::Viscous { coef: 1.0e9, max: 1.0e9 }, 2000.0, [10.0, 50.0]);
+        bench(Lock::Viscous { coef: 1.0e9, max: 1.0e9, one_way: false }, 2000.0, [10.0, 50.0]);
         bench(Lock::Locked { max: 1.0e9 }, 2000.0, [10.0, 50.0]);
         bench(Lock::Active { max: 1.0e6 }, 2000.0, [10.0, 50.0]);
     }
@@ -512,7 +517,7 @@ mod tests {
                 dev(Kind::Shaft, &[], 1.0, Lock::Open, Some(3)),
             ]
         };
-        let mut p = Plan::build(&devs(Lock::Viscous { coef: 40.0, max: 1e4 }), &[0], &[1.0; 4], &[false; 4]);
+        let mut p = Plan::build(&devs(Lock::Viscous { coef: 40.0, max: 1e4, one_way: false }), &[0], &[1.0; 4], &[false; 4]);
         assert!((p.source_speed(0, &[2.0, 4.0, 0.0, 0.0]) - 9.0).abs() < 1e-12, "it turns with the rear shaft");
         let h = 1.0 / 2000.0;
         let mut w = [0.0f64; 4];
@@ -526,5 +531,14 @@ mod tests {
         }
         println!("viscous centre: wheels {w:?}");
         assert!(w[2] > 1.0 && w[2] < w[0], "the front gets some through the coupling");
+        // on demand: a rear that spins drives the front, a front that runs ahead (a bend, a shorter final drive) is free
+        let front = |w: [f64; 4], dir: f64| {
+            let mut p = Plan::build(&devs(Lock::Viscous { coef: 40.0, max: 1e4, one_way: true }), &[0], &[1.0; 4], &[false; 4]);
+            let mut o = [0.0; 4];
+            p.solve(&w, h, dir, &mut o);
+            o[2]
+        };
+        assert!(front([10.0, 10.0, 8.0, 8.0], 1.0) > 0.0 && front([8.0, 8.0, 10.0, 10.0], 1.0) == 0.0);
+        assert!(front([-10.0, -10.0, -8.0, -8.0], -1.0) < 0.0 && front([-8.0, -8.0, -10.0, -10.0], -1.0) == 0.0, "backwards too");
     }
 }

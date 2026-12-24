@@ -53,6 +53,12 @@ impl World {
         }
         for w in sim.wheels.iter_mut() {
             w.omega = v / w.def.radius * w.fwd.signum();
+            // (its nodes go round with it)
+            let (p, q) = (sim.x[w.def.node1], sim.x[w.def.node2]);
+            let spin = (q - p).normalize_or(DVec3::X) * (w.omega * w.fwd);
+            for &i in w.def.tire_nodes.iter().chain(&w.def.hub_nodes) {
+                sim.v[i] += spin.cross(sim.x[i] - (p + q) * 0.5);
+            }
         }
         sim.update_com();
         let mut st = LevelState::new(&sim, &def, Level::Full);
@@ -317,10 +323,14 @@ fn round_things_are_round() {
     let mut w = World::new(true);
     w.car("sedan", 0.0, 0.0, 12.0, Level::Rigid);
     let c = w.cars[0].sim.com;
-    // the box of this tank reaches 0.6 m into the car's path, its round side at that place does not
+    // a box of this size would stop the car by its corner; it slides along the round side
     let half_w = w.cars[0].st.shape.half_width();
     w.wall("cylinder", [6.0, 4.0, 6.0], [c.x + 5.0, 2.0, c.z + half_w + 2.9]);
-    w.run(1.0);
+    // rolling free: the engine stands still in first gear and would brake the car
+    w.cars[0].sim.controls.clutch = 1.0;
+    w.run(0.1);
+    assert!(w.cars[0].sim.com_v.y.abs() < 0.3, "a rolling car does not hop as its simulation changes: {}", w.cars[0].sim.com_v.y);
+    w.run(0.9);
     println!("past the tank: {:.2} m, {:.2} m/s", w.cars[0].sim.com.x - c.x, w.cars[0].sim.com_v.x);
     assert!(w.cars[0].sim.com.x - c.x > 9.0 && w.cars[0].sim.com_v.x > 8.0);
 }

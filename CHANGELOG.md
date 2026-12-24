@@ -162,6 +162,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Traffic slows for bends inside a lane, changes lanes along an eased path, and far cars glide instead of hopping. A
   far car leaving its parking space no longer shoots off at 700 km/h (it owed all the time it had been parked), a
   car changing lane minds the one ahead in the new lane, and slow queues let in who has waited long at the side.
+- **Grip by surface and weather.** Tyres hold differently on asphalt, concrete, cobbles, gravel, dirt, grass, leaves, mud,
+  sand, snow, ice and rock, dry and wet; rain makes roads slippery and standing water lifts fast tyres. Loose ground
+  holds wheels back. The tyre's own law follows BeamNG's coefficients (Stribeck curve, load sensitivity, tread). Before,
+  every surface was dry asphalt. `vehicle_state.wheels[].surface` names it.
+- Wheels throw up smoke, spray, dust, sand, snow and mud.
+- The soft body costs half of what it did (a full Skyline R34: 2.76 to 1.34 ms a frame on a slow cloud processor): beams are worked out four at a time (AVX2 and FMA where the processor has them).
+- Cars and falling trees break fences, posts, windows and walls (see below) and lose only the energy that took.
 ### Destruction, phases 2 to 4: objects, buildings and explosions
 - **Objects break.** Crates, windows, fences, lamp posts, signs, benches, bins, walls: anything of a known material,
   or whose tags, name or model say what it is. Each takes the energy its material and section really take, times the

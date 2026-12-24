@@ -128,11 +128,13 @@ pub struct WheelAid {
     pub load: f64,
     /// brake power now, W (glow, sound)
     pub power: f64,
+    /// how far a driven wheel runs ahead of the road, m/s, without the tremble of axle and tread
+    ahead: f64,
 }
 
 impl Default for WheelAid {
     fn default() -> Self {
-        WheelAid { pressure: 0.0, temp: AMBIENT_C + 30.0, extra: 0.0, hold: 1.0, slip_last: 0.0, abs_active: false, building: false, peak: 1.0, load: 2000.0, power: 0.0 }
+        WheelAid { pressure: 0.0, temp: AMBIENT_C + 30.0, extra: 0.0, hold: 1.0, slip_last: 0.0, abs_active: false, building: false, peak: 1.0, load: 2000.0, power: 0.0, ahead: 0.0 }
     }
 }
 
@@ -292,7 +294,8 @@ impl Aids {
                     continue;
                 }
                 let v = hub_speed(w).abs();
-                let s = (w.omega * w.def.radius).abs() - v;
+                w.aid.ahead += ((w.omega * w.def.radius).abs() - v - w.aid.ahead) * (dt * 25.0).min(1.0);
+                let s = w.aid.ahead;
                 // the launch wants some spin, and tyres pull hardest at about a tenth of slip
                 let allow = 1.1 + v * 0.08;
                 worst = worst.max(s - allow);
