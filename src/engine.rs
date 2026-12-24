@@ -2254,6 +2254,7 @@ impl Engine {
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
         // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
+        let t_select = crate::perf::Stopwatch::new();
         let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
             mpp: globals.screen[3],
             min_pixels: s.entity_min_pixels,
@@ -2262,6 +2263,7 @@ impl Engine {
             shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
             shadow_min_pixels: s.entity_shadow_pixels,
         });
+        self.renderer.perf.cpu("bf ent select", t_select.ms());
         FrameOwned {
             globals,
             main_vp: vp,

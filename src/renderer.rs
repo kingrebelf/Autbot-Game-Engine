@@ -406,6 +406,22 @@ impl EntRuns {
         }
         r
     }
+
+    /// Put the draws of a run in order of their nearest instance (its bounding sphere), so that what stands in front is
+    /// there before what it hides: down a street most walls are behind others, and shading them was wasted.
+    fn near_first(&mut self, run: EntRun, ents: &[EntityDraw], bounds: &[crate::ent_draw::EntBound]) {
+        let draws = &mut self.args[run.first as usize..(run.first + run.draws) as usize];
+        draws.sort_by_cached_key(|a| {
+            let near = (a[4]..a[4] + a[1])
+                .map(|i| {
+                    let m = &ents[i as usize].gpu.model[3];
+                    Vec3::new(m[0], m[1], m[2]).length() - bounds[i as usize].radius
+                })
+                .fold(f32::INFINITY, f32::min);
+            // (centimetres; what the camera is inside of comes first, in the order of the meshes)
+            (near.clamp(0.0, 1.0e7) * 100.0) as u32
+        });
+    }
 }
 
 fn draw_args(pass: &mut wgpu::RenderPass, args: &wgpu::Buffer, first: u32, count: u32) {
@@ -3769,6 +3785,7 @@ impl Renderer {
                 ml.idle();
             }
         }
+        part = crate::perf::Stopwatch::new();
         let mut ls_faces: Vec<(crate::local_shadows::Face, Vec<bool>)> = vec![];
         {
             // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
@@ -3794,13 +3811,17 @@ impl Renderer {
                     .map(|i| {
                         let e = &f.entities[i];
                         let m = &e.gpu.model;
-                        let mut h = std::collections::hash_map::DefaultHasher::new();
-                        let rot: Vec<i32> = (0..3).flat_map(|c| (0..3).map(move |r| (m[c][r] * 1000.0).round() as i32)).collect();
-                        std::hash::Hash::hash(&(e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count, rot), &mut h);
-                        crate::local_shadows::Caster { center: Vec3::new(m[3][0], m[3][1], m[3][2]), radius: f.entity_bounds[i].radius, key: std::hash::Hasher::finish(&h) }
+                        crate::local_shadows::Caster { center: Vec3::new(m[3][0], m[3][1], m[3][2]), radius: f.entity_bounds[i].radius }
                     })
                     .collect();
-                let faces = self.lshadow.plan(&mut lights, &f.cull_planes[0], f.globals.lshadow[2] as usize, cam, &casters);
+                let key = |i: usize| {
+                    let e = &f.entities[i];
+                    let rot: [[i32; 3]; 3] = std::array::from_fn(|c| std::array::from_fn(|r| (e.gpu.model[c][r] * 1000.0).round() as i32));
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&(e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count, rot), &mut h);
+                    std::hash::Hasher::finish(&h)
+                };
+                let faces = self.lshadow.plan(&mut lights, &f.cull_planes[0], f.globals.lshadow[2] as usize, cam, &casters, key);
                 for face in faces {
                     let l = &lights[face.light];
                     let lp = Vec3::new(l.pos_range[0], l.pos_range[1], l.pos_range[2]);
@@ -3822,6 +3843,7 @@ impl Renderer {
             data[h..].copy_from_slice(bytemuck::cast_slice(&lights));
             q.write_buffer(&self.lights_buf, 0, &data);
         }
+        self.perf.cpu("re lights", part.ms());
         let n_parts = f.particles.len().min(MAX_PARTICLES);
         if n_parts > 0 {
             q.write_buffer(&self.particle_buf, 0, bytemuck::cast_slice(&f.particles[f.particles.len() - n_parts..]));
@@ -3905,6 +3927,7 @@ impl Renderer {
                 }
             }
             run_main = runs.add(ents, &ents_seen[0], 0..n_solid);
+            runs.near_first(run_main, &f.entities, &f.entity_bounds);
             run_fade = runs.add(ents, &ents_seen[0], n_solid..n_ents);
             if glass_on {
                 run_glass = runs.add(ents, &glass_seen, 0..n_ents);
