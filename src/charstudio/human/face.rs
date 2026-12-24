@@ -41,8 +41,8 @@ const RECIPES: &[(&str, &[(&str, f32, Side)])] = &[
     ("SS", &[("mouth-open", 0.10, Both), ("mouth-parling", 0.35, Both), ("mouth-retraction", 0.35, Both)]),
     ("nn", &[("mouth-open", 0.17, Both), ("mouth-part-later", 0.2, Both)]),
     ("RR", &[("mouth-open", 0.18, Both), ("mouth-protusion", 0.4, Both), ("mouth-pursing", 0.15, Both)]),
-    ("aa", &[("mouth-open", 0.72, Both)]),
-    ("E", &[("mouth-open", 0.36, Both), ("mouth-retraction", 0.45, Both)]),
+    ("aa", &[("mouth-open", 0.62, Both), ("mouth-upward-retraction", 0.22, Both)]),
+    ("E", &[("mouth-open", 0.30, Both), ("mouth-retraction", 0.45, Both), ("mouth-upward-retraction", 0.25, Both)]),
     ("ih", &[("mouth-open", 0.26, Both), ("mouth-retraction", 0.3, Both), ("mouth-parling", 0.15, Both)]),
     ("oh", &[("mouth-open", 0.5, Both), ("mouth-protusion", 0.35, Both), ("mouth-pursing", 0.35, Both)]),
     ("ou", &[("mouth-open", 0.24, Both), ("mouth-protusion", 0.45, Both), ("mouth-pursing", 0.7, Both)]),
@@ -95,4 +95,14 @@ pub fn movement(name: &str) -> Vec<Vec3> {
         }
     }
     d
+}
+
+/// The base vertices a talking, blinking face cannot do without: the lids' edges and the lips.
+pub fn lids_and_lips() -> &'static [bool] {
+    static KEEP: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    KEEP.get_or_init(|| {
+        let (lids, lips) = (movement("blink"), movement("ou"));
+        // (decimetres)
+        lids.iter().zip(&lips).map(|(a, b)| a.length() > 0.01 || b.length() > 0.05).collect()
+    })
 }

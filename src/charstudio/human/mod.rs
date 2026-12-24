@@ -107,6 +107,11 @@ impl Piece {
 
     /// Fewer triangles, `error` metres off at most (meshoptimizer; vertices stay where they were).
     fn simplify(&mut self, target: usize, error: f32) {
+        self.simplify_but(target, error, &[]);
+    }
+
+    /// The same, with vertices that stay whatever they cost (empty: none).
+    fn simplify_but(&mut self, target: usize, error: f32, lock: &[bool]) {
         if self.tris.len() <= target {
             return;
         }
@@ -115,7 +120,8 @@ impl Piece {
         let extent = (hi - lo).max_element().max(1e-3);
         let idx: Vec<u32> = self.tris.iter().flatten().copied().collect();
         let Ok(adapter) = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&pos), 12, 0) else { return };
-        let out = meshopt::simplify(&idx, &adapter, target * 3, error / extent, meshopt::SimplifyOptions::None, None);
+        let (n, e, o) = (target * 3, error / extent, meshopt::SimplifyOptions::None);
+        let out = if lock.is_empty() { meshopt::simplify(&idx, &adapter, n, e, o, None) } else { meshopt::simplify_with_locks(&idx, &adapter, lock, n, e, o, None) };
         self.tris = out.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
         self.compact();
     }
@@ -183,7 +189,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-21";
+pub const GENERATOR_VERSION: &str = "charstudio-22";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -262,7 +268,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
         let clothes = wear::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
         all.extend(wear::beard(r, &ward));
-        all.extend(wear::hair(r, &ward));
+        all.extend(wear::hair(r, &ward, &clothes));
         all.extend(clothes);
         (all, ward.covered, ward.nrm)
     };
@@ -284,7 +290,10 @@ fn generate_here(r: &profile::Resolved) -> Character {
     let size = r.height / 1.75;
     match r.detail.as_str() {
         "crowd" => {
-            skin.simplify(3_200, 0.0035 * size);
+            // (the lids and the lips keep their vertices, so that a face in a crowd can still blink and talk)
+            let lock = face::lids_and_lips();
+            let lock: Vec<bool> = skin.bound.iter().map(|&v| lock[v as usize]).collect();
+            skin.simplify_but(4_000, 0.0035 * size, &lock);
             pieces.par_iter_mut().for_each(|x| {
                 let (n, e) = match (&x.mat, x.name.as_str()) {
                     (Mat::Teeth, _) => (500, 0.003),
@@ -316,6 +325,9 @@ fn generate_here(r: &profile::Resolved) -> Character {
         x.pos.iter_mut().for_each(|q| q.y -= low);
     }
     // --- blend shapes
+    // (the tongue lies on the floor of the mouth: it goes where the lower front teeth go, its root less)
+    let jaw = face::movement("jaw_open");
+    let lower: Vec<usize> = pieces.iter().filter(|x| x.mat == Mat::Teeth).flat_map(|x| x.refs.iter().map(|q| q[0] as usize)).filter(|&v| jaw[v].y < -0.11).collect();
     let morphs: Vec<Morph> = face::morph_names()
         .par_iter()
         .map(|name| {
@@ -346,11 +358,17 @@ fn generate_here(r: &profile::Resolved) -> Character {
                     turn[i] = n - nrm[i];
                 }
             }
+            let floor = lower.iter().map(|&v| d[v]).sum::<Vec3>() / lower.len().max(1) as f32;
             let deltas = pieces
                 .iter()
                 .map(|x| {
                     if !x.morph {
                         return vec![];
+                    }
+                    if x.mat == Mat::Tongue {
+                        let (lo, hi) = x.pos.iter().fold((f32::MAX, f32::MIN), |a, q| (a.0.min(q.z), a.1.max(q.z)));
+                        let moved = |q: &Vec3| floor * (0.6 + 0.6 * (q.z - lo) / (hi - lo).max(1e-6));
+                        return if floor.length_squared() > 1e-8 { x.pos.iter().enumerate().map(|(i, q)| (i as u32, moved(q), Vec3::ZERO)).collect() } else { vec![] };
                     }
                     let on_skin = matches!(x.mat, Mat::Skin | Mat::Beard);
                     (0..x.pos.len())

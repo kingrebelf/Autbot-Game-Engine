@@ -376,8 +376,8 @@ fn hair_asset(r: &Resolved) -> Option<&'static str> {
 }
 
 /// Hair on the head, under a hat if there is one.
-pub fn hair(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
-    let hat = r.clothing.iter().any(|g| super::profile::slot(&g.kind) == "head");
+pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
+    let hat = worn.iter().any(|x| x.name.starts_with("hat"));
     let p = pack();
     let b = ward.body;
     let mut out = vec![];
@@ -403,7 +403,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
         // long hair lies on what is worn, not in it
         let worn = if q.y < hanging { ward.out[s] + 0.10 * b.unit } else { 0.0 };
         let mut want = d.max(0.02 * b.unit).max(worn);
-        if hat && ward.out[s] > 0.0 && ward.covered[s] {
+        if hat && ward.out[s] > 0.0 && p.base[s].y > 5.6 {
             want = want.min((ward.out[s] - 0.05 * b.unit).max(0.01 * b.unit));
         }
         if d.abs() < 1.6 * b.unit {
@@ -415,6 +415,26 @@ pub fn hair(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     let mut tris = m.tri.clone();
     if hat {
         tris.retain(|t| !t.iter().all(|&i| ward.covered[near[m.v[i as usize] as usize] as usize]));
+        // no lock comes out through the crown: hair ends under the brim (its height all the way round the head)
+        const N: usize = 32;
+        let c = b.at("head");
+        let turn = |q: Vec3| (((q.x - c.x).atan2(q.z - c.z) / std::f32::consts::TAU + 0.5) * N as f32) as usize % N;
+        let round = worn.iter().any(|x| x.name == "hat" && x.tex.starts_with("fedora"));
+        let mut rim = [(f32::MIN, f32::MAX); N];
+        for q in worn.iter().filter(|x| x.name.starts_with("hat")).flat_map(|x| &x.pos) {
+            // a brim's edge lies furthest out, a cap's lowest
+            let (r, k) = (if round { (q.x - c.x).hypot(q.z - c.z) } else { -q.y }, turn(*q));
+            if r > rim[k].0 {
+                rim[k] = (r, q.y);
+            }
+        }
+        let rim: Vec<f32> = (0..N).map(|k| rim[k].1.min(rim[(k + 1) % N].1).min(rim[(k + N - 1) % N].1)).collect();
+        // (in front, a peak hangs lower than the hat: only a brim all round counts there)
+        let above = |q: Vec3| (round || q.z < c.z) && q.y > rim[turn(q)] - 0.02 * b.unit;
+        tris.retain(|t| !t.iter().all(|&i| above(pos[m.v[i as usize] as usize])));
+        for q in pos.iter_mut().filter(|q| above(**q)) {
+            q.y = rim[turn(*q)] - 0.02 * b.unit;
+        }
     }
     let mut h = piece("hair", Mat::HairCards, &m, &pos, tris, ward.w, &look);
     // --- shade inside the hair: strands near the skull get less sky

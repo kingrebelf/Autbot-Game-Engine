@@ -397,7 +397,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(int("seed", "Seed for everything the profile leaves out (same seed, same person).").min(0.0))
             .param(string("name", "Name (also the registry key for character:<name>)."))
             .param(string("describe", "The person in words, e.g. \"a tall weathered old man with a grey beard in a jacket\"."))
-            .param(string("detail", "crowd (about 24k vertices), standard (default, about 75k) or hero (about 220k).").choices(&["crowd", "standard", "hero"]))
+            .param(string("detail", "crowd (about 9k vertices), standard (default, about 20k) or hero (about 50k).").choices(&["crowd", "standard", "hero"]))
             .param(string("out", "Also copy the .glb to this path."))
             .param(obj("spawn", "Place it in the world: {position: [x, y, z], yaw?, animation? (idle, walk, run; default idle), snap_to_ground? (default true), body?, lat?, lon?}."))
             .returns("{name, model, path, hash, cached, ms, profile, stats?, entity?}")
