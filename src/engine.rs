@@ -626,6 +626,13 @@ impl Engine {
         self.ground_on(self.frame_body, x as f64, z as f64)
     }
 
+    /// `ground` as a function that several threads can call at once (the engine itself cannot be shared between them).
+    pub(crate) fn ground_fn(&self) -> impl Fn(f32, f32) -> f32 + Sync + '_ {
+        let b = self.frame_body;
+        let (d, site, stamps) = (&*self.cosmos.bodies[b].data, &self.sites[b], &*self.body_stamps[b]);
+        move |x, z| d.height_dir(site.dir(x as f64, z as f64), stamps)
+    }
+
     /// Level of the water at site-local (x, z) on the body the player is on: the sea, or the river
     /// that runs there (far below everything on a body without water).
     pub fn water_level_at(&self, x: f32, z: f32) -> f32 {
