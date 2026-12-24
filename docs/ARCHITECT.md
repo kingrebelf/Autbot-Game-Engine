@@ -80,6 +80,8 @@ Middle Ages, gilt letters on a painted fascia, cut-out letters that glow after d
 building's `name`. Site ids are `<plan>/<building id>`; when `lore` changes a name, the signs of towns that are already
 built are hung anew. The sign is an entity of its own (`data.sign`, `data.trade`, `data.site`).
 
+![A town gate and a barber's sign in a medieval village](images/towns/gate_and_sign.jpg)
+
 `kinds` names companies of a kind, `sites` one building, `words` the words other names are built from. The book is saved
 with the scene. `architect::lettering::write` puts a text on any plane as a mesh; `face_for` picks its typeface by year.
 

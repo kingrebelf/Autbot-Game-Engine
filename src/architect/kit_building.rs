@@ -2992,14 +2992,6 @@ fn vernacular(k: &mut Kb, c: &Cx, r: &mut R) {
     if thatch && c.w > 5.0 {
         st.trim = Mat::new(M_WOOD, [0.3, 0.22, 0.15]);
     }
-    if c.is(&["inn"]) {
-        // the inn sign on its bracket
-        let f = c.front();
-        let iron = Mat::new(M_METAL, [0.12, 0.12, 0.12]);
-        let u = c.w * 0.5 + 1.6;
-        k.beam(f.at(u, c.fh * 1.25, 0.0), f.at(u, c.fh * 1.25, 1.2), f.t, 0.05, 0.05, &iron);
-        cuboid_on(k, &f, [u - 0.03, u + 0.03], [c.fh * 1.25 - 0.95, c.fh * 1.25 - 0.1], [0.35, 1.15], &Mat::new(M_PAINT, [0.2, 0.35, 0.22]));
-    }
     entrance(k, &st, s, z0 + total);
 }
 
@@ -3115,12 +3107,6 @@ fn row_house(k: &mut Kb, c: &Cx, r: &mut R) {
         let bw = (room - 0.1).clamp(1.4, 2.4);
         let side = if s.seed % 2 == 0 { -1.0f32 } else { 1.0 };
         bay_window(k, &st, &f, c.w * 0.5 + side * (0.8 + room * 0.5), bw, 0.7, 0.0, if c.floors > 1 && r.chance(0.35) { 2 } else { 1 }, c.fh, true, -s.plinth.max(0.3));
-    }
-    if shop && c.is(&["pub"]) {
-        let iron = Mat::new(M_METAL, [0.12, 0.12, 0.12]);
-        let u = c.w - 0.5;
-        k.beam(f.at(u, c.fh + 1.6, 0.0), f.at(u, c.fh + 1.6, 1.1), f.t, 0.05, 0.05, &iron);
-        cuboid_on(k, &f, [u - 0.03, u + 0.03], [c.fh + 0.6, c.fh + 1.5], [0.3, 1.05], &st.accent);
     }
     if shop {
         steps(k, &st, &f, c.w * 0.5, 1.1, 0.05, st.door_drop);

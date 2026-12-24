@@ -1974,7 +1974,7 @@ impl Gen<'_> {
         let Some((_, _, q, _)) = self.nearest_road(p) else { return p };
         let clear = |c: Vec2| self.plan.buildings.iter().all(|b| Vec2::from(b.door).distance(c) > 4.0 && !b.obb.grow(1.4).contains(c)) && self.plan.roads.iter().all(|r| geom::dist_point_poly(c, &r.xz()).0 > r.width_m * 0.5 + 0.4);
         let mut best: Option<(f32, Vec2)> = None;
-        for r in self.plan.roads.iter().filter(|r| r.role != "exit") {
+        for r in &self.plan.roads {
             let line = r.xz();
             if geom::dist_point_poly(q, &line).0 > 30.0 {
                 continue;

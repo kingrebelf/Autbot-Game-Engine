@@ -397,7 +397,8 @@ fn signs(b: &Site, n: &Name, year: i32, spots: &[SignSpot]) -> Vec<(SignSpec, Ve
         out.push((spec, s.at + s.n * (THICK - 0.03), s.n));
     }
     let homely = matches!(style, "cafe" | "shop") && b.floors <= 5;
-    let hangs = homely && match year { ..=900 => false, 901..=1700 => true, 1701..=1920 => spots.is_empty() || b.seed % 3 == 0, _ => matches!(kind, "pub" | "tavern" | "inn") };
+    let host = matches!(kind, "pub" | "tavern" | "inn");
+    let hangs = homely && match year { ..=900 => false, 901..=1700 => true, 1701..=1920 => host || spots.is_empty() || b.seed % 3 == 0, _ => host };
     if hangs {
         // beside the door, or on the pier at the end of the shop front above its name
         let (x, y) = match main {
