@@ -16,15 +16,17 @@ pub struct Stop {
 const DWELL_S: f64 = 16.0;
 /// How far the door is ahead of the bus's middle.
 const DOOR: f32 = 1.1;
-/// Seconds from one stop to the next, all in, and the time wanted between buses: how many buses a round needs.
-const LEG_S: f32 = 75.0;
+/// Seconds from one stop to the next, all in (measured in the morning rush), and the time wanted between buses: how many
+/// buses a round needs.
+const LEG_S: f32 = 160.0;
 const HEADWAY_S: f32 = 420.0;
-const MOST: usize = 6;
+const MOST: usize = 10;
 /// The hours buses run.
 const HOURS: std::ops::Range<f32> = 5.0..23.5;
 
-/// The stops of a network in the order a bus takes them: the next is always the nearest one not yet visited. A stop with
-/// no road within a few metres is left out.
+/// The stops of a network in the order a bus takes them: the next is always the one soonest reached of those not yet
+/// visited, by the way it has to drive (a stop across the road can be a long way round). A stop with no road within a few
+/// metres is left out.
 pub fn round(net: &RoadNetwork, places: &[Vec2]) -> Vec<Stop> {
     let mut left: Vec<Stop> = places
         .iter()
@@ -39,7 +41,13 @@ pub fn round(net: &RoadNetwork, places: &[Vec2]) -> Vec<Stop> {
     let mut out: Vec<Stop> = vec![];
     while !left.is_empty() {
         let k = match out.last() {
-            Some(l) => (0..left.len()).min_by(|&a, &b| left[a].pos.distance(l.pos).total_cmp(&left[b].pos.distance(l.pos))).unwrap(),
+            Some(l) => {
+                let mut near: Vec<usize> = (0..left.len()).collect();
+                near.sort_by(|&a, &b| left[a].pos.distance(l.pos).total_cmp(&left[b].pos.distance(l.pos)));
+                near.truncate(5);
+                let time = |k: usize| net.route((l.lane, l.s), (left[k].lane, left[k].s), &RouteOptions::default()).map_or(f32::MAX, |r| r.time_s);
+                near.into_iter().map(|k| (time(k), k)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1
+            }
             None => 0,
         };
         out.push(left.swap_remove(k));
@@ -117,6 +125,25 @@ pub fn maintain(sim: &mut TrafficSim, net: &RoadNetwork) {
         sim.stats.spawned += 1;
         return;
     }
+}
+
+/// How far before its stop a bus waits for a gap in the kerb lane, and how long before it drives past.
+const MERGE_M: f32 = 14.0;
+const GIVE_UP_S: f32 = 30.0;
+
+/// A bus on the road of its stop, but not in the lane beside it: that lane, and the distance to go in this one before
+/// it has to wait for a gap.
+pub fn wrong_lane(net: &RoadNetwork, c: &Car) -> Option<(LaneId, f32)> {
+    let (Some(_), Seg::Lane(l), Dest::Lane { lane, s }) = (c.bus, c.seg, c.dest) else { return None };
+    if l == lane || !c.plan.is_empty() || !matches!(c.state, CarState::Driving) || !dest_here(net, c, l) {
+        return None;
+    }
+    Some((lane, ((s - MERGE_M).max(c.len * 0.5 + 1.0) - c.s).max(0.0)))
+}
+
+/// Nobody let it into the kerb lane, or there was no room: on to the next stop, the doors stay shut.
+pub fn passes_by(net: &RoadNetwork, c: &Car) -> bool {
+    wrong_lane(net, c).is_some() && (c.wait > GIVE_UP_S || c.s > c.dest_s() + 3.0)
 }
 
 /// The bus stands at its stop.

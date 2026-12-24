@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Buses stop at the kerb, and people get on
+- On roads with two lanes each way a bus often stood in the inner lane, one lane away from its passengers. It now moves
+  to the kerb lane first, waiting for a gap if it must.
+- People who are nearly at the stop when the bus comes run for it. They used to watch it leave.
+- Rounds follow the way a bus really drives, and long ones get more buses, so waits at a stop are shorter.
+- `population_info` counts `bus_riders`. `query_residents {near}` no longer lists people at a bus stop who left town
+  from it.
+
 ### Loading a scene leaves nothing behind
 - A city built with `plan_city` stayed in the world when the start scene was loaded again, with its roads, terrain edits,
   residents and traffic. A scene with a `universe` now replaces the whole world; what it does not list is gone.
