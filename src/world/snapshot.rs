@@ -88,7 +88,7 @@ impl Snapshot {
 fn sorted_lines<'a>(live: &[Entity], stored: &'a [Part]) -> Vec<(u32, std::borrow::Cow<'a, [u8]>)> {
     use std::borrow::Cow;
     let mut out: Vec<(u32, Cow<[u8]>)> = vec![];
-    let mut own = |list: &[Entity], out: &mut Vec<(u32, Cow<[u8]>)>| {
+    let own = |list: &[Entity], out: &mut Vec<(u32, Cow<[u8]>)>| {
         for e in list {
             match serde_json::to_vec(e) {
                 Ok(b) => out.push((e.id, Cow::Owned(b))),

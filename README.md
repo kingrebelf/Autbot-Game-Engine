@@ -199,6 +199,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
 | fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
+| make a planet by plates, rain and rivers, and find places on it | [docs/PLANETS.md](docs/PLANETS.md) |
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
@@ -244,7 +245,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 398 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 403 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -312,6 +313,26 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 
 ![GPU-skinned characters and a fox casting ray-traced shadows in their walking pose](docs/images/gpu_skinning_rt_shadows.jpg)
 
+## Planets made by geology, not by noise
+
+The preset `simulated` makes a planet the way a real one comes to be. Tectonic plates collide and raise ranges, winds
+carry rain onto them and leave their far sides dry, and rivers wear the land down over millions of years until every one
+of them runs downhill from its springs to the sea or to a lake. Biomes follow from that climate. It takes about 25
+seconds the first time and is then kept on disk. Double-click **Play Genesis** to land on one, or type
+`planet simulate 42` in the console.
+
+![A simulated planet: ranges along its plate borders, rain shadows, rift lakes, trenches and rivers](docs/images/planets/map.jpg)
+
+| | |
+| --- | --- |
+| ![Snow peaks with rainforest at the foot of their wet side](docs/images/planets/range.jpg) | ![A river in the valley it has cut, a torrent joining it](docs/images/planets/valley.jpg) |
+| ![A lowland river between forest and savanna](docs/images/planets/lowland.jpg) | ![The same planet from orbit](docs/images/planets/orbit.jpg) |
+
+Designers and agents steer it: `geology` sets the share of ocean, the number of plates, age, rainfall and lakes, and
+takes ranges, rifts, seas and lakes drawn as paths, which rivers and rain then react to. `planet_report` lists the
+continents, ranges, rivers and lakes and draws maps; `find_places` finds the best harbours, river mouths, passes and
+valleys to build in. See [docs/PLANETS.md](docs/PLANETS.md).
+
 ## Graphics: ray tracing, global illumination, textures, lights and weather
 
 On a GPU with hardware ray tracing (RTX, Radeon RX 6000 and newer, on Vulkan or DirectX 12) the engine traces
@@ -359,6 +380,19 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
   [docs/RENDERING.md](docs/RENDERING.md#dlss)); without it, or if it fails, the engine falls back to TAAU.
 
 ![Native (left), half resolution with TAAU (middle) and half resolution stretched (right)](docs/images/rendering/taau_crop.jpg)
+
+- **Sky, clouds and water.** The sky is worked out from the air itself, with every order of scattering and ozone, so
+  noon, golden hour, dusk and moonlight each get their real colours. Volumetric clouds have cauliflower tops, dark
+  flat bases and bright rims, and hold the last light after sunset. All shade and every reflection takes its light from
+  that sky, clouds included. Lakes and seas carry a real wind-sea spectrum: glitter towards the sun, clouds in the
+  mirror, light through the crests. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
+
+![The same places before (left) and after (right): noon, golden hour, sunset, overcast](docs/images/rendering/sky_before_after.jpg)
+
+| | |
+|---|---|
+| ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
+| ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
 
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
@@ -417,6 +451,20 @@ See [TERRAIN_EDITS.md](docs/TERRAIN_EDITS.md) and [PERFORMANCE.md](docs/PERFORMA
 
 ![2,025 terrain edits terracing a hillside](docs/images/world/terrain_edits.jpg)
 ![100,000 cubes and 12 towers: the nearest 16,384 (left) against drawing by size (right)](docs/images/world/entity_budget.jpg)
+
+## Hard to break
+
+- **A mistake costs one part of one frame, not the session.** Some twenty parts of the engine and every tool run behind
+  a guard: an internal error is caught, logged to `autbot_faults.log`, listed in `get_state.faults`, and the world is
+  saved once to the slot `recovered`. A part that keeps failing is switched off and the rest goes on.
+- **Files from anywhere.** Damaged models, vehicle mods, sounds and scenes are errors with a reason. Scripts have a time
+  limit and cannot put NaN into the world.
+- **Nothing is lost.** Undo covers entities that have streamed out, files are replaced only once the new one is complete,
+  a save that would leave something out is refused, and autosaves are written in the background while you play.
+- **An API that stays up.** The agent server is part of the engine, with limits on everything a client can hold.
+  Headless engines end with the agent that started them.
+
+What was found and fixed: [docs/HARDENING.md](docs/HARDENING.md).
 
 ## Cinematics and voice
 
@@ -481,6 +529,7 @@ Press `` ` `` or `T`, type a command, press Enter. `help` lists them all.
     preset low|medium|high|ultra|extreme
     set <key> <value>               change one setting; get <key>; settings
     seed <n>                        generate a different world
+    planet simulate <seed>          make the planet by plates, rain and rivers; planet report; planet find harbour
     spawn <mesh> [x y z]            place an object; delete <id>; entities
     flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain
     undo [n] | redo [n] | history   take back or redo changes to the world (Ctrl+Z / Ctrl+Y)
@@ -579,6 +628,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
     Play Autbot.bat     start the game (builds it first if needed)
     Play Earth.bat      the real Earth with ten major cities (docs/EARTH.md)
+    Play Genesis.bat    a planet made from its seed by plates, rain and rivers (docs/PLANETS.md)
     setup.bat           check your PC for the build tools (install.ps1 does the work)
     bench.bat           run the benchmark
     src/main.rs         command line, window, input, launch modes

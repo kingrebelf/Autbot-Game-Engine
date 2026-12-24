@@ -159,6 +159,7 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     // the depth pre-pass, which needs no bed, stays as cheap as it was.)
     // (the tributaries are worked out only near the camera, as the terrain does: see trib_near)
     g_tribd = length(node.center_rel + rot * gp.off);
+    g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
     var w: WBed;
     w.g = g;
     w.k = k;
@@ -338,16 +339,59 @@ fn stack_surf(rel: vec3f, up: vec3f, wp: WPos) -> f32 {
     return clamp(f, 0.0, 1.0);
 }
 
-fn wave_normal(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32) -> vec3f {
-    let t = G.cam_pos.w;
-    let fade = 1.0 - smoothstep(200.0, 2500.0, dist);
-    // every octave fades out before its wavelength shrinks below a pixel
-    var d = vnoise3(wpos_add(wp, vec3f(t * 0.6, 0.0, t * 0.4)), 5, 6u, 61u).yzw * 0.045 * (1.0 - smoothstep(600.0, 6000.0, dist));
-    d += vnoise3(wpos_add(wp, vec3f(-t * 0.3, 0.0, t * 0.2)), 3, 3u, 62u).yzw * 0.03 * fade;
-    d += vnoise3(wpos_add(wp, vec3f(t * 0.21, 0.0, t * 0.15)), 3, 1u, 63u).yzw * 0.018 * fade;
-    // wind raises the chop: a calm day is nearly a mirror, a gale is rough (1 = the default breeze)
-    let dr = rot * (d * clamp(0.45 + 0.55 * G.fog.w, 0.45, 2.2));
-    return normalize(up - (dr - up * dot(dr, up)));
+// The small waves (src/waves.rs): one moment of a tiling, looping square of wind sea, read at three sizes.
+const WAVE_TILE: f32 = 24.0;
+const WAVE_LOOP: f32 = 12.0;
+const WAVE_T: f32 = 48.0;
+
+// The slope at `q` (metres on a plane, wrapped to 1440 m) of the waves on a tile `size` times as large, xy; z the
+// height (tile radians), w the mean square slope: xy fall towards zero in the coarser mips a far pixel reads, w does not.
+fn wave_tap(q: vec2f, size: f32, foot: f32) -> vec4f {
+    let uv = q / (WAVE_TILE * size);
+    let lod = max(log2(foot * 128.0 / (WAVE_TILE * size)), 0.0);
+    // (deep water: waves n times as long take the square root of n as much time)
+    let ph = fract(G.cam_pos.w / (WAVE_LOOP * sqrt(size))) * WAVE_T;
+    let l0 = floor(ph);
+    let a = textureSampleLevel(water_waves, noise_sampler, uv, i32(l0) % i32(WAVE_T), lod);
+    let b = textureSampleLevel(water_waves, noise_sampler, uv, i32(l0 + 1.0) % i32(WAVE_T), lod);
+    return mix(a, b, ph - l0);
+}
+
+// On one of the body's axis planes: three sizes whose tiles never line up, the smaller two turned a little so
+// that no pattern repeats. `s`: how steep each is.
+fn wave_plane(q: vec2f, foot: f32, s: vec3f) -> vec4f {
+    let a = wave_tap(q, 4.0, foot) * vec4f(s.xxx, s.x * s.x);
+    let b0 = wave_tap(vec2f(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8), 1.0, foot) * vec4f(s.yyy, s.y * s.y);
+    let c0 = wave_tap(vec2f(q.x * 0.6 + q.y * 0.8, -q.x * 0.8 + q.y * 0.6), 0.1875, foot) * vec4f(s.zzz, s.z * s.z);
+    let b = vec2f(b0.x * 0.8 + b0.y * 0.6, -b0.x * 0.6 + b0.y * 0.8);
+    let c = vec2f(c0.x * 0.6 - c0.y * 0.8, c0.x * 0.8 + c0.y * 0.6);
+    return vec4f(a.xy + b + c, a.z * 4.0 + b0.z, a.w + b0.w + c0.w);
+}
+
+// The slope of the small waves (body space, along the surface) and w: the mean square slope of those too small to
+// see from here. `cosv`: how squarely the surface is seen.
+fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
+    // (a pixel's footprint: long away from the eye, short across it)
+    let foot = dist * G.screen.w / pow(max(cosv, 0.02), 0.7);
+    // Cox and Munk's mean square slope for the wind (1 = a breeze of 5 m/s); sheltered, shallow water has no long waves
+    let mss = 0.003 + 0.022 * clamp(G.swell2.y, 0.0, 4.0);
+    // cat's paws: gusts roughen the water in moving patches, with smoother lanes between them
+    let tg = G.cam_pos.w;
+    let gust = vnoise3(wpos_add(wp, vec3f(-tg * 3.0, 0.0, -tg * 1.1)), 8, 3u, 0x3c1u).x + 0.5 * vnoise3(wpos_add(wp, vec3f(-tg * 2.0, 0.0, -tg * 0.8)), 6, 3u, 0x3c2u).x;
+    let s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28) * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
+    var w = pow(abs(ub), vec3f(6.0));
+    w /= w.x + w.y + w.z;
+    // (1440 m holds whole tiles of all three, turned as they are by a 3-4-5 triangle: no seam where it wraps)
+    let q = vec3f(wp.i % vec3i(1440)) + wp.f;
+    var sl = vec3f(0.0);
+    var sq = 0.0;
+    if (w.y > 0.02) { let t = wave_plane(q.xz, foot, s); sl += vec3f(t.x, 0.0, t.y) * w.y; sq += t.w * w.y; }
+    if (w.x > 0.02) { let t = wave_plane(q.zy, foot, s); sl += vec3f(0.0, t.y, t.x) * w.x; sq += t.w * w.x; }
+    if (w.z > 0.02) { let t = wave_plane(q.xy, foot, s); sl += vec3f(t.x, t.y, 0.0) * w.z; sq += t.w * w.z; }
+    sl -= ub * dot(sl, ub);
+    // (far off the tiles would show their repeats: their slope joins the waves too small to see)
+    sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
+    return vec4f(sl, max(sq - dot(sl, sl), 0.0));
 }
 
 // Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
@@ -379,10 +423,15 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let v = i.rel / max(dist, 1e-3);
     // low-poly art style: flat water, no ripples
     var n = up;
+    // the mean square slope of the waves too small to see from here
+    var rough2 = 0.0005;
     // how high the swell stands here (the whitecaps break on its crests)
     var swh = i.wave.y;
     if (!(G.style.x > 1.5 && G.style.x < 2.5)) {
-        n = wave_normal(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist);
+        let brot = body_rot(i.body);
+        let ws = sea_slopes(wpos_from_rel(i.body, i.rel), up * brot, dist, max(dot(-v, up), 0.0), smoothstep(1.0, 8.0, i.wave.x));
+        n = normalize(up - brot * ws.xyz);
+        rough2 = ws.w;
         if (dot(i.flow, i.flow) > 0.0004) { n = normalize(n - flow_ripples(wpos_from_rel(i.body, i.rel), body_rot(i.body), up, dist, i.flow)); }
         // the swell's slopes (out past where the surface itself moves, fading before they would shimmer)
         if (dist < 1500.0 && i.wave.x > 1.5 && G.swell2.y > 0.05 && dot(i.flow, i.flow) <= 0.0004) {
@@ -424,19 +473,25 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     // (a steep swell can tip the reflection below the horizon: it would mirror the water itself, so keep it just above)
     let r0 = reflect(v, n);
-    let r = normalize(r0 + up * max(0.03 - dot(r0, up), 0.0));
-    let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0);
+    // (waves too small to see still turn the mean reflection up from the horizon, and those facing away hide)
+    let sig = sqrt(rough2);
+    let r = normalize(r0 + up * (max(0.03 - dot(r0, up), 0.0) + sig * 0.9 * pow(1.0 - max(dot(-v, up), 0.0), 3.0)));
+    // (Bruneton's fit of the Fresnel term over a rough sea: far water does not climb to a mirror)
+    let fres = 0.02 + 0.98 * pow(1.0 - max(dot(-v, n), 0.0), 5.0 * exp(-2.69 * sig)) / (1.0 + 22.7 * pow(sig, 1.5));
     // sky lookups expect +Y up: express the reflection in this point's own frame
     let rl = align_to_y(r, up);
     let sd = sky_day(up);
-    var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
+    // (waves too small to see draw the reflection out up and down)
+    let sm = min(sig * 1.4, 0.35);
+    let refl0 = 0.4 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
+    var refl = (refl0 + 0.3 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z))) + 0.3 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
     // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
     // smeared into grey slabs with straight edges, so there the sky alone is reflected)
     let tilt = length(n - up * dot(n, up));
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
-    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.10, 0.25, tilt)) * (1.0 - rough));
+    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05, 0.16, tilt)) * (1.0 - smoothstep(0.06, 0.16, sig)) * (1.0 - rough));
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);
@@ -449,7 +504,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (and the clouds' shadows drifting over the water)
     let sh = shadow_factor(i.rel, up, dist) * cloud_shadow_map_at(i.rel);
     // (flat low-poly water mirrors the whole sun disc at once: a small plain highlight instead of a glare)
-    let spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * select(30.0, 1.2, G.style.x > 1.5 && G.style.x < 2.5) * sh;
+    var spec = pow(max(dot(r, G.sun_dir.xyz), 0.0), 600.0) * 1.2 * sh;
+    if (!(G.style.x > 1.5 && G.style.x < 2.5)) {
+        // the sun's glitter: as wide as the unseen waves are steep (and the disc itself on a calm)
+        let L = G.sun_dir.xyz;
+        let h = normalize(L - v);
+        let al = clamp(sqrt(2.0 * rough2 + 0.0004), 0.02, 0.6);
+        let nl = max(dot(n, L), 0.0);
+        let f = 0.02 + 0.98 * pow(1.0 - max(dot(-v, h), 0.0), 5.0);
+        spec = min(PI * d_ggx(max(dot(n, h), 0.0), al) * v_smith(max(dot(-v, n), 0.03), nl, al) * f * nl, 60.0) * sh;
+    }
     // Light travels down to the bed and back up along the refracted ray: what is left of the bed
     // falls off with that path, not with the plain depth, so shallows stay clear and the bed is
     // gone within a few metres (lake water, not a swimming pool).
@@ -483,7 +547,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
         }
         scatter = mix(scatter, vec3f(0.080, 0.062, 0.034), silt);
     }
-    let deep = scatter * (sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
+    // (sunlight through the back of a wave between the eye and the sun)
+    let thru = pow(max(dot(v, G.sun_dir.xyz), 0.0), 4.0) * clamp(0.5 + swh, 0.0, 1.5) * (1.0 - max(dot(-v, up), 0.0));
+    let deep = scatter * (sun * (1.5 * thru * sh) + sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
     let alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.2, silt)), 0.0, 1.0);
     var a = max(alpha, fres);
