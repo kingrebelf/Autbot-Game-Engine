@@ -401,13 +401,14 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     // looked at from another angle than the horizon under the sun (looking down, the sky as high above the horizon as
     // the eye looks below it stands as far from a low sun), and more of its light comes from the whole sky.
     let near = exp(-dist * (1.0 / 9000.0));
-    var horizon = sky_radiance(normalize(vec3f(dir.x, max(mix(dir.y, abs(dir.y), near), 0.02), dir.z)));
+    var horizon = sky_radiance(normalize(vec3f(dir.x, max(mix(dir.y, abs(dir.y), near), 0.045), dir.z)));
     let low = 1.0 - smoothstep(0.02, 0.35, dot(local_up(vec3f(0.0)), G.sun_true.xyz));
     horizon = mix(horizon, sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL, near * (0.25 + 0.45 * low) * (1.0 - G.space.w));
     // Far side of the globe seen from altitude: haze is only lit where the sun is up.
     let far = smoothstep(30000.0, 300000.0, dist);
     if (far > 0.0) { horizon *= mix(1.0, smoothstep(-0.15, 0.25, dot(local_up(rel_pos), G.sun_dir.xyz)), far); }
-    let inscatter = mix(horizon, horizon + G.sun_color.rgb * G.sun_dir.w * 0.25, sun_amt);
+    // (a low sun has already come a long way through the same haze)
+    let inscatter = mix(horizon, horizon + G.sun_color.rgb * G.sun_dir.w * (0.25 - 0.17 * low), sun_amt);
     // Aerial perspective: air scatters blue light most (Rayleigh, sea-level coefficients, 8 km scale
     // height) and every colour alike (the day's haze, about 40 km visibility at sea level, 1.2 km scale height). Hills a few kilometres off
     // turn bluer and paler and sink towards the sky behind them, which is how the eye judges distance.

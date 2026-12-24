@@ -19,7 +19,7 @@ const H_M: f32 = 1200.0;
 const BETA_O: vec3f = vec3f(0.650e-6, 1.881e-6, 0.085e-6);
 // how much brighter twilight is held per degree the sun is down (e-folds), and the moonlit sky against the moonlit land
 const TWILIGHT: f32 = 0.55;
-const MOON_SKY: f32 = 0.45;
+const MOON_SKY: f32 = 0.60;
 const ENV_SLICES: u32 = 8u;
 fn ozone(h: f32) -> f32 { return max(1.0 - abs(h - 25000.0) / 15000.0, 0.0); }
 

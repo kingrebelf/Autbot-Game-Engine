@@ -1364,7 +1364,7 @@ impl Engine {
             let c = if by_sun {
                 Vec3::ONE.lerp(crate::skyatmo::sun_transmittance((alt + 1.0).max(h), sin_el as f64), atmosphere) * 3.0
             } else {
-                sun_col * sun_int * 0.6
+                sun_col * sun_int * 0.45
             };
             [c.x, c.y, c.z, 0.0]
         };
