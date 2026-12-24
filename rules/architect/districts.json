@@ -62,6 +62,20 @@
      "chance": 1,
      "max": 2,
      "placement": "centre"
+    },
+    {
+     "building": "courthouse",
+     "min_population": 0,
+     "chance": 1,
+     "max": 1,
+     "placement": "centre"
+    },
+    {
+     "building": "arena",
+     "min_population": 0,
+     "chance": 0.35,
+     "max": 1,
+     "placement": "edge"
     }
    ],
    "rules": {
@@ -160,6 +174,13 @@
        "chance": 1,
        "max": 1,
        "placement": "centre"
+      },
+      {
+       "building": "courthouse",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "centre"
       }
      ]
     }
@@ -213,7 +234,15 @@
     "buddhist_temple",
     "hindu_temple"
    ],
-   "landmarks": [],
+   "landmarks": [
+    {
+     "building": "hospital",
+     "min_population": 0,
+     "chance": 0.5,
+     "max": 1,
+     "placement": "edge"
+    }
+   ],
    "rules": {
     "roads": {
      "exits": [
@@ -222,7 +251,14 @@
      ]
     }
    },
-   "by_era": {}
+   "by_era": {
+    "ancient": {
+     "landmarks": []
+    },
+    "medieval": {
+     "landmarks": []
+    }
+   }
   },
   "industrial": {
    "label": "Industrial estate",
@@ -267,7 +303,22 @@
    "civic": [
     "fire_station"
    ],
-   "landmarks": [],
+   "landmarks": [
+    {
+     "building": "sewage_works",
+     "min_population": 0,
+     "chance": 1,
+     "max": 1,
+     "placement": "edge"
+    },
+    {
+     "building": "power_station",
+     "min_population": 0,
+     "chance": 0.6,
+     "max": 1,
+     "placement": "edge"
+    }
+   ],
    "rules": {
     "roads": {
      "pattern": "grid",
@@ -309,7 +360,8 @@
      },
      "housing": {
       "mudbrick_house": 1
-     }
+     },
+     "landmarks": []
     },
     "medieval": {
      "workplaces": {
@@ -320,7 +372,8 @@
      },
      "housing": {
       "cottage": 1
-     }
+     },
+     "landmarks": []
     },
     "industrial": {
      "workplaces": {
@@ -331,7 +384,23 @@
      },
      "housing": {
       "terraced_house": 1
-     }
+     },
+     "landmarks": [
+      {
+       "building": "water_treatment",
+       "min_population": 0,
+       "chance": 1,
+       "max": 1,
+       "placement": "edge"
+      },
+      {
+       "building": "prison",
+       "min_population": 0,
+       "chance": 0.5,
+       "max": 1,
+       "placement": "edge"
+      }
+     ]
     }
    },
    "max_workplaces": 160
@@ -381,6 +450,13 @@
      "building": "lighthouse",
      "min_population": 0,
      "chance": 0.7,
+     "max": 1,
+     "placement": "waterfront"
+    },
+    {
+     "building": "water_treatment",
+     "min_population": 0,
+     "chance": 1,
      "max": 1,
      "placement": "waterfront"
     }
@@ -685,7 +761,22 @@
     "quiet": 0.5
    },
    "civic": [],
-   "landmarks": [],
+   "landmarks": [
+    {
+     "building": "water_treatment",
+     "min_population": 0,
+     "chance": 0.6,
+     "max": 1,
+     "placement": "edge"
+    },
+    {
+     "building": "prison",
+     "min_population": 0,
+     "chance": 0.4,
+     "max": 1,
+     "placement": "outside"
+    }
+   ],
    "rules": {
     "roads": {
      "exits": [
@@ -697,7 +788,17 @@
      "density_per_ha": 6
     }
    },
-   "by_era": {}
+   "by_era": {
+    "ancient": {
+     "landmarks": []
+    },
+    "medieval": {
+     "landmarks": []
+    },
+    "industrial": {
+     "landmarks": []
+    }
+   }
   },
   "construction": {
    "label": "Construction zone",
@@ -770,7 +871,8 @@
     "International Airport",
     "Airfield"
    ],
-   "needs": "airfield", "ring": "edge",
+   "needs": "airfield",
+   "ring": "edge",
    "optional": true,
    "settlement": "town",
    "wealth": "middle",

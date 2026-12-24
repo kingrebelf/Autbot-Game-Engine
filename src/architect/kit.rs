@@ -18,6 +18,9 @@ use crate::treegen::Mesh;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+/// Vertex flag: under a roof, so the wall has no rain streaks and nothing gets wet or snowed on (entity.wgsl).
+pub const INDOORS: u32 = 1 << 31;
+
 // Material ids (vertex flags bits 0-7). Below 32 the entity shader keeps its plain look.
 pub const M_PLASTER: u32 = 32;
 pub const M_BRICK: u32 = 33;
@@ -754,6 +757,10 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
                 k.aabb(Vec3::new(x - 0.04, 0.0, -0.2), Vec3::new(x + 0.04, 0.42, 0.2), &iron);
             }
             (k.m, Vec3::new(1.8, 0.9, 0.45), 0.45)
+        }
+        kind if super::grounds::KINDS.contains(&kind) => {
+            let (k, size, cy) = super::grounds::prop(kind, &s.era, s.seed).expect("listed in KINDS");
+            (k.m, size, cy)
         }
         _ => {
             // a crate stack
