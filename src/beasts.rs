@@ -1669,8 +1669,8 @@ fn coat(kind: usize, p: &Plan, g: &Geo, q: Vec3, n: Vec3, hit: &Hit) -> (Vec3, f
         BISON => {
             // light brown and short-haired behind, the forehand deep in dark wool
             let fore = step(-0.10, 0.12, q.z + (q.y - 0.7) * 0.25);
-            c = c3(0.290, 0.208, 0.145).lerp(c3(0.215, 0.150, 0.105), fore);
-            c = c.lerp(c3(0.36, 0.265, 0.175), 0.7 * step(0.80, 1.0, rel) * step(-0.3, 0.1, q.z) * step(0.42, 0.2, q.z));
+            c = c3(0.262, 0.190, 0.136).lerp(c3(0.140, 0.099, 0.072), fore);
+            c = c.lerp(c3(0.250, 0.184, 0.126), 0.6 * step(0.80, 1.0, rel) * step(-0.3, 0.1, q.z) * step(0.42, 0.2, q.z));
             fur = 0.010 + 0.018 * fore;
             if leg { c = c.lerp(c3(0.12, 0.085, 0.065), step(0.45, 0.25, q.y)); fur = fur.min(0.022) * (1.0 - 0.7 * low); }
             if part == Part::Neck { c = c3(0.17, 0.115, 0.078); fur = 0.026; }
