@@ -1088,8 +1088,6 @@ fn build() -> Vec<Tool> {
             .param(string("era", "Default: the world plan's, else modern."))
             .param(num("year", "Calendar year, negative = BCE (default: the setting world_year where it fits). Picks the era when none is given.").range(-10000.0, 3000.0))
             .param(num("technology", "Technology level, 0 stone age to 10 spaceflight (default: usual for the year). No asphalt before 6.2 and no motorways before 6.8.").range(0.0, 10.0))
-            .param(num("year", "Calendar year, negative = BCE (default: the setting world_year where it fits). Picks the era when none is given.").range(-10000.0, 3000.0))
-            .param(num("technology", "Technology level, 0 stone age to 10 spaceflight (default: usual for the year). No asphalt before 6.2 and no motorways before 6.8.").range(0.0, 10.0))
             .param(string("region", "Default: the world plan's."))
             .param(string("wealth", "poor, working, middle, affluent, elite."))
             .param(string("style", "Roads: mixed, winding, grid or direct.").choices(&["mixed", "winding", "grid", "direct"]))

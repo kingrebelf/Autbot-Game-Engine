@@ -525,7 +525,7 @@ of a whole planet, and `build_world_area` builds the part round you. Guide: [doc
 
 | | |
 | --- | --- |
-| ![A road crossing a river plain on a bank, planned by plan_highways](docs/images/highways/river_plain.jpg) | ![Cities and main roads planned for a whole planet by plan_world](docs/images/highways/planet_map.jpg) |
+| ![A motorway between a wood and a marsh, planned by plan_highways](docs/images/highways/motorway_air.jpg) | ![Cities and main roads planned for a whole planet by plan_world](docs/images/highways/planet_map.jpg) |
 
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports
