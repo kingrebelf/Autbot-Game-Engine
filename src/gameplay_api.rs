@@ -826,8 +826,7 @@ fn mission_arg(e: &Engine, p: &Value) -> Result<gameplay::mission::Mission, Stri
 fn save_mission_file(e: &Engine, m: &gameplay::mission::Mission) -> Result<String, String> {
     std::fs::create_dir_all(&e.gameplay.missions_dir).map_err(|x| x.to_string())?;
     let path = e.gameplay.missions_dir.join(format!("{}.json", m.id));
-    let text = serde_json::to_string_pretty(m).map_err(|x| x.to_string())?;
-    std::fs::write(&path, text).map_err(|x| format!("{}: {x}", path.display()))?;
+    std::fs::write(&path, gameplay::tidy::text(m)).map_err(|x| format!("{}: {x}", path.display()))?;
     Ok(path.display().to_string())
 }
 
@@ -952,7 +951,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("get_mission", "missions", "A loaded mission's whole graph as JSON (what create_mission takes).")
             .param(string("id", "The mission.").req())
             .returns("{mission}")
-            .run(|e, p| Ok(json!({"mission": mission_arg(e, p)?}))),
+            .run(|e, p| Ok(json!({"mission": gameplay::tidy::value(&mission_arg(e, p)?)}))),
         Tool::new("delete_mission", "missions", "Unload a mission (and stop it if it runs). With file: true also delete missions/<id>.json.")
             .param(string("id", "The mission.").req())
             .param(boolean("file", "Also delete the file."))

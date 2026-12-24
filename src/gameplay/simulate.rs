@@ -178,6 +178,8 @@ impl State {
                 "mission_failed" if e.data.get("id").and_then(|x| x.as_str()) == Some(id) => {
                     self.report.result = "failed".into();
                     self.report.detail = e.data["reason"].as_str().unwrap_or("").to_string();
+                    // the way it went, up to the node it failed at
+                    self.report.nodes = serde_json::from_value(e.data["path"].clone()).unwrap_or_default();
                 }
                 _ => {}
             }
@@ -769,6 +771,8 @@ mod tests {
         let r = simulate(&m, &Gameplay::default(), &SimOptions::default());
         assert_eq!(r.paths.len(), 4, "{:#?}", r.paths.iter().map(|p| (&p.choices, &p.result)).collect::<Vec<_>>());
         assert_eq!(r.paths_failed, 1);
+        let lost = r.paths.iter().find(|p| p.result == "failed").unwrap();
+        assert_eq!(lost.nodes, ["o", "caught"], "a failed way is told up to where it failed");
         assert!(r.ok, "{:?}", r.issues);
     }
 

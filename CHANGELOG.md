@@ -8,7 +8,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The mission editor (`/missions/editor`) builds a whole mission without JSON: forms for lines, answers, goals,
   conditions, actions, rewards and fail rules, six templates, drag from a node to create the next one, copy and
   paste, search, minimap, checks on the node while you type, every simulated way painted on the graph, names and
-  positions taken from the running game, autosave. `gameplay_ids` (new tool) lists the names.
+  positions taken from the running game, autosave. `gameplay_ids` (new tool) lists the names. Saved mission files are laid out to be read: no default or
+  empty fields, nodes in the order they are played.
 - Trying a failed mission again works: `Backspace` or the d-pad's up within a minute. The player goes back to where
   the checkpoint was, keeps the mission's start gifts and what other missions paid meanwhile, and the clock goes on.
 - Fixed: missions that stopped for good (a failed mission with `start_when`, an answer list with nothing to offer,

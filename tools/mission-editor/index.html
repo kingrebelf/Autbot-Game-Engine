@@ -170,7 +170,7 @@ textarea.code { font: 12px/1.4 var(--mono); min-height: 90px; }
     <div class="sep"></div>
     <div id="engine">
       <span class="dot" id="eDot"></span><span id="eText">No engine</span>
-      <select id="eList" title="Missions in the running engine" style="width:128px"></select>
+      <select id="eList" title="Missions in the running engine" style="width:150px"></select>
       <button id="ePlay" title="Start the mission in the running game">Play</button>
       <button id="eSave" class="primary" title="Send to the engine and save it in the game's missions folder (Ctrl+S)">Save to game</button>
     </div>
@@ -442,7 +442,7 @@ function slots(n) {
     case "dialogue":
       arr(n.choices).forEach((c, i) => add(["choices", i, "next"], (c && c.text) || "choice " + (i + 1)));
       if (!arr(n.choices).length) add(["next"], "after the lines");
-      else if (n.next || arr(n.choices).every(c => c && c.if !== undefined)) add(["next"], "nothing to choose", n.next ? "alt" : "opt");
+      else if (n.next || arr(n.choices).every(c => c && c.if != null)) add(["next"], "nothing to choose", n.next ? "alt" : "opt");
       break;
     case "branch":
       arr(n.cases).forEach((c, i) => add(["cases", i, "next"], "if " + sayCond(c && c.if)));
@@ -492,13 +492,13 @@ function check(m) {
   for (const k of Object.keys(m)) if (!FIELDS.mission.includes(k)) warn("", "Unknown mission field '" + k + "': the engine will refuse it");
   if (!ids.length) err("", "The mission has no nodes");
   else if (!nodes[m.start]) err("", m.start ? "The start node '" + m.start + "' does not exist" : "No node is marked as the start");
-  if (m.time_limit !== undefined && !(m.time_limit > 0)) err("", "The time limit must be more than 0");
+  if (m.time_limit != null && !(m.time_limit > 0)) err("", "The time limit must be more than 0");
   const acts = (node, list, path) => arr(list).forEach((a, i) => {
     const p = [...path, i], s = a && ACTIONS[a.do];
     if (!s || s.tool) return err(node, "Action " + (i + 1) + ": " + (a && a.do ? "unknown action '" + a.do + "'" : "pick what it does"), p);
     for (const f of s.f) if (f.req && (a[f.k] === undefined || a[f.k] === "" || a[f.k] === null)) err(node, "“" + s.l + "” needs: " + (f.l || f.k).toLowerCase(), p);
     if (a.do === "wanted" && a.level == null && a.add == null) err(node, "“" + s.l + "” needs a number of stars", p);
-    if (a.do === "if") { if (a.if !== undefined) cond(node, a.if, [...p, "if"]); acts(node, a.then, [...p, "then"]); acts(node, a.else, [...p, "else"]); }
+    if (a.do === "if") { if (a.if != null) cond(node, a.if, [...p, "if"]); acts(node, a.then, [...p, "then"]); acts(node, a.else, [...p, "else"]); }
     if (a.do === "call") acts(node, a.then, [...p, "then"]);
   });
   const cond = (node, c, path) => {
@@ -506,9 +506,9 @@ function check(m) {
     if (k === "all" || k === "any") return arr(Array.isArray(c) ? c : c[k]).forEach(x => cond(node, x, path));
     if (k === "not") return cond(node, c.not, path);
     if (k && CONDS[k]) { for (const f of CONDS[k].f) if (f.req && (c[f.k] === undefined || c[f.k] === "" || c[f.k] === null)) err(node, "The condition “" + CONDS[k].l.replace("…", "") + "” needs: " + (f.l || f.k).toLowerCase(), path); }
-    else if (!k && c !== undefined) { if (!c || typeof c !== "object") err(node, "A condition is not complete", path); }
+    else if (!k && c != null) { if (!c || typeof c !== "object") err(node, "A condition is not complete", path); }
   };
-  for (const r of ["requires", "start_when"]) if (m[r] !== undefined) cond("", m[r], [r]);
+  for (const r of ["requires", "start_when"]) if (m[r] != null) cond("", m[r], [r]);
   arr(m.fail_if).forEach((r, i) => cond("", r && r.if, ["fail_if", i]));
   for (const k of ["on_start", "on_complete", "on_fail"]) acts("", m[k], [k]);
   let ends = 0;
@@ -531,13 +531,13 @@ function check(m) {
         if (!n.text) warn(id, "No text for the player to read", ["text"]);
         if (!gs.length) err(id, "The objective has no goals", ["goals"]);
         else if (gs.every(g => g && g.optional)) err(id, "Every goal is a bonus, so the objective is over at once", ["goals"]);
-        if (n.time_limit !== undefined && !(n.time_limit > 0)) err(id, "The time limit must be more than 0", ["time_limit"]);
+        if (n.time_limit != null && !(n.time_limit > 0)) err(id, "The time limit must be more than 0", ["time_limit"]);
         gs.forEach((g, i) => {
           const k = goalKind(g), p = ["goals", i];
           if (!k) return err(id, "Goal " + (i + 1) + ": pick one thing to do", p);
           for (const f of GOALS[k].f) if (f.req && g[f.k] === "") err(id, "Goal " + (i + 1) + " needs: " + f.l.toLowerCase(), p);
-          if ((k === "reach" || k === "reach_actor") && g.radius !== undefined && !(g.radius > 0)) err(id, "Goal " + (i + 1) + ": the distance must be more than 0", p);
-          if (g.count !== undefined && !(g.count >= 1)) err(id, "Goal " + (i + 1) + ": the number must be at least 1", p);
+          if ((k === "reach" || k === "reach_actor") && g.radius != null && !(g.radius > 0)) err(id, "Goal " + (i + 1) + ": the distance must be more than 0", p);
+          if (g.count != null && !(g.count >= 1)) err(id, "Goal " + (i + 1) + ": the number must be at least 1", p);
           if (k === "survive" && !(g.survive > 0)) err(id, "Goal " + (i + 1) + ": give the seconds", p);
           if (k === "survive" && n.time_limit && n.time_limit < g.survive && n.mode !== "any") err(id, "Holding out takes longer than the time limit allows", p);
           if (k === "when") cond(id, g.when, p);
@@ -550,15 +550,15 @@ function check(m) {
         const cs = arr(n.choices);
         if (!arr(n.lines).length && !cs.length) err(id, "Nobody says anything: add a line", ["lines"]);
         arr(n.lines).forEach((l, i) => { if (!l || !String(l.text || "").trim()) warn(id, "Line " + (i + 1) + " is empty", ["lines", i]); });
-        cs.forEach((c, i) => { if (!c || !String(c.text || "").trim()) err(id, "Answer " + (i + 1) + " has no text", ["choices", i]); if (c && c.if !== undefined) cond(id, c.if, ["choices", i]); acts(id, c && c.actions, ["choices", i, "actions"]); });
+        cs.forEach((c, i) => { if (!c || !String(c.text || "").trim()) err(id, "Answer " + (i + 1) + " has no text", ["choices", i]); if (c && c.if != null) cond(id, c.if, ["choices", i]); acts(id, c && c.actions, ["choices", i, "actions"]); });
         if (cs.length > 4) warn(id, "The player can pick four answers with the keys; the rest cannot be reached", ["choices"]);
-        if (cs.length && cs.every(c => c && c.if !== undefined) && !n.next) warn(id, "Every answer has a condition; if none holds the dialogue waits forever. Link “nothing to choose”", ["next"]);
-        if (cs.length && n.next && !cs.every(c => c && c.if !== undefined)) warn(id, "“Nothing to choose” is never used: one answer is always there", ["next"]);
-        if (n.choice_seconds !== undefined && (n.default_choice || 0) >= cs.length) err(id, "The answer taken when time runs out does not exist", ["default_choice"]);
+        if (cs.length && cs.every(c => c && c.if != null) && !n.next) warn(id, "Every answer has a condition; if none holds the dialogue waits forever. Link “nothing to choose”", ["next"]);
+        if (cs.length && n.next && !cs.every(c => c && c.if != null)) warn(id, "“Nothing to choose” is never used: one answer is always there", ["next"]);
+        if (n.choice_seconds != null && (n.default_choice || 0) >= cs.length) err(id, "The answer taken when time runs out does not exist", ["default_choice"]);
         break;
       }
-      case "branch": if (!arr(n.cases).length && !n.else) err(id, "The branch has no cases", ["cases"]); arr(n.cases).forEach((c, i) => c && c.if !== undefined ? cond(id, c.if, ["cases", i]) : err(id, "Case " + (i + 1) + " has no condition", ["cases", i])); break;
-      case "random": if (!arr(n.options).length) err(id, "Random has no ways to go", ["options"]); else if (arr(n.options).every(o => o && o.weight !== undefined && !(o.weight > 0))) err(id, "Every way has a chance of 0", ["options"]); break;
+      case "branch": if (!arr(n.cases).length && !n.else) err(id, "The branch has no cases", ["cases"]); arr(n.cases).forEach((c, i) => c && c.if != null ? cond(id, c.if, ["cases", i]) : err(id, "Case " + (i + 1) + " has no condition", ["cases", i])); break;
+      case "random": if (!arr(n.options).length) err(id, "Random has no ways to go", ["options"]); else if (arr(n.options).every(o => o && o.weight != null && !(o.weight > 0))) err(id, "Every way has a chance of 0", ["options"]); break;
     }
   }
   if (ids.length && !ends) err("", "The mission has no End node, so it can never be completed");
@@ -766,7 +766,7 @@ function drawNodes() {
       id === mission.start ? h("span", { class: "badge st" }, "Start") : "", live && live.node === id ? h("span", { class: "badge", style: "background:var(--blue)" }, "Now") : "",
       p ? h("span", { class: "badge " + (p.err.length ? "err" : "warn"), title: [...p.err, ...p.warn].join("\n") }, String(p.err.length + p.warn.length)) : ""));
     const lines = n ? preview(n) : []; if (lines.length) el.append(h("div", { class: "bd" }, lines));
-    if (visits) { const v = visits[id] || 0; if (!v) el.classList.add("never"); if (!v || isEnd) el.append(h("span", { class: "sim" }, v ? "Reached on " + plural(v, "way") : isEnd ? "This ending is never reached" : "Never played")); }
+    if (visits) { const v = visits[id] || 0; if (!v) el.classList.add("never"); if (!v || isEnd) el.append(h("span", { class: "sim", title: v ? "" : "No way through the simulation came here. What has a condition may need money, items, a variable or another mission first." }, v ? "Reached on " + plural(v, "way") : isEnd ? "This ending is never reached" : "Never played")); }
     if (path) path.nodes.forEach((x, i) => { if (x === id && !el.querySelector(".step")) el.append(h("div", { class: "step" }, String(i + 1))); });
     slots(n).forEach((s, i) => el.append(h("div", { class: "slot " + (s.kind === "opt" ? "alt plus" : !s.to || !mission.nodes[s.to] ? "open" : s.kind), title: s.label + (s.to ? " → " + s.to : ": drag to a node") }, h("span", {}, s.label), h("div", { class: "port", "data-i": i }))));
     if (n && PLUS[n.type]) el.append(h("div", { class: "slot plus", title: "Drag to a node to " + PLUS[n.type][0] }, h("span", {}, PLUS[n.type][0]), h("div", { class: "port", "data-i": "+" })));
@@ -1117,7 +1117,7 @@ function condEdit(c, path, v, depth) {
 /** An optional condition with a button to add it. */
 function condField(c, key, label, hint) {
   const v = c.get([key]);
-  return h("div", { class: "sect", "data-p": key }, h("div", { class: "lb" }, label, h("span", { class: "grow" }), v === undefined ? "" : ""), hint ? h("div", { class: "doc" }, hint) : "", v === undefined ? h("button", { class: "add", onclick: () => c.set([key], { mission: "" }, true) }, "+ Add a condition") : condEdit(c, [key], v));
+  return h("div", { class: "sect", "data-p": key }, h("div", { class: "lb" }, label, h("span", { class: "grow" }), v === undefined ? "" : ""), hint ? h("div", { class: "doc" }, hint) : "", v == null ? h("button", { class: "add", onclick: () => c.set([key], { mission: "" }, true) }, "+ Add a condition") : condEdit(c, [key], v));
 }
 
 // ---------------------------------------------------------------- lists of things
@@ -1151,7 +1151,7 @@ const KINDS = {
     field(c, p, F("text", "", "text", { req: 1 })),
     ...(cardOpen.has(c.id + "/" + p.join("/") + "/more") || l.voice || l.seconds != null ? [h("div", { class: "two" }, field(c, p, F("voice", "Voice clip", "id:voices")), field(c, p, F("seconds", "Seconds", "num", { ph: String(r1(1.5 + String(l.text || "").length * 0.055)) })))] : [h("button", { class: "quiet", onclick: () => { cardOpen.add(c.id + "/" + p.join("/") + "/more"); renderSide(); } }, "Voice and timing")])] },
   choice: { say: x => x.text || "(no text)", body: (c, p, x) => [field(c, p, F("text", "What the player can answer", "str", { req: 1 })), field(c, p, F("next", "Then go to", "node")),
-    h("div", { class: "f" }, h("div", { class: "lb" }, "Offered only when"), x.if === undefined ? h("button", { class: "add", onclick: () => c.set([...p, "if"], { flag: "" }, true) }, "+ Add a condition") : condEdit(c, [...p, "if"], x.if)),
+    h("div", { class: "f" }, h("div", { class: "lb" }, "Offered only when"), x.if == null ? h("button", { class: "add", onclick: () => c.set([...p, "if"], { flag: "" }, true) }, "+ Add a condition") : condEdit(c, [...p, "if"], x.if)),
     h("div", { class: "f" }, h("div", { class: "lb" }, "What it does"), listEdit(c, [...p, "actions"], "action"))] },
   reply: { say: x => x.text || "(no text)", body: (c, p) => [field(c, p, F("text", "What the player can reply", "str", { req: 1 })), h("div", { class: "f" }, h("div", { class: "lb" }, "What it does"), listEdit(c, [...p, "actions"], "action"))] },
   case: { say: x => "If " + sayCond(x.if), body: (c, p, x) => [h("div", { class: "f" }, h("div", { class: "lb" }, "When"), condEdit(c, [...p, "if"], x.if)), field(c, p, F("next", "Go to", "node"))] },
@@ -1177,7 +1177,7 @@ function listEdit(c, path, kind) {
     grip.addEventListener("dragstart", e => { cardDrag = { path: path.join("/"), i }; e.dataTransfer.setData("text/plain", ""); e.stopPropagation(); }); grip.addEventListener("dragend", () => { cardDrag = null; });
     card.addEventListener("dragover", e => { if (cardDrag && cardDrag.path === path.join("/")) { e.preventDefault(); e.stopPropagation(); card.classList.add("over"); } }); card.addEventListener("dragleave", () => card.classList.remove("over"));
     card.addEventListener("drop", e => { if (cardDrag && cardDrag.path === path.join("/")) { e.preventDefault(); e.stopPropagation(); move(cardDrag.i, i); } });
-    card.append(h("div", { class: "ch" }, grip, h("div", { class: "t", title: K.flat ? "" : "Open or close", onclick: () => { if (K.flat) return; if (cardOpen.has(key(i))) cardOpen.delete(key(i)); else cardOpen.add(key(i)); renderSide(); } }, K.flat ? h("em", {}, String(i + 1)) : h("span", {}, (open ? "▾ " : "▸ "), bad ? "?" : K.say(x))),
+    card.append(h("div", { class: "ch" }, grip, h("div", { class: "t", title: K.flat ? "" : "Open or close", onclick: () => { if (K.flat) return; if (cardOpen.has(key(i))) cardOpen.delete(key(i)); else cardOpen.add(key(i)); renderSide(); } }, K.flat ? h("em", {}, String(i + 1)) : h("span", {}, (open ? "▾ " : "▸ "), h("span", { class: "say", "data-k": JSON.stringify([c.id, kind, p]) }, bad ? "?" : K.say(x)))),
       h("button", { class: "jt" + (raw ? " on" : ""), title: "Edit this as JSON", onclick: () => { if (raw) rawOpen.delete(key(i)); else { rawOpen.add(key(i)); cardOpen.add(key(i)); } renderSide(); } }, "{ }"),
       list.length > 1 ? [ico("↑", "Move up", () => move(i, i - 1)), ico("↓", "Move down", () => move(i, i + 1))] : "",
       ico("⧉", "Duplicate", () => { const l = [...list]; l.splice(i + 1, 0, clone(x)); moveOpen(k => k > i ? k + 1 : k); setList(l); }), ico("✕", "Remove", () => { const l = [...list]; l.splice(i, 1); moveOpen(k => k === i ? -1 : k > i ? k - 1 : k); setList(l); }, "del")));
@@ -1226,7 +1226,7 @@ function nodeForm(id) {
     case "dialogue":
       out.push(section(c, "lines", "Lines", "line"), section(c, "choices", "Answers", "choice", "what the player can pick"));
       if (!(n.choices || []).length) out.push(field(c, [], F("next", "Then go to", "node")));
-      else { out.push(h("div", { class: "sect" }, h("div", { class: "lb" }, "Hurry the player"), h("div", { class: "two" }, field(c, [], F("choice_seconds", "Seconds to decide", "num", { ph: "no limit", min: 0 })), h("div", { class: "f" }, h("div", { class: "lb" }, "Then take"), h("select", { disabled: n.choice_seconds == null, onchange: e => c.set(["default_choice"], Number(e.target.value) || undefined) }, n.choices.map((x, i) => h("option", { value: i, selected: i === (n.default_choice || 0) }, (x && x.text) || "answer " + (i + 1)))))))); if (n.next || n.choices.every(x => x && x.if !== undefined)) out.push(field(c, [], F("next", "If no answer is offered, go to", "node"))); }
+      else { out.push(h("div", { class: "sect" }, h("div", { class: "lb" }, "Hurry the player"), h("div", { class: "two" }, field(c, [], F("choice_seconds", "Seconds to decide", "num", { ph: "no limit", min: 0 })), h("div", { class: "f" }, h("div", { class: "lb" }, "Then take"), h("select", { disabled: n.choice_seconds == null, onchange: e => c.set(["default_choice"], Number(e.target.value) || undefined) }, n.choices.map((x, i) => h("option", { value: i, selected: i === (n.default_choice || 0) }, (x && x.text) || "answer " + (i + 1)))))))); if (n.next || n.choices.every(x => x && x.if != null)) out.push(field(c, [], F("next", "If no answer is offered, go to", "node"))); }
       break;
     case "branch": out.push(section(c, "cases", "Cases", "case", "the first that holds wins"), field(c, [], F("else", "Otherwise go to", "node"))); break;
     case "action": out.push(section(c, "actions", "What happens", "action"), field(c, [], F("next", "Then go to", "node"))); break;
@@ -1271,6 +1271,7 @@ function refresh() {
   if (engineRev === rev) for (const p of engineProblems) if (!problems.some(q => q.node === p.node && q.sev === p.sev && similar(q.text, p.text))) problems.push(p);
   if (sim && simRev !== rev) { sim = null; simPath = -1; }
   drawNodes(); drawEdges(); drawMini(); renderOut(); buttons(); title();
+  if (side.contains(document.activeElement)) side.querySelectorAll(".say").forEach(e => { const [id, kind, p] = JSON.parse(e.dataset.k), v = rootObj(id) && getPath(rootObj(id), p); if (v && typeof v === "object") e.textContent = KINDS[kind].say(v); });
   // the notes on top of the form
   if (!side.contains(document.activeElement)) renderSide();
 }
@@ -1293,7 +1294,7 @@ function renderOut() {
     const word = p => p.result === "completed" ? "ok" : p.result === "failed" ? "warn" : "err";
     out.replaceChildren(h("div", { class: "sumr" }, h("span", { class: sim.ok ? "ok" : "err" }, sim.ok ? "Every way plays through" : "Problems found"), h("span", {}, plural(sim.paths.length, "way") + ": " + (sim.paths_completed || 0) + " completed, " + (sim.paths_failed || 0) + " failed" + (sim.paths_stuck ? ", " + sim.paths_stuck + " stuck" : "") + (sim.truncated ? " (more exist)" : "")), h("span", {}, "Nodes played " + c.visited + " of " + c.total), ch ? h("span", {}, "Answers taken " + ch.taken + " of " + ch.total) : "", (sim.endings_unreached || []).length ? h("span", { class: "warn" }, "Never reached: " + sim.endings_unreached.join(", ")) : "", sim.dry ? h("span", { class: "dim" }, "Without the engine: conditions are not tested") : ""),
       ...(sim.issues || []).map(i => h("div", { class: "pb", onclick: () => { const n = Object.keys(mission.nodes).find(k => i.includes("'" + k + "'")); if (n) goTo(n); } }, h("span", { class: "err" }, "Problem"), h("span", {}, i))),
-      ...sim.paths.map((p, i) => h("div", { class: "path" + (i === simPath ? " on" : ""), title: "Show this way on the graph", onclick: () => { simPath = simPath === i ? -1 : i; drawNodes(); drawEdges(); renderOut(); simBar(); } }, h("span", { class: "r " + word(p) }, p.result), h("span", { class: "o", title: p.detail }, p.detail || ""), h("span", { class: "c" }, (p.choices || []).map(x => String(x[1]).replace(/^(choice|goal \d+): /, "")).join(" › ") || "no decisions"), h("span", { class: "m" }, [p.money ? (p.money > 0 ? "+$" : "−$") + Math.abs(p.money) : "", p.xp ? "+" + p.xp + " XP" : "", p.seconds != null ? Math.round(p.seconds) + " s" : ""].filter(Boolean).join("  ")))));
+      ...sim.paths.map((p, i) => h("div", { class: "path" + (i === simPath ? " on" : ""), title: "Show this way on the graph", onclick: () => { simPath = simPath === i ? -1 : i; drawNodes(); drawEdges(); renderOut(); simBar(); } }, h("span", { class: "r " + word(p) }, p.result), h("span", { class: "o", title: p.detail }, p.detail || ""), h("span", { class: "c" }, (p.choices || []).map(x => String(x[1]).replace(/^(choice|goal \d+): /, "").replace(/^option (\d+)$/, (_, i) => "way " + (+i + 1)).replace(/^timeout$/, "out of time")).join(" › ") || "no decisions"), h("span", { class: "m" }, [p.money ? (p.money > 0 ? "+$" : "−$") + Math.abs(p.money) : "", p.xp ? "+" + p.xp + " XP" : "", p.seconds != null ? Math.round(p.seconds) + " s" : ""].filter(Boolean).join("  ")))));
   }
 }
 function simBar() { const b = $("clearsim"); b.style.display = sim ? "flex" : "none"; if (sim) b.firstElementChild.textContent = simPath >= 0 ? "Way " + (simPath + 1) + ": " + sim.paths[simPath].result : sim.paths.length + " ways played" + ((sim.node_coverage.unvisited || []).length ? ", " + plural(sim.node_coverage.unvisited.length, "node") + " never" : ", every node reached"); }

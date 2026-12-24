@@ -39,6 +39,7 @@ pub mod simulate;
 pub mod stealth;
 #[cfg(test)]
 mod stress;
+pub mod tidy;
 pub mod validate;
 
 use serde::{Deserialize, Serialize};
