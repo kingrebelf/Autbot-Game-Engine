@@ -484,7 +484,10 @@ impl Default for Sequence {
 
 pub fn check_name(n: &str) -> Result<(), String> {
     let ok = !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if ok { Ok(()) } else { Err(format!("name '{n}' must be 1-64 letters, digits, '_' or '-'")) }
+    if !ok {
+        return Err(format!("name '{n}' must be 1-64 letters, digits, '_' or '-'"));
+    }
+    crate::robust::check_not_reserved(n)
 }
 
 impl Sequence {

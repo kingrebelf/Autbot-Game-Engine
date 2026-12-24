@@ -408,7 +408,7 @@ pub fn image_paths(result: &Value) -> Vec<String> {
     if let Some(a) = result.get("images").and_then(|a| a.as_array()) {
         out.extend(a.iter().filter_map(|i| i.get("path").and_then(|p| p.as_str()).map(String::from)));
     }
-    out.retain(|p| p.to_ascii_lowercase().ends_with(".png"));
+    out.retain(|p| [".png", ".jpg", ".jpeg"].iter().any(|x| p.to_ascii_lowercase().ends_with(x)));
     out
 }
 
@@ -1887,7 +1887,7 @@ mod tests {
     #[test]
     fn image_paths_from_results() {
         assert_eq!(image_paths(&json!({"path": "a.png"})), vec!["a.png"]);
-        assert_eq!(image_paths(&json!({"images": [{"path": "a.png"}, {"path": "b.PNG"}, {"x": 1}]})), vec!["a.png", "b.PNG"]);
+        assert_eq!(image_paths(&json!({"images": [{"path": "a.png"}, {"path": "b.PNG"}, {"path": "c.jpg"}, {"x": 1}]})), vec!["a.png", "b.PNG", "c.jpg"]);
         assert!(image_paths(&json!({"path": "scene.json"})).is_empty());
         assert!(image_paths(&json!("x")).is_empty());
     }

@@ -960,6 +960,7 @@ fn mission_arg(e: &Engine, p: &Value) -> Result<gameplay::mission::Mission, Stri
 }
 
 fn save_mission_file(e: &Engine, m: &gameplay::mission::Mission) -> Result<String, String> {
+    crate::robust::check_not_reserved(&m.id)?;
     std::fs::create_dir_all(&e.gameplay.missions_dir).map_err(|x| x.to_string())?;
     let path = e.gameplay.missions_dir.join(format!("{}.json", m.id));
     crate::robust::write_atomic(&path, gameplay::tidy::text(m))?;

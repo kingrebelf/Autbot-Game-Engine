@@ -735,7 +735,7 @@ pub fn gltf_materials(doc: &gltf::Document) -> Vec<Material> {
 pub fn safe_name(s: &str) -> String {
     let n: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' }).collect();
     let n = n.trim_matches(|c| c == '.' || c == '_').to_string();
-    if n.is_empty() { "asset".into() } else { n }
+    if n.is_empty() { "asset".into() } else if crate::robust::reserved_name(&n) { format!("asset_{n}") } else { n }
 }
 
 pub fn with_suffix(path: &Path, suffix: &str, ext: &str) -> PathBuf {
