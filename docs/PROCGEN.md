@@ -825,28 +825,33 @@ the lowest bit of its position's x, `fauna::prey`) bolts with the herd but is ru
 down on its side and lies there while the hunters crouch over it, heads down; near the end of the cycle they walk back
 and it fades, the herd keeping off until they have gone, and it fades in again in the herd as the next cycle starts. No blood or wounds. The shader has no terrain, so it moves them in a straight climb: each carries the rise of its way (`fauna::hunted`,
 in the yaw bits a large animal does not use), and the side the hunters lie up on is the one of eight round the herd
-whose ground keeps within 1 m of such a line (`HUNT_LINE_BUMP`; a herd with none has no hunters). Zebras and wild asses use the deer's build drawn as a horse (deep barrel, thick neck, long head, long tail;
-zebra stripes per pixel), elk, caribou, small deer and mountain goats the deer's build with their own proportions;
-wildebeest and musk-oxen the bison's (slim and long-legged with a long face, cow-like horns and faint soft bands;
-low and humped, a shaggy skirt to the knees, horns from a pale boss down the cheeks and hooked up: both horns are
-the bison's horn carried onto a path of their own, `gz_horn`); wolves and big cats have a third build of their own (`hunter` in fauna.rs: lean deep-chested trunk,
-wedge head and pointed ears, bushy tail; the cat longer, lower and heavier, deep-chested, with a thick neck, a broad round head with a short muzzle and
-small round ears, heavy forelegs and a long thin dark-tipped tail). The zebra and the wild ass have a long, deep,
-blunt equine head and an upright mane. Antelope (gazelles, with ringed lyre horns, a white belly and a dark flank band) use the deer's
-build with their own proportions (`gz_shape` in veg.wgsl); bison have a build of their own on the same moving parts
-(`bison` in fauna.rs: a lofted trunk with the hump, a low head that hinges at the poll, horns, beard, jointed
-legs, a tufted tail; the shader lifts the forehand's vertices for a ragged outline and draws the wool per pixel).
-Trunks, necks and heads are lofts and tubes with normals worked out from the surface, so they shade smoothly; a
-head is lofted down its own axis (the bison's from the poll, `gz_bison_head` in veg.wgsl; the deer's from the back
-of the skull), and the face markings are placed in that same head frame. A deer's neck bends when it turns its head
-(the turn grows from nothing at its foot to full at the poll) so its foot stays inside the shoulders.
-Faces (eyes, nostrils, a gazelle's eye stripes and blaze, noses) and the gazelle's flank band are drawn per pixel
-from the point on the animal at rest (`opos` is the rig's own coordinates for fauna; `pat.z` says which pattern:
-1 flank band, 2 bison wool, 3 zebra stripes and the wildebeest's bands, 10/20/30 the face of a gazelle, bison or deer). Coats are lit with a little wrap and
-scatter (`shade`, `MAT_FAUNA`), so dark animals are not black in shade. Which build a
-piece belongs to rides in its pivot (`uv.x` + 10 the deer's, + 20 the bison's, + 30 the hunters'); the kind of a
-large animal is in instance bits 15-18 and its hunt in bits 19-25. Legs fold at the
-knee and hock as they swing. Four deer in ten are stags with antlers. Grazers walk slowly between grazing spots. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
+whose ground keeps within 1 m of such a line (`HUNT_LINE_BUMP`; a herd with none has no hunters). The large animals wander slowly between
+feeding spots.
+
+**How the large animals are made** (`src/beasts.rs`). Thirteen kinds, each from a table of its own (`Plan`): where
+every joint of the skeleton is, taken from the animal's real proportions, and how thick the flesh is along it. The
+body is sculpted once at start-up as a distance field (lofts for trunk, neck and head, capsules and muscles for the
+legs, blended where they meet), turned into a mesh by surface nets and reduced to four levels (about 14,000, 3,200,
+900 and 260 triangles); horns, antlers and eyes are added as meshes. Each vertex knows its two bones, what it is
+made of (hair, horn, hoof, nose, eye) and how long its hair is. Seven shells of fur ride on the nearest level only.
+`renderer.rs` files each kind under a draw list of its own (64 + the kind), so an animal is one instanced draw per level.
+
+**How they move** (`bz_*` in veg.wgsl). The vertex shader poses 26 bones afresh each frame from what the animal is
+doing (`Doing`, filled by `gz_moving`): walk, trot (or pace) and gallop with the footfall order and stride length of
+each kind, grazing, looking round, creeping, lying up and, for gazelles, stotting. A foot on the ground stays where
+it was set down: the phase of the stride comes from the distance walked, not from the clock, and the leg is solved
+from the hip to that foot (two-bone IK). The slope of the ground under the animal rides in spare low bits of its
+position (`fauna::sloped`), so feet, belly and path follow the hillside.
+
+**Rest.** Herds lie up and get up together in bouts of about seven minutes (`gz_rest`): most at midday and in the
+night, few at dawn and dusk, when they feed. A startled herd is on its feet before it runs. Young have larger heads
+for their size, and no horns or antlers worth the name.
+
+**Coat.** `beast_material` draws strands in the shells close by, a grain along the lie of the hair further off,
+wet eyes with iris and pupil, horn and hoof. A
+zebra's stripes are a phase stored per vertex and drawn per pixel, so they stay sharp at any distance. Four stags in
+ten carry antlers, cast in late winter and grown again over the summer. The kind of a large animal is in instance bits
+15-18 and its hunt in bits 19-25. `census` counts them by kind. To find them for a picture: `cargo test --release fauna_map --
 --ignored --nocapture` (with `SEED=244 SHOWCASE=2.5` for the showcase world) prints places and ready camera
 positions (see the test in `src/forest.rs`).
 
