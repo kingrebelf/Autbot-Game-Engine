@@ -3,10 +3,12 @@
 //!
 //! `rules/architect/props.json` lists the props (where and when each belongs) and the rules by which they are put
 //! down. The models are light copies in `assets/props`, made by `tools/props/build_pack.py` and not part of the
-//! repository. Without them towns keep their plain kit shapes and get none of the extra props, so a plan never
-//! depends on them: everything here happens while drawing.
+//! repository. Without them towns keep their plain kit shapes and get only the props that are pieces of the engine's own
+//! (`item`: baskets, sacks, amphorae, what the library has none of). A plan never depends on any of this: everything
+//! here happens while drawing.
 
 use super::draw::Painter;
+use super::furniture::{FurnSpec, furniture_unit};
 use super::geom::{self, Obb};
 use super::kit::{self, PropSpec};
 use super::settlement::{SettlementPlan, Site};
@@ -22,6 +24,8 @@ const RULES: &str = include_str!("../../rules/architect/props.json");
 
 /// Names of these meshes start with this; the far version ends in `FAR`.
 pub const MESH: &str = "arch:p:";
+/// Names of the meshes of the engine's own pieces that stand outside.
+const PIECE: &str = "arch:piece:";
 pub const FAR: &str = "~far";
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -39,6 +43,10 @@ pub struct Prop {
     light: Option<[f32; 3]>,
     /// most triangles close by
     tris: Option<usize>,
+    /// a piece of furniture.rs or fittings*.rs instead of a model, and its width, height and depth
+    item: String,
+    #[serde(rename = "size")]
+    item_size: [f32; 3],
     #[serde(skip)]
     file: PathBuf,
     #[serde(skip)]
@@ -60,6 +68,8 @@ struct Rule {
     trades: Vec<String>,
     categories: Vec<String>,
     not: Vec<String>,
+    /// kinds of square (plaza, green, market_square, forum) it is for; none: all
+    squares: Vec<String>,
     wealth: Vec<String>,
     max_floors: Option<u32>,
     from_year: Option<i32>,
@@ -115,6 +125,10 @@ impl Pack {
         let made: HashMap<&str, &Value> = index["props"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
         let props = v["props"].as_array().into_iter().flatten().filter_map(|p| {
             let mut p: Prop = serde_json::from_value(p.clone()).map_err(|e| log::warn!("props.json: {e}")).ok()?;
+            if !p.item.is_empty() {
+                p.size = Vec3::from(p.item_size);
+                return (p.size.min_element() > 0.005).then_some(p);
+            }
             let m = made.get(p.id.as_str())?;
             let name = m["file"].as_str().filter(|f| !f.contains(['/', '\\', ':']))?;
             p.size = Vec3::from(serde_json::from_value::<[f32; 3]>(m["size"].clone()).ok()?);
@@ -131,14 +145,22 @@ impl Pack {
         static PACK: OnceLock<Pack> = OnceLock::new();
         PACK.get_or_init(|| {
             // (tests are about the plain towns, whatever lies in the working folder)
-            let Some(dir) = folder().filter(|_| !cfg!(test)) else { return Pack::default() };
+            if cfg!(test) {
+                return Pack::default();
+            }
+            let dir = folder().unwrap_or_default();
             let index = std::fs::read(dir.join("index.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             Pack::read(&super::read_override("props.json", RULES), &index, &dir)
         })
     }
 
+    /// The model of this name.
     fn find(&self, id: &str) -> Option<&Prop> {
-        self.props.iter().find(|p| p.id == id)
+        self.models().find(|p| p.id == id)
+    }
+
+    fn models(&self) -> impl Iterator<Item = &Prop> {
+        self.props.iter().filter(|p| p.item.is_empty())
     }
 
     /// A prop of this kind for a time and place.
@@ -151,6 +173,9 @@ impl Pack {
 /// The mesh of a recipe `{"p": id, "x": plain shape, "far": true}` in its unit box; the plain shape where there is no
 /// model (a scene made on another machine).
 pub fn from_kit(k: &Value) -> Option<Mesh> {
+    if let Some(piece) = k.get("piece") {
+        return serde_json::from_value::<FurnSpec>(piece.clone()).ok().map(|s| furniture_unit(&s));
+    }
     let far = k.get("far").is_some();
     let model = Pack::get().find(k["p"].as_str()?).and_then(|p| Some(kit::unitize(crate::propmesh::load(&p.file, p.tris.unwrap_or(crate::propmesh::NEAR_TRIS), far)?, p.size, p.size.y * 0.5)));
     model.or_else(|| k.get("x").and_then(|x| serde_json::from_value::<PropSpec>(x.clone()).ok()).map(|s| kit::prop_unit(&s)))
@@ -168,7 +193,7 @@ pub fn has(id: &str) -> bool {
 
 /// The props of this machine, for `architect_options`.
 pub fn list() -> Value {
-    Pack::get().props.iter().map(|p| json!({"id": p.id, "kind": p.kind, "years": p.years, "regions": p.regions, "size": p.size.to_array()})).collect()
+    Pack::get().models().map(|p| json!({"id": p.id, "kind": p.kind, "years": p.years, "regions": p.regions, "size": p.size.to_array()})).collect()
 }
 
 /// Make an entity whose mesh is `prop:<id>` that prop: its position is the prop's foot, its scale multiplies the real size.
@@ -176,7 +201,7 @@ pub fn by_hand(e: &mut crate::scene::Entity) -> Result<(), String> {
     let id = e.mesh.trim_start_matches("prop:").to_string();
     let pack = Pack::get();
     let Some(p) = pack.find(&id) else {
-        return Err(if pack.props.is_empty() {
+        return Err(if pack.models().next().is_none() {
             format!("there is no prop '{id}': this machine has no prop models (docs/PROPS.md says how to make them)")
         } else {
             format!("there is no prop '{id}'. architect_options lists them under 'props'")
@@ -236,6 +261,14 @@ impl Painter<'_> {
 
     fn put_model(&mut self, x: &Prop, p: Vec3, yaw: f32, plain: Option<&PropSpec>) -> bool {
         let cy = x.size.y * 0.5;
+        if !x.item.is_empty() {
+            // (a few of each; its front is towards its +z, a prop's towards -z)
+            let seed = seed_at(Vec2::new(p.x, p.z)) >> 8 & 3;
+            let spec = FurnSpec { item: x.item.clone(), size: x.item_size, era: self.era.clone(), tier: "middle".into(), seed, ..Default::default() };
+            let data = json!({"feature": x.kind, "kit": {"p": x.id, "piece": spec}});
+            let name = format!("{PIECE}{}:{}:{seed}", x.id, self.era);
+            return self.put_kit(&x.kind, name, move || furniture_unit(&spec), Vec3::new(p.x, p.y + cy, p.z), [yaw + 180.0, 0.0, 0.0], x.size, [1.0; 3], true, data);
+        }
         let mut data = json!({"feature": x.kind, "kit": {"p": x.id}});
         if let Some(s) = plain {
             data["kit"]["x"] = json!(s);
@@ -520,7 +553,7 @@ impl<'a> Dresser<'a, '_, '_> {
     fn on_square(&mut self, r: &Rule, s: &super::settlement::Square, seed: u64) {
         let mut d = geom::Rng::new(seed);
         let half = s.obb.half;
-        if half.min_element() < 9.0 || !d.chance(r.chance.unwrap_or(1.0)) {
+        if half.min_element() < 9.0 || !(r.squares.is_empty() || r.squares.contains(&s.kind)) || !d.chance(r.chance.unwrap_or(1.0)) {
             return;
         }
         let mut left = r.count.map_or(1, |c| d.int(c[0] as i64, c[1] as i64));
@@ -673,6 +706,7 @@ mod tests {
             assert!(["kerb", "front", "side", "yard", "forecourt", "row", "square", "gate", "site", "site_gate"].contains(&r.spot.as_str()), "{}", r.spot);
             assert!(r.buildings.iter().chain(&r.not).all(|b| known(&buildings, b)), "{}: building {:?}", r.kind, r.buildings);
             assert!(r.trades.iter().all(|t| known(&trades, t)), "{}: trade {:?}", r.kind, r.trades);
+            assert!(r.squares.iter().all(|s| ["plaza", "green", "market_square", "forum"].contains(&s.as_str())), "{}: squares {:?}", r.kind, r.squares);
         }
     }
 
@@ -685,6 +719,22 @@ mod tests {
         assert_eq!(p.pick("drum", 1950, "western_europe", 9).unwrap().id, "oil_drum_50s");
         assert_eq!(p.pick("drum", 2020, "western_europe", 9).unwrap().id, "drum_modern");
         assert!(p.pick("street_light", 1955, "north_america", 0).is_none(), "the lamp with an LED head is of our time");
+    }
+
+    #[test]
+    fn old_towns_have_things_to_stand_about() {
+        // of the engine's own pieces, so on machines without the models too
+        let p = Pack::read(RULES, &json!({}), std::path::Path::new(""));
+        assert!(p.models().next().is_none());
+        for (year, region) in [(100, "mediterranean"), (1250, "western_europe"), (1250, "middle_east"), (1700, "east_asia")] {
+            let n = p.rules.iter().filter(|r| r.when(year)).filter_map(|r| p.pick(&r.kind, year, region, 0)).map(|x| &x.id).collect::<std::collections::HashSet<_>>().len();
+            assert!(n >= 8, "{year} {region}: {n}");
+        }
+        for x in &p.props {
+            let s = FurnSpec { item: x.item.clone(), size: x.item_size, era: "medieval".into(), ..Default::default() };
+            let m = from_kit(&json!({"p": x.id, "piece": s})).unwrap();
+            assert!(!m.indices.is_empty() && m.indices.len() < 60_000, "{}: {} indices", x.id, m.indices.len());
+        }
     }
 
     #[test]
