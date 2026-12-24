@@ -74,6 +74,7 @@ struct StampGpu { ci: vec4i, cf: vec4f, p: vec4f }; // centre (int, body index),
 //   then the hash table of the cells of all three grids (64 m, 1024 m, 16 km), one vec4u per slot: key low, key high | 1 << 31
 //   (0 = empty), first index word, count;
 //   then the index words (4 per vec4u): each cell's edits, ascending, then the big list.
+//   Behind the edits, the road ends and the big list there is room for a few more (stamp_grid::GpuTail).
 @group(0) @binding(1) var<storage, read> stamp_buf: array<vec4u>;
 const STAMP_HEAD: u32 = 3u;
 const STAMP_SPECIALS: u32 = 512u;

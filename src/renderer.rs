@@ -506,7 +506,7 @@ pub struct Renderer {
     /// volcanoes from `write_stamp_specials`
     stamp_head: std::cell::Cell<[[u32; 4]; crate::stamp_grid::GPU_HEAD]>,
     /// which edits the buffer holds (`Stamps::generation`s, summed by the caller); part of `vc_stamps`
-    stamp_edits_ver: u64,
+    pub(crate) stamp_edits_ver: u64,
     planets_buf: wgpu::Buffer,
     vary_buf: wgpu::Buffer,
     /// the map of the planet drawn (`MapSrc`; one texel until there is one) and which it is
@@ -2750,6 +2750,18 @@ impl Renderer {
         self.stamp_head.set(head);
         let first = crate::stamp_grid::GPU_HEAD + 3 * crate::stamp_grid::GPU_SPECIALS;
         self.queue.write_buffer(&self.stamps_buf, (first * 16) as u64, bytemuck::cast_slice(&words[first..]));
+        self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&head));
+        self.stamp_edits_ver = version;
+    }
+
+    /// Add one edit to those the buffer holds (`stamp_grid::GpuTail`); `version` as for `write_stamp_edits`.
+    pub fn add_stamp_edit(&mut self, writes: &[(usize, Vec<u32>)], counts: (u32, u32), version: u64) {
+        for (at, words) in writes {
+            self.queue.write_buffer(&self.stamps_buf, (at * 4) as u64, bytemuck::cast_slice(words));
+        }
+        let mut head = self.stamp_head.get();
+        (head[0][0], head[1][3]) = counts;
+        self.stamp_head.set(head);
         self.queue.write_buffer(&self.stamps_buf, 0, bytemuck::cast_slice(&head));
         self.stamp_edits_ver = version;
     }
