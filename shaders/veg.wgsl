@@ -1714,8 +1714,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (AX.a.x + abs(AX.a.y) + abs(AX.a.z) > 0.0) {
         let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
         let own = rand_u(sid * 23u + 9u);
-        // (sagebrush keeps its silver leaves through any drought)
-        if ((mat == MAT_LEAF && (inst.packed & 0x3fu) != 62u) || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
+        // (sagebrush keeps its silver leaves through any drought, and bunch grass is straw already)
+        if ((mat == MAT_LEAF && (inst.packed & 0x3fu) < 62u) || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
             let d = dryk * (0.45 + 0.55 * own);
             let lum = dot(tint, vec3f(0.3, 0.55, 0.15));
             tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
@@ -1852,6 +1852,12 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     // sagebrush (archetype 62, ARCH_SAGEBRUSH in treegen.rs): its leaves are felted with silver hairs.
     // (a leaf does not use the basis: a length above 1 marks it for veg_material)
     if (mat == MAT_LEAF && (inst.packed & 0x3fu) == 62u) { o.basis = vec3f(0.0, 2.0, 0.0); }
+    // the tufts of tall grass and bunch grass (leaf 8, LEAF_GRASS in vegtex.rs): how far this one has cured to straw,
+    // bunch grass (archetype 63) nearly all of it, tall grass as dry as the country is
+    if (mat == MAT_LEAF && layer == 8u) {
+        let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
+        o.basis = vec3f(select(0.85 * dryk, 0.95, (inst.packed & 0x3fu) == 63u) * (0.70 + 0.30 * r1), 3.0, 0.0);
+    }
     o.fade = 1.0 - smoothstep(arch.lod_d.w * 0.85, arch.lod_d.w, d);
     // a thinned-out tree that comes back as the camera approaches fades in
     o.fade = min(o.fade, veg_thin_fade(d, arch.bound.y * base_scale, arch.thin.xy, sid));
@@ -1905,10 +1911,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let gone = smoothstep(180.0, 330.0, length(inst.pos - cam_l));
         let rg = rand_u(sid * 11u + 5u);
         if (rg < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
-        // each fades out over the last stretch before it goes
-        // (with gone = 0 this still thins the tenth of them with the lowest rg, close by as well: unnoticed on
-        // sprays of leaves, a ghost on the solid lumps of the low-poly art style, which therefore skips it there)
-        if (gone > 0.0 || !(G.style.x > 1.5 && G.style.x < 2.5)) { o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg)); }
+        // each fades out over the last stretch before it goes (and only there: with gone = 0 the lowest rg would be
+        // faded to nothing close by as well, a stone that is not drawn but casts its shadow)
+        if (gone > 0.0) { o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg)); }
     }
     return o;
 }
@@ -2172,7 +2177,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let plate = smoothstep(14.0, 45.0, dist);
         m.albedo = a.rgb * i.color;
         if (i.sea.x + i.sea.z > 0.0) { m.albedo = season_leaf(m.albedo, i.sea, (i.ao - 0.5) * 0.5); }
-        if (i.basis.y > 1.5) {
+        if (i.basis.y > 2.5) {
+            // cured grass: pale straw, whatever its green was
+            let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
+            m.albedo = mix(m.albedo, sl * vec3f(1.62, 1.33, 0.78), i.basis.x);
+        } else if (i.basis.y > 1.5) {
             // sagebrush: silvery grey-green, hardly any of the leaf green left
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
             m.albedo = mix(m.albedo, vec3f(sl), 0.70) * vec3f(1.62, 1.70, 1.52);

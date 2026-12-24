@@ -73,6 +73,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Only the grass in view is drawn.
 - Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
 
+### A steppe that looks like one
+- Dry steppe grows feather grass, fescue and bunchgrass in tussocks with bare soil between them, sage and a few flowers;
+  it had patches tens of metres wide with nothing on them. Its turf is cured straw instead of moss green, and bunchgrass is
+  no longer orange. Other dry grassland gets tussocks in its bare patches too.
+- Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
+  bush in twenty was faded or missing at any distance.
+
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
   are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
