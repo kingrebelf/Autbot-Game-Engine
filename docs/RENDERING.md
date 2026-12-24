@@ -646,8 +646,11 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
   The march runs in a compute pass at half the picture's width and height (`src/sky_clouds.rs`, `clouds_half` in
   `shaders/sky.wgsl`). Each half-size pixel marches the ray of one of its four full-size pixels, a different one each
   frame, so the anti-aliasing gathers them all. Pixels that last frame's depth pyramid shows to be behind the ground or
-  the woods are skipped. The sky pass blends the four nearest half-size pixels, and marches the clouds itself where one
-  of them was skipped. The sky's colour, the stars, the cirrus and the far cloud deck are worked out at full size.
+  the woods are skipped. The sky pass blends the sixteen nearest half-size pixels with a small tent filter (rays that graze
+  a cloud's edge meet it by chance: their mean is its soft edge, one alone is speckle), and marches the clouds itself
+  where one of the nearest four was skipped. The sky's colour, the stars, the cirrus and the far cloud deck are worked out at full size.
+
+![Cloud edges without the filter (left) and with it (right)](images/rendering/cloud_edges_before_after.jpg)
 
 From orbit the same shaders draw the atmosphere as a thin shell around the planet.
 
