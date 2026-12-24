@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Nights lit by the real moon
+- Moonlight comes from where the moon stands in the sky and follows its phase and eclipses. It used to be a full moon
+  opposite the sun every night. Nights with no moon have a darker sky and more stars; other worlds in the sky give light too.
+- Moonlit woods and hills are no longer nearly black: the exposure opens up in the dark parts of a night picture.
+
 ### Forests that follow the rules of a real wood
 - Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
   are too close the larger stays, and the other dies or, if its kind bears shade (beech, fir, spruce, maple), waits as a
