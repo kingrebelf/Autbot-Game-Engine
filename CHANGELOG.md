@@ -22,7 +22,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Traffic
 - In short town streets drivers no longer overtake cars that move, only those that stand: they met a queue in the other
-  lane and both waited for good. In 48 test towns 32 of 6,503 cars wait too long, before 75 of 6,347.
+  lane and both waited for good. In 48 test towns 13 of 6,547 cars wait too long, before 75 of 6,347.
 - Cones and other light things under a car are squashed. A single cone could jam there and slow it by 6 km/h.
 ### Every lane of a road can be used
 - Where a road forks, widens at a junction or begins there, all its lanes now have a way in and a way on. Before, some
