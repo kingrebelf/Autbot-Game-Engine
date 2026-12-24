@@ -96,6 +96,7 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
         let mut radius = fo(r, "radius");
         let mut tire_w = fo(r, "tireWidth");
         let mut generic = false;
+        let mut rim_r = None;
         // the tyre part is missing: build one of the size its name gives
         if let Some(h) = hint {
             let front = name.starts_with('F');
@@ -104,13 +105,18 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
                 if radius.is_none() || !has_tire {
                     radius = Some(rim * 0.5 + side);
                     tire_w = Some(*w);
+                    rim_r = Some(rim * 0.5 + 0.025);
                     has_tire = true;
                     generic = true;
                     used_hint = true;
                 }
             }
         }
-        let hub_r = f(r, "hubRadius", radius.unwrap_or(0.35) * 0.65);
+        let mut hub_r = f(r, "hubRadius", radius.unwrap_or(0.35) * 0.65);
+        // a tyre for another rim size: the rim that carries it is of that size
+        if let Some(x) = rim_r.filter(|x| (x - hub_r).abs() > 0.02) {
+            hub_r = x;
+        }
         let radius = radius.unwrap_or(hub_r / 0.65).max(hub_r + 0.02);
         let hub_w = f(r, "hubWidth", axle);
         let tire_w = tire_w.unwrap_or(hub_w);

@@ -237,6 +237,8 @@ pub fn resolve(v: &mut Value, vars: &Vars, missing: &mut Vec<String>) {
         Value::String(s) if s.starts_with("$=") => {
             match eval(&s[2..], vars) {
                 Ok(x) => *v = Number::from_f64(x).map(Value::Number).unwrap_or(Value::Null),
+                // nil is how a part says "leave this at its default": no fault of the file
+                Err(e) if e.ends_with("gives nil") => *v = Value::Null,
                 Err(e) => {
                     if !missing.contains(&e) {
                         missing.push(e);

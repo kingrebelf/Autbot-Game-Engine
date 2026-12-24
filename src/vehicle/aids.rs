@@ -269,20 +269,21 @@ impl Aids {
         // the one that spins alone
         self.tcs_active = false;
         if cfg.tcs && a.throttle > 0.02 {
-            let mut worst: f64 = 0.0;
+            let mut worst: f64 = -3.0;
             for w in wheels.iter_mut() {
                 if !w.driven {
                     continue;
                 }
                 let v = hub_speed(w).abs();
                 let s = (w.omega * w.def.radius).abs() - v;
-                let allow = 0.6 + v * 0.08;
+                // the launch wants some spin, and tyres pull hardest at about a tenth of slip
+                let allow = 1.1 + v * 0.08;
                 worst = worst.max(s - allow);
                 if s > allow * 3.0 && cfg.esc {
                     w.aid.extra = w.aid.extra.max(((s - allow * 3.0) * 150.0).min(800.0));
                 }
             }
-            self.tcs_i = (self.tcs_i + worst.clamp(-3.0, 3.0) * dt * 1.2).clamp(0.0, 0.9);
+            self.tcs_i = (self.tcs_i + if worst > 0.0 { worst.min(3.0) * 1.2 } else { worst.max(-1.0) * 2.5 } * dt).clamp(0.0, 0.9);
             let c = (worst * 0.12).max(0.0) + self.tcs_i;
             self.tcs_active = c > 0.03;
             cut = cut.max(c);

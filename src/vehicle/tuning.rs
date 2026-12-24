@@ -813,10 +813,7 @@ pub fn guess_cylinders(def: &VehicleDef) -> u32 {
 #[derive(Clone, Debug)]
 struct BeamBase {
     k: f64,
-    c: f64,
-    c_reb: f64,
-    c_fast: f64,
-    c_reb_fast: f64,
+    rates: super::dampers::Rates,
     deform: f64,
     strength: f64,
 }
@@ -855,7 +852,7 @@ impl Live {
             tuning: Tuning::default(),
             imported: imported(def),
             layout: Layout::of(def),
-            beams: sim.beams.iter().map(|b| BeamBase { k: b.k, c: b.c, c_reb: b.c_reb, c_fast: b.c_fast, c_reb_fast: b.c_reb_fast, deform: b.deform, strength: b.strength }).collect(),
+            beams: sim.beams.iter().enumerate().map(|(i, b)| BeamBase { k: b.k, rates: sim.rates(i), deform: b.deform, strength: b.strength }).collect(),
             torsion: sim.torsion.iter().map(|t| (t.k, t.c)).collect(),
             fric: sim.fric.iter().zip(sim.sfric.iter()).map(|(a, b)| (*a, *b)).collect(),
             mass: sim.m.clone(),
@@ -957,12 +954,8 @@ impl Live {
             let s = self.layout.side(a);
             let kb = ratio(sides[s].0.bump_damping, sides[s].1.bump_damping);
             let kr = ratio(sides[s].0.rebound_damping, sides[s].1.rebound_damping);
-            let bb = &self.beams[bi];
-            let b = &mut sim.beams[bi];
-            b.c = bb.c * kb;
-            b.c_fast = bb.c_fast * kb;
-            b.c_reb = bb.c_reb * kr;
-            b.c_reb_fast = bb.c_reb_fast * kr;
+            let r = self.beams[bi].rates;
+            sim.set_rates(bi, super::dampers::Rates { bump: r.bump * kb, bump_fast: r.bump_fast * kb, rebound: r.rebound * kr, rebound_fast: r.rebound_fast * kr });
         }
         for &(ti, a) in &self.layout.arb_torsion {
             let s = self.layout.side(a);

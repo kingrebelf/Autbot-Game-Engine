@@ -322,6 +322,8 @@ pub struct Sim {
     /// steady forces (N) added to each node every step until changed: aero, boat and aircraft profiles
     /// from the vehicle's tuning (tuning.rs); empty for none
     pub extra_force: Vec<DVec3>,
+    /// shock absorbers (their beams carry no damping of their own)
+    pub dampers: Vec<super::dampers::Damper>,
     pub aids: super::aids::Aids,
     pub deform: super::deform::Deform,
     /// triangle drag and lift as built (a torn triangle loses them)
@@ -405,69 +407,77 @@ impl Sim {
         }
         // light nodes on very stiff beams would make an explicit step blow up: give them just enough inertia
         let dt = 1.0 / cfg.rate.clamp(500.0, 8000.0);
-        let mut ksum = vec![0.0; n];
-        let mut csum = vec![0.0; n];
+        let (mut ks, mut cs): (Vec<(usize, f64)>, Vec<(usize, f64)>) = (vec![], vec![]);
+        // shock absorbers are solved on their own (dampers.rs); their mounts count as springs
+        let mut dampers: Vec<super::dampers::Damper> = vec![];
+        for (i, bd) in d.beams.iter().enumerate() {
+            if super::dampers::is_damper(&beams[i]) {
+                dampers.push(super::dampers::Damper::take(i, &mut beams[i], bd.damp_split_rebound, bd.damp_cutoff_hz));
+                ks.push((bd.a, super::dampers::MOUNT));
+                ks.push((bd.b, super::dampers::MOUNT));
+            }
+        }
         for b in &beams {
             let k = b.k.max(b.lim_k).max(b.k_exp).min(1.0e9);
             let c = b.c.max(b.c_reb).max(b.lim_c).max(b.c_exp).min(1.0e7);
             for i in [b.a as usize, b.b as usize] {
-                ksum[i] += k;
-                csum[i] += c;
+                ks.push((i, k));
+                cs.push((i, c));
             }
         }
         // torsion bars and slide nodes are springs too: a torsion bar of k N m/rad acts on a node at distance r
         // from its axis like a k / r^2 N/m spring
-        for t in &d.torsion {
-            let (p2, p3) = (x[t.n[1]], x[t.n[2]]);
-            let ax = (p3 - p2).normalize_or_zero();
-            for &i in &[t.n[0], t.n[3]] {
-                let r = x[i] - p2;
-                let r2 = (r - ax * r.dot(ax)).length_squared().max(1e-4);
-                let k = (t.spring / r2).min(1.0e9);
-                ksum[i] += k;
-                ksum[t.n[1]] += k;
-                ksum[t.n[2]] += k;
-                csum[i] += t.damp / r2;
-            }
-        }
+        let bars: Vec<[f64; 2]> = d
+            .torsion
+            .iter()
+            .map(|t| {
+                let (p2, p3) = (x[t.n[1]], x[t.n[2]]);
+                let ax = (p3 - p2).normalize_or_zero();
+                let mut most = [0.0f64; 2];
+                for &i in &[t.n[0], t.n[3]] {
+                    let r = x[i] - p2;
+                    let r2 = (r - ax * r.dot(ax)).length_squared().max(1e-4);
+                    let (k, c) = ((t.spring / r2).min(1.0e9), t.damp / r2);
+                    for j in [i, t.n[1], t.n[2]] {
+                        ks.push((j, k));
+                    }
+                    cs.push((i, c));
+                    most = [most[0].max(k), most[1].max(c)];
+                }
+                most
+            })
+            .collect();
         for sl in &d.slides {
-            ksum[sl.node] += sl.spring.min(5.0e6);
-            for &r in &sl.rail {
-                ksum[r] += sl.spring.min(5.0e6);
+            for &i in sl.rail.iter().chain([&sl.node]) {
+                ks.push((i, sl.spring.min(5.0e6)));
             }
         }
         // An explicit step blows up when a node's beams are too stiff (or too damped) for its mass at this step
-        // rate. Rather than make such nodes heavier (which would make the whole car sluggish), their beams are
-        // softened just enough: k * dt^2 / m and c * dt / m stay inside the stable range. At 2000 Hz this only
-        // touches beams far stiffer than anything a driver can feel.
-        let mut stabilised = 0;
-        let kscale: Vec<f64> = (0..n).map(|i| (1.6 * m[i] / (dt * dt * ksum[i].max(1e-9))).min(1.0)).collect();
-        let cscale: Vec<f64> = (0..n).map(|i| (0.6 * m[i] / (dt * csum[i].max(1e-9))).min(1.0)).collect();
-        stabilised += (0..n).filter(|&i| kscale[i] < 1.0 || cscale[i] < 1.0).count();
+        // rate. Rather than make such nodes heavier (which would make the whole car sluggish), the stiffest of
+        // their beams are capped just enough (stability.rs); springs and dampers a driver can feel stay as given.
+        let kcap = super::stability::caps(n, &ks, |i| 1.6 * m[i] / (dt * dt));
+        let ccap = super::stability::caps(n, &cs, |i| 0.6 * m[i] / dt);
+        let stabilised = (0..n).filter(|&i| kcap[i].is_finite() || ccap[i].is_finite()).count();
         for b in beams.iter_mut() {
             let (ia, ib) = (b.a as usize, b.b as usize);
-            let ks = kscale[ia].min(kscale[ib]);
-            let cs = cscale[ia].min(cscale[ib]);
-            if ks < 1.0 {
-                b.k *= ks;
-                b.k_exp *= ks;
-                b.lim_k *= ks;
-                // a softened beam yields at the same stretch the stiff one would, so it does not store more spring
-                // energy than the original (a crash then crumples instead of bouncing back); it still breaks at the
-                // same force, or wheels would come off under full throttle
-                if b.deform.is_finite() {
-                    b.deform *= ks;
-                }
+            let k = kcap[ia].min(kcap[ib]);
+            // a softened beam yields at the same stretch the stiff one would, so it does not store more spring
+            // energy than the original (a crash then crumples instead of bouncing back); it still breaks at the
+            // same force, or wheels would come off under full throttle
+            if b.k > k && b.deform.is_finite() {
+                b.deform *= k / b.k;
             }
-            if cs < 1.0 {
-                b.c *= cs;
-                b.c_reb *= cs;
-                b.c_fast *= cs;
-                b.c_reb_fast *= cs;
-                b.lim_c *= cs;
-                b.lim_c_reb *= cs;
-                b.c_exp *= cs;
+            for v in [&mut b.k, &mut b.k_exp, &mut b.lim_k] {
+                *v = v.min(k);
             }
+            let c = ccap[ia].min(ccap[ib]);
+            for v in [&mut b.c, &mut b.c_reb, &mut b.c_fast, &mut b.c_reb_fast, &mut b.lim_c, &mut b.lim_c_reb, &mut b.c_exp] {
+                *v = v.min(c);
+            }
+        }
+        for dm in dampers.iter_mut() {
+            let b = &beams[dm.beam];
+            dm.mount = dm.mount.min(kcap[b.a as usize]).min(kcap[b.b as usize]);
         }
         let inv_m: Vec<f64> = (0..n).map(|i| 1.0 / m[i].max(1e-3)).collect();
         let mut wheels = vec![];
@@ -488,11 +498,12 @@ impl Sim {
         let torsion = d
             .torsion
             .iter()
-            .map(|t| {
+            .zip(&bars)
+            .map(|(t, most)| {
                 let n = [t.n[0] as u32, t.n[1] as u32, t.n[2] as u32, t.n[3] as u32];
                 let phi = dihedral(x[t.n[0]], x[t.n[1]], x[t.n[2]], x[t.n[3]]);
-                let ks = t.n.iter().map(|&i| kscale[i]).fold(1.0, f64::min);
-                let cs = t.n.iter().map(|&i| cscale[i]).fold(1.0, f64::min);
+                let ks = t.n.iter().map(|&i| kcap[i] / most[0].max(1e-9)).fold(1.0, f64::min);
+                let cs = t.n.iter().map(|&i| ccap[i] / most[1].max(1e-9)).fold(1.0, f64::min);
                 Torsion { n, k: t.spring * ks, c: t.damp * cs, deform: if cfg.damage { t.deform * dmg } else { f64::MAX }, strength: if cfg.breaking { t.strength * dmg } else { f64::MAX }, rest: phi, last: phi, broken: false, arms: [(x[n[1] as usize] - x[n[0] as usize]).length(), (x[n[2] as usize] - x[n[1] as usize]).length(), (x[n[3] as usize] - x[n[2] as usize]).length()] }
             })
             .collect();
@@ -511,7 +522,7 @@ impl Sim {
             group_broken: vec![false; ng],
             hydros,
             torsion,
-            slides: d.slides.iter().map(|sl| SlideDef { spring: sl.spring.min(5.0e6) * sl.rail.iter().chain([sl.node].iter()).map(|&i| kscale[i]).fold(1.0, f64::min), ..sl.clone() }).collect(),
+            slides: d.slides.iter().map(|sl| SlideDef { spring: sl.rail.iter().chain([&sl.node]).map(|&i| kcap[i]).fold(sl.spring.min(5.0e6), f64::min), ..sl.clone() }).collect(),
             aero: d.triangles.clone(),
             wheels,
             dt_rest: 0.0,
@@ -550,6 +561,7 @@ impl Sim {
             },
             tyre_volume0: d.wheels.iter().map(|w| tyre_volume(&x, &w.pressure_tris)).collect(),
             extra_force: vec![],
+            dampers,
             x,
             m,
         };
@@ -585,6 +597,27 @@ impl Sim {
     /// Forward speed, m/s (negative when reversing).
     pub fn speed(&self) -> f64 {
         self.com_v.dot(self.axes().0)
+    }
+
+    /// The damping rates of a beam, whether it is stepped as a shock absorber or as a plain beam.
+    pub fn rates(&self, beam: usize) -> super::dampers::Rates {
+        match self.dampers.iter().find(|d| d.beam == beam) {
+            Some(d) => d.rates,
+            None => {
+                let b = &self.beams[beam];
+                super::dampers::Rates { bump: b.c, bump_fast: b.c_fast, rebound: b.c_reb, rebound_fast: b.c_reb_fast }
+            }
+        }
+    }
+
+    pub fn set_rates(&mut self, beam: usize, r: super::dampers::Rates) {
+        match self.dampers.iter_mut().find(|d| d.beam == beam) {
+            Some(d) => d.rates = r,
+            None => {
+                let b = &mut self.beams[beam];
+                (b.c, b.c_fast, b.c_reb, b.c_reb_fast) = (r.bump, r.bump_fast, r.rebound, r.rebound_fast);
+            }
+        }
     }
 
     /// Advance by `dt` seconds of real time, in fixed steps.
@@ -683,6 +716,7 @@ impl Sim {
         }
         let off = std::env::var("AUTBOT_VEH_OFF").unwrap_or_default();
         self.beams_step();
+        super::dampers::step(&mut self.dampers, &self.beams, &self.x, &self.v, &mut self.f, h);
         if !off.contains("torsion") { self.torsion_step(h); }
         if !off.contains("slide") { self.slides_step(); }
         if !off.contains("pressure") { self.pressure_step(); }
@@ -1179,6 +1213,7 @@ impl Sim {
             b.rest = b.rest0;
             b.broken = false;
         }
+        self.dampers.iter_mut().for_each(|d| d.force = 0.0);
         for g in self.group_broken.iter_mut() {
             *g = false;
         }

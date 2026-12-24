@@ -350,15 +350,27 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
                 }
             }
         }
-        let Some(p) = parts.get(&pname) else {
+        let mut pname = pname;
+        if !parts.contains_key(&pname) {
             d.missing.push(format!("{slot}: {pname}"));
-            continue;
-        };
+            // a wheel from the game's shared parts: one of this vehicle's own wheels for the same slot stands in
+            let Some(own) = own_wheel(&parts, slot.split('|').next().unwrap_or(""), &pname) else { continue };
+            d.substitutes.push(format!("wheels: {own} in place of {pname}, which is not in the mod"));
+            pname = own;
+        }
+        let p = &parts[&pname];
         d.parts.push((slot.clone(), pname.clone()));
         placed.push(Placed { part: pname.clone(), slot: slot.clone(), offset, has_offset: has_off });
         let mut children = vec![];
         for (key, allow, def, sopts) in slots_of(&p.v) {
-            let pick = chosen.get(&key).cloned().or_else(|| allow.iter().find_map(|t| chosen.get(t).cloned())).unwrap_or(def.clone());
+            let mut pick = chosen.get(&key).cloned().or_else(|| allow.iter().find_map(|t| chosen.get(t).cloned())).unwrap_or(def.clone());
+            // under a stand-in wheel the tyre slot has another size: the configuration's tyre still says what to fit
+            if key.starts_with("tire_") && !chosen.contains_key(&key) && d.substitutes.iter().any(|x| x.starts_with("wheels: ") && x.contains(&pname)) {
+                let end = &key[..key.len().min(7)];
+                if let Some(t) = chosen.iter().filter(|(k, v)| k.starts_with(end) && !v.is_empty()).map(|(_, v)| v.clone()).min() {
+                    pick = t;
+                }
+            }
             if pick.is_empty() || pick == "none" {
                 continue;
             }
@@ -892,6 +904,29 @@ fn beam_from(r: &Map<String, Value>, a: usize, bn: usize) -> BeamDef {
     }
 }
 
+/// The `18x9` in a part name: rim diameter and width in inches.
+fn rim_size(name: &str) -> Option<(f64, f64)> {
+    name.split('_').find_map(|t| {
+        let (a, b) = t.split_once('x')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    })
+}
+
+/// The vehicle's own wheel part that fits `slot` and comes nearest in size to the missing one.
+fn own_wheel(parts: &HashMap<String, Part>, slot: &str, missing: &str) -> Option<String> {
+    if !slot.contains("wheel") || slot.contains("steer") {
+        return None;
+    }
+    let want = rim_size(missing).unwrap_or((17.0, 8.0));
+    let fits = |p: &&Part| p.slot_types().iter().any(|t| t == slot) && p.v["pressureWheels"].is_array() && p.v["nodes"].is_array();
+    let miss = |p: &Part| {
+        // the size of a wheel stands in its name or in that of its tyre slot
+        let size = rim_size(&p.name).or_else(|| slots_of(&p.v).iter().find_map(|x| rim_size(&x.0))).unwrap_or((17.0, 8.0));
+        (size.0 - want.0).abs() * 2.0 + (size.1 - want.1).abs()
+    };
+    parts.values().filter(fits).min_by(|a, b| miss(a).total_cmp(&miss(b)).then_with(|| a.name.cmp(&b.name))).map(|p| p.name.clone())
+}
+
 /// A tyre size read from the names of missing stock tyre parts ("tire_F_245_35_19_sport"): width (m),
 /// sidewall height (m), rim diameter (m), and whether it is a sport or off-road tyre.
 #[derive(Clone, Debug)]
@@ -908,7 +943,11 @@ fn tire_from_parts(missing: &[String]) -> Option<TireHint> {
         }
         let nums: Vec<f64> = part.split('_').filter_map(|x| x.parse::<f64>().ok()).collect();
         let kind = part.rsplit('_').next().unwrap_or("").to_string();
-        if nums.len() >= 3 {
+        if nums.len() >= 3 && nums[0] < 60.0 {
+            // "26.5_8.5_15": overall diameter, width and rim in inches (drag slicks, off-road tyres)
+            let (dia, w, rim) = (nums[0] * 0.0254, nums[1] * 0.0254, nums[2] * 0.0254);
+            sizes.push((slot.split('|').next().unwrap_or("").to_string(), w, ((dia - rim) * 0.5).max(0.03), rim, kind));
+        } else if nums.len() >= 3 {
             let (w, aspect, rim) = (nums[0] / 1000.0, nums[1] / 100.0, nums[2] * 0.0254);
             sizes.push((slot.split('|').next().unwrap_or("").to_string(), w, w * aspect, rim, kind));
         } else if let Some(sz) = part.split('_').find(|x| x.contains('x')) {

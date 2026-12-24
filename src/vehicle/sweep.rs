@@ -88,7 +88,8 @@ fn drive(d: &VehicleDef) -> Row {
             r.trouble.push(format!("{what}: wheels {lost:?}"));
         }
         if s.damage.broken > 0 {
-            r.trouble.push(format!("{what}: {} beams broke {:?}", s.damage.broken, s.damage.groups));
+            let which: Vec<String> = s.beams.iter().zip(&d.beams).filter(|(b, _)| b.broken).map(|(_, b)| format!("{}-{} {}", d.nodes[b.a].id, d.nodes[b.b].id, b.name)).collect();
+            r.trouble.push(format!("{what}: {} beams broke {which:?} {:?}", s.damage.broken, s.damage.groups));
         }
         let far = s.x.iter().map(|x| (*x - s.com).length()).fold(0.0, f64::max);
         if far > 6.0 {
@@ -109,6 +110,19 @@ fn drive(d: &VehicleDef) -> Row {
     r.ride = [hub(&s, true), s.x[s.refn[0]].y - y0];
     r.front = s.wheels.iter().filter(|w| w.def.front).map(|w| w.load).sum::<f64>() / s.wheels.iter().map(|w| w.load).sum::<f64>().max(1.0);
     whole(&s, "settle", &mut r);
+    if std::env::var("AUTBOT_TEST_TRACE").is_ok() {
+        for (b, bd) in s.beams.iter().zip(&d.beams).filter(|(_, b)| b.name.starts_with("spring") || b.name.starts_with("shock") || (b.long_range.is_some() && b.limit_spring > 0.0)) {
+            let l0 = (d.nodes[bd.a].pos - d.nodes[bd.b].pos).length();
+            let l = (s.x[bd.a] - s.x[bd.b]).length();
+            println!("   {:10} {}-{} design {l0:.3} now {l:.3} ({:+.0} mm) rest {:.3} k {:.0} c {:.0} force {:.0} bounds {:?} {:?}", bd.name, d.nodes[bd.a].id, d.nodes[bd.b].id, (l - l0) * 1e3, b.rest, b.k, b.c, b.force, bd.short_range, bd.long_range);
+        }
+        for w in &s.wheels {
+            let c = |x: glam::DVec3| (x - s.x[s.refn[0]]).dot(s.axes().1);
+            let now = (c(s.x[w.def.node1]) + c(s.x[w.def.node2])) * 0.5;
+            let was = (d.nodes[w.def.node1].pos.z + d.nodes[w.def.node2].pos.z) * 0.5 - d.nodes[s.refn[0]].pos.z;
+            println!("   {} hub {:+.0} mm in the body, radius {:.3}, hub at {:.3}, camber {:.2} deg, toe {:.2} deg", w.def.name, (now - was) * 1e3, w.def.radius, (s.x[w.def.node1].y + s.x[w.def.node2].y) * 0.5, ((s.x[w.def.node2].y - s.x[w.def.node1].y) / (s.x[w.def.node2] - s.x[w.def.node1]).length()).asin().to_degrees(), ((s.x[w.def.node2].z - s.x[w.def.node1].z) / (s.x[w.def.node2] - s.x[w.def.node1]).length()).asin().to_degrees());
+        }
+    }
     if s.com_v.length() > 0.1 {
         r.trouble.push(format!("settle: still moving at {:.2} m/s", s.com_v.length()));
     }
@@ -125,13 +139,20 @@ fn drive(d: &VehicleDef) -> Row {
     run(&mut s, &cfg, 22.0, |s| {
         now += 1.0 / 60.0;
         let v = s.speed();
+        if std::env::var("AUTBOT_TEST_TRACE").is_ok() && ((now * 60.0) as i64) % 15 == 0 {
+            let a = &s.drivetrain;
+            let slip: Vec<String> = s.wheels.iter().map(|w| format!("{:.1}", w.omega * w.def.radius)).collect();
+            let ax = s.axes();
+            let load: Vec<i32> = s.wheels.iter().map(|w| w.load as i32).collect();
+            println!("   t {now:5.2} v {:5.1} gear {} rpm {:5.0} clutch {:.2} boost {:4.1} load {:.2} Nm {:4.0} cut {:.2} esc {} wheels {slip:?} loads {load:?} x {:.2} head {:.3} steer {:.2} roll {:.3} yaw {:.2}", v * 3.6, a.gear, a.applied.rpm, a.applied.clutch, a.applied.boost_psi, a.applied.load, a.applied.engine_torque, a.cut, s.aids.esc_active, s.com.x, ax.0.x, s.controls.steer, ax.2.y, s.motion().yaw_rate);
+        }
         r.peak_boost = f64::max(r.peak_boost, s.drivetrain.applied.boost_psi);
         if v * 3.6 >= 100.0 && r.t100.is_nan() {
             r.t100 = now;
         }
         // hold it straight
         let (f, _, _) = s.axes();
-        s.controls.steer = (-(f.x) * 2.0 - s.com.x * 0.02).clamp(-0.3, 0.3);
+        s.controls.steer = (-(f.x) * 2.0 - s.com.x * 0.02 - s.motion().yaw_rate * 0.3).clamp(-0.4, 0.4);
         (s.com - start).length() < 402.0
     });
     r.v400 = s.speed() * 3.6;
@@ -160,7 +181,10 @@ fn drive(d: &VehicleDef) -> Row {
         s.controls.steer = ((tt - 5.0) * 0.07).clamp(0.0, 0.55);
         let m = s.motion();
         ay += (m.yaw_rate * m.speed / 9.81 - ay) * 0.05;
-        lat = f64::max(lat, ay);
+        // what it holds, not the swing of a spin
+        if (m.side / m.speed.max(1.0)).abs() < 0.14 {
+            lat = f64::max(lat, ay);
+        }
         true
     });
     r.lat = lat;

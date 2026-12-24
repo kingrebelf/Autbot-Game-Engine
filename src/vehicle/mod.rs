@@ -40,6 +40,8 @@ pub mod profiles;
 pub mod repair;
 pub mod rig;
 pub mod seats;
+mod dampers;
+mod stability;
 pub mod sim;
 pub mod sound;
 #[cfg(test)]
