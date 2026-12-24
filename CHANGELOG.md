@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Large animals made anew
+- Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
+  are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
+  haunches, real heads, horns and antlers, up to 14,000 triangles close by (they were one deer stretched into others).
+- Fur: strands you can see close by, manes, beards and skirts of long hair, wet eyes and noses, crisp zebra stripes.
+- They walk, trot and gallop with the footfalls of their kind, and a foot on the ground no longer slides. They stand
+  and walk on the slope they are on.
+- Herds lie down to rest together, most at midday and at night, and are on their feet to feed at dawn and dusk.
+  Some gazelles bounce (stot) when they are startled.
+- Spruces, firs and pines from 10 to 150 m away have finely frayed crowns; their sprays no longer merge into big
+  maple-shaped leaves.
+
 ### Forests that follow the rules of a real wood
 - Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
   are too close the larger stays, and the other dies or, if its kind bears shade (beech, fir, spruce, maple), waits as a

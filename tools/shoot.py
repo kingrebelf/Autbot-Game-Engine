@@ -5,6 +5,7 @@ shots.json: [{"name": "x", "size": "1920x1080", "params": {screenshot params}, "
 Each entry runs `before` calls, then a screenshot (skipped when params is null). Extras of an entry:
 "summer": true    clear weather, and the season that is summer in this hemisphere
 "above": 70       camera that many metres over the ground at x, z (the screenshot's own `alt` needs lat/lon)
+"aim": [x, z, 1]  look at the point 1 m over the ground there
 "woods": 400      first move x, z to the densest woods within that many metres (or "edge": the rim of the woods)"""
 import json, os, subprocess, sys, time, urllib.request
 d, port, shots, out = os.path.expanduser(sys.argv[1]), int(sys.argv[2]), json.load(open(os.path.expanduser(sys.argv[3]))), os.path.expanduser(sys.argv[4])
@@ -57,6 +58,9 @@ try:
                 a["x"], a["z"] = woods[key]
         if s.get("above"):
             a["y"] = ground([[a.get("x", 0), a.get("z", 0)]])[0]["height"] + s["above"]
+        if s.get("aim"):
+            x, z, up = s["aim"]
+            a["look_at"] = [x, ground([[x, z]])[0]["height"] + up, z]
         w, h = (s.get("size", "1920x1080")).split("x")
         png = os.path.join(os.path.abspath(out), s["name"] + ".jpg")
         r = call("screenshot", dict({"width": int(w), "height": int(h), "path": png}, **a))
