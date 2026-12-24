@@ -3586,6 +3586,18 @@ impl Engine {
         )
     }
 
+    /// Biome, slope (degrees) and forest density at a place: the part of `terrain_info` that is cheap to ask often.
+    pub fn ground_cover(&self, b: usize, dir: DVec3) -> (&'static str, f64, f64) {
+        let (d, st, up) = (&self.cosmos.bodies[b].data, &self.body_stamps[b], dir.as_vec3());
+        let (h, wl) = d.height_water_dir(dir, st);
+        let n = d.normal_dir(dir, st, 1.0);
+        let slope = 1.0 - n.dot(up);
+        let wp = WPos::from_d(dir * d.radius);
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
+        (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
+    }
+
     fn terrain_info(&self, b: usize, dir: DVec3) -> Value {
         let d = &self.cosmos.bodies[b].data;
         let st = &self.body_stamps[b];

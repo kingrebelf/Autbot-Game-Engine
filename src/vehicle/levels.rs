@@ -388,6 +388,9 @@ const MOUNT: f64 = 0.3;
 const STEER_LOCK: f64 = 0.55;
 const SUSP_HZ: f64 = 1.5;
 
+/// Nodes of a soft tyre that carry its load at a time, about.
+const PATCH: f64 = 5.0;
+
 impl RigidBody {
     pub fn new(shape: &Shape, pos: DVec3, rot: DQuat, v: DVec3, w: DVec3, gravity: f64) -> RigidBody {
         let g = gravity.max(0.1);
@@ -545,8 +548,7 @@ impl RigidBody {
                 let d = RigidBody::steer_angle(&rws[i], steer);
                 (v + w.cross(r * shape.wheels[i].hub)).dot(r * DVec3::new(d.sin(), 0.0, -d.cos()))
             };
-            let _ = pos;
-            if let Some(cut) = sim.aids.step(h, &mut sim.wheels, &sim.drivetrain.applied, steer, cfg, m, hub, cfg.grip * cfg.ground_friction) {
+            if let Some(cut) = sim.aids.step(h, &mut sim.wheels, &sim.drivetrain.applied, steer, cfg, m, hub, cfg.grip * cfg.ground_friction * sim.ground.grip(pos.x, pos.z).peak) {
                 sim.drivetrain.cut = cut;
             }
         }
@@ -608,7 +610,12 @@ impl RigidBody {
             let side = fwd.cross(n);
             let vx = vp.dot(fwd);
             let vy = vp.dot(side);
-            let mu = 1.1 * mu_g;
+            let ground = sim.ground.grip(p.x, p.z);
+            // (cars built in have rims only: a good road tyre)
+            let (stat, slid) = sw.def.tire_nodes.first().map_or((1.1, 0.9), |i| (sim.fric[*i], sim.sfric[*i]));
+            // (a soft tyre spreads its load over its nodes: the law counts for one of them)
+            let each = fz / PATCH;
+            let mu = mu_g * sw.law.mu(stat, slid, each, 0.0, ground);
             let rad = wh.radius;
             // longitudinal: slip stiffness solved implicitly with the wheel's spin (steady at any step)
             let kx = 12.0 * fz / vx.abs().max(2.0);
@@ -629,7 +636,9 @@ impl RigidBody {
             let cap = mu * fz;
             let mag = (fx * fx + fy * fy).sqrt();
             if mag > cap && mag > 1e-9 {
-                let s = cap / mag;
+                // past the edge it slides: by how much says how it still holds
+                let slide = ((om * rad - vx).hypot(vy) - mu * vx.abs().max(1.0) / 12.0).max(0.0);
+                let s = mu_g * sw.law.mu(stat, slid, each, slide, ground) * fz / mag;
                 fx *= s;
                 fy *= s;
                 // sliding: the wheel spins up or down by what the ground gives
@@ -640,7 +649,7 @@ impl RigidBody {
                     }
                 }
             }
-            fx -= 0.012 * fz * vx.clamp(-1.0, 1.0);
+            fx -= (0.012 + ground.roll) * fz * vx.clamp(-1.0, 1.0);
             sw.omega = om;
             rw.angle += om * h;
             sw.contacts = 1;
@@ -676,7 +685,7 @@ impl RigidBody {
             let n = gn.normalize();
             let depth = (gh - p.y) * n.y;
             if depth > 0.0 {
-                contact(p, n, depth, 0.6 * cfg.ground_friction, &mut f, &mut tq, v, w);
+                contact(p, n, depth, 0.6 * cfg.ground_friction * sim.ground.grip(p.x, p.z).peak.max(0.4), &mut f, &mut tq, v, w);
             }
         }
         // air drag

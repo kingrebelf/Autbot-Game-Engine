@@ -32,7 +32,7 @@ pub fn place(d: &VehicleDef, cfg: &PhysicsCfg) -> Sim {
 }
 
 pub fn flat_ground() -> Ground {
-    Ground { x0: -3000.0, z0: -3000.0, cell: 6000.0, n: 2, h: vec![0.0; 4], version: 0, sea: None }
+    Ground { x0: -3000.0, z0: -3000.0, cell: 6000.0, n: 2, h: vec![0.0; 4], version: 0, sea: None, under: vec![], grips: Default::default() }
 }
 
 pub fn run(s: &mut Sim, cfg: &PhysicsCfg, t: f64, mut each: impl FnMut(&mut Sim) -> bool) -> f64 {
@@ -114,7 +114,7 @@ fn drive(d: &VehicleDef) -> Row {
         for (b, bd) in s.beams.iter().zip(&d.beams).filter(|(_, b)| b.name.starts_with("spring") || b.name.starts_with("shock") || (b.long_range.is_some() && b.limit_spring > 0.0)) {
             let l0 = (d.nodes[bd.a].pos - d.nodes[bd.b].pos).length();
             let l = (s.x[bd.a] - s.x[bd.b]).length();
-            println!("   {:10} {}-{} design {l0:.3} now {l:.3} ({:+.0} mm) rest {:.3} k {:.0} c {:.0} force {:.0} bounds {:?} {:?}", bd.name, d.nodes[bd.a].id, d.nodes[bd.b].id, (l - l0) * 1e3, b.rest, b.k, b.c, b.force, bd.short_range, bd.long_range);
+            println!("   {:10} {}-{} design {l0:.3} now {l:.3} ({:+.0} mm) rest {:.3} k {:.0} c {:.0} force {:.0} bounds {:?} {:?}", bd.name, d.nodes[bd.a].id, d.nodes[bd.b].id, (l - l0) * 1e3, b.rest, b.k, b.c, b.k * (l - b.rest), bd.short_range, bd.long_range);
         }
         for w in &s.wheels {
             let c = |x: glam::DVec3| (x - s.x[s.refn[0]]).dot(s.axes().1);

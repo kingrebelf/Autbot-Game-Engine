@@ -419,7 +419,7 @@ fn on_road(e: &Engine, p: DVec3) -> bool {
     crate::roadnet::tools::with_network(e, |net| net.nearest_lane(v, None).is_some_and(|(_, _, d)| d.abs() < 2.6)).unwrap_or(false)
 }
 
-fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
+pub(crate) fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
     let b = biome.to_ascii_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| b.contains(k));
     if snow_cover > 0.4 || has(&["ice", "glacier", "polar", "snow", "tundra"]) {

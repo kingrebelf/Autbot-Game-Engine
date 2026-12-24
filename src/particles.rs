@@ -390,6 +390,16 @@ impl Emitter {
         self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp });
     }
 
+    /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it.
+    pub fn throw(&mut self, at: Vec3, vel: Vec3) {
+        if (self.parts.len() as u32) < self.style.max {
+            self.spawn(at);
+            if let Some(p) = self.parts.last_mut() {
+                p.vel += vel;
+            }
+        }
+    }
+
     /// Advance by dt. `origin` is where it emits now; `g` the gravity in m/s^2.
     fn step(&mut self, origin: Vec3, g: f32, dt: f32) {
         if self.running {

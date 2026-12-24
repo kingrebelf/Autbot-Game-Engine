@@ -57,11 +57,13 @@ pub struct Vehicles {
     pub fleet: super::levels::Fleet,
     /// the drawn road surfaces of the body in view (decks.rs), part of the ground vehicles stand on
     pub decks: Arc<super::decks::Decks>,
+    /// smoke, dust and spray from the wheels
+    pub sprays: super::spray::Sprays,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()) }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default() }
     }
 }
 
@@ -277,6 +279,33 @@ pub(crate) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + us
     }
 }
 
+/// What the ground of a car's grid is made of: the drawn roads to the metre, open ground (the biome, the slope, the
+/// wood and the snow on it) every eight.
+fn under_grid(e: &Engine, b: usize, g: &Ground) -> Vec<super::grip::Under> {
+    use super::grip::Under;
+    const STEP: usize = 8;
+    let (site, set) = (e.sites[b], &e.settings);
+    let m = g.n / STEP + 1;
+    let open: Vec<Under> = (0..m * m)
+        .map(|k| {
+            let (x, z) = (g.x0 + ((k % m) * STEP) as f64 * g.cell, g.z0 + ((k / m) * STEP) as f64 * g.cell);
+            let (biome, slope, forest) = e.ground_cover(b, site.dir(x, z));
+            Under::of_ground(biome, slope, forest, set.season, set.snow_cover)
+        })
+        .collect();
+    let decks = (e.vehicles.decks.key.0 == b && !e.vehicles.decks.is_empty()).then(|| &e.vehicles.decks);
+    (0..g.n * g.n)
+        .map(|k| {
+            let (i, j) = (k % g.n, k / g.n);
+            let (x, z) = (g.x0 + i as f64 * g.cell, g.z0 + j as f64 * g.cell);
+            match decks.filter(|d| d.height(x, z).is_some()) {
+                Some(d) => d.under(x, z),
+                None => open[((j + STEP / 2) / STEP).min(m - 1) * m + ((i + STEP / 2) / STEP).min(m - 1)],
+            }
+        })
+        .collect()
+}
+
 /// Rebuild the drawn road surfaces when the settlements change, a scene is loaded or the body in view changes.
 pub fn refresh_decks(e: &mut Engine) {
     if e.vehicles.decks.key != super::decks::wanted_key(e) {
@@ -472,9 +501,12 @@ pub fn step(e: &mut Engine, dt: f64) {
         if !v.sim.ground.covers(com.x, com.z, 20.0) || v.ground_version != version {
             let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground_fn);
             g.sea = rt.data.has_water.then_some(rt.data.sea_level as f64);
+            g.under = under_grid(e, fb, &g);
             v.sim.ground = g;
             v.ground_version = version;
         }
+        let wet = if e.settings.wetness >= 0.0 { crate::weather::Wetness { surface: e.settings.wetness, puddles: e.settings.wetness } } else { e.wetness.unwrap_or_default() };
+        v.sim.ground.grips = super::grip::Grips::now(wet.surface as f64, wet.puddles as f64, v.sim.com_v.length());
         // gravity from the body's mass, and its air
         let r = rt.def.radius + com.y;
         v.sim.gravity = crate::universe::G_CONST * rt.mass * e.settings.gravity_scale as f64 / (r * r);
@@ -590,6 +622,7 @@ pub fn step(e: &mut Engine, dt: f64) {
     for (k, d) in events {
         e.agent.emit(now, k, d);
     }
+    super::spray::tick(e, dt);
     if let Some(id) = driving {
         chase_camera(e, id, dt);
     }
@@ -750,7 +783,7 @@ pub fn state(v: &Vehicle) -> Value {
         "gear": a.gear, "rpm": a.rpm.round(), "throttle": a.throttle, "brake": a.brake, "clutch": (a.clutch * 100.0).round() / 100.0,
         "steering": (s.steer_now * 100.0).round() / 100.0, "tcs_active": a.tcs,
         "controls": s.controls,
-        "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle, "brake_temp_c": w.aid.temp.round(), "abs_active": w.aid.abs_active})).collect::<Vec<_>>(),
+        "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "surface": s.ground.under(s.x[w.def.node1].x, s.x[w.def.node1].z).name(), "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle, "brake_temp_c": w.aid.temp.round(), "abs_active": w.aid.abs_active})).collect::<Vec<_>>(),
         "damage": {"energy_j": s.damage.energy.round(), "broken_beams": s.damage.broken, "deformed_beams": s.deformed(), "broken_groups": s.damage.groups, "punctured": s.damage.punctured},
         "events": v.log, "powertrain": s.drivetrain.report(), "esc_active": s.aids.esc_active, "deform_groups_fired": s.deform.fired_list(),
         "in_water": s.flood.wet > 0.3 || s.flood.boat && s.ground.sea.is_some_and(|sea| s.com.y < sea),
@@ -1057,7 +1090,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(boolean("fuel_use", "Fuel is burnt and runs out."))
             .param(boolean("auto_gearbox", "Automatic gear changes."))
             .param(boolean("steering_assist", "Less steering lock and slower steering at speed (as BeamNG does for keyboards)."))
-            .param(num("ground_friction", "Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1).").range(0.01, 3.0))
+            .param(num("ground_friction", "Multiplies the grip of every surface (asphalt, gravel, grass, snow, wet roads... each have their own; 1 = realistic).").range(0.01, 3.0))
             .param(num("aero", "Multiplies air drag and lift.").range(0.0, 10.0))
             .param(num("rate", "Simulation steps per second (2000 like BeamNG).").range(500.0, 8000.0))
             .run(t_physics),

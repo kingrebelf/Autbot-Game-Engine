@@ -8,12 +8,15 @@
 
 use super::def::*;
 use super::drivetrain::Drivetrain;
+use super::grip::{Grip, Grips, Law, Under};
 use glam::DVec3;
 
 /// Simulation rate, steps per second (BeamNG's physics runs at 2000 Hz too).
 pub const RATE: f64 = 2000.0;
 const MAX_NODE_SPEED: f64 = 150.0;
 const PSI: f64 = 6894.757;
+/// Steps between looks at the wind, and at which nodes are near the ground.
+const HOLD: u64 = 8;
 
 /// How a game wants its vehicles to behave (`set_vehicle_physics`).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -49,7 +52,7 @@ pub struct PhysicsCfg {
     pub auto_gearbox: bool,
     /// steering is slowed and limited with speed, as BeamNG's keyboard steering filter does
     pub steering_assist: bool,
-    /// friction of the ground itself (asphalt about 1, dirt 0.7, ice 0.1); tyres and nodes multiply it
+    /// multiplies the grip of every surface (grip.rs: asphalt 1, gravel 0.6, snow 0.3, ice 0.1...)
     pub ground_friction: f64,
     /// multiplies the air drag and lift of the vehicles' triangles
     pub aero: f64,
@@ -142,8 +145,6 @@ pub struct Beam {
     pub group: u32,
     /// breaking this beam does not break its group (breakGroupType 1)
     pub passive: bool,
-    /// the last force (N, positive = pulled), for stress reports
-    pub force: f32,
 }
 
 pub struct Torsion {
@@ -175,6 +176,10 @@ pub struct Wheel {
     /// how far the contact patch slides, m/s
     pub slip: f64,
     pub load: f64,
+    /// force the ground holds the rolling wheel back with (sand, mud, snow), N
+    pub hold: f64,
+    /// how the tyre holds (grip.rs)
+    pub law: Law,
     pub abs_cut: f64,
     pub broken_axle: bool,
     /// the powertrain can drive it
@@ -194,11 +199,14 @@ pub struct Ground {
     pub h: Vec<f64>,
     pub version: usize,
     pub sea: Option<f64>,
+    /// what the ground is at each place of the grid (empty: asphalt), and how that holds in this weather
+    pub under: Vec<Under>,
+    pub grips: Grips,
 }
 
 impl Ground {
     pub fn empty() -> Ground {
-        Ground { x0: 0.0, z0: 0.0, cell: 0.5, n: 0, h: vec![], version: usize::MAX, sea: None }
+        Ground { x0: 0.0, z0: 0.0, cell: 0.5, n: 0, h: vec![], version: usize::MAX, sea: None, under: vec![], grips: Grips::default() }
     }
 
     pub fn covers(&self, x: f64, z: f64, margin: f64) -> bool {
@@ -211,7 +219,23 @@ impl Ground {
         let x0 = ((cx - span * 0.5) / cell).floor() * cell;
         let z0 = ((cz - span * 0.5) / cell).floor() * cell;
         let h: Vec<f64> = (0..n * n).map(|i| ground(x0 + (i % n) as f64 * cell, z0 + (i / n) as f64 * cell)).collect();
-        Ground { x0, z0, cell, n, h, version: 0, sea: None }
+        Ground { x0, z0, cell, n, h, version: 0, sea: None, under: vec![], grips: Grips::default() }
+    }
+
+    /// What lies at (x, z).
+    #[inline]
+    pub fn under(&self, x: f64, z: f64) -> Under {
+        if self.under.is_empty() {
+            return Under::Asphalt;
+        }
+        let at = |v: f64, o: f64| (((v - o) / self.cell + 0.5).max(0.0) as usize).min(self.n - 1);
+        self.under.get(at(z, self.z0) * self.n + at(x, self.x0)).copied().unwrap_or_default()
+    }
+
+    /// How the ground holds at (x, z).
+    #[inline]
+    pub fn grip(&self, x: f64, z: f64) -> &Grip {
+        self.grips.of(self.under(x, z))
     }
 
     /// Height and (unnormalised) normal at (x, z).
@@ -277,7 +301,7 @@ pub struct Sim {
     pub(crate) fric: Vec<f64>,
     pub(crate) sfric: Vec<f64>,
     pub collide: Vec<bool>,
-    pub beams: Vec<Beam>,
+    pub beams: super::beams::Beams,
     groups: Vec<String>,
     group_broken: Vec<bool>,
     hydros: Vec<(HydroDef, f64)>,
@@ -332,6 +356,10 @@ pub struct Sim {
     pub dampers: Vec<super::dampers::Damper>,
     pub aids: super::aids::Aids,
     pub deform: super::deform::Deform,
+    /// weight, steady forces and the wind on each node, worked out every few steps
+    steady: Vec<DVec3>,
+    /// the collision nodes near enough to the ground to reach it before they are looked up again
+    low: Vec<u32>,
     /// triangle drag and lift as built (a torn triangle loses them)
     aero0: Vec<(f64, f64)>,
 }
@@ -401,7 +429,6 @@ impl Sim {
                     broken: false,
                     group,
                     passive: bd.break_group_passive,
-                    force: 0.0,
                 }
             })
             .collect();
@@ -493,7 +520,7 @@ impl Sim {
             let fwd_dir = to_site(DVec3::new(0.0, -1.0, 0.0), yaw, DVec3::ZERO);
             let sgn = if a.cross(DVec3::Y).dot(fwd_dir) >= 0.0 { 1.0 } else { -1.0 };
             let axle_beams = d.beams.iter().enumerate().filter(|(_, b)| !b.name.is_empty() && w.axle_beams.contains(&b.name)).map(|(i, _)| i as u32).collect();
-            wheels.push(Wheel { def: w.clone(), fwd: sgn, omega: 0.0, drive: 0.0, brake: 0.0, punctured: false, contacts: 0, slip: 0.0, load: 0.0, abs_cut: 0.0, broken_axle: false, driven: false, aid: Default::default(), axle_beams });
+            wheels.push(Wheel { def: w.clone(), fwd: sgn, omega: 0.0, drive: 0.0, brake: 0.0, punctured: false, contacts: 0, slip: 0.0, load: 0.0, hold: 0.0, law: Law::of(&w.tire), abs_cut: 0.0, broken_axle: false, driven: false, aid: Default::default(), axle_beams });
         }
         let drivetrain = Drivetrain::new(d);
         for (w, on) in wheels.iter_mut().zip(&drivetrain.driven) {
@@ -523,7 +550,7 @@ impl Sim {
             fric: d.nodes.iter().map(|nd| nd.friction).collect(),
             sfric: d.nodes.iter().map(|nd| nd.sliding_friction).collect(),
             collide: d.nodes.iter().map(|nd| nd.collision && nd.static_collision).collect(),
-            beams,
+            beams: beams.into(),
             groups,
             group_broken: vec![false; ng],
             hydros,
@@ -570,6 +597,8 @@ impl Sim {
             },
             tyre_volume0: d.wheels.iter().map(|w| tyre_volume(&x, &w.pressure_tris)).collect(),
             extra_force: vec![],
+            steady: vec![],
+            low: vec![],
             dampers,
             x,
             m,
@@ -649,6 +678,7 @@ impl Sim {
     pub fn frame_begin(&mut self, dt: f64, cfg: &PhysicsCfg) {
         super::water::prepare(self, dt);
         super::bodies::prepare(self, dt);
+        self.steady.clear();
         let speed = self.speed();
         self.drivetrain.frame(&self.controls, speed, cfg, &self.wheels, dt);
         self.steering(dt, cfg, speed);
@@ -670,7 +700,7 @@ impl Sim {
             }
             (v[a] + v[b]).dot(dir) * 0.5
         };
-        let mu = cfg.ground_friction * cfg.grip;
+        let mu = cfg.ground_friction * cfg.grip * self.ground.grip(self.com.x, self.com.z).peak;
         if let Some(cut) = self.aids.step(h, &mut self.wheels, &self.drivetrain.applied, self.steer_now, cfg, m, hub, mu) {
             self.drivetrain.cut = cut;
         }
@@ -706,34 +736,28 @@ impl Sim {
             let want = want.clamp(h.in_limit.min(h.out_limit), h.out_limit.max(h.in_limit));
             let r = if want > *state { h.out_rate } else { h.in_rate } * dt * 2.0;
             *state += (want - *state).clamp(-r, r);
+            // hydros set their beams' rest lengths: the steering wheel at +1 is right lock; BeamNG's hydro factor is
+            // the relative length change
+            if let Some(b) = self.beams.get(h.beam) {
+                self.beams.set_rest(h.beam, b.rest0 * (1.0 + h.factor * *state));
+            }
         }
     }
 
     pub fn step(&mut self, h: f64, cfg: &PhysicsCfg) {
         let n = self.x.len();
-        let g = DVec3::new(0.0, -self.gravity, 0.0);
-        for i in 0..n {
-            self.f[i] = g * self.m[i];
+        // the wind changes slowly beside the metal: weight, wind and steady forces are held for a few steps
+        let fresh = self.steady.len() != n;
+        if fresh || self.steps % HOLD == 0 {
+            self.steady_forces(cfg.aero);
+            self.find_low(h);
         }
-        for (f, e) in self.f.iter_mut().zip(self.extra_force.iter()) {
-            *f += *e;
-        }
-        // hydros set their beams' rest lengths
-        for (hd, state) in &self.hydros {
-            if let Some(b) = self.beams.get_mut(hd.beam) {
-                // the steering wheel at +1 is right lock; BeamNG's hydro factor is the relative length change
-                b.rest = b.rest0 * (1.0 + hd.factor * *state);
-            }
-        }
-        let off = std::env::var("AUTBOT_VEH_OFF").unwrap_or_default();
+        self.f.copy_from_slice(&self.steady);
         self.beams_step();
         super::dampers::step(&mut self.dampers, &self.beams, &self.x, &self.v, &mut self.f, h);
-        if !off.contains("torsion") { self.torsion_step(h); }
-        if !off.contains("slide") { self.slides_step(); }
-        if !off.contains("pressure") { self.pressure_step(); }
-        if cfg.aero > 0.0 {
-            self.aero_step(cfg.aero);
-        }
+        self.torsion_step(h);
+        self.slides_step();
+        self.pressure_step();
         self.aids_step(h, cfg);
         self.wheels_step(h, cfg);
         // contact forces from where things are now (spring-damper ground, Coulomb friction)
@@ -774,84 +798,9 @@ impl Sim {
     }
 
     fn beams_step(&mut self) {
-        let x = &self.x;
-        let v = &self.v;
-        let f = &mut self.f;
-        let mut broke: Vec<u32> = vec![];
-        let mut plastic = 0.0;
-        for (bi, b) in self.beams.iter_mut().enumerate() {
-            if b.broken {
-                continue;
-            }
-            let (ia, ib) = (b.a as usize, b.b as usize);
-            let (l, dir) = len_or(x[ib] - x[ia]);
-            let vr = (v[ib] - v[ia]).dot(dir);
-            let stretch = l - b.rest;
-            let mut dampf = 0.0;
-            let force = match b.kind {
-                BeamKind::Normal | BeamKind::Pressured | BeamKind::Hydro => b.k * stretch + b.c * vr,
-                BeamKind::Anisotropic => {
-                    if stretch > 0.0 { b.k_exp * stretch + b.c_exp * vr } else { b.k * stretch + b.c * vr }
-                }
-                BeamKind::Support => {
-                    if stretch < 0.0 { b.k * stretch + b.c * vr } else { 0.0 }
-                }
-                BeamKind::Bounded => {
-                    // a damper (bump, rebound; slow and fast) with its own spring, and stops at the bounds
-                    let damp = if vr < 0.0 {
-                        if -vr < b.split { b.c } else { b.c * b.split + b.c_fast * (-vr - b.split) / -vr * 1.0 }
-                    } else if vr < b.split {
-                        b.c_reb
-                    } else {
-                        b.c_reb * b.split / vr + b.c_reb_fast * (vr - b.split) / vr
-                    };
-                    let mut fo = b.k * stretch + damp * vr;
-                    dampf = damp * vr;
-                    if l < b.short {
-                        fo += b.lim_k * (l - b.short) + b.lim_c * vr.min(0.0) + b.lim_c_reb * vr.max(0.0) * 0.0;
-                        if vr > 0.0 {
-                            fo += b.lim_c_reb * vr;
-                        }
-                    } else if l > b.long {
-                        fo += b.lim_k * (l - b.long) + if vr > 0.0 { b.lim_c_reb } else { b.lim_c } * vr;
-                    }
-                    fo
-                }
-            };
-            // permanent deformation: the spring part beyond beamDeform moves the rest length
-            let acting = b.kind != BeamKind::Support || stretch < 0.0;
-            if acting && b.kind != BeamKind::Bounded && b.kind != BeamKind::Hydro && b.k > 0.0 {
-                let fs = if b.kind == BeamKind::Anisotropic && stretch > 0.0 { b.k_exp * stretch } else { b.k * stretch };
-                let kk = if b.kind == BeamKind::Anisotropic && stretch > 0.0 { b.k_exp.max(1.0) } else { b.k };
-                if fs.abs() > b.deform {
-                    let shift = (fs.abs() - b.deform) / kk * fs.signum();
-                    b.rest += shift;
-                    // work done bending it: the yield force over the distance it gave
-                    plastic += b.deform * shift.abs();
-                    if b.rest0 > 0.0 && ((b.rest0 - b.rest) / b.rest0 > b.deform_limit || (b.rest - b.rest0) / b.rest0 > b.deform_limit_exp) {
-                        b.broken = true;
-                    }
-                    // perfectly plastic: the yield force stays where it was, so a crumpled zone keeps only the
-                    // elastic energy of its yield force and does not spring back (raising it to the peak force,
-                    // as an earlier version did, stored the crash and bounced the car back at a third of its speed)
-                }
-            }
-            // a shock absorber's damping does not snap it (only its spring and its stops count), or a car that
-            // drops onto its rear wheels after a front crash would shed them
-            if (force - dampf).abs() > b.strength {
-                b.broken = true;
-            }
-            b.force = force as f32;
-            if b.broken {
-                broke.push(bi as u32);
-                continue;
-            }
-            let fv = dir * force;
-            f[ia] += fv;
-            f[ib] -= fv;
-        }
-        self.damage.energy += plastic;
-        for bi in broke {
+        let out = self.beams.step(&self.x, &self.v, &mut self.f);
+        self.damage.energy += out.bent;
+        for bi in out.broke {
             self.on_break(bi as usize);
         }
     }
@@ -863,11 +812,11 @@ impl Sim {
             self.group_broken[g] = true;
             if std::env::var_os("AUTBOT_VEH_DEBUG").is_some() {
                 let b = &self.beams[bi];
-                eprintln!("group {} broken by beam {}-{} {:?} force {} strength {} rest {:.3}/{:.3} len {:.3} t {:.3}", self.groups[g], b.a, b.b, b.kind, b.force, b.strength, b.rest, b.rest0, (self.x[b.b as usize]-self.x[b.a as usize]).length(), self.time);
+                eprintln!("group {} broken by beam {}-{} {:?} force {} strength {} rest {:.3}/{:.3} len {:.3} t {:.3}", self.groups[g], b.a, b.b, b.kind, self.beams.force(bi, &self.x, &self.v), b.strength, b.rest, b.rest0, (self.x[b.b as usize]-self.x[b.a as usize]).length(), self.time);
             }
-            for b in self.beams.iter_mut() {
-                if b.group as usize == g && !b.broken {
-                    b.broken = true;
+            for i in 0..self.beams.len() {
+                if self.beams[i].group as usize == g && !self.beams[i].broken {
+                    self.beams.snap(i);
                     self.damage.broken += 1;
                 }
             }
@@ -1000,7 +949,17 @@ impl Sim {
         }
     }
 
-    fn aero_step(&mut self, scale: f64) {
+    fn steady_forces(&mut self, aero: f64) {
+        let g = DVec3::new(0.0, -self.gravity, 0.0);
+        self.steady.clear();
+        self.steady.extend(self.m.iter().map(|m| g * *m));
+        for (f, e) in self.steady.iter_mut().zip(self.extra_force.iter()) {
+            *f += *e;
+        }
+        self.wind(aero);
+    }
+
+    fn wind(&mut self, scale: f64) {
         let rho = self.air_density * scale;
         if rho <= 0.0 {
             return;
@@ -1024,7 +983,7 @@ impl Sim {
             let lift = -nrm * (0.5 * rho * area * vt.length_squared() * t.lift * 0.0001 * vn.signum());
             let fo = (drag + lift) / 3.0;
             for i in t.n {
-                self.f[i] += fo;
+                self.steady[i] += fo;
             }
         }
     }
@@ -1073,6 +1032,8 @@ impl Sim {
             w.brake = bt;
             // the torque that would stop the hub this step, no more than the brake can give: stable at any
             // brake strength and still holds a parked car on a slope
+            // (loose ground holds the wheel back like a brake)
+            let bt = bt + w.hold * w.def.radius;
             let brake = (-omega * inertia / h * 0.5).clamp(-bt, bt);
             let torque = (w.drive + brake) * w.fwd;
             if torque == 0.0 {
@@ -1111,27 +1072,35 @@ impl Sim {
     }
 
     fn contacts(&mut self, h: f64, cfg: &PhysicsCfg) {
-        let n = self.x.len();
         let mu_g = cfg.ground_friction * cfg.grip;
         for w in self.wheels.iter_mut() {
             w.contacts = 0;
             w.load = 0.0;
             w.slip = 0.0;
+            w.hold = 0.0;
         }
-        let wheel_of = std::mem::take(&mut self.node_wheel);
-        for i in 0..n {
-            if !self.collide[i] {
-                continue;
-            }
+        for k in 0..self.low.len() {
+            let i = self.low[k] as usize;
             let p = self.x[i];
             let (gh, gn) = self.ground.at(p.x, p.z);
-            let nrm = gn.normalize();
-            let depth = (gh - p.y) * nrm.y;
-            if depth > 0.0 {
-                self.contact(i, nrm, depth, h, mu_g, &wheel_of);
+            if gh > p.y {
+                let nrm = gn.normalize();
+                self.contact(i, nrm, (gh - p.y) * nrm.y, h, mu_g);
             }
         }
-        self.node_wheel = wheel_of;
+    }
+
+    /// The nodes that may meet the ground in the next steps: a node only gets there by its own speed, up a
+    /// slope of 56 degrees at most. (One that is missed is caught a few milliseconds later, a little deeper.)
+    fn find_low(&mut self, h: f64) {
+        self.low.clear();
+        let t = HOLD as f64 * h * 1.5;
+        for i in 0..self.x.len() {
+            let p = self.x[i];
+            if self.collide[i] && p.y - self.ground.at(p.x, p.z).0 < 0.12 + t * (self.v[i].y.abs() + 1.5 * self.v[i].x.hypot(self.v[i].z)) {
+                self.low.push(i as u32);
+            }
+        }
     }
 
     /// Contact of node `i` with a surface (normal `nrm`, `depth` into it), as forces: a spring and damper
@@ -1139,7 +1108,7 @@ impl Sim {
     /// rate), and Coulomb friction up to mu times the normal force, static (a stiff damper) below that.
     /// Nodes far inside are pushed out at once so a fast crash cannot tunnel.
     #[inline]
-    fn contact(&mut self, i: usize, nrm: DVec3, depth: f64, h: f64, mu_surface: f64, wheel_of: &[i32]) {
+    fn contact(&mut self, i: usize, nrm: DVec3, depth: f64, h: f64, mu_surface: f64) {
         let m = 1.0 / self.inv_m[i];
         let w0 = 0.35 / h; // contact frequency, rad/s
         let mut v = self.v[i];
@@ -1158,20 +1127,26 @@ impl Sim {
         let ft_ext = self.f[i] - nrm * self.f[i].dot(nrm);
         let vt = v - nrm * vn;
         let vts = vt.length();
-        // rolling grip while the patch holds, falling towards sliding grip as it slides (BeamNG's static to
-        // sliding friction, the Stribeck curve)
-        let mu = mu_surface * if vts < 0.3 { self.fric[i] } else { self.sfric[i] + (self.fric[i] - self.sfric[i]) * (-(vts - 0.3) / 1.5).exp() };
+        // a tyre holds by its own law; metal and plastic slide as BeamNG's nodes do
+        let ground = self.ground.grip(self.x[i].x, self.x[i].z);
+        let w = self.node_wheel[i];
+        let mu = mu_surface
+            * match self.wheels.get(w as usize).filter(|_| w >= 0) {
+                Some(wh) => wh.law.mu(self.fric[i], self.sfric[i], fnorm, vts, ground),
+                None => ground.peak.max(0.4) * if vts < 0.3 { self.fric[i] } else { self.sfric[i] + (self.fric[i] - self.sfric[i]) * (-(vts - 0.3) / 1.5).exp() },
+            };
+        let roll = ground.roll;
         let cap = mu * fnorm;
         // the friction that would stop the sliding this step and cancel the push along the surface
         let want = -vt * (m / h * 0.5) - ft_ext;
         let wl = want.length();
         let ft = if wl <= cap || wl < 1e-12 { want } else { want * (cap / wl) };
         self.f[i] += nrm * fnorm + ft;
-        let w = wheel_of[i];
         if w >= 0 {
             let wh = &mut self.wheels[w as usize];
             wh.contacts += 1;
             wh.load += fnorm;
+            wh.hold += fnorm * roll;
             wh.slip = wh.slip.max(vts);
         }
     }
@@ -1302,5 +1277,49 @@ mod tests {
         // and by the work done: dphi * torque = sum f . dx
         let work: f64 = (0..4).map(|i| f[i].dot(f[i] * e)).sum();
         assert!(((phi1 - phi0) - work).abs() < work * 0.05, "dphi {} vs work {}", phi1 - phi0, work);
+    }
+
+    /// What each part of a step costs, with a real car standing still:
+    /// `AUTBOT_TEST_MOD=mod.zip cargo test --release step_cost_real_mod -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn step_cost_real_mod() {
+        let path = std::env::var("AUTBOT_TEST_MOD").expect("set AUTBOT_TEST_MOD");
+        let mut v = super::super::vfs::Vfs::default();
+        v.mount(std::path::Path::new(&path)).unwrap();
+        let d = super::super::assemble::assemble(&v, &v.models()[0].clone(), &Default::default()).unwrap();
+        let cfg = PhysicsCfg::default();
+        let mut s = Sim::new(&d, DVec3::ZERO, 0.0, &cfg);
+        let low = s.x.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+        s.translate(DVec3::new(0.0, 0.05 - low, 0.0));
+        s.ground = Ground::build(0.0, 0.0, 0.5, 100, &|_, _| 0.0);
+        for _ in 0..30 {
+            s.advance(1.0 / 60.0, &cfg);
+        }
+        let h = 1.0 / 2000.0;
+        println!("{}; {} wheels, {} pressure triangles, {} torsion bars, {} slides, {} aero triangles", s.report(), s.wheels.len(), s.wheels.iter().map(|w| w.def.pressure_tris.len()).sum::<usize>(), s.torsion.len(), s.slides.len(), s.aero.iter().filter(|t| t.drag > 0.0 || t.lift > 0.0).count());
+        let mut time = |name: &str, f: &mut dyn FnMut(&mut Sim)| {
+            let best = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    for _ in 0..200 {
+                        f(&mut s);
+                    }
+                    t.elapsed().as_secs_f64() * 1e6 / 200.0
+                })
+                .fold(f64::MAX, f64::min);
+            println!("{name:10} {best:7.2} us a step, {:.3} ms for a frame at 60", best * RATE / 60.0 / 1000.0);
+        };
+        time("whole", &mut |s| s.step(h, &cfg));
+        time("beams", &mut |s| s.beams_step());
+        time("dampers", &mut |s| super::super::dampers::step(&mut s.dampers, &s.beams, &s.x, &s.v, &mut s.f, h));
+        time("torsion", &mut |s| s.torsion_step(h));
+        time("slides", &mut |s| s.slides_step());
+        time("pressure", &mut |s| s.pressure_step());
+        time("steady", &mut |s| s.steady_forces(1.0));
+        time("aids", &mut |s| s.aids_step(h, &cfg));
+        time("wheels", &mut |s| s.wheels_step(h, &cfg));
+        time("contacts", &mut |s| s.contacts(h, &cfg));
+        time("near", &mut |s| super::super::bodies::touch(s, h));
     }
 }

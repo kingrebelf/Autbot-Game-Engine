@@ -114,8 +114,8 @@ prefers the node transform.
 | `off` | games without cars | | vehicles are not simulated |
 
 Every field can be changed on top of a profile: `damage`, `breaking`, `damage_scale` (multiplies the force it takes
-to dent and to break), `grip`, `abs`, `tcs`, `auto_gearbox`, `steering_assist`, `ground_friction` (asphalt about
-1, dirt 0.7, ice 0.1), `aero` and `rate` (steps per second, 2000 like BeamNG). `describe_vehicle_physics` lists
+to dent and to break), `grip`, `abs`, `tcs`, `auto_gearbox`, `steering_assist`, `ground_friction` (on top of the
+surface's own grip), `aero` and `rate` (steps per second, 2000 like BeamNG). `describe_vehicle_physics` lists
 them all. Console: `carphysics arcade`. The profile is saved with scenes, so a game's start scene carries its choice.
 
 ## How the simulation works
@@ -125,6 +125,10 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
   crumpled instead of springing the car back. Past `beamStrength` it snaps; past `deformLimit` it tears.
   Breaking any beam of a `breakGroup` drops the whole group (a door, a bumper, a wheel), except beams marked
   `breakGroupType: 1` (a snapped halfshaft loses drive but keeps the wheel on).
+- **The beam loop** (`beams.rs`) is laid out for the processor: blocks of four beams, each node's place and speed in one
+  cache line, four beams at a time with AVX2 and FMA where the processor has them (checked when it runs; otherwise one at
+  a time with the same results). A step only finds out which beams passed a limit; those few are dealt with singly.
+  Wind, weight and the list of nodes near the ground are refreshed every 8 steps.
 - **Stability.** An explicit 2000 Hz solver blows up if a node is too light for its beams. Each node has a budget
   of stiffness and damping; when its beams ask for more, only the stiffest are capped until the sum fits
   (`stability.rs`), so suspension springs, anti-roll bars and dampers keep the rates the mod gives them.
@@ -133,8 +137,9 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
   `beamDampFast`, `beamDampRebound...` and `dampCutoffHz` count. Dampers never snap from speed alone; nodes are
   capped at 150 m/s.
 - **Tyres** are rings of nodes held to the hub by beams, with pressure from the wheel's `pressurePSI`; the ground
-  pushes on each node with BeamNG-style static and sliding friction (`frictionCoef`, `slidingFrictionCoef`,
-  `noLoadCoef`, `loadSensitivitySlope`). A tyre bursts when a tyre beam snaps or its volume collapses.
+  pushes on each node, and grip falls from static to sliding with the sliding speed as in BeamNG (`frictionCoef`,
+  `slidingFrictionCoef`, `stribeckVelMult`, `stribeckExponent`, `noLoadCoef`, `loadSensitivitySlope`, `fullLoadCoef`,
+  `treadCoef`; see "Grip by surface"). A tyre bursts when a tyre beam snaps or its volume collapses.
 - **Engine** (`engine.rs`): the torque curve with its modifiers, friction and engine braking, idle control,
   rev limiter (time or rev-drop cut), stalling and starter; a **turbocharger** (spool, lag, wastegate, pressure and
   efficiency curves: 6 % torque per psi times the efficiency, after BeamNG's documentation), a **supercharger** and
@@ -156,13 +161,45 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
   and gravity from the planet, tree trunks (a hard hit fells the tree through the destruction system), and every
   entity with `collider: true` in its real shape (box, cylinder, sphere, a model's collision sidecar).
 
+### Grip by surface
+
+What a wheel stands on (`grip.rs`) comes from the drawn roads (asphalt, concrete, cobbles, gravel, dirt), and off them
+from the biome, the slope, the wood and the snow that lies. The wetness of the last rain changes it: `rain` and
+`wetness` do, in minutes, what they do to the look of the road. The rigid level uses the same numbers.
+
+| Surface | Grip, dry | Grip, wet | Sliding, dry | Holds a rolling wheel back (N per N) |
+| --- | --- | --- | --- | --- |
+| asphalt | 1.00 | 0.72 | 1.00 | 0 |
+| concrete | 0.97 | 0.68 | 0.97 | 0 |
+| cobbles | 0.85 | 0.52 | 0.85 | 0.006 |
+| rock | 0.88 | 0.62 | 0.85 | 0.012 |
+| dirt | 0.70 | 0.48 | 0.76 | 0.02 (wet 0.05) |
+| gravel | 0.62 | 0.60 | 0.72 | 0.012 |
+| grass | 0.58 | 0.36 | 0.55 | 0.035 |
+| sand | 0.55 | 0.60 | 0.66 | 0.10 |
+| dead leaves | 0.50 | 0.32 | 0.48 | 0.03 |
+| mud | 0.45 | 0.34 | 0.45 | 0.09 |
+| snow | 0.30 | 0.26 | 0.33 | 0.04 |
+| ice | 0.12 | 0.07 | 0.09 | 0 |
+
+"Grip" multiplies the tyre's static friction and "sliding" its sliding friction, so on gravel, sand and snow a locked
+wheel digs in and loses little, while on asphalt it stops worse than one on the edge of sliding. A slick
+(`treadCoef: 0`) loses up to 40 % on loose ground and 24 % on a wet road. From 70 km/h standing water starts to lift the
+tyres (aquaplaning). `ground_friction` and `grip` multiply all of it. `vehicle_state.wheels[].surface` names what each
+wheel is on.
+
+Wheels show it (`spray.rs`): smoke from rubber sliding on tarmac, spray on a wet road, dust, sand, snow and mud
+on open ground, more with speed and slip.
+
 ### Things and water
 
 - **Things** (src/coupling.rs, src/vehicle/bodies.rs). What stands or moves near a car is collected once a frame from
   a spatial index; its shapes are then tested against the car's nodes (and points inside its panels, for posts thinner
   than the gaps between nodes) in every solver step. Every push acts on both: a 60 kg crate is thrown, a 3 t boulder
   shoves the car, a 40 t block stops it. Momentum is conserved to rounding, in full and rigid levels alike. Falling
-  trees, lying trunks and logs, and `light` traffic count too. Events: `entity_hit {id, by, speed, energy_j, impulse_ns, position}`.
+  trees, lying trunks and logs, and `light` traffic count too. What gives way under the blow (a fence, a post, a
+  window, a wall; see [DESTRUCTION.md](DESTRUCTION.md)) costs the car the energy it took to break and no more, in
+  the step it breaks; what holds stops the car. Leaning on something is a load, not a blow, and does not wear it down. Events: `entity_hit {id, by, speed, energy_j, impulse_ns, position}`.
 - **Water** (src/vehicle/water.rs). Three compartments (engine bay, cabin, boot) keep air in and leak. A sedan floats
   for about 30 s, goes down by the nose, and lies on the bed. The engine stops when its intake is under water and stays
   stopped until `vehicle_reset` / repair; a 40 cm ford is no problem. `vehicle_state` has
@@ -388,7 +425,7 @@ whole, and a traffic AI gives its cars their routes again.
   can slip through a gap in a mod's collision triangles. There is no self-collision within one car.
 - Two cars resting pressed together cost about 2 ms a frame for their contacts (test profile); the contact
   grid is rebuilt every solver step.
-- Rigid cars use a simple tyre model (slip stiffness and a friction circle, grip 1.1). Their suspension is measured
+- Rigid cars use a simple tyre model (slip stiffness and a friction circle, with the grip of the tyre and the surface). Their suspension is measured
   from the mod as spawned: a live tuning of springs or ride height reaches them only at the full level.
 - `chemEnergy` (fire), `torsionHydros`, `triggers` and `events` of a mod are not simulated; `vehicle_info` lists them
   under `ignored_sections`. The modifier keys `$+`, `$*`, `$<+` and `$>+` are read as add, multiply, prepend and
