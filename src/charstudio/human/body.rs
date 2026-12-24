@@ -192,7 +192,7 @@ fn shape(p: &Pack, r: &Resolved) -> Vec<Vec3> {
             "x_eye_bag" => x = x.abs() * 0.6 + old * 0.5,
             "x_laugh" => x = x.abs() * 0.6 + old * 0.6,
             // (MakeHuman's resting face is stern: the brows ease and the mouth's corners lift a little)
-            "x_brow_angle" => x += 0.35,
+            "x_brow_angle" => x += 0.75,
             "x_mouth_ang" => x += 0.22,
             "x_head_oval" => x += 0.22 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,

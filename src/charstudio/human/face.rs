@@ -24,7 +24,7 @@ const RECIPES: &[(&str, &[(&str, f32, Side)])] = &[
     ("eyes_narrow", &[("eye-left-slit", 0.9, Both), ("eye-right-slit", 0.9, Both)]),
     ("brow_up", &[("eyebrows-left-up", 0.9, Both), ("eyebrows-right-up", 0.9, Both)]),
     ("brow_down", &[("eyebrows-left-down", 1.0, Both), ("eyebrows-right-down", 1.0, Both)]),
-    ("brow_inner_up", &[("eyebrows-left-inner-up", 1.0, Both), ("eyebrows-right-inner-up", 1.0, Both)]),
+    ("brow_inner_up", &[("eyebrows-left-inner-up", 1.6, Both), ("eyebrows-right-inner-up", 1.6, Both)]),
     // a smile reaches the eyes
     ("smile", &[("mouth-corner-puller", 0.85, Both), ("eye-left-slit", 0.22, Both), ("eye-right-slit", 0.22, Both)]),
     ("smile_left", &[("mouth-corner-puller", 0.85, Left), ("eye-left-slit", 0.2, Both)]),

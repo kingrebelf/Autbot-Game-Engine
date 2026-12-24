@@ -90,7 +90,7 @@ fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value 
     let mut v = match &p.mat {
         Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough)}),
         Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3)}),
-        Mat::Cornea => json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 0.025], "metallicFactor": 0.0, "roughnessFactor": 0.03}}),
+        Mat::Cornea => json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 0.0, 0.01], "metallicFactor": 0.0, "roughnessFactor": 0.03}}),
         Mat::Teeth => json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.3)}),
         Mat::Tongue => json!({"name": "tongue", "pbrMetallicRoughness": pbr(0.4)}),
         Mat::Lash => strands("eyelash", 0.6, 0.35),

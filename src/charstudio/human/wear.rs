@@ -422,6 +422,9 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         let round = worn.iter().any(|x| x.name == "hat" && x.tex.starts_with("fedora"));
         let mut rim = [(f32::MIN, f32::MAX); N];
         for q in worn.iter().filter(|x| x.name.starts_with("hat")).flat_map(|x| &x.pos) {
+            if !round && q.z > c.z {
+                continue; // (the peak hangs lower than the cap: hair cut to it would leave the temples bare)
+            }
             // a brim's edge lies furthest out, a cap's lowest
             let (r, k) = (if round { (q.x - c.x).hypot(q.z - c.z) } else { -q.y }, turn(*q));
             if r > rim[k].0 {
@@ -540,15 +543,17 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
         let (l, rr) = (b.bone("eye_l"), b.bone("eye_r"));
         e.weights = e.pos.iter().map(|q| W::one(if q.x > 0.0 { l } else { rr })).collect();
         e.compact();
-        if !clear {
-            // the lids shade the top of the eyeball and its corners
+        {
+            // the lids and lashes shade the top of the eyeball and its corners, and hide most of the sky from the
+            // cornea: without that every eye mirrors it and looks pale
             let rad = 0.0125 * b.marks.head.hh / 0.225;
             e.occl = e
                 .pos
                 .iter()
                 .map(|q| {
                     let d = (*q - b.marks.eyes[if q.x > 0.0 { 0 } else { 1 }]) / rad;
-                    (1.0 - 0.45 * sstep(0.05, 0.6, d.y)) * (1.0 - 0.35 * sstep(0.4, 0.95, d.x.abs()))
+                    let sky = if clear { 0.35 } else { 1.0 };
+                    sky * (1.0 - 0.45 * sstep(0.05, 0.6, d.y)) * (1.0 - 0.35 * sstep(0.4, 0.95, d.x.abs()))
                 })
                 .collect();
         }
