@@ -54,6 +54,7 @@ pub mod sitekit;
 pub mod sites;
 pub mod siting;
 pub mod signs;
+pub mod skyline;
 mod streets;
 pub mod trades;
 pub mod yards;
@@ -411,6 +412,11 @@ impl Library {
             merge(&mut over, &json!({"services": {"parking_per_dwelling": 0}}));
             features.push("car-free");
         }
+        let tall = [("supertall", vec!["supertall", "supertalls", "megacity", "megacities"]), ("high", vec!["skyscraper", "high rise", "high-rise", "highrise", "metropolis", "towering"]), ("low", vec!["low rise", "low-rise", "lowrise"]), ("none", vec!["no skyscrapers", "no towers", "no high rises"])];
+        if let Some((k, _)) = tall.iter().rev().find(|(_, w)| has(w)) {
+            merge(&mut over, &skyline::word(k).unwrap_or_default());
+            features.push(match *k { "supertall" => "supertall skyline", "high" => "high-rise skyline", "low" => "low skyline", _ => "no towers" });
+        }
         let mut pop: Option<u64> = None;
         let words: Vec<&str> = t.split_whitespace().collect();
         for (i, w) in words.iter().enumerate() {
@@ -490,6 +496,12 @@ pub fn profile_from(p: &Value) -> (Profile, Value) {
     // (a year given as a knob wins over a period the words name: "an industrial city" in 2015 is not one of 1890)
     let named_era = p.get("era").is_some_and(|v| v.is_string()) || !info["recognised"]["era"].is_null() && p.get("year").is_none_or(|v| v.is_null());
     epoch::settle(&mut prof, p, named_era);
+    if let Some(o) = p.get("skyline").and_then(|v| v.as_str()).and_then(skyline::word) {
+        if prof.overrides.is_null() {
+            prof.overrides = json!({});
+        }
+        merge(&mut prof.overrides, &o);
+    }
     if let Some(o) = p.get("rules") {
         if prof.overrides.is_null() {
             prof.overrides = json!({});

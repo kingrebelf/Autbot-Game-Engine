@@ -154,6 +154,19 @@ fn main() {
                 std::fs::write(p, serde_json::to_string(&all).unwrap()).unwrap();
             }
         }
+        // lab towers: every tower design at many heights, plots and seeds, near and far: the largest and what goes over its bounds
+        "towers" => {
+            for (i, d) in architect::skyline::DESIGNS.iter().enumerate() {
+                let (mut near, mut far, mut bad) = (0, 0, 0);
+                for seed in 0..12u64 { for (floors, w, dp) in [(3u32, 11.0f32, 10.0f32), (9, 38.0, 34.0), (16, 14.0, 22.0), (30, 24.0, 16.0), (48, 38.0, 34.0), (90, 52.0, 40.0)] { for cat in ["commercial", "residential"] {
+                    let s = kit::KitSpec { form: "skyscraper".into(), category: cat.into(), building: "skyscraper".into(), era: "modern".into(), region: "north_america".into(), w, d: dp, floors, floor_h: 3.9, plinth: 0.5, seed, params: [("design".to_string(), i as f32), ("spire_m".to_string(), 20.0)].into_iter().collect(), ..Default::default() };
+                    let (m, f) = (kit::building(&s), kit::far_tower(&s).unwrap()); let (a, b) = (m.bounds(), f.bounds());
+                    near = near.max(m.triangles()); far = far.max(f.triangles());
+                    if (a.1.y - b.1.y).abs() > 7.0 || a.0.x < -w * 0.5 - 2.6 || a.1.x > w * 0.5 + 2.6 || a.1.z > dp * 0.5 + 2.6 || a.0.z < -dp * 0.5 - 7.0 { bad += 1; if bad < 4 { println!("    seed {seed} floors {floors} {w}x{dp} {cat}: {a:?}, far {:.1} high", b.1.y); } }
+                } } }
+                println!("{:14} {near} triangles, {far} far off, {bad} out of bounds", d.name);
+            }
+        }
         // lab building '{"building":"church_medieval","era":..,"w":12,"d":20,"floors":2, ...KitSpec fields under "spec", "shots":..}' exterior at the origin, front towards -z
         "building" => {
             let g = ground(&json!({"ground": "flat"})); let bt = rs.buildings.get(a["building"].as_str().unwrap()).expect("unknown building for this profile"); let mid = |r: [f32; 2]| (r[0] + r[1]) * 0.5; let area = mid(bt.area_m2); let asp = mid(bt.aspect).max(0.05); let w = a.get("width").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or((area * asp).sqrt()); let d = a.get("depth").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(area / w);

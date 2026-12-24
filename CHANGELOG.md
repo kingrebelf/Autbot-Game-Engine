@@ -4,6 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Skylines with towers of their own
+- Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
+  crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
+  each with its own street floor, top, colours and glass. Neighbours differ, and a tower looks like the years it was built in.
+- How high a city builds follows from its people, region, wealth and year: about 40 storeys for 300,000 people in North
+  America, 80 for 3 million, about half of that in western Europe. The highest stand in the middle and step down outwards.
+  `skyline: "none" | "low" | "medium" | "high" | "supertall"` in `plan_city` and `plan_settlement` sets it, words such as
+  "low rise" or "skyscrapers" in `describe` do too, and `rules: {skyline: {tallest_floors: 60}}` gives the number.
+- Windows of towers are drawn with the depth of their reveals, their mullions, blinds and rooms, and office floors light up
+  together at night, for far fewer triangles than before.
+- Towers more than 2 km away keep their shape, windows and lights. They turned into plain grey and red blocks.
+- Smooth metal walls and roofs no longer show orange rust streaks; corrugated iron still rusts.
+
 ### Big cities run faster
 - Downtown in a city of 300,000 a frame takes 25 ms instead of 48 on the test server (Tesla V100, 1080p), and seen
   from the air 39 instead of 50. The picture is the same.

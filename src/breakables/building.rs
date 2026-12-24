@@ -460,6 +460,10 @@ pub fn part_mesh_name(s: &KitSpec, n: usize) -> String {
 /// The kit mesh of a building with most of its windows blown out: the glass turns into dark openings.
 pub fn blown_windows(m: &mut Mesh) {
     for v in &mut m.vertices {
+        if v.flags & 255 == kit::M_FACADE {
+            // (the wall draws its own windows: dark holes where its occlusion byte is 0)
+            v.flags &= !(255 << 8);
+        }
         if v.flags & 255 == kit::M_GLASS && (v.flags >> 20) & 255 != 255 {
             // the window's number rides in the whole part of its u
             let id = v.uv[0].floor() as u64;

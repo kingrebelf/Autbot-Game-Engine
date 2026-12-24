@@ -306,9 +306,12 @@ pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
             // (glass: its vertex colour is the pane's tint, not a colour it shows. Seen from outside a window is the
             // dim room behind and a faint reflection, dark: counted as a fraction of the tint, or a reflected curtain
             // wall that the shaders shade as a plain lit surface glowed a flat pale blue)
-            let k = if mat == MAT_GLASS || mat == MAT_CAR_GLASS { GLASS_SEEN } else { 1.0 };
+            // (a tower's wall: its colour is that of the solid parts, about a third of it; the rest is glass)
+            let facade = mat == crate::architect::kit::M_FACADE;
+            let tint = if facade { 0.0 } else { tint };
+            let k = if mat == MAT_GLASS || mat == MAT_CAR_GLASS { GLASS_SEEN } else if facade { 0.4 } else { 1.0 };
             for j in 0..3 {
-                acc[j] += area * k * col[j] as f64 / 255.0;
+                acc[j] += area * (k * col[j] as f64 / 255.0 + if facade { 0.03 } else { 0.0 });
             }
             acc[3] += area * tint;
         }
