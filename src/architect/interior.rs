@@ -1,0 +1,1420 @@
+//! Drawing a building's rooms: finishes by era, wealth and use, and the furniture of furniture.rs.
+//!
+//! Each storey is two meshes. The inner one holds everything seen from the rooms: floor finishes, wall linings,
+//! skirtings, door and window casings, curtains, ceilings. The outer one ("shell", seen from afar) holds the
+//! outside wall faces with window frames and glass. Stairs are one mesh each, door leaves and furniture are
+//! entities of shared unit meshes, small wall things and lamps are grouped by room. What a body bumps into is a
+//! few plain boxes buried inside the walls and floors. Every kit entity keeps its recipe in `data.kit.i`.
+//!
+//! Walls are built in a face frame: x along the wall (centred), y up from the storey's floor, z out of the wall
+//! into the space it faces.
+
+use super::draw::Painter;
+use super::floorplan::{BuildingPlan, Door, Item, Level, Room, SLAB_M};
+use super::furniture::*;
+use super::geom::{hash_str, Axis, Obb, Rng};
+use super::kit::*;
+use crate::lights::EntityLight;
+use crate::treegen::Mesh;
+use glam::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::f32::consts::PI;
+
+// ------------------------------------------------------------------ recipes
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Recipe {
+    Furn(FurnSpec),
+    Group(GroupSpec),
+    Rooms(StoreySpec),
+    Shell(ShellSpec),
+    Stair(StairSpec),
+    Leaf(LeafSpec),
+}
+
+/// Several small pieces of one room as one mesh: (piece, [x, y, z] of its foot from the group's centre, yaw).
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GroupSpec {
+    pub size: [f32; 3],
+    pub parts: Vec<(FurnSpec, [f32; 3], f32)>,
+}
+
+/// An opening in a wall face, along the face from its middle.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Hole {
+    pub a: f32,
+    pub b: f32,
+    pub y0: f32,
+    pub y1: f32,
+    /// door | opening | window
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RoomSpec {
+    pub kind: String,
+    pub rect: [f32; 4],
+    pub outdoor: bool,
+    /// Wall depth behind each face (half an inner wall, all of an outer one), faces in the order z0, x1, z1, x0.
+    pub back: [f32; 4],
+    pub holes: [Vec<Hole>; 4],
+    /// Stairwells through the floor and the ceiling.
+    pub floor_voids: Vec<[f32; 4]>,
+    pub ceil_voids: Vec<[f32; 4]>,
+    pub ceiling: bool,
+    pub seed: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StoreySpec {
+    pub era: String,
+    pub region: String,
+    pub tier: String,
+    pub building: String,
+    pub level: u32,
+    /// width, wall height, depth
+    pub size: [f32; 3],
+    pub rooms: Vec<RoomSpec>,
+}
+
+/// The outside faces of a building's walls.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ShellSpec {
+    pub era: String,
+    pub size: [f32; 3],
+    pub thick: f32,
+    /// holes by side (z0, x1, z1, x0) with heights from the ground floor
+    pub holes: [Vec<Hole>; 4],
+}
+
+/// One stair: flights [rect, direction, y0, y1, risers], landings [rect, y], rails [guard?, from, to, height].
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StairSpec {
+    pub era: String,
+    pub tier: String,
+    pub public: bool,
+    pub size: [f32; 3],
+    pub flights: Vec<([f32; 4], [f32; 2], f32, f32, u32)>,
+    pub landings: Vec<([f32; 4], f32)>,
+    pub rails: Vec<(bool, [f32; 3], [f32; 3], f32)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LeafSpec {
+    pub kind: String,
+    pub era: String,
+    pub tier: String,
+    pub size: [f32; 2],
+    pub public: bool,
+    pub seed: u64,
+}
+
+impl Recipe {
+    fn key(&self) -> String {
+        key_of("i", self)
+    }
+
+    /// The mesh in the unit box of its entity.
+    pub fn unit(&self) -> Mesh {
+        match self {
+            Recipe::Furn(f) => furniture_unit(f),
+            Recipe::Group(g) => {
+                let mut k = Kb::default();
+                for (f, at, yaw) in &g.parts {
+                    let mut o = Kb::default();
+                    o.m = furniture(f);
+                    k.place(&o, Vec3::from(*at), *yaw);
+                }
+                unitize(k.m, Vec3::from(g.size), 0.0)
+            }
+            Recipe::Rooms(s) => unitize(centred(rooms_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
+            Recipe::Shell(s) => unitize(centred(shell_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
+            Recipe::Stair(s) => unitize(centred(stair_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
+            Recipe::Leaf(s) => unitize(leaf_mesh(s), Vec3::new(s.size[0], s.size[1], 0.05), s.size[1] * 0.5),
+        }
+    }
+}
+
+fn centred(mut m: Mesh, size: [f32; 3]) -> Mesh {
+    for v in &mut m.vertices {
+        v.pos[0] -= size[0] * 0.5;
+        v.pos[2] -= size[2] * 0.5;
+    }
+    m
+}
+
+pub fn from_recipe(v: &serde_json::Value) -> Option<Mesh> {
+    serde_json::from_value::<Recipe>(v.clone()).ok().map(|r| r.unit())
+}
+
+// ------------------------------------------------------------------ faces
+
+/// The middle, yaw, along-wall axis and length of a rectangle's sides seen from inside (z0, x1, z1, x0).
+fn sides(r: [f32; 4]) -> [(Vec2, f32, Vec2, f32); 4] {
+    let [x0, z0, x1, z1] = r;
+    let (cx, cz) = ((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+    [
+        (Vec2::new(cx, z0), 0.0, Vec2::X, x1 - x0),
+        (Vec2::new(x1, cz), -PI * 0.5, Vec2::Y, z1 - z0),
+        (Vec2::new(cx, z1), PI, -Vec2::X, x1 - x0),
+        (Vec2::new(x0, cz), PI * 0.5, -Vec2::Y, z1 - z0),
+    ]
+}
+
+/// The same sides looking outwards.
+fn outer_sides(r: [f32; 4]) -> [(Vec2, f32, Vec2, f32); 4] {
+    sides(r).map(|(m, yaw, t, l)| (m, yaw + PI, -t, l))
+}
+
+fn side_axis(i: usize) -> Axis {
+    if i % 2 == 0 { Axis::X } else { Axis::Z }
+}
+
+fn rect_at(r: [f32; 4], i: usize) -> f32 {
+    [r[1], r[2], r[3], r[0]][i]
+}
+
+/// `r` without the parts under `cut`.
+fn minus(r: [f32; 4], cut: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    let mut v = vec![r];
+    for c in cut {
+        let mut n = vec![];
+        for [x0, z0, x1, z1] in v {
+            let (a, b, p, q) = (c[0].max(x0), c[2].min(x1), c[1].max(z0), c[3].min(z1));
+            if b - a < 0.01 || q - p < 0.01 {
+                n.push([x0, z0, x1, z1]);
+                continue;
+            }
+            n.extend([[x0, z0, x1, p], [x0, q, x1, z1], [x0, p, a, q], [b, p, x1, q]].into_iter().filter(|r| r[2] - r[0] > 0.01 && r[3] - r[1] > 0.01));
+        }
+        v = n;
+    }
+    v
+}
+
+/// A band of wall skin from y0 to y1 with the holes left out, at depth z.
+#[allow(clippy::too_many_arguments)]
+fn skin(k: &mut Kb, x0: f32, x1: f32, y0: f32, y1: f32, z: f32, holes: &[Hole], m: &Mat, uv: Vec2) {
+    let mut cuts: Vec<f32> = vec![x0, x1];
+    for h in holes {
+        cuts.extend([h.a, h.b].into_iter().filter(|c| *c > x0 && *c < x1));
+    }
+    cuts.sort_by(f32::total_cmp);
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if b - a < 0.002 {
+            continue;
+        }
+        let mid = (a + b) * 0.5;
+        let mut y = y0;
+        let mut hs: Vec<&Hole> = holes.iter().filter(|h| h.a < mid && mid < h.b).collect();
+        hs.sort_by(|p, q| p.y0.total_cmp(&q.y0));
+        for h in hs {
+            k.rect_n(Vec3::Z * z, Vec3::X, Vec3::Y, a, b, y, h.y0.min(y1), uv, m, [1.0; 2], Vec3::Z);
+            y = y.max(h.y1);
+        }
+        k.rect_n(Vec3::Z * z, Vec3::X, Vec3::Y, a, b, y, y1, uv, m, [1.0; 2], Vec3::Z);
+    }
+}
+
+/// A moulding along the wall, stopping at the holes it would cross.
+#[allow(clippy::too_many_arguments)]
+fn strip(k: &mut Kb, half: f32, y0: f32, y1: f32, out: f32, holes: &[Hole], pad: f32, m: &Mat) {
+    let mut x = -half;
+    let mut hs: Vec<(f32, f32)> = holes.iter().filter(|h| h.y0 < y1 && h.y1 > y0).map(|h| (h.a - pad, h.b + pad)).collect();
+    hs.push((half, half));
+    hs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (a, b) in hs {
+        if a - x > 0.01 {
+            // top, front and ends; the back and foot are never seen
+            k.bx([x, y0, 0.0], [a, y1, out], m);
+        }
+        x = x.max(b);
+    }
+}
+
+// ------------------------------------------------------------------ finishes
+
+#[derive(Clone, Copy, PartialEq)]
+enum Floor {
+    Boards,
+    Tiles(f32, bool),
+    Flags,
+    Plain,
+}
+
+struct Finish {
+    wall: Mat,
+    /// one wall in another colour
+    accent: Option<Mat>,
+    /// height, lining below it, a rail on top
+    dado: Option<(f32, Mat, bool)>,
+    stripes: Option<Mat>,
+    panels: bool,
+    skirt: Option<(f32, Mat)>,
+    trim: Mat,
+    cornice: bool,
+    floor: (Floor, Mat, Mat),
+    ceiling: Mat,
+    beams: bool,
+    /// 0 none, 1 blind, 2 curtains
+    curtains: u8,
+    cloth: Mat,
+}
+
+fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) -> Finish {
+    let mut r = Rng::new(seed ^ 0x51);
+    // what runs through the whole house (trim, floors) is drawn from the building, not the room
+    let mut hr = Rng::new(hash_str(&s.building) ^ (s.size[0] * 1000.0) as u64);
+    let pick = |r: &mut Rng, v: &[[f32; 3]]| v[r.int(0, v.len() as i64 - 1) as usize];
+    let plaster = |c: [f32; 3]| Mat::new(M_PLASTER, c);
+    let wet = matches!(kind, "bathroom" | "shower_room" | "wc" | "accessible_wc" | "washroom" | "squat_wc" | "laundry" | "baths" | "changing");
+    let cook = matches!(kind, "kitchen" | "kitchen_diner" | "cookhouse" | "commercial_kitchen" | "buttery");
+    let work = matches!(kind, "garage" | "warehouse_floor" | "factory_floor" | "plant_room" | "workshop" | "smithy_floor" | "fab_lab" | "greenhouse" | "byre" | "stable" | "granary_floor" | "storage" | "lift");
+    let sacred = matches!(kind, "nave" | "sanctuary" | "cella");
+    let public = matches!(kind, "sales_floor" | "shop" | "lobby" | "concourse" | "classroom" | "ward" | "exam_room" | "waiting" | "open_office" | "office" | "meeting" | "dining_hall" | "hall_open" | "taproom" | "auditorium");
+    let circulation = matches!(kind, "corridor" | "landing" | "entry" | "vestibule" | "stair");
+    let sleep = matches!(kind, "bedroom" | "master_bedroom" | "suite" | "guest_room" | "dormitory" | "chamber" | "solar" | "cubiculum");
+    let live = matches!(kind, "living" | "dining" | "study" | "library_room" | "great_hall" | "hall_living" | "triclinium" | "tablinum" | "meeting");
+    let home = !matches!(s.building.as_str(), b if ["school", "clinic", "office", "market", "hospital", "station", "factory", "warehouse"].iter().any(|k| b.contains(k)));
+    let oak = pick(&mut hr, &[[0.55, 0.38, 0.23], [0.42, 0.27, 0.17], [0.66, 0.5, 0.33], [0.5, 0.36, 0.25]]);
+    let beam = wood([0.3, 0.2, 0.13]);
+    let earth = Mat::new(M_MUD, [0.45, 0.35, 0.25]);
+    let stone = dressed_stone(pick(&mut hr, &[[0.55, 0.52, 0.47], [0.6, 0.55, 0.46], [0.48, 0.48, 0.47]]));
+    let stone2 = dressed_stone([0.38, 0.37, 0.36]);
+    let white = Mat::new(M_PAINT, [0.92, 0.91, 0.88]);
+    let mut f = Finish {
+        wall: plaster([0.9, 0.88, 0.84]),
+        accent: None,
+        dado: None,
+        stripes: None,
+        panels: false,
+        skirt: Some((0.12, white)),
+        trim: white,
+        cornice: false,
+        floor: (Floor::Boards, wood(oak), wood(shade(oak, 0.35))),
+        ceiling: plaster([0.95, 0.95, 0.93]),
+        beams: false,
+        curtains: if sleep || live { 2 } else { 0 },
+        cloth: plain([0.5, 0.45, 0.4], 0.95),
+    };
+    match e {
+        0 => {
+            f.wall = Mat::new(M_MUD, [0.56, 0.45, 0.33]);
+            f.skirt = None;
+            f.trim = beam;
+            f.floor = (Floor::Plain, earth, earth);
+            f.ceiling = Mat::new(M_THATCH, [0.6, 0.5, 0.3]);
+            f.beams = true;
+            f.curtains = 0;
+        }
+        1 => {
+            // painted plaster over a dark socle, tesserae or tile underfoot
+            f.wall = plaster(if tier < 2 { [0.86, 0.8, 0.68] } else { pick(&mut r, &[[0.86, 0.74, 0.5], [0.88, 0.84, 0.74], [0.62, 0.2, 0.14]]) });
+            f.dado = Some((0.9, plaster(if tier < 2 { [0.55, 0.32, 0.22] } else { [0.36, 0.11, 0.09] }), true));
+            f.skirt = None;
+            f.trim = beam;
+            f.floor = if tier < 1 { (Floor::Plain, earth, earth) } else if tier < 3 { (Floor::Tiles(0.3, false), plain([0.62, 0.36, 0.25], 0.8), plain([0.45, 0.4, 0.34], 0.95)) } else { (Floor::Tiles(0.4, true), dressed_stone([0.86, 0.84, 0.78]), dressed_stone([0.2, 0.2, 0.22])) };
+            f.beams = true;
+            f.curtains = 0;
+        }
+        2 => {
+            f.wall = if sacred || tier >= 3 { Mat::new(M_STONE, [0.72, 0.68, 0.6]) } else { plaster(pick(&mut r, &[[0.86, 0.8, 0.68], [0.82, 0.76, 0.64]])) };
+            f.skirt = None;
+            f.trim = beam;
+            f.floor = if level > 0 { (Floor::Boards, wood([0.42, 0.3, 0.2]), wood([0.14, 0.1, 0.07])) } else if tier < 2 && !sacred { (Floor::Plain, earth, earth) } else { (Floor::Flags, stone, stone2) };
+            f.ceiling = wood([0.36, 0.26, 0.17]);
+            f.beams = true;
+            f.panels = tier >= 3 && live;
+            f.curtains = 0;
+        }
+        3 | 4 => {
+            let paper = pick(&mut r, &[[0.46, 0.55, 0.46], [0.62, 0.42, 0.36], [0.45, 0.5, 0.6], [0.76, 0.68, 0.5], [0.55, 0.3, 0.3]]);
+            let trim = if tier >= 3 { white } else { [Mat::new(M_PAINT, [0.3, 0.2, 0.13]), white, Mat::new(M_PAINT, [0.55, 0.52, 0.42])][hr.int(0, 2) as usize] };
+            f.trim = trim;
+            f.skirt = Some((0.2, trim));
+            f.wall = plaster(if e == 4 && home && (sleep || live || circulation) { paper } else { [0.87, 0.83, 0.74] });
+            f.cornice = tier >= 2 && home && !work;
+            f.panels = tier >= 3 && live;
+            f.beams = e == 3 && tier < 3;
+            if e == 4 && home && tier >= 1 && (sleep || live) {
+                f.stripes = Some(plaster(shade(paper, 1.18)));
+            }
+            if e == 4 && (circulation || public) {
+                f.dado = Some((1.0, Mat::new(M_PAINT, shade([0.32, 0.38, 0.32], 0.9)), true));
+            }
+            if e == 4 && circulation && home && tier >= 2 && level == 0 {
+                f.floor = (Floor::Tiles(0.2, true), plain([0.85, 0.82, 0.74], 0.35), plain([0.12, 0.12, 0.13], 0.35));
+            } else if cook || wet {
+                f.floor = (Floor::Tiles(0.23, false), plain([0.52, 0.26, 0.18], 0.7), plain([0.3, 0.22, 0.18], 0.95));
+            }
+        }
+        5 => {
+            f.wall = plaster(pick(&mut r, if home { &[[0.88, 0.87, 0.83], [0.83, 0.85, 0.84], [0.9, 0.86, 0.79], [0.8, 0.83, 0.79]] } else { &[[0.9, 0.9, 0.89], [0.88, 0.89, 0.9]] }));
+            if home && (sleep || live) && r.chance(0.6) {
+                f.accent = Some(plaster(pick(&mut r, &[[0.33, 0.44, 0.47], [0.48, 0.54, 0.44], [0.62, 0.44, 0.36], [0.27, 0.32, 0.42], [0.74, 0.66, 0.54]])));
+            }
+            f.panels = home && tier >= 3 && (live || kind == "entry");
+            f.cornice = home && tier >= 3 && !work && !wet;
+            f.curtains = if home && (sleep || live) { 2 } else if home && (cook || wet) { 1 } else { 0 };
+            if public || !home && !work {
+                let c = pick(&mut hr, &[[0.42, 0.46, 0.5], [0.4, 0.44, 0.4], [0.5, 0.47, 0.43]]);
+                f.floor = match kind {
+                    "office" | "open_office" | "meeting" | "auditorium" => (Floor::Tiles(0.6, true), plain(c, 0.98), plain(shade(c, 0.92), 0.98)),
+                    "taproom" | "dining_hall" => f.floor,
+                    "sales_floor" | "lobby" | "concourse" | "shop" => (Floor::Tiles(0.6, false), plain([0.78, 0.77, 0.74], 0.3), plain([0.6, 0.59, 0.57], 0.6)),
+                    _ => (Floor::Plain, plain([0.62, 0.66, 0.64], 0.42), plain([0.62, 0.66, 0.64], 0.42)),
+                };
+                f.skirt = Some((0.1, plain([0.25, 0.27, 0.29], 0.6)));
+                if matches!(kind, "corridor" | "classroom" | "ward" | "waiting" | "exam_room" | "stair") {
+                    f.dado = Some((1.1, plaster(pick(&mut hr, &[[0.55, 0.68, 0.7], [0.68, 0.72, 0.55], [0.78, 0.66, 0.5]])), true));
+                }
+            } else if sleep && hr.chance(0.6) {
+                let c = pick(&mut r, &[[0.62, 0.58, 0.52], [0.5, 0.52, 0.55], [0.68, 0.62, 0.54]]);
+                f.floor = (Floor::Plain, plain(c, 1.0), plain(c, 1.0));
+            } else if cook {
+                f.floor = (Floor::Tiles(0.45, false), plain([0.7, 0.67, 0.61], 0.4), plain([0.5, 0.48, 0.45], 0.9));
+            }
+        }
+        _ => {
+            f.wall = plain([0.88, 0.89, 0.9], 0.5);
+            f.accent = Some(plain([0.55, 0.63, 0.68], 0.5));
+            f.trim = plain([0.35, 0.38, 0.41], 0.4);
+            f.skirt = Some((0.08, f.trim));
+            f.floor = (Floor::Tiles(1.0, false), plain([0.62, 0.64, 0.66], 0.45), plain([0.25, 0.27, 0.29], 0.7));
+            f.ceiling = plain([0.92, 0.93, 0.94], 0.6);
+            f.curtains = 0;
+        }
+    }
+    if e >= 4 && (wet || kind == "commercial_kitchen") {
+        // glazed tiles, to the shoulder at home and to the lintel in public
+        let c = pick(&mut r, &[[0.9, 0.91, 0.9], [0.72, 0.82, 0.8], [0.76, 0.81, 0.87], [0.88, 0.85, 0.78]]);
+        f.dado = Some((if e == 4 { 1.4 } else { 2.1 }, Mat::new(M_BRICK, c), true));
+        f.skirt = None;
+        f.accent = None;
+        if e >= 5 {
+            f.floor = [(Floor::Tiles(0.3, false), plain([0.42, 0.44, 0.46], 0.4), plain([0.7, 0.7, 0.68], 0.9)), (Floor::Tiles(0.15, true), plain([0.88, 0.88, 0.86], 0.35), plain([0.2, 0.25, 0.3], 0.35)), (Floor::Tiles(0.45, false), plain([0.72, 0.68, 0.6], 0.4), plain([0.5, 0.48, 0.45], 0.9))][r.int(0, 2) as usize];
+        }
+    }
+    if work && e >= 4 {
+        f.wall = if kind == "storage" || kind == "lift" { f.wall } else { Mat::new(M_BRICK, [0.82, 0.81, 0.78]) };
+        f.floor = (Floor::Plain, Mat::new(M_CONCRETE, [0.55, 0.55, 0.53]), Mat::new(M_CONCRETE, [0.55, 0.55, 0.53]));
+        f.skirt = None;
+        f.accent = None;
+        f.dado = None;
+        f.stripes = None;
+        f.cornice = false;
+        f.curtains = 0;
+    } else if work {
+        f.floor = if e >= 3 { (Floor::Flags, stone, stone2) } else { (Floor::Plain, earth, earth) };
+        f.curtains = 0;
+    }
+    if sacred && e >= 1 {
+        f.floor = (Floor::Flags, stone, stone2);
+        f.wall = if e >= 5 { f.wall } else { Mat::new(M_STONE, [0.78, 0.74, 0.66]) };
+        f.dado = None;
+        f.stripes = None;
+        f.accent = None;
+        f.skirt = None;
+    }
+    if kind == "prayer_hall" {
+        f.floor = (Floor::Plain, plain([0.42, 0.1, 0.1], 1.0), plain([0.42, 0.1, 0.1], 1.0));
+    }
+    // cloth that goes with the walls
+    f.cloth = plain(pick(&mut r, if e < 5 { &[[0.45, 0.13, 0.13], [0.16, 0.26, 0.2], [0.6, 0.5, 0.3], [0.2, 0.22, 0.36]] } else { &[[0.78, 0.74, 0.67], [0.5, 0.55, 0.58], [0.66, 0.52, 0.42], [0.42, 0.48, 0.42], [0.85, 0.83, 0.8]] }), 0.95);
+    f
+}
+
+/// The finish of a floor inside a rectangle: its top is at y = 0.
+fn lay_floor(k: &mut Kb, r: [f32; 4], f: &(Floor, Mat, Mat), rng: &mut Rng) {
+    let [x0, z0, x1, z1] = r;
+    let (w, d) = (x1 - x0, z1 - z0);
+    let flat = |k: &mut Kb, a: f32, b: f32, c: f32, e: f32, y: f32, m: &Mat, turn: bool| {
+        // the grain (u) runs along a board; uvs away from the damp foot the wall shaders paint
+        let q = |x: f32, z: f32| if turn { [z, x - 50.0] } else { [x, z - 50.0] };
+        k.quad_uv([Vec3::new(a, y, c), Vec3::new(a, y, e), Vec3::new(b, y, e), Vec3::new(b, y, c)], [q(a, c), q(a, e), q(b, e), q(b, c)], Vec3::Y, m, [1.0; 4]);
+    };
+    let tone = |m: &Mat, t: f32| Mat { col: m.col * t, ..*m };
+    match f.0 {
+        Floor::Plain => flat(k, x0, x1, z0, z1, 0.0, &f.1, false),
+        Floor::Boards => {
+            flat(k, x0, x1, z0, z1, -0.004, &f.2, false);
+            let along_z = d > w;
+            let (len, across) = if along_z { (d, w) } else { (w, d) };
+            // wider and longer boards in big rooms keep the count sane
+            let bw = (0.14f32).max(across * len / 900.0);
+            let n = (across / bw).round().max(1.0) as usize;
+            for i in 0..n {
+                let (a, b) = (across * i as f32 / n as f32 + 0.0015, across * (i + 1) as f32 / n as f32 - 0.0015);
+                let mut s = 0.0;
+                let mut first = rng.range([0.5, 2.6]);
+                while s < len - 0.01 {
+                    let e = (s + first).min(len);
+                    let m = tone(&f.1, rng.range([0.78, 1.14]));
+                    if along_z {
+                        flat(k, x0 + a, x0 + b, z0 + s, z0 + e - 0.002, 0.0, &m, true);
+                    } else {
+                        flat(k, x0 + s, x0 + e - 0.002, z0 + a, z0 + b, 0.0, &m, false);
+                    }
+                    s = e;
+                    first = rng.range([1.8, 3.2]).max(len * 0.12);
+                }
+            }
+        }
+        Floor::Tiles(t, checker) => {
+            flat(k, x0, x1, z0, z1, -0.003, &if checker { tone(&f.2, 0.8) } else { f.2 }, false);
+            let t = t.max((w * d / 900.0).sqrt());
+            let (nx, nz) = ((w / t).round().max(1.0) as usize, (d / t).round().max(1.0) as usize);
+            let g = (t * 0.008).max(0.0015);
+            for i in 0..nx {
+                for j in 0..nz {
+                    let m = if checker && (i + j) % 2 == 1 { &f.2 } else { &f.1 };
+                    let (a, c) = (x0 + w * i as f32 / nx as f32, z0 + d * j as f32 / nz as f32);
+                    flat(k, a + g, a + w / nx as f32 - g, c + g, c + d / nz as f32 - g, 0.0, &tone(m, rng.range([0.94, 1.04])), false);
+                }
+            }
+        }
+        Floor::Flags => {
+            flat(k, x0, x1, z0, z1, -0.006, &f.2, false);
+            // courses of different depth, stones of different length
+            let k0 = ((w * d) / 250.0).sqrt().max(1.0);
+            let mut z = z0;
+            while z < z1 - 0.02 {
+                let dz = (rng.range([0.45, 0.75]) * k0).min(z1 - z);
+                let dz = if z1 - z - dz < 0.25 { z1 - z } else { dz };
+                let mut x = x0;
+                while x < x1 - 0.02 {
+                    let dx = rng.range([0.5, 1.05]) * k0;
+                    let dx = if x1 - x - dx < 0.3 { x1 - x } else { dx };
+                    flat(k, x + 0.006, x + dx - 0.006, z + 0.006, z + dz - 0.006, 0.0, &tone(&f.1, rng.range([0.82, 1.1])), false);
+                    x += dx;
+                }
+                z += dz;
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ rooms
+
+/// Bars of a window by the age: sashes, casements, leaded lights.
+fn window_frame(k: &mut Kb, h: &Hole, z: f32, e: u8) {
+    let (a, b, y0, y1) = (h.a, h.b, h.y0, h.y1);
+    let (w, hh) = (b - a, y1 - y0);
+    let m = match e {
+        0..=2 => wood([0.32, 0.22, 0.14]),
+        3 | 4 => Mat::new(M_PAINT, [0.9, 0.89, 0.85]),
+        5 => Mat::new(M_PAINT, [0.93, 0.93, 0.92]),
+        _ => plain([0.25, 0.27, 0.29], 0.4),
+    };
+    let t = 0.055;
+    let mut bar = |x0: f32, x1: f32, p: f32, q: f32, dz: f32| k.bx([x0, p, z - dz], [x1, q, z + dz], &m);
+    bar(a, b, y0, y0 + t, 0.035);
+    bar(a, b, y1 - t, y1, 0.035);
+    bar(a, a + t, y0 + t, y1 - t, 0.035);
+    bar(b - t, b, y0 + t, y1 - t, 0.035);
+    let lights = match e {
+        0..=2 => (w / 0.4).round(),
+        3 | 4 => (w / 1.0).round(),
+        _ => (w / 1.05).round(),
+    }
+    .max(1.0) as usize;
+    for i in 1..lights {
+        let x = a + w * i as f32 / lights as f32;
+        bar(x - 0.03, x + 0.03, y0 + t, y1 - t, 0.032);
+    }
+    if e == 3 || e == 4 {
+        // two sashes: the meeting rail and thin glazing bars
+        let y = (y0 + y1) * 0.5;
+        bar(a + t, b - t, y - 0.022, y + 0.022, 0.03);
+        for i in 0..lights {
+            let (p, q) = (a + w * i as f32 / lights as f32, a + w * (i + 1) as f32 / lights as f32);
+            let n = if e == 3 { 3 } else { 2 };
+            for j in 1..n {
+                let x = p + (q - p) * j as f32 / n as f32;
+                bar(x - 0.01, x + 0.01, y0 + t, y1 - t, 0.012);
+            }
+            if e == 3 {
+                for y in [y0 + hh * 0.25, y0 + hh * 0.75] {
+                    bar(p + 0.03, q - 0.03, y - 0.01, y + 0.01, 0.012);
+                }
+            }
+        }
+    } else if e == 5 && hh > 1.0 && h.y0 > 0.5 {
+        // a top light
+        bar(a + t, b - t, y1 - hh * 0.28 - 0.025, y1 - hh * 0.28 + 0.025, 0.032);
+    }
+    if e >= 1 {
+        k.bx([a + 0.02, y0 + 0.02, z - 0.003], [b - 0.02, y1 - 0.02, z + 0.003], &clear_glass());
+    }
+}
+
+/// The four sides of an opening from depth z0 back to z1 (z1 < z0), facing into it.
+fn reveal(k: &mut Kb, h: &Hole, z0: f32, z1: f32, foot: bool, m: &Mat) {
+    let (a, b, y0, y1) = (h.a, h.b, h.y0, h.y1);
+    let mut q = |p: [Vec3; 4], n: Vec3| {
+        let uv = p.map(|v| if n.x != 0.0 { [v.z, v.y - 50.0] } else { [v.x, v.z - 50.0] });
+        k.quad_uv(p, uv, n, m, [0.92; 4]);
+    };
+    q([v3(a, y0, z0), v3(a, y0, z1), v3(a, y1, z1), v3(a, y1, z0)], Vec3::X);
+    q([v3(b, y0, z0), v3(b, y0, z1), v3(b, y1, z1), v3(b, y1, z0)], -Vec3::X);
+    q([v3(a, y1, z0), v3(b, y1, z0), v3(b, y1, z1), v3(a, y1, z1)], -Vec3::Y);
+    if foot {
+        q([v3(a, y0, z0), v3(b, y0, z0), v3(b, y0, z1), v3(a, y0, z1)], Vec3::Y);
+    }
+}
+
+fn rooms_mesh(s: &StoreySpec) -> Mesh {
+    let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
+    let mut k = Kb::default();
+    let h = s.size[1];
+    for (ri, room) in s.rooms.iter().enumerate() {
+        let mut f = finish(&room.kind, e, tier, s.level, s, room.seed);
+        let mut rng = Rng::new(room.seed ^ 0xF1);
+        let [x0, z0, x1, z1] = room.rect;
+        if room.outdoor {
+            f.floor = (Floor::Flags, dressed_stone([0.6, 0.57, 0.5]), dressed_stone([0.3, 0.29, 0.26]));
+            f.wall = shell_wall(e);
+            f.dado = None;
+            f.skirt = None;
+            f.accent = None;
+            f.stripes = None;
+            f.panels = false;
+            f.cornice = false;
+            f.curtains = 0;
+        }
+        let voids: Vec<[f32; 4]> = room.floor_voids.clone();
+        for p in minus(room.rect, &voids) {
+            lay_floor(&mut k, p, &f.floor, &mut rng);
+        }
+        // the edge of the floor round a stairwell
+        for v in &voids {
+            for (i, (m, yaw, _, len)) in sides(*v).into_iter().enumerate() {
+                if (rect_at(*v, i) - rect_at(room.rect, i)).abs() < 0.03 {
+                    continue;
+                }
+                let mut o = Kb::default();
+                o.rect_n(Vec3::ZERO, Vec3::X, Vec3::Y, -len * 0.5, len * 0.5, -SLAB_M - 0.02, 0.0, Vec2::new(0.0, -50.0), &f.trim, [0.9; 2], Vec3::Z);
+                k.place(&o, v3(m.x, 0.0, m.y), yaw);
+            }
+        }
+        for (i, (mid, yaw, _, len)) in sides(room.rect).into_iter().enumerate() {
+            let hs = &room.holes[i];
+            let half = len * 0.5;
+            let back = room.back[i];
+            let mut o = Kb::default();
+            let uv = Vec2::new((ri * 7 + i * 3) as f32 * 1.7, if room.outdoor { 0.0 } else { -50.0 });
+            let wall = match f.accent {
+                Some(a) if i == (room.seed % 4) as usize => a,
+                _ => f.wall,
+            };
+            // linings: dado, field
+            let mut low = 0.0;
+            if let Some((dh, m, rail)) = &f.dado {
+                low = dh.min(h);
+                skin(&mut o, -half, half, 0.0, low, 0.0, hs, m, uv);
+                if *rail && low < h - 0.1 {
+                    strip(&mut o, half, low, low + 0.045, 0.022, hs, 0.07, &if m.id == M_BRICK { *m } else { f.trim });
+                }
+            }
+            skin(&mut o, -half, half, low, h, 0.0, hs, &wall, uv);
+            if let Some(m) = &f.stripes {
+                let n = (len / 0.28).round().max(1.0) as usize;
+                for j in 0..n {
+                    let c = -half + len * (j as f32 + 0.5) / n as f32;
+                    skin(&mut o, c - 0.05, c + 0.05, low.max(0.2), h - 0.1, 0.0015, hs, m, uv);
+                }
+            }
+            if f.panels {
+                // raised frames between the skirting and the dado rail
+                let (y0, y1) = (0.32, 0.92);
+                let n = (len / 0.85).round().max(1.0) as usize;
+                let pm = if e == 2 { wood([0.34, 0.23, 0.14]) } else { f.trim };
+                if e == 2 {
+                    skin(&mut o, -half, half, 0.0, y1 + 0.12, 0.004, hs, &pm, uv);
+                }
+                for j in 0..n {
+                    let (a, b) = (-half + len * j as f32 / n as f32 + 0.09, -half + len * (j + 1) as f32 / n as f32 - 0.09);
+                    if hs.iter().any(|q| q.y0 < y1 && q.a - 0.1 < b && a < q.b + 0.1) || b - a < 0.15 {
+                        continue;
+                    }
+                    for (p, q, r, t) in [(a, b, y0, y0 + 0.025), (a, b, y1 - 0.025, y1), (a, a + 0.025, y0 + 0.025, y1 - 0.025), (b - 0.025, b, y0 + 0.025, y1 - 0.025)] {
+                        o.bx([p, r, 0.0], [q, t, 0.018], &pm);
+                    }
+                }
+                strip(&mut o, half, y1 + 0.1, y1 + 0.15, 0.028, hs, 0.07, &pm);
+            }
+            if let Some((sh, m)) = &f.skirt {
+                strip(&mut o, half, 0.0, *sh, 0.016, hs, 0.07, m);
+                if *sh > 0.15 {
+                    strip(&mut o, half, *sh - 0.05, *sh - 0.03, 0.022, hs, 0.07, m);
+                }
+            }
+            if f.cornice && room.ceiling {
+                strip(&mut o, half, h - 0.11, h - 0.06, 0.035, &[], 0.0, &f.ceiling);
+                strip(&mut o, half, h - 0.06, h - 0.005, 0.075, &[], 0.0, &f.ceiling);
+            }
+            // timber posts in framed houses
+            if matches!(e, 2 | 3) && tier < 3 && !room.outdoor && f.wall.id == M_PLASTER && !f.cornice {
+                let n = (len / 1.6).round().max(1.0) as usize;
+                for j in 0..=n {
+                    let x = (-half + len * j as f32 / n as f32).clamp(-half + 0.07, half - 0.07);
+                    if !hs.iter().any(|q| q.a - 0.14 < x && x < q.b + 0.14) {
+                        o.bx([x - 0.07, 0.0, 0.0], [x + 0.07, h - 0.01, 0.025], &wood([0.27, 0.18, 0.11]));
+                    }
+                }
+            }
+            // the top of the wall, seen when the building is open
+            if !room.ceiling || room.outdoor {
+                o.quad_uv([v3(-half - back, h, 0.0), v3(half + back, h, 0.0), v3(half + back, h, -back), v3(-half - back, h, -back)], [[0.0, -50.0], [len, -50.0], [len, -49.8], [0.0, -49.8]], Vec3::Y, &Mat::new(M_PLASTER, [0.42, 0.4, 0.38]), [1.0; 4]);
+            }
+            for hole in hs {
+                let window = hole.kind == "window";
+                let depth = if window { back * 0.5 } else { back };
+                reveal(&mut o, hole, 0.0, -depth - 0.001, window, &if window { wall } else { f.trim });
+                if !window {
+                    // threshold and architrave
+                    let m = if matches!(f.floor.0, Floor::Boards) || e < 3 { wood([0.36, 0.25, 0.16]) } else { dressed_stone([0.5, 0.49, 0.47]) };
+                    o.bx([hole.a, -0.03, -back - 0.001], [hole.b, 0.004, 0.0], &m);
+                }
+                if room.outdoor && window {
+                    window_frame(&mut o, hole, -back + 0.02, e);
+                    continue;
+                }
+                let t = if e >= 3 { 0.07 } else { 0.11 };
+                let (y0, out) = (if window { hole.y0 } else { 0.0 }, 0.02);
+                if e < 6 || !window {
+                    o.bx([hole.a - t, y0, 0.0], [hole.a, hole.y1 + t, out], &f.trim);
+                    o.bx([hole.b, y0, 0.0], [hole.b + t, hole.y1 + t, out], &f.trim);
+                    o.bx([hole.a, hole.y1, 0.0], [hole.b, hole.y1 + t, out], &f.trim);
+                    if matches!(e, 3 | 4) && tier >= 2 {
+                        o.bx([hole.a - t - 0.02, hole.y1 + t, 0.0], [hole.b + t + 0.02, hole.y1 + t + 0.03, 0.045], &f.trim);
+                    }
+                }
+                if !window {
+                    continue;
+                }
+                if hole.y0 > 0.2 {
+                    o.bx([hole.a - t - 0.02, hole.y0 - 0.03, -depth], [hole.b + t + 0.02, hole.y0 + 0.004, 0.06], &f.trim);
+                    if matches!(e, 3..=5) {
+                        o.bx([hole.a - t, hole.y0 - 0.1, 0.0], [hole.b + t, hole.y0 - 0.03, 0.016], &f.trim);
+                    }
+                }
+                let room_for = |a: f32| a.clamp(-half + 0.03, half - 0.03);
+                if f.curtains == 2 && hole.b - hole.a > 0.5 {
+                    // a pair of curtains on a pole, to the floor in the best rooms
+                    let top = (hole.y1 + 0.17).min(h - 0.05);
+                    let bot = if tier >= 2 && hole.b - hole.a > 0.9 { 0.03 } else { (hole.y0 - 0.12).max(0.03) };
+                    let ww = ((hole.b - hole.a) * 0.24).clamp(0.2, 0.5);
+                    let (l, r) = (room_for(hole.a - ww * 0.75), room_for(hole.b + ww * 0.75));
+                    o.drape(l, l + ww, 0.095, top, bot, 0.055, &f.cloth);
+                    o.drape(r - ww, r, 0.095, top, bot, 0.055, &f.cloth);
+                    let metal = if e < 5 { bright([0.8, 0.6, 0.3], 0.3) } else { plain([0.12, 0.12, 0.13], 0.5) };
+                    o.tube(&[v3(l - 0.02, top + 0.015, 0.095), v3(r + 0.02, top + 0.015, 0.095)], 0.013, 6, &metal);
+                } else if f.curtains == 1 && hole.b - hole.a > 0.4 {
+                    // a roller blind a third down
+                    let y = hole.y1 - (hole.y1 - hole.y0) * 0.33;
+                    o.bx([hole.a + 0.01, y, -depth * 0.5 - 0.002], [hole.b - 0.01, hole.y1, -depth * 0.5], &f.cloth);
+                    o.tube(&[v3(hole.a + 0.01, hole.y1 - 0.025, -depth * 0.5), v3(hole.b - 0.01, hole.y1 - 0.025, -depth * 0.5)], 0.022, 7, &f.cloth);
+                }
+            }
+            k.place(&o, v3(mid.x, 0.0, mid.y), yaw);
+        }
+        if room.ceiling && !room.outdoor {
+            let y = h - 0.008;
+            for [a, c, b, d] in minus(room.rect, &room.ceil_voids) {
+                k.quad_uv([v3(a, y, c), v3(b, y, c), v3(b, y, d), v3(a, y, d)], [[a, c - 50.0], [b, c - 50.0], [b, d - 50.0], [a, d - 50.0]], -Vec3::Y, &f.ceiling, [0.92; 4]);
+            }
+            if f.beams && room.ceil_voids.is_empty() && x1 - x0 > 1.2 && z1 - z0 > 1.2 {
+                // joists the short way, a heavy beam across them
+                let m = wood([0.27, 0.18, 0.11]);
+                let along_x = x1 - x0 < z1 - z0;
+                let (len, cx, cz) = (if along_x { z1 - z0 } else { x1 - x0 }, (x0 + x1) * 0.5, (z0 + z1) * 0.5);
+                let n = (len / 0.65f32.max(len / 24.0)).round() as usize;
+                for j in 1..n {
+                    let t = len * j as f32 / n as f32;
+                    if along_x {
+                        k.bx([x0, y - 0.13, z0 + t - 0.045], [x1, y, z0 + t + 0.045], &m);
+                    } else {
+                        k.bx([x0 + t - 0.045, y - 0.13, z0], [x0 + t + 0.045, y, z1], &m);
+                    }
+                }
+                if along_x {
+                    k.bx([cx - 0.11, y - 0.25, z0], [cx + 0.11, y - 0.01, z1], &m);
+                } else {
+                    k.bx([x0, y - 0.25, cz - 0.11], [x1, y - 0.01, cz + 0.11], &m);
+                }
+            }
+        }
+    }
+    k.m
+}
+
+fn shell_wall(e: u8) -> Mat {
+    match e {
+        0 => Mat::new(M_MUD, [0.56, 0.45, 0.33]),
+        1 => Mat::new(M_PLASTER, [0.86, 0.79, 0.66]),
+        2 => Mat::new(M_RUBBLE, [0.6, 0.56, 0.48]),
+        4 => Mat::new(M_BRICK, [0.52, 0.29, 0.22]),
+        _ => Mat::new(M_PLASTER, [0.84, 0.81, 0.74]),
+    }
+}
+
+fn shell_mesh(s: &ShellSpec) -> Mesh {
+    let e = era_index(&s.era);
+    let mut k = Kb::default();
+    let wall = shell_wall(e);
+    // a little behind the building kit's own wall face, which stands in the same place in a town
+    let i = 0.02;
+    let r = [i, i, s.size[0] - i, s.size[2] - i];
+    for (n, (mid, yaw, _, len)) in outer_sides(r).into_iter().enumerate() {
+        let mut o = Kb::default();
+        skin(&mut o, -len * 0.5, len * 0.5, -0.3, s.size[1], 0.0, &s.holes[n], &wall, Vec2::ZERO);
+        for h in &s.holes[n] {
+            let window = h.kind == "window";
+            reveal(&mut o, h, 0.0, -s.thick * if window { 0.5 } else { 0.15 }, false, &wall);
+            if window {
+                window_frame(&mut o, h, -s.thick * 0.5, e);
+                o.bx([h.a - 0.04, h.y0 - 0.05, -s.thick * 0.5], [h.b + 0.04, h.y0, 0.015], &dressed_stone([0.62, 0.6, 0.56]));
+            }
+        }
+        k.place(&o, v3(mid.x, 0.0, mid.y), yaw);
+    }
+    k.m
+}
+
+// ------------------------------------------------------------------ stairs and doors
+
+fn stair_mesh(s: &StairSpec) -> Mesh {
+    let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
+    let mut k = Kb::default();
+    let modern_public = s.public && e >= 5;
+    let tread = if modern_public { dressed_stone([0.62, 0.62, 0.6]) } else if e < 3 { wood([0.4, 0.28, 0.18]) } else { wood([0.5, 0.33, 0.2]) };
+    let paint = if e < 3 { wood([0.32, 0.22, 0.14]) } else if modern_public { Mat::new(M_CONCRETE, [0.6, 0.6, 0.58]) } else { Mat::new(M_PAINT, [0.92, 0.91, 0.88]) };
+    let runner = (!s.public && matches!(e, 3..=5) && tier >= 2).then(|| plain(if e < 5 { [0.42, 0.12, 0.12] } else { [0.45, 0.46, 0.48] }, 1.0));
+    for (r, dir, y0, y1, n) in &s.flights {
+        let n = (*n).max(2);
+        let along_x = dir[0].abs() > 0.5;
+        let (len, w) = if along_x { (r[2] - r[0], r[3] - r[1]) } else { (r[3] - r[1], r[2] - r[0]) };
+        // built going up along +z, centred on x, from the foot
+        let rise = (y1 - y0) / n as f32;
+        let go = len / (n - 1) as f32;
+        let hw = w * 0.5;
+        let ladder = rise > go * 0.95;
+        let mut o = Kb::default();
+        for i in 0..n {
+            let (y, z) = (rise * (i + 1) as f32, go * i as f32);
+            if !ladder {
+                // riser, then the tread over it with its nosing (the last riser meets the landing)
+                o.bx([-hw + 0.03, y - rise, z], [hw - 0.03, y - 0.03, z + 0.018], &paint);
+            }
+            if i + 1 < n {
+                o.bx([-hw + 0.02, y - 0.035, z - 0.025], [hw - 0.02, y, z + go + if ladder { 0.0 } else { 0.018 }], &tread);
+                if let Some(m) = &runner {
+                    let q = hw * 0.66;
+                    o.bx([-q, y - 0.04, z - 0.031], [q, y + 0.006, z + go], m);
+                    o.bx([-q, y - rise, z - 0.007], [q, y - 0.03, z], m);
+                }
+            }
+        }
+        // strings each side and a soffit under the steps
+        let (a, b) = (v3(0.0, rise * 0.35, 0.0), v3(0.0, rise * (n as f32 - 0.65), len));
+        let up = v3(0.0, len, -(b.y - a.y)).normalize();
+        for x in [-hw + 0.02, hw - 0.02] {
+            o.beam(a + Vec3::X * x, b + Vec3::X * x, Vec3::X, rise * 1.1 + 0.16, 0.04, &paint);
+        }
+        if !ladder {
+            o.beam(a - up * 0.13, b - up * 0.13, up, w - 0.06, 0.03, &paint);
+        }
+        let (cx, cz) = ((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
+        let yaw = dir[0].atan2(dir[1]);
+        k.place(&o, v3(cx - dir[0] * len * 0.5, *y0, cz - dir[1] * len * 0.5), yaw);
+    }
+    for (r, y) in &s.landings {
+        let t = if modern_public { 0.16 } else { 0.05 };
+        k.bx([r[0], y - t, r[1]], [r[2], *y, r[3]], &tread);
+        k.bx([r[0] + 0.01, y - 0.2, r[1] + 0.01], [r[2] - 0.01, y - t, r[3] - 0.01], &paint);
+    }
+    // rails: a pole on brackets at the wall; a handrail with newels and balusters on the open side
+    let rail = if modern_public { bright([0.8, 0.81, 0.83], 0.25) } else { wood(if e < 3 { [0.34, 0.24, 0.15] } else { [0.34, 0.19, 0.11] }) };
+    let metal = if e >= 5 { bright([0.8, 0.81, 0.83], 0.25) } else { bright([0.78, 0.6, 0.32], 0.35) };
+    let glass = e >= 5 && (tier >= 3 || s.public);
+    for (guard, a, b, h) in &s.rails {
+        let (a, b) = (Vec3::from(*a), Vec3::from(*b));
+        let d = v3(b.x - a.x, 0.0, b.z - a.z);
+        let len = d.length();
+        if len < 0.05 {
+            continue;
+        }
+        let side = v3(d.z, 0.0, -d.x) / len;
+        if !guard {
+            // away from the wall it runs along: towards the middle of the stair
+            let c = v3(s.size[0] * 0.5, 0.0, s.size[2] * 0.5);
+            let inw = if (c - a).dot(side) > 0.0 { side } else { -side } * 0.06;
+            k.tube(&[a + inw, b + inw], 0.021, 8, &rail);
+            for t in [0.12, 0.5, 0.88] {
+                let p = a.lerp(b, t);
+                k.tube(&[p - Vec3::Y * 0.05, p + inw - Vec3::Y * 0.05, p + inw], 0.007, 5, &metal);
+            }
+            continue;
+        }
+        let top = if e >= 3 && !modern_public { 0.065 } else { 0.05 };
+        k.beam(a - Vec3::Y * 0.02, b - Vec3::Y * 0.02, side, 0.045, top, &rail);
+        let post = |k: &mut Kb, p: Vec3| {
+            if modern_public || glass {
+                k.bx([p.x - 0.02, p.y - h, p.z - 0.02], [p.x + 0.02, p.y - 0.02, p.z + 0.02], &metal);
+            } else {
+                k.bx([p.x - 0.045, p.y - h - 0.1, p.z - 0.045], [p.x + 0.045, p.y + 0.08, p.z + 0.045], &rail);
+                if e >= 3 {
+                    k.turned(p + Vec3::Y * 0.08, &[(0.045, 0.0), (0.05, 0.012), (0.03, 0.03), (0.045, 0.06), (0.0, 0.1)], 8, [1.0; 2], &rail);
+                }
+            }
+        };
+        post(&mut k, a);
+        post(&mut k, b);
+        if glass {
+            let g = clear_glass();
+            let (p, q) = (a.lerp(b, 0.03), a.lerp(b, 0.97));
+            for sgn in [1.0f32, -1.0] {
+                let o = side * 0.005 * sgn;
+                k.quad_uv([p + o - Vec3::Y * (h - 0.08), q + o - Vec3::Y * (h - 0.08), q + o - Vec3::Y * 0.06, p + o - Vec3::Y * 0.06], [[0.0; 2]; 4], side * sgn, &g, [1.0; 4]);
+            }
+            continue;
+        }
+        let n = (len / if e < 3 { 0.22 } else { 0.115 }).round().max(1.0) as usize;
+        for i in 1..n {
+            let p = a.lerp(b, i as f32 / n as f32);
+            let y = p.y - h;
+            if e >= 5 || e < 3 {
+                k.bx([p.x - 0.011, y, p.z - 0.011], [p.x + 0.011, p.y - 0.03, p.z + 0.011], &if e < 3 { rail } else { paint });
+            } else {
+                k.turned(v3(p.x, y, p.z), &[(0.016, 0.0), (0.016, 0.16), (0.008, 0.19), (0.018, 0.4), (0.008, h - 0.18), (0.015, h - 0.14), (0.015, h - 0.03)], 5, [1.0; 2], &paint);
+            }
+        }
+    }
+    k.m
+}
+
+/// A door leaf centred on x, its foot at y = 0; hinges at -x, handle at +x.
+fn leaf_mesh(s: &LeafSpec) -> Mesh {
+    let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
+    let mut k = Kb::default();
+    let [w, h] = s.size;
+    let (hw, t) = (w * 0.5, 0.02);
+    let iron = plain([0.08, 0.08, 0.085], 0.55);
+    let metal = if e >= 5 { bright([0.82, 0.83, 0.85], 0.22) } else { bright([0.8, 0.6, 0.3], 0.3) };
+    let mut handle = true;
+    if s.kind == "garage" {
+        // sections of an overhead door
+        let m = Mat::new(M_PAINT, [0.88, 0.87, 0.84]);
+        for i in 0..4 {
+            let (y0, y1) = (h * i as f32 / 4.0, h * (i + 1) as f32 / 4.0);
+            k.bx([-hw, y0 + 0.003, -t], [hw, y1 - 0.003, t], &m);
+            for j in 0..4 {
+                let x = -hw + w * j as f32 / 4.0;
+                for z in [-t - 0.008, t] {
+                    k.bx([x + 0.08, y0 + 0.1, z], [x + w / 4.0 - 0.08, y1 - 0.1, z + 0.008], &m);
+                }
+            }
+        }
+        return k.m;
+    }
+    if e < 3 {
+        // ledged planks on strap hinges
+        let n = (w / 0.17).round().max(2.0) as usize;
+        for i in 0..n {
+            let x = -hw + w * i as f32 / n as f32;
+            let c = shade([0.4, 0.28, 0.18], 0.88 + 0.08 * ((i * 7 + 3) % 4) as f32);
+            k.bx([x + 0.002, 0.01, -t], [x + w / n as f32 - 0.002, h - 0.01, t * 0.4], &wood(c));
+        }
+        for y in [h * 0.15, h * 0.8] {
+            k.bx([-hw + 0.03, y, t * 0.4], [hw - 0.03, y + 0.12, t + 0.012], &wood([0.33, 0.23, 0.15]));
+            k.bx([-hw, y + 0.04, -t - 0.006], [hw * 0.6, y + 0.08, -t], &iron);
+        }
+        for z in [-t - 0.05, t + 0.02] {
+            k.tube(&[v3(hw - 0.1, 0.95, z), v3(hw - 0.1, 1.1, z)], 0.01, 5, &iron);
+        }
+        handle = false;
+    } else if e >= 5 && s.public && !matches!(s.kind.as_str(), "bathroom" | "closet" | "service" | "fire_exit") || e >= 6 {
+        // metal frame and glass
+        let m = if e >= 6 { plain([0.82, 0.84, 0.86], 0.4) } else { plain([0.2, 0.21, 0.23], 0.45) };
+        let f = 0.09;
+        for (a, b, y0, y1) in [(-hw, hw, 0.0, 0.22), (-hw, hw, h - f, h), (-hw, -hw + f, 0.22, h - f), (hw - f, hw, 0.22, h - f)] {
+            k.bx([a, y0, -t], [b, y1, t], &m);
+        }
+        k.bx([-hw + f, 0.22, -0.004], [hw - f, h - f, 0.004], &clear_glass());
+        for z in [-t - 0.05, t + 0.05] {
+            k.tube(&[v3(hw - 0.045, 0.85, z), v3(hw - 0.045, 1.35, z)], 0.012, 6, &metal);
+        }
+        handle = false;
+    } else if e >= 5 && (tier < 2 || s.public) {
+        // a flush door
+        let m = if s.public { wood([0.62, 0.46, 0.3]) } else { Mat::new(M_PAINT, [0.9, 0.89, 0.86]) };
+        k.bx([-hw, 0.0, -t], [hw, h, t], &m);
+        if s.public {
+            for z in [-t - 0.002, t] {
+                k.bx([-hw + 0.03, 0.02, z], [hw - 0.03, 0.22, z + 0.002], &metal);
+            }
+        }
+    } else {
+        // framed panels: four in older houses, a few patterns now
+        let c = if e < 5 {
+            if tier >= 3 { [0.9, 0.88, 0.83] } else { [0.34, 0.21, 0.13] }
+        } else if s.kind == "entrance" {
+            [[0.2, 0.3, 0.36], [0.45, 0.14, 0.12], [0.2, 0.3, 0.22], [0.12, 0.13, 0.15]][(s.seed % 4) as usize]
+        } else {
+            [0.92, 0.91, 0.88]
+        };
+        let m = Mat::new(M_PAINT, c);
+        k.bx([-hw, 0.0, -t * 0.5], [hw, h, t * 0.5], &Mat::new(M_PAINT, shade(c, 0.93)));
+        let st = 0.105;
+        let rows: &[f32] = [&[0.2, 0.95, 1.08, 2.0][..], &[0.2, 0.75, 0.86, 1.45, 1.56, 2.0], &[0.2, 0.8, 0.95, 2.0]][(s.seed % 3) as usize];
+        let sc = h / 2.12;
+        for z in [-t, t * 0.5] {
+            let z1 = z + t * 0.5;
+            for (a, b) in [(-hw, -hw + st), (hw - st, hw), (-0.045, 0.045)] {
+                k.bx([a, 0.0, z], [b, h, z1], &m);
+            }
+            let mut y = 0.0;
+            for p in rows.chunks(2) {
+                k.bx([-hw + st, y, z], [hw - st, p[0] * sc, z1], &m);
+                y = p[1] * sc;
+            }
+            k.bx([-hw + st, y, z], [hw - st, h, z1], &m);
+        }
+    }
+    if handle {
+        for sgn in [-1.0f32, 1.0] {
+            let (x, y, z) = (hw - 0.06, 1.0, sgn * t);
+            k.bx([x - 0.02, y - 0.08, z - 0.004], [x + 0.02, y + 0.08, z + 0.004], &metal);
+            if e >= 5 {
+                k.tube(&[v3(x, y + 0.02, z), v3(x, y + 0.02, z + sgn * 0.045), v3(x - 0.11, y + 0.02, z + sgn * 0.045)], 0.009, 6, &metal);
+            } else {
+                k.soft([x - 0.028, y - 0.008, z + sgn * 0.02], [x + 0.028, y + 0.048, z + sgn * 0.07], 0.026, &metal);
+                k.tube(&[v3(x, y + 0.02, z), v3(x, y + 0.02, z + sgn * 0.03)], 0.01, 5, &metal);
+            }
+        }
+    }
+    k.m
+}
+
+// ------------------------------------------------------------------ flats and hotel rooms
+
+/// A level with the rooms of its flats in building coordinates in place of the blank unit rooms.
+fn flatten(l: &Level) -> Level {
+    let mut out = l.clone();
+    for room in l.rooms.iter().filter(|r| r.unit.is_some()) {
+        let u = room.unit.as_ref().unwrap();
+        let (o, ux, uz) = (Vec2::from(u.origin), Vec2::from(u.ux), Vec2::from(u.uz));
+        let p = |x: f32, z: f32| o + ux * x + uz * z;
+        let rect = |r: [f32; 4]| {
+            let (a, b) = (p(r[0], r[1]), p(r[2], r[3]));
+            let (lo, hi) = (a.min(b), a.max(b));
+            [lo.x, lo.y, hi.x, hi.y]
+        };
+        // a point on a wall line, and the line's axis in the building
+        let line = |axis: Axis, at: f32, c: f32| {
+            let q = match axis {
+                Axis::X => p(c, at),
+                Axis::Z => p(at, c),
+            };
+            let along = if axis == Axis::X { ux } else { uz };
+            if along.x.abs() > 0.5 { (Axis::X, q.y, q.x) } else { (Axis::Z, q.x, q.y) }
+        };
+        let id = |s: &str| if s == "outside" { s.to_string() } else { format!("{}/{s}", room.id) };
+        let Some(ul) = u.plan.levels.first() else { continue };
+        out.rooms.retain(|r| r.id != room.id);
+        out.rooms.extend(ul.rooms.iter().map(|r| Room { id: id(&r.id), rect: rect(r.rect), unit: None, ..r.clone() }));
+        for d in &ul.doors {
+            let (axis, at, centre) = line(d.axis, d.at, d.centre);
+            if d.b == "outside" {
+                // the flat's own front door is the landing's door to it
+                for q in out.doors.iter_mut().filter(|q| q.a == room.id || q.b == room.id) {
+                    if q.axis == axis {
+                        q.centre = centre;
+                        q.width = q.width.min(d.width);
+                    }
+                    for s in [&mut q.a, &mut q.b, &mut q.swing_into] {
+                        if *s == room.id {
+                            *s = id(&d.a);
+                        }
+                    }
+                }
+            } else {
+                out.doors.push(Door { a: id(&d.a), b: id(&d.b), swing_into: id(&d.swing_into), axis, at, centre, ..d.clone() });
+            }
+        }
+        out.windows.retain(|w| w.room != room.id);
+        for w in &ul.windows {
+            let (axis, at, centre) = line(w.axis, w.at, w.centre);
+            out.windows.push(super::floorplan::Window { room: id(&w.room), axis, at, centre, ..w.clone() });
+        }
+        for it in &ul.items {
+            let f = ux * it.facing[0] + uz * it.facing[1];
+            out.items.push(Item { room: id(&it.room), rect: rect(it.rect), facing: f.into(), ..it.clone() });
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ drawing
+
+struct Site<'p> {
+    p: &'p BuildingPlan,
+    o: Obb,
+    floor: f32,
+    wall_h: f32,
+}
+
+impl Site<'_> {
+    fn world(&self, x: f32, y: f32, z: f32) -> Vec3 {
+        let q = self.o.to_world(Vec2::new(x - self.p.width * 0.5, z - self.p.depth * 0.5));
+        Vec3::new(q.x, self.floor + y, q.y)
+    }
+    fn yaw(&self, local: f32) -> [f32; 3] {
+        [(self.o.angle + local).to_degrees(), 0.0, 0.0]
+    }
+    /// A plain box: what bodies bump into, buried in the finishes.
+    fn block(&self, pt: &mut Painter, what: &str, r: [f32; 4], y0: f32, y1: f32) {
+        if r[2] - r[0] < 0.02 || r[3] - r[1] < 0.02 || y1 - y0 < 0.02 {
+            return;
+        }
+        let at = self.world((r[0] + r[2]) * 0.5, (y0 + y1) * 0.5, (r[1] + r[3]) * 0.5);
+        pt.put(what, "cube", at, self.yaw(0.0), Vec3::new(r[2] - r[0], y1 - y0, r[3] - r[1]), [0.7, 0.67, 0.62], 0.0, true, serde_json::Value::Null);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn put(&self, pt: &mut Painter, what: &str, r: Recipe, at: Vec3, yaw: f32, size: Vec3, emissive: f32, collider: bool, extra: serde_json::Value) {
+        let mut data = json!({"kit": {"i": r}});
+        if let (Some(d), Some(x)) = (data.as_object_mut(), extra.as_object()) {
+            d.extend(x.clone());
+        }
+        let name = r.key();
+        pt.put_lit(what, name, move || r.unit(), at, self.yaw(yaw), size, emissive, collider, data);
+    }
+}
+
+pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof: bool) {
+    let s = Site { p, o, floor, wall_h: p.floor_height_m - SLAB_M };
+    let (w, d) = (p.width, p.depth);
+    let t_ext = p.exterior_wall_m.max(0.15);
+    let t_int = p.interior_wall_m.max(0.08);
+    let era = pt.era.clone();
+    let public = p.is_public;
+    let levels: Vec<Level> = p.levels.iter().map(flatten).collect();
+    let mut shell = ShellSpec { era: era.clone(), size: [w, (p.floors.max(1) as f32 * p.floor_height_m).max(0.5), d], thick: t_ext, ..Default::default() };
+    // hearths and lamps light the building; the biggest rooms first
+    let mut lamps_left = 40;
+    for (li, l) in levels.iter().enumerate() {
+        let above = levels.get(li + 1);
+        let covered = roof || above.is_some();
+        let mut rooms = vec![];
+        for r in &l.rooms {
+            let mut q = RoomSpec { kind: r.kind.clone(), rect: r.rect, outdoor: r.outdoor, ceiling: covered && !r.outdoor, seed: hash_str(&r.id) ^ p.seed, ..Default::default() };
+            q.floor_voids = l.voids.iter().copied().filter(|v| overlap(r.rect, *v)).collect();
+            q.ceil_voids = above.map(|a| a.voids.iter().copied().filter(|v| overlap(r.rect, *v)).collect()).unwrap_or_default();
+            for (i, (mid, _, t, len)) in sides(r.rect).into_iter().enumerate() {
+                let at = rect_at(r.rect, i);
+                let edge = [0.0, w, d, 0.0][i];
+                let ext = (at - edge).abs() < p.exterior_wall_m + 0.05;
+                q.back[i] = if ext { t_ext } else { t_int * 0.5 };
+                let near = |axis: Axis, wall_at: f32, c: f32, slack: f32| {
+                    let pt = if axis == Axis::X { Vec2::new(c, at) } else { Vec2::new(at, c) };
+                    let x = (pt - mid).dot(t);
+                    (axis == side_axis(i) && (wall_at - at).abs() < slack && x.abs() < len * 0.5).then_some(x)
+                };
+                let slack = p.exterior_wall_m.max(t_int) + 0.12;
+                let mut hs: Vec<Hole> = vec![];
+                for dd in l.doors.iter().filter(|dd| dd.a == r.id || dd.b == r.id) {
+                    if let Some(x) = near(dd.axis, dd.at, dd.centre, slack) {
+                        hs.push(Hole { a: x - dd.width * 0.5, b: x + dd.width * 0.5, y0: 0.0, y1: dd.height.clamp(1.8, s.wall_h - 0.03), kind: if dd.open { "opening" } else { "door" }.into() });
+                    }
+                }
+                for wd in l.windows.iter().filter(|wd| wd.room == r.id || r.outdoor && wd.faces != "outside") {
+                    if let Some(x) = near(wd.axis, wd.at, wd.centre, slack) {
+                        hs.push(Hole { a: x - wd.width * 0.5, b: x + wd.width * 0.5, y0: wd.sill, y1: wd.head.min(s.wall_h - 0.03), kind: "window".into() });
+                    }
+                }
+                for h in &mut hs {
+                    h.a = r3c(h.a.max(-len * 0.5 + 0.01));
+                    h.b = r3c(h.b.min(len * 0.5 - 0.01));
+                }
+                q.holes[i] = hs;
+            }
+            rooms.push(q);
+        }
+        // outside faces: windows and doors on the building's own walls
+        for (i, (mid, _, t, _)) in outer_sides([0.0, 0.0, w, d]).into_iter().enumerate() {
+            let edge = [0.0, w, d, 0.0][i];
+            let mut add = |axis: Axis, at: f32, c: f32, ww: f32, y0: f32, y1: f32, kind: &str| {
+                if axis == side_axis(i) && (at - edge).abs() < p.exterior_wall_m + 0.12 {
+                    let q = if axis == Axis::X { Vec2::new(c, edge) } else { Vec2::new(edge, c) };
+                    let x = (q - mid).dot(t);
+                    shell.holes[i].push(Hole { a: r3c(x - ww * 0.5), b: r3c(x + ww * 0.5), y0: r3c(l.y + y0), y1: r3c(l.y + y1), kind: kind.into() });
+                }
+            };
+            for wd in l.windows.iter().filter(|x| x.faces == "outside") {
+                add(wd.axis, wd.at, wd.centre, wd.width, wd.sill, wd.head.min(s.wall_h - 0.03), "window");
+            }
+            for dd in l.doors.iter().filter(|x| x.b == "outside" || x.a == "outside") {
+                add(dd.axis, dd.at, dd.centre, dd.width, 0.0, dd.height.clamp(1.8, s.wall_h - 0.03), "door");
+            }
+        }
+        let storey = StoreySpec { era: era.clone(), region: pt.region.clone(), tier: p.tier.clone(), building: p.building.clone(), level: li as u32, size: [w, s.wall_h, d], rooms };
+        walls_and_floors(pt, &s, &storey, l.y, t_int, t_ext);
+        let size = Vec3::from(storey.size);
+        s.put(pt, "room", Recipe::Rooms(storey.clone()), s.world(w * 0.5, l.y + s.wall_h * 0.5, d * 0.5), 0.0, size, 0.0, false, json!({"level": li}));
+        for dd in l.doors.iter().filter(|x| !x.open) {
+            draw_leaf(pt, &s, l, dd, public);
+        }
+        furnish(pt, &s, l, &mut lamps_left);
+        if !l.railings.is_empty() {
+            let rails = StairSpec { era: era.clone(), tier: p.tier.clone(), public, size: [w, p.floor_height_m, d], rails: l.railings.iter().map(|r| (true, [r.from[0], r.from[1] - l.y, r.from[2]], [r.to[0], r.to[1] - l.y, r.to[2]], r.height)).collect(), ..Default::default() };
+            let size = Vec3::from(rails.size);
+            s.put(pt, "railing", Recipe::Stair(rails), s.world(w * 0.5, l.y + size.y * 0.5, d * 0.5), 0.0, size, 0.0, false, json!({}));
+        }
+    }
+    for st in &p.stairs {
+        draw_stair(pt, &s, st, public);
+    }
+    pt.shell = true;
+    let size = Vec3::from(shell.size);
+    s.put(pt, "wall", Recipe::Shell(shell), s.world(w * 0.5, size.y * 0.5, d * 0.5), 0.0, size, 0.0, false, json!({}));
+    if roof {
+        // the roof slab leaves courtyards open to the sky
+        let top = p.floors as f32 * p.floor_height_m;
+        let courts: Vec<[f32; 4]> = levels.iter().flat_map(|l| l.rooms.iter().filter(|r| r.outdoor).map(|r| r.rect)).collect();
+        for r in minus([0.0, 0.0, w, d], &courts) {
+            s.block(pt, "roof", r, top - SLAB_M + 0.01, top - 0.02);
+        }
+    }
+    pt.shell = false;
+}
+
+fn r3c(v: f32) -> f32 {
+    (v * 1000.0).round() / 1000.0
+}
+
+fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[2] - 0.01 && b[0] < a[2] - 0.01 && a[1] < b[3] - 0.01 && b[1] < a[3] - 0.01
+}
+
+/// The boxes bodies collide with: a slab per storey (per room round a stairwell or a court), and one box per run
+/// of wall between doors; walls with windows get a low box and piers.
+fn walls_and_floors(pt: &mut Painter, s: &Site, st: &StoreySpec, y: f32, t_int: f32, t_ext: f32) {
+    let holes: Vec<[f32; 4]> = st.rooms.iter().flat_map(|r| r.floor_voids.iter().copied()).collect();
+    for r in minus([0.05, 0.05, s.p.width - 0.05, s.p.depth - 0.05], &holes) {
+        s.block(pt, "floor", r, y - SLAB_M + 0.02, y - 0.012);
+    }
+    // (axis, wall centre line, thickness, from, to, holes in building coordinates)
+    struct Run {
+        axis: usize,
+        at: f32,
+        t: f32,
+        lo: f32,
+        hi: f32,
+        cut: Vec<(f32, f32, bool)>,
+    }
+    let mut runs: Vec<Run> = vec![];
+    for r in &st.rooms {
+        for (i, (mid, _, t, len)) in sides(r.rect).into_iter().enumerate() {
+            let ext = r.back[i] > t_int * 0.75;
+            let out = [-1.0, 1.0, 1.0, -1.0][i];
+            let at = rect_at(r.rect, i) + out * r.back[i] * if ext { 0.5 } else { 1.0 };
+            let c = if i % 2 == 0 { mid.x } else { mid.y };
+            let sg = if i % 2 == 0 { t.x } else { t.y };
+            let cut = r.holes[i].iter().map(|h| { let (a, b) = (c + h.a * sg, c + h.b * sg); (a.min(b), a.max(b), h.kind == "window") }).collect();
+            runs.push(Run { axis: i % 2, at, t: if ext { t_ext } else { t_int }, lo: c - len * 0.5 - t_int, hi: c + len * 0.5 + t_int, cut });
+        }
+    }
+    runs.sort_by(|a, b| a.axis.cmp(&b.axis).then(((a.at * 25.0).round() as i32).cmp(&((b.at * 25.0).round() as i32))).then(a.lo.total_cmp(&b.lo)));
+    let mut lines: Vec<Run> = vec![];
+    for r in runs {
+        match lines.last_mut() {
+            Some(l) if l.axis == r.axis && (l.at - r.at).abs() < 0.05 && r.lo < l.hi + 0.05 => {
+                l.hi = l.hi.max(r.hi);
+                l.cut.extend(r.cut);
+            }
+            _ => lines.push(r),
+        }
+    }
+    let skin = 0.02;
+    for mut l in lines {
+        l.cut.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let half = (l.t * 0.5 - skin).max(0.012);
+        let mut put = |a: f32, b: f32, y0: f32, y1: f32| {
+            let r = if l.axis == 0 { [a, l.at - half, b, l.at + half] } else { [l.at - half, a, l.at + half, b] };
+            if b - a > 0.08 {
+                s.block(pt, "wall", r, y + y0, y + y1);
+            }
+        };
+        let (lo, hi) = (l.lo, l.hi);
+        let mut x = lo;
+        for part in l.cut.iter().chain(std::iter::once(&(hi, hi, false))) {
+            put(x, part.0 - skin, 0.0, s.wall_h - 0.02);
+            if part.2 {
+                put(part.0.max(x) - skin, part.1 + skin, 0.0, 0.85);
+            }
+            x = x.max(part.1 + skin);
+        }
+    }
+}
+
+fn draw_leaf(pt: &mut Painter, s: &Site, l: &Level, d: &Door, public: bool) {
+    let Some(room) = l.rooms.iter().find(|r| r.id == d.swing_into).or_else(|| l.rooms.iter().find(|r| r.id == d.a || r.id == d.b)) else { return };
+    let outwards = d.swing_into == "outside";
+    let r = room.rect;
+    let (along, lo, hi, face, n) = match d.axis {
+        Axis::X => { let near = (d.at - r[1]).abs() < (d.at - r[3]).abs(); (Vec2::X, r[0], r[2], if near { r[1] } else { r[3] }, Vec2::new(0.0, if near { 1.0 } else { -1.0 })) }
+        Axis::Z => { let near = (d.at - r[0]).abs() < (d.at - r[2]).abs(); (Vec2::Y, r[1], r[3], if near { r[0] } else { r[2] }, Vec2::new(if near { 1.0 } else { -1.0 }, 0.0)) }
+    };
+    let (face, n) = if outwards { ((face - (n.x + n.y) * s.p.exterior_wall_m), -n) } else { (face, n) };
+    let point = |c: f32| if d.axis == Axis::X { Vec2::new(c, face) } else { Vec2::new(face, c) };
+    let h = d.height.clamp(1.8, s.wall_h - 0.03) - 0.02;
+    let garage = d.kind == "garage";
+    let double = d.width > 1.25 && !garage;
+    let w = r3c(if double { d.width * 0.5 - 0.008 } else { d.width - 0.012 });
+    let spec = LeafSpec { kind: d.kind.clone(), era: pt.era.clone(), tier: s.p.tier.clone(), size: [w, r3c(h)], public, seed: if d.kind == "entrance" { s.p.seed % 4 } else { s.p.seed % 3 } };
+    // hinged on the side nearer the corner, so the leaf folds back against that wall
+    let first = if d.centre - lo < hi - d.centre { -1.0 } else { 1.0f32 };
+    let mut r1 = Rng::new(hash_str(&format!("{}{}{}", d.a, d.b, d.centre)) ^ s.p.seed);
+    for side in if double { vec![-1.0, 1.0] } else { vec![first] } {
+        let hinge = point(d.centre + side * (d.width * 0.5 - 0.006)) + n * 0.022;
+        let shut = -along * side;
+        let gap = if side < 0.0 { d.centre - d.width * 0.5 - lo } else { hi - d.centre - d.width * 0.5 };
+        // folded right back when there is a wall to stand against, else somewhere short of square
+        let ajar = matches!(d.kind.as_str(), "bathroom" | "closet" | "fire_exit");
+        let a = if garage { 0.0 } else if ajar { r1.range([0.25, 0.7]) } else if gap < w { 1.5 } else { r1.range([1.15, 1.5]) };
+        let dir = shut * a.cos() + n * a.sin();
+        let c = if garage { point(d.centre) - n * 0.06 } else { hinge + dir * w * 0.5 };
+        let at = s.world(c.x, l.y + 0.012 + h * 0.5, c.y);
+        s.put(pt, "door", Recipe::Leaf(spec.clone()), at, (-dir.y).atan2(dir.x), Vec3::new(w, r3c(h), 0.05), 0.0, garage, json!({"door": d.kind}));
+    }
+}
+
+fn draw_stair(pt: &mut Painter, s: &Site, st: &super::floorplan::Stair, public: bool) {
+    let p = s.p;
+    let [x0, z0, x1, z1] = st.slot;
+    let base = p.levels.iter().find(|l| l.index == st.from_level).map(|l| l.y).unwrap_or(0.0);
+    let loc = |r: [f32; 4]| [r3c(r[0] - x0), r3c(r[1] - z0), r3c(r[2] - x0), r3c(r[3] - z0)];
+    let pt3 = |q: [f32; 3]| [r3c(q[0] - x0), r3c(q[1] - base), r3c(q[2] - z0)];
+    // landings level with a storey are that storey's floor
+    let landings: Vec<_> = st.landings.iter().filter(|l| !p.levels.iter().any(|q| (q.y - l.y).abs() < 0.02)).collect();
+    let spec = StairSpec {
+        era: pt.era.clone(),
+        tier: p.tier.clone(),
+        public,
+        size: [r3c(x1 - x0), p.floor_height_m, r3c(z1 - z0)],
+        flights: st.flights.iter().map(|f| (loc(f.rect), f.dir, r3c(f.y0 - base), r3c(f.y1 - base), f.risers)).collect(),
+        landings: landings.iter().map(|l| (loc(l.rect), r3c(l.y - base))).collect(),
+        rails: st.railings.iter().map(|r| (r.kind == "guard", pt3(r.from), pt3(r.to), r.height)).collect(),
+    };
+    let size = Vec3::from(spec.size);
+    s.put(pt, "stair", Recipe::Stair(spec), s.world((x0 + x1) * 0.5, base + size.y * 0.5, (z0 + z1) * 0.5), 0.0, size, 0.0, false, json!({}));
+    // ramps under the steps, a box in each landing
+    for f in &st.flights {
+        let c = Vec2::new((f.rect[0] + f.rect[2]) * 0.5, (f.rect[1] + f.rect[3]) * 0.5);
+        let d = Vec2::from(f.dir);
+        let run = if d.x.abs() > 0.5 { f.rect[2] - f.rect[0] } else { f.rect[3] - f.rect[1] };
+        let wide = if d.x.abs() > 0.5 { f.rect[3] - f.rect[1] } else { f.rect[2] - f.rect[0] };
+        let (a, b) = (c - d * run * 0.5, c + d * run * 0.5);
+        pt.beam("stair", s.world(a.x, f.y0 - 0.02, a.y), s.world(b.x, f.y1 - st.riser_m - 0.02, b.y), wide - 0.1, 0.06, [0.6, 0.5, 0.4], true);
+    }
+    for l in landings {
+        let r = l.rect;
+        s.block(pt, "stair", [r[0] + 0.02, r[1] + 0.02, r[2] - 0.02, r[3] - 0.02], l.y - 0.19, l.y - 0.02);
+    }
+}
+
+fn furnish(pt: &mut Painter, s: &Site, l: &Level, lamps_left: &mut i32) {
+    let p = s.p;
+    let old = era_index(&pt.era) < 4;
+    for r in &l.rooms {
+        let seed = (hash_str(&r.id) ^ p.seed) % 11;
+        let (c, dim) = (Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5), Vec3::new(r.rect[2] - r.rect[0], s.wall_h, r.rect[3] - r.rect[1]));
+        let mid = l.y + s.wall_h * 0.5;
+        let mut small: Vec<(FurnSpec, [f32; 3], f32)> = vec![];
+        let mut lamps: Vec<(FurnSpec, [f32; 3], f32)> = vec![];
+        let mut fire = false;
+        for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
+            let [x0, z0, x1, z1] = it.rect;
+            let q = Vec2::new((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+            let mounted = it.mount_height > 0.0;
+            let mut facing = Vec2::from(it.facing);
+            let light = it.kind == "light";
+            let on_wall = light && [(q.x - r.rect[0]).abs(), (q.x - r.rect[2]).abs(), (q.y - r.rect[1]).abs(), (q.y - r.rect[3]).abs()].iter().any(|v| *v < 0.15);
+            if light && on_wall {
+                // wall lamps: turned to face off the nearest wall
+                let g = [(q.x - r.rect[0], Vec2::X), (r.rect[2] - q.x, -Vec2::X), (q.y - r.rect[1], Vec2::Y), (r.rect[3] - q.y, -Vec2::Y)];
+                facing = g.into_iter().min_by(|a, b| a.0.abs().total_cmp(&b.0.abs())).unwrap().1;
+            }
+            let sideways = facing.x.abs() > 0.5;
+            let (w, d) = if sideways { (z1 - z0, x1 - x0) } else { (x1 - x0, z1 - z0) };
+            let size = [w, it.height.max(0.02), d].map(|v| (v * 100.0).round().max(2.0) / 100.0);
+            let decor = it.kind == "decor" || mounted;
+            let spec = FurnSpec { item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else { 0 } };
+            let yaw = if facing == Vec2::ZERO { 0.0 } else { facing.x.atan2(facing.y) };
+            let foot = if light && !on_wall { s.wall_h - size[1] - 0.012 } else if light { it.mount_height } else if mounted { it.mount_height - size[1] * 0.5 } else { 0.0 };
+            // hung things keep their back on the wall face
+            let q = if on_wall { q + facing * 0.0 } else { q };
+            let local = [r3c(q.x - c.x), r3c(foot - s.wall_h * 0.5), r3c(q.y - c.y)];
+            if light {
+                lamps.push((spec, local, r3c(yaw)));
+                continue;
+            }
+            if mounted || size[1] < 0.05 && it.kind == "decor" {
+                small.push((spec, local, r3c(yaw)));
+                continue;
+            }
+            // open fires: the flames are their own glowing entity, with a light
+            let at = |y: f32, z: f32| { let v = q + facing * z; s.world(v.x, l.y + y, v.y) };
+            let flame = match it.item.as_str() {
+                "fire_pit" => Some((0.08, 0.0, [size[0] * 0.5, 0.5, size[2] * 0.5])),
+                "forge" => Some((size[1] * 0.8 + 0.06, -0.05, [0.4, 0.25, 0.3])),
+                "hearth" | "cauldron_hearth" => Some((0.14, -size[2] * 0.15, [size[0] * 0.4, 0.42, 0.26])),
+                "stove" | "commercial_line" if old => Some((0.14, -size[2] * 0.15, [size[0] * 0.4, 0.4, 0.26])),
+                _ => None,
+            };
+            let centre = at(size[1] * 0.5, 0.0);
+            s.put(pt, "furniture", Recipe::Furn(spec), centre, yaw, Vec3::from(size), 0.0, true, json!({"item": it.item}));
+            if let Some((y, z, fs)) = flame {
+                fire = true;
+                *lamps_left -= 1;
+                pt.light = Some(EntityLight { color: "#ff9a4a".into(), brightness: 1.4, range: (dim.x.max(dim.z) * 1.2).clamp(4.0, 12.0), flicker: 0.3, offset: [0.0, 0.25, 0.0], ..Default::default() });
+                let fspec = FurnSpec { item: "flames".into(), size: fs.map(|v| (v * 20.0).round() / 20.0), seed: seed % 4, ..Default::default() };
+                let fsz = Vec3::from(fspec.size);
+                s.put(pt, "light", Recipe::Furn(fspec), at(y + fsz.y * 0.5, z), yaw, fsz, 5.0, false, json!({}));
+            }
+        }
+        if !small.is_empty() {
+            let g = GroupSpec { size: dim.to_array().map(r3c), parts: small };
+            s.put(pt, "furniture", Recipe::Group(g), s.world(c.x, mid, c.y), 0.0, dim, 0.0, false, json!({"room": r.id}));
+        }
+        if !lamps.is_empty() {
+            // one light stands for all of a room's lamps, just under the ceiling
+            if *lamps_left > 0 && !(fire && dim.x * dim.z < 25.0) {
+                *lamps_left -= 1;
+                let reach = Vec2::new(dim.x, dim.z).length();
+                pt.light = Some(EntityLight {
+                    color: if old { "#ffb066" } else if era_index(&pt.era) == 4 { "#ffd09a" } else if p.is_public { "#fff1df" } else { "#ffdfb5" }.into(),
+                    brightness: (0.35 + dim.x * dim.z * 0.045).min(4.0) * if old { 0.5 } else { 1.0 },
+                    range: (reach * 0.8).clamp(3.5, 20.0),
+                    offset: [0.0, s.wall_h * 0.5 - 0.8, 0.0],
+                    flicker: if old { 0.15 } else { 0.0 },
+                    shadows: false,
+                    ..Default::default()
+                });
+            }
+            let g = GroupSpec { size: dim.to_array().map(r3c), parts: lamps };
+            s.put(pt, "light", Recipe::Group(g), s.world(c.x, mid, c.y), 0.0, dim, 3.0, false, json!({"room": r.id}));
+        }
+    }
+}

@@ -537,13 +537,13 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
     let arches = e.arches.near(pl.pos, near + 30.0);
     let stacks = e.arches.near_stacks(pl.pos, near + 30.0);
     let blocks = e.arches.near_blocks(pl.pos, near + 30.0);
-    let colliders: Vec<(DVec3, f64)> = {
+    let solids: Vec<crate::solids::Solid> = {
         let c = e.scripts.ctx.borrow();
         c.entities
             .iter()
             .filter(|x| x.collider && !x.tags.iter().any(|t| t == BODY_TAG) && e.body_or_home(&x.body) == fb)
-            .map(|x| (e.entity_body_pos(x, fb), x.scale.iter().cloned().fold(0.0, f32::max) as f64 * 0.5))
-            .filter(|(c, r)| c.distance(pl.pos) < near + r)
+            .filter(|x| e.entity_body_pos(x, fb).distance(pl.pos) < near + Vec3::from(x.scale).abs().element_sum() as f64)
+            .map(|x| e.solid(x, fb))
             .collect()
     };
     let forest = &e.forest;
@@ -554,13 +554,8 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
             return true;
         }
         let qu = q.normalize_or_zero();
-        for (c, r) in &colliders {
-            let d = q - *c;
-            let vv = d.dot(qu);
-            let h = (d - qu * vv).length();
-            if h < r + 0.1 && vv.abs() < r + 0.1 {
-                return true;
-            }
+        if solids.iter().any(|s| s.contains(q, 0.1)) {
+            return true;
         }
         if arches.iter().any(|a| a.push(q, 0.1, 0.1).0.distance_squared(q) > 1e-8) {
             return true;

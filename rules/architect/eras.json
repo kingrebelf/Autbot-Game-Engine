@@ -1874,10 +1874,10 @@
    },
    "wealth_mix": {
     "poor": 0.15,
-    "working": 0.3,
-    "middle": 0.35,
-    "affluent": 0.15,
-    "elite": 0.05
+    "working": 0.32,
+    "middle": 0.4,
+    "affluent": 0.115,
+    "elite": 0.015
    },
    "housing": {
     "poor": {
@@ -1894,12 +1894,12 @@
      "bungalow": 0.3
     },
     "affluent": {
-     "suburban_house": 0.6,
-     "luxury_villa": 0.6
+     "suburban_house": 1,
+     "luxury_villa": 0.25
     },
     "elite": {
-     "luxury_villa": 1,
-     "mansion": 0.5
+     "luxury_villa": 0.6,
+     "mansion": 1
     }
    },
    "civic": [
@@ -2344,7 +2344,7 @@
       "shoulder_m": 1.5,
       "sidewalk_m": 3.0,
       "design_speed_kmh": 25,
-      "max_grade_pct": 8,
+      "max_grade_pct": 12,
       "surface": "permeable",
       "alignment": "town_street",
       "color": [

@@ -132,8 +132,9 @@ fn stairs_meet_the_code() {
 
 fn check_settlement(g: &dyn Ground, p: &Profile, seed: u64, pop: Option<u32>) -> Result<(usize, usize), String> {
     let rs = lib().resolve(p)?;
-    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, district: String::new() });
-    let cache = terrain::HeightCache::new(g, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
+    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, graded: false, district: String::new() });
+    let graded = grade::Graded::new(g, &plan.discs);
+    let cache = terrain::HeightCache::new(&graded, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
     let rep = validate::settlement(&plan, &rs, &cache);
     if !rep.errors.is_empty() {
         return Err(format!("{}: {}", rs.id, rep.errors.iter().take(5).map(|e| e.message.clone()).collect::<Vec<_>>().join("; ")));
@@ -427,7 +428,9 @@ fn interior_stream_budget_is_respected() {
     let far: Vec<(u32, f32)> = vec![(1, 120.0), (2, 400.0)];
     assert!(lod::pick_interiors(&far, &s).is_empty(), "nothing beyond near_m");
     // the merged proxy is one box per building
-    let boxes = vec![(glam::Vec3::new(0.0, 5.0, 0.0), glam::Vec3::new(10.0, 10.0, 8.0), 30.0, [0.5; 3]); 4];
+    let boxes: Vec<_> = (0..4)
+        .map(|i| lod::ProxyBox { centre: glam::Vec3::new(0.0, 5.0, 0.0), size: glam::Vec3::new(10.0, 10.0, 8.0), yaw_deg: 30.0, wall: [0.5; 3], roof: [0.4; 3], pitch_m: i as f32 })
+        .collect();
     let m = lod::proxy_mesh(glam::Vec3::ZERO, &boxes);
     assert!(m.vertices.len() >= 4 * 20 && !m.indices.is_empty());
 }
@@ -504,4 +507,20 @@ fn straight_survey_roads_have_finite_profiles_on_both_axes() {
         assert!(r.points.len() > 75);
         assert!(r.points.iter().all(|p| p[1] == 90.0 && p.iter().all(|v| v.is_finite())));
     }
+}
+
+/// The houses of a town have rooms: their inside can be planned in the footprint the street plan gave them.
+#[test]
+fn the_buildings_of_a_town_have_an_inside() {
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let plan = generate(&Flat { h: 60.0, water: 40.0 }, &rs, &Options { population: Some(2500), seed: 4, max_buildings: 400, ..Default::default() });
+    let (mut n, mut fails) = (0, vec![]);
+    for b in plan.buildings.iter().step_by(4) {
+        n += 1;
+        let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed };
+        if let Err(e) = plan_building(&rs, &inp) {
+            fails.push(e);
+        }
+    }
+    assert!(n > 40 && fails.len() * 10 <= n, "{} of {n} have no rooms: {}", fails.len(), fails.join("; "));
 }
