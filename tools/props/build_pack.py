@@ -88,19 +88,22 @@ class Pack:
         self.item, self.size, self.library, self.path = item, size, os.path.realpath(library), ""
         self.groups, self.materials, self.images, self.pictures = {}, [], [], {}
 
-    def picture(self, js, body, tex, kind):
-        """A texture shrunk and stored again; the same picture is stored once."""
+    def raw(self, js, body, tex):
         img = js["images"][js["textures"][tex]["source"]]
         if "bufferView" in img:
             v = js["bufferViews"][img["bufferView"]]
-            raw = body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]]
-        elif img["uri"].startswith("data:"):
-            raw = base64.b64decode(img["uri"].split(",", 1)[1])
-        else:
-            file = os.path.realpath(os.path.join(os.path.dirname(self.path), urllib.parse.unquote(img["uri"])))
-            if not file.startswith(self.library + os.sep):
-                raise ValueError("a texture lies outside the library")
-            raw = open(file, "rb").read()
+            return body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]]
+        if img["uri"].startswith("data:"):
+            return base64.b64decode(img["uri"].split(",", 1)[1])
+        file = os.path.realpath(os.path.join(os.path.dirname(self.path), urllib.parse.unquote(img["uri"])))
+        if not file.startswith(self.library + os.sep):
+            raise ValueError("a texture lies outside the library")
+        return open(file, "rb").read()
+
+    def picture(self, js, body, tex, kind, metal=None):
+        """A texture shrunk and stored again; the same picture is stored once. `metal`: the texture that says where
+        there is bare metal, which the entry's `metal` darkens (new iron in the library is nearly white)."""
+        raw = self.raw(js, body, tex)
         key = hashlib.sha1(raw).hexdigest() + kind
         if key not in self.pictures:
             im = Image.open(io.BytesIO(raw))
@@ -112,6 +115,10 @@ class Pack:
             if max(hi for _, hi in im.getextrema()[:3]) == 0 and kind == "emissive":
                 self.pictures[key] = None
                 return None
+            dark = self.item.get("metal")
+            if dark and kind == "color" and metal is not None:
+                where = Image.open(io.BytesIO(self.raw(js, body, metal))).convert("RGB").getchannel("B").resize(im.size)
+                im = Image.composite(im.point(lambda x: round(x * dark)), im, where)
             out = io.BytesIO()
             if cut:
                 im.save(out, "PNG")
@@ -136,7 +143,7 @@ class Pack:
         def tex(info, kind):
             if not info or info.get("texCoord", 0) != 0:
                 return None
-            k = self.picture(js, body, info["index"], kind)
+            k = self.picture(js, body, info["index"], kind, p.get("metallicRoughnessTexture", {}).get("index"))
             return None if k is None else {"index": k}
 
         t = tex(p.get("baseColorTexture"), "cut" if mode != "OPAQUE" and not glass else "color")
