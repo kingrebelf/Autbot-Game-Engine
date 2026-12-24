@@ -488,8 +488,21 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
     let street = -hz - 0.6;
     let shop = b.category == "commercial";
     let w = if shop { bh.x } else { (bh.x * 0.35).clamp(1.2, 3.5) };
+    // round the bigger blocks of a city the ground is paved from wall to street, not lawn
+    let paved = !h.old && b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential");
+    if paved {
+        let (x0, x1) = (bc.x - bh.x, bc.x + bh.x);
+        for (x, z) in [([-hx, hx], [street, front - 0.05]), ([-hx, hx], [back + 0.05, hz]), ([-hx, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, hx], [front - 0.05, back + 0.05])] {
+            ys.area("concrete", &lot, x, z, 0.04);
+        }
+        for side in [-1.0f32, 1.0] {
+            if front - street > 4.0 && hx > 9.0 {
+                ys.plants.push(Plant(lot.to_world(Vec2::new(side * (hx - 3.0), street + 1.8)), h.trees[0], 0.45));
+            }
+        }
+    }
     ys.area(if h.old { h.path } else { "stone_paving" }, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
-    if !shop && front - street > 3.0 {
+    if !paved && !shop && front - street > 3.0 {
         for (x0, x1) in [(bc.x - bh.x + 0.3, bc.x - w - 0.5), (bc.x + w + 0.5, bc.x + bh.x - 0.3)] {
             ys.fence("low_hedge", lot.to_world(Vec2::new(x0, front - 0.7)), lot.to_world(Vec2::new(x1, front - 0.7)), b.seed);
             if x1 - x0 > 5.0 && front - street > 4.5 {

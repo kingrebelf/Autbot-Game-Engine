@@ -219,7 +219,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `plan_city` reports `clashes`: anything left standing on a road, kerbs across lanes and doubled roads. `lanes: false`
   leaves the lane network out.
 - Car parks of big buildings have a drive to the street and marked bays, or are left out. Bare ground between the bigger
-  buildings of a town becomes pocket plazas and small parks with paths, benches and trees.
+  buildings of a town becomes pocket plazas and small parks with paths, benches and trees. City blocks of four floors and
+  more stand on paving, not on lawn.
+- The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
+  a warehouse's ran across the windows.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

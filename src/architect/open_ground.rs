@@ -141,7 +141,7 @@ pub(super) fn fill(plan: &mut SettlementPlan, rs: &RuleSet, g: &dyn Ground) {
         }).collect()
     };
     let water = g.water_level() + 0.4;
-    let mut rng = Rng::new(plan.seed ^ 0x90C4_E7);
+    let mut rng = Rng::new(plan.seed ^ 0x0090_C4E7);
     // the biggest rectangles first, none longer than a block's worth
     let (least, most) = ((14.0 / CELL).ceil() as usize, (56.0 / CELL) as usize);
     let mut found: Vec<(usize, [usize; 4])> = vec![];
