@@ -422,11 +422,15 @@ pub fn call(e: &mut Engine, method: &str, params: &Value) -> Result<Value, RpcEr
     tool.validate(params).map_err(RpcError::invalid_params)?;
     let null_obj = json!({});
     let params = if params.is_null() { &null_obj } else { params };
-    let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| match tool.handler {
-        Handler::Core => e.api(tool.core_method(), params),
-        Handler::Run(f) => f(e, params),
-        Handler::Named(f) => f(e, tool.name, params),
-        Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
+    let r = crate::editor::run_tool(e, tool, params, &meta, |e, params| {
+        // a fault in one tool is that call's error, not the end of the engine for everyone else
+        let run = || match tool.handler {
+            Handler::Core => e.api(tool.core_method(), params),
+            Handler::Run(f) => f(e, params),
+            Handler::Named(f) => f(e, tool.name, params),
+            Handler::Deferred(_) => Err(format!("{} cannot be used here because it replies later; call it on its own", tool.name)),
+        };
+        crate::robust::guard_result(tool.name, run)
     });
     if let Ok(v) = &r {
         crate::agent::after_call(e, tool, v);
@@ -448,7 +452,12 @@ pub fn handle(e: &mut Engine, req: ApiRequest) {
                 }
             };
             match tool.validate(&params) {
-                Ok(()) => f(e, &params, reply),
+                Ok(()) => {
+                    let again = reply.clone();
+                    if let Err(m) = crate::robust::guard(tool.name, || f(e, &params, reply)) {
+                        let _ = again.try_send(Err(RpcError::failed(m)));
+                    }
+                }
                 Err(m) => {
                     let _ = reply.send(Err(RpcError::invalid_params(m)));
                 }

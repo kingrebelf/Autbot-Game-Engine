@@ -88,6 +88,9 @@ pub struct Agent {
     /// set when a new plan is wanted (the engine plans a few per frame)
     #[serde(skip)]
     pub want_plan: bool,
+    /// plans in a row that found no way: the pause before the next one grows with them
+    #[serde(skip)]
+    pub fails: u32,
     /// the schedule entry the agent is on
     #[serde(skip)]
     pub sched_i: Option<usize>,
@@ -123,6 +126,7 @@ impl Agent {
             follow_t: 0.0,
             rng: 0x9e37_79b9_7f4a_7c15 ^ (id as u64).wrapping_mul(0x2545_f491_4f6c_dd1d),
             want_plan: false,
+            fails: 0,
             sched_i: None,
         };
         a.start();
@@ -173,6 +177,7 @@ impl Agent {
     pub fn take_route(&mut self, r: Route, from: P2) {
         self.route = r.waypoints;
         self.eta_s = r.time_s / self.pace.max(0.05);
+        self.fails = 0;
         self.next = if self.route.len() > 1 { 1 } else { 0 };
         self.state = State::Moving;
         self.stuck_t = 0.0;
@@ -187,7 +192,8 @@ impl Agent {
         // wanderers and patrols keep going after a pause
         if matches!(self.behaviour, Behaviour::Wander { .. } | Behaviour::Patrol { .. } | Behaviour::Schedule { .. } | Behaviour::Follow { .. }) {
             self.state = State::Waiting;
-            self.wait = 3.0;
+            self.wait = 3.0 * (1 << self.fails.min(5)) as f32;
+            self.fails += 1;
             if let Behaviour::Patrol { points, .. } = &self.behaviour {
                 self.patrol_i = (self.patrol_i + 1) % points.len().max(1);
             }

@@ -1421,7 +1421,9 @@ mod tests {
     fn run(st: &mut GuiState, v: &View, input: egui::RawInput) -> (Vec<Action>, egui::FullOutput) {
         let ctx = egui::Context::default();
         let mut acts = vec![];
-        let out = ctx.run_ui(input, |ui| acts = draw(ui, st, v));
+        let mut out = ctx.run_ui(input, |ui| acts = draw(ui, st, v));
+        // (nothing is drawn here; egui checks in debug builds that texture updates are not lost)
+        out.textures_delta.clear();
         (acts, out)
     }
 

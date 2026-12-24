@@ -74,7 +74,7 @@ lists them):
 
     DRI_PRIME=pci-0000_0a_00_0 MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 ./autbot shot --out a.png
 
-Software Vulkan (lavapipe / llvmpipe) is not enough: the engine needs storage buffers larger than its 128 MB limit.
+Software Vulkan (lavapipe / llvmpipe) starts too (the plant lists shrink to its 128 MB buffer limit), but draws far too slowly to play.
 
 ## What you need (macOS)
 

@@ -12,6 +12,7 @@ use crate::renderer::Glyph;
 use crate::scene::Entity;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap};
 
 // ------------------------------------------------------------------ state
@@ -65,7 +66,8 @@ static MINIMAP_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 #[derive(Default)]
 pub struct NavState {
     /// navigation data per body name
-    pub worlds: HashMap<String, NavWorld>,
+    /// (shared: scripts, planners and the minimap read them on other threads; an edit copies one only if it is in use)
+    pub worlds: HashMap<String, Arc<NavWorld>>,
     pub agents: BTreeMap<u32, Agent>,
     pub minimap: MinimapCfg,
     mini: MiniCache,
@@ -74,9 +76,20 @@ pub struct NavState {
     mini_job: Option<std::sync::mpsc::Receiver<MiniCache>>,
     /// set while the engine renders a still for an agent (no minimap in those)
     pub capturing: bool,
+    /// a person is watching in real time: routes are planned on other threads (stills and `step` plan at once, so
+    /// that they come out the same every time)
+    pub live: bool,
+    plans: Vec<PlanJob>,
     pub frame: u64,
     /// where the player was last frame and when (for their velocity in avoidance)
     prev_player: Option<(P2, f64)>,
+}
+
+/// A route being planned on another thread.
+struct PlanJob {
+    agent: u32,
+    goal: String,
+    rx: std::sync::mpsc::Receiver<Result<Route, String>>,
 }
 
 /// What is saved with a scene.
@@ -105,7 +118,7 @@ fn one() -> f32 {
 
 pub fn save(e: &Engine) -> Value {
     let s = NavSave {
-        worlds: e.nav.worlds.clone(),
+        worlds: e.nav.worlds.iter().map(|(k, w)| (k.clone(), NavWorld::clone(w))).collect(),
         agents: e.nav.agents.values().map(|a| AgentSave { id: a.id, profile: a.profile.clone(), behaviour: a.behaviour.clone(), pace: a.pace, foot_offset: a.foot_offset }).collect(),
         minimap: e.nav.minimap.clone(),
     };
@@ -114,10 +127,15 @@ pub fn save(e: &Engine) -> Value {
 
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     let s: NavSave = serde_json::from_value(v.clone()).map_err(|er| format!("nav: {er}"))?;
-    e.nav.worlds = s.worlds;
-    for w in e.nav.worlds.values_mut() {
-        w.reindex();
-    }
+    e.nav.worlds = s
+        .worlds
+        .into_iter()
+        .map(|(k, mut w)| {
+            w.reindex();
+            (k, Arc::new(w))
+        })
+        .collect();
+    e.nav.plans.clear();
     e.nav.agents.clear();
     for a in s.agents {
         let mut ag = Agent::new(a.id, a.profile, a.behaviour, a.foot_offset);
@@ -135,13 +153,13 @@ fn body_name(e: &Engine) -> String {
     e.cosmos.bodies[e.frame_body].def.name.clone()
 }
 
-fn world(e: &Engine) -> NavWorld {
+fn world(e: &Engine) -> Arc<NavWorld> {
     e.nav.worlds.get(&body_name(e)).cloned().unwrap_or_default()
 }
 
 fn world_mut(e: &mut Engine) -> &mut NavWorld {
     let n = body_name(e);
-    e.nav.worlds.entry(n).or_default()
+    Arc::make_mut(e.nav.worlds.entry(n).or_default())
 }
 
 fn probe(e: &Engine) -> BodyProbe {
@@ -959,6 +977,8 @@ fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>, dt: f32) -> V
 }
 
 const PLANS_PER_FRAME: usize = 3;
+/// Routes being planned on other threads at once.
+const MAX_PLAN_JOBS: usize = 4;
 
 pub fn tick(e: &mut Engine, dt: f32) {
     e.nav.frame += 1;
@@ -969,7 +989,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     // what scripts can read back
     {
         let st: HashMap<u32, String> = e.nav.agents.iter().map(|(id, a)| (*id, serde_json::to_value(&a.state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())).collect();
-        let w = std::sync::Arc::new(world(e));
+        let w = world(e);
         let mut c = e.scripts.ctx.borrow_mut();
         c.nav_status = st;
         c.nav_world = Some(w);
@@ -1022,8 +1042,32 @@ fn tick_agents(e: &mut Engine, dt: f32) {
             }
         }
     }
+    // routes planned on other threads that are ready (dropped if the agent has changed its mind since)
+    let mut plans = std::mem::take(&mut e.nav.plans);
+    plans.retain(|job| {
+        let r = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(_) => Err("the planner stopped".into()),
+        };
+        if let (Some(a), Some(me)) = (agents.get_mut(&job.agent), positions.get(&job.agent))
+            && a.state == State::Planning
+            && !a.want_plan
+        {
+            events.push(match r {
+                Ok(route) => {
+                    a.take_route(route, [me[0], me[2]]);
+                    Event::Departed(a.id, job.goal.clone())
+                }
+                Err(er) => a.fail(er),
+            });
+        }
+        false
+    });
+    e.nav.plans = plans;
     // planning, a few per frame
-    let pending: Vec<u32> = agents.values().filter(|a| a.want_plan && positions.contains_key(&a.id)).map(|a| a.id).take(PLANS_PER_FRAME).collect();
+    let room = if e.nav.live { MAX_PLAN_JOBS.saturating_sub(e.nav.plans.len()) } else { PLANS_PER_FRAME };
+    let pending: Vec<u32> = agents.values().filter(|a| a.want_plan && positions.contains_key(&a.id) && !e.nav.plans.iter().any(|j| j.agent == a.id)).map(|a| a.id).take(room).collect();
     if !pending.is_empty() {
         refresh_obstacles(e);
         let w = world(e);
@@ -1034,7 +1078,18 @@ fn tick_agents(e: &mut Engine, dt: f32) {
             let from = locate(&w, [me[0], me[2]], Some(me[1]));
             let goal = a.goal.clone();
             let Some(goal) = goal else { continue };
-            let r = resolve(e, &w, &target_value(&goal)).and_then(|(to, _)| plan(e, &w, &a.profile, &from, &to, None));
+            let to = resolve(e, &w, &target_value(&goal)).map(|(to, _)| to);
+            if e.nav.live && let Ok(to) = &to {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (g, w, profile, to) = (probe(e), w.clone(), a.profile.clone(), to.clone());
+                rayon::spawn(move || {
+                    let r = crate::robust::guard_result("the route planner", || Planner { ground: &g, world: &w, profile: &profile, cell: None }.plan(&from, &to));
+                    let _ = tx.send(r);
+                });
+                e.nav.plans.push(PlanJob { agent: id, goal: goal.describe(), rx });
+                continue;
+            }
+            let r = to.and_then(|to| plan(e, &w, &a.profile, &from, &to, None));
             match r {
                 Ok(route) => {
                     a.take_route(route, [me[0], me[2]]);
@@ -1092,7 +1147,7 @@ fn tick_agents(e: &mut Engine, dt: f32) {
     {
         let mut c = e.scripts.ctx.borrow_mut();
         for (id, p, yaw) in updates {
-            if let Some(x) = c.entities.iter_mut().find(|x| x.id == id) {
+            if let Some(x) = c.find(id as i64).map(|i| &mut c.entities[i]) {
                 x.position = p;
                 if let Some(y) = yaw {
                     x.rotation[0] = -y;
@@ -1286,7 +1341,7 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     let ctx = e.scripts.ctx.borrow();
     let npcs: Vec<P2> = e.nav.agents.keys().filter_map(|id| ctx.entities.iter().find(|x| x.id == *id)).map(|x| [x.position[0], x.position[2]]).collect();
     let heading = if m.rotate { e.yaw_deg() } else { 0.0 };
-    let view = MiniView { cfg: m, heading, radius: m.radius_m, n: c.n, image_center: c.center, image_heading: c.heading, image_extent: c.extent, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)), npcs: &npcs };
+    let view = MiniView { cfg: m, heading, radius: m.radius_m, n: c.n, image_center: c.center, image_heading: c.heading, image_extent: c.extent, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)).map(|w| &**w), npcs: &npcs };
     draw_minimap(&view, w, h, g);
     Some((c.ver, c.n, c.colors.clone(), minimap_image_view(&view)))
 }

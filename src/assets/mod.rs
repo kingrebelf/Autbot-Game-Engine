@@ -109,8 +109,7 @@ pub fn norm(p: &str) -> String {
 }
 
 pub fn is_network(p: &str) -> bool {
-    let t = p.trim();
-    t.starts_with("\\\\") || t.starts_with("//")
+    crate::robust::is_network_path(p)
 }
 
 /// Check a path to read from. Network paths (UNC shares) are allowed only inside a root the person
@@ -135,14 +134,7 @@ pub fn write_path(path: &str) -> Result<PathBuf, String> {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(p) = path.parent()
-        && !p.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(p).map_err(|e| format!("cannot create {}: {e}", p.display()))?;
-    }
-    let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot replace {}: {e}", path.display()))
+    crate::robust::write_atomic(path, bytes)
 }
 
 /// Resolve `path` or `id` (an index id or a path) to a file path, checking it.
@@ -200,7 +192,14 @@ pub fn roots_tool(store: &Store, p: &Value) -> Result<Value, String> {
             match field {
                 0 => c.embeddings_url = v,
                 1 => c.embeddings_model = v,
-                _ => c.blender = v,
+                _ => {
+                    // (a tool call must not name just any program for the importer to run)
+                    let stem = Path::new(&v).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if !v.is_empty() && (is_network(&v) || !stem.starts_with("blender")) {
+                        return Err("blender must be the path of a Blender executable on this computer".into());
+                    }
+                    c.blender = v
+                }
             }
             changed = true;
         }

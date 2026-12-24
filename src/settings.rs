@@ -1303,9 +1303,7 @@ impl UserConfig {
     /// Write atomically (temp file, then rename) so a crash cannot leave half a file.
     pub fn save(&self, path: &str) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = format!("{path}.tmp");
-        std::fs::write(&tmp, text).map_err(|e| format!("{tmp}: {e}"))?;
-        std::fs::rename(&tmp, path).map_err(|e| format!("{path}: {e}"))
+        crate::robust::write_atomic(std::path::Path::new(path), text)
     }
 }
 
