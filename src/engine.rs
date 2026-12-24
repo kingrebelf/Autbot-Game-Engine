@@ -2476,6 +2476,9 @@ impl Engine {
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
     /// loudly instead of creating an invisible entity.
     pub(crate) fn check_mesh(&mut self, name: &str) -> Result<(), String> {
+        if name.strip_prefix(crate::architect::props::MESH).is_some_and(crate::architect::props::has) {
+            return Ok(());
+        }
         self.mesh_failures.remove(name); // the file may have been written since the last try
         if self.mesh_for(name).is_some() {
             return Ok(());
@@ -4260,7 +4263,10 @@ impl Engine {
             "spawn" => {
                 let mut e: Entity = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
                 e.sanitize();
-                self.check_mesh(&e.mesh)?;
+                let prop = e.mesh.starts_with("prop:");
+                if !prop {
+                    self.check_mesh(&e.mesh)?;
+                }
                 crate::physics::check_material(&e.material)?;
                 if p.get("body").is_none() {
                     e.body = self.frame_body_name();
@@ -4275,8 +4281,11 @@ impl Engine {
                     e.snap_to_ground = true;
                 } else if p.get("position").is_none() {
                     let q = self.site().to_local(self.player.pos + self.player.heading * 6.0);
-                    e.position = [q.x as f32, 0.5, q.z as f32];
+                    e.position = [q.x as f32, if prop { 0.0 } else { 0.5 }, q.z as f32];
                     e.snap_to_ground = true;
+                }
+                if prop {
+                    crate::architect::props::by_hand(&mut e)?;
                 }
                 // (the limit is on the live list: an entity far away goes to the world store)
                 if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES && !crate::world::would_store(self, &e) {

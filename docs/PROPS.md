@@ -18,6 +18,12 @@ Without `assets/props` a town keeps its plain kit benches, lamps and pumps and g
 the same either way, because props are put down while drawing. A scene that was saved with props shows the plain shape
 of a bench or lamp on a machine without the models, and leaves the others out.
 
+## Placing one by hand
+
+`spawn_entity {mesh: "prop:trash_can", position: [12, 0, 30], snap_to_ground: true}` stands a prop up at its real size,
+with what one bumps into. The position is its foot and `scale` multiplies its size. `architect_options` lists the ids
+with kind, years, regions and size under `props`. Turned by 0 degrees it faces north (-z).
+
 ## Making the pack
 
 ```text

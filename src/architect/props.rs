@@ -100,6 +100,15 @@ pub fn folder() -> Option<PathBuf> {
     l.into_iter().find(|d| d.join("index.json").is_file())
 }
 
+impl Prop {
+    /// What one bumps into, from the middle of the prop, `k` times its size.
+    fn solid_boxes(&self, k: Vec3) -> Option<Value> {
+        let cy = self.size.y * 0.5;
+        let l = self.solids.as_ref().filter(|l| !l.is_empty())?;
+        Some(l.iter().map(|b| json!([b[0] * k.x, (b[1] - cy) * k.y, b[2] * k.z, b[3] * k.x, b[4] * k.y, b[5] * k.z])).collect())
+    }
+}
+
 impl Pack {
     fn read(rules: &str, index: &Value, dir: &std::path::Path) -> Pack {
         let v: Value = serde_json::from_str(rules).unwrap_or_default();
@@ -152,6 +161,46 @@ pub fn far_recipe(data: &Value) -> Value {
     json!({"kit": {"p": data["kit"]["p"], "x": data["kit"]["x"], "far": true}})
 }
 
+/// Whether this machine has a model of this name.
+pub fn has(id: &str) -> bool {
+    Pack::get().find(id).is_some()
+}
+
+/// The props of this machine, for `architect_options`.
+pub fn list() -> Value {
+    Pack::get().props.iter().map(|p| json!({"id": p.id, "kind": p.kind, "years": p.years, "regions": p.regions, "size": p.size.to_array()})).collect()
+}
+
+/// Make an entity whose mesh is `prop:<id>` that prop: its position is the prop's foot, its scale multiplies the real size.
+pub fn by_hand(e: &mut crate::scene::Entity) -> Result<(), String> {
+    let id = e.mesh.trim_start_matches("prop:").to_string();
+    let pack = Pack::get();
+    let Some(p) = pack.find(&id) else {
+        return Err(if pack.props.is_empty() {
+            format!("there is no prop '{id}': this machine has no prop models (docs/PROPS.md says how to make them)")
+        } else {
+            format!("there is no prop '{id}'. architect_options lists them under 'props'")
+        });
+    };
+    let k = Vec3::from(e.scale);
+    let up = p.size.y * k.y * 0.5;
+    e.position[1] += up;
+    e.scale = (p.size * k).to_array();
+    e.mesh = format!("{MESH}{id}");
+    if e.name.is_empty() {
+        e.name = p.kind.clone();
+    }
+    if !e.data.is_object() {
+        e.data = json!({});
+    }
+    e.data["feature"] = json!(p.kind);
+    e.data["kit"] = json!({"p": id});
+    if let Some(s) = p.solid_boxes(k) {
+        e.data["solids"] = s;
+    }
+    Ok(())
+}
+
 /// The year a plan is drawn in: its own, or one typical of its era.
 pub(super) fn year_of(year: i32, era: &str) -> i32 {
     match era {
@@ -191,8 +240,8 @@ impl Painter<'_> {
         if let Some(s) = plain {
             data["kit"]["x"] = json!(s);
         }
-        if let Some(l) = x.solids.as_ref().filter(|l| !l.is_empty()) {
-            data["solids"] = l.iter().map(|b| json!([b[0], b[1] - cy, b[2], b[3], b[4], b[5]])).collect();
+        if let Some(s) = x.solid_boxes(Vec3::ONE) {
+            data["solids"] = s;
         }
         if let (Some(l), Some(at)) = (&mut self.light, x.light) {
             l.offset = [at[0], at[1] - cy, at[2]];
@@ -636,6 +685,15 @@ mod tests {
         assert_eq!(p.pick("drum", 1950, "western_europe", 9).unwrap().id, "oil_drum_50s");
         assert_eq!(p.pick("drum", 2020, "western_europe", 9).unwrap().id, "drum_modern");
         assert!(p.pick("street_light", 1955, "north_america", 0).is_none(), "the lamp with an LED head is of our time");
+    }
+
+    #[test]
+    fn solids_grow_with_the_prop() {
+        let p = pack();
+        let x = p.props.iter().find(|x| x.solids.as_ref().is_some_and(|l| !l.is_empty())).unwrap();
+        let (a, b) = (x.solid_boxes(Vec3::ONE).unwrap(), x.solid_boxes(Vec3::splat(2.0)).unwrap());
+        assert_eq!(a[0][1].as_f64().unwrap() * 2.0, b[0][1].as_f64().unwrap());
+        assert!(x.solids.as_ref().unwrap()[0][1] > a[0][1].as_f64().unwrap() as f32, "measured from the middle, not the foot");
     }
 
     #[test]
