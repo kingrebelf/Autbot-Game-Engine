@@ -825,6 +825,7 @@ impl Engine {
             let s = &self.settings;
             crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         }
+        crate::audio::menu_tick(self);
         self.apply_place_weather();
         self.rain_after = self.settings.rain.max(self.rain_after * (-dt / RAIN_AFTER_S).exp());
         self.wetness = Some(match self.wetness {

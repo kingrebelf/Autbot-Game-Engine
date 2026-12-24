@@ -690,6 +690,7 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
         let lb = crate::placement::local_box(e, &x);
         (lb.max.x - lb.min.x) * x.scale[0].abs()
     };
+    let before = entity(e, id).map_or(0.0, |x| door_open(&x));
     let mut c = e.scripts.ctx.borrow_mut();
     let Some(x) = c.entities.iter_mut().find(|x| x.id == id) else { return };
     if !x.data.is_object() {
@@ -716,6 +717,18 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
     let was = x.data["door"].get("collider").and_then(Value::as_bool).unwrap_or(true);
     // an open door no longer blocks the doorway (the player's colliders are round)
     x.collider = was && open < 0.3;
+    drop(c);
+    // it leaves its frame, or falls shut
+    let what = if before <= 0.0 && open > 0.0 {
+        "door_opened"
+    } else if before > 0.0 && open <= 0.0 {
+        "door_closed"
+    } else {
+        return;
+    };
+    let now = e.time;
+    let at = [closed[0], p.y, closed[2]];
+    e.agent.emit(now, what, json!({"id": id, "position": at}));
 }
 
 /// One session's frame. Ok(true): finished.
