@@ -40,6 +40,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   or a road, everybody stayed outside: 159 guests stood before one restaurant and spilled onto the road.
 - Drivers do not overtake a car that has just turned in and is still speeding up, and fall back in time when they do not
   get past. They stayed beside it to the end of the road, and at a dead end neither could turn again.
+- No more cars enter a loop of very short roads than fit into it.
 - Junctions a few metres apart: who has waited longest gets the next free place between them.
 - Traffic lights no longer give turning cars a green of their own where they share the lane with everybody else. The
   cycle was 123 s with 44 s of it nearly empty. In two American test towns the mean speed rose from 10 to 13 km/h and

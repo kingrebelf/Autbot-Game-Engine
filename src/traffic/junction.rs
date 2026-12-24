@@ -67,6 +67,8 @@ fn tail_out(c: &Car) -> bool {
     c.v < 0.5 && c.prev_conn.is_some() && matches!(c.seg, Seg::Lane(_)) && c.s < c.len * 0.5
 }
 
+/// Roads shorter than this, m, hold so few cars that a loop of them fills up at once.
+const SHORT: f32 = 30.0;
 /// How long a car waits at a line before others in slow traffic let it in, s.
 const PATIENCE: f32 = 25.0;
 /// ... and before the others at a roundabout hold back for it, 25 s in each minute, s
@@ -185,9 +187,17 @@ pub fn room_after(sim: &TrafficSim, net: &RoadNetwork, book: &Book, i: usize, co
     let last = sim.occ.get(&Seg::Lane(con.to)).and_then(|l| l.iter().find(|o| o.s >= con.to_s - 1.0 && o.idx != i));
     // (an empty lane empties on; not a dead end, where cars turn round and wait to come back)
     let on = if to.successors.iter().all(|k| net.connector(*k).is_some_and(|k| k.movement == Movement::UTurn)) { 0.0 } else { 50.0 };
-    let back = last.map_or(to.length + on, |o| o.s - sim.cars[o.idx].len * 0.5);
+    // (nor a few metres of road that lead round straight back to this junction: the cars let in there wait for each other)
+    let short = |l: &Lane| l.length < SHORT;
+    let round = short(to)
+        && to.successors.iter().filter_map(|k| net.connector(*k)).filter(|k| k.movement != Movement::UTurn).any(|k| net.lane(k.to).is_some_and(|l| short(l) && l.successors.iter().any(|q| q.junction == con.id.junction)));
+    let on = if round { 0.0 } else { on };
+    let back = last.map_or(0.0, |o| o.s - sim.cars[o.idx].len * 0.5);
     let coming: f32 = to.predecessors.iter().filter_map(|p| book.users.get(p)).flatten().filter(|u| u.car != i).map(|u| sim.cars[u.car].len + 2.0).sum();
-    (back - con.to_s - coming, (len + 2.0).min((to.length - con.to_s - 0.5).max(0.5)))
+    // (never more than an empty lane has, however short, or the car waits for ever)
+    let most = (to.length - con.to_s).max(0.0);
+    let room = if last.is_none() { most + on } else { back - con.to_s };
+    (room - coming, (len + 2.0).min((most - 0.5).max(most.min(0.5))))
 }
 
 /// Decide whether car `i`, `dist` metres (front bumper) from the stop line of connector `con`, may enter.
