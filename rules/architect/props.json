@@ -87,6 +87,7 @@
     {"kind": "penny_scale", "spot": "front", "trades": ["pharmacy", "apothecary"], "chance": 0.6},
     {"kind": "soda_machine", "spot": "front", "trades": ["grocer", "repair_shop", "hardware", "takeaway", "laundrette"], "buildings": ["gas_station", "motel"], "chance": 0.45},
     {"kind": "cask", "spot": "front", "trades": ["tavern", "wine_shop"], "buildings": ["pub", "inn"], "chance": 0.6},
+    {"kind": "cask", "spot": "yard", "trades": ["tavern"], "buildings": ["pub", "inn"], "chance": 0.6, "count": [1, 2]},
     {"kind": "tanning_rack", "spot": "yard", "trades": ["shoemaker"], "chance": 0.7},
     {"kind": "shoe_shine", "spot": "front", "buildings": ["railway_station", "hotel", "metro_station"], "chance": 0.8},
     {"kind": "baggage_cart", "spot": "front", "buildings": ["railway_station"], "chance": 1.0, "count": [1, 2]},
