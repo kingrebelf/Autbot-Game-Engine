@@ -83,7 +83,7 @@ struct Store {
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
-    let mut g = STORE.lock().unwrap();
+    let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Store::default))
 }
 

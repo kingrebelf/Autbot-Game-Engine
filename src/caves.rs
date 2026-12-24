@@ -92,13 +92,13 @@ pub fn cell_caves(key: CellKey, depth: u32, body: &BodyData, stamps: &Stamps, ou
     tag = (tag ^ stamps.content_hash()).wrapping_mul(0x100_0000_01b3);
     let k = (tag, key.face, key.x, key.y);
     let kept = KEPT.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(v) = kept.lock().unwrap().get(&k) {
+    if let Some(v) = kept.lock().unwrap_or_else(|e| e.into_inner()).get(&k) {
         out.extend_from_slice(v);
         return;
     }
     let mut v = vec![];
     find_caves(key, depth, body, stamps, &mut v);
-    let mut m = kept.lock().unwrap();
+    let mut m = kept.lock().unwrap_or_else(|e| e.into_inner());
     if m.len() > 20_000 {
         m.clear();
     }

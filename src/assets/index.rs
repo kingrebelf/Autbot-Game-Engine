@@ -572,8 +572,14 @@ fn finish_units(m: &mut MeshStats, tags: &[String]) {
 /// Mesh statistics of a glTF/GLB from its JSON (buffers are not decoded: counts and bounds come
 /// from the accessors, transformed through the node hierarchy).
 pub fn gltf_stats(path: &Path) -> Result<MeshStats, String> {
+    // (the glTF library panics on some damaged files, for example an image without a type)
+    crate::robust::guard_result("reading a glTF file", || read_gltf_stats(path))
+}
+
+fn read_gltf_stats(path: &Path) -> Result<MeshStats, String> {
     let g = gltf::Gltf::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let doc = &g.document;
+    crate::robust::check_gltf_nodes(doc).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut m = MeshStats { meshes: doc.meshes().count() as u32, materials: doc.materials().count() as u32, up_axis: "+y".into(), ..Default::default() };
     m.textures = doc
         .images()
@@ -954,7 +960,8 @@ pub fn index_tool(store: &Store, p: &Value) -> Result<Value, String> {
     std::thread::Builder::new()
         .name("asset-index".into())
         .spawn(move || {
-            let r = run_index(&store2, &cfg, only.as_ref(), full, &st2);
+            // (whatever happens the job ends: a job left "running" would refuse every later one)
+            let r = crate::robust::guard_result("the asset index", || run_index(&store2, &cfg, only.as_ref(), full, &st2));
             finish(&st2, r);
         })
         .map_err(|e| format!("cannot start the index thread: {e}"))?;

@@ -454,8 +454,11 @@ pub fn read_wav(path: &std::path::Path) -> Result<Vec<f32>, String> {
     if r.duration() as u64 > 48_000 * 600 {
         return Err("recordings longer than 10 minutes are refused".into());
     }
+    if !(1_000..=768_000).contains(&spec.sample_rate) {
+        return Err(format!("'{}' has an impossible sample rate ({} Hz)", path.display(), spec.sample_rate));
+    }
     let data: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>().map_err(|e| e.to_string())?,
+        hound::SampleFormat::Float => r.samples::<f32>().map(|s| s.map(|v| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 })).collect::<Result<_, _>>().map_err(|e| e.to_string())?,
         hound::SampleFormat::Int => {
             let k = 1.0 / (1u64 << (spec.bits_per_sample.clamp(1, 32) - 1)) as f32;
             r.samples::<i32>().map(|s| s.map(|v| v as f32 * k)).collect::<Result<_, _>>().map_err(|e| e.to_string())?
