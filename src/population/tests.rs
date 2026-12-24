@@ -357,6 +357,30 @@ mod mind_tests {
     }
 
     #[test]
+    fn people_go_in_when_the_step_in_front_of_the_door_moves() {
+        use super::super::sim::*;
+        let mut places = town();
+        let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1 }).remove(0);
+        let n = (0..places.len()).find(|p| *p != r.home).unwrap();
+        r.trip = None;
+        r.spot = None;
+        r.at = Some(r.home);
+        send_to_place(&mut r, &places, 10.0, n, Activity::Eat, 11.0);
+        assert!(r.trip.is_some());
+        let old: Vec<[f32; 2]> = places.iter().map(|p| p.front()).collect();
+        places[n].front = Some([old[n][0] + 3.0, old[n][1]]);
+        let mut late = r.clone();
+        door_moved(&mut r, &old, &places);
+        finish_trip(&mut r, &places);
+        assert!(r.spot.is_none() && !left_outside(&r, &places, false), "inside");
+        // who has got there all the same without a way in is noticed, unless they have something to do out there
+        finish_trip(&mut late, &places);
+        assert!(late.spot.is_some() && left_outside(&late, &places, false) && !left_outside(&late, &places, true));
+        late.activity = Activity::React;
+        assert!(!left_outside(&late, &places, false), "watching something");
+    }
+
+    #[test]
     fn fleeing_people_run_then_go_home_from_where_they_stopped() {
         use super::super::sim::*;
         let places = town();

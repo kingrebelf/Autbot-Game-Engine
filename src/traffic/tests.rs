@@ -409,13 +409,17 @@ fn people_on_the_pavement_do_not_stop_the_traffic() {
 #[test]
 fn modern_towns_keep_moving_in_the_morning() {
     use rayon::prelude::*;
-    [("north_america", 3000, 7), ("north_america", 2500, 1), ("western_europe", 2500, 2), ("mediterranean", 2500, 3)].par_iter().for_each(|&(region, pop, seed)| {
-        let (cars, junctions, dead, v, trips, text) = town_run_at("modern", region, "town", pop, seed, 1.0, 900.0, 7.5);
+    let towns = [("north_america", 3000, 7), ("north_america", 2500, 1), ("western_europe", 2500, 2), ("mediterranean", 2500, 3)];
+    let runs: Vec<_> = towns.par_iter().map(|&(region, pop, seed)| (region, seed, town_run_at("modern", region, "town", pop, seed, 1.0, 900.0, 7.5))).collect();
+    // (checked out here: what a panic on one of rayon's threads says is not in the test's output)
+    for (region, seed, (cars, junctions, dead, v, trips, _)) in &runs {
         println!("{region} {seed}: {cars} cars, {junctions} junctions, dead {dead}, {:.1} km/h, {trips} trips", v * 3.6);
-        assert!(dead as usize <= 2 + cars / 50, "{region} {seed}: {dead} of {cars} cars stand still:\n    {text}");
+    }
+    for (region, seed, (cars, _, dead, v, _, text)) in &runs {
+        assert!(*dead as usize <= 2 + cars / 50, "{region} {seed}: {dead} of {cars} cars stand still:\n    {text}");
         assert!(v * 3.6 > 7.0, "{region} {seed}: {:.1} km/h", v * 3.6);
-        assert!(region != "north_america" || v * 3.6 > 11.0, "{region} {seed}: the lights hold everybody up: {:.1} km/h", v * 3.6);
-    });
+        assert!(*region != "north_america" || v * 3.6 > 11.0, "{region} {seed}: the lights hold everybody up: {:.1} km/h", v * 3.6);
+    }
 }
 
 /// A congested two-lane street: slow cars spaced 22 m. Returns seconds for the test car to cover 900 m, and the most cars pulled over at once.

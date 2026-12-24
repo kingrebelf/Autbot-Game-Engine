@@ -36,6 +36,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### The morning rush
 - Drivers no longer stop for people who only wait at the kerb or walk past a crossing on the pavement. In a busy town
   there was always somebody, so cars stood in the junctions and the town came to a halt at 7:30.
+- People who come to a restaurant, a shop or to work go in. Where the step in front of the door had been moved off a wall
+  or a road, everybody stayed outside: 159 guests stood before one restaurant and spilled onto the road.
 - Traffic lights no longer give turning cars a green of their own where they share the lane with everybody else. The
   cycle was 123 s with 44 s of it nearly empty. In two American test towns the mean speed rose from 10 to 13 km/h and
   cars got about 55% more trips done.

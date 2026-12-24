@@ -68,8 +68,12 @@ impl Town {
                     let st = &mut e.population;
                     st.town.job = None;
                     if b.fronts.len() == st.places.len() {
+                        let old: Vec<P2> = st.places.iter().map(|p| p.front()).collect();
                         for (p, f) in st.places.iter_mut().zip(&b.fronts) {
                             p.front = Some(*f);
+                        }
+                        for r in st.residents.iter_mut() {
+                            super::sim::door_moved(r, &old, &st.places);
                         }
                         st.town.by_front = st.places.iter().enumerate().map(|(i, p)| (quant(p.front()), i)).collect();
                         st.town.net = Some(Arc::new(b.net));

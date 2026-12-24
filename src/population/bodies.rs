@@ -501,8 +501,8 @@ pub fn choose(e: &mut Engine, now: f64) {
                 }
             }
         } else {
-            if stand.is_some_and(|s| s.place == Some(pi)) && r.activity != Activity::React && shows(r, p, hour, rain).is_none() {
-                // the break is over, the rain is here: back in
+            if stand.is_some_and(|s| s.place == Some(pi)) && r.activity != Activity::React && shows(r, p, hour, rain).is_none() || sim::left_outside(r, &st.places, stand.is_some()) {
+                // the break is over, the rain is here, or there is nothing for them to do out here: back in
                 let to = p.front();
                 let r = &mut st.residents[i];
                 sim::walk_to(r, &st.places, now, to, false);
