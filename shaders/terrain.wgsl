@@ -1893,12 +1893,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn
+        let cured = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.2, 0.55, bs.e.w);
+        g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.40, 1.12, 0.70), 0.75 * cured), g.a.a);
         // open ground that the biome leaves bare, in patches: soil or sand in the biome's colour
         let tb = bs.a.w * 1.4 - 0.2;
         // (the edge is ragged, grass thinning over a few metres rather than a cut line: var1 roughs it up)
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
-        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10);
+        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow);
         if (bare_w > 0.0) {
             let bl = select(G_SOIL, G_SAND, bs.b.w > 0.5);
             var br = ground_layer(bl, uvf, dxf, dyf, near_w, FAR_SOFT);
