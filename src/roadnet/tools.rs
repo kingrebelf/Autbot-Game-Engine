@@ -99,6 +99,10 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
     let mut roads: Vec<RoadInput> = plan.roads.iter().map(|r| class::from_architect(r, name)).collect();
     // streets that stop at the edge of a square (a market place) run on across it: they meet in its middle
     for sq in &plan.squares {
+        // (round a green or a square with streets on its sides they go round)
+        if sq.kind == "yard" || plan.roads.iter().any(|r| r.role == "square") {
+            continue;
+        }
         let c = Vec2::from(sq.centre);
         let reach = Vec2::from(sq.size).length() * 0.5 + 15.0;
         let ends: Vec<(usize, bool)> = roads
@@ -133,6 +137,8 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
         }
     }
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| plan.stats.get("era").and_then(|v| v.as_str()).unwrap_or("modern").to_string());
+    let year = if plan.year != 0 { plan.year } else { crate::architect::epoch::year_in(&era) };
+    roads.iter_mut().for_each(|r| r.year = Some(year));
     let mut lots = vec![];
     for f in plan.features.iter().filter(|f| f.kind == "parking") {
         let c = Vec2::new(f.pos[0], f.pos[2]);
@@ -440,7 +446,8 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
         cfg = Config { yellow_centre: crate::architect::kit::yellow_centre(&region), left_hand: crate::architect::kit::drives_left(&region), ..config_for_era(&era) };
         source.push(format!("highways {name}"));
         for plan in plans {
-            if let Some((r, l, _)) = crate::architect::agent::with_plan(&plan, |p| from_settlement(p, &plan)) {
+            if let Some((r, l, c)) = crate::architect::agent::with_plan(&plan, |p| from_settlement(p, &plan)) {
+                cfg.allow(&c);
                 source.push(format!("settlement {plan}"));
                 inputs.extend(r);
                 lots.extend(l);
@@ -472,6 +479,10 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     if let Some(b) = p.get("signals").and_then(|v| v.as_bool()) {
         cfg.signals = b;
+        if b {
+            // asked for by hand, whatever the year
+            inputs.iter_mut().for_each(|r| r.year = None);
+        }
     }
     if let Some(b) = p.get("parking").and_then(|v| v.as_bool()) {
         cfg.parking = b;

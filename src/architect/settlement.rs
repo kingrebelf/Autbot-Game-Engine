@@ -270,13 +270,16 @@ pub(super) struct Gen<'a> {
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
 }
 
-/// Can a wall of this material have this colour? Brick is red, stone and plaster are not, bare timber is not white.
+/// Can a wall of this material have this colour? Brick is red, stone and plaster are not, bare timber is not white,
+/// and the clay, lime and ochre of old walls are never blue or green.
 pub(crate) fn colour_suits(material: &str, c: [f32; 3]) -> bool {
     let brick_red = c[0] > c[1] * 1.4 && c[0] > c[2] * 1.4 && c[0] < 0.79;
+    let cool = c[1] > c[0] * 1.03 || c[2] > c[0] * 1.03;
     match material {
         "brick" => brick_red,
         "grey_brick" => c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]) < 0.1,
         "timber" | "log" => !brick_red && c[0] < 0.7,
+        "timber_frame" | "wattle_daub" | "rubble" | "cob" | "adobe" => !brick_red && !cool,
         _ => !brick_red,
     }
 }

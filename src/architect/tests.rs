@@ -723,7 +723,7 @@ fn walls_belong_to_their_time() {
                 if era == "medieval" && region == "western_europe" {
                     assert!(!matches!(b.wall_material.as_str(), "brick" | "render"), "{} of {}", b.building, b.wall_material);
                 }
-                if matches!(b.wall_material.as_str(), "stone" | "rubble" | "render" | "wattle_daub") {
+                if matches!(b.wall_material.as_str(), "stone" | "rubble" | "render" | "wattle_daub" | "timber_frame" | "adobe") {
                     assert!(super::settlement::colour_suits(&b.wall_material, b.color), "{era}/{region}: {} of {} in {:?}", b.building, b.wall_material, b.color);
                 }
             }

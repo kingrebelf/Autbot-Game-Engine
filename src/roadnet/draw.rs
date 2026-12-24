@@ -129,7 +129,7 @@ impl RoadNetwork {
         let lh = self.config.left_hand;
         let p = &r.profile;
         let paved = matches!(r.surface.as_str(), "asphalt" | "concrete" | "permeable" | "composite");
-        if !self.config.markings || !paved || !p.vehicles || !p.marked {
+        if !self.config.markings || !r.since(PAINT_FROM) || !paved || !p.vehicles || !p.marked {
             return m;
         }
         let len = r.length;

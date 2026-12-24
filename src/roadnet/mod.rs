@@ -367,6 +367,9 @@ pub struct Road {
     pub source: String,
     /// asphalt, cobbles, gravel... (markings only on asphalt and concrete)
     pub surface: String,
+    /// the year of the place it belongs to (None = today)
+    #[serde(default)]
+    pub year: Option<i32>,
     #[serde(skip)]
     pub length: f32,
     /// trimmed lane range along the centreline [from a, from b]
@@ -430,6 +433,18 @@ pub struct TurnRule {
     pub allow: bool,
 }
 
+/// When streets got what motor traffic needs. One network can join places of different times.
+pub const SIGNALS_FROM: i32 = 1925;
+pub const PARKING_FROM: i32 = 1920;
+pub const PAINT_FROM: i32 = 1925;
+
+impl Road {
+    /// Whether the place it belongs to has reached that year.
+    pub fn since(&self, year: i32) -> bool {
+        self.year.is_none_or(|y| y >= year)
+    }
+}
+
 /// Network-wide rules.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -452,6 +467,16 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { left_hand: false, signals: true, parking: true, markings: true, yellow_centre: false, midblock_spacing_m: 180.0, design_hour: 17.0 }
+    }
+}
+
+impl Config {
+    /// For a network over several places: whatever one of them has is allowed, and each road's own year decides.
+    pub fn allow(&mut self, o: &Config) {
+        self.signals |= o.signals;
+        self.parking |= o.parking;
+        self.markings |= o.markings;
+        self.midblock_spacing_m = self.midblock_spacing_m.max(o.midblock_spacing_m);
     }
 }
 

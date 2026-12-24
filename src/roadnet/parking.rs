@@ -84,7 +84,7 @@ impl RoadNetwork {
         let mut spaces: Vec<ParkingSpace> = vec![];
         let mid_pt = xz(geom::at(&r.centre, r.length * 0.5).0);
         let clearance = Clearance::new(self, mid_pt, r.length * 0.5 + 20.0, Some(rid), None);
-        if self.config.parking && p.vehicles && (p.parking_w[0] > 0.5 || p.parking_w[1] > 0.5) && !r.lanes.is_empty() {
+        if self.config.parking && r.since(PARKING_FROM) && p.vehicles && (p.parking_w[0] > 0.5 || p.parking_w[1] > 0.5) && !r.lanes.is_empty() {
             let len = r.length;
             let (el, er) = p.lane_edges(lh);
             let (s0, s1) = (r.trim[0] + 8.0, len - r.trim[1] - 8.0);

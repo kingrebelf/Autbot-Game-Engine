@@ -1186,7 +1186,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
-        let plan = SettlementPlan { roads: vec![road], stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
+        let plan = SettlementPlan { roads: vec![road], year: rs.year, stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
         let (stamps, trees) = prepare_ground(e, &plan, true)?;
         let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
         let mut plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1393,7 +1393,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut nav_places: Vec<Value> = vec![];
     // arterials first: the roads between districts matter more than one more house
     let art_key = format!("{name}/arterials");
-    let art_plan = SettlementPlan { roads: plan.arterials.clone(), stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), discs: if plan.arterials.is_empty() { vec![] } else { std::mem::take(&mut plan.discs) }, ..SettlementPlan::empty() };
+    let art_plan = SettlementPlan { roads: plan.arterials.clone(), year: prof.year, stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), discs: if plan.arterials.is_empty() { vec![] } else { std::mem::take(&mut plan.discs) }, ..SettlementPlan::empty() };
     if let Some(d) = plan.districts.first_mut() {
         d.plan.discs = std::mem::take(&mut plan.discs);
     }

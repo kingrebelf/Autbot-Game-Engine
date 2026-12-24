@@ -11,3 +11,5 @@ sed -i 's/return crate::breakables::mesh_from_data(d);/let _ = d;/' $L/src/archi
 for f in $R/rules/architect/*.json; do put $f $L/rules/architect/$(basename $f); done
 put $R/src/noise.rs $L/src/noise.rs
 mkdir -p $L/assets; cp -ru $R/assets/fonts $L/assets/
+mkdir -p $L/src/roadnet; for f in $R/src/roadnet/*.rs; do b=$(basename $f); case $b in tools.rs|tests.rs|mod.rs) ;; *) put $f $L/src/roadnet/$b;; esac; done
+sed -e '/^pub mod tools;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' $R/src/roadnet/mod.rs > /tmp/r.$$; put /tmp/r.$$ $L/src/roadnet/mod.rs; rm /tmp/r.$$
