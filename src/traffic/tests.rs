@@ -376,6 +376,77 @@ fn yields_to_a_pedestrian_at_a_crossing_and_in_the_road() {
     assert!(c.s + c.len * 0.5 < 120.0 - 0.5 && c.v < 0.1, "stops for a person in the road (front at {:.1})", c.s + c.len * 0.5);
 }
 
+/// People who wait at the kerb, or walk past a crossing on the pavement, do not hold the traffic up; who steps off does.
+#[test]
+fn people_on_the_pavement_do_not_stop_the_traffic() {
+    let mut net = build(&[road(&[(-500.0, 0.0), (500.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, _) = lane_at(&net, (-400.0, 1.0), (1.0, 0.0));
+    let (x, s_x) = sim.index.lane_crossings.get(&l).and_then(|v| v.first().copied()).expect("a mid-block crossing on the street");
+    let ends = net.crossing(x).unwrap().points.map(geom::xz);
+    let end = net.lane(l).unwrap().length - 10.0;
+    let into = (ends[1] - ends[0]).normalize();
+    let ped = |pos: Vec2, vel: Vec2| Obstacle { id: 1, kind: ObstacleKind::Pedestrian, pos, vel, half_len: 0.3, half_width: 0.3 };
+    for (obs, stops) in [
+        (vec![ped(ends[0] - into * 0.5, Vec2::ZERO), ped(ends[1] + into * 0.5, Vec2::ZERO)], false),
+        (vec![ped(ends[0] - into * 0.8, into.perp() * 1.4), ped(ends[1] + into * 0.8, into.perp() * -1.4)], false),
+        (vec![ped(ends[0] - into * 0.5, into * 1.3), ped(ends[1] + into * 0.5, into * -1.3)], true),
+    ] {
+        let mut sim = TrafficSim::new(quiet());
+        sim.ensure_index(&net);
+        let car = place(&mut sim, &net, (l, (s_x - 100.0).max(5.0)), 11.0, (l, end), Personality::Normal);
+        for _ in 0..200 {
+            sim.obstacles = obs.clone();
+            sim.step(&mut net, 0.1);
+        }
+        let past = sim.car(car).is_none_or(|c| c.s > s_x + 5.0);
+        assert_eq!(past, !stops, "{obs:?}");
+    }
+}
+
+/// Room in an empty lane, however short it is: a car that never finds any waits for ever.
+#[test]
+fn an_empty_lane_has_room() {
+    use rayon::prelude::*;
+    let towns: Vec<(&str, u64)> = ["north_america", "western_europe", "mediterranean"].into_iter().flat_map(|r| (1..5).map(move |s| (r, s))).collect();
+    let full: Vec<_> = towns
+        .par_iter()
+        .flat_map_iter(|&(region, seed)| {
+            let (net, _) = town_net("modern", region, "town", 2500, seed);
+            let mut sim = TrafficSim::new(quiet());
+            sim.ensure_index(&net);
+            let l = net.connectors_iter().next().unwrap().from;
+            place(&mut sim, &net, (l, 1.0), 0.0, (l, 2.0), Personality::Normal);
+            let book = junction::Book::build(&sim, &net);
+            net.connectors_iter()
+                .filter_map(|k| {
+                    let (room, need) = junction::room_after(&sim, &net, &book, 0, k);
+                    (room < need).then(|| format!("{region} {seed}: {:?} {room} < {need}, lane {:?} from {}", k.id, net.lane(k.to).map(|l| l.length), k.to_s))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(full.is_empty(), "{full:#?}");
+}
+
+/// The morning rush in modern towns, with the buses going round.
+#[test]
+fn modern_towns_keep_moving_in_the_morning() {
+    use rayon::prelude::*;
+    let towns = [("north_america", 3000, 7), ("north_america", 2500, 1), ("western_europe", 2500, 2), ("mediterranean", 2500, 3)];
+    let runs: Vec<_> = towns.par_iter().map(|&(region, pop, seed)| (region, seed, town_run_at("modern", region, "town", pop, seed, 1.0, 900.0, 7.5))).collect();
+    // (checked out here: what a panic on one of rayon's threads says is not in the test's output)
+    for (region, seed, (cars, junctions, dead, v, trips, _)) in &runs {
+        println!("{region} {seed}: {cars} cars, {junctions} junctions, dead {dead}, {:.1} km/h, {trips} trips", v * 3.6);
+    }
+    for (region, seed, (cars, _, dead, v, _, text)) in &runs {
+        assert!(*dead as usize <= 2 + cars / 50, "{region} {seed}: {dead} of {cars} cars stand still:\n    {text}");
+        assert!(v * 3.6 > 7.0, "{region} {seed}: {:.1} km/h", v * 3.6);
+        assert!(*region != "north_america" || v * 3.6 > 11.0, "{region} {seed}: the lights hold everybody up: {:.1} km/h", v * 3.6);
+    }
+}
+
 /// A congested two-lane street: slow cars spaced 22 m. Returns seconds for the test car to cover 900 m, and the most cars pulled over at once.
 fn congested_run(emergency: bool) -> (f32, usize) {
     let mut net = build(&[road(&[(-1200.0, 0.0), (1200.0, 0.0)], "street")]);
@@ -762,6 +833,11 @@ fn ring(sim: &TrafficSim, net: &RoadNetwork) -> String {
 
 /// What traffic does in a planned town: (cars, roads, junctions, most cars deadlocked at once, mean speed m/s, trips).
 fn town_run(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density: f32, secs: f32) -> (usize, usize, u32, f32, u32, String) {
+    town_run_at(era, region, kind, pop, seed, density, secs, 17.0)
+}
+
+/// The roads of a planned town, and where its buses stop.
+fn town_net(era: &str, region: &str, kind: &str, pop: u32, seed: u64) -> (RoadNetwork, Vec<Vec2>) {
     use crate::architect::settlement::{generate, Options};
     use crate::architect::terrain::{Flat, Ground};
     use crate::architect::{Library, Profile as AP};
@@ -779,8 +855,16 @@ fn town_run(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density: f
     for l in lots {
         net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
     }
+    (net, plan.features.iter().filter(|f| f.kind == "bus_stop").map(|f| Vec2::new(f.pos[0], f.pos[2])).collect())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density: f32, secs: f32, hour: f32) -> (usize, usize, u32, f32, u32, String) {
+    let (mut net, places) = town_net(era, region, kind, pop, seed);
     let st = net.stats();
-    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(17.0), seed: 7, ..Default::default() });
+    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(hour), seed: 7, ..Default::default() });
+    sim.hour = hour;
+    sim.stops = bus::round(&net, &places);
     spawn::fill(&mut sim, &mut net);
     let (mut dead, mut speed, mut n, mut text) = (0, 0.0, 0, String::new());
     for _ in 0..(secs * 10.0) as usize {

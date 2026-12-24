@@ -150,7 +150,9 @@ fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: Lan
     let stopped_obstacle = matches!(ld.state, CarState::Crashed { .. } | CarState::AtStop { .. }) && ld.v < 0.5;
     // (in town nobody overtakes a car that moves: side streets and queues leave no way back in)
     let town = lane.speed_limit < 60.0 / 3.6 && lane.length < 600.0;
-    let slow = !town && ld.v0 < 0.85 * c.v0 && ld.v < 0.85 * c.v0 && ld.hold_at.is_none() && ld.gap > 40.0;
+    // (a slow driver, not one who has just come round the corner and is picking up speed)
+    let theirs = ld.v0.max(driver::desired_speed(sim, net, li));
+    let slow = !town && theirs < 0.85 * c.v0 && ld.v < 0.85 * c.v0 && ld.hold_at.is_none() && ld.gap > 40.0;
     if !(stopped_obstacle || (slow && lane.overtaking && c.p.overtakes)) || gap > 35.0 || c.emergency && !stopped_obstacle && !slow {
         return None;
     }

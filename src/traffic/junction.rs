@@ -38,6 +38,8 @@ pub struct Book {
     pub emergency: HashMap<u32, Vec<ConnectorId>>,
     /// cars that have stood at a give-way line for a long time: their connector and how long, s
     pub patient: HashMap<ConnectorId, f32>,
+    /// roundabout entries where somebody finds no gap for far too long, and for how long: the others hold back
+    pub starved: HashMap<ConnectorId, f32>,
     /// the car that has waited longest at a line for room in a lane: how long, s, and from which connector
     pub first_for: HashMap<LaneId, (f32, ConnectorId)>,
     /// where cars want to go that stand between two junctions with their tail still in the first one
@@ -48,7 +50,7 @@ pub struct Book {
 }
 
 /// The connectors car `c` goes through after `con` before there is a lane it can stand in.
-fn no_stop<'a>(net: &'a RoadNetwork, c: &'a Car, con: &'a Connector) -> impl Iterator<Item = &'a Connector> {
+pub fn no_stop<'a>(net: &'a RoadNetwork, c: &'a Car, con: &'a Connector) -> impl Iterator<Item = &'a Connector> {
     let mut plan = c.plan.iter().skip(1);
     std::iter::successors(Some(con), move |from| {
         if net.lane(from.to).is_none_or(|to| to.length - from.to_s > c.len + 1.0) {
@@ -65,8 +67,12 @@ fn tail_out(c: &Car) -> bool {
     c.v < 0.5 && c.prev_conn.is_some() && matches!(c.seg, Seg::Lane(_)) && c.s < c.len * 0.5
 }
 
+/// Roads shorter than this, m, hold so few cars that a loop of them fills up at once.
+const SHORT: f32 = 30.0;
 /// How long a car waits at a line before others in slow traffic let it in, s.
 const PATIENCE: f32 = 25.0;
+/// ... and before the others at a roundabout hold back for it, 25 s in each minute, s
+const STARVED: f32 = 100.0;
 /// Why a car waits when the lane it wants to enter is full.
 pub const FULL: &str = "keeping the junction clear";
 const COURTESY: &str = "letting a waiting car in";
@@ -110,10 +116,26 @@ impl Book {
                                 if c.wait > e.0 {
                                     *e = (c.wait, k);
                                 }
+                                // (junctions a few metres apart: a place in each of the short lanes between them)
+                                if c.wait > STARVED && sim.t % 60.0 < 25.0 {
+                                    for n in no_stop(net, c, con) {
+                                        let e = b.first_for.entry(n.to).or_insert((0.0, n.id));
+                                        if c.wait > e.0 {
+                                            *e = (c.wait, n.id);
+                                        }
+                                    }
+                                }
                             }
                             if c.wait > PATIENCE && dist < 6.0 && matches!(c.why, "giving way" | "waiting for the junction to clear" | "keeping the junction clear") && net.connector(k).is_some_and(|x| x.conflicts.iter().any(|f| f.yields)) {
                                 let w = b.patient.entry(k).or_default();
                                 *w = w.max(c.wait);
+                            }
+                            // (at the roundabout itself, or at a junction so close to it that the way through both must be free)
+                            if c.wait > STARVED && sim.t % 60.0 < 25.0 && dist < 6.0 && c.why == "waiting for the junction to clear" {
+                                for k in std::iter::once(con).chain(no_stop(net, c, con)).filter(|k| k.control == Control::Roundabout) {
+                                    let w = b.starved.entry(k.id).or_default();
+                                    *w = w.max(c.wait);
+                                }
                             }
                             if let (Some(ts), Control::AllWayStop) = (c.stopped_at, con.control) {
                                 b.waiting.entry(k.junction).or_default().push((ts, c.id, i, k));
@@ -163,9 +185,19 @@ pub fn room_after(sim: &TrafficSim, net: &RoadNetwork, book: &Book, i: usize, co
     let Some(to) = net.lane(con.to) else { return (f32::MAX, 0.0) };
     let len = sim.cars[i].len;
     let last = sim.occ.get(&Seg::Lane(con.to)).and_then(|l| l.iter().find(|o| o.s >= con.to_s - 1.0 && o.idx != i));
-    let back = last.map_or(to.length + 50.0, |o| o.s - sim.cars[o.idx].len * 0.5);
+    // (an empty lane empties on; not a dead end, where cars turn round and wait to come back)
+    let on = if to.successors.iter().all(|k| net.connector(*k).is_some_and(|k| k.movement == Movement::UTurn)) { 0.0 } else { 50.0 };
+    // (nor a few metres of road that lead round straight back to this junction: the cars let in there wait for each other)
+    let short = |l: &Lane| l.length < SHORT;
+    let round = short(to)
+        && to.successors.iter().filter_map(|k| net.connector(*k)).filter(|k| k.movement != Movement::UTurn).any(|k| net.lane(k.to).is_some_and(|l| short(l) && l.successors.iter().any(|q| q.junction == con.id.junction)));
+    let on = if round { 0.0 } else { on };
+    let back = last.map_or(0.0, |o| o.s - sim.cars[o.idx].len * 0.5);
     let coming: f32 = to.predecessors.iter().filter_map(|p| book.users.get(p)).flatten().filter(|u| u.car != i).map(|u| sim.cars[u.car].len + 2.0).sum();
-    (back - con.to_s - coming, (len + 2.0).min((to.length - con.to_s - 0.5).max(0.5)))
+    // (never more than an empty lane has, however short, or the car waits for ever)
+    let most = (to.length - con.to_s).max(0.0);
+    let room = if last.is_none() { most + on } else { back - con.to_s };
+    (room - coming, (len + 2.0).min((most - 0.5).max(most.min(0.5))))
 }
 
 /// Decide whether car `i`, `dist` metres (front bumper) from the stop line of connector `con`, may enter.
@@ -232,7 +264,17 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         },
     }
     // only the first car before the line asks for (or keeps) a turn through the junction
-    let behind_someone = sim.occ.get(&c.seg).is_some_and(|v| v.iter().any(|o| o.idx != i && !o.reverse && o.s > c.s && (o.lat - c.lat).abs() < (c.width + sim.cars[o.idx].width) * 0.5));
+    // (also when it has edged aside to see past the one in front: a turn given to the second car in a queue blocks
+    // the junction for the first one, and so for good)
+    let behind_someone = sim.occ.get(&c.seg).is_some_and(|v| {
+        v.iter().any(|o| {
+            let ahead = &sim.cars[o.idx];
+            o.idx != i
+                && !o.reverse
+                && o.s > c.s
+                && ((o.lat - c.lat).abs() < (c.width + ahead.width) * 0.5 || (!c.emergency && ahead.yield_to.is_none() && ahead.conn.is_some() && !matches!(ahead.state, CarState::Crashed { .. })))
+        })
+    });
     if behind_someone && !crawl {
         return Approach { at_line, why: "queueing", ..Default::default() };
     }
@@ -259,6 +301,11 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
     // who stands between two junctions goes first: its tail blocks the one behind
     let tail = tail_out(c);
     if st == SignalState::Off && !c.emergency && !tail && dist > 0.5 && c.wait < 60.0 && !book.tails.is_empty() && con.conflicts.iter().any(|cf| book.tails.contains_key(&cf.other)) {
+        return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
+    }
+    // a roundabout is never quite empty when the other entries are busy: who has waited longest goes next
+    // (not all the time: if it cannot go after all, the others must)
+    if con.control == Control::Roundabout && !c.emergency && !tail && dist > 0.5 && con.conflicts.iter().any(|cf| book.starved.get(&cf.other).is_some_and(|w| *w > c.wait)) {
         return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
     }
     // in a slow queue on the main road, let in whoever has been waiting at the side for long: half of the time, so
@@ -388,11 +435,11 @@ pub fn people(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], t
                 continue;
             }
             let Some((ahead, lat, lane_w, dir)) = driver::project_ahead(net, path, ob.pos, c) else { continue };
-            // where they will be in 1.5 s (walking into the lane)
-            let side = geom::right(dir);
-            let lat_next = lat + ob.vel.dot(side) * 1.5;
-            let reach = lane_w * 0.5 + c.width * 0.5 * 0.0 + 0.8 + ob.half_width;
-            let inside = lat.abs() < reach || lat_next.abs() < reach * 0.8 || lat.signum() != lat_next.signum();
+            // in the lane, or walking into it within 1.5 s; not who stands at the kerb or walks along the pavement
+            let across = ob.vel.dot(geom::right(dir));
+            let lat_next = lat + across * 1.5;
+            let edge = lane_w * 0.5 + ob.half_width;
+            let inside = lat.abs() < edge || (across.abs() > 0.4 && (lat_next.abs() < edge || lat.signum() != lat_next.signum()));
             if !inside || ahead < 0.0 {
                 continue;
             }

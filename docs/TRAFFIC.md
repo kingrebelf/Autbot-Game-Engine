@@ -114,7 +114,8 @@ camera was last put somewhere by a tool. A camera placed by `screenshot`, `set_c
 even standing in a lane. A car stops for a pedestrian ahead in its lane or about to step
 into it. It swerves round an obstacle that is partly in its lane when the next lane is clear, and otherwise brakes,
 up to emergency braking. Pedestrians walking on a crossing, or a pelican crossing that is red for traffic, close the
-crossing to the connectors and lanes over it.
+crossing to the connectors and lanes over it. Who waits at the kerb, or walks past on the pavement,
+does not count: people wait for a gap there, and cars that waited for them would wait for good.
 
 ## Emergency vehicles
 
@@ -240,7 +241,7 @@ These need no mod or GPU. Numbers from one run (they vary a little between runs 
 ## Limits and what comes next
 
 - Roundabouts are driven as give-way entries with circulating priority. There is no special lane discipline on
-  multi-lane roundabouts.
+  multi-lane roundabouts. Whoever has found no gap for 100 s goes next: the others hold back.
 - Merges that the road network's conflict list does not cover are handled only by the leader search (the merging
   car follows the car in the target connector), not by booking.
 - Heavy congestion makes long waits from spillback: a car keeping the box clear behind a slowly moving queue can wait
