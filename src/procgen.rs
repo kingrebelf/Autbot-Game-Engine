@@ -2099,7 +2099,8 @@ pub fn tangent_basis(up: Vec3) -> (Vec3, Vec3) {
 pub use crate::stamp_grid::Stamps;
 
 /// A terrain edit resolved onto a body: a circle or road segment on the surface.
-/// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only, 3 = a graded road segment,
+/// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only, 3 to 3.5 = a road bed
+/// (3 = crowned; 3.25 + its cross slope where it is banked, the right-hand side low when positive),
 /// 4 = a disc of sloping plane, 5 = a rectangular pad from `center` to the far end of `road`, `radius` to each side,
 /// level across and even along (no plants on it), 6 = the same with its grass and flowers left (trees too).
 #[derive(Clone, Copy, Debug)]
@@ -2141,7 +2142,15 @@ impl Stamp {
             }
             let t = u.clamp(0.0, 1.0);
             let over = (u-t).abs() * len2.sqrt();
-            ((delta - axis * t).length(), self.height + t * rise, 1.0 - smoothstep(2.0, 6.0, over))
+            let off = delta - axis * t;
+            let mut height = self.height + t * rise;
+            if self.kind > 3.0 {
+                // a banked bed: level along the road, sloping across it (the crown below is taken back)
+                let up = Vec3::new(self.center.i.x as f32, self.center.i.y as f32, self.center.i.z as f32).normalize_or(Vec3::Y);
+                let across = off.dot(axis.cross(up).normalize_or(Vec3::X)).clamp(-self.radius, self.radius);
+                height += 0.02 * off.length() - (self.kind - 3.25) * across;
+            }
+            (off.length(), height, 1.0 - smoothstep(2.0, 6.0, over))
         } else {
             (delta.length(), self.height, 1.0)
         }

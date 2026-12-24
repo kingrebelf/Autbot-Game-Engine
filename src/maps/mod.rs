@@ -47,6 +47,8 @@ pub struct Overlay {
     pub npcs: Vec<([f32; 2], String)>,
     /// lat/lon of the player for world maps
     pub player_ll: Option<[f64; 2]>,
+    /// roads on world maps, as directions from the planet's middle: 2 = main, 1 = lesser, 0 = by sea
+    pub lines: Vec<(Vec<DVec3>, u8)>,
 }
 
 /// Where pixels are in the world: returned with every map so agents can place things on it.
@@ -1100,6 +1102,24 @@ pub fn render_world(ground: &dyn Ground, nav_ll: &[([f64; 2], String)], spec: &W
                 prev = run.last().copied();
             }
             cv.polyline(&run, 1.0, st.grid_color.0, 0.55, None, st.wobble * 0.5, 2);
+        }
+    }
+    // the planet's roads and ferry lines
+    for (l, rank) in &ov.lines {
+        let (wide, col, a) = match rank {
+            0 => (1.2, st.water_shallow.0, 0.8),
+            1 => (1.4, st.ink.0, 0.75),
+            _ => (2.4, st.ink.0, 0.9),
+        };
+        let mut run: Vec<[f32; 2]> = vec![];
+        for p in l.iter().map(|d| project(*d)).chain([None]) {
+            match p {
+                Some(p) if run.last().is_none_or(|q| (q[0] - p[0]).abs() < w as f32 * 0.5) => run.push(p),
+                p => {
+                    cv.polyline(&run, wide, col, a, (*rank == 0).then_some([5.0, 4.0]), 0.0, 2);
+                    run = p.into_iter().collect();
+                }
+            }
         }
     }
     pixelate(&mut cv, st);
