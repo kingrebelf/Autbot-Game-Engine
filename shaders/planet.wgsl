@@ -2266,6 +2266,30 @@ fn vegetation_mask(b: u32, p: WPos) -> f32 {
     return m;
 }
 
+// How far the ground at p was cleared, levelled or paved by a terrain edit, 0..1 (towns, their fields, roads, glades):
+// x for its water, which is drained to the edge of the edit; y for its plants, which come back over the outer part of
+// a wide clearing in a ragged fringe, so that a town does not lie on a green disc.
+fn drained(b: u32, p: WPos) -> vec2f {
+    var w = vec2f(0.0);
+    var it = edit_iter(b, p);
+    loop {
+        let k = edit_next(&it);
+        if (k == STAMP_NONE || w.y > 0.99) { break; }
+        let st = edit_at(k);
+        // (land only raised, lowered or smoothed keeps its water: kinds 1 and 4)
+        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.6 && st.p.y < 4.5)) { continue; }
+        let d = edit_sample(st, p).x;
+        let r = st.cf.w;
+        let in_x = 1.0 - smoothstep(r, r + max(st.p.z, 1.0), d);
+        var in_y = in_x;
+        if (st.p.y > 1.5 && st.p.y < 2.5 && r > 40.0 && d > 0.55 * r) {
+            in_y *= 1.0 - smoothstep(0.68, 0.92, d / r + 0.55 * fbm3(p, 1, 7u, 4u, 0x71u));
+        }
+        w = max(w, vec2f(in_x, in_y));
+    }
+    return w;
+}
+
 // Height used for the tree line and snow line: colder towards the poles.
 fn climate_height(b: u32, h: f32, up: vec3f) -> f32 {
     return h + PL.bodies[b].rot2.w * smoothstep(0.6, 0.97, abs(up.y));
@@ -2631,6 +2655,26 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         v.d.w = max(v.d.w, g_delta);
         v.b = vec4f(mix(v.b.rgb, vec3f(0.085, 0.072, 0.055), 0.8 * g_delta), v.b.w * (1.0 - g_delta));
     }
+    return v;
+}
+
+// How far this place is lawn and garden instead of wild land: where the ground was cleared (see `drained`), but not
+// in deserts and on sand, where a town stands on the bare ground.
+fn lawn(b: u32, p: WPos, s: BiomeSample) -> vec2f {
+    let green = (1.0 - smoothstep(0.3, 0.6, s.e.w)) * (1.0 - smoothstep(0.3, 0.6, s.b.w));
+    if (green <= 0.0) { return vec2f(0.0); }
+    return green * drained(b, p);
+}
+// Wet ground that became lawn (k from `lawn`) grows an ordinary sward: the pools and the bare mud of a marsh, bog or
+// flood plain are gone, and so are the straw of its sedge and its heather.
+fn lawn_ground(s: BiomeSample, k: vec2f) -> BiomeSample {
+    var v = s;
+    let was_wet = k.y * smoothstep(0.0, 0.06, s.e.z);
+    v.a = vec4f(mix(v.a.rgb, vec3f(0.86, 1.04, 0.62), 0.85 * was_wet), mix(v.a.w, max(v.a.w, 0.97), was_wet));
+    v.c.w = mix(v.c.w, min(v.c.w, 0.8), was_wet);
+    v.d.w *= 1.0 - 0.8 * was_wet;
+    v.e.z *= 1.0 - k.x;
+    v.f.w *= 1.0 - was_wet;
     return v;
 }
 
