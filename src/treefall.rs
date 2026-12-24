@@ -349,8 +349,8 @@ pub fn refresh_lying(e: &mut Engine, dt: f64) {
     }
     let name = &e.cosmos.bodies[fb].def.name;
     let lr = e.archetypes.get(crate::treegen::ARCH_LOG as usize).map_or(0.24, |a| a.species.trunk_radius) as f64;
-    for (key, c) in e.destroy.changes.iter() {
-        if c.logs.is_empty() || (c.body != *name) {
+    for (key, c) in e.destroy.changes.with_logs() {
+        if c.body != *name {
             continue;
         }
         let geo = e.forest.geo_of(key.1);
