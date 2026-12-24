@@ -384,14 +384,14 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
                 // the seed head: a card the fragment shader cuts into a panicle or a spike
                 th = select(0.0, 1.0, t > 0.7);
                 t = mix(0.70, 1.0, th);
-                w = (0.0045 + 0.0110 * cb.hue) * min(tb.tall + 0.3, 1.4) * (1.0 + (1.0 - keep) * 2.0);
+                w = (0.0040 + 0.0065 * cb.hue) * min(tb.tall + 0.3, 1.4) * (1.0 + (1.0 - keep) * 2.0);
                 o.form = -1.0;
                 o.card = h0;
             } else { return o; }
         } else if (k < 6u) {
             t = t * (0.72 / 0.55);
         } else {
-            w = select(0.0, (0.0045 + 0.0080 * cb.hue) * min(tb.tall + 0.3, 1.4) * (1.0 + (1.0 - keep) * 2.0), k < 8u);
+            w = select(0.0, (0.0040 + 0.0060 * cb.hue) * min(tb.tall + 0.3, 1.4) * (1.0 + (1.0 - keep) * 2.0), k < 8u);
             t = select(1.0, 0.68, k < 8u);
         }
     }
@@ -411,8 +411,8 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.55);
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
-    // the seeds ripen from a purplish green to straw
-    if (culm) { c = mix(c, mix(vec3f(0.115, 0.085, 0.070), vec3f(0.270, 0.215, 0.130), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
+    // the seeds ripen from green to straw
+    if (culm) { c = mix(c, mix(vec3f(0.112, 0.108, 0.056), vec3f(0.245, 0.205, 0.112), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     o.t = select(t, th, o.form < 0.0);
     o.side = s;
@@ -547,16 +547,33 @@ fn fs(i: VOut) -> @location(0) vec4f {
     var alb = i.color * (1.0 - 0.12 * i.side * i.side);       // faint midrib/edge shading
     var tt = i.t;
     if (i.form < 0.0) {
-        // a seed head: spikelets either side of the stem, in a narrow spike or a loose panicle
-        let k = i.t * 17.0 + f32(i.card & 7u) * 0.13;
-        let fine = 1.0 - smoothstep(0.25, 0.6, fwidth(k));
+        // a seed head: spikelets either side of the stem, in a tight spike or a looser one
+        let k = i.t * 24.0 + select(0.0, 0.5, i.side > 0.0);
+        let fine = 1.0 - smoothstep(0.25, 0.6, fwidth(i.t) * 24.0);
         let x = abs(i.side);
-        let row = fract(k + select(0.0, 0.5, i.side > 0.0));
-        let shape = smoothstep(0.0, 0.22, i.t) * (1.0 - i.t * i.t);
-        // (each spikelet slants upwards from the stem)
-        let u = row - x * 0.55;
-        if (x > 0.10 && (x > shape * mix(0.8, 1.0, fine) || (fine > 0.3 && abs(fract(u + 1.0) - 0.45) > 0.42 * (1.0 - x * 0.45)))) { discard; }
-        alb *= mix(1.0, 0.72 + 0.56 * fract(u + 1.0), fine);
+        let shape = (0.35 + 0.65 * smoothstep(0.0, 0.25, i.t)) * (1.0 - i.t * i.t * i.t);
+        let loose = f32(i.card & 3u) / 3.0;
+        if (fine > 0.3) {
+            // grains like small pointed eggs, each leaning out from the stem and lapping over the next one up
+            var hit = x < 0.07;
+            var tone = 0.7;
+            for (var j = 0; j < 3; j++) {
+                let n = floor(k) - f32(j);
+                let r = rand_u(i.card + u32(max(n, 0.0)) * 2246822519u + select(0u, 77u, i.side > 0.0));
+                let c = vec2f(shape * mix(0.34, 0.56, loose * r), n + 0.95 + 0.3 * r);
+                let d = vec2f(x, k) - c;
+                let out = mix(0.22, 0.42, r);
+                let al = (d.y + d.x * out) / 1.05;
+                let ac = (d.x - d.y * out) / (shape * mix(0.42, 0.30, loose));
+                if (al * al + ac * ac * (1.25 + 0.75 * al) < 1.0) {
+                    hit = true;
+                    tone = (0.72 + 0.34 * r) * (1.0 - 0.35 * ac * ac) * (0.88 + 0.22 * al);
+                    break;
+                }
+            }
+            if (!hit) { discard; }
+            alb *= mix(0.9, tone, fine);
+        } else if (x > shape * 0.8) { discard; }
         tt = 1.0;
     } else if (i.card != 0u) {
         // two overlapping rows of fine blades cut out of the card; each has its own height, lean and tone
