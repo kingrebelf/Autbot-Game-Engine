@@ -815,6 +815,10 @@ fn run_bench(o: Opts) -> Result<(), String> {
         let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
         println!("  {name} ms: {}", cells.join(" | "));
     }
+    // AUTBOT_BENCH_CSV=<file>: every timer of every frame, to look for patterns
+    if let Ok(path) = std::env::var("AUTBOT_BENCH_CSV") {
+        std::fs::write(&path, e.renderer.perf.csv(o.frames as u32)).map_err(|e| format!("cannot write {path}: {e}"))?;
+    }
     // where the stutter comes from: what the slowest frames spent more on than a usual one
     for (i, ms) in slowest {
         let parts: Vec<String> = e.renderer.perf.slow_parts(i as u32).iter().filter(|p| p.1 - p.2 > 1.0).take(6).map(|(k, a, m)| format!("{k} {a:.1} (usually {m:.1})")).collect();

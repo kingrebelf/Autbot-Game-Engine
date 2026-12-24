@@ -180,6 +180,8 @@ pub struct Forest {
     /// The climate (`engine::tile_climate`) of the tiles that arrived since the engine last took them, by slot:
     /// (slot, tile origin, climate). Worked out with the tile, off the frame's thread.
     pub climates: Vec<(u32, DVec3, [f32; 16])>,
+    /// The same as `version` for the pool jobs: one for an older version has nothing to do.
+    newest: Arc<std::sync::atomic::AtomicU64>,
     pub collision_radius: Vec<f32>,
     pub total_slots: u32,
     pub cleared_slots: Vec<u32>,
@@ -220,6 +222,7 @@ impl Forest {
             tx,
             rx,
             version: 1,
+            newest: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             data: HashMap::default(),
             climates: vec![],
             collision_radius: archs.iter().map(|a| a.collision_radius).collect(),
@@ -280,6 +283,7 @@ impl Forest {
         self.last_scan = None;
         self.known = None;
         self.version += 1;
+        self.newest.store(self.version, std::sync::atomic::Ordering::Relaxed);
         self.cleared_slots = (0..base).collect();
         self.last_scan = None;
         self.wanted.clear();
@@ -303,6 +307,7 @@ impl Forest {
         self.known = None;
         self.pending.clear();
         self.version += 1;
+        self.newest.store(self.version, std::sync::atomic::Ordering::Relaxed);
         self.last_scan = None;
         self.wanted.clear();
     }
@@ -423,7 +428,12 @@ impl Forest {
             let (depth, cells) = (layer.depth, layer.cells);
             let stamps = stamps.clone();
             let body = body.clone();
+            let newest = self.newest.clone();
             rayon::spawn(move || {
+                if newest.load(std::sync::atomic::Ordering::Relaxed) != version {
+                    let _ = tx.send(TileResult { key, version, instances: vec![], water: f64::NAN, climate: None });
+                    return;
+                }
                 // (a panic in a pool job would end the process: the tile stays empty instead)
                 let mut geo = tile_geo(key.face as usize, depth, key.x, key.y, radius);
                 let (instances, water) = crate::robust::guard("a vegetation tile", || generate_tile_water(key, depth, cells, &body, &stamps)).unwrap_or((vec![], f64::NAN));

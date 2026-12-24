@@ -594,8 +594,13 @@ pub fn script_mirror(e: &Engine) -> Value {
 /// Requests scripts queued with game(op, map), set_var, mission_start...: carried out after the scripts ran.
 pub fn script_requests(e: &mut Engine) {
     let reqs = std::mem::take(&mut e.scripts.ctx.borrow_mut().game_requests);
+    if reqs.is_empty() {
+        return;
+    }
+    // (one look at the world for all of them: they were asked for in the same frame)
+    let f = frame(e);
     for (op, params) in reqs {
-        let r = run_op(e, &op, &params);
+        let r = run_op_in(e, &f, &op, &params);
         if let Err(x) = r {
             e.console.print(format!("[script] game({op}): {x}"));
         }
@@ -605,6 +610,10 @@ pub fn script_requests(e: &mut Engine) {
 /// Run a gameplay operation, mission call or variable change from a tool or a script.
 fn run_op(e: &mut Engine, op: &str, p: &Value) -> Result<Value, String> {
     let f = frame(e);
+    run_op_in(e, &f, op, p)
+}
+
+fn run_op_in(e: &mut Engine, f: &Frame, op: &str, p: &Value) -> Result<Value, String> {
     let mut out = Out::default();
     let r = {
         let host = &mut e.gameplay;

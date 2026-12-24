@@ -239,6 +239,27 @@ impl Perf {
         self.gpu_t.keep = true;
     }
 
+    /// Every sample kept, one row a frame and one column a timer, as CSV (needs `keep_samples`).
+    pub fn csv(&self, frames: u32) -> String {
+        let mut cols: Vec<(String, Vec<f32>)> = vec![];
+        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &self.cpu_t)] {
+            for s in &t.stats {
+                let mut v = vec![0.0; frames as usize];
+                for &(tag, ms) in &s.samples {
+                    if let Some(x) = v.get_mut(tag as usize) {
+                        *x += ms;
+                    }
+                }
+                cols.push((format!("{side} {}", s.label.replace(',', "")), v));
+            }
+        }
+        let mut out = format!("frame,{}\n", cols.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(","));
+        for f in 0..frames as usize {
+            out += &format!("{f},{}\n", cols.iter().map(|c| format!("{:.3}", c.1[f])).collect::<Vec<_>>().join(","));
+        }
+        out
+    }
+
     /// What frame `tag` spent more on than a usual one: (label, its ms, the median ms), the largest difference first.
     /// Several timers of one part in a frame count together. (needs `keep_samples`)
     pub fn slow_parts(&self, tag: u32) -> Vec<(String, f32, f32)> {

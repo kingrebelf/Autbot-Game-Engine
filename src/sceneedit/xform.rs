@@ -105,6 +105,11 @@ impl Links {
 
     /// Make children follow their parents (see the module docs). Cheap when nothing has a parent.
     pub fn sync(&mut self, ents: &mut [Entity]) -> SyncReport {
+        self.sync_with(ents, &|_| false)
+    }
+
+    /// The same, with what the world store holds: a child whose parent is unloaded keeps its link and waits.
+    pub fn sync_with(&mut self, ents: &mut [Entity], stored: &dyn Fn(u32) -> bool) -> SyncReport {
         let mut rep = SyncReport::default();
         if self.cache.is_empty() && !ents.iter().any(|e| e.parent != 0) {
             return rep;
@@ -114,7 +119,7 @@ impl Links {
         #[allow(clippy::needless_range_loop)] // (ents[i] is changed inside)
         for i in 0..ents.len() {
             let p = ents[i].parent;
-            if p == 0 || (index.contains_key(&p) && p != ents[i].id) {
+            if p == 0 || (p != ents[i].id && (index.contains_key(&p) || stored(p))) {
                 continue;
             }
             let mut np = 0;
@@ -151,7 +156,7 @@ impl Links {
                     base = *d;
                     break;
                 }
-                let par = ents[index[&cur]].parent;
+                let Some(par) = index.get(&cur).map(|&i| ents[i].parent) else { break }; // (unloaded)
                 if par == 0 {
                     break;
                 }
@@ -178,7 +183,8 @@ impl Links {
             let id = ents[i].id;
             let par = ents[i].parent;
             live.insert(id);
-            let pw = Trs::of(&ents[index[&par]]);
+            let Some(&pi) = index.get(&par) else { continue };
+            let pw = Trs::of(&ents[pi]);
             let cw = Trs::of(&ents[i]);
             let link = match self.cache.get_mut(&id) {
                 Some(l) if l.parent == par => l,
@@ -495,6 +501,21 @@ mod tests {
         v[0].position = [0.0, 1.0, 0.0];
         l.sync(&mut v);
         assert!(close(v.iter().find(|e| e.id == 3).unwrap().position, [2.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn a_child_waits_for_an_unloaded_parent() {
+        let mut v = vec![ent(1, 0, [0.0; 3]), ent(2, 1, [1.0, 0.0, 0.0]), ent(3, 2, [2.0, 0.0, 0.0])];
+        let mut l = Links::default();
+        l.sync(&mut v);
+        let mut gone = v.remove(0);
+        let r = l.sync_with(&mut v, &|id| id == 1);
+        assert!(r.reparented.is_empty() && v[0].parent == 1);
+        // it comes back somewhere else: the children follow again
+        gone.position = [0.0, 5.0, 0.0];
+        v.push(gone);
+        l.sync(&mut v);
+        assert!(close(v[0].position, [1.0, 5.0, 0.0]) && close(v[1].position, [2.0, 5.0, 0.0]), "{v:?}");
     }
 
     #[test]
