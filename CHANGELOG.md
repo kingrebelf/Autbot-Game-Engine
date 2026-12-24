@@ -19,6 +19,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Small buses go round a town's bus stops from 5:00 to 23:30, draw in to the kerb, wait and pull out again. The commuters
   at the stop walk to the door and leave with the bus; before, they vanished when it was due and no bus was seen.
 - `vehicle_spawn {model: "procedural", config: "bus"}` builds one to drive or crash.
+### Every lane of a road can be used
+- Where a road forks, widens at a junction or begins there, all its lanes now have a way in and a way on. Before, some
+  of them stayed empty.
+- `plan_highways` no longer counts the streets of a city's port, airport and industrial zone twice, which tangled the
+  lanes there into junctions with dozens of arms.
+- The road a port or airport gets of its own, where no highway reaches it, has lanes for traffic.
+- The same roads always give the same lane network. Junctions used to be numbered in a random order, so traffic in the
+  same town went differently each time.
 
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by

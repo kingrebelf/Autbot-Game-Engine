@@ -103,6 +103,32 @@ fn t_junction_connectors_and_control() {
 }
 
 #[test]
+fn every_lane_can_be_entered_and_left_where_roads_fork_or_widen() {
+    let wide = |pts: &[(f32, f32)], class: &str, lanes: u32| RoadInput { lanes: Some(lanes), ..road(pts, class) };
+    for left_hand in [false, true] {
+        for lanes in [4, 6] {
+            for angle in [15.0f32, 25.0, 50.0, 90.0, 120.0] {
+                for class in ["street", "main", "motorway"] {
+                    let end = |deg: f32| (200.0 * deg.to_radians().cos(), 200.0 * deg.to_radians().sin());
+                    // a stem that forks into a wide road and a narrow one, on either side
+                    for side in [-1.0, 1.0] {
+                        let inputs = [road(&[(-200.0, 0.0), (0.0, 0.0)], "main"), wide(&[(0.0, 0.0), end(side * angle)], class, lanes), road(&[(0.0, 0.0), end(-side * 5.0)], "main")];
+                        let n = RoadNetwork::from_inputs(&inputs, Config { left_hand, ..Default::default() }, &flat).0;
+                        let rep = n.check();
+                        assert!(rep.ok, "{class} {lanes} lanes at {angle} (left hand {left_hand}): {:?}", rep.errors);
+                        for j in n.junctions_iter() {
+                            if let Some(s) = &j.signal {
+                                assert!(s.violations(j).is_empty(), "{:?}", s.violations(j));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn four_way_signals_never_give_conflicting_greens() {
     for (a, b, lanes) in [("main", "main", None), ("avenue", "main", None), ("main", "street", Some(4))] {
         let mut r1 = road(&[(-200.0, 0.0), (200.0, 0.0)], a);
@@ -507,6 +533,18 @@ fn saved_and_loaded() {
     assert_eq!(serde_json::to_string(&back.stats()).unwrap(), serde_json::to_string(&n.stats()).unwrap());
     assert!((back.junction(j).unwrap().signal.as_ref().unwrap().cycle_s - 80.0).abs() < 0.5);
     assert!(s.len() < 400_000, "derived data is not saved: {} bytes", s.len());
+}
+
+#[test]
+fn the_same_roads_give_the_same_network() {
+    // crossings at uneven distances: the order they are found in decides the numbers of the junctions
+    let mut inputs = grid(8, 70.0, "street");
+    inputs.push(road(&[(-20.0, -35.0), (510.0, 470.0)], "main"));
+    let of = |n: &RoadNetwork| (n.junctions_iter().map(|j| format!("{:?} {:?}", j.id, j.pos)).collect::<Vec<_>>(), n.connectors_iter().map(|c| format!("{:?} {:?} {:?}", c.id, c.from, c.to)).collect::<Vec<_>>());
+    let first = of(&build(&inputs));
+    for _ in 0..5 {
+        assert!(of(&build(&inputs)) == first);
+    }
 }
 
 #[test]
