@@ -417,7 +417,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mesh_name = format!("vehicle:{id}");
     let range = Some(e.renderer.add_entity_mesh(&mesh_name, &vis.mesh));
     let name = p.get("name").and_then(Value::as_str).map(String::from).unwrap_or_else(|| format!("{} {id}", def.name));
-    let mut lv = super::levels::LevelState::new(&sim, &def, if procedural { super::levels::Level::Rigid } else { super::levels::Level::Full });
+    let mut lv = super::levels::LevelState::new(&sim, &def, super::levels::Level::Full);
     let level = match p.get("level").and_then(Value::as_str) {
         Some(l) => Some(super::levels::Level::parse(l).ok_or_else(|| format!("level: one of {}", super::levels::LEVEL_NAMES.join(", ")))?),
         None => None,
@@ -434,7 +434,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "mass_kg": def.mass().round(), "nodes": def.nodes.len(), "beams": def.beams.len(), "wheels": def.wheels.len(),
         "triangles_drawn": vis.triangles, "parts_drawn": vis.chunks.len(), "build_ms": build_ms.round(),
         "missing_parts": def.missing, "stand_ins": def.substitutes, "latches": def.latches, "missing_meshes": vis.missing_meshes, "missing_textures": vis.missing_textures.len(), "flexbodies_replaced": vis.placement.iter().filter(|p| p.used != "raw vertices (as BeamNG)").count(), "flexbodies_off_their_nodes": vis.placement.iter().filter(|p| p.outside_used > 0.25 || p.rebound > 0).count(),
-        "level": want_level.min(if procedural { super::levels::Level::Rigid } else { super::levels::Level::Full }).name(),
+        "level": want_level.name(),
     });
     e.vehicles.list.push(Vehicle {
         id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, spawn_at, spawn_yaw: yaw_r,
@@ -701,16 +701,6 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let ft = f.transpose();
         let wp = site.to_body(o);
         let rel = (b2r * wp + center).as_vec3();
-        // a procedural car's wheels turn on their axles (a mod's do so by their own nodes); not worth a buffer
-        // write once they are a few pixels across
-        if rel.length() < 70.0 {
-            for ch in v.vis.chunks.iter_mut() {
-                if let Some(r) = ch.rig.as_mut().filter(|r| r.func == "wheel") {
-                    let (turn, steer, lift) = v.lv.wheel_pose(&v.sim, r.prop);
-                    (r.angle, r.steer, r.lift) = (turn as f32, steer as f32, lift as f32);
-                }
-            }
-        }
         if v.drawn_damage != v.sim.deform.version {
             v.drawn_damage = v.sim.deform.version;
             let s = &v.sim;
@@ -719,7 +709,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             v.extra.lamps.iter_mut().for_each(|l| l.broken = !l.group.is_empty() && fired.iter().any(|f| l.group.split(',').any(|g| g == f)));
         }
         let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
-        for (first, verts) in flex::update(&mut v.vis, &local, 0.0008) {
+        // (turning wheels of a car that is only rolling along are not worth a buffer write once they are a few pixels
+        // across)
+        let wheels = rel.length() < 70.0 || v.lv.level == super::levels::Level::Full;
+        for (first, verts) in flex::update_of(&mut v.vis, &local, 0.0008, |n| wheels || !n.starts_with("wheel ")) {
             let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
             e.renderer.write_entity_vertices(r, &verts);
         }
@@ -1038,8 +1031,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .returns("{files_added, models}")
             .run(t_mount),
         Tool::new("vehicle_spawn", "vehicles", "Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configuration and simulated as a soft body (nodes and beams) under the vehicle physics profile. Default: the first model, its default configuration, 7 m in front of the player.")
-            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in traffic car (no mod needed; Rigid and Light levels only)."))
-            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van."))
+            .param(string("model", "Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, hatch, van or bus; no mod needed; a soft body like the mods, with crash damage)."))
+            .param(string("config", "Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch, van or bus."))
             .param(vec2("position", "[x, z] in the site frame (height comes from the ground)."))
             .param(num("yaw", "Heading in degrees (0 north, 90 east).").range(-720.0, 720.0))
             .param(any("paint", "'#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's."))

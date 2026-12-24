@@ -53,6 +53,16 @@ pub struct DamageLook {
     pub on: bool,
 }
 
+impl DamageLook {
+    pub fn new(group: &str, range: std::ops::Range<usize>, other: Vec<(u32, u32)>) -> DamageLook {
+        DamageLook { group: group.into(), range, other, on: false }
+    }
+    /// The same look for a copy of the chunk that is whole.
+    pub fn copy(&self) -> DamageLook {
+        DamageLook { group: self.group.clone(), range: self.range.clone(), other: self.other.clone(), on: false }
+    }
+}
+
 /// Show or undo the damaged looks as `fired` says. Returns how many changed.
 pub fn show_damage(vis: &mut Visual, fired: impl Fn(&str) -> bool) -> usize {
     let mut n = 0;
@@ -88,18 +98,7 @@ pub struct Rig {
     pub p0_rest: Vec3,
     /// radians, right-handed about `axis`
     pub angle: f32,
-    /// a wheel's steering (radians to the right, about the vertical) and suspension travel (m up), after the turn
-    pub steer: f32,
-    pub lift: f32,
     last_angle: f32,
-    last_pose: (f32, f32),
-}
-
-impl Rig {
-    /// A wheel drawn turning on its axle: `prop` is the wheel's index.
-    pub fn wheel(wheel: usize, pivot: Vec3, axis: Vec3, m_rest: glam::Mat3, p0_rest: Vec3) -> Rig {
-        Rig { prop: wheel, func: "wheel".into(), pivot, axis, m_rest, inv_rest: m_rest.inverse(), p0_rest, angle: 0.0, steer: 0.0, lift: 0.0, last_angle: 0.0, last_pose: (0.0, 0.0) }
-    }
 }
 
 /// Paint finish per slot (tuning.rs `PaintSlot`): metallic, roughness, clear coat, all 0..1.
@@ -649,10 +648,7 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
                     inv_rest: m.inverse().as_mat3(),
                     p0_rest: rest[f[0] as usize].as_vec3(),
                     angle: 0.0,
-                    steer: 0.0,
-                    lift: 0.0,
                     last_angle: 0.0,
-                    last_pose: (0.0, 0.0),
                 })
             }),
             _ => None,
@@ -789,20 +785,23 @@ fn tyre_mesh(rest: &[DVec3], d: &VehicleDef, wi: usize) -> (Vec<Vertex>, Vec<Bin
 /// Rewrite the chunks whose nodes moved (in the car frame) by more than `eps` metres since they were last
 /// written. `local` are the node positions in the car frame. Returns (first vertex, vertices) per chunk written.
 pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Vertex>)> {
+    update_of(vis, local, eps, |_| true)
+}
+
+/// The same for the chunks whose names `of` accepts.
+pub fn update_of(vis: &mut Visual, local: &[Vec3], eps: f32, of: impl Fn(&str) -> bool) -> Vec<(u32, Vec<Vertex>)> {
     let mut out = vec![];
-    for ch in vis.chunks.iter_mut() {
-        let turned = ch.rig.as_ref().is_some_and(|r| (r.angle - r.last_angle).abs() > 0.002 || (r.steer - r.last_pose.0).abs() > 0.002 || (r.lift - r.last_pose.1).abs() > 0.001);
+    for ch in vis.chunks.iter_mut().filter(|c| of(&c.name)) {
+        let turned = ch.rig.as_ref().is_some_and(|r| (r.angle - r.last_angle).abs() > 0.002);
         let moved = turned || ch.dirty || ch.nodes.iter().zip(ch.last.iter()).any(|(&n, l)| (local[n as usize] - *l).length_squared() > eps * eps);
         if !moved {
             continue;
         }
         if let Some(r) = ch.rig.as_mut() {
             r.last_angle = r.angle;
-            r.last_pose = (r.steer, r.lift);
-            if r.angle.abs() > 1e-4 || r.steer != 0.0 || r.lift != 0.0 {
+            if r.angle.abs() > 1e-4 {
                 // turn in rest space, then carry by the nodes' frame
-                let rot = glam::Mat3::from_rotation_z(-r.steer) * glam::Mat3::from_axis_angle(r.axis.normalize_or(Vec3::Z), r.angle);
-                let lift = Vec3::Z * r.lift;
+                let rot = glam::Mat3::from_axis_angle(r.axis.normalize_or(Vec3::Z), r.angle);
                 let r = r.clone();
                 for (k, &n) in ch.nodes.iter().enumerate() {
                     ch.last[k] = local[n as usize];
@@ -815,7 +814,7 @@ pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Verte
                     .map(|(b, v0)| {
                         let p0 = local[b.n[0] as usize];
                         let (e1, e2, e3) = frame_f(p0, local[b.n[1] as usize], local[b.n[2] as usize]);
-                        let q = rot * (Vec3::from(v0.pos) - r.pivot) + r.pivot + lift;
+                        let q = rot * (Vec3::from(v0.pos) - r.pivot) + r.pivot;
                         let c = r.inv_rest * (q - r.p0_rest);
                         let nr = rot * (r.m_rest * Vec3::from(b.nc));
                         let nc = r.inv_rest * nr;

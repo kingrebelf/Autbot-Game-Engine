@@ -1370,7 +1370,9 @@ fn refresh_minimap(e: &mut Engine) {
         ov.routes.push(RouteLine { points, color: r.color, label: String::new() });
     }
     std::thread::spawn(move || {
-        let (cv, _) = maps::render_area(&g, &w, &spec, &st, &ov);
+        // (the drawing shares its rows out; on rayon's own pool that woke every core about twice a second in a flight,
+        // and each time the frame, crowded out, took 10 to 20 ms longer)
+        let (cv, _) = crate::engine::side_pool().install(|| maps::render_area(&g, &w, &spec, &st, &ov));
         let colors = std::sync::Arc::new(cv.px.iter().map(|c| pack(*c, 1.0)).collect());
         let ver = MINIMAP_VER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let _ = tx.send(MiniCache { center: spec.center, heading, rev, time, body, n: spec.width, colors, radius: m.radius_m, extent, ver, route });

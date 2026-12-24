@@ -82,6 +82,9 @@ pub struct LevelCfg {
     pub auto: bool,
     /// soft-body cars allowed besides the driven car and cars in or near a crash
     pub full_budget: usize,
+    /// traffic cars in or near a crash that may be soft bodies at once, nearest first; more of them are Rigid
+    /// (they are pushed about but do not dent)
+    pub crash_budget: usize,
     /// rigid-body cars allowed
     pub rigid_budget: usize,
     /// within this distance of the viewer (m) a car may be Full, within rigid_radius Rigid, within
@@ -107,6 +110,7 @@ impl Default for LevelCfg {
         LevelCfg {
             auto: true,
             full_budget: 3,
+            crash_budget: 8,
             rigid_budget: 12,
             full_radius: 60.0,
             rigid_radius: 150.0,
@@ -264,6 +268,10 @@ pub struct Shape {
     /// nodes used for the rigid body's contacts with the world (extremes of the shape)
     pub hull: Vec<usize>,
     pub wheelbase: f64,
+    /// nodes of pieces that lay beside the car, where the car was then, and whether they are out of sight now
+    pub loose: Vec<usize>,
+    pub taken: DVec3,
+    pub sunk: bool,
 }
 
 /// The car's body frame from its reference nodes: columns right, up, back.
@@ -276,18 +284,20 @@ impl Shape {
     pub fn from_sim(sim: &Sim, def: &VehicleDef) -> Shape {
         let r = body_frame(sim);
         let rt = r.transpose();
-        let mass: f64 = sim.m.iter().sum();
-        let com = sim.x.iter().zip(sim.m.iter()).map(|(x, m)| *x * *m).sum::<DVec3>() / mass.max(1e-9);
+        // (what has come off it is not part of it)
+        let on = |i: usize| !sim.strays.is(i);
+        let mass: f64 = (0..sim.m.len()).filter(|&i| on(i)).map(|i| sim.m[i]).sum();
+        let com = (0..sim.m.len()).filter(|&i| on(i)).map(|i| sim.x[i] * sim.m[i]).sum::<DVec3>() / mass.max(1e-9);
         let local: Vec<DVec3> = sim.x.iter().map(|x| rt * (*x - com)).collect();
         let mut inertia = DMat3::ZERO;
-        for (p, m) in local.iter().zip(sim.m.iter()) {
+        for (_, (p, m)) in local.iter().zip(sim.m.iter()).enumerate().filter(|(i, _)| on(*i)) {
             inertia += (DMat3::IDENTITY * p.length_squared() - outer(*p, *p)) * *m;
         }
         let inertia_inv = if inertia.determinant().abs() > 1e-9 { inertia.inverse() } else { DMat3::IDENTITY / mass.max(1.0) };
         let mut lo = DVec3::splat(f64::MAX);
         let mut hi = DVec3::splat(f64::MIN);
         for (i, p) in local.iter().enumerate() {
-            if sim.collide[i] {
+            if sim.collide[i] && on(i) {
                 lo = lo.min(*p);
                 hi = hi.max(*p);
             }
@@ -327,7 +337,7 @@ impl Shape {
                         continue;
                     }
                     let d = DVec3::new(dx as f64, dy as f64, dz as f64);
-                    let best = (0..local.len()).filter(|&i| sim.collide[i] && !wheels.iter().any(|w| w.nodes.contains(&i))).max_by(|&a, &b| local[a].dot(d).total_cmp(&local[b].dot(d)));
+                    let best = (0..local.len()).filter(|&i| sim.collide[i] && on(i) && !wheels.iter().any(|w| w.nodes.contains(&i))).max_by(|&a, &b| local[a].dot(d).total_cmp(&local[b].dot(d)));
                     if let Some(i) = best {
                         if !hull.contains(&i) {
                             hull.push(i);
@@ -342,7 +352,20 @@ impl Shape {
         } else {
             ((hi.z - lo.z) * 0.6).max(1.0)
         };
-        Shape { local, mass, inertia, inertia_inv, wheels, com_height, lo, hi, hull, wheelbase }
+        let in_wheel = |i: usize| wheels.iter().any(|w| w.nodes.contains(&i));
+        let loose = if sim.strays.off.is_empty() { vec![] } else { (0..local.len()).filter(|&i| !on(i) && !in_wheel(i)).collect() };
+        Shape { local, mass, inertia, inertia_inv, wheels, com_height, lo, hi, hull, wheelbase, loose, taken: com, sunk: false }
+    }
+    /// A car that is not soft carries its whole shape along: what lay on the road beside it goes under the road once
+    /// it has driven off, and comes back when the car goes soft again.
+    fn leave_loose(&mut self, now_at: DVec3, soft: bool) {
+        let away = !soft && (self.sunk || flat(now_at - self.taken).length() > 3.0);
+        if away != self.sunk && !self.loose.is_empty() {
+            self.sunk = away;
+            for &i in &self.loose {
+                self.local[i].y += if away { -6.0 } else { 6.0 };
+            }
+        }
     }
     pub fn half_len(&self) -> f64 {
         (self.hi.z - self.lo.z) * 0.5
@@ -467,8 +490,9 @@ impl RigidBody {
     pub fn from_sim(sim: &Sim, shape: &Shape) -> RigidBody {
         let r = body_frame(sim);
         let mass = shape.mass;
-        let com = sim.x.iter().zip(sim.m.iter()).map(|(x, m)| *x * *m).sum::<DVec3>() / mass;
-        let vcom = sim.v.iter().zip(sim.m.iter()).map(|(v, m)| *v * *m).sum::<DVec3>() / mass;
+        let on = |i: &usize| !sim.strays.is(*i);
+        let com = (0..sim.x.len()).filter(on).map(|i| sim.x[i] * sim.m[i]).sum::<DVec3>() / mass;
+        let vcom = (0..sim.x.len()).filter(on).map(|i| sim.v[i] * sim.m[i]).sum::<DVec3>() / mass;
         let mut spin = vec![DVec3::ZERO; sim.x.len()];
         for (wi, wh) in shape.wheels.iter().enumerate() {
             let Some(sw) = sim.wheels.get(wi) else { continue };
@@ -479,7 +503,7 @@ impl RigidBody {
             }
         }
         let mut l = DVec3::ZERO;
-        for i in 0..sim.x.len() {
+        for i in (0..sim.x.len()).filter(on) {
             l += (sim.x[i] - com).cross(sim.v[i] - vcom - spin[i]) * sim.m[i];
         }
         let iinv = r * shape.inertia_inv * r.transpose();
@@ -866,17 +890,6 @@ impl LevelState {
         }
     }
 
-    /// How a wheel is turned (radians about its axle, as the drawing counts), steered (to the right) and lifted
-    /// by its suspension, at the levels where its nodes do not show it.
-    pub fn wheel_pose(&self, sim: &Sim, wi: usize) -> (f64, f64, f64) {
-        let fwd = sim.wheels.get(wi).map(|w| w.fwd).unwrap_or(1.0);
-        match (self.level, &self.rigid) {
-            (Level::Rigid, Some(rb)) => rb.wheels.get(wi).map(|w| (w.angle * fwd % std::f64::consts::TAU, RigidBody::steer_angle(w, sim.steer_now), (w.mount - w.len).clamp(-0.2, 0.2))).unwrap_or_default(),
-            (Level::Light, _) => self.shape.wheels.get(wi).map(|w| (self.light.rolled / w.radius % std::f64::consts::TAU * fwd, if w.hub.z < 0.0 { self.light.steer } else { 0.0 }, 0.0)).unwrap_or_default(),
-            _ => (0.0, 0.0, 0.0),
-        }
-    }
-
     /// Take the suspension rig's result when it is ready.
     pub fn take_rig(&mut self, sim: &mut Sim) {
         if self.rig.is_some() || self.rig_key.is_empty() {
@@ -965,7 +978,7 @@ fn write_light(sim: &mut Sim, st: &LevelState, r: DMat3) {
 
 /// Lowest collision node's height above the ground (negative: pressed in).
 fn clearance(sim: &Sim, ground: &dyn Fn(f64, f64) -> f64) -> f64 {
-    sim.x.iter().enumerate().filter(|(i, _)| sim.collide[*i]).map(|(_, x)| x.y - ground(x.x, x.z)).fold(f64::MAX, f64::min)
+    sim.x.iter().enumerate().filter(|(i, _)| sim.collide[*i] && !sim.strays.is(*i)).map(|(_, x)| x.y - ground(x.x, x.z)).fold(f64::MAX, f64::min)
 }
 
 /// Change the level of one vehicle, one level at a time, keeping its state.
@@ -989,6 +1002,7 @@ pub fn transition(sim: &mut Sim, st: &mut LevelState, def: &VehicleDef, to: Leve
             }
             (Level::Rigid, Level::Full) => {
                 let rb = st.rigid.take().ok_or("no rigid body")?;
+                st.shape.leave_loose(rb.pos, true);
                 rb.write_sim(sim, &st.shape, false, true);
                 // no deeper into the ground than the soft body was when it went rigid (its tyres press in a
                 // few millimetres where they carry the load)
@@ -1234,10 +1248,15 @@ pub fn decide(cars: &[PolicyCar], viewer: DVec3, driven: Option<u32>, cfg: &Leve
             want[i] = (lv, why);
         }
     }
+    // of the traffic cars only those in a crash, or about to be, are worth a soft body
+    let mut soft: Vec<usize> = (0..n).filter(|&i| cars[i].interact_only && matches!(forced[i], Some("collision" | "near collision"))).collect();
+    soft.sort_by(|&a, &b| ((forced[a] != Some("collision")), eff(a, Level::Full)).partial_cmp(&(forced[b] != Some("collision"), eff(b, Level::Full))).unwrap_or(std::cmp::Ordering::Equal));
+    soft.truncate(cfg.crash_budget);
     for i in 0..n {
         let c = &cars[i];
         if let Some(why) = forced[i] {
-            want[i] = (Level::Full, why);
+            let full = !c.interact_only || driven == Some(c.id) || soft.contains(&i);
+            want[i] = (if full { Level::Full } else { Level::Rigid }, why);
         }
         if let Some(p) = c.pinned {
             want[i] = (p, "pinned");
@@ -1421,6 +1440,9 @@ impl Fleet {
             .collect();
         // frame-level work of the physical cars
         for c in cars.iter_mut() {
+            if c.st.level != Level::Full {
+                c.st.shape.leave_loose(c.sim.com, false);
+            }
             if !c.st.level.physical() {
                 continue;
             }
@@ -1619,7 +1641,8 @@ fn aabb_of(sim: &Sim) -> (DVec3, DVec3) {
     let mut lo = DVec3::splat(f64::MAX);
     let mut hi = DVec3::splat(f64::MIN);
     for (i, x) in sim.x.iter().enumerate() {
-        if sim.collide[i] {
+        // (a piece on the road is in the way only while the car is beside it)
+        if sim.collide[i] && (!sim.strays.is(i) || x.distance_squared(sim.com) < 36.0) {
             lo = lo.min(*x);
             hi = hi.max(*x);
         }

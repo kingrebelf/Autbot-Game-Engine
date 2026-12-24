@@ -146,6 +146,8 @@ pub struct LayerCfg {
 struct TileResult {
     key: TileKey,
     version: u64,
+    /// `Forest::edit_no` when it was asked for
+    edit_no: u64,
     instances: Vec<Instance>,
     water: f64,
     climate: Option<[f32; 16]>,
@@ -172,6 +174,9 @@ struct Layer {
 
 /// Forest version and state of the terrain edits a tile was made with, and the tile without its edits.
 type Asked = ((u64, u64), Arc<Vec<Instance>>);
+/// How far beyond a terrain edit's reach the plants may depend on it: the large rocks that neighbours keep clear of
+/// (17 m), the slope they are measured on, and the arches and sea stacks trees make room for (300 m).
+const EDIT_MARGIN: f64 = 300.0;
 /// Tiles kept that were asked for but are not loaded.
 const ASKED_MAX: usize = 256;
 
@@ -189,6 +194,10 @@ pub struct Forest {
     /// Those being made on other threads (`tile_soon`).
     making: Arc<Mutex<HashSet<TileKey, TileHash>>>,
     pending: HashSet<TileKey, TileHash>,
+    /// Tiles near a terrain edit (`edited`) and the number of the last edit near each: one grown on older ground is
+    /// drawn until the new one comes, but is not an answer to anybody who asks what stands there.
+    stale: TileMap<u64>,
+    edit_no: u64,
     tx: Sender<TileResult>,
     rx: Receiver<TileResult>,
     pub version: u64,
@@ -237,6 +246,8 @@ impl Forest {
             asked: Default::default(),
             making: Default::default(),
             pending: HashSet::default(),
+            stale: HashMap::default(),
+            edit_no: 0,
             tx,
             rx,
             version: 1,
@@ -296,6 +307,7 @@ impl Forest {
         self.loose_base = base + 1;
         self.total_slots = base + 1 + LOOSE_SLOTS;
         self.pending.clear();
+        self.stale.clear();
         self.data.clear();
         self.instance_total = 0;
         self.last_scan = None;
@@ -320,6 +332,7 @@ impl Forest {
             }
         }
         self.data.clear();
+        self.stale.clear();
         self.instance_total = 0;
         self.last_scan = None;
         self.known = None;
@@ -330,8 +343,29 @@ impl Forest {
         self.wanted.clear();
     }
 
+    /// The ground changed within `reach` metres of `at` (body frame, on the datum sphere): grow the tiles near it
+    /// again, each drawn as it was until the new one is there. The rest of the land keeps its plants: throwing all
+    /// of them away (`invalidate`) emptied the woods to the horizon for one spadeful of earth.
+    pub fn edited(&mut self, at: DVec3, reach: f64) {
+        self.edit_no += 1;
+        let (no, r) = (self.edit_no, reach + EDIT_MARGIN);
+        for (li, l) in self.layers.iter().enumerate() {
+            // (a tile's corners are at most 0.71 of its side from its middle, and a little more where the cube bends)
+            let near = r + l.tile_arc * 0.8;
+            let hit = |g: &TileGeo| g.origin.distance_squared(at) < near * near;
+            let resident = l.resident.iter().filter(|(_, (_, g))| hit(g)).map(|(k, _)| *k);
+            let asked = self.pending.iter().filter(|k| k.layer as usize == li && hit(&tile_geo(k.face as usize, l.depth, k.x, k.y, self.radius))).copied();
+            self.stale.extend(resident.chain(asked).map(|k| (k, no)));
+        }
+    }
+
+    /// Is this tile waiting to be grown again after a terrain edit?
+    pub fn is_stale(&self, key: TileKey) -> bool {
+        self.stale.contains_key(&key)
+    }
+
     pub fn pending_count(&self) -> usize {
-        self.pending.len() + self.wanted.len()
+        self.pending.len() + self.wanted.len() + self.stale.keys().filter(|k| !self.pending.contains(k)).count()
     }
 
     pub fn resident_tiles(&self) -> usize {
@@ -375,14 +409,24 @@ impl Forest {
             geo.water = res.water;
             if geo.origin.distance(cam_s) > layer.cfg.radius as f64 + layer.tile_arc * 1.5 {
                 self.known = None;
+                self.stale.remove(&res.key);
                 continue;
             }
-            if layer.resident.contains_key(&res.key) {
+            // (grown on the ground before an edit near it: asked for again below)
+            if self.stale.get(&res.key).is_some_and(|no| *no > res.edit_no) {
                 continue;
             }
-            let Some(slot) = layer.free.pop() else {
-                self.known = None;
-                continue;
+            let renewed = self.stale.remove(&res.key).is_some();
+            let slot = match layer.resident.get(&res.key) {
+                Some((slot, _)) if renewed => *slot,
+                Some(_) => continue,
+                None => match layer.free.pop() {
+                    Some(slot) => slot,
+                    None => {
+                        self.known = None;
+                        continue;
+                    }
+                },
             };
             layer.resident.insert(res.key, (slot, geo));
             if let Some(c) = res.climate {
@@ -396,7 +440,9 @@ impl Forest {
             apply_edits(self.edits.get(&res.key), &mut instances);
             let arc = Arc::new(instances);
             self.instance_total += arc.len();
-            self.data.insert(res.key, arc.clone());
+            if let Some(old) = self.data.insert(res.key, arc.clone()) {
+                self.instance_total -= old.len();
+            }
             uploads.push(Upload { slot, instances: arc });
             self.stats_generated += 1;
         }
@@ -408,6 +454,7 @@ impl Forest {
                 let r = layer.cfg.radius as f64 + layer.tile_arc * 1.5;
                 let evict: Vec<TileKey> = layer.resident.iter().filter(|(_, (_, g))| g.origin.distance(cam_s) > r).map(|(k, _)| *k).collect();
                 for k in evict {
+                    self.stale.remove(&k);
                     if let Some((slot, _)) = layer.resident.remove(&k) {
                         layer.free.push(slot);
                         self.cleared_slots.push(slot);
@@ -432,24 +479,35 @@ impl Forest {
             // nearest last, so they pop first
             self.wanted.sort_by(|a, b| b.0.total_cmp(&a.0));
         }
-        // 3. request missing tiles, nearest first
+        // 3. request the tiles an edit changed, then the missing ones, nearest first
         let max_pending: usize = 96;
+        let mut again: Vec<(f64, TileKey)> = vec![];
+        if !self.stale.is_empty() && self.pending.len() < max_pending {
+            again.extend(self.stale.keys().filter(|k| !self.pending.contains(k)).map(|k| (self.geo_of(*k).origin.distance_squared(cam_s), *k)));
+            again.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
         while self.pending.len() < max_pending {
-            let Some((_, key)) = self.wanted.pop() else { break };
+            let key = match again.pop() {
+                Some((_, key)) => key,
+                None => {
+                    let Some((_, key)) = self.wanted.pop() else { break };
+                    if self.layers[key.layer as usize].resident.contains_key(&key) || self.pending.contains(&key) {
+                        continue;
+                    }
+                    key
+                }
+            };
             let layer = &self.layers[key.layer as usize];
-            if layer.resident.contains_key(&key) || self.pending.contains(&key) {
-                continue;
-            }
             self.pending.insert(key);
             let tx = self.tx.clone();
-            let version = self.version;
+            let (version, edit_no) = (self.version, self.edit_no);
             let (depth, cells) = (layer.depth, layer.cells);
             let stamps = stamps.clone();
             let body = body.clone();
             let newest = self.newest.clone();
             rayon::spawn(move || {
                 if newest.load(std::sync::atomic::Ordering::Relaxed) != version {
-                    let _ = tx.send(TileResult { key, version, instances: vec![], water: f64::NAN, climate: None });
+                    let _ = tx.send(TileResult { key, version, edit_no, instances: vec![], water: f64::NAN, climate: None });
                     return;
                 }
                 // (a panic in a pool job would end the process: the tile stays empty instead)
@@ -458,7 +516,7 @@ impl Forest {
                 geo.water = water;
                 // (a climate that failed is worked out by the engine: no tile has this origin)
                 let climate = crate::robust::guard("a vegetation tile's climate", || crate::engine::tile_climate(&body, &stamps, &geo)).ok();
-                let _ = tx.send(TileResult { key, version, instances, water, climate });
+                let _ = tx.send(TileResult { key, version, edit_no, instances, water, climate });
             });
         }
         uploads
@@ -511,7 +569,7 @@ impl Forest {
     /// a tile takes tens of milliseconds, and a car or a heap of rubble far from the camera asks for its trees
     /// again and again.)
     pub fn tile_now(&self, key: TileKey, body: &BodyData, stamps: &Stamps) -> Arc<Vec<Instance>> {
-        if let Some(d) = self.data.get(&key) {
+        if let Some(d) = self.data.get(&key).filter(|_| !self.stale.contains_key(&key)) {
             return d.clone();
         }
         let stamp = (self.version, stamps.generation());
@@ -531,7 +589,7 @@ impl Forest {
     /// Can `tile_now` answer at once?
     pub fn tile_known(&self, key: TileKey, stamps: &Stamps) -> bool {
         let stamp = (self.version, stamps.generation());
-        self.data.contains_key(&key) || self.asked.lock().unwrap_or_else(|p| p.into_inner()).get(&key).is_some_and(|t| t.0 == stamp)
+        self.data.contains_key(&key) && !self.stale.contains_key(&key) || self.asked.lock().unwrap_or_else(|p| p.into_inner()).get(&key).is_some_and(|t| t.0 == stamp)
     }
 
     /// Can `tile_now` answer at once? If not, another thread starts on the tile: for what may as well ask again in the
@@ -2026,6 +2084,65 @@ mod scan_tests {
             last = Some(cam);
         }
         assert!(new > 500 && all > new * 3, "{new} {all}");
+    }
+
+    /// After a terrain edit every tile holds what grows on the new ground, only those near it were grown again, and
+    /// none was ever missing meanwhile, also when the next edit comes before the first one's tiles.
+    #[test]
+    fn an_edit_grows_only_the_tiles_near_it_again() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let home = &cosmos.bodies[cosmos.home];
+        let data = &home.data;
+        let bare = Arc::new(Stamps::default());
+        // (a wooded place)
+        let site = (0..400)
+            .map(|i| crate::universe::Site::new(cosmos.home, data.radius, (i % 20) as f64 * 5.0 - 50.0, (i / 20) as f64 * 17.0))
+            .find(|s| {
+                let (dir, p) = (s.dir(0.0, 0.0), WPos::from_d(s.dir(0.0, 0.0) * data.radius));
+                let h = data.height_dir(dir, &bare);
+                h > 60.0 && data.forest_density(p, dir.as_vec3(), h, 1.0 - data.normal_dir(dir, &bare, 1.0).dot(dir.as_vec3())) > 0.7
+            })
+            .expect("woods somewhere");
+        let at = site.dir(0.0, 0.0) * data.radius;
+        let mut f = Forest::new(1200.0, 60.0, data.radius, &[]);
+        let run = |f: &mut Forest, stamps: &Arc<Stamps>| {
+            let mut uploads = 0;
+            loop {
+                uploads += f.update(at, data, stamps, 64).len();
+                if f.pending_count() == 0 {
+                    return uploads;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        run(&mut f, &bare);
+        let tiles = f.resident_tiles();
+        let slots: TileMap<u32> = f.layers.iter().flat_map(|l| l.resident.iter().map(|(k, (s, _))| (*k, *s))).collect();
+        let before = f.data.clone();
+        f.cleared_slots.clear();
+        let dig = |x: f64| crate::procgen::Stamp { road: None, center: WPos::from_d(site.dir(x, 10.0) * data.radius), radius: 20.0, height: -6.0, kind: 1.0, falloff: 8.0 };
+        let mut stamps = bare;
+        for x in [-500.0, 0.0] {
+            let s = dig(x);
+            stamps = Arc::new(stamps.pushed(s));
+            f.edited(s.center.to_d(), crate::stamp_grid::reach(&s));
+            f.update(at, data, &stamps, 1);
+            assert_eq!(f.resident_tiles(), tiles, "no tile goes missing");
+        }
+        let again = run(&mut f, &stamps);
+        assert!(f.stale.is_empty() && again > 0 && f.cleared_slots.is_empty());
+        let far = f.data.iter().filter(|(k, v)| Arc::ptr_eq(v, &before[*k])).count();
+        assert!(far * 4 > tiles, "{far} of {tiles} tiles were left as they were");
+        let mut changed = 0;
+        for (k, v) in &f.data {
+            let l = &f.layers[k.layer as usize];
+            assert_eq!(l.resident[k].0, slots[k]);
+            let fresh = generate_tile(*k, l.depth, l.cells, data, &stamps);
+            assert!(bytemuck::cast_slice::<Instance, u8>(v) == bytemuck::cast_slice::<Instance, u8>(&fresh), "{k:?}");
+            changed += (bytemuck::cast_slice::<Instance, u8>(v) != bytemuck::cast_slice::<Instance, u8>(&before[k])) as usize;
+        }
+        assert!(changed > 0, "the edits touched some plants");
+        assert_eq!(f.instance_count(), f.data.values().map(|v| v.len()).sum::<usize>());
     }
 }
 

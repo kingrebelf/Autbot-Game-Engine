@@ -51,7 +51,7 @@ struct Tile {
 /// The shapes made so far, by tile, and the corners of the archetypes' meshes.
 #[derive(Default)]
 pub struct Stones {
-    tiles: Mutex<HashMap<TileKey, ((u64, usize, usize), Arc<Tile>)>>,
+    tiles: Mutex<HashMap<TileKey, ((u64, (usize, u64), usize), Arc<Tile>)>>,
     corners: OnceLock<HashMap<u32, Vec<Vec3>>>,
 }
 
@@ -212,7 +212,9 @@ impl Stones {
         }
         let edits = e.forest.edits.get(&key);
         let changed = edits.map_or(0, |m| m.values().map(|x| 1 + x.adds.len() + x.replace.is_some() as usize).sum());
-        let stamp = (e.forest.version, loaded.map_or(0, |d| Arc::as_ptr(d) as usize), changed);
+        // (a tile that is not loaded, or is being grown again after a terrain edit, answers for one state of the ground)
+        let grown = loaded.filter(|_| !e.forest.is_stale(key)).map_or_else(|| (0, e.body_stamps_of(e.frame_body).generation()), |d| (Arc::as_ptr(d) as usize, 0));
+        let stamp = (e.forest.version, grown, changed);
         if let Some((s, t)) = self.tiles.lock().unwrap_or_else(|p| p.into_inner()).get(&key)
             && *s == stamp
         {

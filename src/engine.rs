@@ -126,6 +126,8 @@ pub struct Engine {
     /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
+    /// terrain edits made one by one in this frame: (`time`, how many)
+    edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
     pub faults: crate::robust::Faults,
     /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
@@ -291,7 +293,10 @@ fn round3(v: DVec3) -> [f64; 3] {
     [(v.x * 1000.0).round() / 1000.0, (v.y * 1000.0).round() / 1000.0, (v.z * 1000.0).round() / 1000.0]
 }
 
-type SnapPos = std::sync::RwLock<std::collections::HashMap<u32, ([f32; 3], usize, usize, DVec3)>>;
+/// Where an entity on the ground stands: the position, body and ground (`Engine::ground_id`) it was worked out for, and
+/// the place in the body's frame.
+type Snapped = ([f32; 3], usize, usize, DVec3);
+type SnapPos = std::sync::RwLock<std::collections::HashMap<u32, Snapped>>;
 
 /// The frame's own worker threads. Work the frame waits for runs here and not on rayon's shared pool: a thread that
 /// waits there takes other queued jobs meanwhile (a forest tile, a town's ground: tens of milliseconds), and the frame
@@ -301,6 +306,15 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
         rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).build().expect("frame thread pool")
+    })
+}
+
+/// A few threads for work in play that nobody waits for and that shares itself out (the minimap).
+pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
     })
 }
 
@@ -412,6 +426,7 @@ impl Engine {
             gpu_edits_key: vec![(u32::MAX, 0)],
             tree_normals: Default::default(),
             snap_pos: Default::default(),
+            edits_in_frame: (0.0, 0),
             faults: Default::default(),
             tile_aux: vec![],
             tile_aux_key: (u64::MAX, 0, 0),
@@ -1273,28 +1288,41 @@ impl Engine {
 
     /// (the same from the parts it reads, for the frame's entity loop, which runs on all cores)
     fn body_pos(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], snap_pos: &SnapPos, e: &Entity, b: usize) -> DVec3 {
+        let (p, new) = Self::body_pos_from(sites, cosmos, stamps, &snap_pos.read().unwrap_or_else(|e| e.into_inner()), e, b);
+        if let Some(new) = new {
+            Self::keep_snapped(snap_pos, [(e.id, new)]);
+        }
+        p
+    }
+
+    /// Keep where entities on the ground stand.
+    fn keep_snapped(snap_pos: &SnapPos, new: impl IntoIterator<Item = (u32, Snapped)>) {
+        let mut kept = snap_pos.write().unwrap_or_else(|e| e.into_inner());
+        // (entities come and go: start again rather than keep the places of those that are gone)
+        if kept.len() > 200_000 {
+            kept.clear();
+        }
+        kept.extend(new);
+    }
+
+    /// `body_pos` from the places already known, and what to keep if it had to be worked out. (Many threads placing
+    /// entities hold the one map open for reading together: taking the lock for each entity, and writing to it
+    /// between, had them all wait for each other.)
+    fn body_pos_from(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], known: &std::collections::HashMap<u32, Snapped>, e: &Entity, b: usize) -> (DVec3, Option<Snapped>) {
         let site = &sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
-        if e.snap_to_ground {
-            // (kept per entity; the ground is the same one while its data and stamps are the same allocations)
-            let ground = std::sync::Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (std::sync::Arc::as_ptr(&stamps[b]) as usize).rotate_left(17);
-            if let Some((at, body, g, p)) = snap_pos.read().unwrap_or_else(|e| e.into_inner()).get(&e.id)
-                && *at == e.position && *body == b && *g == ground {
-                    return *p;
-                }
-            let dir = site.dir(x, z);
-            let h = cosmos.bodies[b].data.height_dir(dir, &stamps[b]) as f64;
-            let p = dir * (site.radius + h + y);
-            let mut kept = snap_pos.write().unwrap_or_else(|e| e.into_inner());
-            // (entities come and go: start again rather than keep the places of those that are gone)
-            if kept.len() > 200_000 {
-                kept.clear();
-            }
-            kept.insert(e.id, (e.position, b, ground, p));
-            p
-        } else {
-            site.to_body(DVec3::new(x, y, z))
+        if !e.snap_to_ground {
+            return (site.to_body(DVec3::new(x, y, z)), None);
         }
+        let ground = Self::ground_id(cosmos, stamps, b); // (kept per entity)
+        if let Some((at, body, g, p)) = known.get(&e.id)
+            && *at == e.position && *body == b && *g == ground {
+                return (*p, None);
+            }
+        let dir = site.dir(x, z);
+        let h = cosmos.bodies[b].data.height_dir(dir, &stamps[b]) as f64;
+        let p = dir * (site.radius + h + y);
+        (p, Some((e.position, b, ground, p)))
     }
 
     // ------------------------------------------------------------------ render
@@ -1617,11 +1645,13 @@ impl Engine {
         // change: thousands of them are megabytes.
         let key: Vec<(u32, u64)> = edit_bodies.iter().map(|&(gi, i)| (gi, self.body_stamps[i].generation())).collect();
         if key != self.gpu_edits_key {
+            let t = crate::perf::Stopwatch::new();
             let bodies: Vec<(u32, &Stamps)> = edit_bodies.iter().map(|&(gi, i)| (gi, &*self.body_stamps[i])).collect();
             let edits = crate::stamp_grid::GpuEdits::build_within(&bodies, self.renderer.stamp_bytes_limit());
             let ver = key.iter().fold(0u64, |h, (gi, g)| (h ^ g ^ (*gi as u64) << 56).wrapping_mul(0x100_0000_01b3));
             self.renderer.write_stamp_edits(&edits, ver);
             self.gpu_edits_key = key;
+            self.renderer.perf.cpu("bf ground edits", t.ms());
         }
         // (ground agent) then the cirque lakes near the camera, kind 3 (the frame body is GPU body 0): see
         // Terrain::tarns_near and tarn_find in planet.wgsl, and its volcanoes (see procgen::Volcano, volc_get in
@@ -1765,10 +1795,14 @@ impl Engine {
             Slow,
             Draw(Option<renderer::LightGpu>, EntityDraw),
         }
-        let quick: Vec<Quick> = {
+        let (quick, fresh): (Vec<Quick>, Vec<(u32, Snapped)>) = {
             use rayon::prelude::*;
-            let (sites, cosmos, stamps, snap, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, &self.renderer.ent_meshes, &self.anims.inst, self.time);
+            let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
+            let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
+            let known: &std::collections::HashMap<u32, Snapped> = &known;
+            // (each new one took some 50 us to work out, so this lock is hardly ever waited for)
+            let fresh: std::sync::Mutex<Vec<(u32, Snapped)>> = Default::default();
             let place = |e: &Entity| {
                 if e.hidden {
                     return Quick::Skip;
@@ -1785,7 +1819,10 @@ impl Engine {
                 };
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
-                let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
+                let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
+                if let Some(new) = new {
+                    fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
+                }
                 let (ex, eu, ez) = sites[bi].axes_at(wp);
                 let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
@@ -1804,9 +1841,15 @@ impl Engine {
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
                 Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
-            // (waking the other threads takes longer than a few hundred entities do)
-            if list.len() < 512 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(256).map(place).collect()) }
+            // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
+            // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
+            // small enough to be shared out).
+            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(16).map(place).collect()) };
+            (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
+        if !fresh.is_empty() {
+            Self::keep_snapped(&self.snap_pos, fresh);
+        }
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
         for (e, q) in list.iter().zip(quick) {
@@ -2574,8 +2617,44 @@ impl Engine {
         if b >= self.body_stamps.len() {
             return self.compile_stamps(); // (a body added since the last compile)
         }
-        self.body_stamps[b] = Arc::new(self.body_stamps[b].pushed(s));
-        self.ground_changed();
+        let stamps = self.body_stamps[b].pushed(s);
+        self.ground_edited(b, &s, stamps);
+    }
+
+    /// The edits of body `b` are now `stamps`: they were the same but for `s`, just added or taken away.
+    fn ground_edited(&mut self, b: usize, s: &Stamp, stamps: Stamps) {
+        // A batch changes the ground hundreds of times in one frame: after a few it is cheaper to start afresh.
+        self.edits_in_frame = if self.edits_in_frame.0 == self.time { (self.time, self.edits_in_frame.1 + 1) } else { (self.time, 1) };
+        if self.edits_in_frame.1 > 16 {
+            self.body_stamps[b] = Arc::new(stamps);
+            return self.ground_changed();
+        }
+        // One edit: only what lies in its reach is worked out again. The town and the woods around a crater stand
+        // where they stood.
+        let old = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        let (reach, radius) = (crate::stamp_grid::reach(s), self.sites[b].radius);
+        // (the old list is held to the end, so the two cannot have the same address)
+        let _before = std::mem::replace(&mut self.body_stamps[b], Arc::new(stamps));
+        let new = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        self.snap_pos.write().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, body, ground, p)| {
+            if *body != b {
+                return true;
+            }
+            let keep = *ground == old && WPos::from_d(p.normalize() * radius).delta(s.center).length() as f64 > reach + 1.0;
+            *ground = new;
+            keep
+        });
+        self.tree_normals.clear();
+        let at = s.center.to_d();
+        self.terrain.edited(b as u32, at, reach);
+        if b == self.frame_body {
+            self.forest.edited(at, reach);
+        }
+    }
+
+    /// Tells one state of a body's ground from another: the same while its data and edits are the same allocations.
+    fn ground_id(cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], b: usize) -> usize {
+        Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (Arc::as_ptr(&stamps[b]) as usize).rotate_left(17)
     }
 
     /// Remove the most recent edit; false if there is none.
@@ -2585,8 +2664,8 @@ impl Engine {
         // (the compiled list ends with this edit unless the bodies changed since: then compile them all)
         match self.body_stamps.get(b).and_then(|l| l.last()) {
             Some(l) if l.center.i == s.center.i && l.radius == s.radius && l.height == s.height => {
-                self.body_stamps[b] = Arc::new(self.body_stamps[b].popped());
-                self.ground_changed();
+                let stamps = self.body_stamps[b].popped();
+                self.ground_edited(b, &s, stamps);
             }
             _ => self.compile_stamps(),
         }

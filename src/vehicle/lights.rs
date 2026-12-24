@@ -380,8 +380,13 @@ pub fn lamps(d: &VehicleDef) -> Vec<Lamp> {
             F_REVERSE | F_BRAKE | F_TAIL => DVec3::new(0.0, 1.0, -0.1).normalize(),
             _ => DVec3::ZERO,
         };
+        // the built-in cars' lamps die with the corner they sit in
+        let group = match (d.model == "procedural", fx > 0.0) {
+            (true, left) if fx != 0.0 => super::procedural::LAMPS[if fy < 0.0 { 0 } else { 2 } + if left { 0 } else { 1 }].to_string(),
+            _ => String::new(),
+        };
         let (brightness, range) = scale_light(f, 0.7, if f == F_HIGHBEAM { 80.0 } else if f == F_LOWBEAM { 50.0 } else { 8.0 });
-        out.push(Lamp { function: f, node, offset: at - d.nodes[node].pos, dir, spot: if dir == DVec3::ZERO { 0.0 } else if f == F_REVERSE || f == F_BRAKE || f == F_TAIL { 140.0 } else { 70.0 }, color: default_colour(f), brightness, range, source: "fallback", group: String::new(), broken: false });
+        out.push(Lamp { function: f, node, offset: at - d.nodes[node].pos, dir, spot: if dir == DVec3::ZERO { 0.0 } else if f == F_REVERSE || f == F_BRAKE || f == F_TAIL { 140.0 } else { 70.0 }, color: default_colour(f), brightness, range, source: "fallback", group, broken: false });
     }
     out
 }
