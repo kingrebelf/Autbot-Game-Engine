@@ -2303,7 +2303,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
             },
             Biome::default(),
         )),
-        // The showcase world's planet (scenes/showcase.json): earthlike with more sea and few lakes. The continents
+        // A noise planet for the showcase climate (scenes/flora_test.json): earthlike with more sea and few lakes. The continents
         // come in later (the sea covers about 70% of it, as on Earth), and the basins of the land that lie under the
         // sea's level fill up to a plain a little above it, except in a few lake districts (`lakes`, a blend that pulls
         // the ground below 20 m above the sea up to 12 m above it). Round the showcase's spawn the land is

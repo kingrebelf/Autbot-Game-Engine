@@ -2297,7 +2297,7 @@ mod site_tests {
         use crate::universe::{Cosmos, Universe};
         let (lat, lon): (f64, f64) = match std::env::var("SITE") { Ok(v) => { let p: Vec<f64> = v.split(',').map(|x| x.parse().unwrap()).collect(); (p[0], p[1]) } _ => (-19.633115117618505, 32.19240803698064) };
         let span: f64 = std::env::var("SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(3000.0);
-        // (SHOWCASE=2.5 SEED=244 SITE=0,0 is the world of scenes/showcase.json)
+        // (SHOWCASE=2.5 SEED=244 SITE=0,0 is the world of scenes/flora_test.json, the start world until December 2026)
         let seed: u32 = std::env::var("SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(7);
         let mut u = Universe::default_system(seed, 320_000.0);
         let terra = u.system_mut().unwrap().bodies.iter_mut().find(|b| b.name == "Terra").unwrap();

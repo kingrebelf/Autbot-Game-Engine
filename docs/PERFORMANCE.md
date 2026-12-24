@@ -58,10 +58,10 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 `bench.bat` runs the `high` and `ultra` presets at 2560 x 1440 with 900 frames each.
 
 **Benchmarking the start world.** Bench `scenes/showcase.json` from a fixed view:
-`autbot bench --scene scenes/showcase.json --at 0,0 --preset high --size 2560x1440 --frames 600`. (It is night there at the scene's hour: add `--time 2.6` for noon, above all when you compare pictures.) Its spawn
-(latitude -5.221, longitude -142.5125) looks east over a large lake: from there the terrain and water passes cost
-more (about 11 ms on a V100 at 1440p high, measured 2026-12-06) because more water and ground are on screen. That
-is the price of that view, not a regression; compare builds with `--at 0,0`.
+`autbot bench --scene scenes/showcase.json --at 4.2,-35 --preset high --size 2560x1440 --frames 600`. `--at` is a
+latitude and longitude: this flies over forest and savanna east of the towns, at a time when it is day; without it the
+bench starts at the spawn. The start world moved to simulated land in December 2026, so numbers from before that are of
+another place and cannot be compared.
 
 For a fair number: close other programs that use the GPU, and run it twice (the first run after a build is slower while shaders are cached).
 
@@ -99,6 +99,7 @@ first second after start is not representative.
 | Empty card pixels | Far trees are cards that are mostly empty: the empty part is thrown out before it is lit. | |
 | Canopy map | The map of the crowns overhead (it shades the forest floor) is redrawn every 20 frames or so, from a plant list of its own that holds only what the map covers, in a frame that draws neither the second nor the far shadow cascade. The far cascade takes turns with the second one too, so no frame has all the shadow work. | `sky_occlusion` |
 | Cheaper shadow casters | Shadows use lower levels of detail, and casters too small to matter are skipped. | `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
+| Biome lookup | A place's look is mixed from the table of biomes. Most places lie in the heart of one cell of it, so the neighbouring cells, and the special places (shores, mires, lava), are read only where they count. | |
 | No loop counters | wgpu adds a counter to every loop of a shader, to end loops that never would. The engine's own loops all end, so on Vulkan and Metal the counters are left out and the driver can unroll short loops. `AUTBOT_SHADER_CHECKS=1` puts them back, to find a shader that hangs. | |
 | Half-size clouds | The clouds are marched at half the picture's width and height, only where last frame's depth shows open sky, and blended up. On a Tesla V100 at 2560 x 1440 the sky went from 4.3 ms to 1.7 ms in the `cruise` benchmark. | |
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
