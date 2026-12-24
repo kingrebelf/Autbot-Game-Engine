@@ -390,7 +390,8 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
   noon, golden hour, dusk and moonlight each get their real colours. Volumetric clouds have cauliflower tops, dark
   flat bases and bright rims, and hold the last light after sunset. All shade and every reflection takes its light from
   that sky, clouds included. Lakes and seas carry a real wind-sea spectrum: glitter towards the sun, clouds in the
-  mirror, light through the crests. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
+  mirror, light through the crests. Nights are lit by the
+  real moon: bright when it is full, starlit when it is down. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
 
 ![The same places before (left) and after (right): noon, golden hour, sunset, overcast](docs/images/rendering/sky_before_after.jpg)
 

@@ -4,12 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Grass made anew
-- Grass grows in natural clumps that differ in height, shade and lean, with arching blades and, from summer on, stems
-  with seed heads; bunchgrass in dry country. Quieter, more natural greens and straw.
-- Grass now reaches 3.2 times as far as the blades (176 m on the high preset), so hillsides and skylines are grassy.
-- Only the grass in view is drawn.
-- Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
+### Nights lit by the real moon
+- Moonlight comes from where the moon stands in the sky and follows its phase and eclipses. It used to be a full moon
+  opposite the sun every night. Nights with no moon have a darker sky and more stars; other worlds in the sky give light too.
+- Moonlit woods and hills are no longer nearly black: the exposure opens up in the dark parts of a night picture.
 
 ### Autbot Studio
 - **Create** tab: towns, cities, buildings with rooms, roads, residents, traffic, people, vehicles, effects, lights and
@@ -24,6 +22,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Scenes with tens of thousands of objects no longer slow the panels down on every frame.
 - `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
   `studio` gained `open_scene` and `save_scene`.
+
+### Grass made anew
+- Grass grows in natural clumps that differ in height, shade and lean, with arching blades and, from summer on, stems
+  with seed heads; bunchgrass in dry country. Quieter, more natural greens and straw.
+- Grass now reaches 3.2 times as far as the blades (176 m on the high preset), so hillsides and skylines are grassy.
+- Only the grass in view is drawn.
+- Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
 
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness

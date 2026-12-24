@@ -632,6 +632,11 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
   you are on which planet. Its colour reddens near the horizon.
 - **Atmosphere strength** is a property of each body (`atmosphere`, 0 to 1): Selene has none and a black sky.
 - **Stars** are fixed to the star system and appear when the sky is dark.
+- **Night:** the light comes from the moon or planet that is really in the sky (`Engine::moonlight`): from where it
+  stands, by its phase, its size and any eclipse. With none up only starlight is left (6% of a full moon, more than in
+  nature, where the eye makes up for it). `get_sky` lists the phases. After dark, exposure by area reaches further into
+  the shadows, so moonlit land reads as land while the sky stays a night sky.
+  ![A hill at 23:00 before and after, by moon phase](images/rendering/night_moon.jpg)
 - **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
 - **Clouds:** a cumulus layer (1.9 to 4.3 km up), marched along each view ray through a tiling 3D noise (Perlin-Worley,
   128^3, plus a 64^3 detail noise for the edges). The noise is ranked, so `cloud_cover` is the share of sky covered. Light
