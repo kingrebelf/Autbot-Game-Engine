@@ -288,6 +288,11 @@ pub fn things_near(e: &Engine) -> Vec<crate::player::Thing> {
             }
         }
     }
+    for (i, l) in e.destroy.lying.list.iter().enumerate() {
+        if (l.solid.center - me).length() < l.solid.reach + r {
+            out.push(Thing { id: LYING_ID + i as u32, solid: put(&l.solid), vel: DVec3::ZERO, spin: DVec3::ZERO, com: DVec3::ZERO, firm: 1.0 });
+        }
+    }
     for v in e.vehicles.list.iter().filter(|v| v.body == b && e.vehicles.driving != Some(v.id) && v.lv.level != crate::vehicle::levels::Level::Abstract) {
         if (v.sim.com - me).length() > r + 8.0 {
             continue;
@@ -301,6 +306,8 @@ pub fn things_near(e: &Engine) -> Vec<crate::player::Thing> {
 
 /// `Player::standing_on` for a car: this plus its id (entity ids are far below).
 pub const VEHICLE_ID: u32 = 0xF000_0000;
+/// The same for trunks and logs on the ground: this plus the place in the list of lying wood.
+pub const LYING_ID: u32 = 0xE000_0000;
 
 /// The local axes of entity `x` at `p` (body frame) in the body frame.
 pub fn body_axes(site: &Site, p: DVec3, x: &Entity) -> DMat3 {

@@ -74,6 +74,9 @@ pub trait Side {
     /// inverse effective mass at the point along a direction
     fn kinv(&self, p: &Self::Pt, x: DVec3, d: DVec3) -> f64;
     fn apply(&mut self, p: &Self::Pt, x: DVec3, j: DVec3);
+    /// velocity of its mass as a whole, for the energy of a hit, and 1 / that mass (for what hangs on a hinge: of
+    /// the place `x` that hits, and its share of the mass there along `n`)
+    fn bulk(&self, x: DVec3, n: DVec3) -> (DVec3, f64);
 }
 
 /// What a contact did.
@@ -163,7 +166,7 @@ impl Proxy {
 
     /// Give back and forget what hit it: (joules, impulse, point).
     pub fn take_hit(&mut self) -> (f64, DVec3, DVec3) {
-        let h = (self.energy, self.impulse, self.point);
+        let h = (self.energy.max(0.0), self.impulse, self.point);
         (self.energy, self.impulse, self.point, self.weight) = (0.0, DVec3::ZERO, DVec3::ZERO, 0.0);
         h
     }
@@ -264,11 +267,10 @@ impl Proxy {
         (sd < r).then_some((n, r - sd))
     }
 
-    /// Resolve one point against shape `si`. `bulk` is the velocity of the hitter's mass as a whole, for the
-    /// energy; `mu` the friction of the pair.
+    /// Resolve one point against shape `si`. `mu`: the friction of the pair at a sliding speed.
     #[allow(clippy::too_many_arguments)]
     #[inline]
-    pub fn contact<S: Side>(&mut self, side: &mut S, pt: &S::Pt, si: usize, x: DVec3, r: f64, h: f64, mu: impl Fn(f64) -> f64, bulk: DVec3, face: &mut i8) -> Option<Touch> {
+    pub fn contact<S: Side>(&mut self, side: &mut S, pt: &S::Pt, si: usize, x: DVec3, r: f64, h: f64, mu: impl Fn(f64) -> f64, face: &mut i8) -> Option<Touch> {
         // (a cheap look before anything is worked out: most points are outside)
         let s = &self.solids[si];
         let reach = s.reach + r;
@@ -291,16 +293,28 @@ impl Proxy {
             return None;
         }
         let jn = (out - vn) / k;
+        let (bulk, im) = side.bulk(x, n);
+        side.apply(pt, x, n * jn);
+        self.kick(x, n * -jn);
         let mut j = n * jn;
+        // friction, against the sliding that is left (what turns about a hinge may not slide any more)
         if slip > 1e-9 {
-            let t = vt / slip;
-            let kt = side.kinv(pt, x, t) + self.kinv(x, t);
-            j -= t * (slip / kt.max(1e-12)).min(mu(slip) * jn);
+            let vrel = side.vel(pt, x) - self.vel(x);
+            let vt = vrel - n * vrel.dot(n);
+            let s = vt.length();
+            if s > 1e-9 {
+                let t = vt / s;
+                let kt = side.kinv(pt, x, t) + self.kinv(x, t);
+                let f = -t * (s / kt.max(1e-12)).min(mu(slip) * jn);
+                side.apply(pt, x, f);
+                self.kick(x, -f);
+                j += f;
+            }
         }
-        side.apply(pt, x, j);
-        self.kick(x, -j);
-        // what the hitter's own momentum put in: its push on us times how fast it is closing
-        let closing = (vq - bulk).dot(n).max(0.0);
+        // what the hitter's own momentum put in: its push on us times how fast it is closing (swinging back it takes
+        // some out again, so a car that comes to rest against a post has given it what it had, not more)
+        // (the mean of before and after this push)
+        let closing = (vq - bulk).dot(n) - 0.5 * jn * (im + self.kinv(x, n));
         self.energy += jn * closing;
         self.impulse -= j;
         self.weight += jn;
@@ -322,6 +336,9 @@ impl Side for Rod<'_> {
     }
     fn apply(&mut self, _: &(), x: DVec3, j: DVec3) {
         self.0.kick(x, j);
+    }
+    fn bulk(&self, x: DVec3, n: DVec3) -> (DVec3, f64) {
+        if self.0.im > 0.0 { (self.0.v + self.0.dv, self.0.im) } else { (self.0.vel(x), self.0.kinv(x, n)) }
     }
 }
 
@@ -359,6 +376,9 @@ mod tests {
         fn apply(&mut self, _: &(), _: DVec3, j: DVec3) {
             self.v += j / self.m;
         }
+        fn bulk(&self, _: DVec3, _: DVec3) -> (DVec3, f64) {
+            (self.v, 1.0 / self.m)
+        }
     }
 
     fn crate_at(x: f64, m: f64) -> Proxy {
@@ -375,8 +395,7 @@ mod tests {
         let mut c = crate_at(1.0, 80.0);
         let (mut x, h, mut face) = (DVec3::ZERO, 1.0 / 2000.0, 0);
         for _ in 0..400 {
-            let v = b.v;
-            c.contact(&mut b, &(), 0, x, 0.0, h, |_| 0.5, v, &mut face);
+            c.contact(&mut b, &(), 0, x, 0.0, h, |_| 0.5, &mut face);
             c.advance(h);
             x += b.v * h;
         }
@@ -385,7 +404,7 @@ mod tests {
         assert!((b.v.x - 2.0).abs() < 0.05 && (c.dv.x - 2.0).abs() < 0.05, "they move on together: {} {}", b.v, c.dv);
         // it brought 1000 J: the crate's 160 and what is lost come out of that
         let (j, i, _) = c.take_hit();
-        assert!((i.x - 160.0).abs() < 1.0 && j > 400.0 && j < 1700.0, "{j} J, {i} N s");
+        assert!((i.x - 160.0).abs() < 1.0 && j > 750.0 && j < 850.0, "{j} J, {i} N s");
     }
 
     /// Points fast enough to cross a 5 cm board in two steps still come out where they went in.
@@ -399,8 +418,7 @@ mod tests {
             for _ in 0..400 {
                 // (something keeps pushing it on)
                 b.v.x += 200.0 * h;
-                let v = b.v;
-                board.contact(&mut b, &(), 0, x, 0.0, h, |_| 0.5, v, &mut face);
+                board.contact(&mut b, &(), 0, x, 0.0, h, |_| 0.5, &mut face);
                 x += b.v * h;
             }
             assert!(x.x < 0.0, "at {v} m/s it went through: {x}");
@@ -415,8 +433,7 @@ mod tests {
         let mut b = Ball { m: 1000.0, v: DVec3::new(10.0, 0.0, 0.0) };
         let (mut x, h, mut face) = (DVec3::ZERO, 1.0 / 2000.0, 0);
         for _ in 0..400 {
-            let v = b.v;
-            c.contact(&mut b, &(), 0, x, 0.0, h, |_| 0.5, v, &mut face);
+            c.contact(&mut b, &(), 0, x, 0.0, h, |_| 0.5, &mut face);
             c.advance(h);
             x += b.v * h;
         }

@@ -98,7 +98,7 @@ impl World {
             }
         }
         for c in self.cars.iter_mut() {
-            self.hits.extend(static_hits(&mut c.sim));
+            self.hits.extend(static_hits(&mut c.sim, &mut vec![]));
         }
     }
 
@@ -169,16 +169,19 @@ fn a_car_pushes_crates_scatters_cones_and_stops_at_a_block() {
 
         let mut w = World::new(true);
         w.car("sedan", 0.0, 0.0, 15.0, level);
+        w.run(1.2);
         let v0 = w.cars[0].sim.com_v.x;
+        let mut w = World::new(true);
+        w.car("sedan", 0.0, 0.0, 15.0, level);
         for i in 0..6 {
             w.add("cone", [0.35, 0.7, 0.35], 3.0, [4.0 + i as f32 * 1.5, 0.35, -0.6 + 0.25 * i as f32]);
         }
         let start: Vec<[f32; 3]> = w.ents.iter().map(|e| e.position).collect();
         w.run(1.2);
         let moved = w.ents.iter().zip(&start).filter(|(e, s)| (e.position[0] - s[0]).hypot(e.position[2] - s[2]) > 0.4).count();
-        println!("{level:?} {moved} of 6 cones scattered, car {v0:.2} -> {:.2}", w.cars[0].sim.com_v.x);
+        println!("{level:?} {moved} of 6 cones scattered, car alone {v0:.2}, with them {:.2}", w.cars[0].sim.com_v.x);
         assert!(moved >= 5, "{level:?}: {moved} cones scattered");
-        assert!(w.cars[0].sim.com_v.x > v0 - 2.0, "cones do not stop a car");
+        assert!(w.cars[0].sim.com_v.x > v0 - 1.2, "cones do not stop a car");
         assert!(w.ents.iter().all(|e| e.position[1] > 0.0 && e.position[1] < 6.0));
 
         let mut w = World::new(true);
@@ -222,30 +225,38 @@ fn a_crate_on_the_roof_rides_along() {
     for level in [Level::Full, Level::Rigid] {
         let mut w = World::new(true);
         w.car("van", 0.0, 0.0, 0.0, level);
-        let roof = hull_of(&w.cars[0].sim).last().unwrap().clone();
-        let top = roof.center.y + roof.half.y;
-        let k = w.add("cube", [0.6, 0.4, 0.6], 40.0, [roof.center.x as f32, top as f32 + 0.25, roof.center.z as f32]);
         w.cars[0].sim.controls.handbrake = 1.0;
+        // (once it stands on its springs)
+        w.run(2.0);
+        let roof = |w: &World| {
+            let h = hull_of(&w.cars[0].sim).last().unwrap().clone();
+            (h.center, h.center.y + h.half.y)
+        };
+        let (mid, top) = roof(&w);
+        let k = w.add("cube", [0.6, 0.4, 0.6], 40.0, [mid.x as f32, top as f32 + 0.25, mid.z as f32]);
         w.run(2.0);
         let rest = w.ents[k].position;
+        let (mid, top) = roof(&w);
         println!("{level:?} roof {top:.2}, crate rests at {rest:?} {:?}", w.ents[k].velocity);
         assert!((rest[1] as f64 - 0.2 - top).abs() < 0.15, "{level:?}: on the roof ({top}): {rest:?}");
         // off at 1 m/s^2
         w.cars[0].sim.controls.handbrake = 0.0;
-        for _ in 0..180 {
-            w.frame();
+        for i in 0..180 {
+            // (towed: the soft procedural cars hardly drive)
             let c = &mut w.cars[0];
+            let dv = i as f64 * DT - c.sim.com_v.x;
             for v in c.sim.v.iter_mut() {
-                v.x += 1.0 * DT;
+                v.x += dv;
             }
             if let Some(rb) = c.st.rigid.as_mut() {
-                rb.v.x += 1.0 * DT;
+                rb.v.x += dv;
             }
+            w.frame();
         }
         let (gone, went) = (w.cars[0].sim.com.x, w.ents[k].position);
         println!("{level:?} car {gone:.2} at {:.2} m/s, crate {went:?} {:?}", w.cars[0].sim.com_v.x, w.ents[k].velocity);
         assert!(gone > 1.5, "drove off");
-        assert!((went[0] as f64 - gone - (rest[0] as f64 - roof.center.x)).abs() < 1.2 && (went[1] as f64) > top - 0.1, "{level:?}: still up there");
+        assert!((went[0] as f64 - gone - (rest[0] as f64 - mid.x)).abs() < 1.2 && (went[1] as f64) > top - 0.1, "{level:?}: still up there");
     }
 }
 

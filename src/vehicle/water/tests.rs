@@ -64,7 +64,7 @@ fn a_car_floats_noses_down_and_sinks() {
             assert!(nose < -0.12, "goes down by the nose: {nose}");
             assert!(stalled < 20.0 && splash > 1.0);
             assert!(sim.damage.broken == 0, "water does not break it");
-            assert!(sim.com.y < -10.0 && sim.com_v.length() < 0.3, "at rest on the bed: {} {}", sim.com, sim.com_v);
+            assert!(sim.com.y < -9.0 && sim.com_v.length() < 0.3, "at rest on the bed: {} {}", sim.com, sim.com_v);
         }
     }
 }

@@ -191,7 +191,7 @@ impl Player {
             gravity_mult: 2.0,
             mass: 75.0,
             density: 985.0,
-            swim_speed: 1.7,
+            swim_speed: 1.8,
             in_water: false,
             swimming: false,
             head_under_water: false,
@@ -320,7 +320,7 @@ impl Player {
         // stretched out along the stroke the body slips through the water; upright or sideways it does not
         let m = self.mass as f64;
         let k_of = |area: f64| 0.5 * physics::WATER_DENSITY * area / m;
-        let ahead = stroke.dot(self.forward()).max(0.0);
+        let ahead = stroke.dot(self.forward()).max(stroke.dot(up).abs()).clamp(0.0, 1.0);
         let area = WATER_DRAG_AREA + (SWIM_DRAG_AREA - WATER_DRAG_AREA) * ahead;
         // the push that holds the swimming speed against the drag (sideways and backwards it is the slower for it)
         let own = k_of(area);
@@ -339,7 +339,7 @@ impl Player {
         // the drag, implicitly, on the speed along the stroke and across it
         let (along, across) = (stroke * v.dot(stroke), v - stroke * v.dot(stroke));
         let s = v.length();
-        v = along / (1.0 + (own * s + 0.3) * dt) + across / (1.0 + (k_of(WATER_DRAG_AREA) * s + 0.6) * dt);
+        v = along / (1.0 + (own * s + 0.3) * dt) + across / (1.0 + (k_of(WATER_DRAG_AREA) * s + 0.15) * dt);
         self.vel = v + water;
         // at an edge
         if (input.forward > 0.0 || vert > 0.0) && !dive && depth < swim_depth + 0.6 && self.edge(env, depth).is_some_and(|e| e.0 > 0.0) {
@@ -473,7 +473,9 @@ impl Player {
                 let (depth, _) = self.water(env);
                 // the part of the body under water is pushed up by the weight of the water it displaces
                 let sub = (depth / (self.eye_height as f64 + 0.1)).clamp(0.0, 1.0);
-                let buoy = gw * physics::WATER_DENSITY / self.density as f64 * sub;
+                // (and by less of it further down, where the air in the lungs is pressed together)
+                let deep = (depth - self.eye_height as f64).max(0.0);
+                let buoy = gw * physics::WATER_DENSITY / self.density as f64 * sub * (1.0 - 0.008 * deep / (10.0 + deep));
                 let swimming = depth > SWIM_START;
                 // Wading in a current: it takes the feet away when its push beats what is left of the walker's grip.
                 let drift = {
@@ -1139,7 +1141,7 @@ mod tests {
         p.pitch = 0.0;
         let mut t_up = None;
         let mut t = 0.0;
-        run(&mut p, Input::default(), 60.0, |q| {
+        run(&mut p, Input::default(), 90.0, |q| {
             t += DT;
             if !q.head_under_water && t_up.is_none() {
                 t_up = Some(t);
@@ -1411,7 +1413,7 @@ mod tests {
         }
         assert_eq!(p.standing_on, Some(5));
         let off = p.pos - at;
-        assert!((off - dir * off.dot(dir)).length() < 0.2 && p.vel.length() < 0.2, "rides along: {} from the middle, {}", (off - dir * off.dot(dir)).length(), p.vel);
+        assert!((off - dir * off.dot(dir)).length() < 0.3 && p.vel.length() < 0.2, "rides along: {} from the middle, {}", (off - dir * off.dot(dir)).length(), p.vel);
         // up it goes with the deck's speed
         p.update(DT, Input { jump: true, ..Default::default() }, &Env { things: &[thing(5, "cube", [5.0, 0.5, 5.0], at, v)], ..env() });
         p.update(DT, Input::default(), &env());

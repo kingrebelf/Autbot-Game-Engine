@@ -447,6 +447,7 @@ pub fn step(e: &mut Engine, dt: f64) {
     let mut fleet = std::mem::take(&mut e.vehicles.fleet);
     let mut events: Vec<(&'static str, Value)> = vec![];
     let mut splashes: Vec<(DVec3, f64)> = vec![];
+    let mut logs: Vec<(usize, DVec3)> = vec![];
     let mut tree_hits: Vec<(crate::destruction::Found, f64, DVec3)> = vec![];
     let mut vcfgs: HashMap<u32, PhysicsCfg> = HashMap::new();
     let ground_fn = site_ground(e, fb);
@@ -530,6 +531,7 @@ pub fn step(e: &mut Engine, dt: f64) {
     // what they hit: moving things get their share, and every entity learns how hard it was
     let mut bodies = std::mem::take(&mut fleet.bodies);
     let mut hits = super::bodies::give_back(e, fb, &mut bodies);
+    crate::treefall::after_cars(e, &bodies);
     // lights, dashboard and props follow every car (editor.rs)
     for v in list.iter_mut().filter(|v| v.body == fb) {
         let vcfg = vcfgs.remove(&v.id).unwrap_or_else(|| cfg.clone());
@@ -539,7 +541,7 @@ pub fn step(e: &mut Engine, dt: f64) {
         let site = e.sites[fb];
         let com = v.sim.com;
         let speed = v.sim.com_v.length();
-        hits.extend(super::bodies::static_hits(&mut v.sim));
+        hits.extend(super::bodies::static_hits(&mut v.sim, &mut logs));
         if v.sim.flood.splash > 1.5 {
             splashes.push((com, v.sim.flood.splash));
         }
@@ -570,6 +572,10 @@ pub fn step(e: &mut Engine, dt: f64) {
         let _ = crate::destruction::hit_tree(e, &f, j as f32, "vehicle", Some(dir), false);
     }
     crate::worldphys::report_hits(e, hits, "vehicle");
+    // (one at a time: the list of logs changes with each)
+    if let Some((k, j)) = logs.into_iter().max_by(|a, b| a.1.length().total_cmp(&b.1.length())) {
+        crate::treefall::loosen(e, k, j);
+    }
     for (p, speed) in splashes {
         crate::worldphys::splash(e, p, speed, 3.0);
         e.agent.emit(now, "entity_splash", json!({"id": Value::Null, "speed": speed, "size": 3.0, "position": p.to_array()}));

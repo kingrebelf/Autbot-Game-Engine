@@ -77,7 +77,6 @@ pub struct BodyPair {
 trait Car: Side<Pt = Pt> {
     fn at(&self, p: &Pt) -> DVec3;
     fn mu(&self, p: &Pt, slip: f64) -> f64;
-    fn bulk(&self) -> DVec3;
     fn felt(&mut self, _p: &Pt, _t: Touch, _h: f64) {}
 }
 
@@ -106,6 +105,9 @@ impl Side for Soft<'_> {
         }
         self.bulk += j / self.sim.mass.max(1.0);
     }
+    fn bulk(&self, _: DVec3, _: DVec3) -> (DVec3, f64) {
+        (self.bulk, 1.0 / self.sim.mass.max(1.0))
+    }
 }
 
 impl Car for Soft<'_> {
@@ -119,9 +121,6 @@ impl Car for Soft<'_> {
         let i = p.n[0] as usize;
         let (s, k) = (self.sim.fric[i], self.sim.sfric[i]);
         if slip < 0.3 { s } else { k + (s - k) * (-(slip - 0.3) / 1.5).exp() }
-    }
-    fn bulk(&self) -> DVec3 {
-        self.bulk
     }
     #[inline]
     fn felt(&mut self, p: &Pt, t: Touch, h: f64) {
@@ -161,6 +160,9 @@ impl Side for Stiff<'_> {
         self.rb.v += j / self.shape.mass;
         self.rb.w += self.iinv * (x - self.rb.pos).cross(j);
     }
+    fn bulk(&self, _: DVec3, _: DVec3) -> (DVec3, f64) {
+        (self.rb.v, 1.0 / self.shape.mass)
+    }
 }
 
 impl Car for Stiff<'_> {
@@ -170,9 +172,6 @@ impl Car for Stiff<'_> {
     }
     fn mu(&self, _: &Pt, _: f64) -> f64 {
         1.0
-    }
-    fn bulk(&self) -> DVec3 {
-        self.rb.v
     }
 }
 
@@ -188,11 +187,10 @@ fn resolve<C: Car>(car: &mut C, thing: &mut Proxy, pair: &mut Pair, h: f64) {
             *face = 0;
             continue;
         }
-        let bulk = car.bulk();
         let (sf, sl) = (car.mu(p, 0.0) * surface, car.mu(p, 1e9) * surface);
         // (the friction for the slip, between the two)
         let mu = |slip: f64| if slip < 0.3 { sf } else { sl + (sf - sl) * (-(slip - 0.3) / 1.5).exp() };
-        if let Some(t) = thing.contact(car, p, pair.shape, x, 0.0, h, mu, bulk, face) {
+        if let Some(t) = thing.contact(car, p, pair.shape, x, 0.0, h, mu, face) {
             car.felt(p, t, h);
         }
     }
@@ -447,6 +445,8 @@ pub fn scenery(e: &Engine, body: usize, sim: &Sim, dt: f64) -> Vec<Proxy> {
             out.push(p);
         }
     });
+    // trunks and logs on the ground
+    out.extend(crate::treefall::lying_near(e, lo - grow, hi + grow));
     out
 }
 
@@ -480,14 +480,20 @@ pub fn movers(e: &Engine, body: usize) -> Vec<crate::rigid::Mover> {
         let c = (s.lo + s.hi) * 0.5;
         out.push(crate::rigid::Mover { key: v.id as u64, solid: Solid::new(Kind::Box, v.sim.com + r * c, r, (s.hi - s.lo) * 0.5) });
     }
+    // and the wood on the ground
+    let me = e.sites[body].to_local(e.player.pos);
+    for l in e.destroy.lying.list.iter().filter(|l| body == e.frame_body && l.solid.center.distance_squared(me) < 80.0 * 80.0).take(128) {
+        let c = (l.solid.center * 20.0).round();
+        out.push(crate::rigid::Mover { key: 1 << 62 | ((c.x as i64 as u64) & 0x1fffff) << 40 | ((c.y as i64 as u64) & 0xfffff) << 20 | ((c.z as i64 as u64) & 0xfffff), solid: l.solid.clone() });
+    }
     out
 }
 
 /// The moving bodies in reach of the physical cars on `body` this frame.
 pub fn moving(e: &Engine, body: usize, dt: f64, cars: &[(DVec3, DVec3, DVec3)]) -> Vec<Proxy> {
     let mut out: Vec<Proxy> = vec![];
-    let Some(sim) = e.sims.get(&body) else { return out };
     for (lo, hi, v) in cars {
+        let Some(sim) = e.sims.get(&body) else { break };
         // (a body that comes at the car brings its own speed: rapier's boxes are where it is now)
         let grow = v.length() * dt * 1.5 + 0.6;
         for p in sim.proxies(*lo - grow, *hi + grow, dt) {
@@ -495,6 +501,9 @@ pub fn moving(e: &Engine, body: usize, dt: f64, cars: &[(DVec3, DVec3, DVec3)]) 
                 out.push(p);
             }
         }
+    }
+    if !cars.is_empty() {
+        out.extend(crate::treefall::falling(e, body));
     }
     out
 }
@@ -522,8 +531,9 @@ pub fn give_back(e: &mut Engine, body: usize, bodies: &mut [Proxy]) -> Vec<(u32,
     hits
 }
 
-/// The hits a car gave the things that stand still: (id, joules, point, impulse) for entities, joules for trunks.
-pub fn static_hits(sim: &mut Sim) -> Vec<(u32, f64, DVec3, DVec3)> {
+/// The hits a car gave the things that stand still: (id, joules, point, impulse) for entities, joules for trunks;
+/// `logs` gets (place in the list of lying wood, impulse).
+pub fn static_hits(sim: &mut Sim, logs: &mut Vec<(usize, DVec3)>) -> Vec<(u32, f64, DVec3, DVec3)> {
     let mut hits = vec![];
     for t in sim.near.things.iter_mut().filter(|t| t.touched()) {
         let (j, i, at) = t.take_hit();
@@ -534,6 +544,7 @@ pub fn static_hits(sim: &mut Sim) -> Vec<(u32, f64, DVec3, DVec3)> {
                     *h += j;
                 }
             }
+            What::Log(k) => logs.push((k, i)),
             _ => {}
         }
     }

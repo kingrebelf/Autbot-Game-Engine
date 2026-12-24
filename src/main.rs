@@ -91,6 +91,7 @@ mod solids;
 mod buoyancy;
 mod coupling;
 mod worldphys;
+mod treefall;
 mod anim;
 mod ragdoll;
 mod interact;

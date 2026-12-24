@@ -31,6 +31,8 @@ const TILE_N: usize = 16;
 const KEEP: f64 = 3.0;
 /// The longest physics step; longer frames are split.
 const MAX_STEP: f64 = 1.0 / 60.0;
+/// Rolling resistance of balls and logs on open ground: the slope (rise over run) they stand still on.
+const ROLLING: f64 = 0.06;
 /// Bodies heavier than this (kg) are not shoved about by the player walking into them.
 pub const PLAYER_PUSH_MAX: f64 = 1500.0;
 
@@ -163,6 +165,8 @@ struct Slot {
     /// mean height of the water over it, last frame
     water_h: Option<f64>,
     asleep: bool,
+    /// on the ground at the end of the last frame
+    touching: bool,
 }
 
 /// Heights of a square of ground.
@@ -196,6 +200,8 @@ pub struct Sim {
     loads: Vec<(u32, DVec3, DVec3)>,
     time: f64,
     kept: f64,
+    /// milliseconds of the last `step`: finding the ground, our forces, rapier
+    pub times: [f64; 3],
     /// the destruction state the trunks were taken from
     pub tree_version: usize,
 }
@@ -384,6 +390,7 @@ impl Sim {
             added: 0.0,
             water_h: None,
             asleep: false,
+            touching: false,
         }
     }
 
@@ -678,6 +685,7 @@ impl Sim {
                     })
                     .collect()
             };
+            let current = env.current;
             enum Made {
                 Coarse([(f64, f64); 9]),
                 Fine(Vec<(f32, f32)>),
@@ -692,7 +700,10 @@ impl Sim {
                                 self.world.remove_collider(h);
                             }
                         }
-                        self.tiles.insert(k, Tile { fine: vec![], coarse: c, current: DVec3::ZERO, collider: None, version: env.terrain_version, used: self.time });
+                        // the current where the water is deepest
+                        let n = (0..9).max_by(|a, b| (c[*a].1 - c[*a].0).total_cmp(&(c[*b].1 - c[*b].0))).unwrap();
+                        let flow = if c[n].1 > c[n].0 + 0.1 { current(k.0 as f64 * TILE + (n % 3) as f64 * 8.0, k.1 as f64 * TILE + (n / 3) as f64 * 8.0) } else { DVec3::ZERO };
+                        self.tiles.insert(k, Tile { fine: vec![], coarse: c, current: flow, collider: None, version: env.terrain_version, used: self.time });
                     }
                     Made::Fine(f) => {
                         let (x0, z0) = (k.0 as f64 * TILE, k.1 as f64 * TILE);
@@ -700,12 +711,11 @@ impl Sim {
                         let heights = rp::Array2::from_fn(TILE_N + 1, TILE_N + 1, |r, c| f[r * (TILE_N + 1) + c].0 as f64);
                         let c = ColliderBuilder::heightfield(heights, rp::Vector::new(TILE, 1.0, TILE)).translation(rv(DVec3::new(x0 + TILE * 0.5, 0.0, z0 + TILE * 0.5))).friction(0.7).build();
                         let hd = self.world.insert_collider(c, None);
-                        // the current where the water is deepest
+                        // (a stream too narrow for the coarse samples)
                         let deep = f.iter().enumerate().filter(|(_, p)| p.1.is_finite()).max_by(|a, b| (a.1.1 - a.1.0).total_cmp(&(b.1.1 - b.1.0)));
                         let t = self.tiles.get_mut(&k).unwrap();
-                        if let Some((n, p)) = deep.filter(|(_, p)| p.1 > p.0 + 0.1) {
-                            let _ = p;
-                            t.current = (env.current)(x0 + (n % (TILE_N + 1)) as f64, z0 + (n / (TILE_N + 1)) as f64);
+                        if let Some((n, _)) = deep.filter(|(_, p)| p.1 > p.0 + 0.1 && t.current == DVec3::ZERO) {
+                            t.current = current(x0 + (n % (TILE_N + 1)) as f64, z0 + (n / (TILE_N + 1)) as f64);
                         }
                         t.fine = f;
                         t.collider = Some(hd);
@@ -760,6 +770,7 @@ impl Sim {
         let was = s.submerged;
         let (mass, inertia, shape, size, added0, body) = (s.mass, s.inertia, s.shape, s.size, s.added, s.body);
         let (volume, fsize) = (s.float.volume, s.float.size);
+        let (touching, round) = (s.touching, matches!(s.shape, Shape::Sphere | Shape::Cylinder | Shape::Cone));
         {
             let s = &mut self.slots[k];
             s.submerged = sub;
@@ -824,7 +835,13 @@ impl Sim {
                 if sub < 1.0 {
                     rate += 1.2;
                 }
-                let f = -rel * (meff * rate / (1.0 + rate * h));
+                let mut f = -rel * (meff * rate / (1.0 + rate * h));
+                if sub < 1.0 {
+                    // bobbing sends out waves, which take its energy: a third of critical damping
+                    let bob = 0.6 * (WATER_DENSITY * g * wet.area / meff).sqrt();
+                    f -= n * (rel.dot(n) * meff * bob / (1.0 + bob * h));
+                    ang += 0.3 * bob;
+                }
                 force += f;
                 torque += arm.cross(f);
             }
@@ -832,6 +849,13 @@ impl Sim {
             let mut l = fsize.to_array();
             l.sort_by(f64::total_cmp);
             ang += sub * (1.2 + 0.2 * WATER_DENSITY * l[2] * l[2] * l[1] / m * w.length());
+        }
+        // A round thing presses a dent into the ground it rolls on and has to climb out of it all the way.
+        let spin = w.length();
+        if touching && round && spin > 1e-4 {
+            let r = fsize.min_element() * 0.5;
+            let t = (ROLLING * mass * g * r).min(inertia.max_element() * spin / h);
+            torque -= w / spin * t;
         }
         let mut lin = 0.0;
         if env.drag && air > 0.0 && sub < 1.0 {
@@ -846,6 +870,8 @@ impl Sim {
         }
         rb.add_force(rv(force), false);
         rb.add_torque(rv(torque), false);
+        // (looking ahead for hits costs a cast a body: only for those that could pass through something in a step)
+        rb.enable_ccd(v.length() * h > 0.2 * fsize.min_element());
         rb.set_linear_damping(lin);
         rb.set_angular_damping(ang);
         for (id, at, f) in &self.loads {
@@ -865,6 +891,7 @@ impl Sim {
         }
         let n = (dt / MAX_STEP - 1e-6).ceil().clamp(1.0, 8.0) as usize;
         let h = dt / n as f64;
+        self.times = [0.0; 3];
         self.world.integration_parameters.dt = h;
         self.world.gravity = rp::Vector::ZERO;
         for (id, _, _) in &self.loads {
@@ -880,7 +907,9 @@ impl Sim {
         }
         for i in 0..n {
             self.time += h;
+            let t0 = std::time::Instant::now();
             self.ground_tiles(env, h);
+            let t1 = std::time::Instant::now();
             for k in 0..self.slots.len() {
                 let o = &mut out[self.slots[k].ent];
                 let mut one = *o;
@@ -890,6 +919,7 @@ impl Sim {
                 }
                 *o = one;
             }
+            let t2 = std::time::Instant::now();
             let t = 1.0 / (n - i) as f64;
             for (b, to, _) in self.movers.values() {
                 let rb = &mut self.world.bodies[*b];
@@ -901,6 +931,9 @@ impl Sim {
                 rb.set_next_kinematic_translation(rv(at.lerp(*to, t)));
             }
             self.world.step();
+            for (k, d) in [t1 - t0, t2 - t1, t2.elapsed()].into_iter().enumerate() {
+                self.times[k] += d.as_secs_f64() * 1000.0;
+            }
         }
         self.loads.clear();
         self.tidy();
@@ -915,6 +948,7 @@ impl Sim {
             let aabb = self.world.colliders[s.collider].compute_aabb();
             let key = tile_of(p.x, p.z);
             o.contact.on_ground = self.tiles.get(&key).is_some_and(|t| aabb.mins.y <= t.at(p.x - key.0 as f64 * TILE, p.z - key.1 as f64 * TILE).0 + 0.05);
+            s.touching = o.contact.on_ground;
             if s.asleep && slept {
                 continue;
             }
@@ -1413,6 +1447,7 @@ mod tests {
             let mut line = vec![];
             for (what, frames) in [("first second", 60), ("next 9 s", 540), ("then", 120)] {
                 let (mut ts, mut tt) = (0.0, 0.0);
+                let mut parts = [0.0; 3];
                 for _ in 0..frames {
                     let t0 = std::time::Instant::now();
                     {
@@ -1422,12 +1457,19 @@ mod tests {
                     let t1 = t0.elapsed().as_secs_f64() * 1e3;
                     let mut refs: Vec<&mut Entity> = e.iter_mut().collect();
                     sim.step(&env, &mut refs, 1.0 / 60.0);
+                    for k in 0..3 {
+                        parts[k] += sim.times[k] / frames as f64;
+                    }
                     let t2 = t0.elapsed().as_secs_f64() * 1e3;
                     ts += t1;
                     tt += t2;
                     worst = worst.max(t2);
                 }
                 line.push(format!("{what}: {:.2} ms (sync {:.2})", tt / frames as f64, ts / frames as f64));
+                let awake: Vec<usize> = (0..n).filter(|i| !sim.slots[*i].asleep).collect();
+                let fast = awake.iter().map(|i| glam::Vec3::from(e[*i].velocity).length()).sum::<f32>() / awake.len().max(1) as f32;
+                let by = [0, 1, 2].map(|m| awake.iter().filter(|i| *i % 3 == m).count());
+                println!("   {what}: ground {:.2} forces {:.2} rapier {:.2} ms; awake {} (by mesh {by:?}), {fast:.2} m/s, {:?}", parts[0], parts[1], parts[2], awake.len(), sim.stats());
             }
             println!("{n} {name}: {}, worst frame {worst:.1} ms", line.join(", "));
         }
