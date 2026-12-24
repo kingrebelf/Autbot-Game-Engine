@@ -325,7 +325,7 @@ seconds the first time and is then kept on disk. Double-click **Play Genesis** t
 
 | | |
 | --- | --- |
-| ![Snow peaks on the wet side of a range, red desert in its rain shadow](docs/images/planets/range.jpg) | ![A river in the valley it has cut](docs/images/planets/valley.jpg) |
+| ![Snow peaks with rainforest at the foot of their wet side](docs/images/planets/range.jpg) | ![A river in the valley it has cut, a torrent joining it](docs/images/planets/valley.jpg) |
 | ![A lowland river between forest and savanna](docs/images/planets/lowland.jpg) | ![The same planet from orbit](docs/images/planets/orbit.jpg) |
 
 Designers and agents steer it: `geology` sets the share of ocean, the number of plates, age, rainfall and lakes, and
