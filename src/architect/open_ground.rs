@@ -189,6 +189,17 @@ pub(super) fn fill(plan: &mut SettlementPlan, rs: &RuleSet, g: &dyn Ground) {
         if lo < water || hi - lo > o.half.length() * 2.0 * 0.09 {
             continue;
         }
+        // inside the town, not beyond its last houses: something built or a street on three sides of it
+        let sides = [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y].into_iter().filter(|d| {
+            let edge = o.half.x * d.x.abs() + o.half.y * d.y.abs();
+            (1..=5).any(|k| {
+                let p = o.to_world(*d * (edge + k as f32 * 10.0));
+                houses.within(p, 6.0) || streets.within(p, 6.0)
+            })
+        });
+        if sides.count() < 3 {
+            continue;
+        }
         let by_street = o.corners().iter().any(|p| streets.within(*p, 7.0));
         let kind = if by_street && o.half.max_element() < 20.0 && rng.chance(0.75) { "pocket_plaza" } else { "pocket_park" };
         plan.squares.push(Square { kind: kind.into(), centre: [r2(o.c.x), r2(o.c.y)], size: [r2(o.half.x * 2.0), r2(o.half.y * 2.0)], angle_deg: deg(turn), obb: o });
@@ -217,7 +228,7 @@ mod tests {
         plan.roads.push(router.build(1, &rs.roads.street_class, &[Vec2::ZERO, Vec2::X * 200.0], "test").unwrap());
         let edge = plan.roads[0].width_m * 0.5;
         let lot = |z: f32| Obb { c: Vec2::new(100.0, z), half: Vec2::new(30.0, 20.0), angle: 0.0 };
-        assert_eq!(way_in(&plan, &[lot(edge + 20.0)]).unwrap(), None, "at the street");
+        assert!(way_in(&plan, &[lot(edge + 20.0)]).unwrap().is_none(), "at the street");
         let way = way_in(&plan, &[lot(edge + 50.0)]).unwrap().expect("a drive");
         assert!((way.half.x * 2.0 - 31.0).abs() < 3.0, "{way:?}");
         assert!(way_in(&plan, &[lot(edge + 150.0)]).is_none());

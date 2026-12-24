@@ -789,3 +789,32 @@ pub fn district_summary(d: &District) -> Value {
         "buildings_by_type": by_type,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_road_ends_where_it_meets_another() {
+        // past the end and back: straight there
+        let mut l: Vec<Vec2> = [(0.0, 0.0), (0.0, 100.0), (0.0, 120.0), (6.0, 128.0), (12.0, 120.0), (12.0, 100.0)].map(Vec2::from).to_vec();
+        unhook(&mut l);
+        assert!(geom::poly_len(&l) < 115.0, "{l:?}");
+        assert_eq!(l.last(), Some(&Vec2::new(12.0, 100.0)));
+        // along the last metres of a street to its middle: onto it at once
+        let street = (vec![Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)], 12.0);
+        let mut l: Vec<Vec2> = (0..=20).map(|i| Vec2::new(i as f32 * 4.0, 40.0 - i as f32 * 2.0)).chain([Vec2::new(120.0, 0.0)]).collect();
+        square_up(&mut l, &[&street]);
+        assert!(l.last().unwrap().y.abs() < 0.01 && geom::poly_len(&l) < 95.0, "{l:?}");
+    }
+
+    #[test]
+    fn an_arterial_leaves_out_what_is_there_already() {
+        let street = (vec![Vec2::new(100.0, 0.0), Vec2::new(300.0, 0.0)], 12.0);
+        let line = [Vec2::new(0.0, 0.0), Vec2::new(400.0, 0.0)];
+        let parts = new_ground(&line, 20.0, std::slice::from_ref(&street));
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        let len: f32 = parts.iter().map(|p| geom::poly_len(p)).sum();
+        assert!((150.0..240.0).contains(&len), "{len}");
+    }
+}

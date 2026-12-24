@@ -476,6 +476,71 @@ fn city_has_every_district_kind() {
     assert!(!plan.arterials.is_empty());
 }
 
+/// Nothing stands on a road, no kerb runs across the lanes of another road and no road is laid along another, in whole
+/// cities of several periods, also where older towns stand in their way.
+#[test]
+fn cities_have_no_road_clashes() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    for (era, region, seed, town) in [("modern", "north_america", 1, true), ("modern", "western_europe", 5, false), ("industrial", "western_europe", 7, false), ("ancient", "mediterranean", 10, false)] {
+        let base = profile(era, region, "middle", "city");
+        let mut reqs = city::requests(&Value::Null, false).unwrap();
+        reqs.retain(|r| !matches!(r.kind.as_str(), "port" | "airport" | "industrial"));
+        // an older town where a district would go: the city keeps off it and joins its streets
+        let old = town.then(|| {
+            let rs = lib().resolve(&profile("medieval", "western_europe", "middle", "town")).unwrap();
+            std::sync::Arc::new(generate(&ground, &rs, &Options { centre: Vec2::new(1500.0, 200.0), seed: 3, population: Some(1500), ..Default::default() }))
+        });
+        let older: Vec<city::Older> = old.iter().map(|p| city::Older { name: "old_town".into(), centre: Vec2::from(p.centre), radius: city::whole_radius(p), plan: p.clone() }).collect();
+        let taken = older.iter().map(|t| (t.centre, t.radius)).collect();
+        let plan = city::plan_city(&ground, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed, population_scale: 0.35, max_buildings: 700, essentials_only: false, taken, older }).unwrap();
+        let arterials = settlement::SettlementPlan { roads: plan.arterials.clone(), ..settlement::SettlementPlan::empty() };
+        let mut all: Vec<(&str, &settlement::SettlementPlan)> = plan.districts.iter().map(|d| (d.name.as_str(), &d.plan)).collect();
+        all.push(("arterials", &arterials));
+        all.extend(old.iter().map(|p| ("old town", &**p)));
+        let mut found = clash::find(&all);
+        // (the kerbs of a town that stands already open when the city is built: `agent::join_up`)
+        found.retain(|c| c.kind != "kerb_across_lanes" || !c.plans.iter().any(|p| p == "old town"));
+        let kerbs: f32 = found.iter().filter(|c| c.kind == "kerb_across_lanes").map(|c| c.length_m).sum();
+        assert!(found.iter().all(|c| c.kind == "kerb_across_lanes"), "{era} {region}: {found:?}");
+        assert!(kerbs < 20.0, "{era} {region}: {kerbs} m of kerb across lanes: {found:?}");
+        // bare ground between the big buildings of a modern city is laid out, and its car parks can be driven into
+        if era == "modern" {
+            assert!(plan.districts.iter().any(|d| d.plan.squares.iter().any(|s| s.kind.starts_with("pocket"))), "no pocket parks");
+        }
+    }
+}
+
+#[test]
+fn clashes_are_found() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "main", &[a, b], "test").unwrap();
+    let plan = |roads: Vec<roads::Road>| settlement::SettlementPlan { roads, ..settlement::SettlementPlan::empty() };
+    let kinds = |a: &settlement::SettlementPlan, b: &settlement::SettlementPlan| {
+        let mut k: Vec<&str> = clash::find(&[("a", a), ("b", b)]).iter().map(|c| c.kind).collect();
+        k.dedup();
+        k
+    };
+    let a = plan(vec![road(0, Vec2::ZERO, Vec2::X * 300.0)]);
+    assert_eq!(kinds(&a, &plan(vec![road(0, Vec2::new(0.0, 6.0), Vec2::new(300.0, 6.0))])), ["doubled_road", "kerb_across_lanes"]);
+    assert!(kinds(&a, &plan(vec![road(0, Vec2::new(0.0, 60.0), Vec2::new(300.0, 60.0))])).is_empty());
+    // roads of two plans that cross: kerbs in the way until the seam is opened
+    let mut b = plan(vec![road(0, Vec2::new(150.0, -100.0), Vec2::new(150.0, 100.0))]);
+    let mut a = a;
+    assert_eq!(kinds(&a, &b), ["kerb_across_lanes"]);
+    let changed = grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1]);
+    assert_eq!(changed, [true, true]);
+    assert!(kinds(&a, &b).is_empty());
+    assert_eq!(grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1]), [false, false], "once is enough");
+    // a house on the road
+    let town = generate(&ground, &rs, &Options { population: Some(300), seed: 2, ..Default::default() });
+    let mut house = town.buildings[0].clone();
+    house.obb.c = Vec2::new(40.0, 4.0);
+    b.buildings.push(house);
+    assert_eq!(kinds(&a, &b), ["building_on_road"]);
+}
+
 #[test]
 fn older_eras_get_fitting_districts() {
     let base = profile("medieval", "western_europe", "middle", "city");
