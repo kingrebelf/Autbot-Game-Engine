@@ -22,6 +22,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `plan_building {build: true}` clears trees and grass from the footprint (`clear: false` leaves them).
 - The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
 
+### Traffic in small old towns
+- Two cars overtaking in opposite directions on a narrow street no longer end up nose to nose with the whole street behind
+  them. Drivers reckon with the speed they really reach, and fall back when they cannot finish in time.
+- The same roads now give the same road network every time; junctions could differ slightly from one build to the next.
+
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
   bus, from the nearest stop, or by car, and come home in the evening. In a test town of 5,293 people 236 are without
