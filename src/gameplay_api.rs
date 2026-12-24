@@ -387,7 +387,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     apply(e, out);
     e.gameplay.hud_in -= dt as f64;
     if e.gameplay.hud_in <= 0.0 {
-        e.gameplay.hud_in = 0.1;
+        e.gameplay.hud_in = 1.0 / 30.0;
         draw_hud(e, &f);
     }
 }
@@ -414,8 +414,11 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
                     let _ = g.economy.add_money(-fine, "fine", out);
                 }
                 let taken: Vec<String> = g.inventory.confiscate_illegal(out).into_iter().map(|(k, n)| if n > 1 { format!("{k} x{n}") } else { k }).collect();
-                let taken = if taken.is_empty() { String::new() } else { format!(". They took {}", taken.join(", ").replace('_', " ")) };
-                out.effect(Effect::Toast { text: format!("Busted. Fine ${fine}{taken}"), seconds: 5.0 });
+                let mut text = if fine > 0 { format!("You paid a fine of ${fine}.") } else { String::new() };
+                if !taken.is_empty() {
+                    text += &format!(" They took {}.", taken.join(", ").replace('_', " "));
+                }
+                banner(out, "Busted", text.trim(), "#ff7a6b", 4.5);
             }
             // officers chase whom they see, search where they lost them, and go home in the end
             "player_spotted" => police(out, json!({"follow": "player", "distance": 1.5})),
@@ -429,39 +432,57 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
             "wanted_cleared" => {
                 host.recall = Some(RECALL_SECONDS);
                 police(out, json!({"wander": 80.0}));
+                if ev.data.get("reason").and_then(|r| r.as_str()) == Some("evaded") {
+                    notice(out, "You lost them", "The police have called off the search", "shield", "#b8f07a", 4.0);
+                }
+            }
+            "player_died" => {
+                host.dead_for = Some(0.0);
+                banner(out, "You died", "", "#ff7a6b", RESPAWN_SECONDS - 0.5);
             }
             "mission_failed" => {
-                let reason = ev.data.get("reason").and_then(|r| r.as_str()).unwrap_or("Mission failed");
-                let hint = if ev.data.get("can_retry").and_then(|r| r.as_bool()) == Some(true) { "  {mission_retry} Try again" } else { "" };
-                out.effect(Effect::Toast { text: format!("Mission failed: {reason}{hint}"), seconds: 8.0 });
+                let reason = ev.data.get("reason").and_then(|r| r.as_str()).unwrap_or("");
+                let retry = ev.data.get("can_retry").and_then(|r| r.as_bool()) == Some(true);
+                banner(out, "Mission failed", &format!("{reason}{}", if retry { "\n{mission_retry} Try again" } else { "" }), "#ff7a6b", if retry { 8.0 } else { 5.0 });
             }
             "mission_completed" => {
                 let t = ev.data.get("title").and_then(|r| r.as_str()).unwrap_or("Mission");
-                out.effect(Effect::Toast { text: format!("{t} complete{}", reward_text(&ev.data["rewards"], g)), seconds: 6.0 });
+                banner(out, "Mission complete", &format!("{t}{}", reward_text(&ev.data["rewards"], g)), "#b8f07a", 6.0);
             }
             "mission_started" => {
                 let t = ev.data.get("title").and_then(|r| r.as_str()).unwrap_or("Mission");
-                out.effect(Effect::Toast { text: t.to_string(), seconds: 3.0 });
+                banner(out, t, "", "#f2f5f8", 3.5);
             }
             "level_up" => {
                 let l = ev.data.get("level").and_then(|r| r.as_u64()).unwrap_or(0);
-                out.effect(Effect::Toast { text: format!("Level {l}"), seconds: 3.0 });
+                notice(out, &format!("Level {l}"), &match ev.data.get("points").and_then(|p| p.as_u64()).unwrap_or(0) { 0 => String::new(), 1 => "1 point to spend".into(), p => format!("{p} points to spend") }, "up", "#ffd166", 5.0);
             }
             "text_received" => {
-                let from = ev.data.get("from").and_then(|r| r.as_str()).unwrap_or("");
-                out.effect(Effect::Toast { text: format!("New message from {from}"), seconds: 3.0 });
+                let get = |k: &str| ev.data.get(k).and_then(|r| r.as_str()).filter(|s| !s.is_empty());
+                notice(out, get("name").or(get("from")).unwrap_or("New message"), get("text").unwrap_or(""), "chat", "#7fc4ff", 6.0);
             }
             "call_incoming" => {
                 let from = ev.data.get("name").and_then(|r| r.as_str()).unwrap_or("Somebody");
-                out.effect(Effect::Toast { text: format!("{from} is calling"), seconds: 4.0 });
+                notice(out, from, "is calling you", "chat", "#7fc4ff", 5.0);
             }
             "purchase_failed" | "property_purchase_failed" => {
                 if let Some(why) = ev.data.get("reason").or(ev.data.get("error")).and_then(|r| r.as_str()) {
                     let mut c = why.chars();
                     let why: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-                    out.effect(Effect::Toast { text: why, seconds: 3.0 });
+                    notice(out, &why, "", "bag", "#ffd166", 3.5);
                 }
             }
+            "item_added" => {
+                let id = ev.data.get("item").and_then(|r| r.as_str()).unwrap_or("");
+                let n = ev.data.get("count").and_then(|r| r.as_u64()).unwrap_or(1);
+                let name = g.inventory.defs.get(id).map(|d| d.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| id.replace('_', " "));
+                notice(out, &if n > 1 { format!("{name} x{n}") } else { name }, "", "bag", "#b8f07a", 4.0);
+            }
+            "perk_unlocked" => {
+                let n = ev.data.get("name").and_then(|r| r.as_str()).unwrap_or("");
+                notice(out, "New perk", n, "star", "#ffd166", 5.0);
+            }
+            "checkpoint_reached" => notice(out, "Checkpoint", ev.data.get("name").and_then(|r| r.as_str()).unwrap_or(""), "flag", "#a9b4c2", 3.0),
             // a mission cinematic node plays the cutscene of the same name, when there is one
             "cinematic_started" => {
                 if let Some(name) = ev.data.get("name").and_then(|n| n.as_str()).filter(|n| !n.is_empty()) {
@@ -590,96 +611,197 @@ fn apply(e: &mut Engine, out: Out) {
     }
 }
 
-/// The gameplay HUD: objective (top right), money and wanted level (top right, under it),
-/// dialogue with choices (bottom), the interaction prompt (centre), activity progress.
+/// The gameplay HUD: money, wanted stars and the objective tracker (top right), dialogue with choices
+/// (bottom centre), the interaction prompt, health and armour (bottom left), the weapon (bottom right,
+/// clear of the minimap) and markers on the places the goals point at.
 fn draw_hud(e: &mut Engine, f: &Frame) {
-    let want = hud_widgets(&e.gameplay, f);
+    // a cutscene has the screen to itself
+    let want = if e.cinematic.takes_input() { BTreeMap::new() } else { hud_widgets(&e.gameplay, f, &corners(e)) };
     // replace only what changed, remove what is gone
     let stale: Vec<String> = e.game_ui.widgets.keys().filter(|k| k.starts_with("hud.") && !want.contains_key(*k)).cloned().collect();
     for k in stale {
         e.game_ui.widgets.remove(&k);
     }
     for (id, fields) in want {
-        let _ = e.game_ui.show(&id, &fields);
+        if let Err(x) = e.game_ui.show(&id, &fields) {
+            log::warn!("gameplay HUD {id}: {x}");
+        }
     }
 }
 
+/// How much of the window's corners is taken by the engine's own HUD, in pixels at 1080p: the gameplay HUD stays clear of it.
+#[derive(Default, Clone, Copy)]
+struct Corners {
+    top_left: f32,
+    top_right: f32,
+    bottom_left: f32,
+    bottom_right: f32,
+}
+
+fn corners(e: &Engine) -> Corners {
+    let mut c = Corners::default();
+    if e.settings.hud {
+        c.bottom_left = 40.0; // the row of key hints under the statistics HUD
+    }
+    if let Some((corner, height)) = crate::navmap_api::minimap_space(e) {
+        let slot = match corner.as_str() {
+            "top-left" => &mut c.top_left,
+            "top-right" => &mut c.top_right,
+            "bottom-left" => &mut c.bottom_left,
+            _ => &mut c.bottom_right,
+        };
+        *slot = slot.max(height);
+    }
+    c
+}
+
+/// Yellow for what must be done, blue for what may be, as on the minimap.
+const GOAL: &str = "#ffd166";
+const BONUS: &str = "#7fc4ff";
+
 /// The HUD widgets (game_ui fields by id) for the current game state.
-fn hud_widgets(host: &GameplayHost, f: &Frame) -> BTreeMap<String, Value> {
+fn hud_widgets(host: &GameplayHost, f: &Frame, space: &Corners) -> BTreeMap<String, Value> {
     let mut want: BTreeMap<String, Value> = BTreeMap::new();
-    if host.hud {
-        let g = &host.state;
-        let view = WorldView { player_pos: f.player, time_of_day: f.time_of_day, day: f.day, actors: &f.actors, ..WorldView::empty() };
-        // money and wanted level
-        let w = g.law.wanted_level();
-        let mut status = format!("${}", g.economy.money);
-        if w > 0 {
-            status.push_str(&format!("   WANTED {w}/{}", gameplay::law::MAX_WANTED));
+    if !host.hud {
+        return want;
+    }
+    let g = &host.state;
+    let view = WorldView { player_pos: f.player, time_of_day: f.time_of_day, day: f.day, actors: &f.actors, ..WorldView::empty() };
+    // top right, downwards: money, wanted level, what to do
+    let mut y = 26.0 + space.top_right;
+    want.insert("hud.money".into(), json!({"kind": "counter", "anchor": "top_right", "offset": [-28, y], "text": "$", "value": g.economy.money, "layer": 50}));
+    y += 42.0;
+    let wanted = g.law.wanted_level();
+    if wanted > 0 {
+        let searching = g.law.phase == gameplay::law::Phase::Search;
+        want.insert("hud.wanted".into(), json!({"kind": "stars", "anchor": "top_right", "offset": [-28, y], "value": wanted, "max": gameplay::law::MAX_WANTED, "flash": searching, "layer": 50}));
+        y += 40.0;
+    }
+    let tracker_at = json!([-24, y + 6.0]);
+    // a place to go: the first goal gets the route on the minimap
+    let first = std::cell::Cell::new(true);
+    let mark = |id: String, at: &Value, on_ground: bool, optional: bool, want: &mut BTreeMap<String, Value>| {
+        let Some(mut p) = serde_json::from_value::<[f64; 3]>(at.clone()).ok() else { return };
+        // goals name places by x and z: the marker floats above the ground there, or over an actor's head
+        p[1] = if on_ground { 2.4 } else { p[1] + 2.3 };
+        let route = first.get() && !optional;
+        first.set(first.get() && optional);
+        want.insert(id, json!({"kind": "marker", "position": p, "snap_to_ground": on_ground, "icon": "waypoint", "color": if optional { BONUS } else { GOAL }, "route": route, "fade_in": 0.25, "layer": 20}));
+    };
+    let mission = g.missions.hud(g, &view);
+    let mut talking = false;
+    if let Some(h) = &mission {
+        let choices: Vec<&Value> = h["choices"].as_array().into_iter().flatten().filter(|c| c["index"].as_u64().unwrap_or(9) < 4).collect();
+        if h["line"].is_string() || !choices.is_empty() {
+            talking = true;
+            let items: Vec<Value> = choices.iter().map(|c| json!({"text": c["text"], "action": format!("dialogue_{}", c["index"].as_u64().unwrap_or(0) + 1)})).collect();
+            want.insert(
+                "hud.dialogue".into(),
+                json!({"kind": "dialogue", "anchor": "bottom", "offset": [0, -84], "title": h["speaker"].as_str().unwrap_or(""), "text": h["line"].as_str().unwrap_or(""), "items": items,
+                       "value": h["choice_time_left"].as_f64().unwrap_or(0.0), "max": h["choice_seconds"].as_f64().unwrap_or(1.0), "layer": 60, "fade_in": 0.15}),
+            );
         }
-        want.insert("hud.status".into(), json!({"kind": "text", "anchor": "top_right", "offset": [-24, 24], "text": status, "scale": 1.3, "color": if w > 0 { "#ff6a5a" } else { "#b8f07a" }, "layer": 50}));
-        if let Some(h) = g.missions.hud(g, &view) {
-            let mut lines = vec![h["title"].as_str().unwrap_or("").to_uppercase()];
-            if let Some(o) = h["objective"].as_str() {
-                lines.push(o.to_string());
+        if h["type"] == "objective" || h.get("time_left").is_some() {
+            let goals = h["goals"].as_array().cloned().unwrap_or_default();
+            let mut items = vec![];
+            for (i, gl) in goals.iter().enumerate() {
+                let (met, optional) = (gl["met"].as_bool() == Some(true), gl["optional"].as_bool() == Some(true));
+                let mut it = json!({"text": gl["text"], "done": met, "optional": optional, "count": gl["count"].as_f64().unwrap_or(0.0), "of": gl["of"].as_f64().unwrap_or(0.0)});
+                if gl["distance"].is_number() {
+                    it["distance"] = gl["distance"].clone();
+                }
+                items.push(it);
+                if !met && !gl["marker"].is_null() {
+                    mark(format!("hud.marker.{i}"), &gl["marker"], gl["actor"].as_bool() != Some(true), optional, &mut want);
+                }
             }
-            for gl in h["goals"].as_array().into_iter().flatten() {
-                if gl["met"].as_bool() == Some(true) {
-                    continue;
-                }
-                let mut s = format!("- {}", gl["text"].as_str().unwrap_or(""));
-                if let (Some(c), Some(of)) = (gl["count"].as_u64(), gl["of"].as_u64()) {
-                    s.push_str(&format!(" {c}/{of}"));
-                }
-                if let Some(d) = gl["distance"].as_f64() {
-                    s.push_str(&format!("  {:.0} m", d));
-                }
-                if gl["optional"].as_bool() == Some(true) {
-                    s.push_str(" (bonus)");
-                }
-                lines.push(s);
-            }
-            if let Some(t) = h["time_left"].as_f64() {
-                lines.push(format!("{}:{:02}", (t as u64) / 60, (t as u64) % 60));
-            }
-            if h["type"] == "objective" || h.get("time_left").is_some() {
-                want.insert(
-                    "hud.objective".into(),
-                    json!({"kind": "text", "anchor": "top_right", "offset": [-24, 64], "text": lines.join("\n"), "scale": 1.0, "background": "#0f1626c0", "layer": 50}),
-                );
-            }
-            if let Some(line) = h["line"].as_str() {
-                let speaker = h["speaker"].as_str().unwrap_or("");
-                let mut t = if speaker.is_empty() { line.to_string() } else { format!("{speaker}: {line}") };
-                for c in h["choices"].as_array().into_iter().flatten() {
-                    let i = c["index"].as_u64().unwrap_or(0);
-                    if i < 4 {
-                        t.push_str(&format!("\n{{dialogue_{}}} {}", i + 1, c["text"].as_str().unwrap_or("")));
-                    }
-                }
-                want.insert("hud.dialogue".into(), json!({"kind": "text", "anchor": "bottom", "offset": [0, -140], "text": t, "scale": 1.15, "background": "#0f1626d8", "layer": 60}));
-            } else if let Some(cs) = h["choices"].as_array() {
-                let t: Vec<String> = cs.iter().filter(|c| c["index"].as_u64().unwrap_or(9) < 4).map(|c| format!("{{dialogue_{}}} {}", c["index"].as_u64().unwrap_or(0) + 1, c["text"].as_str().unwrap_or(""))).collect();
-                want.insert("hud.dialogue".into(), json!({"kind": "text", "anchor": "bottom", "offset": [0, -140], "text": t.join("\n"), "scale": 1.15, "background": "#0f1626d8", "layer": 60}));
+            let text = h["objective"].as_str().unwrap_or("");
+            // one goal that only repeats the objective is not said twice: its state goes on the objective's own line
+            if goals.len() == 1 && (text.is_empty() || goals[0]["text"].as_str() == Some(text)) {
+                items[0]["text"] = json!(if text.is_empty() { goals[0]["text"].as_str().unwrap_or("") } else { text });
+                want.insert("hud.objective".into(), json!({"kind": "tracker", "anchor": "top_right", "offset": tracker_at, "title": h["title"], "items": items, "timer": h["time_left"], "layer": 50, "fade_in": 0.2}));
+            } else {
+                want.insert("hud.objective".into(), json!({"kind": "tracker", "anchor": "top_right", "offset": tracker_at, "title": h["title"], "text": text, "items": items, "timer": h["time_left"], "layer": 50, "fade_in": 0.2}));
             }
         }
-        if let Some((_, prompt, hold)) = g.interact.focus() {
-            let mut t = prompt;
-            if hold > 0.0 && hold < 1.0 {
-                t.push_str(&format!("  {:.0}%", hold * 100.0));
-            }
-            want.insert("hud.prompt".into(), json!({"kind": "text", "anchor": "center", "offset": [0, 80], "text": t, "scale": 1.1, "background": "#0f1626b0", "layer": 55}));
+    }
+    // a side activity (race, delivery, hunt...) takes the tracker while it runs
+    if let Some(a) = g.activities.hud(&view) {
+        for id in want.keys().filter(|k| k.starts_with("hud.marker.")).cloned().collect::<Vec<_>>() {
+            want.remove(&id);
         }
-        if let Some(a) = g.activities.hud(&view) {
-            let t = a.get("text").and_then(|t| t.as_str()).map(String::from).unwrap_or_else(|| a.to_string());
-            want.insert("hud.activity".into(), json!({"kind": "text", "anchor": "top", "offset": [0, 24], "text": t, "scale": 1.1, "background": "#0f1626c0", "layer": 50}));
+        first.set(true);
+        let n = |k: &str| a[k].as_f64().unwrap_or(0.0);
+        let row = |text: &str, count: f64, of: f64| json!({"text": text, "count": count, "of": of, "distance": a.get("distance")});
+        let (text, items) = match a["kind"].as_str().unwrap_or("") {
+            "race" | "time_trial" => (if n("laps") > 1.0 { format!("Lap {} of {}", n("lap"), n("laps")) } else { String::new() }, vec![row("Next checkpoint", n("checkpoint") - 1.0, n("of"))]),
+            "delivery" => (String::new(), vec![row(if a["stage"] == "pickup" { "Pick up the goods" } else { "Deliver the goods" }, 0.0, 0.0)]),
+            "collection" => (String::new(), vec![row("Collected", n("count"), n("of"))]),
+            "hunt" => (String::new(), vec![row("Hunted", n("count"), n("of"))]),
+            "survival" => ("Stay alive".into(), vec![]),
+            _ if n("target") > 0.0 => (String::new(), vec![row("Score", n("score"), n("target"))]),
+            _ => (format!("Score {}", n("score")), vec![]),
+        };
+        if !a["marker"].is_null() {
+            mark("hud.marker.a".into(), &a["marker"], true, false, &mut want);
         }
-        let hp = g.combat.player.health;
-        let max = g.combat.player.max_health.max(1.0);
-        if hp < max {
-            want.insert("hud.health".into(), json!({"kind": "bar", "anchor": "bottom_left", "offset": [24, -24], "size": [260, 16], "value": hp, "max": max, "color": "#d04040", "text": "Health", "layer": 50}));
+        want.insert("hud.objective".into(), json!({"kind": "tracker", "anchor": "top_right", "offset": tracker_at, "title": a["name"], "text": text, "items": items, "timer": a.get("time_left"), "layer": 50, "fade_in": 0.2}));
+    }
+    // nobody opens a door in the middle of an answer
+    if let Some((_, prompt, hold)) = g.interact.focus().filter(|_| !talking) {
+        want.insert("hud.prompt".into(), json!({"kind": "prompt", "anchor": "bottom", "offset": [0, -200], "text": prompt, "value": hold, "layer": 55, "fade_in": 0.12}));
+    }
+    // bottom left: health while it matters, armour when worn, stamina when the game keeps it
+    let me = &g.combat.player;
+    let armed = g.combat.equipped.as_deref().and_then(|w| g.combat.weapons.get(w));
+    let mut y = -30.0 - space.bottom_left;
+    let mut bar = |id: &str, icon: &str, color: &str, h: f64, value: f64, max: f64, flash: bool, want: &mut BTreeMap<String, Value>| {
+        want.insert(id.into(), json!({"kind": "bar", "anchor": "bottom_left", "offset": [28, y], "size": [270, h], "icon": icon, "value": value, "max": max, "color": color, "flash": flash, "layer": 50}));
+        y -= 27.0;
+    };
+    let stamina = |k: &str| g.vars.get(k).and_then(|v| v.as_f64());
+    if let Some(s) = stamina("stamina") {
+        let max = stamina("stamina_max").unwrap_or(100.0).max(1.0);
+        if s < max {
+            bar("hud.stamina", "bolt", "#e8b83a", 9.0, s, max, s < max * 0.2, &mut want);
+        }
+    }
+    if me.armor > 0.0 {
+        bar("hud.armor", "shield", "#4f9be0", 11.0, me.armor, me.max_armor.max(me.armor).max(1.0), false, &mut want);
+    }
+    let max = me.max_health.max(1.0);
+    if me.health < max || me.armor > 0.0 || armed.is_some() || wanted > 0 {
+        bar("hud.health", "heart", "#d9453f", 14.0, me.health, max, me.health < max * 0.25 && me.health > 0.0, &mut want);
+    }
+    if let Some(w) = armed {
+        let id = g.combat.equipped.as_deref().unwrap_or("");
+        let clip = g.combat.clips.get(id).copied().unwrap_or(0);
+        let reserve = g.combat.owned.get(id).copied().unwrap_or(0);
+        let reloading = g.combat.reload_left > 0.0;
+        let name = if w.name.is_empty() { id } else { &w.name };
+        want.insert(
+            "hud.weapon".into(),
+            json!({"kind": "ammo", "anchor": "bottom_right", "offset": [-28, -28.0 - space.bottom_right], "title": if reloading { "Reloading" } else { name }, "flash": reloading,
+                   "value": clip, "max": w.clip, "text": reserve.to_string(), "layer": 50}),
+        );
+        if w.clip > 0 && !talking {
+            want.insert("hud.crosshair".into(), json!({"kind": "icon", "anchor": "center", "offset": [0, 0], "icon": "crosshair", "scale": 1.1, "color": "#ffffffd0", "layer": 10}));
         }
     }
     want
+}
+
+/// Tell the player something happened: a notice in the feed.
+fn notice(out: &mut Out, title: &str, text: &str, icon: &str, color: &str, seconds: f64) {
+    out.effect(Effect::Call { method: "ui_notify".into(), params: json!({"title": title, "text": text, "icon": icon, "color": color, "seconds": seconds}) });
+}
+
+/// A headline across the screen (one at a time).
+fn banner(out: &mut Out, title: &str, text: &str, color: &str, seconds: f64) {
+    out.effect(Effect::Ui {
+        id: "mission.banner".into(),
+        fields: json!({"kind": "banner", "anchor": "top", "offset": [0, 210], "title": title, "text": text, "color": color, "seconds": seconds, "fade_in": 0.35, "layer": 80}),
+    });
 }
 
 // ------------------------------------------------------------------ saves and scenes
@@ -1243,18 +1365,76 @@ mod tests {
         let f = frame_at([0.0, 0.0, 0.0]);
         let w = WorldView { player_pos: f.player, ..WorldView::empty() };
         host.state.with_missions(|ms, g| ms.start_opts("meet_the_contact", g, &w, &mut out, 0, true, Default::default(), vec![])).unwrap();
-        let hud = hud_widgets(&host, &f);
-        let obj = hud["hud.objective"]["text"].as_str().unwrap();
-        assert!(obj.contains("Meet Ruth") && obj.contains(" m"), "{obj}");
-        assert!(hud["hud.status"]["text"].as_str().unwrap().starts_with('$'));
+        let hud = hud_widgets(&host, &f, &Corners::default());
+        let obj = &hud["hud.objective"];
+        assert!(obj.to_string().contains("Meet Ruth") && obj["items"][0]["distance"].as_f64().unwrap() > 10.0, "{obj}");
+        assert_eq!((hud["hud.money"]["kind"].as_str(), hud["hud.money"]["text"].as_str()), (Some("counter"), Some("$")));
+        let m = &hud["hud.marker.0"];
+        assert!(m["route"] == true && m["position"][0].as_f64().is_some(), "the goal is marked in the world: {m}");
+        assert!(!hud.contains_key("hud.wanted") && !hud.contains_key("hud.health"), "nothing to say, nothing shown");
+        // everything the HUD asks for is a valid widget
+        let mut ui = crate::game_ui::GameUi::default();
+        for (id, w) in &hud {
+            ui.show(id, w).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
         // walk in, sit through the cinematic and the lines
         let w = WorldView { player_pos: [40.0, 0.0, -30.0], ..WorldView::empty() };
         for _ in 0..200 {
             host.state.tick(0.5, &w, &mut out);
         }
-        let hud = hud_widgets(&host, &frame_at([40.0, 0.0, -30.0]));
-        let d = hud["hud.dialogue"]["text"].as_str().unwrap();
-        assert!(d.contains("{dialogue_1}") && d.contains("{dialogue_2}"), "{d}");
+        let hud = hud_widgets(&host, &frame_at([40.0, 0.0, -30.0]), &Corners::default());
+        let d = &hud["hud.dialogue"];
+        assert_eq!(d["title"], "Ruth");
+        assert!(d["items"][0]["action"] == "dialogue_1" && d["items"][1]["action"] == "dialogue_2", "{d}");
+        assert!(ui.show("hud.dialogue", d).is_ok());
+    }
+
+    #[test]
+    fn hud_shows_health_stars_and_the_weapon_when_they_matter() {
+        let mut host = crime_city();
+        let mut out = Out::default();
+        let f = frame_at([0.0, 0.0, 0.0]);
+        let w = WorldView::empty();
+        host.state.law.set_wanted(3, &w, &mut out);
+        host.state.combat.player.health = 20.0;
+        host.state.combat.player.armor = 40.0;
+        host.state.vars.insert("stamina".into(), json!(30));
+        let space = Corners { bottom_right: 250.0, ..Default::default() };
+        let gun = host.state.combat.weapons.values().find(|w| w.clip > 0).map(|w| w.id.clone()).unwrap();
+        host.state.combat.owned.insert(gun.clone(), 60);
+        host.state.combat.clips.insert(gun.clone(), 5);
+        host.state.combat.equipped = Some(gun);
+        let hud = hud_widgets(&host, &f, &space);
+        assert_eq!(hud["hud.wanted"]["value"], 3);
+        assert_eq!(hud["hud.health"]["flash"], true, "nearly dead");
+        assert!(hud.contains_key("hud.armor") && hud.contains_key("hud.stamina") && hud.contains_key("hud.crosshair"));
+        assert_eq!((hud["hud.weapon"]["value"].as_u64(), hud["hud.weapon"]["text"].as_str()), (Some(5), Some("60")));
+        assert!(hud["hud.weapon"]["offset"][1].as_f64().unwrap() < -270.0, "above the minimap");
+        let mut ui = crate::game_ui::GameUi::default();
+        for (id, w) in &hud {
+            ui.show(id, w).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+    }
+
+    #[test]
+    fn events_become_banners_and_notices() {
+        let mut host = crime_city();
+        let mut out = Out::default();
+        out.event("mission_completed", json!({"title": "The Chase"}));
+        out.event("item_added", json!({"item": "x_key", "count": 2}));
+        follow_up(&mut host, &WorldView::empty(), &mut out, 0.0);
+        let mut ui = crate::game_ui::GameUi::default();
+        for fx in &out.effects {
+            match fx {
+                Effect::Ui { id, fields } => ui.show(id, fields).unwrap(),
+                Effect::Call { method, params } if method == "ui_notify" => {
+                    ui.notify(params).unwrap();
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(ui.widgets["mission.banner"].text, "The Chase");
+        assert!(ui.widgets.values().any(|w| w.kind == "notice" && w.title == "x key x2"));
     }
 
     /// A tool named by an action is only called while playing, so a typo in it would show late.
@@ -1365,42 +1545,146 @@ mod tests {
         assert!(graph_text(m, true).contains("digraph"));
     }
 
-    /// Renders the gameplay HUD over a picture:
-    /// `AUTBOT_GAMEPLAY_PREVIEW=dir AUTBOT_PROMPT_BG=shot.jpg cargo test --release --bin autbot preview_gameplay_hud -- --ignored`
+    /// Renders the gameplay HUD over a picture, in several states and window sizes:
+    /// `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json AUTBOT_GAMEPLAY_PREVIEW=dir AUTBOT_PROMPT_BG=shot.jpg cargo test --release --bin autbot preview_gameplay_hud -- --ignored`
     #[test]
     #[ignore]
     fn preview_gameplay_hud() {
-        let dir = PathBuf::from(std::env::var("AUTBOT_GAMEPLAY_PREVIEW").unwrap_or_else(|_| "gameplay_preview".into()));
+        use crate::game_ui::GameUi;
+        let dir = PathBuf::from(std::env::var("AUTBOT_GAMEPLAY_PREVIEW").unwrap_or_else(|_| "target/gameplay-preview".into()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (w, h) = (1920u32, 1080u32);
-        let bg = std::env::var("AUTBOT_PROMPT_BG").ok().and_then(|p| image::open(p).ok()).map(|i| image::imageops::resize(&i.into_rgba8(), w, h, image::imageops::FilterType::Triangle))
-            .unwrap_or_else(|| image::RgbaImage::from_fn(w, h, |_, y| image::Rgba([60, 90 + (y / 30) as u8, 110, 255])));
-        let mut map = crate::input::InputMap::new(crate::input::InputConfig::default());
-        for (name, keys, doc) in DIALOGUE_ACTIONS {
-            map.define(name, &keys.iter().map(|k| k.to_string()).collect::<Vec<_>>(), doc).unwrap();
-        }
-        map.define("interact", &["key:e".into(), "pad:west".into()], "").unwrap();
-        let shoot = |host: &GameplayHost, f: &Frame, name: &str| {
-            let mut ui = crate::game_ui::GameUi::default();
-            for (id, fields) in hud_widgets(host, f) {
-                ui.show(&id, &fields).unwrap();
+        let photo = std::env::var("AUTBOT_PROMPT_BG").ok().and_then(|p| image::open(p).ok()).map(|i| i.into_rgba8());
+        let map = |style: &str| {
+            let mut map = crate::input::InputMap::new(crate::input::InputConfig { prompts: style.into(), ..Default::default() });
+            for (name, keys, doc) in DIALOGUE_ACTIONS {
+                map.define(name, &keys.iter().map(|k| k.to_string()).collect::<Vec<_>>(), doc).unwrap();
             }
+            map.define("interact", &["key:e".into(), "pad:west".into()], "").unwrap();
+            map
+        };
+        let shoot = |ui: &mut GameUi, (w, h): (u32, u32), style: &str, name: &str| {
+            let bg = photo.as_ref().map(|i| image::imageops::resize(i, w, h, image::imageops::FilterType::Triangle)).unwrap_or_else(|| image::RgbaImage::from_fn(w, h, |_, y| image::Rgba([60, 90 + (y * 40 / h) as u8, 110, 255])));
+            // a camera 1.7 m up looking north, 70 degrees high
+            let f = 1.0 / (35f32.to_radians()).tan();
+            ui.project(|p, ground| {
+                let (x, y, z) = (p[0] as f32, p[1] as f32 + if ground { 0.0 } else { -1.7 }, p[2] as f32);
+                [x * f / (w as f32 / h as f32), y * f, -z, (x * x + z * z).sqrt()]
+            });
             let mut g = vec![];
-            ui.glyphs(w, h, &map, &mut g);
+            ui.glyphs(w, h, &map(style), &mut g);
             crate::renderer::hud_preview(&bg, &g, None, [0.0; 4]).save(dir.join(name)).unwrap();
         };
+        let put = |ui: &mut GameUi, host: &GameplayHost, f: &Frame, space: Corners| {
+            let hud = hud_widgets(host, f, &space);
+            ui.widgets.retain(|k, _| !k.starts_with("hud.") || hud.contains_key(k));
+            for (id, fields) in hud {
+                ui.show(&id, &fields).unwrap();
+            }
+        };
+        let run = |ui: &mut GameUi, s: f32| (0..(s * 60.0) as u32).for_each(|_| ui.tick(1.0 / 60.0));
+        let space = Corners { bottom_right: 262.0, bottom_left: 0.0, ..Default::default() };
+        const HD: (u32, u32) = (1920, 1080);
+
+        // 1. a mission begins
         let mut host = crime_city();
         let mut out = Out::default();
         let f = frame_at([0.0, 0.0, 0.0]);
         let wv = WorldView { player_pos: f.player, ..WorldView::empty() };
+        host.state.economy.money = 1250;
         host.state.with_missions(|ms, g| ms.start_opts("meet_the_contact", g, &wv, &mut out, 0, true, Default::default(), vec![])).unwrap();
-        shoot(&host, &f, "gameplay_objective.png");
+        let mut ui = GameUi::default();
+        put(&mut ui, &host, &f, space);
+        run(&mut ui, 1.0);
+        shoot(&mut ui, HD, "keyboard", "gameplay_objective.png");
+        let mut o = Out::default();
+        banner(&mut o, "Meet the contact", "", "#f2f5f8", 3.5);
+        if let Some(Effect::Ui { id, fields }) = o.effects.first() {
+            ui.show(id, fields).unwrap();
+        }
+        run(&mut ui, 1.0);
+        shoot(&mut ui, HD, "keyboard", "gameplay_started.png");
+
+        // 2. a chase: several goals, a clock, stars, damage, a weapon, money coming in, notices, a target behind
+        let mut ui = GameUi::default();
+        host.state.law.set_wanted(3, &wv, &mut out);
+        host.state.law.phase = gameplay::law::Phase::Pursuit;
+        host.state.combat.player.armor = 45.0;
+        host.state.combat.player.max_armor = 100.0;
+        let gun = host.state.combat.weapons.values().find(|w| w.clip > 0).map(|w| w.id.clone()).unwrap();
+        host.state.combat.owned.insert(gun.clone(), 84);
+        host.state.combat.clips.insert(gun.clone(), 11);
+        host.state.combat.equipped = Some(gun.clone());
+        put(&mut ui, &host, &f, space);
+        run(&mut ui, 1.0);
+        host.state.combat.player.health = 62.0;
+        host.state.economy.money = 1700;
+        put(&mut ui, &host, &f, space);
+        ui.show("hud.objective", &json!({"kind": "tracker", "anchor": "top_right", "offset": [-24, 114], "title": "Garage payday", "text": "Lose the police and bring the van to the garage on the east side", "timer": 94.0, "layer": 50,
+            "items": [{"text": "Pick up the van", "done": true}, {"text": "Crates loaded", "count": 3, "of": 5}, {"text": "Reach the garage", "distance": 1340.0}, {"text": "Do not scratch the paint", "optional": true}]})).unwrap();
+        for (id, p, c) in [("hud.marker.0", [-6.0, 1.0, -60.0], GOAL), ("hud.marker.1", [200.0, 4.0, -60.0], GOAL), ("hud.marker.2", [-40.0, 1.0, 90.0], BONUS)] {
+            ui.show(id, &json!({"kind": "marker", "position": p, "color": c, "text": if id.ends_with('0') { "Garage" } else { "" }})).unwrap();
+        }
+        ui.show("hud.marker.3", &json!({"kind": "marker", "position": [14.0, 2.0, -30.0], "color": "#7fc4ff", "icon": "person", "text": "Ruth"})).unwrap();
+        ui.notify(&json!({"title": "Ruth", "text": "He is waiting at the diner. Don't be late, and don't bring the police with you.", "icon": "chat", "color": "#7fc4ff"})).unwrap();
+        run(&mut ui, 0.2);
+        ui.notify(&json!({"title": "Garage keycard", "icon": "bag", "color": "#b8f07a"})).unwrap();
+        ui.notify(&json!({"title": "Level 4", "text": "1 point to spend", "icon": "up", "color": "#ffd166"})).unwrap();
+        ui.toast("Checkpoint saved", 4.0).unwrap();
+        ui.show("hud.prompt", &json!({"kind": "prompt", "anchor": "bottom", "offset": [0, -200], "text": "Hold {interact} to pick the lock", "value": 0.6})).unwrap();
+        run(&mut ui, 0.4);
+        shoot(&mut ui, HD, "keyboard", "gameplay_chase.png");
+        shoot(&mut ui, (1280, 720), "xbox", "gameplay_chase_720.png");
+        shoot(&mut ui, (2560, 1080), "keyboard", "gameplay_chase_ultrawide.png");
+        shoot(&mut ui, (3840, 2160), "keyboard", "gameplay_chase_4k.png");
+        ui.scale = 1.5;
+        shoot(&mut ui, (1280, 720), "keyboard", "gameplay_chase_720_scale150.png");
+
+        // 3. nearly dead, being searched for
+        let mut ui = GameUi::default();
+        host.state.law.phase = gameplay::law::Phase::Search;
+        host.state.combat.player.health = 18.0;
+        host.state.combat.player.armor = 0.0;
+        host.state.combat.clips.insert(gun, 3);
+        put(&mut ui, &host, &f, space);
+        run(&mut ui, 1.35);
+        shoot(&mut ui, HD, "keyboard", "gameplay_searched.png");
+
+        // 4. dialogue with a choice against the clock
+        let mut host = crime_city();
+        host.state.economy.money = 200;
+        host.state.with_missions(|ms, g| ms.start_opts("meet_the_contact", g, &wv, &mut out, 0, true, Default::default(), vec![])).unwrap();
         let wv = WorldView { player_pos: [40.0, 0.0, -30.0], ..WorldView::empty() };
         for _ in 0..200 {
             host.state.tick(0.5, &wv, &mut out);
         }
         host.state.law.set_wanted(2, &wv, &mut out);
-        shoot(&host, &frame_at([40.0, 0.0, -30.0]), "gameplay_dialogue.png");
+        let f = frame_at([40.0, 0.0, -30.0]);
+        let mut ui = GameUi::default();
+        put(&mut ui, &host, &f, space);
+        ui.show("char_interact", &json!({"kind": "prompt", "anchor": "bottom", "offset": [0, -200], "text": "{interact} Open the door"})).unwrap();
+        ui.toast("Saved", 5.0).unwrap();
+        run(&mut ui, 1.0);
+        for (style, name) in [("keyboard", "gameplay_dialogue.png"), ("playstation", "gameplay_dialogue_pad.png")] {
+            shoot(&mut ui, HD, style, name);
+        }
+        ui.update("hud.dialogue", &json!({"value": 5.5, "max": 10.0, "text": "Listen. He needs someone to get him to the east garage in one piece, and he needs it before the shift changes. I told him I knew a driver. Do I know a driver?"})).unwrap();
+        run(&mut ui, 1.0);
+        shoot(&mut ui, HD, "keyboard", "gameplay_dialogue_timed.png");
+        shoot(&mut ui, (2560, 1080), "xbox", "gameplay_dialogue_ultrawide.png");
+        ui.subtitle_scale = 1.6;
+        shoot(&mut ui, (1280, 720), "keyboard", "gameplay_dialogue_720_large.png");
+
+        // 5. passed and failed
+        for (t, x, c, name) in [("Mission complete", "Meet the contact", "#b8f07a", "gameplay_passed.png"), ("Mission failed", "The driver was arrested before he reached the garage", "#ff7a6b", "gameplay_failed.png")] {
+            let mut ui = GameUi::default();
+            let mut o = Out::default();
+            banner(&mut o, t, x, c, 5.0);
+            if let Some(Effect::Ui { id, fields }) = o.effects.first() {
+                ui.show(id, fields).unwrap();
+            }
+            run(&mut ui, 1.0);
+            shoot(&mut ui, HD, "keyboard", name);
+        }
         println!("previews in {}", dir.display());
     }
 }

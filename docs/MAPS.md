@@ -90,9 +90,14 @@ Main fields: `land_mode` (`natural`, `ramp`, `flat`) and `land` (colours from lo
 
 ## The minimap
 
-The minimap sits in the bottom-right corner while playing (with the HUD; `M` toggles it). It follows the player,
+The minimap sits in the bottom-right corner while playing (`M` toggles it). It follows the player,
 shows the ground by height with hillshade, forests, water, roads and buildings, NPCs, and an arrow for which way you
 face. It can be north-up or heading-up, round or square.
+
+Markers of the game UI ([GAME_UI.md](GAME_UI.md#kinds)), and so the goals of missions and activities, show as coloured
+discs, on the rim when they are off the map. A marker with `route: true` also gets the way there as a line: planned on a
+worker thread on foot or by road for the car, and again when the player strays more than 35 m or the goal moves. The
+minimap follows the player's `hud_scale`.
 
 It names what is around you, most important first, and leaves out any label that would overlap another:
 districts and other areas (places whose kind is `district`, `zone`, `neighbourhood`, `quarter`, `suburb`, `town`,
@@ -106,7 +111,7 @@ Settlement generators get all of this by passing `name` and `kind` to `nav_add`,
 
 Console: `minimap`, `minimap in`, `minimap out`, `minimap zoom 800`, `minimap rotate`, `minimap round`,
 `minimap style dark`. The map image is drawn on a worker thread when the player has moved a little or turned (about
-0.1 s for 160 x 160 on a 4-core machine), uploaded as one small texture, and drawn smoothed with an anti-aliased
+0.15 s for the default 288 x 288 on a 4-core machine; `cells` sets it, 16 to 384), uploaded as one small texture, and drawn smoothed with an anti-aliased
 round frame by the HUD shader. The image reaches a quarter further than the minimap shows; between redraws the shader
 slides and turns it under the player, who stays fixed in the middle, so the map scrolls smoothly at any speed. To preview it without a game window:
 `AUTBOT_MAP_PREVIEW=out cargo test --release preview_minimap -- --ignored`.

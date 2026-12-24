@@ -1102,7 +1102,7 @@ The in-game minimap (the player toggles it with M): on/off, style, zoom, heading
 | `rotate` | boolean | no | Heading up instead of north up. |
 | `round` | boolean | no | Round (default) or square. |
 | `corner` | string | no | Where on screen. One of: top-right, top-left, bottom-right, bottom-left. |
-| `cells` | integer | no | Detail: pixels across the map image, smoothed on screen (16-192, default 160). Range 16 to 192. |
+| `cells` | integer | no | Detail: pixels across the map image, smoothed on screen (16-384, default 288). Range 16 to 384. |
 | `labels` | boolean | no | Name districts, hospitals, schools, police, shops, stations and other buildings, and places; houses when zoomed in (default true). |
 
 Returns: `the minimap settings`
@@ -2156,6 +2156,18 @@ Add a game action (for example 'interact' on key:e and pad:west). Scripts read i
 
 Returns: `{action, bindings, warnings}`
 
+### `rumble`
+
+Shake the player's gamepad for a moment. The engine does this by itself for hard landings, hits, crashes, shots and explosions; use it for a game's own moments. Scaled by the player's rumble setting; does nothing without a pad that can rumble. Script: rumble(strength, seconds).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `low` | number | no | Strength of the heavy, slow motor, 0..1 (default 0.5). Range 0 to 1. |
+| `high` | number | no | Strength of the light, fast motor, 0..1 (default: the same as low). Range 0 to 1. |
+| `seconds` | number | no | How long (default 0.25; 0 stops everything). Range 0 to 10. |
+
+Returns: `{supported}: whether a connected pad can rumble`
+
 ## audio
 
 ### `play_sound`
@@ -2422,17 +2434,28 @@ Put a widget on screen (or replace one): text, a panel or a bar, anchored to a c
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | Your name for it (letters, digits, '_', '-', '.'). |
-| `kind` | string | no | text (default), panel or bar. One of: text, panel, bar. |
+| `kind` | string | no | text (default), panel, bar, icon, prompt (a button prompt or short message on a plate; value/max = how far a hold is), dialogue (title = speaker, text, items = choices, value/max = time left to choose), tracker (title = mission, text = objective, items = goals, timer), stars (value of max lit), counter (a number that rolls and shows what changed; text = what stands before it, such as $), ammo (title = weapon, value = rounds loaded, max = a full clip, text = reserve), notice (a line in the feed at the left edge), banner (a big headline), marker (a picture on a place in the world, with its distance). One of: text, panel, bar, icon, prompt, dialogue, tracker, stars, counter, ammo, notice, banner, marker. |
 | `anchor` | string | no | Where it sits: top_left (default), top, top_right, left, center, right, bottom_left, bottom, bottom_right. One of: top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right. |
 | `offset` | [number, number] | no | Pixels from the anchor at 1080p (scaled with the window); +x right, +y down. Default [20, 20]. |
 | `size` | [number, number] | no | Width and height of a panel or bar at 1080p. Text sizes itself. |
 | `text` | string | no | Text (several lines with \n). On a bar it is the label. |
+| `title` | string | no | The line above the text: speaker, mission, headline or weapon, by kind. |
+| `icon` | string | no | A picture: ui_icons in docs/GAME_UI.md lists them (star, heart, shield, bolt, bullet, waypoint, flag, bag, chat, person, car, lock, clock, check, warning...). For icon, marker and notice, and beside a bar. |
+| `items` | array | no | Rows of a tracker: [{text, done, optional, count, of, distance}], or choices of a dialogue: [{text, action}] (action = the input action that picks it). |
 | `color` | string | no | Text colour, or a bar's fill: #rgb, #rrggbb or #rrggbbaa. |
 | `background` | string | no | Box colour behind it (#rrggbbaa for see-through); empty = none. |
 | `scale` | number | no | Text size, 0.25..8 (1 = the HUD's). Range 0.25 to 8. |
-| `value` | number | no | Bar: current value. |
-| `max` | number | no | Bar: full value (default 1). |
+| `width` | number | no | Wrap lines longer than this many pixels at 1080p (0 = the window's width; text never runs off screen). Range 0 to 8000. |
+| `align` | string | no | How several lines sit: left (default), center or right. One of: left, center, right. |
+| `value` | number | no | Current value (bar, stars, counter, ammo, prompt, dialogue). |
+| `max` | number | no | Full value (default 1). |
+| `timer` | number | no | Tracker: seconds shown as a clock; red under ten. |
+| `flash` | boolean | no | Blink: stars while the police search, a bar that is low, a weapon being reloaded. |
+| `position` | array | no | Marker: [x, y, z] in the site frame. Off screen it waits at the edge with an arrow; it shows on the minimap too. |
+| `snap_to_ground` | boolean | no | Marker: position[1] is the height above the ground. |
+| `route` | boolean | no | Marker: draw the way there on the minimap. |
 | `visible` | boolean | no | Shown (default true). |
+| `fade_in` | number | no | Seconds over which it appears. Range 0 to 10. |
 | `seconds` | number | no | Disappear after this many seconds (0 = stay). Range 0 to 86400. |
 | `layer` | integer | no | Draw order; higher is on top. Range -1000 to 1000. |
 
@@ -2445,17 +2468,28 @@ Change some fields of a widget, for example {id: "health", value: 55} or {id: "q
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | The widget. |
-| `kind` | string | no | text (default), panel or bar. One of: text, panel, bar. |
+| `kind` | string | no | text (default), panel, bar, icon, prompt (a button prompt or short message on a plate; value/max = how far a hold is), dialogue (title = speaker, text, items = choices, value/max = time left to choose), tracker (title = mission, text = objective, items = goals, timer), stars (value of max lit), counter (a number that rolls and shows what changed; text = what stands before it, such as $), ammo (title = weapon, value = rounds loaded, max = a full clip, text = reserve), notice (a line in the feed at the left edge), banner (a big headline), marker (a picture on a place in the world, with its distance). One of: text, panel, bar, icon, prompt, dialogue, tracker, stars, counter, ammo, notice, banner, marker. |
 | `anchor` | string | no | Where it sits: top_left (default), top, top_right, left, center, right, bottom_left, bottom, bottom_right. One of: top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right. |
 | `offset` | [number, number] | no | Pixels from the anchor at 1080p (scaled with the window); +x right, +y down. Default [20, 20]. |
 | `size` | [number, number] | no | Width and height of a panel or bar at 1080p. Text sizes itself. |
 | `text` | string | no | Text (several lines with \n). On a bar it is the label. |
+| `title` | string | no | The line above the text: speaker, mission, headline or weapon, by kind. |
+| `icon` | string | no | A picture: ui_icons in docs/GAME_UI.md lists them (star, heart, shield, bolt, bullet, waypoint, flag, bag, chat, person, car, lock, clock, check, warning...). For icon, marker and notice, and beside a bar. |
+| `items` | array | no | Rows of a tracker: [{text, done, optional, count, of, distance}], or choices of a dialogue: [{text, action}] (action = the input action that picks it). |
 | `color` | string | no | Text colour, or a bar's fill: #rgb, #rrggbb or #rrggbbaa. |
 | `background` | string | no | Box colour behind it (#rrggbbaa for see-through); empty = none. |
 | `scale` | number | no | Text size, 0.25..8 (1 = the HUD's). Range 0.25 to 8. |
-| `value` | number | no | Bar: current value. |
-| `max` | number | no | Bar: full value (default 1). |
+| `width` | number | no | Wrap lines longer than this many pixels at 1080p (0 = the window's width; text never runs off screen). Range 0 to 8000. |
+| `align` | string | no | How several lines sit: left (default), center or right. One of: left, center, right. |
+| `value` | number | no | Current value (bar, stars, counter, ammo, prompt, dialogue). |
+| `max` | number | no | Full value (default 1). |
+| `timer` | number | no | Tracker: seconds shown as a clock; red under ten. |
+| `flash` | boolean | no | Blink: stars while the police search, a bar that is low, a weapon being reloaded. |
+| `position` | array | no | Marker: [x, y, z] in the site frame. Off screen it waits at the edge with an arrow; it shows on the minimap too. |
+| `snap_to_ground` | boolean | no | Marker: position[1] is the height above the ground. |
+| `route` | boolean | no | Marker: draw the way there on the minimap. |
 | `visible` | boolean | no | Shown (default true). |
+| `fade_in` | number | no | Seconds over which it appears. Range 0 to 10. |
 | `seconds` | number | no | Disappear after this many seconds (0 = stay). Range 0 to 86400. |
 | `layer` | integer | no | Draw order; higher is on top. Range -1000 to 1000. |
 
@@ -2484,13 +2518,27 @@ Show a short message at the bottom of the screen that goes away by itself; sever
 
 Returns: `{id}`
 
+### `ui_notify`
+
+Add a notice to the feed at the left edge of the screen: a picture, a headline and a line of text, gone after a few seconds. For things the player got or should know: an item, a message, a level.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `title` | string | yes | The headline. |
+| `text` | string | no | A line under it. |
+| `icon` | string | no | Picture (default warning): bag, chat, up, star, check, flag, lock, clock, person, car... |
+| `color` | string | no | Colour of the picture: #rgb or #rrggbb. |
+| `seconds` | number | no | How long (default 5). Range 0.5 to 600. |
+
+Returns: `{id}`
+
 ### `ui_list`
 
 Every widget on screen with all its fields.
 
 No parameters.
 
-Returns: `{id: {kind, anchor, offset, size, text, color, background, scale, value, max, visible, seconds, layer}}`
+Returns: `{id: {kind, anchor, offset, size, text, title, icon, items, color, background, scale, width, align, value, max, timer, flash, position, snap_to_ground, route, visible, fade_in, seconds, layer}}`
 
 ## animation
 

@@ -167,9 +167,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,
   color, glow...}`). `update_particles`, `stop_particles`, `list_particles`, `particle_presets`. Scripts: `particles`,
   `particles_on`, `stop_particles`. See [docs/PARTICLES.md](docs/PARTICLES.md).
-- **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar", anchor, offset, size, text, color, value, max}` puts a game's own
-  text, panels and bars on screen (`ui_update`, `ui_remove`, `ui_list`); `ui_toast {text, seconds}` shows a short
-  message. Scripts use `ui_text`, `ui_bar`, `ui_remove`, `ui_toast`. Widgets appear in screenshots. See [docs/GAME_UI.md](docs/GAME_UI.md).
+- **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar"|"dialogue"|"tracker"|"marker"|"counter"|"stars"|"ammo"|"prompt"|"icon"|"banner",
+  anchor, offset, size, title, text, items, icon, color, value, max}` puts a game's own interface on screen (`ui_update`,
+  `ui_remove`, `ui_list`); `ui_toast {text, seconds}` shows a short message, `ui_notify {title, text, icon}` a notice in the
+  feed. A `marker` stands on a `position` in the world and on the minimap (`route: true` draws the way). Scripts use `ui_text`,
+  `ui_bar`, `ui_remove`, `ui_toast`, `ui_notify`. `rumble {low, high, seconds}` shakes the pad. Widgets appear in screenshots. See [docs/GAME_UI.md](docs/GAME_UI.md).
 - **Cutscenes and voice:** `create_cutscene {shots: [{framing: "over_shoulder", subject, other, line: {speaker, text}}]}`
   builds a cutscene from a shot list; `cutscene_create`, `cutscene_add_track`, `cutscene_add_key` and `cutscene_set`
   edit one (`cinematics/<name>.json`: cameras with lenses, cuts and transitions, actors, dialogue, lights,
@@ -412,6 +414,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     set_dynamic(id,bool) set_material(id,name) gravity_at(y) air_density(y)
     time_of_day() day() sun_elevation() player_in_water() player_underwater() action_down(name) action_value(name) action_label(name) input_device()
     play_sound(name) play_sound_at(name,x,y,z) ui_text(id,text) ui_bar(id,label,value,max) ui_remove(id) ui_toast(text,seconds) ui_prompt(id,action,text)
+    ui_notify(title,text,icon) rumble(strength,seconds)
     particles(preset,x,y,z) particles_on(preset,id) stop_particles(emitter) light_on(id,bool) set_light(id,brightness,range) set_light_color(id,r,g,b)
     play_anim(id,clip) play_anim_once(id,clip) stop_anim(id) set_anim_speed(id,speed) get_anim(id)
     set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)

@@ -45,7 +45,7 @@ const GULLY_NO_SLOT: u32 = u32::MAX;
 const GULLY_MAX_CELL: f32 = 70.0;
 const MAX_GLYPHS: usize = 16384;
 /// side of the minimap texture: the most cells a minimap can have
-pub const MINIMAP_TEX: u32 = 192;
+pub const MINIMAP_TEX: u32 = 384;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;

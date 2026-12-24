@@ -194,6 +194,8 @@ pub struct Engine {
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
     pub game_ui: crate::game_ui::GameUi,
+    /// Gamepad rumble: what the player should feel now (rumble.rs).
+    pub rumble: crate::rumble::Rumble,
     /// Missions and gameplay systems (gameplay_api.rs).
     pub gameplay: crate::gameplay_api::GameplayHost,
     /// Autbot Studio, the visual editor (see studio/mod.rs).
@@ -384,6 +386,7 @@ impl Engine {
             destroy: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
+            rumble: Default::default(),
             gameplay: Default::default(),
             editor: Default::default(),
             studio: Default::default(),
@@ -1042,6 +1045,7 @@ impl Engine {
         // cutscenes: camera, actors, lights, dialogue, subtitles
         self.guarded("cutscenes", |e| crate::cinematic::tick(e, dt));
         self.game_ui.tick(dt);
+        crate::rumble::tick(self, dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
         self.guarded("audio", |e| crate::audio::tick(e, dt));
@@ -2092,11 +2096,27 @@ impl Engine {
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
+        (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
+        let mut ui = std::mem::take(&mut self.game_ui);
+        ui.project(|p, on_ground| {
+            // a place in the site frame -> clip space (the camera is the origin of the render frame)
+            let y = if on_ground { self.ground(p[0] as f32, p[2] as f32) as f64 + p[1] } else { p[1] };
+            let rel = (a * (self.site().to_body(DVec3::new(p[0], y, p[2])) - eye)).as_vec3();
+            let q = vp * rel.extend(1.0);
+            [q.x, q.y, q.w, rel.length()]
+        });
+        self.game_ui = ui;
         self.game_ui.glyphs(width, height, &self.input_map, &mut glyphs);
         let mut minimap = None;
         if with_hud {
             minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
             glyphs.extend(self.hud_glyphs(width, height));
+        } else if !self.nav.capturing && !crate::studio::active(self) {
+            // the statistics are off; the map, a menu and the console are part of the game
+            if !self.cinematic.takes_input() {
+                minimap = crate::navmap_api::minimap_glyphs(self, width, height, &mut glyphs);
+            }
+            glyphs.extend(self.overlay_glyphs(width, height));
         } else if !self.nav.capturing && (self.console.open || self.ui.captures_input()) {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
@@ -4575,7 +4595,7 @@ get_data(id,key), set_data(id,key,value), get_scale(id), set_emissive(id,strengt
 cmd(console_command), emit(name,data) (raises a script_event that agents read with poll_events).
 Physics: get_mass(id) kg, get_weight(id) newtons where it is, set_dynamic(id,true) makes it fall, bounce, float or sink,
 set_material(id,\"wood\"), get_velocity(id), set_velocity(id,x,y,z), apply_impulse(id,x,y,z) (newton seconds), gravity_at(y) m/s^2,
-air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), ragdoll(id,mode) (full|powered|off; -1 the player), interact(actor,target) (doors, seats, vehicles, pickups; -1 the player), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo.
+air_density(y) kg/m^3. Clock and sky: time_of_day() hours, day(), sun_elevation() degrees, player_in_water(), player_underwater().\nSound: play_sound(name), play_sound_at(name,x,y,z) (chop thud creak crash splash tone footstep or a .wav path).\nLights: light_on(id,bool), set_light(id,brightness,range), set_light_color(id,r,g,b).\nParticles: particles(preset,x,y,z), particles_on(preset,id), stop_particles(emitter).\nCutscenes: play_cutscene(name), cutscene_playing() -> bool.\nAnimation: play_anim(id,clip), play_anim_once(id,clip), ragdoll(id,mode) (full|powered|off; -1 the player), interact(actor,target) (doors, seats, vehicles, pickups; -1 the player), stop_anim(id), set_anim_speed(id,speed), get_anim(id); graphs: set_anim_param(id,name,value), anim_trigger(id,name), get_anim_param(id,name), anim_state(id), anim_events(id), anim_root_motion(id).\nGameplay (missions, money, items, police; changes run after the scripts): game(op, #{...}) runs any gameplay tool, game_var(name), set_game_var(name,value), game_flag(name), money(), add_money(n), wanted_level(), item_count(item), give_item(item,n), take_item(item,n), report_crime(crime), mission_start(id), mission_state(id), mission_choose(index), player_level(), player_health().\nGame UI: ui_text(id,text), ui_bar(id,label,value,max), ui_remove(id), ui_toast(text,seconds), ui_notify(title,text,icon) (a notice at the left edge), ui_prompt(id,action,text) (a button prompt; any UI text may hold {action} tokens that draw the key or pad button).\nInput: action_down(name) -> bool, action_value(name) -> 0..1 (built-in actions such as \"jump\" or \"primary\", and game actions added with define_action), action_label(name) -> \"E\" / \"A\" / \"Cross\" for the device in use, input_device() -> keyboard|xbox|playstation|nintendo, rumble(strength,seconds) (shakes the gamepad).
 Limits: 2,000,000 operations per call, 262,144 entities, 200 log lines per frame. lint_script checks a script without running it.
 Procgen: noise(x,z,wavelength,octaves,seed)->-1..1 (world-anchored fBm), slope_deg(x,z), forest_density(x,z), biome(x,z),
 is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random yaw; use the scatter API method for rules).

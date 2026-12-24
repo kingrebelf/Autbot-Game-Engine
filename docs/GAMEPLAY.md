@@ -115,13 +115,28 @@ them, search where they last did, and leave the world 25 seconds after the chase
 ## The HUD
 
 While a game uses the framework, the engine draws a small HUD with the game UI (all of it in screenshots too):
-money and wanted stars (top right), the followed mission's objective with goals, distance to markers and time
-left (under it), what a finished mission paid and why a failed one failed, dialogue lines with numbered choices (bottom; keys `1`-`4` or the d-pad's left, right and down, `Enter` or the right
-bumper skips), the interaction prompt (centre), the side activity's progress (top) and health when hurt.
-For a minute after a failed mission, `Backspace` or the d-pad's up tries it again. `gameplay_hud {on: false}` turns it off for games that draw their own from `mission_state` and `gameplay_state`.
+money and what is going on, laid out like this:
 
-![The gameplay HUD: an objective with distance, money](images/gameplay_objective.jpg)
-![Dialogue with choices and a wanted level](images/gameplay_dialogue.jpg)
+- top right: money, which rolls and shows what was earned or spent; wanted stars while wanted, blinking once the police
+  have lost sight and only search; the followed mission's objective with its goals, counts, distances and time left. A
+  side activity takes the objective's place while it runs.
+- in the world: a marker with its distance on every unmet goal that has a place, at the edge of the screen with an arrow
+  when it is out of view. The minimap shows them too, with the way to the first one.
+- bottom centre: dialogue with the speaker's name and numbered choices (keys `1`-`4` or the d-pad's left, right and down;
+  `Enter` or the right bumper skips), a line that shrinks when the choice is timed, and the interaction prompt.
+- bottom left: health when hurt, armed or wanted (blinking under a quarter), armour when worn, and stamina if the game
+  keeps a variable `stamina` (and `stamina_max`, 100 by default).
+- above the minimap: the weapon, its clip and reserve; a crosshair while a gun is in hand.
+- left edge: a feed of notices for items, levels, perks, checkpoints, messages and losing the police. Headlines across
+  the screen say that a mission starts, is complete or failed, and that the player was busted or died, with what was paid or why it failed.
+
+For a minute after a failed mission, `Backspace` or the d-pad's up tries it again.
+
+Nothing of it shows during a cutscene.
+`gameplay_hud {on: false}` turns it off for games that draw their own from `mission_state` and `gameplay_state`.
+
+![The gameplay HUD: money, wanted stars, an objective with goals, markers in the world, notices, health and a weapon](images/gameplay_objective.jpg)
+![Dialogue with a timed choice](images/gameplay_dialogue.jpg)
 
 ## Scripts
 
