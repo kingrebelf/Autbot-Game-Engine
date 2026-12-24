@@ -577,7 +577,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, player_hit (a falling tree), entity_hit, entity_splash, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, player_hit (a falling tree), entity_hit, entity_splash, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_damaged, entity_broken (id, name, material, how, position, cause, pieces, mass, part, building), building_damaged (a building opened into parts), windows_broken, collapse_started, collapse_finished, explosion, vehicle_blasted, blast_felt, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1659,7 +1659,7 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 | `fuel_use` | boolean | no | Fuel is burnt and runs out. |
 | `auto_gearbox` | boolean | no | Automatic gear changes. |
 | `steering_assist` | boolean | no | Less steering lock and slower steering at speed (as BeamNG does for keyboards). |
-| `ground_friction` | number | no | Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1). Range 0.01 to 3. |
+| `ground_friction` | number | no | Multiplies the grip of every surface (asphalt, gravel, grass, snow, wet roads... each have their own; 1 = realistic). Range 0.01 to 3. |
 | `aero` | number | no | Multiplies air drag and lift. Range 0 to 10. |
 | `rate` | number | no | Simulation steps per second (2000 like BeamNG). Range 500 to 8000. |
 
