@@ -582,6 +582,14 @@ fn satisfy(id: &str, node_id: &str, i: usize, g: &super::mission::Goal, st: &mut
                 Some(GoalKind::Kill) => GameEvent::new("actor_killed", json!({"id": 0, "tags": [g.kill.clone().unwrap_or_default()], "by": "player"})),
                 _ => GameEvent::new("interacted", json!({"id": g.interact.clone().unwrap_or_default(), "by": "player"})),
             };
+            // an activity that is said to have ended has ended (it may be started again later)
+            if ev.kind.starts_with("activity_") && st.g.activities.active.is_some() && st.g.activities.active.as_deref() == ev.data["id"].as_str() {
+                let done = st.g.activities.active.take();
+                st.g.activities.run = None;
+                if ev.kind == "activity_completed" {
+                    st.g.activities.done.extend(done);
+                }
+            }
             let evs: Vec<GameEvent> = (0..need.min(1000)).map(|_| ev.clone()).collect();
             st.tick(id, 0.1, &[], &evs);
         }

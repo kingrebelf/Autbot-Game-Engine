@@ -3,29 +3,33 @@
   "title": "Garage Payday",
   "description": "Whichever way you went, the east garage is where this ends: Marco's thanks, or a broken car and a toolkit.",
   "category": "story",
-  "requires": {"any": [{"mission": "the_chase", "state": "done"}, {"mission": "new_work", "state": "done"}]},
+  "requires": {"any": [{"mission": "the_chase"}, {"mission": "new_work"}]},
   "start_when": {"near": [-120, 0, 90], "radius": 15},
   "start": "go",
   "nodes": {
-    "go": {"type": "objective", "text": "Go to the east garage", "goals": [{"reach": [-120, 0, 90], "radius": 10}], "next": "who"},
-    "who": {"type": "branch", "cases": [{"if": {"mission": "the_chase", "state": "done"}, "next": "marco"}], "else": "solo"},
+    "go": {"type": "objective", "text": "Go into the east garage", "goals": [{"reach": [-120, 0, 90], "radius": 10, "text": "Reach the garage door"}], "next": "who"},
+    "who": {"type": "branch", "cases": [{"if": {"mission": "the_chase"}, "next": "marco"}], "else": "solo"},
     "marco": {"type": "dialogue",
       "lines": [
-        {"speaker": "Marco", "text": "The deed's yours. Ruth and I talked. You earned it.", "mood": "grateful"},
-        {"speaker": "Marco", "text": "And if the triads come back, we'll be ready."}
+        {"speaker": "Marco", "text": "Ruth and I talked. The deed's yours. Don't argue, I'm better at it.", "mood": "grateful"},
+        {"speaker": "Marco", "text": "The triads will come back. Next time there'll be two of us, and a locked door."}
       ],
       "next": "reward"},
-    "solo": {"type": "objective", "text": "Fix the old car yourself", "goals": [
-        {"item": "toolkit", "text": "Buy a toolkit at Bolt & Nut Hardware"},
-        {"reach": [-120, 0, 90], "radius": 10, "text": "Bring it to the garage"}],
+    "solo": {"type": "objective", "text": "The car won't start. Get a toolkit", "goals": [
+        {"item": "toolkit", "text": "Buy one at Bolt & Nut Hardware, south-east of here"}],
+      "next": "solo_fix"},
+    "solo_fix": {"type": "objective", "text": "Fix the car", "goals": [
+        {"item": "toolkit", "text": "Keep hold of the toolkit"},
+        {"interact": "fix_car", "text": "Work on the car in the garage"}],
       "next": "solo_done"},
     "solo_done": {"type": "action", "actions": [{"do": "take_item", "item": "toolkit"}, {"do": "toast", "text": "She runs. Barely."}], "next": "reward"},
     "reward": {"type": "action", "actions": [
       {"do": "property", "property": "garage_east"},
       {"do": "set", "var": "chapter", "value": 2},
-      {"do": "if", "if": {"var": "chose_help"}, "then": [{"do": "reputation", "axis": "respect", "amount": 10}], "else": [{"do": "reputation", "axis": "notoriety", "amount": 5}]}],
+      {"do": "contact", "contact": "june"},
+      {"do": "if", "if": {"flag": "chose_help"}, "then": [{"do": "reputation", "axis": "respect", "amount": 10}], "else": [{"do": "reputation", "axis": "notoriety", "amount": 5}]}],
       "next": "cp"},
     "cp": {"type": "checkpoint", "name": "chapter two", "save": true, "next": "end"},
-    "end": {"type": "end", "outcome": "chapter_one_done", "actions": [{"do": "xp", "amount": 200}, {"do": "toast", "text": "Chapter One complete", "seconds": 5}]}
+    "end": {"type": "end", "outcome": "chapter_one_done", "actions": [{"do": "xp", "amount": 200}, {"do": "toast", "text": "End of chapter one", "seconds": 5}]}
   }
 }

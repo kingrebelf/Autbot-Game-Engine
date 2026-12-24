@@ -8,25 +8,42 @@
   "requires": {"mission": "meet_the_contact", "state": "done", "outcome": "walked"},
   "start_when": {"near": [-56, 0, -150], "radius": 10},
   "start": "find",
+  "on_start": [{"do": "set", "var": "june_second_chance", "value": false}],
   "nodes": {
-    "find": {"type": "objective", "text": "Find June at the docks", "goals": [{"reach": [-56, 0, -150], "radius": 8}], "next": "talk"},
+    "find": {"type": "objective", "text": "Find June at the docks", "goals": [{"reach": [-56, 0, -150], "radius": 8, "text": "Look by the warehouse"}], "next": "talk"},
     "talk": {"type": "dialogue",
       "lines": [
         {"speaker": "June", "text": "Ruth's stray. She called ahead.", "mood": "dry"},
-        {"speaker": "June", "text": "One crate, pawn shop, fast. Or you can keep asking about my aunt's friends."}
+        {"speaker": "June", "text": "One crate, pawn shop, two minutes. It's heavy and it isn't yours. Those are the only two facts about it."}
       ],
       "choices": [
-        {"text": "Do the delivery", "next": "run", "actions": [{"do": "start_activity", "activity": "docks_delivery"}]},
-        {"text": "Ask about the triads", "next": "info", "if": {"var": "ruth_trust", "op": "<", "value": 0}}
+        {"text": "Where's the crate?", "next": "run"},
+        {"text": "Who are the men in red?", "next": "info", "if": {"var": "ruth_trust", "op": "<", "value": 0}}
       ]},
     "info": {"type": "dialogue",
-      "lines": [{"speaker": "June", "text": "They want the east garage. Marco's in the way. Ruth's the reason he's still breathing."}],
+      "lines": [
+        {"speaker": "June", "text": "Red Lanterns. They want the east garage, and Marco is in the way of it.", "mood": "low"},
+        {"speaker": "June", "text": "Ruth is the reason he's still breathing. Now you've had your story. Crate.", "mood": "dry"}],
       "next": "run_after_info"},
-    "run_after_info": {"type": "action", "actions": [{"do": "set", "var": "knows_triad_plan", "value": true}, {"do": "start_activity", "activity": "docks_delivery"}], "next": "run"},
-    "run": {"type": "objective", "text": "Deliver the crate to the pawn shop", "goals": [{"event": "activity_completed", "where": {"id": "docks_delivery"}, "text": "Finish the dock run"}],
-      "time_limit": 180, "on_timeout": "late", "next": "done"},
-    "late": {"type": "dialogue", "lines": [{"speaker": "June", "text": "Late is the same as never, stray. Try again tomorrow."}], "next": "fail_late"},
+    "run_after_info": {"type": "action", "actions": [{"do": "set", "var": "knows_triad_plan", "value": true}], "next": "run"},
+    "run": {"type": "objective", "text": "Take the crate to the pawn shop", "mode": "any",
+      "actions": [{"do": "start_activity", "activity": "docks_delivery"}],
+      "goals": [
+        {"event": "activity_completed", "where": {"id": "docks_delivery"}, "text": "Pick up the crate and get it there in time", "next": "done"},
+        {"event": "activity_failed", "where": {"id": "docks_delivery"}, "text": "Don't be late, and don't lose it", "next": "late"}
+      ]},
+    "late": {"type": "dialogue",
+      "lines": [{"speaker": "June", "text": "Late is the same as never, stray.", "mood": "cold"}],
+      "choices": [
+        {"text": "Give me one more run", "next": "again", "if": {"not": {"flag": "june_second_chance"}}},
+        {"text": "Find somebody else", "next": "fail_late"}
+      ]},
+    "again": {"type": "dialogue",
+      "lines": [{"speaker": "June", "text": "One. I count well.", "mood": "dry"}], "next": "again_set"},
+    "again_set": {"type": "action", "actions": [{"do": "set", "var": "june_second_chance", "value": true}], "next": "run"},
     "fail_late": {"type": "fail", "reason": "Too slow for June"},
-    "done": {"type": "end", "outcome": "freelancer", "actions": [{"do": "money", "amount": 300}, {"do": "xp", "amount": 80}, {"do": "add", "var": "ruth_trust", "amount": 5}]}
+    "done": {"type": "end", "outcome": "freelancer", "actions": [
+      {"do": "money", "amount": 300}, {"do": "xp", "amount": 80}, {"do": "add", "var": "ruth_trust", "amount": 5},
+      {"do": "text", "from": "june", "text": "Not bad. There's an old car rotting in the east garage. Get it running and the place is yours to use."}]}
   }
 }

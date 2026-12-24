@@ -217,6 +217,8 @@ pub fn reload(e: &mut Engine, force: bool) -> Value {
 /// The world as the gameplay systems see it this frame.
 struct Frame {
     actors: Vec<ActorView>,
+    /// Engine events since the last update (only the update itself takes them).
+    events: Vec<GameEvent>,
     actions: Vec<String>,
     player: [f64; 3],
     yaw: f64,
@@ -282,6 +284,7 @@ fn frame(e: &mut Engine) -> Frame {
     let light = ((sun + 6.0) / 30.0).clamp(0.05, 1.0);
     Frame {
         actors,
+        events: vec![],
         actions,
         player,
         yaw: e.yaw_deg() as f64,
@@ -332,8 +335,8 @@ pub fn tick(e: &mut Engine, dt: f32) {
         }
     }
     pull(e);
-    let events = std::mem::take(&mut e.gameplay.inbox);
-    let f = frame(e);
+    let mut f = frame(e);
+    f.events = std::mem::take(&mut e.gameplay.inbox);
     let pressed: Vec<String> = f.actions.iter().filter(|a| !e.gameplay.prev_actions.contains(a)).cloned().collect();
     let mut out = Out::default();
     // the host is taken out while the rules run, so sight lines and script conditions can read the engine
@@ -354,7 +357,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
             player_speed: f.speed,
             light: f.light,
             actors: &f.actors,
-            engine_events: &events,
+            engine_events: &f.events,
             actions: &f.actions,
             line_of_sight: Some(&los),
             eval_script: Some(&eval),
@@ -1231,6 +1234,83 @@ mod tests {
         let hud = hud_widgets(&host, &frame_at([40.0, 0.0, -30.0]));
         let d = hud["hud.dialogue"]["text"].as_str().unwrap();
         assert!(d.contains("{dialogue_1}") && d.contains("{dialogue_2}"), "{d}");
+    }
+
+    /// A tool named by an action is only called while playing, so a typo in it would show late.
+    #[test]
+    fn tools_the_example_calls_exist_and_take_these_parameters() {
+        fn walk(v: &Value, n: &mut usize, bad: &mut Vec<String>) {
+            match v {
+                Value::Object(o) => {
+                    if o.get("do").and_then(|d| d.as_str()) == Some("tool") {
+                        *n += 1;
+                        let m = o["method"].as_str().unwrap_or("");
+                        match crate::tools::find(m) {
+                            None => bad.push(format!("no tool '{m}'")),
+                            Some(t) => bad.extend(t.validate(&o["params"]).err().map(|e| format!("{m}: {e}"))),
+                        }
+                    }
+                    o.values().for_each(|x| walk(x, n, bad));
+                }
+                Value::Array(a) => a.iter().for_each(|x| walk(x, n, bad)),
+                _ => {}
+            }
+        }
+        let g = crime_city().state;
+        let (mut n, mut bad) = (0, vec![]);
+        for v in [serde_json::to_value(&g.missions.defs), serde_json::to_value(&g.interact.defs), serde_json::to_value(&g.activities.defs)] {
+            walk(&v.unwrap(), &mut n, &mut bad);
+        }
+        assert!(n >= 8 && bad.is_empty(), "{n} calls: {bad:?}");
+        // and the ones the law and the HUD glue make
+        let mut out = Out::default();
+        let mut host = crime_city();
+        let v = WorldView::empty();
+        host.state.law.set_wanted(3, &v, &mut out);
+        out.event("player_spotted", json!({}));
+        out.event("search_started", json!({"position": [1, 2, 3], "radius": 50}));
+        out.event("wanted_cleared", json!({}));
+        out.event("actor_killed", json!({"id": 4, "by": "player"}));
+        follow_up(&mut host, &v, &mut out, 0.0);
+        let mut calls = 0;
+        for fx in &out.effects {
+            if let Effect::Call { method, params } = fx {
+                calls += 1;
+                crate::tools::find(method).unwrap_or_else(|| panic!("no tool '{method}'")).validate(params).unwrap_or_else(|e| panic!("{method}: {e}"));
+            }
+        }
+        assert!(calls >= 6, "{calls}");
+    }
+
+    #[test]
+    fn a_player_saved_while_dead_gets_up_again() {
+        let mut host = crime_city();
+        let v = WorldView::empty();
+        let mut out = Out::default();
+        host.state.combat.damage_player(1000.0, Default::default(), "test", &mut out);
+        assert!(host.state.combat.player.dead);
+        host.state = serde_json::from_value(serde_json::to_value(&host.state).unwrap()).unwrap();
+        host.state.law.wanted = 2;
+        for _ in 0..70 {
+            let mut out = Out::default();
+            host.state.tick(0.1, &v, &mut out);
+            follow_up(&mut host, &v, &mut out, 0.1);
+        }
+        assert!(!host.state.combat.player.dead);
+        assert_eq!(host.state.law.wanted, 0, "the police do not wait at the hospital");
+    }
+
+    #[test]
+    fn busted_players_lose_what_is_illegal() {
+        let mut host = crime_city();
+        let v = WorldView::empty();
+        let mut out = Out::default();
+        host.state.inventory.add("stolen_watch", 1, &mut out).unwrap();
+        host.state.inventory.add("medkit", 1, &mut out).unwrap();
+        out.event("busted", json!({"fine": 50}));
+        follow_up(&mut host, &v, &mut out, 0.0);
+        assert_eq!((host.state.inventory.count("stolen_watch"), host.state.inventory.count("medkit"), host.state.economy.money), (0, 1, 150));
+        assert!(out.effects.iter().any(|e| matches!(e, Effect::Toast { text, .. } if text.contains("stolen watch"))));
     }
 
     #[test]

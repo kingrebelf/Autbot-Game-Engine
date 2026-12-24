@@ -14,7 +14,7 @@
   "shops": [
     {"id": "gunstore", "name": "Liberty Arms", "kind": "weapons", "position": [-20, 0, 64], "radius": 6, "hours": [8, 22],
      "stock": [{"item": "ammo_9mm", "price": 1}, {"item": "vest", "count": 2, "restock_hours": 48}, "medkit"]},
-    {"id": "hardware", "name": "Bolt & Nut Hardware", "kind": "hardware", "position": [100, 0, 124], "radius": 6, "hours": [7, 20],
+    {"id": "hardware", "name": "Bolt & Nut Hardware", "kind": "hardware", "position": [100, 0, 126], "radius": 6,
      "stock": ["toolkit", "medkit"]},
     {"id": "fence", "name": "Back Room at the Pawn Shop", "kind": "fence", "fence": true, "position": [150, 0, 44], "radius": 5,
      "hours": [20, 4], "faction": "triads", "sell_mult": 0.6, "requires": {"mission": "meet_the_contact", "state": "done"}, "stock": []}
@@ -42,12 +42,39 @@
     {"id": "pistol", "name": "9mm Pistol", "kind": "pistol", "damage": 25, "clip": 12, "ammo": "ammo_9mm"},
     {"id": "bat", "name": "Baseball Bat", "kind": "melee", "damage": 30}
   ],
-  "combat": {"hospital": [10, 0, 10], "health_by_tag": {"police": 120}, "track_tags": ["enemy", "police", "triads", "debtor"]},
+  "combat": {"hospital": [10, 0, 10], "health_by_tag": {"police": 120}, "track_tags": ["enemy", "police", "triads", "debtor", "marco"], "crime_kill_police": "cop_killer"},
   "interactions": [
-    {"id": "talk_ruth", "prompt": "{interact} Talk to Ruth", "actor": "ruth", "kind": "talk", "radius": 2.5,
-     "actions": [{"do": "toast", "text": "Ruth: Sit down, kid. Coffee's on me."}]},
+    {"id": "talk_ruth", "prompt": "{interact} Talk to Ruth", "actor": "ruth", "kind": "talk", "radius": 2.5, "cooldown": 3,
+     "actions": [{"do": "if", "if": {"var": "ruth_trust", "op": ">", "value": 0},
+       "then": [{"do": "toast", "text": "Ruth: Sit down, kid. Coffee's on me."}],
+       "else": [{"do": "if", "if": {"mission": "meet_the_contact"}, "then": [{"do": "toast", "text": "Ruth: Coffee's three dollars now."}], "else": [{"do": "toast", "text": "Ruth: Door's open. We should talk inside."}]}]}]},
+    {"id": "june_job", "prompt": "{interact} Ask June for work", "actor": "june", "kind": "talk", "radius": 3,
+     "requires": {"mission": "side_june_delivery", "state": "available"},
+     "actions": [{"do": "start_mission", "mission": "side_june_delivery"}]},
     {"id": "june_package", "prompt": "{interact} Pick up the package", "position": [-52, 0, -150], "kind": "pickup",
+     "requires": {"all": [{"mission": "side_june_delivery", "state": "active"}, {"not": {"item": "package"}}]},
      "actions": [{"do": "toast", "text": "Heavy. Don't ask what's inside."}]},
+    {"id": "docks_job", "prompt": "{interact} Take a crate to the pawn shop", "position": [-60, 0, -142], "kind": "talk",
+     "requires": {"all": [{"mission": "garage_payday"}, {"not": {"activity": "docks_delivery", "state": "active"}}]},
+     "actions": [{"do": "start_activity", "activity": "docks_delivery"}]},
+    {"id": "sal_job", "prompt": "{interact} Ask Sal for work", "actor": "sal", "kind": "talk", "radius": 3,
+     "requires": {"mission": "side_debt_collector", "state": "available"},
+     "actions": [{"do": "start_mission", "mission": "side_debt_collector"}]},
+    {"id": "talk_debtor", "prompt": "{interact} About Sal's money", "actor": "debtor", "kind": "talk", "radius": 3,
+     "requires": {"mission": "side_debt_collector", "state": "active"}, "actions": []},
+    {"id": "marco_hunt", "prompt": "{interact} Ask Marco about the triads", "actor": "marco", "kind": "talk", "radius": 3,
+     "requires": {"all": [{"mission": "garage_payday"}, {"mission": "the_chase"}, {"not": {"activity": "pest_control"}}, {"not": {"activity": "pest_control", "state": "active"}}]},
+     "actions": [{"do": "give_weapon", "weapon": "bat"}, {"do": "toast", "text": "Marco: Three of them, down at the docks. Take this."}, {"do": "start_activity", "activity": "pest_control"}]},
+    {"id": "race_start", "prompt": "{interact} Enter the Fifth Street Sprint", "position": [0, 0, 120], "kind": "start", "radius": 6, "facing": 0,
+     "requires": {"all": [{"in_vehicle": true}, {"not": {"activity": "street_race", "state": "active"}}]},
+     "actions": [{"do": "start_activity", "activity": "street_race"}]},
+    {"id": "buy_toolkit", "prompt": "{interact} Buy a toolkit ($120)", "position": [100, 0, 126], "kind": "shop", "radius": 3,
+     "requires": {"not": {"item": "toolkit"}},
+     "actions": [{"do": "tool", "method": "shop_buy", "params": {"shop": "hardware", "item": "toolkit"}}]},
+    {"id": "buy_medkit", "prompt": "{interact} Buy a med kit ($60)", "position": [-20, 0, 65], "kind": "shop", "radius": 3,
+     "actions": [{"do": "tool", "method": "shop_buy", "params": {"shop": "gunstore", "item": "medkit"}}]},
+    {"id": "fix_car", "prompt": "{interact} Fix the car (hold)", "position": [-120, 0, 89], "kind": "work", "radius": 4, "facing": 0, "hold": 2,
+     "requires": {"all": [{"mission": "garage_payday", "state": "active"}, {"item": "toolkit"}]}, "actions": []},
     {"id": "diner_door", "prompt": "{interact} Open the door", "position": [40, 0, -32], "kind": "door", "cooldown": 1,
      "actions": [{"do": "sound", "name": "thud"}]}
   ],
@@ -55,11 +82,18 @@
     "contacts": [
       {"id": "ruth", "name": "Ruth", "number": "555-0142",
        "call_actions": [
-         {"if": {"mission": "meet_the_contact", "state": "done"}, "lines": ["Keep your head down, kid."]},
+         {"if": {"wanted": 1, "op": ">="}, "lines": ["I can hear the sirens from here. Get off the street, then call me."]},
+         {"if": {"mission": "garage_payday"}, "lines": ["A garage of your own. Try not to lose it by Friday."]},
+         {"if": {"mission": "meet_the_contact"}, "lines": ["Keep your head down, kid."]},
          {"lines": ["Come by the diner. We need to talk."]}]},
       {"id": "june", "name": "June", "number": "555-0199", "hidden": true,
-       "call_actions": [{"lines": ["Got work if you want it. Docks."]}]},
-      {"id": "marco", "name": "Marco", "number": "555-0177", "hidden": true}
+       "call_actions": [
+         {"if": {"mission": "side_june_delivery", "state": "available"}, "lines": ["Got work if you want it. Docks. Come and ask."]},
+         {"lines": ["Nothing today. Tomorrow, maybe."]}]},
+      {"id": "marco", "name": "Marco", "number": "555-0177", "hidden": true,
+       "call_actions": [
+         {"if": {"mission": "the_chase"}, "lines": ["I'm at the garage. Where else would I be?"]},
+         {"lines": ["Behind the diner. Blue car. Hurry."]}]}
     ],
     "scheduled": [
       {"id": "ruth_hello", "from": "ruth", "text": "You in town? Diner on Fifth. Come hungry.", "at_hour": 9},
