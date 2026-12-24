@@ -972,6 +972,7 @@ mod tests {
     /// their triangles. Skipped where there is no GPU adapter.
     #[test]
     fn gpu_culling_matches_cpu() {
+        let _gpu = crate::robust::gpu_test();
         let Some((device, queue)) = gpu() else {
             eprintln!("gpu_culling_matches_cpu: no GPU adapter here, skipped");
             return;
@@ -1023,6 +1024,7 @@ mod tests {
     /// shader reading a level's size with `textureDimensions(hiz, level)`, which gave the size of the level above.)
     #[test]
     fn gpu_hiz_matches_cpu() {
+        let _gpu = crate::robust::gpu_test();
         let Some((device, queue)) = gpu() else {
             eprintln!("gpu_hiz_matches_cpu: no GPU adapter here, skipped");
             return;
