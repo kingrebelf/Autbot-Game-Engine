@@ -2272,7 +2272,7 @@ impl Renderer {
     /// (vegetation) Everything a node's bake depends on: the bodies without the parts that follow the camera (centre,
     /// rotation, camera position), the layers, the biome and shape tables (as the shape bake keys them).
     fn bake_state(planets: &[u8]) -> u64 {
-        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        let mut hs = xxhash_rust::xxh3::Xxh3::new();
         for b in 0..8 {
             let body = &planets[b * 272..(b + 1) * 272];
             for o in [12, 28, 44, 60, 76, 92] {
