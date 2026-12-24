@@ -120,7 +120,7 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let g = 0.55;
     let phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5)) * 0.8 + 0.2 / (4.0 * PI);
     let sun = G.sun_color.rgb * G.sun_dir.w * PI;
-    let amb = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * 0.35;
+    let amb = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * 0.45;
     var trans = 1.0;
     var scat = vec3f(0.0);
     // steps grow with distance so the near field is well sampled
