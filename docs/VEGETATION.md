@@ -174,6 +174,9 @@ The draw lists are rendered with indirect draws; the CPU never touches individua
   winter some clumps send up stems with seed heads, green at first and straw when ripe.
 - **The far sward** carries grass on to 3.2 times `grass_distance` (200 m at most): clumps of upright cards cut into
   blades rise where the blades thin out, so hillsides and skylines are grassy, not smooth.
+
+![Dry steppe: tussocks of feather grass and bunchgrass, sage, bare soil between them](images/steppe.jpg)
+
 - **Beyond `tree_distance`** the terrain shader paints forest onto the ground from the same density function
   (a canopy layer raised by `canopy_height`), so distant hills, and the whole planet from orbit, show forest
   exactly where trees stand when you get there. The layer is drawn as single crowns, groups and clusters of crowns
