@@ -492,6 +492,10 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
             }
         }
     }
+    // a bus in the wrong lane waits for a gap short of its stop
+    if let Some((_, left)) = bus::wrong_lane(net, c) {
+        note(stop_accel(&p, v, left + 0.3), "waiting for a gap in the kerb lane", &mut a, &mut d);
+    }
     // a bus brakes for its stop, on this road or the next
     if let (Some(_), Dest::Lane { lane: dl, s: ds }) = (c.bus, c.dest) {
         if let Some(ps) = path.iter().rev().find(|ps| ps.seg == Seg::Lane(dl) && ps.from_s <= ds + 1.0) {

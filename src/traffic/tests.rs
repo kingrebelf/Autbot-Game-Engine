@@ -951,3 +951,67 @@ fn buses_go_round_the_stops() {
     }
     assert!(sim.cars.is_empty());
 }
+
+/// On a road with two lanes each way, reached by a turn, a bus stands in the lane beside the pavement.
+#[test]
+fn buses_stop_in_the_kerb_lane() {
+    let square = [(0.0, 0.0), (400.0, 0.0), (400.0, 400.0), (0.0, 400.0), (0.0, 0.0)];
+    let mut sides: Vec<_> = square.windows(2).map(|w| road(w, "avenue")).collect();
+    // (without a road across there is no way to turn round)
+    sides.push(road(&[(0.0, 200.0), (400.0, 200.0)], "avenue"));
+    let mut net = build(&sides);
+    let mut sim = TrafficSim::new(TrafficConfig { density: 0.6, hour: Some(12.0), seed: 5, ..Default::default() });
+    // inside and outside the square: the round takes left and right turns
+    sim.stops = bus::round(&net, &[Vec2::new(100.0, 11.0), Vec2::new(389.0, 100.0), Vec2::new(300.0, 411.0), Vec2::new(-11.0, 300.0)]);
+    assert_eq!(sim.stops.len(), 4);
+    let mut served = std::collections::HashSet::new();
+    for _ in 0..9000 {
+        sim.step(&mut net, 0.1);
+        for c in sim.cars.iter().filter(|c| matches!(c.state, CarState::AtStop { .. })) {
+            let stop = sim.stops[c.bus.unwrap()];
+            assert_eq!(c.seg, Seg::Lane(stop.lane), "in the lane beside the stop");
+            assert_eq!(net.lane(stop.lane).unwrap().index, 0);
+            served.insert(c.bus.unwrap());
+        }
+    }
+    assert_eq!(served.len(), 4, "every stop is served");
+}
+
+/// Where the buses of planned towns are to stand, and where they do stand.
+#[test]
+#[ignore]
+fn bus_stops_survey() {
+    let mut bad = 0;
+    for (kind, pop, seed) in [("town", 1500, 7u64), ("town", 3000, 1), ("town", 3000, 7), ("city", 8000, 3), ("town", 2000, 11)] {
+        let (mut net, places) = town_net("modern", "north_america", kind, pop, seed);
+        let mut sim = TrafficSim::new(TrafficConfig { density: 0.5, hour: Some(7.5), seed: 3, ..Default::default() });
+        sim.stops = bus::round(&net, &places);
+        println!("{kind} {pop} {seed}: {} places, {} stops", places.len(), sim.stops.len());
+        for (k, s) in sim.stops.iter().enumerate() {
+            let l = net.lane(s.lane).unwrap();
+            let r = net.road(crate::roadnet::RoadId(s.lane.road)).unwrap();
+            let (p, h) = net.lane_point(s.lane, s.s).unwrap();
+            let v = s.pos - geom::xz(p);
+            let side = v.dot(Vec2::new(-h.y, h.x));
+            println!("  {k}: road {} lanes {} index {} len {:.0} s {:.0} ahead {:.1} side {side:.1} right {:?} half {:.1}", s.lane.road, r.lanes.len(), l.index, l.length, s.s, v.dot(h), l.right.is_some(), r.profile.kerbs(false).1);
+        }
+        let mut seen = std::collections::BTreeMap::<usize, String>::new();
+        for _ in 0..6000 {
+            sim.step(&mut net, 0.1);
+            for c in sim.cars.iter().filter(|c| matches!(c.state, CarState::AtStop { .. })) {
+                let (k, Some(p)) = (c.bus.unwrap(), c.pos) else { continue };
+                let s = sim.stops[k];
+                let v = s.pos - p;
+                if c.seg != Seg::Lane(s.lane) || v.length() > 7.0 {
+                    bad += 1;
+                    println!("  off: stop {k} {:?} want {:?} by {:.1} m", c.seg, s.lane, v.length());
+                }
+                seen.insert(k, format!("{:?} want {:?} s {:.0}/{:.0} side {:.1} ahead {:.1}", c.seg, s.lane, c.s, s.s, v.dot(Vec2::new(-c.heading.y, c.heading.x)), v.dot(c.heading)));
+            }
+        }
+        for (k, t) in seen {
+            println!("  stood {k}: {t}");
+        }
+    }
+    println!("bad {bad}");
+}
