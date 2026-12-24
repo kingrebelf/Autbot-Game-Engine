@@ -1325,7 +1325,7 @@ fn beast_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     o.fade = fade;
     // every one a little lighter or darker, greyer or redder than its neighbour
     let tone = 0.86 + 0.26 * rand_u(sid * 3u + 1u);
-    if (kind == 5u && region != BZ_HOOF && region != BZ_EYE) {
+    if (kind == 5u && region != BZ_EYE) {
         // a zebra: how much coat, and the phase of its stripes (beasts.rs coat)
         o.color = vec3f(v.color.r, (floor(v.color.g * 255.0 + 0.5) * 256.0 + floor(v.color.b * 255.0 + 0.5)) / 65535.0 * 60.0 - 30.0, tone);
     } else {
@@ -1387,7 +1387,7 @@ fn beast_material(i: VOut, m: ptr<function, VegMaterial>) {
         (*m).ao = 1.0;
         return;
     }
-    if (kind == 5u && region != BZ_HOOF) {
+    if (kind == 5u) {
         // a zebra's stripes: their edges as sharp as a pixel, and the grey they average to beyond that
         let w = max(fwidth(i.color.g), 1e-4);
         let st = smoothstep(-0.10 - w, 0.10 + w, sin(i.color.g * 6.2831853) * 0.35 + 0.02 + (1.0 - i.color.r) * 0.9);
