@@ -1,0 +1,265 @@
+use super::*;
+use serde_json::json;
+
+fn model_of(profile: Value) -> &'static Model {
+    static M: OnceLock<std::sync::Mutex<HashMap<String, &'static Model>>> = OnceLock::new();
+    let mut all = M.get_or_init(Default::default).lock().unwrap();
+    all.entry(profile.to_string()).or_insert_with(|| {
+        let r = super::super::profile::resolve(&profile).unwrap();
+        let dir = std::env::temp_dir().join("autbot_clip_tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{:016x}_{}.glb", r.hash(), std::process::id()));
+        std::fs::write(&path, super::super::glb::write(&super::super::generate(&r))).unwrap();
+        let m = crate::anim::load(&path.to_string_lossy()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        Box::leak(Box::new(m))
+    })
+}
+
+/// Very different bodies: an average adult, a child, an old woman, a heavy man.
+fn people() -> Vec<(&'static str, &'static Model)> {
+    [
+        ("adult", json!({"seed": 1, "sex": "male", "age": 30, "weight": 0.5, "detail": "crowd"})),
+        ("child", json!({"seed": 2, "sex": "female", "age": 7, "detail": "crowd"})),
+        ("elder", json!({"seed": 3, "sex": "female", "age": 82, "posture": 0.8, "detail": "crowd"})),
+        ("heavy", json!({"seed": 4, "sex": "male", "age": 45, "weight": 1.0, "detail": "crowd"})),
+    ]
+    .into_iter()
+    .map(|(n, p)| (n, model_of(p)))
+    .collect()
+}
+
+/// An ordinary generated adult, and what the locomotion graph is told of the clips (character/animation.rs tests).
+pub fn adult() -> &'static Model {
+    people()[0].1
+}
+pub fn infos() -> Vec<crate::character::animation::ClipInfo> {
+    adult().clips.iter().map(|c| crate::character::animation::ClipInfo { name: c.name.clone(), speed: c.speed, seconds: c.duration }).collect()
+}
+
+/// Filled triangles with a light from the upper left, orthographic, on a sheet of cells.
+struct Sheet {
+    w: usize,
+    h: usize,
+    px: Vec<[u8; 3]>,
+    z: Vec<f32>,
+}
+
+impl Sheet {
+    fn draw(&mut self, m: &Model, verts: &[crate::treegen::Vertex], cell: (usize, usize), size: usize, yaw: f32, tall: f32) {
+        let r = Quat::from_rotation_y(yaw);
+        let s = size as f32 / tall;
+        let at = |i: u32| {
+            let p = r * Vec3::from(verts[i as usize].pos);
+            Vec3::new(cell.0 as f32 + size as f32 * 0.5 + p.x * s, cell.1 as f32 + size as f32 * 0.93 - p.y * s, p.z)
+        };
+        // the ground
+        let gy = cell.1 + (size as f32 * 0.93) as usize;
+        for x in cell.0..cell.0 + size {
+            self.px[gy * self.w + x] = [120, 60, 40];
+        }
+        for t in m.rest.indices.chunks_exact(3) {
+            let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+            let n = (b - a).cross(c - a);
+            let n = n.normalize_or_zero();
+            let light = (n.dot(Vec3::new(-0.4, -0.7, 0.6)).abs() * 0.75 + 0.25).min(1.0);
+            let v = &verts[t[0] as usize];
+            let col = [v.color & 255, v.color >> 8 & 255, v.color >> 16 & 255].map(|c| ((c as f32 / 255.0).powf(0.6) * 0.75 + 0.25) * light * 255.0);
+            let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let lo = a.min(b).min(c);
+            let hi = a.max(b).max(c);
+            for y in (lo.y.floor().max(cell.1 as f32) as usize)..=(hi.y.ceil().min((cell.1 + size - 1) as f32).max(0.0) as usize) {
+                for x in (lo.x.floor().max(cell.0 as f32) as usize)..=(hi.x.ceil().min((cell.0 + size - 1) as f32).max(0.0) as usize) {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
+                    let w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
+                    }
+                    let z = a.z * w0 + b.z * w1 + c.z * w2;
+                    let i = y * self.w + x;
+                    if z > self.z[i] {
+                        self.z[i] = z;
+                        self.px[i] = col.map(|c| c as u8);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Contact sheets for looking at: `CLIPS=walk,run PEOPLE=adult,elder VIEW=60 COLS=8 SIZE=200 SHEET=/tmp/sheet.png
+/// cargo test --release --bin autbot contact_sheet -- --ignored`
+#[test]
+#[ignore]
+fn contact_sheet() {
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let clips: Vec<String> = env("CLIPS", "idle,walk,run").split(',').map(String::from).collect();
+    let who = env("PEOPLE", "adult");
+    let (cols, size): (usize, usize) = (env("COLS", "8").parse().unwrap(), env("SIZE", "200").parse().unwrap());
+    let yaw = env("VIEW", "90").parse::<f32>().unwrap().to_radians();
+    let people: Vec<_> = people().into_iter().filter(|p| who.split(',').any(|w| w == p.0)).collect();
+    let rows = clips.len() * people.len();
+    let mut sh = Sheet { w: cols * size, h: rows * size, px: vec![[205, 210, 215]; cols * size * rows * size], z: vec![f32::MIN; cols * size * rows * size] };
+    let mut verts = vec![];
+    for (r, (c, p)) in clips.iter().flat_map(|c| people.iter().map(move |p| (c, p))).enumerate() {
+        let m = p.1;
+        let i = m.clip(c).unwrap_or_else(|| panic!("no clip {c}"));
+        let d = m.clips[i].duration;
+        println!("row {r}: {c} {} {d:.2} s {:.2} m/s", p.0, m.clips[i].speed);
+        for k in 0..cols {
+            m.skin(&m.pose(Some(i), d * k as f32 / cols as f32), &mut verts);
+            sh.draw(m, &verts, (k * size, r * size), size, yaw, 2.05);
+        }
+    }
+    let raw: Vec<u8> = sh.px.iter().flatten().copied().collect();
+    image::save_buffer(env("SHEET", "/tmp/sheet.png"), &raw, sh.w as u32, sh.h as u32, image::ExtendedColorType::Rgb8).unwrap();
+}
+
+/// World places of the heel, ball and toe tip of each foot over a clip.
+fn soles(m: &Model, p: &Person, clip: usize, t: f32) -> [[Vec3; 3]; 2] {
+    let ix = &lib().ix;
+    let w = m.skeleton().world(&m.pose(Some(clip), t));
+    [0, 1].map(|s| {
+        let (f, b) = (w[p.nodes[ix.foot[s]]], w[p.nodes[ix.ball[s]]]);
+        p.sole(s, f.r, b.r).map(|o| f.t + o)
+    })
+}
+
+fn person(m: &Model) -> Arc<Person> {
+    m.clips.iter().find_map(|c| c.lazy_person()).unwrap()
+}
+
+#[test]
+fn planted_feet_do_not_slide_and_stay_on_the_ground() {
+    let mut bad = vec![];
+    for (who, m) in people() {
+        let p = person(m);
+        for s in SPECS.iter().filter(|s| s.legs == Legs::Gait && !matches!(s.name, "zombie_walk" | "push")) {
+            let i = m.clip(s.name).unwrap();
+            let (d, v) = (m.clips[i].duration, m.clips[i].speed);
+            assert!(v > 0.05 && v < 12.0, "{who} {}: {v} m/s", s.name);
+            let go = Quat::from_rotation_y(-s.dir.to_radians()) * Vec3::Z * v;
+            let n = 96;
+            let dt = d / n as f32;
+            let (mut worst, mut low, mut planted) = (0.0f32, 0.0f32, 0);
+            for k in 0..n {
+                let (a, b) = (soles(m, &p, i, k as f32 * dt), soles(m, &p, i, (k + 1) as f32 * dt));
+                for f in 0..2 {
+                    let j = (0..3).min_by(|x, y| a[f][*x].y.total_cmp(&a[f][*y].y)).unwrap();
+                    low = low.min(a[f][j].y);
+                    if a[f][j].y < 0.002 * p.k && b[f][j].y < 0.002 * p.k {
+                        planted += 1;
+                        worst = worst.max(((b[f][j] - a[f][j]) / dt + go).with_y(0.0).length());
+                    }
+                }
+            }
+            println!("{who:6} {:16} {v:5.2} m/s {d:.2} s: slide {:.1} cm/s, planted {:.0}%, lowest {:.1} mm", s.name, worst * 100.0, planted as f32 / n as f32 / 2.0 * 100.0, low * 1000.0);
+            if low < -0.02 || worst > 0.05 + 0.03 * v || planted == 0 {
+                bad.push(format!("{who} {}: slide {:.1} cm/s, sinks {:.1} cm, planted {planted}", s.name, worst * 100.0, low * -100.0));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn every_clip_is_there_finite_and_closes() {
+    const CONTRACT: &str = "idle idle_fold_arms idle_talk idle_phone idle_rail idle_no yes walk walk_formal walk_carry run sprint crouch_idle crouch_walk jump fall land swim swim_idle \
+        sit_enter sit_idle sit_talk sit_exit drive interact pickup consume fix_kneel dance death hit_chest hit_head knockback get_up roll climb_up push punch_jab punch_cross \
+        aim pistol_idle pistol_shoot pistol_reload throw walk_back walk_left walk_right run_back run_left run_right turn_left turn_right walk_slow walk_fast jog";
+    for (who, m) in people() {
+        for c in CONTRACT.split_whitespace() {
+            assert!(m.clip(c).is_some(), "{who} has no {c}");
+        }
+        let mut bytes = 0;
+        for (i, c) in m.clips.iter().enumerate() {
+            let s = SPECS.iter().find(|s| s.name == c.name).unwrap();
+            for k in 0..=24 {
+                let pose = m.pose(Some(i), c.duration * k as f32 / 24.0);
+                assert!(pose.iter().all(|t| t.r.is_finite() && t.t.is_finite() && t.t.length() < 3.0), "{who} {} at {k}/24", c.name);
+            }
+            if source(s).looping && s.trim.is_none() {
+                let (a, b) = (m.pose(Some(i), 0.0), m.pose(Some(i), c.duration));
+                for (x, y) in a.iter().zip(&b) {
+                    assert!(x.r.angle_between(y.r) < 0.01 && (x.t - y.t).length() < 1e-3, "{who} {} does not close", c.name);
+                }
+            }
+            bytes += c.lazy_bytes();
+        }
+        println!("{who}: {} clips, {} KB when all are in use", m.clips.len(), bytes / 1024);
+        assert!(bytes < 6_000_000);
+    }
+}
+
+#[test]
+fn hands_stay_out_of_the_body() {
+    let ix = &lib().ix;
+    for (who, m) in people() {
+        let p = person(m);
+        for c in ["idle", "walk", "run"] {
+            let i = m.clip(c).unwrap();
+            for k in 0..16 {
+                let w = m.skeleton().world(&m.pose(Some(i), m.clips[i].duration * k as f32 / 16.0));
+                let pel = w[p.nodes[ix.pelvis]];
+                let yaw = Quat::from_rotation_y(yaw_of(pel.r));
+                for s in 0..2 {
+                    let q = yaw.inverse() * (w[p.nodes[ix.hand[s]]].t - pel.t);
+                    let sl = p.slice(q.y + p.rest[ix.pelvis].y);
+                    let z = p.rest[ix.pelvis].z;
+                    let (cz, bz) = ((sl.z0 + sl.z1) * 0.5 - z, (sl.z1 - sl.z0) * 0.5);
+                    let e = ((q.x / sl.half_x).powi(2) + ((q.z - cz) / bz).powi(2)).sqrt();
+                    assert!(e > 1.0, "{who} {c} {k}/16: a wrist is inside the body ({e:.2})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn people_differ_as_people_do() {
+    let v = |who: &str, c: &str| {
+        let m = people().into_iter().find(|p| p.0 == who).unwrap().1;
+        let c = &m.clips[m.clip(c).unwrap()];
+        (c.speed, c.duration)
+    };
+    // an old woman walks slower than a man of thirty, a child steps quicker
+    assert!(v("elder", "walk").0 < v("adult", "walk").0 * 0.85);
+    assert!(v("child", "walk").1 < v("adult", "walk").1 * 0.95);
+    assert!((1.0..1.6).contains(&v("adult", "walk").0), "{:?}", v("adult", "walk"));
+    // and the same person always the same way
+    let a = Style::of(&json!({"seed": 9, "age": 70}));
+    assert_eq!(a, Style::of(&json!({"seed": 9, "age": 70})));
+    assert_ne!(a.quirk, Style::of(&json!({"seed": 10, "age": 70})).quirk);
+}
+
+#[test]
+#[ignore]
+fn baking_time() {
+    let (_, m) = people().remove(0);
+    let p = person(m);
+    for _ in 0..2 {
+        let t = std::time::Instant::now();
+        let mut worst = (0.0f32, "");
+        for s in SPECS {
+            let t = std::time::Instant::now();
+            std::hint::black_box(pack(&p, &bake(&p, s)));
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            if ms > worst.0 {
+                worst = (ms, s.name);
+            }
+        }
+        println!("{} clips in {:.1} ms, longest {:.2} ms ({})", SPECS.len(), t.elapsed().as_secs_f32() * 1000.0, worst.0, worst.1);
+    }
+    let t = std::time::Instant::now();
+    let mut pose = m.rest_pose().to_vec();
+    let i = m.clip("walk").unwrap();
+    for k in 0..10000 {
+        m.sample_into(i, k as f32 * 1e-4, &mut pose);
+    }
+    println!("sampling a pose: {:.2} us", t.elapsed().as_secs_f32() * 100.0);
+}

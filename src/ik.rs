@@ -265,7 +265,7 @@ impl Rig {
         Rig { skel, map, rest_world, forward, leg_len, ankle }
     }
 
-    fn leg(&self, side: usize) -> Option<[usize; 3]> {
+    pub fn leg(&self, side: usize) -> Option<[usize; 3]> {
         let s = ["l", "r"][side];
         Some([self.map.get(&format!("upper_leg_{s}"))?, self.map.get(&format!("lower_leg_{s}"))?, self.map.get(&format!("foot_{s}"))?])
     }

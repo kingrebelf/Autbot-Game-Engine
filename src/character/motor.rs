@@ -28,6 +28,8 @@ pub struct Tuning {
     pub sprint: f64,
     /// m/s crouched
     pub crouch: f64,
+    /// m/s: the most while aiming, at any pace (0 = no limit)
+    pub aim: f64,
     /// m/s^2 speeding up on the ground
     pub accel: f64,
     /// m/s^2 slowing down on the ground (letting go of the stick, or turning hard)
@@ -56,6 +58,7 @@ impl Default for Tuning {
             run: 4.2,
             sprint: 7.0,
             crouch: 1.6,
+            aim: 2.6,
             accel: 18.0,
             decel: 22.0,
             air_control: 0.25,
@@ -104,11 +107,15 @@ pub struct Motor {
     pub sliding: bool,
     /// the speed tier asked for this frame: "idle", "walk", "run", "sprint" (for animation)
     pub pace: &'static str,
+    /// aiming: the pace is held to `Tuning::aim`
+    pub aiming: bool,
+    /// how steeply the ground has risen along the way walked lately (rise over run, + uphill)
+    pub grade: f64,
 }
 
 impl Motor {
     pub fn new(tuning: Tuning) -> Motor {
-        Motor { tuning, stance: Stance::Stand, since_ground: 0.0, since_jump_press: f64::INFINITY, jump_was_down: false, jumped_in_air: false, landed: None, sliding: false, pace: "idle" }
+        Motor { tuning, stance: Stance::Stand, since_ground: 0.0, since_jump_press: f64::INFINITY, jump_was_down: false, jumped_in_air: false, landed: None, sliding: false, pace: "idle", aiming: false, grade: 0.0 }
     }
 
     /// Eye (capsule) height for the stance.
@@ -137,9 +144,25 @@ impl Motor {
         } else {
             ("run", t.run)
         };
+        let top = if self.aiming && t.aim > 0.0 && self.stance == Stance::Stand { top.min(t.aim) } else { top };
         let v = top * stick;
         self.pace = if self.stance == Stance::Stand && !walk && !sprint && v < (t.walk + t.run) * 0.5 { "walk" } else { pace };
         v
+    }
+
+    /// The ground walked over since last frame: `run` metres along and `rise` up. Smoothed over the last half metre or so,
+    /// so single steps and pebbles do not count.
+    pub fn walked(&mut self, run: f64, rise: f64) {
+        if run > 1e-4 {
+            let g = (rise / run).clamp(-1.5, 1.5);
+            self.grade += (g - self.grade) * (1.0 - (-run / 0.7).exp());
+        }
+    }
+
+    /// How much of the pace a slope leaves: hard work uphill, careful steps down a steep one.
+    pub fn slope_factor(&self) -> f64 {
+        let g = self.grade;
+        if g > 0.0 { (1.0 - 0.5 * (g - 0.06).max(0.0)).max(0.62) } else { (1.0 - 0.4 * (-g - 0.3).max(0.0)).max(0.75) }
     }
 
     /// Update the jump timers and say whether a jump starts now. `on_ground` is the state before this frame's move.
@@ -173,11 +196,15 @@ impl Motor {
     pub fn step(&mut self, vel: DVec3, up: DVec3, heading: DVec3, right: DVec3, fwd: f64, side: f64, sprint: bool, walk: bool, jump: bool, on_ground: bool, g_net: f64, wade: f64, dt: f64) -> Step {
         let dir = wish_dir(heading, right, fwd, side);
         let stick = (fwd * fwd + side * side).sqrt().min(1.0);
-        let speed = self.target_speed(stick, sprint, walk) * (1.0 - 0.55 * wade.clamp(0.0, 1.0));
+        let speed = self.target_speed(stick, sprint, walk) * (1.0 - 0.55 * wade.clamp(0.0, 1.0)) * self.slope_factor();
         let wish = dir * speed;
         let mut vv = vel.dot(up);
         let horiz = vel - up * vv;
         let (a, d) = if on_ground { (self.tuning.accel, self.tuning.decel) } else { (self.tuning.accel * self.tuning.air_control, self.tuning.accel * self.tuning.air_control * 0.5) };
+        // up to a run the start is brisk; the last metres a second of a sprint take a few strides
+        let fast = horiz.length() >= self.tuning.run - 1e-6;
+        let over = ((horiz.length() - self.tuning.run) / (self.tuning.sprint - self.tuning.run).max(0.1)).clamp(0.0, 1.0);
+        let a = if on_ground && fast { a * 0.6 * (1.0 - 0.85 * over) } else { a };
         let new_h = approach(horiz, wish, a, d, dt);
         vv -= g_net * dt;
         let jumped = self.want_jump(jump, on_ground, dt);
@@ -310,6 +337,39 @@ mod tests {
             b = m.step(b, UP, h, r, 1.0, 0.0, false, false, false, true, 0.0, 0.0, 1.0 / 120.0).vel;
         }
         assert!((a.length() - b.length()).abs() < 0.05, "{} vs {}", a.length(), b.length());
+    }
+
+    #[test]
+    fn sprints_build_up_and_slopes_cost_pace() {
+        let mut m = Motor::new(Tuning::default());
+        let (h, r) = (DVec3::X, DVec3::X.cross(UP));
+        let mut v = DVec3::ZERO;
+        let (mut at_run, mut at_sprint) = (0.0, 0.0);
+        let mut t = 0.0;
+        while at_sprint == 0.0 {
+            v = m.step(v, UP, h, r, 1.0, 0.0, true, false, false, true, 0.0, 0.0, DT).vel;
+            t += DT;
+            assert!(t < 3.0, "never reached the sprint: {}", v.length());
+            if at_run == 0.0 && v.length() >= m.tuning.run { at_run = t }
+            if v.length() >= m.tuning.sprint - 1e-6 { at_sprint = t }
+        }
+        assert!(at_sprint - at_run > 1.6 * at_run * (m.tuning.sprint - m.tuning.run) / m.tuning.run, "run {at_run} s, sprint {at_sprint} s");
+        // uphill is slower, a gentle way down is not, a steep one a little
+        let level = m.slope_factor();
+        for _ in 0..100 { m.walked(0.1, 0.05) }
+        let uphill = m.slope_factor();
+        for _ in 0..100 { m.walked(0.1, -0.02) }
+        assert_eq!((level, m.slope_factor()), (1.0, 1.0));
+        assert!(uphill < 0.85 && uphill >= 0.62, "{uphill}");
+        // one step up hardly shows
+        m.grade = 0.0;
+        m.walked(0.05, 0.17);
+        assert!(m.slope_factor() > 0.95);
+        m.grade = 0.0;
+        // aiming holds the pace down
+        m.aiming = true;
+        assert_eq!(m.target_speed(1.0, true, false), m.tuning.aim);
+        assert_eq!(m.target_speed(1.0, false, true), m.tuning.walk);
     }
 
     #[test]

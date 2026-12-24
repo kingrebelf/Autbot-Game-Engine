@@ -1,15 +1,32 @@
-//! Clips made in code for the generated skeleton: idle (breathing, a slow shift of weight), walk and run. They
-//! are keyed at 30 frames a second and stay in place (the character controller moves the body). Any other
-//! humanoid's clips play on a generated character too, retargeted (`animation_source`).
+//! How generated people move: a library of recorded clips (Quaternius' Universal Animation Library, CC0, packed by
+//! tools/human/pack_clips.py into assets/human/clips.bin) fitted to each body.
 //!
-//! The rest pose is an A-pose with every bone's rest rotation the identity, so a bone's local rotation is simply
-//! how it turns from where it was modelled: about +X a leg swings back (negative: forward), about Z an arm
-//! comes down to the side.
+//! The library stores how every bone turns from its rest pose, so a clip fits a skeleton of any proportions. What
+//! makes it look right on a particular person is done here, once per person and clip (`bake`):
+//!
+//! - the rest directions of the two skeletons are lined up (the library stands in a T, our people in an A);
+//! - the pelvis moves in proportion to the legs, the soles are put back on the ground with two-bone IK, and a foot in
+//!   contact travels backwards at exactly the clip's ground speed, so it does not slide;
+//! - arms are kept out of the body's own width (belly, hips, a coat);
+//! - age, sex, weight, posture and the seed change the stride, cadence, arm swing, sway and stoop a little
+//!   (`Style`); a child's shorter legs step quicker by themselves;
+//! - walks and runs at other speeds, backwards and sideways, turns in place and a few idles are derived from the
+//!   recorded ones (`SPECS`).
+//!
+//! The generated `.glb` files carry no clips. `anim::load` calls `attach`, which lists every clip on the model;
+//! each is baked the first time it plays and then kept (`Lazy`), so a person costs memory only for the clips used.
 
 use super::body::Body;
+use crate::anim::{Model, Trs};
+use crate::ik;
 use glam::{Quat, Vec3};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::sync::{Arc, OnceLock};
 
+/// A clip written into a generated file. Files carry none now (see `make`).
 #[derive(Clone, Debug)]
 pub struct Clip {
     pub name: String,
@@ -20,124 +37,1300 @@ pub struct Clip {
     pub translations: Vec<(usize, Vec<Vec3>)>,
 }
 
-struct Pose {
+/// The clips written into a character's file: none. The engine gives a generated person the whole library when it
+/// loads the file (`attach`), and `create_character {out}` writes the `CORE` set into the exported copy (`export`).
+pub fn make(_b: &Body, _posture: f32, _age: f32) -> Vec<Clip> {
+    vec![]
+}
+
+/// The clips an exported file carries: enough to use the person in another program.
+pub const CORE: &[&str] = &[
+    "idle", "idle_talk", "idle_phone", "walk", "walk_fast", "jog", "run", "sprint", "walk_back", "walk_left", "walk_right", "crouch_idle", "crouch_walk", "jump", "fall", "land", "swim", "swim_idle", "sit_enter", "sit_idle",
+    "sit_exit", "interact", "pickup", "hit_chest", "death", "get_up",
+];
+
+// ------------------------------------------------------------------ the packed library
+
+#[derive(Deserialize)]
+struct LibBone {
+    name: String,
+    parent: i32,
+    rest: [f32; 3],
+}
+
+#[derive(Deserialize)]
+struct LibClip {
+    name: String,
+    frames: usize,
+    #[serde(rename = "loop")]
+    looping: bool,
+    /// the root's travel over the clip, in leg lengths
+    travel: [f32; 3],
+    /// left and right foot: [first, last] frames on the ground
+    contacts: [Vec<[usize; 2]>; 2],
+    at: usize,
+}
+
+#[derive(Deserialize)]
+struct Head {
+    fps: f32,
+    leg: f32,
+    bones: Vec<LibBone>,
+    tips: HashMap<String, [f32; 3]>,
+    clips: Vec<LibClip>,
+}
+
+struct Library {
+    head: Head,
+    data: &'static [u8],
+    /// bone indices used all the time
+    ix: Ix,
+}
+
+/// Library bone indices by what they are; [left, right].
+struct Ix {
+    pelvis: usize,
+    spine: [usize; 3],
+    neck: usize,
+    head: usize,
+    clavicle: [usize; 2],
+    upper: [usize; 2],
+    lower: [usize; 2],
+    hand: [usize; 2],
+    middle: [usize; 2],
+    index: [usize; 2],
+    pinky: [usize; 2],
+    thigh: [usize; 2],
+    calf: [usize; 2],
+    foot: [usize; 2],
+    ball: [usize; 2],
+    /// each arm from the upper arm, from the forearm and from the hand out
+    arm: [[Vec<usize>; 3]; 2],
+}
+
+static BIN: &[u8] = include_bytes!("../../../assets/human/clips.bin");
+
+fn lib() -> &'static Library {
+    static L: OnceLock<Library> = OnceLock::new();
+    L.get_or_init(|| {
+        assert_eq!(&BIN[..4], b"AHC1", "assets/human/clips.bin is not a clip library");
+        let n = u32::from_le_bytes([BIN[4], BIN[5], BIN[6], BIN[7]]) as usize;
+        let head: Head = serde_json::from_slice(&BIN[8..8 + n]).expect("assets/human/clips.bin header");
+        let f = |s: &str| head.bones.iter().position(|b| b.name == s).unwrap_or_else(|| panic!("clip library has no bone {s}"));
+        let lr = |s: &str| [f(&format!("{s}_l")), f(&format!("{s}_r"))];
+        let below = |b: usize| {
+            let mut out = vec![b];
+            // (parents come before children)
+            for (i, x) in head.bones.iter().enumerate() {
+                if x.parent >= 0 && out.contains(&(x.parent as usize)) {
+                    out.push(i);
+                }
+            }
+            out
+        };
+        let arm = |s: &str| [below(f(&format!("upperarm_{s}"))), below(f(&format!("lowerarm_{s}"))), below(f(&format!("hand_{s}")))];
+        let ix = Ix {
+            arm: [arm("l"), arm("r")],
+            pelvis: f("pelvis"),
+            spine: [f("spine_01"), f("spine_02"), f("spine_03")],
+            neck: f("neck_01"),
+            head: f("head"),
+            clavicle: lr("clavicle"),
+            upper: lr("upperarm"),
+            lower: lr("lowerarm"),
+            hand: lr("hand"),
+            middle: lr("middle_01"),
+            index: lr("index_01"),
+            pinky: lr("pinky_01"),
+            thigh: lr("thigh"),
+            calf: lr("calf"),
+            foot: lr("foot"),
+            ball: lr("ball"),
+        };
+        Library { head, data: &BIN[8 + n..], ix }
+    })
+}
+
+/// Six bytes: the three smallest components at 15 bits, and which one was left out (it is positive).
+fn unpack(b: &[u8]) -> Quat {
+    let x = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], 0, 0]);
+    let k = |s: u32| ((x >> s & 32767) as f32 / 32767.0 - 0.5) * std::f32::consts::SQRT_2;
+    let (a, b, c, i) = (k(0), k(15), k(30), (x >> 45 & 3) as usize);
+    let w = (1.0 - a * a - b * b - c * c).max(0.0).sqrt();
+    let mut v = [a, b, c, 0.0];
+    v.copy_within(i..3, i + 1);
+    v[i] = w;
+    Quat::from_array(v).normalize()
+}
+
+/// A library clip unpacked: local turns (`rot[frame * bones + bone]`) and the pelvis' offset from rest, leg lengths.
+struct Raw {
+    frames: usize,
     rot: Vec<Quat>,
-    pelvis: Vec3,
+    pelvis: Vec<Vec3>,
 }
 
-fn bump(x: f32, c: f32, w: f32) -> f32 {
-    // a wrapped bell on the unit cycle
-    let mut d = (x - c).rem_euclid(1.0);
-    if d > 0.5 {
-        d -= 1.0;
+fn raw(c: &LibClip) -> Raw {
+    let l = lib();
+    let (nb, n) = (l.head.bones.len(), c.frames);
+    let flags = &l.data[c.at..c.at + nb];
+    let mut at = c.at + nb;
+    let mut rot = vec![Quat::IDENTITY; nb * n];
+    for (b, flag) in flags.iter().enumerate() {
+        let keys = if *flag == 0 { 1 } else { n };
+        let mut prev = Quat::IDENTITY;
+        for f in 0..n {
+            if f < keys {
+                let q = unpack(&l.data[at + f * 6..]);
+                prev = if f > 0 && q.dot(prev) < 0.0 { -q } else { q };
+            }
+            rot[f * nb + b] = prev;
+        }
+        at += keys * 6;
     }
-    (-(d / w).powi(2)).exp()
+    let p = |i: usize| i16::from_le_bytes([l.data[at + i * 2], l.data[at + i * 2 + 1]]) as f32 / 8192.0;
+    let pelvis = (0..n).map(|f| Vec3::new(p(f * 3), p(f * 3 + 1), p(f * 3 + 2))).collect();
+    Raw { frames: n, rot, pelvis }
 }
 
-/// Gait parameters: period (s), hip swing, knee in swing, knee in stance, arm swing, elbow, lean, bob.
-struct Gait {
+// ------------------------------------------------------------------ the clips people have
+
+/// How a clip's legs are fitted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Legs {
+    /// walking or running: soles on the ground, feet planted at the clip's speed
+    Gait,
+    /// standing about: soles on the ground, the library's wide fighting stance eased to a natural one
+    Stand,
+    /// soles on the ground, wherever the clip puts the feet
+    Ground,
+    /// in the air, lying, rolling: only kept from sinking into the ground
+    Free,
+    /// sitting: the seat keeps its height, whoever sits on it
+    Seat,
+    /// in the water, the surface at the clip's origin
+    Water,
+}
+
+/// One clip of the set: which recording it is made from and how it is changed.
+#[derive(Clone, Copy, Debug)]
+struct Spec {
+    name: &'static str,
+    src: &'static str,
+    legs: Legs,
+    /// stride length and length of a cycle, against the recording
+    stride: f32,
     period: f32,
-    hip: f32,
-    knee_swing: f32,
-    knee_stance: f32,
-    arm: f32,
-    elbow: f32,
-    lean: f32,
+    /// how high the feet swing, how much the body bobs, how far the arms swing, against the recording
+    lift: f32,
     bob: f32,
-    twist: f32,
+    arms: f32,
+    /// direction of travel (degrees, + to the right) and how far the hips turn into it
+    dir: f32,
+    hips: f32,
+    /// played backwards (walking back)
+    reverse: bool,
+    /// frames used
+    trim: Option<(usize, usize)>,
+    /// how much of the standing idle is mixed in
+    calm: f32,
+    /// the hands keep their place at the head (a phone, a cup)
+    at_head: bool,
+    extra: Extra,
 }
 
-fn gait_pose(b: &Body, g: &Gait, ph: f32, arm_down: f32, posture: f32) -> Pose {
-    let n = b.bones.len();
-    let mut rot = vec![Quat::IDENTITY; n];
-    let id = |s: &str| b.bone(s);
-    for (side, sfx, off) in [(1.0f32, "l", 0.0f32), (-1.0, "r", 0.5)] {
-        let p = (ph + off).rem_euclid(1.0);
-        // hip flexion: most forward at 0.25
-        let f = g.hip * (TAU * p).sin() + 0.04;
-        let knee = g.knee_swing * bump(p, 0.0, 0.14) + g.knee_stance * bump(p, 0.4, 0.1) + 0.05;
-        let thigh_x = -f;
-        let calf_x = knee;
-        // the foot stays near level in stance, pushes off, toes lift in swing
-        let foot_x = -(thigh_x + calf_x) * 0.85 + 0.35 * bump(p, 0.66, 0.07) - 0.25 * bump(p, 0.95, 0.12);
-        let ball_x = -0.35 * bump(p, 0.66, 0.06);
-        rot[id(&format!("thigh_{sfx}"))] = Quat::from_rotation_x(thigh_x) * Quat::from_rotation_z(side * 0.02);
-        rot[id(&format!("calf_{sfx}"))] = Quat::from_rotation_x(calf_x);
-        rot[id(&format!("foot_{sfx}"))] = Quat::from_rotation_x(foot_x);
-        rot[id(&format!("ball_{sfx}"))] = Quat::from_rotation_x(ball_x);
-        // the opposite arm swings with this leg
-        let other = (ph + off + 0.5).rem_euclid(1.0);
-        let a = g.arm * (TAU * other).sin() + 0.06;
-        rot[id(&format!("upperarm_{sfx}"))] = Quat::from_rotation_z(-side * arm_down) * Quat::from_rotation_x(-a);
-        rot[id(&format!("lowerarm_{sfx}"))] = Quat::from_rotation_x(-(g.elbow + 0.2 * a.max(0.0)));
-        rot[id(&format!("hand_{sfx}"))] = Quat::from_rotation_x(-0.1);
-        // fingers loosely curled
-        for f in ["index", "middle", "ring", "pinky"] {
-            for k in 1..=3 {
-                rot[id(&format!("{f}_0{k}_{sfx}"))] = Quat::from_axis_angle(Vec3::X, 0.0);
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Extra {
+    None,
+    /// stepping round on the spot by so many degrees (+ to the left)
+    Turn(f32),
+    /// looking round
+    Look,
+    /// weight from one leg to the other
+    Shift,
+}
+
+const fn clip(name: &'static str, legs: Legs) -> Spec {
+    Spec { name, src: name, legs, stride: 1.0, period: 1.0, lift: 1.0, bob: 1.0, arms: 1.0, dir: 0.0, hips: 0.0, reverse: false, trim: None, calm: 0.0, at_head: false, extra: Extra::None }
+}
+
+const fn gait(name: &'static str, src: &'static str, stride: f32, period: f32, lift: f32, bob: f32, arms: f32) -> Spec {
+    Spec { src, stride, period, lift, bob, arms, ..clip(name, Legs::Gait) }
+}
+
+/// A sideways or backward version of a gait: `dir` degrees to the right of forward.
+const fn toward(name: &'static str, g: Spec, dir: f32, hips: f32, reverse: bool, stride: f32) -> Spec {
+    Spec { name, dir, hips, reverse, stride: g.stride * stride, arms: g.arms * 0.7, ..g }
+}
+
+const WALK: Spec = gait("walk", "walk", 1.1, 0.83, 0.62, 0.9, 1.1);
+const RUN: Spec = gait("run", "run", 0.62, 0.79, 0.68, 0.5, 0.8);
+const CROUCH: Spec = gait("crouch_walk", "crouch_walk", 1.0, 0.72, 0.9, 1.0, 1.0);
+
+/// Every clip a generated person has. Names are what games, residents and the locomotion graph ask for.
+const SPECS: &[Spec] = &[
+    clip("idle", Legs::Stand),
+    Spec { src: "idle", extra: Extra::Look, ..clip("idle_look", Legs::Stand) },
+    Spec { src: "idle", extra: Extra::Shift, ..clip("idle_shift", Legs::Stand) },
+    clip("idle_fold_arms", Legs::Stand),
+    clip("idle_talk", Legs::Stand),
+    Spec { at_head: true, ..clip("idle_phone", Legs::Stand) },
+    clip("idle_rail", Legs::Ground),
+    clip("idle_rail_call", Legs::Ground),
+    clip("idle_no", Legs::Stand),
+    clip("yes", Legs::Stand),
+    clip("idle_lantern", Legs::Stand),
+    clip("idle_torch", Legs::Stand),
+    WALK,
+    gait("walk_slow", "walk", 0.8, 0.98, 0.55, 0.8, 0.8),
+    gait("walk_fast", "walk", 1.32, 0.735, 0.68, 1.15, 1.35),
+    gait("walk_formal", "walk_formal", 1.1, 0.85, 0.62, 0.9, 1.0),
+    gait("walk_carry", "walk_carry", 1.1, 0.75, 0.62, 0.9, 1.0),
+    gait("jog", "run", 0.43, 0.82, 0.48, 0.42, 0.62),
+    RUN,
+    gait("sprint", "sprint", 0.7, 0.82, 0.85, 0.7, 0.95),
+    toward("walk_fwd_right", WALK, 45.0, 30.0, false, 0.95),
+    toward("walk_right", WALK, 90.0, 48.0, false, 0.8),
+    toward("walk_back_right", WALK, 135.0, -32.0, true, 0.8),
+    toward("walk_back", WALK, 180.0, 0.0, true, 0.8),
+    toward("walk_back_left", WALK, -135.0, 32.0, true, 0.8),
+    toward("walk_left", WALK, -90.0, -48.0, false, 0.8),
+    toward("walk_fwd_left", WALK, -45.0, -30.0, false, 0.95),
+    toward("run_fwd_right", RUN, 45.0, 32.0, false, 0.9),
+    toward("run_right", RUN, 90.0, 52.0, false, 0.75),
+    toward("run_back_right", RUN, 135.0, -34.0, true, 0.68),
+    toward("run_back", RUN, 180.0, 0.0, true, 0.65),
+    toward("run_back_left", RUN, -135.0, 34.0, true, 0.68),
+    toward("run_left", RUN, -90.0, -52.0, false, 0.75),
+    toward("run_fwd_left", RUN, -45.0, -32.0, false, 0.9),
+    clip("crouch_idle", Legs::Ground),
+    CROUCH,
+    toward("crouch_right", CROUCH, 90.0, 45.0, false, 0.8),
+    toward("crouch_back", CROUCH, 180.0, 0.0, true, 0.85),
+    toward("crouch_left", CROUCH, -90.0, -45.0, false, 0.8),
+    Spec { src: "idle", extra: Extra::Turn(90.0), ..clip("turn_left", Legs::Stand) },
+    Spec { src: "idle", extra: Extra::Turn(-90.0), ..clip("turn_right", Legs::Stand) },
+    Spec { trim: Some((3, 30)), period: 0.8, ..clip("jump", Legs::Free) },
+    clip("fall", Legs::Free),
+    Spec { trim: Some((3, 38)), period: 0.85, ..clip("land", Legs::Ground) },
+    Spec { src: "land", trim: Some((3, 32)), period: 0.7, calm: 0.55, ..clip("land_soft", Legs::Ground) },
+    clip("roll", Legs::Free),
+    clip("climb_up", Legs::Free),
+    clip("slide_start", Legs::Free),
+    clip("slide", Legs::Free),
+    clip("slide_exit", Legs::Free),
+    clip("swim", Legs::Water),
+    clip("swim_idle", Legs::Water),
+    clip("sit_enter", Legs::Seat),
+    clip("sit_idle", Legs::Seat),
+    clip("sit_talk", Legs::Seat),
+    clip("sit_exit", Legs::Seat),
+    clip("drive", Legs::Seat),
+    clip("interact", Legs::Stand),
+    clip("pickup", Legs::Stand),
+    Spec { at_head: true, ..clip("consume", Legs::Stand) },
+    clip("fix_kneel", Legs::Ground),
+    gait("push", "push", 1.0, 0.8, 1.0, 1.0, 1.0),
+    clip("dance", Legs::Ground),
+    clip("throw", Legs::Ground),
+    clip("open_chest", Legs::Ground),
+    clip("farm_harvest", Legs::Ground),
+    clip("farm_plant", Legs::Ground),
+    clip("farm_water", Legs::Ground),
+    clip("chop_tree", Legs::Ground),
+    clip("death", Legs::Free),
+    clip("hit_chest", Legs::Stand),
+    clip("hit_head", Legs::Stand),
+    clip("knockback", Legs::Free),
+    clip("get_up", Legs::Free),
+    clip("punch_jab", Legs::Ground),
+    clip("punch_cross", Legs::Ground),
+    clip("punch_hook", Legs::Ground),
+    clip("aim", Legs::Ground),
+    clip("aim_up", Legs::Ground),
+    clip("aim_down", Legs::Ground),
+    clip("pistol_idle", Legs::Ground),
+    clip("pistol_shoot", Legs::Ground),
+    clip("pistol_reload", Legs::Ground),
+    clip("sword_idle", Legs::Ground),
+    clip("sword_attack", Legs::Ground),
+    clip("sword_block", Legs::Ground),
+    clip("sword_a", Legs::Ground),
+    clip("sword_b", Legs::Ground),
+    clip("sword_c", Legs::Ground),
+    clip("shield_idle", Legs::Ground),
+    clip("shield_block", Legs::Ground),
+    clip("zombie_idle", Legs::Ground),
+    gait("zombie_walk", "zombie_walk", 1.0, 1.0, 1.0, 1.0, 1.0),
+    clip("zombie_attack", Legs::Ground),
+];
+
+fn source(s: &Spec) -> &'static LibClip {
+    lib().head.clips.iter().find(|c| c.name == s.src).unwrap_or_else(|| panic!("the clip library has no {}", s.src))
+}
+
+// ------------------------------------------------------------------ the person
+
+/// Small, steady differences in how somebody moves, from their profile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    /// 0 up to 60 years, 1 from 88
+    pub elder: f32,
+    /// 1 up to 6 years, 0 from 14
+    pub child: f32,
+    /// 0 average weight or less, 1 obese
+    pub heavy: f32,
+    /// 0 male .. 1 female
+    pub female: f32,
+    pub stoop: f32,
+    /// -1..1 each, from the seed: stride, cadence, arm swing, sway
+    pub quirk: [f32; 4],
+}
+
+impl Style {
+    pub fn of(profile: &Value) -> Style {
+        let f = |k: &str, d: f32| profile[k].as_f64().unwrap_or(d as f64) as f32;
+        let age = f("age", 30.0);
+        let elder = ((age - 60.0) / 28.0).clamp(0.0, 1.0);
+        let mut r = super::profile::Rng::new(profile["seed"].as_u64().unwrap_or(0) ^ 0x6d6f_7469_6f6e);
+        let mut q = || (r.u64() >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0;
+        Style {
+            elder,
+            child: ((14.0 - age) / 8.0).clamp(0.0, 1.0),
+            heavy: ((f("weight", 0.5) - 0.55) / 0.45).clamp(0.0, 1.0),
+            female: 1.0 - f("sex", 0.5).clamp(0.0, 1.0),
+            stoop: (elder * 0.55 + f("posture", 0.0).clamp(0.0, 1.0) * 0.6).min(1.0),
+            quirk: [q(), q(), q(), q()],
+        }
+    }
+
+    fn stride(&self) -> f32 {
+        (1.0 - 0.3 * self.elder) * (1.0 - 0.1 * self.heavy) * (1.0 + 0.04 * self.quirk[0])
+    }
+    /// Length of a cycle against an average adult's (besides the length of the legs).
+    fn period(&self) -> f32 {
+        (1.0 + 0.06 * self.elder) * (1.0 + 0.05 * self.heavy) * (1.0 - 0.05 * self.child) * (1.0 + 0.04 * self.quirk[1])
+    }
+    fn arms(&self) -> f32 {
+        (1.0 - 0.4 * self.elder) * (1.0 + 0.2 * self.child) * (1.0 + 0.18 * self.quirk[2])
+    }
+    fn lift(&self) -> f32 {
+        (1.0 - 0.5 * self.elder) * (1.0 + 0.15 * self.child)
+    }
+    fn sway(&self) -> f32 {
+        1.0 + 0.45 * self.female + 0.5 * self.heavy + 0.2 * self.quirk[3]
+    }
+    /// How much further apart the feet are than the hip joints say.
+    fn width(&self) -> f32 {
+        1.0 - 0.3 * self.female * (1.0 - self.heavy) + 0.3 * self.heavy + 0.15 * self.elder
+    }
+}
+
+/// The body as the arms have to go round it: an ellipse per height.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slice {
+    half_x: f32,
+    z0: f32,
+    z1: f32,
+}
+const SLICES: usize = 40;
+
+/// What fitting a clip needs to know about a generated person.
+pub struct Person {
+    /// node of each library bone
+    nodes: Vec<usize>,
+    /// where each library bone's joint is at rest, model space
+    rest: Vec<Vec3>,
+    /// where the node the pelvis hangs from is
+    root: Vec3,
+    /// turns this body's rest direction to the library's, per bone
+    align: Vec<Quat>,
+    /// length of the legs, and against the library's
+    leg: f32,
+    k: f32,
+    slices: [Slice; SLICES],
+    slice_h: f32,
+    /// radius of the forearm at the elbow and at the wrist, with its sleeve
+    arm_r: [f32; 2],
+    /// from the ankle back to the heel, and from the ball of the foot forward to the tip of the shoe
+    heel: f32,
+    toe: f32,
+    pub style: Style,
+}
+
+/// Shortest turn from one direction to another, after `by`.
+fn line_up(by: Quat, ours: Vec3, theirs: Vec3) -> Quat {
+    (ik::arc(by * ours, theirs) * by).normalize()
+}
+
+fn frame(along: Vec3, across: Vec3) -> Quat {
+    let y = along.normalize_or(Vec3::Y);
+    let x = (across - y * across.dot(y)).normalize_or(y.any_orthonormal_vector());
+    Quat::from_mat3(&glam::Mat3::from_cols(x, y, x.cross(y))).normalize()
+}
+
+impl Person {
+    /// Measure a model (its skeleton in the generator's convention: bones named as in Unreal, not turned at rest).
+    /// None when it is something else.
+    pub fn of(m: &Model, profile: &Value) -> Option<Person> {
+        let l = lib();
+        let ix = &l.ix;
+        let nodes: Option<Vec<usize>> = l.head.bones.iter().map(|b| m.names.iter().position(|n| n.eq_ignore_ascii_case(&b.name))).collect();
+        let nodes = nodes?;
+        let world = m.skeleton().world(m.rest_pose());
+        if nodes.iter().any(|&n| world[n].r.angle_between(Quat::IDENTITY) > 0.02) {
+            return None;
+        }
+        let rest: Vec<Vec3> = nodes.iter().map(|&n| world[n].t).collect();
+        let libr = |b: usize| Vec3::from(l.head.bones[b].rest);
+        let leg = (rest[ix.calf[0]] - rest[ix.thigh[0]]).length() + (rest[ix.foot[0]] - rest[ix.calf[0]]).length();
+        if !(leg > 0.05 && leg.is_finite()) {
+            return None;
+        }
+        // rest directions, from the trunk out
+        let mut align = vec![Quat::IDENTITY; nodes.len()];
+        for s in 0..2 {
+            let dir = |a: usize, b: usize| (rest[b] - rest[a], libr(b) - libr(a));
+            let (o, t) = dir(ix.upper[s], ix.lower[s]);
+            align[ix.upper[s]] = line_up(Quat::IDENTITY, o, t);
+            let (o, t) = dir(ix.lower[s], ix.hand[s]);
+            align[ix.lower[s]] = line_up(align[ix.upper[s]], o, t);
+            // the hand by its fingers and its knuckles
+            let f = |p: &dyn Fn(usize) -> Vec3| frame(p(ix.middle[s]) - p(ix.hand[s]), p(ix.index[s]) - p(ix.pinky[s]));
+            align[ix.hand[s]] = (f(&libr) * f(&|b| rest[b]).inverse()).normalize();
+            let (o, t) = dir(ix.thigh[s], ix.calf[s]);
+            align[ix.thigh[s]] = line_up(Quat::IDENTITY, o, t);
+            let (o, t) = dir(ix.calf[s], ix.foot[s]);
+            align[ix.calf[s]] = line_up(align[ix.thigh[s]], o, t);
+        }
+        for (b, bone) in l.head.bones.iter().enumerate() {
+            let finger = ["thumb", "index", "middle", "ring", "pinky"].iter().any(|f| bone.name.starts_with(f));
+            if !finger {
+                continue;
+            }
+            let by = align[bone.parent as usize];
+            let next = l.head.bones.iter().position(|c| c.parent == b as i32);
+            align[b] = match next {
+                Some(c) => line_up(by, rest[c] - rest[b], libr(c) - libr(b)),
+                None => match l.head.tips.get(&bone.name) {
+                    // (our last finger bones have no tip: they go on the way their knuckle came)
+                    Some(tip) => line_up(by, rest[b] - rest[bone.parent as usize], Vec3::from(*tip) - libr(b)),
+                    None => by,
+                },
+            };
+        }
+        // the body's width and depth at each height, the arms' thickness and the shoes, from the skin and clothes
+        let mut of_node = vec![usize::MAX; m.names.len()];
+        for (b, &n) in nodes.iter().enumerate() {
+            of_node[n] = b;
+        }
+        let top = rest[ix.upper[0]].y.max(leg);
+        let slice_h = top / SLICES as f32;
+        let mut xs: Vec<Vec<f32>> = vec![vec![]; SLICES];
+        let mut zs: Vec<Vec<f32>> = vec![vec![]; SLICES];
+        let mut radii: [Vec<f32>; 2] = [vec![], vec![]];
+        let (mut heel, mut toe) = (0.0f32, 0.0f32);
+        let trunk = [ix.pelvis, ix.spine[0], ix.spine[1], ix.spine[2], ix.thigh[0], ix.thigh[1]];
+        for (i, v) in m.rest.vertices.iter().enumerate() {
+            let (bones, w) = m.influence(i);
+            let k = (0..4).max_by(|a, b| w[*a].total_cmp(&w[*b])).unwrap_or(0);
+            let b = m.bone_nodes().get(bones[k] as usize).map_or(usize::MAX, |x| of_node[x.0]);
+            let p = Vec3::from(v.pos);
+            if trunk.contains(&b) {
+                if p.y >= 0.0 && p.y < top {
+                    let s = (p.y / slice_h) as usize;
+                    xs[s].push(p.x.abs());
+                    zs[s].push(p.z);
+                }
+            } else if b == ix.lower[0] {
+                let (a, c) = (rest[ix.lower[0]], rest[ix.hand[0]]);
+                let d = (c - a).normalize_or(Vec3::Y);
+                let t = (p - a).dot(d) / (c - a).length().max(1e-4);
+                let r = (p - a - d * (p - a).dot(d)).length();
+                if (-0.1..0.35).contains(&t) {
+                    radii[0].push(r);
+                } else if t > 0.6 {
+                    radii[1].push(r);
+                }
+            } else if b == ix.foot[0] || b == ix.ball[0] {
+                if p.y < rest[ix.foot[0]].y {
+                    heel = heel.max(rest[ix.foot[0]].z - p.z);
+                }
+                toe = toe.max(p.z - rest[ix.ball[0]].z);
+            }
+        }
+        let part = |v: &mut Vec<f32>, q: f32| {
+            v.sort_by(f32::total_cmp);
+            if v.is_empty() { 0.0 } else { v[((v.len() - 1) as f32 * q) as usize] }
+        };
+        let k = leg / l.head.leg;
+        let mut slices = [Slice { half_x: 0.14 * k, z0: -0.1 * k, z1: 0.1 * k }; SLICES];
+        for s in 0..SLICES {
+            if xs[s].len() > 8 {
+                slices[s] = Slice { half_x: part(&mut xs[s], 0.97), z0: part(&mut zs[s], 0.03), z1: part(&mut zs[s], 0.97) };
+            } else if s > 0 {
+                slices[s] = slices[s - 1];
+            }
+        }
+        let arm_r = [part(&mut radii[0], 0.7).clamp(0.03 * k, 0.09 * k), part(&mut radii[1], 0.7).clamp(0.022 * k, 0.07 * k)];
+        let sole = (rest[ix.ball[0]].z - rest[ix.foot[0]].z).max(0.04 * k);
+        let root = m.parent(nodes[ix.pelvis]).map_or(Vec3::ZERO, |q| world[q].t);
+        Some(Person { nodes, rest, root, align, leg, k, slices, slice_h, arm_r, heel: heel.clamp(0.15 * sole, 0.7 * sole), toe: toe.clamp(0.3 * sole, 1.1 * sole), style: Style::of(profile) })
+    }
+
+    fn duration(&self, s: &Spec) -> f32 {
+        let l = lib();
+        let c = source(s);
+        let n = match (s.extra, s.trim) {
+            (Extra::Turn(_), _) => return 0.9 * self.k.sqrt() * self.style.period(),
+            (Extra::Look | Extra::Shift, _) => (c.frames - 1) * 2,
+            (_, Some((a, b))) => b - a,
+            _ => c.frames - 1,
+        };
+        let person = if s.legs == Legs::Gait { self.k.sqrt() * self.style.period() } else { 1.0 };
+        n as f32 / l.head.fps * s.period * person
+    }
+
+    /// Metres a cycle covers (0: on the spot).
+    fn distance(&self, s: &Spec) -> f32 {
+        if s.legs != Legs::Gait {
+            return 0.0;
+        }
+        let t = source(s).travel;
+        (t[0] * t[0] + t[2] * t[2]).sqrt() * self.leg * s.stride * self.style.stride()
+    }
+
+    /// Where the lowest part of a sole is, and the offsets of its corners from the ankle, for a foot and ball turn.
+    fn sole(&self, side: usize, foot: Quat, ball: Quat) -> [Vec3; 3] {
+        let ix = &lib().ix;
+        let (a, b) = (self.rest[ix.foot[side]], self.rest[ix.ball[side]]);
+        let heel = foot * Vec3::new(0.0, -a.y, -self.heel);
+        let mid = foot * Vec3::new(b.x - a.x, -a.y, b.z - a.z);
+        let tip = foot * (b - a) + ball * Vec3::new(0.0, -b.y, self.toe);
+        [heel, mid, tip]
+    }
+}
+
+// ------------------------------------------------------------------ fitting a clip
+
+/// A baked clip: evenly spaced keys, 8 bytes a rotation; bones that hold still have one key.
+pub struct Dense {
+    frames: usize,
+    /// (node, first key, 1 when it has a key per frame)
+    tracks: Vec<(u32, u32, u32)>,
+    keys: Vec<[i16; 4]>,
+    pelvis: (usize, Vec<Vec3>),
+}
+
+fn i16q(q: [i16; 4]) -> Quat {
+    Quat::from_xyzw(q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32)
+}
+
+impl Dense {
+    /// Put the pose at a fraction 0..1 of the clip over `out`.
+    pub fn sample(&self, at: f32, out: &mut [Trs]) {
+        let x = at.clamp(0.0, 1.0) * (self.frames - 1) as f32;
+        let i = (x as usize).min(self.frames.saturating_sub(2));
+        let w = x - i as f32;
+        for &(node, first, step) in &self.tracks {
+            let Some(n) = out.get_mut(node as usize) else { continue };
+            let a = i16q(self.keys[(first + i as u32 * step) as usize]);
+            n.r = if step == 0 {
+                a.normalize()
+            } else {
+                // (neighbouring keys are on the same side and close together: a straight blend is exact enough)
+                (a * (1.0 - w) + i16q(self.keys[(first + i as u32 + 1) as usize]) * w).normalize()
+            };
+        }
+        if let Some(n) = out.get_mut(self.pelvis.0) {
+            n.t = self.pelvis.1[i].lerp(self.pelvis.1[(i + 1).min(self.frames - 1)], w);
+        }
+    }
+    pub fn bytes(&self) -> usize {
+        self.keys.len() * 8 + self.pelvis.1.len() * 12 + self.tracks.len() * 12
+    }
+}
+
+/// A clip of a person that is worked out the first time it is needed.
+pub struct Lazy {
+    person: Arc<Person>,
+    spec: usize,
+    cell: OnceLock<Dense>,
+}
+
+impl Lazy {
+    pub fn get(&self) -> &Dense {
+        self.cell.get_or_init(|| pack(&self.person, &bake(&self.person, &SPECS[self.spec])))
+    }
+    /// The node whose translation the clip moves (without working the clip out).
+    pub fn mover(&self) -> usize {
+        self.person.nodes[lib().ix.pelvis]
+    }
+    /// Bytes it takes now.
+    pub fn bytes(&self) -> usize {
+        self.cell.get().map_or(0, Dense::bytes)
+    }
+}
+
+impl std::fmt::Debug for Lazy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Lazy({}, {} bytes)", SPECS[self.spec].name, self.bytes())
+    }
+}
+
+/// Give a generated person's model the whole library (each clip is baked when it first plays). Clips the file
+/// has of its own under other names stay. Returns false for a skeleton the library does not fit.
+pub fn attach(m: &mut Model, profile: &Value) -> bool {
+    let Some(p) = Person::of(m, profile).map(Arc::new) else { return false };
+    m.clips.retain(|c| !SPECS.iter().any(|s| s.name == c.name));
+    for (i, s) in SPECS.iter().enumerate() {
+        let (d, go) = (p.duration(s), p.distance(s));
+        m.clips.push(crate::anim::Clip::lazy(s.name, d, go / d, Arc::new(Lazy { person: p.clone(), spec: i, cell: OnceLock::new() })));
+    }
+    true
+}
+
+/// Write a copy of a generated character's file with the `CORE` clips baked in, for other programs. (The engine itself
+/// goes on using the library: `attach` puts its clips in place of the ones of the same name.)
+pub fn export(from: &str, to: &str) -> Result<(), String> {
+    use rayon::prelude::*;
+    let m = crate::anim::load(from).map_err(|e| e.to_string())?;
+    let baked: Vec<crate::retarget::Baked> = CORE
+        .par_iter()
+        .filter_map(|name| {
+            let i = m.clips.iter().position(|c| c.name == *name)?;
+            let lazy = m.clips[i].lazy.as_ref()?;
+            let d = lazy.get();
+            let times = (0..d.frames).map(|f| m.clips[i].duration * f as f32 / (d.frames - 1).max(1) as f32).collect();
+            let key = |k: usize| i16q(d.keys[k]).normalize();
+            // (a bone that holds still still needs its key in every frame of a baked clip)
+            let rotations = d.tracks.iter().map(|&(n, first, step)| (n as usize, (0..d.frames as u32).map(|f| key((first + f * step) as usize)).collect())).collect();
+            Some(crate::retarget::Baked { name: name.to_string(), times, rotations, translations: vec![d.pelvis.clone()] })
+        })
+        .collect();
+    if baked.is_empty() {
+        return std::fs::copy(from, to).map(|_| ()).map_err(|e| format!("cannot write {to}: {e}"));
+    }
+    crate::retarget::write_with_clips(from, std::path::Path::new(to), &baked)
+}
+
+/// Fitted frames before packing: model-space turns per library bone, and the pelvis' place.
+struct Frames {
+    n: usize,
+    /// `[frame * bones + bone]`
+    world: Vec<Quat>,
+    pelvis: Vec<Vec3>,
+}
+
+fn pack(p: &Person, fr: &Frames) -> Dense {
+    let l = lib();
+    let nb = l.head.bones.len();
+    let mut keys = vec![];
+    let mut tracks = vec![];
+    for (b, bone) in l.head.bones.iter().enumerate() {
+        let first = keys.len();
+        let mut prev = Quat::IDENTITY;
+        let mut still = true;
+        let mut q0 = Quat::IDENTITY;
+        for f in 0..fr.n {
+            let w = fr.world[f * nb + b];
+            let mut q = if bone.parent >= 0 { fr.world[f * nb + bone.parent as usize].inverse() * w } else { w }.normalize();
+            if f == 0 {
+                q0 = q;
+            } else if q.dot(prev) < 0.0 {
+                q = -q;
+            }
+            still &= q.dot(q0).abs() > 0.999_997;
+            prev = q;
+            keys.push(q.to_array().map(|x| (x * 32767.0).round() as i16));
+        }
+        if still {
+            keys.truncate(first + 1);
+        }
+        tracks.push((p.nodes[b] as u32, first as u32, !still as u32));
+    }
+    Dense { frames: fr.n, tracks, keys, pelvis: (p.nodes[l.ix.pelvis], fr.pelvis.iter().map(|x| *x - p.root).collect()) }
+}
+
+fn smooth01(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// `q` with its turn made `a` times as large.
+fn scale_turn(q: Quat, a: f32) -> Quat {
+    let q = if q.w < 0.0 { -q } else { q };
+    let (axis, ang) = q.to_axis_angle();
+    if ang < 1e-6 { Quat::IDENTITY } else { Quat::from_axis_angle(axis, ang * a) }
+}
+
+/// Mean of rotations close to one another.
+fn mean(it: impl Iterator<Item = Quat>) -> Quat {
+    let mut first = None;
+    let mut s = glam::Vec4::ZERO;
+    for q in it {
+        let f = *first.get_or_insert(q);
+        s += glam::Vec4::from(if q.dot(f) < 0.0 { -q } else { q });
+    }
+    Quat::from_vec4(s.normalize_or(glam::Vec4::W))
+}
+
+fn yaw_of(q: Quat) -> f32 {
+    2.0 * q.y.atan2(q.w)
+}
+fn wrap(a: f32) -> f32 {
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+/// How the standing clips' feet are moved from the library's stance (left foot forward, right foot back and turned
+/// out) to an ordinary one: offsets in leg lengths and turns, left and right.
+const STAND: [(Vec3, f32); 2] = [(Vec3::new(-0.085, 0.0, -0.16), 0.22), (Vec3::new(0.055, 0.0, 0.2), 0.5)];
+
+/// Fit one clip to one person.
+fn bake(p: &Person, s: &Spec) -> Frames {
+    let l = lib();
+    let ix = &l.ix;
+    let nb = l.head.bones.len();
+    let c = source(s);
+    let src = raw(c);
+    let st = &p.style;
+    let lib_rest = |b: usize| Vec3::from(l.head.bones[b].rest);
+    let gait = s.legs == Legs::Gait;
+    let stand = s.legs == Legs::Stand;
+
+    // ---- which recorded frame each frame shows
+    let cycle = c.frames - 1;
+    let (n, pick): (usize, Box<dyn Fn(usize) -> usize>) = if gait {
+        // every gait starts at the same moment (the left foot's stance is centred on a quarter of the cycle), so blended
+        // gaits keep step whatever they were recorded from
+        let mid = c.contacts[0].iter().map(|x| (x[1] - x[0], (x[0] + x[1]) / 2)).max().map_or(cycle / 4, |x| x.1);
+        let q = cycle / 4;
+        if s.reverse { (c.frames, Box::new(move |f| (4 * cycle + q + mid - f - cycle * 2) % cycle)) } else { (c.frames, Box::new(move |f| (f + mid + cycle - q) % cycle)) }
+    } else if let Some((a, _)) = s.trim {
+        (s.trim.unwrap().1 - a + 1, Box::new(move |f| f + a))
+    } else {
+        match s.extra {
+            Extra::Turn(_) => (28, Box::new(move |f| f * 2 % cycle)),
+            Extra::Look | Extra::Shift => (cycle * 2 + 1, Box::new(move |f| f % cycle)),
+            Extra::None => (c.frames, Box::new(|f| f)),
+        }
+    };
+    let on_ground = |foot: usize, f: usize| -> bool {
+        let g = pick(f);
+        c.contacts[foot].iter().any(|x| (x[0]..=x[1]).contains(&g) || (c.looping && (x[0]..=x[1]).contains(&(g + cycle))))
+    };
+
+    // ---- the recording's model-space turns
+    let mut w = vec![Quat::IDENTITY; n * nb];
+    let mut pel: Vec<Vec3> = Vec::with_capacity(n);
+    let calm = (s.calm > 0.0).then(|| raw(l.head.clips.iter().find(|c| c.name == "idle").unwrap()));
+    for f in 0..n {
+        let g = pick(f).min(src.frames - 1);
+        let mut off = src.pelvis[g];
+        for (b, bone) in l.head.bones.iter().enumerate() {
+            let mut q = src.rot[g * nb + b];
+            if let Some(i) = &calm {
+                q = q.slerp(i.rot[b], s.calm);
+            }
+            w[f * nb + b] = if bone.parent >= 0 { (w[f * nb + bone.parent as usize] * q).normalize() } else { q };
+        }
+        if let Some(i) = &calm {
+            off = off.lerp(i.pelvis[0], s.calm);
+        }
+        pel.push(off);
+    }
+    // where the recording's feet are (its own proportions), for the paths the feet follow
+    let mut foot_path = [vec![Vec3::ZERO; n], vec![Vec3::ZERO; n]];
+    let mut foot_low = [vec![0.0f32; n], vec![0.0f32; n]];
+    for f in 0..n {
+        let at = &w[f * nb..(f + 1) * nb];
+        let o = lib_rest(ix.pelvis) + pel[f] * l.head.leg;
+        for side in 0..2 {
+            let hip = o + at[ix.pelvis] * (lib_rest(ix.thigh[side]) - lib_rest(ix.pelvis));
+            let knee = hip + at[ix.thigh[side]] * (lib_rest(ix.calf[side]) - lib_rest(ix.thigh[side]));
+            let ankle = knee + at[ix.calf[side]] * (lib_rest(ix.foot[side]) - lib_rest(ix.calf[side]));
+            let (a, b) = (lib_rest(ix.foot[side]), lib_rest(ix.ball[side]));
+            let ball = ankle + at[ix.foot[side]] * (b - a);
+            let low = [
+                ankle + at[ix.foot[side]] * Vec3::new(0.0, -a.y, -0.05),
+                ball + at[ix.foot[side]] * Vec3::new(0.0, -b.y, 0.0),
+                ball + at[ix.ball[side]] * Vec3::new(0.0, -b.y, 0.08),
+            ]
+            .iter()
+            .fold(f32::MAX, |m, q| m.min(q.y));
+            foot_path[side][f] = ankle;
+            foot_low[side][f] = low;
+        }
+    }
+
+    // ---- the way this person does it
+    // arms swing more or less about their middle, and hang a little closer than the library's
+    let relaxed = matches!(s.legs, Legs::Gait | Legs::Stand) && !matches!(s.name, "zombie_walk" | "push" | "walk_carry");
+    let swing = s.arms * if relaxed { st.arms() } else { 1.0 };
+    if gait && (swing - 1.0).abs() > 0.01 {
+        for side in 0..2 {
+            for (part, b, par) in [(0, ix.upper[side], ix.spine[2]), (1, ix.lower[side], ix.upper[side])] {
+                let local: Vec<Quat> = (0..n).map(|f| w[f * nb + par].inverse() * w[f * nb + b]).collect();
+                let m = mean(local[..n - 1].iter().copied());
+                for f in 0..n {
+                    let new = m * scale_turn(m.inverse() * local[f], swing);
+                    let turn = w[f * nb + par] * new * w[f * nb + b].inverse();
+                    turn_all(&mut w[f * nb..(f + 1) * nb], &ix.arm[side][part], turn);
+                }
             }
         }
     }
-    let tw = g.twist * (TAU * ph).sin();
-    rot[id("pelvis")] = Quat::from_rotation_y(tw) * Quat::from_rotation_z(0.03 * (TAU * ph).cos());
-    rot[id("spine_01")] = Quat::from_rotation_x(g.lean * 0.4);
-    rot[id("spine_02")] = Quat::from_rotation_y(-tw * 0.8) * Quat::from_rotation_x(g.lean * 0.3);
-    rot[id("spine_03")] = Quat::from_rotation_y(-tw * 0.8) * Quat::from_rotation_x(g.lean * 0.3 + 0.01 * (TAU * ph * 2.0).sin());
-    rot[id("neck_01")] = Quat::from_rotation_x(-g.lean * 0.5 - posture * 0.05);
-    rot[id("head")] = Quat::from_rotation_y(tw * 0.3) * Quat::from_rotation_x(-g.lean * 0.4);
-    let bob = -g.bob * (2.0 * TAU * (ph - 0.22)).cos();
-    let rest = b.bones[id("pelvis")].pos;
-    let pelvis = rest + Vec3::new(0.012 * (TAU * ph).sin(), bob - g.bob - g.knee_stance * 0.02, 0.0);
-    Pose { rot, pelvis }
-}
-
-fn idle_pose(b: &Body, t: f32, arm_down: f32, posture: f32) -> Pose {
-    let n = b.bones.len();
-    let mut rot = vec![Quat::IDENTITY; n];
-    let id = |s: &str| b.bone(s);
-    let breath = (TAU * t / 4.0).sin();
-    let sway = (TAU * t / 8.0).sin();
-    for (side, sfx) in [(1.0f32, "l"), (-1.0, "r")] {
-        rot[id(&format!("upperarm_{sfx}"))] = Quat::from_rotation_z(-side * (arm_down - 0.03 * breath)) * Quat::from_rotation_x(-0.06);
-        rot[id(&format!("lowerarm_{sfx}"))] = Quat::from_rotation_x(-0.22);
-        rot[id(&format!("clavicle_{sfx}"))] = Quat::from_rotation_z(side * 0.01 * breath);
-        // weight on one leg then the other
-        let w = sway * side;
-        rot[id(&format!("thigh_{sfx}"))] = Quat::from_rotation_z(-0.03 * sway) * Quat::from_rotation_x(-0.02 + 0.03 * w.max(0.0));
-        rot[id(&format!("calf_{sfx}"))] = Quat::from_rotation_x(0.06 * w.max(0.0));
-        rot[id(&format!("foot_{sfx}"))] = Quat::from_rotation_x(-0.04 * w.max(0.0)) * Quat::from_rotation_z(0.03 * sway);
+    // idle hands: the library's hang like a wrestler's, elbows out and half clenched
+    let idles = stand && s.src == "idle" || matches!(s.src, "idle_no" | "yes");
+    let (inward, hang, loose) = if idles { (0.55, 0.5, 0.5) } else if relaxed && gait { (0.5, 0.0, 0.45) } else { (0.0, 0.0, 0.0) };
+    if inward > 0.0 {
+        for f in 0..n {
+            let at = &mut w[f * nb..(f + 1) * nb];
+            for side in 0..2 {
+                let sg = if side == 0 { 1.0 } else { -1.0 };
+                for (part, a, b, out_x, fwd) in [(0, ix.upper[side], ix.lower[side], 0.13, 0.02), (1, ix.lower[side], ix.hand[side], 0.05, 0.2)] {
+                    let rest = (lib_rest(b) - lib_rest(a)).normalize();
+                    let v = at[a] * rest;
+                    if v.y > -0.2 {
+                        continue;
+                    }
+                    let goal = Vec3::new(v.x + (out_x * sg - v.x) * inward, v.y, v.z + (fwd - v.z) * hang).normalize();
+                    turn_all(at, &ix.arm[side][part], ik::arc(v, goal));
+                }
+                let hand = at[ix.hand[side]];
+                let local: Vec<Quat> = ix.arm[side][2].iter().map(|&b| at[l.head.bones[b].parent as usize].inverse() * at[b]).collect();
+                for (&b, q) in ix.arm[side][2].iter().zip(local) {
+                    if b != ix.hand[side] {
+                        at[b] = (at[l.head.bones[b].parent as usize] * q.slerp(Quat::IDENTITY, loose)).normalize();
+                    }
+                }
+                at[ix.hand[side]] = hand;
+            }
+        }
     }
-    rot[id("spine_02")] = Quat::from_rotation_x(-0.012 * breath) * Quat::from_rotation_z(0.015 * sway);
-    rot[id("spine_03")] = Quat::from_rotation_x(-0.015 * breath);
-    rot[id("neck_01")] = Quat::from_rotation_x(0.01 * breath - posture * 0.04);
-    rot[id("head")] = Quat::from_rotation_y(0.06 * (TAU * t / 8.0 + 1.0).sin()) * Quat::from_rotation_x(0.02 * (TAU * t / 4.0 + 0.5).sin());
-    let rest = b.bones[id("pelvis")].pos;
-    Pose { rot, pelvis: rest + Vec3::new(0.018 * sway * b.marks.height / 1.75, -0.004 - 0.003 * sway.abs(), 0.0) }
+    // the pelvis: more or less sway, turned into the direction of travel; the chest stays where it was and the lower
+    // spine takes up the difference
+    let sway = if gait { st.sway() * if s.dir != 0.0 { 0.8 } else { 1.0 } } else { 1.0 };
+    let pel_mean = mean((0..n).map(|f| w[f * nb + ix.pelvis]));
+    let chest_yaw = yaw_of(mean((0..n).map(|f| w[f * nb + ix.spine[2]])));
+    let pel_yaw = yaw_of(pel_mean);
+    let hips = -s.hips.to_radians();
+    let dx_mean = pel.iter().map(|x| x.x).sum::<f32>() / n as f32;
+    let y_mean = pel.iter().map(|x| x.y).sum::<f32>() / n as f32;
+    let rest_y = p.rest[ix.pelvis].y;
+    let stoop = st.stoop * if matches!(s.legs, Legs::Gait | Legs::Stand) { 1.0 } else { 0.5 };
+    for f in 0..n {
+        let u = f as f32 / (n - 1) as f32;
+        let at = &mut w[f * nb..(f + 1) * nb];
+        let old = at[ix.pelvis];
+        let mut new = if sway != 1.0 { pel_mean * scale_turn(pel_mean.inverse() * old, sway) } else { old };
+        let mut twist_all = 0.0;
+        if stand {
+            // (the library stands side on, like a boxer: face front)
+            new = Quat::from_rotation_y(-pel_yaw * 0.8) * new;
+            twist_all = -chest_yaw * 0.8;
+        }
+        new = Quat::from_rotation_y(hips) * new;
+        let mut lean = 0.0;
+        match s.extra {
+            Extra::Look => {
+                // left, a while, right, a while, back
+                let k = |a: f32, b: f32| smooth01((u - a) / 0.09) * (1.0 - smooth01((u - b) / 0.09));
+                let look = 0.75 * k(0.08, 0.36) - 0.65 * k(0.48, 0.8);
+                for (b, share) in [(ix.spine[1], 0.1), (ix.spine[2], 0.25), (ix.neck, 0.6), (ix.head, 1.0)] {
+                    at[b] = Quat::from_rotation_y(look * share) * at[b];
+                }
+            }
+            Extra::Shift => {
+                let k = smooth01(u / 0.15) - 2.0 * smooth01((u - 0.45) / 0.15) + smooth01((u - 0.85) / 0.15);
+                lean = k;
+                new = Quat::from_rotation_z(-0.07 * k) * Quat::from_rotation_y(0.08 * k) * new;
+                pel[f].x += 0.045 * k;
+            }
+            _ => {}
+        }
+        // (over a whole standing clip the body turns to the front with everything on it)
+        if twist_all != 0.0 {
+            let t = Quat::from_rotation_y(twist_all);
+            let legs = [ix.thigh, ix.calf, ix.foot, ix.ball].concat();
+            // the head already looked ahead: it keeps its own direction
+            let head = Quat::from_rotation_y(-twist_all);
+            for b in 0..nb {
+                if b != ix.pelvis && !legs.contains(&b) {
+                    at[b] = t * at[b];
+                }
+            }
+            at[ix.head] = head * at[ix.head];
+            at[ix.neck] = Quat::from_rotation_y(-twist_all * 0.5) * at[ix.neck];
+        }
+        let d = (new * old.inverse()).normalize();
+        let up_d = if stand { (new * (Quat::from_rotation_y(twist_all) * old).inverse()).normalize() } else { d };
+        at[ix.pelvis] = new.normalize();
+        at[ix.spine[0]] = (scale_turn(up_d, 0.67) * at[ix.spine[0]]).normalize();
+        at[ix.spine[1]] = (scale_turn(up_d, 0.33) * at[ix.spine[1]]).normalize();
+        let leg_turn = if gait { Quat::from_rotation_y(hips) } else { d };
+        for side in 0..2 {
+            for b in [ix.thigh[side], ix.calf[side]] {
+                at[b] = (leg_turn * at[b]).normalize();
+            }
+            if gait {
+                for b in [ix.foot[side], ix.ball[side]] {
+                    at[b] = (leg_turn * at[b]).normalize();
+                }
+            }
+        }
+        // a stoop: bent forward at the spine, the head lifted again, the arms hanging down from it
+        if stoop > 0.01 {
+            let a = 0.24 * stoop;
+            let bend = |x: f32| Quat::from_rotation_x(x);
+            at[ix.spine[0]] = bend(a * 0.3) * at[ix.spine[0]];
+            at[ix.spine[1]] = bend(a * 0.65) * at[ix.spine[1]];
+            at[ix.spine[2]] = bend(a) * at[ix.spine[2]];
+            at[ix.neck] = bend(a * 0.9) * at[ix.neck];
+            at[ix.head] = bend(a * 0.15) * at[ix.head];
+            for side in 0..2 {
+                at[ix.clavicle[side]] = bend(a) * at[ix.clavicle[side]];
+                turn_all(at, &ix.arm[side][0], bend(a * 0.25));
+            }
+        }
+        let q = &mut pel[f];
+        if gait {
+            q.x = dx_mean + (q.x - dx_mean) * sway;
+            q.y = (if s.bob < 0.99 { y_mean + (1.0 - s.bob) * 0.03 } else { y_mean }) + (q.y - y_mean) * s.bob;
+            if hips != 0.0 {
+                *q = Quat::from_rotation_y(hips) * *q;
+            }
+        }
+        q.y -= 0.02 * st.elder * if matches!(s.legs, Legs::Gait | Legs::Stand) { 1.0 } else { 0.0 };
+        q.y -= 0.004 * lean.abs();
+    }
+
+    // ---- on to this body: turns with the rest directions lined up, and the pelvis' place
+    let mut out: Vec<Quat> = (0..n * nb).map(|i| (w[i] * p.align[i % nb]).normalize()).collect();
+    let mut place: Vec<Vec3> = pel.iter().map(|o| p.rest[ix.pelvis] + *o * p.leg).collect();
+    if s.legs == Legs::Water {
+        // the clip's origin is the surface; a floating body's feet are 1.45 m below it (player.rs, `swim_depth`)
+        for (f, q) in place.iter_mut().enumerate() {
+            q.y = 1.45 + (lib_rest(ix.pelvis).y + pel[f].y * l.head.leg) * p.k;
+        }
+    }
+    // a seat is as high for a short person as for a tall one
+    let mut seat = vec![0.0f32; n];
+    if s.legs == Legs::Seat {
+        for f in 0..n {
+            let sit = smooth01((-pel[f].y - 0.1) / 0.3);
+            let abs = lib_rest(ix.pelvis).y + pel[f].y * l.head.leg;
+            let want = abs + (p.k - 1.0) * 0.09;
+            let y = place[f].y + (want - place[f].y) * sit;
+            seat[f] = y - place[f].y;
+            place[f].y = y;
+        }
+    }
+    if s.legs == Legs::Free {
+        // lying down on a bigger body
+        let sl = p.slices[((rest_y / p.slice_h) as usize).min(SLICES - 1)];
+        let more = ((sl.z1 - sl.z0) * 0.5 - 0.11 * p.k).max(0.0);
+        for q in place.iter_mut() {
+            q.y += more * smooth01(1.0 - (q.y / rest_y - 0.1) / 0.5);
+        }
+    }
+
+    // ---- the feet
+    let along = Quat::from_rotation_y(-(if s.reverse { wrap(s.dir.to_radians() - PI) } else { s.dir.to_radians() }));
+    let across = Quat::from_rotation_y(hips);
+    let stride = s.stride * if gait { st.stride() } else { 1.0 };
+    let lift = s.lift * if gait { st.lift() } else { 1.0 };
+    let hip_x = |side: usize| p.rest[ix.thigh[side]].x;
+    let mut ankles = [vec![Vec3::ZERO; n], vec![Vec3::ZERO; n]];
+    let dt = p.duration(s) / (n - 1) as f32;
+    let go = p.distance(s) / p.duration(s).max(1e-3);
+    // travel in model space: ahead turned by the direction
+    let travel = Quat::from_rotation_y(-s.dir.to_radians()) * Vec3::Z * go;
+    for side in 0..2 {
+        let sg = if side == 0 { 1.0 } else { -1.0 };
+        let lib_hip = lib_rest(ix.thigh[side]).x;
+        for f in 0..n {
+            let q = foot_path[side][f];
+            let mut turn = Quat::IDENTITY;
+            let flat = if gait {
+                let wide = (q.x - lib_hip) * p.k * 0.6 + hip_x(side) * st.width() * if s.dir != 0.0 { 1.25 } else { 1.0 };
+                across * Vec3::new(wide, 0.0, 0.0) + along * Vec3::new(0.0, 0.0, q.z * p.k * stride)
+            } else if stand {
+                let (o, yaw) = STAND[side];
+                turn = Quat::from_rotation_y(yaw);
+                (Vec3::new(q.x, 0.0, q.z) + o * l.head.leg) * p.k + Vec3::X * sg * (0.03 * st.heavy + (hip_x(side).abs() - lib_hip.abs() * p.k) * 0.7) - Vec3::X * sg * 0.02 * st.female * p.k
+            } else {
+                Vec3::new(q.x, 0.0, q.z) * p.k + Vec3::X * sg * (hip_x(side).abs() - lib_hip.abs() * p.k)
+            };
+            let (fb, bb) = (f * nb + ix.foot[side], f * nb + ix.ball[side]);
+            if gait && lift < 0.99 {
+                // (a foot swung less high also tips less)
+                let low = smooth01(foot_low[side][f] / 0.08);
+                let level = Quat::from_rotation_y(yaw_of(out[fb]));
+                let t = (1.0 - lift) * 0.55 * low;
+                let nf = out[fb].slerp(level, t);
+                out[bb] = (nf * out[fb].inverse() * out[bb]).normalize();
+                out[fb] = nf;
+            }
+            if turn != Quat::IDENTITY {
+                out[fb] = turn * out[fb];
+                out[bb] = turn * out[bb];
+            }
+            let mut flat = flat;
+            let mut up = foot_low[side][f];
+            if let Extra::Turn(deg) = s.extra {
+                // one foot, then the other: planted while the body turns over it, then stepping round
+                let u = (f as f32 / (n - 1) as f32 + 0.5 * side as f32).fract();
+                let total = deg.to_radians();
+                const PLANT: f32 = 0.62;
+                let a = if u < PLANT { total * (0.5 * PLANT - u) } else { total * PLANT * (smooth01((u - PLANT) / (1.0 - PLANT)) - 0.5) };
+                let r = Quat::from_rotation_y(a);
+                // (the body turns about the middle of the stance, under the pelvis)
+                let c = Vec3::new(place[f].x, 0.0, place[f].z);
+                flat = c + r * (flat - c);
+                out[fb] = r * out[fb];
+                out[bb] = r * out[bb];
+                let knee = Quat::from_rotation_y(a * 0.6);
+                for b in [ix.thigh[side], ix.calf[side]] {
+                    out[f * nb + b] = knee * out[f * nb + b];
+                }
+                up = if u < PLANT { 0.0 } else { 0.055 * (PI * (u - PLANT) / (1.0 - PLANT)).sin() };
+            }
+            if gait && !on_ground(side, f) {
+                // a swinging foot clears the ground
+                let m = n - 1;
+                let since = (1..m).find(|d| on_ground(side, (f + m - d) % m)).unwrap_or(m);
+                let until = (1..m).find(|d| on_ground(side, (f + d) % m)).unwrap_or(m);
+                up = up.max(0.036 * (PI * since as f32 / (since + until) as f32).sin().sqrt());
+            }
+            let sole = p.sole(side, out[fb], out[bb]);
+            let low = sole.iter().fold(f32::MAX, |m, q| m.min(q.y));
+            // how high the lowest part of the sole is: the recording's, with its last centimetre taken as the ground
+            let h = (up * ((up - 0.004) / 0.03).clamp(0.0, 1.0)) * p.k * lift + seat[f].max(0.0);
+            ankles[side][f] = flat + Vec3::Y * (h - low);
+        }
+        // a planted foot goes back exactly as fast as the body goes forward: what is left over is made up in the air
+        if gait && go > 0.0 {
+            let m = n - 1;
+            let mut done = vec![false; m];
+            for start in 0..m {
+                if !on_ground(side, start) || on_ground(side, (start + m - 1) % m) || done[start] {
+                    continue;
+                }
+                let mut fix = vec![Vec3::ZERO];
+                let mut f = start;
+                done[f] = true;
+                while on_ground(side, (f + 1) % m) && fix.len() < m {
+                    let g = (f + 1) % m;
+                    let a = p.sole(side, out[f * nb + ix.foot[side]], out[f * nb + ix.ball[side]]);
+                    let b = p.sole(side, out[g * nb + ix.foot[side]], out[g * nb + ix.ball[side]]);
+                    let j = (0..3).min_by(|x, y| a[*x].y.total_cmp(&a[*y].y)).unwrap_or(0);
+                    let slip = (ankles[side][g] + b[j]) - (ankles[side][f] + a[j]) + travel * dt;
+                    let last = *fix.last().unwrap();
+                    fix.push(last - Vec3::new(slip.x, 0.0, slip.z));
+                    f = g;
+                    done[f] = true;
+                }
+                let k = fix.len();
+                let mid = fix.iter().sum::<Vec3>() / k as f32;
+                for (i, x) in fix.iter().enumerate() {
+                    ankles[side][(start + i) % m] += *x - mid;
+                }
+                // (to the next time this foot comes down)
+                let mut air = 0;
+                while air < m && !on_ground(side, (start + k + air) % m) {
+                    air += 1;
+                }
+                let next_first = if (0..m).filter(|&x| on_ground(side, x) && !on_ground(side, (x + m - 1) % m)).count() == 1 { fix[0] - mid } else { Vec3::ZERO };
+                for i in 0..air {
+                    let t = smooth01((i + 1) as f32 / (air + 1) as f32);
+                    ankles[side][(start + k + i) % m] += (fix[k - 1] - mid).lerp(next_first, t);
+                }
+            }
+            ankles[side][m] = ankles[side][0];
+        }
+    }
+
+    // ---- legs reach their feet: first the body comes down where a planted leg would be too short, then two-bone IK
+    let fk_only = |side: usize, f: usize| matches!(s.legs, Legs::Water) || (s.legs == Legs::Free && foot_path[side][f].y > lib_rest(ix.foot[side]).y);
+    if matches!(s.legs, Legs::Gait | Legs::Stand | Legs::Ground) {
+        let l2 = |side: usize| (p.rest[ix.calf[side]] - p.rest[ix.thigh[side]]).length() + (p.rest[ix.foot[side]] - p.rest[ix.calf[side]]).length();
+        let room = |place: &[Vec3], side: usize, f: usize, k: f32| {
+            let hip = place[f] + out[f * nb + ix.pelvis] * (p.rest[ix.thigh[side]] - p.rest[ix.pelvis]);
+            let v = ankles[side][f] - hip;
+            let len = l2(side) * k;
+            v.y + (len * len - v.x * v.x - v.z * v.z).max(0.0).sqrt()
+        };
+        if stand {
+            // the library stands with its knees bent, ready to spring: people stand on straight legs
+            let up = (0..n).map(|f| room(&place, 0, f, 0.991).min(room(&place, 1, f, 0.991))).fold(f32::MAX, f32::min).clamp(0.0, 0.1 * p.k) * (1.0 - 0.35 * st.elder);
+            place.iter_mut().for_each(|q| q.y += up);
+        }
+        let need: Vec<f32> = (0..n)
+            .map(|f| {
+                (0..2)
+                    .filter(|&side| foot_low[side][f] < 0.03)
+                    .map(|side| room(&place, side, f, 0.997).min(0.0))
+                    .fold(0.0f32, f32::min)
+            })
+            .collect();
+        if need.iter().any(|x| *x < 0.0) {
+            // widened and smoothed over the neighbouring frames (round the loop), so the body does not twitch
+            let m = n - 1;
+            let at = |v: &[f32], f: isize| if c.looping || s.extra != Extra::None { v[f.rem_euclid(m as isize) as usize] } else { v[f.clamp(0, m as isize) as usize] };
+            let wide: Vec<f32> = (0..n as isize).map(|f| (-2..=2).map(|d| at(&need, f + d)).fold(0.0, f32::min)).collect();
+            let soft: Vec<f32> = (0..n as isize).map(|f| (-2..=2).map(|d| at(&wide, f + d)).sum::<f32>() / 5.0).collect();
+            for f in 0..n {
+                place[f].y += soft[f];
+            }
+        }
+    }
+    for f in 0..n {
+        for side in 0..2 {
+            let at = &mut out[f * nb..(f + 1) * nb];
+            let hip = place[f] + at[ix.pelvis] * (p.rest[ix.thigh[side]] - p.rest[ix.pelvis]);
+            let knee = hip + at[ix.thigh[side]] * (p.rest[ix.calf[side]] - p.rest[ix.thigh[side]]);
+            let ankle = knee + at[ix.calf[side]] * (p.rest[ix.foot[side]] - p.rest[ix.calf[side]]);
+            let goal = if fk_only(side, f) {
+                if s.legs == Legs::Water {
+                    continue;
+                }
+                let sole = p.sole(side, at[ix.foot[side]], at[ix.ball[side]]);
+                let low = sole.iter().fold(f32::MAX, |m, q| m.min(q.y)) + ankle.y;
+                if low >= 0.0 {
+                    continue;
+                }
+                ankle - Vec3::Y * low
+            } else {
+                ankles[side][f]
+            };
+            let ahead = at[ix.thigh[side]] * Vec3::Z;
+            let bend = knee - (hip + ankle) * 0.5;
+            let pole = knee + (bend.normalize_or_zero() + ahead * 0.35).normalize_or(ahead) * p.leg;
+            let (root, mid) = ik::two_bone_points(hip, knee, ankle, goal, Some(pole), 0.01 * p.leg);
+            at[ix.thigh[side]] = (root * at[ix.thigh[side]]).normalize();
+            at[ix.calf[side]] = (root * mid * at[ix.calf[side]]).normalize();
+        }
+    }
+
+    // ---- hands: at the head where the clip holds something there, and never inside the body
+    for f in 0..n {
+        let at = &mut out[f * nb..(f + 1) * nb];
+        let chain = |at: &[Quat], from: Vec3, list: &[(usize, usize)]| list.iter().fold(from, |o, &(a, b)| o + at[a] * (p.rest[b] - p.rest[a]));
+        let neck = chain(at, place[f], &[(ix.pelvis, ix.spine[0]), (ix.spine[0], ix.spine[1]), (ix.spine[1], ix.spine[2]), (ix.spine[2], ix.neck), (ix.neck, ix.head)]);
+        let chest = chain(at, place[f], &[(ix.pelvis, ix.spine[0]), (ix.spine[0], ix.spine[1]), (ix.spine[1], ix.spine[2])]);
+        let up = at[ix.spine[1]] * Vec3::Y;
+        let upright = smooth01((up.y - 0.75) / 0.15) * smooth01((place[f].y / rest_y - 0.72) / 0.1);
+        let pyaw = Quat::from_rotation_y(yaw_of(at[ix.pelvis]));
+        for side in 0..2 {
+            let sg = if side == 0 { 1.0 } else { -1.0 };
+            let shoulder = chain(at, chest, &[(ix.spine[2], ix.clavicle[side]), (ix.clavicle[side], ix.upper[side])]);
+            let [below_u, below_l, below_h] = &ix.arm[side];
+            if s.at_head {
+                // the hand stays where it was against the head, sized to this one's
+                let lw = &w[f * nb..(f + 1) * nb];
+                let lc = |from: Vec3, list: &[(usize, usize)]| list.iter().fold(from, |o, &(a, b)| o + lw[a] * (lib_rest(b) - lib_rest(a)));
+                let lchest = lc(Vec3::ZERO, &[(ix.pelvis, ix.spine[0]), (ix.spine[0], ix.spine[1]), (ix.spine[1], ix.spine[2])]);
+                let lhead = lc(lchest, &[(ix.spine[2], ix.neck), (ix.neck, ix.head)]);
+                let lhand = lc(lchest, &[(ix.spine[2], ix.clavicle[side]), (ix.clavicle[side], ix.upper[side]), (ix.upper[side], ix.lower[side]), (ix.lower[side], ix.hand[side])]);
+                let rel = lhand - lhead;
+                let near = 1.0 - smooth01((rel.length() - 0.28) / 0.2);
+                if near > 0.0 {
+                    let elbow = shoulder + at[ix.upper[side]] * (p.rest[ix.lower[side]] - p.rest[ix.upper[side]]);
+                    let hand = elbow + at[ix.lower[side]] * (p.rest[ix.hand[side]] - p.rest[ix.lower[side]]);
+                    let head_k = p.head_scale();
+                    let goal = hand.lerp(neck + rel * head_k, near);
+                    let (root, mid) = ik::two_bone_points(shoulder, elbow, hand, goal, Some(elbow + (elbow - shoulder.lerp(hand, 0.5)) * 2.0), 0.0);
+                    let keep = at[ix.hand[side]];
+                    turn_all(at, below_l, mid);
+                    turn_all(at, below_u, root);
+                    let back = keep * at[ix.hand[side]].inverse();
+                    turn_all(at, below_h, back);
+                }
+            }
+            if upright <= 0.0 {
+                continue;
+            }
+            // (the arms' own pose without the width: pushed out only as far as this body needs)
+            let push = |q: Vec3, r: f32| -> Vec3 {
+                let local = pyaw.inverse() * (q - place[f]);
+                let y = local.y + rest_y;
+                let sl = p.slice(y);
+                let rest_z = p.rest[ix.pelvis].z;
+                let (cz, bz) = ((sl.z0 + sl.z1) * 0.5 - rest_z, (sl.z1 - sl.z0) * 0.5 + r);
+                let ax = sl.half_x + r;
+                let e = ((local.x / ax).powi(2) + ((local.z - cz) / bz).powi(2)).sqrt();
+                if e >= 1.0 || y > p.rest[ix.upper[0]].y {
+                    return q;
+                }
+                // out to the side for an arm that hangs, round the front for one that reaches across
+                let hang = smooth01((local.x * sg / ax - 0.15) / 0.35);
+                let radial = Vec3::new(local.x, 0.0, local.z - cz) / e.max(0.05);
+                let sx = ax * (1.0 - ((local.z - cz) / bz).powi(2)).max(0.0).sqrt() * sg;
+                let to = Vec3::new(radial.x + (sx - radial.x) * hang, local.y, (cz + radial.z) + (local.z - cz - radial.z) * hang);
+                place[f] + pyaw * local.lerp(to, upright)
+            };
+            let upper = p.rest[ix.lower[side]] - p.rest[ix.upper[side]];
+            let fore = p.rest[ix.hand[side]] - p.rest[ix.lower[side]];
+            let elbow = shoulder + at[ix.upper[side]] * upper;
+            let e2 = push(elbow, p.arm_r[0] + 0.008);
+            if e2 != elbow {
+                turn_all(at, below_u, ik::arc(elbow - shoulder, e2 - shoulder));
+            }
+            let elbow = shoulder + at[ix.upper[side]] * upper;
+            // the hand, at the knuckles: it is what touches the thigh
+            for (reach, r) in [(1.0, p.arm_r[1] + 0.006), (1.35, 0.03 * p.k)] {
+                let hand = elbow + at[ix.lower[side]] * (fore * reach);
+                let h2 = push(hand, r);
+                if h2 != hand {
+                    turn_all(at, below_l, ik::arc(hand - elbow, h2 - elbow));
+                }
+            }
+        }
+    }
+    // a loop ends as it begins
+    if (c.looping && s.trim.is_none()) || s.extra != Extra::None {
+        let m = (n - 1) * nb;
+        out.copy_within(0..nb, m);
+        place[n - 1] = place[0];
+    }
+    Frames { n, world: out, pelvis: place }
 }
 
-/// Idle, walk and run for a body (posture 0..1 slows and stoops them).
-pub fn make(b: &Body, posture: f32, age: f32) -> Vec<Clip> {
-    // how far the arms come down from the A-pose to hang at the sides
-    let arm = (b.at("lowerarm_l") - b.at("upperarm_l")).normalize();
-    let from_vertical = arm.x.atan2(-arm.y);
-    let arm_down = from_vertical - 0.1;
-    let elder = ((age - 60.0) / 30.0).clamp(0.0, 1.0);
-    let k = 1.0 - 0.35 * elder.max(posture * 0.6);
-    let walk = Gait { period: 1.08 + 0.25 * (1.0 - k), hip: 0.36 * k, knee_swing: 1.0 * k, knee_stance: 0.18, arm: 0.28 * k, elbow: 0.22, lean: 0.03 + 0.12 * posture, bob: 0.012 * k, twist: 0.07 * k };
-    let run = Gait { period: 0.68, hip: 0.6 * k, knee_swing: 1.75 * k, knee_stance: 0.45, arm: 0.6 * k, elbow: 1.35, lean: 0.14 + 0.1 * posture, bob: 0.03, twist: 0.12 };
-    let mut out = vec![];
-    let bake = |name: &str, dur: f32, f: &dyn Fn(f32) -> Pose| -> Clip {
-        let frames = (dur * 30.0).round().max(2.0) as usize;
-        let times: Vec<f32> = (0..=frames).map(|i| dur * i as f32 / frames as f32).collect();
-        let poses: Vec<Pose> = times.iter().map(|t| f(*t)).collect();
-        let n = b.bones.len();
-        let pel = b.bone("pelvis");
-        let rotations = (0..n).filter(|&i| poses.iter().any(|p| p.rot[i] != Quat::IDENTITY)).map(|i| (i, poses.iter().map(|p| p.rot[i]).collect())).collect();
-        Clip { name: name.into(), times, rotations, translations: vec![(pel, poses.iter().map(|p| p.pelvis).collect())] }
-    };
-    out.push(bake("idle", 8.0, &|t| idle_pose(b, t, arm_down, posture)));
-    out.push(bake("walk", walk.period, &|t| gait_pose(b, &walk, t / walk.period, arm_down, posture)));
-    out.push(bake("run", run.period, &|t| gait_pose(b, &run, t / run.period, arm_down, posture)));
-    let _ = PI;
-    out
+fn turn_all(at: &mut [Quat], bones: &[usize], q: Quat) {
+    for &b in bones {
+        at[b] = (q * at[b]).normalize();
+    }
 }
+
+impl Person {
+    fn slice(&self, y: f32) -> Slice {
+        let x = (y / self.slice_h - 0.5).clamp(0.0, (SLICES - 1) as f32);
+        let i = (x as usize).min(SLICES - 2);
+        let (a, b, t) = (self.slices[i], self.slices[i + 1], x - i as f32);
+        let m = |p: f32, q: f32| p + (q - p) * t;
+        Slice { half_x: m(a.half_x, b.half_x), z0: m(a.z0, b.z0), z1: m(a.z1, b.z1) }
+    }
+    /// The head against the library's (a child's is large for its legs).
+    fn head_scale(&self) -> f32 {
+        let ix = &lib().ix;
+        let l = |b: usize| Vec3::from(lib().head.bones[b].rest);
+        // shoulders to head joint stands in for the head's own size, which the skeleton does not say
+        let ours = (self.rest[ix.head] - self.rest[ix.spine[2]]).length();
+        (ours / (l(ix.head) - l(ix.spine[2])).length()).clamp(0.6, 1.4)
+    }
+}
+
+#[cfg(test)]
+impl crate::anim::Clip {
+    fn lazy_person(&self) -> Option<Arc<Person>> {
+        self.fitted().map(|l| l.person.clone())
+    }
+    fn lazy_bytes(&self) -> usize {
+        self.fitted().map_or(0, |l| l.bytes())
+    }
+}
+
+#[cfg(test)]
+#[path = "clips_tests.rs"]
+pub mod tests;
