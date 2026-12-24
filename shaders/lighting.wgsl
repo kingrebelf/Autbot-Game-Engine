@@ -608,6 +608,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * ground_irr * down) * sd;
+    amb = mix(amb, dot(amb, vec3f(0.27, 0.62, 0.11)) * vec3f(1.02, 1.0, 0.95), 0.8 * g_indoors);
     // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
     let gi = gi_ambient(rel, n);

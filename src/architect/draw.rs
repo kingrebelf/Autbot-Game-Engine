@@ -846,18 +846,25 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
     for b in &plan.buildings {
         let Some(level) = b.pad else { continue };
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
-        let (hx, hz) = (b.obb.half.x, b.obb.half.y);
-        let (long, short, axis) = if hx > hz { (hx, hz, Vec2::X) } else { (hz, hx, Vec2::Y) };
-        let n = (long / short.max(1.0)).ceil().clamp(1.0, 12.0) as usize;
-        let half = long / n as f32;
-        // reaches the corners of its share of the footprint, and a path's width beyond the walls
-        let radius = half.hypot(short) + 0.6;
-        for i in 0..n {
-            let p = b.obb.to_world(axis * (half * (2 * i + 1) as f32 - long));
-            edits.push(StampDef { x: p.x, z: p.y, radius, height: level, kind: 0.0, falloff: (1.5 + 1.6 * depth).clamp(2.0, 7.0), body: body.into(), road_end: None });
-        }
+        edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
     edits
+}
+
+/// The discs that cover a building's footprint: a level pad (`kind` 0), or no more than cleared of plants (2).
+pub fn footprint_edits(o: &Obb, level: f32, kind: f32, falloff: f32, body: &str) -> Vec<StampDef> {
+    let (hx, hz) = (o.half.x, o.half.y);
+    let (long, short, axis) = if hx > hz { (hx, hz, Vec2::X) } else { (hz, hx, Vec2::Y) };
+    let n = (long / short.max(1.0)).ceil().clamp(1.0, 12.0) as usize;
+    let half = long / n as f32;
+    // reaches the corners of its share of the footprint, and a path's width beyond the walls
+    let radius = half.hypot(short) + 0.6;
+    (0..n)
+        .map(|i| {
+            let p = o.to_world(axis * (half * (2 * i + 1) as f32 - long));
+            StampDef { x: p.x, z: p.y, radius, height: level, kind, falloff, body: body.into(), road_end: None }
+        })
+        .collect()
 }
 
 /// Runways and aprons: an even strip each, cut and filled, with nothing growing on it. The runway runs straight from

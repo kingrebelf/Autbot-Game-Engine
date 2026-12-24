@@ -19,6 +19,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Big public buildings can be entered in towns. Interiors are now worked out on another thread and arrive a little at a time;
   walking up to a house used to stop the game for the time it took to plan it.
 - Rain and snow stop at the roof: none falls indoors, and the walls and floors of rooms are neither streaked nor wet.
+- `plan_building {build: true}` clears trees and grass from the footprint (`clear: false` leaves them).
 - The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
 
 ### Streets with people all over them

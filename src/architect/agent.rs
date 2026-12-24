@@ -951,6 +951,15 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building").to_string();
         let left = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(3000) as usize);
         let body = body_name(e);
+        if p.get("clear").and_then(|v| v.as_bool()).unwrap_or(true) {
+            // no trees or grass grow through its floor
+            let edits = super::draw::footprint_edits(&o, 0.0, 2.0, 1.0, &body);
+            if e.stamps.len() + edits.len() <= Engine::MAX_TERRAIN_EDITS {
+                out["terrain_edits"] = json!(edits.len());
+                e.stamps.extend(edits);
+                e.compile_stamps();
+            }
+        }
         // the rooms, inner walls, furniture and stairs are the interior: live only near the building
         let interior = if p.get("stream_interior").and_then(|v| v.as_bool()).unwrap_or(true) { name.clone() } else { String::new() };
         let tags = vec!["architect".into(), format!("building:{name}")];
