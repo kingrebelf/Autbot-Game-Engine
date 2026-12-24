@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Towns, cities and interiors that follow how real ones are built
+- Streets are laid out anew: surveyed grids with blocks turned to the slope, market towns grown along their old
+  roads, radial towns with rings, villages along one street, suburbs of collectors and closes with turning circles.
+  Every street meets the next at a junction, and a place is as large as its people need.
+- Houses stand level with their street on hillsides: the plot is cut or filled instead of the house standing on a tall
+  plinth behind a long stair. Houses are wider than they are deep where real ones are.
+- Yards, drives, garden walls, hedges and fences by region and wealth; parks, greens and market squares laid out as
+  they are used; car parks with their aisles.
+- Cities are compact. Districts stand against each other, sized by what they really cover, and share a looped network
+  of main roads that joins their own main streets and goes round the houses.
+- The player walks into buildings, through doorways and up stairs. Walls, floors, ramps and furniture collide with
+  their real shape (`src/solids.rs`); before, every object was a round column as wide as its longest side, so a wall
+  blocked the whole street and the inside of a house could not be entered. Anything up to 0.42 m high is stepped onto.
+- A building's front stays drawn until the player is in the doorway (it vanished 6 m away).
+- Roads in the Americas have yellow centre lines. `road_network_build` takes that, and the side of the road traffic
+  keeps to, from the settlement's region.
+- Traffic: a driver leaves the car behind room to react before changing lane.
+
 ### The engine survives bad files, bad numbers and its own mistakes
 - An internal error in one part of the engine (traffic, vehicles, scripts, population, audio and some fifteen more) or
   in one tool call no longer ends the game. It is caught, written to `autbot_faults.log`, listed in `get_state.faults`,

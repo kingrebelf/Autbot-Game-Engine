@@ -76,7 +76,9 @@ pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action>
         }
         let s2 = c.s * bl.length / lane.length.max(0.1);
         let (lead_b, fol_b) = around(sim, b, s2, i);
-        if lead_b.is_some_and(|x| x.1 < 1.0) || fol_b.is_some_and(|x| x.1 < 1.0) {
+        // room for the car behind to see it and slow down (cars far from the player think only twice a second)
+        let room = |f: usize| 1.0 + sim.cars[f].v * 0.6 + (sim.cars[f].v - c.v).max(0.0) * 0.8;
+        if lead_b.is_some_and(|x| x.1 < 1.0) || fol_b.is_some_and(|x| x.1 < room(x.0)) {
             continue;
         }
         let b_safe = if mandatory && dist_exit < 60.0 { 4.5 } else { 3.0 };
