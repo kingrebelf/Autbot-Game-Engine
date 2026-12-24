@@ -525,7 +525,7 @@ on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. In a
 windscreen crazes and the headlamps go out. Traffic cars become soft bodies only when they are in a crash, so a street
 full of them stays cheap, and one setting turns damage off for a game that does not want it.
 
-![A built-in sedan after a wall at 56 km/h, and one that ran into a parked hatchback](docs/images/vehicles/builtin_crash.jpg)
+![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
 
 `road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,

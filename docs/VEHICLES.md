@@ -329,7 +329,7 @@ stuck.
 No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van" | "bus"}` builds a car from a few
 numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 
-![A built-in sedan after a wall at 56 km/h, and one that ran into a parked hatchback](images/vehicles/builtin_crash.jpg)
+![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](images/vehicles/builtin_crash.jpg)
 
 **They are soft bodies like the mods** (`procedural/frame.rs`, about 360 nodes and 2,200 beams; the small bus has some 390):
 

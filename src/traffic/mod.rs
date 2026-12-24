@@ -744,7 +744,16 @@ impl TrafficSim {
         // cars in a lane that does not make their next turn, unable to change lane: plan again
         for i in 0..self.cars.len() {
             let c = &self.cars[i];
-            if !matches!(c.state, CarState::Driving) || c.conn.is_some() || c.plan.is_empty() {
+            if !matches!(c.state, CarState::Driving) || c.conn.is_some() {
+                continue;
+            }
+            if c.plan.is_empty() {
+                // at the end of its last road, its goal on a lane it cannot get to any more: near enough
+                let over = matches!(c.seg, Seg::Lane(l) if net.lane(l).is_some_and(|l| l.length - c.s - c.len * 0.5 < 6.0));
+                if over && c.v < 0.1 && c.wait > 12.0 {
+                    self.cars[i].finished = true;
+                    self.stats.trips_done += 1;
+                }
                 continue;
             }
             let Seg::Lane(l) = c.seg else { continue };
