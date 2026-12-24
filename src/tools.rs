@@ -392,6 +392,8 @@ pub fn find(name: &str) -> Option<&'static Tool> {
     registry().iter().find(|t| t.name == name || (!t.alias.is_empty() && t.alias == name))
 }
 
+const GEOLOGY_HELP: &str = "How a simulated planet was made (preset `simulated`): {ocean, plates, uplift, age, rain, warmth, contrast, lakes, features}, each optional. ocean = share under the sea (0.62), plates = number of tectonic plates (0 = the seed's own), uplift = how fast mountains rise (1), age = how long rivers have worn them down (1; low is young and sharp, high old and rounded), rain (1), warmth added everywhere (0), contrast between equator and poles (1), lakes (1). features = land forms asked for by hand: [{kind: range|rift|land|sea|plateau|plain|lake|rain, path: [[lat, lon], ...], width_km (40), strength (1)}]; they go into the simulation, so valleys, rivers and climate form round them. Fields change only what they name; null goes back to the preset's. Takes up to a minute (a map made before is kept).";
+
 fn unknown(name: &str) -> RpcError {
     let names = registry().iter().flat_map(|t| [t.name, t.alias]).filter(|s| !s.is_empty());
     let hint = crate::settings::suggest(name, names).map(|s| format!(" Did you mean '{s}'?")).unwrap_or_default();
@@ -893,6 +895,7 @@ fn build() -> Vec<Tool> {
             .param(arr("spawn", "[lat, lon] of the body's site frame origin, in degrees."))
             .param(any("flora", "Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges."))
             .param(any("shape", "Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges."))
+            .param(any("geology", GEOLOGY_HELP))
             .open()
             .returns("the body, as get_body"),
         Tool::new("remove_body", "universe and procgen", "Remove a planet or moon (not the home planet, and not one that others orbit).").param(string("name", "Body name.").req()).returns("{bodies}"),
@@ -906,7 +909,27 @@ fn build() -> Vec<Tool> {
             .param(any("climate", "The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. showcase_km (0.5 to 50) shrinks the climate to that scale so every chosen biome gets a fair share in flowing regions a few times that size (0 = off). home_forest: true keeps the temperate broadleaf forest round the spawn, the planet's own climate beyond (the default world's Terra). null returns to Earth-like rules."))
             .param(any("flora", "Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges."))
             .param(any("shape", "Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges."))
+            .param(any("geology", GEOLOGY_HELP))
             .returns("the body, as get_body"),
+        Tool::new("planet_report", "universe and procgen", "A simulated planet in numbers: share of land, continents, mountain ranges, the longest rivers with source and mouth, the biggest lakes, climate, each with [lat, lon]. With `map` it also draws the planet: the land, or one of the things that made it (plates, uplift, rain ...).")
+            .param(string("body", "Body to report on (default: the one the player is on)."))
+            .param(int("count", "How many continents, ranges, rivers and lakes to list (default 6).").range(1.0, 50.0))
+            .param(string("map", "Also save a picture of the whole planet.").choices(crate::planet_tools::MAPS))
+            .param(string("path", "Where to save that picture (default: screenshots/planet_<map>.png)."))
+            .param(int("width", "Its width in pixels (default 2048; the height is half of it).").range(256.0, 4096.0))
+            .returns("{body, seed, rules, land_share, highest, continents, ranges, rivers, lakes, climate, map?}"),
+        Tool::new("find_places", "universe and procgen", "Find places of a kind on a simulated planet, the best first: a harbour for a port, a confluence or a river mouth for a town, a pass for a road, a plain for a farm. Use the result's lat and lon with teleport, screenshot, scatter or a body's spawn.")
+            .param(string("kind", "What to look for.").choices(crate::planet_tools::PLACES).req())
+            .param(string("body", "Body to search (default: the one the player is on)."))
+            .param(int("count", "How many (default 5).").range(1.0, 100.0))
+            .param(num("lat", "Search round this latitude (with lon).").range(-90.0, 90.0))
+            .param(num("lon", "Search round this longitude.").range(-360.0, 360.0))
+            .param(num("within_km", "How far round lat and lon, or round the player without them (default 100 with lat and lon, else the whole planet).").range(1.0, 1.0e6))
+            .param(num("apart_km", "Least distance between two results (default 20).").range(0.0, 1.0e6))
+            .param(arr("height", "[lowest, highest] metres above the sea."))
+            .param(arr("temperature", "[lowest, highest], 0 polar to 1 equatorial (0.3 is about the edge of the taiga, 0.7 warm temperate)."))
+            .param(arr("moisture", "[lowest, highest], 0 desert to 1 rainforest."))
+            .returns("{body, kind, places: [{lat, lon, height_m, temperature, moisture, relief, river_width_m?, lake?, distance_km?}]}"),
         Tool::new("list_biomes", "universe and procgen", "The biome library: every Earth biome with its climate envelope, ground, grass and plant list. Use the names in set_terrain {biomes} or define_body {biomes}.")
             .returns("{biomes: [{name, aliases, about, placed_by, climate, ground, forest, conifer_share, vegetation: [{species, density}]}], flora: {usage, knobs, species, presets}, shape: {usage, knobs, presets}, usage}"),
         Tool::new("procgen_presets", "universe and procgen", "Terrain presets with their full recipes and biomes (good starting points for set_terrain), and the noise kinds, remaps and layer ops that recipes can use.")

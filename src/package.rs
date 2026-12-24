@@ -186,9 +186,167 @@ fn slug(name: &str) -> String {
     if s.is_empty() { "game".into() } else { s }
 }
 
-/// Files and folders that belong to one player, never to a package.
-fn skip(name: &str) -> bool {
-    matches!(name, "saves" | "screenshots" | "autbot_settings.json" | "autbot_crash.log" | ".git" | "target" | MARKER) || name.ends_with(".tmp")
+/// Files and folders that belong to one player or one machine, never to a package. `top`: directly in the game folder.
+fn skip(name: &str, top: bool) -> bool {
+    let everywhere = matches!(name, ".git" | MARKER) || name.ends_with(".tmp");
+    // (a game's own scenes/saves or models/cache stays)
+    everywhere || (top && matches!(name, "saves" | "screenshots" | "builds" | "cache" | "target" | "autbot_settings.json" | "autbot_crash.log" | "autbot_faults.log"))
+}
+
+/// `p` inside `root`, with forward slashes.
+fn relative(p: &Path, root: &Path) -> String {
+    p.strip_prefix(root).unwrap_or(p).to_string_lossy().replace('\\', "/")
+}
+
+/// Is this a path that stays inside the folder it is joined to?
+fn inside(p: &str) -> bool {
+    use std::path::Component::{CurDir, Normal};
+    !p.is_empty() && !p.contains(':') && !crate::robust::is_network_path(p) && Path::new(p).components().all(|c| matches!(c, Normal(_) | CurDir))
+}
+
+/// Files that scenes and data name by path.
+const NAMED_BY_PATH: &[&str] = &["glb", "gltf", "wav", "ogg", "png", "jpg", "jpeg", "dds", "rhai", "json"];
+/// Folders whose files are named by their stem: `"harbour_intro"` is `cinematics/harbour_intro.json`.
+const NAMED_BY_STEM: &[&str] = &["cinematics", "voices", "prefabs"];
+/// Folders and files the engine reads by itself wherever it runs.
+const ALWAYS_READ: &[&str] = &["missions", "gameplay", "rules/lifecycle.json", "rules/placement.json"];
+
+/// What a game needs from a folder: the files named, directly or by one another, and the paths that are not there.
+struct Needs<'a> {
+    from: &'a Path,
+    /// Every file that can be meant by its stem.
+    stems: std::collections::HashMap<String, Vec<String>>,
+    found: std::collections::BTreeSet<String>,
+    missing: std::collections::BTreeSet<String>,
+    queue: Vec<String>,
+}
+
+impl<'a> Needs<'a> {
+    fn new(from: &'a Path) -> Self {
+        let mut n = Needs { from, stems: Default::default(), found: Default::default(), missing: Default::default(), queue: vec![] };
+        for d in NAMED_BY_STEM {
+            for f in std::fs::read_dir(from.join(d)).into_iter().flatten().flatten().map(|f| f.path()) {
+                if f.extension().is_some_and(|x| x == "json")
+                    && let Some(s) = f.file_stem()
+                {
+                    n.stems.entry(s.to_string_lossy().into_owned()).or_default().push(relative(&f, from));
+                }
+            }
+        }
+        for a in ALWAYS_READ {
+            let p = from.join(a);
+            if p.is_file() {
+                n.add(a);
+            }
+            for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|x| x == "json")) {
+                n.add(&relative(&f, from));
+            }
+        }
+        n
+    }
+
+    fn add(&mut self, rel: &str) {
+        if self.found.insert(rel.to_string()) {
+            self.queue.push(rel.to_string());
+        }
+    }
+
+    /// A string that may name a file. Only a `whole` value is reported when there is none: words in a script may
+    /// be put together from parts, or be a file it writes.
+    fn name(&mut self, s: &str, whole: bool) {
+        if let Some(files) = self.stems.get(s).cloned() {
+            files.iter().for_each(|f| self.add(f));
+        }
+        let ext = s.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
+        if s.len() > 400 || s.contains(['\n', '"', '*', '{']) || !NAMED_BY_PATH.contains(&ext.as_str()) {
+            return;
+        }
+        let p = s.replace('\\', "/");
+        let p = p.trim_start_matches("./");
+        if inside(p) && self.from.join(p).is_file() {
+            self.add(p);
+        } else if whole && ext != "json" {
+            self.missing.insert(s.to_string());
+        }
+    }
+
+    /// Everything a script or other text puts between quotes.
+    fn text(&mut self, t: &str) {
+        for q in ['"', '`'] {
+            // (every piece between two quotes, inside or outside: a stray quote cannot shift the rest)
+            for w in t.split(q) {
+                self.name(w, false);
+            }
+        }
+    }
+
+    fn json(&mut self, v: &Value) {
+        match v {
+            Value::String(s) if s.contains('\n') || s.contains('"') => self.text(s),
+            Value::String(s) => self.name(s, true),
+            Value::Array(a) => a.iter().for_each(|v| self.json(v)),
+            Value::Object(o) => o.iter().for_each(|(k, v)| {
+                self.name(k, false);
+                // where a model came from is a note, not a file the game reads
+                if k != "source" || v.as_str().is_some_and(|s| s.contains(['\n', '('])) {
+                    self.json(v)
+                }
+            }),
+            _ => {}
+        }
+    }
+
+    fn file(&mut self, rel: &str) {
+        let path = self.from.join(rel);
+        let ext = rel.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
+        match ext.as_str() {
+            "json" => {
+                if let Some(v) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                    self.json(&v);
+                }
+            }
+            "rhai" => {
+                if let Ok(t) = std::fs::read_to_string(&path) {
+                    self.text(&t);
+                }
+            }
+            "gltf" | "glb" => {
+                let doc = std::fs::read(&path).ok().and_then(|b| if ext == "glb" { crate::assets::geom::read_glb_container(&b).ok().map(|g| g.0) } else { serde_json::from_slice(&b).ok() });
+                let dir = rel.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
+                for u in doc.iter().flat_map(crate::assets::geom::external_uris) {
+                    let f = format!("{dir}{}", crate::assets::geom::percent_decode(&u));
+                    if inside(&f) && self.from.join(&f).is_file() {
+                        self.add(&f);
+                    } else {
+                        self.missing.insert(f);
+                    }
+                }
+                // the import's record: licence, simpler models and collision shapes
+                let side = format!("{}.asset.json", rel.trim_end_matches(&format!(".{ext}")));
+                if self.from.join(&side).is_file() {
+                    self.add(&side);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish(mut self) -> (Vec<String>, Vec<String>) {
+        while let Some(f) = self.queue.pop() {
+            self.file(&f);
+        }
+        (self.found.into_iter().collect(), self.missing.into_iter().collect())
+    }
+}
+
+/// Files the game's scenes and data name that are not in its folder.
+pub fn missing_files(dir: &Path, m: &Manifest) -> Vec<String> {
+    let mut n = Needs::new(dir);
+    n.add(&m.start_scene);
+    for f in std::fs::read_dir(dir.join("scenes")).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.extension().is_some_and(|x| x == "json")) {
+        n.add(&relative(&f, dir));
+    }
+    n.finish().1
 }
 
 fn copy_dir(from: &Path, to: &Path, files: &mut Vec<String>, root: &Path) -> Result<(), String> {
@@ -196,7 +354,7 @@ fn copy_dir(from: &Path, to: &Path, files: &mut Vec<String>, root: &Path) -> Res
     for entry in std::fs::read_dir(from).map_err(|e| format!("cannot read {}: {e}", from.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if skip(&name) {
+        if skip(&name, to == root) {
             continue;
         }
         let ft = entry.file_type().map_err(|e| e.to_string())?;
@@ -205,7 +363,7 @@ fn copy_dir(from: &Path, to: &Path, files: &mut Vec<String>, root: &Path) -> Res
             copy_dir(&src, &dst, files, root)?;
         } else if ft.is_file() {
             std::fs::copy(&src, &dst).map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
-            files.push(dst.strip_prefix(root).unwrap_or(&dst).display().to_string());
+            files.push(relative(&dst, root));
         }
         // links are left out on purpose: a package must not reach outside itself
     }
@@ -261,27 +419,33 @@ pub fn package(game: &Path, out: &Path, exe: Option<&Path>, target: Option<&str>
     if exe.is_none() && target != std::env::consts::OS {
         return Err(format!("packaging for {target} needs that system's engine executable: pass --exe (from a release package)"));
     }
+    // what the last package put here: whatever the game no longer has goes, the player's own files stay
+    let old: Vec<String> = std::fs::read_to_string(out.join(MARKER)).unwrap_or_default().lines().filter_map(|l| l.strip_prefix("file ")).filter(|f| inside(f)).map(String::from).collect();
     let mut files = vec![];
     copy_dir(game, out, &mut files, out)?;
     let name = slug(&m.name);
-    let exe_name = if target == "windows" { format!("{name}.exe") } else { name.clone() };
+    let mut exe_name = if target == "windows" { format!("{name}.exe") } else { name.clone() };
+    // a game called "Scenes" must not take the name of its scenes folder
+    if game.join(&exe_name).exists() {
+        exe_name = if target == "windows" { format!("{name}-game.exe") } else { format!("{name}-game") };
+    }
     let exe_dst = out.join(&exe_name);
     std::fs::copy(&exe_src, &exe_dst).map_err(|e| format!("cannot copy the engine: {e}"))?;
     make_executable(&exe_dst);
     files.push(exe_name.clone());
     // launchers: the executable runs the game by itself; these just make it obvious and keep logs
-    let title = m.title();
+    let title = crate::robust::file_name_of(m.title());
     let mut launchers = vec![];
     match target {
         "windows" => {
             let bat = format!("@echo off\r\ncd /d \"%~dp0\"\r\nstart \"\" \"{exe_name}\" %*\r\n");
-            let p = format!("Play {}.bat", title.replace(['"', '%', '&', '|', '<', '>', '^'], ""));
+            let p = format!("Play {title}.bat");
             std::fs::write(out.join(&p), bat).map_err(|e| e.to_string())?;
             launchers.push(p);
         }
         _ => {
             let sh = format!("#!/bin/sh\ncd \"$(dirname \"$0\")\" && exec \"./{exe_name}\" \"$@\"\n");
-            for p in ["play.sh".to_string(), if target == "macos" { format!("Play {}.command", title.replace(['"', '/', '\\', '$', '`'], "")) } else { String::new() }] {
+            for p in ["play.sh".to_string(), if target == "macos" { format!("Play {title}.command") } else { String::new() }] {
                 if p.is_empty() {
                     continue;
                 }
@@ -305,9 +469,24 @@ pub fn package(game: &Path, out: &Path, exe: Option<&Path>, target: Option<&str>
     std::fs::write(out.join("README.txt"), readme).map_err(|e| e.to_string())?;
     files.push("AUTBOT_LICENSE.txt".into());
     files.push("README.txt".into());
-    std::fs::write(out.join(MARKER), format!("{}\n{}\n", m.name, crate::engine::VERSION)).map_err(|e| e.to_string())?;
+    let now: std::collections::HashSet<&str> = files.iter().map(|f| f.as_str()).collect();
+    let mut removed = 0;
+    for f in old.iter().filter(|f| !now.contains(f.as_str())) {
+        if std::fs::remove_file(out.join(f)).is_ok() {
+            removed += 1;
+            // and the folders that leaves empty (remove_dir refuses the others)
+            for d in Path::new(f).ancestors().skip(1).filter(|d| !d.as_os_str().is_empty()) {
+                if std::fs::remove_dir(out.join(d)).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let list: String = files.iter().map(|f| format!("file {f}\n")).collect();
+    std::fs::write(out.join(MARKER), format!("{}\n{}\n{list}", m.name.replace(['\r', '\n'], " "), crate::engine::VERSION)).map_err(|e| e.to_string())?;
+    let missing = missing_files(game, &m);
     let bytes: u64 = files.iter().filter_map(|f| std::fs::metadata(out.join(f)).ok()).map(|m| m.len()).sum();
-    Ok(json!({"game": m.name, "version": m.version, "target": target, "out": out.display().to_string(), "executable": exe_name, "launchers": launchers, "files": files.len(), "bytes": bytes}))
+    Ok(json!({"game": m.name, "version": m.version, "target": target, "out": out.display().to_string(), "executable": exe_name, "launchers": launchers, "files": files.len(), "bytes": bytes, "removed": removed, "missing_files": missing}))
 }
 
 /// Make a game folder from what is in the engine now: game.json plus the current scene as the start scene.
@@ -321,8 +500,27 @@ pub fn create_game(e: &mut crate::engine::Engine, dir: &Path, name: &str, overwr
     let scene_path = dir.join(&m.start_scene);
     e.save_scene_file(&scene_path.display().to_string())?;
     let text = serde_json::to_string_pretty(&m).map_err(|err| err.to_string())?;
-    std::fs::write(&manifest_path, text).map_err(|err| format!("cannot write {}: {err}", manifest_path.display()))?;
-    Ok(json!({"game": dir.display().to_string(), "manifest": manifest_path.display().to_string(), "start_scene": scene_path.display().to_string(), "actions": m.actions.len()}))
+    crate::robust::write_atomic(&manifest_path, text)?;
+    // the models, sounds, scripts and data the world uses come along, at the same paths
+    let here = std::env::current_dir().map_err(|err| err.to_string())?;
+    let mut needs = Needs::new(&here);
+    if let Some(v) = std::fs::read(&scene_path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        needs.json(&v);
+    }
+    let (found, missing) = needs.finish();
+    let mut copied = 0;
+    for f in &found {
+        let to = dir.join(f);
+        if to.exists() && (!overwrite || matches!((std::fs::canonicalize(&to), std::fs::canonicalize(here.join(f))), (Ok(a), Ok(b)) if a == b)) {
+            continue;
+        }
+        if let Some(p) = to.parent() {
+            std::fs::create_dir_all(p).map_err(|err| format!("cannot create {}: {err}", p.display()))?;
+        }
+        std::fs::copy(here.join(f), &to).map_err(|err| format!("cannot copy {f}: {err}"))?;
+        copied += 1;
+    }
+    Ok(json!({"game": dir.display().to_string(), "manifest": manifest_path.display().to_string(), "start_scene": scene_path.display().to_string(), "actions": m.actions.len(), "files_copied": copied, "missing_files": missing}))
 }
 
 // ------------------------------------------------------------------ tools
@@ -330,30 +528,30 @@ pub fn create_game(e: &mut crate::engine::Engine, dir: &Path, name: &str, overwr
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{boolean, string, Tool};
     vec![
-        Tool::new("create_game", "games", "Make a game folder from the world as it is now: game.json (name, start scene, destruction profile, game actions) and scenes/start.json. Edit game.json to set the window title, preset, admin and whether the agent API stays on.")
+        Tool::new("create_game", "games", "Make a game folder from the world as it is now: game.json (name, start scene, destruction profile, game actions) and scenes/start.json, plus the files the world uses (models with their textures, sounds, scripts, prefabs, cutscenes, voices, missions and gameplay data), at the same paths. missing_files lists what the scene names but was not found. Edit game.json to set the window title, preset, admin and whether the agent API stays on.")
             .param(string("dir", "Folder for the game (created).").req())
             .param(string("name", "The game's name.").req())
             .param(boolean("overwrite", "Replace an existing game.json and start scene."))
-            .returns("{game, manifest, start_scene, actions}")
+            .returns("{game, manifest, start_scene, actions, files_copied, missing_files}")
             .run(|e, p| {
                 let dir = crate::agent::check_path(p["dir"].as_str().unwrap_or(""), None)?;
                 create_game(e, &dir, p["name"].as_str().unwrap_or(""), p["overwrite"].as_bool().unwrap_or(false))
             }),
-        Tool::new("check_game", "games", "Check a game folder's game.json: required fields, that the start scene exists and parses, preset, destruction profile and action bindings.")
+        Tool::new("check_game", "games", "Check a game folder's game.json: required fields, that the start scene exists and parses, preset, destruction profile and action bindings. missing_files lists models, sounds and scripts that its scenes and data name but the folder does not have.")
             .param(string("dir", "The game folder.").req())
-            .returns("{ok, manifest, problems}")
+            .returns("{ok, manifest, problems, missing_files}")
             .run(|_, p| {
                 let dir = crate::agent::check_path(p["dir"].as_str().unwrap_or(""), None)?;
                 let m = read_manifest(&dir)?;
                 let problems = m.check(&dir).err();
-                Ok(json!({"ok": problems.is_none(), "manifest": m, "problems": problems}))
+                Ok(json!({"ok": problems.is_none(), "manifest": m, "missing_files": missing_files(&dir, &m), "problems": problems}))
             }),
-        Tool::new("package_game", "games", "Package a game folder for players: copies the game (without saves, screenshots or personal settings), this engine's executable named after the game, launchers, a README and the Autbot licence into an empty folder. The packaged game starts straight into its start scene with the Autbot splash. Also: autbot package --game <dir> --out <dir>.")
+        Tool::new("package_game", "games", "Package a game folder for players: copies the game (without saves, screenshots or personal settings), this engine's executable named after the game, launchers, a README and the Autbot licence into an empty folder. Packaging again into the same folder removes files the game no longer has. The packaged game starts straight into its start scene with the Autbot splash. Also: autbot package --game <dir> --out <dir>.")
             .param(string("game", "The game folder (with game.json).").req())
             .param(string("out", "Output folder: new, empty, or an earlier package of this game.").req())
             .param(string("exe", "Engine executable to ship instead of this one (to package for another system)."))
             .param(string("target", "windows, linux or macos (default: this system).").choices(&["windows", "linux", "macos"]))
-            .returns("{game, version, target, out, executable, launchers, files, bytes}")
+            .returns("{game, version, target, out, executable, launchers, files, bytes, removed, missing_files}")
             .run(|_, p| {
                 let game = crate::agent::check_path(p["game"].as_str().unwrap_or(""), None)?;
                 let out = crate::agent::check_path(p["out"].as_str().unwrap_or(""), None)?;
@@ -430,5 +628,61 @@ mod tests {
     fn slugs() {
         assert_eq!(slug("Wood Cutter!"), "wood-cutter");
         assert_eq!(slug("???"), "game");
+    }
+
+    #[test]
+    fn a_game_brings_the_files_it_names() {
+        let d = tmp("needs");
+        for (f, t) in [
+            ("models/hut.gltf", r#"{"buffers": [{"uri": "hut%20a.bin"}], "images": [{"uri": "gone.png"}]}"#),
+            ("models/hut a.bin", "x"),
+            ("models/hut.asset.json", "{}"),
+            ("sounds/bell.wav", "x"),
+            ("sounds/unused.wav", "x"),
+            ("cinematics/intro.json", r#"{"voice": "ada", "music": "sounds/bell.wav"}"#),
+            ("cinematics/other.json", "{}"),
+            ("voices/ada.json", "{}"),
+            ("missions/one.json", "{}"),
+        ] {
+            let p = d.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        }
+        let mut n = Needs::new(&d);
+        n.json(&json!({"entities": [
+            {"mesh": "./models\\hut.gltf", "script": "fn init() {\n play_cutscene(\"intro\"); play_sound(\"made/up.wav\");\n}"},
+            {"mesh": "models/lost.glb"},
+            {"mesh": "../outside.glb"},
+        ]}));
+        let (found, missing) = n.finish();
+        assert_eq!(found, ["cinematics/intro.json", "missions/one.json", "models/hut a.bin", "models/hut.asset.json", "models/hut.gltf", "sounds/bell.wav", "voices/ada.json"]);
+        assert_eq!(missing, ["../outside.glb", "models/gone.png", "models/lost.glb"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn packaging_again_removes_what_the_game_dropped() {
+        let (g, out) = (tmp("again"), tmp("again_out"));
+        make_game(&g);
+        std::fs::create_dir_all(g.join("old/saves")).unwrap();
+        std::fs::write(g.join("old/saves/a.wav"), "x").unwrap();
+        // the name is also a folder of the game, and the title has characters no file name may have
+        std::fs::write(g.join(MANIFEST), json!({"name": "Scenes", "window_title": "Who: Me?"}).to_string()).unwrap();
+        let exe = g.join("../autbot_pkg_fake_exe2");
+        std::fs::write(&exe, b"engine").unwrap();
+        let r = package(&g, &out, Some(&exe), Some("linux")).unwrap();
+        assert_eq!(r["executable"], "scenes-game");
+        assert!(out.join("scenes/start.json").is_file() && out.join("old/saves/a.wav").is_file());
+        std::fs::create_dir_all(out.join("saves")).unwrap();
+        std::fs::write(out.join("saves/mine.json"), "{}").unwrap();
+        std::fs::remove_dir_all(g.join("old")).unwrap();
+        let r = package(&g, &out, Some(&exe), Some("windows")).unwrap();
+        assert!(r["removed"].as_u64().unwrap() >= 3, "the file, the other system's program and launcher: {r}");
+        assert!(!out.join("old").exists() && !out.join("play.sh").exists() && !out.join("scenes-game").exists());
+        assert!(out.join("Play Who Me.bat").is_file() && out.join("saves/mine.json").is_file());
+        for d in [&g, &out] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+        let _ = std::fs::remove_file(exe);
     }
 }

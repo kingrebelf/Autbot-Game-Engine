@@ -15,6 +15,7 @@
 //! from another site or a foreign Host header (so a web page cannot drive the
 //! engine); caps the body size and the number of requests in flight.
 
+use crate::http::{Request, Response};
 use crossbeam_channel::{bounded, Receiver, Sender};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -170,86 +171,62 @@ fn handle_body(tx: &Sender<ApiRequest>, body: &str) -> Option<Value> {
     })
 }
 
-fn respond(req: tiny_http::Request, status: u16, body: String) {
-    let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).expect("static header");
-    let _ = req.respond(tiny_http::Response::from_string(body).with_status_code(status).with_header(header));
+/// A slot among the calls in flight, given back when dropped (also when the thread that held it panics).
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(n: &Arc<AtomicUsize>) -> Option<Slot> {
+        n.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| (v < MAX_IN_FLIGHT).then_some(v + 1)).ok().map(|_| Slot(n.clone()))
+    }
 }
 
-fn header<'a>(req: &'a tiny_http::Request, name: &'static str) -> Option<&'a str> {
-    req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
-fn serve(mut req: tiny_http::Request, tx: &Sender<ApiRequest>, port: u16) {
-    let err = |code: i64, m: &str| json!({"ok": false, "error": m, "code": code}).to_string();
-    if !header(&req, "Host").is_none_or(host_allowed) {
-        return respond(req, 403, err(RpcError::INVALID_REQUEST, "forbidden: this server only answers requests addressed to 127.0.0.1 or localhost"));
+fn serve(req: &mut Request, tx: &Sender<ApiRequest>, in_flight: &Arc<AtomicUsize>, port: u16) -> Response {
+    let err = |status: u16, code: i64, m: &str| Response::json(status, json!({"ok": false, "error": m, "code": code}).to_string());
+    if !req.header("host").is_none_or(host_allowed) {
+        return err(403, RpcError::INVALID_REQUEST, "forbidden: this server only answers requests addressed to 127.0.0.1 or localhost");
     }
-    if !header(&req, "Origin").is_none_or(origin_allowed) {
-        return respond(req, 403, err(RpcError::INVALID_REQUEST, "forbidden: requests from web pages on other sites are not allowed"));
+    if !req.header("origin").is_none_or(origin_allowed) {
+        return err(403, RpcError::INVALID_REQUEST, "forbidden: requests from web pages on other sites are not allowed");
     }
-    let path = req.url().split('?').next().unwrap_or("").to_string();
-    let is_get = matches!(req.method(), tiny_http::Method::Get | tiny_http::Method::Head);
-    match (is_get, path.as_str()) {
-        (_, "/health") => return respond(req, 200, json!({"ok": true, "engine": "autbot", "version": crate::engine::VERSION, "port": port}).to_string()),
-        (true, "/missions/editor" | "/missions/editor/") => {
-            let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).expect("static header");
-            let _ = req.respond(tiny_http::Response::from_string(crate::gameplay_api::EDITOR_HTML).with_header(header));
-            return;
-        }
-        (true, "/tools") => return respond(req, 200, json!({"tools": crate::tools::registry().iter().map(|t| t.describe()).collect::<Vec<_>>()}).to_string()),
-        (true, "/" | "/rpc") => return respond(req, 200, json!({"engine": "autbot", "version": crate::engine::VERSION, "usage": "POST /rpc {\"method\": \"describe\", \"params\": {}}", "see_also": ["/health", "/tools"]}).to_string()),
-        (false, "/" | "/rpc") if *req.method() == tiny_http::Method::Post => {}
-        (false, "/" | "/rpc") => return respond(req, 405, err(RpcError::INVALID_REQUEST, "use POST for /rpc")),
-        _ => return respond(req, 404, err(RpcError::INVALID_REQUEST, "not found; POST JSON to /rpc")),
+    match (matches!(req.method(), "GET" | "HEAD"), req.path()) {
+        (_, "/health") => return Response::json(200, json!({"ok": true, "engine": "autbot", "version": crate::engine::VERSION, "port": port}).to_string()),
+        (true, "/missions/editor" | "/missions/editor/") => return Response::new(200, "text/html; charset=utf-8", crate::gameplay_api::EDITOR_HTML),
+        (true, "/tools") => return Response::json(200, json!({"tools": crate::tools::registry().iter().map(|t| t.describe()).collect::<Vec<_>>()}).to_string()),
+        (true, "/" | "/rpc") => return Response::json(200, json!({"engine": "autbot", "version": crate::engine::VERSION, "usage": "POST /rpc {\"method\": \"describe\", \"params\": {}}", "see_also": ["/health", "/tools"]}).to_string()),
+        (false, "/" | "/rpc") if req.method() == "POST" => {}
+        (false, "/" | "/rpc") => return err(405, RpcError::INVALID_REQUEST, "use POST for /rpc"),
+        _ => return err(404, RpcError::INVALID_REQUEST, "not found; POST JSON to /rpc"),
     }
-    if req.body_length().is_some_and(|n| n > MAX_BODY) {
-        return respond(req, 413, err(RpcError::INVALID_REQUEST, &format!("request body too large (limit {} MiB)", MAX_BODY / 1024 / 1024)));
-    }
-    let mut bytes = Vec::new();
-    if let Err(e) = req.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut bytes) {
-        return respond(req, 400, err(RpcError::PARSE, &format!("could not read the request body: {e}")));
-    }
-    if bytes.len() > MAX_BODY {
-        return respond(req, 413, err(RpcError::INVALID_REQUEST, &format!("request body too large (limit {} MiB)", MAX_BODY / 1024 / 1024)));
-    }
-    let Ok(body) = String::from_utf8(bytes) else { return respond(req, 400, err(RpcError::PARSE, "the request body is not valid UTF-8")) };
+    let body = match req.body(MAX_BODY) {
+        Ok(b) => b,
+        Err(e) => return err(e.status, if e.status == 413 { RpcError::INVALID_REQUEST } else { RpcError::PARSE }, &e.message),
+    };
+    let Ok(body) = String::from_utf8(body) else { return err(400, RpcError::PARSE, "the request body is not valid UTF-8") };
+    // (a slot is held only while the engine works on the call, not while a client is still sending it)
+    let Some(_slot) = Slot::take(in_flight) else { return err(503, RpcError::UNAVAILABLE, &format!("too many requests in flight (limit {MAX_IN_FLIGHT}); retry shortly")) };
     match handle_body(tx, &body) {
-        Some(v) => respond(req, 200, v.to_string()),
-        None => {
-            let _ = req.respond(tiny_http::Response::empty(204));
-        }
+        Some(v) => Response::json(200, v.to_string()),
+        None => Response::json(204, ""),
     }
 }
 
 pub fn spawn_server(port: u16) -> anyhow::Result<Receiver<ApiRequest>> {
-    let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| anyhow::anyhow!("cannot listen on 127.0.0.1:{port}: {e}"))?;
     let (tx, rx) = crossbeam_channel::unbounded::<ApiRequest>();
     let in_flight = Arc::new(AtomicUsize::new(0));
-    std::thread::Builder::new().name("rpc".into()).spawn(move || {
-        for req in server.incoming_requests() {
-            if in_flight.load(Ordering::Relaxed) >= MAX_IN_FLIGHT {
-                respond(req, 503, json!({"ok": false, "error": format!("too many requests in flight (limit {MAX_IN_FLIGHT}); retry shortly"), "code": RpcError::UNAVAILABLE}).to_string());
-                continue;
-            }
-            in_flight.fetch_add(1, Ordering::Relaxed);
-            let tx = tx.clone();
-            let counter = in_flight.clone();
-            let spawned = std::thread::Builder::new().name("rpc-req".into()).spawn(move || {
-                // a panic in here must not leak the slot
-                struct Slot(Arc<AtomicUsize>);
-                impl Drop for Slot {
-                    fn drop(&mut self) {
-                        self.0.fetch_sub(1, Ordering::Relaxed);
-                    }
-                }
-                let _slot = Slot(counter);
-                serve(req, &tx, port);
-            });
-            if spawned.is_err() {
-                in_flight.fetch_sub(1, Ordering::Relaxed);
-            }
-        }
-    })?;
+    let handler = move |req: &mut Request| serve(req, &tx, &in_flight, port);
+    let handler = Arc::new(handler);
+    let h = handler.clone();
+    crate::http::serve(("127.0.0.1", port), move |r| h(r)).map_err(|e| anyhow::anyhow!("cannot listen on 127.0.0.1:{port}: {e}"))?;
+    // Windows tries ::1 first for "localhost" and waits before it falls back, so answer there too when it is free
+    if let Err(e) = crate::http::serve((std::net::Ipv6Addr::LOCALHOST, port), move |r| handler(r)) {
+        log::debug!("not listening on [::1]:{port}: {e}");
+    }
     Ok(rx)
 }
 
@@ -271,6 +248,9 @@ pub fn call(port: u16, method: &str, params: Value) -> Result<Value, RpcError> {
     use std::io::Write;
     let unavailable = |m: String| RpcError::new(RpcError::UNAVAILABLE, m);
     let body = json!({"method": method, "params": params}).to_string();
+    if body.len() > MAX_BODY {
+        return Err(RpcError::invalid_params(format!("{method}: the call is {} MiB, over the limit of {} MiB; split it, or put the data in a file", body.len() >> 20, MAX_BODY >> 20)));
+    }
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3))
         .map_err(|e| unavailable(format!("no engine is answering on port {port} ({e}). Start one with 'autbot' (window) or 'autbot headless --port {port}'.")))?;
@@ -281,7 +261,7 @@ pub fn call(port: u16, method: &str, params: Value) -> Result<Value, RpcError> {
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| unavailable("the engine sent a malformed HTTP response".into()))?;
     let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
     let mut payload = raw[split + 4..].to_vec();
-    // tiny_http uses chunked encoding for large bodies
+    // (engines before this one sent large bodies chunked)
     if head.contains("transfer-encoding: chunked") {
         payload = dechunk(&payload);
     }

@@ -73,7 +73,10 @@ impl Drop for Pending {
 /// Slot names become file names, so they are kept to a safe alphabet.
 pub fn check_slot(slot: &str) -> Result<(), String> {
     let ok = !slot.is_empty() && slot.len() <= 64 && slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if ok { Ok(()) } else { Err(format!("slot name '{slot}' must be 1-64 letters, digits, '-' or '_'")) }
+    if !ok {
+        return Err(format!("slot name '{slot}' must be 1-64 letters, digits, '-' or '_'"));
+    }
+    crate::robust::check_not_reserved(slot)
 }
 
 fn slot_path(dir: &Path, slot: &str) -> PathBuf {

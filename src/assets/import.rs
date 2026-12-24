@@ -75,6 +75,9 @@ pub fn blender_command(blender: &Path, src: &Path, out: &Path) -> Command {
     c
 }
 
+/// Longest a conversion may take. A file Blender hangs on must not hold the engine for ever.
+const BLENDER_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub fn convert_with_blender(cfg: &Config, src: &Path, out: &Path) -> Result<(), String> {
     let Some(b) = find_blender(cfg) else {
         return Err(format!("needs Blender: {} is {}; install Blender (blender.org) or set asset_roots {{blender: \"path/to/blender\"}}", src.display(), geom::ext_of(src).to_uppercase()));
@@ -82,7 +85,7 @@ pub fn convert_with_blender(cfg: &Config, src: &Path, out: &Path) -> Result<(), 
     if let Some(p) = out.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    let o = blender_command(&b, src, out).output().map_err(|e| format!("cannot run Blender ({}): {e}", b.display()))?;
+    let o = crate::robust::output_within(&mut blender_command(&b, src, out), BLENDER_LIMIT).map_err(|e| format!("Blender ({}) could not convert {}: {e}", b.display(), src.display()))?;
     if !o.status.success() || !out.is_file() {
         let err = String::from_utf8_lossy(&o.stderr);
         let outp = String::from_utf8_lossy(&o.stdout);
@@ -150,10 +153,47 @@ pub struct ImportOpts {
 }
 
 fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    // copying a file onto itself would empty it
+    if same_file(src, dst) {
+        return Ok(());
+    }
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p).map_err(|e| format!("cannot create {}: {e}", p.display()))?;
     }
     std::fs::copy(src, dst).map(|_| ()).map_err(|e| format!("cannot copy {} to {}: {e}", src.display(), dst.display()))
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Copies the files a model refers to beside it. Two of the same name from different folders both stay.
+struct Beside<'a> {
+    from: &'a Path,
+    to: &'a Path,
+    taken: HashMap<String, PathBuf>,
+}
+
+impl Beside<'_> {
+    /// Copy `rel` (a path in the source folder); its new name, or None when there is no such file.
+    fn add(&mut self, rel: &str) -> Result<Option<String>, String> {
+        let src = self.from.join(rel);
+        if !src.is_file() {
+            return Ok(None);
+        }
+        let name = geom::safe_name(&Path::new(rel).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or(rel.into()));
+        let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+        let mut n = name.clone();
+        let mut k = 2;
+        // (file names differ by more than case on every system)
+        while self.taken.get(&n.to_lowercase()).is_some_and(|t| *t != src) {
+            n = format!("{stem}_{k}{ext}");
+            k += 1;
+        }
+        self.taken.insert(n.to_lowercase(), src.clone());
+        copy_file(&src, &self.to.join(&n))?;
+        Ok(Some(n))
+    }
 }
 
 pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String> {
@@ -165,7 +205,11 @@ pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("asset");
     let name = geom::safe_name(o.name.as_deref().unwrap_or(stem));
     let dir = o.dest.clone().unwrap_or_else(|| store.imported_dir().join(&name));
-    let out = dir.join(format!("{name}.glb"));
+    // a .gltf stays one, beside its .bin and textures
+    let out = dir.join(format!("{name}.{}", if ext == "gltf" { "gltf" } else { "glb" }));
+    if same_file(src, &out) {
+        return Err(format!("{} is the imported file itself; import the original, or pass another name or dest", src.display()));
+    }
     if out.exists() && !o.overwrite {
         return Err(format!("{} already exists (pass overwrite: true to replace it)", out.display()));
     }
@@ -175,6 +219,7 @@ pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String
     let mut materials: Vec<Material> = vec![];
     let mut copied_textures: Vec<(PathBuf, String)> = vec![];
     let src_dir = src.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut beside = Beside { from: &src_dir, to: &dir, taken: HashMap::from([(format!("{name}.{}", geom::ext_of(&out)).to_lowercase(), PathBuf::new())]) };
 
     // 1. get a GLB-or-glTF document and its binary
     let (mut doc, bin, converted) = match ext.as_str() {
@@ -194,10 +239,7 @@ pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String
                 let mut m = obj.material(&obj.prims[i].0);
                 // copy textures beside the GLB
                 for (role, t) in m.textures.clone() {
-                    let from = src_dir.join(&t);
-                    let fname = geom::safe_name(&Path::new(&t).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or(t.clone()));
-                    if from.is_file() {
-                        copy_file(&from, &dir.join(&fname))?;
+                    if let Some(fname) = beside.add(&t)? {
                         copied_textures.push((dir.join(&fname), role.clone()));
                         m.textures.insert(role, fname);
                     } else {
@@ -230,10 +272,7 @@ pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String
         let mut map = HashMap::new();
         for u in geom::external_uris(&doc) {
             let dec = geom::percent_decode(&u);
-            let from = src_dir.join(&dec);
-            let fname = geom::safe_name(&Path::new(&dec).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or(dec.clone()));
-            if from.is_file() {
-                copy_file(&from, &dir.join(&fname))?;
+            if let Some(fname) = beside.add(&dec)? {
                 map.insert(u.clone(), fname);
             } else {
                 notes.push(format!("{dec} referenced but missing"));
@@ -246,10 +285,7 @@ pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String
         let mut map = HashMap::new();
         for u in geom::external_uris(&doc) {
             let dec = geom::percent_decode(&u);
-            let from = src_dir.join(&dec);
-            let fname = geom::safe_name(&Path::new(&dec).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or(dec.clone()));
-            if from.is_file() {
-                copy_file(&from, &dir.join(&fname))?;
+            if let Some(fname) = beside.add(&dec)? {
                 map.insert(u.clone(), fname);
             }
         }
@@ -259,14 +295,13 @@ pub fn import(store: &Store, src: &Path, o: &ImportOpts) -> Result<Value, String
     // 3. write it once untransformed to measure it
     let write_doc = |doc: &Value| -> Result<(), String> {
         if ext == "gltf" {
-            // keep .gltf + .bin; write the document as .gltf beside them, then the GLB path points at it
-            write_atomic(&out.with_extension("gltf"), serde_json::to_string(doc).unwrap_or_default().as_bytes())
+            write_atomic(&out, serde_json::to_string(doc).unwrap_or_default().as_bytes())
         } else {
             write_atomic(&out, &geom::write_glb_container(doc, &bin))
         }
     };
     write_doc(&doc)?;
-    let mesh_path = if ext == "gltf" { out.with_extension("gltf") } else { out.clone() };
+    let mesh_path = out.clone();
     let geo = geom::load(&mesh_path)?;
     let (lo, hi) = geo.bounds().ok_or("the model has no vertices")?;
     let extent = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max);
