@@ -1911,10 +1911,9 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let gone = smoothstep(180.0, 330.0, length(inst.pos - cam_l));
         let rg = rand_u(sid * 11u + 5u);
         if (rg < gone) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
-        // each fades out over the last stretch before it goes
-        // (with gone = 0 this still thins the tenth of them with the lowest rg, close by as well: unnoticed on
-        // sprays of leaves, a ghost on the solid lumps of the low-poly art style, which therefore skips it there)
-        if (gone > 0.0 || !(G.style.x > 1.5 && G.style.x < 2.5)) { o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg)); }
+        // each fades out over the last stretch before it goes (and only there: with gone = 0 the lowest rg would be
+        // faded to nothing close by as well, a stone that is not drawn but casts its shadow)
+        if (gone > 0.0) { o.fade = min(o.fade, smoothstep(gone, gone + 0.10, rg)); }
     }
     return o;
 }
