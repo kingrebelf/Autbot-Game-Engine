@@ -419,11 +419,34 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cfg = Config::default();
     let mut source = vec![];
     if let Some(name) = p.get("settlement").and_then(|v| v.as_str()) {
-        let got = crate::architect::agent::with_plan(name, |plan| from_settlement(plan, name)).ok_or_else(|| format!("no settlement plan named '{name}' (plan_settlement first; get_plan lists them)"))?;
-        inputs.extend(got.0);
-        lots = got.1;
-        cfg = got.2;
+        // (a city is several plans: its districts and the roads between them)
+        for part in crate::architect::agent::plans_of(name) {
+            let Some(got) = crate::architect::agent::with_plan(&part, |plan| from_settlement(plan, &part)) else { continue };
+            // the districts' streets say how the city is, the arterials have no buildings to tell from
+            if inputs.is_empty() || !part.ends_with("/arterials") {
+                cfg = got.2;
+            }
+            inputs.extend(got.0);
+            lots.extend(got.1);
+        }
+        if inputs.is_empty() {
+            return Err(format!("no settlement plan or city named '{name}' (plan_settlement or plan_city first; get_plan lists them)"));
+        }
         source.push(format!("settlement {name}"));
+    }
+    if let Some(name) = p.get("highways").and_then(|v| v.as_str()) {
+        use crate::architect::highways::agent as hw;
+        let (roads, plans, era, region) = hw::road_inputs(name).ok_or_else(|| format!("no highways named '{name}' (plan_highways first)"))?;
+        cfg = Config { yellow_centre: crate::architect::kit::yellow_centre(&region), left_hand: crate::architect::kit::drives_left(&region), ..config_for_era(&era) };
+        source.push(format!("highways {name}"));
+        for plan in plans {
+            if let Some((r, l, _)) = crate::architect::agent::with_plan(&plan, |p| from_settlement(p, &plan)) {
+                source.push(format!("settlement {plan}"));
+                inputs.extend(r);
+                lots.extend(l);
+            }
+        }
+        inputs.extend(roads);
     }
     if let Some(r) = p.get("roads") {
         let more: Vec<RoadInput> = serde_json::from_value(r.clone()).map_err(|er| format!("roads: {er} (each: {{points: [[x,z] or [x,y,z],...], class?, lanes?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, bridges?, tunnels?}})"))?;
@@ -442,7 +465,7 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
         source.push(format!("{n} navigation road segments"));
     }
     if inputs.is_empty() {
-        return Err("nothing to build from: pass settlement, roads or from_nav: true".into());
+        return Err("nothing to build from: pass settlement, highways, roads or from_nav: true".into());
     }
     if let Some(b) = p.get("left_hand").and_then(|v| v.as_bool()) {
         cfg.left_hand = b;
@@ -485,7 +508,7 @@ fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
             "id": j.id.0, "pos": geom::v3(j.pos), "kind": j.kind, "control": j.control, "control_override": j.control_override,
             "legs": j.legs.iter().map(|l| json!({"road": l.road.0, "name": net.road(l.road).map(|r| r.name.clone()), "rank": l.rank, "major": l.major, "control": l.control, "trim": geom::r2(l.trim), "crossing": l.crossing})).collect::<Vec<_>>(),
             "connectors": j.connectors.iter().map(|c| json!({"idx": c.id.idx, "from": c.from, "to": c.to, "movement": c.movement, "length": geom::r2(c.length), "speed_limit": geom::r2(c.speed_limit), "control": c.control, "priority": c.priority, "conflicts": c.conflicts.len(), "signal": net.signal_state(c.id, t), "grade_separated": c.grade_separated})).collect::<Vec<_>>(),
-            "banned": j.banned, "crossings": j.crossings.iter().map(|x| json!({"idx": x.id.idx, "kind": x.kind, "road": x.road.0, "walk": net.crossing_state(x.id, t)})).collect::<Vec<_>>(),
+            "banned": j.banned, "crossings": j.crossings.iter().map(|x| json!({"idx": x.id.idx, "kind": x.kind, "road": x.road.0, "points": x.points.iter().map(|p| geom::v3(*p)).collect::<Vec<_>>(), "walk": net.crossing_state(x.id, t)})).collect::<Vec<_>>(),
             "signal": j.signal.as_ref().map(|s| s.describe()),
         }));
     }
@@ -890,6 +913,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     vec![
         Tool::new("road_network_build", "roads", "Build the lane-level road network from an architect settlement plan, road polylines and/or the navigation roads: junctions where roads meet or cross, lanes by direction, connectors for every allowed turn, conflicts, control (signals, stop/yield signs, roundabouts, interchange ramps), sidewalks, crossings and parking. Replaces this body's network, draws markings and signal heads, and gives navigation the roads and sidewalks. See docs/ROADS.md.")
             .param(string("settlement", "Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking."))
+            .param(string("highways", "Name of a highway network (plan_highways): its roads, and the streets of every place it joins."))
             .param(arr("roads", "Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway|highway|main|avenue|street|lane|track|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]."))
             .param(boolean("from_nav", "Also use the vehicle roads already in navigation (nav_add)."))
             .param(boolean("left_hand", "Left-hand traffic (default: as the settlement's region drives; false for given roads)."))

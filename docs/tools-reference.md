@@ -997,6 +997,103 @@ Route one road over the land by the era and region's rules: straight Roman roads
 
 Returns: `{class, alignment, length_m, steepest_pct, structures, bends, built?}`
 
+### `plan_highways`
+
+Join towns, cities, ports and other places by a whole network of roads, and build it: main roads as big as the traffic between the places calls for (a farm track up to a motorway with interchanges, slip roads and overpasses), other ways beside them (the winding road over the hill, lanes, a survey grid), junctions, bridges and cuttings, banked bends with no bend tighter than the road's speed allows, guardrails where the drop or the bend calls for them, signs, poles, hedges and surfaces from new asphalt and concrete slabs to gravel, dirt and Roman paving, worn by age. Everything follows from the places, their era and region and the land; ask for anything different in 'describe' or the other knobs. With build, traffic and navigation can use it at once. See docs/HIGHWAYS.md.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | What is wanted, in words, e.g. 'old winding mountain roads for racing, gravel lanes' or 'new concrete motorways'. The other knobs win over it. |
+| `places` | array | no | What to join: names of plans, or [x, z], or {pos: [x, z], population?, radius_m?, name?}. Default: every settlement, city and site that is planned. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future (default: the places' own). |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year where it fits). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight (default: usual for the year). No asphalt before 6.2 and no motorways before 6.8. Range 0 to 10. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america (default: the places' own). |
+| `wealth` | string | no | poor, working, middle, affluent, elite: how well the roads are kept. |
+| `kind` | string | no | Build every main road as this kind instead of by its traffic: motorway, expressway, highway, secondary, scenic, county, byroad, gravel, dirt, turnpike, chaussee, via (Roman), cart_road, guideway... |
+| `style` | string | no | mixed (default: as the land and region suggest), winding (roads for the drive), grid (survey lines) or direct. One of: mixed, winding, grid, direct. |
+| `ways` | integer | no | Different ways between two joined places (default: by era and traffic). Range 1 to 4. |
+| `surface` | string | no | One surface for all. One of: asphalt, concrete, gravel, dirt, cobbles, setts, stone_paving. |
+| `wear` | number | no | How aged the surfaces are: 0 new, 0.5 cracked and patched, 1 broken up (default: by wealth and region). Range 0 to 1. |
+| `guardrails` | number | no | Share of the places that need a barrier that have one (default 1, less where roads are poor). Range 0 to 1. |
+| `lanes` | boolean | no | Also the small lanes that serve the land between (default true). |
+| `max_km` | number | no | Stop laying roads after this many km (default 200). Range 1 to 1000. |
+| `left_hand` | boolean | no | Traffic keeps left (default: as the region does). |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `name` | string | no | Name to keep it under (default 'highways'). Planning again with the same name replaces it. |
+| `build` | boolean | no | Build it in the world. |
+| `traffic` | boolean | no | With build: also make the lane network and navigation over the towns and these roads (road_network_build; default true). |
+| `max_entities` | integer | no | Most entities to spawn (default 120000). Range 100 to 262144. |
+| `rules` | object | no | Overrides merged over rules/architect/highways.json as resolved, e.g. {"network": {"beta": 0.8}, "kinds": {"scenic": {"hairpin_m": 9}}}. |
+| `detail` | string | no | summary (default) or full (every road with its centreline, banking and bridges). One of: summary, full. |
+
+Returns: `{name, network: {length_km, kinds, links, interchanges, bridges, bends_under_40_m, steepest_pct, notes}, built?: {entities, terrain_edits}, lanes?}`
+
+### `plan_world`
+
+Plan a whole planet's cities and the roads between them, on the body the player is on: cities on low, level, watered land that people can live on, few big ones and many smaller, and between neighbours the easiest way over the land, with ferries where there is only sea. Seconds for any planet; nothing is built. World maps (make_map kind world or globe) show it, and build_world_area builds any part of it. Kept with the scene.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `cities` | integer | no | How many cities (default: by the area of land). Range 2 to 400. |
+| `largest_city` | number | no | People in the biggest (default: by era). Range 100 to 50000000. |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `map` | boolean | no | Also draw the world map. |
+| `clear` | boolean | no | Forget the plan instead. |
+
+Returns: `{body, plan, cities: [{name, lat, lon, population, coast, distance_km}], roads: [{from, to, kind, km, vehicles_per_day}], road_km, ferries, map?}`
+
+### `build_world_area`
+
+Build the inhabited land round a spot in one call: the planned city there if there is one (plan_world), the towns and villages between, each a full settlement, and the whole network of highways, winding roads, lanes and bridges that joins them, with the planet's main roads running on past the edge. The same spot always gives the same towns. What is already built is kept and joined. Several towns take a minute or more.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `city` | string | no | Round this city of the plan. |
+| `x` | number | no | Middle X (default: the player). |
+| `z` | number | no | Middle Z (default: the player). |
+| `radius_km` | number | no | How far out (default 8). Range 1 to 25. |
+| `max_places` | integer | no | Most towns and villages (default 7). Range 1 to 40. |
+| `max_population` | number | no | Build no place larger than this many people (default 4000). Range 40 to 100000. |
+| `describe` | string | no | What is wanted, in words (as for plan_settlement and plan_highways). |
+| `era` | string | no | Default: the world plan's, else modern. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year where it fits). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight (default: usual for the year). No asphalt before 6.2 and no motorways before 6.8. Range 0 to 10. |
+| `region` | string | no | Default: the world plan's. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `style` | string | no | Roads: mixed, winding, grid or direct. One of: mixed, winding, grid, direct. |
+| `kind` | string | no | Build every main road as this kind. |
+| `surface` | string | no | One road surface for all. One of: asphalt, concrete, gravel, dirt, cobbles, setts, stone_paving. |
+| `wear` | number | no | How aged the roads are, 0 to 1. Range 0 to 1. |
+| `ways` | integer | no | Different ways between two joined places. Range 1 to 4. |
+| `max_km` | number | no | Stop laying roads after this many km (default 200). Range 1 to 1000. |
+| `name` | string | no | Name of the road network (default 'highways'). |
+| `seed` | integer | no | Seed of the world plan, when there is none yet. Minimum 0. |
+| `build` | boolean | no | Build it (default true); false only plans it. |
+
+Returns: `{area, places, joined, roads}`
+
+### `get_highways`
+
+The roads of a highway network: name, kind, surface, wear, traffic, length, steepest grade and tightest bend of each, and what its ends join. 'near' gives the nearest ones with the spot and heading to put a car at; 'road' gives one in full.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | string | no | Its name (default 'highways'). |
+| `near` | array | no | [x, z]: the eight nearest roads, nearest first. |
+| `kind` | string | no | Only this kind. |
+| `between` | string | no | Only roads that serve this place. |
+| `road` | integer | no | One road by id, with its centreline, banking, bridges and crossings. Minimum 0. |
+
+Returns: `{places, length_km, interchanges, notes, roads: [...]} | road`
+
 ### `validate_plan`
 
 Check a stored settlement plan against its rules again: buildings clear of roads, walls and each other, on buildable ground above floods, near a road; road grades, water crossings and bend signs; water within walking distance. With interiors: N, also plans and checks the floor plans of its first N buildings.
@@ -1365,7 +1462,7 @@ Returns: `resident`
 
 ### `set_population`
 
-Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.
+Simulation detail settings: full_m and max_full (full steering, perception), near_m and max_near (simpler steering), remote_m (bulk updates beyond), mesh (generated people, cylinder or a .glb character) with walk_clip and idle_clip, enabled.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1375,7 +1472,7 @@ Simulation detail settings: full_m and max_full (pathfinding, perception), near_
 | `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
 | `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
 | `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
-| `mesh` | string | no | Mesh for resident entities: cylinder (default), a .glb character, or "generated" (Character Studio people, a pool of 48 chosen by sex, age and skin; made on first use, cached in characters/cache/). |
+| `mesh` | string | no | Mesh for resident entities: "generated" (default: Character Studio people dressed for their age, work, means and the season; up to 48 models, made in the background and cached in characters/cache/), "cylinder", or a .glb character. |
 | `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
 | `idle_clip` | string | no | Standing clip (default idle). |
 | `events` | boolean | no | Dynamic city events on or off (default on). |
@@ -1883,6 +1980,7 @@ Build the lane-level road network from an architect settlement plan, road polyli
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `settlement` | string | no | Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking. |
+| `highways` | string | no | Name of a highway network (plan_highways): its roads, and the streets of every place it joins. |
 | `roads` | array | no | Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway\|highway\|main\|avenue\|street\|lane\|track\|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]. |
 | `from_nav` | boolean | no | Also use the vehicle roads already in navigation (nav_add). |
 | `left_hand` | boolean | no | Left-hand traffic (default: as the settlement's region drives; false for given roads). |
@@ -2965,7 +3063,7 @@ Make a rigged, animated person from a profile (Character Studio): body, face wit
 | `seed` | integer | no | Seed for everything the profile leaves out (same seed, same person). Minimum 0. |
 | `name` | string | no | Name (also the registry key for character:<name>). |
 | `describe` | string | no | The person in words, e.g. "a tall weathered old man with a grey beard in a jacket". |
-| `detail` | string | no | crowd (about 24k vertices), standard (default, about 75k) or hero (about 220k). One of: crowd, standard, hero. |
+| `detail` | string | no | crowd (about 9k vertices), standard (default, about 20k) or hero (about 50k). One of: crowd, standard, hero. |
 | `out` | string | no | Also copy the .glb to this path. |
 | `spawn` | object | no | Place it in the world: {position: [x, y, z], yaw?, animation? (idle, walk, run; default idle), snap_to_ground? (default true), body?, lat?, lon?}. |
 

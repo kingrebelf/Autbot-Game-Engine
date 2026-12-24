@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 410 tools. They are available three ways, with the same names and
+You control a running game engine through 414 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -118,7 +118,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   person, `marcus`; `"mannequin"` is a plain figure). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
   `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
-  spawn?: {position, animation?}}` makes a rigged, animated person with no art files: body, face (eyes, teeth, 28 blend
+  spawn?: {position, animation?}}` makes a rigged, animated person from measured shapes and photographed skins (all built in): body, face (eyes, teeth, 28 blend
   shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
   and 94 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
@@ -289,6 +289,12 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+- **Roads between places:** after planning towns, `plan_highways {build: true}` joins all of them (and ports, works, lone
+  points in `places`) by a whole network: main roads, second and winding ways, lanes, gravel tracks, Roman roads or
+  motorways with slip roads and bridges, barriers, signs, freight corridors, lanes for traffic. Leave everything out for what
+  makes sense, or give `describe`, `kind`, `era`, `region`, `ways`, `lanes`, `surface`, `wear`, `rules`,
+  `guardrails`. `get_highways {near: [x, z]}` finds a spot on a road and its heading. Whole planets: `plan_world {map:
+  true}`, then `build_world_area`. Guide: [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 - **Lane-level roads:** after `plan_settlement`, call `road_network_build {settlement: name}` (or pass
   `roads: [{points, class, lanes, oneway}]`) for lanes, junctions with a connector per allowed turn, signals, stop and
   yield signs, roundabouts, crossings, sidewalks, parking and motorway ramps. `road_network_info {junction | road | near}`
@@ -337,8 +343,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
   friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
   days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
-- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
-  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- Outside they keep to pavements and crossings, wait at lights, walk with family, and are seen talking, sitting on
+  benches, queueing, phoning, working or playing (`doing` in `query_residents`). Bodies are Character Studio people made
+  in the background (default mesh `generated`).
+- Four tiers by distance: full (entity, steering, perception, 140 m), near (simpler steering, 450 m), district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
 - `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
 - `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
   by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.

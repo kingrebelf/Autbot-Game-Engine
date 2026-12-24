@@ -2,26 +2,27 @@
 //! money, memories and daily routines, made from the buildings of architect plans (towns and cities).
 //!
 //! Everyone is simulated all the time, in four levels of detail picked by distance from the player:
-//! - **full**: an entity that walks by pathfinding (nav agents), sees and reacts (`mind.rs`);
-//! - **near**: an entity walking straight between doors, no pathfinding;
+//! - **full**: an entity on the pavements with full steering, sees and reacts (`mind.rs`);
+//! - **near**: the same with less looking around;
 //! - **district**: no entity, just which building they are in or which trip they are on, decided by needs;
 //! - **remote**: the same, updated in bulk every half hour of game time.
 //!
 //! Residents are saved with scenes and save games; entities that stand for them are not (tag `lod_transient`)
 //! and are made again near the player after loading.
 
-pub mod genesis;
+pub mod bodies;
 pub mod events;
+pub mod genesis;
 pub mod mind;
 pub mod model;
 pub mod sim;
+pub mod street;
 #[cfg(test)]
 mod tests;
+pub mod town;
 
 use crate::engine::Engine;
-use crate::nav::agents::{Agent, Behaviour, State, Target};
-use crate::nav::profile::Profile;
-use crate::scene::Entity;
+use bodies::Body;
 use model::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,7 +40,7 @@ pub struct PopSettings {
     pub max_near: usize,
     /// beyond this distance from the player residents are remote (bulk updates)
     pub remote_m: f32,
-    /// mesh for the entities that stand for residents: "cylinder" or a .glb character
+    /// mesh for the entities that stand for residents: "generated" (Character Studio people), "cylinder" or a .glb
     pub mesh: String,
     /// animation clips to play on a glTF character while walking and standing
     pub walk_clip: String,
@@ -52,16 +53,18 @@ pub struct PopSettings {
 
 impl Default for PopSettings {
     fn default() -> Self {
-        PopSettings { enabled: true, full_m: 140.0, near_m: 450.0, max_full: 60, max_near: 120, remote_m: 4000.0, mesh: "cylinder".into(), walk_clip: "walk".into(), idle_clip: "idle".into(), events: true, event_rate: 1.0 }
+        PopSettings { enabled: true, full_m: 140.0, near_m: 450.0, max_full: 60, max_near: 120, remote_m: 4000.0, mesh: "generated".into(), walk_clip: "walk".into(), idle_clip: "idle".into(), events: true, event_rate: 1.0 }
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct Body {
-    pub entity: u32,
-    pub tier: Tier,
-    /// when they first came within a few metres of where they are going (crowds at doors)
-    pub close_since: Option<f64>,
+/// Things looked up all the time, made again only when people come or go.
+#[derive(Default)]
+pub struct Cache {
+    /// resident id -> where they are in the list
+    pub index: HashMap<u32, usize>,
+    homes: HashMap<u32, usize>,
+    households: HashMap<u64, Vec<usize>>,
+    key: (usize, u32, u32),
 }
 
 #[derive(Default)]
@@ -85,7 +88,6 @@ pub struct PopState {
     /// engine events read up to here
     event_seq: u64,
     last_player: Option<[f32; 2]>,
-    mind_clock: Option<f64>,
     /// a stimulus a game raised, waiting for the next tick
     pub(crate) pending: Vec<mind::Stimulus>,
     /// what crowds did (latest first), for population_info and games
@@ -95,14 +97,60 @@ pub struct PopState {
     pub event_log: std::collections::VecDeque<events::CityEvent>,
     event_hour: Option<i64>,
     event_id: u32,
+    pub cache: Cache,
+    /// how the people with bodies walk (a body knows its place in here)
+    pub crowd: Vec<crate::nav::crowd::Walker>,
+    where_w: HashMap<u32, usize>,
+    hash: crate::nav::crowd::Hash,
+    pub town: town::Town,
+    pub street: street::Street,
+    pub wardrobe: crate::charstudio::Wardrobe,
+    /// residents someone else moves this frame
+    lent: Vec<u32>,
+    cands: Vec<(f32, u32, usize)>,
+    /// residents who get a body in the next frames, the nearest last
+    to_spawn: Vec<(u32, Tier)>,
+    /// (resident, stay) for which there was no room outside
+    no_room: HashMap<u32, i64>,
+    /// residents others walk with
+    leaders: std::collections::HashSet<u32>,
+    seats_at: f64,
+    /// until this engine time people are put where they belong rather than walking there
+    settle_until: f64,
+    /// winter clothes
+    cold: bool,
+    /// the next resident to step
+    cursor: usize,
+    /// per place, when the door is free for the next one out
+    door_free: HashMap<usize, f64>,
+    gossip_clock: Option<f64>,
+    cost: Cost,
+    parts: Parts,
 }
 
 impl PopState {
     pub fn index(&self) -> HashMap<u32, usize> {
         self.residents.iter().enumerate().map(|(i, r)| (r.id, i)).collect()
     }
-    fn homes(&self) -> HashMap<u32, usize> {
-        self.residents.iter().map(|r| (r.id, r.home)).collect()
+    /// Bring the look-up tables up to date (cheap when nobody came or went).
+    pub fn recache(&mut self) {
+        let key = (self.residents.len(), self.residents.first().map_or(0, |r| r.id), self.residents.last().map_or(0, |r| r.id));
+        if self.cache.key == key && self.cache.index.len() == key.0 {
+            return;
+        }
+        let mut households: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, r) in self.residents.iter().enumerate() {
+            households.entry(r.household).or_default().push(i);
+        }
+        self.cache = Cache { index: self.index(), homes: self.residents.iter().map(|r| (r.id, r.home)).collect(), households, key };
+    }
+
+    /// Where someone is now: their body, or where the simulation has them.
+    pub fn whereabouts(&self, r: &Resident, now: f64) -> [f32; 2] {
+        match self.where_w.get(&r.id).and_then(|w| self.crowd.get(*w)) {
+            Some(q) => q.pos,
+            None => sim::position(r, &self.places, now),
+        }
     }
 }
 
@@ -142,7 +190,15 @@ pub fn places_from_plans(name: Option<&str>) -> Vec<Place> {
                 occupants: s.occupants.max(s.households),
                 jobs: s.jobs,
                 open: [0.0, 0.0],
+                centre: s.centre,
+                size: s.size,
+                angle: s.angle_deg.to_radians(),
+                ..Default::default()
             };
+            let o = p.outward();
+            // (checked against walls and roads once the pavements are known)
+            p.front = Some([p.door[0] + o[0] * 1.5, p.door[1] + o[1] * 1.5]);
+            p.mask = p.offer_bits();
             p.open = default_open(&p);
             p
         })
@@ -169,6 +225,7 @@ pub fn add_population(st: &mut PopState, places: Vec<Place>, seed: u64, max: usi
     st.last.extend(std::iter::repeat_n(now, n));
     st.residents.extend(people);
     st.seed = seed;
+    st.cache.key = Default::default();
     (n, st.places.len() - base)
 }
 
@@ -202,6 +259,10 @@ fn remove_plans(st: &mut PopState, plans: &std::collections::BTreeSet<String>) {
     }
     st.residents = res;
     st.last = last;
+    st.cache.key = Default::default();
+    st.street = Default::default();
+    st.door_free.clear();
+    st.leaders.clear();
     let mut i = 0;
     st.places.retain(|_| {
         i += 1;
@@ -216,77 +277,264 @@ const TICK_S: f32 = 0.25;
 /// remote residents are stepped this often (game hours)
 const REMOTE_STEP_H: f64 = 0.5;
 
+/// What the tick costs: (sum of ms, frames, worst ms) since population_info was last asked.
+#[derive(Default, Clone, Copy)]
+pub struct Cost(f64, u32, f64);
+
+/// The parts of a tick and the longest each took (ms) since population_info was last asked.
+#[derive(Default)]
+struct Parts(Vec<(&'static str, f64)>);
+
+impl Parts {
+    fn note(&mut self, name: &'static str, from: std::time::Instant) -> std::time::Instant {
+        let now = std::time::Instant::now();
+        let ms = (now - from).as_secs_f64() * 1000.0;
+        match self.0.iter_mut().find(|p| p.0 == name) {
+            Some(p) => p.1 = p.1.max(ms),
+            None => self.0.push((name, ms)),
+        }
+        now
+    }
+}
+
 pub fn tick(e: &mut Engine, dt: f32) {
+    let t = std::time::Instant::now();
+    tick_all(e, dt);
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    let c = &mut e.population.cost;
+    *c = Cost(c.0 + ms, c.1 + 1, c.2.max(ms));
+}
+
+fn tick_all(e: &mut Engine, dt: f32) {
     if e.population.residents.is_empty() || !e.population.settings.enabled {
         if !e.population.bodies.is_empty() {
-            despawn_all(e);
+            bodies::despawn_all(e);
         }
         return;
     }
-    // embodied walkers move every frame; the rest four times a second
-    move_near(e, dt);
+    let t = std::time::Instant::now();
+    let now = now_hours(e);
+    // the clock jumped (time set by hand, a long skip): put everyone where they would be
+    if let Some(c) = e.population.clock
+        && (now < c - 1e-6 || now - c > 2.0)
+    {
+        bodies::despawn_all(e);
+        e.population.rewind(now);
+        e.population.settle_until = e.time + 4.0;
+    }
+    e.population.clock = Some(now);
+    e.population.recache();
+    let t = e.population.parts.note("clock", t);
+    // embodied walkers move every frame; daily life goes on a share of the people at a time, everyone within a
+    // quarter of a second, so no frame carries them all
+    bodies::spawn_some(e);
+    let t = e.population.parts.note("spawn", t);
+    bodies::frame(e, dt);
+    let t = e.population.parts.note("walk", t);
+    let me = player_xz(e);
+    let rate = (e.clock_rate() / 3600.0) as f64;
+    let share = (e.population.residents.len() as f32 * (dt / TICK_S)).ceil() as usize;
+    e.population.live_on(now, me, share, rate);
+    let t = e.population.parts.note("live", t);
     e.population.acc += dt;
     if e.population.acc < TICK_S {
         return;
     }
     e.population.acc = 0.0;
-    let now = now_hours(e);
-    let st = &mut e.population;
-    if st.last.len() != st.residents.len() {
-        st.last = vec![now; st.residents.len()];
-    }
-    // the clock jumped (time set by hand, a long skip): put everyone where they would be
-    if let Some(c) = st.clock {
-        if now < c - 1e-6 || now - c > 2.0 {
-            // a jump of hours: everyone has long since gone home in between
-            for (r, l) in st.residents.iter_mut().zip(st.last.iter_mut()) {
-                r.trip = None;
-                r.spot = None;
-                if !matches!(r.status, Status::Arrested | Status::Dead) {
-                    r.at = Some(r.home);
-                    r.activity = Activity::Home;
-                }
-                r.until = now;
-                *l = now;
-            }
-        }
-    }
-    st.clock = Some(now);
-    let me = player_xz(e);
-    sync_bodies_in(e, now);
-    let st = &mut e.population;
-    let homes = st.homes();
-    let remote2 = st.settings.remote_m * st.settings.remote_m;
-    let seed = st.seed;
-    let places = std::mem::take(&mut st.places);
-    let mut arrivals = 0;
-    for (i, r) in st.residents.iter_mut().enumerate() {
-        let pos = sim::position(r, &places, now);
-        let remote = genesis::d2(pos, me) > remote2;
-        let since = now - st.last[i];
-        if remote && since < REMOTE_STEP_H {
-            continue;
-        }
-        let embodied = st.bodies.contains_key(&r.id);
-        // long gaps are lived through in steps so that needs and plans keep up
-        let mut t = st.last[i];
-        while t < now {
-            let h = (now - t).min(1.0);
-            t += h;
-            if sim::step(r, &places, &homes, t, h as f32, embodied, seed) {
-                arrivals += 1;
-            }
-        }
-        st.last[i] = now;
-    }
-    st.places = places;
-    let _ = arrivals;
     sim::RAIN.store(e.settings.rain.max(e.rain_after).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    e.population.cold = (2.6..3.5).contains(&e.settings.season.rem_euclid(4.0)) || e.settings.snow > 0.1;
+    bodies::sync(e, now);
     if e.population.settings.events {
         events_tick(e, now);
     }
+    let t = e.population.parts.note("events", t);
     mind_tick(e, now);
-    choose_bodies(e, now);
+    let t = e.population.parts.note("mind", t);
+    town::Town::refresh(e);
+    let t = e.population.parts.note("pavements", t);
+    bodies::choose(e, now);
+    e.population.parts.note("choose", t);
+}
+
+impl PopState {
+    /// Go back a few hours and live them again, so that at `now` people are where such a day would have them.
+    fn rewind(&mut self, now: f64) {
+        let from = now - 3.0;
+        for (r, l) in self.residents.iter_mut().zip(self.last.iter_mut()) {
+            r.trip = None;
+            r.walk = None;
+            r.with = None;
+            r.spot = None;
+            if !matches!(r.status, Status::Arrested | Status::Dead) {
+                r.at = Some(r.home);
+                r.activity = Activity::Home;
+            }
+            // (nights in the middle of the past: whoever would be at work since long goes there first)
+            r.until = from + sim::quirk(r.id, 61) as f64 * 0.5;
+            *l = from;
+        }
+        self.street = Default::default();
+        self.door_free.clear();
+        self.leaders.clear();
+        self.cursor = 0;
+    }
+
+    /// Step the next `share` residents through the time since they were last looked at. `rate`: game hours that
+    /// pass in a real second.
+    pub fn live_on(&mut self, now: f64, me: [f32; 2], share: usize, rate: f64) {
+        let n = self.residents.len();
+        if n == 0 {
+            return;
+        }
+        if self.last.len() != n {
+            self.last = vec![now; n];
+        }
+        self.recache();
+        let remote2 = self.settings.remote_m * self.settings.remote_m;
+        let mut set_off: Vec<usize> = vec![];
+        for _ in 0..share.min(n) {
+            self.cursor = if self.cursor + 1 >= n { 0 } else { self.cursor + 1 };
+            let i = self.cursor;
+            let since = now - self.last[i];
+            if since <= 0.0 {
+                self.last[i] = now;
+                continue;
+            }
+            let r = &mut self.residents[i];
+            if since < REMOTE_STEP_H && genesis::d2(sim::position(r, &self.places, now), me) > remote2 {
+                continue;
+            }
+            let embodied = self.bodies.contains_key(&r.id);
+            // long gaps are lived through in steps so that needs and plans keep up
+            let mut t = self.last[i];
+            let mut moved = false;
+            while t < now {
+                let h = (now - t).min(0.5);
+                t += h;
+                moved |= sim::step(r, &self.places, &self.cache.homes, t, h as f32, embodied, self.seed);
+            }
+            self.last[i] = now;
+            if r.trip.is_none() {
+                self.leaders.remove(&r.id);
+            } else if moved {
+                set_off.push(i);
+            }
+        }
+        for i in set_off {
+            self.leave_together(i, now);
+            self.door_flow(i, now, rate);
+        }
+    }
+
+    /// Family who have time come along (and small children never go out alone).
+    fn leave_together(&mut self, i: usize, now: f64) {
+        let r = &self.residents[i];
+        let Some(t) = r.trip.clone() else { return };
+        if r.with.is_some() || r.spot.is_some() || t.start < now - 0.05 {
+            return;
+        }
+        let going_out = matches!(r.activity, Activity::Shopping | Activity::Eat | Activity::Leisure | Activity::Socialise | Activity::Worship);
+        let small = r.age < 10.0;
+        if !going_out && !(small && r.activity == Activity::School) || r.at == Some(r.home) {
+            return;
+        }
+        let home = self.places[r.home].front();
+        if genesis::d2(t.from, home) > 4.0 {
+            return;
+        }
+        let (id, until, act, at, age) = (r.id, r.until, r.activity, r.at, r.age);
+        let Some(kin) = self.cache.households.get(&r.household).cloned() else { return };
+        let mut rng = genesis::Rng::new(genesis::Rng::mix(id as u64, (now * 60.0) as u64));
+        let mut n = 0;
+        // whom the others keep level with: the grown-up
+        let mut lead = id;
+        for k in kin {
+            let o = &self.residents[k];
+            if k == i || n >= 3 || o.trip.is_some() || o.spot.is_some() || o.at != Some(o.home) || o.activity != Activity::Home || o.status != Status::Ok || o.age < 2.0 {
+                continue;
+            }
+            let adult = o.age >= 18.0;
+            let come = if small && !adult {
+                o.age >= 10.0 && lead == id
+            } else if small {
+                lead == id
+            } else if o.age < 10.0 && age >= 18.0 {
+                rng.chance(0.75)
+            } else {
+                going_out && rng.chance(0.35 + 0.25 * o.personality.extraversion)
+            };
+            if !come {
+                continue;
+            }
+            // a parent only takes a child to school and is off again; the rest stay as long as the first does
+            let (a, u) = if act == Activity::School { (Activity::Errand, t.arrive + 0.05) } else { (act, until) };
+            if small && lead == id && o.age >= 10.0 {
+                lead = o.id;
+            }
+            let o = &mut self.residents[k];
+            o.trip = Some(t.clone());
+            o.walk = None;
+            o.at = at;
+            o.activity = a;
+            o.until = u;
+            o.with = Some(id);
+            n += 1;
+        }
+        if n > 0 {
+            self.leaders.insert(id);
+        }
+    }
+
+    /// People come out of a door one after the other.
+    fn door_flow(&mut self, i: usize, now: f64, rate: f64) {
+        let r = &mut self.residents[i];
+        let Some(t) = r.trip.as_mut().filter(|t| t.start >= now - 0.02 && !t.hurry && r.spot.is_none()) else { return };
+        let Some(p) = self.town.place_at(t.from) else { return };
+        let free = self.door_free.entry(p).or_insert(0.0);
+        let start = t.start.max(*free);
+        // (never held up by more than a few minutes: a big building has more than one way out)
+        let start = start.min(t.start + 0.08);
+        *free = start + rate.max(1.0 / 3600.0) * (0.8 + 2.2 * sim::quirk(r.id, (now * 30.0) as u64) as f64);
+        t.arrive += start - t.start;
+        t.start = start;
+        let (id, start, arrive) = (r.id, t.start, t.arrive);
+        if self.leaders.contains(&id)
+            && let Some(kin) = self.cache.households.get(&r.household)
+        {
+            for k in kin {
+                let o = &mut self.residents[*k];
+                if o.with == Some(id) && let Some(t) = o.trip.as_mut() {
+                    (t.start, t.arrive) = (start, arrive);
+                }
+            }
+        }
+    }
+
+    /// Who could come and see something at `at`: awake, free, on foot or indoors nearby; nearest first.
+    fn onlookers(&self, at: [f32; 2], reach: f32, now: f64) -> Vec<usize> {
+        let mut l: Vec<(f32, usize)> = self
+            .residents
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.status == Status::Ok && r.age >= 5.0 && !matches!(r.activity, Activity::Sleep | Activity::React | Activity::School) && !r.trip.as_ref().is_some_and(|t| t.by_car && t.start <= now))
+            .filter(|(_, r)| r.activity != Activity::Work || bodies::outside(r, now))
+            .map(|(i, r)| (genesis::d2(self.whereabouts(r, now), at), i))
+            .filter(|x| x.0 < reach * reach)
+            .collect();
+        l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        l.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Open ground for something that draws a crowd, near `at`.
+    fn stage(&self, at: [f32; 2], place: Option<usize>, crowd: usize) -> [f32; 2] {
+        let Some(net) = &self.town.net else { return at };
+        let from = match place.map(|p| &self.places[p]) {
+            Some(p) if p.outdoor() && p.size != [0.0; 2] => p.centre,
+            Some(p) => p.front(),
+            None => at,
+        };
+        net.open_area(from, 2.5 + (crowd as f32).sqrt() * 0.75, 70.0)
+    }
 }
 
 /// Start, pulse and end city events; send emergency services.
@@ -348,7 +596,41 @@ fn start_event(e: &mut Engine, mut ev: events::CityEvent, now: f64) {
                         }
                     }
                 }
+                // they have it out in the open, face to face
+                ev.at = st.stage(ev.at, None, 4);
+                for (k, x) in [a, b].into_iter().enumerate() {
+                    if let Some(&i) = idx.get(&x) {
+                        let s = if k == 0 { 0.45 } else { -0.45 };
+                        let spot = [ev.at[0] + s, ev.at[1]];
+                        st.street.leave(x);
+                        sim::go_to_spot(&mut st.residents[i], &st.places, now, spot, false, ev.end);
+                        st.street.stands.insert(x, street::Stand::new(street::Stance::Argue, spot, [ev.at[0] - s, ev.at[1]]));
+                    }
+                }
             }
+        }
+        "performance" => {
+            // those who are about stop and watch: the more people there are, the bigger the ring
+            let around = st.onlookers(ev.at, 160.0, now);
+            let keen: Vec<usize> = around.iter().copied().filter(|&i| sim::quirk(st.residents[i].id, 7000 + ev.id as u64) < 0.35 + st.residents[i].personality.extraversion * 0.5).collect();
+            let acts = if ev.label.contains("trio") || ev.label.contains("crew") { 3 } else { 1 };
+            let at = st.stage(ev.at, ev.place, keen.len().min(40));
+            ev.at = at;
+            let mut who: Vec<usize> = keen.iter().copied().filter(|&i| (16.0..60.0).contains(&st.residents[i].age)).take(acts).collect();
+            let audience: Vec<usize> = keen.iter().copied().filter(|i| !who.contains(i)).take(40).collect();
+            // the act looks at the middle of its audience: away from the nearest wall
+            let facing = sim::quirk(ev.id, 71) * std::f32::consts::TAU;
+            for (k, &i) in who.iter().enumerate() {
+                let side = (k as f32 - (acts as f32 - 1.0) * 0.5) * 1.3;
+                let spot = [at[0] + facing.cos() * side, at[1] - facing.sin() * side];
+                let r = &mut st.residents[i];
+                st.street.leave(r.id);
+                sim::go_to_spot(r, &st.places, now, spot, false, ev.end);
+                st.street.stands.insert(r.id, street::Stand::new(street::Stance::Dance, spot, [spot[0] + facing.sin() * 5.0, spot[1] + facing.cos() * 5.0]));
+            }
+            ev.people = who.drain(..).map(|i| st.residents[i].id).collect();
+            let came = bodies::gather(st, &audience, at, 2.8, 4.4, facing, street::Stance::Cheer, now, ev.end);
+            ev.people.extend(came);
         }
         "match" | "celebration" | "fireworks" => {
             // fans and revellers go, if they are free
@@ -369,6 +651,15 @@ fn start_event(e: &mut Engine, mut ev: events::CityEvent, now: f64) {
                 }
             }
             st.places = places;
+            // those close by stand round it; the rest make their way to the place
+            let near: Vec<usize> = st.onlookers(ev.at, 250.0, now).into_iter().filter(|&i| st.residents[i].activity != Activity::Leisure || going.contains(&st.residents[i].id)).take(if ev.kind == "match" { 60 } else { 90 }).collect();
+            ev.at = st.stage(ev.at, ev.place, near.len());
+            let ring = if ev.kind == "match" { 12.0 } else { 4.0 };
+            for id in bodies::gather(st, &near, ev.at, ring, 6.0, 0.0, street::Stance::Cheer, now, ev.end) {
+                if !going.contains(&id) {
+                    going.push(id);
+                }
+            }
             ev.people = going;
         }
         "closure" => {
@@ -409,11 +700,17 @@ fn respond(e: &mut Engine, kind: &str, at: [f32; 2], now: f64) -> Vec<u32> {
     if picks.is_empty() {
         return vec![];
     }
+    // round the spot, not on top of one another
+    let net = st.town.net.clone();
+    let spots = net.map(|n| street::ring(&n, at, 0.0, 6.0, 1.9, picks.len(), &[])).unwrap_or_default();
     let places = std::mem::take(&mut st.places);
     let mut who = vec![];
-    for (i, dist) in &picks {
+    for (k, (i, dist)) in picks.iter().enumerate() {
         let r = &mut st.residents[*i];
-        let spot = mind::short_of(sim::position(r, &places, now), at, 3.0);
+        let spot = spots.get(k).copied().unwrap_or_else(|| mind::short_of(sim::position(r, &places, now), at, 3.0));
+        st.street.leave(r.id);
+        let stance = if matches!(r.occupation.as_str(), "nurse" | "doctor" | "orderly") { street::Stance::Work } else if k % 2 == 0 { street::Stance::Watch } else { street::Stance::Report };
+        st.street.stands.insert(r.id, street::Stand::new(stance, spot, at));
         sim::go_to_spot(r, &places, now, spot, true, now + 1.0 + (*dist / 12.0 / 3600.0) as f64);
         // responders drive when it is far
         if *dist > 600.0 {
@@ -437,8 +734,6 @@ fn respond(e: &mut Engine, kind: &str, at: [f32; 2], now: f64) -> Vec<u32> {
 /// react and tell their friends.
 fn mind_tick(e: &mut Engine, now: f64) {
     let me = player_xz(e);
-    let dt_h = e.population.mind_clock.map(|c| (now - c).clamp(0.0, 1.0) as f32).unwrap_or(0.0);
-    e.population.mind_clock = Some(now);
     // 1. what the engine reported since last time
     let since = e.population.event_seq;
     e.population.event_seq = e.agent.next_seq();
@@ -487,11 +782,7 @@ fn mind_tick(e: &mut Engine, now: f64) {
     });
     e.population.last_player = Some(me);
     if let Some(speed) = pv {
-        let near: Vec<[f32; 2]> = {
-            let c = e.scripts.ctx.borrow();
-            let ids: std::collections::HashSet<u32> = e.population.bodies.values().map(|b| b.entity).collect();
-            c.entities.iter().filter(|x| ids.contains(&x.id)).map(|x| [x.position[0], x.position[2]]).collect()
-        };
+        let near: Vec<[f32; 2]> = e.population.crowd.iter().map(|q| q.pos).filter(|p| genesis::d2(*p, me) < 64.0).collect();
         let close = |r: f32| near.iter().any(|p| genesis::d2(*p, me) < r * r);
         if driving.is_some() && speed > 11.0 && speed < 120.0 && close(7.0) {
             e.population.pending.push(mind::Stimulus { kind: "near_miss".into(), at: me, time: now, intensity: (speed / 30.0).clamp(0.4, 1.0), radius: 15.0, by: "player".into() });
@@ -504,11 +795,10 @@ fn mind_tick(e: &mut Engine, now: f64) {
     let day = e.day as i64;
     let hour = e.settings.time_of_day;
     let night = !(6.5..19.5).contains(&hour);
-    let facing: HashMap<u32, f32> = {
-        let c = e.scripts.ctx.borrow();
-        let by_ent: HashMap<u32, u32> = e.population.bodies.iter().map(|(r, b)| (b.entity, *r)).collect();
-        c.entities.iter().filter_map(|x| by_ent.get(&x.id).map(|r| (*r, (-x.rotation[0]).to_radians()))).collect()
-    };
+    // compass heading of everyone with a body
+    let facing: HashMap<u32, f32> = if new.is_empty() { HashMap::new() } else { e.population.crowd.iter().map(|q| (q.id, std::f32::consts::PI - q.yaw)).collect() };
+    let real = (e.clock_rate() / 3600.0) as f64;
+    let time = e.time;
     for s in new {
         let mut tally: BTreeMap<&'static str, usize> = BTreeMap::new();
         let mut reports = vec![];
@@ -516,48 +806,130 @@ fn mind_tick(e: &mut Engine, now: f64) {
         let seed = e.population.seed;
         let st = &mut e.population;
         let places = std::mem::take(&mut st.places);
-        for r in st.residents.iter_mut() {
+        let net = st.town.net.clone();
+        let threat = mind::meaning(&s.kind).0;
+        // where those who stop to look will stand, handed out nearest first
+        let mut watchers: Vec<(f32, usize, bool)> = vec![];
+        for i in 0..st.residents.len() {
+            let r = &st.residents[i];
             if !matches!(r.status, Status::Ok | Status::Injured) {
                 continue;
             }
-            let pos = sim::position(r, &places, now);
-            if genesis::d2(pos, s.at) > reach * reach {
+            let pos = match st.where_w.get(&r.id).and_then(|w| st.crowd.get(*w)) {
+                Some(q) => q.pos,
+                None => sim::position(r, &places, now),
+            };
+            let dist2 = genesis::d2(pos, s.at);
+            if dist2 > reach * reach {
                 continue;
             }
-            let indoors = !outside(r, &places) || r.trip.as_ref().is_some_and(|t| t.by_car);
+            // those already there for it carry on
+            if threat == 0.0 && st.street.stands.get(&r.id).and_then(|x| x.look).is_some_and(|l| genesis::d2(l, s.at) < 36.0) && r.activity == Activity::React {
+                continue;
+            }
+            let indoors = !bodies::outside(r, now);
             let k = mind::perceive(pos, facing.get(&r.id).copied(), indoors, night, &s);
             if k < 0.05 {
                 continue;
             }
             *tally.entry("perceived").or_default() += 1;
+            let r = &mut st.residents[i];
             mind::feel(r, &s, k, day, hour);
             let mut rng = genesis::Rng::new(genesis::Rng::mix(genesis::Rng::mix(seed, r.id as u64), (s.time * 3600.0) as u64));
             let (reaction, report) = mind::choose(r, &s, k, &mut rng);
             if report {
                 reports.push(json!({"resident": r.id, "name": r.name, "kind": s.kind, "at": s.at, "by": s.by}));
             }
-            if indoors && reaction != mind::Reaction::Flee {
+            let (id, nerves, brave) = (r.id, r.personality.neuroticism, r.personality.openness);
+            if indoors {
+                // stay in and keep away from the windows; the curious come to the door
+                if reaction == mind::Reaction::Flee {
+                    if r.trip.is_none() || r.trip.as_ref().is_some_and(|t| t.start > now) {
+                        r.trip = None;
+                        r.walk = None;
+                        r.until = r.until.max(now + 0.4);
+                    }
+                    *tally.entry(reaction.name()).or_default() += 1;
+                } else if matches!(reaction, mind::Reaction::Watch | mind::Reaction::Enjoy) && dist2 < 70.0 * 70.0 && r.activity != Activity::Sleep && r.activity != Activity::Work && brave > 0.45 {
+                    watchers.push((dist2, i, reaction == mind::Reaction::Enjoy));
+                }
                 continue;
             }
+            if s.kind == "bumped" || s.kind == "shove" {
+                if dist2 < 1.3 * 1.3 {
+                    bodies::stumble(st, id, time, s.at);
+                    *tally.entry("stumble").or_default() += 1;
+                }
+                continue;
+            }
+            // the sound takes its time to them, and they take theirs
+            let delay = dist2.sqrt() / 340.0 + 0.12 + 0.35 * rng.f();
             match reaction {
                 mind::Reaction::Flee => {
-                    let to = mind::away(pos, s.at, if indoors { 0.0 } else { 70.0 + 50.0 * k });
-                    if indoors {
-                        // stay in and keep away from the windows
-                        r.activity = Activity::Home;
-                        r.until = now + 0.5;
+                    // the most fearful a little way off freeze and crouch where they are; most run, each their own way
+                    let far = dist2 > 35.0 * 35.0;
+                    st.street.leave(id);
+                    if nerves > 0.8 && far && rng.chance(0.5) {
+                        let p = net.as_ref().and_then(|n| n.open_spot(pos, 4.0, &[], 0.0, 0.0)).unwrap_or(pos);
+                        let r = &mut st.residents[i];
+                        sim::go_to_spot(r, &places, now, p, true, now + (40.0 + 40.0 * rng.f() as f64) * real.max(1.0 / 3600.0));
+                        st.street.stands.insert(id, street::Stand::new(street::Stance::Cower, p, s.at));
+                        *tally.entry("cower").or_default() += 1;
                     } else {
+                        let run = 60.0 + 60.0 * k + 30.0 * rng.f();
+                        let to = match &net {
+                            Some(n) => n.open_spot(n.flee_to(pos, s.at, run, rng.f()), 8.0, &st.street.stands.values().map(|x| x.at).filter(|p| genesis::d2(*p, pos) < 200.0 * 200.0).collect::<Vec<_>>(), 1.2, rng.f() * 6.0).unwrap_or_else(|| mind::away(pos, s.at, run)),
+                            None => mind::away(pos, s.at, run),
+                        };
+                        let r = &mut st.residents[i];
                         sim::go_to_spot(r, &places, now, to, true, now + 0.3);
+                        let end = if nerves > 0.6 { street::Stance::Cower } else if report { street::Stance::Report } else { street::Stance::Watch };
+                        st.street.stands.insert(id, street::Stand::new(end, to, s.at));
+                        *tally.entry(reaction.name()).or_default() += 1;
+                    }
+                    bodies::startle(st, id, time, delay, 0.35 + 0.5 * rng.f(), s.at, threat > 0.8);
+                    continue;
+                }
+                mind::Reaction::Help => {
+                    let to = net.as_ref().and_then(|n| street::ring(n, s.at, street::yaw_to(s.at, pos), 2.0, 1.6, 1, &st.street.stands.values().map(|x| x.at).collect::<Vec<_>>()).first().copied()).unwrap_or(mind::short_of(pos, s.at, 1.8));
+                    st.street.leave(id);
+                    sim::go_to_spot(&mut st.residents[i], &places, now, to, true, now + 0.35);
+                    st.street.stands.insert(id, street::Stand::new(if rng.chance(0.6) { street::Stance::Work } else { street::Stance::Report }, to, s.at));
+                    bodies::startle(st, id, time, delay, 0.4, s.at, false);
+                }
+                mind::Reaction::Watch if dist2 < 90.0 * 90.0 => {
+                    watchers.push((dist2, i, false));
+                    bodies::startle(st, id, time, delay, 0.8 + rng.f(), s.at, false);
+                    continue;
+                }
+                mind::Reaction::Enjoy => {
+                    watchers.push((dist2, i, true));
+                    continue;
+                }
+                // even those who carry on turn to look at a loud noise
+                _ => {
+                    if k > 0.25 && threat > 0.1 {
+                        bodies::startle(st, id, time, delay, 0.7 + rng.f(), s.at, false);
                     }
                 }
-                mind::Reaction::Help => sim::go_to_spot(r, &places, now, mind::short_of(pos, s.at, 1.8), true, now + 0.35),
-                mind::Reaction::Watch => sim::go_to_spot(r, &places, now, mind::short_of(pos, s.at, 10.0 + rng.f() * 6.0), false, now + 0.12 + rng.f() as f64 * 0.1),
-                mind::Reaction::Enjoy => sim::go_to_spot(r, &places, now, mind::short_of(pos, s.at, 5.0 + rng.f() * 5.0), false, now + 0.25 + rng.f() as f64 * 0.25),
-                mind::Reaction::Ignore => {}
             }
             *tally.entry(reaction.name()).or_default() += 1;
         }
+        // rings of onlookers: close round a show, well back from trouble
         st.places = places;
+        watchers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for joy in [true, false] {
+            let who: Vec<usize> = watchers.iter().filter(|w| w.2 == joy).map(|w| w.1).take(60).collect();
+            if who.is_empty() {
+                continue;
+            }
+            let first = if joy { 3.0 } else { 7.0 + 10.0 * threat };
+            let until = now + if joy { 0.3 } else { 0.14 };
+            let came = bodies::gather(st, &who, s.at, first, 6.0, sim::quirk(who[0] as u32, 5) * 6.0, if joy { street::Stance::Cheer } else { street::Stance::Watch }, now, until);
+            if !came.is_empty() {
+                *tally.entry(if joy { "enjoy" } else { "watch" }).or_default() += came.len();
+            }
+        }
         let ev = json!({"kind": s.kind, "at": s.at, "by": s.by, "intensity": s.intensity, "reactions": tally, "reports": reports.len()});
         st.reactions.push_front(ev.clone());
         st.reactions.truncate(20);
@@ -577,7 +949,11 @@ fn mind_tick(e: &mut Engine, now: f64) {
     st.stimuli.retain(|s| now - s.time < 0.5);
     st.seen = st.stimuli.len();
     // 4. gossip between friends who are together
-    if dt_h > 0.0 {
+    // (about once a minute of game time, and only where there is news: copying a memory costs more than the talk)
+    let since = now - st.gossip_clock.unwrap_or(now);
+    if st.gossip_clock.is_none() || !(0.0..0.02).contains(&since) {
+        st.gossip_clock = Some(now);
+        let dt_h = since.clamp(0.0, 1.0) as f32;
         let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (i, r) in st.residents.iter().enumerate() {
             if r.activity == Activity::Socialise && r.trip.is_none() {
@@ -586,274 +962,18 @@ fn mind_tick(e: &mut Engine, now: f64) {
                 }
             }
         }
-        for g in groups.values() {
+        for g in groups.values().filter(|_| dt_h > 0.0) {
             for a in g.iter().take(6) {
+                if !st.residents[*a].memory.iter().any(|m| m.who == "player") {
+                    continue;
+                }
+                let teller = st.residents[*a].clone();
                 for b in g.iter().take(6) {
                     if a != b {
-                        let teller = st.residents[*a].clone();
                         mind::gossip(&teller, &mut st.residents[*b], dt_h);
                     }
                 }
             }
-        }
-    }
-}
-
-/// Is this resident out in the open (walking somewhere on foot, or at an outdoor place)?
-fn outside(r: &Resident, places: &[Place]) -> bool {
-    match &r.trip {
-        Some(t) => !t.by_car,
-        None => r.spot.is_some() || r.at.is_some_and(|p| places[p].outdoor()) && r.activity != Activity::Sleep,
-    }
-}
-
-/// Pick who gets an entity, and spawn and remove entities to match.
-fn choose_bodies(e: &mut Engine, now: f64) {
-    let me = player_xz(e);
-    let st = &e.population;
-    let s = &st.settings;
-    let mut cands: Vec<(f32, u32)> = st
-        .residents
-        .iter()
-        .filter(|r| matches!(r.status, Status::Ok | Status::Injured) && outside(r, &st.places))
-        .map(|r| (genesis::d2(sim::position(r, &st.places, now), me), r.id))
-        .filter(|(d, _)| *d < s.near_m * s.near_m)
-        .collect();
-    cands.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut want: BTreeMap<u32, Tier> = BTreeMap::new();
-    let (mut nf, mut nn) = (0, 0);
-    for (d, id) in cands {
-        if d < s.full_m * s.full_m && nf < s.max_full {
-            want.insert(id, Tier::Full);
-            nf += 1;
-        } else if nn < s.max_near {
-            want.insert(id, Tier::Near);
-            nn += 1;
-        }
-    }
-    // a little slack before removing, so people at the edge don't flicker
-    let keep_r2 = (s.near_m * 1.1).powi(2);
-    let idx = st.index();
-    let gone: Vec<u32> = st
-        .bodies
-        .keys()
-        .copied()
-        .filter(|id| {
-            if want.contains_key(id) {
-                return false;
-            }
-            let Some(&i) = idx.get(id) else { return true };
-            let r = &st.residents[i];
-            !(outside(r, &st.places) && genesis::d2(sim::position(r, &st.places, now), me) < keep_r2 && st.bodies.len() <= s.max_full + s.max_near + 10)
-        })
-        .collect();
-    for id in gone {
-        despawn(e, id);
-    }
-    for (id, tier) in want {
-        match e.population.bodies.get(&id).map(|b| b.tier) {
-            None => spawn_body(e, id, tier, now),
-            Some(t) if t != tier => set_tier(e, id, tier, now),
-            Some(Tier::Full) => {
-                // a new trip (or a stay after one): give the walker its new behaviour
-                let b = e.population.bodies[&id].clone();
-                let r = &e.population.residents[idx[&id]];
-                let want_goto = r.trip.as_ref().map(|t| t.to);
-                let has = e.nav.agents.get(&b.entity).map(|a| match &a.behaviour {
-                    Behaviour::GoTo { target: Target::Point(p) } => Some(*p),
-                    _ => None,
-                });
-                if has != Some(want_goto) {
-                    set_tier(e, id, Tier::Full, now);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn body_color(r: &Resident) -> [f32; 3] {
-    let c = r.looks.clothes;
-    [0.15 + c[0] * 0.7, 0.15 + c[1] * 0.6, 0.15 + c[2] * 0.7]
-}
-
-fn spawn_body(e: &mut Engine, id: u32, tier: Tier, now: f64) {
-    let Some(&i) = e.population.index().get(&id) else { return };
-    let r = e.population.residents[i].clone();
-    let p = sim::position(&r, &e.population.places, now);
-    let h = r.looks.height_m.clamp(0.8, 2.1);
-    let generated = e.population.settings.mesh == "generated";
-    let mesh = if generated {
-        // a Character Studio person from the pool that fits them (sex, age, skin)
-        match crate::charstudio::resident_model(r.female, r.age, r.looks.skin, r.id) {
-            Ok(path) => path,
-            Err(_) => "cylinder".to_string(),
-        }
-    } else {
-        e.population.settings.mesh.clone()
-    };
-    let glb = mesh.ends_with(".glb") || mesh.ends_with(".gltf");
-    let (scale, foot) = if glb { ([h / 1.75; 3], 0.0) } else { ([0.42 * h / 1.75, h, 0.42 * h / 1.75], h * 0.5) };
-    let y = e.ground(p[0], p[1]) + foot;
-    let ent = Entity {
-        name: r.name.clone(),
-        mesh,
-        position: [p[0], y, p[1]],
-        scale,
-        color: if generated { [1.0; 3] } else { body_color(&r) },
-        tags: vec!["npc".into(), "resident".into(), "lod_transient".into(), format!("resident:{id}")],
-        data: json!({"resident": id, "occupation": r.occupation, "activity": r.activity.name()}),
-        animation: if glb { e.population.settings.walk_clip.clone() } else { String::new() },
-        ..Default::default()
-    };
-    let eid = e.spawn_entity(ent);
-    e.population.bodies.insert(id, Body { entity: eid, tier: Tier::Near, close_since: None });
-    let _ = foot;
-    if tier == Tier::Full {
-        set_tier(e, id, Tier::Full, now);
-    }
-}
-
-fn profile_for(r: &Resident) -> Profile {
-    let name = if r.age < 13.0 { "child" } else if r.age > 72.0 { "elder" } else { "walker" };
-    Profile::preset(name).unwrap_or_default()
-}
-
-/// Full tier: a nav agent walks them by pathfinding. Near: no agent, `move_near` walks them straight.
-fn set_tier(e: &mut Engine, id: u32, tier: Tier, now: f64) {
-    let Some(b) = e.population.bodies.get(&id).cloned() else { return };
-    let Some(&i) = e.population.index().get(&id) else { return };
-    let r = &e.population.residents[i];
-    match tier {
-        Tier::Full => {
-            let beh = match &r.trip {
-                Some(t) => Behaviour::GoTo { target: Target::Point(t.to) },
-                None if r.spot.is_some() => Behaviour::Idle,
-                None => {
-                    let c = r.at.map(|p| e.population.places[p].door).unwrap_or(sim::position(r, &e.population.places, now));
-                    Behaviour::Wander { center: c, radius: 14.0, pause: [3.0, 12.0] }
-                }
-            };
-            let foot = e.scripts.ctx.borrow().entities.iter().find(|x| x.id == b.entity).map(|x| if x.mesh.ends_with(".glb") || x.mesh.ends_with(".gltf") { 0.0 } else { x.scale[1] * 0.5 }).unwrap_or(0.9);
-            let mut a = Agent::new(b.entity, profile_for(r), beh, foot);
-            a.pace = 0.85 + r.personality.conscientiousness * 0.3 - (1.0 - r.needs.energy) * 0.2;
-            if r.trip.as_ref().is_some_and(|t| t.hurry) {
-                a.pace *= 2.4;
-            }
-            e.nav.agents.insert(b.entity, a);
-        }
-        _ => {
-            e.nav.agents.remove(&b.entity);
-        }
-    }
-    if let Some(b) = e.population.bodies.get_mut(&id) {
-        b.tier = tier;
-    }
-}
-
-fn despawn(e: &mut Engine, id: u32) {
-    let Some(b) = e.population.bodies.remove(&id) else { return };
-    e.nav.agents.remove(&b.entity);
-    e.scripts.ctx.borrow_mut().entities.retain(|x| x.id != b.entity);
-}
-
-pub fn despawn_all(e: &mut Engine) {
-    let ids: Vec<u32> = e.population.bodies.keys().copied().collect();
-    for id in ids {
-        despawn(e, id);
-    }
-    // stray bodies (after loading a scene that still had some)
-    let stray: Vec<u32> = e.scripts.ctx.borrow().entities.iter().filter(|x| x.tags.iter().any(|t| t == "resident")).map(|x| x.id).collect();
-    if !stray.is_empty() {
-        for id in &stray {
-            e.nav.agents.remove(id);
-        }
-        e.scripts.ctx.borrow_mut().entities.retain(|x| !stray.contains(&x.id));
-    }
-}
-
-/// Read embodied residents' positions back into their trips, and finish trips whose walkers arrived.
-fn sync_bodies_in(e: &mut Engine, now: f64) {
-    let idx = e.population.index();
-    let pos: HashMap<u32, [f32; 3]> = {
-        let c = e.scripts.ctx.borrow();
-        let want: std::collections::HashSet<u32> = e.population.bodies.values().map(|b| b.entity).collect();
-        c.entities.iter().filter(|x| want.contains(&x.id)).map(|x| (x.id, x.position)).collect()
-    };
-    let mut lost = vec![];
-    let bodies: Vec<(u32, Body)> = e.population.bodies.iter().map(|(k, v)| (*k, v.clone())).collect();
-    for (id, b) in bodies {
-        let Some(&i) = idx.get(&id) else {
-            lost.push(id);
-            continue;
-        };
-        let Some(p) = pos.get(&b.entity) else {
-            // the entity was deleted by someone else
-            e.population.bodies.remove(&id);
-            e.nav.agents.remove(&b.entity);
-            continue;
-        };
-        let here = [p[0], p[2]];
-        let agent_done = e.nav.agents.get(&b.entity).map(|a| matches!(a.state, State::Arrived | State::Failed));
-        let r = &mut e.population.residents[i];
-        if let Some(t) = r.trip.as_mut() {
-            let left = genesis::d2(here, t.to).sqrt();
-            let speed = if t.by_car { sim::DRIVE_MS } else if t.hurry { sim::WALK_MS * 2.5 } else { sim::WALK_MS };
-            t.from = here;
-            t.start = now;
-            t.arrive = now + (left / speed / 3600.0) as f64;
-            // a crowd at a door: close enough, and no point jostling for long
-            let close_since = if left < 12.0 { Some(b.close_since.unwrap_or(now)) } else { None };
-            let arrived = left < 3.0 || (b.tier == Tier::Full && agent_done == Some(true) && left < 25.0) || close_since.is_some_and(|c| now - c > 0.02);
-            if arrived || (b.tier == Tier::Full && agent_done == Some(true)) {
-                // arrived (or the path failed: they find their own way in)
-                sim::finish_trip(r, &e.population.places);
-            }
-            if let Some(bb) = e.population.bodies.get_mut(&id) {
-                bb.close_since = if arrived { None } else { close_since };
-            }
-        }
-    }
-    for id in lost {
-        despawn(e, id);
-    }
-}
-
-/// Near-tier walkers: straight towards the door at walking pace, on the ground.
-fn move_near(e: &mut Engine, dt: f32) {
-    if e.population.bodies.is_empty() {
-        return;
-    }
-    let idx = e.population.index();
-    let mut moves: Vec<(u32, [f32; 2], f32)> = vec![];
-    {
-        let c = e.scripts.ctx.borrow();
-        let st = &e.population;
-        for (id, b) in st.bodies.iter() {
-            if b.tier != Tier::Near {
-                continue;
-            }
-            let Some(&i) = idx.get(id) else { continue };
-            let Some(t) = &st.residents[i].trip else { continue };
-            let Some(ent) = c.entities.iter().find(|x| x.id == b.entity) else { continue };
-            let here = [ent.position[0], ent.position[2]];
-            let d = genesis::d2(here, t.to).sqrt();
-            if d < 0.05 {
-                continue;
-            }
-            let step = (sim::WALK_MS * if t.hurry { 2.5 } else { 1.0 } * dt).min(d);
-            let np = [here[0] + (t.to[0] - here[0]) / d * step, here[1] + (t.to[1] - here[1]) / d * step];
-            let yaw = (t.to[0] - here[0]).atan2(-(t.to[1] - here[1])).to_degrees();
-            moves.push((b.entity, np, yaw));
-        }
-    }
-    let ys: Vec<f32> = moves.iter().map(|(_, p, _)| e.ground(p[0], p[1])).collect();
-    let mut c = e.scripts.ctx.borrow_mut();
-    for ((id, p, yaw), y) in moves.into_iter().zip(ys) {
-        if let Some(x) = c.entities.iter_mut().find(|x| x.id == id) {
-            let foot = if x.mesh.ends_with(".glb") || x.mesh.ends_with(".gltf") { 0.0 } else { x.scale[1] * 0.5 };
-            x.position = [p[0], y + foot, p[1]];
-            x.rotation[0] = -yaw;
         }
     }
 }
@@ -869,7 +989,7 @@ pub fn save(e: &Engine) -> Value {
 }
 
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
-    despawn_all(e);
+    bodies::despawn_all(e);
     let now = now_hours(e);
     let st = &mut e.population;
     if v.is_null() {
@@ -889,13 +1009,20 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     st.next_id = v.get("next_id").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
     st.last = vec![now; st.residents.len()];
     st.clock = Some(now);
+    st.cache = Default::default();
+    st.town = Default::default();
+    st.street = Default::default();
+    st.door_free.clear();
+    st.leaders.clear();
+    st.no_room.clear();
+    st.settle_until = e.time + 4.0;
     Ok(())
 }
 
 // ------------------------------------------------------------------ tools
 
 fn brief(st: &PopState, r: &Resident, now: f64, me: [f32; 2]) -> Value {
-    let pos = sim::position(r, &st.places, now);
+    let pos = st.whereabouts(r, now);
     let tier = match st.bodies.get(&r.id) {
         Some(b) => b.tier,
         None if genesis::d2(pos, me) > st.settings.remote_m.powi(2) => Tier::Remote,
@@ -903,6 +1030,14 @@ fn brief(st: &PopState, r: &Resident, now: f64, me: [f32; 2]) -> Value {
     };
     json!({
         "id": r.id, "name": r.name, "age": r.age, "occupation": r.occupation, "activity": r.activity.name(),
+        "doing": match (&r.trip, st.street.stands.get(&r.id)) {
+            (Some(t), _) if t.start > now => "getting ready",
+            (Some(t), _) if t.by_car => "driving",
+            (Some(t), _) if t.hurry => "running",
+            (Some(_), _) => "walking",
+            (None, Some(s)) if bodies::outside(r, now) => s.stance.name(),
+            _ => "indoors",
+        },
         "mood": r.mood.label(), "place": r.at.map(|p| st.places[p].label.clone()), "travelling": r.trip.is_some(),
         "district": st.places[r.home].district, "pos": [pos[0].round(), pos[1].round()], "tier": tier.name(),
         "entity": st.bodies.get(&r.id).map(|b| b.entity),
@@ -972,6 +1107,21 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         travelling += r.trip.is_some() as usize;
         money += r.money as f64;
     }
+    // what those with a body are seen doing
+    let mut doing: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in st.bodies.keys() {
+        let Some(r) = st.cache.index.get(id).and_then(|i| st.residents.get(*i)) else { continue };
+        *doing.entry(match (&r.trip, st.street.stands.get(id)) {
+            (Some(t), _) if t.hurry => "running",
+            (Some(_), _) => "walking",
+            (None, Some(s)) => s.stance.name(),
+            _ => "standing",
+        }).or_default() += 1;
+    }
+    let cost = std::mem::take(&mut e.population.cost);
+    let parts = std::mem::take(&mut e.population.parts);
+    let st = &e.population;
+    let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
     let n = st.residents.len().max(1) as f32;
     let avg = |f: &dyn Fn(&Resident) -> f32| (st.residents.iter().map(f).sum::<f32>() / n * 100.0).round() / 100.0;
     Ok(json!({
@@ -980,6 +1130,11 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "tiers": by_tier, "activities": by_act, "moods": by_mood, "travelling": travelling, "districts": by_district,
         "average": {"energy": avg(&|r| r.needs.energy), "hunger": avg(&|r| r.needs.hunger), "social": avg(&|r| r.needs.social), "fun": avg(&|r| r.needs.fun), "valence": avg(&|r| r.mood.valence), "opinion_of_player": avg(&|r| r.opinion_of_player)},
         "money": money.round(), "entities": st.bodies.len(), "settings": st.settings,
+        "outside": st.residents.iter().filter(|r| bodies::outside(r, now)).count(),
+        "seen": doing,
+        "cost_ms": {"average": r3(cost.0 / cost.1.max(1) as f64), "worst": r3(cost.2), "frames": cost.1, "worst_of": parts.0.iter().map(|p| (p.0.to_string(), json!(r3(p.1)))).collect::<serde_json::Map<String, Value>>()},
+        "bodies": {"ready": st.wardrobe.len(), "most": crate::charstudio::RESIDENT_MODELS, "making": st.wardrobe.busy(), "error": st.wardrobe.error},
+        "pavements": st.town.net.as_ref().map(|n| json!({"nodes": n.nodes.len(), "edges": n.edges.len(), "build_ms": st.town.built_ms.round(), "signals": st.town.signals})),
     }))
 }
 
@@ -1065,24 +1220,15 @@ pub fn set_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
     ns.max_full = ns.max_full.min(500);
     ns.max_near = ns.max_near.min(2000);
     let changed_mesh = ns.mesh != e.population.settings.mesh;
-    let mut pool = None;
-    if changed_mesh && ns.mesh == "generated" {
-        // make the whole pool now (in parallel) rather than one stall per new face on the street
-        pool = Some(crate::charstudio::warm_resident_pool());
-    }
     e.population.settings = ns;
     if changed_mesh || !e.population.settings.enabled {
-        despawn_all(e);
+        bodies::despawn_all(e);
     }
-    let mut out = json!({"settings": e.population.settings});
-    if let Some(n) = pool {
-        out["generated_pool"] = json!(n);
-    }
-    Ok(out)
+    Ok(json!({"settings": e.population.settings, "generated_pool": {"ready": e.population.wardrobe.len(), "most": crate::charstudio::RESIDENT_MODELS}}))
 }
 
 pub fn clear_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
-    despawn_all(e);
+    bodies::despawn_all(e);
     let st = &mut e.population;
     let before = st.residents.len();
     match p.get("plan").or(p.get("city")).and_then(|x| x.as_str()) {
@@ -1167,10 +1313,12 @@ pub fn city_events(e: &mut Engine, _p: &Value) -> Result<Value, String> {
 pub fn trigger_event(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let kind = p.get("kind").and_then(|x| x.as_str()).ok_or("kind: argument, performance, match, celebration, fireworks, closure, construction, accident or fire")?.to_string();
     let now = now_hours(e);
-    let st = &e.population;
-    if st.places.is_empty() {
+    if e.population.places.is_empty() {
         return Err("no population yet: populate_district first".into());
     }
+    e.population.recache();
+    town::Town::ready(e);
+    let st = &e.population;
     let me = player_xz(e);
     let at: [f32; 2] = match p.get("position").or(p.get("at")) {
         Some(v) => {
@@ -1189,6 +1337,9 @@ pub fn trigger_event(e: &mut Engine, p: &Value) -> Result<Value, String> {
         _ => true,
     };
     let place = st.places.iter().enumerate().filter(|(_, pl)| fits(pl)).min_by(|a, b| genesis::d2(a.1.door, at).total_cmp(&genesis::d2(b.1.door, at))).map(|x| x.0);
+    // something to be seen happens here, not at a park on the other side of town
+    let street = matches!(kind.as_str(), "performance" | "celebration" | "fireworks");
+    let place = place.filter(|i| !street || genesis::d2(st.places[*i].door, at) < 120.0 * 120.0);
     let hours = fnum(p, "hours").unwrap_or(match kind.as_str() {
         "match" | "celebration" => 2.0,
         "performance" => 1.5,
@@ -1198,7 +1349,7 @@ pub fn trigger_event(e: &mut Engine, p: &Value) -> Result<Value, String> {
     });
     let (stim, k, people) = match kind.as_str() {
         "argument" => {
-            let near: Vec<u32> = st.residents.iter().filter(|r| r.age >= 14.0 && genesis::d2(sim::position(r, &st.places, now), at) < 150.0 * 150.0).take(2).map(|r| r.id).collect();
+            let near: Vec<u32> = st.residents.iter().filter(|r| r.age >= 14.0 && r.status == Status::Ok && r.activity != Activity::Sleep && !r.trip.as_ref().is_some_and(|t| t.by_car) && genesis::d2(st.whereabouts(r, now), at) < 150.0 * 150.0).take(2).map(|r| r.id).collect();
             ("argument", 0.6, near)
         }
         "performance" => ("performance", 0.6, vec![]),
@@ -1211,13 +1362,17 @@ pub fn trigger_event(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "closure" => ("", 0.0, vec![]),
         _ => return Err(format!("unknown event '{kind}': argument, performance, match, celebration, fireworks, closure, construction, accident, fire")),
     };
-    let at = if matches!(kind.as_str(), "accident" | "fire" | "argument") || p.get("position").is_some() { at } else { place.map(|i| st.places[i].door).unwrap_or(at) };
+    let given = p.get("position").or(p.get("at")).is_some();
+    let at = if matches!(kind.as_str(), "accident" | "fire" | "argument") || given { at } else { place.map(|i| st.places[i].front()).unwrap_or(at) };
+    // (a spot that was asked for is where it happens, give or take a wall; a place is only its name then)
+    let (named, place) = (place, if given && street { None } else { place });
     e.population.event_id += 1;
-    let label = format!("{kind}{}", place.filter(|_| !matches!(kind.as_str(), "accident" | "fire")).map(|i| format!(" at {}", e.population.places[i].label)).unwrap_or_default());
+    let label = format!("{kind}{}", named.filter(|_| !matches!(kind.as_str(), "accident" | "fire")).map(|i| format!(" at {}", e.population.places[i].label)).unwrap_or_default());
     let ev = events::CityEvent { id: e.population.event_id, kind: kind.clone(), label, at, place, start: now, end: now + hours as f64, people, stimulus: stim.into(), intensity: k, pulsed: f64::MIN, saved_open: None };
     start_event(e, ev.clone(), now);
     let got = e.population.events.last().cloned().unwrap_or(ev);
-    Ok(json!({"id": got.id, "kind": got.kind, "label": got.label, "at": got.at, "people": got.people.len(), "hours": hours}))
+    // onlookers of things that are not a show come through what people see and hear (crowd_reaction events)
+    Ok(json!({"id": got.id, "kind": got.kind, "label": got.label, "at": [got.at[0].round(), got.at[1].round()], "people": got.people.len(), "hours": hours}))
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
@@ -1250,14 +1405,14 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("name", "Or their name (or part of it)."))
             .returns("resident")
             .run(get_resident),
-        Tool::new("set_population", "population", "Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.")
+        Tool::new("set_population", "population", "Simulation detail settings: full_m and max_full (full steering, perception), near_m and max_near (simpler steering), remote_m (bulk updates beyond), mesh (generated people, cylinder or a .glb character) with walk_clip and idle_clip, enabled.")
             .param(boolean("enabled", "Simulate at all."))
             .param(num("full_m", "Full tier radius in metres (default 140).").range(5.0, 2000.0))
             .param(num("near_m", "Near tier radius (default 450).").range(5.0, 5000.0))
             .param(int("max_full", "Most residents in the full tier (default 60).").range(0.0, 500.0))
             .param(int("max_near", "Most in the near tier (default 120).").range(0.0, 2000.0))
             .param(num("remote_m", "Beyond this residents are updated in bulk (default 4000).").range(100.0, 1e7))
-            .param(string("mesh", "Mesh for resident entities: cylinder (default), a .glb character, or \"generated\" (Character Studio people, a pool of 48 chosen by sex, age and skin; made on first use, cached in characters/cache/)."))
+            .param(string("mesh", "Mesh for resident entities: \"generated\" (default: Character Studio people dressed for their age, work, means and the season; up to 48 models, made in the background and cached in characters/cache/), \"cylinder\", or a .glb character."))
             .param(string("walk_clip", "Walking clip of a glTF character (default walk)."))
             .param(string("idle_clip", "Standing clip (default idle)."))
             .param(boolean("events", "Dynamic city events on or off (default on)."))
