@@ -909,8 +909,6 @@ fn building_summary(p: &BuildingPlan) -> Value {
     })
 }
 
-/// Draw a floor plan: slabs, walls with door gaps, windows, stairs, railings, furniture.
-
 // ------------------------------------------------------------------ roads
 
 pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {

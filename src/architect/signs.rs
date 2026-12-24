@@ -193,7 +193,7 @@ pub fn mesh(s: &SignSpec) -> Mesh {
             }
             "name" => {
                 let h = if e < 5 { 0.26 } else { 0.24 };
-                line(first, 0.0, -h * 0.5, 0.012, h, q.w, Align::Centre, face, 0.03, &if e < 5 { gilt } else { steel });
+                line(first, 0.0, -h * 0.5, 0.012, h, q.w, Align::Centre, face, 0.03, &if e < 5 { gilt } else { dark });
             }
             "directory" => {
                 let n = q.text.len() as f32;
