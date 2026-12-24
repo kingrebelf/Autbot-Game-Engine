@@ -27,6 +27,7 @@ pub mod roads;
 pub mod rules;
 pub mod settlement;
 mod streets;
+pub mod yards;
 pub mod terrain;
 pub mod validate;
 #[cfg(test)]

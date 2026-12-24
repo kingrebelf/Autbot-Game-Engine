@@ -398,7 +398,7 @@ impl Ctx<'_> {
                     self.notes.push(format!("A floor of about {:.0} m²: a representative wing of {:.0} m² is planned in detail.", per_floor, MAX_PLANNED_FLOOR_M2));
                     per_floor = MAX_PLANNED_FLOOR_M2 * grow;
                 }
-                let asp = self.rng.range(bt.aspect).clamp(0.2, 1.0);
+                let asp = self.rng.range(bt.aspect).clamp(0.2, 4.0);
                 let w = (per_floor * asp).sqrt();
                 (w, per_floor / w)
             }

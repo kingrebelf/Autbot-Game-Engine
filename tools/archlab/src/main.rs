@@ -83,7 +83,7 @@ fn main() {
             let rep = validate::settlement(&plan, &rs, g.as_ref()); println!("errors {} warnings {}", rep.errors.len(), rep.warnings.len());
             let mut by: std::collections::BTreeMap<&str, u32> = Default::default(); for b in &plan.buildings { *by.entry(&b.building).or_default() += 1; } println!("{by:?}");
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
-            if a.get("shots").is_some() { let st = draw::road_edits(&plan.roads, "", g.as_ref()); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
+            if a.get("shots").is_some() { let mut st = draw::pad_edits(&plan, ""); st.extend(draw::road_edits(&plan.roads, "", g.as_ref())); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
         }
         // lab building '{"building":"church_medieval","era":..,"w":12,"d":20,"floors":2, ...KitSpec fields under "spec", "shots":..}' exterior at the origin, front towards -z
         "building" => {

@@ -31,7 +31,7 @@ pub trait Canvas {
 // ------------------------------------------------------------------ drawing
 
 pub(super) struct Painter<'a> {
-    e: &'a mut dyn Canvas,
+    pub(super) e: &'a mut dyn Canvas,
     tags: Vec<String>,
     body: String,
     left: usize,
@@ -82,7 +82,7 @@ impl<'a> Painter<'a> {
 
     /// Make (once) and place a kit mesh. `pos` is the entity position, `scale` its size.
     #[allow(clippy::too_many_arguments)]
-    fn put_kit(&mut self, what: &str, name: String, make: impl FnOnce() -> Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], collider: bool, data: Value) -> bool {
+    pub(super) fn put_kit(&mut self, what: &str, name: String, make: impl FnOnce() -> Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], collider: bool, data: Value) -> bool {
         self.make_mesh(&name, make) && self.put(what, &name, pos, rot, scale, color, 0.0, collider, data)
     }
 
@@ -137,6 +137,9 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     // squares: paving draped on the ground
     for s in &plan.squares {
+        if super::yards::is_lawn(&pt.era, &pt.region, &s.kind) {
+            continue; // laid out as a park with the yards
+        }
         let surface = plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.clone()).unwrap_or_else(|| "stone_paving".into());
         let surface = if surface == "asphalt" { "stone_paving".to_string() } else { surface };
         draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, &surface);
@@ -192,6 +195,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     for f in &plan.features {
         draw_feature(&mut pt, f, &footprints);
     }
+    super::yards::draw_yards(&mut pt, plan);
     pt.upload();
     if !field_planes {
         for (i, f) in plan.fields.iter().enumerate() {
@@ -242,7 +246,7 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
         floor_h: b.floor_height_m,
         roof_h: (roof_h * 10.0).round() / 10.0,
         // from the ground floor down to below the lowest ground under the footprint
-        plinth: q(b.floor_y - b.ground_min + 0.6, 0.25),
+        plinth: q(b.floor_y - b.pad.map_or(b.ground_min, |p| p - 0.4) + 0.6, 0.25),
         roof_color: b.roof_color,
         landmark: b.landmark,
         party_wall: b.party_wall,
@@ -756,6 +760,27 @@ fn bank_reach(ground: &dyn Fn(f32, f32) -> f32, e: Vec2, dir: Vec2, top: f32, mi
     }
 }
 
+/// The level ground each building stands on: discs along its footprint, all at the pad's level, easing into the
+/// slope around. Laid before the roads, so a street always wins where the two meet.
+pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
+    let mut edits = vec![];
+    for b in &plan.buildings {
+        let Some(level) = b.pad else { continue };
+        let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
+        let (hx, hz) = (b.obb.half.x, b.obb.half.y);
+        let (long, short, axis) = if hx > hz { (hx, hz, Vec2::X) } else { (hz, hx, Vec2::Y) };
+        let n = (long / short.max(1.0)).ceil().clamp(1.0, 12.0) as usize;
+        let half = long / n as f32;
+        // reaches the corners of its share of the footprint, and a path's width beyond the walls
+        let radius = half.hypot(short) + 0.6;
+        for i in 0..n {
+            let p = b.obb.to_world(axis * (half * (2 * i + 1) as f32 - long));
+            edits.push(StampDef { x: p.x, z: p.y, radius, height: level, kind: 0.0, falloff: (1.5 + 1.6 * depth).clamp(2.0, 7.0), body: body.into(), road_end: None });
+        }
+    }
+    edits
+}
+
 pub fn road_edits(roads: &[super::roads::Road], body: &str, ground: &dyn Ground) -> Vec<StampDef> {
     let mut edits = vec![];
     for r in roads {
@@ -1067,7 +1092,7 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     pt.put_kit("fence", name, move || super::kit::fence(&sp), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, data);
 }
 
-fn fxhash(s: &str) -> u64 {
+pub(super) fn fxhash(s: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.bytes() {
         h ^= b as u64;

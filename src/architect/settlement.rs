@@ -70,6 +70,9 @@ pub struct Site {
     pub floor_y: f32,
     pub ground_min: f32,
     pub ground_max: f32,
+    /// Level the ground is cut and filled to under and round the building (None: it stands on the land as it is).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad: Option<f32>,
     pub door: [f32; 2],
     pub households: u32,
     pub occupants: u32,
@@ -89,6 +92,9 @@ pub struct Site {
     /// Workplace capacity: jobs the building offers (0 for homes). Estimated from its occupancy and floor area
     /// with the rules' `jobs` table.
     pub jobs: u32,
+    /// The ground that goes with it: its plot, or the plots it was joined from. None for a building set on open ground.
+    #[serde(skip)]
+    pub lot: Option<Obb>,
     #[serde(skip)]
     pub obb: Obb,
 }
@@ -349,6 +355,9 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     }
     // the planning cache is an approximation: seat every building on the true ground
     for b in gn.plan.buildings.iter_mut() {
+        if b.pad.is_some() {
+            continue; // the ground is made to fit
+        }
         let (lo, hi, _) = footprint_ground(ground, &b.obb);
         if b.floor_y < hi + 0.15 {
             b.floor_y = hi + 0.3;
@@ -383,6 +392,7 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     gn.plan.notes = seen.into_iter().map(|(n, c)| if c > 1 { format!("{n} (x{c})") } else { n }).collect();
     super::junctions::reach_roads(&mut gn.plan.roads, &gn.plan.buildings, ground);
     super::grading::join(&mut gn.plan.roads.iter_mut().collect::<Vec<_>>());
+    gn.seat(ground);
     gn.stats();
     gn.plan
 }
@@ -392,7 +402,10 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
 pub fn plots_for(rs: &RuleSet, bt: &BuildingType) -> usize {
     let l = &rs.layout;
     let plot = (l.frontage_m[0] + l.frontage_m[1]) * 0.5 * (l.depth_m[0] + l.depth_m[1]) * 0.5 * l.max_coverage.max(0.1);
-    ((bt.area_m2[0] * 0.75) / plot.max(1.0)).ceil().clamp(1.0, 8.0) as usize
+    // enough ground for its floor and enough street for its front
+    let wide = (bt.area_m2[0] * bt.aspect[0].clamp(0.05, 4.0)).sqrt() * 0.95 + 2.0 * l.setback_side_m;
+    let front = if bt.aspect[0] > 1.0 && !l.party_walls { wide / ((l.frontage_m[0] + l.frontage_m[1]) * 0.5).max(1.0) } else { 0.0 };
+    ((bt.area_m2[0] * 0.75) / plot.max(1.0)).max(front - 0.15).ceil().clamp(1.0, 8.0) as usize
 }
 
 pub fn households_per(bt: &BuildingType) -> u32 {
@@ -879,6 +892,34 @@ impl Gen<'_> {
         best
     }
 
+    /// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
+    /// of the street at its door, as far as a cut of 3.4 m and a fill of 2 m allow.
+    fn seat(&mut self, g: &dyn Ground) {
+        let roads: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
+        for b in self.plan.buildings.iter_mut().filter(|b| b.pad.is_some()) {
+            let (lo, hi, _) = footprint_ground(g, &b.obb);
+            let d = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.5));
+            let near = roads.iter().enumerate().map(|(i, (p, w))| {
+                let (dist, s) = geom::dist_point_poly(d, p);
+                (dist - w, i, s)
+            }).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < 30.0);
+            let want = match near {
+                Some((_, i, s)) => {
+                    let r = &self.plan.roads[i];
+                    let st = super::grading::stations(&roads[i].0);
+                    let k = st.partition_point(|v| *v < s).clamp(1, st.len() - 1);
+                    let t = ((s - st[k - 1]) / (st[k] - st[k - 1]).max(1e-3)).clamp(0.0, 1.0);
+                    r.points[k - 1][1] + (r.points[k][1] - r.points[k - 1][1]) * t + 0.1
+                }
+                None => g.height(d.x, d.y),
+            };
+            let pad = want.min(lo + 2.0).max(hi - 3.4);
+            b.pad = Some(r2(pad));
+            b.floor_y = r2(pad + 0.3);
+            (b.ground_min, b.ground_max) = (r2(lo), r2(hi));
+        }
+    }
+
     /// Make a site record for a building type at an oriented footprint.
     fn make_site(&mut self, key: &str, bt: &BuildingType, o: Obb, tier: &str, plot: Option<usize>, landmark: bool, floors: u32, households: u32) -> Option<Site> {
         let (lo, hi, wet) = footprint_ground(self.g, &o);
@@ -893,7 +934,8 @@ impl Gen<'_> {
         }
         // a plinth of 0.3 m (damp courses sit at least 0.15 m up), which also covers the
         // planning height cache being a little off the true ground
-        let floor_y = if stilts { hi.max(wl + free) } else { hi } + 0.3;
+        let pad = (!stilts && !matches!(bt.form.as_str(), "park" | "stone_circle" | "mound" | "fountain")).then_some(hi.min(lo + 1.5).max(hi - 2.4));
+        let floor_y = if stilts { hi.max(wl + free) } else { pad.unwrap_or(hi) } + 0.3;
         let height = floors as f32 * bt.floor_height_m.max(2.0) + roof_height(bt, o.half.x * 2.0);
         let door = o.to_world(Vec2::new(0.0, -o.half.y));
         let mut color = bt.color;
@@ -951,6 +993,7 @@ impl Gen<'_> {
             floor_y: r2(floor_y),
             ground_min: r2(lo),
             ground_max: r2(hi),
+            pad,
             door: [r2(door.x), r2(door.y)],
             households,
             occupants,
@@ -966,13 +1009,14 @@ impl Gen<'_> {
             region: self.rs.region.clone(),
             district: String::new(),
             jobs: self.rs.jobs.estimate(key, &bt.category, &bt.occupancy, o.area() * floors.max(1) as f32),
+            lot: None,
             obb: o,
         })
     }
 
     fn footprint(&mut self, bt: &BuildingType, scale: f32) -> (f32, f32) {
         let area = self.rng.range(bt.area_m2) * scale;
-        let aspect = self.rng.range(bt.aspect).clamp(0.05, 1.0);
+        let aspect = self.rng.range(bt.aspect).clamp(0.05, 4.0);
         if bt.footprint == "round" {
             let d = (area / std::f32::consts::FRAC_PI_4 * aspect.max(0.5)).sqrt();
             return (d, d / aspect.max(0.5));
@@ -1768,6 +1812,7 @@ impl Gen<'_> {
             return None;
         };
         site.party_wall = l.party_walls && side == 0.0;
+        site.lot = Some(plot);
         Some(site)
     }
 

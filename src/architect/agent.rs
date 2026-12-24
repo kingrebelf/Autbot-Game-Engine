@@ -4,7 +4,7 @@
 
 use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
 use super::geom::{self, Obb};
-use super::draw::{draw_building, draw_settlement, road_edits, Canvas};
+use super::draw::{draw_building, draw_settlement, pad_edits, road_edits, Canvas};
 use super::roads::{CostField, Router};
 use super::settlement::{generate, Options, SettlementPlan};
 use super::terrain::Ground;
@@ -399,10 +399,16 @@ fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Res
         let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE);
         circles = clearings(e, plan, &mut edits, room);
     }
-    if !edits.is_empty() {
+    // building pads go in under every road, those of a city's other districts too
+    let mut pads = pad_edits(plan, &body_name(e));
+    pads.truncate(Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE));
+    if !edits.is_empty() || !pads.is_empty() {
+        let at = e.stamps.iter().position(|s| s.road_end.is_some()).unwrap_or(e.stamps.len());
+        e.stamps.splice(at..at, pads.iter().cloned());
         e.stamps.extend(edits.iter().cloned());
         e.compile_stamps();
     }
+    edits.extend(pads);
     let trees = if circles.is_empty() { vec![] } else { crate::destruction::remove_trees_near(e, &circles, "construction") };
     Ok((edits, trees))
 }

@@ -290,7 +290,7 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::building;
+pub use kit_building::{building, garages};
 use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads
@@ -726,10 +726,14 @@ pub fn prop_unit(s: &PropSpec) -> Mesh {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct FenceSpec {
-    /// rail | stone | hedge | bund | wattle
+    /// rail | stone | hedge | low_hedge | bund | wattle | board | picket | railing | brick_wall | block_wall | mud_wall
     pub kind: String,
     pub posts: Vec<[f32; 3]>,
     pub seed: u64,
+}
+
+fn t_dir(d: Vec3) -> Vec3 {
+    Vec3::new(d.x, 0.0, d.z).normalize_or(Vec3::X)
 }
 
 pub fn fence(s: &FenceSpec) -> Mesh {
@@ -765,6 +769,49 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 let nn = along.cross(Vec3::Y).normalize();
                 let upn = nn.cross(along).normalize();
                 k.obox((a + b) * 0.5 + upn * (h * 0.5 - 0.3), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.4, h * 0.5 + 0.3, 0.55 + r.range(0.0, 0.15)), &m);
+            }
+            // garden walls and board fences: a flat-sided run with a cap
+            "brick_wall" | "block_wall" | "mud_wall" | "board" => {
+                let (m, h, t, cap) = match s.kind.as_str() {
+                    "brick_wall" => (Mat::new(M_BRICK, [0.48, 0.27, 0.2]), 1.1, 0.12, Some(Mat::new(M_STONE, [0.62, 0.6, 0.56]).layer(2))),
+                    "block_wall" => (Mat::new(M_CONCRETE, [0.66, 0.65, 0.62]), 1.35, 0.08, Some(Mat::new(M_CONCRETE, [0.5, 0.5, 0.48]))),
+                    "mud_wall" => (Mat::new(M_MUD, [0.68, 0.56, 0.42]), 2.1, 0.2, None),
+                    _ => (Mat::new(M_TIMBER, [0.47, 0.37, 0.27]), 1.75, 0.03, Some(Mat::new(M_WOOD, [0.42, 0.33, 0.24]))),
+                };
+                let c = (a + b) * 0.5;
+                let slope = d.y / len;
+                // stands upright, its foot in the ground along the slope
+                let half = len * 0.5 + if t > 0.05 { t } else { 0.0 };
+                let foot = 0.35 + slope.abs() * half;
+                k.obox(c + Vec3::Y * ((h - foot) * 0.5), [t_dir(d), Vec3::Y, side], Vec3::new(half, (h + foot) * 0.5, t), &m);
+                if let Some(cap) = cap {
+                    k.obox(c + Vec3::Y * (h + 0.03), [t_dir(d), Vec3::Y, side], Vec3::new(half, 0.035, t + 0.04), &cap);
+                }
+                if s.kind == "board" {
+                    k.aabb(b - Vec3::new(0.05, 0.3, 0.05), b + Vec3::new(0.05, h + 0.12, 0.05), &wood);
+                }
+            }
+            "picket" | "railing" => {
+                let (m, h, gap, w) = if s.kind == "picket" { (Mat::new(M_PAINT, [0.9, 0.9, 0.87]), 0.95, 0.17, 0.07) } else { (Mat::new(M_METAL, [0.08, 0.08, 0.09]), 1.15, 0.16, 0.02) };
+                for y in [0.22f32, h - 0.18] {
+                    k.beam(a + Vec3::Y * y, b + Vec3::Y * y, side, 0.05, 0.03, &m);
+                }
+                let n = (len / gap).round().max(1.0) as usize;
+                for q in 0..n {
+                    let p = a + d * ((q as f32 + 0.5) / n as f32);
+                    // a flat bar seen from both sides
+                    for f in [side, -side] {
+                        let u = f.cross(Vec3::Y) * w * 0.5;
+                        let o = p + f * 0.02;
+                        k.quad_uv([o - u + Vec3::Y * 0.05, o + u + Vec3::Y * 0.05, o + u + Vec3::Y * h, o - u + Vec3::Y * h], [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], f, &m, [0.8, 0.8, 1.0, 1.0]);
+                    }
+                }
+                k.aabb(b - Vec3::new(0.05, 0.3, 0.05), b + Vec3::new(0.05, h + 0.08, 0.05), &m);
+            }
+            "low_hedge" => {
+                let h = 0.6 + r.range(-0.08, 0.1);
+                let m = Mat::new(M_HEDGE, [0.2, 0.32, 0.12]);
+                k.obox((a + b) * 0.5 + Vec3::Y * (h * 0.5 - 0.15), [t_dir(d), Vec3::Y, side], Vec3::new(len * 0.5, h * 0.5 + 0.15, 0.32 + r.range(0.0, 0.08)), &m);
             }
             "bund" => {
                 let m = Mat::new(M_MUD, [0.45, 0.38, 0.28]);
@@ -1021,6 +1068,9 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     }
     if let Some(f) = k.get("f") {
         return serde_json::from_value::<FenceSpec>(f.clone()).ok().map(|s| fence(&s));
+    }
+    if let Some(y) = k.get("y") {
+        return serde_json::from_value::<super::yards::YardSpec>(y.clone()).ok().map(|s| super::yards::yard(&s));
     }
     if let Some(w) = k.get("w") {
         return serde_json::from_value::<WallSpec>(w.clone()).ok().map(|s| wall_piece(&s));

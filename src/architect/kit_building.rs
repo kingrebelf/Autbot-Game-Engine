@@ -632,8 +632,24 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
         }
     }
     for o in &ops {
+        if o.kind == K::Garage {
+            let c = f.o + f.t * ((o.u0 + o.u1) * 0.5);
+            GARAGES.with_borrow_mut(|g| g.push([c.x, c.z, o.u1 - o.u0, f.n.z]));
+        }
         opening(k, st, f, o, m);
     }
+}
+
+thread_local! {
+    /// garage doors of the building being made (see [`garages`])
+    static GARAGES: std::cell::RefCell<Vec<[f32; 4]>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// Where a building's garage doors open towards its street: [x, z, width] in its own frame, front towards -z.
+pub fn garages(s: &KitSpec) -> Vec<[f32; 3]> {
+    GARAGES.take();
+    building(s);
+    GARAGES.take().into_iter().filter(|g| g[3] < -0.9).map(|g| [g[0], g[1], g[2]]).collect()
 }
 
 pub(super) fn ao_at(y: f32) -> f32 {
