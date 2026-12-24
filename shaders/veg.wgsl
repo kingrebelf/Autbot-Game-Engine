@@ -133,6 +133,7 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
+const NEEDLE_SUB: f32 = 2.7;
 const NEEDLE_FRINGE: vec2f = vec2f(0.20, 0.60); // needle sprays far off: alpha where the fringe starts, and where it is solid
 const LEAF_FRINGE: vec2f = vec2f(0.18, 0.78); // the same for sprays of broad leaves
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
@@ -2494,7 +2495,11 @@ fn veg_alpha(i: VOut) -> f32 {
             // a thinning brush of needles: dense at the shoot, a haze at the tips.
             let far = smoothstep(9.0, 30.0, length(i.rel));
             if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
-                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
+                // (and the spray itself is made of smaller sprays: without them its few branchlets merge into one lobed
+                // leaf half a metre across, a maple's on a spruce)
+                let sub = textureSampleGrad(leaf_a, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).a;
+                let fill = smoothstep(0.22, 0.52, sub);
+                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta) * mix(0.12, 1.0, fill) > ign(i.clip.xy + vec2f(23.0, 41.0)));
             }
         }
         if (layer <= 3 || layer == 6) {
