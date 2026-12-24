@@ -994,7 +994,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     let old = procgen::smoothstep(0.45, 0.95, age) * (1.0 - edge);
                     for w in weights.iter_mut() {
                         let t = shade_tolerance(w.0);
-                        w.1 *= 1.0 + (1.0 - 2.0 * t) * (1.1 * young - 0.75 * old);
+                        w.1 *= 1.0 + (1.0 - 2.0 * t) * (0.75 * young - 0.75 * old);
                     }
                 }
                 let total: f32 = weights.iter().map(|x| x.1).sum();

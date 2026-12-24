@@ -416,7 +416,7 @@ pub fn species_catalog() -> Vec<Species> {
         beech,
         maple,
         pine.clone(),
-        Species { name: "pine2", height: 24.0, trunk_radius: 0.27, crown_start: 0.6, limbs: 17, limb_len: 0.30, gnarl: 0.24, seed: 515, ..pine },
+        Species { name: "pine2", height: 24.0, trunk_radius: 0.27, crown_start: 0.54, limbs: 20, limb_len: 0.30, gnarl: 0.24, seed: 515, ..pine },
         spruce.clone(),
         Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
         Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
@@ -950,8 +950,8 @@ impl<'a> Gen<'a> {
         let h = sp.height;
         let (fir, larch) = (sp.leaf == LEAF_FIR, sp.leaf == LEAF_LARCH);
         let pine = !fir && !larch;
-        let lean = self.rng.unit() * if pine { 0.06 } else { 0.015 };
-        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + lean, h + 0.7, sp.trunk_radius, if pine { sp.trunk_radius * 0.14 } else { 0.02 }, 20, sp.gnarl * if pine { 0.30 } else { 0.08 }, 0.0, 0.0, if pine { 1.25 } else { 1.5 });
+        let lean = self.rng.unit() * if pine { 0.035 } else { 0.015 };
+        let trunk = self.path(Vec3::new(0.0, -0.7, 0.0), Vec3::Y + lean, h + 0.7, sp.trunk_radius, if pine { sp.trunk_radius * 0.14 } else { 0.02 }, 20, sp.gnarl * if pine { 0.20 } else { 0.08 }, 0.0, 0.0, if pine { 1.25 } else { 1.5 });
         let t_lo = (sp.crown_start * h + 0.7) / (h + 0.7);
         let n = sp.limbs;
         for w in 0..n {
@@ -3131,7 +3131,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else { LOD1 });
+                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 4, card_scale: 2.3, ..LOD1 } } /* (pine: one brush for each shoot) */ else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let fol = g.sk.foliage();
