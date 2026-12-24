@@ -281,6 +281,21 @@ pub struct KitSpec {
     pub params: Vec<(String, f32)>,
     /// how far the ground in front of the door is below the ground floor (steps lead down to it)
     pub door_drop: f32,
+    /// The name on its front, the colour of the letters and the year they were put up.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sign: String,
+    #[serde(skip_serializing_if = "is_black")]
+    pub sign_rgb: [f32; 3],
+    #[serde(skip_serializing_if = "is_unset")]
+    pub year: i32,
+}
+
+fn is_black(c: &[f32; 3]) -> bool {
+    *c == [0.0; 3]
+}
+
+fn is_unset(y: &i32) -> bool {
+    *y == 0
 }
 
 impl KitSpec {
@@ -839,6 +854,34 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 }
                 k.aabb(b - Vec3::new(0.05, 0.3, 0.05), b + Vec3::new(0.05, h + 0.08, 0.05), &m);
             }
+            // round an airfield or a works: steel posts, a wire mesh, barbed wire leaning out
+            "security" => {
+                let m = Mat::new(M_METAL, [0.5, 0.52, 0.53]);
+                let h = 2.4;
+                k.aabb(b - Vec3::new(0.04, 0.4, 0.04), b + Vec3::new(0.04, h, 0.04), &m);
+                k.beam(b + Vec3::Y * h, b + Vec3::Y * (h + 0.4) + side * 0.3, t, 0.05, 0.05, &m);
+                k.beam(a + Vec3::Y * h, b + Vec3::Y * h, side, 0.05, 0.05, &m);
+                let mut wire = |p: Vec3, q: Vec3, w: f32| {
+                    for f in [side, -side] {
+                        k.quad_uv([p, q, q + Vec3::Y * w, p + Vec3::Y * w], [[0.0, 0.0], [len, 0.0], [len, w], [0.0, w]], f, &m, [1.0; 4]);
+                    }
+                };
+                for q in 0..9 {
+                    wire(a + Vec3::Y * (0.1 + q as f32 * 0.27), b + Vec3::Y * (0.1 + q as f32 * 0.27), 0.022);
+                }
+                for q in 0..3 {
+                    let o = Vec3::Y * (h + 0.12 + q as f32 * 0.13) + side * (0.1 + q as f32 * 0.1);
+                    wire(a + o, b + o, 0.02);
+                }
+                let n = (len / 0.3).round().max(1.0) as usize;
+                for q in 0..n {
+                    let p = a + d * ((q as f32 + 0.5) / n as f32);
+                    for f in [side, -side] {
+                        let u = f.cross(Vec3::Y) * 0.01;
+                        k.quad_uv([p - u, p + u, p + u + Vec3::Y * h, p - u + Vec3::Y * h], [[0.0, 0.0], [0.02, 0.0], [0.02, h], [0.0, h]], f, &m, [1.0; 4]);
+                    }
+                }
+            }
             "low_hedge" => {
                 let h = 0.6 + r.range(-0.08, 0.1);
                 let m = Mat::new(M_HEDGE, [0.2, 0.32, 0.12]);
@@ -1137,6 +1180,10 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     if let Some(i) = k.get("i") {
         // interiors and furniture (interior.rs)
         return super::interior::from_recipe(i);
+    }
+    if k.get("o").is_some() || k.get("ground").is_some() {
+        // ports, airports and works (sitedraw.rs)
+        return super::sitedraw::from_kit(k);
     }
     if let Some(h) = k.get("h") {
         // a stretch of highway

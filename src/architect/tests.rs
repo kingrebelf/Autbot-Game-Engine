@@ -406,7 +406,10 @@ fn jobs_estimates() {
 
 #[test]
 fn city_has_every_district_kind() {
-    let reqs = city::requests(&Value::Null, true).unwrap();
+    let mut reqs = city::requests(&Value::Null, true).unwrap();
+    // (by water it asks for a port too, which the tool builds as a site and not as a district)
+    assert!(reqs.iter().any(|r| r.kind == "port"));
+    reqs.retain(|r| r.kind != "port");
     let kinds: Vec<&str> = reqs.iter().map(|r| r.kind.as_str()).collect();
     for k in city::kinds() {
         assert!(kinds.contains(&k.as_str()), "default city lacks {k}");

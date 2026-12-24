@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 /// Most entities a build may bring the world to: the world's own limit (a memory one; the renderer draws what is
 /// big enough on screen within `entity_budget`, so a big town no longer loses its far half).
-const ENTITY_LIMIT: usize = crate::script::MAX_SCRIPT_ENTITIES;
+pub(super) const ENTITY_LIMIT: usize = crate::script::MAX_SCRIPT_ENTITIES;
 
 pub(super) struct EngineGround<'a>(pub(super) &'a Engine);
 
@@ -196,7 +196,7 @@ pub(super) fn sites_near(p: Vec2, r: f32) -> Vec<(String, super::settlement::Sit
         if st.entities.is_empty() || Vec2::from(st.plan.centre).distance(p) > st.plan.radius_m * 2.5 + r + 500.0 {
             continue;
         }
-        out.extend(st.plan.buildings.iter().filter(|b| Vec2::from(b.door).distance(p) <= r).map(|b| (k.clone(), b.clone())));
+        out.extend(st.plan.buildings.iter().filter(|b| super::lod::reach(b, p) <= r).map(|b| (k.clone(), b.clone())));
     }
     out
 }
@@ -204,6 +204,28 @@ pub(super) fn sites_near(p: Vec2, r: f32) -> Vec<(String, super::settlement::Sit
 /// The entities each stored plan spawned.
 pub(super) fn plan_entities() -> Vec<(String, Vec<u32>)> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.entities.clone())).collect()
+}
+
+/// What the airport a terminal belongs to says about it.
+fn terminal_info(plan: &str, b: &super::settlement::Site) -> super::terminal::Info {
+    let mut out = super::terminal::Info { site: plan.to_string(), ..Default::default() };
+    let known = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).cloned();
+    let Some(st) = known else { return out };
+    let Some(f) = &st.plan.facility else { return out };
+    let at = |p: Vec2| b.obb.to_local(p) + b.obb.half;
+    out.airport = f.name.name.clone();
+    out.town = st.params["town_name"].as_str().unwrap_or("").to_string();
+    out.airlines = f.operators.iter().filter(|o| !o.trade.to_lowercase().contains("cargo")).cloned().collect();
+    out.piers = st.plan.buildings.iter().filter(|q| q.building == "airport_pier").map(|q| at(Vec2::from(q.centre)).x).collect();
+    let pier = b.building == "airport_pier";
+    let half = b.obb.half;
+    out.gates = f.stands.iter().filter(|s| !s.gate.is_empty()).filter_map(|s| {
+        let p = at(Vec2::new(s.pos[0], s.pos[2]));
+        // a pier has the stands along its sides; a terminal without piers those before its back wall
+        let ours = if pier { (p.x - half.x).abs() < half.x + 75.0 && p.y > -30.0 && p.y < half.y * 2.0 } else { p.x > 0.0 && p.x < half.x * 2.0 && p.y > half.y * 2.0 };
+        ours.then(|| (s.gate.clone(), p))
+    }).collect();
+    out
 }
 
 /// What a plan's entity broke into belongs to the plan too (src/breakables): clearing it takes them away.
@@ -223,7 +245,11 @@ fn plan_rooms(plan: &str, b: &super::settlement::Site) -> Result<BuildingPlan, S
     let params = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
     let (prof, _) = profile_from(&params);
     let rs = Library::get().resolve(&prof)?;
-    fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() })
+    let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() };
+    if super::terminal::plans(&b.building) {
+        return super::terminal::plan(&rs, &inp, &terminal_info(plan, b));
+    }
+    fp_plan(&rs, &inp)
 }
 
 /// Are the rooms of a stored building planned? If not, another thread starts on them (a big house takes some tens of
@@ -256,7 +282,7 @@ pub(super) fn rooms_soon(plan: &str, b: &super::settlement::Site) -> bool {
 pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site) -> Result<Vec<u32>, String> {
     let ahead = ROOMS.lock().unwrap_or_else(|e| e.into_inner()).remove(&(plans_generation(), plan.to_string(), b.id)).flatten();
     let fp = ahead.unwrap_or_else(|| plan_rooms(plan, b))?;
-    let left = budget(e, 1500);
+    let left = budget(e, if super::terminal::plans(&b.building) { 4000 } else { 1500 });
     if left < 50 {
         return Err("entity budget full".into());
     }
@@ -270,15 +296,61 @@ pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::
     Ok(ids)
 }
 
+/// Every stored plan by name: (name, plan). Cheap: the plans are shared.
+pub(super) fn plans_where<R>(f: impl Fn(&str, &SettlementPlan) -> Option<R>) -> Vec<R> {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|(n, s)| f(n, &s.plan)).collect()
+}
+
+/// Keep a plan under a name in place of an earlier one, and build it if asked. What was built, or null.
+pub(super) fn keep_plan(e: &mut Engine, name: &str, plan: SettlementPlan, params: Value, build: bool, clear: bool, max: usize) -> Result<Value, String> {
+    forget_plan(e, name);
+    let (mut ids, mut stamps, mut trees, mut out) = (vec![], vec![], vec![], Value::Null);
+    if build {
+        (stamps, trees) = prepare_ground(e, &plan, clear)?;
+        let (built, skipped) = build_settlement(e, &plan, name, max, false);
+        ids = built;
+        out = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "terrain_edits": stamps.len(), "trees_removed": trees.len()});
+    }
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), Arc::new(Stored { plan, params, entities: ids, stamps, trees, network: None, names: BTreeMap::new() }));
+    bump();
+    Ok(out)
+}
+
+/// The sites that stand in the world: name, facility and terrain edits.
+pub(super) fn built_sites() -> Vec<(String, super::sites::Facility, Vec<crate::engine::StampDef>)> {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).filter_map(|(n, s)| Some((n.clone(), s.plan.facility.clone()?, s.stamps.clone()))).collect()
+}
+
+/// Forget the sites of the world that a scene replaces (what they built went with it).
+pub(super) fn drop_sites() {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, s| s.plan.facility.is_none());
+    bump();
+}
+
+/// Remove terrain edits that belong to no stored plan.
+pub(super) fn remove_built(e: &mut Engine, stamps: Vec<crate::engine::StampDef>) {
+    unbuild(e, &Stored { plan: SettlementPlan::empty(), params: Value::Null, entities: vec![], stamps, trees: vec![], network: None, names: BTreeMap::new() });
+}
+
+/// Take a stored plan out of the world. False if there is none of that name.
+pub(super) fn forget_plan(e: &mut Engine, name: &str) -> bool {
+    let old = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
+    if let Some(o) = &old {
+        bump();
+        unbuild(e, o);
+    }
+    old.is_some()
+}
+
 pub(super) fn body_name(e: &Engine) -> String {
     if e.frame_body == e.cosmos.home { String::new() } else { e.cosmos.bodies[e.frame_body].def.name.clone() }
 }
 
-fn fnum(p: &Value, k: &str) -> Option<f32> {
+pub(super) fn fnum(p: &Value, k: &str) -> Option<f32> {
     p.get(k).and_then(|v| v.as_f64()).map(|v| v as f32)
 }
 
-fn player_xz(e: &Engine) -> Vec2 {
+pub(super) fn player_xz(e: &Engine) -> Vec2 {
     let p = e.player_local();
     Vec2::new(p.x as f32, p.z as f32)
 }
@@ -419,10 +491,16 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         district: String::new(),
     };
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement").to_string();
-    let plan = {
+    let mut plan = {
         let g = EngineGround(e);
         generate(&g, &rs, &opt)
     };
+    // a town big enough for an airport gets a whole one, planned as a site of its own
+    let flies = |b: &super::settlement::Site| rs.buildings.get(&b.building).is_some_and(|t| t.form_params.contains_key("runway_m"));
+    let airport = p.get("sites").and_then(|v| v.as_bool()).unwrap_or(true) && plan.buildings.iter().any(flies);
+    if airport {
+        plan.buildings.retain(|b| !flies(b));
+    }
     let report = {
         let land = EngineGround(e);
         validate::settlement(&plan, &rs, &Graded::new(&land, &plan.discs))
@@ -455,9 +533,22 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["nav_sent"] = send_nav(e, &nav);
         out["nav"] = nav;
     }
+    let people = plan.population;
     let names = super::signs::names_of(&plan, &name);
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees, network: None, names }));
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees, network: None, names }));
     bump();
+    let own = format!("{name}/airport");
+    if super::site_tools::is_site(&own) {
+        super::site_tools::clear_site(e, &json!({"site": own}))?;
+    }
+    if airport {
+        let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
+        let q = json!({"kind": "airport", "town": name, "name": own, "year": prof.year, "technology": prof.technology, "region": prof.region, "population": people.max(1), "seed": opt.seed, "build": build});
+        match super::site_tools::plan_site(e, &q) {
+            Ok(v) => out["airport"] = v,
+            Err(x) => out["airport"] = json!({"left_out": x}),
+        }
+    }
     Ok(out)
 }
 
@@ -517,6 +608,14 @@ pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let names: Vec<&str> = plans.keys().map(|s| s.as_str()).collect();
         return Err(format!("no plan named '{name}'{}; plans: [{}]", super::did_you_mean(name, names.iter().copied()), names.join(", ")));
     };
+    if st.plan.facility.is_some() {
+        let issues = {
+            let land = EngineGround(e);
+            // (once it is built its pads are part of the land)
+            super::sites::check(&st.plan, &land)
+        };
+        return Ok(json!({"ok": issues.is_empty(), "errors": issues, "error_count": issues.len(), "warnings": [], "warning_count": 0}));
+    }
     let (prof, _) = profile_from(&st.params);
     let rs = Library::get().resolve(&prof)?;
     // (a plan that is not built yet stands on the land as it will be shaped)
@@ -541,9 +640,16 @@ pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if CITIES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(name) {
         return clear_city(e, p);
     }
+    if super::site_tools::is_site(name) {
+        return super::site_tools::clear_site(e, &json!({"site": name}));
+    }
     let st = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(name).ok_or_else(|| format!("no plan named '{name}'"))?;
     bump();
     let (n, c, t) = unbuild(e, &st);
+    let own = format!("{name}/airport");
+    if super::site_tools::is_site(&own) {
+        super::site_tools::clear_site(e, &json!({"site": own}))?;
+    }
     Ok(json!({"name": name, "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
 }
 
@@ -584,7 +690,7 @@ const FIELD_STAMPS: usize = 10;
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
 /// groups of fields, and trees taken out along roads and on outlying sites.
 fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Result<(Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>), String> {
-    let mut edits = road_edits(&plan.roads, &body_name(e), &Graded::new(&EngineGround(e), &plan.discs));
+    let mut edits = road_edits(&plan.roads, &body_name(e), &plan.ground(&EngineGround(e)));
     if edits.len() + e.stamps.len() > Engine::MAX_TERRAIN_EDITS {
         return Err(format!("grading needs {} terrain edits, only {} available", edits.len(), Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len())));
     }
@@ -598,6 +704,8 @@ fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Res
     if discs.len() + edits.len() + e.stamps.len() + STAMP_RESERVE > Engine::MAX_TERRAIN_EDITS {
         return Err(format!("grading the land needs {} terrain edits, more than are left of {}", discs.len(), Engine::MAX_TERRAIN_EDITS));
     }
+    // (a site's level pads lie on the graded land in the order they were planned)
+    let discs: Vec<_> = discs.into_iter().chain(plan.pads.iter().map(|p| p.stamp(&body_name(e)))).collect();
     if !discs.is_empty() {
         let at = e.stamps.iter().position(|s| s.road_end.is_some() || s.kind < 0.5).unwrap_or(e.stamps.len());
         e.stamps.splice(at..at, discs.iter().cloned());
@@ -622,6 +730,14 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
     use crate::engine::StampDef;
     let body = body_name(e);
     let mut circles: Vec<(f32, f32, f32)> = vec![];
+    if plan.facility.is_some() {
+        // a site's pads are bare already; only its roads beyond them run through trees
+        for road in &plan.roads {
+            let r = road.width_m * 0.5 + 3.0;
+            circles.extend(geom::resample(&road.xz(), r).into_iter().filter(|p| plan.pads.iter().all(|q| q.at(*p).0 > 0.0)).map(|p| (p.x, p.y, r)));
+        }
+        return circles;
+    }
     let centre = Vec2::from(plan.centre);
     let half_diag = |s: [f32; 2]| 0.5 * (s[0] * s[0] + s[1] * s[1]).sqrt();
     // the built-up area: everything within the town radius, plus the buildings just outside it
@@ -984,7 +1100,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
-        let plan = SettlementPlan { roads: vec![road], stats: json!({"era": rs.era, "region": rs.region}), ..empty_plan() };
+        let plan = SettlementPlan { roads: vec![road], stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
         let (stamps, trees) = prepare_ground(e, &plan, true)?;
         let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
         let mut plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1002,7 +1118,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
 }
 
 pub(super) fn empty_plan() -> SettlementPlan {
-    SettlementPlan { discs: vec![], rules: String::new(), label: String::new(), year: 0, seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
+    SettlementPlan::empty()
 }
 
 // ------------------------------------------------------------------ navigation export
@@ -1099,7 +1215,7 @@ pub fn nav_building(p: &BuildingPlan, o: Obb, floor: f32, name: &str) -> Value {
 }
 
 /// Hand the navigation data to the engine's navigation tool when it has one.
-fn send_nav(e: &mut Engine, nav: &Value) -> Value {
+pub(super) fn send_nav(e: &mut Engine, nav: &Value) -> Value {
     if crate::tools::find("nav_add").is_some() {
         match crate::tools::call(e, "nav_add", nav) {
             Ok(v) => json!({"sent_to": "nav_add", "result": v}),
@@ -1134,7 +1250,22 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
             })
         })
     };
-    let reqs = city::requests(p, water_near)?;
+    let mut reqs = city::requests(p, water_near)?;
+    // the port, the airport and the industry are sites of their own, each where it belongs (site_tools.rs)
+    let with_sites = p.get("sites").and_then(|v| v.as_bool()).unwrap_or(true);
+    let mut sites: Vec<&str> = vec![];
+    for k in ["port", "airport", "industrial"] {
+        let asked = reqs.iter().any(|r| r.kind == k);
+        if k == "port" || with_sites {
+            reqs.retain(|r| r.kind != k);
+        }
+        if asked && with_sites && (k != "airport" || super::epoch::has(prof.technology, "airfield")) {
+            sites.push(k);
+        }
+    }
+    if reqs.is_empty() {
+        reqs.push(city::DistrictReq { kind: "downtown".into(), ..Default::default() });
+    }
     // a total population scales the districts' defaults
     let mut scale = 1.0f32;
     if let Some(total) = p.get("population").and_then(|v| v.as_u64()).or_else(|| info["population"].as_u64()) {
@@ -1173,7 +1304,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut nav_places: Vec<Value> = vec![];
     // arterials first: the roads between districts matter more than one more house
     let art_key = format!("{name}/arterials");
-    let art_plan = SettlementPlan { roads: plan.arterials.clone(), stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), discs: if plan.arterials.is_empty() { vec![] } else { std::mem::take(&mut plan.discs) }, ..empty_plan() };
+    let art_plan = SettlementPlan { roads: plan.arterials.clone(), stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), discs: if plan.arterials.is_empty() { vec![] } else { std::mem::take(&mut plan.discs) }, ..SettlementPlan::empty() };
     if let Some(d) = plan.districts.first_mut() {
         d.plan.discs = std::mem::take(&mut plan.discs);
     }
@@ -1216,6 +1347,24 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Arc::new(Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees, network: None, names: BTreeMap::new() }));
     plans.push(art_key);
     bump();
+    let (mut site_list, mut sites_left) = (vec![], vec![]);
+    if !sites.is_empty() {
+        let people: u32 = plan.districts.iter().map(|d| d.plan.population).sum();
+        let q = json!({"kinds": sites, "town": name, "name": format!("{name}/"), "year": prof.year, "technology": prof.technology, "region": prof.region, "population": people.max(1), "seed": opt.seed, "build": build, "clear_vegetation": clear_veg});
+        match super::site_tools::plan_sites(e, &q) {
+            Ok(v) => {
+                site_list = v["sites"].as_array().cloned().unwrap_or_default();
+                sites_left = v["left_out"].as_array().cloned().unwrap_or_default();
+            }
+            Err(x) => sites_left.push(json!({"why": x})),
+        }
+        for s in &site_list {
+            if let Some(n) = s["name"].as_str() {
+                plans.push(n.to_string());
+            }
+            nav_places.push(json!({"name": s["title"], "kind": s["kind"], "pos": s["centre"]}));
+        }
+    }
     let jobs: u32 = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).map(|b| b.jobs).sum();
     let households: u32 = plan.districts.iter().map(|d| d.plan.housed_households).sum();
     let buildings: usize = plan.districts.iter().map(|d| d.plan.buildings.len()).sum();
@@ -1229,6 +1378,8 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "arterials": plan.arterials.iter().map(|r| json!({"class": r.class, "length_m": r.length_m.round(), "bridges": r.structures.iter().filter(|s| s.kind == "bridge").count()})).collect::<Vec<_>>(),
         "totals": {"buildings": buildings, "jobs": jobs, "housed_households": households, "population": plan.districts.iter().map(|d| d.plan.population).sum::<u32>()},
         "plans": plans,
+        "sites": site_list,
+        "sites_left_out": sites_left,
         "notes": plan.notes,
     });
     if build {
@@ -1268,6 +1419,10 @@ pub fn clear_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     })?;
     let (mut n, mut c, mut t) = (0, 0, 0);
     for k in &rec.plans {
+        if super::site_tools::is_site(k) {
+            super::site_tools::clear_site(e, &json!({"site": k}))?;
+            continue;
+        }
         let st = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(k);
         if let Some(st) = st {
             let (a, b, d) = unbuild(e, &st);

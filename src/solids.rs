@@ -160,6 +160,16 @@ pub fn mesh_volume(mesh: &str, scale: [f64; 3]) -> Option<f64> {
     Some((v * scale[0] * scale[1] * scale[2]).abs())
 }
 
+/// `data.solids`: boxes [cx, cy, cz, hx, hy, hz] in metres from the entity's middle, along its own axes. None for the
+/// ordinary entity, which is solid as a whole.
+pub fn parts(e: &Entity) -> Option<Vec<(DVec3, DVec3)>> {
+    let l: Vec<_> = e.data.get("solids")?.as_array()?.iter().filter_map(|b| {
+        let n = |i: usize| b.get(i).and_then(|v| v.as_f64());
+        Some((DVec3::new(n(0)?, n(1)?, n(2)?), DVec3::new(n(3)?, n(4)?, n(5)?)))
+    }).collect();
+    (!l.is_empty()).then_some(l)
+}
+
 /// Radius and height (m) of the trunk of a tree species at scale 1.
 fn trunk_of(species: &str) -> (f64, f64) {
     static T: OnceLock<HashMap<&'static str, (f64, f64)>> = OnceLock::new();
@@ -234,6 +244,10 @@ impl Solid {
             if !out.is_empty() {
                 return out;
             }
+        }
+        // a big open thing (a crane, a ship, a security lane) is solid only where it says so
+        if let Some(l) = parts(e) {
+            return l.into_iter().map(|(c, half)| Solid::new(Kind::Box, pos + axes * c, axes, half)).collect();
         }
         let s = s.abs().max(DVec3::splat(0.01));
         // a planted tree stands on its position: its trunk
