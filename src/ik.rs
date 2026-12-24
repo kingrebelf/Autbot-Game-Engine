@@ -688,7 +688,9 @@ pub fn apply(e: &mut crate::engine::Engine, id: u32, model: &crate::anim::Model,
     };
     let ground = |x: f32, z: f32, top: f32| -> Option<(f32, Vec3)> {
         let g = |x: f32, z: f32| e.ground_on(b, x as f64, z as f64);
+        // (on the road where one is drawn; the slope is the land's, a kerb has none)
         let h = g(x, z);
+        let h = if b == e.frame_body { h + e.road_lift(x as f64, z as f64, h as f64) as f32 } else { h };
         let d = 0.25;
         let n = Vec3::new(-(g(x + d, z) - g(x - d, z)) / (2.0 * d), 1.0, -(g(x, z + d) - g(x, z - d)) / (2.0 * d)).normalize_or(Vec3::Y);
         let mut best = (h <= top).then_some((h, n));

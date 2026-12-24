@@ -599,12 +599,15 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // A surface that does not face straight up sees ground instead of sky over part of
     // its hemisphere: less blue sky light, and warm light bounced off the lit ground.
     let down = 0.5 - 0.5 * nu.y;
-    let ground_alb = vec3f(0.17, 0.15, 0.085);
+    // (in a room the light comes back from plaster and floors, not from soil and leaves: no green ceilings)
+    let ground_alb = mix(vec3f(0.17, 0.15, 0.085), vec3f(0.15, 0.145, 0.135), g_indoors);
+    let leaves = canopy_light(sky_vis);
+    let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
     let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
-        + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;
+        + around + ground_alb * ground_irr * down) * sd;
     // traced global illumination where the light probes reach (rt.wgsl gi_ambient): sky, shade under the
     // trees and light bounced off the ground and the leaves, all from rays instead of the estimate above
     let gi = gi_ambient(rel, n);

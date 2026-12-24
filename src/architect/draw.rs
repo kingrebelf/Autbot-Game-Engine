@@ -284,10 +284,38 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
 /// `kit_spec` with how far the ground in front of the door lies below the floor (stairs lead down to it), to 0.1 m so
 /// that similar houses share meshes.
 fn seated_spec(e: &mut dyn Canvas, b: &super::settlement::Site) -> super::kit::KitSpec {
+    seated_on(b, &|x, z| e.ground(x, z))
+}
+
+fn seated_on(b: &super::settlement::Site, ground: &dyn Fn(f32, f32) -> f32) -> super::kit::KitSpec {
     let mut spec = kit_spec(b);
     let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
-    spec.door_drop = ((b.floor_y - e.ground(out.x, out.y)) * 10.0).round() / 10.0;
+    spec.door_drop = ((b.floor_y - ground(out.x, out.y)) * 10.0).round() / 10.0;
     spec
+}
+
+/// What leads up to a building's front door, for people on foot (the population's pavements).
+pub struct FrontSteps {
+    spec: super::kit::KitSpec,
+    obb: super::geom::Obb,
+    floor_y: f32,
+    angle: f32,
+}
+
+/// Measure the ground at a building's door; cheap, so that the engine's frame can do it for a whole town.
+pub fn front_steps(b: &super::settlement::Site, ground: &dyn Fn(f32, f32) -> f32) -> FrontSteps {
+    FrontSteps { spec: seated_on(b, ground), obb: b.obb, floor_y: b.floor_y, angle: b.angle_deg.to_radians() }
+}
+
+impl FrontSteps {
+    /// The drawn steps as boxes: centre, size (across, out), angle and the height of the top. Works the building's
+    /// front out, a few milliseconds each: for another thread.
+    pub fn boxes(&self) -> Vec<([f32; 2], [f32; 2], f32, f32)> {
+        super::kit::approach(&self.spec)
+            .iter()
+            .map(|t| (self.obb.to_world(Vec2::new(t.centre.x, t.centre.z)).to_array(), [t.half.x * 2.0, t.half.z * 2.0], self.angle, self.floor_y + t.centre.y + t.half.y))
+            .collect()
+    }
 }
 
 /// The front steps, porch or terrace of a building as solid pieces, to go with its interior. They sit a hair inside the
