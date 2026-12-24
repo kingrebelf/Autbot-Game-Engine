@@ -947,7 +947,17 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
     }
     (dx + 32768) | (dy + 2048) << 16 | ((row & 7) as i32) << 28
 }
-fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
+fn make_module(device: &wgpu::Device, name: &str, mut full: String) -> wgpu::ShaderModule {
+    // probe: text substitutions from a JSON file [[find, replace], ...]
+    if let Ok(f) = std::env::var("SHADER_SUB") {
+        let subs: Vec<[String; 2]> = serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap();
+        for [a, b] in subs {
+            if full.contains(&a) {
+                eprintln!("sub in {name}: {}", a.chars().take(60).collect::<String>());
+                full = full.replace(&a, &b);
+            }
+        }
+    }
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
         let mut h: u64 = 0xcbf29ce484222325;
         for b in full.bytes() {
