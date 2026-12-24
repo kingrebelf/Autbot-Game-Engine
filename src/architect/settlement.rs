@@ -1049,14 +1049,16 @@ impl Gen<'_> {
             if Some(r.id) == ignore_road {
                 continue;
             }
-            let pts = r.xz();
             let hw = r.width_m * 0.5 + 0.5;
-            // quick reject
-            if geom::dist_point_poly(o.c, &pts).0 > o.half.length() + hw + 2.0 {
-                continue;
-            }
-            for w in pts.windows(2) {
-                if o.hits_segment(w[0], w[1], hw) {
+            let reach = Vec2::splat(o.half.length() + hw + 0.1);
+            let (lo, hi) = (o.c - reach, o.c + reach);
+            for w in r.points.windows(2) {
+                let (a, b) = (Vec2::new(w[0][0], w[0][2]), Vec2::new(w[1][0], w[1][2]));
+                // (a stretch whose box is clear of the plot's cannot touch it)
+                if a.min(b).cmpgt(hi).any() || a.max(b).cmplt(lo).any() {
+                    continue;
+                }
+                if o.hits_segment(a, b, hw) {
                     return Some("road");
                 }
             }
@@ -1066,8 +1068,10 @@ impl Gen<'_> {
                 return Some("square");
             }
         }
+        let wide = o.grow(gap * 0.5);
         for b in &self.plan.buildings {
-            if o.grow(gap * 0.5).overlaps(&b.obb.grow(gap * 0.5)) {
+            let other = b.obb.grow(gap * 0.5);
+            if wide.c.distance(other.c) < wide.half.length() + other.half.length() && wide.overlaps(&other) {
                 return Some("building");
             }
         }

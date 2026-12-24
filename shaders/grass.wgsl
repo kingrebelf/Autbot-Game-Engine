@@ -23,7 +23,7 @@ struct VOut {
     @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
 };
 
-struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.x, the place's season (tuft_season), normal.z, keep
+struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.x, the place's season (tuft_season), normal.z, unused
 // The ground normal of a tuft (its y comes back from x and z: the ground near the camera faces up).
 fn tuft_normal(t: Tuft) -> vec3f { return vec3f(t.b.x, sqrt(max(1.0 - t.b.x * t.b.x - t.b.z * t.b.z, 0.0)), t.b.z); }
 // The season of the tuft's own place (season_set at the prep pass, packed 9/5/5/5 bits): its grass dries, freshens
@@ -35,13 +35,38 @@ fn tuft_season(t: Tuft) -> vec4f {
 @group(2) @binding(0) var<storage, read> tufts: array<Tuft>;
 @group(3) @binding(0) var<storage, read_write> tufts_w: array<Tuft>;
 
-// Per-frame prep: one thread per grid cell, does all the expensive world queries once.
+// The buffer wraps round: a lattice cell keeps its slot for as long as the grid covers it, so when the camera
+// moves only the cells that enter the grid are worked out.
+fn grass_side() -> i32 { return i32(min(u32(2.0 * G.misc.y / SPACING), 600u)); }
+// The lowest cell of the grid, on the cube face.
+fn grass_low(n: i32) -> vec2i { return PL.grass_cell.xy + vec2i(i32(PL.grass.morph_start), i32(PL.grass.morph_end)) - vec2i(n / 2); }
+// The cell on the cube face that slot `ii` holds.
+fn tuft_cell(ii: u32) -> vec2i {
+    let n = grass_side();
+    let low = grass_low(n);
+    return low + ((vec2i(i32(ii) % n, i32(ii) / n) - low) % n + n) % n;
+}
+// How much of its grass a cell this far from the camera keeps, and whether its tuft is one of those kept.
+fn tuft_keep(dist: f32) -> f32 { return 1.0 - smoothstep(G.misc.y * 0.35, G.misc.y, dist); }
+fn tuft_kept(cell: vec2i, keep: f32) -> bool {
+    return f32((hash3(vec3i(cell, PL.grass_cell.w), 0x6a55u) >> 7u) & 0xffu) / 255.0 <= keep;
+}
+
+// Per-frame prep: one thread per grid cell, does all the expensive world queries once. PL.grass_cell.z says which
+// cells are due (renderer.rs grass_due): all of them (0), or those the camera's last step brought in and every eighth row.
 @compute @workgroup_size(64)
 fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let radius = G.misc.y;
-    let n_side = u32(2.0 * radius / SPACING);
+    let n_side = grass_side();
     let ii = gid.x + gid.y * 65535u * 64u;
-    if (ii >= n_side * n_side) { return; }
+    if (ii >= u32(n_side * n_side)) { return; }
+    let ci = tuft_cell(ii);
+    let due = PL.grass_cell.z;
+    if (due != 0) {
+        let old = grass_low(n_side) - vec2i((due & 0xffff) - 32768, ((due >> 16u) & 0xfff) - 2048);
+        let held = all(ci >= old) && all(ci < old + vec2i(n_side));
+        if (held && ((i32(ii) / n_side) & 7) != ((due >> 28u) & 7)) { return; }
+    }
     var out: Tuft;
     out.a = vec4f(0.0, 0.0, 0.0, -1.0);
     out.b = vec4f(0.0, 1.0, 0.0, 0.0);
@@ -52,8 +77,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     g_mtn_off = (node.info & 0x2000u) != 0u;
     // offset from the lattice origin cell (the origin is snapped so it rarely moves; the
     // camera's offset from it rides in the node's two morph fields)
-    let go = vec2i(i32(ii % n_side), i32(ii / n_side)) - vec2i(i32(n_side / 2u)) + vec2i(i32(node.morph_start), i32(node.morph_end));
-    let ci = PL.grass_cell.xy + go;
+    let go = ci - PL.grass_cell.xy;
     let h0 = hash3(vec3i(ci, PL.grass_cell.w), 0x6a55u);
     let jitter = vec2f(f32(h0 & 0xffffu), f32(h0 >> 16u)) / 65535.0;
     let sp = sphere_point(node.uv0, node.info & 7u, (vec2f(go) + jitter) * node.half);
@@ -62,8 +86,9 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let rot = body_rot(0u);
     let flat = node.center_rel + rot * off;
     let dist = length(flat.xz);
-    let keep = 1.0 - smoothstep(radius * 0.35, radius, dist);
-    if (dist > radius || f32((h0 >> 7u) & 0xffu) / 255.0 > keep + 0.15) { tufts_w[ii] = out; return; }
+    // (the vertex shader leaves out the tufts that are too far this frame; here with room to spare, for the camera
+    // comes nearer before the cell is worked out again)
+    if (dist > radius + 4.0 || !tuft_kept(ci, tuft_keep(dist) + 0.3)) { tufts_w[ii] = out; return; }
     // (the four heights for the slope, 0.6 m away, use this spot's shape multipliers: finding them is the dear part)
     let hq = terrain_height_hq(0u, wp, sp.dir);
     let h = hq.h;
@@ -127,7 +152,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     }
     let qs = vec4u(clamp(g_sea * vec4f(127.75, 31.0, 31.0, 62.0) - vec4f(0.0, 0.0, 0.0, 31.0) + 0.5, vec4f(0.0), vec4f(511.0, 31.0, 31.0, 31.0)));
     let nr = rot * nb;
-    out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, keep);
+    out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, 0.0);
     tufts_w[ii] = out;
 }
 
@@ -140,14 +165,9 @@ fn tuft_unpack(w: f32) -> TuftBio {
     return TuftBio(f32(u & 127u) / 64.0, vec3f(f32((u >> 7u) & 31u), f32((u >> 12u) & 31u), f32((u >> 17u) & 31u)) * (1.5 / 31.0), 0.3 + f32((u >> 22u) & 3u) * (1.4 / 3.0));
 }
 
-// Seed of the tuft in buffer slot `ii`, taken from its world cell (the same cell the prep pass
-// places it by). The slot index itself slides whenever the camera crosses a cell, so seeding
-// from it reshuffled every blade as the player walked.
-fn tuft_seed(ii: u32) -> u32 {
-    let n_side = u32(2.0 * G.misc.y / SPACING);
-    let go = vec2i(i32(ii % n_side), i32(ii / n_side)) - vec2i(i32(n_side / 2u)) + vec2i(i32(PL.grass.morph_start), i32(PL.grass.morph_end));
-    return hash3(vec3i(PL.grass_cell.xy + go, PL.grass_cell.w), 0x51edu);
-}
+// Seed of the tuft in a cell of the world (see tuft_cell): seeding from the slot or the instance reshuffles
+// every blade as the player walks.
+fn tuft_seed(cell: vec2i) -> u32 { return hash3(vec3i(cell, PL.grass_cell.w), 0x51edu); }
 
 @vertex
 fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut {
@@ -160,14 +180,17 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     let p = tuft.a.xz;
     let h = tuft.a.y;
     let n = tuft_normal(tuft);
-    let keep = tuft.b.w;
     let sea = tuft_season(tuft);
     let relc = vec3f(p.x, h + 0.3, p.y) - G.cam_pos.xyz;
     for (var i = 0u; i < 6u; i++) {
         let pl = G.frustum[i];
         if (dot(pl.xyz, relc) + pl.w < -1.0) { return o; }
     }
-    let h0 = tuft_seed(ii);
+    let cell = tuft_cell(ii);
+    let dist = length(relc.xz);
+    let keep = tuft_keep(dist);
+    if (dist > G.misc.y || !tuft_kept(cell, keep + 0.15)) { return o; }
+    let h0 = tuft_seed(cell);
     o.card = 0u;
     let blade = vid / VERTS_PER_BLADE;
     let k = vid % VERTS_PER_BLADE;
@@ -227,7 +250,10 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let n_side = min(u32(2.0 * G.misc.y / SPACING), 600u);
     let n_near = min((n_side * 38u / 200u) * 2u + 2u, n_side);
     let m = (n_side - n_near) / 2u;
-    let ii = (ci % n_near + m) + (ci / n_near + m) * n_side;
+    let low = grass_low(i32(n_side));
+    let cell = low + vec2i(i32(ci % n_near + m), i32(ci / n_near + m));
+    let slot = (cell % i32(n_side) + i32(n_side)) % i32(n_side);
+    let ii = u32(slot.x + slot.y * i32(n_side));
     let tuft = tufts[ii];
     let tb = tuft_unpack(tuft.a.w);
     let amount = tb.amount;
@@ -241,7 +267,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
         let pl = G.frustum[i];
         if (dot(pl.xyz, relc) + pl.w < -0.5) { return o; }
     }
-    let h0 = tuft_seed(ii);
+    let h0 = tuft_seed(cell);
     let fade = 1.0 - smoothstep(G.misc.y * 0.24, G.misc.y * 0.38, length(relc));
     if (fade <= 0.0) { return o; }
     let cv = vid;

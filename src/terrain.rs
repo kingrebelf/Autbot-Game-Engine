@@ -107,17 +107,92 @@ pub struct BodyView<'a> {
 
 type TarnCache = std::sync::Mutex<HashMap<(u32, glam::IVec3), Option<(crate::procgen::TarnSite, f32)>>>;
 
+/// body id, face, level, x, y
+type NodeKey = (u32, u8, u8, u32, u32);
+
+/// Hasher of the node cache's keys. (Every node of the tree is looked up in every walk; with the standard hasher that
+/// was a sixth of the walk. The keys are the engine's own, nobody can choose them to collide.)
+#[derive(Default, Clone, Copy)]
+struct NodeHasher(u64);
+impl std::hash::Hasher for NodeHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+    fn write(&mut self, b: &[u8]) {
+        for &x in b {
+            self.write_u32(x as u32);
+        }
+    }
+    fn write_u8(&mut self, i: u8) {
+        self.write_u32(i as u32);
+    }
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(23) ^ i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+/// The patch of the unit sphere a node covers. It never changes, so it is worked out once and kept with the bounds.
+#[derive(Clone, Copy)]
+struct Patch {
+    /// the middle, and the tangent axes there
+    dir0: DVec3,
+    ax: DVec3,
+    ay: DVec3,
+    /// how far it reaches along them, on the unit sphere
+    hx: f64,
+    hy: f64,
+    /// cosine of the angle from the middle to the furthest corner, and the angle
+    cos_a: f64,
+    angle: f64,
+}
+
+impl Patch {
+    /// from the middle, the four corners and the middles of the edges
+    fn new(face: usize, pts: &[DVec3; 9]) -> Patch {
+        let dir0 = pts[0];
+        let cos_a = pts[1..5].iter().map(|p| p.dot(dir0)).fold(1.0, f64::min);
+        let fu = FACES[face].1;
+        let ax = (fu - dir0 * fu.dot(dir0)).normalize();
+        let ay = dir0.cross(ax);
+        let (mut hx, mut hy) = (0.0f64, 0.0f64);
+        for p in &pts[1..] {
+            hx = hx.max(p.dot(ax).abs());
+            hy = hy.max(p.dot(ay).abs());
+        }
+        Patch { dir0, ax, ay, hx, hy, cos_a, angle: cos_a.clamp(-1.0, 1.0).acos() }
+    }
+}
+
+/// Middle, corners and middles of the edges of the square of half width `half` around (u0, v0) of a face.
+fn patch_points(face: usize, u0: f64, v0: f64, half: f64) -> [DVec3; 9] {
+    let mut pts = [cube_dir(face, u0, v0); 9];
+    for (p, (du, dv)) in pts[1..].iter_mut().zip([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)]) {
+        *p = cube_dir(face, u0 + du * half, v0 + dv * half);
+    }
+    pts
+}
+
+/// What `Terrain::bounds` keeps of a node.
+struct Known {
+    patch: Patch,
+    bounds: (f32, f32, u32),
+    /// the `select` that last asked for it
+    asked: u32,
+}
+
 pub struct Terrain {
-    /// a node's height bounds and flags (`node_bounds`), with the `select` that last asked for them
-    bounds: HashMap<(u32, u8, u8, u32, u32), ((f32, f32, u32), u32)>,
+    /// a node's shape on the globe, height bounds and flags (`node_bounds`), with the `select` that last asked for them
+    bounds: HashMap<NodeKey, Known, std::hash::BuildHasherDefault<NodeHasher>>,
     selects: u32,
     /// the cirque lake of a body's lattice cell, if any: its place and water level (see `procgen::tarn_site`)
     tarns: TarnCache,
     /// how many nodes new to the view `node_bounds` may still work out itself in this walk of the tree, and those left for `select`
     miss_budget: u32,
-    pending: Vec<((u32, u8, u8, u32, u32), [DVec3; 9], f64)>,
+    pending: Vec<(NodeKey, [DVec3; 9], f64)>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
     pub sphere_log: Option<Vec<glam::Vec4>>,
+    /// And then, for each, its (nearest distance to the camera, lowest height, camera-relative).
+    pub ground_log: Vec<(f32, f32)>,
     /// the cirque lakes handed to the shaders (`tarns_near`): body id, camera cell (1 km), the lakes nearest first
     near_tarns: Option<(u32, glam::IVec3, Vec<(crate::procgen::TarnSite, f32)>)>,
 }
@@ -141,7 +216,7 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, near_tarns: None }
+        Terrain { bounds: HashMap::default(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, ground_log: vec![], near_tarns: None }
     }
 
     pub fn clear_cache(&mut self) {
@@ -197,34 +272,36 @@ impl Terrain {
     /// of a `select` (`miss_budget`); after that it is put on `pending` and None is returned: `select` works those
     /// out together on all cores and walks the tree again. (One after another they cost a third of a millisecond
     /// each, and a frame that met many, the first one or a fast flight's, stopped for 50 to 100 ms.)
-    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, corners: &[DVec3; 9], arc: f64) -> Option<(f32, f32, u32)> {
+    fn node_bounds(&mut self, c: &Ctx, face: usize, level: u32, ix: u32, iy: u32, at: (f64, f64, f64), arc: f64) -> Option<(Patch, (f32, f32, u32))> {
         let key = (c.v.id, face as u8, level as u8, ix, iy);
         let now = self.selects;
         if let Some(b) = self.bounds.get_mut(&key) {
-            b.1 = now;
-            return Some(b.0);
+            b.asked = now;
+            return Some((b.patch, b.bounds));
         }
+        let corners = patch_points(face, at.0, at.1, at.2);
         if self.miss_budget == 0 {
-            self.pending.push((key, *corners, arc));
+            self.pending.push((key, corners, arc));
             return None;
         }
         self.miss_budget -= 1;
-        let b = Self::bounds_compute(&self.tarns, c.v, corners, arc);
-        self.bounds_insert(key, b);
-        Some(b)
+        let b = Self::bounds_compute(&self.tarns, c.v, &corners, arc);
+        let patch = Patch::new(face, &corners);
+        self.bounds_insert(key, patch, b);
+        Some((patch, b))
     }
 
-    fn bounds_insert(&mut self, key: (u32, u8, u8, u32, u32), b: (f32, f32, u32)) {
+    fn bounds_insert(&mut self, key: NodeKey, patch: Patch, bounds: (f32, f32, u32)) {
         let now = self.selects;
         if self.bounds.len() > 400_000 {
             // (the nodes not asked for lately go, not all of them: emptied, every node in view was worked out again
             // in one frame, which took over half a second)
-            self.bounds.retain(|_, b| now.wrapping_sub(b.1) < 512);
+            self.bounds.retain(|_, b| now.wrapping_sub(b.asked) < 512);
             if self.bounds.len() > 300_000 {
                 self.bounds.clear();
             }
         }
-        self.bounds.insert(key, (b, now));
+        self.bounds.insert(key, Known { patch, bounds, asked: now });
     }
 
     fn bounds_compute(tarns_cache: &TarnCache, v: &BodyView, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
@@ -396,11 +473,10 @@ impl Terrain {
         let mut out = Vec::with_capacity(sorted.len() * 2);
         let (mut first, mut len) = ([0u32; 4], [0u32; 4]);
         for c in 0..4 {
-            // degrees the camera may turn before the cascade is drawn again (10 a frame), and the
-            // distance it may move (see shadows::PAD)
+            // degrees the camera may turn and the distance it may move before the cascade is drawn again (shadows.rs)
             let (turn, moved) = match intervals[c].max(1) {
                 1 => (2.0f32, 0.0),
-                n => ((n as f32 * 10.0).min(60.0), splits[c + 1] * 0.06),
+                _ => (crate::shadows::TURN, splits[c + 1] * crate::shadows::PAD),
             };
             let sin_t = turn.to_radians().sin();
             // a shadow leaves the cascade after at most its diameter
@@ -457,12 +533,13 @@ impl Terrain {
                 let tarns = &self.tarns;
                 crate::engine::frame_pool().install(|| pending.par_iter().map(|(_, corners, arc)| Self::bounds_compute(tarns, v, corners, *arc)).collect())
             };
-            for ((key, _, _), b) in pending.iter().zip(done) {
-                self.bounds_insert(*key, b);
+            for ((key, corners, _), b) in pending.iter().zip(done) {
+                self.bounds_insert(*key, Patch::new(key.1 as usize, corners), b);
             }
             out.truncate(out0);
             if let Some(l) = &mut self.sphere_log {
                 l.truncate(log0);
+                self.ground_log.truncate(log0);
             }
         }
     }
@@ -475,41 +552,24 @@ impl Terrain {
         let s = 2.0 / n as f64;
         let half = s * 0.5;
         let (u0, v0) = (-1.0 + (ix as f64 + 0.5) * s, -1.0 + (iy as f64 + 0.5) * s);
-        let dir0 = cube_dir(face, u0, v0);
-        // centre, 4 corners, 4 edge midpoints
-        let mut pts = [dir0; 9];
-        let mut k = 1;
-        for (du, dv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)] {
-            pts[k] = cube_dir(face, u0 + du * half, v0 + dv * half);
-            k += 1;
-        }
         let arc = c.leaf_arc * (1u64 << level) as f64;
-        let Some((lo, hi, rbits)) = self.node_bounds(c, face, level, ix, iy, &pts, arc) else { return };
+        let Some((patch, (lo, hi, rbits))) = self.node_bounds(c, face, level, ix, iy, (u0, v0, half), arc) else { return };
+        let Patch { dir0, ax, ay, cos_a, .. } = patch;
         let river = rbits & 0x8000 != 0;
         let (lo, hi) = (lo as f64, hi as f64);
         // A node with water draws the water's surface too, which lies above a deep bed: the box must
         // reach it, or the water of a tile at the edge of the view is culled while its surface still shows.
         let hi = if d.has_water && lo < d.sea_level as f64 { hi.max(d.sea_level as f64 + 3.0) } else { hi };
-        let cos_a = pts[1..5].iter().map(|p| p.dot(dir0)).fold(1.0, f64::min);
         // behind the horizon?
         if c.occluder > 0.0 {
             let theta = c.cam_dir.dot(dir0).clamp(-1.0, 1.0).acos();
             let limit = (c.occluder / c.cam_r).min(1.0).acos() + (c.occluder / (r + hi)).min(1.0).acos();
-            if theta - cos_a.clamp(-1.0, 1.0).acos() > limit {
+            if theta - patch.angle > limit {
                 return;
             }
         }
         // oriented box around the patch: tangent axes at the centre, radial extent from the height bounds
-        let fu = FACES[face].1;
-        let ax = (fu - dir0 * fu.dot(dir0)).normalize();
-        let ay = dir0.cross(ax);
-        let (mut hx, mut hy) = (0.0f64, 0.0f64);
-        for p in &pts[1..] {
-            hx = hx.max(p.dot(ax).abs());
-            hy = hy.max(p.dot(ay).abs());
-        }
-        hx *= r + hi;
-        hy *= r + hi;
+        let (hx, hy) = (patch.hx * (r + hi), patch.hy * (r + hi));
         let zmin = cos_a * (r + lo) - r;
         let zmax = hi;
         let origin = dir0 * r;
@@ -544,6 +604,7 @@ impl Terrain {
                 let mid = c.v.b2r * (dir0 * (r + (zmin + zmax) * 0.5)) + c.v.center_rel;
                 let rad = (hx * hx + hy * hy + ((zmax - zmin) * 0.5).powi(2)).sqrt();
                 log.push(mid.as_vec3().extend(rad as f32));
+                self.ground_log.push((dist as f32, (c.v.b2r * (dir0 * (r + zmin)) + c.v.center_rel).y as f32));
             }
             out.push(Node {
                 center_rel: rel.as_vec3().to_array(),
