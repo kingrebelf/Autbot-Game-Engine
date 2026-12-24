@@ -1032,8 +1032,10 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     }
                     scale = (0.30 + 0.16 * rnd(0x5a)).min(scale);
                 }
-                // second growth form of the common species
-                if rnd(0x58) < 0.45 {
+                // second growth form of the common species: a tree among others grows a long bole and a narrow crown,
+                // one at the edge or in the open spreads
+                let crowded = if is_lone { 0.06 } else { 0.85 * (1.0 - 0.75 * edge) };
+                if rnd(0x58) < crowded {
                     arch = match arch {
                         ARCH_OAK => ARCH_OAK2,
                         ARCH_BIRCH => ARCH_BIRCH2,
@@ -1885,6 +1887,123 @@ mod site_tests {
             }
         }
         assert!(wrong.is_empty(), "crown radii out of date: {wrong:?}");
+    }
+
+    /// Every tree of a 2x2 block of tiles: position in metres in the frame of the first, archetype, scale.
+    fn block(body: &crate::procgen::BodyData, face: u8, x: u32, y: u32) -> Vec<(Vec2, u32, f32)> {
+        let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
+        let home = tile_geo(face as usize, depth, x, y, body.radius);
+        let inv = home.frame.transpose();
+        let mut out = vec![];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let key = TileKey { layer: 0, face, x: x + dx, y: y + dy };
+            let geo = tile_geo(face as usize, depth, key.x, key.y, body.radius);
+            for i in generate_tile(key, depth, cells, body, crate::procgen::Stamps::none()) {
+                if i.arch() != ARCH_FAUNA {
+                    let l = inv * (geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3() - home.origin);
+                    out.push((Vec2::new(l.x as f32, l.z as f32), i.arch(), i.scale()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Room to grow: no trunk stands in another, not at the seams of the tiles either, and the crowns of the canopy
+    /// hardly ever reach into each other; and a stand thins out as its trees grow.
+    #[test]
+    fn trees_keep_their_distance() {
+        use crate::biomes::BiomeSel;
+        let (t, bi) = crate::procgen::preset("earthlike", 320_000.0).unwrap();
+        let plain = crate::procgen::BodyData::compile("t", 320_000.0, 1337, &t, &bi).unwrap();
+        let world = plain.clone().with_biomes(&BiomeSel::Name("all".into()), &Default::default(), 20.8).unwrap();
+        for (name, body) in [("plain", &plain), ("biomes", &world)] {
+            let n = 1u32 << lattice_of(body.radius, TREE_TILE, TREE_CELL).0;
+            let (mut trees, mut pairs, mut tight, mut nearest) = (0usize, 0usize, 0usize, f32::MAX);
+            let mut stands: Vec<(f32, f32)> = vec![]; // (stems in 2x2 tiles, mean crown area)
+            for face in 0..6u8 {
+                for k in 0..20u32 {
+                    let v = block(body, face, (n / 2 + k * 131) % (n - 1), (n / 5 + k * 57) % (n - 1));
+                    trees += v.len();
+                    for (a, p) in v.iter().enumerate() {
+                        for q in &v[a + 1..] {
+                            let d = (p.0 - q.0).length();
+                            nearest = nearest.min(d);
+                            if p.2 > 0.5 && q.2 > 0.5 {
+                                let need = CROWN_ROOM * (crown_radius(p.1) * p.2 + crown_radius(q.1) * q.2);
+                                pairs += (d < need) as usize;
+                                tight += (d < need * 0.6) as usize;
+                            }
+                        }
+                    }
+                    let canopy: Vec<f32> = v.iter().filter(|p| p.2 > 0.3).map(|p| (crown_radius(p.1) * p.2).powi(2) * std::f32::consts::PI).collect();
+                    let cover = canopy.iter().sum::<f32>() / (4.0 * (TREE_TILE * TREE_TILE) as f32);
+                    if cover > 0.7 {
+                        stands.push((v.len() as f32, canopy.iter().sum::<f32>() / canopy.len() as f32));
+                    }
+                }
+            }
+            println!("{name}: {trees} trees, nearest {nearest:.2} m, pairs under the spacing {pairs}, under 60 % of it {tight}; closed stands {}", stands.len());
+            assert!(trees > 2000);
+            assert!(nearest > 1.2, "{name}: two trunks {nearest} m apart");
+            assert!((tight as f32) < trees as f32 * 0.03, "{name}: {tight} crowns stand in each other");
+            stands.sort_by(|a, b| a.1.total_cmp(&b.1));
+            if stands.len() >= 9 {
+                let third = stands.len() / 3;
+                let mean = |v: &[(f32, f32)]| v.iter().map(|x| x.0).sum::<f32>() / v.len() as f32;
+                let (young, old) = (mean(&stands[..third]), mean(&stands[stands.len() - third..]));
+                println!("  stems per 2x2 tiles: {young:.0} in the stands of the smallest trees, {old:.0} in those of the largest");
+                assert!(old < young, "stands do not thin out as they grow");
+            }
+        }
+    }
+
+    /// The shady side of a hill is the one that faces the nearer pole, in both hemispheres.
+    #[test]
+    fn slopes_face_the_right_way() {
+        for lat in [45.0f32, -45.0] {
+            let up = Vec3::new(lat.to_radians().cos(), lat.to_radians().sin(), 0.0);
+            let north = (Vec3::Y - up * up.y).normalize();
+            let to_pole = (up + north * 0.3 * lat.signum()).normalize();
+            let to_equator = (up - north * 0.3 * lat.signum()).normalize();
+            assert!(pole_facing(up, to_pole) > 0.7 && pole_facing(up, to_equator) < -0.7 && pole_facing(up, up).abs() < 1e-3);
+        }
+        assert_eq!(pole_facing(Vec3::X, Vec3::new(1.0, 0.3, 0.0).normalize()), 0.0);
+        assert!(shade_tolerance(ARCH_BEECH) > shade_tolerance(ARCH_OAK) && shade_tolerance(ARCH_OAK) > shade_tolerance(ARCH_BIRCH));
+    }
+
+    /// Time to generate a tile of each layer, and how much of the ground the crowns cover (run alone, --release).
+    #[test]
+    #[ignore]
+    fn tile_time() {
+        let (t, bi) = crate::procgen::preset("earthlike", 320_000.0).unwrap();
+        let plain = crate::procgen::BodyData::compile("t", 320_000.0, 1337, &t, &bi).unwrap();
+        let world = plain.clone().with_biomes(&crate::biomes::BiomeSel::Name("all".into()), &Default::default(), 20.8).unwrap();
+        for (name, body) in [("plain", &plain), ("biomes", &world)] {
+            for (layer, tile, cell) in [(0u8, TREE_TILE, TREE_CELL), (1, GROUND_TILE, GROUND_CELL)] {
+                let (depth, cells) = lattice_of(body.radius, tile, cell);
+                let n = 1u32 << depth;
+                let keys: Vec<TileKey> = (0..6u8).flat_map(|face| (0..60u32).map(move |k| TileKey { layer, face, x: (n / 2 + k * 131) % n, y: (n / 5 + k * 57) % n })).collect();
+                let mut best = f64::MAX;
+                let mut hist = [0usize; 64];
+                let (mut count, mut full) = (0, 0);
+                for round in 0..5 {
+                    let t0 = std::time::Instant::now();
+                    for k in &keys {
+                        let v = generate_tile(*k, depth, cells, body, crate::procgen::Stamps::none());
+                        if round == 0 {
+                            count += v.len();
+                            full += (v.len() > 150) as usize;
+                            v.iter().for_each(|i| hist[i.arch() as usize] += 1);
+                        }
+                    }
+                    best = best.min(t0.elapsed().as_secs_f64());
+                }
+                println!("{name} layer {layer}: {:.3} ms a tile, {count} plants in {} tiles ({full} with more than 150)", best * 1000.0 / keys.len() as f64, keys.len());
+                if layer == 0 {
+                    println!("   {}", hist.iter().enumerate().filter(|x| *x.1 > 0 && !tree_name(x.0 as u32).is_empty()).map(|(a, c)| format!("{} {c}", tree_name(a as u32))).collect::<Vec<_>>().join(", "));
+                }
+            }
+        }
     }
 
     /// Flora dials: none (or all at 1) changes nothing; jurassic doubles the trees; a per-biome override stays in its biome.

@@ -499,7 +499,7 @@ fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
 
 fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let mott = pfbm(u, v, 3, 3, 4, 51);
-    let mut c = Vec3::new(0.165, 0.160, 0.148) * (0.82 + 0.34 * mott);
+    let mut c = Vec3::new(0.172, 0.158, 0.136) * (0.82 + 0.34 * mott);
     // Elephant skin: the bark is a thin skin that wrinkles across the stem as it thickens. Fine
     // creases everywhere, deeper ones gathered in bands, none of them running far.
     let gather = smoothstep(-0.25, 0.35, pfbm(u, v, 3, 5, 3, 150));

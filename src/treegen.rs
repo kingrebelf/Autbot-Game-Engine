@@ -387,8 +387,8 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("birch", Broadleaf)
     };
     let beech = Species {
-        height: 24.0, trunk_radius: 0.40, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.30, trunk_frac: 0.68,
-        limbs: 10, limb_angle: 0.95, limb_len: 0.45, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.8, relief: 0.006, seed: 303,
+        height: 26.0, trunk_radius: 0.36, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.38, trunk_frac: 0.74,
+        limbs: 11, limb_angle: 0.95, limb_len: 0.38, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.62, relief: 0.006, seed: 303,
         ..b("beech", Broadleaf)
     };
     let maple = Species {
@@ -397,24 +397,26 @@ pub fn species_catalog() -> Vec<Species> {
         ..b("maple", Broadleaf)
     };
     let pine = Species {
-        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.72, crown_start: 0.46, trunk_frac: 1.0,
-        limbs: 19, limb_angle: 0.0, limb_len: 0.27, branch_n: 4, twig_n: 0, cards: 3, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, relief: 0.018, seed: 505,
+        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.56, crown_start: 0.46, trunk_frac: 1.0,
+        limbs: 24, limb_angle: 0.0, limb_len: 0.27, branch_n: 4, twig_n: 0, cards: 3, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, relief: 0.018, seed: 505,
         ..b("pine", Whorled)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 1.02, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.80, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 96, limb_angle: 0.0, limb_len: 0.24, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
     vec![
         oak.clone(),
-        Species { name: "oak2", height: 16.0, trunk_radius: 0.38, limbs: 7, limb_angle: 1.2, trunk_frac: 0.42, crown_start: 0.25, gnarl: 0.26, seed: 111, ..oak },
+        // the same oak grown among others: a long clean bole and a narrow crown at the top of it (forest.rs plants
+        // this form in the woods and the spreading one at their edge and in the open)
+        Species { name: "oak2", height: 23.0, trunk_radius: 0.36, limbs: 9, limb_angle: 0.95, limb_len: 0.30, trunk_frac: 0.74, crown_start: 0.44, gnarl: 0.18, flare: 0.6, seed: 111, ..oak },
         birch.clone(),
-        Species { name: "birch2", height: 14.5, trunk_radius: 0.15, limbs: 9, seed: 212, ..birch },
+        Species { name: "birch2", height: 17.0, trunk_radius: 0.14, limbs: 10, limb_len: 0.27, crown_start: 0.46, seed: 212, ..birch },
         beech,
         maple,
         pine.clone(),
-        Species { name: "pine2", height: 22.0, trunk_radius: 0.28, crown_start: 0.6, limbs: 13, limb_len: 0.30, gnarl: 0.24, seed: 515, ..pine },
+        Species { name: "pine2", height: 24.0, trunk_radius: 0.27, crown_start: 0.6, limbs: 17, limb_len: 0.30, gnarl: 0.24, seed: 515, ..pine },
         spruce.clone(),
         Species { name: "spruce2", height: 18.0, trunk_radius: 0.22, limbs: 62, limb_len: 0.19, crown_start: 0.08, seed: 616, ..spruce },
         Species { height: 13.0, trunk_radius: 0.36, bark: SURF_DEAD, bark_tile: 0.8, leaf: LEAF_DEADTWIG, card: 1.3, limbs: 7, flare: 0.6, seed: 707, ..b("snag", Snag) },
@@ -444,15 +446,15 @@ pub fn species_catalog() -> Vec<Species> {
         // ---- Earth biome library
         Species {
             height: 30.0, trunk_radius: 0.36, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_FIR, card: 0.85, crown_start: 0.16, trunk_frac: 1.0,
-            limbs: 24, limb_len: 0.17, branch_n: 5, cards: 2, gnarl: 0.05, up: 0.45, droop: 0.30, flare: 0.4, relief: 0.006, seed: 3401, ..b("fir", Whorled)
+            limbs: 31, limb_len: 0.17, branch_n: 5, cards: 2, gnarl: 0.05, up: 0.45, droop: 0.30, flare: 0.4, relief: 0.006, seed: 3401, ..b("fir", Whorled)
         },
         Species {
             height: 27.0, trunk_radius: 0.33, bark: SURF_PINE, bark_tile: 0.7, leaf: LEAF_LARCH, card: 1.0, crown_start: 0.22, trunk_frac: 1.0,
             limbs: 24, limb_len: 0.20, branch_n: 5, cards: 2, gnarl: 0.08, up: 0.55, droop: 0.45, flare: 0.45, relief: 0.016, seed: 3502, ..b("larch", Whorled)
         },
         Species {
-            height: 24.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.85, crown_start: 0.50, trunk_frac: 1.0,
-            limbs: 15, limb_len: 0.30, branch_n: 4, cards: 3, gnarl: 0.20, up: 0.80, droop: 0.05, flare: 0.35, relief: 0.018, seed: 3603, ..b("scots_pine", Whorled)
+            height: 24.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.60, crown_start: 0.50, trunk_frac: 1.0,
+            limbs: 19, limb_len: 0.30, branch_n: 4, cards: 3, gnarl: 0.20, up: 0.80, droop: 0.05, flare: 0.35, relief: 0.018, seed: 3603, ..b("scots_pine", Whorled)
         },
         // palms: `gnarl` is the lean of the stem, `up` how it curves back upright, `droop` how far below level the
         // oldest fronds hang, `leaf_droop` the arch of a frond, `card` the hang of the leaflets (fan palms: the blade's size)
@@ -773,7 +775,7 @@ impl<'a> Gen<'a> {
             let pts = self.path(p, dir, len, r, 0.008, 6, sp.gnarl, b0, b1, 1.0);
             if spruce {
                 // flat sprays: branchlets left/right of the bough, sagging
-                let m = (len / 0.42).ceil() as u32;
+                let m = (len / 0.34).ceil() as u32;
                 for j in 0..m {
                     let bt = 0.12 + 0.85 * (j as f32 + self.rng.next()) / m as f32;
                     let (bp, _, bd) = sample_path(&pts, bt);
@@ -803,7 +805,7 @@ impl<'a> Gen<'a> {
                     self.card(mp, md + Vec3::Y * 0.2, Vec3::Y, sp.card * 0.7);
                     self.card(mp, md - Vec3::Y * 0.9, hz.cross(Vec3::Y), sp.card * 0.7);
                 }
-                let hang = (len / 0.21).ceil() as u32;
+                let hang = (len / 0.155).ceil() as u32;
                 for j in 0..hang {
                     let bt = 0.18 + 0.8 * (j as f32 + self.rng.next()) / hang as f32;
                     let (bp, _, bd) = sample_path(&pts, bt);
@@ -955,15 +957,17 @@ impl<'a> Gen<'a> {
         for w in 0..n {
             let tt = (w as f32 + self.rng.range(0.3, 0.7)) / n as f32;
             let t = t_lo + (0.975 - t_lo) * tt;
-            let (p, pr, _) = sample_path(&trunk, t);
             let nb = (sp.branch_n as i32 + (self.rng.next() < 0.25) as i32 - (self.rng.next() < 0.25) as i32).max(2) as u32;
             let rot = self.rng.range(0.0, 6.28);
             for b in 0..nb {
                 let az = rot + b as f32 / nb as f32 * std::f32::consts::TAU + self.rng.range(-0.25, 0.25);
                 let hz = Vec3::new(az.cos(), 0.0, az.sin());
-                let jit = self.rng.range(0.8, 1.12);
+                let jit = self.rng.range(0.74, 1.14);
+                // the boughs of a whorl leave the stem within a hand or two of each other, not on one level, and as many
+                // stand between the whorls: a crown of storeys with daylight between them is a toy
+                let (p, pr, _) = sample_path(&trunk, (t + (0.975 - t_lo) / n as f32 * self.rng.range(-0.55, 0.55)).clamp(t_lo * 0.98, 0.985));
                 let (pitch, len, b0, b1) = if fir {
-                    (-0.14 + 0.85 * tt * tt, (h * sp.limb_len * (1.0 - tt).powf(0.85) + 0.35) * jit, -sp.droop, sp.up)
+                    (-0.14 + 0.85 * tt * tt + self.rng.range(-0.10, 0.10), (h * sp.limb_len * (1.0 - tt).powf(0.85) + 0.35) * jit, -sp.droop, sp.up)
                 } else if larch {
                     (0.05 + 0.75 * tt * tt, (h * sp.limb_len * (1.0 - tt).powf(0.7) + 0.4) * jit, -sp.droop * 1.6, sp.up * 1.6)
                 } else {
@@ -998,11 +1002,11 @@ impl<'a> Gen<'a> {
                         }
                     }
                     // upright sprays along the bough give the plate its thickness seen from the side
-                    let ups = (len / 0.7).ceil() as u32;
+                    let ups = (len / 0.40).ceil() as u32;
                     for j in 0..ups {
                         let (bp, _, bd) = sample_path(&pts, 0.2 + 0.75 * (j as f32 + self.rng.next()) / ups as f32);
                         let side = bd.cross(Vec3::Y).normalize_or_zero();
-                        let along = bd + Vec3::Y * self.rng.range(-0.25, 0.15);
+                        let along = bd + Vec3::Y * self.rng.range(-0.75, 0.25);
                         let nt = side + self.rng.unit() * 0.3;
                         let s = sp.card * self.rng.range(0.7, 0.95);
                         self.card(bp - Vec3::Y * 0.1, along, nt, s);
@@ -1037,7 +1041,7 @@ impl<'a> Gen<'a> {
                     }
                 } else {
                     // needle tufts on upturned shoots, crowded towards the end of the bough
-                    let m = 4 + (len / 0.7) as u32;
+                    let m = 5 + (len / 0.48) as u32;
                     for j in 0..m {
                         let bt = 0.42 + 0.58 * (j as f32 + self.rng.next()) / m as f32;
                         let (bp, br, bd) = sample_path(&pts, bt);
@@ -3123,7 +3127,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 3, card_scale: 1.45, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 3, card_scale: 1.6, ..LOD1 } } else { LOD1 });
+                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 3, card_scale: 1.5, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let fol = g.sk.foliage();
