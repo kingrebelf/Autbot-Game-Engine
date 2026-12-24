@@ -531,6 +531,8 @@ and hills shield. Each game chooses how much of this it wants (`set_destruction`
 
 ![A brick house brought down by a charge inside it: bricks, floor slabs and pieces of roof between its neighbours](docs/images/destruction_house.jpg)
 
+![A Skyline R34 goes through a wooden fence at 77 km/h (left) and a brick wall (right), which takes it down to 47 km/h, breaks its side windows and leaves the bricks beside the hole standing](docs/images/vehicle_breaks.jpg)
+
 Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
 
 ## Console commands

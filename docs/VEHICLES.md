@@ -202,6 +202,9 @@ on open ground, more with speed and slip.
   trees, lying trunks and logs, and `light` traffic count too. What gives way under the blow (a fence, a post, a
   window, a wall; see [DESTRUCTION.md](DESTRUCTION.md)) costs the car the energy it took to break and no more, in
   the step it breaks; what holds stops the car. Leaning on something is a load, not a blow, and does not wear it down. Events: `entity_hit {id, by, speed, energy_j, impulse_ns, position}`.
+
+  ![A Skyline R34 goes through a wooden fence at 77 km/h (left) and a brick wall (right), which takes it down to 47 km/h, breaks its side windows and leaves the bricks beside the hole standing](images/vehicle_breaks.jpg)
+
 - **Water** (src/vehicle/water.rs). Three compartments (engine bay, cabin, boot) keep air in and leak. A sedan floats
   for about 30 s, goes down by the nose, and lies on the bed. The engine stops when its intake is under water and stays
   stopped until `vehicle_reset` / repair; a 40 cm ford is no problem. `vehicle_state` has
