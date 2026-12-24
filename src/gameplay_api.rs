@@ -1511,7 +1511,7 @@ mod tests {
         out.event("busted", json!({"fine": 50}));
         follow_up(&mut host, &v, &mut out, 0.0);
         assert_eq!((host.state.inventory.count("stolen_watch"), host.state.inventory.count("medkit"), host.state.economy.money), (0, 1, 150));
-        assert!(out.effects.iter().any(|e| matches!(e, Effect::Toast { text, .. } if text.contains("stolen watch"))));
+        assert!(out.effects.iter().any(|e| matches!(e, Effect::Ui { fields, .. } if fields["text"].as_str().is_some_and(|t| t.contains("stolen watch")))));
     }
 
     #[test]

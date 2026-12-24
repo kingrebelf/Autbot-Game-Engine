@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 400 tools. They are available three ways, with the same names and
+You control a running game engine through 404 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -381,7 +381,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `simulate_player {mission}` plays every branch headless and reports endings, coverage and stuck paths
   (`campaign: true` for every mission in order, `live: true` to watch the engine play it).
 - **Play:** `start_mission`, `mission_state`, `mission_choose {index}`, `mission_skip`, `retry_mission`, `list_missions`.
-  The visual editor is at http://127.0.0.1:7777/missions/editor.
+  The visual editor is at http://127.0.0.1:7777/missions/editor. `gameplay_ids` lists the item, actor and
+  mission names to use; the condition `{"dead": "tag"}` is met when every actor with the tag is dead. The player retries a
+  failed mission with Backspace or d-pad up.
 - **Systems as data:** `gameplay_define {defs, file?}` loads items, shops, properties, progression, factions, crimes,
   law, stealth, weapons, interactions, phone contacts and side activities; `gameplay_state` shows it all; every
   system operation is a tool (`shop_buy`, `wanted_set`, `combat_fire`, `interact_use`, `phone_reply`,
