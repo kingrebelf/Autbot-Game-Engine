@@ -112,6 +112,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Settings, scenes, builds and other files are written whole or not at all, also when the power goes.
 - Graphics devices with small buffer limits (old GPUs, software renderers) start with shorter plant lists instead of
   stopping at start-up.
+
+### The game screen, controllers and sound
+- New gameplay HUD: dialogue with speaker and choices, objective tracker, world markers that follow the screen's edge,
+  wanted stars, rolling money, health, armour, ammo, notices and mission headlines. Games use them as `ui_*` widgets.
+- Key bindings screen for keyboard, mouse and gamepad that sorts out conflicts; `hud_scale` and `subtitle_scale`.
+- Controller rumble for hits, crashes, explosions and landings, with a setting and the tool `rumble`.
+- The minimap shows goals and the way to them.
+- Sound remade: rain, thunder, surf, wildlife, guns, explosions, crashes, sirens, crowds, engines, footsteps and music;
+  far sounds arrive late, voices start and stop without clicks, and the mix no longer clips.
+- Cutscene cameras move at an even speed, frame by thirds and keep to one side of the actors.
+
 ### Missions and gameplay: an editor for everybody, and rules that hold
 - The mission editor (`/missions/editor`) builds a whole mission without JSON: forms for lines, answers, goals,
   conditions, actions, rewards and fail rules, six templates, drag from a node to create the next one, copy and
