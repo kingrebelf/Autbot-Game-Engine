@@ -637,3 +637,26 @@ fn wide_buildings_have_rooms_of_a_sensible_depth() {
         }
     }
 }
+
+/// A town is built of what its time and place had: no brick village in medieval England, no concrete blocks in old
+/// Mali, no brick-red stone.
+#[test]
+fn walls_belong_to_their_time() {
+    let g = Flat { h: 60.0, water: 40.0 };
+    for region in lib().regions() {
+        for era in ["prehistoric", "ancient", "medieval", "early_modern", "industrial"] {
+            let p = profile(era, region, "middle", "village");
+            let rs = lib().resolve(&p).unwrap();
+            assert!(!rs.materials.walls.iter().any(|w| w.contains("concrete") || w == "glass"), "{era}/{region}: {:?}", rs.materials.walls);
+            let plan = generate(&g, &rs, &Options { population: Some(300), seed: 7, ..Default::default() });
+            for b in plan.buildings.iter().filter(|b| b.category == "residential") {
+                if era == "medieval" && region == "western_europe" {
+                    assert!(!matches!(b.wall_material.as_str(), "brick" | "render"), "{} of {}", b.building, b.wall_material);
+                }
+                if matches!(b.wall_material.as_str(), "stone" | "rubble" | "render" | "wattle_daub") {
+                    assert!(super::settlement::colour_suits(&b.wall_material, b.color), "{era}/{region}: {} of {} in {:?}", b.building, b.wall_material, b.color);
+                }
+            }
+        }
+    }
+}

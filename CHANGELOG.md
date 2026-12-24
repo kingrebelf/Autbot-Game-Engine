@@ -83,6 +83,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
+  stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
+  (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
+- Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
+  wall, so that a gate looks open from the side too.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
