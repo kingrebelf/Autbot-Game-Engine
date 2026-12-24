@@ -723,6 +723,10 @@ pub fn tick(e: &mut Engine, dt: f32) {
                 let speed = data["speed"].as_f64().unwrap_or(4.0) as f32;
                 fire(e, Sound::Thud { freq: 70.0 + speed * 6.0 }, (speed / 15.0).clamp(0.1, 0.9), "thud");
             }
+            "entity_splash" => {
+                let (speed, size) = (data["speed"].as_f64().unwrap_or(3.0).abs(), data["size"].as_f64().unwrap_or(1.0));
+                fire(e, Sound::Splash, ((speed * size.max(0.1).sqrt()) as f32 / 12.0).clamp(0.08, 1.0), "splash");
+            }
             "tree_limbed" => fire(e, Sound::Chop, 0.7, "chop"),
             "entered_water" | "submerged" => e.audio.send(effect(Sound::Splash, 0.6, 0.0, "splash")),
             "game_saved" => e.audio.send(Cmd::Play(Play::new(Sound::Tone { freq: 880.0, seconds: 0.25 }, 0.4, 0.0, dsp::BUS_UI, "saved"))),

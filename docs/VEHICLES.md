@@ -134,9 +134,21 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
   locked, LSD, viscous), transfer case, brakes with ABS and traction control. Torque reaches the wheel as forces
   on the hub nodes, reacted by the axle.
 - **World:** the ground under each node (terrain, 1 m grid around the car; where an architect road is drawn above
-  the terrain, on a bank or over a dip, its surface: see "Road decks" below), water (buoyancy and drag), air density
+  the terrain, on a bank or over a dip, its surface: see "Road decks" below), water (see "Things and water" below), air density
   and gravity from the planet, tree trunks (a hard hit fells the tree through the destruction system), and every
-  entity with `collider: true` (as a box).
+  entity with `collider: true` in its real shape (box, cylinder, sphere, a model's collision sidecar).
+
+### Things and water
+
+- **Things** (src/coupling.rs, src/vehicle/bodies.rs). What stands or moves near a car is collected once a frame from
+  a spatial index; its shapes are then tested against the car's nodes (and points inside its panels, for posts thinner
+  than the gaps between nodes) in every solver step. Every push acts on both: a 60 kg crate is thrown, a 3 t boulder
+  shoves the car, a 40 t block stops it. Momentum is conserved to rounding, in full and rigid levels alike. Falling
+  trees, lying trunks and logs, and `light` traffic count too. Events: `entity_hit {id, by, speed, energy_j, impulse_ns, position}`.
+- **Water** (src/vehicle/water.rs). Three compartments (engine bay, cabin, boot) keep air in and leak. A sedan floats
+  for about 30 s, goes down by the nose, and lies on the bed. The engine stops when its intake is under water and stays
+  stopped until `vehicle_reset` / repair; a 40 cm ford is no problem. `vehicle_state` has
+  `water: {submerged, flooded, engine_drowned}`.
 
 ## Car-to-car collisions
 

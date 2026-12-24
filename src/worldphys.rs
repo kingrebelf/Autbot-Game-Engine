@@ -251,6 +251,12 @@ pub fn report_hits(e: &mut Engine, mut hits: Vec<(u32, f64, DVec3, DVec3)>, caus
     hits.retain(|h| h.1 > 5.0);
     for (id, j, at, i) in hits {
         crate::coupling::hit_entity_hook(e, id, j, at, i, cause);
+        // (the push times half its closing speed is the energy; a slow shove is not a hit)
+        let speed = 2.0 * j / i.length().max(1.0);
+        if j > 200.0 && speed > 1.0 {
+            let t = e.time;
+            e.agent.emit(t, "entity_hit", json!({"id": id, "by": cause, "speed": speed, "energy_j": j, "impulse_ns": i.length(), "position": [at.x, at.y, at.z]}));
+        }
     }
 }
 

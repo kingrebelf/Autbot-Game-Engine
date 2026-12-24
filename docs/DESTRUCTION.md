@@ -68,6 +68,8 @@ Damage is energy in joules. A tree falls when the energy put into its cut reache
    the trunk and the crown each needing room, bounces once and comes to rest. Uphill ground stops it early.
 3. **It lies whole** for `debris_seconds`. The falling and lying tree is the same photoreal tree as before, drawn
    in a slot of its own with a turned transform (32 such slots; when they run out the oldest lying tree is cut up).
+   On the way down it meets the world: it hangs up on a house or on a tree its own size, takes smaller trees along (at
+   most three in a row), throws crates and dents cars (src/treefall.rs).
 4. **It is cut into logs**: up to 4 logs along the clear trunk below the crown (60 % of the height for conifers,
    45 % for broadleaves), each resting on the ground with the slope. Small trees leave none; `logs: false` leaves
    none at all.
@@ -157,7 +159,7 @@ Game days follow the one simulation clock, so with `day_length_minutes: 20` a we
 
 - Trees only, so far. Bushes, saplings, ground cover, rocks and deadwood do not break yet.
 - No visible notch while a tree is being cut; the console shows progress.
-- The player walks through a tree that is falling or lying whole (stumps and logs do block you).
+- A falling trunk knocks the player aside and a lying one blocks him; whole lying trees do not roll (logs do, when hit).
 - Falling trees do not hit each other, the player or entities, and do not knock down other trees.
 - Agent-placed `tree:<species>` entities are not choppable; delete them with `delete_entities`.
 

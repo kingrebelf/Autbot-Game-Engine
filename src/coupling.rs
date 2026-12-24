@@ -77,6 +77,11 @@ pub trait Side {
     /// velocity of its mass as a whole, for the energy of a hit, and 1 / that mass (for what hangs on a hinge: of
     /// the place `x` that hits, and its share of the mass there along `n`)
     fn bulk(&self, x: DVec3, n: DVec3) -> (DVec3, f64);
+    /// its axis, if the points lie along a rod: what touches a rod between its ends pushes square to it
+    #[inline]
+    fn axis(&self) -> Option<DVec3> {
+        None
+    }
 }
 
 /// What a contact did.
@@ -280,7 +285,16 @@ impl Proxy {
         }
         let vq = self.vel(x);
         let vrel = side.vel(pt, x) - vq;
-        let (n, depth) = self.overlap(si, x, r, vrel, h, face)?;
+        let (mut n, mut depth) = self.overlap(si, x, r, vrel, h, face)?;
+        if let Some(a) = side.axis() {
+            let q = n - a * n.dot(a);
+            let l = q.length();
+            if l < 0.2 {
+                return None;
+            }
+            n = q / l;
+            depth *= l;
+        }
         let vn = vrel.dot(n);
         let out = ((depth - SLOP).max(0.0) * OUT_RATE).min(OUT_MAX);
         let vt = vrel - n * vn;
@@ -339,6 +353,9 @@ impl Side for Rod<'_> {
     }
     fn bulk(&self, x: DVec3, n: DVec3) -> (DVec3, f64) {
         if self.0.im > 0.0 { (self.0.v + self.0.dv, self.0.im) } else { (self.0.vel(x), self.0.kinv(x, n)) }
+    }
+    fn axis(&self) -> Option<DVec3> {
+        self.0.solids.first().map(|s| s.axes.y_axis)
     }
 }
 
