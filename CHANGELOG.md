@@ -22,6 +22,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Changed textures of a model are reloaded with it, and its bounds for placement.
 - Plant tiles that are no longer wanted are dropped instead of built.
 
+### Sky, clouds, light and water
+- **Sky.** The air scatters light any number of times (Hillaire 2020) with ozone in it, so noon is a real blue, the
+  horizon pales, and dusk goes through orange and deep blue instead of flat red and sudden black. The moon lights
+  the air as the sun does. Sunlight on the ground is coloured by the same air.
+- **Clouds.** Volumetric cumulus from tiling 3D noise: cauliflower tops, flat dark bases, bright rims, frayed edges,
+  thin cirrus above. `cloud_cover` is now the share of the sky that is covered. They are lit by the sun at their own
+  height, so they hold its last light after it has left the ground.
+- **Sky light.** Shade, reflections, mist and the light probes take their light from the sky as it looks, clouds
+  included: even and grey under overcast, warm on one side and blue on the other at sunset.
+- **Water.** Small waves from a looping wind-sea spectrum. The sun's glitter widens with the waves too small to see,
+  far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
+- **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
+- **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
+
 ### Undo, saves and streaming keep every object
 - Undo and redo cover entities that are unloaded, far from the camera: a town built 7 km away can be undone, and
   undoing never leaves a second copy when an entity streamed out after the change. Undoing a 40,000-part town takes
