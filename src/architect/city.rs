@@ -312,8 +312,8 @@ pub fn layout(g: &dyn Ground, centre: Vec2, items: &[(String, f32, bool)], seed:
         let mut fallback: Option<(f32, Vec2)> = None;
         let mut chosen = None;
         let mut d = d0;
-        for _ring_step in 0..80 {
-            let steps = 24;
+        for _ring_step in 0..240 {
+            let steps = 36;
             let mut best: Option<(f32, Vec2)> = None;
             for k in 0..steps {
                 let a = a0 + k as f32 / steps as f32 * std::f32::consts::TAU;
@@ -339,7 +339,7 @@ pub fn layout(g: &dyn Ground, centre: Vec2, items: &[(String, f32, bool)], seed:
                 chosen = Some(b.1);
                 break;
             }
-            d += (r * 0.35).max(60.0);
+            d += (r * 0.12).max(25.0);
         }
         let q = chosen.or(fallback.map(|f| f.1)).unwrap_or_else(|| centre + Vec2::new(d, 0.0));
         out[i] = q;
@@ -385,30 +385,54 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     if prepared.is_empty() {
         return Err("no district can be planned for this era".into());
     }
-    let items: Vec<(String, f32, bool)> = prepared.iter().map(|(_, _, d, _, r)| (d["ring"].as_str().unwrap_or("inner").to_string(), *r, d.get("needs_water").and_then(|v| v.as_bool()).unwrap_or(false))).collect();
-    let centres = layout(g, opt.centre, &items, opt.seed);
+    let item = |d: &Value, r: f32| (d["ring"].as_str().unwrap_or("inner").to_string(), r, d.get("needs_water").and_then(|v| v.as_bool()).unwrap_or(false));
+    let items: Vec<(String, f32, bool)> = prepared.iter().map(|(_, _, d, _, r)| item(d, *r)).collect();
+    let mut centres = layout(g, opt.centre, &items, opt.seed);
     // names: the kind's list in turn, never twice
     let mut used: Vec<String> = vec![];
-    let mut districts = vec![];
-    for (i, (req, rs, def, pop, rad)) in prepared.iter().enumerate() {
+    let mut named = vec![];
+    for (i, (req, _, def, _, _)) in prepared.iter().enumerate() {
         let names: Vec<String> = def["names"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
         let name = req.name.clone().unwrap_or_else(|| {
             names.iter().find(|n| !used.contains(n)).cloned().unwrap_or_else(|| format!("{} {}", def["label"].as_str().unwrap_or(&req.kind), i + 1))
         });
         used.push(name.clone());
-        let o = Options {
-            centre: centres[i],
-            population: Some(*pop),
-            seed: opt.seed.wrapping_mul(31).wrapping_add(i as u64 * 7919 + 1),
-            find_site: false,
-            max_buildings: opt.max_buildings.max(10),
-            essentials_only: opt.essentials_only && req.kind != "rural",
-            district: name.clone(),
-        };
-        let plan = generate(g, rs, &o);
-        districts.push(District { name, kind: req.kind.clone(), label: def["label"].as_str().unwrap_or(&req.kind).to_string(), wealth: rs.wealth.clone(), centre: [geom::r2(centres[i].x), geom::r2(centres[i].y)], radius_m: geom::r2(*rad), population: *pop, plan });
+        named.push(name);
     }
-    // arterials: each district to the nearest one placed before it (a tree of main roads), highways when far
+    let plan_all = |centres: &[Vec2]| -> Vec<SettlementPlan> {
+        let one = |i: usize| {
+            let (req, rs, _, pop, _) = &prepared[i];
+            generate(g, rs, &Options {
+                centre: centres[i],
+                population: Some(*pop),
+                seed: opt.seed.wrapping_mul(31).wrapping_add(i as u64 * 7919 + 1),
+                find_site: false,
+                max_buildings: opt.max_buildings.max(10),
+                essentials_only: opt.essentials_only && req.kind != "rural",
+                district: named[i].clone(),
+            })
+        };
+        (0..prepared.len()).map(one).collect()
+    };
+    // The first plans show how much ground each district really takes; the city is then set out again with those
+    // sizes, so its districts stand against each other instead of lying apart like villages.
+    let mut radii: Vec<f32> = prepared.iter().map(|p| p.4).collect();
+    let mut plans = plan_all(&centres);
+    if prepared.len() > 1 {
+        for (i, plan) in plans.iter().enumerate() {
+            radii[i] = built_radius(plan, centres[i]).clamp(60.0, radii[i].max(60.0));
+        }
+        let items: Vec<(String, f32, bool)> = prepared.iter().zip(&radii).map(|(p, r)| item(&p.2, *r)).collect();
+        centres = layout(g, opt.centre, &items, opt.seed);
+        plans = plan_all(&centres);
+    }
+    let mut districts = vec![];
+    for (i, plan) in plans.into_iter().enumerate() {
+        let (req, rs, def, pop, _) = &prepared[i];
+        districts.push(District { name: named[i].clone(), kind: req.kind.clone(), label: def["label"].as_str().unwrap_or(&req.kind).to_string(), wealth: rs.wealth.clone(), centre: [geom::r2(centres[i].x), geom::r2(centres[i].y)], radius_m: geom::r2(radii[i]), population: *pop, plan });
+    }
+    // arterials: each district to the nearest one placed before it, and to its other neighbours, so the main roads
+    // form loops and no district hangs on one road; highways when far
     let mut arterials: Vec<Road> = vec![];
     if districts.len() > 1 {
         let city_prof = Profile { settlement: "city".into(), overrides: base.overrides.clone(), ..base.clone() };
@@ -419,14 +443,33 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
         let router = Router { g: &cache, rs: &rs, seed: opt.seed };
         let mut order: Vec<usize> = (0..districts.len()).collect();
         order.sort_by(|&a, &b| Vec2::from(districts[a].centre).distance(c).partial_cmp(&Vec2::from(districts[b].centre).distance(c)).unwrap());
+        let at = |i: usize| Vec2::from(districts[i].centre);
+        let mut links: Vec<(usize, usize)> = vec![];
         for k in 1..order.len() {
             let i = order[k];
-            let a = Vec2::from(districts[i].centre);
+            let a = at(i);
             let j = order[..k].iter().copied().min_by(|&x, &y| Vec2::from(districts[x].centre).distance(a).partial_cmp(&Vec2::from(districts[y].centre).distance(a)).unwrap()).unwrap();
-            let b = Vec2::from(districts[j].centre);
-            let class = if a.distance(b) > 2500.0 && rs.roads.classes.contains_key("highway") { "highway".to_string() } else { rs.roads.arterial_class.clone() };
-            // from the edge of one district's streets to the other's, so the road meets their street grids
-            match router.road(arterials.len(), &class, a, b, &CostField::default(), "arterial") {
+            links.push((i, j));
+        }
+        for i in 0..districts.len() {
+            for j in 0..i {
+                let (a, b) = (at(i), at(j));
+                let gap = a.distance(b) - districts[i].radius_m - districts[j].radius_m;
+                // neighbours: nothing else stands between them (the circle over the line from one to the other is empty)
+                let clear = (0..districts.len()).all(|k| k == i || k == j || at(k).distance((a + b) * 0.5) >= a.distance(b) * 0.5);
+                if gap < 500.0 && clear && !links.contains(&(i, j)) && !links.contains(&(j, i)) {
+                    links.push((i, j));
+                }
+            }
+        }
+        for (i, j) in links {
+            let (a, b) = (at(i), at(j));
+            // from the way out of one district to the way into the other, so the road runs on from their own main
+            // streets and goes round their houses
+            let (pa, pb) = (gate(&districts[i].plan, b), gate(&districts[j].plan, a));
+            let class = if pa.distance(pb) > 2500.0 && rs.roads.classes.contains_key("highway") { "highway".to_string() } else { rs.roads.arterial_class.clone() };
+            let field = CostField { avoid: built_up(&districts, pa, pb), ..Default::default() };
+            match router.road(arterials.len(), &class, pa, pb, &field, "arterial") {
                 Ok(r) => arterials.push(r),
                 Err(e) => notes.push(format!("No arterial from {} to {}: {e}", districts[i].name, districts[j].name)),
             }
@@ -438,6 +481,40 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     resolve_conflicts(&mut districts, &arterials, &mut notes);
     let label = format!("{}-district {} city", districts.len(), base.era.replace('_', " "));
     Ok(CityPlan { label, centre: [geom::r2(opt.centre.x), geom::r2(opt.centre.y)], seed: opt.seed, districts, arterials, notes })
+}
+
+/// How far the built-up ground of a plan reaches from `c`: nearly all of its buildings, its airfields, half its fields.
+fn built_radius(plan: &SettlementPlan, c: Vec2) -> f32 {
+    let part = |mut v: Vec<f32>, q: f32| {
+        v.sort_by(f32::total_cmp);
+        v.get(((v.len() as f32 * q) as usize).min(v.len().saturating_sub(1))).copied().unwrap_or(0.0)
+    };
+    let homes = part(plan.buildings.iter().map(|b| b.obb.c.distance(c) + b.obb.half.min_element()).collect(), 0.97);
+    let fields = part(plan.fields.iter().map(|f| f.obb.c.distance(c)).collect(), 0.5);
+    let air = plan.features.iter().filter(|f| f.kind.contains("runway")).map(|f| Vec2::new(f.pos[0], f.pos[2]).distance(c) + f.size[0].max(f.size[2]) * 0.5).fold(0.0, f32::max);
+    homes.max(fields).max(air) + 25.0
+}
+
+/// Where a road towards `to` leaves a district: the end of a street on that side, the wider the better, else the point
+/// of its streets nearest to `to`.
+fn gate(plan: &SettlementPlan, to: Vec2) -> Vec2 {
+    let c = Vec2::from(plan.centre);
+    let lines: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m)).filter(|(p, _)| p.len() > 1).collect();
+    let free = |k: usize, e: Vec2| lines.iter().enumerate().all(|(j, (p, w))| j == k || p.windows(2).all(|s| geom::dist_point_seg(e, s[0], s[1]).0 > w * 0.5 + 3.0));
+    let ends = lines.iter().enumerate().flat_map(|(k, (p, w))| [(k, p[0], *w), (k, p[p.len() - 1], *w)]);
+    let out = (to - c).normalize_or(Vec2::X);
+    ends.filter(|(k, e, _)| (*e - c).normalize_or(Vec2::ZERO).dot(out) > 0.35 && free(*k, *e))
+        .min_by(|a, b| (a.1.distance(to) - a.2 * 12.0).total_cmp(&(b.1.distance(to) - b.2 * 12.0)))
+        .map(|(_, e, _)| e)
+        .or_else(|| lines.iter().flat_map(|(p, _)| p.iter().copied()).min_by(|a, b| a.distance(to).total_cmp(&b.distance(to))))
+        .unwrap_or(c)
+}
+
+/// The buildings and squares a road between `a` and `b` keeps off.
+fn built_up(districts: &[District], a: Vec2, b: Vec2) -> Vec<(Vec2, f32)> {
+    let clear = |c: Vec2, r: f32| c.distance(a) > r && c.distance(b) > r;
+    let boxes = districts.iter().flat_map(|d| d.plan.buildings.iter().map(|b| (b.obb.c, b.obb.half.length() + 8.0)).chain(d.plan.squares.iter().map(|s| (Vec2::from(s.centre), Vec2::from(s.size).length() * 0.5 + 8.0))));
+    boxes.filter(|(c, r)| clear(*c, *r)).collect()
 }
 
 /// Drop what one district would build on another's roads or buildings (and on the arterials).

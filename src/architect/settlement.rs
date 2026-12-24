@@ -372,9 +372,17 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         if bad.is_empty() && bad_roads.is_empty() {
             break;
         }
+        if std::env::var_os("ARCH_DEBUG").is_some() {
+            report.errors.iter().for_each(|e| eprintln!("repair: {}", e.message));
+        }
         let nb = bad.len();
         gn.plan.buildings.retain(|b| !bad.contains(&b.id));
         gn.plan.roads.retain(|r| !bad_roads.contains(&r.id));
+        if !bad_roads.is_empty() {
+            // nobody lives where the way in is gone
+            let lines: Vec<Vec<Vec2>> = gn.plan.roads.iter().map(|r| r.xz()).collect();
+            gn.plan.buildings.retain(|b| b.category != "residential" || lines.iter().any(|p| geom::dist_point_poly(b.obb.c, p).0 < 60.0 + b.obb.half.length()));
+        }
         gn.plan.notes.push(format!("Removed {} building(s) and {} road(s) that broke a rule while planning.", nb, bad_roads.len()));
     }
     gn.plan.housed_households = gn.plan.buildings.iter().map(|b| b.households).sum();
@@ -1388,9 +1396,13 @@ impl Gen<'_> {
             self.alley_plots(centre, radius, &mut index, &mut out);
         }
         // a town fills up from its centre, and along its main streets first
+        let backs = self.rs.roads.pattern == "cul_de_sac";
         out.sort_by(|a, b| {
             // and behind its walls before anyone settles outside them
-            let k = |p: &Plot| p.obb.c.distance(centre) * if p.main_street { 0.85 } else { 1.0 } * if self.inside_wall(p.obb.c) { 1.0 } else { 1.5 };
+            // (a planned suburb turns its back on the main road: only the shops near its middle front it)
+            let d = |p: &Plot| p.obb.c.distance(centre);
+            let main = |p: &Plot| if !p.main_street { 1.0 } else if !backs || d(p) < 220.0 { 0.85 } else { 2.2 };
+            let k = |p: &Plot| d(p) * main(p) * if self.inside_wall(p.obb.c) { 1.0 } else { 1.5 };
             k(a).total_cmp(&k(b))
         });
         for (i, p) in out.iter_mut().enumerate() {

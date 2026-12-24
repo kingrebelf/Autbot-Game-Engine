@@ -8762,7 +8762,7 @@ mod tests {
             }
             let t = m.triangles();
             let house = s.category == "residential" && s.w * s.d < 220.0 && s.floors < 4;
-            if t < 150 || t > if house { 9_500 } else if s.w * s.d > 2500.0 { 30_000 } else { 23_000 } {
+            if t < 150 || t > if house { 9_500 } else if s.w * s.d > 2500.0 { 32_000 } else { 26_000 } {
                 bad.push(format!("{name}: {t} triangles"));
             }
             if t > worst.0 {

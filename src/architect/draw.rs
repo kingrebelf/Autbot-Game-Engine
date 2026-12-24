@@ -830,7 +830,7 @@ pub fn road_edits(roads: &[super::roads::Road], body: &str, ground: &dyn Ground)
 
 #[test]
 fn road_shoulder_supports_both_edges_over_cuts_and_fills() {
-    use super::rules::RuleSet;
+    use super::{roads::Router, rules::RuleSet};
     use crate::procgen::{Stamp, WPos, apply_stamps};
     use crate::stamp_grid::Stamps;
     let g = super::terrain::Flat { h: 75.0, water: 0.0 };
@@ -1203,7 +1203,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
 #[cfg(test)]
 mod road_tests {
     use super::*;
-    use crate::architect::{grading, junctions, kit, roads::{Road, Structure}, terrain::Flat};
+    use crate::architect::{grading, junctions, kit, roads::{Road, Router, Structure}, Library, terrain::Flat};
 
     fn extend(mut roads: [Road; 2]) -> [Road; 2] {
         junctions::reach_roads(&mut roads, &[], &Flat { h: 60.0, water: 40.0 });

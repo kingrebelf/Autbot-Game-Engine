@@ -35,6 +35,8 @@ struct Style {
     through: f32,
     /// sharpest curve, metres
     radius: f32,
+    /// a street that runs out of room ends there with a turning circle, instead of not being built
+    stubs: bool,
 }
 
 /// A stretch of a street in the index.
@@ -162,13 +164,13 @@ impl Gen<'_> {
                 let [a, b] = r.grid_spacing_m;
                 // a surveyed block, but never so deep that its middle belongs to nobody
                 let across = a.min(b).min(2.0 * l.depth_m[1] + w + 4.0).max(34.0);
-                Style { theta, wander: 0.0, wander_m: 400.0, main: 0.0, radial: 0.0, contour: 0.0, across, along: a.max(b).max(across), jitter: 0.0, through: 1.0, radius: 60.0 }
+                Style { theta, wander: 0.0, wander_m: 400.0, main: 0.0, radial: 0.0, contour: 0.0, across, along: a.max(b).max(across), jitter: 0.0, through: 1.0, radius: 60.0, stubs: false }
             }
-            "radial" => Style { theta, wander: 0.15, wander_m: 400.0, main: 1.5, radial: 2.5, contour: 0.4, across: two.clamp(45.0, 130.0), along: 120.0, jitter: 0.15, through: 0.6, radius: 45.0 },
-            "cul_de_sac" => Style { theta, wander: 0.9, wander_m: 420.0, main: 1.0, radial: 0.0, contour: 2.0, across: 260.0, along: 300.0, jitter: 0.25, through: 0.4, radius: 70.0 },
+            "radial" => Style { theta, wander: 0.15, wander_m: 400.0, main: 1.5, radial: 2.5, contour: 0.4, across: two.clamp(45.0, 130.0), along: 120.0, jitter: 0.15, through: 0.6, radius: 45.0, stubs: false },
+            "cul_de_sac" => Style { theta, wander: 0.9, wander_m: 420.0, main: 1.0, radial: 0.0, contour: 2.0, across: 260.0, along: 300.0, jitter: 0.25, through: 0.4, radius: 70.0, stubs: false },
             _ => {
                 let [b0, b1] = r.branch_spacing_m;
-                Style { theta, wander: 0.6, wander_m: 260.0, main: 2.5, radial: 0.5, contour: 1.5, across: two.clamp(30.0, 130.0), along: ((b0 + b1) * 0.8).clamp(50.0, 180.0).max(two.min(130.0) * 1.15), jitter: 0.25, through: 0.35, radius: 28.0 }
+                Style { theta, wander: 0.6, wander_m: 260.0, main: 2.5, radial: 0.5, contour: 1.5, across: two.clamp(30.0, 130.0), along: ((b0 + b1) * 0.8).clamp(50.0, 180.0).max(two.min(130.0) * 1.15), jitter: 0.25, through: 0.35, radius: 28.0, stubs: false }
             }
         }
     }
@@ -291,7 +293,7 @@ impl Gen<'_> {
                 }
                 let tail = geom::poly_len(&pts[joined - 1..]);
                 // a stub past the last junction is no street
-                if !edge || tail < 45.0 {
+                if !(edge || st.stubs) || tail < 45.0 {
                     pts.truncate(joined);
                     return Trace { pts, end: End::Joined };
                 }
@@ -357,7 +359,7 @@ impl Gen<'_> {
         // first at the spacing streets are laid out with, then wherever a block is still wide enough to hold one more
         for fill in [false, true] {
             if fill {
-                if grid || pat == "linear" || pat == "cul_de_sac" {
+                if grid || pat == "linear" {
                     break;
                 }
                 queue = self.plan.roads.iter().map(|r| (r.id, 1)).collect();
@@ -599,9 +601,10 @@ impl Gen<'_> {
         let w = self.rs.roads.classes.get(class).map(|c| c.total_width()).unwrap_or(8.0);
         let depth = (l.depth_m[0] + l.depth_m[1]) * 0.5;
         let across = 2.0 * depth + w + 2.0;
-        let st = Style { across, along: across, wander: st.wander * 0.8, ..*st };
-        let hosts: Vec<usize> = self.plan.roads.iter().filter(|r| r.role != "exit").map(|r| r.id).collect();
-        for id in hosts {
+        let st = Style { across, along: across, wander: st.wander * 0.8, stubs: true, ..*st };
+        // off the collectors first, then off the closes themselves where a block still has room
+        let mut hosts: std::collections::VecDeque<(usize, u32)> = self.plan.roads.iter().filter(|r| r.role != "exit").map(|r| (r.id, 0)).collect();
+        while let Some((id, gen_no)) = hosts.pop_front() {
             let Some(r) = self.plan.roads.iter().find(|r| r.id == id) else { continue };
             let pts = r.xz();
             let len = geom::poly_len(&pts);
@@ -631,8 +634,11 @@ impl Gen<'_> {
                     if geom::poly_len(&tr.pts) < 50.0 {
                         continue;
                     }
-                    if self.lay(net, class, &tr.pts, "cul_de_sac").is_some() {
+                    if let Some(new) = self.lay(net, class, &tr.pts, "cul_de_sac") {
                         s += across - 8.0;
+                        if gen_no < 2 {
+                            hosts.push_back((new, gen_no + 1));
+                        }
                     }
                 }
             }

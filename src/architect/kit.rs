@@ -315,9 +315,20 @@ pub struct RoadSpec {
     pub seed: u64,
 }
 
+/// Whether the line between opposing lanes is painted yellow there (the Americas) or white.
+pub fn yellow_centre(region: &str) -> bool {
+    matches!(region, "north_america" | "latin_america")
+}
+
+/// Whether traffic keeps to the left there.
+pub fn drives_left(region: &str) -> bool {
+    matches!(region, "south_asia" | "oceania")
+}
+
 pub fn road_material(surface: &str, region: &str) -> Mat {
     match surface {
-        "asphalt" | "permeable" => Mat::new(M_ASPHALT, [0.2, 0.2, 0.21]),
+        // (the tint flag asks the shader for a double yellow line between the two directions)
+        "asphalt" | "permeable" => Mat { tint: yellow_centre(region), ..Mat::new(M_ASPHALT, [0.2, 0.2, 0.21]) },
         "cobbles" | "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
         "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),

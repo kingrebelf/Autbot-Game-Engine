@@ -714,7 +714,7 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
     x.rotation[0] = yaw;
     x.data["door"]["open"] = json!(r2(open));
     let was = x.data["door"].get("collider").and_then(Value::as_bool).unwrap_or(true);
-    // an open door no longer blocks the doorway (the player's colliders are round)
+    // an open door no longer blocks the doorway (a leaf in motion would shove whoever opened it)
     x.collider = was && open < 0.3;
 }
 
@@ -1164,7 +1164,6 @@ fn vault_tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
         tops.push(top > g + 0.2);
         profile.push((d, top));
     }
-    // (entity colliders hold the walker off at their bounding radius, so a long log stops it well before its face)
     let Some(ob) = points::detect_obstacle(&profile, 2.4) else { return };
     // only things standing on the ground (logs, fences, crates), not the terrain's own bumps
     let i0 = profile.iter().position(|(d, _)| *d >= ob.start).unwrap_or(0);

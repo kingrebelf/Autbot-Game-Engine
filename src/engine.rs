@@ -914,17 +914,17 @@ impl Engine {
 
         // player
         let tc = crate::perf::Stopwatch::new();
-        let colliders: Vec<(DVec3, f32)> = {
+        let solids: Vec<crate::solids::Solid> = {
             let c = self.scripts.ctx.borrow();
             let here = self.player_local().as_vec3();
             // (only those within reach: working out where every collider of a city stands took most of this)
             let near = |e: &Entity| {
-                let r = 100.0 + e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
+                let r = 4.0 + Vec3::from(e.scale).abs().element_sum();
+                e.collider && (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
             };
-            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && near(e) && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
+            let mut v: Vec<_> = c.entities.iter().filter(|e| near(e) && self.body_or_home(&e.body) == fb).map(|e| self.solid(e, fb)).collect();
             // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
-            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
+            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).map(|(c, r)| crate::solids::Solid::ball(c, r as f64)));
             v
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
@@ -943,7 +943,7 @@ impl Engine {
             stamps: &stamps,
             gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
             forest: Some(&self.forest),
-            colliders: &colliders,
+            solids: &solids,
             arches: &arches,
             stacks: &stacks,
             blocks: &blocks,
@@ -1246,6 +1246,13 @@ impl Engine {
     /// Position of an entity in the frame of body `b` (the body it is on).
     pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// The solid an entity makes for walkers and the camera, in the frame of body `b`.
+    pub(crate) fn solid(&self, e: &Entity, b: usize) -> crate::solids::Solid {
+        let p = self.entity_body_pos(e, b);
+        let (ex, up, ez) = self.sites[b].axes_at(p);
+        crate::solids::Solid::of(e, p, DMat3::from_cols(ex, up, ez))
     }
 
     /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).

@@ -8,7 +8,7 @@
 //! - within `near_m` of a front door: **near**. The building's furnished interior (floorplan.rs: rooms, doors,
 //!   stairs, furniture, lights) is spawned inside the shell, nearest first, at most `max_interiors` at once, and
 //!   taken away again when the player walks off.
-//! - within `enter_m` of the door or inside the footprint: **inside**. The shell is hidden (and stops colliding)
+//! - within `enter_m` of the door or inside the footprint: **inside**. The shell stops colliding (and is hidden from the doorway on)
 //!   so the player walks into the furnished rooms.
 //!
 //! Proxies and interiors are runtime only (tag `lod_transient`): scenes are saved without them.
@@ -55,6 +55,9 @@ pub enum Tier {
     Cluster,
 }
 
+/// This close to its door the shell stops being drawn, so the way in is open to see.
+const DOORWAY_M: f32 = 1.3;
+
 /// The representation for a building at `dist` metres (from its door for the near tiers).
 pub fn tier_for(dist: f32, s: &LodSettings) -> Tier {
     if dist <= s.enter_m {
@@ -94,7 +97,10 @@ struct Block {
 struct Interior {
     ids: Vec<u32>,
     shell: Option<u32>,
+    /// the shell lets the player through (its door is near)
     shell_open: bool,
+    /// the shell is not drawn (the player is in the doorway or inside)
+    shell_hidden: bool,
     /// the shell's collider as built
     shell_collider: bool,
 }
@@ -354,7 +360,7 @@ fn update(e: &mut Engine) {
         let ids = agent::spawn_interior(e, &k.0, site).unwrap_or_default();
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
-        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_collider: col });
+        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_hidden: false, shell_collider: col });
     }
     // shells open when the player is at the door or inside
     let mut open_now = 0;
@@ -363,10 +369,15 @@ fn update(e: &mut Engine) {
     for (k, it) in st.interiors.iter_mut() {
         let Some(site) = sites.get(k) else { continue };
         let inside = site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside;
+        // (the modelled front stays drawn until the doorway: it is what the player is looking at)
+        let hidden = inside && (site.obb.grow(0.6).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M);
         if let Some(sh) = it.shell {
+            if hidden != it.shell_hidden {
+                it.shell_hidden = hidden;
+                hide.insert(sh, hidden);
+            }
             if inside != it.shell_open {
                 it.shell_open = inside;
-                hide.insert(sh, inside);
                 if it.shell_collider {
                     if inside { collider_off.push(sh) } else { collider_on.push(sh) }
                 }

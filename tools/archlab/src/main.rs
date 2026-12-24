@@ -85,6 +85,25 @@ fn main() {
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
             if a.get("shots").is_some() { let mut st = draw::pad_edits(&plan, ""); st.extend(draw::road_edits(&plan.roads, "", g.as_ref())); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
         }
+        // lab city '{"era":..,"population_scale":1,"seed":..,"districts":[{"kind":"downtown"}],"plan":"out.json"}': a city of districts, all in one plan file
+        "city" => {
+            let g = ground(&a);
+            let reqs = city::requests(&a, false).unwrap();
+            let opt = city::CityOptions { centre: Vec2::ZERO, seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1), population_scale: a.get("population_scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32, max_buildings: 1500, essentials_only: true };
+            let c = city::plan_city(g.as_ref(), &prof, &reqs, &opt).unwrap();
+            println!("{} in {:?}", c.label, t0.elapsed());
+            for d in &c.districts { println!("  {} ({}): {} buildings, {} roads, housed {}/{}, radius {}", d.name, d.kind, d.plan.buildings.len(), d.plan.roads.len(), d.plan.housed_households, d.plan.households, d.radius_m); }
+            for n in &c.notes { println!("  note: {n}"); }
+            println!("{} arterials", c.arterials.len());
+            if let Some(p) = a.get("plan").and_then(|v| v.as_str()) {
+                let mut all = c.districts[0].plan.clone();
+                all.roads.extend(c.arterials.clone());
+                for d in &c.districts[1..] { let q = d.plan.clone(); all.buildings.extend(q.buildings); all.roads.extend(q.roads); all.squares.extend(q.squares); all.fields.extend(q.fields); all.features.extend(q.features); all.households += q.households; all.housed_households += q.housed_households; }
+                all.centre = c.centre;
+                all.radius_m = c.districts.iter().map(|d| Vec2::from(d.centre).length() + d.radius_m).fold(0.0, f32::max);
+                std::fs::write(p, serde_json::to_string(&all).unwrap()).unwrap();
+            }
+        }
         // lab building '{"building":"church_medieval","era":..,"w":12,"d":20,"floors":2, ...KitSpec fields under "spec", "shots":..}' exterior at the origin, front towards -z
         "building" => {
             let g = ground(&json!({"ground": "flat"})); let bt = rs.buildings.get(a["building"].as_str().unwrap()).expect("unknown building for this profile"); let mid = |r: [f32; 2]| (r[0] + r[1]) * 0.5; let area = mid(bt.area_m2); let asp = mid(bt.aspect).max(0.05); let w = a.get("width").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or((area * asp).sqrt()); let d = a.get("depth").and_then(|v| v.as_f64()).map(|v| v as f32).unwrap_or(area / w);

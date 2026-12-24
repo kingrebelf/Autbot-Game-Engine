@@ -45,6 +45,7 @@ mod scene;
 mod sceneedit;
 mod script;
 mod settings;
+mod solids;
 mod splash;
 mod swell;
 mod shadows;

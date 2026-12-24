@@ -261,7 +261,7 @@ Built settlements and cities change what they show with the player's distance (`
 | `facade_m`..`cluster_m` (500 to 2000 m) | exterior | the building-kit meshes as built |
 | `near_m`..`facade_m` (100 to 500 m) | facade | the same meshes; at this range the kit's glass shows the rooms behind it (interior mapping: walls, floor, ceiling, furniture, curtains, varied per window, some lamps on after dark) |
 | within `near_m` (100 m) of a door | near | the building's furnished interior (floors, walls with doors and windows, stairs, railings, furniture, lights) is spawned inside its shell, nearest buildings first, at most `max_interiors` (3) at once |
-| within `enter_m` (6 m) of the door, or inside | inside | the shell is hidden and stops colliding, so the player walks into the furnished rooms |
+| within `enter_m` (6 m) of the door, or inside | inside | the shell stops colliding, and is hidden from the doorway on, so the player walks into the furnished rooms |
 
     city_lod {}                                   # settings and what is loaded now
     city_lod {near_m: 60, max_interiors: 2}       # fewer interiors
