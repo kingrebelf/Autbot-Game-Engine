@@ -640,8 +640,8 @@ fn baobab_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let crease = 1.0 - smoothstep(0.0, 0.10, pfbm(u, v, 3, 40, 2, 307).abs());
     let h = (0.62 + fold * 0.26 + fold2 * 0.08 + dimple * 0.05 + fine * 0.02 - pit * 0.30 + rimp * 0.08 - crease * 0.05).clamp(0.0, 1.0);
     let mott = pfbm(u, v, 4, 4, 4, 308) * 0.5 + 0.5;
-    let mut c = mix3(Vec3::new(0.230, 0.200, 0.185), Vec3::new(0.300, 0.265, 0.250), mott);
-    c = mix3(c, Vec3::new(0.26, 0.21, 0.17), smoothstep(0.5, 0.85, pfbm(u, v, 6, 5, 3, 309) * 0.5 + 0.5) * 0.35);
+    let mut c = mix3(Vec3::new(0.158, 0.134, 0.116), Vec3::new(0.222, 0.192, 0.168), mott);
+    c = mix3(c, Vec3::new(0.19, 0.14, 0.105), smoothstep(0.5, 0.85, pfbm(u, v, 6, 5, 3, 309) * 0.5 + 0.5) * 0.35);
     c *= (0.93 + 0.10 * fine + 0.06 * fold) * (1.0 - pit * 0.35) * (1.0 - crease * 0.08);
     (c, h, 0.62 + 0.2 * pit)
 }
@@ -659,7 +659,7 @@ fn kapok_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let crease = 1.0 - smoothstep(0.0, 0.08, pfbm(u, v, 3, 30, 2, 326).abs());
     let h = (0.22 + swell * 0.07 + fine * 0.02 + streak * 0.02 - crease * 0.04 + 0.16 * boss + 0.56 * cone.powf(1.6)).clamp(0.0, 1.0);
     let mott = pfbm(u, v, 4, 4, 4, 327) * 0.5 + 0.5;
-    let mut c = mix3(Vec3::new(0.185, 0.190, 0.160), Vec3::new(0.255, 0.250, 0.225), mott) * (0.92 + 0.10 * fine + 0.08 * streak);
+    let mut c = mix3(Vec3::new(0.142, 0.143, 0.112), Vec3::new(0.205, 0.196, 0.166), mott) * (0.92 + 0.10 * fine + 0.08 * streak);
     c = mix3(c, Vec3::new(0.150, 0.120, 0.095), boss * 0.7);
     c = mix3(c, Vec3::new(0.085, 0.065, 0.050), smoothstep(0.6, 0.95, cone));
     (c, h, 0.66 + 0.2 * boss)

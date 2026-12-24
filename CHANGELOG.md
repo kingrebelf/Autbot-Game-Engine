@@ -4,6 +4,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Forests that follow the rules of a real wood
+- Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
+  are too close the larger stays, and the other dies or, if its kind bears shade (beech, fir, spruce, maple), waits as a
+  small tree under the canopy. Stands thin out by themselves as their trees grow.
+- Woods have an age structure: thickets, mature stands and old growth, with gaps where a giant fell and birch, pine,
+  seedlings, bushes and herbs crowd in. Light-loving kinds come first at edges and in gaps; shade-bearers rule the interior.
+- Slopes facing the pole are cooler and moister than those facing the equator and carry other trees. Willows and birches line
+  temperate rivers. Below the tree line trees are low and stand in clumps. Shrubs grow in clumps, seedlings near
+  their parents, bilberry under northern conifers.
+- Oaks and birches in the closed wood have a long bole and a narrow crown (`oak2`, `birch2`); the spreading forms stand at
+  the edge and in the open.
+- Fuller, finer conifers: firs, larches and pines no longer grow in storeys with daylight between them. Broadleaf
+  crowns further than about 20 m end in leaves instead of half-metre plates. Trunks under the canopy are no longer blue,
+  baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
+- Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
+
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
   an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow
