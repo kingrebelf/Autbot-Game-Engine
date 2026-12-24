@@ -32,6 +32,16 @@ fn grid(k: usize, step: f32, class: &str) -> Vec<RoadInput> {
 }
 
 #[test]
+fn the_same_roads_give_the_same_network() {
+    let inputs = grid(6, 90.0, "local");
+    let key = |n: &RoadNetwork| n.roads_iter().map(|r| (r.a.0, r.b.0, r.length.to_bits())).collect::<Vec<_>>();
+    let first = key(&build(&inputs));
+    for _ in 0..4 {
+        assert_eq!(first, key(&build(&inputs)));
+    }
+}
+
+#[test]
 fn skew_crossroads_keep_turns_smooth_and_poles_on_the_walk() {
     for left_hand in [false, true] {
         for angle in [18.0f32, 35.0, 90.0] {

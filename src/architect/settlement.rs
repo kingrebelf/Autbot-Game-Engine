@@ -53,6 +53,15 @@ pub struct Plot {
 pub struct Site {
     pub id: usize,
     pub building: String,
+    /// What is written on its front ("" = nothing; shops make up their own signs).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The year it is set in (the typeface of its sign).
+    #[serde(skip)]
+    pub year: i32,
+    /// Colour of the letters.
+    #[serde(skip)]
+    pub sign_rgb: [f32; 3],
     /// What the shop in it deals in (trades.json), "" for a building without one.
     pub trade: String,
     pub label: String,
@@ -96,14 +105,6 @@ pub struct Site {
     /// with the rules' `jobs` table.
     pub jobs: u32,
     /// The ground that goes with it: its plot, or the plots it was joined from. None for a building set on open ground.
-    /// The name on its sign ("" = none given; shops make up their own).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub name: String,
-    /// Colour of the letters and the year of the place, for a building with a name.
-    #[serde(skip)]
-    pub sign_rgb: [f32; 3],
-    #[serde(skip)]
-    pub year: i32,
     #[serde(skip)]
     pub lot: Option<Obb>,
     #[serde(skip)]
@@ -142,6 +143,9 @@ pub struct Field {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SettlementPlan {
+    /// The town's name, on the signs of its public buildings.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub town: String,
     /// How the land is shaped before anything else is built (`grade`).
     #[serde(skip)]
     pub discs: Vec<super::grade::Disc>,
@@ -185,7 +189,7 @@ impl SettlementPlan {
     /// A plan with nothing in it.
     pub fn empty() -> SettlementPlan {
         SettlementPlan {
-            discs: vec![], rules: String::new(), label: String::new(), year: 0, seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0,
+            town: String::new(), discs: vec![], rules: String::new(), label: String::new(), year: 0, seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0,
             pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![],
             stats: Value::Null, pads: vec![], paving: vec![], marks: vec![], dots: vec![], fences: vec![], objects: vec![], facility: None,
         }
@@ -261,6 +265,8 @@ pub(super) struct Gen<'a> {
     pub(super) rng: Rng,
     pub(super) plan: SettlementPlan,
     wall_poly: Vec<Vec2>,
+    /// Ground spoken for by what stands round a public building (tanks, a prison's yard).
+    grounds: Vec<Obb>,
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
 }
 
@@ -341,6 +347,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     let cell = (half / 600.0).clamp(1.5, 20.0);
     let cache = HeightCache::new(ground, centre, half, cell);
     let plan = SettlementPlan {
+        town: String::new(),
         rules: rs.id.clone(),
         label: rs.label.clone(),
         year: rs.year,
@@ -363,7 +370,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         discs: discs.clone(),
         ..SettlementPlan::empty()
     };
-    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None };
+    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], grounds: vec![], water_dist: None };
     gn.water_field(centre, half);
     let need = ((households as f32 / mean_hh) * 1.1) as usize + 4;
     if matches!(rs.roads.pattern.as_str(), "cluster" | "none") {
@@ -383,7 +390,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         let mut best: Option<(i64, f32, Gen)> = None;
         let mut r = radius;
         for round in 0..if radius > 1200.0 { 2 } else { 5 } {
-            let mut g = Gen { g: blank.g, rs, rng: blank.rng.clone(), plan: blank.plan.clone(), wall_poly: vec![], water_dist: blank.water_dist.clone() };
+            let mut g = Gen { g: blank.g, rs, rng: blank.rng.clone(), plan: blank.plan.clone(), wall_poly: vec![], grounds: vec![], water_dist: blank.water_dist.clone() };
             g.plan.radius_m = r2(r);
             g.central_square(centre, r);
             g.street_network(centre, r);
@@ -487,9 +494,59 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     if !discs.is_empty() {
         gn.plan.roads.iter_mut().for_each(|r| r.reground(ground));
     }
+    trim_lots(&mut gn.plan, ground);
     seat(&mut gn.plan, ground);
     gn.stats();
     gn.plan
+}
+
+/// The car park round a big building is laid as one sheet before the streets fill up. Cut it back to what is reached from
+/// the building without crossing a street, and leave out the plots of the neighbours.
+fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
+    const CELL: f32 = 6.0;
+    let (lots, rest): (Vec<Feature>, Vec<Feature>) = std::mem::take(&mut plan.features).into_iter().partition(|f| f.kind == "parking" && f.size[0].min(f.size[2]) > 30.0);
+    plan.features = rest;
+    for f in lots {
+        let lot = obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
+        let near = |c: Vec2, r: f32| lot.c.distance(c) < lot.half.length() + r;
+        let mut blocked: Vec<Obb> = plan.plots.iter().filter(|p| p.used && near(p.obb.c, p.obb.half.length())).map(|p| p.obb.grow(1.0)).collect();
+        for r in &plan.roads {
+            for w in r.points.windows(2) {
+                let (a, b) = (Vec2::new(w[0][0], w[0][2]), Vec2::new(w[1][0], w[1][2]));
+                let d = b - a;
+                if near((a + b) * 0.5, d.length()) && d.length() > 0.01 {
+                    blocked.push(Obb { c: (a + b) * 0.5, half: Vec2::new(d.length() * 0.5, r.width_m * 0.5), angle: -d.y.atan2(d.x) });
+                }
+            }
+        }
+        let (nx, nz) = ((lot.half.x * 2.0 / CELL).round().max(1.0) as usize, (lot.half.y * 2.0 / CELL).round().max(1.0) as usize);
+        let size = Vec2::new(lot.half.x * 2.0 / nx as f32, lot.half.y * 2.0 / nz as f32);
+        let part = |i: usize, j: usize, w: usize, h: usize| Obb { c: lot.to_world(Vec2::new((i as f32 + w as f32 * 0.5) * size.x, (j as f32 + h as f32 * 0.5) * size.y) - lot.half), half: size * Vec2::new(w as f32, h as f32) * 0.5, angle: lot.angle };
+        // 0 free, 1 taken, 2 reached from the middle
+        let mut cells: Vec<u8> = (0..nx * nz).map(|k| { let c = part(k % nx, k / nx, 1, 1); blocked.iter().any(|b| b.overlaps(&c)) as u8 }).collect();
+        let mut todo = vec![(nx / 2, nz / 2)];
+        while let Some((i, j)) = todo.pop() {
+            if i < nx && j < nz && cells[j * nx + i] == 0 {
+                cells[j * nx + i] = 2;
+                todo.extend([(i + 1, j), (i.wrapping_sub(1), j), (i, j + 1), (i, j.wrapping_sub(1))]);
+            }
+        }
+        // the fewest sheets that cover it: each as wide as it goes, then as deep
+        for j in 0..nz {
+            for i in 0..nx {
+                if cells[j * nx + i] != 2 {
+                    continue;
+                }
+                let w = (i..nx).take_while(|k| cells[j * nx + k] == 2).count();
+                let h = (j..nz).take_while(|r| (i..i + w).all(|k| cells[r * nx + k] == 2)).count();
+                for r in j..j + h {
+                    cells[r * nx + i..r * nx + i + w].fill(1);
+                }
+                let o = part(i, j, w, h);
+                plan.features.push(Feature { kind: f.kind.clone(), pos: [o.c.x, g.height(o.c.x, o.c.y), o.c.y], yaw_deg: f.yaw_deg, size: [o.half.x * 2.0, f.size[1], o.half.y * 2.0] });
+            }
+        }
+    }
 }
 
 /// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
@@ -1002,6 +1059,9 @@ impl Gen<'_> {
                 return Some("building");
             }
         }
+        if self.grounds.iter().any(|g| o.overlaps(g)) {
+            return Some("grounds");
+        }
         for f in &self.plan.fields {
             if o.overlaps(&f.obb) {
                 return Some("field");
@@ -1105,6 +1165,8 @@ impl Gen<'_> {
         Some(Site {
             id: self.next_id(),
             building: key.to_string(),
+            name: String::new(),
+            year: self.rs.year,
             trade: String::new(),
             label: bt.label.clone(),
             category: bt.category.clone(),
@@ -1139,9 +1201,7 @@ impl Gen<'_> {
             district: String::new(),
             jobs: self.rs.jobs.estimate(key, &bt.category, &bt.occupancy, o.area() * floors.max(1) as f32),
             lot: None,
-            name: String::new(),
             sign_rgb: [0.0; 3],
-            year: 0,
             obb: o,
         })
     }
@@ -1325,7 +1385,7 @@ impl Gen<'_> {
             }
             // a lighthouse, a marina or a watermill is nothing without its water: no water, no building
             if placement == "waterfront" && (matches!(bt.form.as_str(), "lighthouse" | "marina") || matches!(key.as_str(), "watermill" | "boathouse")) {
-                if self.place_big(&key, &bt, "waterside", centre, radius, landmark) {
+                if self.place_big(&key, &bt, "waterside", centre, radius, landmark, false) {
                     *placed.entry(key).or_default() += 1;
                 }
                 continue;
@@ -1337,7 +1397,9 @@ impl Gen<'_> {
                 }
                 v
             });
-            if tries.iter().any(|p| self.place_big(&key, &bt, p, centre, radius, landmark)) {
+            // a sewage works wants room for its tanks and a prison for its wall; without, they still come
+            let grounds = key == "prison" || !super::grounds::plant(&key, &self.rs.era).is_empty();
+            if (grounds && tries.iter().any(|p| self.place_big(&key, &bt, p, centre, radius, landmark, true))) || tries.iter().any(|p| self.place_big(&key, &bt, p, centre, radius, landmark, false)) {
                 *placed.entry(key).or_default() += 1;
             } else {
                 self.plan.notes.push(format!("No room for a {} on this terrain.", bt.label.to_lowercase()));
@@ -1345,11 +1407,14 @@ impl Gen<'_> {
         }
     }
 
-    fn place_big(&mut self, key: &str, bt: &BuildingType, placement: &str, centre: Vec2, radius: f32, landmark: bool) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn place_big(&mut self, key: &str, bt: &BuildingType, placement: &str, centre: Vec2, radius: f32, landmark: bool, roomy: bool) -> bool {
         for attempt in 0..3 {
             let scale = 1.0 - attempt as f32 * 0.25;
             let (w, d) = self.footprint(bt, scale);
-            let cands = self.candidates(placement, centre, radius, d);
+            // set back from the road by what stands in front of it
+            let back = if matches!(bt.form.as_str(), "stadium" | "arena") { 36.0 } else if roomy && key == "prison" { 23.0 } else { 0.0 };
+            let cands = self.candidates(placement, centre, radius, d + back * 2.0);
             let gap = self.rs.layout.min_building_gap_m + bt.open_ground_m;
             for (p, ang) in cands.into_iter().take(600) {
                 let o = obb_from(p, w, d, ang);
@@ -1363,7 +1428,14 @@ impl Gen<'_> {
                     continue;
                 }
                 // reachable: door near a road
-                let door = o.to_world(Vec2::new(0.0, -o.half.y));
+                // (a stadium is entered through its main stand, a prison through the gate in its wall)
+                let stand = matches!(bt.form.as_str(), "stadium" | "arena").then(|| self.main_stand(&o)).flatten();
+                let yard = (key == "prison").then(|| self.prison_yard(&o)).flatten();
+                if roomy && if key == "prison" { yard.is_none() } else { self.plant_spots(key, &o).len() < 3 } {
+                    continue;
+                }
+                let front = o.half.y + stand.as_ref().map_or(0.0, |s| s.half.y * 2.0 + 0.6) + yard.map_or(0.0, |out| out + 1.0);
+                let door = o.to_world(Vec2::new(0.0, -front));
                 let Some((_, dist, q, rw)) = self.nearest_road(door) else { continue };
                 let (fmin, fmax) = (bt.floors[0], bt.floors[1].max(bt.floors[0]));
                 let floors = self.rng.int(fmin as i64, fmax as i64) as u32;
@@ -1372,21 +1444,106 @@ impl Gen<'_> {
                     // a drive to the nearest road
                     let lane = self.rs.roads.lane_class.clone();
                     let lw = self.rs.roads.classes.get(&lane).map(|c| c.total_width()).unwrap_or(3.0);
-                    let start = o.to_world(Vec2::new(0.0, -o.half.y - lw * 0.5 - 1.0));
+                    let start = o.to_world(Vec2::new(0.0, -front - lw * 0.5 - 1.0));
                     if self.add_road(&lane, &[start, q], "drive").is_none() {
                         continue;
                     }
                 }
                 self.plan.buildings.push(site);
+                if let Some(b) = stand {
+                    let floors = 2 + (o.half.y > 70.0) as u32;
+                    let block = BuildingType { label: format!("{} main stand", bt.label), category: "civic".into(), form: "main_stand".into(), roof: "flat".into(), floor_height_m: 4.2, ..bt.clone() };
+                    if let Some(site) = self.make_site(key, &block, b, "", None, false, floors, 0) {
+                        self.plan.buildings.push(site);
+                    }
+                }
+                self.lay_grounds(key, &o, yard);
                 if bt.open_ground_m > 0.0 && (bt.form_params.contains_key("parking_spaces") || bt.category == "leisure") {
                     let lot = o.grow(bt.open_ground_m * 0.6);
                     let h = self.g.height(lot.c.x, lot.c.y);
                     self.plan.features.push(Feature { kind: "parking".into(), pos: [lot.c.x, h, lot.c.y], yaw_deg: deg(o.angle), size: [lot.half.x * 2.0, 0.05, lot.half.y * 2.0] });
+                    self.grounds.push(lot);
                 }
                 return true;
             }
         }
         false
+    }
+
+    /// Where the block with the rooms of a stadium or arena stands (changing rooms, ticket hall, boxes, control room):
+    /// against the middle of the front, where the outer wall of the bowl is all but straight.
+    fn main_stand(&self, bowl: &Obb) -> Option<Obb> {
+        let w = (bowl.half.x * 0.9).clamp(48.0, 96.0);
+        let d = (2250.0 / w).clamp(20.0, 34.0);
+        let o = Obb { c: bowl.to_world(Vec2::new(0.0, -bowl.half.y - d * 0.5 - 0.3)), half: Vec2::new(w, d) * 0.5, angle: bowl.angle };
+        self.free(&o, 2.0, None).then_some(o)
+    }
+
+    /// How far out the wall round a prison can stand.
+    fn prison_yard(&self, o: &Obb) -> Option<f32> {
+        [20.0f32, 13.0, 9.0].into_iter().find(|out| {
+            let yard = o.grow(*out);
+            let (lo, hi, wet) = footprint_ground(self.g, &yard);
+            !wet && hi - lo < 9.0 && self.free(&yard, 2.0, None)
+        })
+    }
+
+    /// The tanks and beds a water or sewage works has room for: rows behind the building, then its sides.
+    fn plant_spots(&self, key: &str, o: &Obb) -> Vec<(&'static str, Obb)> {
+        let kinds = super::grounds::plant(key, &self.rs.era);
+        if kinds.is_empty() {
+            return vec![];
+        }
+        let mut spots = vec![];
+        for row in 0..2 {
+            for col in [0.0f32, 1.0, -1.0, 2.0, -2.0] {
+                spots.push(Vec2::new(col * 28.0, o.half.y + 18.0 + row as f32 * 27.0));
+            }
+        }
+        for side in [1.0f32, -1.0] {
+            spots.push(Vec2::new(side * (o.half.x + 19.0), 0.0));
+        }
+        // (every spot takes the largest of them)
+        let size = Vec2::new(25.0, 22.0) * 0.5;
+        let good = spots.into_iter().map(|s| Obb { c: o.to_world(s), half: size, angle: o.angle }).filter(|b| {
+            let (lo, hi, wet) = footprint_ground(self.g, b);
+            !wet && lo > self.g.water_level() + 0.5 && hi - lo < 1.8 && self.free(b, 2.0, None)
+        });
+        kinds.iter().copied().zip(good).collect()
+    }
+
+    /// The tanks and beds behind a water or sewage works; the wall and corner towers round a prison.
+    fn lay_grounds(&mut self, key: &str, o: &Obb, yard: Option<f32>) {
+        use super::grounds;
+        let yaw = deg(o.angle);
+        for (kind, b) in self.plant_spots(key, o) {
+            let [w, d] = grounds::footprint(kind);
+            self.plan.features.push(Feature { kind: kind.into(), pos: [r2(b.c.x), self.g.height(b.c.x, b.c.y), r2(b.c.y)], yaw_deg: yaw, size: [w, 2.0, d] });
+            self.grounds.push(b);
+        }
+        let Some(out) = yard else { return };
+        let yard = o.grow(out);
+        let gate = 4.5;
+        let (hx, hz) = (yard.half.x, yard.half.y);
+        for (a, b, turn) in [(Vec2::new(-hx, -hz), Vec2::new(-gate, -hz), 0.0), (Vec2::new(gate, -hz), Vec2::new(hx, -hz), 0.0), (Vec2::new(hx, -hz), Vec2::new(hx, hz), 90.0), (Vec2::new(-hx, hz), Vec2::new(hx, hz), 0.0), (Vec2::new(-hx, -hz), Vec2::new(-hx, hz), 90.0)] {
+            let len = a.distance(b);
+            let n = (len / grounds::WALL_PIECE_M).ceil().max(1.0);
+            let half = (grounds::WALL_PIECE_M * 0.5).min(len * 0.5) / len;
+            for i in 0..n as usize {
+                // (whole pieces: where they do not come out even they overlap a little)
+                let t = if n > 1.0 { half + (1.0 - 2.0 * half) * i as f32 / (n - 1.0) } else { 0.5 };
+                let q = yard.to_world(a.lerp(b, t));
+                self.plan.features.push(Feature { kind: "prison_wall".into(), pos: [r2(q.x), self.g.height(q.x, q.y), r2(q.y)], yaw_deg: yaw + turn, size: [grounds::WALL_PIECE_M, 5.4, 0.6] });
+            }
+        }
+        for (x, z) in [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)] {
+            let q = yard.to_world(Vec2::new(x, z));
+            self.plan.features.push(Feature { kind: "watch_tower".into(), pos: [r2(q.x), self.g.height(q.x, q.y), r2(q.y)], yaw_deg: yaw, size: [3.6, 9.1, 3.6] });
+        }
+        // the way from the gate to the door
+        let q = o.to_world(Vec2::new(0.0, -o.half.y - out * 0.5));
+        self.plan.features.push(Feature { kind: "apron".into(), pos: [r2(q.x), self.g.height(q.x, q.y), r2(q.y)], yaw_deg: yaw, size: [7.0, 0.1, out] });
+        self.grounds.push(yard.grow(2.0));
     }
 
     /// Airfields need a long flat strip: search outside the town for one.
@@ -2279,5 +2436,30 @@ pub fn roof_height(bt: &BuildingType, w: f32) -> f32 {
         "dome" => w * 0.3,
         "flat" | "none" | "membrane" | "green" | "pads" => 0.6,
         _ => w * 0.15,
+    }
+}
+
+/// Name the town and its public buildings ("Ashford Public Library"). `town` "" = made up from `seed`; `plan` is the name
+/// the plan is kept under, so that the lore book can name one building: `sites: {"<plan>/<id>": "Holt Memorial"}`.
+pub fn name_sites(p: &mut SettlementPlan, region: &str, year: i32, town: &str, seed: u64, plan: &str) {
+    use super::names::{company, Place};
+    p.town = if town.is_empty() { company("town", seed, &Place::new(region, year, "")).name } else { town.into() };
+    let mut taken = std::collections::HashSet::new();
+    for b in p.buildings.iter_mut().filter(|b| super::civic::has(&b.building)) {
+        let at = Place::new(region, year, &p.town).at(&format!("{plan}/{}", b.id));
+        // the second school of a town is not called what the first one is
+        let mut own = false;
+        for k in 0..24u64 {
+            let n = company(&b.building, b.seed.wrapping_add(k * 7919), &at);
+            own = taken.insert(n.name.clone()) || n.lore;
+            b.name = n.name;
+            if own {
+                break;
+            }
+        }
+        // out of names: a number, as school boards and fire brigades do
+        if !own {
+            b.name = (2..).map(|k| format!("{} No. {k}", b.name)).find(|n| taken.insert(n.clone())).unwrap_or_default();
+        }
     }
 }

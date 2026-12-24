@@ -5,7 +5,7 @@ use super::class::RoadInput;
 use super::geom::{self, xz};
 use super::*;
 use glam::{Vec2, Vec3};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A centreline ready to be cut at junctions.
 struct Source {
@@ -90,7 +90,8 @@ impl RoadNetwork {
         // segment buckets
         const CELL: f32 = 32.0;
         let key = |p: Vec2| ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32);
-        let mut buckets: HashMap<(i32, i32), Vec<(usize, usize)>> = HashMap::new();
+        // (walked in order: the same roads give the same network every time)
+        let mut buckets: BTreeMap<(i32, i32), Vec<(usize, usize)>> = BTreeMap::new();
         for (i, r) in src.iter().enumerate() {
             for k in 0..r.pts.len() - 1 {
                 let (a, b) = (xz(r.pts[k]), xz(r.pts[k + 1]));
@@ -106,10 +107,7 @@ impl RoadNetwork {
         let on_structure = |r: &Source, s: f32| r.spans.iter().any(|sp| s >= sp.s0 - 2.0 && s <= sp.s1 + 2.0);
         // crossings in the middle of two roads
         let mut seen = std::collections::HashSet::new();
-        // (in a fixed order: junctions are numbered as they are found, and the same roads must give the same network)
-        let mut cells: Vec<_> = buckets.iter().collect();
-        cells.sort_unstable_by_key(|c| *c.0);
-        for (_, list) in cells {
+        for list in buckets.values() {
             for (x, &(i, ki)) in list.iter().enumerate() {
                 for &(j, kj) in &list[x + 1..] {
                     if i == j && (ki as i64 - kj as i64).abs() <= 1 {
@@ -267,7 +265,7 @@ impl RoadNetwork {
         }
         // overlapping duplicates (an organic street that reuses an older one): keep the higher class
         let mut keep = vec![true; pieces.len()];
-        let mut by_pair: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        let mut by_pair: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
         for (k, p) in pieces.iter().enumerate() {
             by_pair.entry((p.a.0.min(p.b.0), p.a.0.max(p.b.0))).or_default().push(k);
         }

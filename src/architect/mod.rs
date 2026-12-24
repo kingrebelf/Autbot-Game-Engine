@@ -14,10 +14,16 @@
 pub mod agent;
 pub mod airport;
 pub mod city;
+pub mod civic;
 pub mod craft;
+pub mod doorplates;
 pub mod draw;
 pub mod epoch;
 mod fittings;
+mod fittings_civic;
+mod fittings_public;
+mod fittings_service;
+mod fittings_works;
 pub mod flight;
 mod fittings_trade;
 pub mod floorplan;
@@ -27,6 +33,7 @@ pub mod grade;
 mod grading;
 pub mod highways;
 pub mod interior;
+mod grounds;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod harbour;
@@ -167,6 +174,9 @@ impl Library {
         merge(&mut base, &json!({"furniture": rooms["furniture"], "rooms": rooms["rooms"]}));
         merge(&mut base, &json!({"buildings": b["buildings"], "rooms": b["rooms"]}));
         merge(&mut base, &json!({"buildings": b["units"]}));
+        // the rooms and furniture of public buildings live beside their briefs
+        let civic = parse("civic.json", &read_override("civic.json", civic::RULES));
+        merge(&mut base, &json!({"furniture": civic["furniture"], "rooms": civic["rooms"]}));
         let t = parse("trades.json", &read_override("trades.json", TRADES));
         merge(&mut base, &json!({"trades": t["trades"]}));
         let take = |name: &str, s: &'static str, key: &str| -> Map<String, Value> { parse(name, &read_override(name, s))[key].as_object().cloned().unwrap_or_default() };
@@ -263,6 +273,9 @@ impl Library {
         rs.settlement = p.settlement.clone();
         rs.year = p.year;
         rs.technology = p.technology;
+        for r in rs.rooms.values_mut() {
+            r.furniture.retain(|f| civic::exists(&f.item, p.technology));
+        }
         trades::settle(&mut rs);
         // substitutions (a region's church is a temple or a mosque)
         let sub = rs.substitute.clone();
