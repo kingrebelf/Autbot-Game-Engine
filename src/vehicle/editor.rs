@@ -263,6 +263,7 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
                 offset: [0.0; 3],
                 flicker: 0.0,
                 on: true,
+                dusk: false,
                 // (inside the lamp's own glass and housing: a shadow would black it out)
                 shadows: false,
                 size: 0.1,

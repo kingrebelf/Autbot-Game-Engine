@@ -74,7 +74,7 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
-    /// Other end [x,y,z] of a graded road segment (kind 3).
+    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub road_end: Option<[f32; 3]>,
     pub x: f32,
@@ -974,17 +974,17 @@ impl Engine {
 
         // player
         let tc = crate::perf::Stopwatch::new();
-        let colliders: Vec<(DVec3, f32)> = {
+        let solids: Vec<crate::solids::Solid> = {
             let c = self.scripts.ctx.borrow();
             let here = self.player_local().as_vec3();
             // (only those within reach: working out where every collider of a city stands took most of this)
             let near = |e: &Entity| {
-                let r = 100.0 + e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
+                let r = 4.0 + Vec3::from(e.scale).abs().element_sum();
+                e.collider && (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
             };
-            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && near(e) && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
+            let mut v: Vec<_> = c.entities.iter().filter(|e| near(e) && self.body_or_home(&e.body) == fb).map(|e| self.solid(e, fb)).collect();
             // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
-            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
+            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).map(|(c, r)| crate::solids::Solid::ball(c, r as f64)));
             v
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
@@ -1003,7 +1003,7 @@ impl Engine {
             stamps: &stamps,
             gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
             forest: Some(&self.forest),
-            colliders: &colliders,
+            solids: &solids,
             arches: &arches,
             stacks: &stacks,
             blocks: &blocks,
@@ -1302,11 +1302,43 @@ impl Engine {
                 break;
             }
         }
+        // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
+        self.guarded("building tiers", crate::architect::lod::refresh);
+        self.make_town_meshes();
+    }
+
+    /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
+    /// makes them as they come into view, a frame late).
+    fn make_town_meshes(&mut self) {
+        let missing: Vec<(String, Value)> = {
+            let ctx = self.scripts.ctx.borrow();
+            let mut seen = std::collections::HashSet::new();
+            ctx.entities
+                .iter()
+                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
+                .map(|e| (e.mesh.clone(), e.data.clone()))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let made: Vec<(String, crate::treegen::Mesh)> = {
+            use rayon::prelude::*;
+            missing.into_par_iter().filter_map(|(name, data)| crate::architect::kit::from_data(&data).map(|m| (name, m))).collect()
+        };
+        self.renderer.add_entity_meshes(&made);
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
     pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// The solid an entity makes for walkers and the camera, in the frame of body `b`.
+    pub(crate) fn solid(&self, e: &Entity, b: usize) -> crate::solids::Solid {
+        let p = self.entity_body_pos(e, b);
+        let (ex, up, ez) = self.sites[b].axes_at(p);
+        crate::solids::Solid::of(e, p, DMat3::from_cols(ex, up, ez))
     }
 
     /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
@@ -1828,7 +1860,7 @@ impl Engine {
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
                 let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
                 let (ex, eu, ez) = sites[bi].axes_at(wp);
-                let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
+                let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
@@ -1863,7 +1895,7 @@ impl Engine {
                 let bi = self.body_or_home(&e.body);
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
                 let wp = self.entity_body_pos(e, bi);
-                if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
+                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark)) {
                     let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();

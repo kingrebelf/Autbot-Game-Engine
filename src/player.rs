@@ -53,8 +53,8 @@ pub struct Env<'a> {
     pub gm: f64,
     /// vegetation to collide with (None in tests)
     pub forest: Option<&'a Forest>,
-    /// (centre in the body frame, radius)
-    pub colliders: &'a [(DVec3, f32)],
+    /// solid entities near the player: walls, floors, furniture (bumped into, stood on)
+    pub solids: &'a [crate::solids::Solid],
     /// rock arches near the player (stood on, walked under, pushed out of)
     pub arches: &'a [crate::arches::Arch],
     /// sea stacks near the player
@@ -79,7 +79,7 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a Stamps, gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], stacks: &[], blocks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
+        Env { body, stamps, gm, forest: None, solids: &[], arches: &[], stacks: &[], blocks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
@@ -351,14 +351,22 @@ impl Player {
                 if let Some(forest) = env.forest {
                     p = forest.collide(p, self.radius, self.eye_height);
                 }
-                for (c, cr) in env.colliders {
-                    let d = p - *c;
-                    let v = d.dot(up);
-                    let h = d - up * v;
-                    let min = (*cr + self.radius) as f64;
-                    let l = h.length();
-                    if l < min && v < *cr as f64 && v + self.eye_height as f64 > -(*cr as f64) {
-                        p += h.normalize_or_zero() * (min - l);
+                let pu = p.normalize();
+                // twice, as being pushed off one wall can be into the next (the corner of a room)
+                for _ in 0..2 {
+                    let before = p;
+                    for s in env.solids {
+                        let (q, head) = s.push(p, self.radius as f64, self.eye_height as f64 + 0.1, pu);
+                        p = q;
+                        if let Some(room) = head
+                            && self.vel.dot(up) > 0.0 {
+                                // the head meets a ceiling: the jump ends there
+                                self.vel -= up * self.vel.dot(up);
+                                p -= pu * (self.eye_height as f64 + 0.1 - room).clamp(0.0, 0.3);
+                            }
+                    }
+                    if p == before {
+                        break;
                     }
                 }
                 // rock arches: out of the rock, and the head stops under a bridge
@@ -379,7 +387,7 @@ impl Player {
                 let alt = p.length() - r0;
                 let terrain = ground(p);
                 // standing on an arch or a stack: its top is the ground there
-                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).chain(env.blocks.iter().filter_map(|b| b.floor(p, pd))).fold(f64::MIN, |m, r| m.max(alt + r as f64));
+                let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).chain(env.blocks.iter().filter_map(|b| b.floor(p, pd))).map(|r| r as f64).chain(env.solids.iter().filter_map(|s| s.floor(p, pd))).fold(f64::MIN, |m, r| m.max(alt + r));
                 let on_rock = rock > terrain;
                 let gh = terrain.max(rock);
                 let (min_up, snap) = match &self.motor {

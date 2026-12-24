@@ -61,20 +61,27 @@ next to the executable overrides the built-in copies, so a game can ship its own
 The generator works in this order, reading every number from the rules:
 
 1. **Size** from population and density. Big cities are planned as their core plus main services (raise `max_buildings`).
-2. **Site** (with `find_site`): water nearby, flat ground, high ground for defence, weighted by era.
+2. **Site** (with `find_site`): water nearby, flat ground, high ground for defence, weighted by era, and as little earth
+   to move as can be found. Then the land is **graded** (see [Grading the land](#grading-the-land)).
 3. **Centre**: market place, forum, plaza, green or none.
-4. **Roads** by pattern: organic, grid, radial, linear, cul-de-sac, cluster. Exits are routed over the land to the
-   edge of the area.
+4. **Streets** by pattern: organic, grid, radial, linear, cul-de-sac, cluster (see [Streets](#streets) below). Exits
+   are routed over the land to the edge of the area.
 5. **Walls**, gates and towers where the era and size call for them, with a clear zone outside.
 6. **Civic buildings and landmarks** placed where their rule says: centre, main street, waterfront, high ground,
-   edge, outside. Each has a population threshold, a chance and a maximum, so a town of 8,000 gets a gas station,
+   edge, outside. A lighthouse, marina or watermill is left out where there is no water. Each has a population threshold, a chance and a maximum, so a town of 8,000 gets a gas station,
    school, police and fire station, and a city gets a stadium, opera house, hospital, metro stations and an airport
    (on a flat runway strip of the right length).
-7. **Plots** along the streets: medieval burgage strips, Roman insulae, suburban lots.
+7. **Plots** shoulder to shoulder along the streets: medieval burgage strips, Roman insulae, suburban lots. Corner
+   plots go to the more important street. If the streets hold too few plots or far too many, the whole place is laid
+   out again a little larger or smaller, so a town is as big as its people need.
 8. **Homes by wealth tier**, richest first. Each tier takes the plots it prefers (by the water, high ground, near the
    centre, quiet streets); rich tiers merge plots, poor tiers build informally where the rules allow.
 9. **Water points** within walking distance, street lights, bus stops, hydrants, cemetery, fields sized by people.
-10. **Validation and repair.**
+10. **Validation and repair.** Streets nobody lives on are taken back, unless others are reached by them.
+11. **Seating**: every plot is levelled at the height of its street (up to 3.4 m of cut or 2 m of fill), so front doors
+    are a step or two up from the pavement on a hillside too.
+
+![A main junction of a modern town](images/towns/junction.jpg)
 
 ## Roads
 
@@ -103,10 +110,33 @@ grid town from its edge (empty: the arterial class). A modern North American tow
 with sidewalks and paved section-line county roads out of town; from the modern era on, the main roads of towns,
 cities and suburbs are paved (a test holds every combination to it).
 
-Streets form one network. After the streets are laid out (and again once the infill lanes are in), every road end
-that stops short of another road (within 12 m of its edge, ahead of the end or right beside it) is carried on to
-that road's centreline; a street that overshot a junction by less than 30 m is cut back to the crossing; a turning
-circle is kept only where a street really ends. At a junction the streets meet at one height and the kerbs drop across the crossing.
+### Streets
+
+Towns grow the way real ones did (`src/architect/streets.rs`). The old roads that pass through come first; every other
+street leaves an existing one at a right angle and is traced step by step until it meets another street, water, ground
+too steep for it or the edge of town. What it follows while it is traced is the character of the place:
+
+| Pattern | How its streets run |
+|---|---|
+| `grid` | a survey: blocks of one size, long side to the slope, main streets carrying the numbers out of town |
+| `organic` | the way of the main road and the contours, with staggered junctions and back lanes |
+| `radial` | out from the centre, joined by rings |
+| `linear` | one street through, short lanes behind it, a green beside the road |
+| `cul_de_sac` | collectors off the main road, closes off the collectors, some of them loops; houses turn their back on the main road and only the shops near the middle front it |
+
+A street that ends in the open gets a turning circle when cars use it. At a junction the streets meet at one height and the kerbs drop across the crossing.
+
+Main roads run on into the country at both ends, over the hill or round it, so a town is never an island of streets.
+
+### Grading the land
+
+A place planned on hills shapes its land first, as its builders did (`src/architect/grade.rs`). The ground is smoothed
+only as far as its streets need: to 8% for a survey grid, 11% for radial towns and suburbs, 13% for towns that grew along
+their lanes. It moves at most about 28 m of earth for grids and suburbs and 16 m for older places, eases into the hills
+round it, and leaves rivers and shores alone. When the streets are laid, the ground is moved once more to follow them, so
+a street that had to be cut in or banked up to keep its gradient takes the land beside it along, and houses stand level
+with their street. The plan's notes say how much was cut and filled. A city is graded in one piece. The result is a
+lattice of sloping discs among the [terrain edits](TERRAIN_EDITS.md), taken back with the town by `clear_settlement`.
 
 To make a plan's roads drivable, call `road_network_build {settlement: "<name>"}`: it builds lanes, junctions with
 signals and signs, crossings, sidewalks and parking from the plan's roads and car parks, with rules from its era.
@@ -166,6 +196,10 @@ plan, with procedural materials in the entity shader, no texture files.
 - **Fields** are crops drawn on the ground (ripe and young cereal, stubble, ploughed furrows, vegetables, vineyard and
   orchard rows, paddies, pasture), with a boundary that suits the place: hedges, dry stone walls, post and rail,
   wattle, paddy bunds; medieval open-field strips have none.
+- **Yards** (`src/architect/yards.rs`) belong to the region, era and wealth: front walks and drives to the garage,
+  lawns, vegetable beds, picket and board fences, hedges, brick, block and mud walls, trees; loading yards behind
+  works, laid-out car parks; and squares as they are used: lawns and paths for parks and greens, paving, trees, benches
+  and stalls for market places.
 - **Walls, towers and props**: crenellated town walls, round towers with arrow slits and slate cones, lamp posts
   (lanterns in old eras; modern lamps cast light at night), wells, pumps, hydrants, bus stops, market crosses,
   fountains, stalls and benches.
@@ -232,8 +266,11 @@ it out) and a waterfront when water lies within about 3.5 km. `population` scale
 
 Layout: the core district stands on the centre (or the driest spot near it); the others are placed ring by ring
 round it, inner kinds first, each on the nearest free spot that is dry and even (the waterfront wants a shore), at
-least 40 m from its neighbours; edge kinds go beyond everything already placed. Arterial roads (highways beyond
-2.5 km) run from each district to its nearest neighbour nearer the centre. Anything one district would build on
+least 40 m from its neighbours; edge kinds go beyond everything already placed. The city is planned twice: the first
+plans show how much ground each district really covers, the second sets them out against each other with those sizes.
+Arterial roads (highways beyond 2.5 km) join each district to its nearest neighbour nearer the centre and to the
+others beside it, so the main roads form loops. They run from the end of one district's main street to the next one's
+and go round the houses. Anything one district would build on
 another's roads or buildings, or on an arterial, is left out and noted. The same seed and knobs give the same city.
 
 Every building site in every stored plan (cities and plain settlements) carries `district` (its district's name,
@@ -257,16 +294,20 @@ Built settlements and cities change what they show with the player's distance (`
 
 | Distance | Tier | What is drawn |
 |---|---|---|
-| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a box per building in its colour; the block's buildings and street props are hidden |
+| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a body with its roof per building in its colours; the block's buildings and street props are hidden. Begins sooner where [world streaming](WORLD_STREAMING.md) puts buildings away before that, so a town keeps its skyline; streets are never put away |
 | `facade_m`..`cluster_m` (500 to 2000 m) | exterior | the building-kit meshes as built |
 | `near_m`..`facade_m` (100 to 500 m) | facade | the same meshes; at this range the kit's glass shows the rooms behind it (interior mapping: walls, floor, ceiling, furniture, curtains, varied per window, some lamps on after dark) |
 | within `near_m` (100 m) of a door | near | the building's furnished interior (floors, walls with doors and windows, stairs, railings, furniture, lights) is spawned inside its shell, nearest buildings first, at most `max_interiors` (3) at once |
-| within `enter_m` (6 m) of the door, or inside | inside | the shell is hidden and stops colliding, so the player walks into the furnished rooms |
+| within `enter_m` (6 m) of the door, or inside | inside | the shell stops colliding, and is hidden from the doorway on, so the player walks into the furnished rooms. The front steps, porch or terrace are solid pieces of their own |
 
     city_lod {}                                   # settings and what is loaded now
     city_lod {near_m: 60, max_interiors: 2}       # fewer interiors
     city_lod {cluster_m: 1200}                    # proxies sooner
     city_lod {enabled: false}                     # everything as built, no interiors
+
+The rooms are cut to the footprint the plot allows: what is optional goes first, then bedrooms, then every room but the
+needed ones; a shallow cottage has its rooms side by side and a narrow house one behind the other. A building whose rooms
+still do not fit stays shut.
 
 Interiors come from the same floor plans `plan_building` makes (to the era's codes) and are taken away when the
 player walks off (with 20% slack so the edge does not flicker). Parks, pitches, rail yards, construction sites,

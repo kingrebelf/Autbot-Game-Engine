@@ -175,8 +175,10 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
                             let start = r.points[end - 1][1];
                             start + f * (r.points[end][1] - start)
                         };
-                        if separated(roads[k], s) || separated(roads[o], os)
-                            || (y(roads[k], i, t) - y(roads[o], j, u)).abs() > 3.5
+                        // a road that ends on another meets it, however far apart the two were first drawn
+                        let ends = |s: f32, all: &[f32]| s < 1.0 || s > all[all.len() - 1] - 1.0;
+                        let apart = (y(roads[k], i, t) - y(roads[o], j, u)).abs() > 3.5 && !ends(s, &l.s) && !ends(os, &other.s);
+                        if separated(roads[k], s) || separated(roads[o], os) || apart
                         {
                             continue;
                         }
