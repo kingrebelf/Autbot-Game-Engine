@@ -478,7 +478,7 @@ fn rot_y(a: f64) -> DQuat {
 }
 
 /// A point on a body with a local tangent frame (X east, Y up, Z south).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Site {
     #[allow(dead_code)]
     pub body: usize,

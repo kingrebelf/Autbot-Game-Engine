@@ -1,5 +1,10 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
+/// Every frame asks for megabytes and gives them back; the system's allocators hand such blocks to and from the kernel
+/// each time, and have the threads wait for each other.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod raytrace;
 mod sky_clouds;
 mod skyatmo;
@@ -199,6 +204,8 @@ OPTIONS
                            runs by itself because game.json sits beside the executable
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
   bench:  --frames <n> --path cruise|fastfly|walk|dig --speed <m/s> --out <file.png> --dump <n>
+          --views <x,z,height,yaw,pitch;...> (measure each place in turn: the camera goes ahead at
+           --speed, 1.5 m/s if not given; @key=value after a view changes a setting for it)
           --at <lat,lon> (start the path there instead of at the spawn: a fixed view to compare
            builds with; the reference for scenes/showcase.json is --at 4.2,-35)
           (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
@@ -243,6 +250,8 @@ pub struct Opts {
     pub exe: Option<String>,
     pub target: Option<String>,
     pub cam: Option<[f32; 5]>,
+    /// bench: several places to measure in one run, each with settings of its own (key, value)
+    pub views: Vec<([f32; 5], Vec<(String, String)>)>,
     /// bench: start the path at this latitude and longitude (degrees) instead of the spawn,
     /// so runs of scenes whose spawn moved still compare like for like
     pub at: Option<[f64; 2]>,
@@ -257,13 +266,13 @@ pub struct Opts {
     pub sets: Vec<(String, String)>,
     /// Flags to hand to an engine started by `mcp`.
     pub passthrough: Vec<String>,
-    /// Bench path: cruise, fastfly, walk, dig or descend.
+    /// Bench path: cruise, fastfly, walk, dig or descend (or `ahead`, for `views`).
     pub path: String,
     pub speed: Option<f32>,
 }
 
 pub const COMMANDS: &[&str] = &["play", "studio", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--dir", "--exit-with-parent", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--views", "--at", "--markdown", "--path", "--speed", "--dir", "--exit-with-parent", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -278,6 +287,15 @@ pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
 fn value(args: &[String], i: &mut usize, name: &str) -> Result<String, String> {
     *i += 1;
     args.get(*i).cloned().ok_or(format!("{name} needs a value"))
+}
+
+/// A camera on the command line: x,z,height above the ground,yaw,pitch.
+fn five(raw: &str, name: &str) -> Result<[f32; 5], String> {
+    let v: Vec<f32> = raw.split(',').filter_map(|s| s.trim().parse::<f32>().ok().filter(|x| x.is_finite())).collect();
+    match v[..] {
+        [x, z, h, yaw, pitch] if raw.split(',').count() == 5 => Ok([x, z, h, yaw, pitch]),
+        _ => Err(format!("{name} expects five numbers: x,z,height_above_ground,yaw,pitch (got '{raw}')")),
+    }
 }
 
 pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
@@ -311,6 +329,7 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         frames: 600,
         dump: 0,
         sets: vec![],
+        views: vec![],
         passthrough: vec![],
         path: "cruise".into(),
         speed: None,
@@ -409,12 +428,16 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
                 o.sets.push((k.trim().to_string(), v.trim().to_string()));
             }
             "--cam" => {
-                let raw = value(args, &mut i, a)?;
-                let v: Vec<f32> = raw.split(',').filter_map(|s| s.trim().parse::<f32>().ok().filter(|x| x.is_finite())).collect();
-                if v.len() != 5 || raw.split(',').count() != 5 {
-                    return Err(format!("--cam expects five numbers: x,z,height_above_ground,yaw,pitch (got '{raw}')"));
+                o.cam = Some(five(&value(args, &mut i, a)?, a)?);
+                forward = false;
+            }
+            "--views" => {
+                for one in value(args, &mut i, a)?.split(';').filter(|s| !s.trim().is_empty()) {
+                    let mut parts = one.split('@');
+                    let cam = five(parts.next().unwrap_or(""), a)?;
+                    let sets = parts.map(|kv| kv.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).ok_or(format!("--views: a view's settings are written @key=value (got '@{kv}')"))).collect::<Result<_, _>>()?;
+                    o.views.push((cam, sets));
                 }
-                o.cam = Some([v[0], v[1], v[2], v[3], v[4]]);
                 forward = false;
             }
             "--at" => {
@@ -736,6 +759,29 @@ fn run_shot(o: Opts) -> Result<(), String> {
 
 fn run_bench(o: Opts) -> Result<(), String> {
     let mut e = offscreen_engine(&o)?;
+    if o.views.is_empty() {
+        return bench_path(&mut e, &o);
+    }
+    let before = e.settings.clone();
+    for (i, (cam, sets)) in o.views.iter().enumerate() {
+        let mut one = o.clone();
+        (one.cam, one.path) = (Some(*cam), "ahead".into());
+        if o.out != "shot.png" {
+            one.out = format!("{}_{i}.png", o.out.trim_end_matches(".png"));
+        }
+        let old = std::mem::replace(&mut e.settings, before.clone());
+        for (k, v) in sets {
+            e.settings.set_checked(k, serde_json::Value::String(v.clone())).map_err(|er| format!("--views {k}={v}: {er}"))?;
+        }
+        e.apply_settings_change(&old);
+        println!("view {i}: {cam:?} {}", sets.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "));
+        e.place_camera(cam[0], cam[1], cam[2], cam[3], cam[4].clamp(-89.0, 89.0));
+        bench_path(&mut e, &one)?;
+    }
+    Ok(())
+}
+
+fn bench_path(e: &mut Engine, o: &Opts) -> Result<(), String> {
     let (w, h) = o.size.unwrap_or((1600, 900));
     let tex = e.renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench"),
@@ -758,12 +804,14 @@ fn run_bench(o: Opts) -> Result<(), String> {
     // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
     // "walk" = eye height at walking pace, turning the head: the number that sees near detail.
     // "dig" = the walk with a small crater made ahead of the player every second and a half.
+    // "ahead" = straight on from --cam at walking pace, height, yaw and pitch held (the --views).
     // "descend" = a slow fly-down from 3 km to 60 m over the canopy, looking down ahead (for LOD bands).
     let fast = o.path == "fastfly";
     let descend = o.path == "descend";
     let dig = o.path == "dig";
     let walk = o.path == "walk" || dig;
-    let speed = o.speed.unwrap_or(if fast { 400.0 } else if walk { 1.5 } else { 25.0 });
+    let ahead = o.path == "ahead";
+    let speed = o.speed.unwrap_or(if fast { 400.0 } else if walk || ahead { 1.5 } else { 25.0 });
     let height = if fast { 150.0 } else if walk { 1.7 } else { 35.0 };
     // warm up pipelines and the timer read-back ring, then start clean
     for _ in 0..8 {
@@ -779,8 +827,8 @@ fn run_bench(o: Opts) -> Result<(), String> {
     let mut notes: Vec<String> = vec![];
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
-        let x = start.x as f32 + t * speed;
-        let z = start.z as f32 + (t * 0.2).sin() * if walk { 12.0 } else { 200.0 };
+        let mut x = start.x as f32 + t * speed;
+        let mut z = start.z as f32 + (t * 0.2).sin() * if walk { 12.0 } else { 200.0 };
         let mut yaw = (if walk { 1.2 + (t * 0.35).sin() * 1.8 } else { 1.2 + (t * 0.1).sin() * 0.6f32 }).to_degrees();
         let mut pitch = (if walk { 0.0 } else { -0.12f32 }).to_degrees();
         let mut height = height;
@@ -788,6 +836,11 @@ fn run_bench(o: Opts) -> Result<(), String> {
         // of frames in motion that look at one thing, such as the ground ahead
         if let (true, Some(c)) = (walk, o.cam) {
             (height, yaw, pitch) = (c[2], c[3], c[4]);
+        }
+        if let (true, Some(c)) = (ahead, o.cam) {
+            (height, yaw, pitch) = (c[2], c[3], c[4]);
+            let (sin, cos) = yaw.to_radians().sin_cos();
+            (x, z) = (c[0] + t * speed * sin, c[1] - t * speed * cos);
         }
         if descend {
             let u = i as f32 / o.frames.max(2) as f32;
@@ -881,6 +934,17 @@ fn run_bench(o: Opts) -> Result<(), String> {
         st.tree_lod_instances,
         &st.veg_instances[1..],
         st.veg_triangles[1..].iter().map(|t| t / 1000).collect::<Vec<_>>()
+    );
+    let en = &e.renderer.stats.entities;
+    println!(
+        "  entities (last frame): {} selected, {} drawn in {} draws ({:.2} M tris); cascades {:?} instances, {} draws, {:?} k tris",
+        en.select.selected,
+        en.drawn,
+        en.draws,
+        en.triangles as f32 / 1e6,
+        en.drawn_shadow,
+        en.draws_shadow,
+        en.triangles_shadow.map(|t| t / 1000)
     );
     if e.renderer.stats.rt_available {
         println!("  ray tracing (last frame): {:?}; plants laid {:?} times, main TLAS built {:?} times (since start)", e.renderer.stats.rt, e.renderer.rt_counts().map(|c| c.0), e.renderer.rt_counts().map(|c| c.1));
@@ -2132,6 +2196,9 @@ mod tests {
         assert_eq!(o.sets, vec![("fov".to_string(), "90".to_string()), ("vsync".to_string(), "true".to_string())]);
         assert_eq!(o.time, Some(2.0), "wraps into 0-24");
         let o = parse_opts(&args("shot --out x.png --cam 1,2,3,-40,5 --hud")).unwrap();
+        let v = parse_opts(&["bench", "--views", "1,2,3,4,5; 6,7,8,9,0@tree_distance=500@fov=90"].map(String::from)).unwrap().views;
+        assert_eq!((v.len(), v[0].0, v[1].0, v[1].1.len(), v[1].1[1].1.as_str()), (2, [1.0, 2.0, 3.0, 4.0, 5.0], [6.0, 7.0, 8.0, 9.0, 0.0], 2, "90"));
+        assert!(parse_opts(&["bench", "--views", "1,2,3"].map(String::from)).is_err());
         assert_eq!((o.command.as_str(), o.out.as_str(), o.cam, o.hud), ("shot", "x.png", Some([1.0, 2.0, 3.0, -40.0, 5.0]), true));
         let o = parse_opts(&args("call get_state --port 9")).unwrap();
         assert_eq!((o.command.as_str(), o.positional.clone(), o.port), ("call", vec!["get_state".to_string()], 9));

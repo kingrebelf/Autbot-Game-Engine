@@ -148,6 +148,9 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     // (the vertex shader leaves out the tufts that are too far this frame; here with room to spare, for the camera
     // comes nearer before the cell is worked out again)
     if (dist > reach || (mul == 1 && !tuft_kept(ci, tuft_keep(dist) + 0.3)) || (mul > 1 && dist < G.misc.y * 0.45 - 8.0)) { return out; }
+    // (nothing grows on built or paved ground: known from the terrain edits alone, before the heights, the dear part)
+    let grows = vegetation_mask(0u, wp);
+    if (grows <= 0.0) { return out; }
     // (the four heights for the slope, 0.6 m away, use this spot's shape multipliers: finding them is the dear part)
     let hq = terrain_height_hq(0u, wp, sp.dir);
     let h = hq.h;
@@ -172,7 +175,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     let dens_forest = forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x);
     // under trees grass keeps to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
-    var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * vegetation_mask(0u, wp);
+    var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
     let tl = PL.bodies[0].biome0.zw;
     // (g_wl: the sea, or the river that runs here)
     amount *= smoothstep(g_wl + 1.0, g_wl + 2.5, h) * (1.0 - smoothstep(tl.x + 50.0, tl.y, climate_height(0u, h, sp.dir)));
