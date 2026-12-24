@@ -16,6 +16,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   then for a smaller one; `placed.why` says so.
 - Terminals are glazed and roofed over all their rooms: the lamps of the rooms at the back hung in the open air.
 - An airport's two ways out are joined inside the fence, so cars and lorries reach all of it from either.
+- A town's airfield is always on the road network: its building stands between runway and town with its front to the
+  town, and the road goes round it and the runway. The road used to run through the building, which was then left out.
+- A street that crosses a stream the first survey missed gets its bridge. It used to be left out whole, and the streets
+  beyond it were cut off from the town.
 - The numbers painted on a port's yard read from the land side.
 
 ### The engine's own cars take crash damage

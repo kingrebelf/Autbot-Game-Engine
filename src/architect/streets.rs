@@ -682,7 +682,7 @@ impl Gen<'_> {
     }
 
     /// Streets that broken ground cut off from the centre are no part of the place.
-    fn one_network(&mut self, centre: Vec2) {
+    pub(super) fn one_network(&mut self, centre: Vec2) {
         let lines: Vec<Vec<Vec2>> = self.plan.roads.iter().map(|r| r.xz()).collect();
         let Some(first) = (0..lines.len()).min_by(|a, b| geom::dist_point_poly(centre, &lines[*a]).0.total_cmp(&geom::dist_point_poly(centre, &lines[*b]).0)) else { return };
         let meet = |a: &[Vec2], b: &[Vec2]| {
