@@ -335,7 +335,7 @@ pub struct TlasPackage<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct TlasBuild {
     pub tlas: Arc<Tlas>,
-    pub dependencies: Vec<Arc<Blas>>,
+    pub dependencies: Arc<Vec<Arc<Blas>>>,
 }
 
 #[derive(Debug, Clone, Default)]

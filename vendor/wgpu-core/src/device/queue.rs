@@ -330,6 +330,9 @@ pub type SubmittedWorkDoneClosure = Box<dyn FnOnce() + 'static>;
 pub enum TempResource {
     StagingBuffer(FlushedStagingBuffer),
     ScratchBuffer(ScratchBuffer),
+    /// autbot: the BLASes a TLAS was built from, kept until the GPU is done with the build
+    #[allow(dead_code)]
+    BlasList(Arc<Vec<Arc<Blas>>>),
     DestroyedBuffer(DestroyedBuffer),
     DestroyedTexture(DestroyedTexture),
     DestroyedQuerySet(DestroyedQuerySet),

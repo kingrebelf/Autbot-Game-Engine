@@ -159,6 +159,18 @@ struct PlantAs {
     built: bool,
 }
 
+/// An entity's mesh (first index, base vertex, index count) and that mesh's mean colour, or None where nothing of the
+/// mesh is solid.
+type KnownEnt = ((u32, i32, u32), Option<[f32; 4]>);
+
+/// The entry of mesh `k` in last frame's list, looked for from `at` on (a few places: some entities left the list),
+/// which then goes past it.
+fn find_along(known: &[KnownEnt], at: &mut usize, k: (u32, i32, u32)) -> Option<KnownEnt> {
+    let j = (*at..known.len().min(*at + 8)).find(|&j| known[j].0 == k)?;
+    *at = j + 1;
+    Some(known[j])
+}
+
 struct EntAs {
     blas: wgpu::Blas,
     size: wgpu::BlasTriangleGeometrySizeDescriptor,
@@ -268,6 +280,8 @@ pub struct Rt {
     main_list: MainList,
     /// main TLAS instance list scratch (kept for its allocation)
     main_scratch: Vec<MainInst>,
+    /// last frame's entities, in their order
+    known_ents: Vec<KnownEnt>,
     /// one past the last plant in tlas_plants (1: none, only the dummy)
     plants_end: usize,
     n_total: usize,
@@ -691,6 +705,7 @@ impl Rt {
             laid_key: (u64::MAX, 0),
             main_list: MainList::default(),
             main_scratch: vec![],
+            known_ents: vec![],
             plants_end: 1,
             n_total: 0,
             rebases: 0,
@@ -773,6 +788,7 @@ impl Rt {
     /// The entity buffers were rebuilt (meshes added or removed): every entity BLAS is made again.
     pub fn entity_buffers_changed(&mut self) {
         self.ents.clear();
+        self.known_ents.clear();
         self.ent_dirty.clear();
     }
 
@@ -882,54 +898,67 @@ impl Rt {
         let mut dyn_verts = 0u32;
         // (see-through glass is left out: light goes through it, and a puddle's reflection sees past it)
         let mut mats: Option<Vec<crate::pbr::GpuMaterial>> = None;
-        // (a city is thousands of entities of far fewer meshes, and they come sorted by mesh: each mesh is looked at once)
+        // (a city is thousands of entities, nearly each of a mesh of its own, and from frame to frame they are the same
+        // but for a few, in the same order: what was found for them last frame is taken along the two lists)
         let mut looked: FxHashSet<(u32, i32, u32)> = Default::default();
-        let mut last = None;
+        let known = std::mem::take(&mut self.known_ents);
+        let mut now_known: Vec<KnownEnt> = Vec::with_capacity(ents.len());
+        let mut at = 0;
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
-            if last.replace(k) == Some(k) || !looked.insert(k) {
+            if let Some(old) = find_along(&known, &mut at, k)
+                && (old.1.is_none() || self.ent_dirty.is_empty() || !self.ent_dirty.contains(&(k.0, k.1)))
+            {
+                now_known.push(old);
                 continue;
             }
-            if !self.ents.contains_key(&k) {
-                // (leaf cards and impostors of entity meshes are left out: they would cast solid shadows)
-                let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
-                let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
-                let base = e.base_vertex.max(0) as usize;
-                let mats = mats.get_or_insert_with(|| crate::pbr::lib().materials().to_vec());
-                let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3) && !crate::renderer::clear_glass_vertex(v.flags, mats)))).flatten().copied().collect();
-                if idx.is_empty() {
-                    continue;
+            'mesh: {
+                if !looked.insert(k) {
+                    break 'mesh;
                 }
-                let vmax = idx.iter().copied().max().unwrap_or(0) + 1;
-                let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
-                let blas = new_blas(device, "rt entity", vec![size.clone()]);
-                let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
-                let mean = mesh_mean_color(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
-                fresh.insert(MainBlas::Entity(k));
-                self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, mean });
-            }
-            let dirty = self.ent_dirty.contains(&(e.first_index, e.base_vertex));
-            if let Some(a) = self.ents.get_mut(&k) {
-                if !a.built {
-                    builds.push(Which::Entity(k));
-                    self.ent_dirty.remove(&(e.first_index, e.base_vertex));
-                } else if dirty {
-                    // moved vertices (a new skinned pose): rebuild within the frame's budget, the rest next frame
-                    if dyn_verts > 0 && dyn_verts + a.size.vertex_count > DYNAMIC_BLAS_VERTICES {
-                        st.dynamic_deferred += 1;
-                        continue;
+                if !self.ents.contains_key(&k) {
+                    // (leaf cards and impostors of entity meshes are left out: they would cast solid shadows)
+                    let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
+                    let src = &bufs.ent_indices[(e.first_index as usize).min(end)..end];
+                    let base = e.base_vertex.max(0) as usize;
+                    let mats = mats.get_or_insert_with(|| crate::pbr::lib().materials().to_vec());
+                    let idx: Vec<u32> = src.chunks_exact(3).filter(|t| t.iter().all(|&i| bufs.ent_vertices.get(base + i as usize).is_some_and(|v| !matches!(v.flags & 0xff, 1..=3) && !crate::renderer::clear_glass_vertex(v.flags, mats)))).flatten().copied().collect();
+                    if idx.is_empty() {
+                        break 'mesh;
                     }
-                    dyn_verts += a.size.vertex_count;
-                    if !a.dynamic {
-                        a.dynamic = true;
-                        fresh.insert(MainBlas::Entity(k));
-                        a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD);
+                    let vmax = idx.iter().copied().max().unwrap_or(0) + 1;
+                    let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
+                    let blas = new_blas(device, "rt entity", vec![size.clone()]);
+                    let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
+                    let mean = mesh_mean_color(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
+                    fresh.insert(MainBlas::Entity(k));
+                    self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, mean });
+                }
+                let dirty = self.ent_dirty.contains(&(e.first_index, e.base_vertex));
+                if let Some(a) = self.ents.get_mut(&k) {
+                    if !a.built {
+                        builds.push(Which::Entity(k));
+                        self.ent_dirty.remove(&(e.first_index, e.base_vertex));
+                    } else if dirty {
+                        // moved vertices (a new skinned pose): rebuild within the frame's budget, the rest next frame
+                        if dyn_verts > 0 && dyn_verts + a.size.vertex_count > DYNAMIC_BLAS_VERTICES {
+                            st.dynamic_deferred += 1;
+                            break 'mesh;
+                        }
+                        dyn_verts += a.size.vertex_count;
+                        if !a.dynamic {
+                            a.dynamic = true;
+                            fresh.insert(MainBlas::Entity(k));
+                            a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD);
+                        }
+                        builds.push(Which::Entity(k));
+                        st.dynamic_builds += 1;
+                        self.ent_dirty.remove(&(e.first_index, e.base_vertex));
                     }
-                    builds.push(Which::Entity(k));
-                    st.dynamic_builds += 1;
-                    self.ent_dirty.remove(&(e.first_index, e.base_vertex));
                 }
             }
+            // (its BLAS stands after this frame's builds, or it stays dirty; None: nothing of it is solid)
+            now_known.push((k, self.ents.get(&k).map(|a| a.mean)));
         }
         // (dirty meshes not drawn this frame stay dirty: they are rebuilt when they are drawn again)
         st.blas_builds = builds.len() as u32;
@@ -957,17 +986,13 @@ impl Rt {
                 st.terrain += 1;
             }
         }
-        let (mut last, mut mean) = (None, None);
-        for e in ents {
-            let k = (e.first_index, e.base_vertex, e.index_count);
-            if last.replace(k) != Some(k) {
-                mean = self.ents.get(&k).map(|a| a.mean);
-            }
+        for (e, &(k, mean)) in ents.iter().zip(&now_known) {
             if let Some(mean) = mean {
                 list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(mean, e.color), mask: MASK_ENTITY });
                 st.entities += 1;
             }
         }
+        self.known_ents = now_known;
         list.truncate(self.max_main);
         if let Some(c) = tlas_cap(list.len(), self.tlas.get().len(), MIN_MAIN, self.max_main) {
             self.tlas = make_tlas(device, "rt tlas", c);
@@ -1147,6 +1172,18 @@ mod tests {
         assert_eq!(tlas_cap(3000, c, 1024, 65536), None);
         // a device that allows fewer than the least
         assert_eq!(tlas_cap(600, 512, 4096, 512), None);
+    }
+
+    #[test]
+    fn last_frames_list_is_followed_past_changes() {
+        use super::*;
+        let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some([i as f32; 4]))).collect();
+        let mut at = 0;
+        // one new at the front, two that left (3 and 4), one new in between
+        let found: Vec<Option<f32>> = [99, 0, 1, 2, 5, 98, 6, 9].iter().map(|&i| find_along(&known, &mut at, (i, 0, 3)).map(|f| f.1.unwrap()[0])).collect();
+        assert_eq!(found, [None, Some(0.0), Some(1.0), Some(2.0), Some(5.0), None, Some(6.0), Some(9.0)]);
+        // the same mesh with another number of indices is another one
+        assert!(find_along(&known, &mut 0, (0, 0, 6)).is_none());
     }
 
     /// How long the list of a big city takes when nothing moves: `cargo test --release main_list_speed -- --ignored --nocapture`

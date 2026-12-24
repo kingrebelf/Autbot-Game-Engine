@@ -7,6 +7,10 @@ use core::{
     ops::Range,
     ptr::NonNull,
 };
+#[cfg(supports_64bit_atomics)]
+pub(crate) use core::sync::atomic::AtomicU64;
+#[cfg(not(supports_64bit_atomics))]
+pub(crate) use portable_atomic::AtomicU64;
 use smallvec::SmallVec;
 use thiserror::Error;
 use wgt::{
@@ -2690,7 +2694,10 @@ pub struct Tlas {
     pub(crate) flags: wgt::AccelerationStructureFlags,
     pub(crate) update_mode: wgt::AccelerationStructureUpdateMode,
     pub(crate) built_index: RwLock<Option<NonZeroU64>>,
-    pub(crate) dependencies: RwLock<Vec<Arc<Blas>>>,
+    pub(crate) dependencies: RwLock<Arc<Vec<Arc<Blas>>>>,
+    /// autbot: `next_acceleration_structure_build_command_index` when the dependencies were last checked. Nothing was
+    /// built since if it is still the same.
+    pub(crate) checked_index: AtomicU64,
     pub(crate) instance_buffer: ManuallyDrop<Box<dyn hal::DynBuffer>>,
     /// The `label` from the descriptor used to create the resource.
     pub(crate) label: String,

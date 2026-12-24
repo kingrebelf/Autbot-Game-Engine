@@ -1,8 +1,9 @@
 use alloc::{sync::Arc, vec::Vec};
 use core::{
     cmp::max,
+    sync::atomic::Ordering,
     num::NonZeroU64,
-    ops::{Deref, Range},
+    ops::Range,
 };
 
 use wgt::{math::align_to, BufferUsages, BufferUses, Features};
@@ -89,7 +90,7 @@ impl Global {
                     let tlas = hub.tlas_s.get(*tlas).get()?;
                     build_command.tlas_s_built.push(TlasBuild {
                         tlas,
-                        dependencies: Vec::new(),
+                        dependencies: Arc::default(),
                     });
                 }
 
@@ -162,24 +163,23 @@ impl Global {
 
             let tlas = tlas_iter
                 .map(|tlas_package| {
-                    let instances = tlas_package
-                        .instances
-                        .map(|instance| {
-                            instance
-                                .as_ref()
-                                .map(|instance| {
-                                    Ok(ArcTlasInstance {
-                                        blas: self.resolve_blas_id(instance.blas_id)?,
-                                        transform: *instance.transform,
-                                        custom_data: instance.custom_data,
-                                        mask: instance.mask,
-                                    })
-                                })
-                                .transpose()
-                        })
-                        .collect::<Result<_, BuildAccelerationStructureError>>()?;
+                    let tlas = self.resolve_tlas_id(tlas_package.tlas_id)?;
+                    // autbot: the registry is locked once for the whole list, not once per instance
+                    let blas_registry = self.hub.blas_s.read();
+                    let mut instances = Vec::with_capacity(tlas_package.instances.size_hint().0);
+                    for instance in tlas_package.instances {
+                        instances.push(match instance {
+                            Some(instance) => Some(ArcTlasInstance {
+                                blas: blas_registry.get(instance.blas_id).get()?,
+                                transform: *instance.transform,
+                                custom_data: instance.custom_data,
+                                mask: instance.mask,
+                            }),
+                            None => None,
+                        });
+                    }
                     Ok(ArcTlasPackage {
-                        tlas: self.resolve_tlas_id(tlas_package.tlas_id)?,
+                        tlas,
                         instances,
                         lowest_unmodified: tlas_package.lowest_unmodified,
                     })
@@ -194,7 +194,7 @@ impl Global {
 pub(crate) fn build_acceleration_structures(
     state: &mut EncodingState,
     blas: Vec<OwnedBlasBuildEntry<ArcReferences>>,
-    tlas: Vec<OwnedTlasPackage<ArcReferences>>,
+    mut tlas: Vec<OwnedTlasPackage<ArcReferences>>,
 ) -> Result<(), BuildAccelerationStructureError> {
     state
         .device
@@ -217,8 +217,9 @@ pub(crate) fn build_acceleration_structures(
     let mut tlas_storage = Vec::<TlasStore>::with_capacity(tlas.len());
     let mut instance_buffer_staging_source = Vec::<u8>::new();
 
-    for package in tlas.iter() {
-        let tlas = &package.tlas;
+    for package in tlas.iter_mut() {
+        let instances = core::mem::take(&mut package.instances);
+        let tlas = &(*package).tlas;
         state.tracker.tlas_s.insert_single(tlas.clone());
 
         let scratch_buffer_offset = scratch_buffer_tlas_size;
@@ -229,34 +230,42 @@ pub(crate) fn build_acceleration_structures(
 
         let first_byte_index = instance_buffer_staging_source.len();
 
-        let mut dependencies = Vec::new();
-        // autbot: each BLAS once, however many instances use it. The list is walked at every submit, once for each
-        // time a bind group with this TLAS was bound.
-        let mut seen = crate::FastHashSet::default();
+        // autbot: the BLASes are moved into one list that the TLAS, the submission in flight (it keeps them alive as
+        // the tracker did) and the submit check share, and the instances are laid out without a `Vec` each.
+        let mut dependencies = Vec::with_capacity(instances.len());
+        let plain_layout = matches!(
+            state.device.backend(),
+            wgt::Backend::Vulkan | wgt::Backend::Dx12
+        );
+        instance_buffer_staging_source.reserve(instances.len() * 64);
 
         let mut instance_count = 0;
-        for instance in package.instances.iter().flatten() {
+        for instance in instances.into_iter().flatten() {
             if instance.custom_data >= (1u32 << 24u32) {
                 return Err(BuildAccelerationStructureError::TlasInvalidCustomIndex(
                     tlas.error_ident(),
                 ));
             }
-            let blas = &instance.blas;
-            let is_new = !dependencies.last().is_some_and(|b| Arc::ptr_eq(b, blas))
-                && seen.insert(Arc::as_ptr(blas));
-            if is_new {
-                state.tracker.blas_s.insert_single(blas.clone());
-            }
+            let blas = instance.blas;
 
-            instance_buffer_staging_source.extend(state.device.raw().tlas_instance_to_bytes(
-                hal::TlasInstance {
-                    transform: instance.transform,
-                    custom_data: instance.custom_data,
-                    mask: instance.mask,
-                    blas_address: blas.handle,
-                    pipeline_intersection_data_offset: 0,
-                },
-            ));
+            if plain_layout {
+                instance_buffer_staging_source.extend_from_slice(&instance_bytes(
+                    &instance.transform,
+                    instance.custom_data,
+                    instance.mask,
+                    blas.handle,
+                ));
+            } else {
+                instance_buffer_staging_source.extend(state.device.raw().tlas_instance_to_bytes(
+                    hal::TlasInstance {
+                        transform: instance.transform,
+                        custom_data: instance.custom_data,
+                        mask: instance.mask,
+                        blas_address: blas.handle,
+                        pipeline_intersection_data_offset: 0,
+                    },
+                ));
+            }
 
             if tlas
                 .flags
@@ -275,10 +284,12 @@ pub(crate) fn build_acceleration_structures(
 
             instance_count += 1;
 
-            if is_new {
-                dependencies.push(blas.clone());
-            }
+            dependencies.push(blas);
         }
+        let dependencies = Arc::new(dependencies);
+        state
+            .temp_resources
+            .push(TempResource::BlasList(dependencies.clone()));
 
         build_command.tlas_s_built.push(TlasBuild {
             tlas: tlas.clone(),
@@ -505,7 +516,7 @@ impl CommandBufferMutable {
                     }
 
                     for tlas_build in build.tlas_s_built.iter() {
-                        for blas in &tlas_build.dependencies {
+                        for blas in tlas_build.dependencies.iter() {
                             if blas.built_index.read().is_none() {
                                 return Err(ValidateAsActionsError::UsedUnbuiltBlas(
                                     blas.error_ident(),
@@ -518,17 +529,27 @@ impl CommandBufferMutable {
                             .tlas
                             .dependencies
                             .write()
-                            .clone_from(&tlas_build.dependencies)
+                            .clone_from(&tlas_build.dependencies);
+                        // autbot: all its BLASes are built, none later than it
+                        tlas_build.tlas.checked_index.store(
+                            command_index_guard.next_acceleration_structure_build_command_index,
+                            Ordering::Relaxed,
+                        );
                     }
                 }
                 AsAction::UseTlas(tlas) => {
+                    // autbot: checked before, and nothing was built since: the answer is the same
+                    let now = command_index_guard.next_acceleration_structure_build_command_index;
+                    if tlas.checked_index.load(Ordering::Relaxed) == now {
+                        continue;
+                    }
                     let tlas_build_index = tlas.built_index.read();
                     let dependencies = tlas.dependencies.read();
 
                     if (*tlas_build_index).is_none() {
                         return Err(ValidateAsActionsError::UsedUnbuiltTlas(tlas.error_ident()));
                     }
-                    for blas in dependencies.deref() {
+                    for blas in dependencies.iter() {
                         let blas_build_index = *blas.built_index.read();
                         if blas_build_index.is_none() {
                             return Err(ValidateAsActionsError::UsedUnbuiltBlas(
@@ -544,6 +565,7 @@ impl CommandBufferMutable {
                         }
                         blas.try_raw(snatch_guard)?;
                     }
+                    tlas.checked_index.store(now, Ordering::Relaxed);
                 }
             }
         }
@@ -552,6 +574,10 @@ impl CommandBufferMutable {
 
     pub(crate) fn set_acceleration_structure_dependencies(&self, snatch_guard: &SnatchGuard) {
         profiling::scope!("CommandEncoder::[submission]::set_acceleration_structure_dependencies");
+        // autbot: only Metal wants the list, the other backends drop it
+        if self.encoder.device.backend() != wgt::Backend::Metal {
+            return;
+        }
         let tlas_dependencies_locks: Vec<_> = self
             .as_actions
             .iter()
@@ -569,7 +595,7 @@ impl CommandBufferMutable {
             match action {
                 AsAction::Build(build) => {
                     for tlas_build in build.tlas_s_built.iter() {
-                        for dependency in &tlas_build.dependencies {
+                        for dependency in tlas_build.dependencies.iter() {
                             if let Some(dependency) = dependency.raw(snatch_guard) {
                                 dependencies.push(dependency);
                             }
@@ -594,6 +620,20 @@ impl CommandBufferMutable {
             }
         }
     }
+}
+
+/// One TLAS instance as Vulkan (`VkAccelerationStructureInstanceKHR`) and DirectX 12
+/// (`D3D12_RAYTRACING_INSTANCE_DESC`) lay it out; the same as wgpu-hal's `tlas_instance_to_bytes`.
+fn instance_bytes(transform: &[f32; 12], custom_data: u32, mask: u8, blas: u64) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (o, v) in out.chunks_exact_mut(4).zip(transform) {
+        o.copy_from_slice(&v.to_ne_bytes());
+    }
+    let data = (custom_data & 0xff_ffff) | u32::from(mask) << 24;
+    out[48..52].copy_from_slice(&data.to_ne_bytes());
+    // (52..56: no hit group offset, no flags)
+    out[56..].copy_from_slice(&blas.to_ne_bytes());
+    out
 }
 
 ///iterates over the blas iterator, and it's geometry, pushing the buffers into a storage vector (and also some validation).

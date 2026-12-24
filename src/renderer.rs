@@ -1386,7 +1386,7 @@ impl Renderer {
         // wgpu walks every instance of a TLAS at submit once for each time a bind group holding it was bound
         // (wgpu-core 30 `validate_acceleration_structure_actions`); binding the TLASes only where rays are shot
         // took `render submit` from about 6 ms to under 1 on a 4090 (see docs/RENDERING.md). The engine's copy of
-        // wgpu-core (vendor/wgpu-core) walks each BLAS once instead of each instance.
+        // wgpu-core (vendor/wgpu-core) walks them only after something was built.
         let globals_lite_entries: Vec<wgpu::BindGroupLayoutEntry> = globals_entries.iter().filter(|e| !GLOBALS_TLAS_BINDINGS.contains(&e.binding)).cloned().collect();
         let bgl_globals_lite = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("globals (no TLAS)"), entries: &globals_lite_entries });
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
