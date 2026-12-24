@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Traffic in old towns keeps moving
+- Small towns with slow narrow streets no longer jam by themselves. In a survey of 48 towns at full density 29 jammed
+  within 15 minutes, many of them completely; now 20 of 6,544 cars wait too long somewhere and the rest flows.
+- Drivers treat junctions a few metres apart as one, take another way when the road they want stays full, do not
+  overtake into a queue, and no longer wait for each other side by side. Slow streets get the cars they can carry
+  (at most 22 a kilometre of lane at density 1), and fewer cars drive into a town that is jammed.
+
 ### Rocks that stop cars, blasts that do not stutter
 - Rocks, stumps, fallen trunks and logs of the forest are solid in the shape they are drawn: cars hit and climb them,
   loose things and rubble come to rest on them, falling trees land on them and the player stands on them. Cars used to

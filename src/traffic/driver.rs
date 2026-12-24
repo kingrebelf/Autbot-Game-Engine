@@ -381,7 +381,9 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
     if c.overtake.is_none() && c.yield_to.is_none() && c.lat_target == 0.0 && c.lat.abs() > 0.6 {
         let beside = |o: &&Occ| {
             let oc = &sim.cars[o.idx];
-            o.idx != i && !o.reverse && o.lat.abs() < c.lat.abs() && (o.s - c.s).abs() < (c.len + oc.len) * 0.5 + 0.6
+            // (one that stands behind this car waits for it to go: two that wait for each other wait for good)
+            let waits = oc.v < 0.3 && o.s < c.s;
+            o.idx != i && !o.reverse && !waits && o.lat.abs() < c.lat.abs() && (o.s - c.s).abs() < (c.len + oc.len) * 0.5 + 0.6
         };
         if let Some(o) = sim.occ.get(&c.seg).and_then(|l| l.iter().find(beside)) {
             note(((sim.cars[o.idx].v - 2.5).max(0.0) - v).clamp(-4.0, 0.0), "falling in behind the car alongside", &mut a, &mut d);

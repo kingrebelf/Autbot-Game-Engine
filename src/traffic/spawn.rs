@@ -68,6 +68,7 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         stopped_at: None,
         wait: 0.0,
         stuck: 0.0,
+        detour_at: 0.0,
         yield_to: None,
         overtake: None,
         lc_cooldown: 2.0,
@@ -192,14 +193,20 @@ pub fn new_trip(sim: &mut TrafficSim, net: &mut RoadNetwork, i: usize) -> bool {
     false
 }
 
+/// Cars per metre of lane that carry `q` vehicles an hour at speed `v`. Streets with junctions carry most at some 25
+/// cars a kilometre and choke beyond that, so slow old streets do not get the traffic of a main road packed together.
+fn crowd(q: f32, v: f32) -> f32 {
+    (q / (3600.0 * v.max(3.0))).min(MOST_PER_M)
+}
+const MOST_PER_M: f32 = 0.022;
+
 /// Cars the density profiles ask for in the area now (vehicles per hour per lane / speed = cars per metre).
 pub fn target_count(sim: &TrafficSim, net: &RoadNetwork) -> f32 {
     let hour = sim.hour;
     let mut n = 0.0;
     for (l, len) in &sim.index.lanes {
         let Some(lane) = net.lane(*l) else { continue };
-        let q = net.density_on(RoadId(l.road), hour);
-        n += q / (3600.0 * lane.speed_limit.max(3.0)) * len;
+        n += crowd(net.density_on(RoadId(l.road), hour), lane.speed_limit) * len;
     }
     n * sim.cfg.density
 }
@@ -271,7 +278,7 @@ pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     sim.ensure_index(net);
     sim.build_occ(net);
     let target = target_count(sim, net).min(sim.cfg.max_cars as f32);
-    let total: f32 = sim.index.lanes.iter().map(|(l, len)| net.lane(*l).map(|x| net.density_on(RoadId(l.road), sim.hour) / (3600.0 * x.speed_limit.max(3.0)) * len).unwrap_or(0.0)).sum();
+    let total: f32 = sim.index.lanes.iter().map(|(l, len)| net.lane(*l).map(|x| crowd(net.density_on(RoadId(l.road), sim.hour), x.speed_limit) * len).unwrap_or(0.0)).sum();
     let lanes = sim.index.lanes.clone();
     if total > 0.0 {
         // each lane gets its share, spread evenly along it (with jitter) at least 12 m apart; what a lane cannot
@@ -280,7 +287,7 @@ pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
         let mut carry = 0.0f32;
         for (l, len) in lanes {
             let Some(lane) = net.lane(l) else { continue };
-            let w = net.density_on(RoadId(l.road), sim.hour) / (3600.0 * lane.speed_limit.max(3.0)) * len;
+            let w = crowd(net.density_on(RoadId(l.road), sim.hour), lane.speed_limit) * len;
             let want = w / total * target + carry;
             let mut n = want.max(0.0).floor() as usize;
             if sim.rand() < want.max(0.0).fract() {
@@ -321,7 +328,10 @@ pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
 
 /// Once a second: spawn to keep the density, remove cars that wandered off.
 pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
-    let target = target_count(sim, net).min(sim.cfg.max_cars as f32);
+    // (fewer drive into a town that is jammed)
+    let (all, held) = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).fold((0, 0), |(a, h), c| (a + 1, h + (c.stuck > 20.0) as u32));
+    let jam = held as f32 / all.max(1) as f32;
+    let target = target_count(sim, net).min(sim.cfg.max_cars as f32) * (1.0 - (jam - 0.1) * 2.0).clamp(0.3, 1.0);
     sim.stats.target = target;
     if let Some((c, r)) = sim.cfg.area {
         let c = Vec2::from(c);
@@ -366,6 +376,38 @@ pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     }
 }
 
+/// How long a driver waits for a full road before looking for another way, s.
+const DETOUR_S: f32 = 25.0;
+
+/// Car `i` stands at a junction whose exit is full: leave it by another one with room, and go on from there.
+fn detour(sim: &mut TrafficSim, net: &RoadNetwork, i: usize) -> bool {
+    let c = &sim.cars[i];
+    let (Seg::Lane(l), Some(now)) = (c.seg, c.conn) else { return false };
+    let to = match c.dest {
+        Dest::Lane { lane, s } | Dest::Space { lane, s, .. } => (lane, s),
+    };
+    let book = super::junction::Book::build(sim, net);
+    let mut ways: Vec<(f32, VecDeque<RoadId>, crate::roadnet::ConnectorId)> = vec![];
+    for k in net.lane(l).map(|l| l.successors.clone()).unwrap_or_default() {
+        let Some(con) = net.connector(k).filter(|_| k != now) else { continue };
+        let (room, need) = super::junction::room_after(sim, net, &book, i, con);
+        if room < need {
+            continue;
+        }
+        let opt = RouteOptions { emergency: c.emergency, depart: sim.t, ..Default::default() };
+        if let Ok(r) = net.route((con.to, con.to_s), to, &opt) {
+            let mut plan = plan_of(net, &r);
+            plan.push_front(RoadId(con.to.road));
+            ways.push((r.time_s, plan, k));
+        }
+    }
+    let Some((_, plan, k)) = ways.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)) else { return false };
+    let c = &mut sim.cars[i];
+    (c.plan, c.conn, c.committed) = (plan, Some(k), None);
+    c.path_rev += 1;
+    true
+}
+
 /// After each step: finished trips get a new one (or the car goes), stuck cars are recovered if asked.
 pub fn after_step(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     let target = sim.stats.target.max(1.0);
@@ -382,7 +424,14 @@ pub fn after_step(sim: &mut TrafficSim, net: &mut RoadNetwork) {
                 driving -= 1.0;
             }
         }
-        if sim.recover && sim.cars[i].stuck > sim.cfg.stuck_s * 2.0 && sim.cars[i].fleet.is_none() {
+        // the way it wanted to go stays full: another way round, as drivers do
+        let c = &sim.cars[i];
+        if c.stuck > DETOUR_S && sim.t >= c.detour_at && c.why == super::junction::FULL {
+            sim.cars[i].detour_at = sim.t + 12.0;
+            detour(sim, net, i);
+        }
+        // (nobody sees this one: it turned off into a yard)
+        if sim.recover && sim.cars[i].stuck > sim.cfg.stuck_s * 0.5 && sim.cars[i].fleet.is_none() {
             sim.cars[i].remove = true;
             sim.stats.recovered += 1;
         }
