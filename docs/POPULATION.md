@@ -82,6 +82,13 @@ the frightened and people in the rain faster).
 
 ## On the street
 
+![Lunchtime at a restaurant: someone climbs the steps, others talk outside or wait for the bus](images/residents_steps.jpg)
+
+Now and then people go out for no errand at all: a walk round the streets near home, more often in the morning, in the
+evening and for the retired, seldom in the rain. They climb the steps to a door and stand clear of them. How many stand
+about outside a place depends on how wide its front is. Setting the clock puts everyone where that hour of the day
+finds them, also half way along a walk.
+
 People come out of a door onto the open ground in front of it, never into a wall: `front` of each place is checked
 against the buildings and the carriageway. From there they follow the **pavements**: sidewalks, corners and
 crossings from the road network (`road_network_build`), or the same worked out from the architect's roads when
