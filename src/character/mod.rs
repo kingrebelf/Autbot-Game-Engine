@@ -84,6 +84,8 @@ pub struct Character {
     /// unit vector along the ground (body frame) the body faces
     pub facing: DVec3,
     pub cfg: ModelCfg,
+    /// how far the body stands above the player's feet: on the road that is drawn over the ground
+    pub lift: f32,
     /// the glTF body entity, when a model is set
     pub body_entity: Option<u32>,
     pub cam: Rig,
@@ -122,6 +124,7 @@ impl Default for Character {
         Character {
             facing: DVec3::X,
             cfg: ModelCfg::standard(),
+            lift: 0.0,
             body_entity: None,
             cam: Rig::default(),
             state: LocoState { action: "idle", ..Default::default() },
@@ -385,6 +388,15 @@ pub fn tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
     }
     // state
     let mut st = loco_state(e, speed as f32, aiming, dt);
+    let lift = if e.player.on_ground && e.player.mode == crate::player::Mode::Walk && e.player.standing_on.is_none() {
+        let p = e.player_local();
+        e.road_lift(p.x, p.z, p.y) as f32
+    } else {
+        0.0
+    };
+    // (over a kerb in a step, not in a jerk)
+    let ch = &mut e.character;
+    ch.lift = if dt > 0.0 { ch.lift + (lift - ch.lift) * (1.0 - (-16.0 * dt).exp()) } else { lift };
     move_body(e, &mut st, before, horiz, dt);
     e.character.state = st.clone();
     // camera
@@ -439,7 +451,7 @@ pub fn player_place(e: &Engine) -> crate::skeleton::Xf {
         return crate::skeleton::Xf { s: scale, ..x };
     }
     let site = e.sites[e.frame_body];
-    let feet = e.player.pos + e.player.up * e.character.cfg.offset as f64;
+    let feet = e.player.pos + e.player.up * (e.character.cfg.offset + e.character.lift) as f64;
     let local = site.to_local(feet);
     let (ex, _, ez) = site.axes_at(feet);
     let f = e.character.facing;

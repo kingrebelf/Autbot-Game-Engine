@@ -11,6 +11,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   was on the way. Setting it often no longer tires the whole town out, and it no longer stops the picture for a moment.
 - Fewer people stand outside one door: as many as its front has room for.
 - Residents climb the steps to a door and stand clear of them, instead of sunk in them.
+- The player's shoes stand on the road, not in it: roads are drawn a few centimetres above the ground.
 - `screenshot` from a given place in third person shows the character standing where it is. It was lifted into the air
   before, and the first such picture was taken from behind it instead. The camera in the answer is the one the picture
   was taken with.
@@ -55,7 +56,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
-=======
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

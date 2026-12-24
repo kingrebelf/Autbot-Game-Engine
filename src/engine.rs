@@ -710,6 +710,12 @@ impl Engine {
         move |x, z| d.height_dir(site.dir(x as f64, z as f64), stamps)
     }
 
+    /// How far the road drawn at (x, z) lies above the ground `g` there (0 where none is, or only a bridge overhead):
+    /// roads are drawn on a bed a few centimetres up, and feet belong on top of it. On the body the player is on.
+    pub fn road_lift(&self, x: f64, z: f64, g: f64) -> f64 {
+        crate::vehicle::decks::from_height(g, || self.vehicles.decks.height(x, z)).map(|h| h - g).filter(|l| (0.0..0.5).contains(l)).unwrap_or(0.0)
+    }
+
     /// Level of the water at site-local (x, z) on the body the player is on: the sea, or the river
     /// that runs there (far below everything on a body without water).
     pub fn water_level_at(&self, x: f32, z: f32) -> f32 {
