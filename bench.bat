@@ -1,6 +1,6 @@
 @echo off
 cd /d "%~dp0"
-set "EXE=autbot.exe"
+set "EXE=.\autbot.exe"
 if exist "target\release\autbot.exe" set "EXE=target\release\autbot.exe"
 if not exist "%EXE%" (
   echo autbot.exe was not found. Run "Play Autbot.bat" once to build it.

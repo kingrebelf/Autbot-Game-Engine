@@ -8,7 +8,7 @@ title Autbot Engine
 
 set "EXE="
 if exist "target\release\autbot.exe" set "EXE=target\release\autbot.exe"
-if not defined EXE if exist "autbot.exe" set "EXE=autbot.exe"
+if not defined EXE if exist "autbot.exe" set "EXE=.\autbot.exe"
 if defined EXE goto run
 
 echo Autbot has not been built yet.
