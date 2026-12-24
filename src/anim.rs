@@ -861,6 +861,11 @@ impl Anims {
         }
     }
 
+    /// Is anyone animated with this model?
+    pub fn uses(&self, mesh: &str) -> bool {
+        self.inst.values().any(|i| i.mesh == mesh)
+    }
+
     /// Drop a model and every instance of it (hot reload): the next frame loads it again.
     pub fn forget(&mut self, mesh: &str) {
         self.models.remove(mesh);

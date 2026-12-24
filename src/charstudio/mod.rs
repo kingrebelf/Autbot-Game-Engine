@@ -141,7 +141,7 @@ pub fn model_path(m: &str) -> Result<String, String> {
     Ok(make(&input, None)?.path)
 }
 
-/// How many different resident bodies are made at most: about 4 MB each of vertices, clips and textures, so the
+/// How many different resident bodies there are at a time at most: about 4 MB each of vertices, clips and textures, so the
 /// crowd's models stay under 200 MB however many people live in the city.
 pub const RESIDENT_MODELS: usize = 48;
 
@@ -225,7 +225,7 @@ fn own_colour(garment: &str, n: usize) -> Option<([f32; 3], &'static str)> {
         ([0.10, 0.14, 0.24], "plain"),
     ];
     const LEGS: [([f32; 3], &str); 5] = [([0.09, 0.09, 0.10], "plain"), ([0.035, 0.045, 0.09], "plain"), ([0.33, 0.26, 0.17], "plain"), ([0.10, 0.065, 0.045], "plain"), ([0.16, 0.16, 0.17], "check")];
-    const SUITS: [([f32; 3], &str); 5] = [([0.05, 0.06, 0.09], "plain"), ([0.10, 0.10, 0.11], "plain"), ([0.02, 0.02, 0.022], "plain"), ([0.12, 0.075, 0.045], "check"), ([0.17, 0.18, 0.20], "plain")];
+    const SUITS: [([f32; 3], &str); 5] = [([0.05, 0.06, 0.09], "plain"), ([0.10, 0.10, 0.11], "plain"), ([0.02, 0.02, 0.022], "plain"), ([0.12, 0.075, 0.045], "plain"), ([0.17, 0.18, 0.20], "plain")];
     const COATS: [([f32; 3], &str); 6] = [([0.07, 0.065, 0.06], "plain"), ([0.30, 0.21, 0.12], "plain"), ([0.04, 0.055, 0.11], "plain"), ([0.22, 0.03, 0.035], "plain"), ([0.15, 0.16, 0.17], "plain"), ([0.08, 0.12, 0.07], "plain")];
     let of = |l: &[([f32; 3], &'static str)], k: usize| Some(l[k % l.len()]);
     match garment {
@@ -333,8 +333,26 @@ impl Wardrobe {
 
     /// The model that fits a look best among those ready: (path, is it exactly that look).
     pub fn fitting(&self, l: &Look) -> Option<(&str, bool)> {
-        let best = self.ready.iter().filter_map(|(o, p)| l.distance(o).map(|d| (d, p))).min_by_key(|x| x.0)?;
-        Some((best.1.as_str(), best.0 == 0))
+        self.pick(l, &Default::default())
+    }
+
+    /// Like `fitting`, but rather a slightly different body than one that many already wear (`worn`: how many by
+    /// path), so the people waiting for one bus are not the same man five times. The flag says that the exact
+    /// look is there, whether or not it was the one taken.
+    pub fn pick(&self, l: &Look, worn: &std::collections::HashMap<String, u32>) -> Option<(&str, bool)> {
+        let score = |d: u32, p: &String| d + 3 * worn.get(p).copied().unwrap_or(0).min(8);
+        let best = self.ready.iter().filter_map(|(o, p)| l.distance(o).map(|d| (score(d, p), p))).min_by_key(|x| x.0)?;
+        Some((best.1.as_str(), self.ready.iter().any(|(o, _)| o == l)))
+    }
+
+    /// With every place taken and someone near without a body of their own: a body nobody wears makes room.
+    /// Returns the file whose model can be dropped.
+    pub fn make_room(&mut self, wanted: &[Look], worn: &std::collections::HashMap<String, u32>) -> Option<String> {
+        if self.ready.len() + self.failed.len() < RESIDENT_MODELS || wanted.iter().all(|l| self.failed.contains(l) || self.ready.iter().any(|(o, _)| o == l)) {
+            return None;
+        }
+        let k = self.ready.iter().position(|(o, p)| !worn.contains_key(p) && !wanted.contains(o))?;
+        Some(self.ready.remove(k).1)
     }
 
     /// Collect a finished body, and start on the first of `wanted` (nearest first) that is not there yet.

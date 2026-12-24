@@ -2277,6 +2277,19 @@ impl Engine {
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
     }
 
+    /// Forget a glTF model nobody uses any more and give its place on the GPU back.
+    pub fn drop_model(&mut self, name: &str) {
+        if self.anims.uses(name) || self.scripts.ctx.borrow().entities.iter().any(|x| x.mesh == name) {
+            return;
+        }
+        let prefix = format!("{name}#");
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
+        self.anims.forget(name);
+        let moved = self.renderer.remove_entity_meshes(&gone);
+        self.anims.remap(&moved);
+        crate::vehicle::world::remap(&mut self.vehicles, &moved);
+    }
+
     /// Forget a glTF model and load it again from disk (hot reload, sceneedit/). Animated copies follow.
     pub fn reload_mesh(&mut self, name: &str) -> Result<(), String> {
         self.mesh_failures.remove(name);

@@ -14,7 +14,7 @@ use crate::scene::Entity;
 use genesis::d2;
 use glam::Vec3;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 type P2 = [f32; 2];
@@ -37,6 +37,8 @@ pub struct Body {
     height: f32,
     glb: bool,
     look: Option<Look>,
+    /// the model they wear, and whether their own look was there when they got it
+    mesh: String,
     exact: bool,
     /// ground height under them, where it was measured, and the smoothed height they stand at
     ground: (P2, f32),
@@ -663,7 +665,12 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     }
     let mut w = std::mem::take(&mut e.population.wardrobe);
     let st = &e.population;
-    w.tick(cands.iter().take(st.settings.max_full + st.settings.max_near).map(|(_, _, i)| look_of(&st.residents[*i], cold)), &mut e.anims);
+    let wanted: Vec<Look> = cands.iter().take(st.settings.max_full + st.settings.max_near).map(|(_, _, i)| look_of(&st.residents[*i], cold)).collect();
+    let worn = worn(st);
+    if let Some(old) = w.make_room(&wanted, &worn) {
+        e.drop_model(&old);
+    }
+    w.tick(wanted.into_iter(), &mut e.anims);
     // one change of clothes a tick, a long way off
     let mut change = None;
     for (id, b) in e.population.bodies.iter() {
@@ -672,7 +679,7 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
         }
         let far = cands.iter().find(|c| c.1 == *id).is_some_and(|c| c.0 > 55.0 * 55.0);
         if let (true, Some(l)) = (far, b.look)
-            && let Some((path, true)) = w.fitting(&l)
+            && let Some((path, true)) = w.pick(&l, &worn)
         {
             change = Some((*id, path.to_string()));
             break;
@@ -683,12 +690,27 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     {
         let mut c = e.scripts.ctx.borrow_mut();
         if find(&c.entities, &mut b.slot, b.entity) {
-            c.entities[b.slot].mesh = path;
+            c.entities[b.slot].mesh.clone_from(&path);
         }
+        b.mesh = path;
         b.exact = true;
         b.phase = true;
     }
     e.population.wardrobe = w;
+}
+
+/// How many wear each model.
+fn worn(st: &PopState) -> HashMap<String, u32> {
+    let mut m = HashMap::new();
+    for b in st.bodies.values().filter(|b| b.look.is_some()) {
+        match m.get_mut(&b.mesh) {
+            Some(n) => *n += 1,
+            None => {
+                m.insert(b.mesh.clone(), 1);
+            }
+        }
+    }
+    m
 }
 
 fn body_color(r: &Resident) -> [f32; 3] {
@@ -705,7 +727,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
     let generated = st.settings.mesh == "generated";
     let look = look_of(r, cold);
     let (mesh, exact) = if generated {
-        match st.wardrobe.fitting(&look) {
+        match st.wardrobe.pick(&look, &worn(st)) {
             Some((p, x)) => (p.to_string(), x),
             None => return false,
         }
@@ -741,7 +763,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
     let y = surface(e, p);
     let ent = Entity {
         name: r.name.clone(),
-        mesh,
+        mesh: mesh.clone(),
         position: [p[0], y + foot, p[1]],
         rotation: [yaw.to_degrees(), 0.0, 0.0],
         scale,
@@ -761,7 +783,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
     let w = st.crowd.len();
     st.crowd.push(q);
     st.where_w.insert(id, w);
-    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), exact, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
+    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), mesh, exact, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
     true
 }
 
