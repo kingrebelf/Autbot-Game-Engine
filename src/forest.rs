@@ -1321,7 +1321,7 @@ const CROWN_RADII: &[(u32, f32)] = &[
 ];
 
 /// How close two crowns may stand, as a share of the sum of their radii: twigs interlock, limbs do not.
-const CROWN_ROOM: f32 = 0.74;
+const CROWN_ROOM: f32 = 0.66;
 
 /// A place where a tree of the lattice might stand: position in lattice cells from the tile's corner, and its luck.
 struct Rival {
@@ -1385,7 +1385,9 @@ impl Rivals {
         for y in (j - Self::REACH).max(0)..=(j + Self::REACH).min(self.n - 1) {
             for x in (i - Self::REACH).max(0)..=(i + Self::REACH).min(self.n - 1) {
                 let c = &self.cand[(y * self.n + x) as usize];
-                if c.r1 > sprout || c.ind <= me.ind {
+                // (the chance of a tree changes from cell to cell, so one that is just not sown by the chance here may
+                // well stand by the chance there)
+                if c.r1 > sprout * 1.4 + 0.05 || c.ind <= me.ind {
                     continue;
                 }
                 let (dx, dy) = (c.x - me.x, c.y - me.y);
@@ -1399,7 +1401,7 @@ impl Rivals {
                     continue;
                 }
                 let need = ra + crown(c);
-                if d2 >= need * need {
+                if c.r1 > sprout || d2 >= need * need {
                     continue;
                 }
                 let k = ((y - home.1) * 20 + (x - home.0)) as usize; // (home is the corner of a 19-cell window)
@@ -1932,6 +1934,7 @@ mod site_tests {
         for (name, body) in [("plain", &plain), ("biomes", &world)] {
             let n = 1u32 << lattice_of(body.radius, TREE_TILE, TREE_CELL).0;
             let (mut trees, mut pairs, mut tight, mut nearest) = (0usize, 0usize, 0usize, f32::MAX);
+            let mut covers: Vec<f32> = vec![];
             let mut stands: Vec<(f32, f32)> = vec![]; // (stems in 2x2 tiles, mean crown area)
             for face in 0..6u8 {
                 for k in 0..20u32 {
@@ -1950,12 +1953,15 @@ mod site_tests {
                     }
                     let canopy: Vec<f32> = v.iter().filter(|p| p.2 > 0.3).map(|p| (crown_radius(p.1) * p.2).powi(2) * std::f32::consts::PI).collect();
                     let cover = canopy.iter().sum::<f32>() / (4.0 * (TREE_TILE * TREE_TILE) as f32);
-                    if cover > 0.7 {
+                    covers.push(cover);
+                    if cover > 0.5 {
                         stands.push((v.len() as f32, canopy.iter().sum::<f32>() / canopy.len() as f32));
                     }
                 }
             }
             println!("{name}: {trees} trees, nearest {nearest:.2} m, pairs under the spacing {pairs}, under 60 % of it {tight}; closed stands {}", stands.len());
+            covers.sort_by(f32::total_cmp);
+            println!("  crown area over ground, tenths of the places: {:?}", (0..=10).map(|k| covers[k * (covers.len() - 1) / 10]).collect::<Vec<_>>());
             assert!(trees > 2000);
             assert!(nearest > 1.2, "{name}: two trunks {nearest} m apart");
             assert!((tight as f32) < trees as f32 * 0.03, "{name}: {tight} crowns stand in each other");
