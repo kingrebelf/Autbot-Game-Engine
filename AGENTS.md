@@ -321,8 +321,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
   friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
   days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
-- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
-  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- Outside they keep to pavements and crossings, wait at lights, walk with family, and are seen talking, sitting on
+  benches, queueing, phoning, working or playing (`doing` in `query_residents`). Bodies are Character Studio people made
+  in the background (default mesh `generated`).
+- Four tiers by distance: full (entity, steering, perception, 140 m), near (simpler steering, 450 m), district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
 - `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
 - `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
   by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.

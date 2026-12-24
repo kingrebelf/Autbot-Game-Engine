@@ -126,6 +126,11 @@ pub struct Interact {
 }
 
 impl Interact {
+    /// Is this entity in the middle of an interaction (using something, or being talked to)?
+    pub fn holds(&self, id: u32) -> bool {
+        self.sessions.iter().any(|s| matches!(s.actor, Actor::Ent(a) if a == id) || s.point.kind == "talk" && matches!(s.target, Target::Ent(t) if t == id))
+    }
+
     /// Does this character have a pose layer this frame?
     pub fn posing(&self, id: u32) -> bool {
         self.layers.contains_key(&id)

@@ -77,6 +77,10 @@ pub struct NavState {
     pub frame: u64,
     /// where the player was last frame and when (for their velocity in avoidance)
     prev_player: Option<(P2, f64)>,
+    movers: Vec<(P2, P2, f32)>,
+    movers_at: Option<f64>,
+    /// the navigation world as scripts see it, shared until it changes
+    shared: Option<(String, u64, std::sync::Arc<NavWorld>)>,
 }
 
 /// What is saved with a scene.
@@ -106,7 +110,7 @@ fn one() -> f32 {
 pub fn save(e: &Engine) -> Value {
     let s = NavSave {
         worlds: e.nav.worlds.clone(),
-        agents: e.nav.agents.values().map(|a| AgentSave { id: a.id, profile: a.profile.clone(), behaviour: a.behaviour.clone(), pace: a.pace, foot_offset: a.foot_offset }).collect(),
+        agents: e.nav.agents.values().filter(|a| !a.external).map(|a| AgentSave { id: a.id, profile: a.profile.clone(), behaviour: a.behaviour.clone(), pace: a.pace, foot_offset: a.foot_offset }).collect(),
         minimap: e.nav.minimap.clone(),
     };
     serde_json::to_value(s).unwrap_or(Value::Null)
@@ -115,6 +119,7 @@ pub fn save(e: &Engine) -> Value {
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     let s: NavSave = serde_json::from_value(v.clone()).map_err(|er| format!("nav: {er}"))?;
     e.nav.worlds = s.worlds;
+    e.nav.shared = None;
     for w in e.nav.worlds.values_mut() {
         w.reindex();
     }
@@ -137,6 +142,21 @@ fn body_name(e: &Engine) -> String {
 
 fn world(e: &Engine) -> NavWorld {
     e.nav.worlds.get(&body_name(e)).cloned().unwrap_or_default()
+}
+
+/// The navigation world, copied only when it has changed since the last time.
+fn shared_world(e: &mut Engine) -> std::sync::Arc<NavWorld> {
+    let n = body_name(e);
+    let rev = e.nav.worlds.get(&n).map_or(0, |w| w.rev);
+    if let Some((b, r, w)) = &e.nav.shared
+        && *b == n
+        && *r == rev
+    {
+        return w.clone();
+    }
+    let w = std::sync::Arc::new(world(e));
+    e.nav.shared = Some((n, rev, w.clone()));
+    w
 }
 
 fn world_mut(e: &mut Engine) -> &mut NavWorld {
@@ -165,6 +185,7 @@ fn refresh_obstacles(e: &mut Engine) {
     let w = world_mut(e);
     w.entity_obstacles = obs;
     w.reindex_obstacles();
+    e.nav.shared = None;
 }
 
 // ------------------------------------------------------------------ targets
@@ -921,7 +942,19 @@ pub fn script_requests(e: &mut Engine) {
 // ------------------------------------------------------------------ per frame
 
 /// Things that move but do not give way to walkers: the player, vehicles, dynamic entities that are moving.
-fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>, dt: f32) -> Vec<(P2, P2, f32)> {
+/// What walkers have to look out for: the player on foot, vehicles, rolling things (position, velocity, radius).
+/// Worked out once a frame.
+pub fn movers(e: &mut Engine) -> Vec<(P2, P2, f32)> {
+    if e.nav.movers_at != Some(e.time) {
+        let agents = std::mem::take(&mut e.nav.agents);
+        e.nav.movers = moving_obstacles(e, &agents);
+        e.nav.agents = agents;
+        e.nav.movers_at = Some(e.time);
+    }
+    e.nav.movers.clone()
+}
+
+fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>) -> Vec<(P2, P2, f32)> {
     let mut out = vec![];
     let me = player_xyz(e);
     let p = [me[0], me[2]];
@@ -934,7 +967,6 @@ fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>, dt: f32) -> V
         }
         _ => [0.0, 0.0],
     };
-    let _ = dt;
     e.nav.prev_player = Some((p, e.time));
     let in_car = e.vehicles.driving.is_some();
     if !in_car {
@@ -969,7 +1001,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     // what scripts can read back
     {
         let st: HashMap<u32, String> = e.nav.agents.iter().map(|(id, a)| (*id, serde_json::to_value(&a.state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())).collect();
-        let w = std::sync::Arc::new(world(e));
+        let w = shared_world(e);
         let mut c = e.scripts.ctx.borrow_mut();
         c.nav_status = st;
         c.nav_world = Some(w);
@@ -985,16 +1017,31 @@ fn tick_agents(e: &mut Engine, dt: f32) {
     let bname = body_name(e);
     let hour = e.settings.time_of_day;
     let now = e.time;
+    if e.nav.agents.values().all(|a| a.external) {
+        // only people the population walks: nothing to do but forget those whose entity is gone
+        if e.nav.frame.is_multiple_of(120) {
+            let alive: std::collections::HashSet<u32> = e.scripts.ctx.borrow().entities.iter().map(|x| x.id).collect();
+            e.nav.agents.retain(|id, _| alive.contains(id));
+        }
+        return;
+    }
+    // (planned for further down; the entity list is walked once, and entities are found by their place in it)
+    let obstacles = movers(e);
     let mut agents = std::mem::take(&mut e.nav.agents);
     // forget agents whose entity is gone; skip those on other bodies
+    let mut slots: HashMap<u32, usize> = HashMap::with_capacity(agents.len());
     let positions: HashMap<u32, [f32; 3]> = {
         let c = e.scripts.ctx.borrow();
-        c.entities.iter().filter(|x| agents.contains_key(&x.id) && (if x.body.is_empty() { fb == home } else { x.body == bname })).map(|x| (x.id, entity_xyz(e, x))).collect()
+        for (i, x) in c.entities.iter().enumerate() {
+            if agents.contains_key(&x.id) {
+                slots.insert(x.id, i);
+            }
+        }
+        slots.values().map(|i| &c.entities[*i]).filter(|x| if x.body.is_empty() { fb == home } else { x.body == bname }).map(|x| (x.id, entity_xyz(e, x))).collect()
     };
-    let alive: std::collections::HashSet<u32> = e.scripts.ctx.borrow().entities.iter().map(|x| x.id).collect();
-    agents.retain(|id, _| alive.contains(id));
+    agents.retain(|id, _| slots.contains_key(id));
     let mut events = vec![];
-    for a in agents.values_mut() {
+    for a in agents.values_mut().filter(|a| !a.external) {
         if !positions.contains_key(&a.id) {
             continue;
         }
@@ -1045,11 +1092,10 @@ fn tick_agents(e: &mut Engine, dt: f32) {
         }
     }
     // separation, then movement
-    let moving: Vec<u32> = agents.values().filter(|a| a.state == State::Moving && positions.contains_key(&a.id)).map(|a| a.id).collect();
+    let moving: Vec<u32> = agents.values().filter(|a| !a.external && a.state == State::Moving && positions.contains_key(&a.id)).map(|a| a.id).collect();
     let mut sep = agents::separation(&moving.iter().map(|id| ([positions[id][0], positions[id][2]], agents[id].profile.radius)).collect::<Vec<_>>());
     // predictive avoidance: of each other, and of things that do not give way (player, vehicles, rolling things)
-    let obstacles = moving_obstacles(e, &agents, dt);
-    let standing: Vec<u32> = agents.values().filter(|a| a.state != State::Moving && positions.contains_key(&a.id) && a.profile.radius < 1.0).map(|a| a.id).collect();
+    let standing: Vec<u32> = agents.values().filter(|a| (a.external || a.state != State::Moving) && positions.contains_key(&a.id) && a.profile.radius < 1.0).map(|a| a.id).collect();
     let all: Vec<(P2, P2, f32)> = moving
         .iter()
         .chain(standing.iter())
@@ -1067,7 +1113,7 @@ fn tick_agents(e: &mut Engine, dt: f32) {
     let mut sidesteps: Vec<(u32, P2)> = vec![];
     for (k, id) in standing.iter().enumerate() {
         let f = avoid[moving.len() + k];
-        if f[0].abs() + f[1].abs() > 0.05 {
+        if f[0].abs() + f[1].abs() > 0.05 && !agents[id].external {
             sidesteps.push((*id, [f[0] * dt, f[1] * dt]));
         }
     }
@@ -1092,11 +1138,15 @@ fn tick_agents(e: &mut Engine, dt: f32) {
     {
         let mut c = e.scripts.ctx.borrow_mut();
         for (id, p, yaw) in updates {
-            if let Some(x) = c.entities.iter_mut().find(|x| x.id == id) {
-                x.position = p;
-                if let Some(y) = yaw {
-                    x.rotation[0] = -y;
-                }
+            let Some(x) = slots.get(&id).and_then(|i| c.entities.get_mut(*i)).filter(|x| x.id == id) else { continue };
+            x.position = p;
+            if let Some(y) = yaw {
+                // `y` is a compass bearing; characters face +z and most other models -z
+                let person = x.mesh.contains("characters/") || e.anims.models.get(&x.mesh).is_some_and(|m| m.as_ref().is_ok_and(|m| m.clip("walk").is_some() && m.clip("idle").is_some()));
+                let want = if person { 180.0 - y } else { -y };
+                // nobody turns on the spot in one frame
+                let d = (want - x.rotation[0] + 180.0).rem_euclid(360.0) - 180.0;
+                x.rotation[0] += (d * (1.0 - (-10.0 * dt).exp())).clamp(-400.0 * dt, 400.0 * dt);
             }
         }
     }

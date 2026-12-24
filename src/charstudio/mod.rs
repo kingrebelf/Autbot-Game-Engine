@@ -140,43 +140,210 @@ pub fn model_path(m: &str) -> Result<String, String> {
     Ok(make(&input, None)?.path)
 }
 
-/// The generated body a population resident wears: one of a pool of crowd-detail people chosen by sex, age and
-/// skin, so a district needs a few dozen files at most. Made on first use (and kept in the cache).
-pub fn resident_model(female: bool, age: f32, skin: f32, id: u32) -> Result<String, String> {
-    make(&resident_profile(female, age, skin, id), None).map(|m| m.path)
+/// How many different resident bodies are made at most: about 4 MB each of vertices, clips and textures, so the
+/// crowd's models stay under 200 MB however many people live in the city.
+pub const RESIDENT_MODELS: usize = 48;
+
+/// What decides how a resident looks from across the street: two people with the same look share a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Look {
+    pub female: bool,
+    /// 0 child, 1 young, 2 middle-aged, 3 old
+    pub band: u8,
+    /// 0..5, light to dark
+    pub tone: u8,
+    /// index into OUTFITS
+    pub outfit: u8,
+    pub variant: u8,
 }
 
-/// The pool profile for a resident (2 variants per sex, age band and skin band).
-pub fn resident_profile(female: bool, age: f32, skin: f32, id: u32) -> Value {
-    let band = if age < 13.0 { 0 } else if age < 30.0 { 1 } else if age < 60.0 { 2 } else { 3 };
-    let band_age = [9.0, 24.0, 44.0, 71.0][band];
-    let tone = (skin.clamp(0.0, 1.0) * 2.99) as usize;
-    let variant = id % 2;
-    const TONES: [&str; 3] = ["light", "medium", "deep"];
-    let seed = 7000 + (female as u64) * 1000 + band as u64 * 100 + tone as u64 * 10 + variant as u64;
-    json!({
-        "seed": seed,
-        "sex": if female { "female" } else { "male" },
-        "age": band_age,
-        "skin": {"tone": TONES[tone]},
-        "detail": "crowd",
-    })
+/// Clothes by what people do: (name, garments as (kind, colour, pattern)). The first ones are everyday clothes.
+type Outfit = (&'static str, &'static [(&'static str, [f32; 3], &'static str)]);
+const OUTFITS: &[Outfit] = &[
+    ("casual", &[]),
+    ("smart", &[("shirt", [0.72, 0.74, 0.78], "plain"), ("jacket", [0.05, 0.06, 0.09], "plain"), ("trousers", [0.05, 0.055, 0.075], "plain"), ("shoes", [0.02, 0.015, 0.012], "plain")]),
+    ("office", &[("shirt", [0.45, 0.58, 0.75], "stripes"), ("trousers", [0.09, 0.09, 0.10], "plain"), ("shoes", [0.06, 0.03, 0.015], "plain")]),
+    ("police", &[("shirt", [0.02, 0.035, 0.09], "plain"), ("trousers", [0.012, 0.015, 0.03], "plain"), ("boots", [0.01, 0.01, 0.01], "plain"), ("hat", [0.012, 0.018, 0.045], "plain")]),
+    ("nurse", &[("tshirt", [0.10, 0.38, 0.45], "plain"), ("trousers", [0.09, 0.34, 0.41], "plain"), ("shoes", [0.75, 0.75, 0.73], "plain")]),
+    ("builder", &[("tshirt", [0.10, 0.11, 0.13], "plain"), ("jacket", [0.85, 0.30, 0.02], "plain"), ("jeans", [0.07, 0.11, 0.2], "denim"), ("boots", [0.16, 0.09, 0.04], "plain"), ("hat", [0.85, 0.62, 0.03], "plain")]),
+    ("kitchen", &[("shirt", [0.78, 0.78, 0.76], "plain"), ("trousers", [0.03, 0.03, 0.03], "check"), ("shoes", [0.02, 0.02, 0.02], "plain")]),
+    ("shop", &[("tshirt", [0.05, 0.28, 0.13], "plain"), ("trousers", [0.11, 0.09, 0.07], "plain"), ("shoes", [0.03, 0.03, 0.03], "plain")]),
+    ("farm", &[("shirt", [0.42, 0.10, 0.07], "check"), ("jeans", [0.09, 0.14, 0.24], "denim"), ("boots", [0.10, 0.06, 0.03], "plain"), ("hat", [0.50, 0.38, 0.18], "plain")]),
+    ("overalls", &[("shirt", [0.07, 0.13, 0.26], "plain"), ("trousers", [0.06, 0.11, 0.22], "plain"), ("boots", [0.03, 0.025, 0.02], "plain")]),
+    ("winter", &[("shirt", [0.30, 0.09, 0.08], "knit"), ("coat", [0.07, 0.065, 0.06], "plain"), ("jeans", [0.05, 0.08, 0.15], "denim"), ("boots", [0.06, 0.04, 0.025], "plain")]),
+    ("fire", &[("tshirt", [0.02, 0.025, 0.05], "plain"), ("jacket", [0.32, 0.25, 0.10], "plain"), ("trousers", [0.30, 0.24, 0.10], "plain"), ("boots", [0.012, 0.012, 0.012], "plain")]),
+];
+
+fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, roll: f32) -> usize {
+    let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0);
+    if working {
+        let u = match occupation {
+            "police officer" | "security guard" | "guard" | "dispatcher" => "police",
+            "nurse" | "doctor" | "orderly" => "nurse",
+            "builder" | "foreman" => "builder",
+            "cook" | "waiter" | "bartender" | "baker" => "kitchen",
+            "shop assistant" | "cashier" | "attendant" => "shop",
+            "farmer" | "farmhand" | "groundskeeper" => "farm",
+            "mechanic" | "factory worker" | "warehouse worker" | "transport worker" | "airport worker" | "driver" | "janitor" | "caretaker" | "worker" => "overalls",
+            "firefighter" => "fire",
+            "manager" | "accountant" | "priest" | "pilot" => "smart",
+            "office worker" | "clerk" | "administrator" | "receptionist" | "teacher" | "coach" => "office",
+            _ => "",
+        };
+        if !u.is_empty() {
+            return by(u);
+        }
+    }
+    if age < 13.0 {
+        return 0;
+    }
+    if cold && roll < 0.7 {
+        by("winter")
+    } else if matches!(wealth, "affluent" | "elite") && roll < 0.6 {
+        by("smart")
+    } else {
+        0
+    }
 }
 
-/// Make the whole resident pool at once (in parallel), so walking into a district does not stall on it.
-pub fn warm_resident_pool() -> usize {
-    use rayon::prelude::*;
-    let mut list = vec![];
-    for female in [false, true] {
-        for age in [9.0, 24.0, 44.0, 71.0] {
-            for skin in [0.1, 0.5, 0.9] {
-                for id in 0..2 {
-                    list.push(resident_profile(female, age, skin, id));
+/// The look of a resident. `working`: dressed for their job (on shift or on the way there or back).
+#[allow(clippy::too_many_arguments)]
+pub fn resident_look(female: bool, age: f32, skin: f32, id: u32, occupation: &str, wealth: &str, working: bool, cold: bool) -> Look {
+    let h = id.wrapping_mul(0x9e37_79b1) >> 8;
+    let outfit = outfit(occupation, wealth, age, working, cold, (h & 0xff) as f32 / 256.0) as u8;
+    Look {
+        female,
+        band: if age < 13.0 { 0 } else if age < 32.0 { 1 } else if age < 60.0 { 2 } else { 3 },
+        tone: (skin.clamp(0.0, 0.999) * 6.0) as u8,
+        outfit,
+        // everyday clothes come in more kinds than uniforms do
+        variant: ((h >> 8) % if outfit == 0 { 4 } else { 2 }) as u8,
+    }
+}
+
+/// The height each age band's model is made at, metres (a resident's entity is scaled to their own height).
+pub fn look_height(l: &Look) -> f32 {
+    match (l.band, l.female) {
+        (0, _) => 1.34,
+        (3, true) => 1.60,
+        (3, false) => 1.72,
+        (_, true) => 1.65,
+        (_, false) => 1.77,
+    }
+}
+
+impl Look {
+    /// How badly `o` stands in for this look (None: not at all; a child is no stand-in for a grown-up).
+    pub fn distance(&self, o: &Look) -> Option<u32> {
+        if (self.band == 0) != (o.band == 0) || self.female != o.female {
+            return None;
+        }
+        Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.variant != o.variant) as u32)
+    }
+
+    pub fn profile(&self) -> Value {
+        let seed = 7000 + self.female as u64 * 10000 + self.band as u64 * 1000 + self.tone as u64 * 100 + self.outfit as u64 * 10 + self.variant as u64 * 7;
+        let ages = [[8.0, 11.0], [21.0, 28.0], [38.0, 52.0], [67.0, 77.0]][self.band as usize];
+        const TONES: [&str; 6] = ["fair", "light", "medium", "tan", "brown", "dark"];
+        let mut p = json!({
+            "seed": seed,
+            "sex": if self.female { "female" } else { "male" },
+            "age": ages[(self.variant % 2) as usize],
+            "height": look_height(self),
+            "skin": {"tone": TONES[self.tone.min(5) as usize]},
+            "detail": "crowd",
+        });
+        let clothes = OUTFITS[self.outfit as usize].1;
+        if !clothes.is_empty() {
+            p["clothing"] = json!(clothes.iter().map(|(g, c, pat)| json!({"garment": g, "color": c, "pattern": pat})).collect::<Vec<_>>());
+        }
+        p
+    }
+}
+
+/// A body file made or loaded away from the frame.
+type Tailored = (Look, Result<(String, std::sync::Arc<crate::anim::Model>), String>);
+
+/// The bodies of the residents near the player: made one after another on the character generator's threads (and
+/// read back there, so the frame that first shows one only uploads it), never while a frame waits.
+#[derive(Default)]
+pub struct Wardrobe {
+    ready: Vec<(Look, String)>,
+    failed: Vec<Look>,
+    job: Option<(Look, std::sync::mpsc::Receiver<Tailored>)>,
+    /// the last error, for population_info
+    pub error: Option<String>,
+}
+
+impl Wardrobe {
+    pub fn len(&self) -> usize {
+        self.ready.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ready.is_empty()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// The model that fits a look best among those ready: (path, is it exactly that look).
+    pub fn fitting(&self, l: &Look) -> Option<(&str, bool)> {
+        let best = self.ready.iter().filter_map(|(o, p)| l.distance(o).map(|d| (d, p))).min_by_key(|x| x.0)?;
+        Some((best.1.as_str(), best.0 == 0))
+    }
+
+    /// Collect a finished body, and start on the first of `wanted` (nearest first) that is not there yet.
+    pub fn tick(&mut self, wanted: impl Iterator<Item = Look>, anims: &mut crate::anim::Anims) {
+        if let Some((look, rx)) = &self.job {
+            match rx.try_recv() {
+                Ok((l, Ok((path, model)))) => {
+                    anims.models.entry(path.clone()).or_insert(Ok(model));
+                    self.ready.push((l, path));
+                    self.job = None;
+                }
+                Ok((l, Err(e))) => {
+                    self.error = Some(e);
+                    self.failed.push(l);
+                    self.job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => {
+                    self.failed.push(*look);
+                    self.job = None;
                 }
             }
         }
+        if self.ready.len() + self.failed.len() >= RESIDENT_MODELS {
+            return;
+        }
+        // someone with no stand-in at all comes before someone who only lacks the right clothes
+        let mut next: Option<Look> = None;
+        for l in wanted {
+            if self.failed.contains(&l) || self.ready.iter().any(|(o, _)| *o == l) {
+                continue;
+            }
+            if self.fitting(&l).is_none() {
+                next = Some(l);
+                break;
+            }
+            next = next.or(Some(l));
+        }
+        if let Some(l) = next {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.job = Some((l, rx));
+            human::pool().spawn(move || {
+                let r = std::panic::catch_unwind(|| {
+                    let m = build(&l.profile(), None)?;
+                    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
+                    Ok((m.path, std::sync::Arc::new(model)))
+                })
+                .unwrap_or_else(|_| Err("making a resident's body failed".into()));
+                let _ = tx.send((l, r));
+            });
+        }
     }
-    list.par_iter().filter(|p| make(p, None).is_ok()).count()
 }
 
 fn input_of(p: &Value) -> Result<Value, String> {

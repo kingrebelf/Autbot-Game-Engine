@@ -251,6 +251,8 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
                     plan_day: -1,
                     status: Status::Ok,
                     spot: None,
+                    walk: None,
+                    with: None,
                 };
                 members.push(people.len());
                 people.push(r);

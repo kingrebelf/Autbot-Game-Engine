@@ -258,11 +258,30 @@ fn the_tools_are_registered() {
     for t in ["create_character", "character_presets", "edit_character", "character_profile"] {
         assert!(crate::tools::find(t).is_some(), "{t} missing");
     }
-    // the resident pool covers both sexes, four age bands and three skin bands
-    let a = super::resident_profile(true, 30.0, 0.9, 3);
-    let b = super::resident_profile(false, 30.0, 0.9, 3);
-    assert_ne!(a["seed"], b["seed"]);
-    resolve(a);
+}
+
+#[test]
+fn residents_dress_for_who_they_are_and_what_they_do() {
+    use super::{resident_look, RESIDENT_MODELS};
+    // every look is a profile the generator takes
+    let jobs = ["police officer", "nurse", "builder", "cook", "cashier", "farmer", "mechanic", "firefighter", "manager", "office worker", "unemployed", "student"];
+    let mut kinds = std::collections::HashSet::new();
+    for id in 0..400u32 {
+        let l = resident_look(id % 2 == 0, (id * 7 % 90) as f32, (id % 10) as f32 / 10.0, id, jobs[id as usize % jobs.len()], if id % 9 == 0 { "elite" } else { "middle" }, id % 3 != 0, id % 5 == 0);
+        if kinds.insert(l) {
+            resolve(l.profile());
+        }
+    }
+    assert!(kinds.len() > RESIDENT_MODELS, "more looks than models are kept: {}", kinds.len());
+    // at work in uniform, at home not; a stand-in is of the same sex and not a child for a grown-up
+    let on = resident_look(false, 40.0, 0.3, 5, "police officer", "middle", true, false);
+    let off = resident_look(false, 40.0, 0.3, 5, "police officer", "middle", false, false);
+    assert_ne!(on.outfit, off.outfit);
+    assert_eq!(on.distance(&on), Some(0));
+    assert!(on.distance(&off).unwrap() > 0);
+    let child = resident_look(false, 8.0, 0.3, 5, "student", "middle", false, false);
+    let woman = resident_look(true, 40.0, 0.3, 5, "police officer", "middle", true, false);
+    assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());
 }
 
 /// Ruth's look (dress under an open cardigan), made once for the neckline checks.

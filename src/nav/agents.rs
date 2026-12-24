@@ -88,6 +88,9 @@ pub struct Agent {
     /// set when a new plan is wanted (the engine plans a few per frame)
     #[serde(skip)]
     pub want_plan: bool,
+    /// something else walks this entity (the population's own steering): it is listed here so that traffic and
+    /// tools see a person on foot, but it is not planned for or moved
+    pub external: bool,
     /// the schedule entry the agent is on
     #[serde(skip)]
     pub sched_i: Option<usize>,
@@ -123,6 +126,7 @@ impl Agent {
             follow_t: 0.0,
             rng: 0x9e37_79b9_7f4a_7c15 ^ (id as u64).wrapping_mul(0x2545_f491_4f6c_dd1d),
             want_plan: false,
+            external: false,
             sched_i: None,
         };
         a.start();
