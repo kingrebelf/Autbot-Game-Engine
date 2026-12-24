@@ -17,6 +17,11 @@ settings: loading a save keeps the quality you chose on this machine.
 A game window **autosaves** every 5 minutes of play to the `autosave` slot. Time spent paused or in the menu
 does not count. Headless engines and agent runs do not autosave unless asked.
 
+Autosaves and `F5` do not stop the game: the world is copied in a moment and written in the background. The slot
+keeps the previous save until the new file is complete, so a crash or a full disk never costs both. Loading, listing
+or quitting waits for a save that is still being written. `save_game` returns when the file is there.
+A save can be up to 1 GB; a larger world is refused rather than cut short.
+
 Console:
 
     quicksave | quickload
@@ -41,7 +46,7 @@ A good habit before a risky change: `save_game {slot: "before-village"}`, make t
 `load_game {slot: "before-village"}` if it went wrong. `scene_snapshot` and `scene_diff` are the in-memory
 equivalent for comparing.
 
-Slot names are 1 to 64 letters, digits, `-` or `_`. At most 500 saves are kept in the folder.
+Slot names are 1 to 64 letters, digits, `-` or `_` (not a name Windows keeps for itself, such as `con` or `nul`). At most 500 saves are kept in the folder.
 
 ## The file
 
