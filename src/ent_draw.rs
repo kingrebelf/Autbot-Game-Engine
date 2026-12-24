@@ -22,7 +22,7 @@
 //! **The mesh arena.** All entity meshes share one vertex and one index buffer, so instances of different meshes
 //! draw without rebinding. The buffers used to be rebuilt from a CPU copy each time a mesh was added: a third of a
 //! second with towns loaded, so nothing could be added while playing. `MeshArena` sub-allocates ranges in large
-//! buffers instead and writes only the new mesh; when a buffer is full it doubles (a new buffer and one GPU copy
+//! buffers instead and writes only the new mesh; when a buffer is full it grows (a new buffer and one GPU copy
 //! of the old contents, no CPU upload). Freed ranges go to a free list and are reused best-fit; nothing ever
 //! moves, so ranges handed out stay valid until freed. (No compaction: building-kit and imported meshes come and go
 //! in similar sizes, so holes are refilled; `arena_bytes` in get_state shows the used share.)
@@ -262,6 +262,15 @@ impl RangeAlloc {
     pub fn grown(&self, n: u32) -> u32 {
         (self.top as u64 + n as u64).max(self.cap as u64 * 2).next_power_of_two().min(u32::MAX as u64 / 2) as u32
     }
+    /// The same for big buffers: past `step` elements they grow by `step` at a time and no longer double. While one
+    /// grows the old and the new are both in video memory, and half of a doubled one may never be used.
+    pub fn grown_by(&self, n: u32, step: u32) -> u32 {
+        if self.cap < step {
+            return self.grown(n).min((self.top as u64 + n as u64).max(self.cap as u64 + step as u64).min(u32::MAX as u64 / 2) as u32);
+        }
+        let need = (self.top as u64 + n as u64).max(self.cap as u64 + step as u64);
+        need.next_multiple_of(step as u64).min(u32::MAX as u64 / 2) as u32
+    }
     pub fn set_cap(&mut self, cap: u32) {
         debug_assert!(cap >= self.top);
         self.cap = cap;
@@ -269,6 +278,10 @@ impl RangeAlloc {
 }
 
 const VERT_BYTES: u64 = std::mem::size_of::<Vertex>() as u64;
+
+/// The mesh buffers double up to this many vertices (151 MB) and indices (134 MB) and then grow by as many at a time.
+const VERTEX_STEP: u32 = 1 << 22;
+const INDEX_STEP: u32 = 1 << 25;
 
 /// All entity meshes in one vertex and one index buffer, sub-allocated (see the module notes).
 pub struct MeshArena {
@@ -348,7 +361,7 @@ impl MeshArena {
     /// largest buffer would not hold them.
     pub fn reserve(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, nv: u32, ni: u32) -> bool {
         if self.v.cap() - self.v.top() < nv {
-            let cap = self.v.grown(nv);
+            let cap = self.v.grown_by(nv, VERTEX_STEP);
             if cap as u64 * VERT_BYTES > self.max_bytes {
                 return false;
             }
@@ -357,7 +370,7 @@ impl MeshArena {
             self.grows += 1;
         }
         if self.i.cap() - self.i.top() < ni {
-            let cap = self.i.grown(ni);
+            let cap = self.i.grown_by(ni, INDEX_STEP);
             if cap as u64 * 4 > self.max_bytes {
                 return false;
             }
@@ -602,8 +615,14 @@ mod tests {
         a.alloc(60).unwrap();
         assert_eq!(a.grown(10), 128);
         assert_eq!(a.grown(500), 1024, "enough for the request, a power of two");
+        assert_eq!(a.grown_by(10, 1 << 20), 128, "small ones double");
         a.set_cap(128);
         assert_eq!(a.alloc(10), Some(60));
+        a.set_cap(256);
+        assert_eq!(a.grown_by(200, 256), 512);
+        a.set_cap(512);
+        assert_eq!(a.grown_by(500, 256), 768, "big ones grow by a step");
+        assert_eq!(a.grown_by(2000, 256), 2304, "or by as many as the request needs");
     }
 
     #[test]

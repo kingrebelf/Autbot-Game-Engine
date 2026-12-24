@@ -11,6 +11,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - What does not move keeps its place from frame to frame, and the rest of the work on entities is shared by the
   frame's threads. Lamp shadows and ray tracing no longer go through the whole city every frame.
 - Grass is not worked out on built ground, and the ground finds faster which pad or road it lies on.
+- The video memory for building meshes grows in steps of 150 MB once it is big, where it used to double.
 - `autbot bench --views "x,z,height,yaw,pitch;..."` measures several places in one run.
 
 ### Loading a scene leaves nothing behind
