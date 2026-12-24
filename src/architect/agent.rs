@@ -9,7 +9,7 @@ use super::draw::{draw_approach, draw_building, draw_settlement, pad_edits, road
 use super::roads::{CostField, Router};
 use super::settlement::{generate, Options, SettlementPlan};
 use super::terrain::Ground;
-use super::{profile_from, validate, Library};
+use super::{epoch, names, profile_from, validate, Library};
 use crate::engine::Engine;
 use crate::scene::Entity;
 use glam::{Vec2, Vec3};
@@ -234,6 +234,42 @@ fn player_xz(e: &Engine) -> Vec2 {
     Vec2::new(p.x as f32, p.z as f32)
 }
 
+/// Tool parameters with the world's year and technology filled in where the call leaves them open.
+pub(crate) fn in_world(e: &Engine, p: &Value) -> Value {
+    epoch::with_world(e.settings.world_year, e.settings.technology, p)
+}
+
+/// What the time period and technology allow (`technology` tool). With `set: true` it moves the world's sliders.
+pub fn technology(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let (prof, _) = profile_from(&in_world(e, p));
+    let mut out = epoch::describe(prof.year, &prof.era, prof.technology);
+    if p.get("set").and_then(|v| v.as_bool()).unwrap_or(false) {
+        // (technology keeps following the year unless this call gave it one of its own)
+        let own = p.get("technology").and_then(|v| v.as_f64()).unwrap_or(-1.0);
+        crate::tools::call(e, "set_settings", &json!({"world_year": prof.year, "technology": own})).map_err(|x| x.message)?;
+    }
+    out["world"] = json!({"world_year": e.settings.world_year, "technology": e.settings.technology});
+    Ok(out)
+}
+
+/// `make_names`: names for a kind of company, shop, ship or town.
+pub fn make_names(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let (prof, _) = profile_from(&in_world(e, p));
+    names::make_names(prof.year, &prof.region, p)
+}
+
+/// `lore`: the names an agent has chosen.
+pub fn lore(_e: &mut Engine, p: &Value) -> Result<Value, String> {
+    if p.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
+        names::set_lore(&Value::Null);
+    }
+    let part: serde_json::Map<String, Value> = ["kinds", "sites", "words"].iter().filter_map(|k| Some((k.to_string(), p.get(*k).filter(|v| !v.is_null())?.clone()))).collect();
+    if !part.is_empty() {
+        names::add_lore(&Value::Object(part))?;
+    }
+    Ok(json!({"lore": names::lore()}))
+}
+
 // ------------------------------------------------------------------ catalogue and rules
 
 pub fn architect_options(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
@@ -249,6 +285,8 @@ pub fn architect_options(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
     c["knobs"] = json!({
         "describe": "free text; recognises era, region/country, wealth, settlement kind, 'river'/'coast', 'hill', 'walled', 'grid', 'organic', 'linear', 'radial', 'car-free' and a population number",
         "era": "prehistoric .. far_future",
+        "year": "calendar year, negative = BCE; picks the era when none is given (default: the setting world_year)",
+        "technology": "0 stone age .. 10 spaceflight: what can be built at all; follows the year unless set (see the technology tool)",
         "region": "cultural region (country words map onto these)",
         "wealth": "poor | working | middle | affluent | elite: the overall wealth of the place (its mix of rich and poor households follows)",
         "settlement": "farmstead .. metropolis, suburb, informal_settlement, fortress, monastic",
@@ -259,7 +297,8 @@ pub fn architect_options(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
     Ok(c)
 }
 
-pub fn describe_rules(_e: &mut Engine, p: &Value) -> Result<Value, String> {
+pub fn describe_rules(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let p = &in_world(e, p);
     let (prof, info) = profile_from(p);
     let rs = Library::get().resolve(&prof)?;
     let v = serde_json::to_value(&rs).map_err(|e| e.to_string())?;
@@ -286,6 +325,7 @@ pub fn describe_rules(_e: &mut Engine, p: &Value) -> Result<Value, String> {
 // ------------------------------------------------------------------ settlements
 
 pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let p = &in_world(e, p);
     let (prof, info) = profile_from(p);
     let rs = Library::get().resolve(&prof)?;
     let centre = match (fnum(p, "x"), fnum(p, "z")) {
@@ -677,6 +717,7 @@ fn budget(e: &Engine, want: usize) -> usize {
 // ------------------------------------------------------------------ buildings
 
 pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let p = &in_world(e, p);
     let (prof, info) = profile_from(p);
     let rs = Library::get().resolve(&prof)?;
     let building = p.get("building").and_then(|v| v.as_str()).ok_or("building is required (see architect_options buildings_by_category)")?.to_string();
@@ -764,6 +805,7 @@ fn building_summary(p: &BuildingPlan) -> Value {
 // ------------------------------------------------------------------ roads
 
 pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let p = &in_world(e, p);
     let (prof, info) = profile_from(p);
     let mut rs = Library::get().resolve(&prof)?;
     let get2 = |k: &str| -> Option<Vec2> { p.get(k).and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()).map(Vec2::from) };
@@ -936,6 +978,7 @@ fn send_nav(e: &mut Engine, nav: &Value) -> Value {
 /// Plan (and build) a city of districts. Each district is kept as a plan of its own, `<city>/<district>`, so
 /// get_plan, validate_plan and the population system see it like any settlement; `clear_city` removes them all.
 pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let p = &in_world(e, p);
     use super::city;
     let (prof, info) = profile_from(p);
     Library::get().resolve(&prof)?;
@@ -1011,7 +1054,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     for d in &plan.districts {
         let key = city::district_key(&name, &d.name);
         let def = city::def_for(&d.kind, &prof.era).unwrap_or_default();
-        let params = json!({"era": prof.era, "region": prof.region, "wealth": d.wealth, "settlement": def.get("settlement").and_then(|v| v.as_str()).unwrap_or("town"), "city": name, "district": d.name, "kind": d.kind});
+        let params = json!({"era": prof.era, "year": prof.year, "technology": prof.technology, "region": prof.region, "wealth": d.wealth, "settlement": def.get("settlement").and_then(|v| v.as_str()).unwrap_or("town"), "city": name, "district": d.name, "kind": d.kind});
         let mut ids = vec![];
         let (mut stamps, mut trees) = (vec![], vec![]);
         let mut sum = city::district_summary(d);

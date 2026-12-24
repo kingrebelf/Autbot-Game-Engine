@@ -850,6 +850,8 @@ The resolved rule set for a place (era + region + wealth + settlement + your ove
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -857,6 +859,53 @@ The resolved rule set for a place (era + region + wealth + settlement + your ove
 | `section` | string | no | One section in full, for example interior, roads, buildings, rooms, furniture, civic, landmarks, housing, tiers. |
 
 Returns: `{interpreted, rules}`
+
+### `technology`
+
+What a time period can build: give a year, an era or a technology level (0 stone age to 10 spaceflight) and get the other two, what exists by then (paved roads, sailing ships, railways, airfields, container ports, vertiports...) and what does not yet. Without parameters: the world's own period. With set: true it moves the world's sliders (settings world_year and technology), which every planning tool follows when a call names no period of its own.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `year` | number | no | Calendar year, negative = BCE. Range -10000 to 3000. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `technology` | number | no | Technology level; with a year or era it makes a world ahead of or behind its time. Range 0 to 10. |
+| `set` | boolean | no | Make this the world's period. |
+
+Returns: `{year, era, technology, usual_for_year, age, can_build: [{id, label, technology, usual_from_year}], not_yet, world}`
+
+### `make_names`
+
+Made-up names that fit a time and a place: airlines, shipping lines, factories, shops of every trade, pubs, hotels, banks, ships, towns, newspapers, product brands. Each comes with its trade, a short code and three colours, and the same seed always gives the same name. Signs in the world use the same names; change them with the lore tool. Without kind: the list of kinds (any other word works too).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `kind` | string | no | What is named: airline, shipping_line, steelworks, bakery, pub, hotel, ship, town... |
+| `count` | integer | no | How many different ones (default 5). Range 1 to 200. |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `town` | string | no | The town they belong to (some names use it). |
+
+Returns: `{kind, year, region, rules_of, names: [{name, trade, code, colors, lore}]}`
+
+### `lore`
+
+The world's own names. Whatever is in the lore book wins over made-up names, on every sign, desk, ship and aircraft planned from then on, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: "Skylark Air", code: "SK", colors: ["#12315c", "#ffffff", "#d8412f"]}, "Meridian"]}. sites: the name of one building or site by its id, e.g. {"Dorn/s12": "The Gilded Eel"}. words: words to build names from, e.g. {family: ["Holt", "Varga"], place: ["Dunmere"], coined: ["Zentra"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kinds` | object | no | {<kind>: [name or {name, trade?, code?, colors?: [main, second, accent]}]} |
+| `sites` | object | no | {<site or building id>: name or {name, ...}} |
+| `words` | object | no | {family \| given \| place \| coined \| geo \| adj \| beast \| thing: [words]} |
+| `clear` | boolean | no | Empty the book first. |
+
+Returns: `{lore}`
 
 ### `plan_settlement`
 
@@ -866,6 +915,8 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -895,6 +946,8 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -927,6 +980,8 @@ Route one road over the land by the era and region's rules: straight Roman roads
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -983,6 +1038,8 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |

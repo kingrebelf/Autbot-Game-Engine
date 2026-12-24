@@ -168,6 +168,20 @@ fn main() {
                 println!("{era}: {ok} planned in {:.1?}, {sum} entities, most {most:?}\n{out}", t0.elapsed());
             }); });
         }
-        _ => println!("town | building | interior | audit"),
+        // lab signs '{"out":"signs.png"}': a wall of made-up names in the lettering of their time
+        "signs" => {
+            let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let mut k = kit::Kb::default();
+            for (i, (year, region)) in [(80, "mediterranean"), (1380, "western_europe"), (1720, "western_europe"), (1888, "north_america"), (1934, "western_europe"), (1958, "latin_america"), (2025, "east_asia"), (2160, "south_asia")].into_iter().enumerate() {
+                for (j, kind) in ["bakery", "tavern", "shipping_line", "airline", "steelworks", "hotel"].into_iter().enumerate() {
+                    if kind == "airline" && year < 1905 { continue; }
+                    let n = names::company(kind, i as u64 * 7 + 1, &names::Place::new(region, year, "")); let (x, y) = (j as f32 * 6.2 - 15.5, 8.4 - i as f32 * 1.1); let q = |m: u32, c| kit::Mat::new(m, c);
+                    k.obox(Vec3::new(x, y + 0.2, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], Vec3::new(3.0, 0.45, 0.05), &q(47, n.rgb(0)));
+                    lettering::write(&mut k, Vec3::new(x, y, 0.05), Vec3::X, Vec3::Y, &lettering::Text::new(&n.name, lettering::face_for(year, region, if kind == "bakery" { "shop" } else { kind }, i as u64), 0.42).fit(5.6).raised(0.03), &q(47, n.rgb(1)));
+                }
+            }
+            println!("{} triangles", k.m.triangles()); lab.meshes.insert("s".into(), k.m); lab.ents.push(scene::Entity { mesh: "s".into(), position: [0.0, 60.0, 0.0], scale: [1.0; 3], color: [1.0; 3], ..Default::default() });
+            shots(&lab, &json!({"w": 1600, "h": 640, "shots": [{"eye": [0.0, 5.0, 24.0], "look": [0.0, 4.9, 0.0], "fov": 24.0, "out": a["out"].as_str().unwrap()}]}), Vec3::ZERO, false);
+        }
+        _ => println!("town | city | rooms | building | interior | audit | signs"),
     }
 }

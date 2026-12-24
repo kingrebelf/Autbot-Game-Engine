@@ -47,6 +47,9 @@ pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
 pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 
+/// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
+pub const M_GLOW: u32 = 65;
+
 /// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.
 pub fn is_decal(m: u32) -> bool {

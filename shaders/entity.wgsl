@@ -1453,6 +1453,13 @@ fn shade(i: VOut) -> vec4f {
             let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
             m.emit = base * lit * 6.0;
         }
+        case 65u: {
+            // lit signs, screens and lamps (src/architect/kit.rs M_GLOW): layer 0..63 brightness, +64 after dark only
+            m = mt(base * 0.6, 0.0, 0.35);
+            m.f0 = 0.04;
+            let on = select(1.0, after_dark(), (layer & 64u) != 0u);
+            m.emit = base * on * f32(layer & 63u) * 0.15;
+        }
         default: {}
     }
     if (wall) {

@@ -483,7 +483,7 @@ fn town_ten_minutes_no_deadlock() {
     use crate::architect::terrain::{Flat, Ground};
     use crate::architect::{Library, Profile as AP};
     let lib = Library::get();
-    let rs = lib.resolve(&AP { era: "modern".into(), region: "north_america".into(), wealth: "middle".into(), settlement: "town".into(), overrides: serde_json::Value::Null }).unwrap();
+    let rs = lib.resolve(&AP { era: "modern".into(), region: "north_america".into(), wealth: "middle".into(), settlement: "town".into(), year: 2025, technology: 8.0, overrides: serde_json::Value::Null }).unwrap();
     let g = Flat { h: 60.0, water: 40.0 };
     let plan = generate(&g, &rs, &Options { population: Some(8000), seed: 4, max_buildings: 600, ..Default::default() });
     let (inputs, lots, cfg) = crate::roadnet::tools::from_settlement(&plan, "test");

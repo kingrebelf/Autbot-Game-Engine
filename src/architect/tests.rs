@@ -13,7 +13,7 @@ fn lib() -> &'static Library {
 }
 
 fn profile(era: &str, region: &str, wealth: &str, settlement: &str) -> Profile {
-    Profile { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: settlement.into(), overrides: Value::Null }
+    Profile { era: era.into(), region: region.into(), wealth: wealth.into(), settlement: settlement.into(), overrides: Value::Null, year: epoch::year_in(era), technology: epoch::tech_of(epoch::year_in(era)) }
 }
 
 #[test]
