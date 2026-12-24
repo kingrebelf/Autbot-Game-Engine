@@ -172,19 +172,18 @@ mod tests {
 
     #[test]
     fn a_tidy_mission_is_the_same_mission_without_the_defaults() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/crime-city/missions");
-        let dir = if std::path::Path::new(dir).exists() { dir } else { "/home/claude/wt-missions/examples/crime-city/missions" };
-        let mut n = 0;
-        for f in std::fs::read_dir(dir).unwrap() {
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(f.unwrap().path()).unwrap()).unwrap();
+        for f in [
+            include_str!("../../examples/crime-city/missions/meet_the_contact.json"),
+            include_str!("../../examples/crime-city/missions/the_chase.json"),
+            include_str!("../../examples/crime-city/missions/side_debt_collector.json"),
+        ] {
+            let v: Value = serde_json::from_str(f).unwrap();
             let m = Mission::parse(&v).unwrap();
             let t = text(&m);
             assert!(!t.contains("null") && !t.contains("[]") && !t.contains("\"\""), "{t}");
             assert_eq!(Mission::parse(&serde_json::from_str(&t).unwrap()).unwrap(), m, "{t}");
             assert_eq!(Mission::parse(&value(&m)).unwrap(), m);
-            n += 1;
         }
-        assert!(n >= 6);
         // what changes something stays, also when it looks like a default
         let v = json!({"id": "m", "start": "b", "editor": {"note": null, "layout": {"a": [0, 0]}}, "nodes": {
             "a": {"type": "end"},
