@@ -39,6 +39,38 @@ pub struct Chunk {
     pub dirty: bool,
     /// an animated prop (steering wheel, gauge needle): turned about an axis by `angle` (dash.rs sets it)
     pub rig: Option<Rig>,
+    /// how the parts of it that belong to a deform group look once that has fired
+    pub damage: Vec<DamageLook>,
+}
+
+/// Vertices that change when a deform group fires (`deformMaterialBase` -> `deformMaterialDamaged`): a side
+/// window falls out, a windscreen crazes, a lamp goes dark.
+pub struct DamageLook {
+    pub group: String,
+    pub range: std::ops::Range<usize>,
+    /// colour and flags of the other state (swapped with the vertices' own); empty: they disappear
+    other: Vec<(u32, u32)>,
+    pub on: bool,
+}
+
+/// Show or undo the damaged looks as `fired` says. Returns how many changed.
+pub fn show_damage(vis: &mut Visual, fired: impl Fn(&str) -> bool) -> usize {
+    let mut n = 0;
+    for ch in vis.chunks.iter_mut() {
+        for d in ch.damage.iter_mut() {
+            if fired(&d.group) == d.on {
+                continue;
+            }
+            d.on = !d.on;
+            n += 1;
+            ch.dirty = true;
+            for (v, o) in ch.verts[d.range.clone()].iter_mut().zip(d.other.iter_mut()) {
+                std::mem::swap(&mut v.color, &mut o.0);
+                std::mem::swap(&mut v.flags, &mut o.1);
+            }
+        }
+    }
+    n
 }
 
 /// How an animated prop turns: about `axis` through `pivot` (vehicle space at rest), carried by the frame of
@@ -56,7 +88,18 @@ pub struct Rig {
     pub p0_rest: Vec3,
     /// radians, right-handed about `axis`
     pub angle: f32,
+    /// a wheel's steering (radians to the right, about the vertical) and suspension travel (m up), after the turn
+    pub steer: f32,
+    pub lift: f32,
     last_angle: f32,
+    last_pose: (f32, f32),
+}
+
+impl Rig {
+    /// A wheel drawn turning on its axle: `prop` is the wheel's index.
+    pub fn wheel(wheel: usize, pivot: Vec3, axis: Vec3, m_rest: glam::Mat3, p0_rest: Vec3) -> Rig {
+        Rig { prop: wheel, func: "wheel".into(), pivot, axis, m_rest, inv_rest: m_rest.inverse(), p0_rest, angle: 0.0, steer: 0.0, lift: 0.0, last_angle: 0.0, last_pose: (0.0, 0.0) }
+    }
 }
 
 /// Paint finish per slot (tuning.rs `PaintSlot`): metallic, roughness, clear coat, all 0..1.
@@ -178,7 +221,7 @@ impl Placement {
 const MAX_COEFFICIENT: f32 = 20.0;
 
 #[inline]
-fn frame(p0: DVec3, p1: DVec3, p2: DVec3) -> DMat3 {
+pub(crate) fn frame(p0: DVec3, p1: DVec3, p2: DVec3) -> DMat3 {
     let e1 = p1 - p0;
     let e2 = p2 - p0;
     let c = e1.cross(e2);
@@ -454,7 +497,9 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
         Groups(Vec<u32>),
         Frame([u32; 3]),
     }
-    let mut jobs: Vec<(String, Vec<dae::Part>, Anchor, Option<(usize, Vec3)>, Option<Placement>)> = vec![];
+    // (the last: deform group, the material it changes, and what to)
+    type Look = Option<(String, String, String)>;
+    let mut jobs: Vec<(String, Vec<dae::Part>, Anchor, Option<(usize, Vec3)>, Option<Placement>, Look)> = vec![];
     for f in &d.flexbodies {
         let Some(m) = meshes.get(&f.mesh) else {
             if wanted.contains(&f.mesh) {
@@ -480,7 +525,7 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
                 n.rebound = parts.iter().map(|p| p.pos.len()).sum();
             }
         }
-        jobs.push((f.mesh.clone(), parts, Anchor::Groups(cand), None, note));
+        jobs.push((f.mesh.clone(), parts, Anchor::Groups(cand), None, note, (!f.deform_group.is_empty() && !f.deform_damaged.is_empty()).then(|| (f.deform_group.clone(), f.deform_base.clone(), f.deform_damaged.clone()))));
     }
     for (pi, p) in d.props.iter().enumerate() {
         let Some(m) = meshes.get(&p.mesh) else { continue };
@@ -497,10 +542,11 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
                 }
             }
         }
-        jobs.push((p.mesh.clone(), parts, Anchor::Frame([p.id_ref as u32, p.id_x as u32, p.id_y as u32]), Some((pi, origin)), None));
+        jobs.push((p.mesh.clone(), parts, Anchor::Frame([p.id_ref as u32, p.id_x as u32, p.id_y as u32]), Some((pi, origin)), None, None));
     }
 
-    for (name, parts, anchor, prop, mut note) in jobs {
+    for (name, parts, anchor, prop, mut note, look) in jobs {
+        let mut damage: Vec<DamageLook> = vec![];
         let mut verts: Vec<Vertex> = vec![];
         let mut binds: Vec<Bind> = vec![];
         let mut idx: Vec<u32> = vec![];
@@ -555,6 +601,29 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
                 });
                 binds.push(bb);
             }
+            if let Some((group, base_mat, damaged)) = look.as_ref().filter(|l| l.1.is_empty() || l.1.eq_ignore_ascii_case(&part.material)) {
+                let range = base as usize..verts.len();
+                let glass = vm.kind == Kind::Glass;
+                let low = damaged.to_lowercase();
+                let lamp = lamp_fn.is_some();
+                let laminated = group.contains("windshield") || low.contains("windshield");
+                let other: Option<Vec<(u32, u32)>> = if low == "invis" || (glass && low.contains("dmg") && !laminated && !lamp) {
+                    // tempered glass falls out in crumbs
+                    Some(vec![])
+                } else if laminated && glass {
+                    // a windscreen crazes white and stays in its frame
+                    Some(verts[range.clone()].iter().map(|v| (pack_rgba([0.42, 0.44, 0.45, 0.0]), v.flags)).collect())
+                } else if lamp && low.contains("dmg") {
+                    // a broken lamp: the dark inside of its housing
+                    Some(verts[range.clone()].iter().map(|_| (pack_rgba([0.05, 0.05, 0.055, 0.0]), M_VEH | (180 << 8) | (170 << 20))).collect())
+                } else {
+                    let _ = base_mat;
+                    None
+                };
+                if let Some(other) = other.filter(|_| !range.is_empty()) {
+                    damage.push(DamageLook { group: group.clone(), range, other, on: false });
+                }
+            }
             for t in part.idx.chunks(3) {
                 let (a, b2, c) = (remap[t[0] as usize], remap[t[1] as usize], remap[t[2] as usize]);
                 if a != u32::MAX && b2 != u32::MAX && c != u32::MAX {
@@ -580,7 +649,10 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
                     inv_rest: m.inverse().as_mat3(),
                     p0_rest: rest[f[0] as usize].as_vec3(),
                     angle: 0.0,
+                    steer: 0.0,
+                    lift: 0.0,
                     last_angle: 0.0,
+                    last_pose: (0.0, 0.0),
                 })
             }),
             _ => None,
@@ -592,7 +664,11 @@ pub fn build_with(vfs: &Vfs, d: &VehicleDef, paints: &[[f32; 4]], finish: &[Fini
             );
             vis.placement.push(n);
         }
+        let had = vis.chunks.len();
         push_chunk(&mut vis, name, verts, binds, idx);
+        if vis.chunks.len() > had {
+            vis.chunks[had].damage = damage;
+        }
         if let Some(r) = rig {
             if let Some(c) = vis.chunks.last_mut() {
                 c.rig = Some(r);
@@ -631,7 +707,7 @@ fn push_chunk(vis: &mut Visual, name: String, verts: Vec<Vertex>, binds: Vec<Bin
     nodes.sort_unstable();
     nodes.dedup();
     let last = vec![Vec3::splat(f32::MAX); nodes.len()];
-    vis.chunks.push(Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None });
+    vis.chunks.push(Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None, damage: vec![] });
 }
 
 /// A tyre of the wheel's size, bound to its tyre and hub nodes, so it squashes, rolls and goes flat.
@@ -715,16 +791,18 @@ fn tyre_mesh(rest: &[DVec3], d: &VehicleDef, wi: usize) -> (Vec<Vertex>, Vec<Bin
 pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Vertex>)> {
     let mut out = vec![];
     for ch in vis.chunks.iter_mut() {
-        let turned = ch.rig.as_ref().is_some_and(|r| (r.angle - r.last_angle).abs() > 0.002);
+        let turned = ch.rig.as_ref().is_some_and(|r| (r.angle - r.last_angle).abs() > 0.002 || (r.steer - r.last_pose.0).abs() > 0.002 || (r.lift - r.last_pose.1).abs() > 0.001);
         let moved = turned || ch.dirty || ch.nodes.iter().zip(ch.last.iter()).any(|(&n, l)| (local[n as usize] - *l).length_squared() > eps * eps);
         if !moved {
             continue;
         }
         if let Some(r) = ch.rig.as_mut() {
             r.last_angle = r.angle;
-            if r.angle.abs() > 1e-4 {
+            r.last_pose = (r.steer, r.lift);
+            if r.angle.abs() > 1e-4 || r.steer != 0.0 || r.lift != 0.0 {
                 // turn in rest space, then carry by the nodes' frame
-                let rot = glam::Mat3::from_axis_angle(r.axis.normalize_or(Vec3::Z), r.angle);
+                let rot = glam::Mat3::from_rotation_z(-r.steer) * glam::Mat3::from_axis_angle(r.axis.normalize_or(Vec3::Z), r.angle);
+                let lift = Vec3::Z * r.lift;
                 let r = r.clone();
                 for (k, &n) in ch.nodes.iter().enumerate() {
                     ch.last[k] = local[n as usize];
@@ -737,7 +815,7 @@ pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Verte
                     .map(|(b, v0)| {
                         let p0 = local[b.n[0] as usize];
                         let (e1, e2, e3) = frame_f(p0, local[b.n[1] as usize], local[b.n[2] as usize]);
-                        let q = rot * (Vec3::from(v0.pos) - r.pivot) + r.pivot;
+                        let q = rot * (Vec3::from(v0.pos) - r.pivot) + r.pivot + lift;
                         let c = r.inv_rest * (q - r.p0_rest);
                         let nr = rot * (r.m_rest * Vec3::from(b.nc));
                         let nc = r.inv_rest * nr;
@@ -751,7 +829,7 @@ pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Verte
                         v
                     })
                     .collect();
-                out.push((ch.first, verts));
+                out.push((ch.first, gone(&ch.damage, verts)));
                 continue;
             }
         }
@@ -776,9 +854,19 @@ pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Verte
                 v
             })
             .collect();
-        out.push((ch.first, verts));
+        out.push((ch.first, gone(&ch.damage, verts)));
     }
     out
+}
+
+/// Fold away the vertices that a deform group took off.
+fn gone(damage: &[DamageLook], mut verts: Vec<Vertex>) -> Vec<Vertex> {
+    for d in damage.iter().filter(|d| d.on && d.other.is_empty()) {
+        if let Some(p) = verts.get(d.range.start).map(|v| v.pos) {
+            verts[d.range.clone()].iter_mut().for_each(|v| v.pos = p);
+        }
+    }
+    verts
 }
 
 #[cfg(test)]
@@ -815,7 +903,7 @@ mod tests {
     }
 
     fn flex() -> FlexDef {
-        FlexDef { mesh: "hood".into(), groups: vec![], pos: DVec3::ZERO, rot: DVec3::ZERO, scale: DVec3::ONE, non_flex: vec![], deform_group: String::new(), part: "p".into() }
+        FlexDef { mesh: "hood".into(), groups: vec![], pos: DVec3::ZERO, rot: DVec3::ZERO, scale: DVec3::ONE, non_flex: vec![], deform_group: String::new(), deform_base: String::new(), deform_damaged: String::new(), part: "p".into() }
     }
 
     fn centre(parts: &[dae::Part]) -> Vec3 {

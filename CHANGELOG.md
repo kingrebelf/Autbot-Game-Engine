@@ -16,6 +16,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
 
+### People who look like people
+- Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
+  skins (MakeHuman's CC0 data, 27.6 MB, built into the program), in place of blended ellipsoids and painted textures.
+  Profiles, presets, bone names, blend shapes, hair and garment names stay as they were; every person looks different
+  from before.
+- New: `ancestry` in the profile; garments suit, vest, leggings, overalls, cap, hardhat and police_cap; facial
+  differences drawn from the seed.
+- Garments are fitted to the body and layered with a gap, hair lies on collars and stays under hats, tongues follow the
+  jaw, and faces at crowd detail can blink and talk.
+- Nobody goes unclothed at any age: missing clothes are filled in, and every skin has underwear painted in.
+- Making a dressed person takes 0.09 to 0.17 s (was 0.34 to 3.9 s), a third of the vertices and a fifth to a third of
+  the file size. Skin, hair and cloth pictures are shared between people.
+- Files in `characters/cache/` are made again on first use.
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or
@@ -85,6 +99,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Only the grass in view is drawn.
 - Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
 
+### A steppe that looks like one
+- Dry steppe grows feather grass, fescue and bunchgrass in tussocks with bare soil between them, sage and a few flowers;
+  it had patches tens of metres wide with nothing on them. Its turf is cured straw instead of moss green, and bunchgrass is
+  no longer orange. Other dry grassland gets tussocks in its bare patches too.
+- Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
+  bush in twenty was faded or missing at any distance.
+
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
   are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
@@ -113,6 +134,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
 - Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
 
+### Residents on the street
+- Residents walk on the pavements: a graph of sidewalks, corners and crossings built off the frame from the road
+  network (or from the architect's roads), with routes round buildings. They come out in front of doors instead of on
+  the wall line, wait for the walk signal and for cars, keep right, queue, overtake and walk beside their family.
+- Offices no longer empty as one clump: people leave over some twenty minutes, one after another through the door, at
+  their own pace; many go out for lunch. Family go out together and small children are taken to school.
+- They can be seen doing things: talking in rings with turns to speak, sitting on benches, queueing, window shopping,
+  phoning, eating, working outdoors, playing.
+- The default mesh is `generated`: Character Studio people dressed for their age, job, means and season, made in the
+  background (never a stall, never a cylinder), at most 48 models.
+- Reactions read on screen: a jump, then running along the streets in different directions, crouching, phoning for
+  help, rings of onlookers, a stumble when the player runs into someone.
+- `trigger_event` draws a crowd scaled to who is around, on open ground, in a ring (a performance had none before).
+- NPCs turn smoothly and character models face the way they walk (they walked backwards).
+- The navigation world is no longer copied every frame.
 
 ### People move like people
 - Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
@@ -226,6 +262,73 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are gone; a bribe costs money and is refused without it; an arrest takes illegal items; one kill is one crime.
 - `mission_state` goals have `kind`, `progress`, `position`, `distance`; new condition `{"dead": "tag"}`.
 - Crime City: all six missions rewritten, every branch playable to its end by a person, not only by the simulator.
+### One physical world: cars, crates, water and trees
+- Vehicles and dynamic entities push each other with equal and opposite impulses (soft and rigid levels): crates are
+  thrown, cones scatter, a boulder shoves a car, a heavy block stops it, a crate rides on the roof. Before, cars drove
+  through dynamic entities. Static colliders are their real shape, not a box, and are found through a spatial index.
+- Buoyancy cuts the real hull at the water's surface: righting moments, heel, pitch in waves; rivers carry things
+  along; splashes (event `entity_splash`).
+- Cars in deep water float for about 30 s, flood through three compartments, go down by the nose and stall
+  (`vehicle_state.water`).
+- Falling trees hang up on houses and big trees, take small ones with them, throw loose things, dent cars and knock
+  the player aside (event `player_hit`). Hit logs come loose and roll.
+- Swimming: a push against the water's drag at 1.8 to 2.6 m/s (was 2.2 to 3.5), glide, drift in currents, climb out
+  onto ledges, rafts and boats; stand on moving things and ride along.
+- Rigid bodies cost less: 2000 scattered on terrain about 19 ms a frame while falling (was about 36), 2000 stacked and
+  asleep 0.5 ms (was 2.3).
+### Vehicles: suspension, engines and brakes closer to BeamNG
+- Suspension arms no longer bend for good on the first hard launch. The solver softens links too stiff for its step
+  rate and made them yield at the same stretch, so a 65 kN arm bent at 11 kN: every car toed its rear wheels 14 to 24
+  degrees under power. They now yield at the same stored energy, and strong links keep more of their stiffness than
+  wheel spokes. R34 GT-R: 0 to 100 km/h in 5.5 s (was 6.6; the real car takes about 5), all 17 R34s corner at 0.93 to
+  1.08 g on asphalt and stop from 100 km/h in 39 to 41 m.
+- Brakes push back on the hub carrier and drive torque on the differential's housing, as the jbeam says.
+- The stand-in transfer case sends torque forward only while the rear runs faster. Cars whose axles have different
+  final drives no longer fight themselves, and four-wheel-drive cars turn in better.
+- The handbrake works the rear wheels of cars that list them first; a car no longer hops when it goes from the soft to
+  the rigid level.
+- Suspension springs and dampers keep the rates the mod gives them. The solver's stability limit used to soften every
+  beam on a stiffly braced node, which took 60 to 80 percent off springs and dampers: an R34 stood on its bump
+  stops, about 60 mm too low. Shock absorbers are now solved implicitly.
+- Turbochargers with lag, superchargers, nitrous, torque modifiers, rev limiter types, stalling and starting, coolant and
+  oil heat, engine, clutch and brake damage and fade; every BeamNG gearbox and differential kind, range boxes and
+  electric motors. An R34 with 23 psi makes 1033 PS where it made 432.
+- `deformGroup` works: crashes hole radiators, kill turbos, bend and cut shafts, crack glass and put lamps out.
+- ABS runs per wheel inside the solver; new stability control (`esc`); traction control lets go again.
+- Missing parts are found in any mounted vehicle; missing wheels are replaced by the vehicle's own.
+- Cars at the rigid level use spring, damper, anti-roll, travel and steering lock measured from the mod. Light cars
+  turn and steer their wheels.
+- Traffic slows for bends inside a lane, changes lanes along an eased path, and far cars glide instead of hopping. A
+  far car leaving its parking space no longer shoots off at 700 km/h (it owed all the time it had been parked), a
+  car changing lane minds the one ahead in the new lane, and slow queues let in who has waited long at the side.
+- **Grip by surface and weather.** Tyres hold differently on asphalt, concrete, cobbles, gravel, dirt, grass, leaves, mud,
+  sand, snow, ice and rock, dry and wet; rain makes roads slippery and standing water lifts fast tyres. Loose ground
+  holds wheels back. The tyre's own law follows BeamNG's coefficients (Stribeck curve, load sensitivity, tread). Before,
+  every surface was dry asphalt. `vehicle_state.wheels[].surface` names it.
+- Wheels throw up smoke, spray, dust, sand, snow and mud, and water in fords, floods and marshes.
+- Splashes, sparks and other particles that stop at the ground stay where they start: they jumped up by the height of
+  the land above zero, so on most land nobody saw them.
+- The soft body costs half of what it did (a full Skyline R34: 2.76 to 1.34 ms a frame on a slow cloud processor): beams are worked out four at a time (AVX2 and FMA where the processor has them).
+- Cars and falling trees break fences, posts, windows and walls (see below) and lose only the energy that took.
+### Destruction, phases 2 to 4: objects, buildings and explosions
+- **Objects break.** Crates, windows, fences, lamp posts, signs, benches, bins, walls: anything of a known material,
+  or whose tags, name or model say what it is. Each takes the energy its material and section really take, times the
+  profile's `prop_effort`. Glass shatters, wood splinters along the grain, brick and concrete fall into chunks, metal
+  posts shear off and topple. Pieces keep the volume and mass of the thing, are real rigid bodies with their own
+  meshes and hulls, and are the same every time. `data.breakable` overrides it.
+- **Buildings come apart and collapse.** The first breach opens an architect building into bays of wall, floor slabs
+  and roof parts cut out of its own mesh. A support graph decides what still stands; what does not falls in steps, and
+  overloaded walls give way after it. Works with `plan_building` buildings, distance tiers and world streaming.
+- **Explosions.** `explode {position, energy_kg_tnt}`: Kinney-Graham blast waves with Hopkinson-Cranz scaling, a front
+  that travels, shielding by walls and hills. They break, topple and throw things, cars and people, fell trees and take
+  the windows out of a street. Weapons of the gameplay systems do the same to the world.
+- `breakables::hit_entity(e, id, joules, point, impulse, cause)` is the hook for cars, falling objects and tools. The
+  player's axe works on objects and walls.
+- New profile fields `props`, `buildings`, `prop_effort`, `building_effort`, `debris_max`; tools `hit_entity`,
+  `explode`, `breakable_info`; `restore` and `query_damage` cover things too; console `explode`, `smash`; script
+  functions `hit_entity`, `explode`; events `entity_damaged`, `entity_broken`, `building_damaged`, `windows_broken`,
+  `collapse_started`, `collapse_finished`, `explosion`. New sounds `glass`, `clang`, `boom`; new material `brick`.
+  Guide: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
 
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under

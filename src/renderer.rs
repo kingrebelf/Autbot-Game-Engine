@@ -1038,7 +1038,17 @@ fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderM
             log::warn!("AUTBOT_DUMP_SHADERS: {e}");
         }
     }
-    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
+    let desc = wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) };
+    // wgpu gives every loop a counter that ends it after 2^64 turns, for shaders from strangers. The driver then
+    // no longer unrolls the short ones, which cost 7% of the GPU's frame (V100, 1440p high). These shaders are the
+    // engine's own, so the counters are left out; the other checks (reads outside a buffer, division by zero) stay.
+    // (DirectX 12 keeps them: its compiler unrolls by itself, and has not been timed without them.)
+    // AUTBOT_SHADER_CHECKS=1 puts the counters back, to find a shader that hangs.
+    let mut checks = wgpu::ShaderRuntimeChecks::checked();
+    checks.force_loop_bounding = device.adapter_info().backend == wgpu::Backend::Dx12 || std::env::var("AUTBOT_SHADER_CHECKS").is_ok_and(|v| v == "1");
+    // SAFETY: every loop in shaders/ must end: a `for` counts up to a finite bound (NaN ends it too), a `while` halves
+    // a range or walks a list of known length, and a ray query runs out of candidates.
+    unsafe { device.create_shader_module_trusted(desc, checks) }
 }
 
 /// (ground agent) The same module with the terrain shape field compiled in (`SHAPE_CODE` in planet.wgsl).

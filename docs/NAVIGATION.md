@@ -121,6 +121,27 @@ closer, so two people walking at each other pass on opposite sides, and someone 
 when a car comes (harder the faster it comes). NPCs that are standing still step aside too. Close neighbours are
 still kept apart by separation.
 
+NPCs turn at up to 400 degrees a second instead of snapping round at a corner, and character models (which face
++z) face the way they walk.
+
+### Crowds on pavements
+
+Residents of towns ([POPULATION.md](POPULATION.md)) do not use the general planner. `nav/walk.rs` builds a graph of the
+town's pavements on another thread whenever roads or buildings change: sidewalks, corners round each junction,
+marked crossings (with their signals) and, at a price, crossings where nothing is marked. A route is an A* over
+that graph, joined to the doors at both ends by lines that go round buildings; routes are cached. `nav/crowd.rs` moves the
+walkers:
+
+- each at their own speed, with limits on acceleration and turning, slowing for corners and into the end;
+- to the right of the line they follow, as far as walls and the kerb allow;
+- behind slower people, or past them on the freer side; to the right of those coming the other way;
+- stopping at the kerb for the lights, or for cars that would reach the crossing first;
+- level with the friend they walk with, who waits if they fall behind;
+- pushing through when they have got nowhere for three seconds, so no knot lasts.
+
+Neighbours come from a spatial hash with reused buffers. `npc_behave` on a resident's entity takes it over from the
+population until the behaviour is removed.
+
 Behaviours (`behaviour: {type, ...}` in full form):
 
 | type | does |
@@ -135,5 +156,4 @@ Behaviours (`behaviour: {type, ...}` in full form):
 ## Limits and what comes next
 
 - Interiors use rectangular rooms; furniture inside a room is not an obstacle yet.
-- Dynamic entities are not avoided while walking (only colliders at the time a route is planned).
 - Very long trips (tens of kilometres) cost a few hundred milliseconds; NPCs on such trips should use roads.

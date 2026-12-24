@@ -36,7 +36,15 @@ pub struct Book {
     pub waiting: HashMap<u32, Vec<(f64, CarId, usize, ConnectorId)>>,
     /// emergency vehicles approaching or in a junction: junction -> connectors they will use
     pub emergency: HashMap<u32, Vec<ConnectorId>>,
+    /// cars that have stood at a give-way line for a long time: their connector and how long, s
+    pub patient: HashMap<ConnectorId, f32>,
+    /// the car that has waited longest at a line for room in a lane: how long, s, and from which connector
+    pub first_for: HashMap<LaneId, (f32, ConnectorId)>,
 }
+
+/// How long a car waits at a line before others in slow traffic let it in, s.
+const PATIENCE: f32 = 25.0;
+const COURTESY: &str = "letting a waiting car in";
 
 impl Book {
     pub fn build(sim: &TrafficSim, net: &RoadNetwork) -> Book {
@@ -63,6 +71,16 @@ impl Book {
                             b.users.entry(k).or_default().push(User { car: i, rear: -dist - c.len });
                         } else {
                             b.approaching.entry(k).or_default().push(Approacher { car: i, dist, v: c.v });
+                            if c.wait > PATIENCE && dist < 6.0 {
+                                let e = b.first_for.entry(con.to).or_insert((0.0, k));
+                                if c.wait > e.0 {
+                                    *e = (c.wait, k);
+                                }
+                            }
+                            if c.wait > PATIENCE && dist < 6.0 && matches!(c.why, "giving way" | "waiting for the junction to clear" | "keeping the junction clear") && net.connector(k).is_some_and(|x| x.conflicts.iter().any(|f| f.yields)) {
+                                let w = b.patient.entry(k).or_default();
+                                *w = w.max(c.wait);
+                            }
                             if let (Some(ts), Control::AllWayStop) = (c.stopped_at, con.control) {
                                 b.waiting.entry(k.junction).or_default().push((ts, c.id, i, k));
                             }
@@ -189,6 +207,16 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
             }
         }
     }
+    // in a slow queue on the main road, let in whoever has been waiting at the side for long: half of the time, so
+    // neither stream starves
+    if st == SignalState::Off && !c.emergency && v < 4.0 && dist > 0.5 && t % 16.0 < 8.0 && !book.patient.is_empty() {
+        let lets = con.conflicts.iter().any(|cf| {
+            !cf.yields && book.patient.get(&cf.other).is_some_and(|w| *w > c.wait) && net.connector(cf.other).is_some_and(|o| o.conflicts.iter().any(|x| x.other == con.id && x.yields))
+        });
+        if lets {
+            return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
+        }
+    }
     // keep the junction clear: room after it
     if let Some(to) = net.lane(con.to) {
         let mut back = to.length + 50.0;
@@ -210,6 +238,11 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         let room = back - con.to_s - inflight;
         if room < need && !c.emergency {
             return Approach { stop: true, why: "keeping the junction clear", at_line, ..Default::default() };
+        }
+        // room for one car or so, and someone at another line has waited for it much longer: theirs. Without this a
+        // stream that never quite stops takes every place that opens and the side road starves for good.
+        if st == SignalState::Off && !c.emergency && room < need + 9.0 && dist > 0.5 && book.first_for.get(&con.to).is_some_and(|(w, k)| *k != con.id && *w > c.wait + 5.0) {
+            return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
         }
     }
     // conflict points must be free
@@ -238,7 +271,7 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
                     continue;
                 }
                 let o = &sim.cars[ap.car];
-                if o.yield_to.is_some() || matches!(o.state, CarState::Crashed { .. }) {
+                if o.yield_to.is_some() || o.why == COURTESY || matches!(o.state, CarState::Crashed { .. }) {
                     continue;
                 }
                 let t_o = (ap.dist.max(0.0) + cf.s_other) / o.v.max(1.0);

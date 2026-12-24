@@ -210,6 +210,8 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("damage_tree", 3, "damage_tree(x, z, joules): put energy into the cut of the nearest standing tree (within 4 m); it falls when the cut is through"),
     ("fell_tree", 3, "fell_tree(x, z, yaw): fell the nearest standing tree towards yaw degrees (0 north, 90 east)"),
     ("clear_trees", 3, "clear_trees(x, z, radius): remove every standing tree in the circle, leaving stumps"),
+    ("hit_entity", 2, "hit_entity(id, joules): strike an entity; it breaks when it has taken enough (glass, crates, fences, lamp posts, parts of buildings)"),
+    ("explode", 4, "explode(x, y, z, kg): set off kg kilograms of TNT there (0.2 is a hand grenade)"),
     ("destruction_profile", 0, "destruction_profile() -> \"static\", \"light\", \"survival\", \"sandbox\", \"warfare\" or \"arcade\""),
 ];
 
@@ -565,6 +567,14 @@ impl Scripts {
         let c = ctx.clone();
         r.register_fn("clear_trees", move |x: f64, z: f64, radius: f64| {
             { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.destroy_requests, &mut c.logs, "clear", serde_json::json!({"x": x, "z": z, "radius": radius.clamp(0.5, 2000.0)})); }
+        });
+        let c = ctx.clone();
+        r.register_fn("hit_entity", move |id: i64, j: f64| {
+            c.borrow_mut().destroy_requests.push(("hit".into(), serde_json::json!({"id": id.max(0), "energy": j.max(0.0)})));
+        });
+        let c = ctx.clone();
+        r.register_fn("explode", move |x: f64, y: f64, z: f64, kg: f64| {
+            c.borrow_mut().destroy_requests.push(("explode".into(), serde_json::json!({"position": [x, y, z], "energy_kg_tnt": kg.clamp(0.0001, 1.0e6)})));
         });
         let c = ctx.clone();
         r.register_fn("destruction_profile", move || -> String { c.borrow().destroy_profile.clone() });
@@ -1336,6 +1346,7 @@ mod tests {
                 "npc_patrol" => vec!["1", "[[0.0, 0.0], [5.0, 5.0]]"],
                 "npc_follow" => vec!["1", "-1", "3.0"],
                 "find_path" => vec!["0.0", "0.0", "30.0", "10.0"],
+                "explode" => vec!["0.0", "1.0", "0.0", "1.0"],
                 "damage_tree" | "fell_tree" | "clear_trees" => vec!["0.0", "0.0", "10.0"],
                 _ => std::iter::once("1").chain(std::iter::repeat("0.0")).take(*argc).collect(),
             };

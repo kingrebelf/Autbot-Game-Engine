@@ -51,7 +51,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Matter:** every entity has a mass (material density times volume; `material` is a name from
   `list_materials`, or pass `density` or `mass`). `get_entity` returns `physics` with mass and weight. With
   `dynamic: true` it is a rigid body (rapier): it falls, tumbles, rolls, stacks, knocks other things over, hits
-  tree trunks and static entities, is pushed by the player, is slowed by air and floats or sinks in water
+  tree trunks, vehicles (both ways) and static entities, is pushed by the player, is slowed by air, floats or sinks in
+  water as its hull lies and drifts with rivers
   (`upright: true` stops it tipping over; hard hits raise `entity_hit`); `velocity` sets its speed and
   `apply_impulse {id, impulse}` pushes it. Static entities (the default) are not simulated.
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
@@ -117,7 +118,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   person, `marcus`; `"mannequin"` is a plain figure). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
   `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
-  spawn?: {position, animation?}}` makes a rigged, animated person with no art files: body, face (eyes, teeth, 28 blend
+  spawn?: {position, animation?}}` makes a rigged, animated person from measured shapes and photographed skins (all built in): body, face (eyes, teeth, 28 blend
   shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
   and 94 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
@@ -338,8 +339,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
   friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
   days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
-- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
-  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- Outside they keep to pavements and crossings, wait at lights, walk with family, and are seen talking, sitting on
+  benches, queueing, phoning, working or playing (`doing` in `query_residents`). Bodies are Character Studio people made
+  in the background (default mesh `generated`).
+- Four tiers by distance: full (entity, steering, perception, 140 m), near (simpler steering, 450 m), district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
 - `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
 - `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
   by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.
@@ -349,14 +352,20 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `crowd_reaction`, `witness_report`, `emergency_response`, `city_event_started`, `city_event_ended`.
 - Details: [docs/POPULATION.md](docs/POPULATION.md).
 
-## Destruction (trees you can chop)
+## Destruction (trees, objects, buildings, explosions)
 - What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),
   `survival`, `sandbox`, `warfare` or `arcade`, plus any field (`effort`, `regrow_days`, `causes`...).
-  `describe_destruction` lists them and the wood model. Phase 1 covers trees.
+  `describe_destruction` lists them, the wood model and the materials.
 - `damage {x, z, energy, cause}` puts joules into the nearest tree's cut (obeys the profile); `fell_tree {x, z,
   direction}` drops one now; `clear_area {x, z, radius, leave: stumps|logs|nothing}` logs in bulk; `query_damage`,
   `restore {all}`. The player chops with the left mouse button (tool `swing`). Felled trees leave stumps and logs
   that stay after you leave the area and are saved with scenes. Events `tree_felled`, `tree_landed`, `tree_limbed`.
+- **Objects and buildings break too** (src/breakables): `hit_entity {id, energy, point, impulse}` puts joules into a
+  crate, window, fence, lamp post or building; `explode {position, energy_kg_tnt}` sets off a blast (Hopkinson-Cranz,
+  shielded by walls and hills); `breakable_info {id}` says what a thing takes. Materials decide how it breaks, a
+  building opens into wall bays, floors and roof on the first breach and comes down when its support goes; override
+  with `data.breakable`. In code everything goes through `breakables::hit_entity`. Events `entity_broken`,
+  `building_damaged`, `collapse_started`; `restore` puts things back.
 - Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
 
 ## Vehicles (BeamNG mods, soft-body physics)
@@ -365,10 +374,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   position?, yaw?, paint?}` builds one from its jbeam parts, `.pc` configuration, Collada meshes and materials.
 - Vehicles are soft bodies like BeamNG's (nodes and beams at 2000 Hz): panels dent, parts snap off, tyres burst.
   `set_vehicle_physics {profile}` picks `softbody` (default), `durable` (no damage), `arcade` or `off`, plus any field
-  (`damage_scale`, `grip`, `abs`, `tcs`, `auto_gearbox`...). The profile is saved with scenes.
+  (`damage_scale`, `grip`, `abs`, `tcs`, `esc`, `brake_fade`, `engine_damage`, `fuel_use`, `auto_gearbox`...). The
+  profile is saved with scenes. Turbo lag, heat, stalling and crash damage to radiator, turbo and shafts are
+  simulated; `vehicle_state.powertrain` reports them, `vehicle_control {ignition, nitrous, range}` works them.
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- Tyres grip by what they stand on (asphalt, gravel, grass, mud, sand, snow, ice) and how wet it is;
+  `vehicle_state.wheels[].surface` names it.
+- Cars also push, and are stopped by, dynamic and static entities, falling trees and logs; in deep water they float
+  for half a minute, flood, stall and sink (`vehicle_state.water`).
 - **Cars crash into each other** (node against triangle every solver step, both cars dent, event `vehicle_collision`).
 - **Simulation levels:** every car is `full` (soft body), `rigid`, `light` (kinematic on a path) or `abstract` (route
   and timing only), chosen by distance and budget with seamless switches that keep dents. `vehicle_levels` shows and
@@ -437,6 +452,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)
     ragdoll(id,mode) interact(actor,target)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
+    hit_entity(id,joules) explode(x,y,z,kg)
     game(op,#{...}) game_var(name) set_game_var(name,value) game_flag(name) money() add_money(n) wanted_level()
     item_count(item) give_item(item,n) take_item(item,n) report_crime(crime) mission_start(id) mission_state(id)
     mission_choose(index) player_level() player_health()

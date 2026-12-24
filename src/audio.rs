@@ -419,7 +419,7 @@ fn on_road(e: &Engine, p: DVec3) -> bool {
     crate::roadnet::tools::with_network(e, |net| net.nearest_lane(v, None).is_some_and(|(_, _, d)| d.abs() < 2.6)).unwrap_or(false)
 }
 
-fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
+pub(crate) fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
     let b = biome.to_ascii_lowercase();
     let has = |keys: &[&str]| keys.iter().any(|k| b.contains(k));
     if snow_cover > 0.4 || has(&["ice", "glacier", "polar", "snow", "tundra"]) {
@@ -732,7 +732,15 @@ pub fn tick(e: &mut Engine, dt: f32) {
     // the engine's events, placed where they happen
     let since = e.audio.last_seq;
     e.audio.last_seq = e.agent.next_seq();
+    let mut breaks = 0;
     for (kind, data) in e.agent.events_from(since) {
+        // a house coming down is many breaks at once: the first few of a frame say it
+        if matches!(kind.as_str(), "entity_broken" | "entity_damaged" | "windows_broken") {
+            breaks += 1;
+            if breaks > 5 {
+                continue;
+            }
+        }
         audio_world::event(e, &kind, &data);
     }
     // sounds scripts asked for
@@ -941,7 +949,7 @@ fn vehicle_engines(e: &mut Engine) {
             let down = v.sim.wheels.iter().filter(|w| w.contacts > 0);
             let slip = down.clone().map(|w| w.slip.abs()).fold(0.0, f64::max) as f32;
             let road = Road { speed: if down.count() > 0 { v.sim.com_v.length() as f32 } else { 0.0 }, slip, hard: e.audio.heard.ground.get(&v.id).copied().unwrap_or(1.0), wet };
-            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.throttle as f32, a.gear, v.sim.com, road)
+            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.load as f32, a.gear, v.sim.com, road)
         })
         .collect();
     let mut keep = vec![];

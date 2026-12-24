@@ -30,6 +30,11 @@ fn bo(m: &Map<String, Value>, k: &str) -> Option<bool> {
     }
 }
 
+/// A coefficient: a number, or nothing (`""`, `false` and FLT_MAX clear an option in jbeam).
+fn coef(m: &Map<String, Value>, k: &str) -> Option<f64> {
+    m.get(k).filter(|v| !v.is_boolean()).and_then(num).filter(|x| x.is_finite() && x.abs() < 1.0e30)
+}
+
 struct BeamP {
     spring: f64,
     damp: f64,
@@ -62,27 +67,11 @@ fn beam(a: usize, b: usize, p: &BeamP, group: &str) -> BeamDef {
         damp: p.damp,
         deform: p.deform,
         strength: p.strength,
-        precompression: 1.0,
-        precompression_range: 0.0,
-        short_bound: 1.0,
-        long_bound: 1.0,
-        short_range: None,
-        long_range: None,
-        limit_spring: 0.0,
-        limit_damp: 0.0,
-        limit_damp_rebound: 0.0,
         damp_rebound: p.damp,
-        damp_fast: f64::NAN,
-        damp_rebound_fast: f64::NAN,
-        damp_split: f64::INFINITY,
         spring_expansion: p.spring_exp,
         damp_expansion: p.damp_exp,
-        deform_limit: f64::INFINITY,
-        deform_limit_expansion: f64::INFINITY,
-        break_group: String::new(),
-        break_group_passive: false,
-        deform_group: String::new(),
         name: group.to_string(),
+        ..Default::default()
     }
 }
 
@@ -107,6 +96,7 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
         let mut radius = fo(r, "radius");
         let mut tire_w = fo(r, "tireWidth");
         let mut generic = false;
+        let mut rim_r = None;
         // the tyre part is missing: build one of the size its name gives
         if let Some(h) = hint {
             let front = name.starts_with('F');
@@ -115,13 +105,18 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
                 if radius.is_none() || !has_tire {
                     radius = Some(rim * 0.5 + side);
                     tire_w = Some(*w);
+                    rim_r = Some(rim * 0.5 + 0.025);
                     has_tire = true;
                     generic = true;
                     used_hint = true;
                 }
             }
         }
-        let hub_r = f(r, "hubRadius", radius.unwrap_or(0.35) * 0.65);
+        let mut hub_r = f(r, "hubRadius", radius.unwrap_or(0.35) * 0.65);
+        // a tyre for another rim size: the rim that carries it is of that size
+        if let Some(x) = rim_r.filter(|x| (x - hub_r).abs() > 0.02) {
+            hub_r = x;
+        }
         let radius = radius.unwrap_or(hub_r / 0.65).max(hub_r + 0.02);
         let hub_w = f(r, "hubWidth", axle);
         let tire_w = tire_w.unwrap_or(hub_w);
@@ -161,6 +156,7 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
                 sliding_friction: sfric,
                 collision,
                 self_collision: false,
+                static_collision: true,
                 groups: if g.is_empty() { vec![] } else { vec![g.to_string()] },
                 tire,
                 wheel: Some(wi),
@@ -290,8 +286,21 @@ pub fn build(d: &mut VehicleDef, rows: &[Map<String, Value>], node_ix: &HashMap<
                 _ => vec![],
             },
             speedo: bo(r, "speedo").unwrap_or(true),
+            brake: super::aids::BrakeDef::parse(r),
+            tire: TireCoefs {
+                stribeck_vel_mult: coef(r, "stribeckVelMult"),
+                stribeck_exponent: coef(r, "stribeckExponent"),
+                tread: coef(r, "treadCoef"),
+                softness: coef(r, "softnessCoef"),
+                no_load: coef(r, "noLoadCoef"),
+                load_slope: coef(r, "loadSensitivitySlope"),
+                full_load: coef(r, "fullLoadCoef"),
+            },
+            front: false,
+            right: center.x < 0.0,
         });
     }
+    d.sides();
     if used_hint {
         d.substitutes.push("tyres: the stock tyre parts are not in the mod, so generic radial tyres of the sizes in their names were built".into());
     }

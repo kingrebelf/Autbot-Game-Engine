@@ -4,6 +4,9 @@
 //! - `jbeam`: the relaxed JSON BeamNG uses, and its `$variables` and expressions
 //! - `assemble`: parts, slots and a `.pc` configuration into a `VehicleDef`
 //! - `wheels`: hubs and air-filled tyres from `pressureWheels`
+//! - `drivetrain` (pedals, gears, clutch), `engine` (torque, boost, heat, fuel, damage), `driveline` (shafts and
+//!   differentials as a flat plan), `aids` (brakes, ABS, ESC, traction control), `deform` (what breaks when a
+//!   deform group fires)
 //! - `repair`: stand-ins for stock parts a mod relies on but does not ship
 //! - `tuning`: the editable overlay (engine, gearbox, suspension, tyres, brakes, aero, ballast, damage
 //!   zones, paint, sound, boat and aircraft profiles) and how it is applied to a running vehicle
@@ -14,14 +17,21 @@
 //!   vehicles together; `collide`: vehicle-to-vehicle collisions; `procedural`: built-in traffic cars;
 //!   `fleet`: the levels' tools and the Rust API a traffic AI drives; `decks`: the drawn road surfaces cars drive on
 
+pub mod aids;
+pub mod beams;
+pub mod grip;
 pub mod assemble;
+pub mod bodies;
 pub mod collide;
 pub mod dae;
 pub mod dash;
 pub mod decks;
 pub mod def;
+pub mod deform;
+pub mod driveline;
 pub mod drivetrain;
 pub mod editor;
+pub mod engine;
 pub mod fleet;
 pub mod flex;
 pub mod jbeam;
@@ -31,13 +41,22 @@ pub mod materials;
 pub mod procedural;
 pub mod profiles;
 pub mod repair;
+pub mod rig;
 pub mod seats;
+mod dampers;
+mod stability;
 pub mod sim;
 pub mod sound;
+pub mod spray;
 #[cfg(test)]
 mod testcar;
+#[cfg(test)]
+mod machine_tests;
+#[cfg(test)]
+mod sweep;
 pub mod tuning;
 pub mod vfs;
+pub mod water;
 pub mod wheels;
 pub mod world;
 
@@ -122,7 +141,7 @@ mod tests {
                 sim.step(1.0 / 2000.0, &cfg);
                 if let Some(i) = (0..sim.x.len()).find(|&i| !sim.x[i].is_finite() || !sim.v[i].is_finite()) {
                     println!("NaN at step {st} node {i} ({})", d.nodes[i].id);
-                    let bad: Vec<_> = sim.beams.iter().filter(|b| (b.a as usize == i || b.b as usize == i)).map(|b| (d.nodes[b.a as usize].id.clone(), d.nodes[b.b as usize].id.clone(), b.k, b.c, b.rest, b.kind, b.force)).collect();
+                    let bad: Vec<_> = sim.beams.iter().filter(|b| (b.a as usize == i || b.b as usize == i)).map(|b| (d.nodes[b.a as usize].id.clone(), d.nodes[b.b as usize].id.clone(), b.k, b.c, b.rest, b.kind)).collect();
                     println!("{bad:?}");
                     panic!("nan");
                 }
@@ -297,7 +316,7 @@ mod tests {
         println!("fastest {} mass {:.2} at {:?} v {:?} punctured {:?}", d.nodes[fastest].id, sim.m[fastest], sim.x[fastest], sim.v[fastest], sim.wheels.iter().map(|w| (w.def.name.clone(), w.punctured, w.broken_axle)).collect::<Vec<_>>());
         for b in sim.beams.iter().filter(|b| b.a as usize == fastest || b.b as usize == fastest) {
             let o = if b.a as usize == fastest { b.b } else { b.a } as usize;
-            println!("   beam to {} {:?} k {:.0} c {:.1} rest {:.3}/{:.3} len {:.3} force {:.0} broken {}", d.nodes[o].id, b.kind, b.k, b.c, b.rest, b.rest0, (sim.x[o] - sim.x[fastest]).length(), b.force, b.broken);
+            println!("   beam to {} {:?} k {:.0} c {:.1} rest {:.3}/{:.3} len {:.3} force {:.0} broken {}", d.nodes[o].id, b.kind, b.k, b.c, b.rest, b.rest0, (sim.x[o] - sim.x[fastest]).length(), if b.broken { 0.0 } else { b.k * ((sim.x[o] - sim.x[fastest]).length() - b.rest) }, b.broken);
         }
         // kinetic energy per node group over 0.5 s at rest
         let mut by: std::collections::BTreeMap<String, f64> = Default::default();

@@ -4580,12 +4580,14 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
 /// Farm buildings: board-clad barns with a gambrel or steep roof, great doors, a hay door and a lean-to.
 /// A stone ramp for carts up to a wide door: shallow enough to walk and roll up.
 fn cart_ramp(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, drop: f32) {
-    let n = (drop / 0.12).ceil().max(1.0) as usize;
+    // (steeper where it would run out into the street)
+    let n = (drop / if drop > 1.2 { 0.17 } else { 0.12 }).ceil().max(1.0) as usize;
+    let going = (5.6 / n as f32).min(0.55);
     let m = Mat::new(M_RUBBLE, [0.52, 0.49, 0.44]);
     let sm = if st.age == Age::Modern { Mat::new(M_CONCRETE, [0.62, 0.61, 0.59]) } else { m };
     for i in 0..n {
         let top = 0.01 - i as f32 * drop / n as f32;
-        let d = [if i == 0 { 0.0 } else { 0.5 + (i - 1) as f32 * 0.55 }, 0.5 + i as f32 * 0.55];
+        let d = [if i == 0 { 0.0 } else { 0.5 + (i - 1) as f32 * going }, 0.5 + i as f32 * going];
         tread(k, f, [u - w * 0.5, u + w * 0.5], [-drop - 0.4, top], d, &sm);
         cuboid_on(k, f, [u - w * 0.5, u + w * 0.5], [-drop - 0.4, top], d, &sm);
     }

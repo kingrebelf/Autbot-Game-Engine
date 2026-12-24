@@ -268,52 +268,6 @@ fn canopy_cell(p: WPos, k: i32, n: u32, s: u32) -> CanopyCell {
 // when they do not), so the results are the same as three calls of terrain_height.
 // Keep in step with terrain_height in planet.wgsl and BodyData::height in src/procgen.rs.
 
-struct Corners { a: vec4f, b: vec4f };   // v000 v100 v010 v110 | v001 v101 v011 v111
-
-fn hash_fin(h_in: vec4u) -> vec4f {
-    var h = h_in;
-    h ^= h >> vec4u(15u);
-    h *= 0x2c1b3c6du;
-    h ^= h >> vec4u(12u);
-    h *= 0x297a2d39u;
-    h ^= h >> vec4u(15u);
-    return vec4f(h >> vec4u(8u)) * (1.0 / 16777216.0) * 2.0 - 1.0;
-}
-
-// The eight corner values of a lattice cell: the same numbers as hashf3 * 2 - 1 on each corner
-// ((c + 1) * K = c * K + K in wrapping arithmetic, so the multiplies are shared).
-fn noise_corners(c: vec3i, s: u32) -> Corners {
-    let u = bitcast<vec3u>(c);
-    let x0 = u.x * 0x8da6b343u;
-    let x1 = x0 + 0x8da6b343u;
-    let y0 = (u.y * 0xd8163841u) ^ (s * 0x9e3779b1u);
-    let y1 = (u.y * 0xd8163841u + 0xd8163841u) ^ (s * 0x9e3779b1u);
-    let z0 = u.z * 0xcb1ab31fu;
-    let z1 = z0 + 0xcb1ab31fu;
-    let q = vec4u(x0 ^ y0, x1 ^ y0, x0 ^ y1, x1 ^ y1);
-    return Corners(hash_fin(q ^ vec4u(z0)), hash_fin(q ^ vec4u(z1)));
-}
-
-// vnoise3_raw's interpolation on given corners: (value, gradient per cell).
-fn noise_at(q: Corners, f: vec3f) -> vec4f {
-    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let x00 = q.a.x + (q.a.y - q.a.x) * u.x;
-    let x10 = q.a.z + (q.a.w - q.a.z) * u.x;
-    let x01 = q.b.x + (q.b.y - q.b.x) * u.x;
-    let x11 = q.b.z + (q.b.w - q.b.z) * u.x;
-    let y0 = x00 + (x10 - x00) * u.y;
-    let y1 = x01 + (x11 - x01) * u.y;
-    let v = y0 + (y1 - y0) * u.z;
-    let ax = (q.a.y - q.a.x) + ((q.a.w - q.a.z) - (q.a.y - q.a.x)) * u.y;
-    let bx = (q.b.y - q.b.x) + ((q.b.w - q.b.z) - (q.b.y - q.b.x)) * u.y;
-    let dx = du.x * (ax + (bx - ax) * u.z);
-    let ay = x10 - x00;
-    let dy = du.y * (ay + ((x11 - x01) - ay) * u.z);
-    let dz = du.z * (y1 - y0);
-    return vec4f(v, dx, dy, dz);
-}
-
 fn octave_lattice(p: WPos, k: i32, n: u32, o: u32) -> Lattice {
     var ko = k;
     var no = 0u;
@@ -1893,12 +1847,15 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn
+        let cured = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.2, 0.55, bs.e.w);
+        g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.40, 1.12, 0.70), 0.75 * cured), g.a.a);
         // open ground that the biome leaves bare, in patches: soil or sand in the biome's colour
         let tb = bs.a.w * 1.4 - 0.2;
         // (the edge is ragged, grass thinning over a few metres rather than a cut line: var1 roughs it up)
         // (and wider still further off, where one pixel spans the whole fringe)
         let bfar = smoothstep(25.0, 200.0, dist);
-        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10);
+        bare_w = smoothstep(tb - 0.24 - 0.12 * bfar, tb + 0.30 + 0.12 * bfar, patch_n * 0.55 + var2 * 0.45 + (var1 - 0.5) * 0.10 + 0.22 * cured * hollow);
         if (bare_w > 0.0) {
             let bl = select(G_SOIL, G_SAND, bs.b.w > 0.5);
             var br = ground_layer(bl, uvf, dxf, dyf, near_w, FAR_SOFT);

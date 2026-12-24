@@ -285,17 +285,7 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
                 if let Some(sid) = site {
                     if x.tags.iter().any(|t| t == "building" || t == "landmark") {
                         st.shells.entry((plan.clone(), sid as usize)).or_insert(x.id);
-                        let k = &x.data["kit"]["b"];
-                        let roof = k["roof_color"].as_array().and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32]));
-                        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none");
-                        entry.1.push(ProxyBox {
-                            centre: p,
-                            size: Vec3::from(x.scale),
-                            yaw_deg: x.rotation[0],
-                            wall: x.color,
-                            roof: if pitched { roof.unwrap_or([0.35, 0.33, 0.32]) } else { [0.42, 0.41, 0.4] },
-                            pitch_m: if pitched { k["roof_h"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 },
-                        });
+                        entry.1.push(ProxyBox::of(x));
                     }
                 }
             }
@@ -330,6 +320,75 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
     st.indexed = true;
 }
 
+/// A building came apart into `parts` (src/breakables): they are hidden and shown with its block, the merged proxy
+/// is drawn without it, and it gets no furnished interior any more.
+pub fn building_opened(e: &mut Engine, id: u32, parts: &[u32]) {
+    let mut g = STATE.lock().unwrap();
+    let Some(st) = g.as_mut() else { return };
+    st.shells.retain(|_, s| *s != id);
+    let inside: Vec<(String, usize)> = st.interiors.iter().filter(|(_, i)| i.shell == Some(id)).map(|x| x.0.clone()).collect();
+    for k in inside {
+        let gone: HashSet<u32> = st.interiors.remove(&k).unwrap().ids.into_iter().collect();
+        remove(e, &gone);
+    }
+    let Some(b) = st.blocks.iter_mut().find(|b| b.ids.contains(&id)) else { return };
+    b.ids.extend(parts);
+    if b.clustered {
+        let set: HashSet<u32> = parts.iter().copied().collect();
+        e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| set.contains(&x.id)).for_each(|x| x.hidden = true);
+    }
+    redraw_proxy(e, b);
+}
+
+/// A building that had come apart was put back whole.
+pub fn building_closed(e: &mut Engine, id: u32, parts: &[u32]) {
+    let mut g = STATE.lock().unwrap();
+    let Some(st) = g.as_mut() else { return };
+    let Some(b) = st.blocks.iter_mut().find(|b| b.ids.contains(&id)) else { return };
+    b.ids.retain(|x| !parts.contains(x));
+    let key = {
+        let mut c = e.scripts.ctx.borrow_mut();
+        let Some(x) = c.entities.iter_mut().find(|x| x.id == id) else { return };
+        x.hidden = b.clustered;
+        let plan = x.tags.iter().find_map(|t| t.strip_prefix("settlement:")).map(String::from);
+        plan.zip(x.data.get("site").and_then(|v| v.as_u64()))
+    };
+    if let Some((plan, site)) = key {
+        st.shells.insert((plan, site as usize), id);
+    }
+    redraw_proxy(e, b);
+}
+
+/// Draw a block's proxy again from the buildings that stand in it now.
+fn redraw_proxy(e: &mut Engine, b: &Block) {
+    let Some(px) = b.proxy else { return };
+    let ids: HashSet<u32> = b.ids.iter().copied().collect();
+    let stands = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "building" || t == "landmark");
+    let (mut boxes, at, away) = {
+        let c = e.scripts.ctx.borrow();
+        let here: Vec<&crate::scene::Entity> = c.entities.iter().filter(|x| ids.contains(&x.id)).collect();
+        let live: HashSet<u32> = here.iter().map(|x| x.id).collect();
+        let boxes: Vec<ProxyBox> = here.into_iter().filter(|x| stands(x)).map(ProxyBox::of).collect();
+        (boxes, c.entities.iter().find(|x| x.id == px).map(|x| (Vec3::from(x.position), x.mesh.clone())), ids.difference(&live).copied().collect::<Vec<u32>>())
+    };
+    // (what world streaming has put away still stands)
+    boxes.extend(e.world.store.get_many(&away).iter().filter(|x| stands(x)).map(ProxyBox::of));
+    let Some((origin, old)) = at else { return };
+    // (a new name: the old mesh is freed with the others nobody uses)
+    static VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{}:v{n}", old.split(":v").next().unwrap_or(&old));
+    if boxes.is_empty() {
+        // the last building of the block gone: a speck in place of an empty mesh
+        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0 });
+    }
+    let mesh = proxy_mesh(origin, &boxes);
+    e.add_generated_meshes(&[(name.clone(), mesh)]);
+    if let Some(x) = e.scripts.ctx.borrow_mut().entities.iter_mut().find(|x| x.id == px) {
+        x.mesh = name;
+    }
+}
+
 /// A building as seen from far away.
 pub struct ProxyBox {
     pub centre: Vec3,
@@ -339,6 +398,22 @@ pub struct ProxyBox {
     /// colour of the roof (sRGB, as the rules give it) and the height of a pitched one, 0 for a flat roof
     pub roof: [f32; 3],
     pub pitch_m: f32,
+}
+
+impl ProxyBox {
+    fn of(x: &crate::scene::Entity) -> ProxyBox {
+        let k = &x.data["kit"]["b"];
+        let roof = k["roof_color"].as_array().and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32]));
+        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none");
+        ProxyBox {
+            centre: Vec3::from(x.position),
+            size: Vec3::from(x.scale),
+            yaw_deg: x.rotation[0],
+            wall: x.color,
+            roof: if pitched { roof.unwrap_or([0.35, 0.33, 0.32]) } else { [0.42, 0.41, 0.4] },
+            pitch_m: if pitched { k["roof_h"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 },
+        }
+    }
 }
 
 /// One simple body with its roof per building, in its colours, relative to `origin`.

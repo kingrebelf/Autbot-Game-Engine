@@ -25,7 +25,7 @@ pub struct SignSpot {
     pub h: f32,
 }
 
-/// One sign, as it is kept with its entity (`data.kit.s`).
+/// One sign, as it is kept with its entity (`data.kit.sign`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SignSpec {
@@ -425,7 +425,7 @@ pub(super) fn draw_signs(pt: &mut Painter, plan: &SettlementPlan, name: &str) {
         let o = Vec3::new(b.obb.c.x, b.floor_y, b.obb.c.y);
         for (s, at, n_dir) in signs(b, &n, plan.year, &spots) {
             let yaw = n_dir.x.atan2(n_dir.z).to_degrees() + b.angle_deg;
-            let data = json!({"sign": n.name, "trade": n.trade, "site": b.id, "kit": {"s": s}});
+            let data = json!({"sign": n.name, "trade": n.trade, "site": b.id, "kit": {"sign": s}});
             let (key, size) = (s.key(), s.size());
             pt.put_kit("sign", key, move || sign_unit(&s), o + turn * at, [yaw, 0.0, 0.0], size, [1.0; 3], false, data);
         }
@@ -477,7 +477,8 @@ mod tests {
             for v in &m.vertices {
                 assert!(v.pos.iter().all(|x| x.abs() <= 0.51), "{year} {hang}: {:?}", v.pos);
             }
-            assert_eq!(from_data(&serde_json::to_value(&s).unwrap()).unwrap().indices.len(), m.indices.len());
+            // (as an entity keeps it: other kits have keys of their own there)
+            assert_eq!(kit::from_data(&json!({"kit": {"sign": s}})).unwrap().indices.len(), m.indices.len());
         }
         for i in 0..200 {
             let n = names::company("bakery", i, &Place::new("western_europe", 1990, "Dorn"));
