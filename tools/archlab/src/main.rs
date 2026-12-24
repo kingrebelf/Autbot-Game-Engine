@@ -60,7 +60,26 @@ impl Lab {
             inner = half; half *= 2.0; step *= 2.0; }
     }
 }
-fn ground(a: &Value) -> Box<dyn Ground + Sync> { let f = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32; match a.get("ground").and_then(|v| v.as_str()).unwrap_or("valley") { "flat" => Box::new(Flat { h: 60.0, water: 40.0 }), _ => Box::new(Valley { seed: f("gseed", 3.0) as u64, relief: f("relief", 25.0) }) } }
+fn ground(a: &Value) -> Box<dyn Ground + Sync> { let f = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32; match a.get("ground").and_then(|v| v.as_str()).unwrap_or("valley") { "flat" => Box::new(Flat { h: 60.0, water: 40.0 }), "file" => Box::new(Tile::load(a["tile"].as_str().unwrap())), _ => Box::new(Valley { seed: f("gseed", 3.0) as u64, relief: f("relief", 25.0) }) } }
+/// Heights copied from the running engine (tools/archlab/tile.py): little-endian f32: x0, z0, step, n, then n x n heights.
+struct Tile { x0: f32, z0: f32, step: f32, n: usize, h: Vec<f32> }
+impl Tile {
+    fn load(p: &str) -> Tile {
+        let v: Vec<f32> = std::fs::read(p).expect("tile").chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        Tile { x0: v[0], z0: v[1], step: v[2], n: v[3] as usize, h: v[4..].to_vec() }
+    }
+}
+impl Ground for Tile {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let m = (self.n - 2) as f32;
+        let (u, v) = (((x - self.x0) / self.step).clamp(0.0, m), ((z - self.z0) / self.step).clamp(0.0, m));
+        let (i, j) = (u as usize, v as usize);
+        let (s, t) = (u - i as f32, v - j as f32);
+        let at = |i: usize, j: usize| self.h[j * self.n + i];
+        (at(i, j) * (1.0 - s) + at(i + 1, j) * s) * (1.0 - t) + (at(i, j + 1) * (1.0 - s) + at(i + 1, j + 1) * s) * t
+    }
+    fn water_level(&self) -> f32 { 40.0 }
+}
 fn arr3(v: &Value) -> Option<Vec3> { let a = v.as_array()?; Some(Vec3::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32)) }
 fn shots(lab: &Lab, a: &Value, centre: Vec3, interior: bool) {
     let sun = a.get("sun").and_then(arr3).unwrap_or(Vec3::new(0.55, 0.75, 0.45)); let (w, h) = (a.get("w").and_then(|v| v.as_u64()).unwrap_or(1280) as usize, a.get("h").and_then(|v| v.as_u64()).unwrap_or(720) as usize);

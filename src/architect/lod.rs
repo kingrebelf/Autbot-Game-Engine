@@ -188,6 +188,37 @@ fn reset(e: &mut Engine, st: &mut State) {
     st.indexed = false;
 }
 
+/// Undo in `ents` what the distance tiers changed for now: buildings hidden behind a block's proxy or an open
+/// interior. Saves and the world store keep the entities as they really are.
+pub fn true_look(ents: &mut [crate::scene::Entity]) {
+    with(|st| {
+        let hidden: HashSet<u32> = st.blocks.iter().filter(|b| b.clustered).flat_map(|b| b.ids.iter().copied()).collect();
+        let open: HashMap<u32, bool> = st.interiors.values().filter(|it| it.shell_open).filter_map(|it| it.shell.map(|s| (s, it.shell_collider))).collect();
+        if hidden.is_empty() && open.is_empty() {
+            return;
+        }
+        for x in ents {
+            if hidden.contains(&x.id) {
+                x.hidden = false;
+            }
+            if let Some(col) = open.get(&x.id) {
+                x.hidden = false;
+                x.collider |= *col;
+            }
+        }
+    })
+}
+
+/// Another world was loaded: the ids remembered here mean nothing in it.
+pub fn world_replaced() {
+    with(|st| {
+        st.blocks.clear();
+        st.interiors.clear();
+        st.shells.clear();
+        st.indexed = false;
+    })
+}
+
 /// Group each stored plan's buildings and props into blocks and make their proxies.
 fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
     let plans = agent::plan_entities();
@@ -217,6 +248,10 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
             for id in ids {
                 let Some(&i) = by_id.get(id) else { continue };
                 let x = &mut c.entities[i];
+                // (after another scene is loaded a plan's ids may belong to something else)
+                if !x.tags.iter().any(|t| t == "architect") {
+                    continue;
+                }
                 if show.contains(&x.id) {
                     x.hidden = false;
                 }

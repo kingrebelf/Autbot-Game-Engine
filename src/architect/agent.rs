@@ -535,11 +535,13 @@ fn remove_ids(e: &mut Engine, ids: &[u32]) -> usize {
     let set: std::collections::HashSet<u32> = ids.iter().copied().collect();
     let mut c = e.scripts.ctx.borrow_mut();
     let before = c.entities.len();
-    c.entities.retain(|x| !set.contains(&x.id));
+    // (a plan made in another world lists ids that may be something else here)
+    let ours = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "architect");
+    c.entities.retain(|x| !set.contains(&x.id) || !ours(x));
     let n = before - c.entities.len();
     drop(c);
     // and the parts kept in the world store, far from the camera
-    n + crate::world::remove_ids(e, &set)
+    n + crate::world::remove_ids_if(e, &set, ours)
 }
 
 

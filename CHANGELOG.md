@@ -22,6 +22,52 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   keeps to, from the settlement's region.
 - Traffic: a driver leaves the car behind room to react before changing lane.
 
+### Agents, games and releases
+- The agent API has its own web server (`src/http.rs`): connections stay open between calls, `localhost` answers at
+  once on Windows (IPv6 too), and a stuck or hostile client cannot block the others or use up memory.
+- `create_game` brings every file the world uses, `check_game` and `package_game` list what is missing, and packaging
+  again removes files the game no longer has.
+- A headless engine started by an MCP client ends with it, also when the client is killed (`--exit-with-parent`).
+- `--dir <folder>` chooses the working folder; `autbot mcp` started in the root or the Windows folder works in the
+  engine's own. JPEG screenshots reach MCP clients as images too.
+- `Play Autbot.bat` keeps its window open after a hard crash. Release packages include the cutscenes, voices, examples
+  and the Earth launchers.
+- Importing never overwrites a texture with another of the same name, or a file with itself.
+
+### No more stalls when saving
+- Autosaves and `F5` are written in the background; the game goes on.
+- The list of saves no longer reads every world in full.
+- Changed textures of a model are reloaded with it, and its bounds for placement.
+- Plant tiles that are no longer wanted are dropped instead of built.
+
+### Sky, clouds, light and water
+- **Sky.** The air scatters light any number of times (Hillaire 2020) with ozone in it, so noon is a real blue, the
+  horizon pales, and dusk goes through orange and deep blue instead of flat red and sudden black. The moon lights
+  the air as the sun does. Sunlight on the ground is coloured by the same air.
+- **Clouds.** Volumetric cumulus from tiling 3D noise: cauliflower tops, flat dark bases, bright rims, frayed edges,
+  thin cirrus above. `cloud_cover` is now the share of the sky that is covered. They are lit by the sun at their own
+  height, so they hold its last light after it has left the ground.
+- **Sky light.** Shade, reflections, mist and the light probes take their light from the sky as it looks, clouds
+  included: even and grey under overcast, warm on one side and blue on the other at sunset.
+- **Water.** Small waves from a looping wind-sea spectrum. The sun's glitter widens with the waves too small to see,
+  far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
+- **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
+- **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
+
+### Undo, saves and streaming keep every object
+- Undo and redo cover entities that are unloaded, far from the camera: a town built 7 km away can be undone, and
+  undoing never leaves a second copy when an entity streamed out after the change. Undoing a 40,000-part town takes
+  a fraction of a second instead of growing with the square of its size.
+- Parents no longer stream away from their children (which then lost their link).
+- A cell file that cannot be read or written costs nothing: the cell is kept and tried again, and a save is refused
+  rather than written without it.
+- Loading a scene no longer mixes up entities of the old world with new ones that have the same id (residents, the
+  player's body, buildings hidden by the distance tiers). Buildings hidden at the moment of saving come back visible.
+- `road_network_build` and `remove_road` also remove road pieces that are unloaded.
+- Scene and save files may be up to 1 GB (was 256 MB), and one that is too large to load is not written.
+- Folders left in `cache/world` after a crash are removed.
+
 ### The engine survives bad files, bad numbers and its own mistakes
 - An internal error in one part of the engine (traffic, vehicles, scripts, population, audio and some fifteen more) or
   in one tool call no longer ends the game. It is caught, written to `autbot_faults.log`, listed in `get_state.faults`,

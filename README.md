@@ -360,6 +360,19 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 
 ![Native (left), half resolution with TAAU (middle) and half resolution stretched (right)](docs/images/rendering/taau_crop.jpg)
 
+- **Sky, clouds and water.** The sky is worked out from the air itself, with every order of scattering and ozone, so
+  noon, golden hour, dusk and moonlight each get their real colours. Volumetric clouds have cauliflower tops, dark
+  flat bases and bright rims, and hold the last light after sunset. All shade and every reflection takes its light from
+  that sky, clouds included. Lakes and seas carry a real wind-sea spectrum: glitter towards the sun, clouds in the
+  mirror, light through the crests. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
+
+![The same places before (left) and after (right): noon, golden hour, sunset, overcast](docs/images/rendering/sky_before_after.jpg)
+
+| | |
+|---|---|
+| ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
+| ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
+
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
   on, the picture goes out as scRGB or HDR10, with highlights up to the display's peak brightness and the
@@ -417,6 +430,20 @@ See [TERRAIN_EDITS.md](docs/TERRAIN_EDITS.md) and [PERFORMANCE.md](docs/PERFORMA
 
 ![2,025 terrain edits terracing a hillside](docs/images/world/terrain_edits.jpg)
 ![100,000 cubes and 12 towers: the nearest 16,384 (left) against drawing by size (right)](docs/images/world/entity_budget.jpg)
+
+## Hard to break
+
+- **A mistake costs one part of one frame, not the session.** Some twenty parts of the engine and every tool run behind
+  a guard: an internal error is caught, logged to `autbot_faults.log`, listed in `get_state.faults`, and the world is
+  saved once to the slot `recovered`. A part that keeps failing is switched off and the rest goes on.
+- **Files from anywhere.** Damaged models, vehicle mods, sounds and scenes are errors with a reason. Scripts have a time
+  limit and cannot put NaN into the world.
+- **Nothing is lost.** Undo covers entities that have streamed out, files are replaced only once the new one is complete,
+  a save that would leave something out is refused, and autosaves are written in the background while you play.
+- **An API that stays up.** The agent server is part of the engine, with limits on everything a client can hold.
+  Headless engines end with the agent that started them.
+
+What was found and fixed: [docs/HARDENING.md](docs/HARDENING.md).
 
 ## Cinematics and voice
 

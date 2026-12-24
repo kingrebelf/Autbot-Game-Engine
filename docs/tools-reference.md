@@ -2380,7 +2380,7 @@ Returns: `{id, profile, rpm, throttle, fundamental_hz} or {vehicle, profile, man
 
 ### `create_game`
 
-Make a game folder from the world as it is now: game.json (name, start scene, destruction profile, game actions) and scenes/start.json. Edit game.json to set the window title, preset, admin and whether the agent API stays on.
+Make a game folder from the world as it is now: game.json (name, start scene, destruction profile, game actions) and scenes/start.json, plus the files the world uses (models with their textures, sounds, scripts, prefabs, cutscenes, voices, missions and gameplay data), at the same paths. missing_files lists what the scene names but was not found. Edit game.json to set the window title, preset, admin and whether the agent API stays on.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2388,21 +2388,21 @@ Make a game folder from the world as it is now: game.json (name, start scene, de
 | `name` | string | yes | The game's name. |
 | `overwrite` | boolean | no | Replace an existing game.json and start scene. |
 
-Returns: `{game, manifest, start_scene, actions}`
+Returns: `{game, manifest, start_scene, actions, files_copied, missing_files}`
 
 ### `check_game`
 
-Check a game folder's game.json: required fields, that the start scene exists and parses, preset, destruction profile and action bindings.
+Check a game folder's game.json: required fields, that the start scene exists and parses, preset, destruction profile and action bindings. missing_files lists models, sounds and scripts that its scenes and data name but the folder does not have.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `dir` | string | yes | The game folder. |
 
-Returns: `{ok, manifest, problems}`
+Returns: `{ok, manifest, problems, missing_files}`
 
 ### `package_game`
 
-Package a game folder for players: copies the game (without saves, screenshots or personal settings), this engine's executable named after the game, launchers, a README and the Autbot licence into an empty folder. The packaged game starts straight into its start scene with the Autbot splash. Also: autbot package --game <dir> --out <dir>.
+Package a game folder for players: copies the game (without saves, screenshots or personal settings), this engine's executable named after the game, launchers, a README and the Autbot licence into an empty folder. Packaging again into the same folder removes files the game no longer has. The packaged game starts straight into its start scene with the Autbot splash. Also: autbot package --game <dir> --out <dir>.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2411,7 +2411,7 @@ Package a game folder for players: copies the game (without saves, screenshots o
 | `exe` | string | no | Engine executable to ship instead of this one (to package for another system). |
 | `target` | string | no | windows, linux or macos (default: this system). One of: windows, linux, macos. |
 
-Returns: `{game, version, target, out, executable, launchers, files, bytes}`
+Returns: `{game, version, target, out, executable, launchers, files, bytes, removed, missing_files}`
 
 ## game ui
 

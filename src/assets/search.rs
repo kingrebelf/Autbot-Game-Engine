@@ -890,21 +890,15 @@ mod tests {
     fn embeddings_from_a_local_endpoint() {
         let st = lib("search_emb");
         // a fake llama-server: vector = [has "tree", has "car", 1]
-        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-        let port = server.server_addr().to_ip().unwrap().port();
-        std::thread::spawn(move || {
-            for mut req in server.incoming_requests() {
-                let mut b = String::new();
-                req.as_reader().read_to_string(&mut b).unwrap();
-                let v: Value = serde_json::from_str(&b).unwrap();
-                let data: Vec<Value> = v["input"].as_array().unwrap().iter().enumerate().map(|(i, t)| {
-                    let t = t.as_str().unwrap().to_lowercase();
-                    let e = [if t.contains("tree") || t.contains("forest") { 1.0 } else { 0.0 }, if t.contains("sedan") || t.contains("coupe") || t.contains("automobile") { 1.0 } else { 0.0 }, 0.1];
-                    json!({"index": i, "embedding": e})
-                }).collect();
-                let _ = req.respond(tiny_http::Response::from_string(json!({"data": data}).to_string()));
-            }
-        });
+        let port = crate::http::serve("127.0.0.1:0", |req| {
+            let v: Value = serde_json::from_slice(&req.body(1 << 20).unwrap()).unwrap();
+            let data: Vec<Value> = v["input"].as_array().unwrap().iter().enumerate().map(|(i, t)| {
+                let t = t.as_str().unwrap().to_lowercase();
+                let e = [if t.contains("tree") || t.contains("forest") { 1.0 } else { 0.0 }, if t.contains("sedan") || t.contains("coupe") || t.contains("automobile") { 1.0 } else { 0.0 }, 0.1];
+                json!({"index": i, "embedding": e})
+            }).collect();
+            crate::http::Response::json(200, json!({"data": data}).to_string())
+        }).unwrap().port();
         super::super::roots_tool(&st, &json!({"embeddings_url": format!("http://127.0.0.1:{port}/v1/embeddings")})).unwrap();
         let r = index::index_tool(&st, &json!({"wait": true})).unwrap();
         assert_eq!(r["embedded"], 10, "{r}");

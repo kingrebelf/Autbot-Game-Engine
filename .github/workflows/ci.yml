@@ -1,8 +1,16 @@
 name: CI
 
+# Branches are tested through their pull request, main on every push. (Running on every push of a branch as well
+# built the same commit twice.) A newer push to a pull request stops the run of the older one.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
