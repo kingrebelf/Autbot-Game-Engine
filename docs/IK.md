@@ -65,7 +65,7 @@ frame and for each foot:
    A character far above the ground (jumping) is left alone.
 3. The pelvis comes down by as much as the lower foot has to go down, and further if a leg could not otherwise
    reach (the "full-body" part): the uphill leg bends, the downhill leg stays as the clip has it.
-4. Contact is read from the clip: a foot whose ankle is within a few centimetres of its rest height is down.
+4. Contact is read from the clip: a foot whose ankle is within a few centimetres of its rest height, and which does not swing ahead of the body, is down.
    While it is down the ball of the foot is locked where it touched in the world, and the heel can lift (it still follows the ground's height), which
    stops foot sliding when the entity moves at a different speed than the clip. When the clip lifts it, the lock
    blends out; a lock that falls too far behind is dropped.

@@ -302,3 +302,33 @@ fn baking_time() {
     }
     println!("sampling a pose: {:.2} us", t.elapsed().as_secs_f32() * 100.0);
 }
+
+/// `create_character {out}`: the copy holds the core clips as ordinary animations, which play as the library's do.
+#[test]
+fn an_exported_file_carries_the_core_clips() {
+    let dir = std::env::temp_dir().join(format!("autbot_export_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (from, to) = (dir.join("a.glb"), dir.join("b.glb"));
+    let r = crate::charstudio::human::profile::resolve(&json!({"seed": 5, "detail": "crowd"})).unwrap();
+    std::fs::write(&from, crate::charstudio::human::glb::write(&crate::charstudio::human::generate(&r))).unwrap();
+    export(from.to_str().unwrap(), to.to_str().unwrap()).unwrap();
+    let (doc, buffers, _) = gltf::import(&to).unwrap();
+    let names: Vec<String> = doc.animations().map(|a| a.name().unwrap_or("").to_string()).collect();
+    for c in CORE {
+        assert!(names.iter().any(|n| n == c), "no {c} in {names:?}");
+    }
+    // the walk's left thigh against the library's
+    let m = crate::anim::load(from.to_str().unwrap()).unwrap();
+    let walk = doc.animations().find(|a| a.name() == Some("walk")).unwrap();
+    let thigh = m.names.iter().position(|n| n == "thigh_l").unwrap();
+    let ch = walk.channels().find(|c| c.target().node().index() == thigh).unwrap();
+    let reader = ch.reader(|b| Some(&buffers[b.index()]));
+    let times: Vec<f32> = reader.read_inputs().unwrap().collect();
+    let Some(gltf::animation::util::ReadOutputs::Rotations(q)) = reader.read_outputs() else { panic!("no rotations") };
+    for (t, q) in times.iter().zip(q.into_f32()).step_by(5) {
+        let want = m.pose(m.clip("walk"), *t)[thigh].r;
+        assert!(want.angle_between(Quat::from_array(q)) < 0.01, "at {t}");
+    }
+    println!("{} KB without clips, {} KB with", std::fs::metadata(&from).unwrap().len() / 1024, std::fs::metadata(&to).unwrap().len() / 1024);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -138,6 +138,8 @@ cloth in `data.cloth`.
 
 ### How a generated person moves
 
+![The default person walking, and jumping off and running on (0.14 s between pictures)](images/people_motion.jpg)
+
 - **Feet keep to the ground.** Six gaits from a slow walk to a sprint, eight directions of walking and running and four
   of crouching blend by `speed` and `direction` with their steps in time. The playback rate comes from the blend's own
   stride, so the feet go exactly as fast as the ground at any speed and mix.

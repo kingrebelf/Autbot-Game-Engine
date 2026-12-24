@@ -215,6 +215,7 @@ impl Clip {
         Clip { name: name.into(), duration, speed, channels: vec![], lazy: Some(lazy) }
     }
 
+    #[cfg(test)]
     /// The human library's clip behind this one, if that is what it is.
     pub fn fitted(&self) -> Option<&Arc<crate::charstudio::human::clips::Lazy>> {
         self.lazy.as_ref()
