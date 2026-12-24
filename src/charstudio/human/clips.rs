@@ -310,8 +310,8 @@ const SPECS: &[Spec] = &[
     toward("crouch_left", CROUCH, -90.0, -45.0, false, 0.8),
     Spec { src: "idle", extra: Extra::Turn(90.0), ..clip("turn_left", Legs::Stand) },
     Spec { src: "idle", extra: Extra::Turn(-90.0), ..clip("turn_right", Legs::Stand) },
-    Spec { trim: Some((3, 30)), period: 0.8, ..clip("jump", Legs::Free) },
-    clip("fall", Legs::Free),
+    Spec { trim: Some((3, 30)), period: 0.8, calm: 0.28, ..clip("jump", Legs::Free) },
+    Spec { calm: 0.35, ..clip("fall", Legs::Free) },
     Spec { trim: Some((3, 38)), period: 0.85, ..clip("land", Legs::Ground) },
     Spec { src: "land", trim: Some((3, 32)), period: 0.7, calm: 0.55, ..clip("land_soft", Legs::Ground) },
     clip("roll", Legs::Free),
@@ -908,6 +908,34 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             }
         }
     }
+    // a slow run is not a sprint in slow motion: the chest twists less and stays more upright
+    if gait && s.src == "run" {
+        let k = (s.arms * 0.95).clamp(0.5, 1.0);
+        let up = Quat::from_rotation_x(-0.16 * (1.0 - k) / 0.5);
+        let above = |b: usize| -> Vec<usize> {
+            let mut v = vec![b];
+            for (i, x) in l.head.bones.iter().enumerate() {
+                if x.parent >= 0 && v.contains(&(x.parent as usize)) {
+                    v.push(i);
+                }
+            }
+            v
+        };
+        let head = [above(ix.neck), above(ix.spine[2])];
+        let m = mean((0..n - 1).map(|f| w[f * nb + ix.spine[2]]));
+        for f in 0..n {
+            let at = &mut w[f * nb..(f + 1) * nb];
+            let old = at[ix.spine[2]];
+            let d = (up * m * scale_turn(m.inverse() * old, k) * old.inverse()).normalize();
+            let keep = at[ix.head];
+            turn_all(at, &head[1], d);
+            at[ix.spine[1]] = scale_turn(d, 0.66) * at[ix.spine[1]];
+            at[ix.spine[0]] = scale_turn(d, 0.33) * at[ix.spine[0]];
+            // (the eyes stay on the way ahead)
+            at[ix.neck] = scale_turn(d, 0.5).inverse() * at[ix.neck];
+            at[ix.head] = keep;
+        }
+    }
     // the pelvis: more or less sway, turned into the direction of travel; the chest stays where it was and the lower
     // spine takes up the difference
     let sway = if gait { st.sway() * if s.dir != 0.0 { 0.8 } else { 1.0 } } else { 1.0 };
@@ -1166,6 +1194,14 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             let up = (0..n).map(|f| room(&place, 0, f, 0.991).min(room(&place, 1, f, 0.991))).fold(f32::MAX, f32::min).clamp(0.0, 0.1 * p.k) * (1.0 - 0.35 * st.elder);
             place.iter_mut().for_each(|q| q.y += up);
         }
+        if gait && s.src == "run" {
+            // the recording's runner goes low for its long strides: with shorter ones the knees need not bend so far
+            let planted = |side: usize, f: usize| on_ground(side, f).then(|| room(&place, side, f, 0.955));
+            let up = (0..n).flat_map(|f| [planted(0, f), planted(1, f)]).flatten().fold(f32::MAX, f32::min);
+            if up < f32::MAX {
+                place.iter_mut().for_each(|q| q.y += up.clamp(0.0, 0.09 * p.k));
+            }
+        }
         let need: Vec<f32> = (0..n)
             .map(|f| {
                 (0..2)
@@ -1182,6 +1218,39 @@ fn bake(p: &Person, s: &Spec) -> Frames {
             let soft: Vec<f32> = (0..n as isize).map(|f| (-2..=2).map(|d| at(&wide, f + d)).sum::<f32>() / 5.0).collect();
             for f in 0..n {
                 place[f].y += soft[f];
+            }
+        }
+    }
+    // knees, seat, back and head rest on the ground, not in it
+    if matches!(s.legs, Legs::Ground | Legs::Free) {
+        let l = &p.slices;
+        let at_y = |b: usize| l[((p.rest[b].y / p.slice_h) as usize).min(SLICES - 1)];
+        let half = |b: usize| { let sl = at_y(b); (sl.z1 - sl.z0) * 0.5 };
+        let (seat, back) = (half(ix.pelvis) * 0.85, half(ix.spine[2]) * 0.85);
+        let sunk: Vec<f32> = (0..n)
+            .map(|f| {
+                let at = &out[f * nb..(f + 1) * nb];
+                let mut low = 0.0f32;
+                for side in 0..2 {
+                    let hip = place[f] + at[ix.pelvis] * (p.rest[ix.thigh[side]] - p.rest[ix.pelvis]);
+                    low = low.min((hip + at[ix.thigh[side]] * (p.rest[ix.calf[side]] - p.rest[ix.thigh[side]])).y - 0.058 * p.k);
+                }
+                if s.legs == Legs::Free {
+                    let mut o = place[f];
+                    low = low.min(o.y - seat);
+                    for (a, b, r) in [(ix.pelvis, ix.spine[0], seat), (ix.spine[0], ix.spine[1], back), (ix.spine[1], ix.spine[2], back), (ix.spine[2], ix.neck, 0.06 * p.k), (ix.neck, ix.head, 0.08 * p.k)] {
+                        o += at[a] * (p.rest[b] - p.rest[a]);
+                        low = low.min(o.y - r);
+                    }
+                }
+                -low
+            })
+            .collect();
+        if sunk.iter().any(|x| *x > 0.0) {
+            let at = |v: &[f32], f: isize| v[f.clamp(0, n as isize - 1) as usize];
+            let wide: Vec<f32> = (0..n as isize).map(|f| (-2..=2).map(|d| at(&sunk, f + d)).fold(0.0, f32::max)).collect();
+            for f in 0..n as isize {
+                place[f as usize].y += (-2..=2).map(|d| at(&wide, f + d)).sum::<f32>() / 5.0;
             }
         }
     }

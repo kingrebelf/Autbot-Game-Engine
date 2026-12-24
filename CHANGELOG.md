@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People move like people
+- Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
+  swimming, jumping, fighting, farm work) in place of the three calculated clips. Each clip is fitted to the person the
+  first time it plays: feet planted at the true ground speed, hands clear of the body, cadence by leg length, and a
+  personal way of moving from age, weight, sex, posture and seed. The library is one 629 KB file (Quaternius, CC0);
+  character files no longer carry clips, and `create_character {out}` writes a core set of 26 into the copy.
+- The player's default body in third person is a generated person (`marcus`), made in the background; `set_player_character
+  {model: "mannequin"}` keeps the plain figure.
+- The default locomotion graph blends six gaits and eight directions with the playback rate taken from the stride, so feet
+  do not slide. It has idle variations, turning on the spot, soft and deep landings, treading water, and an
+  aiming layer that points up, down and sideways. The body leans into starts, stops and turns.
+- The controller builds up a sprint, slows uphill, turns wider at speed and holds the pace down while aiming
+  (`char_aim_speed`).
+- The third-person camera sees walls coming and shortens beforehand, lets thin things pass, leads the way at a sprint
+  (`cam_lead`), rises on the way down a slope, and with a gamepad swings back behind the character (`cam_recenter`).
+  `cam_handheld` adds a hand-held camera's movement (off by default).
+- `list_animations` gives the ground speed of each clip of a generated person.
+
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
   an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow

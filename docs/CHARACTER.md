@@ -47,9 +47,13 @@ standing on the terrain and on rock), with a third-person **motor** (`src/charac
 horizontal movement and the jumps:
 
 - **Camera-relative movement.** Forward is where the camera looks; the character turns towards its movement at
-  `char_turn_rate` degrees a second. While aiming it faces the camera's way and strafes.
-- **Acceleration curves.** Speed ramps up at `char_accel` and down at `char_decel` m/s²; in the air the
-  character steers with `char_air_control` of that.
+  `char_turn_rate` degrees a second from a standstill, half of that at a sprint, easing into the new direction.
+- **Aiming.** On the move it faces the camera's way and strafes, at most at `char_aim_speed`. Standing, the arms and
+  chest follow the camera and the feet stay until it is some 50° off; then it steps round.
+- **Acceleration curves.** Speed ramps up at `char_accel` to a run; the rest of a sprint builds up over a few strides
+  (about half a second). It slows at `char_decel` m/s²; in the air the character steers with `char_air_control` of
+  `char_accel`.
+- **Slopes cost pace.** Uphill is slower (a fifth at 25°), very steep ways down a little too.
 - **Walk, run, sprint, crouch.** Three paces plus a crouched pace; an analog stick moves proportionally.
 - **Jumps** with **coyote time** (`char_coyote_time`: a jump still works for 0.15 s after walking off an edge)
   and a **jump buffer** (`char_jump_buffer`: a jump pressed up to 0.15 s before landing happens on landing).
@@ -59,7 +63,8 @@ horizontal movement and the jumps:
   stair-sized steps of rock are walked onto in both views; the terrain is followed wherever it is walkable.
 - **Ground snapping.** Walking down a slope or off a small step, the character is pulled down to the ground (up to
   0.5 m) instead of bouncing into the air.
-- **Landing.** A landing is detected (with the falling speed) and plays the `land` slot after a fall.
+- **Landing.** A landing is detected with its falling speed: a small hop gives at the knees, a jump lands softly, a
+  long fall goes down into a crouch.
 - **Swimming** is the engine's own swimming, unchanged: wade, float, dive with crouch, swim up with jump.
 
 ## The camera
@@ -77,7 +82,14 @@ A spring arm (`src/camera3p.rs`) behind the character's head, offset over the sh
   water surface (swell included) while the character's head is above it, and below it while diving.
 - **Aim mode** (hold aim): closer (`cam_aim_distance`), further over the shoulder (`cam_aim_shoulder`), narrower
   field of view (`cam_aim_fov`).
-- **Sprint field-of-view kick** (`cam_sprint_fov`, degrees at full sprint; 0 turns it off).
+- **Sprint field-of-view kick** (`cam_sprint_fov`, degrees at full sprint; 0 turns it off), and the view leads the
+  character the way it runs (`cam_lead`).
+- **No jumping about.** Feelers on both sides of the arm see a wall coming, above all on the side the camera turns to,
+  and shorten the arm beforehand. A trunk or post passing between camera and character is let pass (0.35 s).
+- **Slopes.** On the way down the camera rises, to see over the ground behind the character.
+- **Gamepad.** When the look stick is let go for `cam_recenter` seconds the camera swings round behind the moving
+  character and tips with the slope. It never does with a mouse, while aiming, or when running towards the camera.
+- **Handheld** (`cam_handheld`, 0 by default): the small movements of a camera held in the hand.
 
 ![Aiming over the shoulder](images/third_person_aim.jpg)
 
@@ -93,10 +105,14 @@ All are listed with their ranges by `describe_settings`, and travel with scenes 
 | `cam_shoulder` | 0.55 m | side offset |
 | `cam_aim_distance` / `cam_aim_shoulder` / `cam_aim_fov` | 1.9 m / 0.75 m / 50° | while aiming |
 | `cam_sprint_fov` | 6° | extra view at full sprint |
+| `cam_lead` | 0.45 m | how far the view leads at full sprint; 0 = off |
+| `cam_recenter` | 1.2 s | gamepad: time before the camera swings round behind; 0 = never |
+| `cam_handheld` | 0 | movement of a hand-held camera, 0 to 1 |
 | `cam_smoothing` | 0.12 s | settling time; 0 = rigid |
 | `cam_pitch_min` / `cam_pitch_max` | -70° / 60° | look limits |
 | `cam_collision` | true | pull in when blocked |
 | `char_walk_speed` / `char_run_speed` / `char_sprint_speed` / `char_crouch_speed` | 1.7 / 4.2 / 7 / 1.6 m/s | paces |
+| `char_aim_speed` | 2.6 m/s | fastest pace while aiming; 0 = no limit |
 | `char_accel` / `char_decel` | 18 / 22 m/s² | ground curves |
 | `char_air_control` | 0.25 | steering in the air |
 | `char_jump_speed` | 5.6 m/s | jump (about 0.8 m with `player_gravity_scale` 2) |
@@ -107,25 +123,41 @@ All are listed with their ranges by `describe_settings`, and travel with scenes 
 
 The field of view outside aiming is the ordinary `fov` setting.
 
-## The body: the mannequin, or a game's own model
+## The body: a generated person, or a game's own model
 
-With no model set, the body is a plain **mannequin** built in code (boxes, capsules and a sphere on a small bone
-hierarchy, about 1.8 m tall) and posed procedurally: a walk and run cycle whose stride follows the distance
-covered, crouching, jumping and falling, landing dips, swimming strokes and an aiming arm. It is a placeholder.
-It is hidden in first person and while driving.
+With no model set, the body is a **person** made by the [Character Studio](CHARACTER_STUDIO.md): the preset `marcus`.
+It is made on another thread the first time third person is used (some seconds once, then it is cached in
+`characters/cache/`); until then, and if it cannot be made, a plain **mannequin** of boxes and capsules stands in.
+`set_player_character {model: "mannequin"}` keeps the mannequin. The body is hidden in first person and while driving.
 
-**Generated people:** `set_player_character {model: "character:<name>"}` uses a person made by the
-[Character Studio](CHARACTER_STUDIO.md) (`create_character`), or a preset such as `character:marcus`. Their
-`idle`, `walk` and `run` clips are found by name and drive the locomotion graph like any other model. Their skirts,
+**Other generated people:** `set_player_character {model: "character:<name>"}` uses a person made with
+`create_character`, or a preset such as `character:ruth`. They bring the whole clip library, and their locomotion graph
+has everything below. Their skirts,
 coats and long hair move with the [cloth and hair simulation](CLOTH_AND_HAIR.md); a game's own model can name its
 cloth in `data.cloth`.
+
+### How a generated person moves
+
+- **Feet keep to the ground.** Six gaits from a slow walk to a sprint, eight directions of walking and running and four
+  of crouching blend by `speed` and `direction` with their steps in time. The playback rate comes from the blend's own
+  stride, so the feet go exactly as fast as the ground at any speed and mix.
+- **Standing** it breathes, and every 12 to 23 seconds looks round or shifts its weight. **Turning on the spot** it
+  steps round.
+- **In the air**: take-off, fall, and a soft or a deep landing by the falling speed. **In water** it swims or treads.
+- **The body has weight** (`src/character/body.rs`): it leans into starts, stops and turns, gives at the knees when it
+  lands on the run, and looks where the camera looks. All of it on critically damped springs.
+- **Aiming** is a layer: the arms hold the aiming clip and the chest points it at what the camera's centre sees, up,
+  down and to the side, whatever the legs are doing.
+
+### A game's own model
 
 A game sets its own body, a glTF/glb model with animation clips, with `set_player_character`:
 
     set_player_character {model: "models/hero.glb", scale: 1,
                           clips: {idle: "Idle", walk: "Walk", run: "Jog", sprint: "Sprint", jump: "Jump_Start",
                                   fall: "Falling", land: "Land", crouch_idle: "Crouch", crouch_walk: "Crouch_Walk",
-                                  swim: "Swim", aim: "Aim_Idle"}}
+                                  swim: "Swim", swim_idle: "Tread", aim: "Aim_Idle",
+                                  walk_back: "Walk_Back", walk_left: "Strafe_L", walk_right: "Strafe_R"}}
 
 - Any slot left out falls back: sprint → run → walk, run → walk, crouch_walk → walk, crouch_idle → idle,
   jump → fall → idle, fall → jump → idle, land → idle, swim → walk → idle, aim → idle. A slot with no clip at all
@@ -146,7 +178,7 @@ A game sets its own body, a glTF/glb model with animation clips, with `set_playe
   ([INTERACTIONS.md](INTERACTIONS.md)). Long falls and fast cars knock it down as a rag doll ([RAGDOLL.md](RAGDOLL.md)).
 - `yaw_offset` (degrees) turns a model that does not face +Z; `offset` (metres) raises or lowers it so its feet
   meet the ground; `color` tints it.
-- `model: "mannequin"` goes back to the built-in body.
+- `model: "default"` (or `""`) goes back to the default person, `model: "mannequin"` to the plain built-in figure.
 
 The reply lists the clip each slot resolved to and warns about names the model lacks. The setting is saved with
 scenes (`"character": {...}`), so a game's start scene carries its player model. The body is an entity tagged
@@ -181,7 +213,9 @@ A scripted check that the character runs, sprints and jumps:
 | `src/character/motor.rs` | the locomotion rules; `player.rs` calls `Motor::step` in its walk when `Player::motor` is set |
 | `src/character/mod.rs` | per-frame glue (`pre_update` before the player moves, `tick` after), the camera's collision and clamps, the body entity, tools, scene save/load |
 | `src/character/animation.rs` | **`drive_animation`: the only place the character talks to the animation system** |
-| `src/character/mannequin.rs` | the built-in body and its procedural poses |
+| `src/character/body.rs` | leaning, landing, aiming and looking over the graph's pose, and when idle variations play |
+| `src/charstudio/human/clips.rs` | the clip library and fitting it to a person |
+| `src/character/mannequin.rs` | the plain built-in body and its procedural poses |
 
 `drive_animation` builds the default locomotion graph for the model (`locomotion_graph`) and writes its parameters
 from `LocoState` (`graph_params`); for models whose clips do not allow a graph it picks clips by name and sets
