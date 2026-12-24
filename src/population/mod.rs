@@ -157,6 +157,7 @@ struct Reach {
     place_near: Vec<bool>,
     at: P2,
     cursor: usize,
+    round: usize,
 }
 
 type P2 = [f32; 2];
@@ -733,6 +734,9 @@ impl PopState {
             o.activity = a;
             o.until = u;
             o.with = Some(id);
+            if let Some(q) = self.reach.quiet.get_mut(k) {
+                *q = 0.0;
+            }
             n += 1;
         }
         if n > 0 {

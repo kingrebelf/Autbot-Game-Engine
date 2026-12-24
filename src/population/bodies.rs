@@ -25,6 +25,8 @@ type P2 = [f32; 2];
 const ROUTES_PER_TICK: usize = 10;
 /// People looked at in a tick because they have no route yet, or to see whether what they do shows from the street.
 const ASKS_PER_TICK: usize = 400;
+/// In how many ticks all those indoors with nothing to show are looked at.
+const QUIET_ROUNDS: usize = 6;
 /// Closer than this, people come out of a door rather than being there already.
 const SEEN_M: f32 = 70.0;
 
@@ -463,10 +465,16 @@ pub fn choose(e: &mut Engine, now: f64) {
     // Tens of thousands downtown, nearly all of them indoors with nothing to show: told apart on all cores. Those under
     // way in the open are taken as they are, the others (`stay`) are looked at one by one.
     let sorted: Vec<(Vec<(f32, u32, usize)>, Vec<(f32, usize)>)> = {
-        let (residents, places, quiet) = (&st.residents, &st.places, &st.reach.quiet);
+        st.reach.round = (st.reach.round + 1) % QUIET_ROUNDS;
+        let (residents, places, quiet, round) = (&st.residents, &st.places, &st.reach.quiet, st.reach.round);
         let sort = |list: &[u32]| {
             let (mut out, mut stay) = (vec![], vec![]);
             for i in list.iter().map(|i| *i as usize) {
+                // (`quiet` ends when they set off. Should anything else have moved them, it is seen within a second:
+                // looking at every one of them each time is what takes long)
+                if quiet[i] > time && i % QUIET_ROUNDS != round {
+                    continue;
+                }
                 let r = &residents[i];
                 let indoors = r.trip.is_none() && r.spot.is_none();
                 if indoors && quiet[i] > time || !matches!(r.status, Status::Ok | Status::Injured) {
