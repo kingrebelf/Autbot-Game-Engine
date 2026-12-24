@@ -54,6 +54,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
   where it used to pick the thickest wood nearby, often the inside of a bush.
 - Marsh pools keep off land that was cleared, levelled or paved: they lay in town parks, gardens and glades.
+- Town parks, gardens and verges on old marsh, bog and river land are grass: bare mud, straw-coloured sedge and red
+  patches of river stones were still painted there. Banks in towns are sown too, and wild ground comes back in a
+  ragged fringe round a town.
 - The seven towns are joined by about 40 km of road (`plan_highways` in the scene's `build` list).
 - An airstrip outside a town is levelled and cleared, keeps off streams, and roads between towns go round it. Before,
   trees stood on the runway. Where there is no dry strip the town goes without one.
@@ -103,6 +106,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
 - Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
   wall, so that a gate looks open from the side too.
+- Side streets that meet a road within 14 m of each other share one junction. In 22 test towns, pairs of junctions closer than
+  9 m fell from 110 to 1; cars used to block each other between them.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

@@ -1502,6 +1502,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // The biome of this spot (bodies with biomes): tints and covers that turn the temperate
     // ground below into steppe, tundra, desert and the rest. bio is false on other bodies.
     var bs = BiomeSample(vec4f(1.0, 1.0, 1.0, -1.0), vec4f(0.0), vec4f(1.0), vec4f(-1.0, -1.0, 0.0, 0.0), vec4f(0.0), vec4f(0.0));
+    var tended = vec2f(0.0);     // lawn and garden, 0..1 (see `lawn`)
     let bio = biome_mode(b);
     // (vegetation: the pixel's footprint for the ergs' far dune grain below, taken where derivatives work)
     let erg_px = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
@@ -1511,6 +1512,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         g_eco_lava = 0.08 * smoothstep(10000.0, 60000.0, dist);
         g_delta = i.de.x;
         bs = biome_sample(b, i.clim, max(h - zero_level(b), 0.0), slope);
+        if (bs.e.z > 0.0 || bs.e.x > 0.0 || slope > 0.08) {
+            tended = lawn(b, wp, bs);
+            bs = lawn_ground(bs, tended);
+        }
         g_eco = 0.0;
         g_eco_lava = 0.0;
         // (ground agent) An erg (shape_extra): sand over everything, its colour by region (pale cream, golden, or
@@ -1704,25 +1709,25 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // The weights of the layers that are laid further down, needed here already: the relief is
     // traced through whichever of them covers this spot.
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
-    // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38.
-    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9, 0.0, 1.0);
+    // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38 (a town's banks are sown).
+    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
     let rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8, wl + 2.6, h + var2)) * strand, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
     // a canyon's walls are rock, with talus at the foot and debris on the ledges: no turf on every bed
     peb_w = max(peb_w, i.mesa.z * 0.55 * smoothstep(0.10, 0.22, slope) * (1.0 - smoothstep(0.34, 0.52, slope)));
     // (a stony patch of a biome: from further off it is stones with grass and soil between them, so its edge
-    // widens and it covers less, where the biome has grass to show between them)
+    // widens and it covers less, where the biome has grass to show between them; nobody leaves stones in a lawn)
     if (bio) {
         let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
-        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf));
+        peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
     }
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
@@ -2545,11 +2550,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
         pool_w = smoothstep(pt, pt + 0.03 + 0.09 * pfar, pf) * lie * (1.0 - 0.75 * pmid);
         mud_rim = smoothstep(pt - 0.07 - 0.05 * pfar, pt, pf) * lie;
         // (land that was cleared or levelled to be lived on has been drained)
-        if (mud_rim > 0.0) {
-            let undrained = 1.0 - drained(b, wp);
-            pool_w *= undrained;
-            mud_rim *= undrained;
-        }
+        pool_w *= 1.0 - tended.x;
+        mud_rim *= 1.0 - tended.x;
     }
     let wet_all = max(wet, mud_rim);
     m.albedo *= 1.0 - 0.35 * wet_all;
@@ -2968,21 +2970,6 @@ fn bed_unseen(i: VOut, dist: f32) -> bool {
     let cos_i = max(dot(-i.rel, up) / dist, 0.0);
     let path = (depth - 3.0) * (1.0 + 1.0 / sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653));
     return path * mix(0.42, 0.11, warm) > 8.0;
-}
-
-// How far the ground at p was cleared, levelled or paved by a terrain edit, 0..1 (towns, their fields, roads, glades).
-fn drained(b: u32, p: WPos) -> f32 {
-    var w = 0.0;
-    var it = edit_iter(b, p);
-    loop {
-        let k = edit_next(&it);
-        if (k == STAMP_NONE || w > 0.99) { break; }
-        let st = edit_at(k);
-        // (land only raised, lowered or smoothed keeps its water: kinds 1 and 4)
-        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.6 && st.p.y < 4.5)) { continue; }
-        w = max(w, 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 1.0), edit_sample(st, p).x));
-    }
-    return w;
 }
 
 @fragment
