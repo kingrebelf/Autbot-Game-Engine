@@ -5,7 +5,7 @@
 use super::assemble::{self, Options};
 use super::def::VehicleDef;
 use super::flex::{self, Visual};
-use super::sim::{Controls, Ground, Obb, PhysicsCfg, Sim, Trunk, PROFILES};
+use super::sim::{Controls, Ground, PhysicsCfg, Sim, Trunk, PROFILES};
 use super::vfs::Vfs;
 use crate::engine::Engine;
 use crate::renderer::{EntGpu, EntityDraw, MeshRange};
@@ -31,7 +31,6 @@ pub struct Vehicle {
     /// trees near the vehicle (the sim's trunks are these, in order)
     trees: Vec<crate::destruction::Found>,
     tree_age: f64,
-    box_age: f64,
     ground_version: usize,
     last_energy: f64,
     pub paints: Vec<[f32; 4]>,
@@ -394,7 +393,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     });
     e.vehicles.list.push(Vehicle {
         id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, spawn_at, spawn_yaw: yaw_r,
-        trees: vec![], tree_age: 1e9, box_age: 1e9, ground_version: 0, last_energy: 0.0, paints, extra, lv,
+        trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, paints, extra, lv,
     });
     out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
     let now = e.time;
@@ -447,6 +446,8 @@ pub fn step(e: &mut Engine, dt: f64) {
     let mut list = std::mem::take(&mut e.vehicles.list);
     let mut fleet = std::mem::take(&mut e.vehicles.fleet);
     let mut events: Vec<(&'static str, Value)> = vec![];
+    let mut splashes: Vec<(DVec3, f64)> = vec![];
+    let mut logs: Vec<(usize, DVec3)> = vec![];
     let mut tree_hits: Vec<(crate::destruction::Found, f64, DVec3)> = vec![];
     let mut vcfgs: HashMap<u32, PhysicsCfg> = HashMap::new();
     let ground_fn = site_ground(e, fb);
@@ -493,30 +494,10 @@ pub fn step(e: &mut Engine, dt: f64) {
                 .collect();
             v.sim.trunk_hits = vec![0.0; v.sim.trunks.len()];
         }
-        v.box_age += dt;
-        if v.box_age > 0.25 {
-            v.box_age = 0.0;
-            let reach2 = (12.0 + speed * 0.5).powi(2);
-            let c = e.scripts.ctx.borrow();
-            v.sim.boxes = c
-                .entities
-                .iter()
-                .filter(|en| en.collider && !en.dynamic && !en.mesh.starts_with("tree:") && en.body.is_empty() == (fb == e.cosmos.home))
-                .filter_map(|en| {
-                    let mut pos = DVec3::new(en.position[0] as f64, en.position[1] as f64, en.position[2] as f64);
-                    if (pos.x - com.x).powi(2) + (pos.z - com.z).powi(2) > reach2 {
-                        return None;
-                    }
-                    if en.snap_to_ground {
-                        pos.y += e.ground_on(fb, pos.x, pos.z) as f64;
-                    }
-                    let q = en.rotation_quat().as_dquat();
-                    let half = DVec3::new(en.scale[0] as f64, en.scale[1] as f64, en.scale[2] as f64).abs() * 0.5;
-                    Some(Obb { center: pos, axes: [q * DVec3::X, q * DVec3::Y, q * DVec3::Z], half })
-                })
-                .take(256)
-                .collect();
-        }
+        // entities with colliders in reach, by their real shapes, and the water here
+        v.sim.near.things = super::bodies::scenery(e, fb, &v.sim, dt);
+        v.sim.flood.boat = v.extra.live.tuning.water.is_some();
+        v.sim.flood.water = crate::worldphys::water_at(e, fb, com, v.sim.flood.wet > 0.0);
         if driving == Some(v.id) {
             v.sim.controls = Controls {
                 throttle: input.forward.max(0.0) as f64,
@@ -528,6 +509,18 @@ pub fn step(e: &mut Engine, dt: f64) {
         }
         vcfgs.insert(v.id, super::editor::pre_step(v, &cfg));
     }
+    // what moves by itself and is in reach: bodies (rigid.rs) and falling trees
+    {
+        let reach: Vec<(DVec3, DVec3, DVec3)> = list
+            .iter()
+            .filter(|v| v.body == fb && v.lv.level.physical())
+            .map(|v| {
+                let (lo, hi) = super::bodies::reach_of(&v.sim);
+                (lo, hi, v.sim.com_v)
+            })
+            .collect();
+        fleet.bodies = super::bodies::moving(e, fb, dt, &reach);
+    }
     // every vehicle advances together: soft and rigid ones sub-stepped with collisions between them
     {
         let mut cars: Vec<super::levels::CarMut> = list.iter_mut().filter(|v| v.body == fb).map(|v| super::levels::CarMut { id: v.id, sim: &mut v.sim, st: &mut v.lv, def: &v.def, driven: driving == Some(v.id), cfg: vcfgs.get(&v.id) }).collect();
@@ -535,6 +528,10 @@ pub fn step(e: &mut Engine, dt: f64) {
             events.push(("vehicle_collision", json!({"a": c.a, "b": c.b, "impulse_ns": c.impulse.round(), "closing_speed_ms": (c.closing_speed * 100.0).round() / 100.0, "closing_speed_kmh": (c.closing_speed * 36.0).round() / 10.0, "position": c.position.map(|x| (x * 100.0).round() / 100.0)})));
         }
     }
+    // what they hit: moving things get their share, and every entity learns how hard it was
+    let mut bodies = std::mem::take(&mut fleet.bodies);
+    let mut hits = super::bodies::give_back(e, fb, &mut bodies);
+    crate::treefall::after_cars(e, &bodies);
     // lights, dashboard and props follow every car (editor.rs)
     for v in list.iter_mut().filter(|v| v.body == fb) {
         let vcfg = vcfgs.remove(&v.id).unwrap_or_else(|| cfg.clone());
@@ -544,6 +541,10 @@ pub fn step(e: &mut Engine, dt: f64) {
         let site = e.sites[fb];
         let com = v.sim.com;
         let speed = v.sim.com_v.length();
+        hits.extend(super::bodies::static_hits(&mut v.sim, &mut logs));
+        if v.sim.flood.splash > 1.5 {
+            splashes.push((com, v.sim.flood.splash));
+        }
         // trunks it hit hard enough: the energy goes into the tree's cut
         for (i, &j) in v.sim.trunk_hits.iter().enumerate() {
             if j > 500.0 {
@@ -569,6 +570,15 @@ pub fn step(e: &mut Engine, dt: f64) {
     e.vehicles.fleet = fleet;
     for (f, j, dir) in tree_hits {
         let _ = crate::destruction::hit_tree(e, &f, j as f32, "vehicle", Some(dir), false);
+    }
+    crate::worldphys::report_hits(e, hits, "vehicle");
+    // (one at a time: the list of logs changes with each)
+    if let Some((k, j)) = logs.into_iter().max_by(|a, b| a.1.length().total_cmp(&b.1.length())) {
+        crate::treefall::loosen(e, k, j);
+    }
+    for (p, speed) in splashes {
+        crate::worldphys::splash(e, p, speed, 3.0);
+        e.agent.emit(now, "entity_splash", json!({"id": Value::Null, "speed": speed, "size": 3.0, "position": p.to_array()}));
     }
     for (k, d) in events {
         e.agent.emit(now, k, d);
@@ -718,7 +728,8 @@ pub fn state(v: &Vehicle) -> Value {
         "controls": s.controls,
         "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle})).collect::<Vec<_>>(),
         "damage": {"energy_j": s.damage.energy.round(), "broken_beams": s.damage.broken, "deformed_beams": s.deformed(), "broken_groups": s.damage.groups, "punctured": s.damage.punctured},
-        "in_water": s.ground.sea.is_some_and(|sea| s.com.y < sea),
+        "in_water": s.flood.wet > 0.3 || s.flood.boat && s.ground.sea.is_some_and(|sea| s.com.y < sea),
+        "water": {"submerged": (s.flood.wet * 100.0).round() / 100.0, "flooded": (s.flood.flooded() * 100.0).round() / 100.0, "engine_drowned": s.flood.stalled},
         "level": v.lv.level.name(), "level_reason": v.lv.reason, "level_pinned": v.lv.pinned.map(|l| l.name()),
         "path": v.lv.path.as_ref().map(|p| json!({"points": p.points.len(), "length_m": p.length().round(), "progress_m": v.lv.progress.round(), "target_speed_ms": v.lv.target_speed, "autopilot": v.lv.autopilot})),
     });

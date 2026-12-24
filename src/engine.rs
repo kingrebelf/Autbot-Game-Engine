@@ -146,7 +146,9 @@ pub struct Engine {
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
     pub(crate) rigid: HashMap<u32, RigidState>,
     /// One rigid-body simulation per body that has dynamic entities.
-    sims: HashMap<usize, crate::rigid::Sim>,
+    pub(crate) sims: HashMap<usize, crate::rigid::Sim>,
+    /// What can be hit: static colliders by place, and the list of dynamic entities (solids.rs).
+    pub(crate) solids: crate::solids::Index,
     pub archetypes: Vec<Archetype>,
     pub forest: Forest,
     /// sandstone arches in canyon country round the camera (AUDIT W11)
@@ -236,10 +238,10 @@ pub struct Engine {
 
 #[derive(Default, Clone)]
 pub(crate) struct RigidState {
-    pos: [f32; 3],
-    still: f64,
-    asleep: bool,
-    contact: crate::physics::Contact,
+    pub(crate) pos: [f32; 3],
+    pub(crate) still: f64,
+    pub(crate) asleep: bool,
+    pub(crate) contact: crate::physics::Contact,
 }
 
 /// Compile a universe and choose a site for every body.
@@ -410,6 +412,7 @@ impl Engine {
             tod_synced: f32::NAN,
             rigid: HashMap::new(),
             sims: HashMap::new(),
+            solids: Default::default(),
             archetypes,
             forest,
             arches: Default::default(),
@@ -972,18 +975,17 @@ impl Engine {
 
         // player
         let tc = crate::perf::Stopwatch::new();
-        let colliders: Vec<(DVec3, f32)> = {
-            let c = self.scripts.ctx.borrow();
-            let here = self.player_local().as_vec3();
-            // (only those within reach: working out where every collider of a city stands took most of this)
-            let near = |e: &Entity| {
-                let r = 100.0 + e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
-            };
-            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && near(e) && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
-            // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
-            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
-            v
+        crate::worldphys::refresh_index(self);
+        let things = crate::worldphys::things_near(self);
+        // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
+        let colliders: Vec<(DVec3, f32)> = self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).collect();
+        let current = if self.player.water_depth > 0.2 {
+            let (site, p) = (self.sites[fb], self.player.pos);
+            let l = site.to_local(p);
+            let (ex, eu, ez) = site.axes_at(p);
+            DMat3::from_cols(ex, eu, ez) * crate::worldphys::current(&data, &stamps, &site, l.x, l.z)
+        } else {
+            DVec3::ZERO
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
@@ -1002,6 +1004,8 @@ impl Engine {
             gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
             forest: Some(&self.forest),
             colliders: &colliders,
+            things: &things,
+            current,
             arches: &arches,
             stacks: &stacks,
             blocks: &blocks,
@@ -1019,7 +1023,7 @@ impl Engine {
             self.player.update(dt, input, &env);
         }
         self.renderer.perf.cpu("sim player", t.ms());
-        self.guarded("rigid bodies", |e| e.step_entities(dt as f64));
+        self.guarded("rigid bodies", |e| crate::worldphys::step_entities(e, dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
         self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
         self.guarded("road network", |e| crate::roadnet::tools::step(e));
@@ -1125,131 +1129,6 @@ impl Engine {
         self.renderer.perf.cpu("stream", t.ms());
         // events, deferred API replies (wait, poll_events), recorder
         crate::agent::tick(self, dt);
-    }
-
-    /// One physics step for every entity with `dynamic: true` (see rigid.rs): one rapier simulation
-    /// per body, in its site frame, with our gravity, buoyancy and drag. Dynamic entities tumble and
-    /// hit each other, static entities with colliders, tree trunks near them, the player and the ground.
-    fn step_entities(&mut self, dt: f64) {
-        if dt <= 0.0 {
-            return;
-        }
-        let mut sims = std::mem::take(&mut self.sims);
-        let mut states = std::mem::take(&mut self.rigid);
-        let tree_version = self.destroy.changes.len() + self.destroy.fallers.len();
-        let fb = self.frame_body;
-        let mut hits = vec![];
-        {
-            let mut c = self.scripts.ctx.borrow_mut();
-            // snap new dynamic entities onto the ground: from now on their height is their own
-            for e in c.entities.iter_mut().filter(|e| e.dynamic && e.snap_to_ground) {
-                let b = self.body_or_home(&e.body);
-                e.position[1] += self.ground_on(b, e.position[0] as f64, e.position[2] as f64);
-                e.snap_to_ground = false;
-            }
-            let mut on: HashMap<usize, Vec<usize>> = HashMap::new();
-            for (i, e) in c.entities.iter().enumerate().filter(|(_, e)| e.dynamic) {
-                let b = self.body_or_home(&e.body);
-                if self.cosmos.bodies[b].def.kind != BodyKind::Star {
-                    on.entry(b).or_default().push(i);
-                }
-            }
-            sims.retain(|b, _| on.contains_key(b));
-            let live: std::collections::HashSet<u32> = on.values().flatten().map(|&i| c.entities[i].id).collect();
-            states.retain(|id, _| live.contains(id));
-            for (b, idx) in on {
-                let rt = &self.cosmos.bodies[b];
-                let (site, data, stamps) = (self.sites[b], rt.data.clone(), self.body_stamps[b].clone());
-                let sim = sims.entry(b).or_default();
-                {
-                    let dynamic: Vec<&Entity> = idx.iter().map(|&i| &c.entities[i]).collect();
-                    // the static ones near a dynamic one: its cell of 32 m or one beside it
-                    let cell = |x: f32| (x / 32.0).floor() as i64;
-                    let mut near: std::collections::HashSet<(i64, i64)> = Default::default();
-                    for e in &dynamic {
-                        let r = (e.scale[0].abs().max(e.scale[2].abs()) / 32.0).ceil().min(4.0) as i64;
-                        for i in -r..=r {
-                            for j in -r..=r {
-                                near.insert((cell(e.position[0]) + i, cell(e.position[2]) + j));
-                            }
-                        }
-                    }
-                    let statics: Vec<(&Entity, DVec3)> = c
-                        .entities
-                        .iter()
-                        .filter(|e| {
-                            if e.dynamic || !e.collider || self.body_or_home(&e.body) != b || e.mesh.starts_with("tree:") {
-                                return false;
-                            }
-                            let r = e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs())) * 0.87;
-                            let (i0, i1, j0, j1) = (cell(e.position[0] - r), cell(e.position[0] + r), cell(e.position[2] - r), cell(e.position[2] + r));
-                            // (a wide one, a floor or a deck, is asked once per cell it covers, a huge one is kept)
-                            i1 - i0 > 16 || j1 - j0 > 16 || (i0..=i1).any(|i| (j0..=j1).any(|j| near.contains(&(i, j))))
-                        })
-                        .take(8192)
-                        .map(|e| (e, if e.snap_to_ground { site.to_local(self.entity_body_pos(e, b)) } else { DVec3::new(e.position[0] as f64, e.position[1] as f64, e.position[2] as f64) }))
-                        .collect();
-                    sim.sync(&dynamic, &statics);
-                }
-                if b == fb {
-                    let feet = site.to_local(self.player.pos);
-                    sim.set_player(Some(feet), self.player.eye_height as f64 + 0.1);
-                    // tree trunks near bodies that move
-                    if sim.tree_version != tree_version {
-                        sim.clear_trunks();
-                        sim.tree_version = tree_version;
-                    }
-                    for (_, p, size) in sim.awake_near(2.0) {
-                        let found = crate::destruction::find_trees(self, site.to_body(p), size.min(64.0) + 6.0, 24);
-                        let trunks: Vec<crate::rigid::Trunk> = found
-                            .iter()
-                            .map(|f| {
-                                let l = site.to_local(f.pos);
-                                crate::rigid::Trunk { base: l, radius: f.trunk_r as f64, height: f.height as f64 }
-                            })
-                            .collect();
-                        sim.add_trunks(&trunks);
-                    }
-                } else {
-                    sim.set_player(None, 0.0);
-                }
-                let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64;
-                let (now, wind) = (self.time, self.settings.wind);
-                let swell = |x: f64, z: f64, depth: f64| {
-                    let dir = site.dir(x, z);
-                    crate::swell::offset(dir * data.radius, depth as f32, 0.0, now, wind) as f64
-                };
-                let env = crate::rigid::Env {
-                    ground: &ground,
-                    swell: &swell,
-                    sea_level: data.has_water.then_some(data.sea_level as f64),
-                    gm: universe::G_CONST * rt.mass * self.settings.gravity_scale as f64,
-                    radius: rt.def.radius,
-                    air: crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64,
-                    drag: self.settings.air_drag,
-                    terrain_version: Arc::as_ptr(&stamps) as usize,
-                };
-                let mut refs: Vec<&mut Entity> = c.entities.iter_mut().filter(|e| e.dynamic && self.body_or_home(&e.body) == b).collect();
-                let out = sim.step(&env, &mut refs, dt);
-                for e in refs.iter() {
-                    let Some(o) = out.get(&e.id) else { continue };
-                    let st = states.entry(e.id).or_default();
-                    st.contact = o.contact;
-                    st.asleep = o.asleep;
-                    st.pos = e.position;
-                    // a sudden change of speed is a hit (not the first frame, when it is still settling)
-                    if o.impact > 3.0 && st.still > 0.0 && b == fb {
-                        hits.push(json!({"id": e.id, "speed": o.impact, "position": e.position}));
-                    }
-                    st.still += dt;
-                }
-            }
-        }
-        for h in hits {
-            self.agent.emit(self.time, "entity_hit", h);
-        }
-        self.sims = sims;
-        self.rigid = states;
     }
 
     /// Mass, weight and what the physics is doing with an entity, for `get_entity` and scripts.

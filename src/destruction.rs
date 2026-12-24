@@ -175,7 +175,7 @@ impl SavedInst {
     fn of(i: Instance) -> Self {
         SavedInst { pos: i.pos, packed: i.packed }
     }
-    fn inst(self) -> Instance {
+    pub fn inst(self) -> Instance {
         Instance { pos: self.pos, packed: self.packed }
     }
 }
@@ -247,6 +247,13 @@ pub struct Faller {
     pub lying: f32,
     /// forest version the slot was last uploaded for
     pub uploaded: u64,
+    // what it meets (treefall.rs):
+    /// the standing trees in its way, once looked up
+    pub near: Option<Vec<Found>>,
+    /// how many trees before it fell one by the other
+    pub chain: u8,
+    /// seconds it has hung on something
+    pub held: f32,
 }
 
 #[derive(Default)]
@@ -262,6 +269,8 @@ pub struct Destruction {
     sweep_seen: (usize, f32, f32, f64, f64),
     sweep_due: f64,
     pub cool: f32,
+    /// logs and whole trunks on the ground near the player (treefall.rs)
+    pub lying: crate::treefall::LyingList,
 }
 
 // ------------------------------------------------------------------ finding trees
@@ -584,6 +593,9 @@ fn fell(e: &mut Engine, f: &Found, dir: Option<DVec3>, k: &ChangeKey) -> DVec3 {
         landed: false,
         lying: 0.0,
         uploaded: 0,
+        near: None,
+        chain: 0,
+        held: 0.0,
     });
     dir
 }
@@ -647,6 +659,21 @@ fn limb(e: &mut Engine, i: usize) {
     e.agent.emit(t, "tree_limbed", json!({"species": fl.species, "position": [local.x as f32, local.y as f32, local.z as f32], "logs": ch.logs.len().max(e.destroy.changes.get(&fl.change).map(|c| c.logs.len()).unwrap_or(0))}));
 }
 
+/// Take one log off the ground (it goes on as a loose body). None if it is not there.
+pub fn take_log(e: &mut Engine, key: &ChangeKey, k: usize) -> Option<()> {
+    let c = e.destroy.changes.get_mut(key)?;
+    if k >= c.logs.len() {
+        return None;
+    }
+    c.logs.remove(k);
+    let (tile, q) = c.key();
+    let (ed, here) = (c.edit()?, e.destroy.edits_body.as_deref() == Some(key.0.as_str()));
+    if here {
+        e.forest.put_edit(tile, q, ed);
+    }
+    Some(())
+}
+
 // ------------------------------------------------------------------ per frame
 
 pub fn tick(e: &mut Engine, dt: f32) {
@@ -662,7 +689,8 @@ pub fn tick(e: &mut Engine, dt: f32) {
         c.destroy_profile = e.destroy.cfg.profile.clone();
     }
     script_requests(e);
-    // fallers
+    // fallers: what they run into (treefall.rs), then their swing
+    crate::treefall::meet(e, dt as f64);
     let g = e.cosmos.gravity(fb, e.cosmos.bodies[fb].def.radius.max(1.0)) * e.settings.gravity_scale as f64;
     let data = e.cosmos.bodies[fb].data.clone();
     let stamps = e.body_stamps_of(fb);
@@ -680,6 +708,14 @@ pub fn tick(e: &mut Engine, dt: f32) {
                 done.push(i);
             }
             continue;
+        }
+        // hung up on a house, a car or another tree: it stays there until it is cut up
+        if fl.held > 1.0 {
+            fl.lying += dt;
+            if debris > 0.0 && fl.lying > debris {
+                done.push(i);
+                continue;
+            }
         }
         let up = fl.frame.col(1);
         let len = fl.height.max(1.0) as f64;
@@ -1063,7 +1099,7 @@ pub fn clear_area(e: &mut Engine, p: &Value) -> Result<Value, String> {
             let geo = e.forest.geo_of(f.key);
             let a = (f.q[0].wrapping_mul(73_856_093) ^ f.q[1].wrapping_mul(19_349_663)) as f64 * 0.001;
             let dir = geo.frame.col(0) * a.cos() + geo.frame.col(2) * a.sin();
-            let fl = Faller { change: k.clone(), body: e.frame_body, slot: 0, base: f.pos, frame: geo.frame, dir, inst: f.inst, species: f.species.clone(), height: f.height, trunk_r: f.trunk_r, theta: 1.5, omega: 0.0, bounced: true, landed: true, lying: 0.0, uploaded: 0 };
+            let fl = Faller { near: None, chain: 0, held: 0.0, change: k.clone(), body: e.frame_body, slot: 0, base: f.pos, frame: geo.frame, dir, inst: f.inst, species: f.species.clone(), height: f.height, trunk_r: f.trunk_r, theta: 1.5, omega: 0.0, bounced: true, landed: true, lying: 0.0, uploaded: 0 };
             logs = logs_for(e, &fl, f.key);
         }
         let state = if leave == "nothing" { TreeState::Gone } else { TreeState::Felled };

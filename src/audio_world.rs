@@ -392,6 +392,13 @@ pub fn event(e: &mut Engine, kind: &str, d: &Value) {
                 at(e, Fx::Crash, "crash", p, (0.4 + speed / 30.0).min(1.0));
             }
         }
+        "entity_splash" => {
+            let (speed, size) = (d["speed"].as_f64().unwrap_or(3.0).abs(), d["size"].as_f64().unwrap_or(1.0));
+            if let Some(p) = position(d) {
+                let hard = ((speed * size.max(0.1).sqrt()) as f32 / 12.0).clamp(0.08, 1.0);
+                at(e, Fx::Splash(hard), "splash", p, hard);
+            }
+        }
         "entity_hit" => {
             let speed = d["speed"].as_f64().unwrap_or(4.0) as f32;
             let m = material_of(e, d["id"].as_u64()).unwrap_or(Mat::Stone);

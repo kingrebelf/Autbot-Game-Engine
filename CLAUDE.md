@@ -51,7 +51,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Matter:** every entity has a mass (material density times volume; `material` is a name from
   `list_materials`, or pass `density` or `mass`). `get_entity` returns `physics` with mass and weight. With
   `dynamic: true` it is a rigid body (rapier): it falls, tumbles, rolls, stacks, knocks other things over, hits
-  tree trunks and static entities, is pushed by the player, is slowed by air and floats or sinks in water
+  tree trunks, vehicles (both ways) and static entities, is pushed by the player, is slowed by air, floats or sinks in
+  water as its hull lies and drifts with rivers
   (`upright: true` stops it tipping over; hard hits raise `entity_hit`); `velocity` sets its speed and
   `apply_impulse {id, impulse}` pushes it. Static entities (the default) are not simulated.
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
@@ -361,6 +362,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- Cars also push, and are stopped by, dynamic and static entities, falling trees and logs; in deep water they float
+  for half a minute, flood, stall and sink (`vehicle_state.water`).
 - **Cars crash into each other** (node against triangle every solver step, both cars dent, event `vehicle_collision`).
 - **Simulation levels:** every car is `full` (soft body), `rigid`, `light` (kinematic on a path) or `abstract` (route
   and timing only), chosen by distance and budget with seamless switches that keep dents. `vehicle_levels` shows and

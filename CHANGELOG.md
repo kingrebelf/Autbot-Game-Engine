@@ -115,6 +115,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are gone; a bribe costs money and is refused without it; an arrest takes illegal items; one kill is one crime.
 - `mission_state` goals have `kind`, `progress`, `position`, `distance`; new condition `{"dead": "tag"}`.
 - Crime City: all six missions rewritten, every branch playable to its end by a person, not only by the simulator.
+### One physical world: cars, crates, water and trees
+- Vehicles and dynamic entities push each other with equal and opposite impulses (soft and rigid levels): crates are
+  thrown, cones scatter, a boulder shoves a car, a heavy block stops it, a crate rides on the roof. Before, cars drove
+  through dynamic entities. Static colliders are their real shape, not a box, and are found through a spatial index.
+- Buoyancy cuts the real hull at the water's surface: righting moments, heel, pitch in waves; rivers carry things
+  along; splashes (event `entity_splash`).
+- Cars in deep water float for about 30 s, flood through three compartments, go down by the nose and stall
+  (`vehicle_state.water`).
+- Falling trees hang up on houses and big trees, take small ones with them, throw loose things, dent cars and knock
+  the player aside (event `player_hit`). Hit logs come loose and roll.
+- Swimming: a push against the water's drag at 1.8 to 2.6 m/s (was 2.2 to 3.5), glide, drift in currents, climb out
+  onto ledges, rafts and boats; stand on moving things and ride along.
+- Rigid bodies cost less: 2000 scattered on terrain about 19 ms a frame while falling (was about 36), 2000 stacked and
+  asleep 0.5 ms (was 2.3).
 
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
