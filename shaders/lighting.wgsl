@@ -204,7 +204,7 @@ fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
 fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let up = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL;
-    let leaf = vec3f(0.58, 0.62, 0.26); // (what comes through leaves has lost its blue)
+    let leaf = vec3f(0.53, 0.60, 0.46); // (what comes through leaves has lost some of its blue)
     return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
 

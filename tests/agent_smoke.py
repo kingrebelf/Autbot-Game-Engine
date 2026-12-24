@@ -125,6 +125,16 @@ def post(port, body, headers=None, raw=False):
         try: return e.code, json.loads(txt)
         except Exception: return e.code, {"raw": txt.decode(errors="replace")}
 
+def wrong_calls(t):
+    """Calls every tool must refuse before it does anything, made from its schema."""
+    sch = t.get("inputSchema") or t.get("input_schema") or {}
+    yield {"no_such_parameter_": 1}
+    for name, p in (sch.get("properties") or {}).items():
+        kind = p.get("type")
+        # (a tool may take several kinds of value for one parameter: those say so by having no single type)
+        if isinstance(kind, str) and "anyOf" not in p and "oneOf" not in p:
+            yield {name: {"wrong": [None]} if kind != "object" else "wrong"}
+
 def run_http(port):
     def call(m, p):
         return post(port, {"method": m, "params": p})[1]
@@ -142,9 +152,12 @@ def run_http(port):
             r = call(tool, sub(b, ident))
             check(r.get("ok") is False and r.get("code") in (-32602, -32000) and r.get("error"), f"http {tool} invalid {json.dumps(b)[:80]}", r)
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/tools", timeout=10) as resp:
-        names = {t["name"] for t in json.loads(resp.read())["tools"]}
-    seen.add("delete_entity")
-    check(names <= seen, "every tool covered", sorted(names - seen))
+        tools = json.loads(resp.read())["tools"]
+    for t in tools:
+        for b in wrong_calls(t):
+            r = call(t["name"], b)
+            check(r.get("ok") is False and r.get("error"), f"http {t['name']} refuses {json.dumps(b)[:80]}", r)
+    print(f"  {len(tools)} tools checked against their schemas, {len(seen)} with valid calls")
     # aliases
     for alias in ("describe", "teleport", "spawn"):
         r = call(alias, {"mesh": "cube"} if alias == "spawn" else ({"x": 1, "z": 1} if alias == "teleport" else {}))
@@ -253,7 +266,10 @@ def run_mcp(port):
             for b in bad:
                 r = m.tool(tool, sub(b, ident)); res = r.get("result", {})
                 check(res.get("isError") is True and res.get("content", [{}])[0].get("text"), f"mcp {tool} invalid {json.dumps(b)[:80]}", r)
-        check(names <= seen, "every MCP tool covered", sorted(names - seen))
+        for t in tools:
+            for b in wrong_calls(t):
+                res = m.tool(t["name"], b).get("result", {})
+                check(res.get("isError") is True, f"mcp {t['name']} refuses {json.dumps(b)[:80]}", res)
         check(len(names) == len(tools), "tool names unique")
     finally:
         m.p.stdin.close()

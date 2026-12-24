@@ -43,6 +43,7 @@ When playing, a busy port falls back to the next free one; the game window says 
 - There is no authentication: any program on the same computer can call the API. Requests that carry an
   `Origin` header from a web page are refused with HTTP 403, so a web site open in a browser cannot call it.
 - A request body can be at most 16 MiB.
+- Connections stay open between calls (HTTP/1.1 keep-alive); one that is idle for 60 seconds is closed.
 - Calls run on the engine's main thread between frames, one at a time, so each call sees a consistent world.
 
 ### Shell
@@ -61,8 +62,10 @@ of an engine on the same port.
     claude mcp add autbot -- C:\path\to\autbot.exe mcp
 
 - If no engine answers on the port, the bridge starts one (windowed, or windowless with `mcp --headless`). Other
-  options such as `--preset` and `--scene` are passed on to it. That engine keeps running after the MCP client
-  disconnects.
+  options such as `--preset` and `--scene` are passed on to it. A windowed engine keeps running after the MCP client
+  disconnects; a headless one stops with it, also when the client is killed.
+- Relative paths (scenes, screenshots) start in the folder the client starts the bridge in; choose one with
+  `mcp --dir <folder>`. Started in the root of a disk or the Windows folder, it uses the engine's own folder.
 - Tool results are JSON text; `screenshot`, `multi_view` and `camera_path` also return the images.
 - Errors come back as a tool result marked as an error, with the same message as over HTTP.
 

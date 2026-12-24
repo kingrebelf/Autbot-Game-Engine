@@ -30,6 +30,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
 - Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
 
+### Agents, games and releases
+- The agent API has its own web server (`src/http.rs`): connections stay open between calls, `localhost` answers at
+  once on Windows (IPv6 too), and a stuck or hostile client cannot block the others or use up memory.
+- `create_game` brings every file the world uses, `check_game` and `package_game` list what is missing, and packaging
+  again removes files the game no longer has.
+- A headless engine started by an MCP client ends with it, also when the client is killed (`--exit-with-parent`).
+- `--dir <folder>` chooses the working folder; `autbot mcp` started in the root or the Windows folder works in the
+  engine's own. JPEG screenshots reach MCP clients as images too.
+- `Play Autbot.bat` keeps its window open after a hard crash. Release packages include the cutscenes, voices, examples
+  and the Earth launchers.
+- Importing never overwrites a texture with another of the same name, or a file with itself.
+
+### No more stalls when saving
+- Autosaves and `F5` are written in the background; the game goes on.
+- The list of saves no longer reads every world in full.
+- Changed textures of a model are reloaded with it, and its bounds for placement.
+- Plant tiles that are no longer wanted are dropped instead of built.
+
 ### Sky, clouds, light and water
 - **Sky.** The air scatters light any number of times (Hillaire 2020) with ozone in it, so noon is a real blue, the
   horizon pales, and dusk goes through orange and deep blue instead of flat red and sudden black. The moon lights
