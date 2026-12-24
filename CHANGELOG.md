@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Autbot Studio
+- **Create** tab: towns, cities, buildings with rooms, roads, residents, traffic, people, vehicles, effects, lights and
+  landscapes as short forms. Click in the view to place them; "Another version" tries the next variation in place.
+- **Find anything** (Ctrl+K): commands, things to create, objects, scenes, settings and every engine tool, each tool as a
+  form made from its description.
+- New, Open, Save and Save as, with a warning before unsaved changes are lost and a recovery copy after a crash.
+- New look with the engine's own font and icons; Settings and Missions tabs; panels that can be resized.
+- The inspector edits everything selected at once. Copy and paste, set down on the ground (End), a grid and a brush ring
+  that follow the land. A brush stroke is one undo step.
+- Undoing or redoing a town or city brings back its plan and its felled trees too, not only the buildings.
+- Scenes with tens of thousands of objects no longer slow the panels down on every frame.
+- `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
+  `studio` gained `open_scene` and `save_scene`.
+
 ### Agents, games and releases
 - The agent API has its own web server (`src/http.rs`): connections stay open between calls, `localhost` answers at
   once on Windows (IPv6 too), and a stuck or hostile client cannot block the others or use up memory.

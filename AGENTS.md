@@ -226,6 +226,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   panels?, camera_speed?}` opens or closes the editor and sets what it shows; `select: [ids]` with `frame: true` points
   the person at something. `studio_state` reports whether it is open (and in a window), the selection, gizmo, snapping,
   overlays and the editor camera. While it is open the camera is the editor's; closing it returns the player.
+- `studio {open_scene | save_scene}` opens and saves scene files as the person's File menu does. `studio_ui {click: "Create",
+  text?, key?, picture?, widgets?}` uses the panels without a window, to see or test what a person sees.
 - Console: `studio [on|off|play|state]`. Guide: [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Planets and procedural generation

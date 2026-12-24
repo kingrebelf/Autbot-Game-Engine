@@ -434,7 +434,7 @@ fn setting_row(ui: &mut Ui, i: &SettingInfo, cur: &Value) -> Option<Value> {
                 let mut x = before;
                 let span = (i.max - i.min).abs();
                 let speed = if whole { (span / 500.0).clamp(0.05, 100.0) } else { (span / 500.0).clamp(0.0005, 50.0) };
-                let r = ui.add(egui::DragValue::new(&mut x).range(i.min..=i.max).speed(speed).max_decimals(if whole { 0 } else { 4 }).update_while_editing(false).suffix(if i.unit.is_empty() { String::new() } else { format!(" {}", i.unit) }));
+                let r = ui.add(egui::DragValue::new(&mut x).range(i.min..=i.max).speed(speed).max_decimals(if whole { 0 } else if i.max <= 0.1 { 6 } else { 4 }).update_while_editing(false).suffix(if i.unit.is_empty() { String::new() } else { format!(" {}", i.unit) }));
                 if r.changed() && x != before {
                     new = Some(if whole { json!(x.round() as i64) } else { json!((x * 1e4).round() / 1e4) });
                 }
