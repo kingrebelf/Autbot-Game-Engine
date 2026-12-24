@@ -23,6 +23,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
   `studio` gained `open_scene` and `save_scene`.
 
+### Grass made anew
+- Grass grows in natural clumps that differ in height, shade and lean, with arching blades and, from summer on, stems
+  with seed heads; bunchgrass in dry country. Quieter, more natural greens and straw.
+- Grass now reaches 3.2 times as far as the blades (176 m on the high preset), so hillsides and skylines are grassy.
+- Only the grass in view is drawn.
+- Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
+
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
   are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
