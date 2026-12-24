@@ -791,6 +791,33 @@ const BZ_EYE: u32 = 3u;
 const BZ_NOSE: u32 = 4u;
 const BZ_ANTLER: u32 = 5u;
 const BZ_EAR: u32 = 6u;
+// The ground at q (x, z in the camera's tangent frame) from the map of it (common.wgsl HG_AT): its height, its rise
+// to a metre along x and z, and how far the map can be trusted there (0 beyond its edge).
+fn hg_post(i: vec2u) -> f32 {
+    let k = i.x + i.y * HG_N;
+    let a = archs[HG_AT + 1u + (k >> 4u)];
+    let c = k & 3u;
+    switch ((k >> 2u) & 3u) {
+        case 0u: { return a.lod_d[c]; }
+        case 1u: { return a.bound[c]; }
+        case 2u: { return a.thin[c]; }
+        default: { return a.season[c]; }
+    }
+}
+fn hg_at(q: vec2f) -> vec4f {
+    let h = archs[HG_AT].lod_d;
+    let u = (q - h.xy) / HG_STEP;
+    let n = f32(HG_N - 1u);
+    let e = min(min(u.x, u.y), n - max(u.x, u.y));
+    if (h.z < 0.5 || e <= 0.0) { return vec4f(0.0); }
+    let i = min(vec2u(u), vec2u(HG_N - 2u));
+    let f = u - vec2f(i);
+    let a = hg_post(i);
+    let b = hg_post(i + vec2u(1u, 0u));
+    let c = hg_post(i + vec2u(0u, 1u));
+    let d = hg_post(i + vec2u(1u, 1u));
+    return vec4f(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(b - a, d - c, f.y) / HG_STEP, mix(c - a, d - b, f.x) / HG_STEP, smoothstep(0.0, 8.0, e));
+}
 fn bz_j(kind: u32, i: u32) -> vec4f {
     let e = BZ_RIG + kind * 6u + (i >> 2u);
     switch (i & 3u) {
@@ -1051,7 +1078,7 @@ fn gz_way(a: vec2f, b: vec2f, alt: vec2f) -> vec2f {
     let l = length(e);
     return select(alt, e / max(l, 1e-4), l > 0.02);
 }
-fn gz_moving(ipos: vec3f, packed: u32, sid: u32, scale: f32, d: f32, cam: vec3f, fp: FlightPose, pl: vec4f, sun_h: f32) -> Moving {
+fn gz_moving(ipos: vec3f, packed: u32, sid: u32, scale: f32, d: f32, cam: vec3f, trot: mat3x3f, fp: FlightPose, pl: vec4f, sun_h: f32) -> Moving {
     var o: Moving;
     let kind = (packed >> 15u) & 15u;
     let hunter = kind >= 11u;
@@ -1080,7 +1107,7 @@ fn gz_moving(ipos: vec3f, packed: u32, sid: u32, scale: f32, d: f32, cam: vec3f,
         if (wf == 0u) { o.here *= 1.0 - 0.75 * dry; } else if (wf == 2u) { o.here *= dry; }
     }
     // how the ground lies under it (fauna.rs `sloped`: rise to a metre along the tile's x and z)
-    let slope = (vec2f(f32((bitcast<u32>(ipos.x) >> 1u) & 63u), f32((bitcast<u32>(ipos.z) >> 2u) & 63u)) - 32.0) * 0.02;
+    var slope = (vec2f(f32((bitcast<u32>(ipos.x) >> 1u) & 63u), f32((bitcast<u32>(ipos.z) >> 2u) & 63u)) - 32.0) * 0.02;
     let hb = (packed >> 19u) & 127u;
     // it wanders as it feeds: a new spot a metre or two off every 15 to 30 s, reached in a few unhurried steps
     let P = 15.0 + 15.0 * r2;
@@ -1203,7 +1230,24 @@ fn gz_moving(ipos: vec3f, packed: u32, sid: u32, scale: f32, d: f32, cam: vec3f,
     o.a = fa_head(normalize(mix(fa_dir(o.a), face, fled) + face * 1e-3));
     let flat = off * (1.0 - fled) + fv.xy * fv.z;
     // (over the slope it stands on; that levels off with distance, as hills do)
-    o.off = vec3f(flat.x + hm.x, rise + dot(slope, flat) / (1.0 + length(flat) / 40.0), flat.y + hm.y);
+    var up = rise + dot(slope, flat) / (1.0 + length(flat) / 40.0);
+    // One that has gone further than a few steps from its place treads on the ground as it is there: over humps and
+    // through hollows, its body and feet at the slope of the spot.
+    var steady = 1.0 - fled * 0.5;
+    let gone = length(flat + hm);
+    if (gone > 1.5) {
+        let r0 = trot * (ipos - cam) + G.cam_pos.xyz;
+        let r1 = r0 + trot * vec3f(flat.x + hm.x, 0.0, flat.y + hm.y);
+        let g0 = hg_at(r0.xz);
+        let g1 = hg_at(r1.xz);
+        let w = min(g0.w, g1.w) * smoothstep(1.5, 4.0, gone);
+        // (the map is a little smoother than the ground: near its place it goes by the height it was set down at)
+        up = mix(up, g1.x - r1.y - (g0.x - r0.y) * (1.0 - smoothstep(4.0, 14.0, gone)), w);
+        let g = vec3f(g1.y, 0.0, g1.z) * trot;
+        slope = mix(slope, clamp(g.xz, vec2f(-0.62), vec2f(0.62)), w);
+        steady = mix(steady, 1.0, w);
+    }
+    o.off = vec3f(flat.x + hm.x, up, flat.y + hm.y);
     var look = clamp(wrap_pi(fa_head(-aw) - o.a), -1.3, 1.3) * al * (1.0 - smoothstep(1.0, 3.0, speed));
     look += (1.0 - al) * 0.6 * sin(t * 0.23 + ph * 3.0) * smoothstep(-0.2, 0.4, sin(t * 0.11 + ph * 5.0));
     let k = o.size;
@@ -1218,7 +1262,7 @@ fn gz_moving(ipos: vec3f, packed: u32, sid: u32, scale: f32, d: f32, cam: vec3f,
     // (gazelles stot: about half, for the first seconds of a flight)
     o.d.stot = select(0.0, smoothstep(0.02, 0.10, out) * (1.0 - smoothstep(0.55, 0.75, out)), kind == 1u && r1 > 0.5 && fv.w > 0.0);
     let h2 = fa_dir(o.a);
-    o.d.slope = vec2f(dot(slope, vec2f(h2.y, -h2.x)), dot(slope, h2)) * (1.0 - fled * 0.5);
+    o.d.slope = vec2f(dot(slope, vec2f(h2.y, -h2.x)), dot(slope, h2)) * steady;
     o.d.t = t;
     o.d.ph = ph;
     return o;
@@ -1278,7 +1322,7 @@ fn beast_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     }
     let sun_h = dot(G.sun_true.xyz, trot[1]);
     let fp = gz_flight(ipos, cam_l, trot, kind, sid);
-    let mv = gz_moving(ipos, packed, sid, scale, d, cam_l, fp, pl, sun_h);
+    let mv = gz_moving(ipos, packed, sid, scale, d, cam_l, trot, fp, pl, sun_h);
     let far = arch.lod_d.w;
     let fade = clamp((mv.here * 1.2 - rand_u(sid * 71u + 9u)) * 6.0, 0.0, 1.0) * (1.0 - smoothstep(far * 0.8, far, d)) * (1.0 - mv.gone);
     if (fade <= 0.0) { return o; }

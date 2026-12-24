@@ -11,6 +11,10 @@ These edits store the start and end of the bed (`kind: 3`, `road_end: [x, y, z]`
 segment. Where segments overlap, the closest centreline relative to road width sets the height. The bank
 with the strongest influence sets the blend with the original ground.
 
+A town on hills [grades its land](ARCHITECT.md#grading-the-land) with a lattice of `kind: 4` edits: discs 12 m in radius,
+48 m apart, that blend out over 60 m. Each is a sloping plane, given like a road bed by two points: the disc's centre at
+its height, and `road_end` ten metres up the slope. They come before the plots and the roads in the list.
+
 ## Limits
 
 - Up to **65,536 edits** per scene (`Engine::MAX_TERRAIN_EDITS`). That is a sanity cap, not a budget: a height query

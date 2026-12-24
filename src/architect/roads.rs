@@ -75,6 +75,12 @@ pub struct Road {
 }
 
 impl Road {
+    /// The land under the road was reshaped: measure its cuts and fills again.
+    pub(super) fn reground(&mut self, g: &dyn Ground) {
+        self.ground = self.points.iter().map(|p| g.height(p[0], p[2])).collect();
+        let _ = self.measure(false);
+    }
+
     pub(super) fn drawn_sidewalk(&self) -> f32 {
         if self.sidewalk_m > 0.2 && self.width_m > 2.0 * self.sidewalk_m + 2.5 { self.sidewalk_m } else { 0.0 }
     }
@@ -373,9 +379,25 @@ impl Router<'_> {
         if ctrl.len() < 2 {
             return Err("road needs two distinct points".into());
         }
-        let rmin = cls.min_radius_m();
-        let (pts, bends) = fillet(&ctrl, rmin, &al, cls.design_speed_kmh);
-        let pts = geom::resample(&pts, SAMPLE_M);
+        let (pts, bends) = fillet(&ctrl, cls.min_radius_m(), &al, cls.design_speed_kmh);
+        self.finish(id, class, cls, al, &pts, bends, role)
+    }
+
+    /// A road along a line already as smooth as it should be, kept exactly (its junctions lie on it).
+    pub fn build_line(&self, id: usize, class: &str, line: &[Vec2], role: &str) -> Result<Road, String> {
+        let cls = self.class(class);
+        let al = self.align(&cls);
+        let mut pts = line.to_vec();
+        pts.dedup_by(|a, b| a.distance_squared(*b) < 1e-6);
+        if pts.len() < 2 {
+            return Err("road needs two distinct points".into());
+        }
+        self.finish(id, class, cls, al, &pts, vec![], role)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish(&self, id: usize, class: &str, cls: RoadClass, al: Alignment, pts: &[Vec2], bends: Vec<Bend>, role: &str) -> Result<Road, String> {
+        let pts = geom::resample(pts, SAMPLE_M);
         let (ground, water): (Vec<f32>, Vec<f32>) = pts.iter().map(|p| self.g.height_water(p.x, p.y)).unzip();
         let y = grading::profile(&pts, &ground, &water, &cls, al.bridges);
         let points = pts.iter().zip(&y).map(|(p, y)| [p.x, *y, p.y]).collect();

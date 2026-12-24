@@ -328,9 +328,9 @@
      "wealth_mix": {
       "poor": 0.03,
       "working": 0.2,
-      "middle": 0.5,
-      "affluent": 0.22,
-      "elite": 0.05
+      "middle": 0.58,
+      "affluent": 0.17,
+      "elite": 0.02
      },
      "housing": {
       "working": {

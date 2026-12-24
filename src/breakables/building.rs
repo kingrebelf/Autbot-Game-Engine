@@ -103,11 +103,23 @@ struct Build {
     m: Mesh,
     /// area of its outer faces
     area: f32,
-    /// box round the wall itself, without sills, canopies and returns
-    wall: Option<(Vec3, Vec3)>,
+    /// the faces of the wall itself, without sills, canopies and returns: how far in they lie, area, box
+    faces: Vec<(f32, f32, Vec3, Vec3)>,
 }
 
 impl Build {
+    /// The box round the wall: the faces in the plane that holds most of it. (Bay windows, porches and pilasters
+    /// stand before it and reveals behind; a box round all of them would be a block.)
+    fn wall(&self, side: u8) -> Option<(Vec3, Vec3)> {
+        let near = |d: f32| self.faces.iter().filter(move |f| (f.0 - d).abs() < 0.12);
+        let (main, _) = self.faces.iter().map(|f| (f, near(f.0).map(|g| g.1).sum::<f32>())).max_by(|a, b| a.1.total_cmp(&b.1).then(a.0.1.total_cmp(&b.0.1)))?;
+        let (mut lo, mut hi) = near(main.0).map(|f| (f.2, f.3)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))?;
+        // as thick as a wall, whatever stands a little proud of it
+        let axis = if side < 2 { 0 } else { 2 };
+        (lo[axis], hi[axis]) = (main.2[axis], main.3[axis]);
+        Some((lo, hi))
+    }
+
     fn poly(&mut self, src: &Mesh, poly: &[V]) {
         let base = self.m.vertices.len() as u32;
         for v in poly {
@@ -229,11 +241,12 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
                             e.0 = e.0.min(v.p);
                             e.1 = e.1.max(v.p);
                         }
+                        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
                         for v in &poly {
                             let (p, q) = (v.p, v.p - n * t);
-                            let w = b.wall.get_or_insert((p, p));
-                            *w = (w.0.min(p).min(q), w.1.max(p).max(q));
+                            (lo, hi) = (lo.min(p).min(q), hi.max(p).max(q));
                         }
+                        b.faces.push((d[side], area, lo, hi));
                         // the inner face, and the thickness where the part was cut from its neighbours
                         let back: Vec<Vec3> = poly.iter().map(|v| v.p - n * t).collect();
                         let base = b.m.vertices.len() as u32;
@@ -317,8 +330,9 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
             b.m.vertices.extend(me.m.vertices);
             b.m.indices.extend(me.m.indices.iter().map(|i| i + base));
             b.area += me.area;
-            if let (Some(w), Some(v)) = (&mut b.wall, me.wall) {
-                *w = (w.0.min(v.0), w.1.max(v.1));
+            // (a scrap round the corner is no part of this wall's plane)
+            if q.4 == k.4 {
+                b.faces.extend(me.faces);
             }
         }
     }
@@ -352,10 +366,19 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
                 PartKind::Foundation => 1.0,
                 _ => 0.2,
             };
-            let slab = b.wall.filter(|_| k.0 == WALL).and_then(|(l, h)| {
-                let (c, h) = ((l + h) * 0.5 - centre, (h - l) * 0.5);
+            let slab = if k.0 == WALL {
+                let (l, h) = b.wall(k.4).unwrap_or((lo, hi));
+                let (c, mut h) = ((l + h) * 0.5 - centre, ((h - l) * 0.5).max(Vec3::splat(0.01)));
+                // A porch, or a wall that is mostly door and window, holds far less than its box: what it breaks into
+                // is a thinner slab, of its weight.
+                let holds = b.area.max(0.3) * t / (h.element_product() * 8.0);
+                if holds < 0.4 {
+                    h[if k.4 < 2 { 0 } else { 2 }] *= holds * 2.5;
+                }
                 (h.element_product() * 8.0 < size.element_product() * 0.7).then_some([c.x, c.y, c.z, h.x, h.y, h.z].map(|x| (x * 1000.0).round() / 1000.0))
-            });
+            } else {
+                None
+            };
             Cut { slab, thick: deep, kind, mesh: b.m, centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
         })
         .collect()

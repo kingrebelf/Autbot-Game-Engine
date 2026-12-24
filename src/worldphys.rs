@@ -262,11 +262,15 @@ pub fn report_hits(e: &mut Engine, mut hits: Vec<(u32, f64, DVec3, DVec3)>, caus
 
 /// The things near the player that he walks into, stands on and climbs, where they are now (body frame).
 pub fn things_near(e: &Engine) -> Vec<crate::player::Thing> {
+    things_within(e, 3.0 + e.player.vel.length().min(100.0) * 0.1)
+}
+
+/// The shapes of entities, lying trees and cars (but the one the player drives) within `r` metres of the player.
+pub fn things_within(e: &Engine, r: f64) -> Vec<crate::player::Thing> {
     use crate::player::Thing;
     let b = e.frame_body;
     let site = &e.sites[b];
     let me = site.to_local(e.player.pos);
-    let r = 3.0 + e.player.vel.length().min(100.0) * 0.1;
     let (lo, hi) = (me - DVec3::new(r, r, r), me + DVec3::new(r, r + 2.0, r));
     let mut out = vec![];
     // the site's axes hardly turn within a few metres: one frame does for all of them

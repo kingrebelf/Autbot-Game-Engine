@@ -4,6 +4,38 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Towns, cities and interiors that follow how real ones are built
+- Streets are laid out anew: surveyed grids with blocks turned to the slope, market towns grown along their old
+  roads, radial towns with rings, villages along one street, suburbs of collectors and closes with turning circles.
+  Every street meets the next at a junction, and a place is as large as its people need.
+- Towns on hills grade their land first and once more when the streets are laid (`src/architect/grade.rs`): planned on
+  the slopes of Terra, a town of 1,000 homes used to find room for a handful. It now builds in full, in about five
+  seconds, with its houses level with their streets.
+- Main roads run on into the country, and meet it at one height. Lighthouses, marinas and watermills need water.
+- After dark windows light up and street lamps glow, light the road and go out by day (`dusk` on any light). Moonlight
+  counted as daylight before, so towns stayed dark. The night drains colour only from what is dark.
+- From afar a town keeps its streets and its skyline, with roofs, however short the streaming distance; a town built out
+  of the player's sight gets its interiors. Front steps and porches can be walked up. Lawns reach the pavement.
+- Houses stand level with their street on hillsides: the plot is cut or filled instead of the house standing on a tall
+  plinth behind a long stair. Houses are wider than they are deep where real ones are.
+- Yards, drives, garden walls, hedges and fences by region and wealth; parks, greens and market squares laid out as
+  they are used; car parks with their aisles.
+- Cities are compact. Districts stand against each other, sized by what they really cover, and share a looped network
+  of main roads that joins their own main streets and goes round the houses.
+- The player walks into buildings, through doorways and up stairs. Walls, floors, ramps and furniture collide with
+  their real shape (`src/solids.rs`); before, every object was a round column as wide as its longest side, so a wall
+  blocked the whole street and the inside of a house could not be entered. Anything up to 0.42 m high is stepped onto.
+- Nearly every building of a town has rooms. The planner cuts the programme to the footprint the plot allows (fewer
+  bedrooms, no study, rooms side by side in a cottage or one behind the other in a narrow house, one room to live in for
+  the poor) where it used to give up: buildings that were empty inside went from 137 of 289 to 5 of 283 in a modern town,
+  and from 222 of 311 to 2 in a medieval one. The few left stay shut. The way in is always behind the front door.
+- A building's front stays drawn until the player is in the doorway (it vanished 6 m away).
+- Roads in the Americas have yellow centre lines. `road_network_build` takes that, and the side of the road traffic
+  keeps to, from the settlement's region.
+- Traffic: a car that left a parking space could shoot off at hundreds of metres a second (its time parked counted as one
+  step). Drivers leave the car behind room before changing lane, watch for cars turning into that lane, and fall in
+  behind when they run out of road while passing.
+
 ### Nights lit by the real moon
 - Moonlight comes from where the moon stands in the sky and follows its phase and eclipses. It used to be a full moon
   opposite the sun every night. Nights with no moon have a darker sky and more stars; other worlds in the sky give light too.
@@ -22,6 +54,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Scenes with tens of thousands of objects no longer slow the panels down on every frame.
 - `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
   `studio` gained `open_scene` and `save_scene`.
+
+### Grass made anew
+- Grass grows in natural clumps that differ in height, shade and lean, with arching blades and, from summer on, stems
+  with seed heads; bunchgrass in dry country. Quieter, more natural greens and straw.
+- Grass now reaches 3.2 times as far as the blades (176 m on the high preset), so hillsides and skylines are grassy.
+- Only the grass in view is drawn.
+- Running herds tread on the ground they cross; they used to float over hollows and sink into slopes.
 
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness

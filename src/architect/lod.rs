@@ -8,7 +8,7 @@
 //! - within `near_m` of a front door: **near**. The building's furnished interior (floorplan.rs: rooms, doors,
 //!   stairs, furniture, lights) is spawned inside the shell, nearest first, at most `max_interiors` at once, and
 //!   taken away again when the player walks off.
-//! - within `enter_m` of the door or inside the footprint: **inside**. The shell is hidden (and stops colliding)
+//! - within `enter_m` of the door or inside the footprint: **inside**. The shell stops colliding (and is hidden from the doorway on)
 //!   so the player walks into the furnished rooms.
 //!
 //! Proxies and interiors are runtime only (tag `lod_transient`): scenes are saved without them.
@@ -55,6 +55,9 @@ pub enum Tier {
     Cluster,
 }
 
+/// This close to its door the shell stops being drawn, so the way in is open to see.
+const DOORWAY_M: f32 = 1.3;
+
 /// The representation for a building at `dist` metres (from its door for the near tiers).
 pub fn tier_for(dist: f32, s: &LodSettings) -> Tier {
     if dist <= s.enter_m {
@@ -94,7 +97,10 @@ struct Block {
 struct Interior {
     ids: Vec<u32>,
     shell: Option<u32>,
+    /// the shell lets the player through (its door is near)
     shell_open: bool,
+    /// the shell is not drawn (the player is in the doorway or inside)
+    shell_hidden: bool,
     /// the shell's collider as built
     shell_collider: bool,
 }
@@ -105,6 +111,8 @@ struct State {
     generation: u64,
     indexed: bool,
     blocks: Vec<Block>,
+    /// World cells loaded when last looked: what a cell brings back is not hidden yet.
+    cells_seen: u64,
     /// (plan, site id) -> the building's entity
     shells: HashMap<(String, usize), u32>,
     interiors: BTreeMap<(String, usize), Interior>,
@@ -136,6 +144,11 @@ pub fn tick(e: &mut Engine, dt: f32) {
     if run {
         update(e);
     }
+}
+
+/// Bring the tiers up to date now (screenshots, after the camera was placed).
+pub fn refresh(e: &mut Engine) {
+    update(e);
 }
 
 /// Remove entities by id (and free kit meshes nobody uses).
@@ -234,14 +247,22 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
         }
     }
     st.shells.clear();
-    let mut blocks: BTreeMap<(String, i32, i32), (Vec<u32>, Vec<(Vec3, Vec3, f32, [f32; 3])>)> = BTreeMap::new();
+    let mut blocks: BTreeMap<(String, i32, i32), (Vec<u32>, Vec<ProxyBox>)> = BTreeMap::new();
     {
         let mut c = e.scripts.ctx.borrow_mut();
         let by_id: HashMap<u32, usize> = c.entities.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
+        // what world streaming has put away counts too: a town is often built, or left, out of the player's sight
+        let away: Vec<u32> = plans.iter().flat_map(|(_, ids)| ids).filter(|id| !by_id.contains_key(id)).copied().collect();
+        let mut stored: HashMap<u32, crate::scene::Entity> = e.world.store.get_many(&away).into_iter().map(|x| (x.id, x)).collect();
         for (plan, ids) in &plans {
             for id in ids {
-                let Some(&i) = by_id.get(id) else { continue };
-                let x = &mut c.entities[i];
+                let x = match by_id.get(id) {
+                    Some(&i) => &mut c.entities[i],
+                    None => {
+                        let Some(x) = stored.get_mut(id) else { continue };
+                        x
+                    }
+                };
                 // (after another scene is loaded a plan's ids may belong to something else)
                 if !x.tags.iter().any(|t| t == "architect") {
                     continue;
@@ -261,7 +282,7 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
                 if let Some(sid) = site {
                     if x.tags.iter().any(|t| t == "building" || t == "landmark") {
                         st.shells.entry((plan.clone(), sid as usize)).or_insert(x.id);
-                        entry.1.push((p, Vec3::from(x.scale), x.rotation[0], x.color));
+                        entry.1.push(ProxyBox::of(x));
                     }
                 }
             }
@@ -274,7 +295,7 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
         let centre = Vec2::new((i as f32 + 0.5) * s.block_m, (j as f32 + 0.5) * s.block_m);
         let mut proxy = None;
         if !boxes.is_empty() {
-            let y0 = boxes.iter().map(|b| b.0.y - b.1.y * 0.5).fold(f32::MAX, f32::min);
+            let y0 = boxes.iter().map(|b| b.centre.y - b.size.y * 0.5).fold(f32::MAX, f32::min);
             let origin = Vec3::new(centre.x, y0, centre.y);
             let mesh = proxy_mesh(origin, &boxes);
             let name = format!("arch:lod:{}:{i}:{j}", plan.replace(':', "_"));
@@ -339,32 +360,88 @@ pub fn building_closed(e: &mut Engine, id: u32, parts: &[u32]) {
 fn redraw_proxy(e: &mut Engine, b: &Block) {
     let Some(px) = b.proxy else { return };
     let ids: HashSet<u32> = b.ids.iter().copied().collect();
-    let (boxes, at) = {
+    let stands = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "building" || t == "landmark");
+    let (mut boxes, at, away) = {
         let c = e.scripts.ctx.borrow();
-        let boxes: Vec<(Vec3, Vec3, f32, [f32; 3])> = c.entities.iter().filter(|x| ids.contains(&x.id) && x.tags.iter().any(|t| t == "building" || t == "landmark")).map(|x| (Vec3::from(x.position), Vec3::from(x.scale), x.rotation[0], x.color)).collect();
-        (boxes, c.entities.iter().find(|x| x.id == px).map(|x| (Vec3::from(x.position), x.mesh.clone())))
+        let here: Vec<&crate::scene::Entity> = c.entities.iter().filter(|x| ids.contains(&x.id)).collect();
+        let live: HashSet<u32> = here.iter().map(|x| x.id).collect();
+        let boxes: Vec<ProxyBox> = here.into_iter().filter(|x| stands(x)).map(ProxyBox::of).collect();
+        (boxes, c.entities.iter().find(|x| x.id == px).map(|x| (Vec3::from(x.position), x.mesh.clone())), ids.difference(&live).copied().collect::<Vec<u32>>())
     };
+    // (what world streaming has put away still stands)
+    boxes.extend(e.world.store.get_many(&away).iter().filter(|x| stands(x)).map(ProxyBox::of));
     let Some((origin, old)) = at else { return };
     // (a new name: the old mesh is freed with the others nobody uses)
     static VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("{}:v{n}", old.split(":v").next().unwrap_or(&old));
-    // (the last building of the block gone: a speck in place of an empty mesh)
-    let mesh = if boxes.is_empty() { proxy_mesh(origin, &[(origin, Vec3::splat(0.01), 0.0, [0.5; 3])]) } else { proxy_mesh(origin, &boxes) };
+    if boxes.is_empty() {
+        // the last building of the block gone: a speck in place of an empty mesh
+        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0 });
+    }
+    let mesh = proxy_mesh(origin, &boxes);
     e.add_generated_meshes(&[(name.clone(), mesh)]);
     if let Some(x) = e.scripts.ctx.borrow_mut().entities.iter_mut().find(|x| x.id == px) {
         x.mesh = name;
     }
 }
 
-/// One box per building, in its colour, relative to `origin`.
-pub fn proxy_mesh(origin: Vec3, boxes: &[(Vec3, Vec3, f32, [f32; 3])]) -> crate::treegen::Mesh {
+/// A building as seen from far away.
+pub struct ProxyBox {
+    pub centre: Vec3,
+    pub size: Vec3,
+    pub yaw_deg: f32,
+    pub wall: [f32; 3],
+    /// colour of the roof (sRGB, as the rules give it) and the height of a pitched one, 0 for a flat roof
+    pub roof: [f32; 3],
+    pub pitch_m: f32,
+}
+
+impl ProxyBox {
+    fn of(x: &crate::scene::Entity) -> ProxyBox {
+        let k = &x.data["kit"]["b"];
+        let roof = k["roof_color"].as_array().and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32]));
+        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none");
+        ProxyBox {
+            centre: Vec3::from(x.position),
+            size: Vec3::from(x.scale),
+            yaw_deg: x.rotation[0],
+            wall: x.color,
+            roof: if pitched { roof.unwrap_or([0.35, 0.33, 0.32]) } else { [0.42, 0.41, 0.4] },
+            pitch_m: if pitched { k["roof_h"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 },
+        }
+    }
+}
+
+/// One simple body with its roof per building, in its colours, relative to `origin`.
+pub fn proxy_mesh(origin: Vec3, boxes: &[ProxyBox]) -> crate::treegen::Mesh {
     let mut kb = super::kit::Kb::default();
-    for (p, size, yaw, col) in boxes {
-        let q = glam::Quat::from_rotation_y(yaw.to_radians());
+    for b in boxes {
+        let q = glam::Quat::from_rotation_y(b.yaw_deg.to_radians());
         let ax = [q * Vec3::X, Vec3::Y, q * Vec3::Z];
-        let m = super::kit::Mat { id: super::kit::M_CONCRETE, col: Vec3::from(*col), tint: false, layer: 0 };
-        kb.obox(*p - origin, ax, *size * 0.5, &m);
+        // windows, shade and weather darken a wall seen from far off
+        let wall = super::kit::Mat { id: super::kit::M_CONCRETE, col: Vec3::from(b.wall) * 0.55, tint: false, layer: 0 };
+        let roof = super::kit::Mat::new(super::kit::M_CONCRETE, b.roof.map(|c| c * 0.85));
+        let pitch = b.pitch_m.clamp(0.0, b.size.y * 0.6);
+        let half = b.size * 0.5;
+        let c = b.centre - origin;
+        let eaves = half.y - pitch;
+        let lid = if pitch > 0.0 { 0.0 } else { 0.25 };
+        kb.obox(c + Vec3::Y * ((eaves - half.y - lid) * 0.5), ax, Vec3::new(half.x, (eaves + half.y - lid) * 0.5, half.z), &wall);
+        if pitch > 0.0 {
+            // the ridge runs along the longer side
+            let (l, w) = if half.x >= half.z { (ax[0] * half.x, ax[2] * half.z) } else { (ax[2] * half.z, ax[0] * half.x) };
+            let e = c + Vec3::Y * eaves;
+            let top = e + Vec3::Y * pitch;
+            for s in [1.0f32, -1.0] {
+                let n = (w * s / w.length() * pitch + Vec3::Y * w.length()).normalize();
+                kb.quad_uv([e - l + w * s, e + l + w * s, top + l, top - l], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], n, &roof, [1.0; 4]);
+                let g = l * s;
+                kb.quad_uv([e + g - w, e + g + w, top + g, top + g], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], g.normalize(), &wall, [1.0; 4]);
+            }
+        } else {
+            kb.obox(c + Vec3::Y * (half.y - lid * 0.5), ax, Vec3::new(half.x, lid * 0.5, half.z), &roof);
+        }
     }
     kb.m
 }
@@ -387,7 +464,13 @@ fn update(e: &mut Engine) {
     }
     let p = e.player_local();
     let me = Vec2::new(p.x as f32, p.z as f32);
-    // blocks: cluster or not
+    // blocks: cluster or not. Buildings are put away by world streaming some way out, so their stand-ins take over
+    // before that, or the town would end at the streaming radius
+    let mut s = s;
+    if e.settings.world_streaming {
+        s.cluster_m = s.cluster_m.min((e.world.effective_radius as f32 * 0.85).max(s.near_m + 100.0));
+    }
+    let arrived = std::mem::replace(&mut st.cells_seen, e.world.stats.cells_loaded) != e.world.stats.cells_loaded;
     let mut hide: HashMap<u32, bool> = HashMap::new();
     let mut tiers: BTreeMap<String, u32> = BTreeMap::new();
     for b in st.blocks.iter_mut() {
@@ -398,7 +481,7 @@ fn update(e: &mut Engine) {
         *tiers.entry(format!("{t:?}").to_lowercase()).or_default() += 1;
         // a block without a proxy (props only) is never clustered: its props are small enough to keep
         let want = t == Tier::Cluster && b.proxy.is_some();
-        if want != b.clustered {
+        if want != b.clustered || (want && arrived) {
             b.clustered = want;
             for id in &b.ids {
                 hide.insert(*id, want);
@@ -426,7 +509,9 @@ fn update(e: &mut Engine) {
     let loaded: Vec<(String, usize)> = st.interiors.keys().cloned().collect();
     for k in loaded {
         let d = dist.get(&k).copied().unwrap_or(f32::MAX);
-        let keep = want.contains(&k) || (d <= s.near_m * 1.2 && st.interiors.len() <= s.max_interiors);
+        // (one that is clearly nearer needs the place: the player may be at its door)
+        let nearer = want.iter().any(|w| !st.interiors.contains_key(w) && dist.get(w).is_some_and(|x| x + 8.0 < d));
+        let keep = want.contains(&k) || (d <= s.near_m * 1.2 && st.interiors.len() <= s.max_interiors && !nearer);
         if !keep {
             let it = st.interiors.remove(&k).unwrap();
             gone.extend(it.ids);
@@ -450,7 +535,7 @@ fn update(e: &mut Engine) {
         let ids = agent::spawn_interior(e, &k.0, site).unwrap_or_default();
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
-        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_collider: col });
+        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_hidden: false, shell_collider: col });
     }
     // shells open when the player is at the door or inside
     let mut open_now = 0;
@@ -458,11 +543,17 @@ fn update(e: &mut Engine) {
     let mut collider_on: Vec<u32> = vec![];
     for (k, it) in st.interiors.iter_mut() {
         let Some(site) = sites.get(k) else { continue };
-        let inside = site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside;
+        // (a building whose rooms could not be planned stays shut)
+        let inside = !it.ids.is_empty() && (site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside);
+        // (the modelled front stays drawn until the doorway: it is what the player is looking at)
+        let hidden = inside && (site.obb.grow(0.6).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M);
         if let Some(sh) = it.shell {
+            if hidden != it.shell_hidden {
+                it.shell_hidden = hidden;
+                hide.insert(sh, hidden);
+            }
             if inside != it.shell_open {
                 it.shell_open = inside;
-                hide.insert(sh, inside);
                 if it.shell_collider {
                     if inside { collider_off.push(sh) } else { collider_on.push(sh) }
                 }

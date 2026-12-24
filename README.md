@@ -264,8 +264,9 @@ Two things set it apart:
 | Universe | Star, planets and moons on Kepler orbits, in 64-bit coordinates. The player lives in the frame of the body whose gravity dominates; everything sent to the GPU is relative to the camera, so there is no jitter at any distance. |
 | Terrain | Each body is a cube-sphere with a CDLOD quadtree per face. Heights come from a layered noise recipe evaluated in the vertex shader and, identically, on the CPU for physics and queries. |
 | Vegetation | Some sixty kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| Grass | Blades in natural clumps that differ in height, shade and lean, with stems and seed heads from summer on, bunchgrass in dry country and wind waves. A far sward carries it to hillsides and skylines at 3.2 times the blade distance; only what is in view is drawn. |
 | Forests | Laid out by ecological rules: trees compete for room by crown size and shade tolerance, stands have thickets, old growth and gaps with pioneers in them, slopes facing the pole carry other trees than slopes facing the equator, willows line rivers, seedlings grow near their parents ([docs/VEGETATION.md](docs/VEGETATION.md)). |
-| Cities and people | The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
+| Cities and people | Towns are laid out as real ones grew (survey grids, market towns, villages along a street, suburbs of closes), on land graded for their streets, with houses level with the road and rooms to walk into. The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
 | Wildlife | Insects, fish, birds, waterfowl, and thirteen kinds of large animals sculpted in code from their real skeletons (deer, elk, caribou, gazelles, zebras, wildebeest, wild asses, bison, musk-oxen, mountain goats, wolves, lionesses): fur in strands close by, walk, trot and gallop with the footfalls of each kind and feet that stay where they are set, posed in the vertex shader with nothing simulated on the CPU. Herds feed at dawn and dusk and lie up at midday; wolves and big cats hunt them; startled animals freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
@@ -287,6 +288,8 @@ Two things set it apart:
 
 ![Elk, deer, gazelles, wildebeest, bison, caribou, mountain goats and a zebra, all sculpted in code](docs/images/wildlife_kinds.jpg)
 
+![Grass in clumps with seed heads: a prairie hollow, a hill with gazelles, a meadow and dry savanna](docs/images/grass.jpg)
+
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
 
@@ -307,6 +310,8 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![Third person in the forest](docs/images/third_person_forest.jpg) | ![Aiming over the shoulder](docs/images/third_person_aim.jpg) |
 | ![A village built through the agent API](docs/images/village.jpg) | ![A planet defined by an agent, with its moon](docs/images/custom_planet.jpg) |
 | ![The visual mission editor showing a branching mission](docs/images/mission_editor.jpg) | ![The gameplay HUD: dialogue choices, money and a wanted level](docs/images/gameplay_dialogue.jpg) |
+| ![A side street of a planned North American town: lawns to the pavement, picket fences, smooth asphalt with a yellow centre line](docs/images/towns/street.jpg) | ![The same street after dark: lit rooms and street lamps](docs/images/towns/night.jpg) |
+| ![The town from the air: a full street grid on land graded for it among wooded hills](docs/images/towns/air.jpg) | ![The kitchen of one of its houses, walked into from the street](docs/images/towns/kitchen.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents leaving an office tower downtown for breakfast (stand-in figures until a character model is set)](docs/images/residents_street.jpg) |
 | ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | ![The mannequin sitting on a bench through an interaction point: hips on the seat, shins down, hands on the knees](docs/images/interaction_sit.jpg) |
 | ![The player's body knocked down as a full rag doll, lying face down](docs/images/ragdoll_player.jpg) | |

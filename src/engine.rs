@@ -74,7 +74,7 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
-    /// Other end [x,y,z] of a graded road segment (kind 3).
+    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub road_end: Option<[f32; 3]>,
     pub x: f32,
@@ -1184,6 +1184,31 @@ impl Engine {
                 break;
             }
         }
+        // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
+        self.guarded("building tiers", crate::architect::lod::refresh);
+        self.make_town_meshes();
+    }
+
+    /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
+    /// makes them as they come into view, a frame late).
+    fn make_town_meshes(&mut self) {
+        let missing: Vec<(String, Value)> = {
+            let ctx = self.scripts.ctx.borrow();
+            let mut seen = std::collections::HashSet::new();
+            ctx.entities
+                .iter()
+                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
+                .map(|e| (e.mesh.clone(), e.data.clone()))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let made: Vec<(String, crate::treegen::Mesh)> = {
+            use rayon::prelude::*;
+            missing.into_par_iter().filter_map(|(name, data)| crate::architect::kit::from_data(&data).map(|m| (name, m))).collect()
+        };
+        self.renderer.add_entity_meshes(&made);
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
@@ -1715,7 +1740,7 @@ impl Engine {
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
                 let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
                 let (ex, eu, ez) = sites[bi].axes_at(wp);
-                let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
+                let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
@@ -1750,7 +1775,7 @@ impl Engine {
                 let bi = self.body_or_home(&e.body);
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
                 let wp = self.entity_body_pos(e, bi);
-                if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
+                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark)) {
                     let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();

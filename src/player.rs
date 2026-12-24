@@ -1400,6 +1400,60 @@ mod tests {
         }
     }
 
+    /// Doorways are as wide as they look, stairs and ramps lead to the next floor, and a ceiling is no wall.
+    #[test]
+    fn houses_are_walked_through_by_door_stairs_and_ramp() {
+        let body = terra();
+        let (dir, ex) = level_place(body);
+        let ez = dir.cross(ex);
+        let g = body.height_dir(dir, Stamps::none()) as f64 + R;
+        // boxes at (along the walk, up, across), turned about `up` by `yaw` and leaning along the walk by `lean`
+        let bx = |id: u32, at: [f64; 3], size: [f32; 3], yaw: f64, lean: f64| {
+            let c = dir * (g + at[1]) + ex * at[0] + ez * at[2];
+            let axes = glam::DMat3::from_cols(ex, dir, ex.cross(dir)) * glam::DMat3::from_rotation_y(yaw) * glam::DMat3::from_rotation_z(lean);
+            let e = crate::scene::Entity { mesh: "cube".into(), scale: size, ..Default::default() };
+            Thing { id, solid: Solid::from_entity(&e, c, axes)[0].clone(), vel: DVec3::ZERO, spin: DVec3::ZERO, com: c, firm: 1.0 }
+        };
+        for motor in [false, true] {
+            let walk = |things: &[Thing], side: f64, seconds: f64| {
+                let e = Env { things, ..env() };
+                let start = (dir * g - ex * 3.0 + ez * side).normalize();
+                let mut p = player_at(start, 0.0);
+                p.pos = start * (body.height_dir(start, Stamps::none()) as f64 + R + 0.02);
+                if motor {
+                    p = with_motor(p);
+                }
+                p.heading = ex;
+                p.reorient();
+                for _ in 0..(seconds / DT as f64) as usize {
+                    p.update(DT, Input { forward: 1.0, ..Default::default() }, &e);
+                    if p.pos.dot(ex) > 6.5 {
+                        break;
+                    }
+                }
+                (p.pos.dot(ex), p.pos.length() - g)
+            };
+            // two runs of wall with a 0.9 m doorway between them and a lintel over it
+            let wall = [bx(1, [0.0, 1.3, -3.45], [0.2, 2.6, 6.0], 0.0, 0.0), bx(2, [0.0, 1.3, 3.45], [0.2, 2.6, 6.0], 0.0, 0.0), bx(3, [0.0, 2.35, 0.0], [0.2, 0.5, 0.9], 0.0, 0.0)];
+            let (x, _) = walk(&wall, 2.0, 4.0);
+            assert!((-0.6..-0.3).contains(&x), "motor {motor}: stopped at the face of the wall: {x}");
+            for side in [0.0, 0.15] {
+                let (x, _) = walk(&wall, side, 5.0);
+                assert!(x > 2.0, "motor {motor}: through the doorway {side} m off its middle: {x}");
+            }
+            // 14 treads up to a floor slab at 2.6 m, and the same rise as a ramp
+            let slab = bx(50, [7.7, 2.55, 0.0], [8.0, 0.1, 6.0], 0.0, 0.0);
+            let mut stairs: Vec<Thing> = (0..14).map(|i| bx(10 + i, [0.28 * i as f64, 0.186 * (i as f64 + 0.5), 0.0], [0.3, 0.186, 1.4], 0.0, 0.0)).collect();
+            stairs.push(slab.clone());
+            let (x, y) = walk(&stairs, 0.0, 12.0);
+            assert!((y - 2.6).abs() < 0.08 && x > 5.0, "motor {motor}: up the stairs: {x} {y}");
+            let (rise, run) = (2.6f64, 4.2f64);
+            let ramp = [bx(60, [run * 0.5 - 0.3, rise * 0.5 - 0.05, 0.0], [rise.hypot(run) as f32, 0.06, 1.4], 0.0, (rise / run).atan()), slab.clone()];
+            let (x, y) = walk(&ramp, 0.0, 12.0);
+            assert!((y - 2.6).abs() < 0.08 && x > 5.0, "motor {motor}: up the ramp: {x} {y}");
+        }
+    }
+
     /// What one stands on carries one along, and jumping off keeps its speed.
     #[test]
     fn a_moving_deck_carries_whoever_stands_on_it() {

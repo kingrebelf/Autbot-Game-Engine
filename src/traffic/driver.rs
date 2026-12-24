@@ -377,6 +377,16 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         let al = idm::accel(&p, v, v0.max(0.1), gap, v - lv);
         note(al, if sim.cars[li].v < 0.3 { "queueing" } else { "following" }, &mut a, &mut d);
     }
+    // done passing, or out of road for it, with a car still alongside: fall back and pull in behind that car
+    if c.overtake.is_none() && c.yield_to.is_none() && c.lat_target == 0.0 && c.lat.abs() > 0.6 {
+        let beside = |o: &&Occ| {
+            let oc = &sim.cars[o.idx];
+            o.idx != i && !o.reverse && o.lat.abs() < c.lat.abs() && (o.s - c.s).abs() < (c.len + oc.len) * 0.5 + 0.6
+        };
+        if let Some(o) = sim.occ.get(&c.seg).and_then(|l| l.iter().find(beside)) {
+            note(((sim.cars[o.idx].v - 2.5).max(0.0) - v).clamp(-4.0, 0.0), "falling in behind the car alongside", &mut a, &mut d);
+        }
+    }
     // still partly in the lane it is leaving (a lane change), or out in the opposing lane (overtaking)
     if let (Seg::Lane(l), true) = (c.seg, c.lat.abs() > 0.6) {
         if let Some((gap, lv, li)) = side_leader(sim, net, i, l) {

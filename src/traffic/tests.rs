@@ -541,6 +541,12 @@ fn town_ten_minutes_no_deadlock() {
             }
         }
         sim.step(&mut net, 0.1);
+        // TRAFFIC_WATCH=12,34 follows those cars
+        if let Ok(w) = std::env::var("TRAFFIC_WATCH") {
+            for c in sim.cars.iter().filter(|c| w.split(',').any(|x| x == c.id.to_string())) {
+                println!("  watch {step} car {} {:?} s {:.2} lat {:.2} to {:.2} v {:.2} {} leader {:?} gap {:.2} coarse {} {}", c.id, c.seg, c.s, c.lat, c.lat_target, c.v, c.why, c.leader, c.gap, c.coarse, c.trace);
+            }
+        }
         if std::env::var_os("TRAFFIC_DEBUG").is_some() && overlaps_n == 0 && !overlaps(&sim).is_empty() {
             for (a, b, _) in overlaps(&sim) {
                 for id in [a, b] {
