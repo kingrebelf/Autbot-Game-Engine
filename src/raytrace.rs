@@ -341,11 +341,12 @@ pub fn refl_film(film: f32, hold: f32, face_up: f32, snowy: f32) -> f32 {
 /// by the entity's colour) as 6 bits a channel of the square root, and its glow (EntGpu params x) as 4 bits of
 /// 2 x its square root.
 pub fn ent_custom(mean: [f32; 4], color: [f32; 4]) -> u32 {
+    // (x + 0.5 cut off, not `round`: that is a library call each, and a city asks for 10,000 of these a frame)
     let ch = |j: usize| {
         let c = mean[j] * (1.0 + (color[j] - 1.0) * mean[3]);
-        (c.clamp(0.0, 1.0).sqrt() * 63.0).round() as u32
+        (c.clamp(0.0, 1.0).sqrt() * 63.0 + 0.5) as u32
     };
-    let glow = ((color[3].max(0.0).sqrt() * 2.0).round() as u32).min(15);
+    let glow = ((color[3].max(0.0).sqrt() * 2.0 + 0.5) as u32).min(15);
     ch(0) | ch(1) << 6 | ch(2) << 12 | glow << 18
 }
 
@@ -481,6 +482,7 @@ impl MainList {
             self.built.clear();
         }
         let mut build = blas_built || !self.valid || self.built.len() != new.len();
+        self.built.reserve(new.len().saturating_sub(self.built.len()));
         for (i, m) in new.iter().enumerate() {
             match self.built.get_mut(i) {
                 Some(b) if b.is_still(m) && (fresh.is_empty() || !fresh.contains(&m.blas)) => continue,
@@ -880,11 +882,12 @@ impl Rt {
         let mut dyn_verts = 0u32;
         // (see-through glass is left out: light goes through it, and a puddle's reflection sees past it)
         let mut mats: Option<Vec<crate::pbr::GpuMaterial>> = None;
-        // (a city is thousands of entities of far fewer meshes: each mesh is looked at once)
+        // (a city is thousands of entities of far fewer meshes, and they come sorted by mesh: each mesh is looked at once)
         let mut looked: FxHashSet<(u32, i32, u32)> = Default::default();
+        let mut last = None;
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
-            if !looked.insert(k) {
+            if last.replace(k) == Some(k) || !looked.insert(k) {
                 continue;
             }
             if !self.ents.contains_key(&k) {
@@ -954,10 +957,14 @@ impl Rt {
                 st.terrain += 1;
             }
         }
+        let (mut last, mut mean) = (None, None);
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
-            if let Some(a) = self.ents.get(&k) {
-                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(a.mean, e.color), mask: MASK_ENTITY });
+            if last.replace(k) != Some(k) {
+                mean = self.ents.get(&k).map(|a| a.mean);
+            }
+            if let Some(mean) = mean {
+                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(mean, e.color), mask: MASK_ENTITY });
                 st.entities += 1;
             }
         }
@@ -1140,6 +1147,23 @@ mod tests {
         assert_eq!(tlas_cap(3000, c, 1024, 65536), None);
         // a device that allows fewer than the least
         assert_eq!(tlas_cap(600, 512, 4096, 512), None);
+    }
+
+    /// How long the list of a big city takes when nothing moves: `cargo test --release main_list_speed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn main_list_speed() {
+        use super::*;
+        let ents: Vec<EntInst> = (0..10_400u32).map(|i| EntInst { first_index: i / 12 * 300, index_count: 300, base_vertex: (i / 12 * 200) as i32, model: Mat4::from_translation(Vec3::new(i as f32, 0.0, 1.0)), color: [0.5, 0.6, 0.7, 0.0] }).collect();
+        let (mut ml, none) = (MainList::default(), FxHashSet::default());
+        let mut best = f32::MAX;
+        for _ in 0..200 {
+            let t = std::time::Instant::now();
+            let mut list: Vec<MainInst> = ents.iter().map(|e| MainInst { blas: MainBlas::Entity((e.first_index, e.base_vertex, e.index_count)), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate()), data: ent_custom([0.4, 0.5, 0.6, 1.0], e.color), mask: MASK_ENTITY }).collect();
+            ml.update(&mut list, &none, false, |_, _| {});
+            best = best.min(t.elapsed().as_secs_f32() * 1000.0);
+        }
+        println!("main list of {} entities: {best:.3} ms", ents.len());
     }
 
     #[test]
