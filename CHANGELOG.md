@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The start world, finished off
+- You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
+  where it used to pick the thickest wood nearby, often the inside of a bush.
+- Marsh pools keep off land that was cleared, levelled or paved: they lay in town parks, gardens and glades.
+- The seven towns are joined by about 40 km of road (`plan_highways` in the scene's `build` list).
+- An airstrip outside a town is levelled and cleared, keeps off streams, and roads between towns go round it. Before,
+  trees stood on the runway. Where there is no dry strip the town goes without one.
+
 ### The start world stands on simulated land
 - `scenes/showcase.json` now uses a planet made by plates, rain and rivers. You start in a wood by a river, 4 km from the
   coast, with snow peaks of 1,775 m on the horizon; all 27 biomes still lie within about 7 km.
