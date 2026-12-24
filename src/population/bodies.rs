@@ -25,6 +25,8 @@ type P2 = [f32; 2];
 const ROUTES_PER_TICK: usize = 10;
 /// People looked at in a tick because they have no route yet, or to see whether what they do shows from the street.
 const ASKS_PER_TICK: usize = 400;
+/// How many get a place to stand or sit found for them in a tick, which takes longer the more there are already.
+const PLACES_PER_TICK: usize = 40;
 /// In how many ticks all those indoors with nothing to show are looked at.
 const QUIET_ROUNDS: usize = 6;
 /// Closer than this, people come out of a door rather than being there already.
@@ -497,7 +499,7 @@ pub fn choose(e: &mut Engine, now: f64) {
     for (out, _) in &sorted {
         cands.extend(out);
     }
-    let mut asked = 0;
+    let (mut asked, mut found) = (0, 0);
     for (d, i) in sorted.into_iter().flat_map(|x| x.1) {
         let r = &st.residents[i];
         let Some(pi) = r.at else { continue };
@@ -522,13 +524,14 @@ pub fn choose(e: &mut Engine, now: f64) {
         if r.spot.is_none() {
             // (so many a tick, the others with the next: whoever has been asked is not asked again for a while)
             asked += 1;
-            if asked > ASKS_PER_TICK {
+            if asked > ASKS_PER_TICK || !settle && found > PLACES_PER_TICK {
                 continue;
             }
             // is there something of what they do here that shows from the street? (asked again now and then)
             st.reach.quiet[i] = if p.kind == BUS_OUT { 0.0 } else { time + 15.0 + 15.0 * sim::quirk(r.id, 71) as f64 };
             let stay = (r.until * 8.0) as i64;
             if r.until > now + 0.01 && st.no_room.get(&r.id) != Some(&stay) && let Some(want) = shows(r, p, hour, rain) {
+                found += 1;
                 match st.street.take(r, pi, p, want, &net).map(|s| s.at) {
                     Some(at) => {
                         let r = &mut st.residents[i];
