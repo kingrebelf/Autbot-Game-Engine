@@ -657,13 +657,14 @@ fn run_shot(o: Opts) -> Result<(), String> {
 }
 
 fn write_prof(g: pprof::ProfilerGuard, file: String) {
-        let r = g.report().build().unwrap();
-        let mut out = String::new();
-        for (fr, n) in r.data.iter() {
-            let st: Vec<String> = fr.frames.iter().rev().flat_map(|f| f.iter().rev().map(|s| s.name().replace(';', ","))).collect();
-            out += &format!("{};{} {}\n", fr.thread_name, st.join(";"), n);
-        }
-        std::fs::write(file, out).unwrap();
+    // raw addresses and the map of the binary: symbolised by a script afterwards (sym.py)
+    let r = g.report().build_unresolved().unwrap();
+    let mut out: String = std::fs::read_to_string("/proc/self/maps").unwrap().lines().filter(|l| l.contains("/autbot") || l.contains("/abx/bin") || l.contains(".so")).map(|l| format!("#{l}\n")).collect();
+    for (fr, n) in r.data.iter() {
+        let st: Vec<String> = fr.frames.iter().rev().map(|f| format!("{:x}", unsafe { *(f as *const _ as *const usize) })).collect();
+        out += &format!("{};{} {}\n", String::from_utf8_lossy(&fr.thread_name[..fr.thread_name_length]), st.join(";"), n);
+    }
+    std::fs::write(file, out).unwrap();
 }
 fn run_bench(o: Opts) -> Result<(), String> {
     let load = std::env::var("PROF_LOAD").ok().map(|f| (f, pprof::ProfilerGuardBuilder::default().frequency(397).build().unwrap()));
