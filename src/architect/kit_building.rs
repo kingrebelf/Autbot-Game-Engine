@@ -3038,7 +3038,7 @@ fn row_house(k: &mut Kb, c: &Cx, r: &mut R) {
     let shop = c.is(&["shop_house", "pub", "taberna"]) || (s.category == "commercial" && c.floors <= 4);
     let tenement = c.is(&["tenement", "insula"]);
     // three bays at least on a street front
-    st.bay = (c.w / if c.w < 4.2 { 2.0 } else { (c.w / 2.1).floor().min(3.0).max(3.0) }).clamp(1.45, if tenement { 2.6 } else { 3.2 });
+    st.bay = (c.w / if c.w < 4.2 { 2.0 } else { 3.0 }).clamp(1.45, if tenement { 2.6 } else { 3.2 });
     st.win_w = st.win_w.min(st.bay - 0.75).max(0.7);
     if tenement {
         economy(&mut st, 2.0 * (c.w + c.d), c.floors, 150.0);
@@ -3674,7 +3674,7 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
                 if core_bay == Some(j) {
                     continue;
                 }
-                if has(j) && !(hotel && fl % 1 != 0) {
+                if has(j) {
                     ops.push(Op { hood: 9, ..Op::new(K::Win, *u, (bw - 0.7).min(2.4), y + 0.06, 2.2f32.min(fh - 0.4)) });
                 } else {
                     ops.push(Op::new(K::Win, *u, st.win_w.min(bw - 0.7), y + 0.85, 1.4f32.min(fh - 1.2)));
