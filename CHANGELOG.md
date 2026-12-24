@@ -4,17 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Shops with a trade, a name and rooms to match
-- Every shop has a trade that fits its time and street (39 of them) and is furnished for it with some 50 new modelled
-  pieces: bread ovens, meat cases, looms of cloth, barber's chairs, dartboards. `plan_building {trade}` picks one.
-- Shops, inns, pubs, banks, offices and factories have names, on signs in the lettering of their time: Roman capitals
-  painted on the wall, a boot or a loaf on an iron bracket in the Middle Ages, gilt fascias, letters that glow after
-  dark. `lore` renames any of them, also in a town that stands already; `get_plan` lists the names.
-- Homes, pubs, hotel lobbies and offices differ from each other, with lamps to suit the room. Hotels, offices and flats
-  have their corridor along the building, so rooms are no longer long tunnels. Roman shops have rooms inside.
-- Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
-  runs up to them. They were a plain block across the road.
-- A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+### The player's body far from the start
+- In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
+  there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It
+  now stays with the player anywhere, and lost ones in a saved game are dropped when it loads.
 
 ### The start world stands on simulated land
 - `scenes/showcase.json` now uses a planet made by plates, rain and rivers. You start in a wood by a river, 4 km from the
@@ -39,6 +32,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `plan_world` lays out cities and the roads and ferries between them for a whole planet; `build_world_area` builds the part round
   the player. World maps show both.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
+
+### Shops with a trade, a name and rooms to match
+- Every shop has a trade that fits its time and street (39 of them) and is furnished for it with some 50 new modelled
+  pieces: bread ovens, meat cases, looms of cloth, barber's chairs, dartboards. `plan_building {trade}` picks one.
+- Shops, inns, pubs, banks, offices and factories have names, on signs in the lettering of their time: Roman capitals
+  painted on the wall, a boot or a loaf on an iron bracket in the Middle Ages, gilt fascias, letters that glow after
+  dark. `lore` renames any of them, also in a town that stands already; `get_plan` lists the names.
+- Homes, pubs, hotel lobbies and offices differ from each other, with lamps to suit the room. Hotels, offices and flats
+  have their corridor along the building, so rooms are no longer long tunnels. Roman shops have rooms inside.
+- Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
+  runs up to them. They were a plain block across the road.
+- A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+=======
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
@@ -286,6 +292,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are gone; a bribe costs money and is refused without it; an arrest takes illegal items; one kill is one crime.
 - `mission_state` goals have `kind`, `progress`, `position`, `distance`; new condition `{"dead": "tag"}`.
 - Crime City: all six missions rewritten, every branch playable to its end by a person, not only by the simulator.
+
 ### One physical world: cars, crates, water and trees
 - Vehicles and dynamic entities push each other with equal and opposite impulses (soft and rigid levels): crates are
   thrown, cones scatter, a boulder shoves a car, a heavy block stops it, a crate rides on the roof. Before, cars drove
@@ -300,6 +307,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   onto ledges, rafts and boats; stand on moving things and ride along.
 - Rigid bodies cost less: 2000 scattered on terrain about 19 ms a frame while falling (was about 36), 2000 stacked and
   asleep 0.5 ms (was 2.3).
+
 ### Vehicles: suspension, engines and brakes closer to BeamNG
 - Suspension arms no longer bend for good on the first hard launch. The solver softens links too stiff for its step
   rate and made them yield at the same stretch, so a 65 kN arm bent at 11 kN: every car toed its rear wheels 14 to 24
@@ -334,6 +342,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the land above zero, so on most land nobody saw them.
 - The soft body costs half of what it did (a full Skyline R34: 2.76 to 1.34 ms a frame on a slow cloud processor): beams are worked out four at a time (AVX2 and FMA where the processor has them).
 - Cars and falling trees break fences, posts, windows and walls (see below) and lose only the energy that took.
+
 ### Destruction, phases 2 to 4: objects, buildings and explosions
 - **Objects break.** Crates, windows, fences, lamp posts, signs, benches, bins, walls: anything of a known material,
   or whose tags, name or model say what it is. Each takes the energy its material and section really take, times the

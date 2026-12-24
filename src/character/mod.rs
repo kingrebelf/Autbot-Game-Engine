@@ -595,6 +595,16 @@ fn body_axes(e: &Engine) -> (DVec3, DVec3, DVec3) {
     (up.cross(f), up, f)
 }
 
+/// The entity a glTF body is drawn as, standing at `at` (site frame). It is made again at run time, never saved.
+pub fn body_entity(model: &str, color: [f32; 3], body: String, at: Vec3) -> Entity {
+    Entity { name: "player_body".into(), mesh: model.into(), tags: vec![BODY_TAG.into()], position: at.to_array(), collider: false, color, body, foot_ik: true, ..Default::default() }
+}
+
+/// Is this a player's body (left in a save by versions that lost track of theirs)?
+pub fn is_body(x: &Entity) -> bool {
+    x.tags.iter().any(|t| t == BODY_TAG)
+}
+
 /// Keep the glTF body entity in step with the player (or hidden); create it when missing.
 fn sync_body(e: &mut Engine) {
     let model = e.character.body_model().to_string();
@@ -611,7 +621,7 @@ fn sync_body(e: &mut Engine) {
         if let Some(id) = e.character.body_entity.take() {
             e.scripts.ctx.borrow_mut().entities.retain(|x| x.id != id);
         }
-        let ent = Entity { name: "player_body".into(), mesh: model.clone(), tags: vec![BODY_TAG.into()], collider: false, color: e.character.cfg.color, body: e.frame_body_name(), foot_ik: true, ..Default::default() };
+        let ent = body_entity(&model, e.character.cfg.color, e.frame_body_name(), player_place(e).t);
         e.character.body_entity = Some(e.spawn_entity(ent));
     }
     let id = e.character.body_entity.unwrap_or(0);
