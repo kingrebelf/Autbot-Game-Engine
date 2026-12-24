@@ -2,6 +2,7 @@
   "_about": "Layer 2: regions (cultures and climates). A region changes materials, roof forms, plot habits and which buildings stand for which purpose (substitute). by_era holds changes for one era only. keywords are words an agent may use in a description.",
   "regions": {
     "western_europe": {
+      "skyline": {"height_factor": 0.6},
       "label": "Western Europe", "keywords": ["england", "english", "britain", "british", "uk", "france", "french", "germany", "german", "dutch", "netherlands", "belgium", "ireland", "irish", "scotland", "europe", "european"],
       "notes": ["Steep slate or tile roofs, brick, stone and timber frame; hedged lanes that follow old field boundaries.", "Towns grew round markets and churches; modern growth in semi-detached suburbs and estates."],
       "roads": {"alignments": {"contour": {"wander": 0.45}}},
@@ -15,6 +16,7 @@
       "materials": {"walls": ["brick", "stone", "render"], "roofs": ["slate", "clay_tile"], "wall_colors": [[0.62, 0.36, 0.28], [0.78, 0.74, 0.64], [0.9, 0.88, 0.82]], "roof_colors": [[0.3, 0.3, 0.33], [0.55, 0.3, 0.22]]}
     },
     "mediterranean": {
+      "skyline": {"height_factor": 0.55},
       "label": "Mediterranean", "keywords": ["italy", "italian", "spain", "spanish", "greece", "greek", "portugal", "portuguese", "rome", "roman", "mediterranean", "tuscany", "provence", "andalusia"],
       "notes": ["Hill towns on high ground for defence and breeze; whitewashed or ochre stucco; low terracotta roofs; courtyards and loggias.", "Narrow shaded streets, piazzas; modern cities mostly apartment blocks."],
       "site": {"high_ground_weight": 0.8, "max_building_slope_deg": 18},
@@ -28,6 +30,7 @@
       "materials": {"walls": ["stucco", "stone"], "roofs": ["terracotta"], "wall_colors": [[0.95, 0.93, 0.88], [0.88, 0.72, 0.5], [0.9, 0.8, 0.62]], "roof_colors": [[0.68, 0.33, 0.22], [0.72, 0.4, 0.26]], "roof": "hip"}
     },
     "middle_east": {
+      "skyline": {"height_factor": 1.15},
       "label": "Middle East and North Africa", "keywords": ["arab", "arabic", "middle east", "persia", "persian", "iran", "iraq", "egypt", "egyptian", "morocco", "moroccan", "syria", "turkey", "ottoman", "mesopotamia", "babylon", "desert", "islamic", "souk", "medina"],
       "notes": ["Inward-looking courtyard houses with blank street walls and flat roofs for sleeping in summer.", "Old cities (medinas) have winding streets with many dead ends, the great mosque and covered souk at the centre, caravanserais at the gates.", "Hammams instead of bath halls; water from qanats, wells and public fountains."],
       "site": {"water_weight": 1.0},
@@ -41,6 +44,7 @@
       "materials": {"walls": ["mudbrick", "stone", "plaster"], "roofs": ["flat"], "wall_colors": [[0.86, 0.76, 0.6], [0.9, 0.85, 0.74], [0.78, 0.66, 0.5]], "roof_colors": [[0.84, 0.76, 0.6]], "roof": "flat"}
     },
     "east_asia": {
+      "skyline": {"height_factor": 1.25},
       "label": "East Asia", "keywords": ["china", "chinese", "japan", "japanese", "korea", "korean", "taiwan", "east asia", "edo", "kyoto", "beijing", "tokyo"],
       "notes": ["Planned capitals on a cardinal grid with walls and gates (Chang'an, Kyoto); buildings face south.", "Courtyard houses (siheyuan) in the north of China; narrow deep shop-houses (machiya) in Japanese towns.", "Temples and pagodas instead of churches; modern cities dense with high-rise apartments; mountain roads tunnel through ridges."],
       "layout": {"orientation": "south"},
@@ -56,6 +60,7 @@
       "materials": {"walls": ["timber", "grey_brick", "plaster"], "roofs": ["ceramic_tile"], "wall_colors": [[0.4, 0.3, 0.22], [0.55, 0.55, 0.55], [0.9, 0.88, 0.84]], "roof_colors": [[0.24, 0.25, 0.27], [0.31, 0.31, 0.33], [0.2, 0.21, 0.24]], "roof": "hip"}
     },
     "south_asia": {
+      "skyline": {"height_factor": 0.85},
       "label": "South Asia", "keywords": ["india", "indian", "pakistan", "bangladesh", "nepal", "sri lanka", "rajasthan", "mughal", "south asia", "hindu"],
       "notes": ["Dense organic old cities (pols, mohallas) of courtyard houses; havelis for the rich; temples with tall shikhara towers; stepwells.", "Modern cities mix planned colonies with large self-built and informal districts."],
       "site": {"water_weight": 0.9},
@@ -69,6 +74,7 @@
       "materials": {"walls": ["brick", "sandstone", "plaster"], "roofs": ["flat"], "wall_colors": [[0.86, 0.68, 0.5], [0.9, 0.6, 0.45], [0.8, 0.5, 0.55], [0.95, 0.85, 0.6]], "roof_colors": [[0.82, 0.7, 0.55]], "roof": "flat"}
     },
     "sub_saharan_africa": {
+      "skyline": {"height_factor": 0.75},
       "label": "Sub-Saharan Africa", "keywords": ["africa", "african", "kenya", "nigeria", "ghana", "mali", "sahel", "zimbabwe", "south africa", "ethiopia", "tanzania", "uganda", "congo", "timbuktu"],
       "notes": ["Rural homesteads are compounds: round houses with conical thatch round a swept yard, fenced, with granaries.", "Sahel trading towns of flat-roofed mud-brick houses round great mud mosques (Djenne, Timbuktu).", "Modern cities: planned cores with apartments, and large self-built and informal districts on the edge."],
       "layout": {"centre": "compound_yard"},
@@ -97,6 +103,7 @@
       "materials": {"walls": ["siding", "brick", "render"], "roofs": ["asphalt_shingle"], "wall_colors": [[0.92, 0.92, 0.9], [0.75, 0.8, 0.85], [0.85, 0.82, 0.7], [0.7, 0.45, 0.35]], "roof_colors": [[0.3, 0.3, 0.32], [0.4, 0.32, 0.28]]}
     },
     "latin_america": {
+      "skyline": {"height_factor": 0.9},
       "label": "Latin America", "keywords": ["mexico", "mexican", "brazil", "brazilian", "argentina", "peru", "colombia", "chile", "latin", "spanish colonial", "favela", "barrio", "caribbean", "cuba"],
       "notes": ["Spanish colonial towns follow the Laws of the Indies (1573): a grid round a central plaza with the church on one side and the town hall (cabildo) on another.", "Single-storey colourful courtyard houses with flat or low tile roofs on the street line.", "Modern cities: dense centres and apartment towers; favelas and barrios climb the hillsides the rich avoid."],
       "layout": {"party_walls": true, "setback_front_m": [0, 1]},

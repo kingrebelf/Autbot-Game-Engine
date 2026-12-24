@@ -54,6 +54,11 @@ pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 /// centre style (2 bits: none, dashed, no overtaking), left-hand traffic.
 pub const M_HIGHWAY: u32 = 66;
 
+/// A tower's wall, windows and all (kit_towers.rs; entity.wgsl `facade`). Uv: bays and storeys, a whole number at each
+/// line. Colour: the solid parts; alpha = storey height / 8 m (no tint). Layer: pattern (4 bits), glass (3), the panels
+/// under the windows (3), bay width (2: 1.5, 3, 4.5, 6 m). An ao of 0 = the windows are blown out.
+pub const M_FACADE: u32 = 67;
+
 /// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
 pub const M_GLOW: u32 = 65;
 
@@ -321,7 +326,7 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::{Tread, approach, building, garages, gate_head, sign_spots};
+pub use kit_building::{Tread, approach, building, far_tower, garages, gate_head, sign_spots};
 use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads

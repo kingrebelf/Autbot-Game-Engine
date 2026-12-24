@@ -577,7 +577,7 @@ fn interior_stream_budget_is_respected() {
     assert!(lod::pick_interiors(&far, &s).is_empty(), "nothing beyond near_m");
     // the merged proxy is one box per building
     let boxes: Vec<_> = (0..4)
-        .map(|i| lod::ProxyBox { centre: glam::Vec3::new(0.0, 5.0, 0.0), size: glam::Vec3::new(10.0, 10.0, 8.0), yaw_deg: 30.0, wall: [0.5; 3], roof: [0.4; 3], pitch_m: i as f32 })
+        .map(|i| lod::ProxyBox { centre: glam::Vec3::new(0.0, 5.0, 0.0), size: glam::Vec3::new(10.0, 10.0, 8.0), yaw_deg: 30.0, wall: [0.5; 3], roof: [0.4; 3], pitch_m: i as f32, tower: None })
         .collect();
     let m = lod::proxy_mesh(glam::Vec3::ZERO, &boxes);
     assert!(m.vertices.len() >= 4 * 20 && !m.indices.is_empty());

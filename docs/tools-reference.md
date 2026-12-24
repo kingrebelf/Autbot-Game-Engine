@@ -855,6 +855,7 @@ The resolved rule set for a place (era + region + wealth + settlement + your ove
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `section` | string | no | One section in full, for example interior, roads, buildings, rooms, furniture, civic, landmarks, housing, tiers. |
 
@@ -886,6 +887,7 @@ Made-up names that fit a time and a place: airlines, shipping lines, factories, 
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `kind` | string | no | What is named: airline, shipping_line, steelworks, bakery, pub, hotel, ship, town... |
 | `count` | integer | no | How many different ones (default 5). Range 1 to 200. |
@@ -920,6 +922,7 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `town` | string | no | The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {"<plan name>/<building id>": "Holt Memorial Hospital"}. |
 | `x` | number | no | Centre X (default: the player). |
@@ -953,6 +956,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `building` | string | yes | Building type id (architect_options buildings_by_category). |
 | `width` | number | no | Footprint width in metres (default: sized from the programme). Range 2 to 500. |
@@ -990,6 +994,7 @@ Route one road over the land by the era and region's rules: straight Roman roads
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `from` | array | no | [x, z] start (default: the player). |
 | `to` | array | yes | [x, z] end. |
@@ -1047,6 +1052,7 @@ Plan a whole planet's cities and the roads between them, on the body the player 
 | `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `cities` | integer | no | How many cities (default: by the area of land). Range 2 to 400. |
 | `largest_city` | number | no | People in the biggest (default: by era). Range 100 to 50000000. |
@@ -1145,6 +1151,7 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `town` | string | no | The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {"<plan name>/<building id>": "Holt Memorial Hospital"}. |
 | `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport, port. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront and a port only when water is near). |
@@ -1204,6 +1211,7 @@ Plan a port, an airport or an industrial zone and optionally build it, with ever
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `skyline` | string | no | How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe). |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
 | `kind` | string | yes | airport, port or industrial. |
 | `size` | string | no | airport: field, airstrip, regional, international, spaceport. port: landing, harbour, port, major. industrial: small, medium, large. Default: what the population and the time would have. |

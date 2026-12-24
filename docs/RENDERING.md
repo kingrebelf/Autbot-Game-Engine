@@ -144,8 +144,11 @@ says `ray tracing: available` at start-up and `get_state` has `render.rt_availab
   renderer.rs) for every other pass: culling, the sky, cloud, shape, gully and ground cache bakes, grass prep, the
   shadow maps and post-processing. A pass that starts tracing must use the full layout and a `bg_main`, `bg_glass`,
   `bg_denoise` or `bg_trace` bind group (pipeline creation fails otherwise). On lavapipe (cruise bench, 320x180,
-  `rt_distance` 600, ~27,000 instances) `render submit` went from 11.8 to 1.7 ms. A two-line change in wgpu-core
-  (sort and dedup that list when the TLAS is built) would take most of the rest; it is not applied.
+  `rt_distance` 600, ~27,000 instances) `render submit` went from 11.8 to 1.7 ms. The engine also
+  builds with its own copy of wgpu-core (`vendor/wgpu-core`, a few changes, see its `AUTBOT.md`): a TLAS that was
+  checked is checked again only after something was built, and building one copies less. With 10,400 instances that
+  took a frame's share from 1.7 to 0.05 ms, or from about 6 to 1.6 ms when the TLAS is built. `Rt::prepare` goes along
+  last frame's entity list in the same way and looks up only what is new.
 - **The ray.** Each pixel sends one ray towards a random point of the sun's disc (`sun_angle`, 0.53° like the
   real Sun). Penumbrae come out as wide as they really are, sharp at contact and wider with distance. The
   [shadow denoiser](#shadow-denoiser) turns the one ray a pixel into a smooth penumbra; without it

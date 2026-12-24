@@ -411,6 +411,7 @@ fn place_params() -> Vec<Param> {
         string("region", "western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america."),
         string("wealth", "poor, working, middle, affluent, elite."),
         string("settlement", "farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic."),
+        string("skyline", "How high the place builds: none, low, medium, high or supertall. Default: what its people, region, wealth and year would have (about 40 storeys for 300,000 people in North America today, 80 for 3 million, half that in Europe)."),
         obj("rules", "Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {\"roads\": {\"pattern\": \"grid\"}}."),
     ]
 }

@@ -444,6 +444,9 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
             None => notes.push(format!("No {} district in the {} era.", r.kind, base.era)),
         }
     }
+    // the skyline is the whole city's, not that of the few thousand who live in its centre
+    let people: u32 = prepared.iter().map(|p| p.3).sum();
+    prepared.iter_mut().for_each(|p| p.1.skyline.city_population = people);
     if prepared.is_empty() {
         return Err("no district can be planned for this era".into());
     }
