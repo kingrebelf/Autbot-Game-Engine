@@ -621,7 +621,7 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
   at start-up (Hillaire 2020): how much sunlight reaches any height at any sun angle, and what all the later bounces
   add. Ozone is in it, which is what keeps the zenith blue after sunset. The result is a 256 x 128 texture made every
   frame. The sun that lights the ground is coloured by the same air, so sky and sunlight agree at every hour.
-- **Sky with its clouds:** a second 256 x 128 map holds the sky as it looks with the clouds in it, an eighth of it
+- **Sky with its clouds:** a second 256 x 128 map holds the sky as it looks with the clouds in it, a sixteenth of it
   renewed each frame. Reflections in water, puddles and glossy surfaces read it.
 - **Sky light:** that map is summed over every direction into a 32 x 16 map of the light a surface receives by the way
   it faces. All ambient light is one read of it: under a grey sky it is grey and even, at sunset the side towards the

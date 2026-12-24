@@ -32,7 +32,7 @@ pub const ENV_H: u32 = 128;
 pub const IRR_W: u32 = 32;
 pub const IRR_H: u32 = 16;
 /// The sky map with clouds is refreshed in this many shares, one a frame.
-pub const ENV_SLICES: u32 = 8;
+pub const ENV_SLICES: u32 = 16;
 
 /// (Rayleigh scattering, Mie scattering, extinction) per metre at height `h`.
 fn medium(h: f64) -> (DVec3, f64, DVec3) {

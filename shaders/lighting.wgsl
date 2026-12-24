@@ -1365,19 +1365,22 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         // (no detail finer than the stride can follow: it would show as grain)
         g_cl_pix = max(ts * 0.0012, fs * 0.2);
         g_cl_blur = clamp(log2(fs / 70.0), 0.0, 2.5);
-        let d = cloud_shape(p, f, true, 1.0 - smoothstep(4000.0, 10000.0, ts));
+        let d = cloud_shape(p, f, true, 1.0 - smoothstep(4000.0, 8000.0, ts));
         if (d <= 0.002) { clear_n++; continue; }
         clear_n = 0;
         // the cloud between here and the sun: taps ever further apart, the first with the frayed edges
         var od = 0.0;
         var ls = 0.0;
         var ld = 34.0 + 22.0 * fract(jitter * 7.13 + f32(k) * 0.618);
-        for (var j = 0; j < 5; j++) {
+        // (what lies deep in the ray is mostly hidden: fewer, longer taps do for it)
+        if (trans < 0.35) { ld *= 1.9; }
+        let taps = select(5, 4, trans < 0.35);
+        for (var j = 0; j < taps; j++) {
             g_cl_blur = f32(max(j - 1, 0)) * 0.8;
             let lt = ls + ld * 0.5;
             let hq = f + lup * lt / thick;
             if (hq >= 1.0 || hq <= 0.0) { break; }
-            od += cloud_shape(wpos_add(p, Lb * lt), hq, j < 2, 0.0) * ld;
+            od += cloud_shape(wpos_add(p, Lb * lt), hq, j == 0, 0.0) * ld;
             ls += ld;
             ld *= 2.1;
         }
@@ -1405,7 +1408,7 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         col += lum * a * trans;
         t_mean += ts * a * trans;
         trans *= 1.0 - a;
-        if (trans < 0.012) { trans = 0.0; break; }
+        if (trans < 0.03) { col *= 1.0 / (1.0 - trans); t_mean *= 1.0 / (1.0 - trans); trans = 0.0; break; }
     }
     let op = 1.0 - trans;
     if (op < 0.001) { return none; }
