@@ -309,24 +309,6 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     })
 }
 
-/// Plant tiles sent to the GPU per frame at most in play (more while the world loads, `Engine::settle`).
-const PLAY_UPLOADS: usize = 48;
-
-/// Make a piece of the land on other threads. While the world is loading (`hurry`) every core works on it. In play
-/// half of them do, 12 at most: with all of a big machine's threads at it, each tile's memory and waking up got in the
-/// way of the frame's own work, and a flight stopped for 10 to 20 ms wherever new land came near.
-pub(crate) fn stream_job(hurry: bool, job: impl FnOnce() + Send + 'static) {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    if hurry {
-        return rayon::spawn(job);
-    }
-    let pool = POOL.get_or_init(|| {
-        let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 12);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("land {i}")).build().expect("streaming thread pool")
-    });
-    pool.spawn(job);
-}
-
 /// The meshes of the sandstone arches, sea arches, sea stacks and their fallen blocks: every variant at both levels
 /// of detail. Making them takes over a second on one core, and it used to happen in the frame that first came near
 /// one (a 1.2 s stop in a fast flight). They are made once per process, on all cores, on a thread started with the
@@ -1005,7 +987,7 @@ impl Engine {
         self.renderer.perf.cpu("world stream", t.ms());
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
-            self.stream(PLAY_UPLOADS);
+            self.stream(48);
             crate::agent::tick(self, dt);
             return;
         }
@@ -1188,7 +1170,7 @@ impl Engine {
         }
         self.exposure_adapt += (target - self.exposure_adapt) * (dt * 1.5).min(1.0);
         let t = crate::perf::Stopwatch::new();
-        self.stream(PLAY_UPLOADS);
+        self.stream(48);
         self.renderer.perf.cpu("stream", t.ms());
         // events, deferred API replies (wait, poll_events), recorder
         crate::agent::tick(self, dt);
@@ -1214,9 +1196,9 @@ impl Engine {
     pub fn stream(&mut self, max_uploads: usize) {
         let cam = self.player.eye();
         let fb = self.frame_body;
-        let uploads = self.forest.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb], max_uploads, max_uploads > PLAY_UPLOADS);
+        let uploads = self.forest.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb], max_uploads);
         let t = crate::perf::Stopwatch::new();
-        self.arches.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb], max_uploads > PLAY_UPLOADS);
+        self.arches.update(cam, &self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
         self.renderer.perf.cpu("arches", t.ms());
         let cleared = std::mem::take(&mut self.forest.cleared_slots);
         let t = crate::perf::Stopwatch::new();

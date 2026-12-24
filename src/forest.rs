@@ -381,9 +381,8 @@ impl Forest {
         self.layers.iter().flat_map(|l| l.resident.values().map(|(s, g)| (*s, g)))
     }
 
-    /// Request/evict tiles around `cam` (body frame) and collect finished tiles for upload. `hurry`: the
-    /// world is loading, see `engine::stream_job`.
-    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Stamps>, max_uploads: usize, hurry: bool) -> Vec<Upload> {
+    /// Request/evict tiles around `cam` (body frame) and collect finished tiles for upload.
+    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Stamps>, max_uploads: usize) -> Vec<Upload> {
         let mut uploads = std::mem::take(&mut self.queued);
         if !body.biome.vegetation || (body.radius - self.radius).abs() > 0.5 {
             if (body.radius - self.radius).abs() > 0.5 {
@@ -506,7 +505,7 @@ impl Forest {
             let stamps = stamps.clone();
             let body = body.clone();
             let newest = self.newest.clone();
-            crate::engine::stream_job(hurry, move || {
+            rayon::spawn(move || {
                 if newest.load(std::sync::atomic::Ordering::Relaxed) != version {
                     let _ = tx.send(TileResult { key, version, edit_no, instances: vec![], water: f64::NAN, climate: None });
                     return;
@@ -2109,7 +2108,7 @@ mod scan_tests {
         let run = |f: &mut Forest, stamps: &Arc<Stamps>| {
             let mut uploads = 0;
             loop {
-                uploads += f.update(at, data, stamps, 64, true).len();
+                uploads += f.update(at, data, stamps, 64).len();
                 if f.pending_count() == 0 {
                     return uploads;
                 }
@@ -2127,7 +2126,7 @@ mod scan_tests {
             let s = dig(x);
             stamps = Arc::new(stamps.pushed(s));
             f.edited(s.center.to_d(), crate::stamp_grid::reach(&s));
-            f.update(at, data, &stamps, 1, true);
+            f.update(at, data, &stamps, 1);
             assert_eq!(f.resident_tiles(), tiles, "no tile goes missing");
         }
         let again = run(&mut f, &stamps);
