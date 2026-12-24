@@ -1365,7 +1365,7 @@ impl Engine {
         // camera position relative to the anchor point (y = height above the datum)
         let cam_anchor = (a * (eye - aup * radius)).as_vec3();
         let force_shadows = std::mem::take(&mut self.shadow_force) || reanchored;
-        let shadow_plan = self.shadow_sched.plan(cam_anchor, sun_dir, &splits, self.renderer.shadow_res, [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far], force_shadows);
+        let shadow_plan = self.shadow_sched.plan(cam_anchor, crate::shadows::Look { dir: fwd, up: cam_up, zoom: [proj.x_axis.x, proj.y_axis.y] }, sun_dir, &splits, self.renderer.shadow_res, [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far], force_shadows);
         let cascades = shadow_plan.vp;
         let main_planes = renderer::frustum_planes(&vp, false, true);
         let mut cull_planes = [[Vec4::ZERO; 6]; NUM_VIEWS];
@@ -1389,6 +1389,7 @@ impl Engine {
         let mut edit_bodies: Vec<(u32, usize)> = vec![]; // (GPU body, body) of the bodies drawn, for their terrain edits
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
+        let mut casters = crate::shadows::CasterCull::OFF;
         let mut shadow_node_counts = [0u32; 4];
         let mut shadow_node_first = [0u32; 4];
         let mut frames: Vec<(usize, DMat3, DVec3)> = vec![]; // body, body -> render, centre
@@ -1482,6 +1483,7 @@ impl Engine {
                 view.max_dist = sd as f64 * 1.1;
                 view.planes = None;
                 self.terrain.sphere_log = Some(vec![]);
+                self.terrain.ground_log.clear();
                 self.terrain.select(&view, &mut shadow_nodes, 8192);
                 let spheres = self.terrain.sphere_log.take().unwrap_or_default();
                 let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
@@ -1490,6 +1492,7 @@ impl Engine {
                 let mut keyed: Vec<(Node, Vec4)> = shadow_nodes.iter().copied().zip(spheres.iter().copied()).collect();
                 let counts = crate::shadows::sort_casters(&mut keyed, &spheres, &shadow_planes);
                 let intervals = [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far];
+                casters = crate::shadows::CasterCull::new(&main_planes, sun_dir, &splits, intervals, &self.terrain.ground_log);
                 (shadow_nodes, shadow_node_first, shadow_node_counts) = Terrain::cull_shadow_casters(&keyed, counts, &main_planes, sun_dir, &splits, intervals, 8192);
             }
         }
@@ -2030,7 +2033,7 @@ impl Engine {
         }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
-        let cull = crate::culling::CullFrame::new(s, &shadow_plan);
+        let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
         // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
         let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
             mpp: globals.screen[3],

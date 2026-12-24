@@ -122,6 +122,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         }
         if (2.0 * r < vi.z * mpp) { continue; } // too small to matter in this view
         if (!sphere_visible(v, c, r)) { continue; }
+        if (v > 0u && !shadow_matters(v, c, r)) { continue; }
         // nearby instances are few and would pop visibly when they come out from behind something
         if (v == 0u && main_lod > 0u && occluded(c, r)) { continue; }
         var slot = (v * MAX_ARCH + arch_i) * 4u + l;

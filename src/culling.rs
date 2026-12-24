@@ -4,7 +4,7 @@
 //! shape of the world or on a particular set of meshes.
 
 use crate::settings::Settings;
-use crate::shadows::ShadowPlan;
+use crate::shadows::{CasterCull, ShadowPlan};
 
 /// Pixel angle (radians per pixel) that the `lod0/lod1/lod2` distances are
 /// authored for: 2560x1440 at 70 degrees vertical field of view.
@@ -42,10 +42,12 @@ pub struct CullFrame {
     pub ground_cache: bool,
     /// Draw entities through GPU cluster culling (meshlets.rs).
     pub meshlets: bool,
+    /// Which shadow casters can be left out of the cascades.
+    pub casters: CasterCull,
 }
 
 impl CullFrame {
-    pub fn new(s: &Settings, shadows: &ShadowPlan) -> Self {
+    pub fn new(s: &Settings, shadows: &ShadowPlan, casters: CasterCull) -> Self {
         let mut views = [ViewCull { mpp_per_metre: 0.0, mpp_const: 0.0, min_pixels: 0.0, active: true }; 5];
         // the renderer fills in the main view's pixel size (it knows the render scale)
         for c in 0..4 {
@@ -53,6 +55,6 @@ impl CullFrame {
             let bias = (s.shadow_lod_bias * if c == 3 { s.shadow_far_lod_bias } else { 1.0 }).max(0.05);
             views[c + 1] = ViewCull { mpp_per_metre: 0.0, mpp_const: shadows.texel[c] * bias, min_pixels: s.shadow_min_texels / bias, active: shadows.render[c] };
         }
-        CullFrame { views, lod_jitter: s.lod_jitter, occlusion: s.occlusion_culling, thin_pixels: s.tree_thin_pixels, thin_min_keep: s.tree_thin_min_keep, prepass_lods: s.depth_prepass_lods.min(4), ground_cache: s.ground_cache, meshlets: s.meshlets }
+        CullFrame { views, lod_jitter: s.lod_jitter, occlusion: s.occlusion_culling, thin_pixels: s.tree_thin_pixels, thin_min_keep: s.tree_thin_min_keep, prepass_lods: s.depth_prepass_lods.min(4), ground_cache: s.ground_cache, meshlets: s.meshlets, casters: if s.shadow_caster_culling { casters } else { CasterCull::OFF } }
     }
 }

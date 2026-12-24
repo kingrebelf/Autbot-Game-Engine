@@ -219,6 +219,9 @@ struct CullParams {
     counts: [u32; 4],
     view: [[f32; 4]; 5],
     lod: [f32; 4],
+    sun: [f32; 4],
+    reach: [[f32; 4]; 4],
+    inner: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -2888,7 +2891,9 @@ impl Renderer {
         let sky_on = globals.sky_occ[3] > 0.0;
         let texel = 2.0 * SKY_MAP_HALF / SKY_MAP_RES as f32;
         self.sky_age += 1;
-        let sky_redraw = sky_on && ((cam - self.sky_center).length() > SKY_MAP_HALF * 0.3 || self.sky_age >= 20 || frame == 0);
+        // (it is drawn from the far cascade's plant lists: only in a frame that fills them. Drawn in another it came out
+        // empty, and nothing was shaded by the crowns above it until the next time)
+        let sky_redraw = sky_on && f.cull.views[4].active && ((cam - self.sky_center).length() > SKY_MAP_HALF * 0.3 || self.sky_age >= 20 || frame == 0);
         if sky_redraw {
             self.sky_center = Vec3::new((cam.x / texel).round() * texel, cam.y, (cam.z / texel).round() * texel);
             self.sky_age = 0;
@@ -2938,7 +2943,15 @@ impl Renderer {
         let max_r = self.arch_cpu.iter().map(|a| a.bound[1]).fold(0.0, f32::max) * 2.0;
         let tile_slack = if f.cull.thin_pixels > 0.0 { max_r * (1.0 / f.cull.thin_min_keep.clamp(0.01, 1.0).sqrt() - 1.0) } else { 0.0 };
         let max_dist = self.arch_cpu.iter().map(|a| a.lod_d[3]).fold(0.0, f32::max);
-        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, 1024 * 64], view: [[0.0; 4]; 5], lod: [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter, tile_slack, max_dist] };
+        let mut cp = CullParams { planes: [[0.0; 4]; 30], counts: [total_threads, NUM_VIEWS as u32, TILE_CAP as u32, 1024 * 64], view: [[0.0; 4]; 5], lod: [1.0 / crate::culling::REF_PIXEL_ANGLE, f.cull.lod_jitter, tile_slack, max_dist], sun: [0.0; 4], reach: [[0.0; 4]; 4], inner: [[0.0; 4]; 4] };
+        // shadow casters whose shadow nobody sees are left out (shadows.rs); not from the far cascade in a frame whose
+        // sky occlusion map is drawn from its lists, for that map covers all sides of the camera
+        let casters = &f.cull.casters;
+        if casters.on {
+            cp.sun = casters.sun.extend(if sky_redraw { 7.0 } else { 15.0 }).to_array();
+            cp.reach = casters.reach;
+            cp.inner = casters.inner.map(|[r, low]| [r, low, 0.0, 0.0]);
+        }
         q.write_buffer(&self.tile_list_buf, 0, bytemuck::bytes_of(&0u32));
         for v in 0..NUM_VIEWS {
             let c = f.cull.views[v];
@@ -3290,7 +3303,7 @@ impl Renderer {
                 let bit = if v == 0 { 0 } else { 1u8 << (v - 1) };
                 *seen = f.entities[..n_ents].iter().zip(bounds).map(|(e, b)| {
                     let c = Vec3::new(e.gpu.model[3][0], e.gpu.model[3][1], e.gpu.model[3][2]);
-                    (v == 0 || b.shadow & bit != 0) && (!b.radius.is_finite() || planes.iter().all(|p| p.truncate().dot(c) + p.w >= -b.radius))
+                    (v == 0 || b.shadow & bit != 0) && (!b.radius.is_finite() || (planes.iter().all(|p| p.truncate().dot(c) + p.w >= -b.radius) && (v == 0 || f.cull.casters.matters(v - 1, c, b.radius))))
                 }).collect();
             };
             if n_ents > 16384 {

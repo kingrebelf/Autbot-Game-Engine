@@ -118,6 +118,8 @@ pub struct Terrain {
     pending: Vec<((u32, u8, u8, u32, u32), [DVec3; 9], f64)>,
     /// When set, `select` appends the camera-relative bounding sphere of every node it emits.
     pub sphere_log: Option<Vec<glam::Vec4>>,
+    /// And then, for each, its (nearest distance to the camera, lowest height, camera-relative).
+    pub ground_log: Vec<(f32, f32)>,
     /// the cirque lakes handed to the shaders (`tarns_near`): body id, camera cell (1 km), the lakes nearest first
     near_tarns: Option<(u32, glam::IVec3, Vec<(crate::procgen::TarnSite, f32)>)>,
 }
@@ -141,7 +143,7 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::new(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, near_tarns: None }
+        Terrain { bounds: HashMap::new(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, ground_log: vec![], near_tarns: None }
     }
 
     pub fn clear_cache(&mut self) {
@@ -396,11 +398,10 @@ impl Terrain {
         let mut out = Vec::with_capacity(sorted.len() * 2);
         let (mut first, mut len) = ([0u32; 4], [0u32; 4]);
         for c in 0..4 {
-            // degrees the camera may turn before the cascade is drawn again (10 a frame), and the
-            // distance it may move (see shadows::PAD)
+            // degrees the camera may turn and the distance it may move before the cascade is drawn again (shadows.rs)
             let (turn, moved) = match intervals[c].max(1) {
                 1 => (2.0f32, 0.0),
-                n => ((n as f32 * 10.0).min(60.0), splits[c + 1] * 0.06),
+                _ => (crate::shadows::TURN, splits[c + 1] * crate::shadows::PAD),
             };
             let sin_t = turn.to_radians().sin();
             // a shadow leaves the cascade after at most its diameter
@@ -463,6 +464,7 @@ impl Terrain {
             out.truncate(out0);
             if let Some(l) = &mut self.sphere_log {
                 l.truncate(log0);
+                self.ground_log.truncate(log0);
             }
         }
     }
@@ -544,6 +546,7 @@ impl Terrain {
                 let mid = c.v.b2r * (dir0 * (r + (zmin + zmax) * 0.5)) + c.v.center_rel;
                 let rad = (hx * hx + hy * hy + ((zmax - zmin) * 0.5).powi(2)).sqrt();
                 log.push(mid.as_vec3().extend(rad as f32));
+                self.ground_log.push((dist as f32, (c.v.b2r * (dir0 * (r + zmin)) + c.v.center_rel).y as f32));
             }
             out.push(Node {
                 center_rel: rel.as_vec3().to_array(),
