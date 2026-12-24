@@ -8,23 +8,37 @@
 //! - `math.rs`: camera rays, projection, picking, gizmo math (pure, tested).
 //! - `tree.rs`: the hierarchy panel's tree (pure, tested).
 //! - `inspector.rs`: entity fields <-> `update_entity` parameters (pure, tested).
-//! - `gui.rs`: the egui panels; a pure function of a `View`, returning `Action`s.
+//! - `recipes.rs`: what the Create panel can make, as data: the tool, the dials and how it is placed (pure, tested).
+//! - `forms.rs`: a form for any engine tool, made from the registry, and the search behind Ctrl+K (pure, tested).
+//! - `chrome.rs`: colours, fonts, icons and small widgets.
+//! - `panels.rs`: menus, Create, missions, settings, dialogs and "Find anything".
+//! - `gui.rs`: the window's layout, the scene tree, the inspector and the 3D view. Like `panels.rs` it only
+//!   reads a `View` and returns `Action`s.
 //! - `host.rs`: egui on the window (winit events in, wgpu drawing out).
+//! - `remote.rs`: the tool `studio_ui`, the same panels without a window: click by label, type, take a picture.
+//! - `files.rs`: which scene is open, unsaved changes, new, open, save and the recovery copy.
 //! - this file: the Studio state kept on the engine, the agent tools `studio` / `studio_state`, gathering the
 //!   `View` from the engine and carrying out the `Action`s.
 
+pub mod chrome;
+pub mod files;
+pub mod forms;
 pub mod gui;
 pub mod host;
 pub mod inspector;
 pub mod math;
+pub mod panels;
+pub mod recipes;
+pub mod remote;
 pub mod tree;
 
 use crate::engine::Engine;
 use crate::player::Mode;
 use glam::DVec3;
-use gui::{Action, Issue, Opts, View};
-use serde_json::{json, Value};
-use std::collections::HashMap;
+use files::RECOVERY;
+use gui::{Action, Issue, Opts, View, Wants};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tree::Node;
 
@@ -100,6 +114,26 @@ pub struct Studio {
     history: (f64, Vec<String>),
     local: LocalHistory,
     sel_poll: f64,
+    /// Entities near the camera as last gathered: (when, how long it took, the boxes, how many were left out).
+    items: (Option<std::time::Instant>, f32, Arc<Vec<gui::Item>>, usize),
+    grid: Option<gui::Grid>,
+    grid_edits: usize,
+    /// The scene file the world came from or was saved to, and the journal's number when that was true.
+    pub scene: Option<String>,
+    pub saved_seq: u64,
+    autosave_at: f64,
+    autosave_seq: u64,
+    pub port: Option<u16>,
+    job: Option<(String, Action, u8)>,
+    form_result: Option<Result<String, String>>,
+    clipboard: Vec<u32>,
+    choices: Arc<recipes::Choices>,
+    plans: Vec<gui::PlanRow>,
+    scenes: Arc<Vec<String>>,
+    prefabs: Arc<Vec<String>>,
+    files_at: f64,
+    settings: (f64, Value),
+    remote: Option<Box<remote::Offscreen>>,
 }
 
 /// Whether the engine journals edits (the editor core's `undo` exists).
@@ -288,7 +322,7 @@ fn fly(e: &mut Engine, mv: DVec3, yaw: f64, pitch: f64) {
 }
 
 fn frame_ids(e: &mut Engine, ids: &[u32]) {
-    let v = items(e, Some(ids));
+    let v = items(e, Some(ids)).0;
     if v.is_empty() {
         return;
     }
@@ -348,8 +382,11 @@ fn mesh_bounds(e: &Engine, cache: &mut HashMap<String, (DVec3, DVec3)>, mesh: &s
     }
 }
 
-/// Entities on the body in view (near the camera, or the given ids) as boxes in the site frame.
-fn items(e: &mut Engine, only: Option<&[u32]>) -> Vec<gui::Item> {
+/// Entities on the body in view as boxes in the site frame: the given ids, or those near the camera and big enough
+/// on screen to point at (the selected ones always), with the number left out.
+fn items(e: &mut Engine, only: Option<&[u32]>) -> (Vec<gui::Item>, usize) {
+    let wanted: HashSet<u32> = only.unwrap_or(&e.studio.selection).iter().copied().collect();
+    let mut hidden = 0;
     let mut cache = std::mem::take(&mut e.studio.bounds);
     let out = {
         let (eye, _, _) = camera(e);
@@ -359,9 +396,8 @@ fn items(e: &mut Engine, only: Option<&[u32]>) -> Vec<gui::Item> {
         let c = e.scripts.ctx.borrow();
         let mut out = vec![];
         for x in c.entities.iter() {
-            if let Some(ids) = only
-                && !ids.contains(&x.id)
-            {
+            let chosen = wanted.contains(&x.id);
+            if only.is_some() && !chosen {
                 continue;
             }
             let b = if x.body.is_empty() { home } else { e.cosmos.bodies.iter().position(|bd| bd.def.name == x.body).unwrap_or(home) };
@@ -370,11 +406,18 @@ fn items(e: &mut Engine, only: Option<&[u32]>) -> Vec<gui::Item> {
             }
             // quick distance check on x/z before the exact position
             let (dx, dz) = (x.position[0] as f64 - eye.x, x.position[2] as f64 - eye.z);
-            if only.is_none() && dx * dx + dz * dz > 3000.0 * 3000.0 {
+            let d2 = dx * dx + dz * dz;
+            if !chosen && d2 > 3000.0 * 3000.0 {
                 continue;
             }
             let pivot = site.to_local(e.entity_body_pos(x, b));
             let (lo, hi) = mesh_bounds(e, &mut cache, &x.mesh);
+            // about three pixels of a full HD screen
+            let size = (hi - lo).max_element() * x.scale.iter().fold(0.0f32, |a, b| a.max(b.abs())) as f64;
+            if !chosen && size * size < d2 * 0.003 * 0.003 {
+                hidden += 1;
+                continue;
+            }
             let rot = x.rotation.map(|v| v as f64);
             let scale = x.scale.map(|v| v as f64);
             out.push(gui::Item {
@@ -389,25 +432,33 @@ fn items(e: &mut Engine, only: Option<&[u32]>) -> Vec<gui::Item> {
         out
     };
     e.studio.bounds = cache;
-    out
+    (out, hidden)
 }
 
-fn refresh_nodes(e: &mut Engine) {
-    let mut parents: HashMap<u32, u32> = HashMap::new();
-    if has("hierarchy")
-        && let Ok(h) = call(e, "hierarchy", json!({}))
-    {
-        parents = tree::parse_hierarchy(&h).into_iter().collect();
+/// `items`, gathered again each frame in a small world and less often in a big one, so that it never costs more
+/// than about a tenth of the time. A change the Studio made shows at once.
+fn items_now(e: &mut Engine) -> (Arc<Vec<gui::Item>>, usize) {
+    let (at, cost, _, _) = e.studio.items;
+    if e.studio.nodes_dirty || at.is_none_or(|t| t.elapsed().as_secs_f32() > (cost * 10.0).min(1.0)) {
+        let t = std::time::Instant::now();
+        let (v, hidden) = items(e, None);
+        e.studio.items = (Some(t), if v.len() < 2000 { 0.0 } else { t.elapsed().as_secs_f32() }, Arc::new(v), hidden);
     }
-    let nodes: Vec<Node> = e
-        .scripts
-        .ctx
-        .borrow()
-        .entities
-        .iter()
-        .map(|x| Node { id: x.id, name: x.name.clone(), mesh: x.mesh.clone(), parent: parents.get(&x.id).copied().unwrap_or(0), tags: x.tags.clone() })
-        .collect();
-    e.studio.nodes = Arc::new(nodes);
+    (e.studio.items.2.clone(), e.studio.items.3)
+}
+
+/// Bring the scene tree's data up to date. When nothing it shows has changed the old list stays, so the tree is not
+/// sorted and flattened again.
+fn refresh_nodes(e: &mut Engine) {
+    let fresh = {
+        let c = e.scripts.ctx.borrow();
+        let old = &e.studio.nodes;
+        let same = old.len() == c.entities.len() && old.iter().zip(&c.entities).all(|(n, x)| n.id == x.id && n.parent == x.parent && n.name == x.name && n.mesh == x.mesh && n.tags == x.tags);
+        (!same).then(|| c.entities.iter().map(|x| Node { id: x.id, name: x.name.clone(), mesh: x.mesh.clone(), parent: x.parent, tags: x.tags.clone() }).collect::<Vec<_>>())
+    };
+    if let Some(n) = fresh {
+        e.studio.nodes = Arc::new(n);
+    }
     e.studio.nodes_at = e.time;
     e.studio.nodes_dirty = false;
 }
@@ -443,20 +494,184 @@ fn refresh_history(e: &mut Engine) -> Vec<String> {
     e.studio.history.1.clone()
 }
 
-/// Everything the panels show this frame.
-pub fn build_view(e: &mut Engine) -> View {
-    if e.studio.nodes_dirty || e.time - e.studio.nodes_at > 0.3 || e.studio.nodes.len() != e.scripts.ctx.borrow().entities.len() {
+/// Where a ray in the site frame first meets the ground, by stepping along it (longer steps the higher it is).
+fn ground_ray(e: &Engine, o: DVec3, d: DVec3) -> Option<DVec3> {
+    let above = |t: f64| {
+        let p = o + d * t;
+        p.y - e.ground(p.x as f32, p.z as f32) as f64
+    };
+    let mut t = 0.0;
+    let mut h = above(0.0);
+    if h < 0.0 {
+        return None;
+    }
+    for _ in 0..240 {
+        let mut t0 = t;
+        t += (h * 0.6).clamp(0.4 + t * 0.004, 200.0);
+        if t > 8000.0 || (h > 9000.0 && d.y >= 0.0) {
+            return None;
+        }
+        h = above(t);
+        if h <= 0.0 {
+            // halve the last step until it is a centimetre
+            let mut t1 = t;
+            for _ in 0..16 {
+                let m = (t0 + t1) * 0.5;
+                if above(m) > 0.0 { t0 = m } else { t1 = m }
+            }
+            let p = o + d * t1;
+            return Some(DVec3::new(p.x, e.ground(p.x as f32, p.z as f32) as f64, p.z));
+        }
+    }
+    None
+}
+
+/// The heights the ground grid is drawn at: 41 by 41 points round where the camera looks, spaced by its height.
+/// Points the last grid already had are kept, so flying along only measures the new rows.
+fn grid(e: &mut Engine, eye: DVec3, fwd: DVec3) -> Option<gui::Grid> {
+    const N: usize = 41;
+    let height = eye.y - e.ground(eye.x as f32, eye.z as f32) as f64;
+    let step = [(8.0, 1.0), (25.0, 2.0), (70.0, 5.0), (180.0, 10.0), (500.0, 25.0), (1500.0, 100.0)].iter().find(|(h, _)| height < *h)?.1;
+    // the middle of the grid is ahead of the camera, further ahead when it looks towards the horizon
+    let ahead = (height.max(1.0) / (-fwd.y).max(0.12)).min(step * 12.0);
+    let flat = DVec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+    let c = eye + flat * ahead;
+    let snap = step * 5.0;
+    let half = (N - 1) as f64 * 0.5 * step;
+    let (x0, z0) = ((c.x / snap).round() * snap - half, (c.z / snap).round() * snap - half);
+    let edits = e.stamps.len();
+    let old = e.studio.grid.take().filter(|g| g.step == step && e.studio.grid_edits == edits);
+    if let Some(g) = &old && g.x0 == x0 && g.z0 == z0 {
+        e.studio.grid = old.clone();
+        return old;
+    }
+    let mut h = Vec::with_capacity(N * N);
+    let (di, dj) = old.as_ref().map(|g| (((x0 - g.x0) / step).round() as i64, ((z0 - g.z0) / step).round() as i64)).unwrap_or((i64::MAX / 2, 0));
+    for j in 0..N as i64 {
+        for i in 0..N as i64 {
+            let (oi, oj) = (i + di, j + dj);
+            let kept = old.as_ref().filter(|_| (0..N as i64).contains(&oi) && (0..N as i64).contains(&oj)).map(|g| g.h[oj as usize * N + oi as usize]);
+            h.push(kept.unwrap_or_else(|| e.ground((x0 + i as f64 * step) as f32, (z0 + j as f64 * step) as f32)));
+        }
+    }
+    e.studio.grid = Some(gui::Grid { x0, z0, step, n: N, h: Arc::new(h) });
+    e.studio.grid_edits = edits;
+    e.studio.grid.clone()
+}
+
+/// The choice lists of the Create panel that never change: eras, regions, biomes, effects...
+pub(crate) fn static_choices() -> recipes::Choices {
+    use recipes::{human, Choice};
+    static LISTS: std::sync::OnceLock<recipes::Choices> = std::sync::OnceLock::new();
+    LISTS
+        .get_or_init(|| {
+            let cat = crate::architect::Library::get().catalogue();
+            // [{id, label}], with "leave it to the rules" first unless `must`
+            let from = |v: &Value| -> Vec<Choice> { v.as_array().into_iter().flatten().filter_map(|x| x["id"].as_str().map(|id| (id.to_string(), x["label"].as_str().map(String::from).unwrap_or_else(|| human(id))))).collect() };
+            let or_rules = |mut v: Vec<Choice>| {
+                v.insert(0, (String::new(), "By the rules".into()));
+                v
+            };
+            let names = |v: Vec<&str>, first: Option<&str>| -> Vec<Choice> { first.map(|f| (String::new(), f.to_string())).into_iter().chain(v.into_iter().map(|n| (n.to_string(), human(n)))).collect() };
+            let mut buildings: Vec<Choice> = cat["buildings_by_category"].as_object().into_iter().flatten().flat_map(|(_, v)| from(v)).collect();
+            buildings.sort_by(|a, b| a.1.cmp(&b.1));
+            // open on something small and familiar
+            if let Some(i) = buildings.iter().position(|b| b.0 == "cottage" || b.0 == "house") {
+                let b = buildings.remove(i);
+                buildings.insert(0, b);
+            }
+            let mut meshes = names(vec!["cube", "sphere", "cylinder", "cone"], None);
+            let mut trees: Vec<Choice> = crate::treegen::species_catalog().iter().map(|s| (format!("tree:{}", s.name), format!("{} (plant)", human(&s.name)))).collect();
+            trees.append(&mut meshes);
+            let biomes = crate::biomes::catalogue();
+            let mut biome_list = names(biomes.as_array().into_iter().flatten().filter(|b| b["placed_by"] == "climate").filter_map(|b| b["name"].as_str()).collect(), None);
+            biome_list.insert(0, ("all".into(), "All of them, by climate".into()));
+            [
+                ("eras", or_rules(from(&cat["eras"]))),
+                ("regions", or_rules(from(&cat["regions"]))),
+                ("wealth", or_rules(from(&cat["wealth"]))),
+                ("settlements", or_rules(from(&cat["settlements"]))),
+                ("alignments", or_rules(from(&cat["road_alignments"]))),
+                ("buildings", buildings),
+                ("meshes", trees),
+                ("particles", names(crate::particles::PRESETS.iter().map(|p| p.0).collect(), None)),
+                ("lights", names(crate::lights::PRESETS.iter().map(|p| p.0).collect(), None)),
+                ("biomes", biome_list),
+                ("shapes", names(crate::shape::SHAPE_PRESETS.iter().map(|p| p.0).filter(|n| *n != "default").collect(), Some("As it is"))),
+                ("floras", names(crate::biomes::FLORA_PRESETS.iter().map(|p| p.0).collect(), Some("As it is"))),
+            ]
+            .into_iter()
+            .collect()
+        })
+        .clone()
+}
+
+/// The plans the architect keeps: settlements and cities (a city's districts are part of it).
+fn refresh_plans(e: &mut Engine) {
+    let r = call(e, "get_plan", json!({})).unwrap_or_default();
+    let cities: Vec<String> = r["cities"].as_array().into_iter().flatten().filter_map(|c| c.as_str().or(c["name"].as_str()).map(String::from)).collect();
+    let mut plans: Vec<gui::PlanRow> = cities.iter().map(|c| gui::PlanRow { name: c.clone(), label: "City".into(), city: true }).collect();
+    for p in r["plans"].as_array().into_iter().flatten() {
+        let name = p["name"].as_str().unwrap_or("").to_string();
+        if !cities.iter().any(|c| name.starts_with(&format!("{c}/"))) {
+            plans.push(gui::PlanRow { name, label: p["label"].as_str().unwrap_or("").to_string(), city: false });
+        }
+    }
+    if plans != e.studio.plans || e.studio.choices.is_empty() {
+        let mut c = static_choices();
+        c.insert("plans", plans.iter().map(|p| (p.name.clone(), p.name.clone())).collect());
+        e.studio.choices = Arc::new(c);
+        e.studio.plans = plans;
+    }
+}
+
+/// Everything the panels show this frame; `w` says what they need beyond the usual.
+pub fn build_view(e: &mut Engine, w: &Wants) -> View {
+    files::tick(e, w.files);
+    let (near, items_hidden) = items_now(e);
+    if e.studio.nodes_dirty || e.time - e.studio.nodes_at > if e.studio.nodes.len() < 5000 { 0.3 } else { 1.0 } || e.studio.nodes.len() != e.scripts.ctx.borrow().entities.len() {
         refresh_nodes(e);
     }
     poll_selection(e);
     let (eye, fwd, up) = camera(e);
-    let items = items(e, None);
     // forget selected ids that no longer exist
-    let live: std::collections::HashSet<u32> = e.studio.nodes.iter().map(|n| n.id).collect();
-    e.studio.selection.retain(|id| live.contains(id));
+    if !e.studio.selection.is_empty() {
+        let sel: HashSet<u32> = e.studio.selection.iter().copied().collect();
+        let live: HashSet<u32> = e.studio.nodes.iter().map(|n| n.id).filter(|id| sel.contains(id)).collect();
+        e.studio.selection.retain(|id| live.contains(id));
+    }
     let primary = e.studio.selection.first().copied().and_then(|id| crate::tools::call(e, "get_entity", &json!({"id": id})).ok());
-    let target = items.iter().find(|i| Some(i.id) == e.studio.selection.first().copied()).map(|i| i.pivot).unwrap_or(eye + DVec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero() * 15.0);
+    let target = near.iter().find(|i| Some(i.id) == e.studio.selection.first().copied()).map(|i| i.pivot).unwrap_or(eye + DVec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero() * 15.0);
     let ground_y = e.ground(target.x as f32, target.z as f32) as f64;
+    let grid = if w.grid { grid(e, eye, fwd) } else { None };
+    let cursor = w.ray.and_then(|(o, d)| ground_ray(e, o, d));
+    let ring = cursor
+        .filter(|_| w.ring > 0.0)
+        .map(|c| {
+            let n = if w.ring > 40.0 { 72 } else { 40 };
+            (0..n)
+                .map(|i| {
+                    let a = i as f64 / n as f64 * std::f64::consts::TAU;
+                    let (x, z) = (c.x + a.cos() * w.ring, c.z + a.sin() * w.ring);
+                    DVec3::new(x, e.ground(x as f32, z as f32) as f64 + 0.05, z)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if w.plans || e.studio.choices.is_empty() {
+        refresh_plans(e);
+    }
+    if w.settings && e.time - e.studio.settings.0 > 0.2 || e.studio.settings.1.is_null() {
+        e.studio.settings = (e.time, serde_json::to_value(&e.settings).unwrap_or_default());
+    }
+    let missions = if w.missions {
+        call(e, "list_missions", json!({})).ok().map(|r| {
+            let s = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+            r["missions"].as_array().into_iter().flatten().map(|m| gui::MissionRow { id: s(m, "id"), title: s(m, "title"), state: s(m, "state"), category: s(m, "category"), nodes: m["nodes"].as_u64().unwrap_or(0) as usize }).collect()
+        }).unwrap_or_default()
+    } else {
+        vec![]
+    };
     let s = &e.settings;
     let env = vec![
         ("time_of_day", "time", 0.0, 24.0, s.time_of_day as f64),
@@ -464,7 +679,7 @@ pub fn build_view(e: &mut Engine) -> View {
         ("cloud_cover", "clouds", 0.0, 1.0, s.cloud_cover as f64),
         ("rain", "rain", 0.0, 1.0, s.rain as f64),
         ("snow", "snow", 0.0, 1.0, s.snow as f64),
-        ("fog_density", "fog", 0.0, 1.0, s.fog_density as f64),
+        ("fog_density", "fog", 0.0, 0.01, s.fog_density as f64),
         ("wind", "wind", 0.0, 1.0, s.wind as f64),
     ];
     let now = e.time;
@@ -476,7 +691,8 @@ pub fn build_view(e: &mut Engine) -> View {
         fwd,
         up,
         fov_y: (e.settings.fov as f64).to_radians(),
-        items,
+        items: near,
+        items_hidden,
         nodes: e.studio.nodes.clone(),
         selection: e.studio.selection.clone(),
         primary,
@@ -505,6 +721,19 @@ pub fn build_view(e: &mut Engine) -> View {
         fps: e.fps,
         body: e.cosmos.bodies[e.frame_body].def.name.clone(),
         lint: e.studio.lint.clone(),
+        grid,
+        cursor,
+        ring,
+        choices: e.studio.choices.clone(),
+        scene: e.studio.scene.clone(),
+        dirty: files::dirty(e),
+        scenes: e.studio.scenes.clone(),
+        prefabs: e.studio.prefabs.clone(),
+        missions,
+        plans: e.studio.plans.clone(),
+        settings: if w.settings { e.studio.settings.1.clone() } else { Value::Null },
+        busy: e.studio.job.as_ref().map(|j| j.0.clone()),
+        form_result: e.studio.form_result.take(),
     }
 }
 
@@ -779,6 +1008,49 @@ fn validate(e: &mut Engine) {
     }
 }
 
+/// Rest entities on whatever is under them, as one step.
+fn ground(e: &mut Engine, ids: &[u32]) -> Result<(), String> {
+    // children move with their parents
+    let nodes = e.studio.nodes.clone();
+    let set: HashSet<u32> = ids.iter().copied().collect();
+    let child: HashSet<u32> = nodes.iter().filter(|n| set.contains(&n.parent)).map(|n| n.id).collect();
+    let calls: Vec<Value> = ids.iter().filter(|id| !child.contains(id)).map(|id| json!({"method": "place_on_surface", "params": {"id": id, "keep_yaw": true}})).collect();
+    batch(e, calls)
+}
+
+/// One `batch` call; its first error, if any.
+fn batch(e: &mut Engine, calls: Vec<Value>) -> Result<(), String> {
+    let r = call(e, "batch", json!({"calls": calls}))?;
+    e.studio.nodes_dirty = true;
+    match r["results"].as_array().into_iter().flatten().find_map(|x| x.get("error")) {
+        Some(er) => Err(er.as_str().map(String::from).unwrap_or_else(|| er["message"].as_str().map(String::from).unwrap_or_else(|| er.to_string()))),
+        None => Ok(()),
+    }
+}
+
+fn update_all(e: &mut Engine, ids: &[u32], fields: &Map<String, Value>, shift: [f64; 3], light: Option<Value>) -> Result<(), String> {
+    let at: HashMap<u32, [f32; 3]> = {
+        let set: HashSet<u32> = ids.iter().copied().collect();
+        e.scripts.ctx.borrow().entities.iter().filter(|x| set.contains(&x.id)).map(|x| (x.id, x.position)).collect()
+    };
+    let mut calls = vec![];
+    for (id, p) in at {
+        if let Some(l) = &light {
+            let mut l = l.clone();
+            l["id"] = json!(id);
+            calls.push(json!({"method": "set_light", "params": l}));
+            continue;
+        }
+        let mut f = fields.clone();
+        f.insert("id".into(), json!(id));
+        if shift != [0.0; 3] {
+            f.insert("position".into(), json!([r4(p[0] as f64 + shift[0]), r4(p[1] as f64 + shift[1]), r4(p[2] as f64 + shift[2])]));
+        }
+        calls.push(json!({"method": "update_entity", "params": f}));
+    }
+    batch(e, calls)
+}
+
 pub fn apply(e: &mut Engine, actions: Vec<Action>) {
     for a in actions {
         if let Err(er) = apply_one(e, a) {
@@ -787,8 +1059,146 @@ pub fn apply(e: &mut Engine, actions: Vec<Action>) {
     }
 }
 
+/// Something slow is about to run: show what it is for a couple of frames first, then do it.
+fn later(e: &mut Engine, label: String, a: Action) {
+    e.studio.job = Some((label, a, 2));
+}
+
+/// Run the waiting job once its message has been on screen. Called once a frame by the window.
+pub fn run_job(e: &mut Engine) {
+    let Some((_, _, frames)) = e.studio.job.as_mut() else { return };
+    if *frames > 0 {
+        *frames -= 1;
+        return;
+    }
+    let (_, a, _) = e.studio.job.take().unwrap();
+    if let Err(er) = do_job(e, a) {
+        toast(e, er);
+    }
+    e.studio.nodes_dirty = true;
+    e.studio.grid = None;
+}
+
+fn do_job(e: &mut Engine, a: Action) -> Result<(), String> {
+    match a {
+        Action::OpenScene(p) => files::open(e, &p),
+        Action::NewScene(id) => files::new_scene(e, id),
+        Action::Run { tool, params, .. } => {
+            let r = call(e, &tool, Value::Object(params))?;
+            let ids = result_ids(&r);
+            match tool.as_str() {
+                // a town may have moved to a better site: show it
+                "plan_settlement" | "plan_city" => {
+                    let n = r["buildings"].as_u64().or_else(|| r["buildings_by_type"].as_object().map(|m| m.values().filter_map(Value::as_u64).sum())).unwrap_or(0);
+                    toast(e, if n > 0 { format!("built {n} buildings") } else { "built".into() });
+                    look_at_plan(e, &r);
+                }
+                "clear_settlement" | "clear_city" => toast(e, "removed"),
+                "set_terrain" => toast(e, "the land is being remade"),
+                "scatter" => toast(e, format!("placed {}", r["placed"].as_u64().or(r["count"].as_u64()).unwrap_or(ids.len() as u64))),
+                // these ids are entities; those of vehicles and particle emitters are not
+                "spawn_light" | "create_character" | "spawn_npc" => select(e, ids),
+                _ => toast(e, "done"),
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Fly to a plan from its summary (`centre`, `radius_m`).
+fn look_at_plan(e: &mut Engine, r: &Value) {
+    let c = &r["centre"];
+    if let (Some(x), Some(z)) = (c[0].as_f64().or(c["x"].as_f64()), c[1].as_f64().or(c["z"].as_f64()).or(c["y"].as_f64())) {
+        let y = e.ground(x as f32, z as f32) as f64;
+        let radius = r["radius_m"].as_f64().unwrap_or(150.0);
+        frame_point(e, DVec3::new(x, y, z), radius.clamp(20.0, 1500.0) * 0.6);
+    }
+}
+
 fn apply_one(e: &mut Engine, a: Action) -> Result<(), String> {
     match a {
+        Action::OpenScene(_) => later(e, "Opening the scene".into(), a),
+        Action::NewScene(_) => later(e, "Making a new scene".into(), a),
+        Action::Run { ref label, .. } => later(e, label.clone(), a),
+        Action::SaveScene(p) => files::save(e, &p)?,
+        Action::RunForm { tool, params } => {
+            let r = call(e, &tool, Value::Object(params));
+            e.studio.nodes_dirty = true;
+            e.studio.form_result = Some(r.map(|v| {
+                let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
+                if s.len() > 20_000 {
+                    s.truncate(s.floor_char_boundary(20_000));
+                    s.push_str("\n...");
+                }
+                s
+            }));
+        }
+        Action::Copy(ids) => {
+            toast(e, format!("copied {}", ids.len()));
+            e.studio.clipboard = ids;
+        }
+        Action::Paste(ray) => {
+            let ids = e.studio.clipboard.clone();
+            if ids.is_empty() {
+                return Ok(());
+            }
+            let from = items(e, Some(&ids)).0.first().map(|i| i.pivot).ok_or("what was copied is gone")?;
+            let to = ray.and_then(|(o, d)| ground_ray(e, o, d)).unwrap_or(from + DVec3::new(1.0, 0.0, 1.0));
+            let new = call(e, "duplicate_entities", json!({"ids": ids, "offset": [r4(to.x - from.x), 0.0, r4(to.z - from.z)]})).map(|r| result_ids(&r))?;
+            e.studio.nodes_dirty = true;
+            ground(e, &new)?;
+            select(e, new);
+        }
+        Action::Ground(ids) => ground(e, &ids)?,
+        Action::MakePrefab(name) => {
+            call(e, "create_prefab", json!({"name": name}))?;
+            e.studio.files_at = 0.0;
+            toast(e, format!("saved prefab {name}"));
+        }
+        Action::GotoPlan(name) => {
+            let r = call(e, "get_plan", json!({"name": name}))?;
+            look_at_plan(e, &r);
+        }
+        Action::Mission { op, id } => {
+            call(e, op, if op == "start_mission" { json!({"id": id, "force": true}) } else { json!({"id": id}) })?;
+            if op == "start_mission" {
+                set_play(e, true);
+            }
+        }
+        // (the window opens the browser, see host.rs)
+        Action::MissionEditor => {
+            if e.studio.port.is_none() {
+                return Err("the mission editor needs the agent API, which is off (--no-api)".into());
+            }
+        }
+        Action::StartHere => {
+            let l = e.player_local();
+            let y = e.ground(l.x as f32, l.z as f32).max(e.water_level_at(l.x as f32, l.z as f32)) as f64;
+            let cam = Saved::of(e);
+            e.set_player_local(l.x, y, l.z);
+            e.player.pitch = 0.0;
+            let mut start = Saved::of(e);
+            cam.restore(e);
+            // walking, in the view the game had
+            start.mode = Mode::Walk;
+            if let Some(s) = &e.studio.saved {
+                start.view = s.view.clone();
+            }
+            e.studio.saved = Some(start);
+            // (not in the journal, but worth saving)
+            e.studio.saved_seq = u64::MAX;
+            toast(e, "the player starts here now; save the scene to keep it");
+        }
+        Action::UpdateAll { ids, fields, shift, light } => update_all(e, &ids, &fields, shift, light)?,
+        Action::Begin(name) => {
+            call(e, "begin_transaction", json!({"name": name}))?;
+        }
+        Action::End => {
+            call(e, "commit_transaction", json!({}))?;
+        }
+        // (the panels turn this into a question)
+        Action::Ask(_) => {}
         Action::Select(ids) => select(e, ids),
         Action::Camera { mv, yaw, pitch } => fly(e, mv, yaw, pitch),
         Action::Frame(ids) => frame_ids(e, &ids),
@@ -861,6 +1271,13 @@ fn apply_one(e: &mut Engine, a: Action) -> Result<(), String> {
             })?;
             select(e, new);
         }
+        Action::DropAsset { path, origin, dir } if path.starts_with("prefab:") => {
+            let hit = ray_hit(e, origin, dir, true).ok_or("nothing under the mouse to place it on")?;
+            let r = call(e, "spawn_prefab", json!({"name": path.trim_start_matches("prefab:"), "position": [r4(hit.x), r4(hit.y), r4(hit.z)]}))?;
+            e.studio.nodes_dirty = true;
+            let root = r["root"].as_u64().map(|r| vec![r as u32]).unwrap_or_else(|| result_ids(&r));
+            select(e, root);
+        }
         Action::DropAsset { path, origin, dir } => {
             let new = edit(e, &format!("place {}", tree::short_mesh(&path)), &[], |e| {
                 if has("place_on_surface") {
@@ -924,7 +1341,7 @@ fn apply_one(e: &mut Engine, a: Action) -> Result<(), String> {
             e.studio.assets = found;
         }
         Action::Terrain { kind, origin, dir, radius, strength } => {
-            let hit = ray_hit(e, origin, dir, false).ok_or("the brush is not over the ground")?;
+            let hit = ground_ray(e, origin, dir).ok_or("the brush is not over the ground")?;
             let (x, z) = (r4(hit.x), r4(hit.z));
             let p = match kind.as_str() {
                 "raise" => json!({"kind": "raise", "x": x, "z": z, "radius": radius, "height": strength}),
@@ -965,6 +1382,8 @@ pub fn state(e: &Engine) -> Value {
         "top_view": o.top_view,
         "panels": o.panels,
         "brush": o.brush,
+        "scene": e.studio.scene,
+        "unsaved_changes": files::dirty(e),
         "physics_preview": e.studio.preview.is_some(),
         "paused": e.agent.paused,
         "camera": {"position": [r4(eye.x), r4(eye.y), r4(eye.z)], "yaw": r4(yaw), "pitch": r4(pitch), "fov": e.settings.fov, "speed": o.cam_speed},
@@ -994,7 +1413,7 @@ pub fn console(e: &mut Engine, args: &[&str]) -> Result<String, String> {
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
-    use crate::tools::{arr, boolean, num, obj, string, Tool};
+    use crate::tools::{any, arr, boolean, int, num, obj, string, Tool};
     vec![
         Tool::new("studio", "studio", "Open or close Autbot Studio, the visual editor in the game window (F1), and set its options. Every edit the Studio makes is an ordinary tool call, so agents and people edit the same way. Returns the same as studio_state.")
             .param(boolean("open", "Open (true) or close (false) the editor. Closing puts the camera back where the player was."))
@@ -1012,11 +1431,20 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(boolean("top_view", "Show the second, top-down view."))
             .param(boolean("physics_preview", "Run the rigid bodies; turning it off puts them back where they were."))
             .param(obj("panels", "Panels to show or hide: {hierarchy, inspector, bottom} booleans."))
+            .param(string("open_scene", "Open this scene file in the editor and remember it as the one Save writes to. Unsaved changes are lost."))
+            .param(string("save_scene", "Save the scene to this file (\"\" = the one it came from). The game's own player position is saved, not the editor camera."))
             .param(num("camera_speed", "Editor camera fly speed, m/s.").range(1.0, 2000.0))
-            .returns("{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}")
+            .returns("{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, scene, unsaved_changes, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}")
             .run(|e, p| {
+                if let Some(f) = p["open_scene"].as_str() {
+                    files::open(e, f)?;
+                }
                 if let Some(on) = p["open"].as_bool() {
                     set_open(e, on);
+                }
+                if let Some(f) = p["save_scene"].as_str() {
+                    let f = if f.is_empty() { e.studio.scene.clone().ok_or("save_scene: the scene has no file yet; name one")? } else { f.to_string() };
+                    files::save(e, &f)?;
                 }
                 if let Some(on) = p["play"].as_bool() {
                     if on && !e.studio.open {
@@ -1082,8 +1510,25 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                 Ok(state(e))
             }),
         Tool::new("studio_state", "studio", "What Autbot Studio shows: whether it is open (and in a window), play-in-editor, the selection, gizmo and snapping, panels, overlays and the editor camera.")
-            .returns("{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}")
+            .returns("{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, scene, unsaved_changes, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}")
             .run(|e, _| Ok(state(e))),
+        Tool::new("studio_ui", "studio", "Use the Studio's own panels without a window or a mouse: click by label, type, press keys, then get a picture of the editor or the list of what is on screen. For seeing what a person sees and for testing the editor; to edit the world, call the tools themselves. Opens the Studio if it is closed. Its panels are separate from those in the person's window, the world and the selection are the same.")
+            .param(any("click", "Click this: a label as shown (\"Create\", \"Town or village\") or [x, y] in the picture."))
+            .param(any("hover", "Move the pointer here without clicking: a label or [x, y]."))
+            .param(int("nth", "Which one, when several have the label (from 0).").min(0.0))
+            .param(string("button", "Mouse button (default left).").choices(&["left", "right"]))
+            .param(boolean("double", "Double-click."))
+            .param(arr("drag_to", "Hold the button and drag to [x, y]."))
+            .param(string("with", "Hold these while clicking: ctrl, shift or ctrl+shift."))
+            .param(num("wheel", "Turn the wheel by this many points (up is positive).").range(-10000.0, 10000.0))
+            .param(string("text", "Then type this into the field that has the keyboard."))
+            .param(string("key", "Then press this key: \"ctrl+k\", \"enter\", \"f\", \"escape\"."))
+            .param(arr("size", "Window size [width, height] (default [1600, 900], kept between calls)."))
+            .param(string("picture", "Save a picture of the editor here (.png or .jpg)."))
+            .param(boolean("world", "false leaves the world out of the picture, which is much faster."))
+            .param(boolean("widgets", "Also list what is on screen: [{label, kind, at}]."))
+            .returns("{picture?, widgets?, toasts, selection}")
+            .run(remote::run),
     ]
 }
 
