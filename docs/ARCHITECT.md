@@ -81,6 +81,8 @@ The generator works in this order, reading every number from the rules:
 11. **Seating**: every plot is levelled at the height of its street (up to 3.4 m of cut or 2 m of fill), so front doors
     are a step or two up from the pavement on a hillside too.
 
+![A main junction of a modern town](images/towns/junction.jpg)
+
 ## Roads
 
 Roads are routed by A* over the terrain with a cost for length, grade, earthwork, water, turning and a wander noise.

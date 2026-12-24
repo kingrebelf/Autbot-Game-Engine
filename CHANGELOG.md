@@ -13,7 +13,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   seconds, with its houses level with their streets.
 - Main roads run on into the country, and meet it at one height. Lighthouses, marinas and watermills need water.
 - After dark windows light up and street lamps glow, light the road and go out by day (`dusk` on any light). Moonlight
-  counted as daylight before, so towns stayed dark.
+  counted as daylight before, so towns stayed dark. The night drains colour only from what is dark.
 - From afar a town keeps its streets and its skyline, with roofs, however short the streaming distance; a town built out
   of the player's sight gets its interiors. Front steps and porches can be walked up. Lawns reach the pavement.
 - Houses stand level with their street on hillsides: the plot is cut or filled instead of the house standing on a tall

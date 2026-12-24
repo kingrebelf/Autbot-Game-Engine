@@ -434,7 +434,9 @@ fn update(e: &mut Engine) {
     let loaded: Vec<(String, usize)> = st.interiors.keys().cloned().collect();
     for k in loaded {
         let d = dist.get(&k).copied().unwrap_or(f32::MAX);
-        let keep = want.contains(&k) || (d <= s.near_m * 1.2 && st.interiors.len() <= s.max_interiors);
+        // (one that is clearly nearer needs the place: the player may be at its door)
+        let nearer = want.iter().any(|w| !st.interiors.contains_key(w) && dist.get(w).is_some_and(|x| x + 8.0 < d));
+        let keep = want.contains(&k) || (d <= s.near_m * 1.2 && st.interiors.len() <= s.max_interiors && !nearer);
         if !keep {
             let it = st.interiors.remove(&k).unwrap();
             gone.extend(it.ids);
