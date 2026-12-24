@@ -198,7 +198,8 @@ on open ground, and the water itself in a ford, a flooded street or a marsh, mor
 - **Things** (src/coupling.rs, src/vehicle/bodies.rs). What stands or moves near a car is collected once a frame from
   a spatial index; its shapes are then tested against the car's nodes (and points inside its panels, for posts thinner
   than the gaps between nodes) in every solver step. Every push acts on both: a 60 kg crate is thrown, a 3 t boulder
-  shoves the car, a 40 t block stops it. Momentum is conserved to rounding, in full and rigid levels alike. Falling
+  shoves the car, a 40 t block stops it. The **rocks, stumps, fallen trunks and logs of the forest** stop it too, in the
+  shape they are drawn (src/stones.rs): a wheel climbs a low stone, a boulder bends the nose. Momentum is conserved to rounding, in full and rigid levels alike. Falling
   trees, lying trunks and logs, and `light` traffic count too. What gives way under the blow (a fence, a post, a
   window, a wall; see [DESTRUCTION.md](DESTRUCTION.md)) costs the car the energy it took to break and no more, in
   the step it breaks; what holds stops the car. Leaning on something is a load, not a blow, and does not wear it down. Events: `entity_hit {id, by, speed, energy_j, impulse_ns, position}`.
@@ -209,6 +210,14 @@ on open ground, and the water itself in a ford, a flooded street or a marsh, mor
   for about 30 s, goes down by the nose, and lies on the bed. The engine stops when its intake is under water and stays
   stopped until `vehicle_reset` / repair; a 40 cm ford is no problem. `vehicle_state` has
   `water: {submerged, flooded, engine_drowned}`.
+
+### Agents: stopping a car and reading its speed
+
+With automatic gears a brake that is **held at a standstill selects reverse**, as the player's S key does, and the car
+backs away under power. A headless engine goes on running between two calls, so a car left with `brake: 1` after a
+crash may be found a long way off. To make it stand still use `vehicle_control {id, throttle: 0, brake: 0, handbrake: 1}`.
+In `vehicle_state`, `speed_kmh` is the speed along the car's nose (negative backwards), `ground_speed_kmh` the speed over
+the ground in any direction, and `reversing` says that it is driving backwards in a reverse gear.
 
 ## Car-to-car collisions
 

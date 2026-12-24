@@ -241,7 +241,8 @@ fn clouds_half(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(lut_out, gid.xy, cloud_march_near(dir, 1.0e9, jit));
 }
 
-// The marched clouds at the pixel `frag` (its centre), between the four rays round it; alpha -1 where one is missing.
+// The marched clouds at the pixel `frag` (its centre), from the rays round it; alpha -1 where one of the nearest four
+// is missing.
 fn clouds_from_half(frag: vec2f) -> vec4f {
     let hi = vec2i(textureDimensions(half_clouds)) - 1;
     let h = (frag - 0.5 - half_corner()) * 0.5;
@@ -252,7 +253,22 @@ fn clouds_from_half(frag: vec2f) -> vec4f {
     let c01 = textureLoad(half_clouds, clamp(b + vec2i(0, 1), vec2i(0), hi), 0);
     let c11 = textureLoad(half_clouds, clamp(b + vec2i(1, 1), vec2i(0), hi), 0);
     if (min(min(c00.a, c10.a), min(c01.a, c11.a)) < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
-    return mix(mix(c00, c10, w.x), mix(c01, c11, w.x), w.y);
+    // A ray that grazes the edge of a cloud meets it or misses it by where its steps happen to fall: alone, that
+    // shows as speckle the temporal filter cannot settle. Those places are spread evenly over any 3x3 rays, so a
+    // small tent (1 2 1 each way) over the four between them gives the edge its true, soft cover.
+    let kx = vec4f(1.0 - w.x, 2.0 - w.x, 1.0 + w.x, w.x);
+    let ky = vec4f(1.0 - w.y, 2.0 - w.y, 1.0 + w.y, w.y);
+    var sum = vec4f(0.0);
+    var weight = 0.0;
+    for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+            let c = textureLoad(half_clouds, clamp(b + vec2i(i - 1, j - 1), vec2i(0), hi), 0);
+            let k = select(0.0, kx[i] * ky[j], c.a >= 0.0);   // (a ray left out counts for nothing)
+            sum += c * k;
+            weight += k;
+        }
+    }
+    return sum / weight;
 }
 
 // ---------------------------------------------------------------- sky dome

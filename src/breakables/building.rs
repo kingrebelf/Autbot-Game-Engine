@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 /// A part cut out of a building.
 pub struct Cut {
     pub kind: PartKind,
-    /// metres, from the middle of its box
+    /// as `kit::unitize` leaves it: a box of one metre, stretched to `size` when drawn
     mesh: Mesh,
     /// middle and size of its box, in the building's frame (y = 0 at the ground floor)
     pub centre: Vec3,
@@ -34,7 +34,7 @@ pub struct Cut {
 
 impl Cut {
     pub fn unit_mesh(&self) -> Mesh {
-        kit::unitize(self.mesh.clone(), self.size, 0.0)
+        self.mesh.clone()
     }
 }
 
@@ -379,27 +379,78 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
             } else {
                 None
             };
-            Cut { slab, thick: deep, kind, mesh: b.m, centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
+            Cut { slab, thick: deep, kind, mesh: kit::unitize(b.m, size, 0.0), centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
         })
         .collect()
 }
 
-type Cache = Mutex<Vec<(u64, Arc<Vec<Cut>>)>>;
+/// Buildings kept cut up: (what it is, its parts, their vertices), the one used last at the end.
+type Cache = Mutex<Vec<(u64, Arc<Vec<Cut>>, usize)>>;
 static CACHE: Cache = Mutex::new(Vec::new());
+/// Vertices kept in all (a house has 8,000, a big block 70,000; 48 bytes each).
+const CACHE_VERTS: usize = 1_500_000;
+/// Buildings being cut up on other threads.
+static CUTTING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
-/// [`cut`], remembered for the last few buildings (their parts are asked for one at a time when a scene loads).
+fn known(key: u64) -> Option<Arc<Vec<Cut>>> {
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let i = g.iter().position(|x| x.0 == key)?;
+    let c = g.remove(i);
+    let out = c.1.clone();
+    g.push(c);
+    Some(out)
+}
+
+/// [`cut`], remembered: the parts of an opened building are asked for one at a time as they break or load.
 pub fn cut_cached(s: &KitSpec) -> Arc<Vec<Cut>> {
     let key = hash(&s.key());
-    if let Some(c) = CACHE.lock().unwrap().iter().find(|x| x.0 == key) {
-        return c.1.clone();
+    if let Some(c) = known(key) {
+        return c;
     }
     let c = Arc::new(cut(s));
-    let mut g = CACHE.lock().unwrap();
-    if g.len() >= 8 {
-        g.remove(0);
+    let n = c.iter().map(|c| c.mesh.vertices.len()).sum();
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if !g.iter().any(|x| x.0 == key) {
+        g.push((key, c.clone(), n));
+        let mut sum: usize = g.iter().map(|x| x.2).sum();
+        while sum > CACHE_VERTS && g.len() > 4 {
+            sum -= g.remove(0).2;
+        }
     }
-    g.push((key, c.clone()));
     c
+}
+
+/// Is the building cut up already? If not, another thread starts on it: a big one takes longer than a frame has.
+pub fn cut_soon(s: &KitSpec) -> bool {
+    use crossbeam_channel::{unbounded, Sender};
+    static CUTTERS: std::sync::OnceLock<Sender<(u64, KitSpec)>> = std::sync::OnceLock::new();
+    let key = hash(&s.key());
+    if known(key).is_some() {
+        return true;
+    }
+    let mut now = CUTTING.lock().unwrap_or_else(|e| e.into_inner());
+    if now.contains(&key) {
+        return false;
+    }
+    let tx = CUTTERS.get_or_init(|| {
+        let (tx, rx) = unbounded::<(u64, KitSpec)>();
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 4).clamp(1, 4);
+        for _ in 0..n {
+            let rx = rx.clone();
+            let _ = std::thread::Builder::new().name("building cutter".into()).spawn(move || {
+                for (key, s) in rx {
+                    // (a building that cannot be cut must not take the thread with it: who asked cuts it, and sees why)
+                    let _ = std::panic::catch_unwind(|| cut_cached(&s));
+                    CUTTING.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != key);
+                }
+            });
+        }
+        tx
+    });
+    if tx.send((key, s.clone())).is_ok() {
+        now.push(key);
+    }
+    false
 }
 
 pub fn part_mesh_name(s: &KitSpec, n: usize) -> String {

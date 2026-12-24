@@ -2901,8 +2901,9 @@ impl Renderer {
         // (animated entities share one range under several names: free a range only when no name keeps it)
         freed.sort_by_key(|r| r.first_index);
         freed.dedup_by_key(|r| r.first_index);
+        let kept: std::collections::HashSet<u32> = self.ent_meshes.values().filter(|k| k.index_count > 0).map(|k| k.first_index).collect();
         for r in freed {
-            if !self.ent_meshes.values().any(|k| k.first_index == r.first_index && k.index_count > 0) {
+            if !kept.contains(&r.first_index) {
                 self.ent_arena.free(r);
                 // (the range will hold another mesh: what was worked out for this one must not be read for it)
                 self.ent_pbr.remove(&(r.first_index, r.base_vertex));

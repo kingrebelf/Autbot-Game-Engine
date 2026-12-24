@@ -1751,7 +1751,7 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | --- | --- | --- | --- |
 | `id` | integer | no | Vehicle id. |
 | `throttle` | number | no | 0-1. Range 0 to 1. |
-| `brake` | number | no | 0-1. Held at a standstill with automatic gears, it selects reverse. Range 0 to 1. |
+| `brake` | number | no | 0-1. Held at a standstill with automatic gears, it selects reverse and the car backs away: to keep it standing use handbrake 1. Time also runs between calls unless the engine is paused. Range 0 to 1. |
 | `steer` | number | no | -1 (left) to 1 (right). Range -1 to 1. |
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |

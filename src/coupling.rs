@@ -28,6 +28,8 @@ pub enum What {
     Tree(u32),
     /// a log on the ground: its place in the caller's list
     Log(usize),
+    /// a stone, a stump or a dead trunk of the forest (stones.rs)
+    Stone(u32),
 }
 
 /// One side of a contact: something with shapes that points are pushed out of.

@@ -21,6 +21,25 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain and snow stop at the roof: none falls indoors, and the walls and floors of rooms are neither streaked nor wet.
 - The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
 
+### Rocks that stop cars, blasts that do not stutter
+- Rocks, stumps, fallen trunks and logs of the forest are solid in the shape they are drawn: cars hit and climb them,
+  loose things and rubble come to rest on them, falling trees land on them and the player stands on them. Cars used to
+  drive straight through.
+- Big blasts no longer freeze the picture. 100 kg of TNT in a town of 1,265 buildings held one frame for 3.8 s on a 4-core
+  machine; the longest is now 72 ms, and 75 ms for a tonne. Forest and buildings are worked out on other threads while
+  the pressure front is on its way, trees are looked up once per piece of land and not once per brick, and rubble uses
+  a cheaper test against flying through walls.
+- `vehicle_state` has `ground_speed_kmh` and `reversing`. (With automatic gears a brake held at a standstill selects
+  reverse; use the handbrake to park.)
+
+### The start world, finished off
+- You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
+  where it used to pick the thickest wood nearby, often the inside of a bush.
+- Marsh pools keep off land that was cleared, levelled or paved: they lay in town parks, gardens and glades.
+- The seven towns are joined by about 40 km of road (`plan_highways` in the scene's `build` list).
+- An airstrip outside a town is levelled and cleared, keeps off streams, and roads between towns go round it. Before,
+  trees stood on the runway. Where there is no dry strip the town goes without one.
+
 ### The player's body far from the start
 - In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
   there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It
@@ -61,7 +80,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
-=======
+
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

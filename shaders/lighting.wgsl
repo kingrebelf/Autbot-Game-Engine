@@ -630,7 +630,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
 
     // sky reflection
     let r = align_to_y(reflect(-v, n), s.up);
-    let env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w;
+    // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
+    let env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
     var refl = env * occ * sky_vis * sd;
     var env_coat = env * sky_vis * sd;
     // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
