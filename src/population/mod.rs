@@ -1343,6 +1343,10 @@ pub fn arrive(e: &mut Engine) {
         done = if e.population.behind.is_empty() && e.population.to_spawn.is_empty() && !e.population.wardrobe.filling() { done + 1 } else { 0 };
     }
     e.population.at_once = false;
+    // (whoever is new stands with the arms out until the first pose)
+    for _ in 0..3 {
+        crate::anim::tick(e, 1.0 / 60.0);
+    }
 }
 
 pub fn count(e: &Engine) -> usize {
