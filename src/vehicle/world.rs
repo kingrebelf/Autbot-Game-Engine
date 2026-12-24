@@ -279,9 +279,21 @@ pub(crate) fn site_ground(e: &Engine, b: usize) -> impl Fn(f64, f64) -> f64 + us
     }
 }
 
+/// Highway bridges under or near a walker at `p` (site frame): the height of the deck at that spot, if it is not overhead.
+pub(crate) fn bridge_under(e: &Engine, p: DVec3) -> Option<f64> {
+    let d = &e.vehicles.decks;
+    (d.key.0 == e.frame_body).then(|| super::decks::from_height(p.y, || d.bridge(p.x, p.z))).flatten()
+}
+
+/// The height a car at `com` looks at (x, z) from: a bridge ahead may climb a tenth; one higher than that is overhead
+/// (the car's grid is made anew every 28 m).
+fn seen_from(com: DVec3, x: f64, z: f64) -> f64 {
+    com.y + 0.1 * (x - com.x).hypot(z - com.z)
+}
+
 /// What the ground of a car's grid is made of: the drawn roads to the metre, open ground (the biome, the slope, the
 /// wood and the snow on it) every eight.
-fn under_grid(e: &Engine, b: usize, g: &Ground) -> Vec<super::grip::Under> {
+fn under_grid(e: &Engine, b: usize, g: &Ground, com: DVec3) -> Vec<super::grip::Under> {
     use super::grip::Under;
     const STEP: usize = 8;
     let (site, set) = (e.sites[b], &e.settings);
@@ -298,8 +310,9 @@ fn under_grid(e: &Engine, b: usize, g: &Ground) -> Vec<super::grip::Under> {
         .map(|k| {
             let (i, j) = (k % g.n, k / g.n);
             let (x, z) = (g.x0 + i as f64 * g.cell, g.z0 + j as f64 * g.cell);
-            match decks.filter(|d| d.height(x, z).is_some()) {
-                Some(d) => d.under(x, z),
+            let on = |d: &super::decks::Decks| super::decks::from_height(seen_from(com, x, z), || d.height(x, z).map(|_| d.under(x, z)));
+            match decks.and_then(|d| on(d)) {
+                Some(u) => u,
                 None => open[((j + STEP / 2) / STEP).min(m - 1) * m + ((i + STEP / 2) / STEP).min(m - 1)],
             }
         })
@@ -499,9 +512,10 @@ pub fn step(e: &mut Engine, dt: f64) {
         // the ground under it: a grid of heights, rebuilt when the car nears its edge or the terrain changes
         let version = Arc::as_ptr(&e.body_stamps[fb]) as usize ^ (Arc::as_ptr(&e.vehicles.decks) as usize).rotate_left(17);
         if !v.sim.ground.covers(com.x, com.z, 20.0) || v.ground_version != version {
-            let mut g = Ground::build(com.x, com.z, 1.0, 97, &ground_fn);
+            let seen = |x: f64, z: f64| super::decks::from_height(seen_from(com, x, z), || ground_fn(x, z));
+            let mut g = Ground::build(com.x, com.z, 1.0, 97, &seen);
             g.sea = rt.data.has_water.then_some(rt.data.sea_level as f64);
-            g.under = under_grid(e, fb, &g);
+            g.under = under_grid(e, fb, &g, com);
             v.sim.ground = g;
             v.ground_version = version;
         }

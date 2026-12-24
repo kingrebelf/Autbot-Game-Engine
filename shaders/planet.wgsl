@@ -2145,7 +2145,15 @@ fn edit_sample(st: StampGpu, p: WPos) -> vec3f {
         if (st.p.y > 3.5) { return vec3f(length(delta), st.p.x + u * road.w, 1.0); } // a disc of sloping plane
         let t = clamp(u, 0.0, 1.0);
         let over = abs(u - t) * sqrt(len2);
-        return vec3f(length(delta - road.xyz * t), st.p.x + t * road.w, 1.0 - smoothstep(2.0, 6.0, over));
+        let off = delta - road.xyz * t;
+        var height = st.p.x + t * road.w;
+        if (st.p.y > 3.0) {
+            // a banked bed: level along the road, sloping across it (the crown is taken back)
+            let right = cross(road.xyz, normalize(vec3f(st.ci.xyz)));
+            let across = clamp(dot(off, right) / max(length(right), 1e-6), -st.cf.w, st.cf.w);
+            height += 0.02 * length(off) - (st.p.y - 3.25) * across;
+        }
+        return vec3f(length(off), height, 1.0 - smoothstep(2.0, 6.0, over));
     }
     return vec3f(length(delta), st.p.x, 1.0);
 }

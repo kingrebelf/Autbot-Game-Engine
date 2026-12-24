@@ -5,14 +5,14 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 pub struct Tri { pub p: [Vec3; 3], pub n: [Vec3; 3], pub uv: [[f32; 2]; 3], pub col: [Vec3; 3], pub ao: [f32; 3], pub mat: u32, pub layer: u32, pub emissive: f32 }
 #[derive(Default)]
 pub struct Scene { pub tris: Vec<Tri>, /** lamps: place, colour x brightness, range */ pub lights: Vec<(Vec3, Vec3, f32)> }
-pub fn decal(m: u32) -> bool { matches!(m, 43..=46 | 55..=57 | 64) }
+pub fn decal(m: u32) -> bool { matches!(m, 43..=46 | 55..=57 | 64 | 66) }
 impl Scene {
     pub fn mesh(&mut self, m: &Mesh, pos: Vec3, rot: Quat, scale: Vec3, tint: Vec3, emissive: f32) {
         let vs: Vec<_> = m.vertices.iter().map(|v| {
             let nv = v.normal; let f = |k: u32| ((nv >> k) & 255) as u8 as i8 as f32 / 127.0;
             let c = v.color; let g = |k: u32| ((c >> k) & 255) as f32 / 255.0;
             let col = Vec3::new(g(0), g(8), g(16)); let a = g(24);
-            (pos + rot * (Vec3::from(v.pos) * scale), (rot * (Vec3::new(f(0), f(8), f(16)) / scale.max(Vec3::splat(1e-4)))).normalize_or(Vec3::Y), v.uv, col * Vec3::ONE.lerp(tint, a), ((v.flags >> 8) & 255) as f32 / 255.0, v.flags & 255, (v.flags >> 20) & 255)
+            (pos + rot * (Vec3::from(v.pos) * scale), (rot * (Vec3::new(f(0), f(8), f(16)) / scale.max(Vec3::splat(1e-4)))).normalize_or(Vec3::Y), v.uv, col * Vec3::ONE.lerp(tint, a), ((v.flags >> 8) & 255) as f32 / 255.0, v.flags & 255, ((v.flags >> 20) & 255) | if v.flags & 255 == 65 { ((v.flags >> 16) & 15) << 8 } else { 0 })
         }).collect();
         for t in m.indices.chunks(3) {
             let (a, b, c) = (&vs[t[0] as usize], &vs[t[1] as usize], &vs[t[2] as usize]);
@@ -58,6 +58,9 @@ fn surface(mat: u32, layer: u32, uv: [f32; 2], c: Vec3, fw: f32) -> Vec3 {
         41 => Vec3::new(0.05, 0.08, 0.11),
         43 => { let g = 0.9 + 0.2 * h((u * 12.0).floor(), (v * 12.0).floor()) * fade(0.1); c * g }
         44 => c * (0.7 + 0.5 * h((u / 0.14).floor(), (v / 0.1).floor())),
+        66 => { let lanes = (layer & 15) as f32; let lw = 2.7 + 0.15 * ((layer >> 4) & 7) as f32; let half = lanes * lw * 0.5; let wear = c.y; let base = if layer & 128 != 0 { Vec3::splat(0.36 - 0.12 * wear) * (1.0 - 0.6 * line(u, 5.0, 0.05)) } else { Vec3::splat(0.035).lerp(Vec3::new(0.13, 0.12, 0.105), wear) } * (0.92 + 0.16 * h((u * 9.0).floor(), (v * 9.0).floor()) * fade(0.12));
+            let mut o = base; if lanes > 0.0 { let style = (layer >> 9) & 3; let w = |d: f32, t: f32| ((t * 0.5 + fw * 0.5 - d.abs()) / fw.max(0.01)).clamp(0.0, 1.0f32.min(t / fw.max(0.01))); let mut m = w(v.abs() - half + 0.08, 0.15); if c.z > 0.5 && lanes > 1.0 && style != 0 { let k = ((v + half) / lw).round().clamp(1.0, lanes - 1.0); let d = v + half - k * lw; let dash = if (u / 12.0).rem_euclid(1.0) < 0.33 { 1.0 } else { 0.0 }; m = m.max(if style == 2 { w(d - 0.11, 0.11) + w(d + 0.11, 0.11) } else { w(d, 0.13) * dash }); } o = o.lerp(Vec3::splat(0.75), m * (1.0 - wear * 0.5)); }
+            if c.x * 16.0 < 0.1 + 0.5 * wear * h((u * 3.0).floor(), 7.0) { o = Vec3::new(0.17, 0.14, 0.1); } o }
         51 => Vec3::new(0.02, 0.03, 0.08) * (1.0 + line(u, 1.0, 0.04) * 4.0),
         57 => Vec3::new(0.12, 0.17, 0.05) * (0.7 + 0.6 * line(v, 0.9, 0.4)),
         58 => c * (0.6 + 0.8 * h((u / 0.06).floor(), (v / 0.06).floor())),

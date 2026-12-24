@@ -643,6 +643,12 @@ impl Engine {
         self.ground_changed();
     }
 
+    /// The terrain edits of the body the player is on with more after them, without making them.
+    pub(crate) fn stamps_with(&self, more: &[StampDef]) -> Stamps {
+        let here = |s: &&StampDef| self.body_or_home(&s.body) == self.frame_body;
+        Stamps::new(self.stamps.iter().chain(more).filter(here).map(|s| self.resolve_stamp(s).1).collect())
+    }
+
     /// The body an edit is on and the edit placed on it.
     fn resolve_stamp(&self, st: &StampDef) -> (usize, Stamp) {
         let b = self.body_or_home(&st.body);
@@ -980,8 +986,10 @@ impl Engine {
 
         // player
         let tc = crate::perf::Stopwatch::new();
+        crate::vehicle::world::refresh_decks(self);
         crate::worldphys::refresh_index(self);
-        let things = crate::worldphys::things_near(self);
+        let mut things = crate::worldphys::things_near(self);
+        things.extend(self.bridge_solid(self.player.pos).map(|solid| crate::player::Thing { id: 0, solid, vel: DVec3::ZERO, spin: DVec3::ZERO, com: DVec3::ZERO, firm: 1.0 }));
         // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
         let colliders: Vec<(DVec3, f32)> = self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).collect();
         let current = if self.player.water_depth > 0.2 {
@@ -1215,6 +1223,16 @@ impl Engine {
     /// Position of an entity in the frame of body `b` (the body it is on).
     pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// The deck of a highway bridge under a walker whose feet are at `p` (body frame): a slab as high as the deck is there.
+    pub(crate) fn bridge_solid(&self, p: DVec3) -> Option<crate::solids::Solid> {
+        let site = &self.sites[self.frame_body];
+        let l = site.to_local(p);
+        let y = crate::vehicle::world::bridge_under(self, l)?;
+        let c = site.to_body(DVec3::new(l.x, y - 0.25, l.z));
+        let (ex, up, ez) = site.axes_at(c);
+        Some(crate::solids::Solid::new(crate::solids::Kind::Box, c, DMat3::from_cols(ex, up, ez), DVec3::new(1.5, 0.25, 1.5)))
     }
 
     /// Push a dynamic entity with an impulse (N s) at a point (site frame). False: the physics does not have it yet.
@@ -3134,6 +3152,7 @@ impl Engine {
             "vehicles": crate::vehicle::world::save(self),
             "gameplay": crate::gameplay_api::save(self),
             "roads": crate::roadnet::tools::save(self),
+            "world_plan": crate::architect::highways::globe::save(),
             "lore": crate::architect::names::lore(),
             "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
@@ -3142,7 +3161,7 @@ impl Engine {
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 7] = ["plan_settlement", "plan_building", "plan_road", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 10] = ["plan_settlement", "plan_building", "plan_road", "plan_highways", "plan_world", "build_world_area", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
@@ -3353,6 +3372,7 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        crate::architect::highways::globe::load(self, v.get("world_plan").unwrap_or(&Value::Null));
         if let Some(d) = v.get("lore") {
             crate::architect::names::set_lore(d);
         }

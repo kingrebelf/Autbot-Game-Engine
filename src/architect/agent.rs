@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 /// big enough on screen within `entity_budget`, so a big town no longer loses its far half).
 const ENTITY_LIMIT: usize = crate::script::MAX_SCRIPT_ENTITIES;
 
-struct EngineGround<'a>(&'a Engine);
+pub(super) struct EngineGround<'a>(pub(super) &'a Engine);
 
 impl Ground for EngineGround<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
@@ -74,6 +74,8 @@ struct Stored {
     stamps: Vec<crate::engine::StampDef>,
     /// trees removed along roads and on outlying sites
     trees: Vec<crate::destruction::ChangeKey>,
+    /// the roads, when this is a highway network
+    network: Option<Arc<super::highways::plan::Network>>,
 }
 
 static PLANS: Mutex<BTreeMap<String, Arc<Stored>>> = Mutex::new(BTreeMap::new());
@@ -231,7 +233,7 @@ pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::
     Ok(ids)
 }
 
-fn body_name(e: &Engine) -> String {
+pub(super) fn body_name(e: &Engine) -> String {
     if e.frame_body == e.cosmos.home { String::new() } else { e.cosmos.bodies[e.frame_body].def.name.clone() }
 }
 
@@ -390,7 +392,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["nav_sent"] = send_nav(e, &nav);
         out["nav"] = nav;
     }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees }));
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees, network: None }));
     bump();
     Ok(out)
 }
@@ -650,6 +652,55 @@ pub fn with_plan<R>(name: &str, f: impl FnOnce(&SettlementPlan) -> R) -> Option<
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).map(|st| f(&st.plan))
 }
 
+/// What building a highway network put in the world.
+#[derive(Default)]
+pub(super) struct Made {
+    pub entities: Vec<u32>,
+    pub stamps: Vec<crate::engine::StampDef>,
+}
+
+/// Keep a highway network under a name, with the plans.
+pub(super) fn keep_network(name: &str, plan: SettlementPlan, params: Value, made: Made, net: Arc<super::highways::plan::Network>) {
+    let st = Stored { plan, params, entities: made.entities, stamps: made.stamps, trees: vec![], network: Some(net) };
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.into(), Arc::new(st));
+    bump();
+}
+
+pub(super) fn with_network<R>(name: &str, f: impl FnOnce(&super::highways::plan::Network) -> R) -> Option<R> {
+    let net = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).and_then(|s| s.network.clone())?;
+    Some(f(&net))
+}
+
+/// Take a plan out of the list and the world, if there is one of this name.
+pub(super) fn forget(e: &mut Engine, name: &str) {
+    let old = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
+    if let Some(o) = old {
+        bump();
+        unbuild(e, &o);
+    }
+}
+
+pub(super) fn plan_names() -> Vec<String> {
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
+}
+
+/// The plans a place is made of: itself, or the districts of a city.
+pub(super) fn plans_of(name: &str) -> Vec<String> {
+    if let Some(c) = CITIES.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+        return c.plans.clone();
+    }
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().filter(|k| *k == name).cloned().collect()
+}
+
+/// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
+#[allow(clippy::type_complexity)]
+pub(super) fn with_plans<R>(f: impl FnOnce(&[(&String, &SettlementPlan, bool)], &[(String, Vec<String>)]) -> R) -> R {
+    let cities: Vec<_> = CITIES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, c)| (k.clone(), c.plans.clone())).collect();
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    let list: Vec<_> = plans.iter().filter(|(_, s)| s.network.is_none()).map(|(k, s)| (k, &s.plan, !s.entities.is_empty())).collect();
+    f(&list, &cities)
+}
+
 pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
     let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
     match p.get("name").and_then(|v| v.as_str()) {
@@ -693,6 +744,10 @@ impl Canvas for Engine {
     fn water_level(&self) -> f32 {
         Engine::water_level(self)
     }
+    fn water_here(&self, x: f32, z: f32) -> Option<f32> {
+        let l = self.water_level_at(x, z);
+        (Engine::ground(self, x, z) < l).then_some(l)
+    }
     fn spawn(&mut self, e: Entity) -> u32 {
         self.spawn_entity(e)
     }
@@ -719,7 +774,7 @@ fn build_settlement(e: &mut Engine, plan: &SettlementPlan, name: &str, max: usiz
     draw_settlement(e, plan, name, body, left, field_planes)
 }
 
-fn budget(e: &Engine, want: usize) -> usize {
+pub(super) fn budget(e: &Engine, want: usize) -> usize {
     let n = e.scripts.ctx.borrow().entities.len();
     want.min(ENTITY_LIMIT.saturating_sub(n + 32))
 }
@@ -864,13 +919,13 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
             key = format!("{name}-{suffix}");
         }
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "plan": key, "terrain_edits": stamps.len()});
-        plans.insert(key, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees }));
+        plans.insert(key, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees, network: None }));
         bump();
     }
     Ok(out)
 }
 
-fn empty_plan() -> SettlementPlan {
+pub(super) fn empty_plan() -> SettlementPlan {
     SettlementPlan { discs: vec![], rules: String::new(), label: String::new(), seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
 }
 
@@ -1079,10 +1134,10 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         built.push(json!({"district": d.name, "entities": ids.len()}));
         nav_places.push(json!({"name": d.name, "kind": "district", "pos": d.centre}));
         summaries.push(sum);
-        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Arc::new(Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees }));
+        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Arc::new(Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees, network: None }));
         plans.push(key);
     }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Arc::new(Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees }));
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Arc::new(Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees, network: None }));
     plans.push(art_key);
     bump();
     let jobs: u32 = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).map(|b| b.jobs).sum();

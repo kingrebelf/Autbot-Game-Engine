@@ -4,6 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Highways: whole road networks between towns, on any planet
+- `plan_highways` joins every planned town, village, port and works by a network of roads in one call and in a few
+  seconds: motorways, dual carriageways, main and secondary roads, winding scenic roads, lanes, gravel and dirt tracks,
+  tracks on a surveyed grid, turnpikes and Roman roads. Era, region, traffic and land decide; an agent can ask for anything.
+- The roads are made to be driven and raced on: bends that open and close gradually, banking, climbs and crests that suit
+  the speed, hairpins on steep slopes, bridges, over- and underpasses, slip roads and flared junctions.
+- Barriers stand where leaving the road would hurt (steel, concrete, timber, stone), with speed limits, bend chevrons, direction
+  signs, delineators, pole lines, hedges and avenue trees. Surfaces age: cracks, patches, potholes, broken edges.
+- Freight: where a port or a works sends many trucks, the road has two lanes each way, gentle climbs and no hairpins.
+- `plan_world` lays out cities and the roads and ferries between them for a whole planet; `build_world_area` builds the part round
+  the player. World maps show both.
+- Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or

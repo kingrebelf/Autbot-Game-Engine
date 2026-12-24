@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 410 tools. They are available three ways, with the same names and
+You control a running game engine through 414 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -289,6 +289,12 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+- **Roads between places:** after planning towns, `plan_highways {build: true}` joins all of them (and ports, works, lone
+  points in `places`) by a whole network: main roads, second and winding ways, lanes, gravel tracks, Roman roads or
+  motorways with slip roads and bridges, barriers, signs, freight corridors, lanes for traffic. Leave everything out for what
+  makes sense, or give `describe`, `kind`, `era`, `region`, `ways`, `lanes`, `surface`, `wear`, `rules`,
+  `guardrails`. `get_highways {near: [x, z]}` finds a spot on a road and its heading. Whole planets: `plan_world {map:
+  true}`, then `build_world_area`. Guide: [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 - **Lane-level roads:** after `plan_settlement`, call `road_network_build {settlement: name}` (or pass
   `roads: [{points, class, lanes, oneway}]`) for lanes, junctions with a connector per allowed turn, signals, stop and
   yield signs, roundabouts, crossings, sidewalks, parking and motorway ramps. `road_network_info {junction | road | near}`
