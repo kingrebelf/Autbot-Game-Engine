@@ -192,7 +192,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         if (bs.e.z > 0.0) { amount *= 1.0 - smoothstep(0.83 - 0.5 * bs.e.z, 0.88 - 0.5 * bs.e.z, pn) * (1.0 - smoothstep(0.02, 0.07, slope)); }
         if (bs.f.w > 0.0) {
             let st = 0.5 + (0.5 - bs.f.w) * 0.6;
-            amount *= 1.0 - 0.75 * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
+            amount *= 1.0 - mix(0.75, 0.35, dry_turf) * smoothstep(st - 0.05, st + 0.05, (fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5) * 0.55 + (fbm3(wp, 3, 6u, 2u, 23u) * 0.5 + 0.5) * 0.25 + 0.1);
         }
     }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)

@@ -378,7 +378,7 @@ pub static BIOMES: &[BiomeDef] = &[
         sparse: Pole { grass_cover: -0.30, grass_height: -0.70, stones: 0.12, under: 0.35, open: -1.0, ..NP },
         other: Pole { forest: 0.30, scrub: 0.30, grass_height: -0.2, open: 0.02, under: 1.2, species: &[("bush", 3.0), ("oak", 1.5)], ..NP }, old: NP,
         ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
-    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.40, 1.18, 0.80], grass_cover: 0.62, grass_height: 0.75, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
+    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.40, 1.18, 0.80], grass_cover: 0.62, grass_height: 0.75, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.128, 0.118, 0.084], forest: 0.01,
         vegetation: &[("pebbles", 1.6), ("bunchgrass", 2.8), ("tallgrass", 0.5), ("sagebrush", 0.5), ("herb", 0.2), ("flower", 0.6), ("flower2", 0.5)],
         stand: 0.0, open: 0.0, lush: Pole { grass_cover: 0.27, grass_height: 0.35, stones: -0.15, under: 1.5, species: &[("tallgrass", 2.0), ("flower", 1.5), ("flower2", 1.5)], ..NP },
         sparse: Pole { grass_cover: -0.32, grass_height: -0.25, stones: 0.25, bare_rock: 0.08, under: 0.6, rocks: 1.5, ..NP },
