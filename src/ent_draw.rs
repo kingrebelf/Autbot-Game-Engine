@@ -397,8 +397,22 @@ impl MeshArena {
         }
         self.cpu_indices[a..b].copy_from_slice(&mesh.indices);
         self.owned.insert(first, (base, nv));
-        self.clusters.add(device, queue, first, base, &mesh.vertices, &mesh.indices);
+        self.clusters.waiting.insert(first, [ni, base, nv]);
         Some(MeshRange { first_index: first, index_count: ni, base_vertex: base as i32, radius: bound_radius(mesh) })
+    }
+
+    /// Cut the meshes added since the last call into clusters (meshlets.rs), on all cores.
+    pub fn make_clusters(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        use rayon::prelude::*;
+        if self.clusters.waiting.is_empty() {
+            return;
+        }
+        let waiting: Vec<(u32, [u32; 3])> = std::mem::take(&mut self.clusters.waiting).into_iter().collect();
+        let (verts, indices) = (&self.cpu_vertices, &self.cpu_indices);
+        let built: Vec<_> = crate::engine::frame_pool().install(|| waiting.par_iter().map(|&(first, [ni, base, nv])| crate::meshlets::build(&verts[base as usize..(base + nv) as usize], &indices[first as usize..(first + ni) as usize], base, 0)).collect());
+        for (w, b) in waiting.iter().zip(built) {
+            self.clusters.add(device, queue, w.0, b);
+        }
     }
 
     /// Give a mesh's ranges back (they are reused by later meshes).

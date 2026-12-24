@@ -3480,6 +3480,9 @@ impl Renderer {
         // writes the survivors' triangles; those instances are then left out of the instanced draws below. Meshes
         // whose vertices move (skinned, soft bodies: no bound) and meshes without clusters stay instanced.
         let storage_max = self.device.limits().max_storage_buffer_binding_size as u64;
+        if f.cull.meshlets && self.meshlet.is_some() {
+            self.ent_arena.make_clusters(&self.device, &self.queue);
+        }
         let ml_on = f.cull.meshlets
             && n_ents > 0
             && self.meshlet.as_ref().is_some_and(|m| m.fits_vertices(self.ent_arena.vbuf.size()))
