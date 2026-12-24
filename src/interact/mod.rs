@@ -719,6 +719,7 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
     x.collider = was && open < 0.3;
     drop(c);
     // it leaves its frame, or falls shut
+    let open = r2(open);
     let what = if before <= 0.0 && open > 0.0 {
         "door_opened"
     } else if before > 0.0 && open <= 0.0 {
@@ -727,7 +728,8 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
         return;
     };
     let now = e.time;
-    let at = [closed[0], p.y, closed[2]];
+    let up = if entity(e, id).is_some_and(|x| x.snap_to_ground) { e.ground(closed[0], closed[2]) } else { 0.0 };
+    let at = [closed[0], p.y + up, closed[2]];
     e.agent.emit(now, what, json!({"id": id, "position": at}));
 }
 

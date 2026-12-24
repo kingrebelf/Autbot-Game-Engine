@@ -423,6 +423,19 @@ impl Nature {
         c.underwater = t.underwater;
     }
 
+    /// The birds that carry far keep their distance from their own kind: one pigeon, one cuckoo, one crow
+    /// within earshot, or their calls run together into a drone.
+    fn apart(&mut self, k: usize) {
+        let sp = self.birds[k].sp;
+        if matches!(sp, Species::Woodpigeon | Species::Cuckoo | Species::Crow | Species::Owl) && (0..NBIRDS).any(|j| j != k && self.birds[j].sp == sp) {
+            self.birds[k].sp = match sp {
+                Species::Owl => Species::Robin, // it sings under street lamps and the moon
+                _ if self.birds[k].voice < 0.5 => Species::GreatTit,
+                _ => Species::Robin,
+            };
+        }
+    }
+
     /// Add the next block to both ears. `send` gets what goes to the reverb.
     pub fn render(&mut self, target: &AmbParams, l: &mut [f32], r: &mut [f32], send: &mut [f32], sr: f32) {
         let n = l.len();
@@ -444,7 +457,7 @@ impl Nature {
             self.wave_big = 0.45 + 0.55 * self.rng.unit();
         }
         let wu = self.wave_t / self.wave_len;
-        let wave = self.wave_big * if wu < 0.28 { (wu / 0.28).powi(3) } else { (-(wu - 0.28) * 4.2).exp() };
+        let wave = self.wave_big * if wu < 0.28 { (wu / 0.28).powi(3) } else { (-(wu - 0.28) * 4.2).exp() - 0.0486 * (wu - 0.28) / 0.72 };
         let swell = self.swell.step(&mut self.rng, 0.45, dt);
         let drift = self.drift.step(&mut self.rng, 0.4, dt);
         let mut buf = [[0.0f32; BLOCK]; 2];
@@ -636,6 +649,7 @@ impl Nature {
             self.settled = true;
             for k in 0..NBIRDS {
                 self.birds[k].settle(&c, &mut self.rng);
+                self.apart(k);
             }
         }
         // how many of them are out: all at dawn, one or two on a grey afternoon
@@ -654,6 +668,7 @@ impl Nature {
                 if b.left <= 0 {
                     // somewhere else, or another bird
                     b.settle(&c, &mut self.rng);
+                    self.apart(k);
                     continue;
                 }
                 b.left -= 1;
@@ -667,7 +682,7 @@ impl Nature {
                     Species::Robin | Species::Blackbird => 3.5,
                     Species::Wren | Species::Chiffchaff => 5.0,
                     Species::GreatTit => 3.0,
-                    Species::Woodpigeon | Species::Cuckoo => 8.0,
+                    Species::Woodpigeon | Species::Cuckoo => 14.0,
                     Species::Crow | Species::Gull => 7.0,
                     Species::Owl => 14.0,
                 };
@@ -676,7 +691,8 @@ impl Nature {
             self.singing += 1;
             let level = match b.sp {
                 Species::Wren | Species::Blackbird => 0.075,
-                Species::Woodpigeon | Species::Owl => 0.085,
+                Species::Woodpigeon => 0.05,
+                Species::Owl => 0.085,
                 Species::Crow => 0.065,
                 Species::Gull => 0.07,
                 _ => 0.055,

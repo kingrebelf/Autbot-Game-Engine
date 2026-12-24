@@ -42,6 +42,8 @@ enum Loop {
 pub struct Heard {
     pub around: Around,
     loops: HashMap<Loop, u64>,
+    /// open sea around: (where it was looked for, on which water level; distance, how much of the horizon)
+    sea: Option<(DVec3, f64, f64, f32)>,
     /// when each kind of sound last started, so that a burst of events is not a burst of copies
     last: HashMap<&'static str, f64>,
     last_strike: f64,
@@ -60,6 +62,7 @@ pub struct Heard {
 impl Heard {
     pub fn clear(&mut self) {
         self.loops.clear();
+        self.sea = None;
     }
 }
 
@@ -109,8 +112,9 @@ pub fn surroundings(e: &mut Engine) {
     let body = e.body().clone();
     if body.has_water {
         let sea = body.sea_level as f64;
-        let (mut near_sea, mut near) = (0.0f32, f64::MAX);
-        for r in [15.0f64, 45.0, 110.0, 260.0] {
+        let known = e.audio.heard.sea.filter(|k| k.1 == sea && (k.0 - me).length() < 6.0);
+        let (mut near_sea, mut near) = known.map_or((0.0f32, f64::MAX), |k| (k.3, k.2));
+        for r in [15.0f64, 45.0, 110.0, 260.0].into_iter().filter(|_| known.is_none()) {
             for k in 0..8 {
                 let an = k as f64 * 0.7854 + r;
                 let q = e.query_point((me.x + an.cos() * r) as f32, (me.z + an.sin() * r) as f32);
@@ -122,6 +126,9 @@ pub fn surroundings(e: &mut Engine) {
             if near < f64::MAX {
                 break;
             }
+        }
+        if known.is_none() {
+            e.audio.heard.sea = Some((me, sea, near, near_sea));
         }
         let above = (me.y - sea).max(0.0) as f32;
         if near < f64::MAX && above < 200.0 {
