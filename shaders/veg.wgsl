@@ -1987,6 +1987,9 @@ fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
 }
 
 // needle foliage (the list of vegtex.rs, is_needle): pine, spruce, spruce shoot, fir, larch
+// How much sun a stem gets inside its own crown, by how little sky it sees: past the reach of fine shadows a trunk
+// shone through the boughs from top to foot.
+fn crown_gloom(ao: f32) -> f32 { return mix(0.12, 1.0, smoothstep(0.40, 0.85, ao)); }
 fn is_needle(layer: i32) -> bool {
     return layer == 4 || layer == 5 || (layer >= 18 && layer <= 20);
 }
@@ -2235,6 +2238,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.translucency = b.z;
         m.foliage = smoothstep(0.05, 0.4, b.z);
         m.ao = b.w * mix(0.55, 1.0, pit);
+        // (the stem inside a crown stands in the shade of the boughs round it, which the card cannot cast)
+        m.sun = mix(crown_gloom(b.w), 1.0, m.foliage);
         m.roughness = 0.6;
         // Towards the draw limit the trees hand over to the canopy layer of the terrain (terrain.wgsl), which
         // is one lit surface with crowns drawn on it. Over the last third of the way a tree takes on that
@@ -2418,6 +2423,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.rough = m.roughness;
     s.ao = mix(0.35, 1.0, m.ao);
     s.sun_occ = m.sun;
+    if ((i.mat & 0xffu) == MAT_BARK) { s.sun_occ *= mix(1.0, crown_gloom(i.ao), smoothstep(25.0, 70.0, length(i.rel))); }
     // (snow on leaves and needles by the one rule for every distance: tree_snow in lighting.wgsl)
     s.foliage = m.foliage;
     if (foliage) {
