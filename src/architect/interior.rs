@@ -32,7 +32,7 @@ pub enum Recipe {
     Shell(ShellSpec),
     Stair(StairSpec),
     Leaf(LeafSpec),
-    Signs(super::signs::SignSpec),
+    Signs(super::doorplates::SignSpec),
 }
 
 /// Several small pieces of one room as one mesh: (piece, [x, y, z] of its foot from the group's centre, yaw).
@@ -133,6 +133,15 @@ impl Recipe {
 
     /// The mesh in the unit box of its entity.
     pub fn unit(&self) -> Mesh {
+        let mut m = self.model();
+        // (the rooms know themselves which of them are open to the sky)
+        if !matches!(self, Recipe::Rooms(_) | Recipe::Shell(_)) {
+            m.vertices.iter_mut().for_each(|v| v.flags |= INDOORS);
+        }
+        m
+    }
+
+    fn model(&self) -> Mesh {
         match self {
             Recipe::Furn(f) => furniture_unit(f),
             Recipe::Group(g) => {
@@ -147,7 +156,7 @@ impl Recipe {
             Recipe::Rooms(s) => unitize(centred(rooms_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
             Recipe::Shell(s) => unitize(centred(shell_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
             Recipe::Stair(s) => unitize(centred(stair_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
-            Recipe::Signs(s) => unitize(centred(super::signs::mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
+            Recipe::Signs(s) => unitize(centred(super::doorplates::mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
             Recipe::Leaf(s) => unitize(leaf_mesh(s), Vec3::new(s.size[0], s.size[1], 0.05), s.size[1] * 0.5),
         }
     }
@@ -292,6 +301,9 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     let cook = matches!(kind, "kitchen" | "kitchen_diner" | "cookhouse" | "commercial_kitchen" | "buttery");
     let work = matches!(kind, "garage" | "warehouse_floor" | "factory_floor" | "plant_room" | "workshop" | "smithy_floor" | "fab_lab" | "greenhouse" | "byre" | "stable" | "granary_floor" | "storage" | "lift");
     let sacred = matches!(kind, "nave" | "sanctuary" | "cella");
+    // a shop has the look of its trade: see `shop_floor`
+    let trade = kind.starts_with("shop_").then_some(kind);
+    let kind = if trade.is_some() { "shop" } else { kind };
     let public = matches!(kind, "sales_floor" | "shop" | "lobby" | "concourse" | "classroom" | "ward" | "exam_room" | "waiting" | "open_office" | "office" | "meeting" | "dining_hall" | "hall_open" | "taproom" | "auditorium");
     let circulation = matches!(kind, "corridor" | "landing" | "entry" | "vestibule" | "stair");
     let sleep = matches!(kind, "bedroom" | "master_bedroom" | "suite" | "guest_room" | "dormitory" | "chamber" | "solar" | "cubiculum");
@@ -438,6 +450,36 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         f.stripes = None;
         f.accent = None;
         f.skirt = None;
+    }
+    if let Some(t) = trade.filter(|_| e >= 2) {
+        let c = pick(&mut r, &[[0.8, 0.79, 0.75], [0.62, 0.6, 0.56], [0.46, 0.3, 0.24], [0.85, 0.84, 0.82]]);
+        match super::Library::get().trade_floor(&t[5..]) {
+            "boards" if e >= 3 => f.floor = (Floor::Boards, wood(oak), wood(shade(oak, 0.35))),
+            "stone" if e < 5 => f.floor = (Floor::Flags, stone, stone2),
+            "stone" => f.floor = (Floor::Tiles(0.8, true), dressed_stone([0.8, 0.78, 0.73]), dressed_stone([0.5, 0.47, 0.43])),
+            "tiles" if e >= 4 => f.floor = (Floor::Tiles(0.3, r.chance(0.5)), plain(c, 0.35), plain(shade(c, if r.chance(0.5) { 0.35 } else { 0.8 }), 0.45)),
+            _ => {}
+        }
+        if e >= 4 {
+            f.wall = plaster(pick(&mut r, &[[0.9, 0.88, 0.83], [0.78, 0.82, 0.77], [0.86, 0.78, 0.64], [0.66, 0.72, 0.74], [0.82, 0.8, 0.78]]));
+        }
+    }
+    if kind == "taproom" && (4..=5).contains(&e) {
+        // dark panelling to the shoulder under a deep colour
+        let dark = wood(pick(&mut hr, &[[0.2, 0.12, 0.07], [0.28, 0.17, 0.1], [0.16, 0.11, 0.08]]));
+        f.wall = plaster(pick(&mut hr, &[[0.16, 0.24, 0.19], [0.36, 0.12, 0.11], [0.72, 0.62, 0.42], [0.15, 0.2, 0.28]]));
+        f.stripes = None;
+        f.dado = Some((1.15, dark, true));
+        f.trim = dark;
+        f.skirt = Some((0.16, dark));
+    }
+    if kind == "dining_hall" && e == 5 {
+        f.accent = Some(if hr.chance(0.3) { Mat::new(M_BRICK, [0.55, 0.3, 0.22]) } else { plaster(pick(&mut hr, &[[0.17, 0.25, 0.22], [0.5, 0.24, 0.16], [0.2, 0.24, 0.32]])) });
+    }
+    if kind == "lobby" && e == 5 {
+        let c = pick(&mut hr, &[[0.85, 0.83, 0.79], [0.72, 0.68, 0.62], [0.32, 0.33, 0.35]]);
+        f.floor = (Floor::Tiles(0.9, true), dressed_stone(c), dressed_stone(shade(c, 0.9)));
+        f.accent = Some(wood(oak));
     }
     if kind == "prayer_hall" {
         f.floor = (Floor::Plain, plain([0.42, 0.1, 0.1], 1.0), plain([0.42, 0.1, 0.1], 1.0));
@@ -735,8 +777,11 @@ fn reveal(k: &mut Kb, h: &Hole, z0: f32, z1: f32, foot: bool, m: &Mat) {
 fn rooms_mesh(s: &StoreySpec) -> Mesh {
     let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
     let mut k = Kb::default();
+    // where each room's vertices start, and whether it is open to the sky
+    let mut from: Vec<(usize, bool)> = vec![];
     for (ri, room) in s.rooms.iter().enumerate() {
         let h = if room.lower > 0.0 && room.ceiling { room.lower } else { s.size[1] };
+        from.push((k.m.vertices.len(), room.outdoor));
         let mut f = finish(&room.kind, e, tier, s.level, s, room.seed);
         let mut rng = Rng::new(room.seed ^ 0xF1);
         let [x0, z0, x1, z1] = room.rect;
@@ -933,6 +978,12 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                     k.bx([x0, y - 0.25, cz - 0.11], [x1, y - 0.01, cz + 0.11], &m);
                 }
             }
+        }
+    }
+    for (n, (a, outdoor)) in from.iter().enumerate() {
+        let b = from.get(n + 1).map_or(k.m.vertices.len(), |x| x.0);
+        if !outdoor {
+            k.m.vertices[*a..b].iter_mut().for_each(|v| v.flags |= INDOORS);
         }
     }
     k.m
@@ -1406,9 +1457,9 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
             furnish(pt, &s, l, li, &mut lamps_left);
         }
         if furnished && p.plan == "civic" {
-            let signs = super::signs::of_level(p, li, l, &era, &|r| ceiling_of(p, l, li, r, s.wall_h));
+            let signs = super::doorplates::of_level(p, li, l, &era, &|r| ceiling_of(p, l, li, r, s.wall_h));
             if !signs.is_empty() {
-                let spec = super::signs::SignSpec { era: era.clone(), region: pt.region.clone(), year: p.year, seed: p.seed, size: [w, s.wall_h, d], signs };
+                let spec = super::doorplates::SignSpec { era: era.clone(), region: pt.region.clone(), year: p.year, seed: p.seed, size: [w, s.wall_h, d], signs };
                 s.put(pt, "sign", Recipe::Signs(spec), s.world(w * 0.5, l.y + s.wall_h * 0.5, d * 0.5), 0.0, Vec3::new(w, s.wall_h, d), 0.0, false, json!({"level": li}));
             }
         }

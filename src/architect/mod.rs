@@ -14,6 +14,7 @@
 pub mod agent;
 pub mod city;
 pub mod civic;
+pub mod doorplates;
 pub mod draw;
 pub mod epoch;
 mod fittings;
@@ -21,6 +22,7 @@ mod fittings_civic;
 mod fittings_public;
 mod fittings_service;
 mod fittings_works;
+mod fittings_trade;
 pub mod floorplan;
 pub mod furniture;
 pub mod geom;
@@ -29,7 +31,6 @@ mod grading;
 pub mod highways;
 pub mod interior;
 mod grounds;
-mod signs;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod lettering;
@@ -38,7 +39,9 @@ pub mod names;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
+pub mod signs;
 mod streets;
+pub mod trades;
 pub mod yards;
 pub mod terrain;
 pub mod validate;
@@ -55,6 +58,7 @@ const ROOMS: &str = include_str!("../../rules/architect/rooms.json");
 const BUILDINGS: &str = include_str!("../../rules/architect/buildings.json");
 const ERAS: &str = include_str!("../../rules/architect/eras.json");
 const REGIONS: &str = include_str!("../../rules/architect/regions.json");
+const TRADES: &str = include_str!("../../rules/architect/trades.json");
 const WEALTH: &str = include_str!("../../rules/architect/wealth.json");
 const SETTLEMENTS: &str = include_str!("../../rules/architect/settlements.json");
 
@@ -159,8 +163,15 @@ impl Library {
         // the rooms and furniture of public buildings live beside their briefs
         let civic = parse("civic.json", &read_override("civic.json", civic::RULES));
         merge(&mut base, &json!({"furniture": civic["furniture"], "rooms": civic["rooms"]}));
+        let t = parse("trades.json", &read_override("trades.json", TRADES));
+        merge(&mut base, &json!({"trades": t["trades"]}));
         let take = |name: &str, s: &'static str, key: &str| -> Map<String, Value> { parse(name, &read_override(name, s))[key].as_object().cloned().unwrap_or_default() };
         Library { base, eras: take("eras.json", ERAS, "eras"), regions: take("regions.json", REGIONS, "regions"), wealth: take("wealth.json", WEALTH, "wealth"), settlements: take("settlements.json", SETTLEMENTS, "settlements") }
+    }
+
+    /// What the floor of a shop of this trade is laid with: tiles, boards, stone or "".
+    pub fn trade_floor(&self, trade: &str) -> &str {
+        self.base["trades"][trade]["floor"].as_str().unwrap_or("")
     }
 
     pub fn eras(&self) -> Vec<&str> {
@@ -251,6 +262,7 @@ impl Library {
         for r in rs.rooms.values_mut() {
             r.furniture.retain(|f| civic::exists(&f.item, p.technology));
         }
+        trades::settle(&mut rs);
         // substitutions (a region's church is a temple or a mosque)
         let sub = rs.substitute.clone();
         let swap = |b: &str| -> String { sub.get(b).cloned().unwrap_or_else(|| b.to_string()) };

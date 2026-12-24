@@ -59,6 +59,8 @@ pub struct Site {
     /// The year it is set in (the typeface of its sign).
     #[serde(skip)]
     pub year: i32,
+    /// What the shop in it deals in (trades.json), "" for a building without one.
+    pub trade: String,
     pub label: String,
     pub category: String,
     pub form: String,
@@ -146,6 +148,7 @@ pub struct SettlementPlan {
     pub discs: Vec<super::grade::Disc>,
     pub rules: String,
     pub label: String,
+    pub year: i32,
     pub seed: u64,
     pub centre: [f32; 2],
     pub radius_m: f32,
@@ -302,6 +305,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         town: String::new(),
         rules: rs.id.clone(),
         label: rs.label.clone(),
+        year: rs.year,
         seed: opt.seed,
         centre: [r2(centre.x), r2(centre.y)],
         radius_m: r2(radius),
@@ -444,9 +448,59 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     if !discs.is_empty() {
         gn.plan.roads.iter_mut().for_each(|r| r.reground(ground));
     }
+    trim_lots(&mut gn.plan, ground);
     seat(&mut gn.plan, ground);
     gn.stats();
     gn.plan
+}
+
+/// The car park round a big building is laid as one sheet before the streets fill up. Cut it back to what is reached from
+/// the building without crossing a street, and leave out the plots of the neighbours.
+fn trim_lots(plan: &mut SettlementPlan, g: &dyn Ground) {
+    const CELL: f32 = 6.0;
+    let (lots, rest): (Vec<Feature>, Vec<Feature>) = std::mem::take(&mut plan.features).into_iter().partition(|f| f.kind == "parking" && f.size[0].min(f.size[2]) > 30.0);
+    plan.features = rest;
+    for f in lots {
+        let lot = obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
+        let near = |c: Vec2, r: f32| lot.c.distance(c) < lot.half.length() + r;
+        let mut blocked: Vec<Obb> = plan.plots.iter().filter(|p| p.used && near(p.obb.c, p.obb.half.length())).map(|p| p.obb.grow(1.0)).collect();
+        for r in &plan.roads {
+            for w in r.points.windows(2) {
+                let (a, b) = (Vec2::new(w[0][0], w[0][2]), Vec2::new(w[1][0], w[1][2]));
+                let d = b - a;
+                if near((a + b) * 0.5, d.length()) && d.length() > 0.01 {
+                    blocked.push(Obb { c: (a + b) * 0.5, half: Vec2::new(d.length() * 0.5, r.width_m * 0.5), angle: -d.y.atan2(d.x) });
+                }
+            }
+        }
+        let (nx, nz) = ((lot.half.x * 2.0 / CELL).round().max(1.0) as usize, (lot.half.y * 2.0 / CELL).round().max(1.0) as usize);
+        let size = Vec2::new(lot.half.x * 2.0 / nx as f32, lot.half.y * 2.0 / nz as f32);
+        let part = |i: usize, j: usize, w: usize, h: usize| Obb { c: lot.to_world(Vec2::new((i as f32 + w as f32 * 0.5) * size.x, (j as f32 + h as f32 * 0.5) * size.y) - lot.half), half: size * Vec2::new(w as f32, h as f32) * 0.5, angle: lot.angle };
+        // 0 free, 1 taken, 2 reached from the middle
+        let mut cells: Vec<u8> = (0..nx * nz).map(|k| { let c = part(k % nx, k / nx, 1, 1); blocked.iter().any(|b| b.overlaps(&c)) as u8 }).collect();
+        let mut todo = vec![(nx / 2, nz / 2)];
+        while let Some((i, j)) = todo.pop() {
+            if i < nx && j < nz && cells[j * nx + i] == 0 {
+                cells[j * nx + i] = 2;
+                todo.extend([(i + 1, j), (i.wrapping_sub(1), j), (i, j + 1), (i, j.wrapping_sub(1))]);
+            }
+        }
+        // the fewest sheets that cover it: each as wide as it goes, then as deep
+        for j in 0..nz {
+            for i in 0..nx {
+                if cells[j * nx + i] != 2 {
+                    continue;
+                }
+                let w = (i..nx).take_while(|k| cells[j * nx + k] == 2).count();
+                let h = (j..nz).take_while(|r| (i..i + w).all(|k| cells[r * nx + k] == 2)).count();
+                for r in j..j + h {
+                    cells[r * nx + i..r * nx + i + w].fill(1);
+                }
+                let o = part(i, j, w, h);
+                plan.features.push(Feature { kind: f.kind.clone(), pos: [o.c.x, g.height(o.c.x, o.c.y), o.c.y], yaw_deg: f.yaw_deg, size: [o.half.x * 2.0, f.size[1], o.half.y * 2.0] });
+            }
+        }
+    }
 }
 
 /// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
@@ -857,6 +911,8 @@ impl Gen<'_> {
         closed.push(pts[0]);
         // gates where roads cross
         let mut gates = vec![];
+        // the way in at each gate and the width of its street
+        let mut ways: Vec<(Vec2, f32)> = vec![];
         for r in &self.plan.roads {
             let rp = r.xz();
             for w in rp.windows(2) {
@@ -864,6 +920,8 @@ impl Gen<'_> {
                     if let Some((x, _, _)) = geom::seg_intersect(w[0], w[1], e[0], e[1]) {
                         if gates.iter().all(|g: &Vec2| g.distance(x) > 15.0) {
                             gates.push(x);
+                            let d = (w[1] - w[0]).normalize_or(Vec2::Y);
+                            ways.push((if d.dot(centre - x) < 0.0 { -d } else { d }, r.width_m));
                         }
                     }
                 }
@@ -894,11 +952,11 @@ impl Gen<'_> {
             moat: f.moat,
             clear_zone_m: f.clear_zone_m,
         });
-        for gpt in gates {
+        for (gpt, (way, street)) in gates.into_iter().zip(ways) {
             if f.kind == "stone_wall" || f.kind == "bastion" {
                 // gatehouses are features drawn on the wall
                 let h = self.g.height(gpt.x, gpt.y);
-                self.plan.features.push(Feature { kind: "gatehouse".into(), pos: [gpt.x, h, gpt.y], yaw_deg: 0.0, size: [12.0, f.wall_height_m + 4.0, 10.0] });
+                self.plan.features.push(Feature { kind: "gatehouse".into(), pos: [gpt.x, h, gpt.y], yaw_deg: way.x.atan2(way.y).to_degrees(), size: [street.clamp(4.0, 9.0) + 8.0, f.wall_height_m + 4.0, 8.0] });
             }
         }
     }
@@ -1054,6 +1112,7 @@ impl Gen<'_> {
             building: key.to_string(),
             name: String::new(),
             year: self.rs.year,
+            trade: String::new(),
             label: bt.label.clone(),
             category: bt.category.clone(),
             form: bt.form.clone(),
@@ -2066,10 +2125,44 @@ impl Gen<'_> {
                 t += 60.0;
             }
         }
-        for p in points {
+        for (i, p) in points.into_iter().enumerate() {
+            // (the one on the square stands in its middle, if that is not somebody's doorstep)
+            let open = i == 0 && !self.plan.squares.is_empty() && self.plan.buildings.iter().all(|b| Vec2::from(b.door).distance(p) > 4.0);
+            let p = if open { p } else { self.beside_street(p) };
             let h = self.g.height(p.x, p.y);
             self.plan.features.push(Feature { kind: kind.into(), pos: [p.x, h, p.y], yaw_deg: 0.0, size: [1.6, 1.2, 1.6] });
         }
+    }
+
+    /// The place at the edge of the street nearest to `p` that is not in front of someone's door, in a house or in
+    /// the way of the traffic.
+    fn beside_street(&self, p: Vec2) -> Vec2 {
+        let Some((_, _, q, _)) = self.nearest_road(p) else { return p };
+        let clear = |c: Vec2| self.plan.buildings.iter().all(|b| Vec2::from(b.door).distance(c) > 4.0 && !b.obb.grow(1.4).contains(c)) && self.plan.roads.iter().all(|r| geom::dist_point_poly(c, &r.xz()).0 > r.width_m * 0.5 + 0.4);
+        let mut best: Option<(f32, Vec2)> = None;
+        for r in &self.plan.roads {
+            let line = r.xz();
+            if geom::dist_point_poly(q, &line).0 > 30.0 {
+                continue;
+            }
+            let len = geom::poly_len(&line);
+            let mut t = 2.0;
+            while t < len {
+                let (c, tan) = geom::poly_at(&line, t);
+                t += 2.0;
+                if c.distance(p) > 45.0 {
+                    continue;
+                }
+                for side in [-1.0f32, 1.0] {
+                    let s = c + tan.perp() * side * (r.width_m * 0.5 + 0.9);
+                    let d = s.distance(p);
+                    if best.is_none_or(|b| d < b.0) && clear(s) {
+                        best = Some((d, s));
+                    }
+                }
+            }
+        }
+        best.map_or(p, |b| b.1)
     }
 
     fn services(&mut self, centre: Vec2, radius: f32, _pop: u32) {
@@ -2204,6 +2297,11 @@ impl Gen<'_> {
     fn stats(&mut self) {
         let mut by_type: BTreeMap<String, u32> = BTreeMap::new();
         let mut by_tier: BTreeMap<String, u32> = BTreeMap::new();
+        super::trades::deal(self.rs, &mut self.plan.buildings);
+        let mut by_trade: BTreeMap<String, u32> = BTreeMap::new();
+        for b in self.plan.buildings.iter().filter(|b| !b.trade.is_empty()) {
+            *by_trade.entry(b.trade.clone()).or_default() += 1;
+        }
         let mut by_feature: BTreeMap<String, u32> = BTreeMap::new();
         for b in &self.plan.buildings {
             *by_type.entry(b.building.clone()).or_default() += 1;
@@ -2227,6 +2325,7 @@ impl Gen<'_> {
             "plots": self.plan.plots.len(),
             "fields": self.plan.fields.len(),
             "by_type": by_type,
+            "shops": by_trade,
             "households_by_tier": by_tier,
             "features": by_feature,
             "landmarks": landmarks,

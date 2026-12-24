@@ -2312,35 +2312,9 @@ fn sign_band(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32,
         return;
     }
     let board = Mat::new(M_PAINT, r.pick(&[[0.12, 0.22, 0.17], [0.13, 0.17, 0.28], [0.4, 0.1, 0.1], [0.1, 0.1, 0.11], [0.55, 0.42, 0.2], [0.18, 0.32, 0.36], [0.85, 0.83, 0.77]]));
-    let light = board.col.element_sum() > 1.0;
     slab(k, f, u, y, [0.0, out], &board);
-    // raised lettering read as a run of small blocks
-    let lm = Mat::new(M_PAINT, if light { [0.15, 0.15, 0.17] } else { [0.93, 0.9, 0.8] });
-    let h = (y[1] - y[0]) * 0.46;
-    let c = (u[0] + u[1]) * 0.5;
-    let n = 4 + (r.f() * 6.0) as usize;
-    let lw = (h * 0.62).min((u[1] - u[0]) * 0.8 / n as f32);
-    let ym = (y[0] + y[1]) * 0.5;
-    for i in 0..n {
-        if n > 6 && i == n / 2 {
-            continue;
-        }
-        // the reader faces the wall, so the text runs towards -u
-        let a = c - (i as f32 - n as f32 * 0.5) * lw;
-        let g = f.shift(0.0, out);
-        let mut stroke = |x0: f32, x1: f32, y0: f32, y1: f32, d: f32| slab(k, &g, [a - lw * x1, a - lw * x0], [ym + h * y0, ym + h * y1], [0.0, d], &lm);
-        // each letter an upright and an arm or two, from the head down
-        stroke(0.12, 0.32, -0.5, 0.5, 0.04);
-        let arms = 1 + (r.f() * 3.0) as usize;
-        for j in 0..arms {
-            let y = 0.5 - 0.4 * j as f32;
-            stroke(0.32, 0.82, y - 0.2, y, 0.04);
-        }
-        if r.chance(0.35) {
-            stroke(0.64, 0.82, -0.5, 0.5, 0.038);
-        }
-    }
-    let _ = st;
+    // the name is hung on it as an entity of its own (signs.rs)
+    k.signs.push(crate::architect::signs::SignSpot { at: f.at((u[0] + u[1]) * 0.5, (y[0] + y[1]) * 0.5, out), n: f.n, w: u[1] - u[0], h: y[1] - y[0] });
 }
 
 /// A canvas awning in stripes, sloping out over the pavement.
@@ -3052,14 +3026,6 @@ fn vernacular(k: &mut Kb, c: &Cx, r: &mut R) {
     if thatch && c.w > 5.0 {
         st.trim = Mat::new(M_WOOD, [0.3, 0.22, 0.15]);
     }
-    if c.is(&["inn"]) {
-        // the inn sign on its bracket
-        let f = c.front();
-        let iron = Mat::new(M_METAL, [0.12, 0.12, 0.12]);
-        let u = c.w * 0.5 + 1.6;
-        k.beam(f.at(u, c.fh * 1.25, 0.0), f.at(u, c.fh * 1.25, 1.2), f.t, 0.05, 0.05, &iron);
-        cuboid_on(k, &f, [u - 0.03, u + 0.03], [c.fh * 1.25 - 0.95, c.fh * 1.25 - 0.1], [0.35, 1.15], &Mat::new(M_PAINT, [0.2, 0.35, 0.22]));
-    }
     entrance(k, &st, s, z0 + total);
 }
 
@@ -3175,12 +3141,6 @@ fn row_house(k: &mut Kb, c: &Cx, r: &mut R) {
         let bw = (room - 0.1).clamp(1.4, 2.4);
         let side = if s.seed % 2 == 0 { -1.0f32 } else { 1.0 };
         bay_window(k, &st, &f, c.w * 0.5 + side * (0.8 + room * 0.5), bw, 0.7, 0.0, if c.floors > 1 && r.chance(0.35) { 2 } else { 1 }, c.fh, true, -s.plinth.max(0.3));
-    }
-    if shop && c.is(&["pub"]) {
-        let iron = Mat::new(M_METAL, [0.12, 0.12, 0.12]);
-        let u = c.w - 0.5;
-        k.beam(f.at(u, c.fh + 1.6, 0.0), f.at(u, c.fh + 1.6, 1.1), f.t, 0.05, 0.05, &iron);
-        cuboid_on(k, &f, [u - 0.03, u + 0.03], [c.fh + 0.6, c.fh + 1.5], [0.3, 1.05], &st.accent);
     }
     if shop {
         steps(k, &st, &f, c.w * 0.5, 1.1, 0.05, st.door_drop);
@@ -4638,6 +4598,21 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
 }
 
 /// Farm buildings: board-clad barns with a gambrel or steep roof, great doors, a hay door and a lean-to.
+/// A stone ramp for carts up to a wide door: shallow enough to walk and roll up.
+fn cart_ramp(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, drop: f32) {
+    // (steeper where it would run out into the street)
+    let n = (drop / if drop > 1.2 { 0.17 } else { 0.12 }).ceil().max(1.0) as usize;
+    let going = (5.6 / n as f32).min(0.55);
+    let m = Mat::new(M_RUBBLE, [0.52, 0.49, 0.44]);
+    let sm = if st.age == Age::Modern { Mat::new(M_CONCRETE, [0.62, 0.61, 0.59]) } else { m };
+    for i in 0..n {
+        let top = 0.01 - i as f32 * drop / n as f32;
+        let d = [if i == 0 { 0.0 } else { 0.5 + (i - 1) as f32 * going }, 0.5 + i as f32 * going];
+        tread(k, f, [u - w * 0.5, u + w * 0.5], [-drop - 0.4, top], d, &sm);
+        cuboid_on(k, f, [u - w * 0.5, u + w * 0.5], [-drop - 0.4, top], d, &sm);
+    }
+}
+
 fn barn(k: &mut Kb, c: &Cx, r: &mut R) {
     let s = c.s;
     let mut st = c.st.clone();
@@ -4703,6 +4678,9 @@ fn barn(k: &mut Kb, c: &Cx, r: &mut R) {
         }
         if i % 2 == 0 {
             let u = f.u_of(Vec3::ZERO);
+            if i == 0 && !boat {
+                cart_ramp(k, &st, f, u, dw + 0.4, st.door_drop);
+            }
             if boat && i == 0 {
                 door(k, f, u);
             } else if i == 0 || r.chance(0.7) {
@@ -7170,6 +7148,11 @@ fn castle(k: &mut Kb, c: &Cx, r: &mut R) {
     entrance(k, &st, s, z0 + 0.9);
 }
 
+/// Height of the passage of a gatehouse `h` high to its eaves over a passage `gw` wide.
+pub fn gate_head(gw: f32, h: f32) -> f32 {
+    (h * 0.52).clamp(3.2, 5.0).max(gw * 0.75).min(h - 0.8)
+}
+
 /// A town gate: twin drum towers and a vaulted passage.
 fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
     let s = c.s;
@@ -7183,8 +7166,10 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
     st.win_w = 0.8;
     st.bay = 2.6;
     let h = c.body;
-    let gw = (c.w * 0.42).clamp(2.8, 4.2);
-    let gh = (h * 0.52).clamp(3.2, 5.0);
+    // a gate across a street is as wide as the street and stands open
+    let street = s.p("gate_w", 0.0);
+    let gw = if street > 0.0 { street.min(c.w - 3.0) } else { (c.w * 0.42).clamp(2.8, 4.2) };
+    let gh = gate_head(gw, h);
     let tr = ((c.w - gw) * 0.25).max(1.0);
     let f = c.front().shift(0.0, -tr * 0.6);
     let z = c.z[0] + tr * 0.6;
@@ -7198,10 +7183,34 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
         }
     }
     wall(k, &st, &f, c.w, 0.0, h, &ops, &st.wall_mat);
-    leaves(k, &st, &f.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    if street <= 0.0 {
+        leaves(k, &st, &f.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    } else {
+        // the passage: walls, a boarded ceiling, a portcullis drawn up under it and the leaves folded back
+        let (z0, z1) = (z + 0.02, c.z[1] - 0.02);
+        for s in [-1.0f32, 1.0] {
+            let x = |a: f32, b: f32| if s < 0.0 { [-b, -a] } else { [a, b] };
+            cuboid(k, x(gw * 0.5, gw * 0.5 + 0.3), [-0.3, gh], [z0, z1], &st.wall_mat);
+            let leaf = Mat::new(M_WOOD, [0.3, 0.2, 0.12]);
+            cuboid(k, x(gw * 0.5 - 0.1, gw * 0.5 - 0.02), [0.05, gh * 0.72], [z0 + 1.3, z0 + 1.3 + gw * 0.48], &leaf);
+            for y in [0.12, 0.38, 0.62] {
+                cuboid(k, x(gw * 0.5 - 0.115, gw * 0.5 - 0.1), [gh * y, gh * y + 0.09], [z0 + 1.35, z0 + 1.2 + gw * 0.46], &Mat::new(M_METAL, [0.12, 0.12, 0.12]));
+            }
+        }
+        cuboid(k, [-gw * 0.5 - 0.3, gw * 0.5 + 0.3], [gh, gh + 0.25], [z0, z1], &Mat::new(M_WOOD, [0.32, 0.22, 0.14]));
+        let iron = Mat::new(M_METAL, [0.1, 0.1, 0.1]);
+        let n = (gw / 0.35) as i32;
+        for i in 0..=n {
+            let x = -gw * 0.5 + gw * i as f32 / n as f32;
+            cuboid(k, [x - 0.03, x + 0.03], [gh * 0.88, gh], [z0 + 0.5, z0 + 0.56], &iron);
+        }
+        cuboid(k, [-gw * 0.5, gw * 0.5], [gh * 0.93, gh * 0.95], [z0 + 0.49, z0 + 0.57], &iron);
+    }
     let b = Fr::new(Vec3::new(c.x[1], 0.0, c.z[1]), -Vec3::X);
     wall(k, &st, &b, c.w, 0.0, h, &ops, &st.wall_mat);
-    leaves(k, &st, &b.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    if street <= 0.0 {
+        leaves(k, &st, &b.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    }
     for x in [c.x[0] + tr, c.x[1] - tr] {
         let p = Vec3::new(x, 0.0, z);
         lathe(k, p, &[(tr * 1.15, -s.plinth.max(0.3)), (tr, 1.6), (tr * 0.97, h + 0.6), (tr * 1.12, h + 1.1), (tr * 1.12, h + 1.6)], 14, 0.0, true, true, &st.wall_mat);
@@ -7215,6 +7224,9 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
     cuboid(k, [c.x[0], c.x[1]], [h, h + 0.25], [z - 0.12, c.z[1] + 0.12], &st.sill);
     crenels(k, c.x[0] + 0.3, c.x[1] - 0.3, z + 0.3, c.z[1] - 0.3, h + 0.25, &st.wall_mat);
     let foot = Mat::new(M_PAVING, [0.55, 0.53, 0.48]);
+    if street > 0.0 {
+        return;
+    }
     cuboid_on(k, &f, [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [-s.plinth.max(0.3), 0.02], [-0.5, tr], &foot);
 }
 
@@ -8688,7 +8700,10 @@ fn outbuilding(k: &mut Kb, c: &Cx, r: &mut R) {
         lathe(k, a, &[(0.26, 0.05), (0.26, 0.6)], 10, 0.0, true, true, &oak);
         cuboid(k, [a.x - 0.3, a.x + 0.22], [0.6, 0.85], [a.z - 0.1, a.z + 0.1], &Mat::new(M_METAL, [0.2, 0.2, 0.22]));
         chimney(k, &st, c.x[0] + c.w * 0.18, c.z[0] + open + 0.8, 0.5, c.body + m.rise + 0.9, 1.2, 1.0, 1);
-        entrance(k, &st, s, c.z[0] + open);
+        // its own door is level with the forge
+        entrance(k, &Style { door_drop: 0.0, garden: false, ..st.clone() }, s, c.z[0] + open);
+        // up to the open forge from the street
+        cart_ramp(k, &st, &c.front(), c.w * 0.5, 2.2, st.door_drop);
     } else {
         entrance(k, &st, s, c.z[0]);
     }
@@ -8738,7 +8753,11 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
         slab(k, &g, [u[0] - 0.02, u[1] + 0.02], [0.85, 0.92], [0.3, 0.98], &Mat::new(M_WOOD, [0.45, 0.33, 0.22]));
     }
     let c1 = Mat::new(M_PAINT, r.pick(&[[0.6, 0.2, 0.15], [0.2, 0.35, 0.45], [0.7, 0.55, 0.25]]));
-    awning(k, &f, [0.25, c.w - 0.25], oh + 0.35, 1.2, &c1, &Mat::new(M_PAINT, [0.86, 0.8, 0.66]));
+    // the name is painted on the wall over the awning
+    if c.body > oh + 0.62 {
+        k.signs.push(crate::architect::signs::SignSpot { at: f.at(c.w * 0.5, oh + 0.36, 0.0), n: f.n, w: ow, h: 0.4 });
+    }
+    awning(k, &f, [0.25, c.w - 0.25], oh + 0.1, 1.0, &c1, &Mat::new(M_PAINT, [0.86, 0.8, 0.66]));
     steps(k, &st, &f, c.w * 0.5, 1.0, 0.03, st.door_drop);
 }
 
@@ -8746,6 +8765,11 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
 
 pub fn building(s: &KitSpec) -> Mesh {
     compose(s).m
+}
+
+/// The blank sign boards on a building.
+pub fn sign_spots(s: &KitSpec) -> Vec<crate::architect::signs::SignSpot> {
+    compose(s).signs
 }
 
 /// The steps, porch and terrace that lead to the front door, as boxes to stand on: the drawn building is one mesh whose

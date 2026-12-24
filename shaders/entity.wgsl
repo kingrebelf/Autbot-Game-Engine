@@ -1607,7 +1607,9 @@ fn shade(i: VOut) -> vec4f {
         }
         default: {}
     }
-    if (wall) {
+    let indoors = (i.flags >> 31u) != 0u; // kit.rs INDOORS
+    g_indoors = select(0.0, 1.0, indoors);
+    if (wall && !indoors) {
         m.alb = weather(m.alb, uv, fw, mid);
     }
     // how well it holds a film of water when wet (lighting.wgsl g_film, ray-traced reflections): turf, crops, hedges

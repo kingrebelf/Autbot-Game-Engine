@@ -114,8 +114,9 @@ fn main() {
             let (mut by, mut why): (std::collections::BTreeMap<String, (u32, u32)>, std::collections::BTreeMap<String, u32>) = Default::default();
             for b in v["buildings"].as_array().unwrap() {
                 let k = b["building"].as_str().unwrap().to_string(); let f = |i: usize| Some(b["size"][i].as_f64().unwrap() as f32);
-                let r = floorplan::plan_building(&rs, &Input { building: k.clone(), width: f(0), depth: f(1), floors: b["floors"].as_u64().map(|v| v as u32), tier: b["tier"].as_str().unwrap_or("middle").into(), seed: b["seed"].as_u64().unwrap() });
+                let r = floorplan::plan_building(&rs, &Input { building: k.clone(), width: f(0), depth: f(1), floors: b["floors"].as_u64().map(|v| v as u32), tier: b["tier"].as_str().unwrap_or("middle").into(), seed: b["seed"].as_u64().unwrap(), trade: b["trade"].as_str().unwrap_or("").into() });
                 let e = by.entry(k).or_default(); e.1 += 1;
+                if let Ok(p) = &r && let Some(d) = p.levels.first().and_then(|l| l.doors.iter().filter(|d| d.b == "outside" && d.at < 0.5).map(|d| (d.centre - p.width * 0.5).abs()).min_by(|a, b| a.total_cmp(b))) && d > 0.35 { *why.entry(format!("door {d:.1} m off the middle: {} [{:.1} x {:.1}, {}]", b["building"], f(0).unwrap(), f(1).unwrap(), b["floors"])).or_default() += 1; }
                 if let Err(m) = r { e.0 += 1; *why.entry(format!("{m} [{:.1} x {:.1}, {}]", f(0).unwrap(), f(1).unwrap(), b["floors"])).or_default() += 1; }
             }
             println!("no rooms, of: {by:?} in {:?}", t0.elapsed()); for (m, n) in why.iter().take(400) { println!("{n} {m}"); }
@@ -214,7 +215,7 @@ fn main() {
         // lab views '{"era":..,"building":..,"seed":1,"rooms":["courtroom","corridor"],"dir":"out"}': plan a public building and take a picture of the first room of each kind from its best corner (every kind without rooms)
         "views" => {
             let b = a["building"].as_str().unwrap(); let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let dir = a.get("dir").and_then(|v| v.as_str()).unwrap_or("out");
-            let p = floorplan::plan_building(&rs, &Input { building: b.into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: "middle".into(), seed: n("seed").unwrap_or(1.0) as u64 }).unwrap(); println!("{} {} x {} m, {} floors", p.name, p.width, p.depth, p.levels.len());
+            let p = floorplan::plan_building(&rs, &Input { building: b.into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: "middle".into(), seed: n("seed").unwrap_or(1.0) as u64, ..Default::default() }).unwrap(); println!("{} {} x {} m, {} floors", p.name, p.width, p.depth, p.levels.len());
             let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let o = geom::Obb { c: Vec2::new(p.width * 0.5, p.depth * 0.5), half: Vec2::new(p.width, p.depth) * 0.5, angle: 0.0 };
             let r = draw::draw_building(&mut lab, &p, o, 60.3, true, vec![], String::new(), 100000, prof.region.clone(), prof.era.clone(), String::new()); let tris: usize = lab.ents.iter().filter_map(|e| lab.meshes.get(&e.mesh)).map(|m| m.indices.len() / 3).sum(); println!("{} entities {} meshes {tris} triangles", r.0.len(), lab.meshes.len());
             let want: Option<Vec<&str>> = a.get("rooms").and_then(|v| v.as_array()).map(|v| v.iter().map(|x| x.as_str().unwrap()).collect()); let mut seen: Vec<String> = vec![]; let (w, h) = (a.get("w").and_then(|v| v.as_u64()).unwrap_or(960) as usize, a.get("h").and_then(|v| v.as_u64()).unwrap_or(600) as usize);
@@ -227,7 +228,7 @@ fn main() {
             } }
         }
         "interior" => {
-            let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let p = floorplan::plan_building(&rs, &Input { building: a["building"].as_str().unwrap().into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: a.get("tier").and_then(|v| v.as_str()).unwrap_or("middle").into(), seed: n("seed").unwrap_or(1.0) as u64 }).unwrap();
+            let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let p = floorplan::plan_building(&rs, &Input { building: a["building"].as_str().unwrap().into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: a.get("tier").and_then(|v| v.as_str()).unwrap_or("middle").into(), seed: n("seed").unwrap_or(1.0) as u64, trade: a.get("trade").and_then(|v| v.as_str()).unwrap_or("").into() }).unwrap();
             println!("{} x {} m, {} levels", p.width, p.depth, p.levels.len()); for l in &p.levels { for r in &l.rooms { println!("  y{:.1} {} {} {:?}", l.y, r.id, r.kind, r.rect); } } if let Some(f) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(f, serde_json::to_string(&p).unwrap()).unwrap(); }
             let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let o = geom::Obb { c: Vec2::new(p.width * 0.5, p.depth * 0.5), half: Vec2::new(p.width, p.depth) * 0.5, angle: 0.0 }; let r = draw::draw_building(&mut lab, &p, o, 60.3, a.get("roof").and_then(|v| v.as_bool()).unwrap_or(false), vec![], String::new(), 100000, prof.region.clone(), prof.era.clone(), String::new()); println!("{} entities {} meshes", r.0.len(), lab.meshes.len()); shots(&lab, &a, Vec3::new(0.0, 60.3, 0.0), true);
         }

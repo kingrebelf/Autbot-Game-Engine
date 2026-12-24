@@ -297,7 +297,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         "console" => f.console(),
         "coat_rack" => f.coats(),
         k => {
-            if !f.fitting(k) && !f.civic_fitting(k) {
+            if !f.trade_fitting(k) && !f.fitting(k) && !f.civic_fitting(k) {
                 let (w, h, d) = (f.w * 0.5, f.h, f.d * 0.5);
                 let m = f.c.wood;
                 f.k.soft([-w, 0.0, -d], [w, h, d], 0.02, &m);
@@ -738,7 +738,7 @@ impl F {
         let n = if what == "books" { 5 } else { 4 };
         let foot = 0.08;
         let step = (h - foot - t) / n as f32;
-        let goods = [[0.75, 0.2, 0.15], [0.15, 0.35, 0.6], [0.85, 0.7, 0.2], [0.25, 0.5, 0.3], [0.85, 0.85, 0.82], [0.5, 0.3, 0.5]];
+        let goods = [[0.68, 0.16, 0.13], [0.14, 0.3, 0.52], [0.82, 0.66, 0.2], [0.22, 0.42, 0.26], [0.86, 0.85, 0.81], [0.42, 0.24, 0.4], [0.78, 0.42, 0.16], [0.16, 0.16, 0.18], [0.55, 0.7, 0.74], [0.62, 0.5, 0.36]];
         for i in 0..n {
             let y = foot + step * i as f32;
             self.k.bx([-w + t, y - t, -d + 0.012], [w - t, y, d - 0.005], &m);
@@ -768,16 +768,43 @@ impl F {
                     }
                 }
                 _ => {
-                    // faced-up stock: runs of one product
+                    // faced-up stock: runs of one product, as boxes, tins, bottles or bags
                     let mut x = x0;
                     while x < x1 - 0.1 {
                         let run = self.r.range([0.25, 0.5]).min(x1 - x);
-                        let g = plain(goods[self.r.int(0, 5) as usize], 0.45);
+                        let (g, tag) = (goods[self.r.int(0, goods.len() as i64 - 1) as usize], goods[self.r.int(0, goods.len() as i64 - 1) as usize]);
+                        let (g, tag) = (plain(g, 0.45), plain(shade(tag, 1.1), 0.5));
+                        let kind = if self.e < 4 { 3 } else { self.r.int(0, 3) };
                         let bh = step * self.r.range([0.45, 0.75]);
-                        let k = (run / 0.11).max(1.0) as usize;
+                        let size = [0.13, 0.085, 0.09, 0.16][kind as usize];
+                        let k = (run / size).max(1.0) as usize;
+                        let front = d - 0.04;
                         for j in 0..k {
-                            let a = x + run * j as f32 / k as f32;
-                            self.k.bx([a + 0.006, y, -d + 0.06], [a + run / k as f32 - 0.006, y + bh, d - 0.04], &g);
+                            let (a, b) = (x + run * j as f32 / k as f32 + 0.004, x + run * (j + 1) as f32 / k as f32 - 0.004);
+                            let c = (a + b) * 0.5;
+                            match kind {
+                                0 => {
+                                    self.k.bx([a, y, -d + 0.06], [b, y + bh, front], &g);
+                                    self.k.bx([a + 0.012, y + bh * 0.45, front], [b - 0.012, y + bh * 0.8, front + 0.001], &tag);
+                                }
+                                1 => {
+                                    let r = (b - a) * 0.5;
+                                    for q in 0..2 {
+                                        let y = y + q as f32 * 0.105;
+                                        self.k.prism(v3(c, 0.0, front - r), r, y, y + 0.1, 8, &if q == 0 { g } else { tag }, true);
+                                    }
+                                    self.k.bx([a, y, -d + 0.06], [b, y + 0.2, front - r * 2.0], &g);
+                                }
+                                2 => {
+                                    let r = (b - a) * 0.5;
+                                    self.k.turned(v3(c, y, front - r), &[(r, 0.0), (r, bh * 0.6), (r * 0.35, bh * 0.8), (r * 0.4, bh), (0.0, bh)], 8, [1.0; 2], &g);
+                                    self.k.prism(v3(c, 0.0, front - r), r + 0.001, y + bh * 0.15, y + bh * 0.45, 8, &tag, false);
+                                }
+                                _ => {
+                                    let m = if self.e < 4 { plain([[0.72, 0.62, 0.45], [0.5, 0.36, 0.22], [0.62, 0.38, 0.26], [0.8, 0.75, 0.64]][j % 4], 0.9) } else { g };
+                                    self.k.soft([a, y, -d + 0.06], [b, y + bh * 0.8, front], 0.03, &m);
+                                }
+                            }
                         }
                         x += run;
                     }
@@ -791,7 +818,7 @@ impl F {
 
     // -------------------------------------------------------------- sitting and tables
 
-    fn sofa(&mut self) {
+    pub fn sofa(&mut self) {
         // the sofa stands at the back of its body, a low table in front of it
         let w = self.w * 0.5;
         let (z0, z1) = (-self.d * 0.5, -self.d * 0.5 + 0.9f32.min(self.d));

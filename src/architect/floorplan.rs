@@ -219,6 +219,8 @@ pub struct Input {
     pub floors: Option<u32>,
     pub tier: String,
     pub seed: u64,
+    /// What its shop deals in (rules/architect/trades.json); "" leaves it to the seed.
+    pub trade: String,
 }
 
 #[derive(Clone, Debug)]
@@ -257,6 +259,26 @@ pub(super) fn room_type(rs: &RuleSet, k: &str) -> RoomType {
         "lift" => RoomType { label: "Lift".into(), min_area_m2: 3.0, target_area_m2: 4.4, min_width_m: 1.7, lux: 0.0, daylight: false, privacy: "circulation".into(), door: "accessible".into(), ..Default::default() },
         "vestibule" => RoomType { label: "Entrance passage".into(), min_area_m2: 0.0, target_area_m2: 0.0, min_width_m: 1.2, lux: 50.0, daylight: false, privacy: "circulation".into(), open: true, ..Default::default() },
         _ => rs.rooms.get(k).cloned().unwrap_or_default(),
+    }
+}
+
+/// The lamp a room is lit with where the period hangs plain LED lights: spots on a rail over a shop's goods, panels
+/// over desks and wards, a shade in a small living room, a grid of downlights in a big one.
+fn lamp_for<'a>(era: &'a str, kind: &str, area: f32) -> &'a str {
+    if era != "led_ceiling" {
+        return era;
+    }
+    let k = |list: &[&str]| list.contains(&kind);
+    if kind.starts_with("shop") || k(&["gallery"]) {
+        "track_spots"
+    } else if k(&["open_office", "office", "meeting", "classroom", "ward", "commercial_kitchen", "sales_floor", "washroom", "exam_room"]) {
+        "led_panel"
+    } else if k(&["living", "bedroom", "bedroom_master", "dining", "study", "guest_room", "library_room"]) && area <= 24.0 {
+        "shade_light"
+    } else if k(&["living", "bedroom", "bedroom_master", "dining", "guest_room", "library_room", "kitchen", "kitchen_diner", "living_kitchen", "dining_hall", "taproom", "lobby", "hotel_room"]) {
+        "downlight"
+    } else {
+        era
     }
 }
 
@@ -306,6 +328,45 @@ pub fn stair_spec(sr: &StairRules, h: f32, public: bool, floors: u32) -> StairSp
     }
 }
 
+/// Swap a plan's x and z before its rooms are furnished: what ran back from the front runs along it, and what was on
+/// the left is at the front.
+fn turn_plan(p: &mut BuildingPlan) {
+    let turn = |r: &Rect| Rect::new(r.z0, r.x0, r.z1, r.x1);
+    let rail = |r: &mut Railing| {
+        r.from.swap(0, 2);
+        r.to.swap(0, 2);
+    };
+    std::mem::swap(&mut p.width, &mut p.depth);
+    for l in &mut p.levels {
+        for r in &mut l.rooms {
+            r.r = turn(&r.r);
+            r.rect = r.r.arr();
+        }
+        for d in &mut l.doors {
+            d.axis = if d.axis == Axis::X { Axis::Z } else { Axis::X };
+        }
+        for v in &mut l.void_r {
+            *v = turn(v);
+        }
+        l.voids = l.void_r.iter().map(|r| r.arr()).collect();
+        l.railings.iter_mut().for_each(rail);
+    }
+    for s in &mut p.stairs {
+        s.slot_r = turn(&s.slot_r);
+        s.slot = s.slot_r.arr();
+        for f in &mut s.flights {
+            f.r = turn(&f.r);
+            f.rect = f.r.arr();
+            f.dir.swap(0, 1);
+        }
+        for l in &mut s.landings {
+            l.r = turn(&l.r);
+            l.rect = l.r.arr();
+        }
+        s.railings.iter_mut().for_each(rail);
+    }
+}
+
 pub(super) struct Ctx<'a> {
     pub(super) rs: &'a RuleSet,
     pub(super) bt: &'a BuildingType,
@@ -323,6 +384,10 @@ pub(super) struct Ctx<'a> {
     pub(super) trim: u32,
     /// The footprint is that of a building in a town.
     pub(super) fixed: bool,
+    /// The corridor is being laid along the front instead of away from it (see `turn_plan`).
+    pub(super) turned: bool,
+    /// What the shops of the building deal in, in the order of its rooms.
+    pub(super) trades: Vec<String>,
 }
 
 /// Plan a building. Without width/depth the footprint is sized from the programme.
@@ -333,6 +398,8 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> 
     }
     let mut last_err = String::new();
     let fixed = inp.width.is_some() && inp.depth.is_some();
+    let shops = if super::trades::has_shop(rs, &inp.building) { 4 } else { 0 };
+    let trades = super::trades::of_building(rs, &inp.trade, &inp.tier, inp.seed, shops);
     // grows the footprint after a failure: by what a strip was short of, or a little
     let mut grow = 1.0f32;
     // a footprint that is given cannot grow: after a few tries the programme is cut to what fits, a step every
@@ -340,16 +407,16 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> 
     for attempt in 0..if fixed { 26u64 } else { 8 } {
         let mut inp2 = inp.clone();
         inp2.seed = inp.seed.wrapping_add(attempt * 7919);
-        let mut cx = Ctx { rs, bt, rng: Rng::new(inp2.seed), notes: vec![], fill: 0.0, added: 0, trim: if fixed { (attempt as u32).saturating_sub(2) / 3 } else { 0 }, fixed };
+        let mut cx = Ctx { rs, bt, rng: Rng::new(inp2.seed), notes: vec![], fill: 0.0, added: 0, trim: if fixed { (attempt as u32).saturating_sub(2) / 3 } else { 0 }, turned: false, fixed, trades: trades.clone() };
         match cx.plan(&inp2, grow) {
             Ok(p) => {
                 let rep = super::validate::building(&p, rs);
                 // (in the tightest rooms a piece of furniture may be left out)
-                if rep.errors.iter().all(|e| cx.trim >= 3 && matches!(e.code.as_str(), "missing_item" | "door_narrow" | "stair_width")) {
+                if rep.errors.iter().all(|e| cx.trim >= 3 && matches!(e.code.as_str(), "missing_item" | "door_narrow" | "stair_width") || cx.trim >= 5 && matches!(e.code.as_str(), "room_narrow" | "door_width")) {
                     return Ok(p);
                 }
                 last_err = rep.errors.iter().take(3).map(|e| e.message.clone()).collect::<Vec<_>>().join("; ");
-                if cfg!(test) && std::env::var("ARCH_DEBUG").is_ok() {
+                if std::env::var("ARCH_DEBUG").is_ok() {
                     for l in &p.levels {
                         eprintln!("  attempt {attempt} level {}: {}", l.index, l.rooms.iter().map(|r| format!("{} {:.1}x{:.1}", r.kind, r.r.w(), r.r.d())).collect::<Vec<_>>().join(", "));
                         let mut c: BTreeMap<&str, u32> = BTreeMap::new();
@@ -361,7 +428,7 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> 
                 }
             }
             Err(e) => {
-                if cfg!(test) && std::env::var("ARCH_DEBUG").is_ok() {
+                if std::env::var("ARCH_DEBUG").is_ok() {
                     eprintln!("  attempt {attempt} grow {grow:.2}: {e}");
                 }
                 last_err = e
@@ -393,7 +460,7 @@ fn shortfall(e: &str) -> Option<f32> {
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(rs: &'a RuleSet, bt: &'a BuildingType, seed: u64, trim: u32, fixed: bool) -> Self {
-        Ctx { rs, bt, rng: Rng::new(seed), notes: vec![], fill: 0.0, added: 0, trim, fixed }
+        Ctx { rs, bt, rng: Rng::new(seed), notes: vec![], fill: 0.0, added: 0, trim, turned: false, fixed, trades: vec![] }
     }
 
     fn plan(&mut self, inp: &Input, grow: f32) -> Result<BuildingPlan, String> {
@@ -444,7 +511,7 @@ impl<'a> Ctx<'a> {
         let mut reqs: Vec<Req> = vec![];
         let public = is_public(bt);
         // with no room for a court or a chamber there is one room to live and work in, as poor houses had
-        let tight = if trim >= 5 { 0.6 } else { 1.0 };
+        let tight = if trim >= 7 { 0.4 } else if trim >= 5 { 0.6 } else { 1.0 };
         let main_room = bt.program.iter().map(|p| p.room.as_str()).find(|k| !matches!(*k, "courtyard" | "atrium")).unwrap_or("");
         for p in &bt.program {
             let rt = room_type(rs, &p.room);
@@ -467,7 +534,9 @@ impl<'a> Ctx<'a> {
             if trim >= 4 && p.room != bt.program[0].room && !needed(&p.room) {
                 continue;
             }
-            if trim >= 5 && p.room != main_room && matches!(p.room.as_str(), "courtyard" | "atrium" | "chamber" | "byre" | "cubiculum" | "triclinium" | "tablinum" | "cookhouse" | "privy" | "hall_living" | "shop") {
+            // (a chamber goes up the ladder to the loft over a shop)
+            let loft = p.room == "chamber" && floors > 1 && trim < 7;
+            if trim >= 5 && p.room != main_room && !loft && matches!(p.room.as_str(), "courtyard" | "atrium" | "chamber" | "byre" | "cubiculum" | "triclinium" | "tablinum" | "cookhouse" | "privy" | "hall_living" | "shop") {
                 continue;
             }
             let room = if trim >= 4 && p.room == "kitchen_diner" { "kitchen" } else { p.room.as_str() };
@@ -479,7 +548,7 @@ impl<'a> Ctx<'a> {
                 _ => -1,
             };
             let area = rt.target_area_m2 * p.scale * tier.house_scale.clamp(0.6, 2.0).sqrt();
-            let item = Req { kind: room.into(), area, min_area: rt.min_area_m2 * tight, min_w: if tight < 1.0 { rt.min_width_m.min(2.3) } else { rt.min_width_m }, floor, optional: p.optional, fixtures: None };
+            let item = Req { kind: room.into(), area, min_area: rt.min_area_m2 * tight, min_w: if tight < 1.0 { rt.min_width_m.min(1.9) } else { rt.min_width_m }, floor, optional: p.optional, fixtures: None };
             if floor == -3 {
                 for f in 0..floors {
                     reqs.push(Req { floor: f as i32, ..item.clone() });
@@ -520,7 +589,8 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                "latrine" => reqs.push(Req { kind: "latrine_roman".into(), area: 10.0, min_area: 8.0, min_w: 2.4, floor: 0, optional: false, fixtures: None }),
+                // people in a small shop went to the public latrine down the street
+                "latrine" if w * d * floors as f32 >= 110.0 && trim < 5 => reqs.push(Req { kind: "latrine_roman".into(), area: 10.0, min_area: 8.0, min_w: 2.4, floor: 0, optional: false, fixtures: None }),
                 "privy" | "pit" => reqs.push(Req { kind: "privy".into(), area: 1.4, min_area: 1.0, min_w: 0.9, floor: 0, optional: false, fixtures: None }),
                 _ => {}
             }
@@ -530,7 +600,8 @@ impl<'a> Ctx<'a> {
             }
         }
         // lifts
-        let lift = ir.accessible && floors > ir.lift_above_floors.max(1) && (public || floors >= 4);
+        // (codes excuse small buildings: under four storeys of less than 280 m², as a shop with a flat over it)
+        let lift = ir.accessible && floors > ir.lift_above_floors.max(1) && (public && w * d >= 280.0 || floors >= 4);
         // ---- floor assignment
         let mut per: Vec<Vec<Req>> = vec![vec![]; floors as usize];
         let mut load = vec![0.0f32; floors as usize];
@@ -599,6 +670,19 @@ impl<'a> Ctx<'a> {
         let spec = stair_spec(&stairs, fh, public && trim < 5, floors);
         // a narrow house with no room for a corridor has its rooms one behind the other
         let layout = if trim >= 5 && (bt.plan == "courtyard" || bt.plan == "corridor" && w < 9.5 && trim % 2 == 1) { "row" } else { bt.plan.as_str() };
+        if floors > 1 && !lift && per[0].iter().filter(|r| matches!(r.kind.as_str(), "shop" | "taproom")).count() == 1 {
+            let (blank, notes) = (plan.clone(), self.notes.clone());
+            match self.shopfront(&mut plan, &per, &spec).and_then(|_| self.finish(&mut plan, public)) {
+                Ok(()) => {
+                    plan.notes.append(&mut self.notes);
+                    return Ok(plan);
+                }
+                Err(e) if std::env::var("ARCH_DEBUG").is_ok() => eprintln!("    shopfront: {e}"),
+                Err(_) => {}
+            }
+            plan = blank;
+            self.notes = notes;
+        }
         match layout {
             "courtyard" => self.courtyard(&mut plan, &per[0])?,
             "row" | "single" => self.row(&mut plan, &per, &spec)?,
@@ -615,6 +699,29 @@ impl<'a> Ctx<'a> {
                 let tries: Vec<(bool, f32)> = if homely { vec![(true, 0.0)] } else { vec![(false, 1.0), (false, 1.4), (false, 2.0)] };
                 let blank = plan.clone();
                 let notes = self.notes.clone();
+                // a wide building has its corridor along it, with rooms of a sensible depth to the front and the back
+                if !homely && self.bt.plan == "corridor" && w > d * 1.1 && d > 10.0 {
+                    let trades = self.trades.clone();
+                    for (_, fill) in &tries {
+                        self.fill = *fill;
+                        self.turned = true;
+                        (plan.width, plan.depth) = (blank.depth, blank.width);
+                        let laid = self.corridor(&mut plan, &per, &spec, lift, public, false);
+                        self.turned = false;
+                        turn_plan(&mut plan);
+                        match laid.and_then(|_| self.front_door(&mut plan)).and_then(|_| self.finish(&mut plan, public)) {
+                            Ok(()) => {
+                                plan.notes.append(&mut self.notes);
+                                return Ok(plan);
+                            }
+                            Err(e) if std::env::var("ARCH_DEBUG").is_ok() => eprintln!("    along the front: {e}"),
+                            Err(_) => {}
+                        }
+                        plan = blank.clone();
+                        self.notes = notes.clone();
+                        self.trades = trades.clone();
+                    }
+                }
                 for (set_back, fill) in tries {
                     self.fill = fill;
                     self.added = 0;
@@ -674,7 +781,7 @@ impl<'a> Ctx<'a> {
                 self.notes.push(format!("Left out an optional {} to fit.", room_type(self.rs, &r.kind).label.to_lowercase()));
                 continue;
             }
-            if cfg!(test) && std::env::var("ARCH_DEBUG").is_ok() {
+            if std::env::var("ARCH_DEBUG").is_ok() {
                 eprintln!("    pack: {:?} depth {depth:.1}", rooms.iter().map(|r| (r.kind.as_str(), r.min_w, r.min_area)).collect::<Vec<_>>());
             }
             return Err(format!("rooms need {need:.1} m of a {len:.1} m strip"));
@@ -742,6 +849,9 @@ impl<'a> Ctx<'a> {
         } else {
             (None, Rect::new(t + cw + wi, t, w - t, d - t))
         };
+        if self.turned && left.is_none() {
+            return Err("too shallow for rooms on both sides of a corridor".into());
+        }
         let corr = match left {
             Some(l) => Rect::new(l.x1 + wi, t, l.x1 + wi + cw, d - t),
             None => Rect::new(t, t, t + cw, d - t),
@@ -772,7 +882,7 @@ impl<'a> Ctx<'a> {
         if lift {
             let (lw, ld) = (2.1, 2.3);
             match left {
-                Some(l) if l.w() >= lw => fixed_l.push(("lift".into(), t, t + ld)),
+                Some(l) if l.w() >= lw && !self.turned => fixed_l.push(("lift".into(), t, t + ld)),
                 _ => {
                     let z0 = fixed_r.iter().map(|f| f.2).fold(t, f32::max) + wi;
                     fixed_r.push(("lift".into(), z0, z0 + ld));
@@ -784,9 +894,21 @@ impl<'a> Ctx<'a> {
                 return Err("building too short for its stairs".into());
             }
         }
+        // with the corridor along the front the way in is through the middle of the front rooms: a lobby or a passage
+        let mut way_in = None;
+        if self.turned {
+            let i = ground.iter().position(|r| matches!(r.kind.as_str(), "lobby" | "entry" | "waiting" | "taproom" | "shop"));
+            let (kind, len) = match (i.map(|i| ground.remove(i)), left) {
+                (Some(r), Some(l)) => (r.kind.clone(), r.min_w.max(r.area / l.w()).clamp(3.0, (id * 0.4).max(3.0))),
+                _ => ("vestibule".to_string(), if public { 3.0 } else { 2.2 }),
+            };
+            way_in = Some((kind, d * 0.5 - len * 0.5, d * 0.5 + len * 0.5));
+        }
         for (li, reqs0) in per.iter().enumerate() {
             let level = li as u32;
             let mut reqs = if li == 0 { ground.clone() } else { reqs0.clone() };
+            let mut fixed_l = fixed_l.clone();
+            fixed_l.extend(way_in.clone().filter(|_| li == 0));
             let mut rooms: Vec<Room> = vec![];
             let mut n = 0;
             // corridor (or the hall's spine room)
@@ -809,6 +931,8 @@ impl<'a> Ctx<'a> {
                     }
                     let rr = if k == "stair" {
                         if *is_left { Rect::new(s.x1 - spec.across, a, s.x1, b) } else { Rect::new(s.x0, a, s.x0 + spec.across, b) }
+                    } else if k != "lift" {
+                        Rect::new(s.x0, a, s.x1, b)
                     } else if *is_left {
                         Rect::new(s.x1 - 2.1, a, s.x1, b)
                     } else {
@@ -868,6 +992,14 @@ impl<'a> Ctx<'a> {
             let mut bins = self.arrange(std::mem::take(&mut reqs), &intervals, li == 0, &below, slot.filter(|_| ensuite.is_some()), d)?;
             for (i, (s, a, b, _)) in intervals.iter().enumerate() {
                 let mut bin = std::mem::take(&mut bins[i]);
+                // washrooms alone in a long strip: the rest of it is an office where there are offices, else a store
+                let small = |r: &Req| room_type(rs, &r.kind).wet && room_type(rs, &r.kind).unit.is_empty() || r.kind == "storage";
+                let used: f32 = bin.iter().map(|r| r.min_w.max(r.area / s.w()) + wi).sum();
+                if !homely && !bin.is_empty() && bin.iter().all(small) && b - a - used > 4.0 {
+                    let k = if per.iter().flatten().any(|r| r.kind.contains("office")) { "office" } else { "storage" };
+                    let rt = room_type(rs, k);
+                    bin.push(Req { kind: k.into(), area: rt.target_area_m2.max((b - a - used) * s.w() * 0.8), min_area: rt.min_area_m2, min_w: rt.min_width_m, floor: li as i32, optional: true, fixtures: None });
+                }
                 let packed = self.pack(b - a, s.w(), &mut bin, *a)?;
                 if packed.is_empty() && b - a >= 1.0 {
                     let rr = Rect::new(s.x0, *a, s.x1, *b);
@@ -1195,6 +1327,117 @@ impl<'a> Ctx<'a> {
         false
     }
 
+    // ------------------------------------------------------------ shopfront
+
+    /// A shop or taproom across the whole front of the ground floor with a stair hall and the stores behind it. Upstairs
+    /// the hall runs forward to a big front room over the shop, with the other rooms along both sides.
+    fn shopfront(&mut self, plan: &mut BuildingPlan, per: &[Vec<Req>], spec: &StairSpec) -> Result<(), String> {
+        let rs = self.rs;
+        let ir = &rs.interior;
+        let (t, wi) = (ir.exterior_wall_m, ir.interior_wall_m);
+        let (w, d) = (plan.width, plan.depth);
+        let iw = w - 2.0 * t;
+        let public = is_public(self.bt);
+        let door_w = ir.doors.get("interior").map(|x| x.width_m).unwrap_or(0.8);
+        let hall_w = ir.corridor_width_m.max(door_w + 0.35);
+        let strip = iw - spec.across - hall_w - 2.0 * wi;
+        let mut ground = per[0].clone();
+        let i = ground.iter().position(|r| matches!(r.kind.as_str(), "shop" | "taproom")).ok_or("no shop")?;
+        let shop = ground.remove(i);
+        let wide = |list: &[Req]| list.iter().map(|r| r.min_w).fold(1.6f32, f32::max);
+        if strip < wide(&ground) {
+            return Err("too narrow for rooms beside the stair hall".into());
+        }
+        let long = |r: &Req, across: f32| r.min_w.max(r.min_area / across);
+        let run = |list: &[Req], across: f32| list.iter().map(|r| long(r, across) + wi).sum::<f32>() - wi;
+        // behind: at least the stair, or what the stores need; no more than half the house goes to them
+        let mut back = spec.along.max(run(&ground, strip));
+        if d - 2.0 * t - back - wi > iw * 1.7 {
+            back = d - 2.0 * t - wi - iw * 1.7;
+        }
+        let z0 = d - t - back;
+        let shop_d = z0 - wi - t;
+        if shop_d < shop.min_w.max(shop.min_area / iw) || shop_d < 3.0 {
+            return Err("no depth for a shop before the stair".into());
+        }
+        // which side the stair is on
+        let flip = self.rng.chance(0.5);
+        let at = |x0: f32, z0: f32, x1: f32, z1: f32| if flip { Rect::new(w - x1, z0, w - x0, z1) } else { Rect::new(x0, z0, x1, z1) };
+        let (sx, hx) = (w - t - spec.across, w - t - spec.across - wi - hall_w);
+        for (li, reqs) in per.iter().enumerate() {
+            let level = li as u32;
+            let mut rooms: Vec<Room> = vec![];
+            // (room, near end of the edge its door keeps to)
+            let mut doors: Vec<usize> = vec![];
+            let stair = at(sx, z0, w - t, z0 + spec.along);
+            let (front, side, mut strip_rooms, z1) = if li == 0 {
+                (shop.clone(), vec![], ground.clone(), z0 - wi)
+            } else {
+                let mut all = reqs.clone();
+                if all.is_empty() {
+                    all.push(Req { kind: "storage".into(), area: 8.0, min_area: 3.0, min_w: 1.5, floor: li as i32, optional: false, fixtures: None });
+                }
+                let big = (0..all.len()).max_by(|a, b| all[*a].area.total_cmp(&all[*b].area)).unwrap();
+                let front = all.remove(big);
+                all.sort_by(|a, b| a.area.total_cmp(&b.area));
+                // some small rooms stand over the shop beside the hall: as many as leave the front room the size it wants
+                let mut best: Option<(f32, usize, f32)> = None;
+                for k in 0..=all.len().min(3) {
+                    let (s, l) = all.split_at(k);
+                    if k > 0 && wide(s).max(1.7) > spec.across + 0.01 || !l.is_empty() && wide(l) > strip {
+                        continue;
+                    }
+                    let depth = shop_d - if k > 0 { run(s, spec.across) + wi } else { 0.0 };
+                    let left = d - t - (t + depth + wi);
+                    if depth < long(&front, iw) || run(l, strip) > left {
+                        continue;
+                    }
+                    let miss = (depth * iw - front.area).abs() + (left * strip - l.iter().map(|r| r.area).sum::<f32>()).abs() * if l.is_empty() { 1.0 } else { 0.4 };
+                    if best.is_none_or(|b| miss < b.0) {
+                        best = Some((miss, k, depth));
+                    }
+                }
+                let (_, k, depth) = best.ok_or("the rooms upstairs do not fit")?;
+                let l = all.split_off(k);
+                (front, all, l, t + depth)
+            };
+            rooms.push(self.req_room(level, 0, &front, at(t, t, w - t, z1)));
+            let hall = self.new_room(level, 1, "landing", at(hx, z1 + wi, sx - wi, d - t));
+            rooms.push(hall.clone());
+            rooms.push(self.new_room(level, 2, "stair", stair));
+            let mut n = 3;
+            if strip_rooms.is_empty() {
+                strip_rooms.push(Req { kind: "storage".into(), area: 6.0, min_area: 2.0, min_w: 1.0, floor: li as i32, optional: false, fixtures: None });
+            }
+            for (r, a, b) in self.pack(d - t - z1 - wi, strip, &mut strip_rooms, z1 + wi)? {
+                rooms.push(self.req_room(level, n, &r, at(t, a, hx - wi, b)));
+                doors.push(n);
+                n += 1;
+            }
+            let mut side = side;
+            for (r, a, b) in self.pack(z0 - 2.0 * wi - z1, spec.across, &mut side, z1 + wi)? {
+                rooms.push(self.req_room(level, n, &r, at(sx, a, w - t, b)));
+                doors.push(n);
+                n += 1;
+            }
+            plan.levels[li].rooms = rooms.clone();
+            for k in doors {
+                let e = rooms[k].r.shared_edge(&hall.r, wi).ok_or("a room without a wall on the hall")?;
+                self.add_door(plan, li, &rooms[k].id, &hall.id, e, &rooms[k], true);
+            }
+            // from the hall into the front room
+            let e = rooms[0].r.shared_edge(&hall.r, wi).ok_or("no way from the hall to the front")?;
+            let dk = ir.doors.get("interior").cloned().unwrap_or_default();
+            plan.levels[li].doors.push(Door { kind: "interior".into(), a: rooms[0].id.clone(), b: hall.id.clone(), axis: e.axis, at: r3(e.at), centre: r3((e.lo + e.hi) * 0.5), width: dk.width_m, height: dk.height_m, open: false, swing_into: rooms[0].id.clone() });
+            if li == 0 {
+                let ek = if public { "public" } else { "entrance" };
+                let dk = ir.doors.get(ek).cloned().unwrap_or_default();
+                plan.levels[0].doors.push(Door { kind: ek.into(), a: rooms[0].id.clone(), b: "outside".into(), axis: Axis::X, at: 0.0, centre: r3(w * 0.5), width: r3(dk.width_m.min(iw - 0.4)), height: dk.height_m, open: false, swing_into: rooms[0].id.clone() });
+            }
+        }
+        self.stairs(plan, spec)
+    }
+
     // ------------------------------------------------------------ row
 
     /// The rooms of a house that is wider than deep, side by side along its front, the largest in the middle with
@@ -1378,7 +1621,8 @@ impl<'a> Ctx<'a> {
                 };
                 let other = if into.id == a.id { b } else { a };
                 let rt = room_type(rs, &into.kind);
-                let kind = if ir.doors.contains_key(&rt.door) { rt.door.clone() } else { "interior".into() };
+                // (the wide door of a shop is the one to the street)
+                let kind = if ir.doors.contains_key(&rt.door) && rt.door != "public" { rt.door.clone() } else { "interior".into() };
                 let dkk = ir.doors.get(&kind).cloned().unwrap_or_default();
                 let open = rt.open || into.kind == "landing";
                 let width = if open { dkk.width_m.max(1.0).min(e.len() - 0.3).max((e.len() - 0.1).min(0.8)) } else { dkk.width_m };
@@ -1513,7 +1757,7 @@ impl<'a> Ctx<'a> {
             }
             for (r, a, b) in packed {
                 if b - a < 0.9 {
-                    if cfg!(test) && std::env::var("ARCH_DEBUG").is_ok() {
+                    if std::env::var("ARCH_DEBUG").is_ok() {
                         eprintln!("    crowded: seg {i} along {along:.1} across {across:.1} room {} {a:.1}..{b:.1} min_end {min_end:.1}", r.kind);
                     }
                     return Err("courtyard range too crowded".into());
@@ -1720,6 +1964,26 @@ impl<'a> Ctx<'a> {
         Ok(())
     }
 
+    /// The doors of a plan whose corridor was laid along the front: the way in through the room in the middle of the
+    /// front, and at the ends of the corridor ways out in case of fire, or none.
+    fn front_door(&self, plan: &mut BuildingPlan) -> Result<(), String> {
+        let ir = &self.rs.interior;
+        let t = ir.exterior_wall_m;
+        let mid = plan.width * 0.5;
+        let ground = &mut plan.levels[0];
+        let room = ground.rooms.iter().find(|r| (r.r.z0 - t).abs() < 0.05 && r.r.x0 < mid && r.r.x1 > mid).cloned().ok_or("no room behind the front door")?;
+        let exits = is_public(self.bt) || self.bt.category != "residential";
+        ground.doors.retain(|d| d.b != "outside" || exits);
+        let out = ir.doors.get("fire_exit").cloned().unwrap_or_default();
+        for d in ground.doors.iter_mut().filter(|d| d.b == "outside" && d.kind != "fire_exit") {
+            (d.kind, d.width, d.height, d.swing_into) = ("fire_exit".into(), out.width_m.min(d.width), out.height_m, "outside".into());
+        }
+        let ek = if is_public(self.bt) { "public" } else { "entrance" };
+        let dk = ir.doors.get(ek).cloned().unwrap_or_default();
+        ground.doors.insert(0, Door { kind: ek.into(), a: room.id.clone(), b: "outside".into(), axis: Axis::X, at: 0.0, centre: r3(mid), width: r3(dk.width_m.min(room.r.w() - 0.4)), height: dk.height_m, open: false, swing_into: room.id.clone() });
+        Ok(())
+    }
+
     pub(super) fn finish(&mut self, plan: &mut BuildingPlan, public: bool) -> Result<(), String> {
         let rs = self.rs;
         let ir = &rs.interior;
@@ -1814,6 +2078,20 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
+            // every shop takes up its trade
+            for room in plan.levels[li].rooms.iter_mut().filter(|r| r.kind == "shop") {
+                if let Some(t) = (!self.trades.is_empty()).then(|| self.trades.remove(0)).filter(|t| !t.is_empty()) {
+                    room.kind = super::trades::room_kind(&t);
+                    room.label = room_type(self.rs, &room.kind).label;
+                }
+            }
+            // an office with space for a team is one
+            for room in plan.levels[li].rooms.iter_mut().filter(|r| r.kind == "office" && r.r.area() > 30.0 || r.kind == "meeting" && r.r.area() > 60.0) {
+                if rs.rooms.contains_key("open_office") && rs.furniture.contains_key("workstation") && room.r.min_side() > 4.2 {
+                    room.kind = "open_office".into();
+                    room.label = room_type(rs, "open_office").label;
+                }
+            }
             // furniture and lights
             for ri in 0..plan.levels[li].rooms.len() {
                 let room = plan.levels[li].rooms[ri].clone();
@@ -1863,7 +2141,7 @@ impl<'a> Ctx<'a> {
         sub.interior.exterior_wall_m = 0.0;
         let tier = String::new();
         let seed = self.rng.next_u64();
-        let mut cx = Ctx { rs: &sub, bt: ubt, rng: Rng::new(seed), notes: vec![], fill: 0.0, added: 0, trim: 0, fixed: false };
+        let mut cx = Ctx { rs: &sub, bt: ubt, rng: Rng::new(seed), notes: vec![], fill: 0.0, added: 0, trim: 0, turned: false, fixed: false, trades: vec![] };
         let plan = cx.suite(key, ubt, uw, ud, &tier)?;
         Ok(UnitPlan { origin, ux, uz, plan })
     }
@@ -1977,8 +2255,13 @@ impl<'a> Ctx<'a> {
         let mut list: Vec<(String, bool)> = vec![];
         let era = super::furniture::era_index(&rs.era);
         for f in &rt.furniture {
+            // what one house has and the next has not
+            if f.chance < 1.0 && !self.rng.chance(f.chance) {
+                continue;
+            }
+            let one = (!f.any.is_empty()).then(|| f.any[self.rng.int(0, f.any.len() as i64 - 1) as usize].as_str());
             // before television the room gathers round the fire; showers came with modern plumbing
-            let item = match f.item.as_str() {
+            let item = match one.unwrap_or(&f.item) {
                 "tv_unit" if era < 2 => continue,
                 "tv_unit" if era < 5 => "hearth".to_string(),
                 "shower" if era < 5 && !f.required => continue,
@@ -2111,7 +2394,8 @@ impl<'a> Ctx<'a> {
         let mut lumens: f32 = items.iter().filter_map(|i| furn(&i.item)).map(|f| f.lumens).sum();
         if !room.outdoor && rt.lux > 0.0 && ir.lux_factor > 0.0 {
             let target = rt.lux * ir.lux_factor;
-            if let Some(lf) = furn(&ir.light.item) {
+            let lamp = lamp_for(&ir.light.item, &room.kind, r.area());
+            if let Some(lf) = furn(lamp) {
                 let need = (target * r.area() / ir.light.efficiency.max(0.05) - lumens).max(0.0);
                 let n = ((need / lf.lumens.max(1.0)).ceil() as u32).clamp(1, ir.max_lights_per_room.max(1));
                 if lf.mount_height_m > 0.0 {
@@ -2123,7 +2407,7 @@ impl<'a> Ctx<'a> {
                         let (e, along, facing) = at_perimeter(&walls, s);
                         let p = e.point(along);
                         let body = Rect::new(p.x - 0.06, p.y - 0.06, p.x + 0.06, p.y + 0.06);
-                        items.push(Item { item: ir.light.item.clone(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing, height: lf.size[2], mount_height: lf.mount_height_m, required: false, body, clear: vec![] });
+                        items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing, height: lf.size[2], mount_height: lf.mount_height_m, required: false, body, clear: vec![] });
                         lumens += lf.lumens;
                         s += perim / n as f32;
                     }
@@ -2140,7 +2424,7 @@ impl<'a> Ctx<'a> {
                             let z = r.z0 + (j as f32 + 0.5) * r.d() / rows as f32;
                             let h = lf.size[0] * 0.5;
                             let body = Rect::new(x - h, z - h, x + h, z + h);
-                            items.push(Item { item: ir.light.item.clone(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 0.0], height: lf.size[2], mount_height: ir.ceiling_height_m.max(rt.min_ceiling_m) - lf.size[2], required: false, body, clear: vec![] });
+                            items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 0.0], height: lf.size[2], mount_height: ir.ceiling_height_m.max(rt.min_ceiling_m) - lf.size[2], required: false, body, clear: vec![] });
                             lumens += lf.lumens;
                             k += 1;
                         }
@@ -2196,7 +2480,13 @@ impl<'a> Ctx<'a> {
         } else {
             // coarser over halls the size of a market
             let step = 0.2f32.max(r.area().sqrt() / 70.0);
-            for rot in [false, true] {
+            let counter = serves(key);
+            let door = doors.iter().find(|d| d.b == "outside").or(doors.first()).map(|d| d.pos());
+            for (rot, back) in [(false, false), (true, false), (false, true), (true, true)] {
+                // (only a counter minds which way it looks)
+                if back && !counter {
+                    continue;
+                }
                 let (bw, bd) = if rot { (fd, fw) } else { (fw, fd) };
                 let nx = ((r.w() - bw) / step).floor() as i32;
                 let nz = ((r.d() - bd) / step).floor() as i32;
@@ -2205,19 +2495,28 @@ impl<'a> Ctx<'a> {
                         let x0 = r.x0 + i as f32 * step;
                         let z0 = r.z0 + j as f32 * step;
                         let body = Rect::new(x0, z0, x0 + bw, z0 + bd);
-                        let [cf, cb, cl, cr] = f.clear;
-                        let clear = if rot {
+                        let [mut cf, mut cb, cl, cr] = f.clear;
+                        if back {
+                            std::mem::swap(&mut cf, &mut cb);
+                        }
+                        let mut clear = if rot {
                             vec![Rect::new(body.x1, body.z0, body.x1 + cf, body.z1), Rect::new(body.x0 - cb, body.z0, body.x0, body.z1), Rect::new(body.x0, body.z0 - cl, body.x1, body.z0), Rect::new(body.x0, body.z1, body.x1, body.z1 + cr)]
                         } else {
                             vec![Rect::new(body.x0, body.z1, body.x1, body.z1 + cf), Rect::new(body.x0, body.z0 - cb, body.x1, body.z0), Rect::new(body.x0 - cl, body.z0, body.x0, body.z1), Rect::new(body.x1, body.z0, body.x1 + cr, body.z1)]
                         };
+                        if back {
+                            // the side it is used from comes first
+                            clear.swap(0, 1);
+                        }
                         let clear: Vec<Rect> = clear.into_iter().filter(|c| c.area() > 1e-4).collect();
                         let mut score = -body.centre().distance(r.centre()) * 0.5 + self.rng.f() * 0.3;
-                        if key.starts_with("pew") || key == "seat_row" || key == "classroom_desk" || key == "workstation" || key == "gondola" || key.starts_with("market") || key == "pallet_rack" || key == "machine" || key == "hospital_bed" {
+                        if key.starts_with("pew") || key == "seat_row" || key == "classroom_desk" || key == "workstation" || key == "gondola" || key == "shelf_island" || key.starts_with("market") || key == "pallet_rack" || key == "machine" || key == "hospital_bed" {
                             score = -(i + j) as f32 * 0.01 + far(body.centre()) * 0.2 + self.rng.f() * 0.05;
                         }
-                        score += taste_free(key, &body, if rot { [1.0, 0.0] } else { [0.0, 1.0] }, r, wins, placed);
-                        cands.push((score, body, if rot { [1.0, 0.0] } else { [0.0, 1.0] }, clear));
+                        let side = if back { -1.0 } else { 1.0 };
+                        let facing = if rot { [side, 0.0] } else { [0.0, side] };
+                        score = if counter { counter_taste(&body, facing, f.clear[1], r, door, placed) + self.rng.f() * 0.1 } else { score + taste_free(key, &body, facing, r, wins, placed) };
+                        cands.push((score, body, facing, clear));
                     }
                 }
             }
@@ -2457,7 +2756,8 @@ const ROWS: [&str; 11] = ["classroom_desk", "pallet_rack", "pew", "seat_row", "w
 fn turn(k: &str) -> u8 {
     match k {
         "altar" | "stage" | "shrine" | "mihrab" | "chalkboard" | "plunge_pool" => 0,
-        "teacher_desk" | "lectern" | "bar_counter" | "reception_desk" => 1,
+        "teacher_desk" | "lectern" | "reception_desk" => 1,
+        k if serves(k) => 1,
         k if k.starts_with("bed_") => 1,
         "sofa" | "kitchen_run" | "hearth" | "cauldron_hearth" => 1,
         "tv_unit" | "nightstand" | "stove" => 2,
@@ -2548,6 +2848,29 @@ fn taste(key: &str, body: &Rect, facing: [f32; 2], e: &Edge, r: Rect, doors: &[D
 }
 
 /// The same for things that stand free in the room.
+/// Counters with customers on one side and staff on the other.
+fn serves(k: &str) -> bool {
+    matches!(k, "shop_counter" | "reception_desk" | "bar_counter" | "coffee_counter" | "teller_counter" | "thermopolium" | "pastry_case" | "meat_case" | "cheese_case" | "jewel_case")
+}
+
+/// A counter looks at whoever comes in, with a wall at its keeper's back, and carries on the line of the others.
+fn counter_taste(body: &Rect, facing: [f32; 2], behind: f32, r: Rect, door: Option<glam::Vec2>, placed: &[Item]) -> f32 {
+    use glam::Vec2;
+    let (c, f) = (body.centre(), Vec2::from(facing));
+    let wall = if f.x > 0.5 { body.x0 - r.x0 } else if f.x < -0.5 { r.x1 - body.x1 } else if f.y > 0.5 { body.z0 - r.z0 } else { r.z1 - body.z1 };
+    let mut s = -(wall - behind - 0.15).abs() * 1.2 - c.distance(r.centre()) * 0.08;
+    if let Some(d) = door {
+        let v = d - c;
+        s += v.normalize_or_zero().dot(f) * 1.6 + v.length().min(6.0) * 0.35;
+    }
+    for p in placed.iter().filter(|p| serves(&p.item)) {
+        let v = p.body.centre() - c;
+        let gap = (body.x0.max(p.body.x0) - body.x1.min(p.body.x1)).max(body.z0.max(p.body.z0) - body.z1.min(p.body.z1));
+        s += if p.facing == facing && v.dot(f).abs() < 0.12 { 2.5 - gap.max(0.0) } else { 0.0 };
+    }
+    s
+}
+
 fn taste_free(key: &str, body: &Rect, facing: [f32; 2], r: Rect, wins: &[Window], placed: &[Item]) -> f32 {
     let c = body.centre();
     let light = wins.iter().map(|w| if w.axis == Axis::X { glam::Vec2::new(w.centre, w.at) } else { glam::Vec2::new(w.at, w.centre) }.distance(c)).fold(6.0, f32::min);

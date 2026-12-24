@@ -30,7 +30,7 @@ impl F {
             "steel_shelving" => self.steel_shelves(),
             "pigeonholes" | "sorting_frame" => self.cubbies(item == "sorting_frame"),
             "po_boxes" => self.po_boxes(),
-            "vault_safe" => self.safe(),
+            "vault_safe" => self.strong_safe(),
             "break_counter" => self.tea_point(),
             "canteen_table" => self.canteen(),
             "fixed_table" => self.fixed_seats(),
@@ -624,7 +624,7 @@ impl F {
         }
     }
 
-    fn safe(&mut self) {
+    fn strong_safe(&mut self) {
         let (w, d, h) = self.half();
         self.feet(0.1);
         let c = plain(if self.e < 5 { [0.1, 0.16, 0.13] } else { [0.3, 0.32, 0.34] }, 0.45);

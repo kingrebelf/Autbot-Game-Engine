@@ -499,7 +499,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // full a film of water lies on top and smooths the highlights; it runs off steep faces. (A puddle's own
     // surface, g_puddle, is set by its material.)
     let face_up = max(dot(n, s.up), 0.0);
-    let wet = G.wet.x * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * face_up) * (1.0 - g_puddle);
+    let wet = G.wet.x * smoothstep(0.25, 0.9, s.sky_vis) * (0.35 + 0.65 * face_up) * (1.0 - g_puddle) * (1.0 - g_indoors);
     let porous = smoothstep(0.3, 0.85, s.rough) * (1.0 - smoothstep(0.15, 0.4, s.f0));
     albedo *= mix(1.0, mix(0.86, 0.48, porous), wet);
     // (far off, a pixel covers bumps the normal does not have: the film smooths what it can see and no more, or
@@ -511,7 +511,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
     // (ground and foliage share the sky and amount factors; tree_snow is the foliage rule written out)
     let n_up = dot(n, s.up);
-    let snowy = smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
     let rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);
@@ -796,6 +796,8 @@ var<private> g_puddle: f32 = 0.0;
 // roofs, metal and glass; turf, crops and thatch hardly: the water beads on the blades and soaks into the straw). Only
 // ray-traced reflections use it (rt_refl_film).
 var<private> g_film: f32 = 1.0;
+// 1 = under a roof: rain does not wet it and snow does not lie on it (the rooms of buildings, entity.wgsl)
+var<private> g_indoors: f32 = 0.0;
 
 // The roughness of the reflection a film of water on a wet surface gives (rt_refl_film): the water fills the pores
 // but follows the surface's bumps, so it mirrors bright things as streaks rather than sharply.

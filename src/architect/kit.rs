@@ -18,6 +18,9 @@ use crate::treegen::Mesh;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+/// Vertex flag: under a roof, so the wall has no rain streaks and nothing gets wet or snowed on (entity.wgsl).
+pub const INDOORS: u32 = 1 << 31;
+
 // Material ids (vertex flags bits 0-7). Below 32 the entity shader keeps its plain look.
 pub const M_PLASTER: u32 = 32;
 pub const M_BRICK: u32 = 33;
@@ -66,6 +69,8 @@ pub struct Kb {
     pub m: Mesh,
     /// What people walk on to reach the door: steps, porches, terraces (see `approach`).
     pub treads: Vec<Tread>,
+    /// Its blank sign boards (see `sign_spots`).
+    pub signs: Vec<super::signs::SignSpot>,
     win: u32,
 }
 
@@ -98,7 +103,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], win: 1 }
     }
 }
 
@@ -308,8 +313,8 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::{Tread, approach, building, garages};
-use kit_building::{R, roof_plane};
+pub use kit_building::{Tread, approach, building, garages, gate_head, sign_spots};
+use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads
 
@@ -1141,6 +1146,9 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     if let Some(m) = k.get("m") {
         // road markings (src/roadnet/draw.rs)
         return serde_json::from_value::<crate::roadnet::draw::MarkSpec>(m.clone()).ok().map(|s| crate::roadnet::draw::mark_mesh(&s));
+    }
+    if let Some(s) = k.get("sign") {
+        return super::signs::from_data(s);
     }
     if let Some(i) = k.get("i") {
         // interiors and furniture (interior.rs)
