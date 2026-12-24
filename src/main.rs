@@ -15,6 +15,7 @@ mod cloth;
 mod uikit;
 mod arches;
 mod caves;
+mod city_life;
 mod seastacks;
 mod delta;
 mod gully;

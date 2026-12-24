@@ -43,6 +43,73 @@ pub struct Place {
     /// what it offers, as bits (see `offer_bits`; 0 = not worked out yet)
     #[serde(skip)]
     pub mask: u16,
+    /// in a big city: what is near (shared by the places of a few streets)
+    #[serde(skip)]
+    pub around: Option<std::sync::Arc<Around>>,
+}
+
+/// What there is near a few streets of a big city, looked up once: asking all of its ten thousand places each time
+/// someone is hungry took most of the time the whole population takes.
+#[derive(Debug, Default, PartialEq)]
+pub struct Around {
+    /// for each of `OFFERS` the nearest places that have it, nearest first
+    pub offers: Vec<Vec<u32>>,
+    /// places a few streets off, to walk past
+    pub fronts: Vec<u32>,
+}
+
+/// From this many places on, places know what is near them.
+const BIG: usize = 1200;
+/// The streets that share an `Around`, m.
+const BLOCK_M: f32 = 200.0;
+
+/// Work out what is near each place (again, when places came or went).
+pub fn index_around(places: &mut [Place]) {
+    for p in places.iter_mut() {
+        p.around = None;
+        p.mask = p.offer_bits();
+    }
+    if places.len() < BIG {
+        return;
+    }
+    let block = |p: &Place| ((p.door[0] / BLOCK_M).floor() as i32, (p.door[1] / BLOCK_M).floor() as i32);
+    let mut blocks: std::collections::BTreeMap<(i32, i32), Vec<usize>> = Default::default();
+    for (i, p) in places.iter().enumerate() {
+        blocks.entry(block(p)).or_default().push(i);
+    }
+    let mut by_offer: Vec<Vec<u32>> = vec![vec![]; OFFERS.len()];
+    for (i, p) in places.iter().enumerate() {
+        for (k, l) in by_offer.iter_mut().enumerate() {
+            if p.mask & 1 << k != 0 {
+                l.push(i as u32);
+            }
+        }
+    }
+    let made: Vec<_> = blocks
+        .iter()
+        .map(|(b, _)| {
+            let c = [(b.0 as f32 + 0.5) * BLOCK_M, (b.1 as f32 + 0.5) * BLOCK_M];
+            let far = |i: u32| super::genesis::d2(places[i as usize].door, c);
+            let offers = by_offer
+                .iter()
+                .map(|l| {
+                    let mut v: Vec<(f32, u32)> = l.iter().map(|i| (far(*i), *i)).filter(|x| x.0 < 3200.0 * 3200.0).collect();
+                    v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                    v.truncate(40);
+                    v.into_iter().map(|x| x.1).collect()
+                })
+                .collect();
+            // (from the blocks round it: what is in reach of a walk)
+            let near: Vec<u32> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))).filter_map(|(x, z)| blocks.get(&(b.0 + x, b.1 + z))).flatten().map(|i| *i as u32).collect();
+            let step = (near.len() / 96).max(1);
+            std::sync::Arc::new(Around { offers, fronts: near.into_iter().step_by(step).collect() })
+        })
+        .collect();
+    for (l, a) in blocks.values().zip(made) {
+        for i in l {
+            places[*i].around = Some(a.clone());
+        }
+    }
 }
 
 /// Every kind of thing a place can offer, in the order of the bits in `Place::mask`.
@@ -52,12 +119,14 @@ pub const OFFERS: [&str; 12] = ["eat", "bar", "socialise", "cafe", "shopping", "
 /// the bus to work leaves, the road out of town, and the fields.
 pub const BUS_OUT: &str = "bus_out";
 pub const ROAD_OUT: &str = "road_out";
+/// a metro or railway station: the train out of town
+pub const TRAIN_OUT: &str = "train_out";
 pub const FARMLAND: &str = "farmland";
 
 impl Place {
     /// Whoever is here has left town: gone by bus or by car.
     pub fn way_out(&self) -> bool {
-        self.kind == BUS_OUT || self.kind == ROAD_OUT
+        self.kind == BUS_OUT || self.kind == ROAD_OUT || self.kind == TRAIN_OUT
     }
 
     /// Out in front of the door, where trips start and end.

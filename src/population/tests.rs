@@ -47,17 +47,17 @@ fn town() -> Vec<Place> {
 
 /// The first `n` people of the test town.
 pub fn some_people(n: usize) -> Vec<Resident> {
-    populate(&town(), &GenOptions { seed: 6, max: n, first_id: 1 })
+    populate(&town(), &GenOptions { seed: 6, max: n, first_id: 1, incomers: 0 })
 }
 
 #[test]
 fn populate_fills_homes_and_jobs_deterministically() {
     let places = town();
-    let a = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1 });
-    let b = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1 });
+    let a = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1, incomers: 0 });
+    let b = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1, incomers: 0 });
     assert_eq!(a.len(), b.len());
     assert!(a.iter().zip(&b).all(|(x, y)| x.name == y.name && x.home == y.home && x.workplace == y.workplace));
-    let c = populate(&places, &GenOptions { seed: 4, max: 0, first_id: 1 });
+    let c = populate(&places, &GenOptions { seed: 4, max: 0, first_id: 1, incomers: 0 });
     assert!(a.iter().zip(&c).any(|(x, y)| x.name != y.name));
     // every home has people, and nobody lives in a workplace
     for (i, p) in places.iter().enumerate() {
@@ -89,7 +89,7 @@ fn populate_fills_homes_and_jobs_deterministically() {
     assert!(a.iter().any(|r| r.relations.iter().any(|x| x.kind == "friend")));
     assert!(a.iter().all(|r| r.relations.iter().all(|x| ids.contains(&x.id))));
     // the cap holds
-    assert_eq!(populate(&places, &GenOptions { seed: 3, max: 25, first_id: 1 }).len(), 25);
+    assert_eq!(populate(&places, &GenOptions { seed: 3, max: 25, first_id: 1, incomers: 0 }).len(), 25);
 }
 
 fn run_day(places: &[Place], people: &mut [Resident], from: f64, hours: f64, step_h: f64) -> Vec<HashMap<Activity, usize>> {
@@ -113,7 +113,7 @@ fn run_day(places: &[Place], people: &mut [Resident], from: f64, hours: f64, ste
 #[test]
 fn people_keep_a_believable_day() {
     let places = town();
-    let mut people = populate(&places, &GenOptions { seed: 5, max: 0, first_id: 1 });
+    let mut people = populate(&places, &GenOptions { seed: 5, max: 0, first_id: 1, incomers: 0 });
     // Monday 0:00 (day 0), every 15 minutes for two days
     for r in people.iter_mut() {
         r.until = 0.0;
@@ -139,7 +139,7 @@ fn people_keep_a_believable_day() {
 #[test]
 fn trips_take_time_and_end_at_the_door() {
     let places = town();
-    let mut people = populate(&places, &GenOptions { seed: 5, max: 40, first_id: 1 });
+    let mut people = populate(&places, &GenOptions { seed: 5, max: 40, first_id: 1, incomers: 0 });
     let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let r = people.iter_mut().find(|r| r.occupation == "office worker").expect("an office worker");
     // just before their shift on a Monday
@@ -167,7 +167,7 @@ fn trips_take_time_and_end_at_the_door() {
 #[test]
 fn utility_choice_follows_needs() {
     let places = town();
-    let people = populate(&places, &GenOptions { seed: 2, max: 0, first_id: 1 });
+    let people = populate(&places, &GenOptions { seed: 2, max: 0, first_id: 1, incomers: 0 });
     let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let mut r = people.iter().find(|r| r.occupation == "retired" || r.occupation == "unemployed").expect("someone free").clone();
     let mut rng = Rng::new(1);
@@ -190,7 +190,7 @@ fn utility_choice_follows_needs() {
 #[test]
 fn moods_and_memories_change_and_fade() {
     let places = town();
-    let mut r = populate(&places, &GenOptions { seed: 2, max: 1, first_id: 1 }).remove(0);
+    let mut r = populate(&places, &GenOptions { seed: 2, max: 1, first_id: 1, incomers: 0 }).remove(0);
     r.memory.push(Memory { day: 0, hour: 1.0, what: "saw a fight".into(), who: "player".into(), at: [0.0, 0.0], strength: 1.0, feeling: -0.8 });
     r.mood.fear = 0.9;
     r.activity = Activity::Home;
@@ -239,7 +239,7 @@ fn removing_a_plan_keeps_the_others_consistent() {
 #[test]
 fn residents_survive_a_save_round_trip() {
     let places = town();
-    let people = populate(&places, &GenOptions { seed: 2, max: 30, first_id: 1 });
+    let people = populate(&places, &GenOptions { seed: 2, max: 30, first_id: 1, incomers: 0 });
     let j = serde_json::to_value(&people).unwrap();
     let back: Vec<Resident> = serde_json::from_value(j).unwrap();
     assert_eq!(back.len(), people.len());
@@ -253,7 +253,7 @@ fn residents_survive_a_save_round_trip() {
 #[test]
 fn sleep_windows_fit_shifts() {
     let places = town();
-    let people = populate(&places, &GenOptions { seed: 8, max: 0, first_id: 1 });
+    let people = populate(&places, &GenOptions { seed: 8, max: 0, first_id: 1, incomers: 0 });
     for r in &people {
         let [bed, wake] = sleep_window(r);
         if r.shift != [0.0, 0.0] && r.occupation != "student" {
@@ -272,7 +272,7 @@ mod mind_tests {
     use super::town;
 
     fn someone() -> Resident {
-        let mut r = populate(&town(), &GenOptions { seed: 2, max: 1, first_id: 1 }).remove(0);
+        let mut r = populate(&town(), &GenOptions { seed: 2, max: 1, first_id: 1, incomers: 0 }).remove(0);
         r.age = 35.0;
         r
     }
@@ -360,7 +360,7 @@ mod mind_tests {
     fn people_go_in_when_the_step_in_front_of_the_door_moves() {
         use super::super::sim::*;
         let mut places = town();
-        let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1 }).remove(0);
+        let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1, incomers: 0 }).remove(0);
         let n = (0..places.len()).find(|p| *p != r.home).unwrap();
         r.trip = None;
         r.spot = None;
@@ -384,7 +384,7 @@ mod mind_tests {
     fn fleeing_people_run_then_go_home_from_where_they_stopped() {
         use super::super::sim::*;
         let places = town();
-        let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1 }).remove(0);
+        let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1, incomers: 0 }).remove(0);
         let homes = std::collections::HashMap::from([(r.id, r.home)]);
         r.trip = None;
         r.spot = None;
@@ -416,7 +416,7 @@ mod event_tests {
         let n = places.len();
         places.push(super::place(n, "sports_ground", "leisure", [-200.0, 300.0], 0, 2));
         places.push(super::place(n + 1, "construction_site", "industrial", [500.0, 0.0], 0, 20));
-        let mut people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1 });
+        let mut people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1, incomers: 0 });
         for r in people.iter_mut().take(40) {
             r.activity = Activity::Socialise;
             r.at = Some(n - 6); // the tavern
@@ -454,7 +454,7 @@ mod event_tests {
     #[test]
     fn emergencies_bring_the_right_people() {
         let places = town();
-        let mut people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1 });
+        let mut people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1, incomers: 0 });
         let hospital = places.iter().position(|p| p.kind == "hospital").unwrap();
         for r in people.iter_mut() {
             if r.workplace == Some(hospital) {
@@ -596,7 +596,7 @@ mod week {
     fn those_without_a_job_in_town_work_elsewhere() {
         let extra = |kind: &str, door: [f32; 2]| Place { plan: "town".into(), building: usize::MAX - 1, kind: kind.into(), category: "away".into(), door, ..Default::default() };
         let mut places: Vec<Place> = town().into_iter().filter(|p| p.kind != "office_tower").collect();
-        let town_only = populate(&places, &GenOptions { seed: 11, max: 0, first_id: 1 });
+        let town_only = populate(&places, &GenOptions { seed: 11, max: 0, first_id: 1, incomers: 0 });
         let idle = |v: &[Resident]| v.iter().filter(|r| r.occupation == "unemployed").count();
         let adults = town_only.iter().filter(|r| (18.0..67.0).contains(&r.age)).count();
         assert!(idle(&town_only) * 2 > adults, "the test town has work after all");
@@ -640,7 +640,7 @@ mod week {
         old.retain(|p| !p.way_out());
         old.push(Place { centre: [500.0, 0.0], size: [80.0, 80.0], ..extra(FARMLAND, [500.0, -40.0]) });
         old.iter_mut().for_each(|p| p.year = Some(1250));
-        let folk = populate(&old, &GenOptions { seed: 11, max: 0, first_id: 1 });
+        let folk = populate(&old, &GenOptions { seed: 11, max: 0, first_id: 1, incomers: 0 });
         assert!(folk.iter().all(|r| !r.owns_car) && idle(&folk) * 8 < adults);
         let phones = |places: &[Place]| folk.iter().filter(|r| street::shows(&Resident { activity: Activity::Eat, ..(*r).clone() }, &places[r.home], 12.0, 0.0) == Some(street::Stance::Phone)).count();
         let mut today = old.clone();
@@ -683,7 +683,7 @@ mod week {
 
     #[test]
     fn people_walk_at_their_own_pace() {
-        let mut folk = populate(&town(), &GenOptions { seed: 3, max: 0, first_id: 1 });
+        let mut folk = populate(&town(), &GenOptions { seed: 3, max: 0, first_id: 1, incomers: 0 });
         for r in folk.iter_mut() {
             r.needs.energy = 0.9;
         }

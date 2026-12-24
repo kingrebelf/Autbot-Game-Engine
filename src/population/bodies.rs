@@ -2,7 +2,7 @@
 //! (street.rs) and which clip that is.
 
 use super::street::{self, move_clip, shows, yaw_to, Seat, Stance, Stand};
-use super::town::{self, Town};
+use super::town;
 use super::{genesis, now_hours, player_xz, sim, PopState};
 use super::model::*;
 use crate::charstudio::{look_height, resident_look, Look};
@@ -87,7 +87,7 @@ pub fn outside(r: &Resident, now: f64) -> bool {
 }
 
 /// The surface under someone: the ground, the road drawn on it, or the steps up to a door.
-fn surface(e: &Engine, p: P2) -> f32 {
+pub(super) fn surface(e: &Engine, p: P2) -> f32 {
     let g = e.ground(p[0], p[1]);
     let g = e.population.town.net.as_ref().and_then(|n| n.step_top(p)).map_or(g, |s| s.max(g));
     match e.vehicles.decks.height(p[0] as f64, p[1] as f64) {
@@ -406,7 +406,13 @@ fn seats(e: &mut Engine, me: P2) {
     if (e.time - e.population.seats_at).abs() < 3.0 {
         return;
     }
+    // (looking through all there is in a city takes a while)
+    let long = e.scripts.ctx.borrow().entities.len() > 20_000 && !e.population.street.seats.is_empty();
+    if long && e.time - e.population.seats_at < 30.0 && e.population.seats_from.is_some_and(|p| d2(p, me) < 60.0 * 60.0) {
+        return;
+    }
     e.population.seats_at = e.time;
+    e.population.seats_from = Some(me);
     let mut out = vec![];
     {
         let c = e.scripts.ctx.borrow();
@@ -437,6 +443,8 @@ pub fn choose(e: &mut Engine, now: f64) {
     let settle = e.time < e.population.settle_until;
     let st = &mut e.population;
     let near2 = st.settings.near_m * st.settings.near_m;
+    let far2 = near2.max(st.settings.far_m * st.settings.far_m);
+    let time = e.time;
     // stands: kept while their owner stands there or is on the way
     let (index, residents) = (&st.cache.index, &st.residents);
     st.street.prune(|id, s| {
@@ -445,24 +453,43 @@ pub fn choose(e: &mut Engine, now: f64) {
             None => r.spot.is_some_and(|p| d2(p, s.at) < 0.04),
         })
     });
+    let part = std::time::Instant::now();
     let mut cands: Vec<(f32, u32, usize)> = std::mem::take(&mut st.cands);
     cands.clear();
     let mut fresh = 0;
-    for i in 0..st.residents.len() {
-        let r = &st.residents[i];
-        if !matches!(r.status, Status::Ok | Status::Injured) {
-            continue;
-        }
-        let d = d2(sim::position(r, &st.places, now), me);
-        if d > near2 {
-            continue;
-        }
-        let (Some(pi), None) = (r.at, &r.trip) else {
-            if outside(r, now) {
-                cands.push((d, r.id, i));
+    let near = std::mem::take(&mut st.reach.near);
+    // Tens of thousands downtown, nearly all of them indoors with nothing to show: told apart on all cores. Those under
+    // way in the open are taken as they are, the others (`stay`) are looked at one by one.
+    let sorted: Vec<(Vec<(f32, u32, usize)>, Vec<(f32, usize)>)> = {
+        let (residents, places, quiet) = (&st.residents, &st.places, &st.reach.quiet);
+        let sort = |list: &[u32]| {
+            let (mut out, mut stay) = (vec![], vec![]);
+            for i in list.iter().map(|i| *i as usize) {
+                let r = &residents[i];
+                let indoors = r.trip.is_none() && r.spot.is_none();
+                if indoors && quiet[i] > time || !matches!(r.status, Status::Ok | Status::Injured) {
+                    continue;
+                }
+                let d = d2(sim::position(r, places, now), me);
+                if d > if indoors { near2 } else { far2 } {
+                    continue;
+                }
+                if r.at.is_some() && r.trip.is_none() {
+                    stay.push((d, i));
+                } else if outside(r, now) {
+                    out.push((d, r.id, i));
+                }
             }
-            continue;
+            (out, stay)
         };
+        if near.len() < 4096 { vec![sort(&near)] } else { crate::engine::frame_pool().install(|| near.par_chunks(1024).map(sort).collect()) }
+    };
+    for (out, _) in &sorted {
+        cands.extend(out);
+    }
+    for (d, i) in sorted.into_iter().flat_map(|x| x.1) {
+        let r = &st.residents[i];
+        let Some(pi) = r.at else { continue };
         let p = &st.places[pi];
         let stand = st.street.stands.get(&r.id);
         // at the bus stop: into the bus that stands there, and gone until the evening
@@ -482,7 +509,8 @@ pub fn choose(e: &mut Engine, now: f64) {
             }
         }
         if r.spot.is_none() {
-            // is there something of what they do here that shows from the street?
+            // is there something of what they do here that shows from the street? (asked again now and then)
+            st.reach.quiet[i] = if p.kind == BUS_OUT { 0.0 } else { time + 15.0 + 15.0 * sim::quirk(r.id, 71) as f64 };
             let stay = (r.until * 8.0) as i64;
             if r.until > now + 0.01 && st.no_room.get(&r.id) != Some(&stay) && let Some(want) = shows(r, p, hour, rain) {
                 match st.street.take(r, pi, p, want, &net).map(|s| s.at) {
@@ -511,6 +539,8 @@ pub fn choose(e: &mut Engine, now: f64) {
             cands.push((d, st.residents[i].id, i));
         }
     }
+    st.reach.near = near;
+    let part = st.parts.note("choose: who", part);
     if st.boarded.len() > 512 {
         st.boarded.retain(|_, until| *until > now);
     }
@@ -519,16 +549,17 @@ pub fn choose(e: &mut Engine, now: f64) {
     }
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
     // routes for those on their way
-    for &(_, id, i) in &cands {
-        if fresh >= ROUTES_PER_TICK {
-            break;
-        }
+    st.town.collect();
+    for &(d, id, i) in &cands {
         let r = &st.residents[i];
         let Some(t) = r.trip.as_ref().filter(|t| t.start <= now && r.walk.is_none() && !t.by_car) else { continue };
+        // close by and not far: at once, else on another thread while they are on their way
+        let at_once = fresh < ROUTES_PER_TICK && d < 120.0 * 120.0 && d2(t.from, t.to) < 700.0 * 700.0;
         // where they are going to be seen, if they are: straight there
         let mut to = t.to;
         let mut hold = None;
-        if let Some(pi) = r.at
+        if at_once
+            && let Some(pi) = r.at
             && r.spot.is_none()
             && r.with.is_none()
             && d2(to, st.places[pi].front()) < 0.04
@@ -547,7 +578,8 @@ pub fn choose(e: &mut Engine, now: f64) {
             None => t.from,
         };
         let from = if st.bodies.contains_key(&id) && d2(from, t.from) < 1.0 { t.from } else { from };
-        let Some(path) = st.town.route(&st.places, from, to, &mut fresh) else { continue };
+        let path = if at_once { st.town.route(&st.places, from, to, &mut fresh) } else { st.town.route_later(&st.places, from, to) };
+        let Some(path) = path else { continue };
         let r = &mut st.residents[i];
         let speed = sim::walk_speed(r, r.trip.as_ref().is_some_and(|t| t.hurry));
         let t = r.trip.as_mut().unwrap();
@@ -563,10 +595,13 @@ pub fn choose(e: &mut Engine, now: f64) {
         }
         r.walk = Some(path);
     }
+    st.town.send();
+    let part = st.parts.note("choose: routes", part);
     // the bodies wanted
     let (max_full, max_near, full2) = (st.settings.max_full, st.settings.max_near, st.settings.full_m.powi(2));
     let mut want: BTreeMap<u32, (Tier, usize)> = BTreeMap::new();
     let (mut nf, mut nn) = (0, 0);
+    st.figures.clear();
     for &(d, id, i) in &cands {
         let r = &st.residents[i];
         if r.trip.is_some() && r.walk.is_none() && !st.bodies.contains_key(&id) {
@@ -575,9 +610,11 @@ pub fn choose(e: &mut Engine, now: f64) {
         if d < full2 && nf < max_full {
             want.insert(id, (Tier::Full, i));
             nf += 1;
-        } else if nn < max_near {
+        } else if d < near2 && nn < max_near {
             want.insert(id, (Tier::Near, i));
             nn += 1;
+        } else if r.walk.is_some() || r.trip.is_none() {
+            st.figures.push(i as u32);
         }
     }
     // a little slack before removing, so people at the edge don't flicker
@@ -619,6 +656,7 @@ pub fn choose(e: &mut Engine, now: f64) {
     missing.reverse();
     e.population.to_spawn = missing;
     e.population.cands = cands;
+    e.population.parts.note("choose: bodies", part);
 }
 
 /// Give the next few who need one a body. A body costs the frame it appears in (its place in the vertex buffer, its
@@ -699,9 +737,10 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
         if b.exact || b.lent {
             continue;
         }
-        let far = cands.iter().find(|c| c.1 == *id).is_some_and(|c| c.0 > 55.0 * 55.0);
-        if let (true, Some(l)) = (far, b.look)
+        let far = |id: u32| cands.iter().find(|c| c.1 == id).is_some_and(|c| c.0 > 55.0 * 55.0);
+        if let Some(l) = b.look
             && let Some((path, true)) = w.pick(&l, &worn)
+            && far(*id)
         {
             change = Some((*id, path.to_string()));
             break;
@@ -841,7 +880,16 @@ fn despawn_list(e: &mut Engine, ids: &[u32]) {
     for x in &gone {
         e.nav.agents.remove(x);
     }
-    e.scripts.ctx.borrow_mut().entities.retain(|x| !gone.contains(&x.id));
+    // (they came last, so they are looked for from the end: a city has a hundred thousand entities before them)
+    let mut c = e.scripts.ctx.borrow_mut();
+    let mut left = gone.len();
+    let first = c.entities.iter().rposition(|x| {
+        left -= gone.contains(&x.id) as usize;
+        left == 0
+    });
+    let from = first.unwrap_or(0);
+    let tail = c.entities.split_off(from);
+    c.entities.extend(tail.into_iter().filter(|x| !gone.contains(&x.id)));
 }
 
 pub fn despawn_all(e: &mut Engine) {

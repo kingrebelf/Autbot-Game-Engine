@@ -89,8 +89,9 @@ impl RoadNetwork {
     /// Vehicles per hour per lane on a road at an hour.
     pub fn density_on(&self, r: RoadId, hour: f32) -> f32 {
         let Some(road) = self.road(r) else { return 0.0 };
-        let mid = geom::at(&road.centre, road.length.max(geom::length(&road.centre)) * 0.5).0;
-        self.density.at(&road.profile.class, hour, geom::xz(mid))
+        // (where it is matters only when there are areas with their own density)
+        let mid = if self.density.areas.is_empty() { Vec2::ZERO } else { geom::xz(road.centre.get(road.centre.len() / 2).copied().unwrap_or_default()) };
+        self.density.at(&road.profile.class, hour, mid)
     }
 
     pub fn close(&mut self, target: ClosureTarget, window: Option<[f64; 2]>, physical: bool, reason: &str) -> u32 {

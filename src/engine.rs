@@ -203,6 +203,7 @@ pub struct Engine {
     pub nav: crate::navmap_api::NavState,
     /// Residents of towns and cities: identities, routines, simulation tiers (see population/).
     pub population: crate::population::PopState,
+    pub city_life: crate::city_life::CityLife,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
     pub breakables: crate::breakables::Breakables,
@@ -473,6 +474,7 @@ impl Engine {
             ui: Default::default(),
             nav: Default::default(),
             population: Default::default(),
+            city_life: Default::default(),
             destroy: Default::default(),
             breakables: Default::default(),
             saves: Default::default(),
@@ -1082,6 +1084,7 @@ impl Engine {
         self.guarded("rigid bodies", |e| crate::worldphys::step_entities(e, dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
         self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
+        self.guarded("city life", |e| crate::city_life::tick(e, dt));
         self.guarded("road network", |e| crate::roadnet::tools::step(e));
         self.guarded("traffic", |e| crate::traffic::world::step(e, dt as f64));
         // contextual interactions move the actors (interact/), then every rag doll takes a physics step (ragdoll.rs)
@@ -1950,6 +1953,7 @@ impl Engine {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
+            crate::population::figures::draw(self, b2r, center, &mut ents);
         }
         self.renderer.perf.cpu("bf ent list", slow.ms());
         {
@@ -3297,6 +3301,7 @@ impl Engine {
             "plans": crate::architect::agent::save(self),
             "nav": crate::navmap_api::save(self),
             "population": crate::population::save(self),
+            "city_life": crate::city_life::save(self),
             "destruction": crate::destruction::save(self),
             "breakables": crate::breakables::save(self),
             "vehicles": crate::vehicle::world::save(self),
@@ -3549,6 +3554,9 @@ impl Engine {
             if let Err(e) = crate::navmap_api::load(self, n) {
                 warnings.push(e);
             }
+        }
+        if let Some(d) = part("city_life") {
+            crate::city_life::load(self, d);
         }
         if let Some(d) = part("population") {
             if let Err(e) = crate::population::load(self, d) {
