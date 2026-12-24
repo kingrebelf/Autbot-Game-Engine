@@ -1340,7 +1340,7 @@ pub fn arrive(e: &mut Engine) {
     while done < 6 && t.elapsed().as_secs_f32() < 4.0 {
         tick_all(e, TICK_S);
         std::thread::sleep(std::time::Duration::from_millis(5));
-        done = if e.population.behind.is_empty() && e.population.to_spawn.is_empty() { done + 1 } else { 0 };
+        done = if e.population.behind.is_empty() && e.population.to_spawn.is_empty() && !e.population.wardrobe.filling() { done + 1 } else { 0 };
     }
     e.population.at_once = false;
 }

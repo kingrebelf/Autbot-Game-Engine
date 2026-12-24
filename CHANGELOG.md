@@ -18,6 +18,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and `max_cars` is 2,000 by default (1,000 before).
 - The daily life of 128,000 people costs 1 to 3.3 ms a frame on average instead of 13 to 17 (measured without a
   graphics card on four cores).
+- A crowd no longer wears the same few outfits when you arrive: at most nine people share one while the others are being
+  made, three at a time.
 - `screenshot` waits for the people of a place when the camera or the clock has just jumped.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.

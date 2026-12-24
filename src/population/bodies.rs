@@ -25,6 +25,10 @@ type P2 = [f32; 2];
 const ROUTES_PER_TICK: usize = 10;
 /// People looked at in a tick because they have no route yet, or to see whether what they do shows from the street.
 const ASKS_PER_TICK: usize = 400;
+/// How many of those far off change from a stand-in to the body that is theirs, in a tick.
+const CHANGES_PER_TICK: usize = 6;
+/// So many wear one model at most while others are still being made; whoever is left is a simple figure until then.
+const ALIKE: u32 = 9;
 /// How many get a place to stand or sit found for them in a tick, which takes longer the more there are already.
 const PLACES_PER_TICK: usize = 40;
 /// In how many ticks all those indoors with nothing to show are looked at.
@@ -699,6 +703,9 @@ pub fn embody(e: &mut Engine, now: f64) {
         let Some(&(tier, _)) = want.get(&id) else { continue };
         if !e.population.bodies.contains_key(&id) {
             missing.push((id, tier));
+            if e.population.wardrobe.filling() {
+                e.population.figures.push(i as u32);
+            }
             continue;
         }
         let st = &mut e.population;
@@ -726,6 +733,7 @@ pub fn spawn_some(e: &mut Engine) {
     }
     let cold = e.population.cold;
     let now = now_hours(e);
+    let mut worn = worn(&e.population);
     let mut left = if e.population.at_once { usize::MAX } else if e.time < e.population.settle_until { 4 } else { 2 };
     while left > 0
         && let Some((id, tier)) = e.population.to_spawn.pop()
@@ -733,7 +741,7 @@ pub fn spawn_some(e: &mut Engine) {
         // (things may have changed since they were chosen)
         let st = &e.population;
         let Some(i) = st.cache.index.get(&id).copied().filter(|i| outside(&st.residents[*i], now) && !st.bodies.contains_key(&id)) else { continue };
-        if spawn(e, id, i, tier, cold) {
+        if spawn(e, id, i, tier, cold, &mut worn) {
             left -= 1;
         }
     }
@@ -785,29 +793,29 @@ fn wardrobe(e: &mut Engine, cands: &[(f32, u32, usize)], cold: bool) {
     let mut w = std::mem::take(&mut e.population.wardrobe);
     let st = &e.population;
     let wanted: Vec<Look> = cands.iter().take(st.settings.max_full + st.settings.max_near).map(|(_, _, i)| look_of(&st.residents[*i], cold)).collect();
-    let worn = worn(st);
+    let mut worn = worn(st);
     if let Some(old) = w.make_room(&wanted, &worn) {
         e.drop_model(&old);
     }
     w.tick(wanted.into_iter(), &mut e.anims);
-    // one change of clothes a tick, a long way off
-    let mut change = None;
-    for (id, b) in e.population.bodies.iter() {
-        if b.exact || b.lent {
-            continue;
-        }
-        let far = |id: u32| cands.iter().find(|c| c.1 == id).is_some_and(|c| c.0 > 55.0 * 55.0);
+    // a few changes of clothes a tick, a long way off (at once when a picture waits)
+    let (most, near) = if e.population.at_once { (usize::MAX, 0.0) } else { (CHANGES_PER_TICK, 55.0f32 * 55.0) };
+    let mut changes = vec![];
+    for (_, id, _) in cands.iter().filter(|c| c.0 >= near) {
+        let Some(b) = e.population.bodies.get(id).filter(|b| !b.exact && !b.lent) else { continue };
         if let Some(l) = b.look
             && let Some((path, true)) = w.pick(&l, &worn)
-            && far(*id)
         {
-            change = Some((*id, path.to_string()));
-            break;
+            let path = path.to_string();
+            *worn.entry(path.clone()).or_insert(0) += 1;
+            changes.push((*id, path));
+            if changes.len() >= most {
+                break;
+            }
         }
     }
-    if let Some((id, path)) = change
-        && let Some(b) = e.population.bodies.get_mut(&id)
-    {
+    for (id, path) in changes {
+        let Some(b) = e.population.bodies.get_mut(&id) else { continue };
         let mut c = e.scripts.ctx.borrow_mut();
         if find(&c.entities, &mut b.slot, b.entity) {
             c.entities[b.slot].mesh.clone_from(&path);
@@ -839,7 +847,7 @@ fn body_color(r: &Resident) -> [f32; 3] {
 }
 
 /// Give a resident an entity. False when their body is not made yet.
-fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
+fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool, worn: &mut HashMap<String, u32>) -> bool {
     let now = now_hours(e);
     let st = &e.population;
     let r = &st.residents[i];
@@ -847,8 +855,13 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
     let generated = st.settings.mesh == "generated";
     let look = look_of(r, cold);
     let (mesh, exact) = if generated {
-        match st.wardrobe.pick(&look, &worn(st)) {
-            Some((p, x)) => (p.to_string(), x),
+        match st.wardrobe.pick(&look, worn) {
+            Some((p, _)) if st.wardrobe.filling() && worn.get(p).is_some_and(|n| *n >= ALIKE) => return false,
+            Some((p, x)) => {
+                let p = p.to_string();
+                *worn.entry(p.clone()).or_insert(0) += 1;
+                (p, x)
+            }
             None => return false,
         }
     } else {
