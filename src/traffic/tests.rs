@@ -707,3 +707,127 @@ fn bends_lane_changes_and_far_cars_move_like_cars() {
     println!("far car drawn {lo:.2} to {hi:.2} m further every 0.1 s");
     assert!(lo > 0.8 && hi < 2.2, "glides: {lo}..{hi}");
 }
+
+/// The cars that wait for each other in a ring (or the one all others wait for), from who holds up whom.
+fn ring(sim: &TrafficSim, net: &RoadNetwork) -> String {
+    let book = junction::Book::build(sim, net);
+    let blocker = |i: usize| -> Option<usize> {
+        let c = &sim.cars[i];
+        let taken = |con: &Connector| con.conflicts.iter().find_map(|cf| book.users.get(&cf.other)?.iter().find(|u| u.car != i && u.rear < cf.s_other + junction::CLEAR).map(|u| u.car));
+        let full = |con: &Connector| {
+            let (room, need) = junction::room_after(sim, net, &book, i, con);
+            let coming = || net.lane(con.to)?.predecessors.iter().filter_map(|p| book.users.get(p)).flatten().map(|u| u.car).find(|k| *k != i);
+            (room < need).then(|| sim.occ.get(&Seg::Lane(con.to)).and_then(|l| l.iter().find(|o| o.idx != i && o.s >= con.to_s - 1.0)).map(|o| o.idx).or_else(coming)).flatten()
+        };
+        match c.why {
+            junction::FULL | "waiting for the junction to clear" => {
+                let con = net.connector(c.conn?)?;
+                let (mut from, mut found) = (con, full(con).or_else(|| taken(con)));
+                for r in c.plan.iter().skip(1).take(4) {
+                    if found.is_some() {
+                        break;
+                    }
+                    from = net.connector(driver::resolve(net, from.to, *r)?)?;
+                    found = full(from).or_else(|| taken(from));
+                }
+                found
+            }
+            "giving way" | "letting a waiting car in" => {
+                let con = net.connector(c.conn?)?;
+                con.conflicts.iter().filter_map(|cf| book.approaching.get(&cf.other)).flatten().filter(|a| a.car != i).min_by(|a, b| a.dist.total_cmp(&b.dist)).map(|a| a.car)
+            }
+            _ => c.leader.and_then(|l| sim.index_of(l)),
+        }
+    };
+    let mut at = sim.cars.iter().enumerate().filter(|(_, c)| c.stuck > sim.cfg.stuck_s).map(|(i, _)| i).next().unwrap_or(0);
+    let mut seen = vec![];
+    while !seen.contains(&at) {
+        seen.push(at);
+        match blocker(at) {
+            Some(n) => at = n,
+            None => break,
+        }
+    }
+    let from = seen.iter().position(|x| *x == at).unwrap_or(0);
+    let say = |i: &usize| {
+        let c = &sim.cars[*i];
+        let len = match c.seg {
+            Seg::Lane(l) => net.lane(l).map_or(0.0, |l| l.length),
+            Seg::Conn(k) => net.connector(k).map_or(0.0, |k| k.length),
+        };
+        format!("{} {} {:?} s {:.1}/{len:.1} lat {:.1}->{:.1} to {:?} plan {:?} stuck {:.0} grant {}", c.id, c.why, c.seg, c.s, c.lat, c.lat_target, c.conn.map(|k| (k.junction, k.idx)), c.plan.iter().take(3).map(|r| r.0).collect::<Vec<_>>(), c.stuck, c.committed.is_some()).replace("LaneId ", "").replace("ConnectorId ", "")
+    };
+    seen.iter().take(1).chain(&seen[from..]).map(say).collect::<Vec<_>>().join("\n    ")
+}
+
+/// What traffic does in a planned town: (cars, roads, junctions, most cars deadlocked at once, mean speed m/s, trips).
+fn town_run(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density: f32, secs: f32) -> (usize, usize, u32, f32, u32, String) {
+    use crate::architect::settlement::{generate, Options};
+    use crate::architect::terrain::{Flat, Ground};
+    use crate::architect::{Library, Profile as AP};
+    let year = match era {
+        "industrial" => 1880,
+        "early_modern" => 1750,
+        "medieval" => 1300,
+        _ => 2020,
+    };
+    let rs = Library::get().resolve(&AP { era: era.into(), region: region.into(), wealth: "middle".into(), settlement: kind.into(), year, technology: 8.0, overrides: serde_json::Value::Null }).unwrap();
+    let g = Flat { h: 60.0, water: 40.0 };
+    let plan = generate(&g, &rs, &Options { population: Some(pop), seed, max_buildings: 600, ..Default::default() });
+    let (inputs, lots, cfg) = crate::roadnet::tools::from_settlement(&plan, "test");
+    let (mut net, _) = RoadNetwork::from_inputs(&inputs, cfg, &|x, z| g.height(x, z));
+    for l in lots {
+        net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
+    }
+    let st = net.stats();
+    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(17.0), seed: 7, ..Default::default() });
+    spawn::fill(&mut sim, &mut net);
+    let (mut dead, mut speed, mut n, mut text) = (0, 0.0, 0, String::new());
+    for _ in 0..(secs * 10.0) as usize {
+        sim.step(&mut net, 0.1);
+        speed += sim.stats.mean_speed_ms;
+        n += 1;
+        if sim.stats.deadlocked > dead {
+            dead = sim.stats.deadlocked;
+            if text.is_empty() {
+                text = ring(&sim, &net);
+            }
+        }
+    }
+    (sim.cars.len(), st.junctions as usize, dead as u32, speed / n as f32, sim.stats.trips_done as u32, text)
+}
+
+/// Small old towns: slow narrow streets, junctions a few metres apart. Whole towns used to come to a stop here within a
+/// quarter of an hour, with every car waiting for another.
+#[test]
+fn small_old_towns_keep_moving() {
+    use rayon::prelude::*;
+    let towns = [("medieval", "town", 2500, 1), ("medieval", "town", 2500, 2), ("medieval", "village", 600, 1), ("early_modern", "town", 2500, 3), ("industrial", "town", 2500, 2)];
+    towns.par_iter().for_each(|&(era, kind, pop, seed)| {
+        let (cars, junctions, dead, v, trips, text) = town_run(era, if era == "industrial" { "north_america" } else { "western_europe" }, kind, pop, seed, 1.0, 900.0);
+        println!("{era} {kind} {seed}: {cars} cars, {junctions} junctions, dead {dead}, {:.1} km/h, {trips} trips", v * 3.6);
+        assert!(dead as usize <= 2 + cars / 50, "{era} {kind} {seed}: {dead} of {cars} cars stand still:\n    {text}");
+        assert!(trips as usize >= cars, "{era} {kind} {seed}: {trips} trips by {cars} cars in 15 minutes");
+    });
+}
+
+#[test]
+#[ignore = "a survey: prints how traffic flows in many small towns"]
+fn small_towns_survey() {
+    use rayon::prelude::*;
+    let mut jobs = vec![];
+    for era in ["modern", "industrial", "early_modern", "medieval"] {
+        for (region, kind, pop) in [("western_europe", "village", 600), ("western_europe", "town", 2500), ("mediterranean", "town", 2500), ("north_america", "town", 2500)] {
+            for seed in [1, 2, 3] {
+                jobs.push((era, region, kind, pop, seed));
+            }
+        }
+    }
+    jobs.par_iter().for_each(|&(era, region, kind, pop, seed)| {
+        let Ok((cars, junctions, dead, v, trips, text)) = std::panic::catch_unwind(|| town_run(era, region, kind, pop, seed, 1.0, 900.0)) else {
+            println!("{era} {region} {kind} {seed}: FAILED");
+            return;
+        };
+        println!("{era} {region} {kind} {seed}: {cars} cars, {junctions} junctions, dead {dead}, {:.1} km/h, {trips} trips\n    {text}", v * 3.6);
+    });
+}

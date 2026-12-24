@@ -88,6 +88,10 @@ line can ask for one. The grant needs every one of these to hold:
 - **Stop sign**: a full stop at the line first. **All-way stop**: then in order of arrival, ties broken by id.
 - **Give way and roundabouts**: an accepted gap in the cars approaching every conflicting connector that has
   priority.
+- **Close junctions**: where the lane after a junction is too short to stand in (old towns have junctions 2 to 10 m
+  apart), the way through the next ones, up to four, must be free as well, and it is kept free until the car is
+  through. A car that does stand there goes first, because its tail blocks the junction behind it.
+- **Another way round**: after 25 s before a full road a driver looks for another exit with room and drives on from there.
 - **Box clear**: room for the whole car on the lane after the junction, so a queue never spills into the box.
 - **Conflict points**: every crossing or merging point of the connector (from the network's conflict list) must be
   free. A point is booked by the car inside the junction until its rear is 2 m past it.
@@ -125,14 +129,16 @@ on, and the traffic goes round it.
 `TrafficSim::crash(id, seconds, other)` (the `traffic_incident` tool) stops a car where it is, with hazards on.
 In the engine, a collision the fleet reports (`fleet.recent`) that involves traffic cars crashes them too, and is
 recorded as a collision violation. The cars behind queue, change lane or overtake round the wreck. When the time is up
-the car drives on. A car that has not moved for `stuck_s` (300 s, SUMO's teleport time) is counted as deadlocked and
-removed when respawning is on.
+the car drives on. A car that has not moved for `stuck_s` (300 s, SUMO's teleport time) is counted as deadlocked. In
+the engine a car without a body (nobody is near it) that has waited half that long is taken off the road.
 
 A materialized car whose body cannot follow its driver is recovered at once rather than left in the lane to be run
-into: when the driver wants to go (accelerating, cruising speed above 1 m/s) but the body has stood still for 6 s,
+into: when the driver wants to go (accelerating) but the body has stood still for 6 s,
 when it is more than 4 m off its path, tipped over, or more than 1.5 m above or 0.6 m below the ground. Its body is
 taken away, the car drives on abstractly from its place on the lane and gets a fresh body there.
 `traffic_state.bodies_recovered` counts them.
+A body does not decide for itself when to stop for other traffic: the driver knows the lanes and whose turn it is. It
+only keeps 0.8 m from a traffic car right ahead that goes the same way, as a last resort.
 
 Traffic cars are `interact_only` for the vehicle levels ([VEHICLES.md](VEHICLES.md#simulation-levels)): they stay
 at the Light level near the camera, where the traffic rules keep them apart, and become Rigid only next to a
@@ -213,6 +219,8 @@ These need no mod or GPU. Numbers from one run (they vary a little between runs 
 | pedestrian on a crossing and in the road | stops 1.5 m before the crossing, drives on after |
 | emergency through congestion | 900 m in 113 s (a normal car takes 220 s), up to 30 cars pulled over at once |
 | parking | parked 0.00 m from the bay centre |
+| 48 small towns, medieval to modern, full density, 17:00, 15 min | 20 of 6,544 cars wait longer than 5 min (5,678 cars in 29 jammed towns before the rules for close junctions below) |
+| Medieval town in the running engine, 169 cars, full density, 8 min, camera in the centre | 7 to 9 km/h throughout on 10 km/h streets, 90 trips, no car stuck for good (before: 507 cars, 0.5 km/h, 35 stuck) |
 | crash blocks a lane | 5 of 5 get round the wreck |
 | architect town, 281 cars, density 3, 17:00, 10 min | 263 trips, 5315 junction entries, 0 deadlocks, 0 overlaps, 0 breaches, mean step 0.14 ms (p99 0.7 ms) |
 
