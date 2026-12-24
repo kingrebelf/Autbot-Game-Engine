@@ -1382,6 +1382,7 @@ impl Engine {
         order.insert(0, fb);
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
+        let part = crate::perf::Stopwatch::new();
         let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
         let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
@@ -1498,6 +1499,7 @@ impl Engine {
                 (shadow_nodes, shadow_node_first, shadow_node_counts) = Terrain::cull_shadow_casters(&keyed, counts, &main_planes, sun_dir, &splits, intervals, 8192);
             }
         }
+        self.renderer.perf.cpu("bf bodies", part.ms()); // (the parts of "build frame")
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
         // The terrain edits of the bodies drawn, with their hash grid (stamp_grid.rs), go to the GPU only when they
         // change: thousands of them are megabytes.
@@ -1565,6 +1567,7 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&biome_lut));
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
+        let part = crate::perf::Stopwatch::new();
         // vegetation tiles: one camera-relative transform per slot
         let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
         for (slot, geo) in self.forest.tiles() {
@@ -1630,6 +1633,8 @@ impl Engine {
             vec![]
         };
 
+        self.renderer.perf.cpu("bf tiles", part.ms());
+        let part = crate::perf::Stopwatch::new();
         // entities
         let mut ents = vec![];
         let mut lights = vec![];
@@ -1769,6 +1774,8 @@ impl Engine {
             let added = std::mem::replace(&mut ctx.entities, list);
             ctx.entities.extend(added);
         }
+        self.renderer.perf.cpu("bf entities", part.ms());
+        let part = crate::perf::Stopwatch::new();
         // particles live on the body the player is on
         let particles = match frames.iter().find(|f| f.0 == fb) {
             Some(&(_, b2r, center)) if !self.particles.emitters.is_empty() => {
@@ -1899,6 +1906,7 @@ impl Engine {
             let up = crate::forest::Upload { slot: self.forest.extra_slot, instances: Arc::new(self.forest.extra.clone()) };
             self.renderer.upload_tiles(&[up], &[]);
         }
+        self.renderer.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
