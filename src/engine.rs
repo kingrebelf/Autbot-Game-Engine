@@ -1628,28 +1628,33 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
         let part = crate::perf::Stopwatch::new();
-        // vegetation tiles: one camera-relative transform per slot
-        let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
-        for (slot, geo) in self.forest.tiles() {
-            if let Some(x) = tile_xf.get_mut(slot as usize) {
-                *x = TileXf::new(a * geo.frame, a * (geo.origin - eye));
-            }
-        }
         // what each tile's plants read of the climate: worked out once per tile, sent when any changed
         // (and now and then regardless: the renderer's buffer is rebuilt empty when the slot count changes)
-        let mut aux_dirty = self.tile_aux.len() != tile_xf.len() || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
+        let slots = self.forest.total_slots as usize;
+        let mut aux_dirty = self.tile_aux.len() != slots || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
         if aux_dirty {
-            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); tile_xf.len()];
+            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); slots];
         }
         self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
+        // (it comes with the tile, from the job that made it)
+        for (slot, origin, climate) in self.forest.climates.drain(..) {
+            if let Some(x) = self.tile_aux.get_mut(slot as usize) {
+                *x = (origin, climate);
+                aux_dirty = true;
+            }
+        }
+        // vegetation tiles: one camera-relative transform per slot
+        let mut tile_xf = vec![TileXf::zeroed(); slots];
         {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             for (slot, geo) in self.forest.tiles() {
-                if let Some(x) = self.tile_aux.get_mut(slot as usize)
-                    && x.0 != geo.origin {
+                if let (Some(xf), Some(x)) = (tile_xf.get_mut(slot as usize), self.tile_aux.get_mut(slot as usize)) {
+                    *xf = TileXf::new(a * geo.frame, a * (geo.origin - eye));
+                    if x.0 != geo.origin {
                         *x = (geo.origin, tile_climate(body, stamps, geo));
                         aux_dirty = true;
                     }
+                }
             }
         }
         // agent-placed trees live in the site frame of the frame body
@@ -1752,6 +1757,8 @@ impl Engine {
                 })
                 .collect())
         };
+        self.renderer.perf.cpu("bf ent place", part.ms());
+        let slow = crate::perf::Stopwatch::new();
         for (e, q) in list.iter().zip(quick) {
             match q {
                 Quick::Skip => {}
@@ -1824,9 +1831,12 @@ impl Engine {
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
         }
+        self.renderer.perf.cpu("bf ent list", slow.ms());
         if !regen.is_empty() {
             // drawn from the next frame on
+            let t = crate::perf::Stopwatch::new();
             self.renderer.add_entity_meshes(&regen);
+            self.renderer.perf.cpu("bf ent new meshes", t.ms());
         }
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
@@ -4621,7 +4631,7 @@ const STONE_TONE: f32 = 0.6;
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
-fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
+pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
     const STEP: f64 = 60.0;
     let at = |x: f64, z: f64| {
         let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();

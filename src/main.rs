@@ -697,6 +697,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     let mut times = vec![];
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     let mut ground_baked = 0u64;
+    let mut notes: Vec<String> = vec![];
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
         let x = start.x as f32 + t * speed;
@@ -736,6 +737,8 @@ fn run_bench(o: Opts) -> Result<(), String> {
         pending_sum += p;
         uploads += e.renderer.stats.tiles_uploaded as u64;
         ground_baked += e.renderer.stats.ground_baked as u64;
+        let st = &e.renderer.stats;
+        notes.push(format!("{} plant tiles, {} ground nodes made, {} entities live, nodes by pipeline {:?}", st.tiles_uploaded, st.ground_baked, e.scripts.ctx.borrow().entities.len(), st.terrain_pipelines));
     }
     // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
     // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
@@ -815,7 +818,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     // where the stutter comes from: what the slowest frames spent more on than a usual one
     for (i, ms) in slowest {
         let parts: Vec<String> = e.renderer.perf.slow_parts(i as u32).iter().filter(|p| p.1 - p.2 > 1.0).take(6).map(|(k, a, m)| format!("{k} {a:.1} (usually {m:.1})")).collect();
-        println!("  slow frame {i}: {ms:.1} ms: {}", parts.join(" | "));
+        println!("  slow frame {i}: {ms:.1} ms: {} ({})", parts.join(" | "), notes[i]);
     }
     Ok(())
 }

@@ -110,10 +110,10 @@ type TarnCache = std::sync::Mutex<HashMap<(u32, glam::IVec3), Option<(crate::pro
 /// body id, face, level, x, y
 type NodeKey = (u32, u8, u8, u32, u32);
 
-/// Hasher of the node cache's keys. (Every node of the tree is looked up in every walk; with the standard hasher that
+/// Hasher of the node cache's keys (and of the plant tiles', forest.rs). (Every node of the tree is looked up in every walk; with the standard hasher that
 /// was a sixth of the walk. The keys are the engine's own, nobody can choose them to collide.)
 #[derive(Default, Clone, Copy)]
-struct NodeHasher(u64);
+pub(crate) struct NodeHasher(u64);
 impl std::hash::Hasher for NodeHasher {
     fn finish(&self) -> u64 {
         self.0 ^ (self.0 >> 32)
