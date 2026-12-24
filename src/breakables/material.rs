@@ -166,6 +166,11 @@ pub struct BreakSpec {
 /// Words in an entity's tags, name, feature or model file that say what it is: material and, for hollow or thin
 /// things, the thickness of what they are made of (m).
 const WORDS: &[(&[&str], &str, f64)] = &[
+    // (props of the prop library whose names hold a word that means something else further down)
+    (&["gas_bottles", "payphone", "soda_machine", "penny_scale", "map_totem", "fingerpost", "street_banner", "generator", "fuel_tank", "silo", "drum_rack", "cable_reel", "drinking_fountain", "farm_tap", "bicycle", "hand_truck", "radar"], "metal", 0.002),
+    (&["bottle_crate", "milk_crate", "ibc", "delivery_robot"], "plastic", 0.004),
+    (&["street_trash", "newspaper_bundle"], "plaster", 0.004),
+    (&["fruit_stand", "flower_cart", "baggage_cart", "shoe_shine", "tanning_rack", "siege_engine"], "wood", 0.0),
     (&["window", "glass", "pane", "windscreen", "greenhouse", "mirror", "bottle"], "glass", 0.0),
     (&["bus_stop", "bus_shelter", "phone_booth"], "glass", 0.008),
     (&["crate", "barrel", "cask", "keg", "chest", "cupboard", "wardrobe", "cabinet", "bookcase", "drawer", "desk"], "wood", 0.018),
