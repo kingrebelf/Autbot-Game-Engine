@@ -119,6 +119,8 @@ pub struct Engine {
     pub(crate) body_stamps: Vec<Arc<Stamps>>,
     /// (GPU body, `Stamps::generation`) of the edits last handed to the renderer
     gpu_edits_key: Vec<(u32, u64)>,
+    /// what the buffer holds, as (GPU body, `Stamps::root`, how many), and where further edits go in it
+    gpu_edits_tail: Option<(Vec<(u32, u64, usize)>, crate::stamp_grid::GpuTail)>,
     /// Ground normal (body frame) under each `tree:*` entity, cached with the position it was
     /// taken at: such entities lean with the slope like scattered vegetation does.
     tree_normals: std::collections::HashMap<u32, ([f32; 3], Vec3)>,
@@ -424,6 +426,7 @@ impl Engine {
             stamps: vec![],
             body_stamps: vec![Arc::new(Stamps::default()); n],
             gpu_edits_key: vec![(u32::MAX, 0)],
+            gpu_edits_tail: None,
             tree_normals: Default::default(),
             snap_pos: Default::default(),
             edits_in_frame: (0.0, 0),
@@ -1647,9 +1650,34 @@ impl Engine {
         if key != self.gpu_edits_key {
             let t = crate::perf::Stopwatch::new();
             let bodies: Vec<(u32, &Stamps)> = edit_bodies.iter().map(|&(gi, i)| (gi, &*self.body_stamps[i])).collect();
-            let edits = crate::stamp_grid::GpuEdits::build_within(&bodies, self.renderer.stamp_bytes_limit());
             let ver = key.iter().fold(0u64, |h, (gi, g)| (h ^ g ^ (*gi as u64) << 56).wrapping_mul(0x100_0000_01b3));
-            self.renderer.write_stamp_edits(&edits, ver);
+            let lists: Vec<(u32, u64, usize)> = bodies.iter().map(|(gi, s)| (*gi, s.root(), s.len())).collect();
+            // a few edits after those the buffer has are written behind them; anything else makes it again
+            let added: Option<Vec<(u32, Stamp)>> = self.gpu_edits_tail.as_ref().filter(|(had, _)| had.len() == lists.len()).and_then(|(had, tail)| {
+                let mut out = vec![];
+                for ((gi, s), (had_gi, root, len)) in bodies.iter().zip(had) {
+                    out.extend(s.added_since(*root, *len).filter(|_| gi == had_gi)?.iter().take(tail.room() + 1).map(|s| (*gi, *s)));
+                }
+                (out.len() <= tail.room()).then_some(out)
+            });
+            match (added, &mut self.gpu_edits_tail) {
+                (Some(added), Some((had, tail))) => {
+                    for (gi, s) in &added {
+                        if let Some(writes) = tail.add(*gi, s) {
+                            self.renderer.add_stamp_edit(&writes, tail.counts(), ver);
+                        }
+                    }
+                    self.renderer.stamp_edits_ver = ver;
+                    *had = lists;
+                }
+                _ => {
+                    let edits = crate::stamp_grid::GpuEdits::build_within(&bodies, self.renderer.stamp_bytes_limit());
+                    self.renderer.write_stamp_edits(&edits, ver);
+                    // (not if some had to be left out)
+                    let all = edits.edits.len() == lists.iter().map(|l| l.2).sum::<usize>();
+                    self.gpu_edits_tail = all.then(|| (lists, edits.tail()));
+                }
+            }
             self.gpu_edits_key = key;
             self.renderer.perf.cpu("bf ground edits", t.ms());
         }

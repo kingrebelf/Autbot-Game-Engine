@@ -200,6 +200,8 @@ pub struct Stamps {
     hash: u64,
     /// unique per value made (a new number for every change), for caches that must notice a change
     generation: u64,
+    /// the `generation` of the list this one grew from by adding edits at its end, and nothing else (`added_since`)
+    root: u64,
 }
 
 impl Default for Stamps {
@@ -241,7 +243,8 @@ impl Stamps {
     /// Index a whole list at once (loading a scene, rebuilding after an undo).
     pub fn new(list: Vec<Stamp>) -> Stamps {
         let hash = list.iter().fold(HASH0, fold_hash);
-        let mut s = Stamps { list, grid: Arc::new(Grid::default()), grid_n: 0, hash, generation: GENERATION.fetch_add(1, Ordering::Relaxed) };
+        let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
+        let mut s = Stamps { list, grid: Arc::new(Grid::default()), grid_n: 0, hash, generation, root: generation };
         if s.list.len() > TAIL_MAX {
             s.reindex();
         }
@@ -258,7 +261,7 @@ impl Stamps {
         let mut list = Vec::with_capacity(self.list.len() + 1);
         list.extend_from_slice(&self.list);
         list.push(st);
-        let mut s = Stamps { list, grid: self.grid.clone(), grid_n: self.grid_n, hash: fold_hash(self.hash, &st), generation: GENERATION.fetch_add(1, Ordering::Relaxed) };
+        let mut s = Stamps { list, grid: self.grid.clone(), grid_n: self.grid_n, hash: fold_hash(self.hash, &st), generation: GENERATION.fetch_add(1, Ordering::Relaxed), root: self.root };
         if s.list.len() - s.grid_n > TAIL_MAX {
             s.reindex();
         }
@@ -272,7 +275,18 @@ impl Stamps {
         if list.len() < self.grid_n {
             return Stamps::new(list);
         }
-        Stamps { hash: list.iter().fold(HASH0, fold_hash), list, grid: self.grid.clone(), grid_n: self.grid_n, generation: GENERATION.fetch_add(1, Ordering::Relaxed) }
+        let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
+        Stamps { hash: list.iter().fold(HASH0, fold_hash), list, grid: self.grid.clone(), grid_n: self.grid_n, generation, root: generation }
+    }
+
+    /// Which list this one grew from (see `added_since`).
+    pub fn root(&self) -> u64 {
+        self.root
+    }
+
+    /// The edits added since this list had `root` and `len` edits; None if anything else happened to it.
+    pub fn added_since(&self, root: u64, len: usize) -> Option<&[Stamp]> {
+        if self.root == root { self.list.get(len..) } else { None }
     }
 
     /// No edits, shared (for queries of the bare ground).
@@ -350,7 +364,72 @@ pub struct GpuEdits {
     pub grid: Grid,
 }
 
+/// Edits the GPU's buffer has room for after those it was made with. Every query of a height there checks each of
+/// them, so they are few; the next edit after them has the whole buffer made again.
+pub const GPU_SPARE: usize = 16;
+
+/// Where the next edits go in a buffer laid out by `GpuEdits::words`: adding one is a few small writes, making the
+/// buffer again was 30 to 50 ms in a world full of towns. An added edit goes on the list of big ones, which every query
+/// checks (in the order they were made, as always).
+#[derive(Clone, Debug)]
+pub struct GpuTail {
+    edits: usize,
+    edits_at: usize,
+    roads: usize,
+    roads_at: usize,
+    /// first free index word (from the start of the buffer, in words)
+    word_at: usize,
+    big: usize,
+    left: usize,
+}
+
+impl GpuTail {
+    /// Add edit `s` of GPU body `body`: what to write, as (first word, words). None: no room.
+    pub fn add(&mut self, body: u32, s: &Stamp) -> Option<Vec<(usize, Vec<u32>)>> {
+        self.left = self.left.checked_sub(1)?;
+        let mut out = vec![];
+        let road = s.road.map_or(0.0, |v| {
+            out.push(((self.roads_at + self.roads) * 4, bytemuck::cast_slice(&v).to_vec()));
+            self.roads += 1;
+            self.roads as f32
+        });
+        out.push(((self.edits_at + 3 * self.edits) * 4, bytemuck::cast_slice(bytemuck::bytes_of(&gpu_stamp(body, s, road))).to_vec()));
+        out.push((self.word_at, vec![self.edits as u32]));
+        self.edits += 1;
+        self.word_at += 1;
+        self.big += 1;
+        Some(out)
+    }
+
+    /// How many edits there are now, and how many on the list of big ones (header words 0 and 7).
+    pub fn counts(&self) -> (u32, u32) {
+        (self.edits as u32, self.big as u32)
+    }
+
+    pub fn room(&self) -> usize {
+        self.left
+    }
+}
+
+fn gpu_stamp(body: u32, s: &Stamp, road: f32) -> crate::procgen::GpuStamp {
+    crate::procgen::GpuStamp { ci: [s.center.i.x, s.center.i.y, s.center.i.z, body as i32], cf: [s.center.f.x, s.center.f.y, s.center.f.z, s.radius], p: [s.height, s.kind, s.falloff, road] }
+}
+
 impl GpuEdits {
+    /// The places in `words` where further edits go.
+    pub fn tail(&self) -> GpuTail {
+        let (edits_at, roads_at, _, idx_at) = self.places();
+        GpuTail { edits: self.edits.len(), edits_at, roads: self.roads.len(), roads_at, word_at: idx_at * 4 + self.grid.idx.len() + self.grid.big.len(), big: self.grid.big.len(), left: GPU_SPARE }
+    }
+
+    /// Where the edits, the far ends of roads, the table and the index words start.
+    fn places(&self) -> (usize, usize, usize, usize) {
+        let edits_at = GPU_HEAD + 3 * GPU_SPECIALS;
+        let roads_at = edits_at + 3 * (self.edits.len() + GPU_SPARE);
+        let table_at = roads_at + self.roads.len() + GPU_SPARE;
+        (edits_at, roads_at, table_at, table_at + self.grid.table.len())
+    }
+
     /// `bodies`: (GPU body index, its edits), in GPU body order. The GPU body index rides in each record and key.
     pub fn build(bodies: &[(u32, &Stamps)]) -> GpuEdits {
         let mut edits = vec![];
@@ -361,7 +440,7 @@ impl GpuEdits {
                     roads.push(v);
                     roads.len() as f32
                 });
-                edits.push(crate::procgen::GpuStamp { ci: [s.center.i.x, s.center.i.y, s.center.i.z, *gi as i32], cf: [s.center.f.x, s.center.f.y, s.center.f.z, s.radius], p: [s.height, s.kind, s.falloff, road] });
+                edits.push(gpu_stamp(*gi, s, road));
             }
         }
         let mut k = 0u32;
@@ -398,16 +477,13 @@ impl GpuEdits {
     /// The whole buffer: header (lake and volcano counts 0), room for the specials, edits, table, index words.
     pub fn words(&self) -> Vec<[u32; 4]> {
         let n = self.edits.len();
-        let edits_at = GPU_HEAD + 3 * (GPU_SPECIALS);
-        let roads_at = edits_at + 3 * n;
-        let table_at = roads_at + self.roads.len();
-        let idx_at = table_at + self.grid.table.len();
+        let (edits_at, roads_at, table_at, idx_at) = self.places();
         let words: Vec<u32> = self.grid.idx.iter().chain(self.grid.big.iter()).copied().collect();
-        let mut out = vec![[0u32; 4]; idx_at + words.len().div_ceil(4).max(1)];
+        let mut out = vec![[0u32; 4]; idx_at + (words.len() + GPU_SPARE).div_ceil(4)];
         out[0] = [n as u32, 0, 0, (self.grid.table.len() as u32).saturating_sub(1)];
         out[1] = [table_at as u32, idx_at as u32, self.grid.idx.len() as u32, self.grid.big.len() as u32];
         out[2] = [self.grid.levels, roads_at as u32, 0, 0];
-        out[roads_at..table_at].copy_from_slice(bytemuck::cast_slice(&self.roads));
+        out[roads_at..roads_at + self.roads.len()].copy_from_slice(bytemuck::cast_slice(&self.roads));
         for (k, e) in self.edits.iter().enumerate() {
             let b: &[[u32; 4]; 3] = bytemuck::cast_ref(e);
             out[edits_at + 3 * k..edits_at + 3 * k + 3].copy_from_slice(b);
@@ -421,7 +497,7 @@ impl GpuEdits {
 
     /// Bytes the buffer needs.
     pub fn bytes(&self) -> usize {
-        (GPU_HEAD + 3 * (GPU_SPECIALS + self.edits.len()) + self.roads.len() + 1) * 16 + self.grid.bytes()
+        (GPU_HEAD + 3 * (GPU_SPECIALS + self.edits.len() + GPU_SPARE) + self.roads.len() + GPU_SPARE + 1) * 16 + GPU_SPARE * 4 + self.grid.bytes()
     }
 }
 
@@ -596,7 +672,7 @@ pub(crate) mod tests {
         assert!(w.len() * 16 <= g.bytes() + 16, "bytes() is enough for words()");
         assert_eq!(w[0][0], 1000);
         let (table_at, idx_at, big_at, n_big) = (w[1][0] as usize, w[1][1] as usize, w[1][2] as usize, w[1][3] as usize);
-        assert_eq!(table_at, GPU_HEAD + 3 * GPU_SPECIALS + 3 * 1000);
+        assert_eq!(table_at, GPU_HEAD + 3 * GPU_SPECIALS + 3 * (1000 + GPU_SPARE) + g.roads.len() + GPU_SPARE);
         let word = |k: usize| w[idx_at + k / 4][k % 4];
         // the second body's edits carry GPU body 1 and indices after the first's
         assert_eq!(w[GPU_HEAD + 3 * (GPU_SPECIALS + 699)][3], 0);
@@ -755,10 +831,27 @@ struct ParRep { n: u32 };
             pts.push((b, s.center, 55.0));
             pts.push((b, s.center.add(glam::Vec3::new(s.radius + s.falloff * 0.5, 0.0, 0.0)), 55.0));
         }
+        // (the last edits as they come in play: written into the buffer made before them)
+        let (head, last) = list[4000..].split_at(1000 - GPU_SPARE);
+        let old = Stamps::new(head.to_vec());
+        let g_old = GpuEdits::build(&[(0, &sa), (1, &old)]);
+        let (mut words, mut tail) = (g_old.words(), g_old.tail());
+        for s in last {
+            for (at, w) in tail.add(1, s).expect("room") {
+                bytemuck::cast_slice_mut::<[u32; 4], u32>(&mut words)[at..at + w.len()].copy_from_slice(&w);
+            }
+        }
+        assert!(tail.add(1, &last[0]).is_none());
+        (words[0][0], words[1][3]) = tail.counts();
+        let more = last.iter().fold(old.clone(), |a, s| a.pushed(*s));
+        assert_eq!(more.added_since(old.root(), old.len()).map(|a| a.len()), Some(GPU_SPARE));
+        assert!(more.popped().added_since(old.root(), old.len()).is_none());
+        let added = gpu_eval(&words, &pts, 1);
         let Some((out, _)) = gpu_eval(&g.words(), &pts, 1) else {
             eprintln!("no GPU adapter: GPU parity not checked");
             return;
         };
+        assert_eq!(added.unwrap().0, out, "edits added to the buffer do what they do when it is made with them");
         let (mut worst_h, mut worst_m, mut touched) = (0.0f32, 0.0f32, 0);
         for ((b, p, h0), o) in pts.iter().zip(&out) {
             let st = if *b == 0 { &sa } else { &sb };

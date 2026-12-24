@@ -274,7 +274,25 @@ impl Terrain {
     /// cirque lakes, which terrain edits do not move.
     pub fn edited(&mut self, id: u32, at: DVec3, reach: f64) {
         let (dir, radius) = (at.normalize(), at.length());
-        self.bounds.retain(|k, n| k.0 != id || n.patch.dir0.distance(dir) * radius > n.patch.angle * radius * 1.01 + reach + 10.0);
+        let out = |p: &Patch| p.dir0.distance(dir) * radius > p.angle * radius * 1.01 + reach + 10.0;
+        if reach > 1000.0 {
+            self.bounds.retain(|k, n| k.0 != id || out(&n.patch));
+        } else {
+            // (down the tree to the few nodes there: going through all of them, some hundred thousand, took 20 ms)
+            let top = levels_for(radius) - 1;
+            let mut look: Vec<(usize, u32, u32, u32)> = (0..6).map(|f| (f, top, 0, 0)).collect();
+            while let Some((face, level, ix, iy)) = look.pop() {
+                let half = 1.0 / (1u64 << (top - level)) as f64;
+                let mid = |i: u32| -1.0 + (2 * i + 1) as f64 * half;
+                if out(&Patch::new(face, &patch_points(face, mid(ix), mid(iy), half))) {
+                    continue;
+                }
+                self.bounds.remove(&(id, face as u8, level as u8, ix, iy));
+                if level > 0 {
+                    look.extend((0..4).map(|k| (face, level - 1, ix * 2 + (k & 1), iy * 2 + (k >> 1))));
+                }
+            }
+        }
         if let Some(a) = &mut self.ahead {
             a.epoch += 1;
             a.arrived.clear();
@@ -809,6 +827,8 @@ mod tests {
         let before = kept.bounds.len();
         kept.edited(0, hill.center.to_d(), crate::stamp_grid::reach(&hill));
         assert!(kept.bounds.len() * 2 > before && kept.bounds.len() < before, "{} of {before} nodes kept", kept.bounds.len());
+        let r = crate::stamp_grid::reach(&hill);
+        assert!(kept.bounds.values().all(|n| (n.patch.dir0 * data.radius).distance(hill.center.to_d()) > n.patch.angle * data.radius + r), "no node in reach is left");
         look(&mut kept, &raised);
         look(&mut fresh, &raised);
         let mut same = 0;
