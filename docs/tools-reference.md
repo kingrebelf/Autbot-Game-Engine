@@ -2160,11 +2160,14 @@ Returns: `{action, bindings, warnings}`
 
 ### `play_sound`
 
-Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak, crash, splash, tone) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.
+Play a sound: a procedural one (footstep by surface and shoe, gunshot by weapon, explosion, thunder, impact by material, glass_break, car_crash, doors, siren, horn, alarm, crowd, applause, fire, interface sounds, tone...) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, the time sound needs to arrive, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `sound` | string | yes | footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file. |
+| `sound` | string | yes | footstep, tone, a path to a .wav file, or an effect: thud, chop, creak, crash (a tree), splash, gunshot, gun_empty, gun_reload, explosion, thunder, impact, glass_break, car_crash, door_open, door_close, door_metal, car_door, punch, whoosh, firework, siren, siren_yelp, siren_two_tone, horn, alarm, crowd, cheer, applause, fire, ui_click, ui_hover, ui_back, ui_open, ui_confirm, ui_error, ui_notify, pickup, cash. |
+| `weapon` | string | no | For gunshot: pistol (default), smg, rifle, shotgun, sniper or suppressed. One of: pistol, smg, rifle, shotgun, sniper, suppressed. |
+| `material` | string | no | For impact: what is hit. metal, panel (hollow sheet metal), wood, stone (default), glass, plastic, soil or flesh. One of: metal, panel, wood, stone, glass, plastic, soil, flesh. |
+| `size` | number | no | How big or hard: impact, glass_break, car_crash, splash, crowd 0..1; fire 0..1.5; explosion 0.2..4 (1 = a grenade); thunder: metres to the strike. Range 0 to 20000. |
 | `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player (not placed). |
 | `entity` | integer | no | Entity that carries the sound (it follows the entity; a footstep uses the entity's data.shoe). Minimum 0. |
 | `volume` | number | no | Loudness, 0..4 (1 = normal). Range 0 to 4. |
@@ -2174,21 +2177,21 @@ Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak,
 | `surface` | string | no | For footstep: the ground. Default: the ground under the player. One of: grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow, mud, water, leaves. |
 | `shoe` | string | no | For footstep: barefoot, sneaker, boot, heel or dress_shoe. Default: the entity's data.shoe, else the player's shoe. One of: barefoot, sneaker, boot, heel, dress_shoe. |
 | `loop` | boolean | no | Keep playing until stopped (stop_sounds {id}); a looping sound on an entity stops when the entity goes. |
-| `min_distance` | number | no | Full volume up to this distance, metres (default 4; footsteps 1.5). Range 0.1 to 1000. |
-| `max_distance` | number | no | Silent beyond this distance, metres (default 400; footsteps 50). Range 0.2 to 20000. |
+| `min_distance` | number | no | Full volume up to this distance, metres. Default: as far as the real thing stays loud (effects 2..30, footsteps 1.5). Range 0.1 to 1000. |
+| `max_distance` | number | no | Silent beyond this distance, metres. Default: how far the real thing carries (a shot 2500, a door 90, footsteps 50). Range 0.2 to 20000. |
 | `rolloff` | number | no | How fast it fades past min_distance: 1 = inverse distance, higher is faster. Range 0 to 10. |
 | `freq` | number | no | For tone and thud: frequency in Hz. Range 20 to 12000. |
-| `seconds` | number | no | For tone: length. Range 0.02 to 10. |
+| `seconds` | number | no | For tone: length (up to 10). For siren, horn, alarm, crowd, cheer, applause and fire: stop after this long (default: goes on until stop_sounds). Range 0.02 to 3600. |
 
 Returns: `{playing, id, gain, pan, lowpass?, rate?}`
 
 ### `audio_state`
 
-What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.
+What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the ambience (wind, rain, wildlife, how sheltered the listener is), what the limiter takes off and the mixer's share of real time, the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.
 
 No parameters.
 
-Returns: `{output, device, sample_rate, volume, master, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}`
+Returns: `{output, device, sample_rate, volume, master, limiter_db, mixer_load, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}`
 
 ### `record_audio`
 
@@ -2230,7 +2233,7 @@ Sounds timed to an animation: markers at clip times (foot contacts, a sword swin
 | --- | --- | --- | --- |
 | `id` | integer | no | Entity whose clip carries the markers. Minimum 0. |
 | `clip` | string | no | Clip name: the markers apply to every entity playing it (unless the entity has its own). |
-| `markers` | array | yes | [{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is footstep, thud, chop, creak, crash, splash, tone or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe. |
+| `markers` | array | yes | [{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is any name play_sound knows (footstep, whoosh, punch, door_open, impact...) or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe. |
 
 Returns: `{id, clip, markers}`
 
@@ -4748,7 +4751,7 @@ Returns: `{name, timed_lines, issues}`
 
 ### `cutscene_add_track`
 
-Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).
+Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}, handheld?: 0..1}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -4869,7 +4872,7 @@ Returns: `{ok, errors, warnings, issues: [{level, track, message}]}`
 
 ### `create_cutscene`
 
-Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand, each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.
+Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand (eyes on the upper third, room in front of the face, one side of the line between two people, in front of walls), each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
