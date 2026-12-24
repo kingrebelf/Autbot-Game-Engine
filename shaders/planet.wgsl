@@ -2460,35 +2460,38 @@ fn climate_at(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
 }
 
 // Weights of the azonal rows at a place. Twin of Climate::azonal_weights.
-fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> array<f32, 9> {
+// (as two vectors and a number, not an array: an array that is indexed by a variable is kept in memory by the driver)
+struct Azonal { a: vec4f, b: vec4f, c: f32 };   // places 0..3, 4..7, 8
+fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> Azonal {
     let flat = 1.0 - smoothstep(0.012, 0.045, slope);
     let low = alt + cp.w * 2.0;
     let a0 = PL.bodies[b].az0;
     let a1 = PL.bodies[b].az1;
     let a2 = PL.bodies[b].az2;
-    var f = array<f32, 9>(a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w, a2.x);
     let mire = max(1.0 - smoothstep(3.5, 8.0, low), smoothstep(0.80, 0.92, cp.y) * smoothstep(0.10, 0.40, cp.w)) * flat * smoothstep(0.38, 0.52, cp.y);
     // (a river delta: g_delta, see Climate::azonal_weights)
     let dl = g_delta * f32(DELTA_CODE);
-    var r = array<f32, 9>(
+    let ra = vec4f(
         (1.0 - smoothstep(7.0, 14.0, low)) * flat * smoothstep(0.25, 0.35, cp.x) * (1.0 - dl),
         max(mire * smoothstep(0.32, 0.42, cp.x), dl * smoothstep(0.32, 0.42, cp.x) * smoothstep(0.30, 0.42, cp.y) * (1.0 - smoothstep(0.74, 0.82, cp.x))),
         mire * (1.0 - smoothstep(0.32, 0.42, cp.x)) * smoothstep(0.08, 0.14, cp.x) * (1.0 - dl),
-        (1.0 - smoothstep(1.6, 3.4, alt + cp.w * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)) * (1.0 - dl),
+        (1.0 - smoothstep(1.6, 3.4, alt + cp.w * 1.2)) * (1.0 - smoothstep(0.06, 0.16, slope)) * (1.0 - dl));
+    let rb = vec4f(
         max((1.0 - smoothstep(1.8, 4.0, alt)) * (1.0 - smoothstep(0.04, 0.10, slope)) * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y), dl * smoothstep(0.74, 0.82, cp.x) * smoothstep(0.35, 0.5, cp.y)),
         (1.0 - smoothstep(2.5, 6.0, alt)) * smoothstep(0.10, 0.30, cp.w + slope * 2.0) * (1.0 - dl),
         (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt),
-        smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)),
-        smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z) * (1.0 - dl));
-    var w: array<f32, 9>;
-    for (var k = 0; k < BIOME_AZONAL; k++) {
-        if (f[k] > 1.5) { w[k] = 1.0; } else { w[k] = f[k] * r[k]; }
-    }
-    return w;
+        smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)));
+    let rc = smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z) * (1.0 - dl);
+    // (a place's setting above 1.5: there everywhere)
+    return Azonal(select(a0 * ra, vec4f(1.0), a0 > vec4f(1.5)), select(a1 * rb, vec4f(1.0), a1 > vec4f(1.5)), select(a2.x * rc, 1.0, a2.x > 1.5));
 }
 
-fn lut_row(b: u32, cell: i32, k: i32) -> vec4f {
-    return PL.lut[(i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * BIOME_VEC4 + k];
+fn lut_cell(b: u32, cell: i32) -> BiomeSample {
+    let o = (i32(b) * (BIOME_GRID * BIOME_GRID + BIOME_AZONAL) + cell) * BIOME_VEC4;
+    return BiomeSample(PL.lut[o], PL.lut[o + 1], PL.lut[o + 2], PL.lut[o + 3], PL.lut[o + 4], PL.lut[o + 5]);
+}
+fn biome_mix(p: BiomeSample, q: BiomeSample, t: f32) -> BiomeSample {
+    return BiomeSample(mix(p.a, q.a, t), mix(p.b, q.b, t), mix(p.c, q.c, t), mix(p.d, q.d, t), mix(p.e, q.e, t), mix(p.f, q.f, t));
 }
 
 // ---- variants inside a biome (twin of Climate::variant, vary_add and the end of Climate::sample)
@@ -2540,9 +2543,15 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
     let fx = smoothstep(0.25 - g_eco, 0.75 + g_eco, x - f32(x0));
     let fy = smoothstep(0.25 - g_eco, 0.75 + g_eco, y - f32(y0));
     let c = y0 * BIOME_GRID + x0;
-    var v: array<vec4f, 6>;
-    for (var k = 0; k < BIOME_VEC4; k++) {
-        v[k] = mix(mix(lut_row(b, c, k), lut_row(b, c + 1, k), fx), mix(lut_row(b, c + BIOME_GRID, k), lut_row(b, c + BIOME_GRID + 1, k), fx), fy);
+    // (most places lie in the heart of one cell: its neighbours are read only where they count)
+    let near = c + select(0, 1, fx >= 1.0) + select(0, BIOME_GRID, fy >= 1.0);
+    let mix_x = fx > 0.0 && fx < 1.0;
+    var v = lut_cell(b, near);
+    if (mix_x) { v = biome_mix(v, lut_cell(b, near + 1), fx); }
+    if (fy > 0.0 && fy < 1.0) {
+        var u = lut_cell(b, near + BIOME_GRID);
+        if (mix_x) { u = biome_mix(u, lut_cell(b, near + BIOME_GRID + 1), fx); }
+        v = biome_mix(v, u, fy);
     }
     // the variants of the biome here: of the nearest cell alone, fading out where the nearest cell changes
     let vw = variant_weights(cp);
@@ -2554,16 +2563,19 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         add = VaryAdd(q.a * m, q.b * m, q.w * m);
     }
     // inside one biome the forest still follows the temperature: more conifers towards the cold
-    v[3].y = clamp(v[3].y + clamp((0.36 - cp.x) * 1.5, -0.15, 0.6), 0.0, 1.0);
+    v.d.y = clamp(v.d.y + clamp((0.36 - cp.x) * 1.5, -0.15, 0.6), 0.0, 1.0);
     let w = azonal_weights(b, cp, alt, slope);
-    for (var k = 0; k < BIOME_AZONAL; k++) {
-        let wk = w[k];
-        if (wk > 0.0) {
-            for (var i = 0; i < BIOME_VEC4; i++) { v[i] = mix(v[i], lut_row(b, BIOME_GRID * BIOME_GRID + k, i), wk); }
-            if (varied) {
-                let q = vary_add(b, BIOME_GRID * BIOME_GRID + k, vw);
-                add = vary_mix(add, q, wk);
-            }
+    // (one bit for each place that counts here; mostly none does)
+    let on = vec4u(w.a > vec4f(0.0)) * vec4u(1u, 2u, 4u, 8u) + vec4u(w.b > vec4f(0.0)) * vec4u(16u, 32u, 64u, 128u);
+    var left = on.x + on.y + on.z + on.w + select(0u, 256u, w.c > 0.0);
+    while (left != 0u) {
+        let k = i32(firstTrailingBit(left));
+        left &= left - 1u;
+        let wk = select(select(w.b, w.a, k < 4)[k & 3], w.c, k == 8);
+        v = biome_mix(v, lut_cell(b, BIOME_GRID * BIOME_GRID + k), wk);
+        if (varied) {
+            let q = vary_add(b, BIOME_GRID * BIOME_GRID + k, vw);
+            add = vary_mix(add, q, wk);
         }
     }
     if (varied) {
@@ -2571,35 +2583,35 @@ fn biome_sample(b: u32, cp: vec4f, alt: f32, slope: f32) -> BiomeSample {
         // draw, and sampled at its vertices they come out as a mosaic of its cells)
         let vf = 1.0 - 4.0 * g_eco;
         add = VaryAdd(add.a * vf, add.b * vf, add.w * vf);
-        v[0].w = clamp(v[0].w + add.a.x, 0.0, 1.0);
-        v[2].w = clamp(v[2].w + add.a.y, 0.1, 2.0);
-        v[3].x = clamp(v[3].x + add.a.z, 0.0, 1.0);
-        v[5].w = clamp(v[5].w + add.a.w, 0.0, 1.0);
-        v[1].w = clamp(v[1].w + add.b.x, 0.0, 1.0);
-        v[4].x = clamp(v[4].x + add.b.y, 0.0, 1.0);
-        v[4].y = clamp(v[4].y + add.b.z, 0.0, 1.0);
-        v[4].z = clamp(v[4].z + add.b.w, 0.0, 1.0);
-        v[3].w = clamp(v[3].w + add.w.x, 0.0, 1.0);
+        v.a.w = clamp(v.a.w + add.a.x, 0.0, 1.0);
+        v.c.w = clamp(v.c.w + add.a.y, 0.1, 2.0);
+        v.d.x = clamp(v.d.x + add.a.z, 0.0, 1.0);
+        v.f.w = clamp(v.f.w + add.a.w, 0.0, 1.0);
+        v.b.w = clamp(v.b.w + add.b.x, 0.0, 1.0);
+        v.e.x = clamp(v.e.x + add.b.y, 0.0, 1.0);
+        v.e.y = clamp(v.e.y + add.b.z, 0.0, 1.0);
+        v.e.z = clamp(v.e.z + add.b.w, 0.0, 1.0);
+        v.d.w = clamp(v.d.w + add.w.x, 0.0, 1.0);
         // colour, so that the regions read from the air (see Climate::sample)
-        let t = vec4f(vw.xyz, vw.w * v[3].x) * add.w.y;
+        let t = vec4f(vw.xyz, vw.w * v.d.x) * add.w.y;
         let grass = vec3f(1.0) + t.x * vec3f(-0.24, -0.10, -0.28) + t.y * vec3f(0.16, 0.07, -0.12) + t.z * vec3f(0.06, 0.05, -0.08) + t.w * vec3f(-0.28, -0.20, -0.28);
-        v[0] = vec4f(v[0].rgb * grass, v[0].w);
-        v[5] = vec4f(v[5].rgb * (1.0 - 0.18 * t.x + 0.14 * t.y - 0.15 * t.w), v[5].w);
-        v[1] = vec4f(v[1].rgb * ((1.0 + 0.10 * t.y - 0.08 * t.x) * (1.0 - 0.45 * max(add.b.y, 0.0))), v[1].w);
+        v.a = vec4f(v.a.rgb * grass, v.a.w);
+        v.f = vec4f(v.f.rgb * (1.0 - 0.18 * t.x + 0.14 * t.y - 0.15 * t.w), v.f.w);
+        v.b = vec4f(v.b.rgb * ((1.0 + 0.10 * t.y - 0.08 * t.x) * (1.0 - 0.45 * max(add.b.y, 0.0))), v.b.w);
     }
     // a river delta's ground is wet mud, bare where neither reeds nor mangroves stand (see Climate::sample)
     if (DELTA_CODE && g_delta > 0.0) {
-        let mud = g_delta * (1.0 - max(w[1], w[4]));
-        v[0].w *= 1.0 - mud;
-        v[3].x *= 1.0 - mud;
-        v[5].w *= 1.0 - mud;
-        v[4].x *= 1.0 - g_delta;
-        v[4].y *= 1.0 - g_delta;
-        v[4].z = mix(v[4].z, 0.12 + 0.3 * mud, g_delta);
-        v[3].w = max(v[3].w, g_delta);
-        v[1] = vec4f(mix(v[1].rgb, vec3f(0.085, 0.072, 0.055), 0.8 * g_delta), v[1].w * (1.0 - g_delta));
+        let mud = g_delta * (1.0 - max(w.a.y, w.b.x));
+        v.a.w *= 1.0 - mud;
+        v.d.x *= 1.0 - mud;
+        v.f.w *= 1.0 - mud;
+        v.e.x *= 1.0 - g_delta;
+        v.e.y *= 1.0 - g_delta;
+        v.e.z = mix(v.e.z, 0.12 + 0.3 * mud, g_delta);
+        v.d.w = max(v.d.w, g_delta);
+        v.b = vec4f(mix(v.b.rgb, vec3f(0.085, 0.072, 0.055), 0.8 * g_delta), v.b.w * (1.0 - g_delta));
     }
-    return BiomeSample(v[0], v[1], v[2], v[3], v[4], v[5]);
+    return v;
 }
 
 // The biome at a point, or a neutral sample (a.w < 0 marks "no biomes on this body").
