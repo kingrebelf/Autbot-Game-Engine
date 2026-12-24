@@ -491,6 +491,23 @@ pub fn finish_trip(r: &mut Resident, places: &[Place]) {
     }
 }
 
+/// The steps in front of the doors have moved from `old` (the pavements are known now, or have changed): whoever is on
+/// the way to a door goes to where it is now. Without this they end their way beside it and never go in.
+pub fn door_moved(r: &mut Resident, old: &[[f32; 2]], places: &[Place]) {
+    let Some(pi) = r.at else { return };
+    let (Some(was), Some(p)) = (old.get(pi), places.get(pi)) else { return };
+    if let Some(t) = r.trip.as_mut().filter(|t| d2(t.to, *was) < 0.04) {
+        t.to = p.front();
+        r.walk = None;
+    }
+}
+
+/// Does this resident stand near the door of the place they are at, though what they do goes on inside? (`stand`: they
+/// have something to do out here.)
+pub fn left_outside(r: &Resident, places: &[Place], stand: bool) -> bool {
+    !stand && r.trip.is_none() && r.activity != Activity::React && !strolling(r) && r.at.and_then(|p| places.get(p)).is_some_and(|p| r.spot.is_some_and(|s| d2(s, p.front()) < 15.0 * 15.0))
+}
+
 /// Send someone off on foot to a spot in the open (fleeing, going to watch or help) until `until`.
 pub fn go_to_spot(r: &mut Resident, places: &[Place], now: f64, to: [f32; 2], hurry: bool, until: f64) {
     walk_to(r, places, now, to, hurry);
