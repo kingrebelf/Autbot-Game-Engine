@@ -813,6 +813,17 @@ pub fn save(e: &Engine) -> Value {
     serde_json::to_value(&e.gameplay.state).unwrap_or(Value::Null)
 }
 
+/// Another world was loaded that brings no game state: the game starts anew. Its files are read again.
+pub fn reset(e: &mut Engine) {
+    let host = &mut e.gameplay;
+    host.state = Gameplay::default();
+    host.dead_for = None;
+    host.recall = None;
+    host.inbox.clear();
+    host.loaded.clear();
+    host.reload_in = 0.0;
+}
+
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     if v.is_null() {
         return Ok(());

@@ -116,7 +116,7 @@ impl TileXf {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TileKey {
     pub layer: u8,
     pub face: u8,

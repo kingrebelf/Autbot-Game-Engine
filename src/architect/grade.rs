@@ -21,7 +21,7 @@ const STEP: f32 = 24.0;
 
 
 /// One disc: its centre, the height there and the slope of its plane.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Disc {
     pub p: Vec2,
     pub h: f32,

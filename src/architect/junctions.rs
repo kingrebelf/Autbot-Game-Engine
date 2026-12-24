@@ -104,7 +104,7 @@ pub(super) fn reach_roads(roads: &mut [Road], buildings: &[Site], ground: &dyn G
 
 /// Opening on one edge of a road. Each arm draws half of each circular return,
 /// from the straight kerb to the angle bisector. Both arms use the same radius.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct Mouth {
     pub side: f32,
     pub lo: f32,

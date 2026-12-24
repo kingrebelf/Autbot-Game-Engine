@@ -418,6 +418,19 @@ fn city_has_every_district_kind() {
     let t = std::time::Instant::now();
     let plan = city::plan_city(&Coast, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.5, max_buildings: 1500, essentials_only: true }).unwrap();
     eprintln!("city planned in {:.1} s", t.elapsed().as_secs_f32());
+    // a saved scene brings every plan back whole, also what the tools do not show
+    for d in &plan.districts {
+        let text = serde_json::to_string(&in_full(&d.plan).unwrap()).unwrap();
+        let back: settlement::SettlementPlan = serde_json::from_str(&text).unwrap();
+        // (`stats` is JSON already: its f64s may be read back one bit off)
+        let all = |p: &settlement::SettlementPlan| in_full(&settlement::SettlementPlan { stats: Value::Null, ..p.clone() }).unwrap();
+        let (was, is) = (all(&d.plan), all(&back));
+        for (k, v) in was.as_object().unwrap() {
+            assert!(is[k] == *v, "{}: '{k}' was read back as something else", d.name);
+        }
+        assert!(back.buildings.iter().zip(&d.plan.buildings).all(|(a, b)| a.obb.c == b.obb.c && a.year == b.year && a.sign_rgb == b.sign_rgb));
+        assert!(serde_json::to_value(&d.plan).unwrap()["buildings"][0].get("obb").is_none(), "tools do not show it");
+    }
     assert_eq!(plan.districts.len(), reqs.len());
     // every requested kind appears, with buildings, named on each of its sites
     for k in city::kinds() {

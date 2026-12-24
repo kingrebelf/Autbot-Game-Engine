@@ -78,7 +78,7 @@ The engine's hardening review of open issues is in [HARDENING.md](HARDENING.md);
 | Symptom | Cause and fix |
 | --- | --- |
 | After loading a scene the quality changed | The scene's `settings` replaced yours (when loaded while running). Choose the quality again, or remove `settings` from the scene. See [SCENES.md](SCENES.md#settings). |
-| After loading a scene, things from before are still there | Loading only replaces the sections the scene contains. See [SCENES.md](SCENES.md#loading-rules). |
+| After loading a scene, things from before are still there | The scene has no `universe`, so it only replaced the sections it contains. Add `"universe": {}` to make it a whole world. See [SCENES.md](SCENES.md#loading-rules). |
 | Buildings of an old scene are at a different height than the numbers in the file | A scene without `universe` is treated as a flat-world scene and re-based onto the planet. Add `"universe": {}` to use the numbers as written. |
 | A hand-written scene puts everything in the wrong place | Positions are in the site frame of a body: metres east and south of its spawn site, and heights above its datum radius. Use `query_terrain` for heights or `snap_to_ground`. |
 | A path is refused | Scenes must end in `.json`, images in `.png` or `.jpg`; network paths are not allowed. |

@@ -144,7 +144,7 @@ enabled, clear}` changes this. To find what changed, the journal keeps one extra
 
 - Not journaled: the camera and player, input, game UI widgets, sounds, particle emitters, vehicles, navigation
   data (`nav_add`), save files and files written by tools. `load_game` and `load_scene` are journaled for the parts
-  above (entities, terrain, scripts, settings, star system, destruction); the player position is not put back.
+  above (entities, terrain, scripts, settings, star system, destruction); the player position is not put back, nor are roads, residents and navigation.
 - Terrain edits have no ids: undo removes or adds back an edit with the same values, so overlapping identical
   edits are interchangeable, and an edit that comes back goes to the end of the list.
 - Undoing changes to the star system rebuilds it (as `set_terrain` does), which can take a moment and puts the

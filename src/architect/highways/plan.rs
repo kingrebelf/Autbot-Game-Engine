@@ -66,9 +66,9 @@ pub struct Way {
     pub points: Vec<[f32; 3]>,
     /// cross slope at each point, positive with the right-hand edge low
     pub bank: Vec<f32>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub ground: Vec<f32>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub water: Vec<f32>,
     /// [from_m, to_m] on bridges
     pub bridges: Vec<[f32; 2]>,
@@ -194,7 +194,7 @@ pub struct Network {
     pub interchanges: Vec<[f32; 2]>,
     pub notes: Vec<String>,
     /// what it was planned by
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub rules: Rules,
 }
 

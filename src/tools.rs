@@ -1164,7 +1164,7 @@ fn build() -> Vec<Tool> {
             .run(crate::architect::lod::city_lod),
         // ------------------------------------------------------------ scenes
         Tool::new("save_scene", "scenes", "Save settings, terrain edits, entities, scripts and the player to a .json file.").param(string("path", "File path ending in .json.").req()).returns("{path}"),
-        Tool::new("load_scene", "scenes", "Load a scene from a .json file, or from an inline scene object.").param(string("path", "File path.")).param(obj("scene", "Scene object, instead of a path.")).returns("{entities, warnings}"),
+        Tool::new("load_scene", "scenes", "Load a scene from a .json file, or from an inline scene object. A scene with a `universe` replaces the whole world: whatever it does not list is gone (settings stay). Without one, only the sections it has are replaced.").param(string("path", "File path.")).param(obj("scene", "Scene object, instead of a path.")).returns("{entities, warnings}"),
         Tool::new("get_scene", "scenes", "The whole scene as JSON (the same data save_scene writes).").returns("{engine, version, settings, terrain_edits, entities, scripts, player}"),
         Tool::new("scene_snapshot", "scenes", "Remember the current scene in memory under a name, to compare against later with scene_diff.")
             .param(string("name", "Snapshot name (default 'default')."))
