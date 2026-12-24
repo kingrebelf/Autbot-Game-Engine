@@ -37,7 +37,7 @@ six bits for its archetype, so the list is full.)
 | Litter | `leaflitter`, `drift`, `cones`, `twigs`, `pebbles`, `mosspad`, `turf`, `mound` |
 | Stones | `rock`, `boulder`, `drystone`, `dryboulder`, `frostblock` |
 | Dead wood | `log`, `stump`, `fallen`, `windthrow` |
-| Animals | `fauna` (one archetype for all of them) |
+| Animals | `fauna` (one archetype for all of them; the thirteen large kinds have meshes and draw lists of their own behind it: `src/beasts.rs`) |
 
 Trees are scaled between 0.3 and 1.5 times the base model (up to 1.9 in old growth), so a forest has thickets,
 mature trees and a few giants. Tree trunks, rocks, boulders, logs and stumps block the player; leaves and small
@@ -86,6 +86,8 @@ moss, pebbles and turf.
 `broadleaf forest` (density above 0.4), `meadow`, and on bodies without vegetation `rock` or `barren`.
 
 ## How a forest is laid out
+
+![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](images/forest_ecology.jpg)
 
 The rules are those of a real wood (`generate_plants` and `Rivals` in `src/forest.rs`):
 

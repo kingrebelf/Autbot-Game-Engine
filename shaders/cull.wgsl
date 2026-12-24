@@ -27,7 +27,7 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(9) var<storage, read_write> draws: array<u32>; // the draw arguments in the order they are drawn, see finalize
 @group(1) @binding(10) var<storage, read> draw_order: array<u32>; // the slot of each
 
-const MAX_ARCH: u32 = 64u;   // must match renderer.rs
+const MAX_ARCH: u32 = 80u;   // must match renderer.rs
 const LOD_BAND_FAR: f32 = 0.92; // impostor to impostor (see veg.wgsl)
 const LOD_BAND: f32 = 0.72;  // must match veg.wgsl
 const TREE_LOD0: f32 = 0.84; // must match veg.wgsl
@@ -47,6 +47,8 @@ fn pick_lod(a: Arch, ds: f32) -> u32 {
     if (ds > a.lod_d.z) { lod = 3u; }
     return lod;
 }
+
+fn beast_lod(ds: f32) -> u32 { return u32(ds > BZ_LOD.x) + u32(ds > BZ_LOD.y) + u32(ds > BZ_LOD.z); }
 
 @compute @workgroup_size(64)
 fn cull(@builtin(global_invocation_id) gid: vec3u) {
@@ -95,10 +97,14 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     var r = base_r * boost * select(1.0, 1.12, a.bound.z >= 3.0);
     // (hunters and the herd they hunt range far from their places: fauna.rs hunted, veg.wgsl gz_hunt)
     if (arch_i == ARCH_FAUNA && ((inst.packed >> 12u) & 7u) == 6u && ((inst.packed >> 19u) & 127u) != 0u) { r += select(55.0, 135.0, ((inst.packed >> 15u) & 15u) >= 11u); }
-    let nl = u32(a.bound.z);
+    // (a large animal has lists and levels of its own: beasts.rs)
+    let beast = arch_i == ARCH_FAUNA && ((inst.packed >> 12u) & 7u) == 6u;
+    let list = select(arch_i, ARCH_BEAST + ((inst.packed >> 15u) & 15u), beast);
+    let nl = select(u32(a.bound.z), 4u, beast);
     let ds = veg_lod_ds(dist, scale, veg_seed(inst.pos, inst.packed), a.thin.zw);
     // (the leaves and motes are in the small mesh only: the large one is the animals' near mesh)
-    let main_lod = select(min(pick_lod(a, ds), nl - 1u), min(1u, nl - 1u), tiny);
+    var main_lod = select(min(pick_lod(a, ds), nl - 1u), min(1u, nl - 1u), tiny);
+    if (beast) { main_lod = beast_lod(ds); }
 
     for (var v = 0u; v < C.counts.y; v++) {
         let vi = C.view[v];
@@ -109,14 +115,15 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         if (v > 0u) {
             if (a.bound.w < 0.5 || tiny) { continue; }
             // Shadows never need more detail than the camera sees, and less when texels are coarse.
-            l = min(max(main_lod, pick_lod(a, mpp * C.lod.x / max(scale, 0.5))), nl - 1u);
+            let sds = mpp * C.lod.x / max(scale, 0.5);
+            l = min(max(main_lod, select(pick_lod(a, sds), beast_lod(sds), beast)), nl - 1u);
             // trees (meshes with impostor LODs) cast their shadow from the reduced mesh: a shadow never shows
             // single leaves, and the full mesh is the most expensive thing drawn into the cascades
             if (nl >= 3u) { l = max(l, 1u); }
             // beyond the near cascades the crown card facing the sun casts the same shadow as ten thousand
             // triangles; near and far are told apart per tree, with a band in which both are drawn
             // (veg_shadow_card in common.wgsl)
-            if (nl >= 4u) {
+            if (nl >= 4u && !beast) {
                 let ts = veg_shadow_card(dist, veg_seed(inst.pos, inst.packed));
                 if (ts >= 1.0 || main_lod >= 2u) { l = max(l, 2u); } else { l = 1u; pair = ts > 0.0; }
             }
@@ -127,7 +134,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         if (v > 0u && !shadow_matters(v, c, r)) { continue; }
         // nearby instances are few and would pop visibly when they come out from behind something
         if (v == 0u && main_lod > 0u && occluded(c, r)) { continue; }
-        var slot = (v * MAX_ARCH + arch_i) * 4u + l;
+        var slot = (v * MAX_ARCH + list) * 4u + l;
         // No list for this LOD in this view. Shadow views drop LODs that cost more than the
         // finer one before them (use that one); otherwise take the next coarser LOD.
         if (slots[slot].capacity == 0u && l > 0u && slots[slot - 1u].capacity > 0u) { l--; slot--; }
@@ -147,7 +154,8 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         }
         // Main view: inside the cross-fade band the next LOD is drawn as well
         // (veg.wgsl dithers between the two).
-        if (v == 0u && l == main_lod && l + 1u < nl && ds > lod_out(a, l) * select(LOD_BAND, LOD_BAND_FAR, l == 2u) && slots[slot + 1u].capacity > 0u) {
+        let band = select(lod_out(a, l) * select(LOD_BAND, LOD_BAND_FAR, l == 2u), BZ_LOD[min(l, 2u)] * LOD_BAND, beast);
+        if (v == 0u && l == main_lod && l + 1u < nl && ds > band && slots[slot + 1u].capacity > 0u) {
             let slot2 = slot + 1u;
             let s2 = slots[slot2];
             let k2 = atomicAdd(&args[slot2 * 5u + 1u], 1u);

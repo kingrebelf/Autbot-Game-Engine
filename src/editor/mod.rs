@@ -92,6 +92,9 @@ pub fn scope(t: &Tool, p: &Value) -> Scope {
             if wide || t.category == "destruction" {
                 sections.push("destruction");
             }
+            if wide || t.category == "architect" {
+                sections.push("plans");
+            }
             Scope::Full { sections }
         }
     }
@@ -323,6 +326,7 @@ impl Doc for Engine {
         match name {
             "universe" => serde_json::to_value(&self.cosmos.universe).unwrap_or(Value::Null),
             "destruction" => crate::destruction::save(self),
+            "plans" => crate::architect::agent::journal_plans(self),
             _ => Value::Null,
         }
     }
@@ -336,6 +340,10 @@ impl Doc for Engine {
                 Ok(())
             }
             "destruction" => crate::destruction::load(self, v),
+            n if n.starts_with("plan:") || n.starts_with("city:") => {
+                crate::architect::agent::restore_plan(self, n, v);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -604,7 +612,7 @@ fn rollback(e: &mut Engine, p: &Value) -> Result<Value, String> {
     for c in e.editor.changes.iter().filter(|c| sel.contains(&c.seq)) {
         for k in c.keys() {
             if let journal::Key::Section(n) = k
-                && let Some(s) = journal::SECTIONS.iter().find(|s| *s == n)
+                && let Some(s) = journal::SECTIONS.iter().find(|s| *s == n || (**s == "plans" && (n.starts_with("plan:") || n.starts_with("city:"))))
                 && !sections.contains(s) {
                     sections.push(s);
                 }
