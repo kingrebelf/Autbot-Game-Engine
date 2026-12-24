@@ -169,8 +169,9 @@ The draw lists are rendered with indirect draws; the CPU never touches individua
 - **Grass** is a separate system: blades are generated on the GPU in a ring around the camera out to
   `grass_distance`, follow the wind and respect terrain edits. It grows in clumps of about a metre: the blades of a
   clump share their height and shade and lean away from its middle, and no two clumps are alike. In dry country
-  (savanna, steppe) clumps are bunchgrass with thin ground between them. From early summer until winter some send up
-  stems with seed heads, purplish at first and straw when ripe.
+  (savanna, steppe) clumps are bunchgrass with thin ground between them, and where the biome leaves the soil bare
+  single tussocks still stand about a stride apart in it. Turf and tufts there are cured straw. From early summer until
+  winter some clumps send up stems with seed heads, green at first and straw when ripe.
 - **The far sward** carries grass on to 3.2 times `grass_distance` (200 m at most): clumps of upright cards cut into
   blades rise where the blades thin out, so hillsides and skylines are grassy, not smooth.
 - **Beyond `tree_distance`** the terrain shader paints forest onto the ground from the same density function
