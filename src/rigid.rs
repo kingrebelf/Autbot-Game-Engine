@@ -571,6 +571,22 @@ impl Sim {
         }
     }
 
+    /// Stones, stumps and dead trunks near the bodies, kept like the trunks.
+    pub fn add_stones(&mut self, stones: &[crate::stones::Stone]) {
+        for s in stones {
+            // (no trunk has such a place)
+            let key = (i64::MAX, s.id as i64);
+            if let Some(e) = self.trunks.get_mut(&key) {
+                e.1 = self.time;
+                continue;
+            }
+            let mut c = solid_collider(&s.solid).translation(rv(s.solid.center)).friction(crate::stones::FRICTION).build();
+            c.set_rotation(rq(DQuat::from_mat3(&s.solid.axes)));
+            let hd = self.world.insert_collider(c, None);
+            self.trunks.insert(key, (hd, self.time));
+        }
+    }
+
     /// Forget all tree trunks (trees were felled or regrew).
     pub fn clear_trunks(&mut self) {
         for (_, (h, _)) in self.trunks.drain() {

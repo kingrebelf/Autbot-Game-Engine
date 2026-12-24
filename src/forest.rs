@@ -526,7 +526,7 @@ impl Forest {
         }
     }
 
-    /// Push the circle (pos, radius) out of tree trunks and rocks. `pos` is in the body frame.
+    /// Push the circle (pos, radius) out of tree trunks (stones and dead wood: stones.rs). `pos` is in the body frame.
     pub fn collide(&self, pos: DVec3, radius: f32, height: f32) -> DVec3 {
         let mut p = pos;
         for layer in &self.layers {
@@ -545,7 +545,7 @@ impl Forest {
                         continue;
                     }
                     let ip = Vec3::from(inst.pos);
-                    if lp.y > ip.y + if inst.arch() == ARCH_ROCK || inst.arch() == ARCH_BOULDER || inst.arch() == ARCH_STUMP { cr * 1.1 } else { 30.0 } || lp.y + height < ip.y {
+                    if lp.y > ip.y + 30.0 || lp.y + height < ip.y {
                         continue;
                     }
                     let d = Vec2::new(lp.x - ip.x, lp.z - ip.z);

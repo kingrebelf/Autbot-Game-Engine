@@ -556,7 +556,7 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
         if stacks.iter().any(|s| s.push(q, 0.1, 0.1).distance_squared(q) > 1e-8) || blocks.iter().any(|b| b.push(q, 0.1, 0.1, qu).distance_squared(q) > 1e-8) {
             return true;
         }
-        // tree trunks and boulders (the trunks the player collides with)
+        // the trunks the player collides with
         forest.collide(q, 0.12, 0.2).distance_squared(q) > 1e-8
     };
     let clamp = |q: DVec3| -> DVec3 {

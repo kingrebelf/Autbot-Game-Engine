@@ -51,6 +51,7 @@ mod sceneedit;
 mod script;
 mod settings;
 mod solids;
+mod stones;
 mod splash;
 mod swell;
 mod shadows;

@@ -152,6 +152,8 @@ pub struct Engine {
     pub(crate) sims: HashMap<usize, crate::rigid::Sim>,
     /// What can be hit: static colliders by place, and the list of dynamic entities (solids.rs).
     pub(crate) solids: crate::solids::Index,
+    /// the stones and dead trunks of the plant generator, as shapes
+    pub(crate) stones: crate::stones::Stones,
     pub archetypes: Vec<Archetype>,
     pub forest: Forest,
     /// sandstone arches in canyon country round the camera (AUDIT W11)
@@ -417,6 +419,7 @@ impl Engine {
             rigid: HashMap::new(),
             sims: HashMap::new(),
             solids: Default::default(),
+            stones: Default::default(),
             archetypes,
             forest,
             arches: Default::default(),

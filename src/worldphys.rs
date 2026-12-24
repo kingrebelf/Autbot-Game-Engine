@@ -128,6 +128,7 @@ pub fn step_entities(e: &mut Engine, dt: f64) {
                     let found = crate::destruction::find_trees(e, site.to_body(p), size + 6.0, 24);
                     let trunks: Vec<crate::rigid::Trunk> = found.iter().map(|f| crate::rigid::Trunk { base: site.to_local(f.pos), radius: f.trunk_r as f64, height: f.height as f64 }).collect();
                     sim.add_trunks(&trunks);
+                    sim.add_stones(&crate::stones::near_site(e, p, size + 6.0));
                 }
             } else {
                 sim.set_player(None, 0.0, false);
@@ -298,6 +299,9 @@ pub fn things_within(e: &Engine, r: f64) -> Vec<crate::player::Thing> {
             }
         }
     }
+    crate::stones::near(e, e.player.pos, r, |s| {
+        out.push(Thing { id: STONE_ID + (s.id & 0x0FFF_FFFF), solid: s.solid.clone(), vel: DVec3::ZERO, spin: DVec3::ZERO, com: DVec3::ZERO, firm: 1.0 });
+    });
     for (i, l) in e.destroy.lying.list.iter().enumerate() {
         if (l.solid.center - me).length() < l.solid.reach + r {
             out.push(Thing { id: LYING_ID + i as u32, solid: put(&l.solid), vel: DVec3::ZERO, spin: DVec3::ZERO, com: DVec3::ZERO, firm: 1.0 });
@@ -318,6 +322,8 @@ pub fn things_within(e: &Engine, r: f64) -> Vec<crate::player::Thing> {
 pub const VEHICLE_ID: u32 = 0xF000_0000;
 /// The same for trunks and logs on the ground: this plus the place in the list of lying wood.
 pub const LYING_ID: u32 = 0xE000_0000;
+/// The same for the stones and dead trunks of the forest: this plus the stone's own number.
+pub const STONE_ID: u32 = 0xD000_0000;
 
 #[cfg(test)]
 mod tests {
