@@ -8,6 +8,10 @@ struct CullParams {
                                // z cull below this many pixels across, w 1 = view is drawn this frame
     lod: vec4f,                // x 1 / reference pixel angle, y LOD distance jitter (fraction),
                                // z extra tile radius (thinned instances grow), w largest view distance of any archetype
+    // shadow casters (shadows.rs CasterCull), by cascade
+    sun: vec4f,                // xyz towards the sun, w bit c set: cascade c leaves out casters whose shadow is not seen
+    reach: array<vec4f, 4>,    // x lowest ground (camera-relative), y how far off its shadows are looked up, z sine of the turn, w metres of movement allowed for
+    inner: array<vec4f, 4>,    // x radius inside which smaller cascades are read, y lowest ground in there
 };
 
 @group(1) @binding(6) var<uniform> C: CullParams;
@@ -50,6 +54,30 @@ fn occluded(c_now: vec3f, r: f32) -> bool {
                   min(textureLoad(hiz, vec2i(t0.x, t1.y), level).x, textureLoad(hiz, t1, level).x));
     // reverse-Z with an infinite far plane: depth = near / view depth
     return H.size.w / near_w < far;
+}
+
+// Whether a caster's shadow can be seen and is read from cascade `v - 1`: the same test as CasterCull::matters in
+// shadows.rs (the sphere, swept away from the sun down to the lowest ground, against the camera's view).
+fn shadow_matters(v: u32, c: vec3f, r: f32) -> bool {
+    let k = v - 1u;
+    if ((u32(C.sun.w) & (1u << k)) == 0u) { return true; }
+    let q = C.reach[k];
+    // the part of the sweep that is near enough for the cascade to be read there
+    let along = dot(c, C.sun.xyz);
+    let t0 = max(along - q.y - r, 0.0);
+    let t1 = min(max((c.y + r - q.x) / C.sun.y, 0.0), along + q.y + r);
+    if (t1 < t0) { return false; }
+    let a = c - C.sun.xyz * t0;
+    let b = c - C.sun.xyz * t1;
+    let la = length(a) * q.z;
+    let lb = length(b) * q.z;
+    for (var i = 0u; i < 5u; i++) {
+        let pl = C.planes[i];
+        if (max(dot(pl.xyz, a) + la, dot(pl.xyz, b) + lb) + pl.w < -(r + q.w)) { return false; }
+    }
+    let n = C.inner[k];
+    let e = c - C.sun.xyz * max((c.y + r - n.y) / C.sun.y, 0.0);
+    return !(max(length(c), length(e)) + r < n.x);
 }
 
 fn sphere_visible(view: u32, c: vec3f, r: f32) -> bool {

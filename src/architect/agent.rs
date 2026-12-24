@@ -1407,15 +1407,13 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
         let start = bd.sample(stations[i0]);
         let origin = Vec3::new(start.p.x, start.y, start.p.y);
         let to_local = pt.local_frame(origin);
-        let mut rows: Vec<Vec<[f32; 3]>> = vec![];
-        let mut dist = vec![];
-        let mut bridge_rows = vec![];
-        for &s in &stations[i0..=i1] {
-            let row = road_row(&bd, s, &offs, &|x, z| pt.e.ground(x, z));
-            rows.push(row.into_iter().map(|v| to_local(v).to_array()).collect());
-            dist.push(s);
-            bridge_rows.push(bd.on_bridge(s));
-        }
+        let mut dist = stations[i0..=i1].to_vec();
+        let bridge_rows: Vec<bool> = dist.iter().map(|&s| bd.on_bridge(s)).collect();
+        let mut rows: Vec<Vec<[f32; 3]>> = {
+            use rayon::prelude::*;
+            let ground = pt.e.ground_fn();
+            dist.par_iter().map(|&s| road_row(&bd, s, &offs, &ground).into_iter().map(|v| to_local(v).to_array()).collect()).collect()
+        };
         // Close the exposed pavement at dead ends. These vertical faces
         // have zero plan area, so they add no slope to vehicle contacts.
         for end in [0, r.points.len() - 1] {
@@ -1488,8 +1486,6 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     let nx = (size.x / cell).ceil().max(1.0) as usize;
     let nz = (size.y / cell).ceil().max(1.0) as usize;
     let skirt = 0.6;
-    let mut rows = vec![];
-    let mut dist = vec![];
     // a grid over the patch plus a skirt all round that runs down under the grass
     let mut offs: Vec<f32> = vec![-size.x * 0.5 - skirt];
     offs.extend((0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32));
@@ -1498,29 +1494,30 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
     zs.push(size.y * 0.5 + skirt);
     // the paving level at each grid point: above the highest ground within 1.5 m
+    let ground = pt.e.ground_fn();
     let level = |q: Vec2| -> f32 {
-        let mut g = pt.e.ground(q.x, q.y);
+        let mut g = ground(q.x, q.y);
         if reach > 0.0 {
             for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(-0.7, 0.7), Vec2::new(0.7, -0.7), Vec2::new(-0.7, -0.7)] {
                 let r = q + d * reach;
-                g = g.max(pt.e.ground(r.x, r.y));
+                g = g.max(ground(r.x, r.y));
             }
         }
         g + if reach > 0.0 { 0.08 } else { 0.12 }
     };
-    for (j, &lz) in zs.iter().enumerate() {
-        let mut row = vec![];
-        for (i, &lx) in offs.iter().enumerate() {
+    use rayon::prelude::*;
+    let rows: Vec<Vec<[f32; 3]>> = zs.par_iter().enumerate().map(|(j, &lz)| {
+        offs.iter().enumerate().map(|(i, &lx)| {
             let q = c + ax * lx + az * lz;
             // a round patch (turning circle): grid points outside the circle go under the grass
             let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
-            let y = if rim { pt.e.ground(q.x, q.y) - 0.3 } else { level(q) };
-            row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
-        }
-        rows.push(row);
-        dist.push(lz + size.y * 0.5);
-    }
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { level(q) };
+            to_local(Vec3::new(q.x, y, q.y)).to_array()
+        }).collect()
+    }).collect();
+    drop(ground);
+    let dist = zs.iter().map(|lz| lz + size.y * 0.5).collect();
     // a patch is a "road" with no verges or markings: width covers every column
     let spec = kit::RoadSpec { surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: fxhash(&format!("{:.1}{:.1}", c.x, c.y)) };
     let name = format!("arch:p{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
