@@ -9,6 +9,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to the kerb lane first, waiting for a gap if it must.
 - People who are nearly at the stop when the bus comes run for it. They used to watch it leave.
 - Rounds follow the way a bus really drives, and long ones get more buses, so waits at a stop are shorter.
+- A bus with a queue behind it stood for 40 s: it waited for the cars that waited for it. It goes on now when its time is up.
 - A bus waits up to 20 s longer while people are still walking to its door.
 - `population_info` counts `bus_riders` as they reach the door, and `traffic_state` says how long a bus has stood
   (`stood_s`). `query_residents {near}` no longer lists people at a bus stop who left town

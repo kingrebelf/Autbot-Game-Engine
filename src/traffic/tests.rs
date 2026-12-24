@@ -1038,3 +1038,19 @@ fn a_bus_waits_for_those_who_get_on() {
     assert!((15.5..17.5).contains(&usual), "{usual} s");
     assert!((35.0..38.0).contains(&held), "{held} s");
 }
+
+/// Cars that queue behind a bus wait for it, so it does not wait for them.
+#[test]
+fn a_bus_goes_on_with_a_queue_behind_it() {
+    let net = build(&[road(&[(0.0, 0.0), (300.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    let (l, s) = lane_at(&net, (150.0, 0.0), (1.0, 0.0));
+    let b = spawn::new_car(&mut sim, Seg::Lane(l), s, Some(Personality::Calm));
+    let mut behind = spawn::new_car(&mut sim, Seg::Lane(l), s - 9.0, Some(Personality::Calm));
+    behind.v = 0.0;
+    sim.cars = vec![b, behind];
+    sim.build_occ(&net);
+    assert!(bus::may_go(&sim, &net, &sim.cars[0]), "the queue behind it waits");
+    sim.cars[1].v = 8.0;
+    assert!(!bus::may_go(&sim, &net, &sim.cars[0]), "a car is coming");
+}

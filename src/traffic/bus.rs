@@ -204,6 +204,18 @@ pub fn holds(sim: &TrafficSim, c: &Car) -> bool {
     sim.t < until + HOLD_S && BOARDING.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|p| p.distance_squared(stop.pos) < 1.0)
 }
 
+/// May a bus pull out? Not in front of a car that is coming or passing. Those who stand behind it are waiting for it.
+pub fn may_go(sim: &TrafficSim, net: &RoadNetwork, c: &Car) -> bool {
+    let Seg::Lane(l) = c.seg else { return true };
+    let moving = |o: &Occ| sim.cars[o.idx].id != c.id && sim.cars[o.idx].v > 1.5;
+    let on = |seg: Seg, near: &dyn Fn(&Occ) -> bool| sim.occ.get(&seg).is_some_and(|v| v.iter().any(|o| moving(o) && near(o)));
+    if on(Seg::Lane(l), &|o| o.s > c.s - 25.0 && o.s < c.s + 8.0) {
+        return false;
+    }
+    let from = net.lane(l).map(|l| l.predecessors.as_slice()).unwrap_or_default();
+    c.s >= 25.0 || !from.iter().any(|p| on(Seg::Conn(*p), &|_| true))
+}
+
 /// How long a bus has stood at its stop, s.
 pub fn stood_s(sim: &TrafficSim, c: &Car) -> Option<f64> {
     match c.state {
