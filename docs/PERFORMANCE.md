@@ -58,10 +58,10 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 `bench.bat` runs the `high` and `ultra` presets at 2560 x 1440 with 900 frames each.
 
 **Benchmarking the start world.** Bench `scenes/showcase.json` from a fixed view:
-`autbot bench --scene scenes/showcase.json --at 0,0 --preset high --size 2560x1440 --frames 600`. (It is night there at the scene's hour: add `--time 2.6` for noon, above all when you compare pictures.) Its spawn
-(latitude -5.221, longitude -142.5125) looks east over a large lake: from there the terrain and water passes cost
-more (about 11 ms on a V100 at 1440p high, measured 2026-12-06) because more water and ground are on screen. That
-is the price of that view, not a regression; compare builds with `--at 0,0`.
+`autbot bench --scene scenes/showcase.json --at 4.2,-35 --preset high --size 2560x1440 --frames 600`. `--at` is a
+latitude and longitude: this flies over forest and savanna east of the towns, at a time when it is day; without it the
+bench starts at the spawn. The start world moved to simulated land in December 2026, so numbers from before that are of
+another place and cannot be compared.
 
 For a fair number: close other programs that use the GPU, and run it twice (the first run after a build is slower while shaders are cached).
 

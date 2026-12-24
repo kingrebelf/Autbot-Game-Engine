@@ -16,6 +16,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
 
+### The start world stands on simulated land
+- `scenes/showcase.json` now uses a planet made by plates, rain and rivers. You start in a wood by a river, 4 km from the
+  coast, with snow peaks of 1,775 m on the horizon; all 27 biomes still lie within about 7 km.
+- Its seven towns have new places that suit them, chosen with the new town planner on the real land.
+- `climate.showcase_km` works on simulated planets: the many-biome region lies round the spawn, and the climate the
+  simulation worked out takes over beyond it. Before, the setting did nothing there.
+- A town's outer fields keep off cliffs and out of streams: they were placed by the heights at the edge of the town's
+  own map, so some ran up a rock face.
+- The first flight after an update no longer stops while the pipelines for karst ground are made: they are made at the
+  start with the others (worst frame on a V100: 44.7 s before, 50 ms now).
+
 ### Highways: whole road networks between towns, on any planet
 - `plan_highways` joins every planned town, village, port and works by a network of roads in one call and in a few
   seconds: motorways, dual carriageways, main and secondary roads, winding scenic roads, lanes, gravel and dirt tracks,

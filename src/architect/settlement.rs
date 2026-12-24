@@ -374,7 +374,9 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     }
     if !opt.essentials_only {
         gn.services(centre, radius, pop);
-        gn.fields(centre, radius, pop);
+        // (the fields reach further out than the town's own heights, which repeat their edge beyond it)
+        let around = HeightCache::new(ground, centre, radius * 2.2 + 540.0, 8.0);
+        gn.fields(centre, radius, pop, &around);
     } else {
         gn.water_points();
     }
@@ -2072,7 +2074,7 @@ impl Gen<'_> {
         }
     }
 
-    fn fields(&mut self, centre: Vec2, radius: f32, pop: u32) {
+    fn fields(&mut self, centre: Vec2, radius: f32, pop: u32, land: &dyn Ground) {
         let s = self.rs.services.clone();
         if s.farmland_ha_per_person <= 0.0 {
             return;
@@ -2090,7 +2092,7 @@ impl Gen<'_> {
         let mut got = 0.0;
         let start = radius * if self.wall_poly.is_empty() { 1.02 } else { 1.0 } + 10.0;
         let mut tries = 0;
-        let wl = self.g.water_level();
+        let wl = land.water_level();
         while got < want && tries < 6000 && self.plan.fields.len() < 400 {
             tries += 1;
             let a = self.rng.f() * std::f32::consts::TAU;
@@ -2099,12 +2101,20 @@ impl Gen<'_> {
             let mut ang = a + std::f32::consts::FRAC_PI_2;
             if s.farmland == "terraces" {
                 let e = 8.0;
-                let dx = self.g.height(c.x + e, c.y) - self.g.height(c.x - e, c.y);
-                let dz = self.g.height(c.x, c.y + e) - self.g.height(c.x, c.y - e);
+                let dx = land.height(c.x + e, c.y) - land.height(c.x - e, c.y);
+                let dz = land.height(c.x, c.y + e) - land.height(c.x, c.y - e);
                 ang = dz.atan2(dx);
             }
             let o = obb_from(c, fw, fd, ang);
-            let (lo, hi, wet) = footprint_ground(self.g, &o);
+            // (looked at every 20 m or so: a long strip must not cross a stream or a ledge between its ends)
+            let (nx, nz) = ((fw / 20.0).ceil() as i32 + 1, (fd / 20.0).ceil() as i32 + 1);
+            let (mut lo, mut hi, mut wet) = (f32::MAX, f32::MIN, false);
+            for k in 0..(nx + 1) * (nz + 1) {
+                let l = Vec2::new((k % (nx + 1)) as f32 / nx as f32 - 0.5, (k / (nx + 1)) as f32 / nz as f32 - 0.5) * Vec2::new(fw, fd);
+                let p = o.to_world(l);
+                let (h, w) = land.height_water(p.x, p.y);
+                (lo, hi, wet) = (lo.min(h), hi.max(h), wet || h < w);
+            }
             if wet || lo < wl + 0.5 {
                 continue;
             }

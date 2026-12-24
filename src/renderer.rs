@@ -3033,7 +3033,10 @@ impl Renderer {
         if vc_on {
             now.push(self.p_terrain_shadow_vc.maker());
             // (the full ones first of all: they stand in for the others, see `ground_kind`)
-            let (draw, bake) = (draw | 1, bake | 1);
+            // (karst has no stand-in, so with the first set it is made too, or the first flight over it would stop
+            // the world until it is there)
+            let first = if self.warmed.get() & (1u8 << (sh | 2)) == 0 { 1 | 1 << 7 } else { 1 };
+            let (draw, bake) = (draw | first, bake | first);
             for k in 0..self.p_vbake.len() {
                 if draw >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_terrain_vc[k][sh].maker());
                 if bake >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_vbake[k][sh].maker());

@@ -13,6 +13,16 @@ the moon. Nothing is stored on disk: terrain, trees and whole planets are genera
 | ![On the forest floor before noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
 | ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet from space](docs/images/globe.jpg) |
 
+You start in a glade by a river, on a planet whose mountains, valleys and coasts were made by plates, rain and running
+water. Every biome of the Earth, from rainforest to ice, lies within about 7 km, and seven towns stand on ground that suits
+them: a Roman town, a walled medieval village, a desert market town, an Edo town, a mill town, a suburb and a city of the
+near future.
+
+| | |
+| --- | --- |
+| ![Just above the start: the wetland valley, terraced fields, the Roman town and the snow peak](docs/images/start/valley.jpg) | ![The Roman town among its fields, below the mountain](docs/images/start/roman_town.jpg) |
+| ![The walled desert town in its sand basin, ringed by red cliffs](docs/images/start/desert_town.jpg) | ![The medieval village at the foot of the wooded slopes](docs/images/start/medieval_village.jpg) |
+
 Every picture in this repository was rendered by the engine itself and can be regenerated with one command
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
 version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS).
