@@ -1578,7 +1578,7 @@ Give a town, city or district built by the architect its people: residents with 
 | `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
 | `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
 
-Returns: `{residents, places, homes, workplaces, jobs, employed, commuters, students, retired, unemployed, occupations, districts}`
+Returns: `{residents, places, homes, workplaces, jobs, employed, commuters, incomers, students, retired, unemployed, occupations, districts}`
 
 ### `population_info`
 
@@ -1627,8 +1627,9 @@ Simulation detail settings: full_m and max_full (full steering, perception), nea
 | `enabled` | boolean | no | Simulate at all. |
 | `full_m` | number | no | Full tier radius in metres (default 140). Range 5 to 2000. |
 | `near_m` | number | no | Near tier radius (default 450). Range 5 to 5000. |
-| `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
-| `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
+| `max_full` | integer | no | Most residents in the full tier (default 100). Range 0 to 500. |
+| `max_near` | integer | no | Most in the near tier (default 300). Range 0 to 2000. |
+| `far_m` | number | no | People out of doors beyond the number of bodies are drawn as simple figures out to here (default 700, 0: not drawn). Range 0 to 3000. |
 | `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
 | `mesh` | string | no | Mesh for resident entities: "generated" (default: Character Studio people dressed for their age, work, means and the season; up to 48 models, made in the background and cached in characters/cache/), "cylinder", or a .glb character. |
 | `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
@@ -2371,7 +2372,7 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `settlement` | string | no | Use the area of this architect settlement's roads (its plan name). |
 | `seed` | integer | no | Random seed (default 1): the same seed and settings on the same loaded road network give the same traffic. |
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
-| `max_cars` | integer | no | Most cars on the road at once (default 1000); parked cars are extra, up to the same number. |
+| `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
 | `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
@@ -2381,6 +2382,7 @@ Start traffic on this body's road network: procedural cars (sedans, hatchbacks, 
 | `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
 | `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
+| `window` | number | no | In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network). Range 0 to 10000. |
 | `buses` | boolean | no | Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true). |
 
 Returns: `{started, cars, target_on_road, spawned, state}`
@@ -2411,7 +2413,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `density` | number | no | Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1). Range 0 to 20. |
-| `max_cars` | integer | no | Most cars on the road at once (default 1000); parked cars are extra, up to the same number. |
+| `max_cars` | integer | no | Most cars on the road at once (default 2000); parked cars are extra, up to the same number. |
 | `personalities` | object | no | Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0. |
 | `parked_share` | number | no | Share of the parking spaces in the area with a car in them at the start (default 0.3). Range 0 to 1. |
 | `parking_trips` | number | no | Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip. Range 0 to 1. |
@@ -2421,6 +2423,7 @@ Change the running traffic's settings: density, car limits, personality mix, par
 | `coarse_radius` | number | no | Abstract cars further than this from the camera update every half second (default 300 m). Range 0 to 100000. |
 | `respawn` | boolean | no | Keep the density by spawning cars and giving finished cars new trips (default true). |
 | `far_draw_radius` | number | no | Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off). Range 0 to 5000. |
+| `window` | number | no | In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network). Range 0 to 10000. |
 | `buses` | boolean | no | Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true). |
 
 Returns: `same as traffic_state`

@@ -251,7 +251,19 @@ In a big city only those near the player are looked at all the time, everyone el
 in the 300,000 people city (`plan_city {describe: "a modern coastal city", population: 300000}`), standing downtown, on
 the same machine:
 
-@TABLE@
+| Hour | Bodies | Walking figures | Cars driving | Residents, ms a frame | Worst frame, ms |
+|---|---|---|---|---|---|
+| 8:24 | 400 | 5,400 | 2,000 | 2.3 | 19 |
+| 12:36 | 384 | 2,300 | 2,000 | 2.1 | 15 |
+| 17:24 | 400 | 7,800 | 2,000 | 3.3 | 21 |
+| 23:30 | 149 | 70 | 1,140 and falling | 1.0 | 11 |
+
+The worst frames are those in which it is decided who of the 90,000 people within reach is seen (four times a second,
+usually 4 to 5 ms). When the clock is moved by hours, one frame of about a second puts everyone where they would be.
+Traffic takes 2 to 5 ms a frame on top.
+
+`screenshot` waits for the people when the camera or the clock has just jumped, so a picture of another street is not
+empty.
 
 ## Not done yet
 

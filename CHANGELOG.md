@@ -16,8 +16,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Traffic in a big city is kept round the camera, as dense as the streets there ask for, up to three times as much
   downtown as in an ordinary quarter, instead of 1,000 cars spread over 600 km of lanes. `traffic_start` has `window`,
   and `max_cars` is 2,000 by default (1,000 before).
-- The daily life of 128,000 people costs @LIFE@ a frame on average instead of 13 to 17, and people catch up with a clock
-  that was moved within a second.
+- The daily life of 128,000 people costs 1 to 3.3 ms a frame on average instead of 13 to 17 (measured without a
+  graphics card on four cores).
+- `screenshot` waits for the people of a place when the camera or the clock has just jumped.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
 
