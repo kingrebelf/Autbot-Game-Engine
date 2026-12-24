@@ -2112,6 +2112,8 @@ impl Engine {
             // (w: a mild place, so nothing is taken for cold country)
             (crate::settings::season_uniform(s.season), [0.0, 0.0, 0.0, 0.5])
         };
+        // no rain or snow in front of a camera with a roof over it
+        let roof = if s.rain + s.snow > 0.0 { crate::audio::audio_world::roof_over(self, self.site().to_local(eye)) } else { 0.0 };
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
@@ -2148,8 +2150,8 @@ impl Engine {
             },
             stacks: stack_fx,
             weather: match wx_place {
-                Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
-                _ => [0.0; 4],
+                Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), roof],
+                _ => [0.0, 0.0, 0.0, roof],
             },
             wet: {
                 let w = if s.wetness >= 0.0 {

@@ -292,6 +292,9 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
     None
 }
 
+/// How much faster than usual a driver goes while passing another car.
+pub const PASSING: f32 = 1.1;
+
 /// The desired speed of car `i` on its current segment.
 pub fn desired_speed(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> f32 {
     let c = &sim.cars[i];
@@ -313,7 +316,7 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
     let p = c.p.idm;
     let v = c.v;
     let mut d = Decision { gap: f32::INFINITY, hard_gap: f32::INFINITY, why: "cruise", ..Default::default() };
-    let mut v0 = desired_speed(sim, net, i);
+    let mut v0 = desired_speed(sim, net, i) * if c.overtake.is_some() { PASSING } else { 1.0 };
     // crashed: stand still with the hazards on
     if matches!(c.state, CarState::Crashed { .. }) {
         d.a = if v > 0.0 { -6.0 } else { 0.0 };
