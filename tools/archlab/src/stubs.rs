@@ -36,13 +36,11 @@ pub mod engine {
     #[derive(Clone, Debug, Default)]
     pub struct StampDef { pub road_end: Option<[f32; 3]>, pub x: f32, pub z: f32, pub radius: f32, pub height: f32, pub kind: f32, pub falloff: f32, pub body: String }
 }
-pub mod roadnet { pub mod draw {
-    use glam::Vec3;
-    pub const M_MARK: u32 = 64;
-    #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-    #[serde(default)]
-    pub struct MarkSpec { pub origin: [f32; 3] }
-    pub fn mark_mesh(_: &MarkSpec) -> crate::treegen::Mesh { let _ = Vec3::ZERO; Default::default() }
+pub mod nav { pub mod world {
+    #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+    pub struct RoadSpec { pub points: Vec<[f32; 2]>, pub kind: Option<String>, pub width: Option<f32>, pub speed: Option<f32>, pub oneway: bool, pub bridge: bool, pub name: String }
+    pub struct RoadKind { pub width: f32, pub speed: f32 }
+    impl RoadKind { pub fn named(_: &str) -> Option<RoadKind> { None } }
 } }
 
 /// Pieces of broken things are the engine's business.

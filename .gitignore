@@ -36,3 +36,4 @@ assets/imported/
 
 # Character Studio cache (generated people, made again from their profiles)
 characters/cache/
+/tools/archlab/assets

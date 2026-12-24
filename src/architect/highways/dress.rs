@@ -54,6 +54,7 @@ pub fn items(net: &Network, r: &Rules, era: &str, region: &str, seed: u64, groun
             continue;
         }
         let k = r.kind(&w.kind);
+        d.era = net.period(w, era);
         let railed = d.rails(w, &k);
         d.bends(w, &k, &railed);
         d.signs(w, &k);

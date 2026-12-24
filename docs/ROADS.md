@@ -29,7 +29,7 @@ navigation the roads and sidewalks. Every tool and parameter is in [tools-refere
 
 | Source | How |
 |---|---|
-| An architect plan | `settlement: "<name>"`. Each plan road keeps its class, lane count and width; bridges and tunnels come with it. Car parks become lots. The era picks the rules: a medieval plan gets no signals, no signs and no parking. Road ends that stop at a market square are carried on to the square's centre so the square becomes a junction. |
+| An architect plan | `settlement: "<name>"`. Each plan road keeps its class, lane count and width; bridges and tunnels come with it. Car parks become lots. The era picks the rules: a medieval plan gets no signals, no signs and no parking. Each road keeps the `year` of its place, so one network can join a medieval village and a modern town and only the town gets lights, crossings, paint and parking. Road ends that stop at a market square are carried on to the square's centre so the square becomes a junction. |
 | Polylines | `roads: [{points, class, lanes, lanes_forward, lanes_backward, oneway, width, speed_kmh, sidewalk_m, parking, name, surface, bridges, tunnels}]`. Points are `[x, z]` (draped on the ground) or `[x, y, z]`. `bridges` and `tunnels` are `[[from_m, to_m], ...]` along the road. |
 | Navigation | `from_nav: true` takes the vehicle roads given to `nav_add` (footpaths stay with navigation). |
 
@@ -120,7 +120,7 @@ plus 2 for straight on and 1 for the near-side turn. The lower priority yields; 
 | Main road with lesser road | stop on the lesser road (street), yield (lane) |
 | Street with street, 4 legs, in a town | all-way stop |
 | Street with street otherwise | yield on the lesser leg |
-| Pre-modern eras (`signals: false`) | none anywhere |
+| Places before 1925, by each road's `year` (or `signals: false`) | none anywhere |
 
 `create_intersection {x, z, control}` and `set_signal {junction, control}` override it.
 

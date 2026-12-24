@@ -289,3 +289,18 @@ fn a_planet_gets_cities_on_land_and_roads_between_them() {
         assert!(other.iter().any(|o| o.name == t.name && o.dir.distance(t.dir) < 1e-9), "{} is gone", t.name);
     }
 }
+
+/// A road to a medieval village has timber signs and no poles or speed limits, though the network is a modern one.
+#[test]
+fn signs_belong_to_the_places_a_road_joins() {
+    let (mut net, r) = network("modern", "western_europe", &Hills, &Options::default());
+    let g = |x: f32, z: f32| Hills.height(x, z);
+    let modern = |net: &Network| dress::items(net, &r, "modern", "western_europe", 1, &g, &|_, _| None).iter().filter(|i| i.piece.as_ref().is_some_and(|p| matches!(p.kind.as_str(), "speed" | "stop" | "yield" | "pole"))).count();
+    let all = modern(&net);
+    assert!(all > 10, "{all}");
+    net.places[0].era = "medieval".into();
+    let some = modern(&net);
+    assert!(some > 0 && some < all, "{some} of {all}");
+    net.places.iter_mut().for_each(|p| p.era = "medieval".into());
+    assert_eq!(modern(&net), 0);
+}

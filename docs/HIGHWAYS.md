@@ -114,7 +114,8 @@ own back, at most 8 % steep; the answer lists it under `own_roads`.
   on the outside of bends), water, bridge ends, and motorway middles. The type follows the kind, region and era: steel
   W-beam, concrete, timber, stone walls, guard stones, or none on a cart track. `guardrails: 0.3` leaves most out.
 - **Signs**: speed limits, stop and give-way signs at mouths, chevrons and advance signs at bends that need a
-  lower speed, direction signs with the names of the places, milestones on Roman roads. They face the traffic and stand
+  lower speed, direction signs with the names of the places, milestones on Roman roads. Signs and poles are
+  of the time of the older place a road joins, unless you ask for an `era` or `year`. They face the traffic and stand
   on the right side for the region.
 - Delineator posts, pole lines with their wires, hedges and field walls, avenue trees.
 
