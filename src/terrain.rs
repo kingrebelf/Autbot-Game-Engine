@@ -173,6 +173,7 @@ fn patch_points(face: usize, u0: f64, v0: f64, half: f64) -> [DVec3; 9] {
 }
 
 /// What `Terrain::bounds` keeps of a node.
+#[derive(Clone, Copy)]
 struct Known {
     patch: Patch,
     bounds: (f32, f32, u32),
@@ -195,6 +196,9 @@ pub struct Terrain {
     pub ground_log: Vec<(f32, f32)>,
     /// the cirque lakes handed to the shaders (`tarns_near`): body id, camera cell (1 km), the lakes nearest first
     near_tarns: Option<(u32, glam::IVec3, Vec<(crate::procgen::TarnSite, f32)>)>,
+    ahead: Option<Ahead>,
+    /// for the walker of `ahead`: the nodes it has worked out on this walk
+    fresh: Option<Vec<(NodeKey, Known)>>,
 }
 
 /// The shaders draw the cirque lakes within this distance of the camera (`Terrain::tarns_near`); beyond it a tarn,
@@ -202,6 +206,37 @@ pub struct Terrain {
 pub const TARN_DRAW_RANGE: f64 = 30000.0;
 /// and at most this many of them, the nearest
 pub const TARN_DRAW_MAX: usize = 48;
+
+/// The walk ahead of the camera (`Terrain::look_ahead`).
+struct Ahead {
+    tx: crossbeam_channel::Sender<(u64, Box<Terrain>, Vec<(NodeKey, Known)>)>,
+    rx: crossbeam_channel::Receiver<(u64, Box<Terrain>, Vec<(NodeKey, Known)>)>,
+    /// the tree the background walks, with its own cache; None while it is away on a walk
+    walker: Option<Box<Terrain>>,
+    /// nodes it brought that are not in the cache yet (put in a few hundred a frame)
+    arrived: Vec<(NodeKey, Known)>,
+    /// body and place of the last walk, and of the camera last frame
+    at: Option<(u32, DVec3)>,
+    cam: Option<(u32, DVec3)>,
+    /// counts `clear_cache`: what set out before one is not taken
+    epoch: u64,
+}
+
+/// The walk looks this many frames ahead of the camera, sets out again when that place has moved this far (metres),
+/// and at most this many of its nodes go into the cache in a frame.
+const AHEAD_FRAMES: f64 = 20.0;
+const AHEAD_STEP: f64 = 4.0;
+const AHEAD_TAKE: usize = 800;
+
+/// The threads of the walk ahead: not the frame's (they would hold it up), nor the pool that makes plants and towns
+/// (the walk would wait behind hundreds of tiles).
+fn ahead_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("ahead {i}")).build().expect("look-ahead thread pool")
+    })
+}
 
 struct Ctx<'a> {
     v: &'a BodyView<'a>,
@@ -216,13 +251,69 @@ struct Ctx<'a> {
 
 impl Terrain {
     pub fn new() -> Self {
-        Terrain { bounds: HashMap::default(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, ground_log: vec![], near_tarns: None }
+        Terrain { bounds: HashMap::default(), selects: 0, tarns: Default::default(), miss_budget: 0, pending: vec![], sphere_log: None, ground_log: vec![], near_tarns: None, ahead: None, fresh: None }
     }
 
     pub fn clear_cache(&mut self) {
         self.bounds.clear();
         self.tarns.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.near_tarns = None;
+        if let Some(a) = &mut self.ahead {
+            a.epoch += 1;
+            a.arrived.clear();
+            a.at = None;
+            if let Some(w) = &mut a.walker {
+                w.clear_cache();
+            }
+        }
+    }
+
+    /// Work out the nodes the camera is about to need, in every direction, on other threads: the frame that first
+    /// meets a node otherwise waits for its bounds, and a turn of the head or a fast flight meets many at once.
+    /// Call once a frame before `select`. It changes nothing but when a node's bounds are worked out: what it has
+    /// not brought yet `select` works out itself.
+    pub fn look_ahead(&mut self, id: u32, data: &std::sync::Arc<BodyData>, stamps: &std::sync::Arc<Stamps>, cam: DVec3) {
+        let mut a = self.ahead.take().unwrap_or_else(|| {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            let walker = Some(Box::new(Terrain { fresh: Some(vec![]), ..Terrain::new() }));
+            Ahead { tx, rx, walker, arrived: vec![], at: None, cam: None, epoch: 0 }
+        });
+        while let Ok((epoch, mut walker, new)) = a.rx.try_recv() {
+            if epoch == a.epoch {
+                a.arrived.extend(new);
+            } else {
+                walker.clear_cache();
+            }
+            a.walker = Some(walker);
+        }
+        for _ in 0..a.arrived.len().min(AHEAD_TAKE) {
+            if let Some((key, k)) = a.arrived.pop()
+                && !self.bounds.contains_key(&key) {
+                    self.bounds_insert(key, k.patch, k.bounds);
+                }
+        }
+        // (a jump says nothing about where the camera goes next)
+        let step = a.cam.filter(|c| c.0 == id).map_or(DVec3::ZERO, |c| cam - c.1);
+        let place = if step.length() < 100.0 { cam + step * AHEAD_FRAMES } else { cam };
+        a.cam = Some((id, cam));
+        if a.at.is_none_or(|(i, p)| i != id || p.distance(place) > AHEAD_STEP)
+            && let Some(mut walker) = a.walker.take() {
+                a.at = Some((id, place));
+                let (tx, epoch, data, stamps) = (a.tx.clone(), a.epoch, data.clone(), stamps.clone());
+                ahead_pool().spawn(move || {
+                    let walked = crate::robust::guard("the walk ahead over the ground", || {
+                        let view = BodyView { index: 0, id, data: &data, stamps: &stamps, cam: place, center_rel: -place, b2r: DMat3::IDENTITY, planes: None, max_dist: f64::INFINITY };
+                        walker.select(&view, &mut vec![], usize::MAX);
+                        let new = walker.fresh.replace(vec![]).unwrap_or_default();
+                        (walker, new)
+                    });
+                    // (after a failure there is no walker any more, and the frame works its nodes out as it meets them)
+                    if let Ok((walker, new)) = walked {
+                        let _ = tx.send((epoch, walker, new));
+                    }
+                });
+            }
+        self.ahead = Some(a);
     }
 
     /// The cirque lakes of body `id` within `TARN_DRAW_RANGE` of `cam` (a direction from the body's centre), nearest
@@ -301,7 +392,11 @@ impl Terrain {
                 self.bounds.clear();
             }
         }
-        self.bounds.insert(key, Known { patch, bounds, asked: now });
+        let known = Known { patch, bounds, asked: now };
+        if let Some(f) = &mut self.fresh {
+            f.push((key, known));
+        }
+        self.bounds.insert(key, known);
     }
 
     fn bounds_compute(tarns_cache: &TarnCache, v: &BodyView, corners: &[DVec3; 9], arc: f64) -> (f32, f32, u32) {
@@ -531,7 +626,8 @@ impl Terrain {
             let done: Vec<(f32, f32, u32)> = {
                 use rayon::prelude::*;
                 let tarns = &self.tarns;
-                crate::engine::frame_pool().install(|| pending.par_iter().map(|(_, corners, arc)| Self::bounds_compute(tarns, v, corners, *arc)).collect())
+                let pool = if self.fresh.is_some() { ahead_pool() } else { crate::engine::frame_pool() };
+                pool.install(|| pending.par_iter().map(|(_, corners, arc)| Self::bounds_compute(tarns, v, corners, *arc)).collect())
             };
             for ((key, corners, _), b) in pending.iter().zip(done) {
                 self.bounds_insert(*key, Patch::new(key.1 as usize, corners), b);
@@ -628,6 +724,47 @@ impl Terrain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the walk ahead brings is what `select` works out itself, a flight that follows it meets hardly any
+    /// new node, and nothing from before `clear_cache` is taken.
+    #[test]
+    fn the_walk_ahead_brings_the_same_nodes() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let data = &cosmos.bodies[cosmos.home].data;
+        let stamps = std::sync::Arc::new(Stamps::default());
+        let up = DVec3::new(0.2, 0.9, 0.3).normalize();
+        let go = up.cross(DVec3::X).normalize();
+        let (mut with, mut without) = (Terrain::new(), Terrain::new());
+        let count = |t: &Terrain| t.bounds.len();
+        let (mut met, mut met_plain) = (0, 0);
+        for i in 0..40 {
+            let cam = up * (data.radius + 400.0) + go * (i as f64 * 6.0);
+            let view = BodyView { index: 0, id: 0, data, stamps: &stamps, cam, center_rel: -cam, b2r: DMat3::IDENTITY, planes: None, max_dist: f64::INFINITY };
+            with.look_ahead(0, data, &stamps, cam);
+            // (as if the frame took as long as the walk)
+            while with.ahead.as_ref().is_some_and(|a| a.walker.is_none() && a.rx.is_empty()) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let before = (count(&with), count(&without));
+            let (mut a, mut b) = (vec![], vec![]);
+            with.select(&view, &mut a, 8192);
+            without.select(&view, &mut b, 8192);
+            assert!(bytemuck::cast_slice::<Node, u8>(&a) == bytemuck::cast_slice::<Node, u8>(&b), "frame {i}");
+            if i > 8 {
+                met += count(&with) - before.0;
+                met_plain += count(&without) - before.1;
+            }
+        }
+        assert!(met_plain > 20 && met * 5 < met_plain, "{met} new nodes met with the walk ahead, {met_plain} without");
+        for (k, v) in &without.bounds {
+            if let Some(w) = with.bounds.get(k) {
+                assert_eq!(v.bounds, w.bounds);
+            }
+        }
+        with.clear_cache();
+        with.look_ahead(0, data, &stamps, up * (data.radius + 400.0));
+        assert_eq!(count(&with), 0);
+    }
 
     #[test]
     fn face_uv_round_trip_and_edges_match() {

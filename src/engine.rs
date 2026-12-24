@@ -1540,6 +1540,9 @@ impl Engine {
             }
             edit_bodies.push((gi as u32, i));
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
+            if i == fb {
+                self.terrain.look_ahead(i as u32, &self.cosmos.bodies[i].data, &self.body_stamps[i], cam_i);
+            }
             self.terrain.select(&view, &mut nodes, 8192);
             if i == fb {
                 // shadow casters: everything near the camera, sorted so each cascade draws a prefix
@@ -1718,44 +1721,43 @@ impl Engine {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, snap, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
-            frame_pool().install(|| list.par_iter()
-                .with_min_len(256)
-                .map(|e| {
-                    if e.hidden {
-                        return Quick::Skip;
-                    }
-                    if e.mesh.starts_with("tree:") {
-                        return Quick::Slow;
-                    }
-                    let mesh = match anim.get(&e.id) {
-                        Some(i) if i.mesh == e.mesh => i.range,
-                        _ => match meshes.get(&e.mesh) {
-                            Some(m) => *m,
-                            None => return Quick::Slow,
-                        },
+            let place = |e: &Entity| {
+                if e.hidden {
+                    return Quick::Skip;
+                }
+                if e.mesh.starts_with("tree:") {
+                    return Quick::Slow;
+                }
+                let mesh = match anim.get(&e.id) {
+                    Some(i) if i.mesh == e.mesh => i.range,
+                    _ => match meshes.get(&e.mesh) {
+                        Some(m) => *m,
+                        None => return Quick::Slow,
+                    },
+                };
+                let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
+                let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
+                let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
+                let (ex, eu, ez) = sites[bi].axes_at(wp);
+                let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
+                    let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
+                    let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                    crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
+                });
+                let rel = (b2r * wp + center).as_vec3();
+                if rel.length() > 400_000.0 {
+                    // (too far to draw; its light still counts, as before)
+                    return match light {
+                        Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
+                        None => Quick::Skip,
                     };
-                    let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
-                    let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
-                    let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
-                    let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
-                        let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
-                        let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
-                        crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
-                    });
-                    let rel = (b2r * wp + center).as_vec3();
-                    if rel.length() > 400_000.0 {
-                        // (too far to draw; its light still counts, as before)
-                        return match light {
-                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
-                            None => Quick::Skip,
-                        };
-                    }
-                    let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-                    let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
-                })
-                .collect())
+                }
+                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
+                Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
+            };
+            // (waking the other threads takes longer than a few hundred entities do)
+            if list.len() < 512 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(256).map(place).collect()) }
         };
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
