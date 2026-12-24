@@ -2,6 +2,7 @@
 
 mod raytrace;
 mod skyatmo;
+mod waves;
 mod pipecache;
 mod pbr;
 mod texcodec;

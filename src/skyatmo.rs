@@ -298,7 +298,7 @@ fn mips(n: u32, v: &[[f32; 4]]) -> Vec<Vec<u8>> {
 
 // ------------------------------------------------------------------ on the GPU
 
-/// What the scene's shaders read (group 0, bindings 24 to 28).
+/// What the scene's shaders read (group 0, bindings 24 to 29).
 #[derive(Clone)]
 pub struct SkyViews {
     pub noise: wgpu::TextureView,
@@ -308,6 +308,8 @@ pub struct SkyViews {
     pub env: wgpu::TextureView,
     /// the light it sheds on a surface facing any way
     pub irr: wgpu::TextureView,
+    /// the small waves of open water (waves.rs)
+    pub waves: wgpu::TextureView,
     /// a black stand-in for the passes that write the two
     pub dummy: wgpu::TextureView,
 }
@@ -396,20 +398,21 @@ pub fn bake_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
 }
 
 /// Entries of the globals layout for `SkyViews`.
-pub fn layout_entries(vis: wgpu::ShaderStages) -> [wgpu::BindGroupLayoutEntry; 5] {
-    use wgpu::TextureViewDimension::{D2, D3};
+pub fn layout_entries(vis: wgpu::ShaderStages) -> [wgpu::BindGroupLayoutEntry; 6] {
+    use wgpu::TextureViewDimension::{D2, D2Array, D3};
     [
         tex_entry(24, vis, D3),
         tex_entry(25, vis, D3),
         wgpu::BindGroupLayoutEntry { binding: 26, visibility: vis, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
         tex_entry(27, vis, D2),
         tex_entry(28, vis, D2),
+        tex_entry(29, vis, D2Array),
     ]
 }
 
 impl SkyViews {
     /// `baking`: for the passes that make the two maps (they read a black stand-in there).
-    pub fn entries(&self, baking: bool) -> [wgpu::BindGroupEntry<'_>; 5] {
+    pub fn entries(&self, baking: bool) -> [wgpu::BindGroupEntry<'_>; 6] {
         let t = |binding: u32, v| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) };
         [
             t(24, &self.noise),
@@ -417,6 +420,7 @@ impl SkyViews {
             wgpu::BindGroupEntry { binding: 26, resource: wgpu::BindingResource::Sampler(&self.sampler) },
             t(27, if baking { &self.dummy } else { &self.env }),
             t(28, if baking { &self.dummy } else { &self.irr }),
+            t(29, &self.waves),
         ]
     }
 }
@@ -440,6 +444,7 @@ impl SkyAtmo {
             }),
             env: target(device, "sky with clouds", ENV_W, ENV_H),
             irr: target(device, "sky light", IRR_W, IRR_H),
+            waves: crate::waves::texture(device, queue),
             dummy: target(device, "sky dummy", 1, 1),
         };
         let c = wgpu::ShaderStages::COMPUTE;

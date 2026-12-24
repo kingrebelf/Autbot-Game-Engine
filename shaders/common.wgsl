@@ -103,6 +103,7 @@ const SCARE_N: u32 = 64u;
 @group(0) @binding(26) var noise_sampler: sampler;
 @group(0) @binding(27) var sky_env: texture_2d<f32>;  // the sky with its clouds (the look-up's layout)
 @group(0) @binding(28) var sky_irr: texture_2d<f32>;  // the light it sheds on a surface facing any way, as mean radiance
+@group(0) @binding(29) var water_waves: texture_2d_array<f32>; // the small waves of open water (waves.rs)
 
 const PI: f32 = 3.14159265;
 
