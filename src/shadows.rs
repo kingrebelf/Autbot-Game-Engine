@@ -55,7 +55,7 @@ pub struct CasterCull {
     /// The camera's frustum planes, camera-relative (the far plane is not used).
     pub planes: [Vec4; 5],
     pub sun: Vec3,
-    /// Per cascade: height of the lowest ground in it (camera-relative), the longest sweep, sine of the turn, metres of movement.
+    /// Per cascade: height of the lowest ground in it (camera-relative), how far off its shadows are looked up, sine of the turn, metres of movement.
     pub reach: [[f32; 4]; 4],
     /// Per cascade: radius inside which the smaller cascades are read (0 = none), and the lowest ground in there.
     pub inner: [[f32; 2]; 4],
@@ -71,7 +71,7 @@ impl CasterCull {
         for c in 0..4 {
             let kept = interval[c].max(1) > 1;
             let moved = if kept { splits[c + 1] * PAD } else { 0.0 };
-            out.reach[c] = [lowest(splits[c + 1] * 1.1), splits[c + 1] * 2.2, if kept { TURN.to_radians().sin() } else { 0.0 }, moved];
+            out.reach[c] = [lowest(splits[c + 1] * 1.1), splits[c + 1] * 1.07 + moved, if kept { TURN.to_radians().sin() } else { 0.0 }, moved];
             if c > 0 {
                 // (the shaders dither the change of cascade over 6 % of the distance; 2 m for the search for blockers)
                 let r = splits[c] * 0.94 - moved - 2.0;
@@ -86,13 +86,19 @@ impl CasterCull {
         if !self.on {
             return true;
         }
-        let [low, max, sin_turn, moved] = self.reach[c];
-        let sweep = |low: f32| ((at.y + r - low) / self.sun.y).clamp(0.0, max);
-        let b = at - self.sun * sweep(low);
-        let (la, lb) = (at.length() * sin_turn, b.length() * sin_turn);
+        let [low, far, sin_turn, moved] = self.reach[c];
+        let sweep = |low: f32| ((at.y + r - low) / self.sun.y).max(0.0);
+        // the part of the sweep that is near enough for the cascade to be read there
+        let along = at.dot(self.sun);
+        let (t0, t1) = ((along - far - r).max(0.0), sweep(low).min(along + far + r));
+        if t1 < t0 {
+            return false;
+        }
+        let (a, b) = (at - self.sun * t0, at - self.sun * t1);
+        let (la, lb) = (a.length() * sin_turn, b.length() * sin_turn);
         for p in &self.planes {
             let n = p.truncate();
-            if (n.dot(at) + la).max(n.dot(b) + lb) + p.w < -(r + moved) {
+            if (n.dot(a) + la).max(n.dot(b) + lb) + p.w < -(r + moved) {
                 return false;
             }
         }
@@ -248,7 +254,10 @@ mod tests {
         let splits = [0.1, 25.0, 80.0, 220.0, 700.0];
         let sun = Vec3::new(0.3, 0.8, 0.2).normalize();
         let turned = |deg: f32| Look { dir: glam::Quat::from_rotation_y(deg.to_radians()) * Vec3::NEG_Z, ..LOOK };
-        s.plan(Vec3::ZERO, LOOK, sun, &splits, 2048, [1, 1000, 1000, 1000], false);
+        // (past the frames on which each cascade's turn comes round)
+        for _ in 0..5 {
+            s.plan(Vec3::ZERO, LOOK, sun, &splits, 2048, [1, 1000, 1000, 1000], false);
+        }
         assert_eq!(s.plan(Vec3::ZERO, turned(TURN * 0.9), sun, &splits, 2048, [1, 1000, 1000, 1000], false).render, [true, false, false, false]);
         assert_eq!(s.plan(Vec3::ZERO, turned(TURN * 1.1), sun, &splits, 2048, [1, 1000, 1000, 1000], false).render, [true; 4]);
         // and the zoom (field of view)
