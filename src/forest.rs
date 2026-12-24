@@ -1022,7 +1022,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 // Room to grow: crowns meet but do not stand in each other. The larger neighbour wins; the loser dies
                 // or, if its kind bears shade, waits as a small tree under the canopy. This is what thins a stand
                 // out as it ages. (in dry country the roots compete, far beyond the crowns)
-                let reach = CROWN_ROOM * (1.0 + 0.9 * arid) / tree_density.max(1.0).sqrt();
+                // (and in the wet tropics the crowns stand above each other in storeys)
+                let storeys = temp.map(|t| procgen::smoothstep(0.62, 0.74, t)).unwrap_or(0.0) * procgen::smoothstep(0.45, 0.7, moist) * (1.0 - arid);
+                let reach = CROWN_ROOM * (1.0 - 0.32 * storeys) * (1.0 + 0.9 * arid) / tree_density.max(1.0).sqrt();
                 let rv = rivals.get_or_insert_with(|| Rivals::new(face, (u_lo, v_lo), s, cells, (gx0, gy0), seed, radius, keep));
                 let room = rv.room(i, j, sprout, &|c: &Rival| crown_radius(species_of(c.r2)) * size_of(c.ind) * reach);
                 if let Some(d) = room {
