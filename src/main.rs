@@ -769,6 +769,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     let mut times = vec![];
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     let mut ground_baked = 0u64;
+    let mut notes: Vec<String> = vec![];
     for i in 0..o.frames {
         let t = i as f32 / 60.0;
         let x = start.x as f32 + t * speed;
@@ -788,6 +789,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
             pitch = -28.0;
         }
         e.place_camera(x, z, height, yaw, pitch);
+        e.renderer.perf.tag = i as u32;
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
@@ -807,6 +809,8 @@ fn run_bench(o: Opts) -> Result<(), String> {
         pending_sum += p;
         uploads += e.renderer.stats.tiles_uploaded as u64;
         ground_baked += e.renderer.stats.ground_baked as u64;
+        let st = &e.renderer.stats;
+        notes.push(format!("{} plant tiles, {} ground nodes made, {} entities live, nodes by pipeline {:?}", st.tiles_uploaded, st.ground_baked, e.scripts.ctx.borrow().entities.len(), st.terrain_pipelines));
     }
     // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
     // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
@@ -815,6 +819,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
         println!("saved {}", o.out);
     }
     check_device()?;
+    let mut slowest: Vec<usize> = (0..times.len()).collect();
+    slowest.sort_by(|&a, &b| times[b].total_cmp(&times[a]));
+    let slowest: Vec<(usize, f32)> = slowest.into_iter().take(8).map(|i| (i, times[i])).collect();
     times.sort_by(|a, b| a.total_cmp(b));
     let avg = times.iter().sum::<f32>() / times.len() as f32;
     let p99 = times[((times.len() as f32 * 0.99) as usize).clamp(1, times.len()) - 1];
@@ -879,6 +886,15 @@ fn run_bench(o: Opts) -> Result<(), String> {
     for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
         let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
         println!("  {name} ms: {}", cells.join(" | "));
+    }
+    // AUTBOT_BENCH_CSV=<file>: every timer of every frame, to look for patterns
+    if let Ok(path) = std::env::var("AUTBOT_BENCH_CSV") {
+        std::fs::write(&path, e.renderer.perf.csv(o.frames as u32)).map_err(|e| format!("cannot write {path}: {e}"))?;
+    }
+    // where the stutter comes from: what the slowest frames spent more on than a usual one
+    for (i, ms) in slowest {
+        let parts: Vec<String> = e.renderer.perf.slow_parts(i as u32).iter().filter(|p| p.1 - p.2 > 1.0).take(6).map(|(k, a, m)| format!("{k} {a:.1} (usually {m:.1})")).collect();
+        println!("  slow frame {i}: {ms:.1} ms: {} ({})", parts.join(" | "), notes[i]);
     }
     Ok(())
 }

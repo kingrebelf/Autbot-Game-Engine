@@ -1497,6 +1497,9 @@ impl Engine {
             }
             edit_bodies.push((gi as u32, i));
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
+            if i == fb {
+                self.terrain.look_ahead(i as u32, &self.cosmos.bodies[i].data, &self.body_stamps[i], cam_i);
+            }
             self.terrain.select(&view, &mut nodes, 8192);
             if i == fb {
                 // shadow casters: everything near the camera, sorted so each cascade draws a prefix
@@ -1585,28 +1588,33 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
         let part = crate::perf::Stopwatch::new();
-        // vegetation tiles: one camera-relative transform per slot
-        let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
-        for (slot, geo) in self.forest.tiles() {
-            if let Some(x) = tile_xf.get_mut(slot as usize) {
-                *x = TileXf::new(a * geo.frame, a * (geo.origin - eye));
-            }
-        }
         // what each tile's plants read of the climate: worked out once per tile, sent when any changed
         // (and now and then regardless: the renderer's buffer is rebuilt empty when the slot count changes)
-        let mut aux_dirty = self.tile_aux.len() != tile_xf.len() || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
+        let slots = self.forest.total_slots as usize;
+        let mut aux_dirty = self.tile_aux.len() != slots || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
         if aux_dirty {
-            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); tile_xf.len()];
+            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); slots];
         }
         self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
+        // (it comes with the tile, from the job that made it)
+        for (slot, origin, climate) in self.forest.climates.drain(..) {
+            if let Some(x) = self.tile_aux.get_mut(slot as usize) {
+                *x = (origin, climate);
+                aux_dirty = true;
+            }
+        }
+        // vegetation tiles: one camera-relative transform per slot
+        let mut tile_xf = vec![TileXf::zeroed(); slots];
         {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             for (slot, geo) in self.forest.tiles() {
-                if let Some(x) = self.tile_aux.get_mut(slot as usize)
-                    && x.0 != geo.origin {
+                if let (Some(xf), Some(x)) = (tile_xf.get_mut(slot as usize), self.tile_aux.get_mut(slot as usize)) {
+                    *xf = TileXf::new(a * geo.frame, a * (geo.origin - eye));
+                    if x.0 != geo.origin {
                         *x = (geo.origin, tile_climate(body, stamps, geo));
                         aux_dirty = true;
                     }
+                }
             }
         }
         // agent-placed trees live in the site frame of the frame body
@@ -1670,45 +1678,46 @@ impl Engine {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, snap, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
-            frame_pool().install(|| list.par_iter()
-                .with_min_len(256)
-                .map(|e| {
-                    if e.hidden {
-                        return Quick::Skip;
-                    }
-                    if e.mesh.starts_with("tree:") {
-                        return Quick::Slow;
-                    }
-                    let mesh = match anim.get(&e.id) {
-                        Some(i) if i.mesh == e.mesh => i.range,
-                        _ => match meshes.get(&e.mesh) {
-                            Some(m) => *m,
-                            None => return Quick::Slow,
-                        },
+            let place = |e: &Entity| {
+                if e.hidden {
+                    return Quick::Skip;
+                }
+                if e.mesh.starts_with("tree:") {
+                    return Quick::Slow;
+                }
+                let mesh = match anim.get(&e.id) {
+                    Some(i) if i.mesh == e.mesh => i.range,
+                    _ => match meshes.get(&e.mesh) {
+                        Some(m) => *m,
+                        None => return Quick::Slow,
+                    },
+                };
+                let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
+                let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
+                let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
+                let (ex, eu, ez) = sites[bi].axes_at(wp);
+                let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
+                    let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
+                    let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                    crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
+                });
+                let rel = (b2r * wp + center).as_vec3();
+                if rel.length() > 400_000.0 {
+                    // (too far to draw; its light still counts, as before)
+                    return match light {
+                        Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
+                        None => Quick::Skip,
                     };
-                    let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
-                    let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
-                    let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
-                    let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
-                        let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
-                        let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
-                        crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
-                    });
-                    let rel = (b2r * wp + center).as_vec3();
-                    if rel.length() > 400_000.0 {
-                        // (too far to draw; its light still counts, as before)
-                        return match light {
-                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
-                            None => Quick::Skip,
-                        };
-                    }
-                    let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-                    let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
-                })
-                .collect())
+                }
+                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
+                Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
+            };
+            // (waking the other threads takes longer than a few hundred entities do)
+            if list.len() < 512 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(256).map(place).collect()) }
         };
+        self.renderer.perf.cpu("bf ent place", part.ms());
+        let slow = crate::perf::Stopwatch::new();
         for (e, q) in list.iter().zip(quick) {
             match q {
                 Quick::Skip => {}
@@ -1781,9 +1790,12 @@ impl Engine {
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
         }
+        self.renderer.perf.cpu("bf ent list", slow.ms());
         if !regen.is_empty() {
             // drawn from the next frame on
+            let t = crate::perf::Stopwatch::new();
             self.renderer.add_entity_meshes(&regen);
+            self.renderer.perf.cpu("bf ent new meshes", t.ms());
         }
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
@@ -4683,7 +4695,7 @@ const STONE_TONE: f32 = 0.6;
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
-fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
+pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
     const STEP: f64 = 60.0;
     let at = |x: f64, z: f64| {
         let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();

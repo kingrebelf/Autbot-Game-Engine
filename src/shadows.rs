@@ -161,8 +161,8 @@ impl ShadowScheduler {
             // a cascade that may be reused needs slack for camera motion
             let radius = splits[c + 1] * if n > 1 { 1.0 + PAD } else { 1.0 };
             let k = &self.cache[c];
-            // phase by cascade index so throttled cascades land on different frames
-            let due = n == 1 || self.frame % n == c as u64 % n || self.frame - k.frame >= n;
+            // the second and third cascade take turns, and the far one goes with the third, which costs less than the second
+            let due = n == 1 || self.frame % n == [0, 1, 0, 2][c] % n || self.frame - k.frame >= n;
             let stale = !k.valid
                 || k.res != res
                 || (k.radius - radius).abs() > 1e-3
@@ -226,9 +226,12 @@ mod tests {
         let first = s.plan(Vec3::ZERO, LOOK, sun, &splits, 2048, [1, 2, 2, 4], false);
         assert_eq!(first.render, [true; 4]);
         let mut renders = [0; 4];
+        let mut with_second = 0;
         for i in 1..=40 {
             let eye = Vec3::new(i as f32 * 0.4, 0.0, 0.0); // 24 m/s at 60 fps
             let p = s.plan(eye, LOOK, sun, &splits, 2048, [1, 2, 2, 4], false);
+            // (after the first round, in which every cascade finds its turn)
+            with_second += (i > 4 && p.render[1] && p.render[3]) as u32;
             for c in 0..4 {
                 renders[c] += p.render[c] as u32;
                 // a world point must land on the same shadow texel whether the cascade was reused or not
@@ -242,6 +245,7 @@ mod tests {
             }
         }
         assert_eq!(renders[0], 40);
+        assert_eq!(with_second, 0, "the far cascade is not drawn in the second one's frames");
         assert!(renders[1] <= 21 && renders[2] <= 21 && renders[3] <= 11, "{renders:?}");
         // a jump further than the slack forces a re-render of everything
         let p = s.plan(Vec3::new(5000.0, 0.0, 0.0), LOOK, sun, &splits, 2048, [1, 2, 2, 4], false);

@@ -11,6 +11,15 @@ thread_local! {
     static GUARDED: Cell<u32> = const { Cell::new(0) };
 }
 
+/// One test at a time may have a GPU device open: hold what this returns while the device lives. (A dozen devices of
+/// one process made and dropped side by side by the test threads ended the test program inside NVIDIA's driver, or
+/// left a test spinning in it. The engine itself only ever has one.)
+#[cfg(test)]
+pub fn gpu_test() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// True while a panic on this thread would be caught by `guard`.
 pub fn guarded() -> bool {
     GUARDED.with(|g| g.get() > 0)

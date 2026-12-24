@@ -23,6 +23,8 @@ struct Readback {
     labels: Vec<&'static str>,
     busy: bool,
     mapping: bool,
+    /// `Perf::tag` of the frame it belongs to
+    tag: u32,
 }
 
 struct Gpu {
@@ -40,8 +42,8 @@ struct Stat {
     max: f32,
     n: u32,
     seen: u32,
-    /// every sample since the last reset, when the table keeps them (`Perf::keep_samples`)
-    samples: Vec<f32>,
+    /// every sample since the last reset with its frame's tag, when the table keeps them (`Perf::keep_samples`)
+    samples: Vec<(u32, f32)>,
 }
 
 #[derive(Default)]
@@ -53,7 +55,7 @@ struct Table {
 }
 
 impl Table {
-    fn add(&mut self, label: &'static str, ms: f32) {
+    fn add(&mut self, label: &'static str, ms: f32, tag: u32) {
         let frame = self.frame;
         let s = match self.stats.iter_mut().find(|s| s.label == label) {
             Some(s) => s,
@@ -68,7 +70,7 @@ impl Table {
         s.n += 1;
         s.seen = frame;
         if self.keep {
-            s.samples.push(ms);
+            s.samples.push((tag, ms));
         }
     }
     fn smoothed(&self) -> Vec<(&'static str, f32)> {
@@ -93,6 +95,8 @@ pub struct Perf {
     cpu_t: Table,
     /// Set false to skip all GPU queries (they cost a little themselves).
     pub enabled: bool,
+    /// The caller's number for the frame being made: samples are kept under it (`slow_parts`).
+    pub tag: u32,
 }
 
 impl Perf {
@@ -108,6 +112,7 @@ impl Perf {
                     labels: vec![],
                     busy: false,
                     mapping: false,
+                    tag: 0,
                 })
                 .collect();
             Some(Gpu { set, resolve, ring, period_ns: queue.get_timestamp_period() })
@@ -115,7 +120,7 @@ impl Perf {
             log::warn!("GPU timestamp queries unavailable; per-pass GPU timings disabled");
             None
         };
-        Perf { gpu, labels: vec![], gpu_t: Table::default(), cpu_t: Table::default(), enabled: true }
+        Perf { gpu, labels: vec![], gpu_t: Table::default(), cpu_t: Table::default(), enabled: true, tag: 0 }
     }
 
     pub fn gpu_available(&self) -> bool {
@@ -164,6 +169,7 @@ impl Perf {
         enc.copy_buffer_to_buffer(&g.resolve, 0, &rb.buf, 0, bytes);
         rb.labels = labels;
         rb.busy = true;
+        rb.tag = self.tag;
     }
 
     /// Call after `submit`: maps what `gpu_end` queued and collects finished frames.
@@ -183,11 +189,11 @@ impl Perf {
                     for (i, label) in rb.labels.iter().enumerate().take(rb.labels.len() - 1) {
                         let ms = t[i + 1].saturating_sub(t[i]) as f32 * g.period_ns * 1e-6;
                         if !label.is_empty() && ms < 5000.0 {
-                            self.gpu_t.add(label, ms);
+                            self.gpu_t.add(label, ms, rb.tag);
                             total += ms;
                         }
                     }
-                    self.gpu_t.add("gpu total", total);
+                    self.gpu_t.add("gpu total", total, rb.tag);
                     self.gpu_t.frames_reported += 1;
                 }
                 rb.buf.unmap();
@@ -211,7 +217,7 @@ impl Perf {
         if label == "render encode" {
             self.cpu_t.frames_reported += 1;
         }
-        self.cpu_t.add(label, ms);
+        self.cpu_t.add(label, ms, self.tag);
     }
 
     /// Smoothed per-stage GPU times (ms), in frame order.
@@ -227,15 +233,54 @@ impl Perf {
         self.cpu_t.reset();
     }
 
-    /// Keep every CPU sample from now on (bench), for `cpu_percentile`.
+    /// Keep every sample from now on (bench), for `cpu_percentile` and `slow_parts`.
     pub fn keep_samples(&mut self) {
         self.cpu_t.keep = true;
+        self.gpu_t.keep = true;
+    }
+
+    /// Every sample kept, one row a frame and one column a timer, as CSV (needs `keep_samples`).
+    pub fn csv(&self, frames: u32) -> String {
+        let mut cols: Vec<(String, Vec<f32>)> = vec![];
+        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &self.cpu_t)] {
+            for s in &t.stats {
+                let mut v = vec![0.0; frames as usize];
+                for &(tag, ms) in &s.samples {
+                    if let Some(x) = v.get_mut(tag as usize) {
+                        *x += ms;
+                    }
+                }
+                cols.push((format!("{side} {}", s.label.replace(',', "")), v));
+            }
+        }
+        let mut out = format!("frame,{}\n", cols.iter().map(|c| c.0.as_str()).collect::<Vec<_>>().join(","));
+        for f in 0..frames as usize {
+            out += &format!("{f},{}\n", cols.iter().map(|c| format!("{:.3}", c.1[f])).collect::<Vec<_>>().join(","));
+        }
+        out
+    }
+
+    /// What frame `tag` spent more on than a usual one: (label, its ms, the median ms), the largest difference first.
+    /// Several timers of one part in a frame count together. (needs `keep_samples`)
+    pub fn slow_parts(&self, tag: u32) -> Vec<(String, f32, f32)> {
+        let mut out = vec![];
+        for (side, t) in [("gpu", &self.gpu_t), ("cpu", &self.cpu_t)] {
+            for s in t.stats.iter().filter(|s| !s.samples.is_empty()) {
+                let ms: f32 = s.samples.iter().filter(|x| x.0 == tag).map(|x| x.1).sum();
+                let mut all: Vec<f32> = s.samples.iter().map(|x| x.1).collect();
+                let mid = all.len() / 2;
+                let median = *all.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
+                out.push((format!("{side} {}", s.label), ms, median));
+            }
+        }
+        out.sort_by(|a, b| (b.1 - b.2).total_cmp(&(a.1 - a.2)));
+        out
     }
 
     /// The `p`th percentile (0-100) of a CPU timer's samples since the last reset (needs `keep_samples`).
     pub fn cpu_percentile(&self, label: &str, p: f32) -> Option<f32> {
         let s = self.cpu_t.stats.iter().find(|s| s.label == label && !s.samples.is_empty())?;
-        let mut v = s.samples.clone();
+        let mut v: Vec<f32> = s.samples.iter().map(|x| x.1).collect();
         v.sort_by(|a, b| a.total_cmp(b));
         Some(v[(((v.len() - 1) as f32) * p / 100.0).round() as usize])
     }
