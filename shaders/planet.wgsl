@@ -2252,16 +2252,21 @@ fn terrain_height_hq(b: u32, p: WPos, up: vec3f) -> HeightQ {
 
 // 1 where vegetation may grow, 0 inside flatten/clear edits.
 fn vegetation_mask(b: u32, p: WPos) -> f32 {
-    var m = 1.0;
-    var it = edit_iter(b, p);
-    loop {
-        let k = edit_next(&it);
-        if (k == STAMP_NONE) { break; }
-        let st = edit_at(k);
+    // (the least answer of any edit counts, whatever their order: see drained)
+    let it = edit_iter(b, p);
+    var m = vegetation_run(b, p, it.r3, 1.0);
+    m = vegetation_run(b, p, it.r2, m);
+    m = vegetation_run(b, p, it.r1, m);
+    return vegetation_run(b, p, it.r0, m);
+}
+fn vegetation_run(b: u32, p: WPos, run: vec2u, m0: f32) -> f32 {
+    var m = m0;
+    for (var n = run.x; n < run.y; n++) {
+        if (m <= 0.0) { break; }
+        let st = edit_at(stamp_word(n));
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.5 && st.p.y < 4.5) || st.p.y > 5.5) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
-        let bed_sample = edit_sample(st, p);
-        let d = bed_sample.x;
+        let d = edit_sample(st, p).x;
         m = min(m, smoothstep(st.cf.w + extra * 0.6, st.cf.w + extra + 2.0, d));
     }
     return m;
@@ -2270,18 +2275,27 @@ fn vegetation_mask(b: u32, p: WPos) -> f32 {
 // How far the ground at p was cleared, levelled or paved by a terrain edit, 0..1 (towns, their fields, roads, glades):
 // x for its water, which is drained to the edge of the edit; y for its plants, which come back over the outer part of
 // a wide clearing in a ragged fringe, so that a town does not lie on a green disc.
+// (The largest answer of any edit counts, whatever their order: the runs are read one after the other, the widest edits
+// first, as those most often settle it. Merging the runs read four of their heads for every edit, and a pixel of a city
+// has dozens.)
 fn drained(b: u32, p: WPos) -> vec2f {
-    var w = vec2f(0.0);
-    var it = edit_iter(b, p);
-    loop {
-        let k = edit_next(&it);
-        if (k == STAMP_NONE || w.y > 0.99) { break; }
-        let st = edit_at(k);
+    let it = edit_iter(b, p);
+    var w = drained_run(b, p, it.r3, vec2f(0.0));
+    w = drained_run(b, p, it.r2, w);
+    w = drained_run(b, p, it.r1, w);
+    return drained_run(b, p, it.r0, w);
+}
+fn drained_run(b: u32, p: WPos, run: vec2u, w0: vec2f) -> vec2f {
+    var w = w0;
+    for (var n = run.x; n < run.y; n++) {
+        if (w.y > 0.99) { break; }
+        let st = edit_at(stamp_word(n));
         // (land only raised, lowered or smoothed keeps its water: kinds 1 and 4)
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.6 && st.p.y < 4.5)) { continue; }
         let d = edit_sample(st, p).x;
         let r = st.cf.w;
         let in_x = 1.0 - smoothstep(r, r + max(st.p.z, 1.0), d);
+        if (in_x <= w.y) { continue; }
         var in_y = in_x;
         if (st.p.y > 1.5 && st.p.y < 2.5 && r > 40.0 && d > 0.55 * r) {
             in_y *= 1.0 - smoothstep(0.68, 0.92, d / r + 0.55 * fbm3(p, 1, 7u, 4u, 0x71u));

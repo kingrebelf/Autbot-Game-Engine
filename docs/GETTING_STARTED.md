@@ -126,6 +126,7 @@ write `autbot.exe`.
 | `--cam x,z,height,yaw,pitch` | spawn point | `shot`: camera position in metres east and south of the spawn site, height above the ground, and direction in degrees. |
 | `--hud` | off | `shot`: draw the HUD into the image. |
 | `--frames N`, `--path cruise\|fastfly\|walk\|dig`, `--speed M/S` | | `bench` only. |
+| `--views "x,z,height,yaw,pitch;..."` | | `bench`: measure each place in turn instead of flying the path. See [PERFORMANCE.md](PERFORMANCE.md#the-benchmark). |
 
 An unknown option is an error: the engine prints `unknown option '--bogus'` and does not start.
 

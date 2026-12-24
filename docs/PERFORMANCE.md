@@ -70,6 +70,7 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 | --- | --- |
 | `--frames N` | frames to time |
 | `--path cruise`, `fastfly`, `walk` or `dig` | a steady low flight, a fast one that stresses streaming, or eye height at walking pace (sees near detail), or that walk with a small hole dug ahead every second and a half. `walk` with `--cam x,z,height,yaw,pitch` holds that height, yaw and pitch while walking east, for frames in motion that look at one thing |
+| `--views "x,z,height,yaw,pitch;..."` | measure several places in one run instead of flying the path: at each one the camera goes straight on at 1.5 m/s (or `--speed`), and with `--out` each saves its own picture (`FILE_0.png` ...). `@key=value` after a view changes a setting for that view only, so `"300,2350,1.7,180,0;300,2350,1.7,180,0@glass_refraction=false"` compares a setting in one place |
 | `--dump N` | with `--out`, save the last N frames as rendered in motion (`FILE_000.png` ...) |
 | `--speed N` | flight speed in m/s |
 | `--at LAT,LON` | start the path at this latitude and longitude instead of at the scene's spawn (a fixed view, so builds compare like for like even when a scene's spawn moves) |
@@ -127,6 +128,13 @@ first second after start is not representative.
 | No loop counters | wgpu adds a counter to every loop of a shader, to end loops that never would. The engine's own loops all end, so on Vulkan and Metal the counters are left out and the driver can unroll short loops. `AUTBOT_SHADER_CHECKS=1` puts them back, to find a shader that hangs. | |
 | Half-size clouds | The clouds are marched at half the picture's width and height, only where last frame's depth shows open sky, and blended up through a small filter that also takes the speckle off their edges. On a Tesla V100 at 2560 x 1440 the sky went from 4.3 ms to 1.7 ms in the `cruise` benchmark. | |
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
+| Still entities keep their place | Where an entity stands on the curved planet, and its turn and size, are worked out when it changes and kept from frame to frame; most of a city never moves. | |
+| Entities on the frame's threads | Placing, choosing, sorting and culling entities, the check of the collision index against them and the search for animated ones run on the frame's threads. | |
+| Commands in pieces | The frame is recorded in four pieces (up to the shadows, the main pass, glass, post). wgpu checks and translates what was recorded when a piece is finished, and the pieces are finished side by side. | |
+| Lamp shadow maps | On GPUs without ray tracing, only the entities a chosen lamp reaches are looked at to see whether its shadow map is still good. | `local_shadow_maps` |
+| Ray tracing: what moved | The list of what can be hit is compared with the one last built, place by place, and only the places that differ are written; each mesh is looked at once however many entities use it. | `raytracing` |
+| Memory from its own pool | The engine uses the mimalloc allocator: a frame asks for megabytes and gives them back, and the system allocators passed those to and from the kernel every time. | |
+| Built ground | A ground pixel in a town asks dozens of terrain edits whether it lies on a pad or a road; as only the strongest answer counts they are read without putting them in order first. Grass is not worked out where an edit cleared the ground. | |
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
 | Plant tiles: new ones only | When the camera has moved, only tiles at the edge of what the last look covered are checked; the climate a tile's plants are coloured by comes with it from the worker thread that made it. | |

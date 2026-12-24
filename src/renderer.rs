@@ -304,6 +304,24 @@ pub const MAX_LIGHTS: usize = 4096;
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
 
+/// Command encoders to command buffers, in the same order. wgpu checks and translates everything recorded only here,
+/// milliseconds of work in a town, so the pieces of the frame do it at the same time on the frame's threads.
+fn finish_parts(parts: Vec<wgpu::CommandEncoder>, perf: &mut crate::perf::Perf) -> Vec<wgpu::CommandBuffer> {
+    use rayon::prelude::*;
+    let done: Vec<(wgpu::CommandBuffer, f32)> = crate::engine::frame_pool().install(|| {
+        parts.into_par_iter().with_max_len(1).map(|e| {
+            let t = crate::perf::Stopwatch::new();
+            (e.finish(), t.ms())
+        }).collect()
+    });
+    let mut out = vec![];
+    for (i, (cb, ms)) in done.into_iter().enumerate() {
+        perf.cpu(["finish begin", "finish main", "finish glass", "finish post"][i.min(3)], ms);
+        out.push(cb);
+    }
+    out
+}
+
 #[derive(Clone, Copy)]
 pub struct EntityDraw {
     pub mesh: MeshRange,
@@ -405,6 +423,22 @@ impl EntRuns {
             i = j;
         }
         r
+    }
+
+    /// Put the draws of a run in order of their nearest instance (its bounding sphere), so that what stands in front is
+    /// there before what it hides: down a street most walls are behind others, and shading them was wasted.
+    fn near_first(&mut self, run: EntRun, ents: &[EntityDraw], bounds: &[crate::ent_draw::EntBound]) {
+        let draws = &mut self.args[run.first as usize..(run.first + run.draws) as usize];
+        draws.sort_by_cached_key(|a| {
+            let near = (a[4]..a[4] + a[1])
+                .map(|i| {
+                    let m = &ents[i as usize].gpu.model[3];
+                    Vec3::new(m[0], m[1], m[2]).length() - bounds[i as usize].radius
+                })
+                .fold(f32::INFINITY, f32::min);
+            // (centimetres; what the camera is inside of comes first, in the order of the meshes)
+            (near.clamp(0.0, 1.0e7) * 100.0) as u32
+        });
     }
 }
 
@@ -728,7 +762,7 @@ pub struct Renderer {
     ent_glass: HashMap<(u32, i32), bool>,
     /// how many textured materials there were when `ent_glass` was worked out
     ent_glass_mats: usize,
-    pub ent_meshes: HashMap<String, MeshRange>,
+    pub ent_meshes: rustc_hash::FxHashMap<String, MeshRange>,
     /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame into the entity
     /// mesh arena's vertex buffer (which has STORAGE usage for it)
     pub skin: crate::skin::Skinner,
@@ -1718,7 +1752,7 @@ impl Renderer {
         let bg_particles = one(&particle_buf, &bgl_storage_r);
         // (room for the primitives and a town's building kit before the first growth: 8 MiB of vertices, 4 of indices)
         let mut ent_arena = crate::ent_draw::MeshArena::new(&device, 1 << 18, 1 << 20, rt_usage | wgpu::BufferUsages::STORAGE);
-        let mut ent_meshes = HashMap::new();
+        let mut ent_meshes = rustc_hash::FxHashMap::default();
         for (name, m) in crate::scene::primitive_meshes() {
             if let Some(r) = ent_arena.add(&device, &queue, &m) {
                 ent_meshes.insert(name.to_string(), r);
@@ -2902,8 +2936,15 @@ impl Renderer {
         if self.ent_arena.grows != grows {
             self.arena_moved();
         }
+        // (what is written waits in upload memory for the next submission: a city's worth goes in portions)
+        let mut waiting = 0;
         for (name, mesh) in new {
             self.put_entity_mesh(name, mesh);
+            waiting += std::mem::size_of_val(&mesh.vertices[..]) + std::mem::size_of_val(&mesh.indices[..]);
+            if waiting > 64 << 20 {
+                self.flush_gpu();
+                waiting = 0;
+            }
         }
         self.note_mesh_add(t.ms());
     }
@@ -3635,6 +3676,7 @@ impl Renderer {
         if n_snodes > 0 {
             q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(snodes_up));
         }
+        let mut part = crate::perf::Stopwatch::new(); // (the parts of "render encode" that grow with the entities)
         // the instance buffer grows (doubling) when the selection hands over more than it holds
         if let Some(cap) = crate::ent_draw::instance_capacity(self.ent_cap, f.entities.len(), self.ent_ceiling) {
             self.ent_buf = buf(&self.device, "ents", (cap * std::mem::size_of::<EntGpu>()) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
@@ -3648,6 +3690,8 @@ impl Renderer {
         }
         // the solid entities come first, then the dissolving ones (drawn with the pipeline that can leave pixels out)
         let n_solid = f.entities[..n_ents].partition_point(|e| e.gpu.model[0][3] <= 0.0);
+        self.perf.cpu("re ent upload", part.ms());
+        part = crate::perf::Stopwatch::new();
         // Which entities each view can see: the sphere round each (from the selection) against the view's planes;
         // into a shadow cascade only the casters the selection chose for it. A town is thousands of meshes, each a
         // draw call in the main view and three cascades; most are behind the camera or outside a cascade.
@@ -3663,7 +3707,7 @@ impl Renderer {
                     (v == 0 || b.shadow & bit != 0) && (!b.radius.is_finite() || (planes.iter().all(|p| p.truncate().dot(c) + p.w >= -b.radius) && (v == 0 || f.cull.casters.matters(v - 1, c, b.radius))))
                 }).collect();
             };
-            if n_ents > 16384 {
+            if n_ents > 4096 {
                 use rayon::prelude::*;
                 crate::engine::frame_pool().install(|| views.into_par_iter().for_each(test));
             } else {
@@ -3675,6 +3719,8 @@ impl Renderer {
                 Self::note_textured_views(&mut self.ent_pbr, &self.ent_arena, h, f, n_ents, &ents_seen[0]);
             }
         }
+        self.perf.cpu("re ent cull", part.ms());
+        part = crate::perf::Stopwatch::new();
         // See-through glass in view (Settings::glass_refraction): drawn in the glass pass over a copy of the opaque
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
         let mut glass_seen: Vec<bool> = vec![];
@@ -3706,6 +3752,7 @@ impl Renderer {
         }
         // what the main view sees of animated entities, for their level of detail next frame
         self.skin.observe(f.entities[..n_ents].iter().map(|e| (e.mesh.base_vertex, &e.gpu.model)), &f.cull_planes[0]);
+        self.perf.cpu("re ent glass", part.ms());
         let mut ent_stats = EntityStats { select: f.entity_stats, instance_capacity: self.ent_cap as u32, instance_ceiling: self.ent_ceiling as u32, arena_grows: self.ent_arena.grows, ..Default::default() };
         let (used, cap) = self.ent_arena.bytes();
         ent_stats.arena_bytes = [used, cap];
@@ -3763,6 +3810,7 @@ impl Renderer {
                 ml.idle();
             }
         }
+        part = crate::perf::Stopwatch::new();
         let mut ls_faces: Vec<(crate::local_shadows::Face, Vec<bool>)> = vec![];
         {
             // local lights: counts, the view-projection the clusters are cut with, then the lights (always written, so
@@ -3788,13 +3836,17 @@ impl Renderer {
                     .map(|i| {
                         let e = &f.entities[i];
                         let m = &e.gpu.model;
-                        let mut h = std::collections::hash_map::DefaultHasher::new();
-                        let rot: Vec<i32> = (0..3).flat_map(|c| (0..3).map(move |r| (m[c][r] * 1000.0).round() as i32)).collect();
-                        std::hash::Hash::hash(&(e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count, rot), &mut h);
-                        crate::local_shadows::Caster { center: Vec3::new(m[3][0], m[3][1], m[3][2]), radius: f.entity_bounds[i].radius, key: std::hash::Hasher::finish(&h) }
+                        crate::local_shadows::Caster { center: Vec3::new(m[3][0], m[3][1], m[3][2]), radius: f.entity_bounds[i].radius }
                     })
                     .collect();
-                let faces = self.lshadow.plan(&mut lights, &f.cull_planes[0], f.globals.lshadow[2] as usize, cam, &casters);
+                let key = |i: usize| {
+                    let e = &f.entities[i];
+                    let rot: [[i32; 3]; 3] = std::array::from_fn(|c| std::array::from_fn(|r| (e.gpu.model[c][r] * 1000.0).round() as i32));
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&(e.mesh.first_index, e.mesh.base_vertex, e.mesh.index_count, rot), &mut h);
+                    std::hash::Hasher::finish(&h)
+                };
+                let faces = self.lshadow.plan(&mut lights, &f.cull_planes[0], f.globals.lshadow[2] as usize, cam, &casters, key);
                 for face in faces {
                     let l = &lights[face.light];
                     let lp = Vec3::new(l.pos_range[0], l.pos_range[1], l.pos_range[2]);
@@ -3816,6 +3868,7 @@ impl Renderer {
             data[h..].copy_from_slice(bytemuck::cast_slice(&lights));
             q.write_buffer(&self.lights_buf, 0, &data);
         }
+        self.perf.cpu("re lights", part.ms());
         let n_parts = f.particles.len().min(MAX_PARTICLES);
         if n_parts > 0 {
             q.write_buffer(&self.particle_buf, 0, bytemuck::cast_slice(&f.particles[f.particles.len() - n_parts..]));
@@ -3886,6 +3939,7 @@ impl Renderer {
             due
         };
         let mut draws = 0u32;
+        part = crate::perf::Stopwatch::new();
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
         let ents = &f.entities[..n_ents];
@@ -3898,6 +3952,7 @@ impl Renderer {
                 }
             }
             run_main = runs.add(ents, &ents_seen[0], 0..n_solid);
+            runs.near_first(run_main, &f.entities, &f.entity_bounds);
             run_fade = runs.add(ents, &ents_seen[0], n_solid..n_ents);
             if glass_on {
                 run_glass = runs.add(ents, &glass_seen, 0..n_ents);
@@ -3912,6 +3967,8 @@ impl Renderer {
             q.write_buffer(&self.ent_args_buf, 0, bytemuck::cast_slice(&runs.args));
         }
 
+        self.perf.cpu("re ent runs", part.ms());
+        part = crate::perf::Stopwatch::new();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         // animated entities: their new poses into the entity vertex buffer, before anything draws it
         if self.gpu_skinning_ok() {
@@ -4116,6 +4173,8 @@ impl Renderer {
             self.perf.cpu("rt total", t_rt.ms());
             self.rt = Some(rt_own);
         }
+        self.perf.cpu("re compute, rt", part.ms());
+        part = crate::perf::Stopwatch::new();
         // shadow cascades
         for c in 0..4 {
             if !f.cull.views[c + 1].active {
@@ -4265,6 +4324,8 @@ impl Renderer {
             draw_args(&mut pass, &self.veg_draws_buf, first, n0 + n1);
             draws += n0 + n1;
         }
+        // (the frame is recorded in four pieces, which finish_parts turns into commands side by side)
+        let mut parts = vec![std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame main") }))];
         // main pass
         self.perf.gpu_mark(&mut enc, "main begin");
         {
@@ -4402,6 +4463,7 @@ impl Renderer {
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
+        parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame glass") })));
         // depth pyramid for next frame's occlusion culling, from the opaque scene: before the glass pass, whose
         // see-through panes write depth but hide nothing (built after it, the pyramid culled what stands behind a
         // window, and the next frame's glass showed the sky in its place)
@@ -4461,6 +4523,7 @@ impl Renderer {
             }
         }
         // post
+        parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));
         self.perf.gpu_mark(&mut enc, "post");
         self.postfx.run_pre(&mut enc, &self.bg_post);
         // the temporal resolve: DLSS where it is the upscaler (its command buffer goes in the same submit, right
@@ -4475,7 +4538,8 @@ impl Renderer {
                 match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
                     Ok(cb) => {
                         let first = std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame after dlss") }));
-                        before.push(first.finish());
+                        parts.push(first);
+                        before = finish_parts(std::mem::take(&mut parts), &mut self.perf);
                         before.push(cb);
                         resolved = true;
                     }
@@ -4518,8 +4582,10 @@ impl Renderer {
         if let Some(ml) = self.meshlet.as_mut() {
             ml.copy_counts(&mut enc);
         }
+        self.perf.cpu("re passes", part.ms());
         let tf = crate::perf::Stopwatch::new();
-        before.push(enc.finish());
+        parts.push(enc);
+        before.extend(finish_parts(parts, &mut self.perf));
         self.perf.cpu("render finish", tf.ms());
         let ts = crate::perf::Stopwatch::new();
         self.queue.submit(before);
