@@ -1189,8 +1189,8 @@ mod tests {
 
     #[test]
     fn a_body_that_met_a_nan_is_built_again() {
-        let flat = |_: f64, _: f64| 0.0;
-        let env = env(&flat, None);
+        let flat = sf(|_, _| 0.0, None);
+        let env = env(&flat);
         let mut sim = Sim::default();
         let mut e = [ent(1, "cube", "wood", [0.0, 5.0, 0.0])];
         run(&mut sim, &env, &mut e, 0.1);

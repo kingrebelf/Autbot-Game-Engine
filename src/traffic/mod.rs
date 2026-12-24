@@ -191,6 +191,8 @@ pub struct Car {
     pub v0: f32,
     pub lat: f32,
     pub lat_target: f32,
+    /// sideways speed, m/s: a lane change eases in and out, and turns the car a little
+    pub vlat: f32,
     /// roads to take at the coming junctions, in order
     pub plan: VecDeque<RoadId>,
     /// the connector it will take from its current lane (None: wrong lane for the turn, or the trip ends here)
@@ -319,7 +321,10 @@ impl Default for TrafficConfig {
 /// Lookups built once per network.
 #[derive(Default, Clone)]
 pub struct NetIndex {
-    pub signature: (usize, usize, usize),
+    pub signature: (usize, usize, usize, u64),
+    /// bends inside each lane that are too tight for its limit: distance along it and the speed (m/s) a
+    /// comfortable driver takes there
+    pub bends: HashMap<LaneId, Vec<(f32, f32)>>,
     /// mid-block crossings on each lane, with the distance along it
     pub lane_crossings: HashMap<LaneId, Vec<(CrossingId, f32)>>,
     /// every crossing: id, kerb ends, half width
@@ -395,6 +400,27 @@ pub struct TrafficSim {
     pub recover: bool,
 }
 
+/// Where along a lane (every 5 m) its curve asks for less than 1.3 times its limit. 2.4 m/s^2 of sideways
+/// acceleration is what people drive bends at when nobody hurries them.
+fn bends(points: &[Vec3], len: f32, limit: f32) -> Vec<(f32, f32)> {
+    let mut out = vec![];
+    let mut s = 5.0;
+    while s < len - 3.0 {
+        // over 8 m each way: the points of a lane are not smooth enough to look closer
+        let r = 8.0f32.min(s).min(len - s);
+        let [a, b, c] = [s - r, s, s + r].map(|x| geom::xz(geom::at(points, x).0));
+        let area2 = (b - a).perp_dot(c - a).abs();
+        if r > 2.5 && area2 > 1e-3 {
+            let v = (2.4 * a.distance(b) * b.distance(c) * c.distance(a) / (2.0 * area2)).sqrt().max(3.0);
+            if v < limit * 1.3 {
+                out.push((s, v));
+            }
+        }
+        s += 5.0;
+    }
+    out
+}
+
 impl TrafficSim {
     pub fn new(cfg: TrafficConfig) -> TrafficSim {
         let rng = cfg.seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
@@ -442,7 +468,7 @@ impl TrafficSim {
 
     /// Build the per-network lookups (again, when the network changed).
     pub fn ensure_index(&mut self, net: &RoadNetwork) {
-        let sig = (net.lanes_iter().count(), net.connectors_iter().count(), net.spaces_iter().count());
+        let sig = (net.lanes_iter().count(), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
         if sig == self.index.signature && !self.index.lanes.is_empty() {
             return;
         }
@@ -463,6 +489,10 @@ impl TrafficSim {
                 continue;
             }
             ix.lanes.push((l.id, l.length));
+            let b = bends(&l.points, l.length, l.speed_limit);
+            if !b.is_empty() {
+                ix.bends.insert(l.id, b);
+            }
         }
         ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
         for s in net.spaces_iter() {
@@ -515,27 +545,37 @@ impl TrafficSim {
         }
     }
 
-    fn update_pos(&mut self, net: &RoadNetwork, i: usize) {
-        let c = &self.cars[i];
-        let r = match (&c.maneuver, c.state) {
-            (Some(m), _) => {
-                let (p, d) = geom::at(&m.points, m.s);
-                Some((p, d))
-            }
+    /// Where a car is: position, height, heading. `ahead` metres further along its lane than it has been worked
+    /// out to be (see [`TrafficSim::drawn_pose`]).
+    fn pose_at(&self, net: &RoadNetwork, c: &Car, ahead: f32) -> Option<(Vec3, Vec2)> {
+        match (&c.maneuver, c.state) {
+            (Some(m), _) => Some(geom::at(&m.points, m.s)),
             (None, CarState::Parked { .. }) => c.space.and_then(|s| net.space(s)).map(|s| (s.pos, s.heading)),
             _ => {
-                let pts = match c.seg {
-                    Seg::Lane(l) => net.lane(l).map(|x| &x.points),
-                    Seg::Conn(k) => net.connector(k).map(|x| &x.points),
-                };
-                pts.map(|p| {
-                    let (q, d) = geom::at(p, c.s);
-                    let r = geom::right(d) * c.lat;
-                    (q + Vec3::new(r.x, 0.0, r.y), d)
-                })
+                let (pts, len) = match c.seg {
+                    Seg::Lane(l) => net.lane(l).map(|x| (&x.points, x.length)),
+                    Seg::Conn(k) => net.connector(k).map(|x| (&x.points, x.length)),
+                }?;
+                let (q, d) = geom::at(pts, (c.s + ahead).min(len.max(c.s)));
+                let r = geom::right(d);
+                let side = r * (c.lat + if ahead > 0.0 && c.v > 0.1 { c.vlat * ahead / c.v } else { 0.0 });
+                // its nose points where it goes
+                let d = if c.vlat != 0.0 { (d + r * (c.vlat / c.v.max(2.0))).normalize_or(d) } else { d };
+                Some((q + Vec3::new(side.x, 0.0, side.y), d))
             }
-        };
-        if let Some((p, d)) = r {
+        }
+    }
+
+    /// Where to draw a car that is worked out only every `coarse_dt`: rolled on from there at its speed, so it
+    /// glides instead of hopping half a second at a time.
+    pub fn drawn_pose(&self, net: &RoadNetwork, c: &Car) -> Option<(Vec3, Vec2)> {
+        // (the position is taken at the start of a step and moved after it: at most one step old otherwise)
+        let ahead = if c.coarse && c.acc_dt < 2.0 { (c.v * c.acc_dt).max(0.0) } else { 0.0 };
+        self.pose_at(net, c, ahead)
+    }
+
+    fn update_pos(&mut self, net: &RoadNetwork, i: usize) {
+        if let Some((p, d)) = self.pose_at(net, &self.cars[i], 0.0) {
             let c = &mut self.cars[i];
             c.pos = Some(geom::xz(p));
             c.y = p.y;
@@ -632,8 +672,9 @@ impl TrafficSim {
         let mut due = vec![false; self.cars.len()];
         for (i, c) in self.cars.iter_mut().enumerate() {
             c.coarse = !c.external && focus.is_some_and(|f| c.pos.is_none_or(|p| p.distance(f) > coarse_r)) && !c.emergency;
-            c.acc_dt += dt;
-            due[i] = !c.coarse || c.acc_dt >= coarse_dt;
+            // (a parked car owes no time: it used to pull out after two minutes with all of it as one step, at 700 km/h)
+            c.acc_dt = if c.on_road() { (c.acc_dt + dt).min(coarse_dt + dt) } else { 0.0 };
+            due[i] = !c.coarse || !c.on_road() || c.acc_dt >= coarse_dt;
         }
         for i in 0..self.cars.len() {
             if due[i] {
@@ -816,9 +857,17 @@ impl TrafficSim {
         if c.lc_cooldown > 0.0 {
             c.lc_cooldown -= dt;
         }
-        // lateral motion, never sideways into a car alongside
-        let rate = if c.yield_to.is_some() || c.overtake.is_some() { 1.3 } else { 1.0 };
-        let dl = (c.lat_target - c.lat).clamp(-rate * dt, rate * dt);
+        // lateral motion, never sideways into a car alongside: it eases in and out, and a car hardly gets
+        // sideways without rolling forward (a lane change takes 3 to 5 s, a crawl to the kerb much longer)
+        let rate = (0.3 + c.v * 0.22).min(if c.yield_to.is_some() || c.overtake.is_some() { 1.5 } else { 1.2 });
+        const LAT_ACC: f32 = 1.4;
+        let off = c.lat_target - c.lat;
+        let want = off.signum() * rate.min((2.0 * LAT_ACC * 0.7 * off.abs()).sqrt());
+        c.vlat += (want - c.vlat).clamp(-LAT_ACC * dt, LAT_ACC * dt);
+        let dl = if (c.vlat * dt).abs() >= off.abs() && c.vlat * off >= 0.0 { off } else { c.vlat * dt };
+        if dl == off {
+            c.vlat = 0.0;
+        }
         let new_lat = c.lat + dl;
         let (seg, s_me, len, w, old_lat) = (c.seg, c.s, c.len, c.width, c.lat);
         let blocked = dl != 0.0
@@ -833,7 +882,9 @@ impl TrafficSim {
                 })
             });
         let c = &mut self.cars[i];
-        if !blocked {
+        if blocked {
+            c.vlat = 0.0;
+        } else {
             c.lat = new_lat;
         }
         // waiting

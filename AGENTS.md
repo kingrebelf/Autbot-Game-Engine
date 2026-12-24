@@ -358,7 +358,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   position?, yaw?, paint?}` builds one from its jbeam parts, `.pc` configuration, Collada meshes and materials.
 - Vehicles are soft bodies like BeamNG's (nodes and beams at 2000 Hz): panels dent, parts snap off, tyres burst.
   `set_vehicle_physics {profile}` picks `softbody` (default), `durable` (no damage), `arcade` or `off`, plus any field
-  (`damage_scale`, `grip`, `abs`, `tcs`, `auto_gearbox`...). The profile is saved with scenes.
+  (`damage_scale`, `grip`, `abs`, `tcs`, `esc`, `brake_fade`, `engine_damage`, `fuel_use`, `auto_gearbox`...). The
+  profile is saved with scenes. Turbo lag, heat, stalling and crash damage to radiator, turbo and shafts are
+  simulated; `vehicle_state.powertrain` reports them, `vehicle_control {ignition, nitrous, range}` works them.
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.

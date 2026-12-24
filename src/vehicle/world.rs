@@ -33,6 +33,9 @@ pub struct Vehicle {
     tree_age: f64,
     ground_version: usize,
     last_energy: f64,
+    /// the deform state already drawn, and what broke lately
+    drawn_damage: u32,
+    log: Vec<String>,
     pub paints: Vec<[f32; 4]>,
     /// tuning, lights, dashboard, profiles (editor.rs)
     pub extra: Box<super::editor::Extra>,
@@ -393,7 +396,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     });
     e.vehicles.list.push(Vehicle {
         id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, spawn_at, spawn_yaw: yaw_r,
-        trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, paints, extra, lv,
+        trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, drawn_damage: 0, log: vec![], paints, extra, lv,
     });
     out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
     let now = e.time;
@@ -559,6 +562,10 @@ pub fn step(e: &mut Engine, dt: f64) {
         }
         for n in std::mem::take(&mut v.sim.news) {
             events.push(("vehicle_part_broken", json!({"id": v.id, "what": n})));
+            if v.log.len() >= 40 {
+                v.log.remove(0);
+            }
+            v.log.push(n);
         }
         let energy = v.sim.damage.energy;
         if energy - v.last_energy > 2000.0 {
@@ -645,13 +652,30 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let Some(range) = v.range else { continue };
         let (f, o) = car_frame(&v.sim);
         let ft = f.transpose();
+        let wp = site.to_body(o);
+        let rel = (b2r * wp + center).as_vec3();
+        // a procedural car's wheels turn on their axles (a mod's do so by their own nodes); not worth a buffer
+        // write once they are a few pixels across
+        if rel.length() < 70.0 {
+            for ch in v.vis.chunks.iter_mut() {
+                if let Some(r) = ch.rig.as_mut().filter(|r| r.func == "wheel") {
+                    let (turn, steer, lift) = v.lv.wheel_pose(&v.sim, r.prop);
+                    (r.angle, r.steer, r.lift) = (turn as f32, steer as f32, lift as f32);
+                }
+            }
+        }
+        if v.drawn_damage != v.sim.deform.version {
+            v.drawn_damage = v.sim.deform.version;
+            let s = &v.sim;
+            flex::show_damage(&mut v.vis, |g| s.deform.fired(g));
+            let fired = s.deform.fired_list();
+            v.extra.lamps.iter_mut().for_each(|l| l.broken = !l.group.is_empty() && fired.iter().any(|f| l.group.split(',').any(|g| g == f)));
+        }
         let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
         for (first, verts) in flex::update(&mut v.vis, &local, 0.0008) {
             let r = MeshRange { first_index: range.first_index, index_count: 0, base_vertex: range.base_vertex + first as i32, radius: range.radius };
             e.renderer.write_entity_vertices(r, &verts);
         }
-        let wp = site.to_body(o);
-        let rel = (b2r * wp + center).as_vec3();
         if rel.length() > 5000.0 {
             continue;
         }
@@ -726,8 +750,9 @@ pub fn state(v: &Vehicle) -> Value {
         "gear": a.gear, "rpm": a.rpm.round(), "throttle": a.throttle, "brake": a.brake, "clutch": (a.clutch * 100.0).round() / 100.0,
         "steering": (s.steer_now * 100.0).round() / 100.0, "tcs_active": a.tcs,
         "controls": s.controls,
-        "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle})).collect::<Vec<_>>(),
+        "wheels": s.wheels.iter().map(|w| json!({"name": w.def.name, "on_ground": w.contacts > 0, "load_n": w.load.round(), "slip": (w.slip * 100.0).round() / 100.0, "rpm": (w.omega * 60.0 / std::f64::consts::TAU).round(), "punctured": w.punctured, "axle_broken": w.broken_axle, "brake_temp_c": w.aid.temp.round(), "abs_active": w.aid.abs_active})).collect::<Vec<_>>(),
         "damage": {"energy_j": s.damage.energy.round(), "broken_beams": s.damage.broken, "deformed_beams": s.deformed(), "broken_groups": s.damage.groups, "punctured": s.damage.punctured},
+        "events": v.log, "powertrain": s.drivetrain.report(), "esc_active": s.aids.esc_active, "deform_groups_fired": s.deform.fired_list(),
         "in_water": s.flood.wet > 0.3 || s.flood.boat && s.ground.sea.is_some_and(|sea| s.com.y < sea),
         "water": {"submerged": (s.flood.wet * 100.0).round() / 100.0, "flooded": (s.flood.flooded() * 100.0).round() / 100.0, "engine_drowned": s.flood.stalled},
         "level": v.lv.level.name(), "level_reason": v.lv.reason, "level_pinned": v.lv.pinned.map(|l| l.name()),
@@ -779,13 +804,18 @@ fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let id = id_of(e, p)?;
     let v = e.vehicles.get(id).ok_or_else(|| format!("no vehicle {id}"))?;
     let d = &v.def;
+    let [p, t] = v.sim.drivetrain.peaks();
+    let power = json!({"kw": (p.0 / 1000.0).round(), "ps": (p.0 / 735.5).round(), "rpm": p.1.round()});
+    let torque = json!({"nm": t.0.round(), "rpm": t.1.round()});
     Ok(json!({
         "id": id, "title": d.name, "model": d.model, "config": d.config, "mass_kg": d.mass().round(),
         "nodes": d.nodes.len(), "beams": d.beams.len(), "hydros": d.hydros.len(), "torsion_bars": d.torsion.len(), "triangles": d.triangles.len(),
         "wheels": d.wheels.iter().map(|w| json!({"name": w.name, "radius": w.radius, "width": w.width, "pressure_psi": w.pressure_psi, "brake_torque": w.brake_torque})).collect::<Vec<_>>(),
         "powertrain": d.devices.iter().map(|x| format!("{} {} <- {}", x.kind, x.name, x.input)).collect::<Vec<_>>(),
-        "engine": {"idle_rpm": v.sim.drivetrain.idle_rpm, "max_rpm": v.sim.drivetrain.max_rpm, "gears": v.sim.drivetrain.top_gear()},
+        "engine": {"idle_rpm": v.sim.drivetrain.idle_rpm, "max_rpm": v.sim.drivetrain.max_rpm, "gears": v.sim.drivetrain.top_gear(),
+            "peak_power": power, "peak_torque": torque, "boost_limit_psi": v.sim.drivetrain.boost_limit()},
         "parts": d.parts.iter().map(|(s, p)| format!("{s}: {p}")).collect::<Vec<_>>(),
+        "ignored_sections": d.ignored.iter().map(|(k, n)| json!({"section": k, "parts": n})).collect::<Vec<_>>(), "suspension": v.lv.rig.as_deref(),
         "missing_parts": d.missing, "stand_ins": d.substitutes, "warnings": d.warnings.iter().take(40).collect::<Vec<_>>(),
         "drawn": {"triangles": v.vis.triangles, "parts": v.vis.chunks.len(), "missing_meshes": v.vis.missing_meshes, "missing_textures": v.vis.missing_textures,
             // flexbodies whose vertices did not sit among their nodes as BeamNG reads them (flex::place_flexbody)
@@ -825,6 +855,22 @@ fn t_control(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     if let Some(x) = g("clutch") { c.clutch = x.clamp(0.0, 1.0); }
     super::editor::control(v, p)?;
+    if let Some(on) = p.get("ignition").and_then(Value::as_bool) {
+        if let Some(e) = v.sim.drivetrain.engine.as_mut() {
+            e.key(on);
+        }
+    }
+    if let Some(on) = p.get("nitrous").and_then(Value::as_bool) {
+        match v.sim.drivetrain.engine.as_mut().and_then(|e| e.n2o.as_mut()) {
+            Some(n) => n.armed = on,
+            None => return Err("this vehicle has no nitrous system".into()),
+        }
+    }
+    if let Some(r) = p.get("range").and_then(Value::as_str) {
+        if !v.sim.drivetrain.set_range(r == "low") {
+            return Err("this vehicle has no range box".into());
+        }
+    }
     if let Some(gear) = p.get("gear") {
         match gear {
             Value::String(s) if s == "auto" => v.sim.drivetrain.shift(None),
@@ -864,6 +910,8 @@ fn t_reset(e: &mut Engine, p: &Value) -> Result<Value, String> {
     v.sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
     v.sim.drivetrain.shift(None);
     v.last_energy = 0.0;
+    v.sim.news.clear();
+    v.log.clear();
     super::levels::resync(&mut v.sim, &mut v.lv, &v.def, &ground);
     for c in v.vis.chunks.iter_mut() {
         c.dirty = true;
@@ -908,6 +956,11 @@ fn t_physics(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let f = |k: &str| p.get(k).and_then(Value::as_f64);
     if let Some(x) = b("damage") { cfg.damage = x; }
     if let Some(x) = b("breaking") { cfg.breaking = x; }
+    for (k, v) in [("esc", &mut cfg.esc), ("mod_aids", &mut cfg.mod_aids), ("brake_fade", &mut cfg.brake_fade), ("engine_damage", &mut cfg.engine_damage), ("engine_stall", &mut cfg.engine_stall), ("fuel_use", &mut cfg.fuel_use)] {
+        if let Some(x) = b(k) {
+            *v = x;
+        }
+    }
     if let Some(x) = f("damage_scale") { cfg.damage_scale = x; }
     if let Some(x) = f("grip") { cfg.grip = x; }
     if let Some(x) = b("abs") { cfg.abs = x; }
@@ -963,6 +1016,9 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(num("handbrake", "0-1.").range(0.0, 1.0))
             .param(num("clutch", "0-1 (1 = pedal down); 0 lets the automatic clutch work.").range(0.0, 1.0))
             .param(any("gear", "-1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic."))
+            .param(boolean("ignition", "false switches the engine off; true starts it (the starter runs for a second)."))
+            .param(boolean("nitrous", "Arm the nitrous (if fitted): it sprays at full throttle."))
+            .param(string("range", "Range box: high or low.").choices(&["high", "low"]))
             .param(any("headlights", "off, parking, low, high, or true/false (see vehicle_lights)."))
             .param(boolean("high_beam", "High beam on or off."))
             .param(any("indicator", "left, right or off."))
@@ -993,6 +1049,12 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(num("grip", "Multiplies tyre friction.").range(0.1, 5.0))
             .param(boolean("abs", "Anti-lock brakes."))
             .param(boolean("tcs", "Traction control."))
+            .param(boolean("esc", "Stability control: brakes single wheels to hold the yaw rate the steering asks for."))
+            .param(boolean("mod_aids", "Anti-lock only on wheels the mod gives it to (enableABS); false: abs counts for every wheel."))
+            .param(boolean("brake_fade", "Brakes heat up and fade, where the mod has brake thermals."))
+            .param(boolean("engine_damage", "Engine, turbo, radiator and shafts can be damaged by over-revving, too much torque, heat and crashes."))
+            .param(boolean("engine_stall", "An engine dragged below its idle stalls."))
+            .param(boolean("fuel_use", "Fuel is burnt and runs out."))
             .param(boolean("auto_gearbox", "Automatic gear changes."))
             .param(boolean("steering_assist", "Less steering lock and slower steering at speed (as BeamNG does for keyboards)."))
             .param(num("ground_friction", "Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1).").range(0.01, 3.0))

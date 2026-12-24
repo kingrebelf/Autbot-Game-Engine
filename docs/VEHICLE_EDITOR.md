@@ -64,7 +64,7 @@ Car frame, used by ballast and seats: metres from the vehicle's reference node, 
 
 | section | fields | how it is applied |
 | --- | --- | --- |
-| `engine` | `torque_curve` `[[rpm, Nm]...]`, `torque_scale`, `idle_rpm`, `redline_rpm`, `rev_limiter_rpm`, `inertia` (kg m²), `tcs` | the drivetrain's curve, idle governor, fuel cut, inertia; the automatic upshift follows the power peak unless `gearbox.shift_up_rpm` or `redline_rpm` is set |
+| `engine` | `torque_curve` `[[rpm, Nm]...]`, `torque_scale`, `boost_psi` (the wastegate of a turbocharged engine), `idle_rpm`, `redline_rpm`, `rev_limiter_rpm`, `inertia` (kg m²), `tcs` | the drivetrain's curve, idle governor, fuel cut, inertia; the automatic upshift follows the power peak unless `gearbox.shift_up_rpm` or `redline_rpm` is set |
 | `gearbox` | `ratios` (forward, first first), `reverse`, `final_drive`, `shift_up_rpm`, `shift_down_rpm`, `mode` (`auto`/`manual`) | gear ratios; every differential is scaled by new / imported final drive (so a 4x4 stays matched); `manual` turns the automatic off for this vehicle |
 | `suspension` | `front`, `rear`: `spring_rate` (N/m), `bump_damping`, `rebound_damping` (N s/m), `ride_height` (m, + up), `anti_roll` | see below |
 | `tyres` | `compound` (`stock`, `street`, `sport` +8 %, `slick` +25 %, `offroad` -10 %, `snow` -18 % on tarmac), `grip` (multiplier), `pressure_front_psi`, `pressure_rear_psi` | friction of the tread nodes; air pressure of each tyre |

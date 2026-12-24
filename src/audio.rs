@@ -941,7 +941,7 @@ fn vehicle_engines(e: &mut Engine) {
             let down = v.sim.wheels.iter().filter(|w| w.contacts > 0);
             let slip = down.clone().map(|w| w.slip.abs()).fold(0.0, f64::max) as f32;
             let road = Road { speed: if down.count() > 0 { v.sim.com_v.length() as f32 } else { 0.0 }, slip, hard: e.audio.heard.ground.get(&v.id).copied().unwrap_or(1.0), wet };
-            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.throttle as f32, a.gear, v.sim.com, road)
+            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.load as f32, a.gear, v.sim.com, road)
         })
         .collect();
     let mut keep = vec![];

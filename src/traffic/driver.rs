@@ -254,8 +254,9 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
                 return;
             }
             // laterally clear: passing in the same lane (pulled over, overtaking)
-            let lat_me = if k == 0 { me.lat } else { 0.0 };
-            if (o.lat - lat_me).abs() > (me.width + sim.cars[o.idx].width) * 0.5 + 0.1 {
+            // (a car moving over also minds who is where it is going)
+            let (l0, l1) = if k == 0 { (me.lat.min(me.lat_target), me.lat.max(me.lat_target)) } else { (0.0, 0.0) };
+            if (o.lat - o.lat.clamp(l0, l1)).abs() > (me.width + sim.cars[o.idx].width) * 0.5 + 0.1 {
                 return;
             }
             let o_car = &sim.cars[o.idx];
@@ -347,6 +348,23 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         };
         let ap = idm::approach(v, lim, ps.offset);
         note(ap * 0.8, "slowing for a bend or a lower limit", &mut a, &mut d);
+    }
+    // bends inside the lanes: down to a comfortable speed before the bend, not in it
+    for ps in &path {
+        let Seg::Lane(l) = ps.seg else { continue };
+        for &(s, vb) in sim.index.bends.get(&l).map(|b| b.as_slice()).unwrap_or(&[]) {
+            if s < ps.from_s - 5.0 || s > ps.to_s {
+                continue;
+            }
+            let ap = idm::approach(v, vb * if c.emergency { 1.4 } else { c.p.speed_factor.sqrt() }, (ps.offset + s - ps.from_s).max(1.0));
+            if ap < -0.6 * p.b {
+                note(ap.max(-2.0 * p.b), "slowing for a bend or a lower limit", &mut a, &mut d);
+            }
+            // in the bend: no faster
+            if (s - ps.from_s + ps.offset).abs() < 5.0 {
+                note(idm::free(&p, v, vb * c.p.speed_factor.sqrt()), "slowing for a bend or a lower limit", &mut a, &mut d);
+            }
+        }
     }
     // the car ahead (the passed car is ignored while overtaking)
     // (the passed car while overtaking is left out by the lateral test)

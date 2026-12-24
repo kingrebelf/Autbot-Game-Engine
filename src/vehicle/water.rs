@@ -267,8 +267,7 @@ fn spin_of(sim: &Sim, com: DVec3, mass: f64) -> DVec3 {
 
 /// A drowned engine does not turn; in gear it holds the wheels it drives.
 fn stall(sim: &mut Sim) {
-    sim.drivetrain.applied.throttle = 0.0;
-    sim.drivetrain.omega = 0.0;
+    sim.drivetrain.drown();
 }
 
 /// Every step of a soft car.

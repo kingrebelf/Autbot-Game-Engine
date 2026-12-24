@@ -492,7 +492,9 @@ fn town_ten_minutes_no_deadlock() {
         net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
     }
     let st = net.stats();
-    let mut tc = TrafficConfig { max_cars: 200, density: 3.0, hour: Some(17.0), seed: 7, ..Default::default() };
+    // (TRAFFIC_CARS=500 fills it up, to see what more cars cost)
+    let cars: usize = std::env::var("TRAFFIC_CARS").ok().and_then(|n| n.parse().ok()).unwrap_or(200);
+    let mut tc = TrafficConfig { max_cars: cars as _, density: cars as f32 / 66.7, hour: Some(17.0), seed: 7, ..Default::default() };
     tc.parked_share = 0.1;
     let mut sim = TrafficSim::new(tc);
     let t0 = std::time::Instant::now();
@@ -500,7 +502,7 @@ fn town_ten_minutes_no_deadlock() {
     let fill_ms = t0.elapsed().as_secs_f32() * 1000.0;
     // the first population is the asked-for number of cars, not a fraction of it
     let filled = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count();
-    let want = spawn::target_count(&sim, &net).min(200.0);
+    let want = spawn::target_count(&sim, &net).min(cars as f32);
     println!("fill: {filled} driving of {want:.0} wanted");
     assert!(filled as f32 >= want * 0.9, "fill placed {filled} of {want}");
     // the camera in the middle: cars within 300 m update every step, the rest every half second
@@ -517,6 +519,7 @@ fn town_ten_minutes_no_deadlock() {
     let mut speeds = vec![];
     let entries0 = sim.stats.junction_entries;
     let mut prev: Vec<Car> = vec![];
+    let mut watched = "";
     for step in 0..6000 {
         if std::env::var_os("TRAFFIC_DEBUG").is_some() {
             prev = sim.cars.clone();
@@ -547,6 +550,16 @@ fn town_ten_minutes_no_deadlock() {
                 }
             }
         }
+        // TRAFFIC_WATCH=<car>: what it waits for, every time that changes
+        if let Some(c) = std::env::var("TRAFFIC_WATCH").ok().and_then(|w| w.parse().ok()).and_then(|id: CarId| sim.car(id)) {
+            if watched != c.why {
+                watched = c.why;
+                println!("  watch {:.0} s: {}", step as f32 * 0.1, describe_stuck(&sim, &net, c));
+            }
+        }
+        if let Some(c) = sim.cars.iter().find(|c| c.v > 45.0) {
+            panic!("a car at {:.0} km/h in town: {}", c.v * 3.6, describe_stuck(&sim, &net, c));
+        }
         ms.push(sim.stats.ms_step);
         if sim.stats.us_per_fine_car > 0.0 {
             fine_us.push(sim.stats.us_per_fine_car);
@@ -559,6 +572,11 @@ fn town_ten_minutes_no_deadlock() {
         if step % 10 == 0 {
             breaches += conflict_breaches(&sim, &net).len();
             overlaps_n += overlaps(&sim).len();
+        }
+        if sim.stats.deadlocked > max_dead {
+            for c in sim.cars.iter().filter(|c| c.stuck > sim.cfg.stuck_s) {
+                println!("  deadlocked at {:.0} s: {}", step as f32 * 0.1, describe_stuck(&sim, &net, c));
+            }
         }
         max_dead = max_dead.max(sim.stats.deadlocked);
         long_waits = long_waits.max(sim.cars.iter().filter(|c| c.stuck > 120.0).count());
@@ -597,4 +615,89 @@ fn town_ten_minutes_no_deadlock() {
     assert_eq!(overlaps_n, 0, "no collisions");
     assert!(s.trips_done > 50, "trips complete");
     assert!(mean(&speeds) > 3.0, "traffic moves");
+}
+
+/// Cars slow for a bend inside a lane, change lanes along a smooth path, and are drawn gliding when far away.
+#[test]
+fn bends_lane_changes_and_far_cars_move_like_cars() {
+    // 100 km/h straights joined by a quarter circle of 40 m radius
+    let mut pts = vec![(-500.0, 0.0), (-40.0, 0.0)];
+    for k in 1..=9 {
+        let a = k as f32 * std::f32::consts::FRAC_PI_2 / 9.0;
+        pts.push((-40.0 + 40.0 * a.sin(), 40.0 - 40.0 * a.cos()));
+    }
+    pts.push((0.0, 500.0));
+    let mut r = road(&pts, "main");
+    r.speed_kmh = Some(100.0);
+    let mut net = build(&[r]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, s) = lane_at(&net, (-400.0, 0.0), (1.0, 0.0));
+    let end = net.lane(l).unwrap().length - 20.0;
+    let id = place(&mut sim, &net, (l, s), 25.0, (l, end), Personality::Normal);
+    let (mut slowest, mut fastest, mut lat_g, mut last): (f32, f32, f32, Option<(Vec2, f32)>) = (99.0, 0.0, 0.0, None);
+    for _ in 0..500 {
+        sim.step(&mut net, 0.1);
+        let Some(c) = sim.car(id) else { break };
+        if let Some((h, v)) = last {
+            lat_g = lat_g.max(h.angle_to(c.heading).abs() / 0.1 * v);
+        }
+        last = Some((c.heading, c.v));
+        slowest = slowest.min(if c.s < end - 60.0 { c.v } else { 99.0 });
+        fastest = fastest.max(c.v);
+    }
+    println!("bend of 40 m: {:.0} km/h down to {:.0}", fastest * 3.6, slowest * 3.6);
+    assert!(fastest > 24.0 && slowest > 6.0 && slowest < 12.0, "slows for the bend: {slowest}");
+
+    // a lane change: never more sideways speed than a driver gives it, and no jump
+    let mut r = road(&[(-800.0, 0.0), (800.0, 0.0)], "main");
+    r.oneway = true;
+    r.lanes = Some(2);
+    r.lanes_forward = Some(2);
+    let mut net = build(&[r]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let kerb = net.roads_iter().next().unwrap().lanes.iter().find(|l| l.index == 0).unwrap().id;
+    let end = net.lane(kerb).unwrap().length - 20.0;
+    place(&mut sim, &net, (kerb, 150.0), 5.0, (kerb, end), Personality::Elderly);
+    sim.cars[0].p.speed_factor = 0.35;
+    let id = place(&mut sim, &net, (kerb, 80.0), 12.0, (kerb, end), Personality::Aggressive);
+    let mut p0 = sim.car(id).unwrap().pos;
+    let (mut most, mut v0, mut acc, mut t0, mut t1): (f32, f32, f32, i32, i32) = (0.0, 0.0, 0.0, -1, 0);
+    for step in 0..400 {
+        sim.step(&mut net, 0.1);
+        let Some(c) = sim.car(id) else { break };
+        if let (Some(a), Some(b)) = (p0, c.pos) {
+            let side = (b.y - a.y) / 0.1;
+            if step > 1 {
+                acc = acc.max((side - v0).abs() / 0.1);
+                most = most.max(side.abs());
+            }
+            v0 = side;
+            if side.abs() > 0.05 {
+                t0 = if t0 < 0 { step } else { t0 };
+                t1 = step;
+            }
+        }
+        p0 = c.pos;
+    }
+    println!("lane change: at most {most:.2} m/s and {acc:.1} m/s^2 sideways, from {:.1} to {:.1} s, {} changes", t0 as f32 * 0.1, t1 as f32 * 0.1, sim.stats.lane_changes);
+    assert!(sim.stats.lane_changes >= 1 && most > 0.8 && most < 1.6 && acc < 2.5, "eased: {most} m/s, {acc} m/s^2");
+
+    // far from the camera a car is worked out twice a second and drawn every frame
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    sim.focus = Some(Vec2::new(5000.0, 0.0));
+    let id = place(&mut sim, &net, (kerb, 80.0), 12.0, (kerb, end), Personality::Normal);
+    let mut xs = vec![];
+    for _ in 0..80 {
+        sim.step(&mut net, 0.1);
+        let c = sim.car(id).unwrap();
+        assert!(c.coarse || xs.is_empty());
+        xs.push(sim.drawn_pose(&net, c).unwrap().0.x);
+    }
+    let steps: Vec<f32> = xs.windows(2).skip(8).map(|w| (w[1] - w[0]).abs()).collect();
+    let (lo, hi) = steps.iter().fold((f32::MAX, 0.0f32), |a, s| (a.0.min(*s), a.1.max(*s)));
+    println!("far car drawn {lo:.2} to {hi:.2} m further every 0.1 s");
+    assert!(lo > 0.8 && hi < 2.2, "glides: {lo}..{hi}");
 }

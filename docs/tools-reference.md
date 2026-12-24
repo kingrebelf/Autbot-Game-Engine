@@ -1553,6 +1553,9 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
 | `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+| `ignition` | boolean | no | false switches the engine off; true starts it (the starter runs for a second). |
+| `nitrous` | boolean | no | Arm the nitrous (if fitted): it sprays at full throttle. |
+| `range` | string | no | Range box: high or low. One of: high, low. |
 | `headlights` | any | no | off, parking, low, high, or true/false (see vehicle_lights). |
 | `high_beam` | boolean | no | High beam on or off. |
 | `indicator` | any | no | left, right or off. |
@@ -1604,6 +1607,12 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 | `grip` | number | no | Multiplies tyre friction. Range 0.1 to 5. |
 | `abs` | boolean | no | Anti-lock brakes. |
 | `tcs` | boolean | no | Traction control. |
+| `esc` | boolean | no | Stability control: brakes single wheels to hold the yaw rate the steering asks for. |
+| `mod_aids` | boolean | no | Anti-lock only on wheels the mod gives it to (enableABS); false: abs counts for every wheel. |
+| `brake_fade` | boolean | no | Brakes heat up and fade, where the mod has brake thermals. |
+| `engine_damage` | boolean | no | Engine, turbo, radiator and shafts can be damaged by over-revving, too much torque, heat and crashes. |
+| `engine_stall` | boolean | no | An engine dragged below its idle stalls. |
+| `fuel_use` | boolean | no | Fuel is burnt and runs out. |
 | `auto_gearbox` | boolean | no | Automatic gear changes. |
 | `steering_assist` | boolean | no | Less steering lock and slower steering at speed (as BeamNG does for keyboards). |
 | `ground_friction` | number | no | Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1). Range 0.01 to 3. |
@@ -1623,7 +1632,7 @@ Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redli
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
-| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
+| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, boost_psi, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
 | `gearbox` | object | no | {ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto\|manual} |
 | `suspension` | object | no | {front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}} |
 | `tyres` | object | no | {compound: stock\|street\|sport\|slick\|offroad\|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi} |

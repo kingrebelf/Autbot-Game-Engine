@@ -750,12 +750,14 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     let blink = (e.time % vl::BLINK_PERIOD) < vl::BLINK_PERIOD * 0.5;
     let r2 = radius * radius;
     let c2 = Vec2::new(cam.x as f32, cam.z as f32);
+    let poses: Vec<Option<(Vec2, Vec2)>> = crate::roadnet::tools::with_network(e, |net| m.sim.cars.iter().map(|c| if c.fleet.is_some() || c.remove || c.pos.is_none() { None } else { m.sim.drawn_pose(net, c).map(|(p, h)| (Vec2::new(p.x, p.z), h)) }).collect()).unwrap_or_default();
     let mut n = 0;
-    for c in &m.sim.cars {
+    for (ci, c) in m.sim.cars.iter().enumerate() {
         if c.fleet.is_some() || c.remove {
             continue;
         }
         let Some(p) = c.pos else { continue };
+        let (p, heading) = poses.get(ci).copied().flatten().unwrap_or((p, c.heading));
         if p.distance_squared(c2) > r2 {
             continue;
         }
@@ -771,7 +773,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         let pos = DVec3::new(p.x as f64, y as f64, p.y as f64);
         let wp = site.to_body(pos);
         let rel = b2r * wp + center;
-        let h = c.heading.normalize_or(Vec2::new(0.0, -1.0));
+        let h = heading.normalize_or(Vec2::new(0.0, -1.0));
         let fwd = DVec3::new(h.x as f64, 0.0, h.y as f64);
         let frame = DMat3::from_cols(DVec3::new(-fwd.z, 0.0, fwd.x), DVec3::Y, -fwd);
         let (ex, eu, ez) = site.axes_at(wp);
