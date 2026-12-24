@@ -488,20 +488,22 @@ impl Sim {
         // An explicit step blows up when a node's beams are too stiff (or too damped) for its mass at this step
         // rate. Rather than make such nodes heavier (which would make the whole car sluggish), the stiffest of
         // their beams are capped just enough (stability.rs); springs and dampers a driver can feel stay as given.
-        let kcap = super::stability::caps(n, &ks, |i| 1.6 * m[i] / (dt * dt));
+        use super::stability::kept;
+        let kcap = super::stability::spring_caps(n, &ks, |i| 1.6 * m[i] / (dt * dt));
         let ccap = super::stability::caps(n, &cs, |i| 0.6 * m[i] / dt);
         let stabilised = (0..n).filter(|&i| kcap[i].is_finite() || ccap[i].is_finite()).count();
         for b in beams.iter_mut() {
             let (ia, ib) = (b.a as usize, b.b as usize);
             let k = kcap[ia].min(kcap[ib]);
-            // a softened beam yields at the same stretch the stiff one would, so it does not store more spring
-            // energy than the original (a crash then crumples instead of bouncing back); it still breaks at the
-            // same force, or wheels would come off under full throttle
-            if b.k > k && b.deform.is_finite() {
-                b.deform *= k / b.k;
+            // a softened beam yields when it holds the energy the stiff one would, so a crash crumples as it
+            // should and does not bounce back, and a suspension arm does not bend under full throttle; it still
+            // breaks at the same force, or wheels would come off
+            let soft = kept(b.k, k);
+            if soft < b.k && b.deform.is_finite() {
+                b.deform *= (soft / b.k).sqrt();
             }
             for v in [&mut b.k, &mut b.k_exp, &mut b.lim_k] {
-                *v = v.min(k);
+                *v = kept(*v, k);
             }
             let c = ccap[ia].min(ccap[ib]);
             for v in [&mut b.c, &mut b.c_reb, &mut b.c_fast, &mut b.c_reb_fast, &mut b.lim_c, &mut b.lim_c_reb, &mut b.c_exp] {
@@ -510,7 +512,7 @@ impl Sim {
         }
         for dm in dampers.iter_mut() {
             let b = &beams[dm.beam];
-            dm.mount = dm.mount.min(kcap[b.a as usize]).min(kcap[b.b as usize]);
+            dm.mount = kept(dm.mount, kcap[b.a as usize].min(kcap[b.b as usize]));
         }
         let inv_m: Vec<f64> = (0..n).map(|i| 1.0 / m[i].max(1e-3)).collect();
         let mut wheels = vec![];
@@ -535,7 +537,7 @@ impl Sim {
             .map(|(t, most)| {
                 let n = [t.n[0] as u32, t.n[1] as u32, t.n[2] as u32, t.n[3] as u32];
                 let phi = dihedral(x[t.n[0]], x[t.n[1]], x[t.n[2]], x[t.n[3]]);
-                let ks = t.n.iter().map(|&i| kcap[i] / most[0].max(1e-9)).fold(1.0, f64::min);
+                let ks = t.n.iter().map(|&i| kept(most[0], kcap[i]) / most[0].max(1e-9)).fold(1.0, f64::min);
                 let cs = t.n.iter().map(|&i| ccap[i] / most[1].max(1e-9)).fold(1.0, f64::min);
                 Torsion { n, k: t.spring * ks, c: t.damp * cs, deform: if cfg.damage { t.deform * dmg } else { f64::MAX }, strength: if cfg.breaking { t.strength * dmg } else { f64::MAX }, rest: phi, last: phi, broken: false, arms: [(x[n[1] as usize] - x[n[0] as usize]).length(), (x[n[2] as usize] - x[n[1] as usize]).length(), (x[n[3] as usize] - x[n[2] as usize]).length()] }
             })
@@ -555,7 +557,7 @@ impl Sim {
             group_broken: vec![false; ng],
             hydros,
             torsion,
-            slides: d.slides.iter().map(|sl| SlideDef { spring: sl.rail.iter().chain([&sl.node]).map(|&i| kcap[i]).fold(sl.spring.min(5.0e6), f64::min), ..sl.clone() }).collect(),
+            slides: d.slides.iter().map(|sl| SlideDef { spring: sl.rail.iter().chain([&sl.node]).fold(sl.spring.min(5.0e6), |k, &i| kept(k, kcap[i])), ..sl.clone() }).collect(),
             aero: d.triangles.clone(),
             wheels,
             dt_rest: 0.0,
@@ -1016,8 +1018,8 @@ impl Sim {
             }
             let omega = if cnt > 0.0 { om / cnt } else { 0.0 } * w.fwd;
             w.omega = omega;
-            // a wheel torn off the car (its torque arm no longer next to it) gets neither drive nor brakes
-            if let Some(arm) = w.def.torque_arm.or(w.def.arm) {
+            // a wheel torn off the car (its hub carrier no longer next to it) gets neither drive nor brakes
+            if let Some(arm) = w.def.arm.or(w.def.torque_arm) {
                 if (self.x[arm] - c).length() > 1.2 {
                     w.drive = 0.0;
                     w.brake = 0.0;
@@ -1055,17 +1057,25 @@ impl Sim {
                     self.f[i] += a.cross(r) * (k / r2);
                 }
             }
-            // the reaction goes into the suspension through the brake caliper / torque arm node
-            if let Some(arm) = w.def.torque_arm.or(w.def.arm) {
-                let r = self.x[arm] - c;
+            // Every torque pushes back somewhere. The brake's reaction goes through the caliper into the hub
+            // carrier; the drive's into what holds the differential (the housing between `torqueCoupling` and
+            // `torqueArm`), not into the hub: a halfshaft only turns it.
+            let mut react = |t: f64, arm: Option<usize>, from: [usize; 2]| {
+                let Some(arm) = arm.filter(|_| t != 0.0) else { return };
+                let r = self.x[arm] - (self.x[from[0]] + self.x[from[1]]) * 0.5;
                 let r = r - a * r.dot(a);
                 let r2 = r.length_squared();
                 if r2 > 0.0025 {
-                    let fa = a.cross(r) * (-torque / r2);
+                    let fa = a.cross(r) * (-t / r2);
                     self.f[arm] += fa;
-                    self.f[n1] -= fa * 0.5;
-                    self.f[n2] -= fa * 0.5;
+                    self.f[from[0]] -= fa * 0.5;
+                    self.f[from[1]] -= fa * 0.5;
                 }
+            };
+            react(brake * w.fwd, w.def.arm.or(w.def.torque_arm), [n1, n2]);
+            match (w.def.torque_coupling, w.def.torque_arm.filter(|x| Some(*x) != w.def.arm)) {
+                (Some(c), Some(t)) if c != t => react(w.drive * w.fwd, Some(t), [c, c]),
+                (_, t) => react(w.drive * w.fwd, t.or(w.def.arm), [n1, n2]),
             }
             let _ = (h, cfg);
         }

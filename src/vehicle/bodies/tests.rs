@@ -40,11 +40,17 @@ impl World {
             sim.gravity = 0.0;
             sim.air_density = 0.0;
         } else {
-            let low = sim.x.iter().map(|p| p.y).fold(f64::MAX, f64::min);
-            sim.translate(DVec3::Y * (0.01 - low));
             sim.ground = Ground::build(x, z, 1.0, 400, &|_, _| 0.0);
-            for _ in 0..90 {
-                sim.advance(DT, &self.cfg);
+            if level == Level::Full {
+                let low = sim.x.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+                sim.translate(DVec3::Y * (0.01 - low));
+                for _ in 0..90 {
+                    sim.advance(DT, &self.cfg);
+                }
+            } else {
+                // (a traffic car has no springs or tyres of its own to settle on: it stands on its wheels)
+                let low = sim.wheels.iter().map(|w| (sim.x[w.def.node1].y + sim.x[w.def.node2].y) * 0.5 - w.def.radius).fold(f64::MAX, f64::min);
+                sim.translate(DVec3::Y * -low);
             }
         }
         sim.update_com();

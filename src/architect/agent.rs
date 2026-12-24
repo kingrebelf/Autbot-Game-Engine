@@ -64,6 +64,7 @@ impl Ground for EngineGround<'_> {
     }
 }
 
+#[derive(Clone)]
 struct Stored {
     plan: SettlementPlan,
     params: Value,
@@ -204,7 +205,7 @@ pub(super) fn plan_entities() -> Vec<(String, Vec<u32>)> {
 pub fn adopt_entities(of: u32, ids: &[u32]) {
     for s in PLANS.lock().unwrap().values_mut() {
         if s.entities.contains(&of) {
-            s.entities.extend(ids);
+            std::sync::Arc::make_mut(s).entities.extend(ids);
         }
     }
 }

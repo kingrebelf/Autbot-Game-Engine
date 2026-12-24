@@ -174,6 +174,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rigid bodies cost less: 2000 scattered on terrain about 19 ms a frame while falling (was about 36), 2000 stacked and
   asleep 0.5 ms (was 2.3).
 ### Vehicles: suspension, engines and brakes closer to BeamNG
+- Suspension arms no longer bend for good on the first hard launch. The solver softens links too stiff for its step
+  rate and made them yield at the same stretch, so a 65 kN arm bent at 11 kN: every car toed its rear wheels 14 to 24
+  degrees under power. They now yield at the same stored energy, and strong links keep more of their stiffness than
+  wheel spokes. R34 GT-R: 0 to 100 km/h in 5.5 s (was 6.6; the real car takes about 5), all 17 R34s corner at 0.93 to
+  1.08 g on asphalt and stop from 100 km/h in 39 to 41 m.
+- Brakes push back on the hub carrier and drive torque on the differential's housing, as the jbeam says.
+- The stand-in transfer case sends torque forward only while the rear runs faster. Cars whose axles have different
+  final drives no longer fight themselves, and four-wheel-drive cars turn in better.
+- The handbrake works the rear wheels of cars that list them first; a car no longer hops when it goes from the soft to
+  the rigid level.
 - Suspension springs and dampers keep the rates the mod gives them. The solver's stability limit used to soften every
   beam on a stiffly braced node, which took 60 to 80 percent off springs and dampers: an R34 stood on its bump
   stops, about 60 mm too low. Shock absorbers are now solved implicitly.

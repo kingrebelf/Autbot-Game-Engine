@@ -37,7 +37,7 @@ pub fn flat_ground() -> Ground {
 
 pub fn run(s: &mut Sim, cfg: &PhysicsCfg, t: f64, mut each: impl FnMut(&mut Sim) -> bool) -> f64 {
     let dt = 1.0 / 60.0;
-    let mut now = 0.0;
+    let mut now = 0.0f64;
     while now < t {
         s.advance(dt, cfg);
         now += dt;
@@ -135,7 +135,7 @@ fn drive(d: &VehicleDef) -> Row {
     s.controls = Controls { throttle: 1.0, ..Default::default() };
     let start = s.com;
     r.t100 = f64::NAN;
-    let mut now = 0.0;
+    let mut now = 0.0f64;
     run(&mut s, &cfg, 22.0, |s| {
         now += 1.0 / 60.0;
         let v = s.speed();

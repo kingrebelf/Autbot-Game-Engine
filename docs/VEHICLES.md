@@ -132,6 +132,8 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
 - **Stability.** An explicit 2000 Hz solver blows up if a node is too light for its beams. Each node has a budget
   of stiffness and damping; when its beams ask for more, only the stiffest are capped until the sum fits
   (`stability.rs`), so suspension springs, anti-roll bars and dampers keep the rates the mod gives them.
+  A strong link keeps more than a weak one (the cap grows with the square root of the stiffness), and a softened beam
+  yields when it stores the energy the stiff one would, so arms hold under full throttle and crashes still crumple.
 - **Shock absorbers** (beams that only damp) are solved implicitly, in series with the rubber of their mounts
   (`dampers.rs`): full rate at suspension speeds, stable between nodes of a kilogram. `beamDampVelocitySplit`,
   `beamDampFast`, `beamDampRebound...` and `dampCutoffHz` count. Dampers never snap from speed alone; nodes are

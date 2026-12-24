@@ -297,7 +297,7 @@ impl Shape {
             hi = DVec3::splat(1.0);
         }
         let mut wheels = vec![];
-        for w in &def.wheels {
+        for (wi, w) in def.wheels.iter().enumerate() {
             let (a, b) = (local[w.node1], local[w.node2]);
             let nodes: Vec<usize> = w.tire_nodes.iter().chain(w.hub_nodes.iter()).copied().collect();
             let hub = (a + b) * 0.5;
@@ -307,7 +307,15 @@ impl Shape {
                 let d = local[i] - hub;
                 iw += sim.m[i] * (d - axis * d.dot(axis)).length_squared();
             }
-            wheels.push(ShapeWheel { hub, axis, radius: w.radius.max(0.05), nodes, inertia: iw.max(0.8) });
+            // a wheel that stands on the ground is as high as its load leaves it: with the built radius the
+            // suspension would find itself squeezed and throw the car up
+            let mut radius = w.radius.max(0.05);
+            if sim.wheels.get(wi).is_some_and(|x| x.contacts > 0) {
+                let at = com + r * hub;
+                let (gh, gn) = sim.ground.at(at.x, at.z);
+                radius = ((at.y - gh) * gn.normalize().y).clamp(radius * 0.85, radius);
+            }
+            wheels.push(ShapeWheel { hub, axis, radius, nodes, inertia: iw.max(0.8) });
         }
         let com_height = if wheels.is_empty() { -lo.y } else { wheels.iter().map(|w| w.radius - w.hub.y).fold(f64::MIN, f64::max) };
         // extremes of the collision nodes in 26 directions
