@@ -9,6 +9,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   of them stayed empty.
 - `plan_highways` no longer counts the streets of a city's port, airport and industrial zone twice, which tangled the
   lanes there into junctions with dozens of arms.
+- The road a port or airport gets of its own, where no highway reaches it, has lanes for traffic.
 
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by

@@ -151,6 +151,11 @@ fn places(p: &Value) -> Result<(Vec<Place>, Vec<Disc>), String> {
     Ok((out, discs))
 }
 
+/// The site whose own road to town a plan is: `freight:<site>:<n>`.
+fn stopgap_site(plan: &str) -> Option<&str> {
+    plan.strip_prefix(STOPGAP)?.rsplit_once(':').map(|(site, _)| site)
+}
+
 /// The places that the roads of a network join to this one, itself included.
 fn together(net: &Network, name: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::from([name.to_string()]);
@@ -251,7 +256,7 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if build {
         for k in store::plan_names().into_iter().filter(|k| k.starts_with(STOPGAP)) {
             store::forget(e, &k);
-            had_road.extend(k[STOPGAP.len()..].rsplit_once(':').map(|(site, _)| site.to_string()));
+            had_road.extend(stopgap_site(&k).map(str::to_string));
         }
     }
     let net = {
@@ -363,7 +368,9 @@ pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, S
     store::with_network(name, |n| {
         let inputs = n.ways.iter().map(|w| road_input(n, w, name)).collect();
         // (each plan once: a city's port or airport is a place of its own and also one of the city's plans)
-        let plans: BTreeSet<String> = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect();
+        let mut plans: BTreeSet<String> = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect();
+        // and the road to town of a site that the network does not reach
+        plans.extend(store::plan_names().into_iter().filter(|k| stopgap_site(k).is_some_and(|site| n.places.iter().any(|p| p.name == site))));
         (inputs, plans.into_iter().collect::<Vec<_>>())
     })
     .map(|(i, mut p)| {
