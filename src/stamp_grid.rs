@@ -604,6 +604,7 @@ pub(crate) mod tests {
     /// points (body, position, height before the edits). None without a GPU adapter.
     fn gpu_eval(words: &[[u32; 4]], pts: &[(u32, WPos, f32)], repeat: u32) -> Option<(Vec<[f32; 2]>, f64)> {
         use wgpu::util::DeviceExt;
+        let _gpu = crate::robust::gpu_test();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).ok()?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: None, required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), memory_hints: wgpu::MemoryHints::Performance, trace: wgpu::Trace::Off })).ok()?;

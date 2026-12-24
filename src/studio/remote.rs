@@ -259,6 +259,7 @@ mod tests {
         let out_path = std::env::var("AUTBOT_STUDIO_PREVIEW").unwrap_or("target/studio-preview.png".into());
         let bg_path = std::env::var("AUTBOT_STUDIO_BG").unwrap_or("docs/images/village.jpg".into());
         let bg = image::open(&bg_path).map(|i| image::imageops::resize(&i.into_rgba8(), w, h, image::imageops::FilterType::Triangle)).unwrap_or_else(|_| image::RgbaImage::from_pixel(w, h, image::Rgba([70, 110, 130, 255])));
+        let _gpu = crate::robust::gpu_test();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })).expect("adapter");
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: None, required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), memory_hints: wgpu::MemoryHints::Performance, trace: wgpu::Trace::Off })).expect("device");

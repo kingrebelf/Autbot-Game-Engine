@@ -531,6 +531,7 @@ mod tests {
                 pts.push(latlon(x, y));
             }
         }
+        let _gpu = crate::robust::gpu_test();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })) else {
             return;
