@@ -2435,6 +2435,12 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
         if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.18, 1.0, 0.64), vec3f(1.05, 1.0, 0.90), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
+        // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
+        // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
+        let mb = i.mat & 0xffu;
+        if (mb == MAT_BARK || mb == MAT_TRIPLANAR) {
+            s.sky_vis = min(s.sky_vis, mix(0.12, 1.0, sky_visibility(i.rel + m.normal * 0.8, s.up, i.clip.xy, s.sky_vis)));
+        }
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
         // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
         if ((i.mat & 0xffu) == MAT_CAP && ((i.mat >> 8u) & 0xffu) < 2u) { s.sky_vis = 0.4; }

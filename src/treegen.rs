@@ -3131,7 +3131,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 2, card_scale: 1.3, ..LOD1 } } else { LOD1 });
+                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let fol = g.sk.foliage();

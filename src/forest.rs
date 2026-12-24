@@ -1311,7 +1311,13 @@ fn trunk_radius(arch: u32) -> f32 {
 
 /// (measured on the models)
 const CROWN_RADII: &[(u32, f32)] = &[
-    (ARCH_OAK, 7.0),
+    (ARCH_OAK, 8.0), (ARCH_OAK2, 6.1), (ARCH_BIRCH, 5.0), (ARCH_BIRCH2, 3.4), (ARCH_BEECH, 7.0),
+    (ARCH_MAPLE, 6.2), (ARCH_PINE, 4.6), (ARCH_PINE2, 6.2), (ARCH_SPRUCE, 4.0), (ARCH_SPRUCE2, 2.4),
+    (ARCH_SNAG, 3.4), (ARCH_FIR, 3.7), (ARCH_LARCH, 4.3), (ARCH_SCOTS_PINE, 4.8), (ARCH_COCONUT_PALM, 5.4),
+    (ARCH_DATE_PALM, 2.5), (ARCH_FAN_PALM, 2.2), (ARCH_TREE_FERN, 2.0), (ARCH_SAGUARO, 1.0), (ARCH_PRICKLY_PEAR, 1.0),
+    (ARCH_ACACIA, 4.2), (ARCH_BAOBAB, 7.6), (ARCH_KAPOK, 11.7), (ARCH_MANGROVE, 2.9), (ARCH_BAMBOO, 2.5),
+    (ARCH_SNAG2, 3.2), (ARCH_WILLOW, 5.1), (ARCH_JOSHUA_TREE, 2.5), (ARCH_YUCCA, 0.5), (ARCH_MAHOGANY, 10.0),
+    (ARCH_FIG, 11.0), (ARCH_BANANA, 1.6),
 ];
 
 /// How close two crowns may stand, as a share of the sum of their radii: twigs interlock, limbs do not.
@@ -1385,6 +1391,11 @@ impl Rivals {
                 let (dx, dy) = (c.x - me.x, c.y - me.y);
                 let d2 = self.metric[0] * dx * dx + self.metric[1] * dx * dy + self.metric[2] * dy * dy;
                 if near.is_some_and(|n| n * n <= d2) {
+                    continue;
+                }
+                // (within an arm's length of a larger tree nothing grows, whatever becomes of that tree)
+                if d2 < 1.45 * 1.45 {
+                    near = Some(d2.sqrt());
                     continue;
                 }
                 let need = ra + crown(c);
