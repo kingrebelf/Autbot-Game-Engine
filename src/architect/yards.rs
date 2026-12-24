@@ -13,10 +13,23 @@ use crate::treegen::Mesh;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Size of the patches yards are drawn in.
 const PATCH: f32 = 72.0;
+
+/// The patches a piece of ground lies in.
+pub(super) fn patches_of(o: &Obb) -> impl Iterator<Item = (i32, i32)> + use<> {
+    let r = Vec2::splat(o.half.length() + 8.0);
+    let (lo, hi) = (((o.c - r) / PATCH).floor().as_ivec2(), ((o.c + r) / PATCH).floor().as_ivec2());
+    (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).map(move |y| (x, y)))
+}
+
+/// The patch whose yards stand as an entity at `p`.
+pub(super) fn patch_at(p: Vec2) -> (i32, i32) {
+    let c = (p / PATCH).floor().as_ivec2();
+    (c.x, c.y)
+}
 
 /// The yards of one patch of town, in metres from the patch's origin.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -164,6 +177,8 @@ struct Yards<'p, 'e> {
     pt: &'p mut Painter<'e>,
     patches: BTreeMap<(i32, i32), (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>)>,
     plants: Vec<Plant>,
+    /// only the ground of these patches, no trees or benches (None: everything)
+    only: Option<&'p HashSet<(i32, i32)>>,
 }
 
 impl Yards<'_, '_> {
@@ -223,8 +238,11 @@ impl Yards<'_, '_> {
     }
 
     fn finish(self) {
-        let Yards { pt, patches, plants } = self;
+        let Yards { pt, patches, plants, only } = self;
         for ((cx, cz), (strips, fences)) in patches {
+            if only.is_some_and(|o| !o.contains(&(cx, cz))) {
+                continue;
+            }
             let c = (Vec2::new(cx as f32, cz as f32) + 0.5) * PATCH;
             let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
             let spec = {
@@ -241,7 +259,7 @@ impl Yards<'_, '_> {
             let name = format!("arch:y{:x}", super::draw::fxhash(&recipe.to_string()));
             pt.put_kit("yard", name, move || yard(&spec), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, json!({"kind": "yards", "kit": {"y": recipe}}));
         }
-        for Plant(p, kind, size) in plants {
+        for Plant(p, kind, size) in plants.into_iter().filter(|_| only.is_none()) {
             let y = pt.e.ground(p.x, p.y);
             let turn = (p.x * 37.0 + p.y * 91.0).rem_euclid(360.0);
             pt.put("tree", kind, Vec3::new(p.x, y - 0.03, p.y), [turn, 0.0, 0.0], Vec3::splat(size), [1.0; 3], 0.0, false, json!({"feature": "garden_tree"}));
@@ -288,15 +306,18 @@ impl Lots {
     }
 }
 
-pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) {
+pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, only: Option<&'p HashSet<(i32, i32)>>) {
     let h = habit(&pt.era, &pt.region);
     let lots = Lots::new(plan);
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     // no tree stands in a street, a building or a square
     let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && plan.squares.iter().all(|s| !s.obb.contains(p));
-    let mut ys = Yards { pt, patches: BTreeMap::new(), plants: vec![] };
+    let mut ys = Yards { pt, patches: BTreeMap::new(), plants: vec![], only };
     for b in &plan.buildings {
         if matches!(b.form.as_str(), "park" | "pitch" | "construction_site" | "rail_yard" | "airfield" | "airport") || b.stilts {
+            continue;
+        }
+        if only.is_some_and(|o| !patches_of(&b.lot.unwrap_or(b.obb).grow(45.0)).any(|k| o.contains(&k))) {
             continue;
         }
         let mut dice = Dice(b.seed ^ 0x9A2D);
@@ -304,6 +325,17 @@ pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) {
             Some(lot) if b.category == "residential" && b.floors < 4 => home(&mut ys, &h, b, lot, &lots, &mut dice),
             Some(lot) => works(&mut ys, &h, b, lot, &mut dice),
             None => approach(&mut ys, &h, b, &roads, &mut dice),
+        }
+    }
+    if h.cars {
+        // the car parks of big buildings: stalls everywhere but at the building, at its doors and in the way in
+        for f in plan.features.iter().filter(|f| f.kind == "parking" && f.size[0].min(f.size[2]) > 11.0) {
+            let lot = super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
+            let reach = lot.half.length();
+            let mut keep: Vec<Obb> = plan.buildings.iter().filter(|b| b.obb.c.distance(lot.c) < reach + b.obb.half.length() + 6.0).map(|b| b.obb.grow(6.0)).collect();
+            keep.extend(plan.features.iter().filter(|d| d.kind == "drive").map(|d| super::settlement::obb_from(Vec2::new(d.pos[0], d.pos[2]), d.size[0] + 14.0, d.size[2], d.yaw_deg.to_radians())).filter(|d| d.c.distance(lot.c) < reach + d.half.length()));
+            let (x, z) = (lot.half.x - 0.6, lot.half.y - 0.6);
+            parking(&mut ys, &lot, [-x, x], [-z, z], false, &|p| keep.iter().all(|o| !o.contains(p)));
         }
     }
     ys.plants.retain(|p| clear(p.0, 0.4));
@@ -478,20 +510,24 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
         if gate[1] - gate[0] > 2.6 {
             ys.area("asphalt", &lot, gate, [street, back + 0.5], 0.06);
         }
-        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6]);
+        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6], true, &|_| true);
     } else if left.max(right) >= 11.0 {
         let x = if left > right { [-hx + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, hx - 0.6] };
-        parking(ys, &lot, x, [street, hz - 0.6]);
+        parking(ys, &lot, x, [street, hz - 0.6], true, &|_| true);
     }
 }
 
-/// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit.
-fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2]) {
+/// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit, where the ground is `open`.
+fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2], pave: bool, open: &dyn Fn(Vec2) -> bool) {
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
     if w < 6.0 || d < 5.0 {
         return;
     }
-    ys.area("asphalt", o, x, z, 0.06);
+    if pave {
+        ys.area("asphalt", o, x, z, 0.06);
+    }
+    // (the sheet of a big lot lies a little higher)
+    let lift = if pave { 0.085 } else { 0.11 };
     // rows of stalls along the longer side
     let wide = w >= d;
     let (len, across) = if wide { (w, d) } else { (d, w) };
@@ -504,7 +540,9 @@ fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2]) {
         // back lines meet back lines, so lines are drawn once per stall
         for i in 0..=n {
             let u = u0 + i as f32 * 2.5;
-            ys.strip("paint", at(u, v + 0.1), at(u, v + 4.8), 0.1, 0.085);
+            if open(at(u, v)) && open(at(u, v + 5.0)) {
+                ys.strip("paint", at(u, v + 0.1), at(u, v + 4.8), 0.1, lift);
+            }
         }
         // stalls, aisle, stalls, stalls, aisle...
         v += if row % 2 == 0 { 5.0 + 6.0 } else { 5.0 };
@@ -544,11 +582,14 @@ fn approach(ys: &mut Yards, h: &Habit, b: &Site, roads: &[(Vec<Vec2>, f32)], r: 
 fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
     let o = s.obb;
     let (hx, hz) = (o.half.x, o.half.y);
-    if hx.min(hz) < 9.0 || !matches!(s.kind.as_str(), "plaza" | "green") {
+    if hx.min(hz) < 6.0 || !s.kind.starts_with("pocket") && hx.min(hz) < 9.0 || !matches!(s.kind.as_str(), "plaza" | "green" | "pocket_plaza" | "pocket_park") {
         return;
     }
     let lawn = is_lawn(&ys.pt.era, &ys.pt.region, &s.kind);
     let bench = |ys: &mut Yards, p: Vec2, face: Vec2| {
+        if ys.only.is_some() {
+            return;
+        }
         let spec = kit::PropSpec { kind: "bench".into(), era: ys.pt.era.clone(), seed: 0 };
         let (_, size, cy) = kit::prop_m(&spec);
         let y = ys.y(p) + 0.07;
@@ -605,5 +646,5 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
 
 /// Squares laid out as a small park rather than paved over.
 pub(super) fn is_lawn(era: &str, region: &str, kind: &str) -> bool {
-    kind == "green" || kind == "plaza" && matches!(era, "modern" | "industrial" | "near_future") && matches!(region, "north_america" | "oceania" | "" | "western_europe")
+    matches!(kind, "green" | "pocket_park") || kind == "plaza" && matches!(era, "modern" | "industrial" | "near_future") && matches!(region, "north_america" | "oceania" | "" | "western_europe")
 }

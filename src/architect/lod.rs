@@ -366,7 +366,7 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
                     x.hidden = false;
                 }
                 let site = x.data.get("site").and_then(|v| v.as_u64());
-                let prop = x.data.get("feature").and_then(|v| v.as_str()).is_some_and(|f| !matches!(f, "runway" | "apron" | "parking" | "yard" | "cemetery" | "turning_circle" | "helipad" | "pad"));
+                let prop = x.data.get("feature").and_then(|v| v.as_str()).is_some_and(|f| !matches!(f, "runway" | "apron" | "parking" | "drive" | "yard" | "cemetery" | "turning_circle" | "helipad" | "pad"));
                 if site.is_none() && !prop {
                     continue;
                 }

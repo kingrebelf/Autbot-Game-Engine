@@ -581,8 +581,15 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         essentials_only: p.get("essentials_only").and_then(|v| v.as_bool()).unwrap_or(false),
         graded: false,
         district: String::new(),
+        taken: vec![],
     };
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement").to_string();
+    // it keeps off the built places round it, and a highway through its ground goes round it from now on
+    let (towns, fixed) = built_places();
+    let taken = fixed.into_iter().chain(towns.iter().filter(|t| t.name != name).map(|t| (t.centre, t.radius))).filter(|(c, r)| c.distance(centre) > *r).collect();
+    let opt = Options { taken, ..opt };
+    let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
+    let highways = if build { take_up_highways(e, centre, super::settlement::core_radius(&rs, population.unwrap_or(rs.population.default), opt.max_buildings) * 1.3) } else { vec![] };
     let mut plan = {
         let g = EngineGround(e);
         generate(&g, &rs, &opt)
@@ -641,6 +648,11 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
             Ok(v) => out["airport"] = v,
             Err(x) => out["airport"] = json!({"left_out": x}),
         }
+    }
+    if !highways.is_empty() {
+        out["roads"] = json!(relay_highways(e, &highways, &[], &name));
+    } else if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
+        join_up(e);
     }
     Ok(out)
 }
@@ -747,8 +759,45 @@ pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     Ok(json!({"name": name, "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
 }
 
+/// What a plan told navigation (and with it the minimap) goes with it: its streets, houses and places.
+fn forget_nav(e: &mut Engine, st: &Stored) {
+    let body = body_name(e);
+    let Some(w) = e.nav.worlds.get_mut(&body).filter(|w| !w.roads.edges.is_empty() || !w.buildings.is_empty()) else { return };
+    let cell = |x: f32, z: f32| ((x / 4.0).floor() as i32, (z / 4.0).floor() as i32);
+    let mut on = std::collections::HashSet::new();
+    let ways = st.network.iter().flat_map(|n| n.ways.iter().map(|w| w.xz()));
+    for line in st.plan.roads.iter().map(|r| r.xz()).chain(ways) {
+        for p in geom::resample(&line, 2.0) {
+            let (x, z) = cell(p.x, p.y);
+            on.extend((-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, z + j))));
+        }
+    }
+    let mut houses: std::collections::HashMap<(i32, i32), Vec<&Obb>> = Default::default();
+    for b in &st.plan.buildings {
+        houses.entry(((b.obb.c.x / 64.0).floor() as i32, (b.obb.c.y / 64.0).floor() as i32)).or_default().push(&b.obb);
+    }
+    let gone = |p: Vec2, grow: f32| {
+        let (x, z) = ((p.x / 64.0).floor() as i32, (p.y / 64.0).floor() as i32);
+        (-1..=1).any(|i| (-1..=1).any(|j| houses.get(&(x + i, z + j)).is_some_and(|v| v.iter().any(|o| o.grow(grow).contains(p)))))
+    };
+    let w = Arc::make_mut(w);
+    let nodes = &w.roads.nodes;
+    // (the lane network's own streets, `rn:`, are its business: it is built again)
+    w.roads.edges.retain(|ed| {
+        let (a, b) = (nodes[ed.a], nodes[ed.b]);
+        ed.name.starts_with("rn:") || ![a, b, [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]].iter().all(|p| on.contains(&cell(p[0], p[1])))
+    });
+    w.buildings.retain(|b| {
+        let r = b.bounds();
+        !gone(Vec2::new(r[0] + r[2], r[1] + r[3]) * 0.5, 0.0)
+    });
+    w.places.retain(|q| !gone(Vec2::new(q.pos[0], q.pos[1]), 3.0));
+    w.reindex();
+}
+
 /// Take a built plan out of the world: its entities, clearings and felled trees.
 fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
+    forget_nav(e, st);
     let n = remove_ids(e, &st.entities);
     crate::breakables::forget(e, &st.entities);
     e.gc_generated_meshes();
@@ -1006,11 +1055,15 @@ pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
 }
 
 fn remove_ids(e: &mut Engine, ids: &[u32]) -> usize {
+    remove_ids_if(e, ids, |_| true)
+}
+
+fn remove_ids_if(e: &mut Engine, ids: &[u32], pred: impl Fn(&crate::scene::Entity) -> bool) -> usize {
     let set: std::collections::HashSet<u32> = ids.iter().copied().collect();
     let mut c = e.scripts.ctx.borrow_mut();
     let before = c.entities.len();
     // (a plan made in another world lists ids that may be something else here)
-    let ours = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "architect");
+    let ours = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "architect") && pred(x);
     c.entities.retain(|x| !set.contains(&x.id) || !ours(x));
     let n = before - c.entities.len();
     drop(c);
@@ -1419,17 +1472,31 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         population_scale: scale,
         max_buildings: p.get("max_buildings").and_then(|v| v.as_u64()).unwrap_or(1500) as usize,
         essentials_only: p.get("essentials_only").and_then(|v| v.as_bool()).unwrap_or(false),
+        taken: vec![],
+        older: vec![],
     };
+    let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
     // replace an earlier city of this name
     let _ = clear_city(e, &json!({"name": name}));
-    let mut plan = {
-        let g = EngineGround(e);
-        city::plan_city(&g, &prof, &reqs, &opt)?
+    // what stands here already: the city's heart takes the place of a town under it, the rest of it grows round
+    let mut opt = opt;
+    let made_way = older_places(e, &prof, &reqs, &mut opt, build)?;
+    // the highways lead elsewhere once the city is there: they are taken up now and laid again round it
+    let highways = if build { take_up_highways(e, centre, 12_000.0) } else { vec![] };
+    let planned = city::plan_city(&EngineGround(e), &prof, &reqs, &opt);
+    let mut plan = match planned {
+        Ok(p) => p,
+        Err(why) => {
+            relay_highways(e, &highways, &made_way, &name);
+            return Err(why);
+        }
     };
+    if !made_way.is_empty() {
+        plan.notes.push(format!("{} made way for the heart of the city{}.", made_way.join(", "), if build { " (undo brings it back)" } else { "" }));
+    }
     for d in &mut plan.districts {
         name_sites(&mut d.plan, &prof.region, prof.year, text(p, "town"), opt.seed, &city::district_key(&name, &d.name));
     }
-    let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
     let clear_veg = p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true);
     let total_budget = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(ENTITY_LIMIT));
     let mut plans: Vec<String> = vec![];
@@ -1547,8 +1614,221 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let mut summary = out.clone();
     summary.as_object_mut().map(|o| o.remove("interpreted"));
-    CITIES.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(CityRecord { plans: out["plans"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(), summary }));
+    CITIES.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), Arc::new(CityRecord { plans: out["plans"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(), summary }));
+    if build {
+        let mut laid = relay_highways(e, &highways, &made_way, &name);
+        if laid.is_empty() {
+            join_up(e);
+        }
+        if laid.is_empty() && p.get("lanes").and_then(|v| v.as_bool()).unwrap_or(true) {
+            // lanes, signals, paint and the streets on the minimap (a highway network brings them for all it joins)
+            laid = vec![match crate::tools::call(e, "road_network_build", &json!({"settlement": name})) {
+                Ok(v) => json!({"lanes": {"stats": v["stats"], "check": v["check"]}}),
+                Err(x) => json!({"lanes": {"error": x.message}}),
+            }];
+        }
+        out["roads"] = json!(laid);
+    }
+    let found = clashes(|k| plans.iter().any(|p| p == k) || !build || k.starts_with("freight:"), build);
+    if !found.is_empty() {
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        found.iter().for_each(|c| *kinds.entry(c.kind).or_default() += 1);
+        out["clashes"] = json!({"count": found.len(), "kinds": kinds, "first": found.iter().take(40).collect::<Vec<_>>()});
+    }
     Ok(out)
+}
+
+/// Make the built plans fit where they meet: houses that a site or its road to town has come to stand on make way, and
+/// the kerbs of roads open where the roads of another plan join them. Returns the houses taken down.
+pub(super) fn join_up(e: &mut Engine) -> usize {
+    let mut all: Vec<(String, Arc<Stored>)> = PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.clone())).collect();
+    if all.len() < 2 {
+        return 0;
+    }
+    // ---- what is in the way of the sites and their roads
+    let strips = |p: &SettlementPlan| -> Vec<Obb> {
+        let bands = p.roads.iter().flat_map(|r| {
+            let l = r.xz();
+            l.windows(2).map(|w| Obb { c: (w[0] + w[1]) * 0.5, half: Vec2::new(w[0].distance(w[1]) * 0.5, r.width_m * 0.5 + 0.5), angle: -(w[1] - w[0]).y.atan2((w[1] - w[0]).x) }).collect::<Vec<_>>()
+        });
+        bands.chain(p.pads.iter().map(|q| q.obb())).collect()
+    };
+    let late: Vec<(String, Vec<Obb>)> = all.iter().filter(|(k, s)| s.plan.facility.is_some() || k.starts_with("freight:")).map(|(k, s)| (k.clone(), strips(&s.plan))).collect();
+    let bounds = |v: &[Obb]| v.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), o| (a.min(o.c - o.half.length()), b.max(o.c + o.half.length())));
+    let late: Vec<(Vec2, Vec2, Vec<Obb>)> = late.into_iter().filter(|l| !l.1.is_empty()).map(|(_, v)| { let (a, b) = bounds(&v); (a, b, v) }).collect();
+    let mut jobs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut down = 0;
+    for (k, (name, s)) in all.iter_mut().enumerate().filter(|(_, (n, s))| s.plan.facility.is_none() && !n.starts_with("freight:") && !s.plan.buildings.is_empty()) {
+        let hit = |o: &Obb| late.iter().any(|(a, b, v)| o.c.cmpgt(*a - 40.0).all() && o.c.cmplt(*b + 40.0).all() && v.iter().any(|q| q.overlaps(o)));
+        let gone: Vec<usize> = s.plan.buildings.iter().filter(|b| hit(&b.obb)).map(|b| b.id).collect();
+        if gone.is_empty() {
+            continue;
+        }
+        let st = Arc::make_mut(s);
+        let mut patches = std::collections::HashSet::new();
+        for b in st.plan.buildings.iter().filter(|b| gone.contains(&b.id)) {
+            patches.extend(super::yards::patches_of(&b.lot.unwrap_or(b.obb).grow(45.0)));
+        }
+        st.plan.buildings.retain(|b| !gone.contains(&b.id));
+        st.plan.housed_households = st.plan.buildings.iter().map(|b| b.households).sum();
+        st.plan.notes.push(format!("{} building(s) made way for a port, airport or works and its roads.", gone.len()));
+        down += gone.len();
+        let body = body_name(e);
+        remove_ids_if(e, &st.entities, |x| {
+            let at = Vec2::new(x.position[0], x.position[2]);
+            let of = |k: &str| x.data.get(k);
+            match of("site").and_then(|v| v.as_u64()) {
+                Some(id) => gone.contains(&(id as usize)),
+                None if of("kind").is_some_and(|v| v == "yards") => patches.contains(&super::yards::patch_at(at)),
+                // lamps, trees and benches along what is now a road
+                None => of("road").is_none() && of("feature").is_some() && hit(&Obb { c: at, half: Vec2::splat(0.4), angle: 0.0 }),
+            }
+        });
+        let left = budget(e, 4000);
+        let new = super::draw::draw_parts(e, &st.plan, name, body, left, &[], &patches);
+        st.entities.extend(new);
+        jobs.entry(k).or_default();
+    }
+    // ---- kerbs
+    let (mut ways, mut own) = (vec![], vec![]);
+    let (mut plan, mut index) = (vec![], vec![]);
+    for (k, (_, s)) in all.iter().enumerate() {
+        if let Some(n) = &s.network {
+            ways.extend(n.ways.iter().map(|w| w.as_road()));
+        }
+        for (i, r) in s.plan.roads.iter().enumerate().filter(|(_, r)| r.points.len() > 1 && r.class != "path") {
+            own.push(r.clone());
+            plan.push(k);
+            index.push((k, i));
+        }
+    }
+    let n = own.len();
+    // (an end that lies on the other road, but short of its middle, goes on to it)
+    let before: Vec<f32> = own.iter().map(|r: &super::roads::Road| r.length_m).collect();
+    let houses: Vec<super::settlement::Site> = all.iter().flat_map(|(_, s)| s.plan.buildings.iter().cloned()).collect();
+    super::junctions::reach_roads(&mut own, &houses, &EngineGround(e));
+    let longer: Vec<bool> = own.iter().zip(before).map(|(r, l)| r.length_m > l).collect();
+    let mut roads: Vec<&mut super::roads::Road> = own.iter_mut().collect();
+    roads.extend(ways.iter_mut().filter(|r| r.points.len() > 1));
+    plan.resize(roads.len(), usize::MAX);
+    let changed = super::grading::seams(&mut roads, &plan);
+    for i in (0..n).filter(|&i| changed[i] || longer[i]) {
+        jobs.entry(index[i].0).or_default().push(i);
+    }
+    let body = body_name(e);
+    for (k, list) in jobs {
+        let (name, s) = &mut all[k];
+        let st = Arc::make_mut(s);
+        if !list.is_empty() {
+            let again: Vec<usize> = list.iter().map(|&i| index[i].1).collect();
+            let ids: Vec<u64> = again.iter().map(|i| st.plan.roads[*i].id as u64).collect();
+            for i in list {
+                st.plan.roads[index[i].1] = std::mem::take(&mut own[i]);
+            }
+            let of = |x: &crate::scene::Entity, l: &str| x.data.pointer(&format!("/kit/{l}/seed")).and_then(|v| v.as_u64());
+            remove_ids_if(e, &st.entities, |x| x.data.get("road").is_some() && of(x, "r").or_else(|| of(x, "g")).is_some_and(|id| ids.contains(&id)));
+            let left = budget(e, 40_000);
+            let new = super::draw::draw_parts(e, &st.plan, name, body.clone(), left, &again, &Default::default());
+            st.entities.extend(new);
+        }
+        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.clone(), s.clone());
+    }
+    e.gc_generated_meshes();
+    bump();
+    down
+}
+
+/// The towns that stand in the world, and the ground of its cities' districts and its sites (centre, radius).
+fn built_places() -> (Vec<super::city::Older>, Vec<(Vec2, f32)>) {
+    let (mut towns, mut fixed) = (vec![], vec![]);
+    let cities = CITIES.lock().unwrap_or_else(|e| e.into_inner());
+    for (k, s) in PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty() && s.network.is_none()) {
+        let at = Vec2::from(s.plan.centre);
+        if let Some(f) = &s.plan.facility {
+            fixed.extend(f.keep_clear.first().map(|c| (Vec2::new(c[0], c[1]), c[2])));
+        } else if !s.plan.buildings.is_empty() {
+            let r = super::city::whole_radius(&s.plan);
+            if cities.values().any(|c| c.plans.contains(k)) {
+                fixed.push((at, r));
+            } else {
+                towns.push(super::city::Older { name: k.clone(), centre: at, radius: r, plan: Arc::new(s.plan.clone()) });
+            }
+        }
+    }
+    (towns, fixed)
+}
+
+/// The built places round a city about to be planned, for its options. Towns under its heart make way: they are named
+/// (and with `clear` taken out of the world), the rest is ground the city keeps off.
+fn older_places(e: &mut Engine, prof: &super::Profile, reqs: &[super::city::DistrictReq], opt: &mut super::city::CityOptions, clear: bool) -> Result<Vec<String>, String> {
+    use super::city;
+    let (mut towns, fixed) = built_places();
+    opt.taken = fixed.iter().copied().chain(towns.iter().map(|t| (t.centre, t.radius))).collect();
+    let heart = city::heart(&EngineGround(e), prof, reqs, opt)?;
+    let under = |t: &city::Older| heart.is_some_and(|(c, r)| c.distance(t.centre) < r + t.radius);
+    let gone: Vec<String> = towns.iter().filter(|t| under(t)).map(|t| t.name.clone()).collect();
+    if clear {
+        for n in &gone {
+            clear_settlement(e, &json!({"name": n}))?;
+        }
+    }
+    towns.retain(|t| !gone.contains(&t.name));
+    opt.taken = fixed.into_iter().chain(towns.iter().map(|t| (t.centre, t.radius))).collect();
+    opt.older = towns;
+    Ok(gone)
+}
+
+/// Take out every highway network that comes within `near` of `c`; returns their names and what they were planned with.
+fn take_up_highways(e: &mut Engine, c: Vec2, near: f32) -> Vec<(String, Value)> {
+    let nets: Vec<(String, Value)> = PLANS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(_, s)| !s.stamps.is_empty() && s.network.as_ref().is_some_and(|n| n.ways.iter().flat_map(|w| &w.points).any(|p| Vec2::new(p[0], p[2]).distance(c) < near)))
+        .map(|(k, s)| (k.clone(), s.params.clone()))
+        .collect();
+    for (k, _) in &nets {
+        forget(e, k);
+    }
+    nets
+}
+
+/// Lay the highways again that `take_up_highways` took out, without the places that are `gone` and with the city.
+fn relay_highways(e: &mut Engine, nets: &[(String, Value)], gone: &[String], city: &str) -> Vec<Value> {
+    let mut out = vec![];
+    for (k, params) in nets {
+        let mut q = params.clone();
+        q["name"] = json!(k);
+        q["build"] = json!(true);
+        if let Some(a) = q.get_mut("places").and_then(|v| v.as_array_mut()) {
+            a.retain(|v| !v.as_str().is_some_and(|n| gone.iter().any(|g| g == n)));
+            if plans_of(city).iter().any(|n| with_plan(n, |_| ()).is_some()) && !a.iter().any(|v| v == city) {
+                a.push(json!(city));
+            }
+        }
+        out.push(match super::highways::agent::plan_highways(e, &q) {
+            Ok(v) => json!({"name": k, "network": v["network"], "lanes": v["lanes"]}),
+            Err(x) => json!({"name": k, "error": x}),
+        });
+    }
+    out
+}
+
+/// What stands or runs where it must not (`clash`) among the plans that `of` picks.
+fn clashes(of: impl Fn(&str) -> bool, built: bool) -> Vec<super::clash::Clash> {
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list: Vec<(&str, SettlementPlan)> = vec![];
+    for (k, s) in plans.iter().filter(|(_, s)| !built || !s.entities.is_empty()) {
+        match &s.network {
+            // (highways as plain roads, ends and all)
+            Some(n) => list.push((k, SettlementPlan { roads: n.ways.iter().map(|w| w.as_road()).collect(), ..SettlementPlan::empty() })),
+            None => list.push((k, s.plan.clone())),
+        }
+    }
+    let refs: Vec<(&str, &SettlementPlan)> = list.iter().map(|(k, p)| (*k, p)).collect();
+    let mut found = super::clash::find(&refs);
+    found.retain(|c| c.plans.iter().any(|p| of(p)));
+    found
 }
 
 /// Remove a city: every district plan, the arterials, their entities, clearings and felled trees.

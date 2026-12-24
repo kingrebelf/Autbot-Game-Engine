@@ -235,7 +235,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     super::signs::draw_signs(&mut pt, plan, name);
     if plan.facility.is_none() {
-        super::yards::draw_yards(&mut pt, plan);
+        super::yards::draw_yards(&mut pt, plan, None);
     }
     super::sitedraw::draw(&mut pt, plan);
     pt.upload();
@@ -349,6 +349,20 @@ pub fn draw_approach(e: &mut dyn Canvas, b: &super::settlement::Site, tags: Vec<
         let size = t.half * 2.0 - Vec3::new(0.02, 0.0, 0.02);
         pt.put("step", "cube", Vec3::new(c.x, b.floor_y + t.centre.y - 0.008, c.y), [b.angle_deg, 0.0, 0.0], size, t.color, 0.0, true, json!({"site": b.id}));
     }
+    pt.ids
+}
+
+/// Some roads of a plan alone, and the yards of some patches of it (what stood there has changed).
+pub(super) fn draw_parts(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, body: String, left: usize, roads: &[usize], patches: &std::collections::HashSet<(i32, i32)>) -> Vec<u32> {
+    let of = |f: &dyn Fn(&super::settlement::Site) -> String, k: &str| plan.buildings.first().map(f).unwrap_or_else(|| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string());
+    let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, of(&|b| b.region.clone(), "region"), of(&|b| b.era.clone(), "era"));
+    for k in roads {
+        draw_road(&mut pt, &plan.roads[*k]);
+    }
+    if !patches.is_empty() {
+        super::yards::draw_yards(&mut pt, plan, Some(patches));
+    }
+    pt.upload();
     pt.ids
 }
 
@@ -1317,9 +1331,9 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
         }
         return;
     }
-    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
+    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "drive" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
         let surface = match f.kind.as_str() {
-            "runway" | "apron" | "parking" | "turning_circle" => "asphalt",
+            "runway" | "apron" | "parking" | "drive" | "turning_circle" => "asphalt",
             "helipad" | "pad" => "concrete",
             "cemetery" => "grass",
             _ => "gravel",
@@ -1373,10 +1387,10 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
             };
             pt.put(&f.kind, "cylinder", p + Vec3::Y * s.y * 0.5, yaw, s, col, 0.0, true, d);
         }
-        "runway" | "apron" | "parking" | "cemetery" | "yard" | "turning_circle" | "helipad" | "pad" => {
+        "runway" | "apron" | "parking" | "drive" | "cemetery" | "yard" | "turning_circle" | "helipad" | "pad" => {
             let col = match f.kind.as_str() {
                 "runway" | "apron" => [0.22, 0.22, 0.24],
-                "parking" | "turning_circle" | "pad" | "helipad" => [0.3, 0.3, 0.32],
+                "parking" | "drive" | "turning_circle" | "pad" | "helipad" => [0.3, 0.3, 0.32],
                 "cemetery" => [0.36, 0.5, 0.3],
                 _ => [0.5, 0.45, 0.36],
             };

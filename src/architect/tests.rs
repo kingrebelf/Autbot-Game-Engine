@@ -132,7 +132,7 @@ fn stairs_meet_the_code() {
 
 fn check_settlement(g: &dyn Ground, p: &Profile, seed: u64, pop: Option<u32>) -> Result<(usize, usize), String> {
     let rs = lib().resolve(p)?;
-    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, graded: false, district: String::new() });
+    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, ..Default::default() });
     let graded = grade::Graded::new(g, &plan.discs);
     let cache = terrain::HeightCache::new(&graded, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
     let rep = validate::settlement(&plan, &rs, &cache);
@@ -374,8 +374,8 @@ fn district_layout_has_no_overlaps() {
         ("edge".into(), 1200.0, false),
     ];
     for g in [&Flat { h: 60.0, water: 40.0 } as &dyn Ground, &Coast as &dyn Ground] {
-        let c = city::layout(g, Vec2::ZERO, &items, 3);
-        let again = city::layout(g, Vec2::ZERO, &items, 3);
+        let c = city::layout(g, Vec2::ZERO, &items, &[], 3);
+        let again = city::layout(g, Vec2::ZERO, &items, &[], 3);
         assert_eq!(c, again, "layout is deterministic");
         for i in 0..items.len() {
             for j in i + 1..items.len() {
@@ -416,7 +416,7 @@ fn city_has_every_district_kind() {
     }
     let base = profile("modern", "north_america", "middle", "city");
     let t = std::time::Instant::now();
-    let plan = city::plan_city(&Coast, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.5, max_buildings: 1500, essentials_only: true }).unwrap();
+    let plan = city::plan_city(&Coast, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.5, max_buildings: 1500, essentials_only: true, taken: vec![], older: vec![] }).unwrap();
     eprintln!("city planned in {:.1} s", t.elapsed().as_secs_f32());
     // a saved scene brings every plan back whole, also what the tools do not show
     for d in &plan.districts {
