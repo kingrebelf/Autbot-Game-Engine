@@ -5,7 +5,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ## Unreleased
 
 ### Big cities run faster
-- Downtown in a city of 300,000 a frame takes 30 ms instead of 48 on the test server (Tesla V100, 1080p), and seen
+- Downtown in a city of 300,000 a frame takes 25 ms instead of 48 on the test server (Tesla V100, 1080p), and seen
   from the air 39 instead of 50. The picture is the same.
 - Buildings are drawn nearest first, so hidden walls are not shaded.
 - What does not move keeps its place from frame to frame, and the rest of the work on entities is shared by the

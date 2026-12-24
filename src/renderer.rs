@@ -2936,8 +2936,15 @@ impl Renderer {
         if self.ent_arena.grows != grows {
             self.arena_moved();
         }
+        // (what is written waits in upload memory for the next submission: a city's worth goes in portions)
+        let mut waiting = 0;
         for (name, mesh) in new {
             self.put_entity_mesh(name, mesh);
+            waiting += std::mem::size_of_val(&mesh.vertices[..]) + std::mem::size_of_val(&mesh.indices[..]);
+            if waiting > 64 << 20 {
+                self.flush_gpu();
+                waiting = 0;
+            }
         }
         self.note_mesh_add(t.ms());
     }
