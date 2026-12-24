@@ -194,6 +194,9 @@ pub struct FurnSpec {
     pub era: String,
     pub tier: String,
     pub seed: u64,
+    /// The modern era before computers: typewriters, dials and lamps.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub analog: bool,
     /// Words on it, its house colours, and the year (0: only the era matters).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
@@ -267,6 +270,7 @@ pub(super) struct F {
     pub w: f32,
     pub h: f32,
     pub d: f32,
+    pub analog: bool,
 }
 
 /// A piece in metres.
@@ -275,7 +279,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
     let mut r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     let c = colours(e, tier, &mut r);
     let [w, h, d] = s.size;
-    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d };
+    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, analog: s.analog };
     match s.item.as_str() {
         "bed_single" | "bed_double" | "bed_king" => f.bed(),
         "crib" => f.crib(),
@@ -304,7 +308,8 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         "console" => f.console(),
         "coat_rack" => f.coats(),
         k => {
-            if !f.transport(s) && !f.trade_fitting(k) && !f.fitting(k) {
+            // (a terminal's things have a year; some of them, such as conveyors, go by a name that other places use too)
+            if !(s.year != 0 && f.transport(s)) && !f.trade_fitting(k) && !f.fitting(k) && !f.civic_fitting(k) && !f.transport(s) {
                 let (w, h, d) = (f.w * 0.5, f.h, f.d * 0.5);
                 let m = f.c.wood;
                 f.k.soft([-w, 0.0, -d], [w, h, d], 0.02, &m);
@@ -625,7 +630,7 @@ impl F {
         self.k.soft([-w + 0.15, 0.48, -d + 0.1], [w - 0.15, 0.6, -d + 0.45], 0.05, &linen);
     }
 
-    fn hospital_bed(&mut self) {
+    pub fn hospital_bed(&mut self) {
         if self.e < 5 {
             return self.bed();
         }

@@ -40,7 +40,9 @@
       "public":     {"width_m": 1.83,  "height_m": 2.134, "latch_clear_m": 0.457},
       "wide":       {"width_m": 1.12,  "height_m": 2.134, "latch_clear_m": 0.457},
       "garage":     {"width_m": 2.75,  "height_m": 2.3,   "latch_clear_m": 0.15},
-      "fire_exit":  {"width_m": 0.915, "height_m": 2.032, "latch_clear_m": 0.305}
+      "fire_exit":  {"width_m": 0.915, "height_m": 2.032, "latch_clear_m": 0.305},
+      "secure":     {"width_m": 1.05,  "height_m": 2.134, "latch_clear_m": 0.305},
+      "cell":       {"width_m": 0.86,  "height_m": 2.032, "latch_clear_m": 0.15}
     }
   },
   "jobs": {

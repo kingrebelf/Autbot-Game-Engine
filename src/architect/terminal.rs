@@ -99,6 +99,8 @@ pub fn plan(rs: &RuleSet, inp: &Input, info: &Info) -> Result<BuildingPlan, Stri
         info,
         place,
         p: BuildingPlan {
+            name: String::new(),
+            technology: 0.0,
             building: inp.building.clone(), label: bt.label.clone(), plan: "terminal".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m,
             occupants: (w * d * floors as f32 / 8.0) as u32, bedrooms: 0, wcs_required: 0,
             levels: (0..floors).map(|i| Level { index: i, y: i as f32 * fh, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }).collect(),
@@ -252,7 +254,7 @@ impl T<'_> {
         let q = Rect::new(if r[0] <= 0.01 { te } else { r[0] + ti }, if r[1] <= 0.01 { te } else { r[1] + ti }, if r[2] >= w - 0.01 { w - te } else { r[2] - ti }, if r[3] >= d - 0.01 { d - te } else { r[3] - ti });
         let lv = &mut self.p.levels[l];
         let id = format!("l{l}r{}", lv.rooms.len());
-        lv.rooms.push(Room { id, kind: kind.into(), label: label.into(), rect: q.arr(), area_m2: q.area(), outdoor: false, open: true, lux_target: 200.0, lux_planned: 200.0, lumens: 0.0, unit: None, r: q });
+        lv.rooms.push(Room { dept: String::new(), zone: String::new(), id, kind: kind.into(), label: label.into(), rect: q.arr(), area_m2: q.area(), outdoor: false, open: true, lux_target: 200.0, lux_planned: 200.0, lumens: 0.0, unit: None, r: q });
         lv.rooms.len() - 1
     }
 

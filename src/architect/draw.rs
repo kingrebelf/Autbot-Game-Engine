@@ -59,11 +59,13 @@ pub(super) struct Painter<'a> {
     interior: String,
     /// Drawing the outside of the building (exterior walls, their windows, the roof): seen from afar, so not interior.
     pub(super) shell: bool,
+    /// The storeys to furnish, first and last (None: all).
+    pub(super) storeys: Option<(u32, u32)>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(e: &'a mut dyn Canvas, tags: Vec<String>, body: String, left: usize, region: String, era: String) -> Self {
-        Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, region, era, interior: String::new(), shell: false }
+        Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, region, era, interior: String::new(), shell: false, storeys: None }
     }
 
     /// Everything drawn: the entities, and what there was no room for.
@@ -367,7 +369,7 @@ fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
         let spec = seated_spec(pt.e, b);
         let (size, cy) = super::kit::building_box(&spec);
         let what = if b.landmark { "landmark" } else { "building" };
-        let data = json!({"building": b.building, "label": b.label, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
+        let data = json!({"building": b.building, "label": b.label, "name": b.name, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
         let pos = Vec3::new(b.obb.c.x, b.floor_y + cy, b.obb.c.y);
         let name = spec.key();
         let sp = spec.clone();
@@ -865,18 +867,25 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
     for b in &plan.buildings {
         let Some(level) = b.pad else { continue };
         let depth = (b.ground_max - level).abs().max((level - b.ground_min).abs());
-        let (hx, hz) = (b.obb.half.x, b.obb.half.y);
-        let (long, short, axis) = if hx > hz { (hx, hz, Vec2::X) } else { (hz, hx, Vec2::Y) };
-        let n = (long / short.max(1.0)).ceil().clamp(1.0, 12.0) as usize;
-        let half = long / n as f32;
-        // reaches the corners of its share of the footprint, and a path's width beyond the walls
-        let radius = half.hypot(short) + 0.6;
-        for i in 0..n {
-            let p = b.obb.to_world(axis * (half * (2 * i + 1) as f32 - long));
-            edits.push(StampDef { x: p.x, z: p.y, radius, height: level, kind: 0.0, falloff: (1.5 + 1.6 * depth).clamp(2.0, 7.0), body: body.into(), road_end: None });
-        }
+        edits.extend(footprint_edits(&b.obb, level, 0.0, (1.5 + 1.6 * depth).clamp(2.0, 7.0), body));
     }
     edits
+}
+
+/// The discs that cover a building's footprint: a level pad (`kind` 0), or no more than cleared of plants (2).
+pub fn footprint_edits(o: &Obb, level: f32, kind: f32, falloff: f32, body: &str) -> Vec<StampDef> {
+    let (hx, hz) = (o.half.x, o.half.y);
+    let (long, short, axis) = if hx > hz { (hx, hz, Vec2::X) } else { (hz, hx, Vec2::Y) };
+    let n = (long / short.max(1.0)).ceil().clamp(1.0, 12.0) as usize;
+    let half = long / n as f32;
+    // reaches the corners of its share of the footprint, and a path's width beyond the walls
+    let radius = half.hypot(short) + 0.6;
+    (0..n)
+        .map(|i| {
+            let p = o.to_world(axis * (half * (2 * i + 1) as f32 - long));
+            StampDef { x: p.x, z: p.y, radius, height: level, kind, falloff, body: body.into(), road_end: None }
+        })
+        .collect()
 }
 
 /// Runways and aprons: an even strip each, cut and filled, with nothing growing on it. The runway runs straight from
@@ -1253,8 +1262,8 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
     let d = json!({"feature": f.kind});
     let yaw = [f.yaw_deg, 0.0, 0.0];
     // props from the kit
-    if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") {
-        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if f.kind == "market_stall" { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
+    if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") || super::grounds::KINDS.contains(&f.kind.as_str()) {
+        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if matches!(f.kind.as_str(), "market_stall" | "filter_bed") { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
         let (_, size, cy) = super::kit::prop_m(&spec);
         let g = pt.e.ground(p.x, p.z);
         let data = json!({"feature": f.kind, "kit": {"x": spec}});
@@ -1536,8 +1545,16 @@ mod road_tests {
 /// A building's furnished interior on its own (floors, walls, stairs, furniture, lights).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_building(e: &mut dyn Canvas, p: &BuildingPlan, o: Obb, floor: f32, roof: bool, tags: Vec<String>, body: String, left: usize, region: String, era: String, interior: String) -> (Vec<u32>, BTreeMap<String, u32>) {
+    draw_storeys(e, p, o, floor, roof, tags, body, left, region, era, interior, None)
+}
+
+/// `draw_building` with the doors, furniture and signs of only the storeys from `near.0` to `near.1`; the rooms' walls,
+/// floors and stairs are there on all of them.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_storeys(e: &mut dyn Canvas, p: &BuildingPlan, o: Obb, floor: f32, roof: bool, tags: Vec<String>, body: String, left: usize, region: String, era: String, interior: String, near: Option<(u32, u32)>) -> (Vec<u32>, BTreeMap<String, u32>) {
     let mut pt = Painter::new(e, tags, body, left, region, era);
     pt.interior = interior;
+    pt.storeys = near;
     super::interior::draw(&mut pt, p, o, floor, roof);
     pt.upload();
     (pt.ids, pt.skipped)

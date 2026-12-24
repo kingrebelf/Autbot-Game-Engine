@@ -124,7 +124,7 @@ pub struct Globals {
     /// rainbow), y the weather clock (days, wrapped: `weather::clock`), z the angle the fronts have drifted, w 0
     pub sky_fx: [f32; 4],
     /// Weather by place: x 1 when each place has its own weather (`Settings::weather_regional`), 0 when the
-    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`), w 0
+    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`)
     pub weather: [f32; 4],
     /// The sea stacks (and the piers of sea arches) nearest the camera, for the surf round them (water.wgsl
     /// stack_surf), two rows each: xyz the foot at the water line relative to the camera in the render frame, w its

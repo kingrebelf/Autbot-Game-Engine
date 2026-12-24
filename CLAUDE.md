@@ -285,6 +285,11 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   words; `rules` overrides any rule field. Every plan is validated and anything that breaks a rule is dropped.
 - `plan_building {building, build: true}` plans one interior to the era's codes (doors, stairs with landings and
   railings, washrooms, light, furniture clearances). `plan_road {to: [x, z]}` routes one road over the land.
+- **Public buildings** (police_station, fire_station, hospital, clinic, school, library, courthouse, town_hall, post_office,
+  museum, prison, water_treatment, sewage_works, power_station, stadium, arena) are planned by department with public, staff
+  and secure zones, equipment of their `year` and `technology`, door plates and a directory. `plan_building` returns
+  `departments`; `title` sets the name on the signs, `town` the town's (in `plan_settlement` and `plan_city` too), and
+  `lore {sites: {"<plan>/<building id>": name}}` names one building of a town.
 - `plan_city {build: true}` (or `districts: [{kind, wealth?, population?}]`, `describe`) builds a city of districts
   with their own identities (downtown, residential by wealth, shopping, industrial, waterfront, parks, construction,
   rural, airport) joined by arterials; each district is the plan `<city>/<district>`, `clear_city` removes it all.

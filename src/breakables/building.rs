@@ -271,7 +271,7 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
     // floor slabs and columns inside, where the building has something overhead
     let old = matches!(s.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern") || wall.name == "wood";
     let slab_mat = mat(if old { "wood" } else { "concrete" }).unwrap();
-    let hall = matches!(s.form.as_str(), "church" | "cathedral" | "clock_tower" | "gatehouse" | "temple" | "castle" | "palace" | "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "theatre" | "stone_circle" | "pyramid" | "stepped" | "mound" | "terraced_green" | "temple_east" | "shikhara");
+    let hall = matches!(s.form.as_str(), "church" | "cathedral" | "clock_tower" | "gatehouse" | "temple" | "castle" | "palace" | "stadium" | "main_stand" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "theatre" | "stone_circle" | "pyramid" | "stepped" | "mound" | "terraced_green" | "temple_east" | "shikhara");
     if !hall {
         // (every storey asks about nearly the same points)
         let mut tops: std::collections::HashMap<(i32, i32), f32> = Default::default();

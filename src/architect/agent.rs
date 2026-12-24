@@ -5,16 +5,16 @@
 use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
 use super::geom::{self, Obb};
 use super::grade::Graded;
-use super::draw::{airfield_edits, draw_approach, draw_building, draw_settlement, pad_edits, road_edits, Canvas};
+use super::draw::{airfield_edits, draw_approach, draw_building, draw_settlement, draw_storeys, pad_edits, road_edits, Canvas};
 use super::roads::{CostField, Router};
-use super::settlement::{generate, Options, SettlementPlan};
+use super::settlement::{generate, name_sites, Options, SettlementPlan};
 use super::terrain::Ground;
 use super::{epoch, names, profile_from, validate, Library};
 use crate::engine::Engine;
 use crate::scene::Entity;
 use glam::{Vec2, Vec3};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 /// Most entities a build may bring the world to: the world's own limit (a memory one; the renderer draws what is
@@ -237,63 +237,109 @@ pub fn adopt_entities(of: u32, ids: &[u32]) {
     }
 }
 
-/// A building's rooms, planned ahead by `rooms_soon`; `None` while they are being worked out.
-type Rooms = Option<Result<BuildingPlan, String>>;
-static ROOMS: Mutex<BTreeMap<(u64, String, usize), Rooms>> = Mutex::new(BTreeMap::new());
-
-fn plan_rooms(plan: &str, b: &super::settlement::Site) -> Result<BuildingPlan, String> {
-    let params = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
-    let (prof, _) = profile_from(&params);
-    let rs = Library::get().resolve(&prof)?;
-    let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() };
-    if super::terminal::plans(&b.building) {
-        return super::terminal::plan(&rs, &inp, &terminal_info(plan, b));
-    }
-    fp_plan(&rs, &inp)
+/// An interior drawn away from the world (another thread does the planning and the modelling), ready to be put into it.
+#[derive(Default)]
+pub(super) struct Drawn {
+    entities: std::collections::VecDeque<Entity>,
+    meshes: HashMap<String, crate::treegen::Mesh>,
+    /// The ground in front of the door.
+    ground: f32,
 }
 
-/// Are the rooms of a stored building planned? If not, another thread starts on them (a big house takes some tens of
-/// milliseconds: too long for a frame).
-pub(super) fn rooms_soon(plan: &str, b: &super::settlement::Site) -> bool {
-    let key = (plans_generation(), plan.to_string(), b.id);
-    let mut rooms = ROOMS.lock().unwrap_or_else(|e| e.into_inner());
-    // (what was planned for towns that have changed since)
-    rooms.retain(|k, _| k.0 == key.0);
-    match rooms.get(&key) {
-        Some(r) => r.is_some(),
-        None => {
-            if rooms.len() > 32 {
-                rooms.retain(|_, r| r.is_none());
-            }
-            rooms.insert(key.clone(), None);
-            let b = b.clone();
-            crate::robust::later("the rooms of a building", move || {
-                let r = crate::robust::guard_result("the rooms of a building", || plan_rooms(&key.1, &b));
-                if let Some(slot) = ROOMS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key) {
-                    *slot = Some(r);
+impl Drawn {
+    /// Put the next few entities, with the meshes they need, into the world. True when that was the last. `rooms` gets
+    /// what is not a lamp, `hidden` keeps those out of sight.
+    pub fn put(&mut self, e: &mut Engine, ids: &mut Vec<u32>, rooms: &mut Vec<u32>, hidden: bool, (entities, meshes): (usize, usize)) -> bool {
+        let mut slice = vec![];
+        let mut need: Vec<(String, crate::treegen::Mesh)> = vec![];
+        while slice.len() < entities && need.len() < meshes {
+            let Some(x) = self.entities.pop_front() else { break };
+            if let Some(m) = self.meshes.remove(&x.mesh) {
+                if !e.has_mesh(&x.mesh) {
+                    need.push((x.mesh.clone(), m));
                 }
-            });
-            false
+            }
+            slice.push(x);
         }
+        e.add_town_meshes(&need);
+        for mut x in slice {
+            let lamp = x.light.is_some();
+            x.hidden |= hidden && !lamp;
+            let id = e.spawn_entity(x);
+            ids.push(id);
+            if !lamp {
+                rooms.push(id);
+            }
+        }
+        self.entities.is_empty()
     }
 }
 
-/// Draw a stored building's furnished interior inside its shell (the near distance tier). Returns the new ids.
-pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site) -> Result<Vec<u32>, String> {
-    let ahead = ROOMS.lock().unwrap_or_else(|e| e.into_inner()).remove(&(plans_generation(), plan.to_string(), b.id)).flatten();
-    let fp = ahead.unwrap_or_else(|| plan_rooms(plan, b))?;
-    let left = budget(e, if super::terminal::plans(&b.building) { 4000 } else { 1500 });
+impl Canvas for Drawn {
+    fn ground(&self, _: f32, _: f32) -> f32 {
+        self.ground
+    }
+    fn ground_fn(&self) -> Box<dyn Fn(f32, f32) -> f32 + Sync + '_> {
+        Box::new(|_, _| self.ground)
+    }
+    fn water_level(&self) -> f32 {
+        f32::MIN
+    }
+    fn spawn(&mut self, e: Entity) -> u32 {
+        self.entities.push_back(e);
+        self.entities.len() as u32
+    }
+    fn has_mesh(&self, name: &str) -> bool {
+        self.meshes.contains_key(name)
+    }
+    fn add_meshes(&mut self, meshes: Vec<(String, crate::treegen::Mesh)>) {
+        self.meshes.extend(meshes);
+    }
+    fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> {
+        Box::new(move |p| p - origin)
+    }
+}
+
+/// Start drawing a stored building's furnished interior on another thread (the near distance tier). `level`: furnish
+/// that storey and the ones above and below it, not all of them. Nothing arrives if its rooms cannot be planned.
+pub(super) fn draw_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site, level: Option<u32>) -> Result<std::sync::mpsc::Receiver<Drawn>, String> {
+    let info = terminal_info(plan, b);
+    let params = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
+    let left = budget(e, 9000);
     if left < 50 {
         return Err("entity budget full".into());
     }
-    let body = body_name(e);
-    // the plan's own footprint, centred on the building's
-    let o = Obb { c: b.obb.c, half: Vec2::new(fp.width * 0.5, fp.depth * 0.5), angle: b.obb.angle };
+    let (body, b) = (body_name(e), b.clone());
     let tags = vec!["architect".into(), "lod_transient".into(), "interior".into(), format!("interior:{plan}:{}", b.id)];
-    let mut ids = draw_approach(e, b, tags.clone(), body.clone(), left);
-    let left = left.saturating_sub(ids.len());
-    ids.extend(draw_building(e, &fp, o, b.floor_y, true, tags, body, left, b.region.clone(), b.era.clone(), String::new()).0);
-    Ok(ids)
+    let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
+    let mut drawn = Drawn { ground: Canvas::ground(e, out.x, out.y), ..Default::default() };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let work = move || -> Result<Drawn, String> {
+        let (prof, _) = profile_from(&params);
+        let rs = Library::get().resolve(&prof)?;
+        // behind the turbine and boiler houses of a power station stand its chimneys and cooling towers
+        let deep = if b.form == "power_station" { b.size[1] * 0.5 } else { b.size[1] };
+        let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(deep), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() };
+        let mut fp = if super::terminal::plans(&b.building) { super::terminal::plan(&rs, &inp, &info)? } else { fp_plan(&rs, &inp)? };
+        if !b.name.is_empty() {
+            fp.name = b.name.clone();
+        }
+        // the plan's own footprint, centred on the building's
+        let o = Obb { c: b.obb.to_world(Vec2::new(0.0, (deep - b.size[1]) * 0.5)), half: Vec2::new(fp.width * 0.5, fp.depth * 0.5), angle: b.obb.angle };
+        let n = draw_approach(&mut drawn, &b, tags.clone(), body.clone(), left).len();
+        draw_storeys(&mut drawn, &fp, o, b.floor_y, true, tags, body, left.saturating_sub(n), b.region.clone(), b.era.clone(), String::new(), level.map(|l| (l.saturating_sub(1), l + 1)));
+        Ok(drawn)
+    };
+    std::thread::Builder::new()
+        .name("interior".into())
+        .spawn(move || match work() {
+            Ok(d) => {
+                let _ = tx.send(d);
+            }
+            Err(m) => log::debug!("interior: {m}"),
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx)
 }
 
 /// Every stored plan by name: (name, plan). Cheap: the plans are shared.
@@ -344,6 +390,10 @@ pub(super) fn forget_plan(e: &mut Engine, name: &str) -> bool {
 
 pub(super) fn body_name(e: &Engine) -> String {
     if e.frame_body == e.cosmos.home { String::new() } else { e.cosmos.bodies[e.frame_body].def.name.clone() }
+}
+
+fn text<'a>(p: &'a Value, k: &str) -> &'a str {
+    p.get(k).and_then(|v| v.as_str()).map_or("", str::trim)
 }
 
 pub(super) fn fnum(p: &Value, k: &str) -> Option<f32> {
@@ -495,6 +545,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let g = EngineGround(e);
         generate(&g, &rs, &opt)
     };
+    name_sites(&mut plan, &rs.region, rs.year, text(p, "town"), opt.seed, &name);
     // a town big enough for an airport gets a whole one, planned as a site of its own
     let flies = |b: &super::settlement::Site| rs.buildings.get(&b.building).is_some_and(|t| t.form_params.contains_key("runway_m"));
     let airport = p.get("sites").and_then(|v| v.as_bool()).unwrap_or(true) && plan.buildings.iter().any(flies);
@@ -557,7 +608,7 @@ fn summary(plan: &SettlementPlan) -> Value {
     for b in &plan.buildings {
         *by_type.entry(b.building.clone()).or_default() += 1;
     }
-    let landmarks: Vec<Value> = plan.buildings.iter().filter(|b| b.landmark || b.category != "residential" && b.category != "commercial" && b.category != "agricultural").map(|b| json!({"id": b.id, "building": b.building, "label": b.label, "centre": b.centre, "size": b.size, "height_m": geom::r2(b.height_m), "landmark": b.landmark})).collect();
+    let landmarks: Vec<Value> = plan.buildings.iter().filter(|b| b.landmark || b.category != "residential" && b.category != "commercial" && b.category != "agricultural").map(|b| json!({"id": b.id, "building": b.building, "label": b.label, "name": b.name, "centre": b.centre, "size": b.size, "height_m": geom::r2(b.height_m), "landmark": b.landmark})).collect();
     let mut roads: BTreeMap<String, (u32, f32)> = BTreeMap::new();
     for r in &plan.roads {
         let e = roads.entry(r.label.clone()).or_default();
@@ -570,6 +621,7 @@ fn summary(plan: &SettlementPlan) -> Value {
     }
     json!({
         "label": plan.label,
+        "town": plan.town,
         "rules": plan.rules,
         "seed": plan.seed,
         "centre": plan.centre,
@@ -990,7 +1042,14 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         seed: p.get("seed").and_then(|v| v.as_u64()).unwrap_or(1),
         trade,
     };
-    let plan = fp_plan(&rs, &inp)?;
+    let mut plan = fp_plan(&rs, &inp)?;
+    if super::civic::has(&inp.building) {
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building");
+        plan.name = match text(p, "title") {
+            "" => names::company(&inp.building, inp.seed, &names::Place::of(&rs, text(p, "town")).at(name)).name,
+            t => t.to_string(),
+        };
+    }
     let rep = validate::building(&plan, &rs);
     let mut out = building_summary(&plan);
     out["interpreted"] = info;
@@ -1009,6 +1068,15 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("building").to_string();
         let left = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(3000) as usize);
         let body = body_name(e);
+        if p.get("clear").and_then(|v| v.as_bool()).unwrap_or(true) {
+            // no trees or grass grow through its floor
+            let edits = super::draw::footprint_edits(&o, 0.0, 2.0, 1.0, &body);
+            if e.stamps.len() + edits.len() <= Engine::MAX_TERRAIN_EDITS {
+                out["terrain_edits"] = json!(edits.len());
+                e.stamps.extend(edits);
+                e.compile_stamps();
+            }
+        }
         // the rooms, inner walls, furniture and stairs are the interior: live only near the building
         let interior = if p.get("stream_interior").and_then(|v| v.as_bool()).unwrap_or(true) { name.clone() } else { String::new() };
         let tags = vec!["architect".into(), format!("building:{name}")];
@@ -1023,6 +1091,18 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["built"] = json!({"entities": ids, "skipped": skipped, "tag": format!("building:{name}"), "floor_y": floor, "centre": [c.x, c.y], "note": "Walls are drawn without a roof so you can look in from above; delete_entities {tag} removes it."});
     }
     Ok(out)
+}
+
+/// The rooms of a public building by the part of it they belong to, with who may go there. Empty for other buildings.
+fn departments(p: &BuildingPlan) -> Value {
+    let mut out: BTreeMap<&str, (&str, Vec<String>)> = BTreeMap::new();
+    for l in &p.levels {
+        for r in l.rooms.iter().filter(|r| !r.dept.is_empty()) {
+            let d = out.entry(&r.dept).or_insert((&r.zone, vec![]));
+            d.1.push(r.id.clone());
+        }
+    }
+    out.into_iter().map(|(k, (zone, rooms))| (k.to_string(), json!({"zone": zone, "rooms": rooms}))).collect()
 }
 
 fn building_summary(p: &BuildingPlan) -> Value {
@@ -1042,6 +1122,8 @@ fn building_summary(p: &BuildingPlan) -> Value {
     json!({
         "building": p.building,
         "label": p.label,
+        "name": p.name,
+        "departments": departments(p),
         "plan": p.plan,
         "width": p.width,
         "depth": p.depth,
@@ -1055,8 +1137,6 @@ fn building_summary(p: &BuildingPlan) -> Value {
         "notes": p.notes,
     })
 }
-
-/// Draw a floor plan: slabs, walls with door gaps, windows, stairs, railings, furniture.
 
 // ------------------------------------------------------------------ roads
 
@@ -1298,6 +1378,9 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let g = EngineGround(e);
         city::plan_city(&g, &prof, &reqs, &opt)?
     };
+    for d in &mut plan.districts {
+        name_sites(&mut d.plan, &prof.region, prof.year, text(p, "town"), opt.seed, &city::district_key(&name, &d.name));
+    }
     let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
     let clear_veg = p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true);
     let total_budget = budget(e, p.get("max_entities").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(ENTITY_LIMIT));
@@ -1382,6 +1465,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut out = json!({
         "name": name,
         "label": plan.label,
+        "town": plan.districts.first().map(|d| d.plan.town.clone()),
         "centre": plan.centre,
         "seed": plan.seed,
         "interpreted": info,

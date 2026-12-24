@@ -10,9 +10,32 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the sites' share is set aside, and a district that does not fit says so in `not_built` instead of stopping the build.
 - The models of a town's far parts stay off the graphics card until the camera comes near, and are made on other cores
   then. Cities of hundreds of thousands no longer fill it and lose houses.
-- Rain and snow stop at the roof over the camera: rooms, halls, porches and caves are dry, and rain is still seen
-  through their doors and windows.
+- Rain and snow end where the roof over the camera does, worked out from its real shape: halls, porches and caves are
+  dry, and rain is still seen through their doors and windows.
 - The numbers painted on a port's yard read from the land side.
+
+### Public buildings with real interiors
+- Police stations, fire stations, hospitals, clinics, schools, libraries, courthouses, town halls, post offices, museums,
+  prisons, water works, sewage works, power stations, stadiums and arenas are planned by department, with public, staff and
+  secure zones kept apart: 184 kinds of room and 167 pieces of furniture and equipment, all modelled in code. No two seeds
+  give the same building.
+- They keep to their time: typewriters, card files and dials before computers, stables before patrol cars, gas light before
+  electric. `year` and `technology` decide.
+- Door plates with room numbers, directories, exit signs and the building's name over the door. Names are made up from the
+  town's; set them with `title` and `town`, or in the lore book.
+- `plan_building` lists the departments. Courthouses, prisons, water works and sewage works now stand in towns and cities
+  of their period, with settling tanks, filter beds, digesters, prison walls and watch towers in their grounds; stadiums have
+  a main stand to walk into.
+- Big public buildings can be entered in towns. Interiors are now worked out on another thread and arrive a little at a time;
+  walking up to a house used to stop the game for the time it took to plan it.
+- Rain and snow stop at the roof: none falls indoors, and the walls and floors of rooms are neither streaked nor wet.
+- `plan_building {build: true}` clears trees and grass from the footprint (`clear: false` leaves them).
+- The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
+
+### Traffic in small old towns
+- Two cars overtaking in opposite directions on a narrow street no longer end up nose to nose with the whole street behind
+  them. Drivers reckon with the speed they really reach, and fall back when they cannot finish in time.
+- The same roads now give the same road network every time; junctions could differ slightly from one build to the next.
 
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
@@ -49,8 +72,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   machine; the longest is now 72 ms, and 75 ms for a tonne. Forest and buildings are worked out on other threads while
   the pressure front is on its way, trees are looked up once per piece of land and not once per brick, and rubble uses
   a cheaper test against flying through walls.
-- Rooms of buildings near the player are planned on another thread and appear one building at a time: walking into a
-  town centre no longer costs a frame of up to 170 ms.
 - `vehicle_state` has `ground_speed_kmh` and `reversing`. (With automatic gears a brake held at a standstill selects
   reverse; use the handbrake to park.)
 

@@ -32,6 +32,7 @@ pub enum Recipe {
     Shell(ShellSpec),
     Stair(StairSpec),
     Leaf(LeafSpec),
+    Signs(super::doorplates::SignSpec),
 }
 
 /// Several small pieces of one room as one mesh: (piece, [x, y, z] of its foot from the group's centre, yaw).
@@ -67,7 +68,14 @@ pub struct RoomSpec {
     pub floor_voids: Vec<[f32; 4]>,
     pub ceil_voids: Vec<[f32; 4]>,
     pub ceiling: bool,
+    /// Height of a ceiling hung below the storey's (0 = none).
+    #[serde(skip_serializing_if = "no_drop")]
+    pub lower: f32,
     pub seed: u64,
+}
+
+fn no_drop(v: &f32) -> bool {
+    *v == 0.0
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -128,6 +136,15 @@ impl Recipe {
 
     /// The mesh in the unit box of its entity.
     pub fn unit(&self) -> Mesh {
+        let mut m = self.model();
+        // (the rooms know themselves which of them are open to the sky)
+        if !matches!(self, Recipe::Rooms(_) | Recipe::Shell(_)) {
+            m.vertices.iter_mut().for_each(|v| v.flags |= INDOORS);
+        }
+        m
+    }
+
+    fn model(&self) -> Mesh {
         match self {
             Recipe::Furn(f) => furniture_unit(f),
             Recipe::Group(g) => {
@@ -142,6 +159,7 @@ impl Recipe {
             Recipe::Rooms(s) => unitize(centred(rooms_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
             Recipe::Shell(s) => unitize(centred(shell_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
             Recipe::Stair(s) => unitize(centred(stair_mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
+            Recipe::Signs(s) => unitize(centred(super::doorplates::mesh(s), s.size), Vec3::from(s.size), s.size[1] * 0.5),
             Recipe::Leaf(s) => unitize(leaf_mesh(s), Vec3::new(s.size[0], s.size[1], 0.05), s.size[1] * 0.5),
         }
     }
@@ -268,6 +286,8 @@ struct Finish {
     cornice: bool,
     floor: (Floor, Mat, Mat),
     ceiling: Mat,
+    /// Panels in a grid of thin rails.
+    grid: bool,
     beams: bool,
     /// 0 none, 1 blind, 2 curtains
     curtains: u8,
@@ -292,7 +312,8 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     let circulation = matches!(kind, "corridor" | "landing" | "entry" | "vestibule" | "stair");
     let sleep = matches!(kind, "bedroom" | "master_bedroom" | "suite" | "guest_room" | "dormitory" | "chamber" | "solar" | "cubiculum");
     let live = matches!(kind, "living" | "dining" | "study" | "library_room" | "great_hall" | "hall_living" | "triclinium" | "tablinum" | "meeting");
-    let home = !matches!(s.building.as_str(), b if ["airport", "school", "clinic", "office", "market", "hospital", "station", "factory", "warehouse"].iter().any(|k| b.contains(k)));
+    let look = super::civic::look_of(&s.building, kind);
+    let home = look.is_none() && !matches!(s.building.as_str(), b if ["airport", "school", "clinic", "office", "market", "hospital", "station", "factory", "warehouse"].iter().any(|k| b.contains(k)));
     let oak = pick(&mut hr, &[[0.55, 0.38, 0.23], [0.42, 0.27, 0.17], [0.66, 0.5, 0.33], [0.5, 0.36, 0.25]]);
     let beam = wood([0.3, 0.2, 0.13]);
     let earth = Mat::new(M_MUD, [0.45, 0.35, 0.25]);
@@ -310,6 +331,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         cornice: false,
         floor: (Floor::Boards, wood(oak), wood(shade(oak, 0.35))),
         ceiling: plaster([0.95, 0.95, 0.93]),
+        grid: false,
         beams: false,
         curtains: if sleep || live { 2 } else { 0 },
         cloth: plain([0.5, 0.45, 0.4], 0.95),
@@ -466,6 +488,9 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     if kind == "prayer_hall" {
         f.floor = (Floor::Plain, plain([0.42, 0.1, 0.1], 1.0), plain([0.42, 0.1, 0.1], 1.0));
     }
+    if let Some(look) = look {
+        civic_finish(&mut f, look, kind, e, &mut r, &mut hr);
+    }
     // terminals: terrazzo or stone in large slabs, one wall of each room in timber or a colour
     if super::terminal::plans(&s.building) && public && e >= 5 {
         let (a, b) = [([0.74, 0.7, 0.63], [0.5, 0.46, 0.4]), ([0.55, 0.56, 0.57], [0.36, 0.37, 0.38]), ([0.7, 0.71, 0.71], [0.45, 0.46, 0.47]), ([0.36, 0.37, 0.39], [0.2, 0.21, 0.22])][hr.int(0, 3) as usize];
@@ -475,6 +500,149 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     // cloth that goes with the walls
     f.cloth = plain(pick(&mut r, if e < 5 { &[[0.45, 0.13, 0.13], [0.16, 0.26, 0.2], [0.6, 0.5, 0.3], [0.2, 0.22, 0.36]] } else { &[[0.78, 0.74, 0.67], [0.5, 0.55, 0.58], [0.66, 0.52, 0.42], [0.42, 0.48, 0.42], [0.85, 0.83, 0.8]] }), 0.95);
     f
+}
+
+/// Public buildings: what the room is for decides the walls and the floor, the period decides what that looked like.
+fn civic_finish(f: &mut Finish, look: &str, kind: &str, e: u8, r: &mut Rng, hr: &mut Rng) {
+    let pick = |r: &mut Rng, v: &[[f32; 3]]| v[r.int(0, v.len() as i64 - 1) as usize];
+    let (plaster, gloss, tile) = (|c: [f32; 3]| Mat::new(M_PLASTER, c), |c: [f32; 3]| Mat::new(M_PAINT, c), |c: [f32; 3]| Mat::new(M_BRICK, c));
+    let old = e < 5;
+    let hall = matches!(kind, "corridor" | "stair" | "landing" | "lift" | "waiting");
+    let sheet = |c: [f32; 3]| (Floor::Plain, plain(c, 0.38), plain(c, 0.38));
+    let carpet = |c: [f32; 3]| (Floor::Tiles(0.5, true), plain(c, 0.98), plain(shade(c, 0.9), 0.98));
+    let quarry = (Floor::Tiles(0.2, false), plain([0.5, 0.25, 0.18], 0.65), plain([0.3, 0.22, 0.18], 0.95));
+    let check = (Floor::Tiles(0.3, true), plain([0.86, 0.84, 0.78], 0.32), plain([0.13, 0.13, 0.14], 0.32));
+    let raw = Mat::new(M_CONCRETE, [0.56, 0.56, 0.54]);
+    let boards = f.floor;
+    // the paint the whole building was done in
+    let dado = if old { pick(hr, &[[0.27, 0.34, 0.27], [0.36, 0.22, 0.14], [0.3, 0.13, 0.12], [0.24, 0.3, 0.36]]) } else { pick(hr, &[[0.42, 0.56, 0.62], [0.5, 0.6, 0.48], [0.68, 0.58, 0.44], [0.45, 0.48, 0.56]]) };
+    let vinyl = pick(hr, &[[0.6, 0.63, 0.62], [0.55, 0.58, 0.62], [0.64, 0.6, 0.54]]);
+    f.stripes = None;
+    f.accent = None;
+    f.panels = false;
+    f.beams = e == 3 && matches!(look, "" | "carpet" | "library");
+    f.cornice = old && matches!(look, "" | "carpet" | "library");
+    f.curtains = if !old && matches!(look, "" | "carpet" | "library" | "lab") && !hall { 1 } else { 0 };
+    f.grid = matches!(e, 5 | 6) && matches!(look, "" | "carpet" | "library" | "lab" | "kids");
+    f.wall = plaster(if old { [0.87, 0.82, 0.7] } else { pick(hr, &[[0.9, 0.9, 0.88], [0.91, 0.89, 0.84], [0.87, 0.89, 0.9]]) });
+    f.dado = if old { Some((1.35, gloss(dado), true)) } else if hall { Some((1.05, plaster(dado), true)) } else { None };
+    if !old {
+        f.floor = sheet(vinyl);
+        f.skirt = Some((0.1, plain([0.25, 0.27, 0.29], 0.6)));
+    } else if hall {
+        f.floor = check;
+    }
+    match look {
+        "grand" => {
+            if old {
+                f.wall = dressed_stone([0.78, 0.74, 0.66]);
+                f.dado = Some((1.1, dressed_stone([0.42, 0.36, 0.3]), true));
+                f.floor = check;
+                f.cornice = true;
+            } else {
+                let c = pick(hr, &[[0.72, 0.69, 0.63], [0.6, 0.61, 0.62], [0.78, 0.76, 0.72]]);
+                f.floor = (Floor::Tiles(0.8, false), dressed_stone(c), plain(shade(c, 0.7), 0.7));
+                f.accent = Some(if hr.chance(0.6) { wood([0.55, 0.38, 0.22]) } else { gloss(shade(dado, 0.7)) });
+                f.skirt = Some((0.1, plain([0.2, 0.2, 0.21], 0.5)));
+            }
+        }
+        "court" => {
+            let w = if old { [0.3, 0.17, 0.1] } else { pick(hr, &[[0.5, 0.33, 0.19], [0.4, 0.25, 0.15], [0.6, 0.43, 0.27]]) };
+            f.dado = Some((2.2, wood(w), true));
+            f.trim = gloss(shade(w, 0.8));
+            f.skirt = Some((0.18, f.trim));
+            f.cornice = true;
+            f.floor = if old { boards } else { carpet(pick(hr, &[[0.16, 0.24, 0.34], [0.34, 0.12, 0.13], [0.2, 0.3, 0.24]])) };
+        }
+        "carpet" if !old => f.floor = carpet(pick(hr, &[[0.36, 0.4, 0.45], [0.4, 0.4, 0.38], [0.3, 0.36, 0.38]])),
+        "library" => {
+            f.dado = if old { Some((1.0, wood([0.32, 0.19, 0.11]), true)) } else { None };
+            f.accent = (!old).then(|| plaster(shade(dado, 0.85)));
+            f.floor = if old { boards } else { carpet(pick(hr, &[[0.46, 0.34, 0.26], [0.28, 0.36, 0.36], [0.42, 0.42, 0.4]])) };
+        }
+        "kids" => {
+            f.accent = Some(plaster(pick(r, &[[0.95, 0.72, 0.25], [0.45, 0.72, 0.6], [0.4, 0.62, 0.82], [0.9, 0.5, 0.4]])));
+            f.floor = if old { boards } else { sheet(pick(r, &[[0.5, 0.62, 0.42], [0.42, 0.58, 0.7], [0.75, 0.62, 0.42]])) };
+        }
+        "lab" => {
+            f.wall = plaster([0.92, 0.93, 0.92]);
+            f.dado = if old { Some((1.5, tile([0.93, 0.92, 0.87]), true)) } else if matches!(kind, "treatment_area" | "resus" | "icu" | "ward_open" | "ward_bay" | "patient_room" | "recovery") { Some((1.05, plaster(dado), true)) } else { None };
+            f.floor = if old { quarry } else { sheet(pick(hr, &[[0.66, 0.71, 0.72], [0.7, 0.7, 0.66], [0.58, 0.67, 0.64]])) };
+        }
+        "theatre" => {
+            f.wall = if old { plaster([0.93, 0.93, 0.9]) } else { gloss([0.74, 0.86, 0.82]) };
+            f.dado = Some((2.1, if old { tile([0.94, 0.94, 0.9]) } else { gloss([0.66, 0.81, 0.77]) }, true));
+            f.skirt = None;
+            f.floor = if old { check } else { sheet([0.42, 0.56, 0.58]) };
+        }
+        "cell" => {
+            f.wall = tile([0.84, 0.83, 0.76]);
+            f.dado = Some((1.25, tile(if old { [0.4, 0.42, 0.34] } else { pick(hr, &[[0.52, 0.6, 0.6], [0.62, 0.58, 0.48], [0.5, 0.54, 0.6]]) }), false));
+            f.skirt = None;
+            f.trim = plain([0.24, 0.27, 0.3], 0.5);
+            f.floor = if old { (Floor::Flags, dressed_stone([0.42, 0.41, 0.39]), dressed_stone([0.28, 0.27, 0.26])) } else { sheet([0.42, 0.44, 0.45]) };
+            f.ceiling = Mat::new(M_CONCRETE, [0.8, 0.8, 0.77]);
+        }
+        "heavy" | "plant" => {
+            f.wall = tile(if old { [0.86, 0.83, 0.74] } else { [0.82, 0.82, 0.79] });
+            f.dado = Some((1.5, tile(if old { shade(dado, 1.1) } else { shade(dado, 0.8) }), old));
+            f.skirt = None;
+            f.floor = if old { if look == "plant" { check } else { quarry } } else if look == "plant" { sheet(pick(hr, &[[0.36, 0.42, 0.44], [0.3, 0.4, 0.36], [0.44, 0.43, 0.4]])) } else { (Floor::Plain, raw, raw) };
+            f.ceiling = Mat::new(M_CONCRETE, [0.74, 0.74, 0.72]);
+        }
+        "gallery" => {
+            f.wall = if old { plaster(pick(r, &[[0.42, 0.11, 0.1], [0.16, 0.27, 0.2], [0.18, 0.22, 0.34], [0.5, 0.4, 0.24]])) } else { plaster([0.92, 0.92, 0.9]) };
+            f.dado = if old { Some((0.95, wood([0.3, 0.18, 0.11]), true)) } else { None };
+            f.accent = (!old && r.chance(0.6)).then(|| plaster(pick(r, &[[0.16, 0.2, 0.26], [0.42, 0.16, 0.14], [0.2, 0.32, 0.3]])));
+            f.cornice = old;
+            f.floor = if old { boards } else { (Floor::Boards, wood([0.66, 0.5, 0.33]), wood([0.3, 0.22, 0.14])) };
+        }
+        "gym" => {
+            let w = [0.72, 0.52, 0.31];
+            f.floor = (Floor::Boards, wood(w), wood(shade(w, 0.6)));
+            f.wall = if old { f.wall } else { tile([0.87, 0.87, 0.84]) };
+            f.dado = Some((2.0, if old { wood([0.42, 0.27, 0.16]) } else { gloss(dado) }, true));
+        }
+        "wet" => {
+            f.wall = plaster([0.92, 0.93, 0.92]);
+            f.dado = Some((2.1, tile(if old { [0.92, 0.91, 0.86] } else { pick(hr, &[[0.9, 0.92, 0.92], [0.7, 0.82, 0.86], [0.84, 0.88, 0.8]]) }), true));
+            f.skirt = None;
+            f.floor = if old { quarry } else { (Floor::Tiles(0.2, false), plain([0.46, 0.49, 0.51], 0.5), plain([0.7, 0.7, 0.68], 0.9)) };
+        }
+        "stand" => {
+            f.wall = tile([0.84, 0.84, 0.82]);
+            f.dado = Some((1.6, tile(pick(hr, &[[0.55, 0.1, 0.1], [0.1, 0.2, 0.5], [0.08, 0.35, 0.2], [0.2, 0.2, 0.22]])), false));
+            f.skirt = None;
+            f.floor = (Floor::Plain, raw, raw);
+            f.ceiling = Mat::new(M_CONCRETE, [0.72, 0.72, 0.7]);
+        }
+        _ => {}
+    }
+    if e >= 6 && matches!(look, "" | "carpet" | "lab" | "wet" | "theatre") {
+        f.ceiling = plain([0.94, 0.95, 0.96], 0.5);
+        f.trim = plain([0.5, 0.54, 0.58], 0.4);
+    }
+}
+
+/// The height of a room's ceiling: small rooms in tall storeys of public buildings get one hung to suit them, above
+/// their windows, doors and tallest piece.
+fn ceiling_of(p: &BuildingPlan, l: &Level, li: usize, r: &Room, wall_h: f32) -> f32 {
+    let small = (r.rect[2] - r.rect[0]).min(r.rect[3] - r.rect[1]);
+    let voids = l.voids.iter().chain(p.levels.get(li + 1).iter().flat_map(|a| a.voids.iter())).any(|v| overlap(r.rect, *v));
+    if p.plan != "civic" || r.outdoor || voids || matches!(r.kind.as_str(), "stair" | "lift") || super::civic::is_void(&r.kind) {
+        return wall_h;
+    }
+    let mut h = (2.55 + 0.32 * small).max(2.7);
+    for w in l.windows.iter().filter(|w| w.room == r.id) {
+        h = h.max(w.head + 0.15);
+    }
+    for d in l.doors.iter().filter(|d| d.a == r.id || d.b == r.id) {
+        h = h.max(d.height + 0.35);
+    }
+    for i in l.items.iter().filter(|i| i.room == r.id && i.kind != "light") {
+        h = h.max(if i.mount_height > 0.0 { i.mount_height + i.height * 0.5 } else { i.height } + 0.25);
+    }
+    if h < wall_h - 0.35 { r3c((h * 10.0).round() / 10.0) } else { wall_h }
 }
 
 /// The finish of a floor inside a rectangle: its top is at y = 0.
@@ -619,11 +787,19 @@ fn reveal(k: &mut Kb, h: &Hole, z0: f32, z1: f32, foot: bool, m: &Mat) {
 fn rooms_mesh(s: &StoreySpec) -> Mesh {
     let (e, tier) = (era_index(&s.era), tier_index(&s.tier));
     let mut k = Kb::default();
-    let h = s.size[1];
+    // where each room's vertices start, and whether it is open to the sky
+    let mut from: Vec<(usize, bool)> = vec![];
     for (ri, room) in s.rooms.iter().enumerate() {
+        let h = if room.lower > 0.0 && room.ceiling { room.lower } else { s.size[1] };
+        from.push((k.m.vertices.len(), room.outdoor));
         let mut f = finish(&room.kind, e, tier, s.level, s, room.seed);
         let mut rng = Rng::new(room.seed ^ 0xF1);
         let [x0, z0, x1, z1] = room.rect;
+        // the upper part of a high room: its walls go on down past the floor there is not
+        let upper = super::civic::is_void(&room.kind);
+        if upper {
+            (f.dado, f.skirt) = (None, None);
+        }
         if room.outdoor {
             f.floor = (Floor::Flags, dressed_stone([0.6, 0.57, 0.5]), dressed_stone([0.3, 0.29, 0.26]));
             f.wall = shell_wall(e);
@@ -670,6 +846,9 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                 }
             }
             skin(&mut o, -half, half, low, h, 0.0, hs, &wall, uv);
+            if upper {
+                skin(&mut o, -half, half, -SLAB_M - 0.03, 0.0, 0.0, &[], &wall, uv);
+            }
             if let Some(m) = &f.stripes {
                 let n = (len / 0.28).round().max(1.0) as usize;
                 for j in 0..n {
@@ -777,6 +956,18 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
             for [a, c, b, d] in minus(room.rect, &room.ceil_voids) {
                 k.quad_uv([v3(a, y, c), v3(b, y, c), v3(b, y, d), v3(a, y, d)], [[a, c - 50.0], [b, c - 50.0], [b, d - 50.0], [a, d - 50.0]], -Vec3::Y, &f.ceiling, [0.92; 4]);
             }
+            if f.grid && room.ceil_voids.is_empty() {
+                let m = plain([0.8, 0.8, 0.79], 0.6);
+                for (a, b, along) in [(x0, x1, true), (z0, z1, false)] {
+                    let n = ((b - a) / 0.6).floor() as i32;
+                    let o = (b - a - n as f32 * 0.6) * 0.5;
+                    for j in 0..=n {
+                        let t = a + o + j as f32 * 0.6;
+                        let (p, q) = if along { ([t - 0.012, z0], [t + 0.012, z1]) } else { ([x0, t - 0.012], [x1, t + 0.012]) };
+                        k.quad_uv([v3(p[0], y - 0.004, p[1]), v3(q[0], y - 0.004, p[1]), v3(q[0], y - 0.004, q[1]), v3(p[0], y - 0.004, q[1])], [[0.0; 2]; 4], -Vec3::Y, &m, [0.95; 4]);
+                    }
+                }
+            }
             if f.beams && room.ceil_voids.is_empty() && x1 - x0 > 1.2 && z1 - z0 > 1.2 {
                 // joists the short way, a heavy beam across them
                 let m = wood([0.27, 0.18, 0.11]);
@@ -797,6 +988,12 @@ fn rooms_mesh(s: &StoreySpec) -> Mesh {
                     k.bx([x0, y - 0.25, cz - 0.11], [x1, y - 0.01, cz + 0.11], &m);
                 }
             }
+        }
+    }
+    for (n, (a, outdoor)) in from.iter().enumerate() {
+        let b = from.get(n + 1).map_or(k.m.vertices.len(), |x| x.0);
+        if !outdoor {
+            k.m.vertices[*a..b].iter_mut().for_each(|v| v.flags |= INDOORS);
         }
     }
     k.m
@@ -979,7 +1176,54 @@ fn leaf_mesh(s: &LeafSpec) -> Mesh {
         }
         return k.m;
     }
-    if e < 3 {
+    if e >= 3 && matches!(s.kind.as_str(), "secure" | "cell") {
+        // a steel door: rivets and a lock box, with a hatch and a spy hole where people are locked in
+        let cell = s.kind == "cell";
+        let c = [[0.28, 0.36, 0.42], [0.42, 0.45, 0.4], [0.5, 0.5, 0.48]][(s.seed % 3) as usize];
+        let (m, edge) = (Mat::new(M_PAINT, c), Mat::new(M_PAINT, shade(c, 0.75)));
+        let t = 0.024;
+        k.bx([-hw, 0.0, -t], [hw, h, t], &m);
+        for z in [-1.0f32, 1.0] {
+            let f = |a: f32, b: f32| if z > 0.0 { (a, b) } else { (-b, -a) };
+            let (z0, z1) = f(t, t + 0.006);
+            for (a, b, y0, y1) in [(-hw, hw, 0.0, 0.16), (-hw, hw, h - 0.1, h), (-hw, -hw + 0.09, 0.16, h - 0.1), (hw - 0.09, hw, 0.16, h - 0.1)] {
+                k.bx([a, y0, z0], [b, y1, z1], &edge);
+            }
+            if e < 5 {
+                for i in 0..9 {
+                    let y = 0.1 + (h - 0.2) * i as f32 / 8.0;
+                    for x in [-hw + 0.045, hw - 0.045] {
+                        k.bx([x - 0.012, y - 0.012, f(t, t + 0.012).0], [x + 0.012, y + 0.012, f(t, t + 0.012).1], &edge);
+                    }
+                }
+            }
+            let (z0, z1) = f(t, t + 0.03);
+            k.bx([hw - 0.2, 0.92, z0], [hw - 0.04, 1.12, z1], &iron);
+            if cell {
+                k.bx([-0.17, 1.02, f(t, t + 0.012).0], [0.17, 1.2, f(t, t + 0.012).1], &edge);
+                k.bx([-0.15, 1.04, f(t, t + 0.018).0], [0.15, 1.18, f(t, t + 0.018).1], &m);
+                k.bx([-0.05, 1.5, f(t, t + 0.012).0], [0.05, 1.6, f(t, t + 0.012).1], &iron);
+            } else {
+                k.bx([-0.08, 1.35, f(t, t + 0.004).0], [0.1, 1.75, f(t, t + 0.004).1], &plain([0.1, 0.13, 0.15], 0.21));
+            }
+            let (z0, z1) = f(t + 0.03, t + 0.06);
+            k.bx([hw - 0.17, 0.99, z0], [hw - 0.07, 1.02, z1], &metal);
+        }
+        return k.m;
+    }
+    if e >= 5 && s.kind == "civic" {
+        // a flush door with a narrow pane, a kick plate and a lever
+        let m = if e >= 6 { plain([0.86, 0.88, 0.89], 0.4) } else { [plain([0.66, 0.5, 0.34], 0.5), plain([0.46, 0.31, 0.2], 0.5), Mat::new(M_PAINT, [0.62, 0.68, 0.7])][(s.seed % 3) as usize] };
+        let (a, b) = (hw - 0.27, hw - 0.13);
+        let (y0, y1) = (1.05, h - 0.25);
+        for (p, q, r, u) in [(-hw, a, 0.0, h), (b, hw, 0.0, h), (a, b, 0.0, y0), (a, b, y1, h)] {
+            k.bx([p, r, -t], [q, u, t], &m);
+        }
+        k.bx([a, y0, -0.003], [b, y1, 0.003], &clear_glass());
+        for z in [-t - 0.002, t] {
+            k.bx([-hw + 0.03, 0.02, z], [hw - 0.03, 0.22, z + 0.002], &metal);
+        }
+    } else if e < 3 {
         // ledged planks on strap hinges
         let n = (w / 0.17).round().max(2.0) as usize;
         for i in 0..n {
@@ -1173,7 +1417,7 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
         let covered = roof || above.is_some();
         let mut rooms = vec![];
         for r in &l.rooms {
-            let mut q = RoomSpec { kind: r.kind.clone(), rect: r.rect, outdoor: r.outdoor, ceiling: covered && !r.outdoor, seed: hash_str(&r.id) ^ p.seed, ..Default::default() };
+            let mut q = RoomSpec { kind: r.kind.clone(), rect: r.rect, outdoor: r.outdoor, ceiling: covered && !r.outdoor, lower: Some(ceiling_of(p, l, li, r, s.wall_h)).filter(|h| *h < s.wall_h).unwrap_or(0.0), seed: hash_str(&r.id) ^ p.seed, ..Default::default() };
             q.floor_voids = l.voids.iter().copied().filter(|v| overlap(r.rect, *v)).collect();
             q.ceil_voids = above.map(|a| a.voids.iter().copied().filter(|v| overlap(r.rect, *v)).collect()).unwrap_or_default();
             for (i, (mid, _, t, len)) in sides(r.rect).into_iter().enumerate() {
@@ -1227,10 +1471,20 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
         let glass = walls_and_floors(pt, &s, &storey, l.y, t_int, t_ext);
         let size = Vec3::from(storey.size);
         s.put(pt, "room", Recipe::Rooms(storey.clone()), s.world(w * 0.5, l.y + s.wall_h * 0.5, d * 0.5), 0.0, size, 0.0, !glass.is_empty(), if glass.is_empty() { json!({"level": li}) } else { json!({"level": li, "solids": glass}) });
-        for dd in l.doors.iter().filter(|x| !x.open) {
-            draw_leaf(pt, &s, l, dd, public);
+        let furnished = pt.storeys.is_none_or(|(a, b)| (a..=b).contains(&(li as u32)));
+        if furnished {
+            for dd in l.doors.iter().filter(|x| !x.open) {
+                draw_leaf(pt, &s, l, dd, public);
+            }
+            furnish(pt, &s, l, li, &mut lamps_left);
         }
-        furnish(pt, &s, l, &mut lamps_left);
+        if furnished && p.plan == "civic" {
+            let signs = super::doorplates::of_level(p, li, l, &era, &|r| ceiling_of(p, l, li, r, s.wall_h));
+            if !signs.is_empty() {
+                let spec = super::doorplates::SignSpec { era: era.clone(), region: pt.region.clone(), year: p.year, seed: p.seed, size: [w, s.wall_h, d], signs };
+                s.put(pt, "sign", Recipe::Signs(spec), s.world(w * 0.5, l.y + s.wall_h * 0.5, d * 0.5), 0.0, Vec3::new(w, s.wall_h, d), 0.0, false, json!({"level": li}));
+            }
+        }
         if !l.railings.is_empty() {
             let rails = StairSpec { era: era.clone(), tier: p.tier.clone(), public, size: [w, p.floor_height_m, d], rails: l.railings.iter().map(|r| (true, [r.from[0], r.from[1] - l.y, r.from[2]], [r.to[0], r.to[1] - l.y, r.to[2]], r.height)).collect(), ..Default::default() };
             let size = Vec3::from(rails.size);
@@ -1354,7 +1608,9 @@ fn draw_leaf(pt: &mut Painter, s: &Site, l: &Level, d: &Door, public: bool) {
     let garage = d.kind == "garage";
     let double = d.width > 1.25 && !garage;
     let w = r3c(if double { d.width * 0.5 - 0.008 } else { d.width - 0.012 });
-    let spec = LeafSpec { kind: d.kind.clone(), era: pt.era.clone(), tier: s.p.tier.clone(), size: [w, r3c(h)], public, seed: if d.kind == "entrance" { s.p.seed % 4 } else { s.p.seed % 3 } };
+    // inside a public building doors are solid, those of the public halls apart
+    let inner = s.p.plan == "civic" && matches!(d.kind.as_str(), "door" | "wide" | "room" | "service" | "interior" | "internal");
+    let spec = LeafSpec { kind: if inner { "civic".into() } else { d.kind.clone() }, era: pt.era.clone(), tier: s.p.tier.clone(), size: [w, r3c(h)], public, seed: if d.kind == "entrance" { s.p.seed % 4 } else { s.p.seed % 3 } };
     // hinged on the side nearer the corner, so the leaf folds back against that wall
     let first = if d.centre - lo < hi - d.centre { -1.0 } else { 1.0f32 };
     let mut r1 = Rng::new(hash_str(&format!("{}{}{}", d.a, d.b, d.centre)) ^ s.p.seed);
@@ -1363,7 +1619,7 @@ fn draw_leaf(pt: &mut Painter, s: &Site, l: &Level, d: &Door, public: bool) {
         let shut = -along * side;
         let gap = if side < 0.0 { d.centre - d.width * 0.5 - lo } else { hi - d.centre - d.width * 0.5 };
         // folded right back when there is a wall to stand against, else somewhere short of square
-        let ajar = matches!(d.kind.as_str(), "bathroom" | "closet" | "fire_exit");
+        let ajar = matches!(d.kind.as_str(), "bathroom" | "closet" | "fire_exit" | "secure");
         let a = if garage { 0.0 } else if ajar { r1.range([0.25, 0.7]) } else if gap < w { 1.5 } else { r1.range([1.15, 1.5]) };
         let dir = shut * a.cos() + n * a.sin();
         let c = if garage { point(d.centre) - n * 0.06 } else { hinge + dir * w * 0.5 };
@@ -1407,15 +1663,18 @@ fn draw_stair(pt: &mut Painter, s: &Site, st: &super::floorplan::Stair, public: 
     }
 }
 
-fn furnish(pt: &mut Painter, s: &Site, l: &Level, lamps_left: &mut i32) {
+fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, lamps_left: &mut i32) {
     let p = s.p;
     let old = era_index(&pt.era) < 4;
     for r in &l.rooms {
         let seed = (hash_str(&r.id) ^ p.seed) % 11;
         let (c, dim) = (Vec2::new((r.rect[0] + r.rect[2]) * 0.5, (r.rect[1] + r.rect[3]) * 0.5), Vec3::new(r.rect[2] - r.rect[0], s.wall_h, r.rect[3] - r.rect[1]));
         let mid = l.y + s.wall_h * 0.5;
+        let top = ceiling_of(p, l, li, r, s.wall_h);
         let mut small: Vec<(FurnSpec, [f32; 3], f32)> = vec![];
         let mut lamps: Vec<(FurnSpec, [f32; 3], f32)> = vec![];
+        // flat panels where the ceiling is a grid of tiles
+        let panels = matches!(era_index(&pt.era), 5 | 6) && super::civic::look_of(&p.building, &r.kind).is_some_and(|k| matches!(k, "" | "carpet" | "library" | "lab" | "kids" | "theatre" | "wet"));
         let mut fire = false;
         for (n, it) in l.items.iter().filter(|i| i.room == r.id).enumerate() {
             let [x0, z0, x1, z1] = it.rect;
@@ -1435,13 +1694,19 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, lamps_left: &mut i32) {
             let decor = it.kind == "decor" || mounted;
             // (what a terminal holds is bigger and varies by place, not by room)
             let transport = super::terminal::plans(&p.building);
-            let spec = FurnSpec { item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 } };
+            let spec = FurnSpec { analog: era_index(&pt.era) == 5 && p.technology > 0.0 && p.technology < 7.9, item: it.item.clone(), size, era: pt.era.clone(), tier: p.tier.clone(), seed: seed + if decor { 11 * (n as u64 % 4) } else { 0 }, text: it.text.clone(), colors: it.colors.clone(), year: if transport { p.year } else { 0 } };
             let yaw = if facing == Vec2::ZERO { 0.0 } else { facing.x.atan2(facing.y) };
-            let foot = if light && !on_wall { s.wall_h - size[1] - 0.012 } else if light { it.mount_height } else if mounted { it.mount_height - size[1] * 0.5 } else { 0.0 };
+            let foot = if light && !on_wall { top - size[1] - 0.012 } else if light { it.mount_height } else if mounted { it.mount_height - size[1] * 0.5 } else { 0.0 };
             // hung things keep their back on the wall face
             let q = if on_wall { q + facing * 0.0 } else { q };
             let local = [r3c(q.x - c.x), r3c(foot - s.wall_h * 0.5), r3c(q.y - c.y)];
             if light {
+                let mut spec = spec;
+                if panels && !on_wall {
+                    spec.item = "ceiling_panel".into();
+                    spec.size = [0.6, 0.03, 0.6];
+                }
+                let local = if panels && !on_wall { [local[0], r3c(top - 0.036 - s.wall_h * 0.5), local[2]] } else { local };
                 lamps.push((spec, local, r3c(yaw)));
                 continue;
             }
@@ -1497,7 +1762,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, lamps_left: &mut i32) {
                         color: if old { "#ffb066" } else if era_index(&pt.era) == 4 { "#ffd09a" } else if p.is_public { "#fff1df" } else { "#ffdfb5" }.into(),
                         brightness: (0.35 + dim.x * dim.z * 0.045).min(if nx * nz > 1.5 { 9.0 } else { 4.0 }) * if old { 0.5 } else { 1.0 },
                         range: (reach * 0.8).clamp(3.5, if nx * nz > 1.5 { 30.0 } else { 20.0 }),
-                        offset: [0.0, s.wall_h * 0.5 - 0.8, 0.0],
+                        offset: [0.0, top - s.wall_h * 0.5 - 0.8, 0.0],
                         flicker: if old { 0.15 } else { 0.0 },
                         shadows: false,
                         ..Default::default()

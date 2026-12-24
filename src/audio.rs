@@ -401,7 +401,7 @@ fn run_null(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, mut mixer: dsp::Mixer, 
 // ------------------------------------------------------------------ the world, heard
 
 #[path = "audio_world.rs"]
-mod audio_world;
+pub(crate) mod audio_world;
 pub use audio_world::menu as menu_tick;
 
 /// The surface at a point: a road's asphalt, else the ground by biome, slope and season.
