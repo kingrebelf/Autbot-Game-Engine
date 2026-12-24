@@ -544,6 +544,28 @@ mod week {
         assert!(e > 0.45 && h < 0.6 && s < 0.85 && f < 0.85, "energy {e} hunger {h} social {s} fun {f}");
     }
 
+    /// Moving the clock (the time slider) finds people in the middle of their day: some on their way, all along the
+    /// ways, out for a walk past houses that are nobody's errand, and no more tired for it however often it is done.
+    #[test]
+    fn a_jump_of_the_clock_lands_in_the_middle_of_life() {
+        let mut st = PopState::default();
+        add_population(&mut st, town(), 11, 0, 0.0);
+        let n = st.residents.len();
+        let mut walks = 0;
+        for k in 0..12 {
+            let now = 48.0 + [10.5, 17.5, 12.8][k % 3];
+            st.rewind(now);
+            st.live_on(now, [0.0, 0.0], n, 1.0 / 3600.0);
+            let going: Vec<f64> = st.residents.iter().filter_map(|r| r.trip.as_ref()).filter(|t| t.start <= now).map(|t| (now - t.start) / (t.arrive - t.start)).collect();
+            assert!(going.len() * 100 > n, "{} of {n} on the way at {now}", going.len());
+            assert!(going.iter().any(|f| *f > 0.1 && *f < 0.6) && going.iter().any(|f| *f > 0.5), "{going:?}");
+            walks += st.residents.iter().filter(|r| sim::strolling(r)).count();
+        }
+        assert!(walks > n / 10, "{walks} walks");
+        let naps = st.residents.iter().filter(|r| r.activity == Activity::Sleep).count();
+        assert!(naps * 6 < n, "{naps} of {n} asleep by day");
+    }
+
     #[test]
     fn an_office_does_not_empty_all_at_once() {
         let mut st = PopState::default();

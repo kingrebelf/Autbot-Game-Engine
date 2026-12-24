@@ -47,6 +47,28 @@ pub fn guard_result<T, E: std::fmt::Display>(what: &str, f: impl FnOnce() -> Res
     guard(what, f)?.map_err(|e| e.to_string())
 }
 
+/// Work for later, on a few threads of its own. Not on rayon's: a frame that uses rayon waits for whatever its threads
+/// are in the middle of, so a long job there is a stutter here.
+pub fn later(what: &'static str, job: impl FnOnce() + Send + 'static) {
+    type Job = (&'static str, Box<dyn FnOnce() + Send>);
+    static JOBS: std::sync::OnceLock<crossbeam_channel::Sender<Job>> = std::sync::OnceLock::new();
+    let tx = JOBS.get_or_init(|| {
+        let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get() / 4).clamp(1, 4) {
+            let rx = rx.clone();
+            let _ = std::thread::Builder::new().name("later".into()).spawn(move || {
+                for (what, job) in rx {
+                    if let Err(e) = guard(what, job) {
+                        log::error!("{e}");
+                    }
+                }
+            });
+        }
+        tx
+    });
+    let _ = tx.send((what, Box::new(job)));
+}
+
 /// Faults of the parts of a frame (see `Engine::guarded`).
 #[derive(Default)]
 pub struct Faults {

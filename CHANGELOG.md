@@ -4,6 +4,31 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Streets with people all over them
+- Residents go out for a walk now and then, more in the morning and the evening and less in the rain, so quiet streets
+  have people on them too.
+- After the clock is set, people are where such an hour finds them, some half way along their walks; before, nobody
+  was on the way. Setting it often no longer tires the whole town out, and it no longer stops the picture for a moment.
+- Fewer people stand outside one door: as many as its front has room for.
+- Residents climb the steps to a door and stand clear of them, instead of sunk in them.
+- The player's shoes stand on the road, not in it: roads are drawn a few centimetres above the ground.
+- `screenshot` from a given place in third person shows the character standing where it is. It was lifted into the air
+  before, and the first such picture was taken from behind it instead. The camera in the answer is the one the picture
+  was taken with.
+
+### Rocks that stop cars, blasts that do not stutter
+- Rocks, stumps, fallen trunks and logs of the forest are solid in the shape they are drawn: cars hit and climb them,
+  loose things and rubble come to rest on them, falling trees land on them and the player stands on them. Cars used to
+  drive straight through.
+- Big blasts no longer freeze the picture. 100 kg of TNT in a town of 1,265 buildings held one frame for 3.8 s on a 4-core
+  machine; the longest is now 72 ms, and 75 ms for a tonne. Forest and buildings are worked out on other threads while
+  the pressure front is on its way, trees are looked up once per piece of land and not once per brick, and rubble uses
+  a cheaper test against flying through walls.
+- Rooms of buildings near the player are planned on another thread and appear one building at a time: walking into a
+  town centre no longer costs a frame of up to 170 ms.
+- `vehicle_state` has `ground_speed_kmh` and `reversing`. (With automatic gears a brake held at a standstill selects
+  reverse; use the handbrake to park.)
+
 ### The start world, finished off
 - You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
   where it used to pick the thickest wood nearby, often the inside of a bush.
@@ -57,7 +82,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
 - Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
   wall, so that a gate looks open from the side too.
-=======
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

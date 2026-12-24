@@ -84,6 +84,8 @@ pub struct Character {
     /// unit vector along the ground (body frame) the body faces
     pub facing: DVec3,
     pub cfg: ModelCfg,
+    /// how far the body stands above the player's feet: on the road that is drawn over the ground
+    pub lift: f32,
     /// the glTF body entity, when a model is set
     pub body_entity: Option<u32>,
     pub cam: Rig,
@@ -122,6 +124,7 @@ impl Default for Character {
         Character {
             facing: DVec3::X,
             cfg: ModelCfg::standard(),
+            lift: 0.0,
             body_entity: None,
             cam: Rig::default(),
             state: LocoState { action: "idle", ..Default::default() },
@@ -385,6 +388,15 @@ pub fn tick(e: &mut Engine, dt: f32, input: &crate::player::Input) {
     }
     // state
     let mut st = loco_state(e, speed as f32, aiming, dt);
+    let lift = if e.player.on_ground && e.player.mode == crate::player::Mode::Walk && e.player.standing_on.is_none() {
+        let p = e.player_local();
+        e.road_lift(p.x, p.z, p.y) as f32
+    } else {
+        0.0
+    };
+    // (over a kerb in a step, not in a jerk)
+    let ch = &mut e.character;
+    ch.lift = if dt > 0.0 { ch.lift + (lift - ch.lift) * (1.0 - (-16.0 * dt).exp()) } else { lift };
     move_body(e, &mut st, before, horiz, dt);
     e.character.state = st.clone();
     // camera
@@ -439,7 +451,7 @@ pub fn player_place(e: &Engine) -> crate::skeleton::Xf {
         return crate::skeleton::Xf { s: scale, ..x };
     }
     let site = e.sites[e.frame_body];
-    let feet = e.player.pos + e.player.up * e.character.cfg.offset as f64;
+    let feet = e.player.pos + e.player.up * (e.character.cfg.offset + e.character.lift) as f64;
     let local = site.to_local(feet);
     let (ex, _, ez) = site.axes_at(feet);
     let f = e.character.facing;
@@ -510,6 +522,19 @@ fn loco_state(e: &mut Engine, speed: f32, aiming: bool, dt: f32) -> LocoState {
     LocoState { grounded, speed, vertical, direction, stance, action, swimming: p.swimming, aiming, sliding: m.is_some_and(|m| m.sliding), air_time, landed, ..Default::default() }
 }
 
+/// Bring the third person camera and the body to where the player is now, without a frame going by (tools move the
+/// player and take a picture at once).
+pub fn follow(e: &mut Engine) {
+    let feet = e.player.pos;
+    if !e.character.cam.valid || e.character.cam.last_feet.is_none_or(|l| l.distance(feet) > 0.01) {
+        e.character.cam.reset();
+    }
+    update_camera(e, 0.0, &Default::default(), 0.0);
+    e.character.visible = true;
+    default_body(e);
+    sync_body(e);
+}
+
 fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f32) {
     let p = cam_params(&e.settings);
     let fb = e.frame_body;
@@ -556,7 +581,7 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
         if stacks.iter().any(|s| s.push(q, 0.1, 0.1).distance_squared(q) > 1e-8) || blocks.iter().any(|b| b.push(q, 0.1, 0.1, qu).distance_squared(q) > 1e-8) {
             return true;
         }
-        // tree trunks and boulders (the trunks the player collides with)
+        // the trunks the player collides with
         forest.collide(q, 0.12, 0.2).distance_squared(q) > 1e-8
     };
     let clamp = |q: DVec3| -> DVec3 {
