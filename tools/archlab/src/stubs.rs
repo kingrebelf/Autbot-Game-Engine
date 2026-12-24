@@ -45,6 +45,7 @@ pub mod roadnet { pub mod draw {
     pub fn mark_mesh(_: &MarkSpec) -> crate::treegen::Mesh { let _ = Vec3::ZERO; Default::default() }
 } }
 
+/// Pieces of broken things are the engine's business.
 pub mod breakables {
     pub fn mesh_from_data(_: &serde_json::Value) -> Option<crate::treegen::Mesh> {
         None

@@ -156,8 +156,12 @@ fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: Lan
     }
     let ol = net.lane(opp)?;
     let shift = (ol.offset - lane.offset) * if lane.dir == Dir::Forward { 1.0 } else { -1.0 };
-    let v_pass = if stopped_obstacle { 6.0f32.max(c.v) } else { (c.v0 * 1.1).max(ld.v + 3.0) };
-    let rel = (v_pass - ld.v).max(3.0);
+    let v_pass = if stopped_obstacle { 6.0f32.max(c.v) } else { c.v0 * driver::PASSING };
+    // (what it can really do: hardly faster than the other car, it would meet the oncoming traffic still alongside)
+    let rel = v_pass - ld.v;
+    if rel < 1.5 {
+        return None;
+    }
     let d_rel = gap + ld.len + c.len + 10.0;
     let t_pass = d_rel / rel;
     let d_pass = t_pass * (ld.v + rel);

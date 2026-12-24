@@ -10,7 +10,7 @@ use crate::audio_foley::{Shoe, Surface};
 use crate::audio_fx::{Fx, Gun, Mat, Ui};
 use crate::audio_spatial::{self as sp, Falloff, Obstacle};
 use crate::engine::Engine;
-use glam::{DVec2, DVec3};
+use glam::{DVec2, DVec3, Vec3};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -91,6 +91,27 @@ pub fn shelter(me: DVec3, boxes: &[Obstacle]) -> (f32, f32) {
     let walls = (0..8).filter(|k| hit(DVec3::new((*k as f64 * 0.7854).cos(), 0.05, (*k as f64 * 0.7854).sin()), 14.0)).count() as f32 / 8.0;
     // a roof on posts keeps the rain off but lets the sound in
     (roof, roof * walls * walls)
+}
+
+/// How much of the sky over a point (local frame) is kept off by roofs and floors, 0..1: no rain falls on a camera
+/// that stands indoors.
+pub fn roof_over(e: &Engine, at: DVec3) -> f32 {
+    let c = e.scripts.ctx.borrow();
+    let mut boxes = vec![];
+    for ent in c.entities.iter() {
+        let half = Vec3::from(ent.scale).as_dvec3() * 0.5;
+        let r = half.length();
+        let (x, z) = (ent.position[0] as f64 - at.x, ent.position[2] as f64 - at.z);
+        // (a snapped entity's height is not known here: roofs are never snapped)
+        let over = ent.position[1] as f64 + half.y.max(half.x).max(half.z) > at.y && ent.position[1] as f64 - half.y < at.y + 18.0;
+        if !ent.collider || ent.snap_to_ground || !over || half.x.max(half.z) < 0.5 || x * x + z * z > (r + 6.0) * (r + 6.0) || ent.mesh.starts_with("tree:") {
+            continue;
+        }
+        if let Some(p) = entity_pos(e, ent) {
+            boxes.push(Obstacle { center: p, half, rot: ent.rotation_quat().as_dquat() });
+        }
+    }
+    shelter(at, &boxes).0
 }
 
 /// Air temperature (C) from the biome's place on the scale from pole (0) to equator (1), the season, the

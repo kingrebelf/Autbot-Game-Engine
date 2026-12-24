@@ -291,6 +291,10 @@ struct Style {
     /// many windows: leave out the smallest pieces
     lite: bool,
     party: bool,
+    /// the name for its signs, the year and region of their letters
+    sign: String,
+    year: i32,
+    region: String,
 }
 
 fn wall_kind(name: &str) -> WallKind {
@@ -485,6 +489,9 @@ fn style(s: &KitSpec) -> Style {
         garden: matches!(s.form.as_str(), "" | "mansion" | "modern_villa") && !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
         lite: false,
         party: s.party_wall,
+        sign: s.sign.clone(),
+        year: s.year,
+        region: s.region.clone(),
     };
     if asian {
         // timber frame, white infill, paper screens, deep eaves
@@ -2244,6 +2251,11 @@ fn portico(k: &mut Kb, st: &Style, s: &KitSpec, zw: f32, half: f32, deep: f32, h
     let eh = (h * 0.16).clamp(0.35, 1.8);
     cuboid_on(k, &f, [0.0, w], [h, h + eh * 0.7], [0.0, deep], &sm);
     cuboid_on(k, &f, [-0.2, w + 0.2], [h + eh * 0.7, h + eh], [0.0, deep + 0.2], &sm);
+    if !st.sign.is_empty() {
+        // the name in bronze letters along the frieze
+        let lh = eh * 0.38;
+        letters(k, st, &f, [0.0, w], h + (eh * 0.7 - lh) * 0.5, lh, deep, &Mat::new(M_METAL, [0.3, 0.23, 0.14]));
+    }
     let y = h + eh;
     if pediment {
         let ph = half * 0.42;
@@ -2291,8 +2303,30 @@ fn balustrade(k: &mut Kb, f: &Fr, u: [f32; 2], y: f32, m: &Mat) {
     }
 }
 
+/// The name of a public building on a board: pale letters on a dark ground, or the other way round.
+fn name_board(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32) {
+    let seed = crate::architect::geom::hash_str(&st.sign);
+    let (board, ink) = [([0.13, 0.17, 0.28], [0.95, 0.95, 0.93]), ([0.1, 0.1, 0.11], [0.94, 0.93, 0.9]), ([0.86, 0.86, 0.83], [0.12, 0.13, 0.16]), ([0.12, 0.24, 0.2], [0.94, 0.92, 0.84])][seed as usize % 4];
+    slab(k, f, u, y, [0.0, out], &Mat::new(M_PAINT, board));
+    let h = ((y[1] - y[0]) * 0.5).min(0.62);
+    letters(k, st, f, u, (y[0] + y[1] - h) * 0.5, h, out, &Mat::new(M_PAINT, ink));
+}
+
+/// The name in raised letters on a wall, the foot of its capitals at `y`.
+#[allow(clippy::too_many_arguments)]
+fn letters(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, h: f32, out: f32, m: &Mat) {
+    let face = super::super::lettering::face_for(st.year, &st.region, "official", 1);
+    let name = if st.year < 1930 { st.sign.to_uppercase() } else { st.sign.clone() };
+    // the reader faces the wall, so the line runs towards -u
+    super::super::lettering::write(k, f.at((u[0] + u[1]) * 0.5, y, out), -f.t, Vec3::Y, &super::super::lettering::Text::new(&name, face, h).fit((u[1] - u[0]) * 0.92).raised(0.045), m);
+}
+
 /// A row of dentils and a deep cornice on one wall face at height `y` (its top).
-fn sign_band(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32, r: &mut R) {
+fn sign_band(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32, r: &mut R) {
+    if !st.sign.is_empty() {
+        name_board(k, st, f, u, y, out);
+        return;
+    }
     let board = Mat::new(M_PAINT, r.pick(&[[0.12, 0.22, 0.17], [0.13, 0.17, 0.28], [0.4, 0.1, 0.1], [0.1, 0.1, 0.11], [0.55, 0.42, 0.2], [0.18, 0.32, 0.36], [0.85, 0.83, 0.77]]));
     slab(k, f, u, y, [0.0, out], &board);
     // the name is hung on it as an entity of its own (signs.rs)
@@ -2387,7 +2421,7 @@ fn shop_wall(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, f: &Fr, len: f32, up
         for p in [a - 0.22, b] {
             slab(k, f, [p, p + 0.22], [y0 + 0.05, y0 + h + 0.55], [0.0, 0.09], &fm);
         }
-        sign_band(k, f, [a, b], [y0 + h, y0 + h + 0.5], 0.06, r);
+        sign_band(k, st, f, [a, b], [y0 + h, y0 + h + 0.5], 0.06, r);
         slab(k, f, [a - 0.24, b + 0.24], [y0 + h + 0.5, y0 + h + 0.62], [0.0, 0.2], &fm);
         if r.chance(0.55) && s.era != "ancient" {
             let c1 = Mat::new(M_PAINT, r.pick(&[[0.55, 0.12, 0.12], [0.12, 0.32, 0.22], [0.15, 0.25, 0.45], [0.75, 0.5, 0.15], [0.3, 0.3, 0.32]]));
@@ -3626,7 +3660,7 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
         for sd in [-1.0f32, 1.0] {
             let (a, b) = (u0 + sd * (core * 0.5 + 0.5), u0 + sd * (c.w * 0.5 - 0.6));
             if (a - b).abs() > 3.0 {
-                sign_band(k, &f, [a.min(b), a.max(b)], [fh - 0.55, fh - 0.12], 0.08, r);
+                sign_band(k, &st, &f, [a.min(b), a.max(b)], [fh - 0.55, fh - 0.12], 0.08, r);
             }
         }
     }
@@ -3727,7 +3761,7 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
     }
     if hotel {
         let c0 = c.w * 0.5;
-        sign_band(k, &f, [c0 - c.w * 0.22, c0 + c.w * 0.22], [top + 0.05, top + 0.7], 0.12, r);
+        sign_band(k, &st, &f, [c0 - c.w * 0.22, c0 + c.w * 0.22], [top + 0.05, top + 0.7], 0.12, r);
     }
     entrance(k, &st, s, c.z[0]);
 }
@@ -3776,7 +3810,7 @@ fn motel(k: &mut Kb, c: &Cx, r: &mut R) {
     let f = c.front();
     wall(k, &os, &f, c.w, 0.0, office.top(), &[Op::new(K::GlassDoor, c.w * 0.5, 1.9, 0.0, 2.4), Op::new(K::Strip, c.w * 0.21, c.w * 0.3, 0.5, 2.0), Op::new(K::Strip, c.w * 0.79, c.w * 0.3, 0.5, 2.0)], &os.wall_mat);
     canopy(k, &f, [0.4, c.w - 0.4], 2.75, 1.4, 0.25, 0, &st.accent);
-    sign_band(k, &f, [c.w * 0.3, c.w * 0.7], [office.top() - 0.1, office.top() + 0.75], 0.15, r);
+    sign_band(k, &st, &f, [c.w * 0.3, c.w * 0.7], [office.top() - 0.1, office.top() + 0.75], 0.15, r);
     entrance(k, &st, s, z0);
 }
 
@@ -4189,7 +4223,7 @@ fn big_box(k: &mut Kb, c: &Cx, r: &mut R) {
     cuboid_on(k, &f, [u0 - pw * 0.5 - 0.15, u0 + pw * 0.5 + 0.15], [ph, ph + 0.18], [-0.5, po + 0.15], &steel);
     let g = f.shift(0.0, po - 0.12);
     let sy = [dh + 0.5 + (ph - dh - 0.5) * 0.22, ph - (ph - dh - 0.5) * 0.18];
-    sign_band(k, &g, [u0 - pw * 0.5 + pier + 0.3, u0 + pw * 0.5 - pier - 0.3], sy, 0.1, r);
+    sign_band(k, &st, &g, [u0 - pw * 0.5 + pier + 0.3, u0 + pw * 0.5 - pier - 0.3], sy, 0.1, r);
     if mall || cinema {
         // an atrium roof light, or the auditorium boxes, rise above
         if mall {
@@ -4340,7 +4374,7 @@ fn warehouse(k: &mut Kb, c: &Cx, r: &mut R) {
         let ow = ob.min(c.w * 0.4).min(5.0);
         let u = c.w * 0.5;
         canopy(k, &f, [u - ow * 0.35, u + ow * 0.35], 2.7, 1.3, 0.16, 0, &st.accent);
-        sign_band(k, &f, [u - 2.4, u + 2.4], [(h - 1.7).max(3.2), (h - 0.7).max(4.0)], 0.1, r);
+        sign_band(k, &st, &f, [u - 2.4, u + 2.4], [(h - 1.7).max(3.2), (h - 0.7).max(4.0)], 0.1, r);
     }
     if data {
         canopy(k, &c.front(), [c.w * 0.5 - 2.6, c.w * 0.5 + 2.6], 2.9, 1.5, 0.3, 2, &st.accent);
@@ -4373,7 +4407,7 @@ fn factory(k: &mut Kb, c: &Cx, r: &mut R) {
     economy(&mut os, 2.0 * (c.w + off), of, 90.0);
     mass(k, &os, s, &om, r);
     let f = c.front();
-    sign_band(k, &f, [c.w * 0.5 - (c.w * 0.25).min(8.0), c.w * 0.5 + (c.w * 0.25).min(8.0)], [om.top() + 0.1, om.top() + 0.85], 0.08, r);
+    sign_band(k, &st, &f, [c.w * 0.5 - (c.w * 0.25).min(8.0), c.w * 0.5 + (c.w * 0.25).min(8.0)], [om.top() + 0.1, om.top() + 0.85], 0.08, r);
     // the shop floor
     let hall = walls_of(x0, x1, z0 + off, z1);
     let nz = 0;
@@ -4540,7 +4574,7 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
         let u = 0.4 + (c.w - 0.8) * i as f32 / n as f32;
         column(k, f.at(u, 0.0, -1.0), 0.28, 0.0, h, 2, &steel);
     }
-    sign_band(k, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
+    sign_band(k, &st, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
     let zs = z0 + front_d;
     if c.is(&["airport_terminal"]) || s.category != "transport" {
         // a gate pier with a lower roof and a glazed side
@@ -4890,7 +4924,7 @@ fn civic_modern(k: &mut Kb, c: &Cx, r: &mut R) {
     // three ways to dress it: window bands with sun shades, tall slots between fins, or plain walls with
     // a few scattered lights (museums)
     let dress = if c.is(&["museum"]) { 2 } else if hospital || c.is(&["school", "clinic"]) { s.seed % 2 } else { s.seed / 3 % 3 };
-    let dignified = c.is(&["museum", "library"]);
+    let dignified = c.is(&["museum", "library", "courthouse"]);
     if dignified || s.seed % 3 == 1 {
         st.accent = Mat::new(M_METAL, r.pick(&[[0.3, 0.31, 0.33], [0.42, 0.34, 0.24], [0.62, 0.63, 0.65]]));
     }
@@ -5046,13 +5080,125 @@ fn civic_modern(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &gs, &gf, ew, 0.0, 3.0f32.min(fh - 0.2), &[Op { hood: 9, ..Op::new(K::GlassDoor, ew * 0.5, dw, 0.0, 2.6) }], &conc);
     curtain(k, &st, &gf, ew, 3.0f32.min(fh - 0.2), 1.max(up - 1).max(1), (h - 0.4 - 3.0f32.min(fh - 0.2)) / 1.max(up - 1) as f32, 1.6, 0.0, &st.accent);
     canopy(k, &g, [u0 - ew * 0.5 - 0.9, u0 + ew * 0.5 + 0.9], 2.85, if small { 1.3 } else { 1.5 }, 0.26, if small { 0 } else { 3 }, &conc);
-    sign_band(k, &g.shift(0.0, 0.02), [u0 - ew * 0.4, u0 + ew * 0.4], [h - 0.32, h + 0.32], 0.05, r);
+    sign_band(k, &st, &g.shift(0.0, 0.02), [u0 - ew * 0.4, u0 + ew * 0.4], [h - 0.32, h + 0.32], 0.05, r);
     if c.is(&["police_station"]) {
         // blue lamp and an antenna mast
         lathe(k, Vec3::new(x1 - 2.0, 0.0, zf + 2.5), &[(0.12, h - 1.0), (0.05, h + 9.0)], 6, 0.0, true, true, &Mat::new(M_METAL, [0.7, 0.71, 0.72]));
         lathe(k, g.at(e[1] + 0.3, 0.0, 0.25), &[(0.05, 2.9), (0.2, 3.0), (0.24, 3.45), (0.05, 3.6)], 8, 0.0, false, false, &Mat::new(M_PAINT, [0.12, 0.25, 0.7]));
     }
     entrance(k, &st, s, z0 + if small { 0.0 } else { 0.5 });
+}
+
+/// Water and sewage works: a tall brick or concrete process hall with high windows, a gabled roof with a ventilator, a
+/// low office range on the street and round tanks behind.
+fn works(k: &mut Kb, c: &Cx, r: &mut R) {
+    let s = c.s;
+    let mut st = c.st.clone();
+    st.shutter = None;
+    st.lite = true;
+    let old = !matches!(st.age, Age::Modern | Age::Future);
+    if old {
+        // the waterworks of the steam age were built like chapels: round heads, banded brick
+        st.arch = 1.0;
+        st.surround = Trim::Key;
+        st.bands = true;
+    } else {
+        st.quoins = false;
+        st.surround = Trim::None;
+    }
+    let f = c.front();
+    let h = c.body;
+    let m = Mass::new(c.x, c.z, 1, h, if old { Roof::Hip } else { Roof::Flat }).parapet(0.9).rise((c.d * 0.12).clamp(2.0, 4.5));
+    for (i, (g, len)) in m.walls().iter().enumerate() {
+        let (cs, bw) = bays(*len, if old { 4.4 } else { 6.6 }, true);
+        let (y, wh) = if old { (1.3, h - 2.6) } else { (h * 0.52, h * 0.3) };
+        let ww = if old { 1.7 } else { bw - 1.2 };
+        let door = c.w * 0.5;
+        let mut ops: Vec<Op> = cs.iter().filter(|u| i != 0 || (**u - door).abs() > ww * 0.5 + 2.4).map(|u| if old { Op::new(K::Win, *u, ww, y, wh).arched(1.0, false) } else { Op { hood: 9, ..Op::new(K::Strip, *u, ww, y, wh) } }).collect();
+        if i == 0 {
+            ops.push(Op { hood: 9, ..Op::new(if old { K::Door } else { K::GlassDoor }, door, 2.0, 0.0, 2.6) });
+        }
+        wall(k, &st, g, *len, 0.0, h, &ops, &st.wall_mat);
+        // piers between the bays carry the crane rails inside
+        for j in 0..=cs.len() {
+            let u = (j as f32 * bw).clamp(0.3, len - 0.3);
+            if i != 0 || (u - door).abs() > 1.4 {
+                bar(k, g, [u - 0.3, u + 0.3], [0.0, h - 0.25], [0.0, 0.2], &st.wall_mat);
+            }
+        }
+        slab(k, g, [0.0, *len], [h - 0.35, h], [0.0, 0.26], &st.sill);
+    }
+    roof(k, &st, s, &m, r);
+    let top = m.top();
+    if old {
+        // a ventilator along the ridge
+        let zc = m.cz();
+        cuboid(k, [-c.w * 0.2, c.w * 0.2], [top + 1.2, top + (c.d * 0.12).clamp(2.0, 4.5) + 1.1], [zc - 0.9, zc + 0.9], &st.trim);
+    } else {
+        roof_plant(k, &st, [c.x[0] + 2.0, c.x[0] + c.w * 0.45], c.z, top + 0.02, 3, r);
+    }
+    // the porch with the name over it
+    let conc = Mat::new(M_CONCRETE, [0.84, 0.83, 0.8]);
+    let u0 = c.w * 0.5;
+    canopy(k, &f, [u0 - 2.2, u0 + 2.2], 2.95, 1.4, 0.24, 0, &conc);
+    let sw = 6.0f32.min(c.w * 0.3);
+    sign_band(k, &st, &f, [u0 - sw, u0 + sw], [3.3, 4.2f32.min(h - 0.6)], 0.24, r);
+}
+
+/// A prison: a gatehouse with towers in front of long wings with rows of small barred windows.
+fn prison(k: &mut Kb, c: &Cx, r: &mut R) {
+    let s = c.s;
+    let mut st = c.st.clone();
+    st.shutter = None;
+    st.lite = true;
+    st.surround = Trim::Sill;
+    st.win_w = 0.8;
+    let old = !matches!(st.age, Age::Modern | Age::Future);
+    let f = c.front();
+    let m = Mass::new(c.x, c.z, c.floors, c.fh, if old { Roof::Hip } else { Roof::Flat }).parapet(1.0).rise((c.d * 0.1).clamp(1.8, 4.0));
+    let u0 = c.w * 0.5;
+    let steel = Mat::new(M_METAL, [0.2, 0.21, 0.22]);
+    for (i, (g, len)) in m.walls().iter().enumerate() {
+        let (cs, _) = bays(*len, 2.6, true);
+        let mut ops = vec![];
+        for fl in 0..c.floors {
+            let y = fl as f32 * c.fh + c.fh * 0.52;
+            for u in &cs {
+                if i == 0 && (u - u0).abs() < 7.0 {
+                    continue;
+                }
+                ops.push(Op::new(K::Win, *u, 0.8, y, 0.9).arched(if old { 0.6 } else { 0.0 }, false));
+            }
+        }
+        if i == 0 {
+            ops.push(Op { hood: 9, ..Op::new(K::Door, u0, 1.8, 0.0, 2.5) });
+        }
+        wall(k, &st, g, *len, 0.0, c.body, &ops, &st.wall_mat);
+        for o in ops.iter().filter(|o| o.kind == K::Win) {
+            for b in 0..5 {
+                let u = o.u0 + (o.u1 - o.u0) * (b as f32 + 0.5) / 5.0;
+                bar(k, g, [u - 0.012, u + 0.012], [o.y0 - 0.05, o.y1 + 0.05], [0.02, 0.045], &steel);
+            }
+        }
+        for fl in 1..=c.floors {
+            slab(k, g, [0.0, *len], [fl as f32 * c.fh - 0.22, fl as f32 * c.fh], [0.0, 0.1], &st.sill);
+        }
+    }
+    roof(k, &st, s, &m, r);
+    // the gatehouse: two square towers either side of the door
+    let th = c.body + if old { 3.2 } else { 1.6 };
+    for x in [u0 - 6.4, u0 + 3.2] {
+        cuboid_on(k, &f, [x, x + 3.2], [-s.plinth.max(0.3), th], [-2.0, 0.9], &st.base_mat);
+        cuboid_on(k, &f, [x - 0.15, x + 3.35], [th, th + 0.35], [-2.15, 1.05], &st.sill);
+        for y in [c.body * 0.35, c.body * 0.75] {
+            glass(k, &f, [x + 1.35, x + 1.85], [y, y + 1.4], 0.915, st.glass_tint, true);
+            frame(k, &f, [x + 1.3, x + 1.9], [y - 0.05, y + 1.45], 0.08, [0.9, 0.96], &st.sill);
+        }
+        if old {
+            crenels(k, c.x[0] + x, c.x[0] + x + 3.2, c.z[0] - 0.9, c.z[0] + 2.0, th + 0.35, &st.base_mat);
+        }
+    }
+    sign_band(k, &st, &f, [u0 - 3.0, u0 + 3.0], [3.0, 3.75], 0.12, r);
 }
 
 /// A fire station: engine bays with great doors, a hose tower, a watch room, a mess floor above.
@@ -5089,7 +5235,7 @@ fn fire_station(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &ds, &f, c.w, 0.0, c.body, &ops, &st.wall_mat);
     let conc = Mat::new(M_CONCRETE, [0.84, 0.83, 0.8]);
     canopy(k, &f, [0.4, c.w - 0.4], bh + 0.05, 1.0, 0.3, 0, &conc);
-    sign_band(k, &f, [u0 - 4.0f32.min(c.w * 0.3), u0 + 4.0f32.min(c.w * 0.3)], [c.body + 0.05, c.body + 0.85], 0.1, r);
+    sign_band(k, &st, &f, [u0 - 4.0f32.min(c.w * 0.3), u0 + 4.0f32.min(c.w * 0.3)], [c.body + 0.05, c.body + 0.85], 0.1, r);
     // garage tail and the hose tower
     let tail = Mass::new([c.x[0], c.x[1] - c.w * 0.3], [zb, c.z[1]], 1, c.fh, Roof::Flat).faces([Fa::Skip, Fa::Win, Fa::Win, Fa::Win]).parapet(0.5);
     mass(k, &st, s, &tail, r);
@@ -7322,7 +7468,7 @@ fn gas_station(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &st, &f, c.w, 0.0, h, &[Op { hood: 9, ..Op::new(K::GlassDoor, u, 1.9, 0.0, 2.5) }, Op { hood: 9, ..Op::new(K::Strip, (u - 1.25) * 0.5 + 0.2, u - 1.9, 0.6, 2.0) }, Op { hood: 9, ..Op::new(K::Strip, c.w - (u - 1.25) * 0.5 - 0.2, u - 1.9, 0.6, 2.0) }], &st.wall_mat);
     slab(k, &f, [0.0, c.w], [h - 0.35, h + 0.45], [0.0, 0.14], &brand);
     slab(k, &f, [0.0, c.w], [h - 0.47, h - 0.35], [0.0, 0.16], &white);
-    sign_band(k, &f.shift(0.0, 0.14), [u - 2.4f32.min(u * 0.6), u + 2.4f32.min(u * 0.6)], [h - 0.28, h + 0.38], 0.04, r);
+    sign_band(k, &st, &f.shift(0.0, 0.14), [u - 2.4f32.min(u * 0.6), u + 2.4f32.min(u * 0.6)], [h - 0.28, h + 0.38], 0.04, r);
     roof_plant(k, &st, c.x, [zs, z1], h + 0.02, 1, r);
     // canopy over the islands
     let ch = 4.9;
@@ -7427,7 +7573,7 @@ fn transit_canopy(k: &mut Kb, c: &Cx, r: &mut R) {
         wall(k, &st, &f, len, 0.0, h, &ops, &st.wall_mat);
     }
     canopy(k, &ws[0].0, [0.3, c.w - 0.3], 2.95, 1.4, 0.25, 0, &steel);
-    sign_band(k, &ws[0].0, [c.w * 0.5 - 3.5, c.w * 0.5 + 3.5], [h - 0.25, h + 0.6], 0.12, r);
+    sign_band(k, &st, &ws[0].0, [c.w * 0.5 - 3.5, c.w * 0.5 + 3.5], [h - 0.25, h + 0.6], 0.12, r);
     let nb = ((z1 - z0 - hd) / 9.0).round().max(1.0) as usize;
     let run = (z1 - z0 - hd) / nb as f32;
     for i in 0..nb {
@@ -8728,6 +8874,7 @@ fn compose_shell(s: &KitSpec) -> Kb {
         "mall" => big_box(k, c, r),
         "gas_station" => gas_station(k, c, r),
         "metro_entrance" | "bus_station" => transit_canopy(k, c, r),
+        "main_stand" => if modern { civic_modern(k, c, r) } else { factory(k, c, r) },
         "station" => if modern { hall(k, c, r) } else { civic_classical(k, c, r) },
         "modern_villa" => villa_modern(k, c, r),
         "arcade" => market_hall(k, c, r),
@@ -8754,7 +8901,9 @@ fn compose_shell(s: &KitSpec) -> Kb {
             "supermarket" | "restaurant" | "cinema" => big_box(k, c, r),
             "villa_victorian" if w > 7.5 && d > 8.0 && !s.party_wall => villa_victorian(k, c, r),
             "townhouse_modern" => town_modern(k, c, r),
-            "school" | "hospital" | "clinic" | "police_station" | "library" | "post_office" => if modern && !(matches!(s.building.as_str(), "library" | "post_office") && s.seed % 2 == 0) { civic_modern(k, c, r) } else { civic_classical(k, c, r) },
+            "water_treatment" | "sewage_works" => works(k, c, r),
+            "prison" => prison(k, c, r),
+            "school" | "hospital" | "clinic" | "police_station" | "library" | "post_office" | "courthouse" => if modern && !(matches!(s.building.as_str(), "library" | "post_office" | "courthouse") && s.seed % 2 == 0) { civic_modern(k, c, r) } else { civic_classical(k, c, r) },
             _ if asia && matches!(c.st.wall, WallKind::HalfTimber) && floors <= 3 => asian_house(k, c, r),
             _ if s.category == "commercial" && modern && floors >= 3 && !matches!(s.building.as_str(), "shop_house" | "pub" | "inn") => offices(k, c, r),
             _ if house && modern && floors >= 4 => flats(k, c, r),

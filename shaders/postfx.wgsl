@@ -664,7 +664,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), rods);
     // rain: drops caught by the shutter as short streaks, in four sheets at their own distances. What stands nearer
     // than a sheet hides it, the far sheets are fine and dense, and every streak has its own place, length and light.
-    let rn = G.style.w * (1.0 - G.space.w);
+    let rn = G.style.w * (1.0 - G.space.w) * (1.0 - G.weather.w);
     if (rn > 0.0 && G.misc.w <= 0.0) {
         var acc = 0.0;
         var scene_d = 1.0e6;
@@ -700,7 +700,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     }
     // Snow: flakes on seven sheets from arm's length to some thirty metres, each at its true size and speed on its
     // sheet: a few large blurred ones close by, a fine curtain far off. Whatever stands nearer than a sheet hides it.
-    let sn = snow_fall() * (1.0 - G.space.w);
+    let sn = snow_fall() * (1.0 - G.space.w) * (1.0 - G.weather.w);
     if (sn > 0.0 && G.misc.w <= 0.0) {
         var clear = 1.0;
         let tt = G.cam_pos.w;

@@ -1145,6 +1145,13 @@ impl TrafficSim {
                             end = true;
                         }
                     }
+                } else if let Some(opp) = lane.opposing {
+                    // alongside: fall back in time when it cannot get past before the traffic is there
+                    let (d, vo) = lanechange::oncoming(self, net, c, lane, opp);
+                    let left = (their_front + 4.0 + 0.3 * c.v - my_rear) / (c.v - p.v).max(0.1);
+                    if d < (c.v + vo) * left.min(8.0) + 20.0 {
+                        end = true;
+                    }
                 }
             }
             _ => end = true,
