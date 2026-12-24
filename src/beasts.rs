@@ -1881,7 +1881,12 @@ pub fn rig(kind: usize) -> [[f32; 4]; RIG_VEC4] {
         (poll + rot_x(j(J::Muzzle) - j(J::Poll), face)).y
     };
     let mut th = 0.0;
-    let most = if matches!(kind, WOLF | CAT) { 1.35 } else { 1.85 };
+    // (the slim necks that stand upright swing farthest)
+    let most = match kind {
+        WOLF | CAT => 1.35,
+        0 | 1 | 3 | 4 | 10 => 2.15,
+        _ => 1.85,
+    };
     while th < most && muzzle(th) > 0.03 {
         th += 0.01;
         // (past straight down the muzzle rises again)
@@ -1949,7 +1954,9 @@ mod tests {
         for (k, name) in NAMES.iter().enumerate() {
             let r = rig(k);
             let unit = r[21][0];
-            assert!(r[20][2] < 0.22 * unit, "{name} would have to kneel {:.2} m to graze", r[20][2]);
+            // (hunters crouch over what they eat)
+            let most = if matches!(k, WOLF | CAT) { 0.30 } else { 0.18 };
+            assert!(r[20][2] < most * unit, "{name} would have to kneel {:.2} m to graze", r[20][2]);
             assert!(r[20][0] < 2.4, "{name}: neck turned {:.2}", r[20][0]);
             for (a, n) in [(J::Shoulder as usize, "fore"), (J::Hip as usize, "hind")] {
                 let y: Vec<f32> = (a..a + 5).map(|i| r[i][1]).collect();
