@@ -244,7 +244,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 398 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 403 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -579,6 +579,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
     Play Autbot.bat     start the game (builds it first if needed)
     Play Earth.bat      the real Earth with ten major cities (docs/EARTH.md)
+    Play Genesis.bat    a planet made from its seed by plates, rain and rivers (docs/PLANETS.md)
     setup.bat           check your PC for the build tools (install.ps1 does the work)
     bench.bat           run the benchmark
     src/main.rs         command line, window, input, launch modes
