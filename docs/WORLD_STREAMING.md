@@ -31,6 +31,7 @@ its height does not matter.
 | dynamic, moving | no, until it rests |
 | has a script (`init` / `update`) | no: a script expects to run every frame |
 | an NPC with a behaviour (`spawn_npc`, `npc_behave`) | no: it keeps walking its schedule |
+| a child (`parent` set), or an entity with live children | no: the family stays together |
 | `stream: false` | never |
 | `stream: true` | always (even with a script), unless an NPC behaviour drives it |
 | vehicles, the player | not entities: always live |
@@ -72,6 +73,11 @@ written to `cache/world/w<process id>/` and read back on demand; the folder is r
 Every change to a stored cell bumps its revision; work from the thread for an older revision is dropped and
 asked for again, so an edit made while a cell is loading is never lost.
 
+When a cell's file cannot be read or written (a full disk, a file deleted from outside), nothing is thrown away:
+the cell stays in memory, or stays listed and is tried again every 5 seconds; entities meant for it stay live; the
+console says so once a minute at most, and `world_stats.errors` lists the reasons. An entity record that cannot be
+read costs only itself. Folders left in `cache/world` by engines that crashed are removed at the next start.
+
 ## Tools and unloaded entities
 
 - `spawn_entity` (and `batch` of them) puts an entity whose cell is far straight into the store; it does not
@@ -111,7 +117,11 @@ world loads without passing through the live limit. Files with more than 5,000 e
 
 Why one file and not a sidecar per save: it stays one atomic write, agents and `scene_diff` read saves as they
 always did, and the store's text is the same size inside the scene as beside it. A sidecar makes sense when saves
-approach the 256 MB load limit (about 800,000 entities).
+approach the 1 GB limit (some three million entities).
+
+A save is refused, and the old file kept, when a stored cell cannot be read back: a save without it would lose it.
+Buildings that the distance tiers hide behind a block's proxy are saved visible. When a scene is loaded, an entity
+that cannot be read is skipped with a warning, and ids that are missing, double or above 2^31 are given anew.
 
 ## Lifecycles: what happens while you are away
 

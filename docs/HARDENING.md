@@ -113,3 +113,6 @@ The whole engine was read again for ways to stop it, lose data or stall a frame.
 | Static colliders for loose objects were placed at the stored `position[1]`, which for `snap_to_ground` is a height above the ground. | The drawn position is used, and only entities near a loose body are sent to the solver. |
 | Files were written in place (a crash or full disk left half a file). | `robust::write_atomic`: a temporary file, synced, then renamed. |
 | The plant lists needed a 392 MB storage binding; devices with less stopped at start. | The lists shrink to what the device allows. |
+| Undo and redo saw only live entities: undoing a change to something that had streamed out made a second copy or did nothing. | The world store notes what a tool call changes in it (`Store::track_start`), and the journal merges that with the live differences. |
+| One bad record made a whole world cell unreadable; a failed append dropped the cell; saves left out what they could not read. | Cells are read record by record, failed appends fall back to memory, and saves are refused when a cell cannot be read. |
+| Systems that remember entity ids (population, player body, city tiers, hierarchy links, physics) kept them across `load_scene`. | They are cleared when a scene's entities replace the world's. |

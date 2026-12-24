@@ -20,6 +20,7 @@
 //! and `scene_diff` read saves as they always did. Format 1 saves load unchanged (no visits recorded).
 
 use crate::engine::Engine;
+use crate::world::snapshot::Snapshot;
 use crate::settings::{Scope, SETTING_INFO};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ pub const SAVE_FORMAT: u64 = 2;
 pub const QUICKSAVE: &str = "quicksave";
 pub const AUTOSAVE: &str = "autosave";
 /// Largest save file `load_game` reads.
-const MAX_SAVE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_SAVE_BYTES: u64 = 1 << 30;
 /// At most this many slots in the saves folder (a runaway script cannot fill a disk).
 pub const MAX_SLOTS: usize = 500;
 
@@ -41,13 +42,31 @@ pub struct SaveState {
     /// Simulated seconds played in this session plus what the loaded save had.
     pub play_seconds: f64,
     since_autosave: f64,
+    /// A save being written on its own thread.
+    pending: Option<Pending>,
     /// Slot last saved or loaded (shown in the menu, used by "Load last save").
     pub last_slot: Option<String>,
 }
 
 impl Default for SaveState {
     fn default() -> Self {
-        SaveState { dir: PathBuf::from("saves"), autosave_minutes: 0.0, play_seconds: 0.0, since_autosave: 0.0, last_slot: None }
+        SaveState { dir: PathBuf::from("saves"), autosave_minutes: 0.0, play_seconds: 0.0, since_autosave: 0.0, pending: None, last_slot: None }
+    }
+}
+
+/// A save whose text is made and written in the background; the engine hears of it in `finish`.
+struct Pending {
+    slot: String,
+    summary: Value,
+    thread: Option<std::thread::JoinHandle<Result<(), String>>>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // (the engine is closing: the save is finished first)
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -76,9 +95,8 @@ fn world_settings(settings: &Value) -> Value {
     out
 }
 
-/// Build the save document for the current game.
-pub fn build(e: &Engine, slot: &str, note: &str) -> Value {
-    let mut scene = e.scene_json();
+/// The save document for the current game around its scene.
+fn wrap(e: &Engine, mut scene: Value, slot: &str, note: &str) -> Value {
     if let Some(s) = scene.get("settings").cloned() {
         scene["settings"] = world_settings(&s);
     }
@@ -118,14 +136,12 @@ pub fn migrate(mut v: Value) -> Result<Value, String> {
     Ok(v)
 }
 
-fn write_atomic(path: &Path, v: &Value) -> Result<(), String> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
+fn write_save(path: &Path, text: String) -> Result<(), String> {
+    // (never replace a good save with one that could not be loaded again)
+    if text.len() as u64 > MAX_SAVE_BYTES {
+        return Err(format!("not saved: the world takes {} MB and saves are limited to {} MB", text.len() >> 20, MAX_SAVE_BYTES >> 20));
     }
-    let text = crate::world::file_text(v)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    crate::robust::write_atomic(path, text)
 }
 
 fn read_save(path: &Path) -> Result<Value, String> {
@@ -138,13 +154,75 @@ fn read_save(path: &Path) -> Result<Value, String> {
     migrate(v)
 }
 
+/// What a save says about itself, read without building its scene in memory (a city's is tens of megabytes).
+#[derive(serde::Deserialize)]
+struct Head {
+    autbot_save: u64,
+    scene: SceneHead,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct SceneHead {
+    #[serde(default)]
+    entities: Count,
+}
+
+/// The length of a list whose items are skipped.
+#[derive(Default)]
+struct Count(usize);
+
+impl<'de> serde::Deserialize<'de> for Count {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Count, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Count;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Count, A::Error> {
+                let mut n = 0;
+                while a.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    n += 1;
+                }
+                Ok(Count(n))
+            }
+        }
+        d.deserialize_seq(V)
+    }
+}
+
+/// The summary of a save file (None: not a save, or one this engine cannot read). Remembered until the file changes.
+fn head(path: &Path) -> Option<Value> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Known = HashMap<PathBuf, (std::time::SystemTime, u64, Option<Value>)>;
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= MAX_SAVE_BYTES)?;
+    let (when, size) = (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len());
+    if let Some((t, n, v)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(path)
+        && (*t, *n) == (when, size)
+    {
+        return v.clone();
+    }
+    let v = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Head>(&b).ok()).filter(|h| h.autbot_save <= SAVE_FORMAT).map(|h| summary(&Value::Object(h.rest), h.scene.entities.0, path));
+    let mut g = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let known = g.get_or_insert_default();
+    if known.len() > 2 * MAX_SLOTS {
+        known.clear();
+    }
+    known.insert(path.to_path_buf(), (when, size, v.clone()));
+    v
+}
+
 /// Summary of one save, without its scene.
-fn summary(v: &Value, path: &Path) -> Value {
+fn summary(v: &Value, entities: usize, path: &Path) -> Value {
     let mut s = json!({});
     for k in ["slot", "note", "saved_at", "engine_version", "play_seconds", "body", "position", "day", "time_of_day"] {
         s[k] = v.get(k).cloned().unwrap_or(Value::Null);
     }
-    s["entities"] = json!(v["scene"]["entities"].as_array().map(|a| a.len()).unwrap_or(0));
+    s["entities"] = json!(entities);
     s["path"] = json!(path.display().to_string());
     s["bytes"] = json!(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
     s
@@ -157,7 +235,7 @@ pub fn list(dir: &Path) -> Vec<Value> {
         .flatten()
         .map(|d| d.path())
         .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
-        .filter_map(|p| read_save(&p).ok().map(|v| summary(&v, &p)))
+        .filter_map(|p| head(&p))
         .collect();
     out.sort_by_key(|s| std::cmp::Reverse(s["saved_at"].as_u64().unwrap_or(0)));
     out
@@ -165,26 +243,66 @@ pub fn list(dir: &Path) -> Vec<Value> {
 
 // ------------------------------------------------------------------ operations
 
-pub fn save(e: &mut Engine, slot: &str, note: &str) -> Result<Value, String> {
+/// The world as it is now and the file it goes to.
+fn prepare(e: &mut Engine, slot: &str, note: &str) -> Result<(PathBuf, Snapshot, Value), String> {
     check_slot(slot)?;
+    finish(e, true);
     let path = slot_path(&e.saves.dir, slot);
-    if !path.exists() && list(&e.saves.dir).len() >= MAX_SLOTS {
+    let files = || std::fs::read_dir(&e.saves.dir).into_iter().flatten().flatten().filter(|d| d.path().extension().is_some_and(|x| x == "json")).count();
+    if !path.exists() && files() >= MAX_SLOTS {
         return Err(format!("the saves folder already holds {MAX_SLOTS} saves; delete some with delete_save"));
     }
-    let v = build(e, slot, note);
-    write_atomic(&path, &v)?;
-    e.saves.last_slot = Some(slot.to_string());
+    let snap = Snapshot::take(e, |scene| wrap(e, scene, slot, note))?;
+    let s = summary(snap.doc(), snap.entities, &path);
     if slot == AUTOSAVE {
         e.saves.since_autosave = 0.0;
     }
-    let s = summary(&v, &path);
+    Ok((path, snap, s))
+}
+
+fn written(e: &mut Engine, slot: &str, mut s: Value) -> Value {
+    e.saves.last_slot = Some(slot.to_string());
+    s["bytes"] = json!(std::fs::metadata(slot_path(&e.saves.dir, slot)).map(|m| m.len()).unwrap_or(0));
     let t = e.time;
     e.agent.emit(t, "game_saved", json!({"slot": slot, "path": s["path"]}));
-    Ok(s)
+    s
+}
+
+pub fn save(e: &mut Engine, slot: &str, note: &str) -> Result<Value, String> {
+    let (path, snap, s) = prepare(e, slot, note)?;
+    write_save(&path, snap.text()?)?;
+    Ok(written(e, slot, s))
+}
+
+/// Save without holding up the game: the world is copied now, and written by a thread. `finish` reports the result
+/// in the console and with the event `game_saved`.
+pub fn save_in_background(e: &mut Engine, slot: &str, note: &str) -> Result<(), String> {
+    let (path, snap, summary) = prepare(e, slot, note)?;
+    let work = move || crate::robust::guard_result("saving the game", || write_save(&path, snap.text()?));
+    let thread = std::thread::Builder::new().name("save".into()).spawn(work).map_err(|x| format!("cannot start the save: {x}"))?;
+    e.saves.pending = Some(Pending { slot: slot.to_string(), summary, thread: Some(thread) });
+    Ok(())
+}
+
+/// Report a background save that is done. With `wait`, a running one is waited for.
+pub fn finish(e: &mut Engine, wait: bool) {
+    if !e.saves.pending.as_ref().is_some_and(|p| wait || p.thread.as_ref().is_none_or(|t| t.is_finished())) {
+        return;
+    }
+    let Some(mut p) = e.saves.pending.take() else { return };
+    let r = p.thread.take().map(|t| t.join().unwrap_or_else(|_| Err("the save stopped".into()))).unwrap_or(Ok(()));
+    match r {
+        Ok(()) => {
+            written(e, &p.slot, p.summary.take());
+            e.console.print(if p.slot == AUTOSAVE { "autosaved".to_string() } else { format!("saved game '{}'", p.slot) });
+        }
+        Err(err) => e.console.print(format!("{} failed: {err}", if p.slot == AUTOSAVE { "autosave" } else { "save" })),
+    }
 }
 
 pub fn load(e: &mut Engine, slot: &str) -> Result<Value, String> {
     check_slot(slot)?;
+    finish(e, true);
     let path = slot_path(&e.saves.dir, slot);
     let v = read_save(&path)?;
     let mut scene = v["scene"].clone();
@@ -202,13 +320,14 @@ pub fn load(e: &mut Engine, slot: &str) -> Result<Value, String> {
     e.saves.last_slot = Some(slot.to_string());
     let t = e.time;
     e.agent.emit(t, "game_loaded", json!({"slot": slot}));
-    let mut s = summary(&v, &path);
+    let mut s = summary(&v, v["scene"]["entities"].as_array().map_or(0, |a| a.len()), &path);
     s["warnings"] = json!(warnings);
     Ok(s)
 }
 
 pub fn delete(e: &mut Engine, slot: &str) -> Result<Value, String> {
     check_slot(slot)?;
+    finish(e, true);
     let path = slot_path(&e.saves.dir, slot);
     // only ever delete files that really are saves
     read_save(&path)?;
@@ -220,12 +339,14 @@ pub fn delete(e: &mut Engine, slot: &str) -> Result<Value, String> {
 }
 
 /// Slot of the newest save, if any (for "Load last save" and `loadgame` with no name).
-pub fn newest(e: &Engine) -> Option<String> {
+pub fn newest(e: &mut Engine) -> Option<String> {
+    finish(e, true);
     list(&e.saves.dir).first().and_then(|s| s["slot"].as_str().map(|s| s.to_string()))
 }
 
 /// Called every simulated frame (not while paused).
 pub fn tick(e: &mut Engine, dt: f32) {
+    finish(e, false);
     e.saves.play_seconds += dt as f64;
     if e.saves.autosave_minutes <= 0.0 {
         return;
@@ -233,9 +354,8 @@ pub fn tick(e: &mut Engine, dt: f32) {
     e.saves.since_autosave += dt as f64;
     if e.saves.since_autosave >= e.saves.autosave_minutes as f64 * 60.0 {
         e.saves.since_autosave = 0.0;
-        match save(e, AUTOSAVE, "") {
-            Ok(_) => e.console.print("autosaved".to_string()),
-            Err(err) => e.console.print(format!("autosave failed: {err}")),
+        if let Err(err) = save_in_background(e, AUTOSAVE, "") {
+            e.console.print(format!("autosave failed: {err}"));
         }
     }
 }
@@ -244,7 +364,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
 
 pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, String> {
     match cmd {
-        "quicksave" => save(e, QUICKSAVE, "").map(|_| "quicksaved (F9 loads it)".to_string()),
+        "quicksave" => save_in_background(e, QUICKSAVE, "").map(|_| "quicksaving (F9 loads it)".to_string()),
         "quickload" => load(e, QUICKSAVE).map(|_| "quickloaded".to_string()),
         "savegame" => {
             let slot = args.first().copied().unwrap_or(QUICKSAVE);
@@ -259,6 +379,7 @@ pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, Strin
             load(e, &slot).map(|_| format!("loaded game '{slot}'"))
         }
         "saves" => {
+            finish(e, true);
             let l = list(&e.saves.dir);
             if l.is_empty() {
                 return Ok("no saves yet (F5 quicksaves)".into());
@@ -307,7 +428,10 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             }),
         Tool::new("list_saves", "saves", "Every save in the saves folder, newest first, with play time, place and size; also the autosave interval.")
             .returns("{dir, autosave_minutes, saves: [{slot, note, saved_at, play_seconds, body, position, day, entities}]}")
-            .run(|e, _| Ok(json!({"dir": e.saves.dir.display().to_string(), "autosave_minutes": e.saves.autosave_minutes, "play_seconds": e.saves.play_seconds, "saves": list(&e.saves.dir)}))),
+            .run(|e, _| {
+                finish(e, true);
+                Ok(json!({"dir": e.saves.dir.display().to_string(), "autosave_minutes": e.saves.autosave_minutes, "play_seconds": e.saves.play_seconds, "saves": list(&e.saves.dir)}))
+            }),
         Tool::new("delete_save", "saves", "Delete one save.")
             .param(string("slot", "Slot name.").req())
             .returns("{deleted}")
@@ -380,14 +504,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("autbot_saves_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        write_atomic(&slot_path(&dir, "old"), &json!({"autbot_save": 1, "slot": "old", "saved_at": 100, "scene": {"entities": [{}]}})).unwrap();
-        write_atomic(&slot_path(&dir, "new"), &json!({"autbot_save": 1, "slot": "new", "saved_at": 200, "scene": {}})).unwrap();
+        let file = |v: Value| v.to_string();
+        write_save(&slot_path(&dir, "old"), file(json!({"autbot_save": 1, "slot": "old", "saved_at": 100, "scene": {"entities": [{}]}}))).unwrap();
+        write_save(&slot_path(&dir, "new"), file(json!({"autbot_save": 1, "slot": "new", "saved_at": 200, "scene": {}}))).unwrap();
         std::fs::write(dir.join("not_a_save.json"), "{\"hello\": 1}").unwrap();
         std::fs::write(dir.join("readme.txt"), "x").unwrap();
         let l = list(&dir);
         assert_eq!(l.len(), 2);
         assert_eq!(l[0]["slot"], "new");
         assert_eq!(l[1]["entities"], 1);
+        assert_eq!(l[1]["saved_at"], 100);
+        // a save written over is read again
+        write_save(&slot_path(&dir, "old"), file(json!({"autbot_save": 2, "slot": "old", "saved_at": 300, "scene": {"entities": [{}, {}, {}]}}))).unwrap();
+        let l = list(&dir);
+        assert_eq!((l[0]["slot"].as_str(), l[0]["entities"].as_u64()), (Some("old"), Some(3)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -192,10 +192,8 @@ fn sync_nav(e: &mut Engine, net: &RoadNetwork, replace_covered: bool) -> Value {
 // ------------------------------------------------------------------ drawing
 
 fn remove_tagged(e: &mut Engine, pred: impl Fn(&Entity) -> bool) -> usize {
-    let mut c = e.scripts.ctx.borrow_mut();
-    let before = c.entities.len();
-    c.entities.retain(|x| !pred(x));
-    before - c.entities.len()
+    // (far road pieces are kept in the world store)
+    crate::world::remove_where(e, "\"roadnet", pred)
 }
 
 /// Draw markings for these roads (all when None) and the signal heads; returns counts.
