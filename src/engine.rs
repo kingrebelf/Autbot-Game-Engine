@@ -128,6 +128,8 @@ pub struct Engine {
     /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
+    /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
+    ent_places: (Vec<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
@@ -298,7 +300,31 @@ fn round3(v: DVec3) -> [f64; 3] {
 /// Where an entity on the ground stands: the position, body and ground (`Engine::ground_id`) it was worked out for, and
 /// the place in the body's frame.
 type Snapped = ([f32; 3], usize, usize, DVec3);
-type SnapPos = std::sync::RwLock<std::collections::HashMap<u32, Snapped>>;
+
+/// An entity's place on its body, kept from frame to frame: most of a town never moves, and the turns and the curve of
+/// the planet under it cost more than all the rest of placing it. Good for as long as what it was made from is the same.
+#[derive(Clone, Copy)]
+struct EntPlace {
+    id: u32,
+    position: [f32; 3],
+    rotation: [f32; 3],
+    scale: [f32; 3],
+    /// usize::MAX: nothing kept
+    body: usize,
+    /// `Engine::ground_id` where the entity rests on the ground, else 0
+    ground: usize,
+    wp: DVec3,
+    /// east, up and south there, body-fixed
+    axes: DMat3,
+    /// its own turn and size
+    local: Mat4,
+}
+
+impl EntPlace {
+    const NONE: EntPlace = EntPlace { id: 0, position: [0.0; 3], rotation: [0.0; 3], scale: [0.0; 3], body: usize::MAX, ground: 0, wp: DVec3::ZERO, axes: DMat3::IDENTITY, local: Mat4::IDENTITY };
+}
+
+type SnapPos = std::sync::RwLock<rustc_hash::FxHashMap<u32, Snapped>>;
 
 /// The frame's own worker threads. Work the frame waits for runs here and not on rayon's shared pool: a thread that
 /// waits there takes other queued jobs meanwhile (a forest tile, a town's ground: tens of milliseconds), and the frame
@@ -429,6 +455,7 @@ impl Engine {
             gpu_edits_tail: None,
             tree_normals: Default::default(),
             snap_pos: Default::default(),
+            ent_places: Default::default(),
             edits_in_frame: (0.0, 0),
             faults: Default::default(),
             tile_aux: vec![],
@@ -1311,7 +1338,7 @@ impl Engine {
     /// `body_pos` from the places already known, and what to keep if it had to be worked out. (Many threads placing
     /// entities hold the one map open for reading together: taking the lock for each entity, and writing to it
     /// between, had them all wait for each other.)
-    fn body_pos_from(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], known: &std::collections::HashMap<u32, Snapped>, e: &Entity, b: usize) -> (DVec3, Option<Snapped>) {
+    fn body_pos_from(sites: &[universe::Site], cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], known: &rustc_hash::FxHashMap<u32, Snapped>, e: &Entity, b: usize) -> (DVec3, Option<Snapped>) {
         let site = &sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
         if !e.snap_to_ground {
@@ -1818,61 +1845,93 @@ impl Engine {
         let mut extra = vec![];
         // Most entities are plain placed meshes (a town is tens of thousands of building parts): where each stands
         // and its matrix are worked out on all cores; the others (trees, meshes not made yet) one by one after.
-        enum Quick {
-            Skip,
-            Slow,
-            Draw(Option<renderer::LightGpu>, EntityDraw),
+        #[derive(Default)]
+        struct Placed {
+            ents: Vec<EntityDraw>,
+            lights: Vec<renderer::LightGpu>,
+            /// places in the list of those that go one by one
+            slow: Vec<usize>,
         }
-        let (quick, fresh): (Vec<Quick>, Vec<(u32, Snapped)>) = {
+        let (quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
             let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
-            let known: &std::collections::HashMap<u32, Snapped> = &known;
+            let known: &rustc_hash::FxHashMap<u32, Snapped> = &known;
             // (each new one took some 50 us to work out, so this lock is hardly ever waited for)
             let fresh: std::sync::Mutex<Vec<(u32, Snapped)>> = Default::default();
-            let place = |e: &Entity| {
+            let (places, places_sites) = &mut self.ent_places;
+            if *places_sites != *sites {
+                places.clear();
+                places_sites.clone_from(sites);
+            }
+            places.resize(list.len(), EntPlace::NONE);
+            let grounds: Vec<usize> = (0..cosmos.bodies.len().min(stamps.len())).map(|b| Self::ground_id(cosmos, stamps, b)).collect();
+            let place = |out: &mut Placed, i: usize, e: &Entity, kept: &mut EntPlace| {
                 if e.hidden {
-                    return Quick::Skip;
+                    return;
                 }
                 if e.mesh.starts_with("tree:") {
-                    return Quick::Slow;
+                    out.slow.push(i);
+                    return;
                 }
                 let mesh = match anim.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
                     _ => match meshes.get(&e.mesh) {
                         Some(m) => *m,
-                        None => return Quick::Slow,
+                        None => {
+                            out.slow.push(i);
+                            return;
+                        }
                     },
                 };
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
-                let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
-                let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
-                if let Some(new) = new {
-                    fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
-                }
-                let (ex, eu, ez) = sites[bi].axes_at(wp);
-                let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
-                    let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
-                    let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
-                    crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
-                });
-                let rel = (b2r * wp + center).as_vec3();
-                if rel.length() > 400_000.0 {
-                    // (too far to draw; its light still counts, as before)
-                    return match light {
-                        Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
-                        None => Quick::Skip,
+                let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return };
+                let ground = if e.snap_to_ground { grounds.get(bi).copied().unwrap_or(0) } else { 0 };
+                if kept.id != e.id || kept.body != bi || kept.ground != ground || kept.position != e.position || kept.rotation != e.rotation || kept.scale != e.scale {
+                    let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
+                    if let Some(new) = new {
+                        fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
+                    }
+                    let (ex, eu, ez) = sites[bi].axes_at(wp);
+                    *kept = EntPlace {
+                        id: e.id,
+                        position: e.position,
+                        rotation: e.rotation,
+                        scale: e.scale,
+                        body: bi,
+                        ground,
+                        wp,
+                        axes: DMat3::from_cols(ex, eu, ez),
+                        local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
                 }
-                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
+                let wp = kept.wp;
+                out.lights.extend(e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
+                    let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
+                    let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                    crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
+                }));
+                let rel = (b2r * wp + center).as_vec3();
+                if rel.length() > 400_000.0 {
+                    return; // (too far to draw; its light still counts)
+                }
+                let frame = (b2r * kept.axes).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
+                out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
             // small enough to be shared out).
-            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(16).map(place).collect()) };
+            let some = |(part, (list, places)): (usize, (&[Entity], &mut [EntPlace]))| {
+                let mut out = Placed { ents: Vec::with_capacity(list.len()), ..Default::default() };
+                for (i, (e, kept)) in list.iter().zip(places).enumerate() {
+                    place(&mut out, part * PART + i, e, kept);
+                }
+                out
+            };
+            const PART: usize = 64;
+            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).zip(places.chunks_mut(PART)).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).zip(places.par_chunks_mut(PART)).enumerate().map(some).collect()) };
             (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
         if !fresh.is_empty() {
@@ -1880,16 +1939,12 @@ impl Engine {
         }
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
-        for (e, q) in list.iter().zip(quick) {
-            match q {
-                Quick::Skip => {}
-                Quick::Draw(light, draw) => {
-                    lights.extend(light);
-                    if draw.mesh.index_count > 0 {
-                        ents.push(draw);
-                    }
-                }
-                Quick::Slow => {
+        ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);
+        for mut q in quick {
+            ents.append(&mut q.ents);
+            lights.append(&mut q.lights);
+            for i in q.slow {
+                let e = &list[i];
                 let bi = self.body_or_home(&e.body);
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
                 let wp = self.entity_body_pos(e, bi);
@@ -1943,7 +1998,6 @@ impl Engine {
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
                 ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } });
-                }
             }
         }
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
@@ -2254,6 +2308,7 @@ impl Engine {
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
         // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
+        let t_select = crate::perf::Stopwatch::new();
         let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
             mpp: globals.screen[3],
             min_pixels: s.entity_min_pixels,
@@ -2262,6 +2317,7 @@ impl Engine {
             shadow_min_texels: [cull.views[1].min_pixels, cull.views[2].min_pixels, cull.views[3].min_pixels],
             shadow_min_pixels: s.entity_shadow_pixels,
         });
+        self.renderer.perf.cpu("bf ent select", t_select.ms());
         FrameOwned {
             globals,
             main_vp: vp,
