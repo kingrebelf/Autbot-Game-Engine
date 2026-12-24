@@ -164,6 +164,16 @@
   "home": "Terra",
   "name": "Autbot Universe"
  },
+ "player": {
+  "position": [
+   0.0,
+   60.0,
+   0.0
+  ],
+  "yaw": 315.0,
+  "pitch": 2.0,
+  "mode": "walk"
+ },
  "build": [
   {
    "method": "edit_terrain",
@@ -305,6 +315,18 @@
     "max_buildings": 500
    },
    "_what": "Near-future city centre"
+  },
+  {
+   "method": "plan_highways",
+   "params": {
+    "build": true,
+    "rules": {
+     "traffic": {
+      "per_person": 2.2
+     }
+    }
+   },
+   "_what": "Roads between the towns, for the few cars that places of so many ages have"
   }
  ]
 }

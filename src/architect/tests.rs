@@ -211,6 +211,50 @@ fn fields_keep_off_cliffs_and_water() {
     }
 }
 
+/// A town's airstrip lies clear of streams, on an even strip that is cut and filled for it, and roads keep off it.
+#[test]
+fn airstrips_are_dry_and_level() {
+    struct Streams;
+    impl Streams {
+        fn wet(x: f32) -> bool {
+            (x - (x / 500.0).round() * 500.0).abs() < 14.0
+        }
+    }
+    impl Ground for Streams {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            90.0 + 3.0 * (z / 190.0).sin() - if Self::wet(x) { 3.0 } else { 0.0 }
+        }
+        fn water_level(&self) -> f32 {
+            40.0
+        }
+        fn water_at(&self, x: f32, z: f32) -> f32 {
+            if Self::wet(x) { self.height(x, z) + 1.0 } else { 40.0 }
+        }
+    }
+    let mut rs = lib().resolve(&profile("modern", "north_america", "affluent", "suburb")).unwrap();
+    rs.landmarks.iter_mut().filter(|l| l.building == "airstrip").for_each(|l| l.chance = 1.0);
+    let plan = generate(&Streams, &rs, &Options { population: Some(2500), seed: 7, ..Default::default() });
+    let strips: Vec<_> = plan.features.iter().filter(|f| matches!(f.kind.as_str(), "runway" | "apron")).collect();
+    assert_eq!(strips.len(), 2, "{:?}", plan.notes);
+    let edits = draw::airfield_edits(&plan, "Terra", &Streams);
+    assert_eq!(edits.len(), 2);
+    let clear: Vec<[f32; 3]> = serde_json::from_value(plan.stats["keep_clear"].clone()).unwrap();
+    for (f, e) in strips.iter().zip(&edits) {
+        let o = geom::Obb { c: Vec2::new(f.pos[0], f.pos[2]), half: Vec2::new(f.size[0], f.size[2]) * 0.5, angle: f.yaw_deg.to_radians() };
+        let (a, far) = (Vec2::new(e.x, e.z), e.road_end.unwrap());
+        let b = Vec2::new(far[0], far[2]);
+        assert!((far[1] - e.height).abs() / a.distance(b) < 0.03, "too steep");
+        for i in 0..=40 {
+            for j in -1..=1 {
+                let p = o.to_world(o.half * Vec2::new(j as f32, i as f32 / 20.0 - 1.0));
+                assert!(!Streams::wet(p.x), "{} in a stream at {p}", f.kind);
+                assert!(geom::dist_point_seg(p, a, b).0 < e.radius, "{} beyond its levelled strip at {p}", f.kind);
+                assert!(clear.iter().any(|c| p.distance(Vec2::new(c[0], c[1])) <= c[2]), "a road may cross the {} at {p}", f.kind);
+            }
+        }
+    }
+}
+
 #[test]
 fn deterministic() {
     let rs = lib().resolve(&profile("medieval", "western_europe", "middle", "village")).unwrap();

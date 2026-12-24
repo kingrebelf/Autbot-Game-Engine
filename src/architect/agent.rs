@@ -5,7 +5,7 @@
 use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
 use super::geom::{self, Obb};
 use super::grade::Graded;
-use super::draw::{draw_approach, draw_building, draw_settlement, pad_edits, road_edits, Canvas};
+use super::draw::{airfield_edits, draw_approach, draw_building, draw_settlement, pad_edits, road_edits, Canvas};
 use super::roads::{CostField, Router};
 use super::settlement::{generate, Options, SettlementPlan};
 use super::terrain::Ground;
@@ -539,7 +539,8 @@ fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Res
         e.stamps.splice(at..at, discs.iter().cloned());
     }
     // building pads go in under every road, those of a city's other districts too
-    let mut pads = pad_edits(plan, &body_name(e));
+    let mut pads = airfield_edits(plan, &body_name(e), &Graded::new(&EngineGround(e), &plan.discs));
+    pads.extend(pad_edits(plan, &body_name(e)));
     pads.truncate(Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE));
     if !edits.is_empty() || !pads.is_empty() || !discs.is_empty() {
         let at = e.stamps.iter().position(|s| s.road_end.is_some() && s.kind < 3.5).unwrap_or(e.stamps.len());
