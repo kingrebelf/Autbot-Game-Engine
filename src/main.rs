@@ -656,8 +656,22 @@ fn run_shot(o: Opts) -> Result<(), String> {
     check_device()
 }
 
+fn write_prof(g: pprof::ProfilerGuard, file: String) {
+        let r = g.report().build().unwrap();
+        let mut out = String::new();
+        for (fr, n) in r.data.iter() {
+            let st: Vec<String> = fr.frames.iter().rev().flat_map(|f| f.iter().rev().map(|s| s.name().replace(';', ","))).collect();
+            out += &format!("{};{} {}\n", fr.thread_name, st.join(";"), n);
+        }
+        std::fs::write(file, out).unwrap();
+}
 fn run_bench(o: Opts) -> Result<(), String> {
+    let load = std::env::var("PROF_LOAD").ok().map(|f| (f, pprof::ProfilerGuardBuilder::default().frequency(397).build().unwrap()));
     let mut e = offscreen_engine(&o)?;
+    if let Some((f, g)) = load {
+        write_prof(g, f);
+        return Ok(());
+    }
     let (w, h) = o.size.unwrap_or((1600, 900));
     let tex = e.renderer.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("bench"),
@@ -737,14 +751,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
         ground_baked += e.renderer.stats.ground_baked as u64;
     }
     if let Some(g) = prof {
-        // folded stacks of the main thread
-        let r = g.report().build().unwrap();
-        let mut out = String::new();
-        for (fr, n) in r.data.iter() {
-            let st: Vec<String> = fr.frames.iter().rev().flat_map(|f| f.iter().rev().map(|s| s.name().replace(';', ","))).collect();
-            out += &format!("{};{} {}\n", fr.thread_name, st.join(";"), n);
-        }
-        std::fs::write(std::env::var("PROF").unwrap(), out).unwrap();
+        write_prof(g, std::env::var("PROF").unwrap());
     }
     // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
     // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
