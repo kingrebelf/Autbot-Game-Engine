@@ -1398,11 +1398,14 @@ pub(super) fn draw(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof:
         walls_and_floors(pt, &s, &storey, l.y, t_int, t_ext);
         let size = Vec3::from(storey.size);
         s.put(pt, "room", Recipe::Rooms(storey.clone()), s.world(w * 0.5, l.y + s.wall_h * 0.5, d * 0.5), 0.0, size, 0.0, false, json!({"level": li}));
-        for dd in l.doors.iter().filter(|x| !x.open) {
-            draw_leaf(pt, &s, l, dd, public);
+        let furnished = pt.storeys.is_none_or(|(a, b)| (a..=b).contains(&(li as u32)));
+        if furnished {
+            for dd in l.doors.iter().filter(|x| !x.open) {
+                draw_leaf(pt, &s, l, dd, public);
+            }
+            furnish(pt, &s, l, li, &mut lamps_left);
         }
-        furnish(pt, &s, l, li, &mut lamps_left);
-        if p.plan == "civic" {
+        if furnished && p.plan == "civic" {
             let signs = super::signs::of_level(p, li, l, &era, &|r| ceiling_of(p, l, li, r, s.wall_h));
             if !signs.is_empty() {
                 let spec = super::signs::SignSpec { era: era.clone(), region: pt.region.clone(), year: p.year, seed: p.seed, size: [w, s.wall_h, d], signs };

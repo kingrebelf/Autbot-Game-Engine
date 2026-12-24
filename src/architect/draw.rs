@@ -49,11 +49,13 @@ pub(super) struct Painter<'a> {
     interior: String,
     /// Drawing the outside of the building (exterior walls, their windows, the roof): seen from afar, so not interior.
     pub(super) shell: bool,
+    /// The storeys to furnish, first and last (None: all).
+    pub(super) storeys: Option<(u32, u32)>,
 }
 
 impl<'a> Painter<'a> {
     pub fn new(e: &'a mut dyn Canvas, tags: Vec<String>, body: String, left: usize, region: String, era: String) -> Self {
-        Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, region, era, interior: String::new(), shell: false }
+        Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, region, era, interior: String::new(), shell: false, storeys: None }
     }
 
     /// Hand the meshes made so far to the canvas, all together.
@@ -256,6 +258,8 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
         seed: b.seed,
         params: b.form_params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
         door_drop: 0.0,
+        sign: b.name.clone(),
+        year: if b.name.is_empty() { 0 } else { b.year },
     }
 }
 
@@ -290,7 +294,7 @@ fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
         let spec = seated_spec(pt.e, b);
         let (size, cy) = super::kit::building_box(&spec);
         let what = if b.landmark { "landmark" } else { "building" };
-        let data = json!({"building": b.building, "label": b.label, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
+        let data = json!({"building": b.building, "label": b.label, "name": b.name, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
         let pos = Vec3::new(b.obb.c.x, b.floor_y + cy, b.obb.c.y);
         let name = spec.key();
         let sp = spec.clone();
@@ -1128,8 +1132,8 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
     let d = json!({"feature": f.kind});
     let yaw = [f.yaw_deg, 0.0, 0.0];
     // props from the kit
-    if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") {
-        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if f.kind == "market_stall" { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
+    if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") || super::grounds::KINDS.contains(&f.kind.as_str()) {
+        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if matches!(f.kind.as_str(), "market_stall" | "filter_bed") { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
         let (_, size, cy) = super::kit::prop_m(&spec);
         let g = pt.e.ground(p.x, p.z);
         let data = json!({"feature": f.kind, "kit": {"x": spec}});
@@ -1364,8 +1368,16 @@ mod road_tests {
 /// A building's furnished interior on its own (floors, walls, stairs, furniture, lights).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_building(e: &mut dyn Canvas, p: &BuildingPlan, o: Obb, floor: f32, roof: bool, tags: Vec<String>, body: String, left: usize, region: String, era: String, interior: String) -> (Vec<u32>, BTreeMap<String, u32>) {
+    draw_storeys(e, p, o, floor, roof, tags, body, left, region, era, interior, None)
+}
+
+/// `draw_building` with the doors, furniture and signs of only the storeys from `near.0` to `near.1`; the rooms' walls,
+/// floors and stairs are there on all of them.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_storeys(e: &mut dyn Canvas, p: &BuildingPlan, o: Obb, floor: f32, roof: bool, tags: Vec<String>, body: String, left: usize, region: String, era: String, interior: String, near: Option<(u32, u32)>) -> (Vec<u32>, BTreeMap<String, u32>) {
     let mut pt = Painter::new(e, tags, body, left, region, era);
     pt.interior = interior;
+    pt.storeys = near;
     super::interior::draw(&mut pt, p, o, floor, roof);
     pt.upload();
     (pt.ids, pt.skipped)

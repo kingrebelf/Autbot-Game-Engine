@@ -275,6 +275,15 @@ pub struct KitSpec {
     pub params: Vec<(String, f32)>,
     /// how far the ground in front of the door is below the ground floor (steps lead down to it)
     pub door_drop: f32,
+    /// the name over the door ("" = none, or a made-up scrawl on a shop) and the year its letters belong to
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sign: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub year: i32,
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 impl KitSpec {
@@ -296,7 +305,7 @@ impl KitSpec {
 #[path = "kit_building.rs"]
 mod kit_building;
 pub use kit_building::{Tread, approach, building, garages};
-use kit_building::{R, ao_at, crenels, roof_plane};
+use kit_building::{R, roof_plane};
 
 // ------------------------------------------------------------------ roads
 
@@ -733,6 +742,10 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
                 k.aabb(Vec3::new(x - 0.04, 0.0, -0.2), Vec3::new(x + 0.04, 0.42, 0.2), &iron);
             }
             (k.m, Vec3::new(1.8, 0.9, 0.45), 0.45)
+        }
+        kind if super::grounds::KINDS.contains(&kind) => {
+            let (k, size, cy) = super::grounds::prop(kind, &s.era, s.seed).expect("listed in KINDS");
+            (k.m, size, cy)
         }
         _ => {
             // a crate stack

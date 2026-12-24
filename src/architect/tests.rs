@@ -524,3 +524,70 @@ fn the_buildings_of_a_town_have_an_inside() {
     }
     assert!(n > 40 && fails.len() * 10 <= n, "{} of {n} have no rooms: {}", fails.len(), fails.join("; "));
 }
+
+const PUBLIC: [&str; 16] = ["police_station", "fire_station", "hospital", "clinic", "school", "library", "courthouse", "town_hall", "post_office", "museum", "prison", "water_treatment", "sewage_works", "power_station", "stadium", "arena"];
+
+fn public_building(rs: &RuleSet, building: &str, seed: u64) -> floorplan::BuildingPlan {
+    let p = plan_building(rs, &Input { building: building.into(), width: None, depth: None, floors: None, tier: "middle".into(), seed }).unwrap_or_else(|e| panic!("{building} in {}: {e}", rs.year));
+    let rep = validate::building(&p, rs);
+    assert!(rep.errors.is_empty(), "{building} in {}: {}", rs.year, rep.errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("; "));
+    p
+}
+
+/// Every public building has its departments, a name and a sound plan, in every period that has such buildings.
+#[test]
+fn public_buildings_are_planned_by_department_in_every_period() {
+    use rayon::prelude::*;
+    let jobs: Vec<(i32, &str)> = [1780, 1890, 1955, 2024, 2090].into_iter().flat_map(|y| PUBLIC.map(|b| (y, b))).collect();
+    jobs.par_iter().for_each(|(year, b)| {
+        let rs = lib().resolve(&Profile { year: *year, technology: epoch::tech_of(*year), ..profile(&epoch::era_of(*year), "western_europe", "middle", "city") }).unwrap();
+        let p = public_building(&rs, b, 5);
+        assert_eq!(p.plan, "civic", "{b} in {year} used the plain planner");
+        assert!(!p.name.is_empty());
+        let rooms = || p.levels.iter().flat_map(|l| &l.rooms);
+        let depts: std::collections::BTreeSet<&str> = rooms().map(|r| r.dept.as_str()).filter(|d| !d.is_empty()).collect();
+        assert!(depts.len() >= 2, "{b} in {year} has {depts:?}");
+        assert!(rooms().any(|r| r.zone == "staff"), "{b} in {year} has no staff side");
+    });
+}
+
+/// Nothing is there before it was invented, and the same kind of building is not the same building twice.
+#[test]
+fn public_buildings_keep_to_their_time_and_vary() {
+    let at = |year: i32| lib().resolve(&Profile { year, technology: epoch::tech_of(year), ..profile(&epoch::era_of(year), "north_america", "middle", "city") }).unwrap();
+    let items = |p: &floorplan::BuildingPlan| -> std::collections::BTreeSet<String> { p.levels.iter().flat_map(|l| l.items.iter().map(|i| i.kind.clone())).collect() };
+    for b in ["police_station", "hospital", "library"] {
+        for year in [1890, 1955] {
+            let there = items(&public_building(&at(year), b, 3));
+            for late in ["computer_desk", "server_rack", "ct_scanner", "metal_detector", "self_checkout", "vending_machine"] {
+                assert!(!there.contains(late), "a {late} in a {b} of {year}");
+            }
+        }
+        let rs = at(2024);
+        let layouts: std::collections::BTreeSet<String> = (1..5).map(|s| public_building(&rs, b, s).levels[0].rooms.iter().map(|r| format!("{}{:.0?}", r.kind, r.rect)).collect()).collect();
+        assert_eq!(layouts.len(), 4, "{b}: every seed its own plan");
+    }
+}
+
+/// A city has its works, its prison and its courthouse, each with a name of the same town and room for what stands round it.
+#[test]
+fn a_city_has_its_public_works_and_names_them() {
+    let rs = lib().resolve(&profile("industrial", "western_europe", "middle", "city")).unwrap();
+    let mut plan = generate(&Valley { seed: 3, relief: 0.3 }, &rs, &Options { population: Some(30_000), seed: 3, max_buildings: 700, ..Default::default() });
+    settlement::name_sites(&mut plan, &rs.region, rs.year, "Holt", 3, "city");
+    let of = |b: &str| plan.buildings.iter().filter(|x| x.building == b).collect::<Vec<_>>();
+    for b in ["courthouse", "hospital", "water_treatment", "town_hall"] {
+        assert!(!of(b).is_empty(), "no {b}");
+    }
+    let named: Vec<&str> = plan.buildings.iter().filter(|b| civic::has(&b.building)).map(|b| b.name.as_str()).collect();
+    assert!(named.iter().all(|n| !n.is_empty()) && named.iter().any(|n| n.contains("Holt")), "{named:?}");
+    let once: std::collections::BTreeSet<&&str> = named.iter().collect();
+    assert_eq!(once.len(), named.len(), "two buildings share a name: {named:?}");
+    assert!(plan.buildings.iter().filter(|b| b.building == "terraced_house").all(|b| b.name.is_empty()));
+    assert_eq!(plan.features.iter().filter(|f| f.kind == "filter_bed").count().min(1), 1, "the water works has its filter beds");
+    // nothing is built on the tanks
+    for f in plan.features.iter().filter(|f| grounds::KINDS.contains(&f.kind.as_str())) {
+        assert!(!plan.buildings.iter().any(|b| b.obb.contains(Vec2::new(f.pos[0], f.pos[2]))), "a building stands on a {}", f.kind);
+    }
+    assert!(plan.buildings.iter().any(|b| b.building == "hospital" && lod::has_interior(b)), "a big hospital can be entered");
+}

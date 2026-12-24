@@ -199,6 +199,11 @@ fn in_era(r: &Option<[u8; 2]>, e: u8) -> bool {
     r.is_none_or(|[a, b]| (a..=b).contains(&e))
 }
 
+/// Is this a building the book knows, one that gets departments, signs and a name?
+pub fn has(building: &str) -> bool {
+    book().buildings.contains_key(building)
+}
+
 /// Does a room, suite or piece exist at a level of technology?
 pub fn exists(what: &str, tech: f32) -> bool {
     book().tech.get(what).is_none_or(|[a, b]| tech >= *a && (*b == 0.0 || tech < *b))

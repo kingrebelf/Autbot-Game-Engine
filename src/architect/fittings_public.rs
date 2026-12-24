@@ -3,7 +3,6 @@
 
 use super::fittings_civic::*;
 use super::furniture::*;
-use super::kit::*;
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -196,7 +195,7 @@ impl F {
         let n = (self.w / 1.4).ceil() as usize + 1;
         for i in 0..n {
             let x = -w + 0.05 + (self.w - 0.1) * i as f32 / (n - 1) as f32;
-            self.k.bx([x - 0.03, 0.0, -d + 0.1], [x + 0.03, 0.42, -d + 0.17], &dark);
+            self.k.bx([x - 0.03, 0.0, -0.13], [x + 0.03, 0.42, -0.06], &dark);
             self.k.bx([x - 0.03, 0.0, d - 0.12], [x + 0.03, 0.42, d - 0.05], &dark);
             self.k.beam(v3(x, 0.38, -0.1), v3(x, h, -0.25), Vec3::X, 0.05, 0.05, &dark);
             if i == 0 || i == n - 1 {

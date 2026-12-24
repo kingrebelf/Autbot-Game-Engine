@@ -192,6 +192,47 @@ own suite plan), then adds:
   swings kept clear, then proven walkable on a 10 cm grid: a path of main-path width between every pair of doors,
   and every item reachable at access width.
 
+## Public buildings
+
+Sixteen kinds of public building are planned by department instead (`src/architect/civic.rs`, `rules/architect/civic.json`).
+Each room belongs to a department, each department to a zone (`public`, `staff` or `secure`), and the zones are kept apart:
+the public side lies round the entrance hall, staff rooms behind it, and what must be locked at one end or upstairs.
+
+![Rooms of public buildings](images/civic/rooms.jpg)
+
+| Building | Departments |
+|---|---|
+| `police_station` | front desk, custody (cells, interview rooms, evidence), patrol (briefing, armoury, lockers, kennels), investigation, communications, command, welfare |
+| `fire_station` | engine house with bays, turnout gear and pole; watch room, quarters, crew rooms, gym |
+| `hospital` | emergency with its ambulance hall, imaging, surgery with scrub and recovery rooms, intensive care, maternity, wards, diagnostics, outpatients, support (pharmacy, laundry, kitchen, mortuary) |
+| `clinic`, `school`, `library` | consulting and staff; classes, sciences, arts, sport, common rooms, administration; lending, reference, staff |
+| `courthouse` | courtrooms with public, judge's and custody doors of their own, jury rooms, chambers, cells, registry |
+| `town_hall`, `post_office`, `museum` | council chamber, public services, offices; counters, sorting; galleries, collections, visitors |
+| `prison` | gate, cell wings on galleries, visits, regime (workshop, classroom, chapel), security, administration |
+| `water_treatment`, `sewage_works`, `power_station` | pumping, filters, dosing, laboratory, control; inlet screens, blowers, sludge; turbines, boilers, switchgear, control |
+| `stadium`, `arena` | the main stand: ticket hall, changing rooms, medical, boxes, press, match control |
+
+    plan_building {building: "police_station", year: 1955, region: "north_america", seed: 7, build: true}
+    plan_building {building: "hospital", floors: 4, title: "Holt Memorial Hospital", build: true}
+
+- The answer lists `departments` with their zone and rooms. A **seed** changes the size, the choice of optional rooms, their
+  order and the furniture; the same seed gives the same building.
+- **Period.** `year` and `technology` decide the equipment. A police station of 1955 has typewriters, card files and a
+  switchboard, one of 1890 a stable and a telegraph room, one of 2090 light tables. The `tech` table of `civic.json` says
+  from which level a room or a piece exists, and until which.
+- **Signs.** Plates with a room number beside the doors, a directory and the name of the house in the entrance hall, exit signs
+  over the ways out, and the name over the front door, in the letters of the time.
+- **Names** are made up from the town's ("Holt Free Library"). `title` names one building, `town` in `plan_settlement` and
+  `plan_city` the town, and `lore {sites: {"<plan>/<building id>": "Saint Olave's Infirmary"}}` a building of a town before
+  it is planned. `plan_settlement` and `plan_city` list every public building with its name and id.
+- **In towns** they come with the population and the period (`civic` in `rules/architect/eras.json`; `needs` in
+  `technology.json`: water works from steam, sewage works from electricity). Works get settling tanks, filter beds and digesters
+  behind them, prisons a wall with watch towers and a gate, stadiums and arenas a main stand against the bowl.
+- To add or change a building edit `civic.json`: departments are lists of rooms and suites with counts, chances, eras and floors;
+  `sets` place the furniture of a room. `tools/archlab` plans and draws one in seconds (`civic`, `views`, `sheet`).
+
+![A sewage works, a prison and a stadium in a town](images/civic/grounds.jpg)
+
 ## What the validator checks
 
 Errors (the plan is fixed or the item removed): rooms inside the shell and not overlapping; every room reachable from
@@ -342,7 +383,10 @@ still do not fit stays shut.
 
 Interiors come from the same floor plans `plan_building` makes (to the era's codes) and are taken away when the
 player walks off (with 20% slack so the edge does not flicker). Parks, pitches, rail yards, construction sites,
-stadiums, airports and buildings over 3,000 m2 of floor or six storeys get none. Proxies and interiors are runtime
+airports and buildings over 3,000 m2 of floor or six storeys get none, public buildings excepted: those have their rooms
+whatever their size (a stadium in its main stand). Above three storeys only the player's own storey and the ones above and
+below it are furnished. Rooms are planned and modelled on another thread and put into the world some 160 pieces a frame,
+so walking up to a hospital does not stop the game; `city_lod` shows `arriving` meanwhile. Proxies and interiors are runtime
 only (tag `lod_transient`): scenes are saved without them and they are rebuilt when needed. Hidden entities are not
 drawn and do not count against the renderer's `entity_budget`. The work runs four times a second from the engine's update.
 

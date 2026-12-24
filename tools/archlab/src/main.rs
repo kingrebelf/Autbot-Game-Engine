@@ -98,7 +98,7 @@ fn main() {
         // lab town '{"era":..,"settlement":..,"population":..,"seed":..,"plan":"out.json","shots":[{"eye":[x,h,z],"look":[x,h,z],"out":"a.png"}]}'
         "town" => {
             let g = ground(&a); let n = |k: &str| a.get(k).and_then(|v| v.as_u64()); let c = a.get("centre").map(|v| Vec2::new(v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32)).unwrap_or(Vec2::ZERO);
-            let plan = generate(g.as_ref(), &rs, &Options { centre: c, population: n("population").map(|v| v as u32), seed: n("seed").unwrap_or(1), find_site: a.get("find_site").and_then(|v| v.as_bool()).unwrap_or(false), max_buildings: n("max_buildings").unwrap_or(1500) as usize, ..Default::default() });
+            let mut plan = generate(g.as_ref(), &rs, &Options { centre: c, population: n("population").map(|v| v as u32), seed: n("seed").unwrap_or(1), find_site: a.get("find_site").and_then(|v| v.as_bool()).unwrap_or(false), max_buildings: n("max_buildings").unwrap_or(1500) as usize, ..Default::default() }); name_sites(&mut plan, &rs.region, rs.year, "", n("seed").unwrap_or(1), "lab");
             println!("{} buildings {} roads housed {}/{} in {:?}", plan.buildings.len(), plan.roads.len(), plan.housed_households, plan.households, t0.elapsed()); for n in &plan.notes { println!("  note: {n}"); }
             let graded = grade::Graded::new(g.as_ref(), &plan.discs); let rep = validate::settlement(&plan, &rs, &graded); println!("errors {} warnings {}", rep.errors.len(), rep.warnings.len());
             let mut by: std::collections::BTreeMap<&str, u32> = Default::default(); for b in &plan.buildings { *by.entry(&b.building).or_default() += 1; } println!("{by:?}");

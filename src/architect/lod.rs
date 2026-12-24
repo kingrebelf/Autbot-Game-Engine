@@ -80,10 +80,16 @@ pub fn pick_interiors<K: Clone>(cands: &[(K, f32)], s: &LodSettings) -> Vec<K> {
     c.into_iter().take(s.max_interiors).map(|(k, _)| k.clone()).collect()
 }
 
+/// Up to this many storeys are furnished all at once; a taller building has the storey the player is on, and the ones
+/// above and below it.
+const STOREYS_AT_ONCE: u32 = 3;
+
 /// Buildings that get a streamed interior: kit-drawn boxes of a size whose furniture fits the entity budget.
 pub fn has_interior(b: &Site) -> bool {
     let open = matches!(b.form.as_str(), "park" | "pitch" | "rail_yard" | "construction_site" | "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell" | "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "stone_circle" | "mound" | "pyramid" | "needle" | "tether");
-    !open && b.size[0] * b.size[1] * b.floors.max(1) as f32 <= 3000.0 && b.floors <= 6
+    let floor_area = b.size[0] * b.size[1] * b.floors.max(1) as f32;
+    // a public building of any size has its rooms, a few storeys of them furnished at a time (`STOREYS_AT_ONCE`)
+    !open && (floor_area <= 3000.0 && b.floors <= 6 || super::civic::has(&b.building) && floor_area <= 90_000.0)
 }
 
 struct Block {
@@ -96,6 +102,10 @@ struct Block {
 
 struct Interior {
     ids: Vec<u32>,
+    /// The storey the furnished ones are centred on (None: every storey is furnished).
+    level: Option<u32>,
+    /// Rooms being worked out on another thread, or being put into the world a few at a time.
+    job: Option<Job>,
     shell: Option<u32>,
     /// the shell lets the player through (its door is near)
     shell_open: bool,
@@ -103,6 +113,50 @@ struct Interior {
     shell_hidden: bool,
     /// the shell's collider as built
     shell_collider: bool,
+}
+
+struct Job {
+    level: Option<u32>,
+    rx: std::sync::mpsc::Receiver<agent::Drawn>,
+    drawn: Option<agent::Drawn>,
+    /// Entities of it that are in the world already.
+    ids: Vec<u32>,
+}
+
+/// Entities and meshes put into the world per frame while an interior arrives, so that walking up to a hospital does
+/// not hold the game up.
+const ENTITIES_A_FRAME: usize = 160;
+const MESHES_A_FRAME: usize = 24;
+
+/// Put what the interiors' threads have ready into the world: a slice of each, or all of it (`now`: the player is at
+/// the door, or a picture is being taken, and it waits for the thread too).
+fn deliver(e: &mut Engine, st: &mut State, now: impl Fn(&(String, usize)) -> bool) {
+    let mut gone: HashSet<u32> = HashSet::new();
+    for (k, it) in st.interiors.iter_mut() {
+        let Some(job) = it.job.as_mut() else { continue };
+        let all = now(k);
+        if job.drawn.is_none() {
+            use std::sync::mpsc::TryRecvError;
+            job.drawn = match if all { job.rx.recv().map_err(|_| TryRecvError::Disconnected) } else { job.rx.try_recv() } {
+                Ok(d) => Some(d),
+                Err(TryRecvError::Empty) => continue,
+                // (rooms that could not be planned: the building stays shut)
+                Err(TryRecvError::Disconnected) => Some(agent::Drawn::default()),
+            };
+        }
+        let Some(d) = job.drawn.as_mut() else { continue };
+        let done = d.put(e, &mut job.ids, if all { (usize::MAX, usize::MAX) } else { (ENTITIES_A_FRAME, MESHES_A_FRAME) });
+        if done {
+            // the new rooms stand: the ones they replace go
+            gone.extend(std::mem::replace(&mut it.ids, std::mem::take(&mut job.ids)));
+            it.level = job.level;
+            it.job = None;
+        }
+    }
+    if !gone.is_empty() {
+        remove(e, &gone);
+        e.gc_generated_meshes();
+    }
 }
 
 #[derive(Default)]
@@ -144,11 +198,26 @@ pub fn tick(e: &mut Engine, dt: f32) {
     if run {
         update(e);
     }
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(st) = g.as_mut().filter(|st| st.interiors.values().any(|it| it.job.is_some())) {
+        deliver(e, st, |_| false);
+    }
 }
 
 /// Bring the tiers up to date now (screenshots, after the camera was placed).
 pub fn refresh(e: &mut Engine) {
     update(e);
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let waiting = g.as_mut().is_some_and(|st| {
+        let w = st.interiors.values().any(|it| it.job.is_some());
+        deliver(e, st, |_| true);
+        w
+    });
+    drop(g);
+    if waiting {
+        // the shell opens now that there are rooms behind it
+        update(e);
+    }
 }
 
 /// Remove entities by id (and free kit meshes nobody uses).
@@ -171,6 +240,7 @@ fn reset(e: &mut Engine, st: &mut State) {
         }
     }
     for (_, it) in std::mem::take(&mut st.interiors) {
+        gone.extend(it.job.into_iter().flat_map(|j| j.ids));
         gone.extend(it.ids);
         if let Some(s) = it.shell.filter(|_| it.shell_open) {
             show.insert(s);
@@ -235,6 +305,7 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
     let mut gone: HashSet<u32> = HashSet::new();
     for k in stale {
         if let Some(it) = st.interiors.remove(&k) {
+            gone.extend(it.job.into_iter().flat_map(|j| j.ids));
             gone.extend(it.ids);
         }
     }
@@ -439,6 +510,7 @@ fn update(e: &mut Engine) {
         let keep = want.contains(&k) || (d <= s.near_m * 1.2 && st.interiors.len() <= s.max_interiors && !nearer);
         if !keep {
             let it = st.interiors.remove(&k).unwrap();
+            gone.extend(it.job.into_iter().flat_map(|j| j.ids));
             gone.extend(it.ids);
             if let Some(sh) = it.shell.filter(|_| it.shell_open) {
                 hide.insert(sh, false);
@@ -452,15 +524,30 @@ fn update(e: &mut Engine) {
     if !gone.is_empty() {
         e.gc_generated_meshes();
     }
+    let storey = |b: &Site| (b.floors > STOREYS_AT_ONCE).then(|| ((p.y as f32 + 0.3 - b.floor_y) / b.floor_height_m.max(2.0)).floor().clamp(0.0, b.floors as f32 - 1.0) as u32);
     for k in &want {
-        if st.interiors.contains_key(k) || st.interiors.len() >= s.max_interiors {
+        let Some(site) = sites.get(k) else { continue };
+        let level = storey(site);
+        if let Some(it) = st.interiors.get_mut(k) {
+            // up or down the stairs: furnish round the storey the player is on now
+            if it.level != level && it.job.is_none() && !it.ids.is_empty() {
+                it.job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![] });
+            }
             continue;
         }
-        let Some(site) = sites.get(k) else { continue };
-        let ids = agent::spawn_interior(e, &k.0, site).unwrap_or_default();
+        if st.interiors.len() >= s.max_interiors {
+            continue;
+        }
+        let job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![] });
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
-        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_hidden: false, shell_collider: col });
+        st.interiors.insert(k.clone(), Interior { ids: vec![], level, job, shell, shell_open: false, shell_hidden: false, shell_collider: col });
+    }
+    // at the door already (set down there, or a very quick walker): the rooms cannot wait
+    let at_door = |k: &(String, usize)| sites.get(k).is_some_and(|b| b.obb.grow(0.5).contains(me) || Vec2::from(b.door).distance(me) <= s.enter_m);
+    let empty: HashSet<(String, usize)> = st.interiors.iter().filter(|(k, it)| it.ids.is_empty() && it.job.is_some() && at_door(k)).map(|(k, _)| k.clone()).collect();
+    if !empty.is_empty() {
+        deliver(e, st, |k| empty.contains(k));
     }
     // shells open when the player is at the door or inside
     let mut open_now = 0;
@@ -508,7 +595,7 @@ fn update(e: &mut Engine) {
         "clustered_blocks": st.blocks.iter().filter(|b| b.clustered).count(),
         "blocks": st.blocks.len(),
         "proxies": st.blocks.iter().filter(|b| b.proxy.is_some()).count(),
-        "interiors": st.interiors.iter().map(|(k, it)| json!({"plan": k.0, "building": k.1, "entities": it.ids.len(), "open": it.shell_open, "distance_m": dist.get(k).map(|d| (d * 10.0).round() / 10.0)})).collect::<Vec<_>>(),
+        "interiors": st.interiors.iter().map(|(k, it)| json!({"plan": k.0, "building": k.1, "entities": it.ids.len(), "arriving": it.job.is_some(), "storey": it.level, "open": it.shell_open, "distance_m": dist.get(k).map(|d| (d * 10.0).round() / 10.0)})).collect::<Vec<_>>(),
         "shells_open": open_now,
         "entities": {"total": c.entities.len(), "hidden": hidden, "drawn_max": c.entities.len() - hidden, "render_cap": e.settings.entity_budget},
     });

@@ -993,6 +993,7 @@ fn build() -> Vec<Tool> {
             .run(ar::lore),
         Tool::new("plan_settlement", "architect", "Plan a whole place by rule and optionally build it: site, roads over the land, squares, walls and gates, civic buildings and landmarks sized to the population, plots, homes by wealth tier, wells, lights, bus stops, hydrants, fields. Describe it in words and/or set the knobs. Every plan is validated; anything that breaks a rule is dropped before you see it. Kept by name for validate_plan, get_plan and clear_settlement.")
             .params(place_params())
+            .param(string("town", "The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {\"<plan name>/<building id>\": \"Holt Memorial Hospital\"}."))
             .param(num("x", "Centre X (default: the player)."))
             .param(num("z", "Centre Z (default: the player)."))
             .param(int("population", "People (default from the settlement kind, or a number in describe).").range(1.0, 5.0e7))
@@ -1024,10 +1025,12 @@ fn build() -> Vec<Tool> {
             .param(boolean("roof", "Put a flat roof on when building."))
             .param(boolean("nav", "With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it."))
             .param(string("name", "Tag suffix for the spawned entities (default 'building')."))
+            .param(string("title", "Public buildings (police_station, hospital, school, library, courthouse, prison, water_treatment, stadium...): the name on the signs, for example 'Holt Memorial Library'. Default: made up to fit the period and region, or taken from the lore book (kinds.<building>, sites.<name>)."))
+            .param(string("town", "Town the made-up name belongs to."))
             .param(boolean("stream_interior", "With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true."))
             .param(int("max_entities", "Most entities to spawn (default 3000).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (every room, door, window, stair flight, railing and item).").choices(&["summary", "full"]))
-            .returns("{building, width, depth, floors, levels, stairs, validation, built?}")
+            .returns("{building, name, departments: {<part>: {zone: public | staff | secure, rooms}}, width, depth, floors, levels, stairs, validation, built?}")
             .run(ar::plan_building),
         Tool::new("plan_road", "architect", "Route one road over the land by the era and region's rules: straight Roman roads, contour-hugging lanes, mountain switchbacks, highways that cut and bridge. Returns its length, grades, bends (with advisory speeds where tighter than the design radius), cuts, fills, bridges and tunnels.")
             .params(place_params())
@@ -1058,6 +1061,7 @@ fn build() -> Vec<Tool> {
             .run(ar::clear_settlement),
         Tool::new("plan_city", "architect", "Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.")
             .params(place_params())
+            .param(string("town", "The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {\"<plan name>/<building id>\": \"Holt Memorial Hospital\"}."))
             .param(arr("districts", "[{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near)."))
             .param(num("x", "Centre X (default: the player)."))
             .param(num("z", "Centre Z (default: the player)."))

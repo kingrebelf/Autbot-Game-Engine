@@ -4,6 +4,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Public buildings with real interiors
+- Police stations, fire stations, hospitals, clinics, schools, libraries, courthouses, town halls, post offices, museums,
+  prisons, water works, sewage works, power stations, stadiums and arenas are planned by department, with public, staff and
+  secure zones kept apart: 184 kinds of room and 167 pieces of furniture and equipment, all modelled in code. No two seeds
+  give the same building.
+- They keep to their time: typewriters, card files and dials before computers, stables before patrol cars, gas light before
+  electric. `year` and `technology` decide.
+- Door plates with room numbers, directories, exit signs and the building's name over the door. Names are made up from the
+  town's; set them with `title` and `town`, or in the lore book.
+- `plan_building` lists the departments. Courthouses, prisons, water works and sewage works now stand in towns and cities
+  of their period, with settling tanks, filter beds, digesters, prison walls and watch towers in their grounds; stadiums have
+  a main stand to walk into.
+- Big public buildings can be entered in towns. Interiors are now worked out on another thread and arrive a little at a time;
+  walking up to a house used to stop the game for the time it took to plan it.
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or
