@@ -13,6 +13,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   and walk on the slope they are on.
 - Herds lie down to rest together, most at midday and at night, and are on their feet to feed at dawn and dusk.
   Some gazelles bounce (stot) when they are startled.
+- Spruces, firs and pines from 10 to 150 m away have finely frayed crowns; their sprays no longer merge into big
+  maple-shaped leaves.
 
 ### Forests that follow the rules of a real wood
 - Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that

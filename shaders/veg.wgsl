@@ -2498,8 +2498,8 @@ fn veg_alpha(i: VOut) -> f32 {
                 // (and the spray itself is made of smaller sprays: without them its few branchlets merge into one lobed
                 // leaf half a metre across, a maple's on a spruce)
                 let sub = textureSampleGrad(leaf_a, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).a;
-                let fill = smoothstep(0.22, 0.52, sub);
-                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta) * mix(0.12, 1.0, fill) > ign(i.clip.xy + vec2f(23.0, 41.0)));
+                let fill = smoothstep(0.10, 0.36, sub);
+                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta + (fill - 0.72) * 0.55) > ign(i.clip.xy + vec2f(23.0, 41.0)));
             }
         }
         if (layer <= 3 || layer == 6) {
