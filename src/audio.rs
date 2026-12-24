@@ -1218,8 +1218,12 @@ fn load_wav(e: &mut Engine, path: &str) -> Result<(Arc<Vec<f32>>, usize, f32), S
     if r.duration() as usize * channels > 48_000 * 60 * 10 * 2 {
         return Err(format!("sound '{path}' is longer than 10 minutes"));
     }
+    if !(1_000..=768_000).contains(&spec.sample_rate) {
+        return Err(format!("sound '{path}' has an impossible sample rate ({} Hz)", spec.sample_rate));
+    }
     let data: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>().map_err(|e| e.to_string())?,
+        hound::SampleFormat::Float => // (one NaN would stay in the reverb and the filters for good)
+        r.samples::<f32>().map(|s| s.map(|v| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 })).collect::<Result<_, _>>().map_err(|e| e.to_string())?,
         hound::SampleFormat::Int => {
             let scale = 1.0 / (1u64 << (spec.bits_per_sample.clamp(1, 32) - 1)) as f32;
             r.samples::<i32>().map(|s| s.map(|v| v as f32 * scale)).collect::<Result<_, _>>().map_err(|e| e.to_string())?

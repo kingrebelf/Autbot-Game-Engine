@@ -7,9 +7,10 @@ use crate::scene::Entity;
 use crate::universe::Site;
 use std::sync::Arc;
 use rhai::{Array, Dynamic, Engine as Rhai, Scope, AST};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct ScriptCtx {
@@ -62,6 +63,8 @@ pub struct ScriptCtx {
     pub game_requests: Vec<(String, serde_json::Value)>,
     /// A cutscene holds the camera (set by cinematic::tick).
     pub cutscene_playing: bool,
+    /// Where each entity was last found in `entities` (a hint, checked on use).
+    hints: RefCell<HashMap<u32, usize>>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -92,6 +95,15 @@ impl ScriptPhys {
 pub const MAX_SCRIPT_ENTITIES: usize = 262_144;
 /// Log lines a script may queue per frame before the rest are dropped.
 const MAX_LOGS_PER_FRAME: usize = 200;
+/// Requests of one kind (NPC orders, tree cuts) scripts may queue per frame.
+const MAX_REQUESTS: usize = 4096;
+/// Console commands scripts may queue per frame.
+const MAX_COMMANDS: usize = 256;
+/// How deep arrays and maps convert to JSON.
+const MAX_DATA_DEPTH: u32 = 64;
+/// How long one call into a script may run: every frame, and once (init, run_script).
+const UPDATE_MS: u64 = if cfg!(debug_assertions) { 5_000 } else { 250 };
+const ONCE_MS: u64 = 10_000;
 
 /// Every function scripts can call: (name, argument count, signature shown to agents).
 /// `lint` and the tests read this list, so add new functions here too.
@@ -199,9 +211,43 @@ pub const API_FUNCS: &[(&str, usize, &str)] = &[
     ("destruction_profile", 0, "destruction_profile() -> \"static\", \"light\", \"survival\", \"sandbox\", \"warfare\" or \"arcade\""),
 ];
 
+/// Are these numbers usable? A setter called with a NaN or an infinity (a division by zero, say) does nothing:
+/// the entity stays as it was.
+fn finite(v: [f64; 3]) -> bool {
+    v.iter().all(|x| (*x as f32).is_finite())
+}
+
 impl ScriptCtx {
-    fn find(&self, id: i64) -> Option<usize> {
-        self.entities.iter().position(|e| e.id as i64 == id)
+    /// Index of an entity. Scripts ask for the same few again and again, so the last place is remembered; entities
+    /// removed before it shift it back a little, which is looked at next.
+    pub fn find(&self, id: i64) -> Option<usize> {
+        let id = u32::try_from(id).ok()?;
+        let mut hints = self.hints.borrow_mut();
+        if let Some(&h) = hints.get(&id) {
+            let hi = (h + 1).min(self.entities.len());
+            if let Some(k) = self.entities[h.saturating_sub(32).min(hi)..hi].iter().rposition(|e| e.id == id) {
+                let i = h.saturating_sub(32).min(hi) + k;
+                if i != h {
+                    hints.insert(id, i);
+                }
+                return Some(i);
+            }
+        }
+        let i = self.entities.iter().position(|e| e.id == id)?;
+        if hints.len() > self.entities.len() * 2 + 1024 {
+            hints.clear();
+        }
+        hints.insert(id, i);
+        Some(i)
+    }
+
+    /// Queue a request for after the scripts, unless a runaway script has filled the queue.
+    fn ask(list: &mut Vec<(String, serde_json::Value)>, logs: &mut Vec<String>, op: &str, p: serde_json::Value) {
+        if list.len() < MAX_REQUESTS {
+            list.push((op.to_string(), p));
+        } else if logs.len() < MAX_LOGS_PER_FRAME {
+            logs.push(format!("{op}: more than {MAX_REQUESTS} requests in one frame, dropped"));
+        }
     }
 }
 
@@ -211,6 +257,8 @@ pub struct Scripts {
     cache: HashMap<String, (String, Option<AST>)>,
     pub globals: Vec<(String, String)>,
     errors: HashMap<String, String>,
+    /// when the call in progress must end
+    deadline: Rc<Cell<Option<Instant>>>,
 }
 
 fn arr3(v: [f32; 3]) -> Array {
@@ -229,16 +277,23 @@ fn json_to_dyn(v: &serde_json::Value) -> Dynamic {
 
 /// Like dyn_to_json but keeps object maps (for gameplay operations).
 fn dyn_to_json_deep(d: &Dynamic) -> serde_json::Value {
-    if let Some(m) = d.read_lock::<rhai::Map>() {
-        return serde_json::Value::Object(m.iter().map(|(k, v)| (k.to_string(), dyn_to_json_deep(v))).collect());
-    }
-    if let Some(a) = d.read_lock::<Array>() {
-        return serde_json::Value::Array(a.iter().map(dyn_to_json_deep).collect());
-    }
-    dyn_to_json(d)
+    to_json(d, true, 0)
 }
 
 fn dyn_to_json(d: &Dynamic) -> serde_json::Value {
+    to_json(d, false, 0)
+}
+
+fn to_json(d: &Dynamic, maps: bool, depth: u32) -> serde_json::Value {
+    if depth > MAX_DATA_DEPTH {
+        return serde_json::Value::Null;
+    }
+    if maps && let Some(m) = d.read_lock::<rhai::Map>() {
+        return serde_json::Value::Object(m.iter().map(|(k, v)| (k.to_string(), to_json(v, maps, depth + 1))).collect());
+    }
+    if let Some(a) = d.read_lock::<Array>() {
+        return serde_json::Value::Array(a.iter().map(|v| to_json(v, maps, depth + 1)).collect());
+    }
     if let Ok(b) = d.as_bool() {
         return b.into();
     }
@@ -250,10 +305,6 @@ fn dyn_to_json(d: &Dynamic) -> serde_json::Value {
     }
     if d.is_string() {
         return d.clone().into_string().unwrap_or_default().into();
-    }
-    if d.is_array() {
-        let a = d.clone().into_array().unwrap_or_default();
-        return serde_json::Value::Array(a.iter().map(dyn_to_json).collect());
     }
     serde_json::Value::Null
 }
@@ -269,6 +320,10 @@ impl Scripts {
         r.set_max_string_size(1 << 20);
         r.set_max_array_size(100_000);
         r.set_max_map_size(100_000);
+        // (operations are not time: a loop over find_path or scatter is short to count and long to run)
+        let deadline: Rc<Cell<Option<Instant>>> = Default::default();
+        let dl = deadline.clone();
+        r.on_progress(move |ops| (ops % 32 == 0 && dl.get().is_some_and(|t| Instant::now() > t)).then(|| Dynamic::from("the script ran too long in one frame and was stopped")));
 
         let c = ctx.clone();
         r.register_fn("get_pos", move |id: i64| -> Array {
@@ -277,19 +332,27 @@ impl Scripts {
         });
         let c = ctx.clone();
         r.register_fn("set_pos", move |id: i64, x: f64, y: f64, z: f64| {
+            if !finite([x, y, z]) {
+                return;
+            }
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].position = [x as f32, y as f32, z as f32];
+                c.entities[i].sanitize_transform();
             }
         });
         let c = ctx.clone();
         r.register_fn("move_by", move |id: i64, x: f64, y: f64, z: f64| {
+            if !finite([x, y, z]) {
+                return;
+            }
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 let p = &mut c.entities[i].position;
                 p[0] += x as f32;
                 p[1] += y as f32;
                 p[2] += z as f32;
+                c.entities[i].sanitize_transform();
             }
         });
         let c = ctx.clone();
@@ -299,16 +362,24 @@ impl Scripts {
         });
         let c = ctx.clone();
         r.register_fn("set_rot", move |id: i64, yaw: f64, pitch: f64, roll: f64| {
+            if !finite([yaw, pitch, roll]) {
+                return;
+            }
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].rotation = [yaw as f32, pitch as f32, roll as f32];
+                c.entities[i].sanitize_transform();
             }
         });
         let c = ctx.clone();
         r.register_fn("set_scale", move |id: i64, x: f64, y: f64, z: f64| {
+            if !finite([x, y, z]) {
+                return;
+            }
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].scale = [x as f32, y as f32, z as f32];
+                c.entities[i].sanitize_transform();
             }
         });
         let c = ctx.clone();
@@ -316,6 +387,7 @@ impl Scripts {
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].color = [x as f32, y as f32, z as f32];
+                c.entities[i].sanitize_transform();
             }
         });
         let c = ctx.clone();
@@ -407,6 +479,12 @@ impl Scripts {
             let home = c.home_body;
             let mut ids = Array::new();
             for q in pts {
+                if c.entities.len() >= MAX_SCRIPT_ENTITIES {
+                    if c.logs.len() < MAX_LOGS_PER_FRAME {
+                        c.logs.push(format!("scatter: entity limit ({MAX_SCRIPT_ENTITIES}) reached"));
+                    }
+                    break;
+                }
                 let l = site.to_local(q.dir * site.radius);
                 c.next_id += 1;
                 let id = c.next_id;
@@ -454,43 +532,43 @@ impl Scripts {
         // ---- NPCs and navigation
         let c = ctx.clone();
         r.register_fn("npc_goto", move |id: i64, x: f64, z: f64| {
-            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "goto": [x, z]})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "goto": [x, z]})); }
         });
         let c = ctx.clone();
         r.register_fn("npc_goto_place", move |id: i64, name: &str| {
-            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "goto": name})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "goto": name})); }
         });
         let c = ctx.clone();
         r.register_fn("npc_wander", move |id: i64, radius: f64| {
-            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "wander": radius})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "wander": radius})); }
         });
         let c = ctx.clone();
         r.register_fn("npc_follow", move |id: i64, target: i64, distance: f64| {
             let t = if target < 0 { serde_json::json!("player") } else { serde_json::json!(target) };
-            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "follow": t, "distance": distance})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "follow": t, "distance": distance})); }
         });
         let c = ctx.clone();
         r.register_fn("npc_patrol", move |id: i64, pts: Array| {
             let pts: Vec<serde_json::Value> = pts.iter().map(dyn_to_json).collect();
-            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "patrol": pts})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "patrol": pts})); }
         });
         let c = ctx.clone();
         r.register_fn("damage_tree", move |x: f64, z: f64, j: f64| {
-            c.borrow_mut().destroy_requests.push(("damage".into(), serde_json::json!({"x": x, "z": z, "energy": j.max(0.0)})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.destroy_requests, &mut c.logs, "damage", serde_json::json!({"x": x, "z": z, "energy": j.max(0.0)})); }
         });
         let c = ctx.clone();
         r.register_fn("fell_tree", move |x: f64, z: f64, yaw: f64| {
-            c.borrow_mut().destroy_requests.push(("fell".into(), serde_json::json!({"x": x, "z": z, "direction": yaw.rem_euclid(360.0)})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.destroy_requests, &mut c.logs, "fell", serde_json::json!({"x": x, "z": z, "direction": yaw.rem_euclid(360.0)})); }
         });
         let c = ctx.clone();
         r.register_fn("clear_trees", move |x: f64, z: f64, radius: f64| {
-            c.borrow_mut().destroy_requests.push(("clear".into(), serde_json::json!({"x": x, "z": z, "radius": radius.clamp(0.5, 2000.0)})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.destroy_requests, &mut c.logs, "clear", serde_json::json!({"x": x, "z": z, "radius": radius.clamp(0.5, 2000.0)})); }
         });
         let c = ctx.clone();
         r.register_fn("destruction_profile", move || -> String { c.borrow().destroy_profile.clone() });
         let c = ctx.clone();
         r.register_fn("npc_stop", move |id: i64| {
-            c.borrow_mut().nav_requests.push(("behave".into(), serde_json::json!({"id": id, "stop": true})));
+            { let mut c = c.borrow_mut(); let c = &mut *c; ScriptCtx::ask(&mut c.nav_requests, &mut c.logs, "behave", serde_json::json!({"id": id, "stop": true})); }
         });
         let c = ctx.clone();
         r.register_fn("npc_state", move |id: i64| -> String { c.borrow().nav_status.get(&(id as u32)).cloned().unwrap_or_default() });
@@ -526,7 +604,7 @@ impl Scripts {
         r.register_fn("set_emissive", move |id: i64, v: f64| {
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
-                c.entities[i].emissive = v as f32;
+                c.entities[i].emissive = if v.is_finite() { v.clamp(0.0, 1000.0) as f32 } else { 0.0 };
             }
         });
         // ---- lights
@@ -664,6 +742,9 @@ impl Scripts {
         });
         let c = ctx.clone();
         r.register_fn("set_velocity", move |id: i64, x: f64, y: f64, z: f64| {
+            if !finite([x, y, z]) {
+                return;
+            }
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id) {
                 c.entities[i].velocity = [x as f32, y as f32, z as f32];
@@ -840,11 +921,20 @@ impl Scripts {
             let mut c = c.borrow_mut();
             if let Some(i) = c.find(id)
                 && !c.entities[i].tags.iter().any(|t| t == tag) {
-                    c.entities[i].tags.push(tag.to_string());
+                    if c.entities[i].tags.len() < 64 {
+                        c.entities[i].tags.push(tag.chars().take(200).collect());
+                    }
                 }
         });
         let c = ctx.clone();
-        r.register_fn("cmd", move |s: &str| c.borrow_mut().commands.push(s.to_string()));
+        r.register_fn("cmd", move |s: &str| {
+            let mut c = c.borrow_mut();
+            if c.commands.len() < MAX_COMMANDS {
+                c.commands.push(s.to_string());
+            } else if c.logs.len() < MAX_LOGS_PER_FRAME {
+                c.logs.push(format!("cmd: more than {MAX_COMMANDS} commands in one frame, dropped"));
+            }
+        });
         let c = ctx.clone();
         // `spawn` is a reserved word in Rhai, so a plain function of that name can never
         // be called. It is registered as custom syntax instead, which may use reserved
@@ -913,7 +1003,7 @@ impl Scripts {
             }
         });
 
-        Scripts { rhai: r, ctx, cache: HashMap::new(), globals: vec![], errors: HashMap::new() }
+        Scripts { rhai: r, ctx, cache: HashMap::new(), globals: vec![], errors: HashMap::new(), deadline }
     }
 
     fn compile(&mut self, key: &str, src: &str) -> Option<AST> {
@@ -944,6 +1034,7 @@ impl Scripts {
         }
         let mut scope = Scope::new();
         scope.push_constant("ID", id);
+        self.deadline.set(Some(Instant::now() + Duration::from_millis(if func == "update" { UPDATE_MS } else { ONCE_MS })));
         let res = if func == "update" { self.rhai.call_fn::<Dynamic>(&mut scope, ast, func, (dt,)) } else { self.rhai.call_fn::<Dynamic>(&mut scope, ast, func, ()) };
         if let Err(e) = res {
             let msg = format!("script '{key}' {func} error: {e}");
@@ -983,12 +1074,14 @@ impl Scripts {
     pub fn eval_bool(&self, src: &str) -> Option<bool> {
         let mut scope = Scope::new();
         scope.push_constant("ID", -1i64);
+        self.deadline.set(Some(Instant::now() + Duration::from_millis(UPDATE_MS)));
         self.rhai.eval_with_scope::<Dynamic>(&mut scope, src).ok().and_then(|d| d.as_bool().ok())
     }
 
     pub fn eval(&mut self, src: &str) -> Result<String, String> {
         let mut scope = Scope::new();
         scope.push_constant("ID", -1i64);
+        self.deadline.set(Some(Instant::now() + Duration::from_millis(ONCE_MS)));
         self.rhai.eval_with_scope::<Dynamic>(&mut scope, src).map(|d| dyn_to_json(&d).to_string()).map_err(|e| e.to_string())
     }
 }
@@ -1261,6 +1354,32 @@ mod tests {
         s.eval("set_pos(99, 0.0, 0.0, 0.0); despawn(99); set_data(99, \"a\", 1)").unwrap();
         assert_eq!(s.eval("exists(1)").unwrap(), "true");
         assert_eq!(s.eval("exists(99)").unwrap(), "false");
+    }
+
+    #[test]
+    fn bad_numbers_and_runaway_scripts_are_contained() {
+        let mut s = with_entity("");
+        // not-a-number and infinite values never reach an entity
+        let _ = s.eval("let n = 0.0 / 0.0; let i = 1.0 / 0.0; set_pos(1, n, i, 0.0); set_rot(1, n, 0.0, 0.0); set_scale(1, i, n, 1.0); set_velocity(1, n, i, 0.0)");
+        {
+            let c = s.ctx.borrow();
+            let e = &c.entities[0];
+            assert!(e.position.iter().chain(&e.rotation).chain(&e.scale).chain(&e.velocity).all(|v| v.is_finite()), "{e:?}");
+            assert_eq!(e.position, [1.0, 2.0, 3.0], "it stays where it was");
+        }
+        // a console flood is cut off, with one line of explanation rather than thousands
+        s.eval("for k in 0..5000 { cmd(\"time 6\"); }").unwrap();
+        {
+            let c = s.ctx.borrow();
+            assert_eq!(c.commands.len(), MAX_COMMANDS);
+            assert!(c.logs.iter().any(|l| l.contains("dropped")));
+        }
+        // an endless loop is stopped, and the engine goes on
+        assert!(s.eval("loop { }").is_err());
+        assert_eq!(s.eval("1 + 1").unwrap(), "2");
+        // nesting an array in itself cannot overflow the stack
+        let _ = s.eval("let a = []; for k in 0..5000 { a = [a]; } set_data(1, \"deep\", a);");
+        assert_eq!(s.eval("exists(1)").unwrap(), "true");
     }
 
     #[test]

@@ -730,9 +730,9 @@ impl Cosmos {
     /// The body whose sphere of influence contains system-frame point `p`.
     pub fn dominant(&self, pos: &[DVec3], p: DVec3) -> usize {
         // start at the root that is closest, then descend into children whose SOI holds p
-        let mut cur = (0..self.bodies.len()).filter(|&i| self.bodies[i].parent.is_none()).min_by(|&a, &b| (pos[a] - p).length_squared().partial_cmp(&(pos[b] - p).length_squared()).unwrap()).unwrap_or(0);
+        let mut cur = (0..self.bodies.len()).filter(|&i| self.bodies[i].parent.is_none()).min_by(|&a, &b| (pos[a] - p).length_squared().total_cmp(&(pos[b] - p).length_squared())).unwrap_or(0);
         loop {
-            let next = (0..self.bodies.len()).filter(|&i| self.bodies[i].parent == Some(cur) && (pos[i] - p).length() < self.bodies[i].soi).min_by(|&a, &b| (pos[a] - p).length_squared().partial_cmp(&(pos[b] - p).length_squared()).unwrap());
+            let next = (0..self.bodies.len()).filter(|&i| self.bodies[i].parent == Some(cur) && (pos[i] - p).length() < self.bodies[i].soi).min_by(|&a, &b| (pos[a] - p).length_squared().total_cmp(&(pos[b] - p).length_squared()));
             match next {
                 Some(n) => cur = n,
                 None => return cur,

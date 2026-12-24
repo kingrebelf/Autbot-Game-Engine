@@ -82,10 +82,10 @@ pub(crate) fn read_override(name: &str, builtin: &'static str) -> String {
     }
     for p in paths {
         if let Ok(s) = std::fs::read_to_string(&p) {
-            if serde_json::from_str::<Value>(&s).is_ok() {
+            if serde_json::from_str::<Value>(&s).is_ok_and(|v| v.is_object()) {
                 return s;
             }
-            log::warn!("architect: {} is not valid JSON, using the built-in rules", p.display());
+            log::warn!("architect: {} is not a JSON object, using the built-in rules", p.display());
         }
     }
     builtin.to_string()

@@ -103,7 +103,7 @@ fn key_of(mesh: &str, spec: &Value) -> String {
 /// `data.cloth` names: `{materials?: [...], primitives?: [index...], meshes?: [name...], kind?: "cloth"|"hair",
 /// pin?: "vertex_color" | "bone_distance" | number, pin_bones?: [names], pin_radius?: m}`.
 fn parts_of(path: &str, model: &crate::anim::Model, spec: &Value) -> Result<Vec<sim::PartSrc>, String> {
-    let (doc, buffers, _) = gltf::import(path).map_err(|e| e.to_string())?;
+    let (doc, buffers, _) = crate::robust::import_gltf(path)?;
     let meshes: Vec<gltf::Mesh> = doc.meshes().collect();
     let want_mat: Vec<String> = spec.get("materials").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_lowercase)).collect()).unwrap_or_default();
     let want_mesh: Vec<String> = spec.get("meshes").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_lowercase)).collect()).unwrap_or_default();

@@ -316,7 +316,7 @@ pub fn capture_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "capture_seconds": r(t0.elapsed().as_secs_f64(), 10.0),
     });
     let path = dir.join("build.json");
-    std::fs::write(&path, serde_json::to_string_pretty(&build).unwrap_or_default()).map_err(|er| format!("{}: {er}", path.display()))?;
+    crate::robust::write_atomic(&path, serde_json::to_string_pretty(&build).map_err(|er| er.to_string())?)?;
     let images: Vec<Value> = build["views"].as_array().unwrap().iter().map(|v| json!({"view": v["name"], "path": dir.join(v["image"].as_str().unwrap_or("")).to_string_lossy()})).collect();
     Ok(json!({"label": label, "dir": dir.to_string_lossy(), "views": build["views"].as_array().map(|v| v.len()), "perf": build["perf"], "git": build["git"], "entities": build["entities"], "images": images}))
 }

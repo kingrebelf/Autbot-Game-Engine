@@ -1,0 +1,297 @@
+//! What keeps one bad file, tool call or subsystem from taking the whole engine down: panics caught at the
+//! boundaries (tools, the parts of a frame, file importers), files written so a crash or a full disk never
+//! leaves half of one, and the rules for names and paths that come from outside.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+thread_local! {
+    /// How many `guard`s are open on this thread: the panic hook then reports a recovered fault, not the end.
+    static GUARDED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// True while a panic on this thread would be caught by `guard`.
+pub fn guarded() -> bool {
+    GUARDED.with(|g| g.get() > 0)
+}
+
+/// Run `f`; a panic inside becomes an `Err` with its message. (A stack overflow or a failed allocation still ends
+/// the process: parsers need their own depth and size limits.)
+pub fn guard<T>(what: &str, f: impl FnOnce() -> T) -> Result<T, String> {
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            GUARDED.with(|g| g.set(g.get() - 1));
+        }
+    }
+    GUARDED.with(|g| g.set(g.get() + 1));
+    let _open = Open;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|p| {
+        let msg = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_else(|| "unknown fault".into());
+        format!("internal error in {what}: {msg}")
+    })
+}
+
+/// `guard` for work that already returns a `Result` with a printable error.
+pub fn guard_result<T, E: std::fmt::Display>(what: &str, f: impl FnOnce() -> Result<T, E>) -> Result<T, String> {
+    guard(what, f)?.map_err(|e| e.to_string())
+}
+
+/// Faults of the parts of a frame (see `Engine::guarded`).
+#[derive(Default)]
+pub struct Faults {
+    counts: std::collections::BTreeMap<&'static str, (u32, String)>,
+    /// an emergency save was tried
+    pub saved: bool,
+}
+
+/// A part of the frame that fails this often is switched off until the world is loaded again.
+pub const MAX_FAULTS: u32 = 5;
+
+impl Faults {
+    pub fn off(&self, part: &str) -> bool {
+        self.counts.get(part).is_some_and(|c| c.0 >= MAX_FAULTS)
+    }
+    /// Count a fault; true when the part has just been switched off.
+    pub fn add(&mut self, part: &'static str, msg: String) -> bool {
+        let c = self.counts.entry(part).or_default();
+        c.0 += 1;
+        c.1 = msg;
+        c.0 == MAX_FAULTS
+    }
+    /// A new world: give every part another chance.
+    pub fn reset(&mut self) {
+        self.counts.clear();
+        self.saved = false;
+    }
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::Value::Object(self.counts.iter().map(|(k, (n, m))| (k.to_string(), serde_json::json!({"faults": n, "last": m, "off": *n >= MAX_FAULTS}))).collect())
+    }
+}
+
+/// Write a file so that it is either the old one or the whole new one: a temporary file of this process beside
+/// it, flushed to the disk, then renamed over it.
+pub fn write_atomic(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), String> {
+    use std::io::Write;
+    static N: AtomicU64 = AtomicU64::new(0);
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
+    }
+    let mut name = path.file_name().ok_or_else(|| format!("{} is not a file name", path.display()))?.to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let tmp = path.with_file_name(name);
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes.as_ref())?;
+        f.sync_all()
+    });
+    let done = written.and_then(|_| {
+        // (on Windows a virus scanner or a reader may hold the old file for a moment)
+        let mut r = std::fs::rename(&tmp, path);
+        for ms in [10, 40, 150] {
+            if r.is_ok() || !cfg!(windows) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            r = std::fs::rename(&tmp, path);
+        }
+        r
+    });
+    done.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot write {}: {e}", path.display())
+    })
+}
+
+/// A path that reaches another machine. Windows takes any mix of two slashes for one (`\\host`, `//host`, `/\host`).
+pub fn is_network_path(p: &str) -> bool {
+    let mut c = p.trim_start().chars();
+    let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    slash(c.next()) && slash(c.next())
+}
+
+/// Names Windows keeps for devices, with or without an extension: a file called `nul.json` is the null device there.
+pub fn reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim().to_ascii_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        || (stem.chars().count() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.chars().last().is_some_and(|c| c.is_ascii_digit() && c != '0'))
+}
+
+/// A title as a file name on every system: characters Windows refuses become spaces, no dots or spaces at the end.
+pub fn file_name_of(title: &str) -> String {
+    let s: String = title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*%&^!".contains(c) { ' ' } else { c }).collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s: String = s.trim_end_matches(['.', ' ']).trim_start_matches('.').chars().take(100).collect();
+    if s.is_empty() { "Game".into() } else if reserved_name(&s) { format!("{s} Game") } else { s }
+}
+
+/// Nodes a glTF scene may visit (a file whose nodes share children over and over grows without end).
+const MAX_GLTF_VISITS: usize = 500_000;
+
+/// The node hierarchy can be walked: no cycles, no more than 64 levels, not endless.
+pub fn check_gltf_nodes(doc: &gltf::Document) -> Result<(), String> {
+    let kids: Vec<Vec<usize>> = doc.nodes().map(|n| n.children().map(|c| c.index()).collect()).collect();
+    let mut stack: Vec<(usize, u32)> = doc.scenes().flat_map(|s| s.nodes().map(|n| (n.index(), 0)).collect::<Vec<_>>()).collect();
+    if stack.is_empty() {
+        stack = (0..kids.len()).map(|i| (i, 0)).collect();
+    }
+    let mut visits = 0;
+    while let Some((i, depth)) = stack.pop() {
+        visits += 1;
+        if depth > 64 {
+            return Err("node hierarchy is deeper than 64 levels or has a cycle".into());
+        }
+        if visits > MAX_GLTF_VISITS {
+            return Err("node hierarchy has too many nodes".into());
+        }
+        stack.extend(kids[i].iter().map(|&c| (c, depth + 1)));
+    }
+    Ok(())
+}
+
+/// The files a glTF names must be beside it, not on another machine.
+fn check_gltf_uris(path: &Path) -> Result<(), String> {
+    let g = gltf::Gltf::open(path).map_err(|e| e.to_string())?;
+    let bufs = g.buffers().filter_map(|b| match b.source() {
+        gltf::buffer::Source::Uri(u) => Some(u.to_string()),
+        _ => None,
+    });
+    let imgs = g.images().filter_map(|i| match i.source() {
+        gltf::image::Source::Uri { uri, .. } => Some(uri.to_string()),
+        _ => None,
+    });
+    for u in bufs.chain(imgs).filter(|u| !u.starts_with("data:")) {
+        if is_network_path(&u) || is_network_path(&crate::assets::geom::percent_decode(&u)) || u.to_ascii_lowercase().starts_with("file:") {
+            return Err(format!("it names a file outside its folder: {u}"));
+        }
+    }
+    check_gltf_nodes(&g.document)
+}
+
+/// Zero every NaN and infinity in the float accessors: one of them in a position, a key or a weight would spread
+/// into bounds, poses and physics.
+fn clean_floats(doc: &gltf::Document, buffers: &mut [gltf::buffer::Data]) {
+    for a in doc.accessors().filter(|a| a.data_type() == gltf::accessor::DataType::F32) {
+        let Some(v) = a.view() else { continue };
+        let Some(b) = buffers.get_mut(v.buffer().index()) else { continue };
+        let (n, stride) = (a.dimensions().multiplicity(), v.stride().unwrap_or(a.size()));
+        for i in 0..a.count() {
+            let at = v.offset().saturating_add(a.offset()).saturating_add(i.saturating_mul(stride));
+            let Some(bytes) = b.0.get_mut(at..at.saturating_add(n * 4)) else { break };
+            for f in bytes.chunks_exact_mut(4) {
+                // (exponent all ones: NaN or infinity)
+                if f[3] & 0x7f == 0x7f && f[2] & 0x80 != 0 {
+                    f.fill(0);
+                }
+            }
+        }
+    }
+}
+
+pub type GltfImport = (gltf::Document, Vec<gltf::buffer::Data>, Vec<gltf::image::Data>);
+
+/// `gltf::import` for files from anywhere: the crate panics on several kinds of damaged file, this returns an error.
+pub fn import_gltf(path: impl AsRef<Path>) -> Result<GltfImport, String> {
+    let p: PathBuf = path.as_ref().into();
+    guard_result("the glTF importer", || {
+        check_gltf_uris(&p)?;
+        let mut r = gltf::import(&p).map_err(|e| e.to_string())?;
+        clean_floats(&r.0, &mut r.1);
+        Ok::<_, String>(r)
+    })
+    .map_err(|e| format!("cannot read {}: {e}", p.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_becomes_an_error() {
+        assert_eq!(guard("a test", || 3), Ok(3));
+        let e = guard("a test", || -> i32 { panic!("boom {}", 7) }).unwrap_err();
+        assert_eq!(e, "internal error in a test: boom 7");
+        assert!(!guarded(), "the guard closes after a panic");
+        let v: Vec<i32> = vec![];
+        assert!(guard("a test", || v[std::hint::black_box(3)]).is_err());
+        assert_eq!(guard_result("x", || Err::<(), _>("no")), Err("no".to_string()));
+    }
+
+    #[test]
+    fn atomic_writes_replace_and_leave_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("autbot-robust-{}", std::process::id()));
+        let f = dir.join("sub/a.json");
+        write_atomic(&f, "one").unwrap();
+        write_atomic(&f, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "two");
+        // many writers at once: the file is always one whole version
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let f = f.clone();
+                s.spawn(move || write_atomic(&f, vec![b'0' + i; 50_000]).unwrap());
+            }
+        });
+        let b = std::fs::read(&f).unwrap();
+        assert!(b.len() == 50_000 && b.iter().all(|x| *x == b[0]));
+        assert_eq!(std::fs::read_dir(dir.join("sub")).unwrap().count(), 1, "no temporary files stay");
+        // a write that cannot work keeps the old file
+        std::fs::create_dir_all(dir.join("taken")).unwrap();
+        assert!(write_atomic(&dir.join("taken"), "x").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn names_and_paths() {
+        for p in ["\\\\host\\share", "//host/share", "/\\host\\share", "\\/host/share", "  //host"] {
+            assert!(is_network_path(p), "{p}");
+        }
+        for p in ["a//b", "/usr/share", "C:\\x", "models/x.glb", "", "\\x"] {
+            assert!(!is_network_path(p), "{p}");
+        }
+        for n in ["con", "NUL.json", "com1", "LPT9.txt", "aux "] {
+            assert!(reserved_name(n), "{n}");
+        }
+        for n in ["console", "com", "com0", "com10", "null", "autosave"] {
+            assert!(!reserved_name(n), "{n}");
+        }
+        assert_eq!(file_name_of("Zombie: Night"), "Zombie Night");
+        assert_eq!(file_name_of("a/b\\c?*"), "a b c");
+        assert_eq!(file_name_of("..."), "Game");
+        assert_eq!(file_name_of("Con"), "Con Game");
+        assert_eq!(file_name_of("Lost."), "Lost");
+    }
+
+    #[test]
+    fn damaged_gltf_files_are_errors() {
+        let dir = std::env::temp_dir().join(format!("autbot-badgltf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tri = r#""buffers":[{"byteLength":48,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAA"}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12}],"asset":{"version":"2.0"}"#;
+        let acc = |ty: u32| format!(r#""accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},{{"bufferView":1,"componentType":{ty},"count":3,"type":"SCALAR"}}]"#);
+        let mesh = r#""meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]"#;
+        let chain: Vec<String> = (0..60).map(|i| if i < 59 { format!(r#"{{"children":[{0},{0}]}}"#, i + 1) } else { "{\"mesh\":0}".into() }).collect();
+        let cases = [
+            ("float_indices", format!(r#"{{{tri},{},{mesh},"nodes":[{{"mesh":0}}],"scenes":[{{"nodes":[0]}}]}}"#, acc(5126))),
+            ("cycle", format!(r#"{{{tri},{},{mesh},"nodes":[{{"mesh":0,"children":[1]}},{{"children":[0]}}],"scenes":[{{"nodes":[0]}}]}}"#, acc(5125))),
+            ("double_children", format!(r#"{{{tri},{},{mesh},"nodes":[{}],"scenes":[{{"nodes":[0]}}]}}"#, acc(5125), chain.join(","))),
+            ("image_no_type", format!(r#"{{{tri},{},{mesh},"images":[{{"bufferView":0}}],"nodes":[{{"mesh":0}}],"scenes":[{{"nodes":[0]}}]}}"#, acc(5125))),
+            ("network", r#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"//host/share/a.bin"}]}"#.to_string()),
+            ("odd_percent", r#"{"asset":{"version":"2.0"},"images":[{"uri":"%aé.png"}]}"#.to_string()),
+            ("truncated", r#"{"asset":{"version"#.to_string()),
+        ];
+        for (name, text) in cases {
+            let f = dir.join(format!("{name}.gltf"));
+            std::fs::write(&f, text).unwrap();
+            let p = f.to_str().unwrap();
+            assert!(crate::scene::load_gltf(p).is_err(), "scene: {name}");
+            assert!(crate::anim::load(p).is_err(), "anim: {name}");
+            assert!(crate::assets::geom::load(&f).is_err(), "geom: {name}");
+            // (the index reads only the JSON: it may accept some of these, but it must return)
+            let _ = guard("index", || crate::assets::index::gltf_stats(&f)).unwrap();
+        }
+        let ok = dir.join("ok.gltf");
+        std::fs::write(&ok, format!(r#"{{{tri},{},{mesh},"nodes":[{{"mesh":0}}],"scenes":[{{"nodes":[0]}}]}}"#, acc(5125))).unwrap();
+        assert!(crate::scene::load_gltf(ok.to_str().unwrap()).is_ok(), "{:?}", crate::scene::load_gltf(ok.to_str().unwrap()).err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

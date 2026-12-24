@@ -197,8 +197,8 @@ fn ring(s: &Shape, v: usize, neutral: bool, x: f32, cz: f32, cy: f32) -> (Vec3, 
         let soft = rnd(seed + 21, b as i32 as u32 & 1023);
         let pinch = 0.55 + 0.45 * smooth(-0.3, 0.3, vnoise(Vec3::new(x * 1.5, b * 0.7, c.signum()), seed + 22));
         let ledge = 1.0 - (0.1 + 0.26 * smooth(0.3, 1.0, soft)) * pinch * (1.0 - smooth(0.0, 0.4, bf));
-        let g = ((b + 3.0 * rnd(seed, 23)) / (1.0 + 2.0 * rnd(seed + b.div_euclid(4.0) as i32 as u32, 28))).floor();
-        let bx = x * (5.0 + 2.0 * rnd(seed, 24)) + 0.35 * vnoise(Vec3::new(x * 2.0, g * 0.9, 0.0), seed + 25) + 0.8 * rnd(seed + g as i32 as u32, 26);
+        let g = ((b + 3.0 * rnd(seed, 23)) / (1.0 + 2.0 * rnd(seed.wrapping_add(b.div_euclid(4.0) as i32 as u32), 28))).floor();
+        let bx = x * (5.0 + 2.0 * rnd(seed, 24)) + 0.35 * vnoise(Vec3::new(x * 2.0, g * 0.9, 0.0), seed + 25) + 0.8 * rnd(seed.wrapping_add(g as i32 as u32), 26);
         let blk = bx.floor() as i32 as u32;
         let side = if c >= 0.0 { 1u32 } else { 2 };
         // (a block bulges out or in a little, eased into the next across the joint and to nothing at the bed's top and
@@ -990,7 +990,7 @@ impl Arches {
             let (tx, tag, depth) = (self.tx.clone(), self.tag, self.depth);
             let (body, stamps) = (body.clone(), stamps.clone());
             rayon::spawn(move || {
-                let cell = cell_rocks(k, depth, &body, &stamps);
+                let cell = crate::robust::guard("a rock cell", || cell_rocks(k, depth, &body, &stamps)).unwrap_or_default();
                 let _ = tx.send(CellResult { key: k, tag, cell });
             });
         }

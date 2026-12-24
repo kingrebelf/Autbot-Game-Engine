@@ -202,9 +202,9 @@ pub(crate) fn bind(rest: &[DVec3], cand: &[u32], p: DVec3, n: DVec3) -> Option<B
     // the nearest few
     let mut near: Vec<(f64, u32)> = cand.iter().map(|&i| (rest[i as usize].distance_squared(p), i)).collect();
     let k = near.len().min(10);
-    near.select_nth_unstable_by(k - 1, |a, b| a.0.partial_cmp(&b.0).unwrap());
+    near.select_nth_unstable_by(k - 1, |a, b| a.0.total_cmp(&b.0));
     near.truncate(k);
-    near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let n0 = near[0].1;
     let p0 = rest[n0 as usize];
     let mut best: Option<(f64, u32, u32)> = None;

@@ -296,8 +296,14 @@ pub fn road_route(w: &NavWorld, pr: &Profile, a: P2, z: P2, reach: f32) -> Optio
             }
         }
     }
-    pts.dedup_by(|x, y| dist(*x, *y) < 0.05);
-    bridge.truncate(pts.len());
+    // (points and flags together, or every flag after a dropped point is off by one)
+    let mut both: Vec<(P2, bool)> = pts.drain(..).zip(bridge).collect();
+    both.dedup_by(|x, y| {
+        let same = dist(x.0, y.0) < 0.05;
+        y.1 |= same && x.1;
+        same
+    });
+    let (pts, bridge) = both.into_iter().unzip();
     Some((pts, time, bridge))
 }
 

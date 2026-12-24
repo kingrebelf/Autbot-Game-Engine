@@ -147,7 +147,7 @@ impl Terrain {
 
     pub fn clear_cache(&mut self) {
         self.bounds.clear();
-        self.tarns.lock().unwrap().clear();
+        self.tarns.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.near_tarns = None;
     }
 
@@ -269,12 +269,12 @@ impl Terrain {
                     for cx in cell(a.x)..=cell(b.x) {
                         let key = (v.id, glam::IVec3::new(cx, cy, cz));
                         // (worked out outside the lock: other nodes are being worked out on other cores)
-                        let kept = tarns_cache.lock().unwrap().get(&key).copied();
+                        let kept = tarns_cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied();
                         let t = match kept {
                             Some(t) => t,
                             None => {
                                 let t = crate::procgen::tarn_cell(key.1, d.seed, d.radius as f32).and_then(|t| d.tarn_level(&t).map(|l| (t, l)));
-                                tarns_cache.lock().unwrap().insert(key, t);
+                                tarns_cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, t);
                                 t
                             }
                         };
@@ -289,7 +289,7 @@ impl Terrain {
                     }
                 }
             }
-            let mut tc = tarns_cache.lock().unwrap();
+            let mut tc = tarns_cache.lock().unwrap_or_else(|e| e.into_inner());
             if tc.len() > 200_000 {
                 tc.clear();
             }

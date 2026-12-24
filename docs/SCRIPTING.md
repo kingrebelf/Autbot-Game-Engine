@@ -194,6 +194,11 @@ maps, `if`/`else`, `while`, `loop`, `for`, and your own functions. See the [Rhai
   with `get_data`. A global script has no entity of its own; keep its state on a named entity, or derive it from `time()`.
 - **A script is stopped after 2,000,000 operations** in one call (`Too many operations`), which catches endless
   loops.
+- **A script is also stopped after 250 ms** in one `update(dt)`, and after 10 s in `init()` or `run_script`.
+- **NaN and infinity are ignored.** `set_pos`, `move_by`, `set_rot`, `set_scale` and `set_velocity` do nothing when a
+  number is not finite.
+- **Requests are capped per frame**: 256 `cmd()` lines and 4,096 of each kind of engine request; more are dropped with
+  a line in the log.
 - **A scene holds at most 262,144 entities**; `spawn` and `scatter` fail beyond that. The renderer draws those big
   enough on screen, within `entity_budget`.
 - **At most 200 log lines per frame** are kept from scripts.
