@@ -12,6 +12,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   then. Cities of hundreds of thousands no longer fill it and lose houses.
 - Rain and snow end where the roof over the camera does, worked out from its real shape: halls, porches and caves are
   dry, and rain is still seen through their doors and windows.
+- Where a city leaves no room for an industrial zone, airport or port of the usual size, the search goes farther out and
+  then for a smaller one; `placed.why` says so.
+- Terminals are glazed and roofed over all their rooms: the lamps of the rooms at the back hung in the open air.
+- An airport's two ways out are joined inside the fence, so cars and lorries reach all of it from either.
 - The numbers painted on a port's yard read from the land side.
 
 ### Public buildings with real interiors
@@ -131,8 +135,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
 - Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
   wall, so that a gate looks open from the side too.
-- Side streets that meet a road within 14 m of each other share one junction. In 22 test towns, pairs of junctions closer than
-  9 m fell from 110 to 1; cars used to block each other between them.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

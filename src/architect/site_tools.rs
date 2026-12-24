@@ -242,11 +242,25 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let others = neighbours(&name);
     let side_to_town = |o: Vec2, d: Vec2| if town.is_some_and(|t| Vec2::new(-d.y, d.x).dot(t.at - o) < 0.0) { -1.0 } else { 1.0 };
     // ---- where
-    let (plan, found) = {
+    // a size nobody asked for may shrink where the land has no room for it
+    let sizes: Vec<String> = if size.is_empty() && exact.is_none() {
+        let (all, usual): (&[&str], &str) = match kind.as_str() {
+            "airport" => (&airport::SIZES, airport::size_for(tech, people)),
+            "port" => (&harbour::SIZES, harbour::size_for(tech, people)),
+            _ => (&industry::SIZES, industry::size_for(people)),
+        };
+        let i = all.iter().position(|x| *x == usual).unwrap_or(0);
+        all[i.saturating_sub(2)..=i].iter().rev().map(|x| x.to_string()).collect()
+    } else {
+        vec![size.clone()]
+    };
+    let lay = |e: &Engine, size: &str| -> Result<(SettlementPlan, Found), String> {
+        let opt = SiteOptions { size: size.into(), ..opt.clone() };
+        let size = size.to_string();
         let g = EngineGround(e);
         let km = fnum(p, "search_km");
         let read = |c: Vec2, km: f32| Field::read(&g, c, km * 1000.0, (km * 1000.0 / 190.0).clamp(15.0, 90.0));
-        match kind.as_str() {
+        Ok(match kind.as_str() {
             "airport" => {
                 let found = match exact {
                     Some(o) => {
@@ -277,13 +291,31 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
                 let found = match exact {
                     Some(o) => Found { o, dir: super::sites::heading_dir(heading.unwrap_or(90.0)), side: 1.0, score: 0.0, why: "placed as asked".into() },
                     None => {
+                        let place = |by: Option<Neighbour>, km: f32| {
+                            let f = read(by.map_or(near, |b| Vec2::from(b.at)), km);
+                            siting::industry(&f, sh.width + 60.0, sh.deep + 20.0, near, by, &others, wind)
+                        };
                         let by = sites.iter().filter(|(_, f)| f.kind == beside).min_by(|a, b| Vec2::from(a.1.centre).distance(near).total_cmp(&Vec2::from(b.1.centre).distance(near))).and_then(|(_, f)| f.keep_clear.first().map(|c| Neighbour { at: [c[0], c[1]], radius: c[2], people: 0.0, kind: 0 }));
-                        let f = read(by.map_or(near, |b| Vec2::from(b.at)), km.unwrap_or(by.map_or(town.map_or(0.0, |t| t.radius / 1000.0), |b| b.radius / 1000.0) + 3.5));
-                        siting::industry(&f, sh.width + 60.0, sh.deep + 20.0, near, by, &others, wind)?
+                        let from = by.map_or(town.map_or(0.0, |t| t.radius), |b| b.radius) / 1000.0;
+                        match km {
+                            Some(km) => place(by, km)?,
+                            // beside its neighbour, else farther along, else by the town
+                            None => place(by, from + 3.5).or_else(|_| place(by, from + 9.0)).or_else(|x| if by.is_some() { place(None, town.map_or(0.0, |t| t.radius / 1000.0) + 6.0) } else { Err(x) })?,
+                        }
                     }
                 };
                 (industry::plan(&g, &rs, &opt, found.o, found.dir, found.side), found)
             }
+        })
+    };
+    let mut tries = sizes.iter().map(|z| (z, lay(e, z)));
+    let (first, got) = tries.next().ok_or("no size to try")?;
+    let (plan, found) = match got {
+        Ok(x) => x,
+        Err(why) => {
+            let (z, (plan, mut found)) = tries.find_map(|(z, r)| r.ok().map(|x| (z, x))).ok_or(why)?;
+            found.why = format!("{}; there is no room near here for the usual size ({first}), so this is a smaller one ({z})", found.why);
+            (plan, found)
         }
     };
     let issues = super::sites::check(&plan, &EngineGround(e));
