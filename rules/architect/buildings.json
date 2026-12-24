@@ -325,12 +325,12 @@
    "category": "commercial",
    "plan": "row",
    "area_m2": [
-    25,
-    50
+    34,
+    60
    ],
    "aspect": [
-    0.4,
-    0.6
+    0.45,
+    0.65
    ],
    "floors": [
     1,

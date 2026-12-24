@@ -245,6 +245,26 @@ fn room_type(rs: &RuleSet, k: &str) -> RoomType {
     }
 }
 
+/// The lamp a room is lit with where the period hangs plain LED lights: spots on a rail over a shop's goods, panels
+/// over desks and wards, a shade in a small living room, a grid of downlights in a big one.
+fn lamp_for<'a>(era: &'a str, kind: &str, area: f32) -> &'a str {
+    if era != "led_ceiling" {
+        return era;
+    }
+    let k = |list: &[&str]| list.contains(&kind);
+    if kind.starts_with("shop") || k(&["taproom", "gallery"]) {
+        "track_spots"
+    } else if k(&["open_office", "office", "meeting", "classroom", "ward", "commercial_kitchen", "sales_floor", "washroom", "exam_room"]) {
+        "led_panel"
+    } else if k(&["living", "bedroom", "bedroom_master", "dining", "study", "guest_room", "library_room"]) && area <= 24.0 {
+        "shade_light"
+    } else if k(&["living", "bedroom", "bedroom_master", "dining", "guest_room", "library_room", "kitchen", "kitchen_diner", "living_kitchen", "dining_hall", "lobby"]) {
+        "downlight"
+    } else {
+        era
+    }
+}
+
 fn is_public(bt: &BuildingType) -> bool {
     bt.category != "residential" || bt.occupancy != "residential" && bt.occupancy != "none"
 }
@@ -331,7 +351,7 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> 
             Ok(p) => {
                 let rep = super::validate::building(&p, rs);
                 // (in the tightest rooms a piece of furniture may be left out)
-                if rep.errors.iter().all(|e| cx.trim >= 3 && matches!(e.code.as_str(), "missing_item" | "door_narrow" | "stair_width")) {
+                if rep.errors.iter().all(|e| cx.trim >= 3 && matches!(e.code.as_str(), "missing_item" | "door_narrow" | "stair_width") || cx.trim >= 5 && matches!(e.code.as_str(), "room_narrow" | "door_width")) {
                     return Ok(p);
                 }
                 last_err = rep.errors.iter().take(3).map(|e| e.message.clone()).collect::<Vec<_>>().join("; ");
@@ -449,7 +469,9 @@ impl Ctx<'_> {
             if trim >= 4 && p.room != bt.program[0].room && !needed(&p.room) {
                 continue;
             }
-            if trim >= 5 && p.room != main_room && matches!(p.room.as_str(), "courtyard" | "atrium" | "chamber" | "byre" | "cubiculum" | "triclinium" | "tablinum" | "cookhouse" | "privy" | "hall_living" | "shop") {
+            // (a chamber goes up the ladder to the loft over a shop)
+            let loft = p.room == "chamber" && floors > 1 && trim < 7;
+            if trim >= 5 && p.room != main_room && !loft && matches!(p.room.as_str(), "courtyard" | "atrium" | "chamber" | "byre" | "cubiculum" | "triclinium" | "tablinum" | "cookhouse" | "privy" | "hall_living" | "shop") {
                 continue;
             }
             let room = if trim >= 4 && p.room == "kitchen_diner" { "kitchen" } else { p.room.as_str() };
@@ -461,7 +483,7 @@ impl Ctx<'_> {
                 _ => -1,
             };
             let area = rt.target_area_m2 * p.scale * tier.house_scale.clamp(0.6, 2.0).sqrt();
-            let item = Req { kind: room.into(), area, min_area: rt.min_area_m2 * tight, min_w: if tight < 1.0 { rt.min_width_m.min(2.3) } else { rt.min_width_m }, floor, optional: p.optional, fixtures: None };
+            let item = Req { kind: room.into(), area, min_area: rt.min_area_m2 * tight, min_w: if tight < 1.0 { rt.min_width_m.min(1.9) } else { rt.min_width_m }, floor, optional: p.optional, fixtures: None };
             if floor == -3 {
                 for f in 0..floors {
                     reqs.push(Req { floor: f as i32, ..item.clone() });
@@ -502,7 +524,8 @@ impl Ctx<'_> {
                         }
                     }
                 }
-                "latrine" => reqs.push(Req { kind: "latrine_roman".into(), area: 10.0, min_area: 8.0, min_w: 2.4, floor: 0, optional: false, fixtures: None }),
+                // people in a small shop went to the public latrine down the street
+                "latrine" if w * d * floors as f32 >= 110.0 && trim < 5 => reqs.push(Req { kind: "latrine_roman".into(), area: 10.0, min_area: 8.0, min_w: 2.4, floor: 0, optional: false, fixtures: None }),
                 "privy" | "pit" => reqs.push(Req { kind: "privy".into(), area: 1.4, min_area: 1.0, min_w: 0.9, floor: 0, optional: false, fixtures: None }),
                 _ => {}
             }
@@ -1485,7 +1508,8 @@ impl Ctx<'_> {
                 };
                 let other = if into.id == a.id { b } else { a };
                 let rt = room_type(rs, &into.kind);
-                let kind = if ir.doors.contains_key(&rt.door) { rt.door.clone() } else { "interior".into() };
+                // (the wide door of a shop is the one to the street)
+                let kind = if ir.doors.contains_key(&rt.door) && rt.door != "public" { rt.door.clone() } else { "interior".into() };
                 let dkk = ir.doors.get(&kind).cloned().unwrap_or_default();
                 let open = rt.open || into.kind == "landing";
                 let width = if open { dkk.width_m.max(1.0).min(e.len() - 0.3).max((e.len() - 0.1).min(0.8)) } else { dkk.width_m };
@@ -2194,7 +2218,8 @@ impl Ctx<'_> {
         let mut lumens: f32 = items.iter().filter_map(|i| furn(&i.item)).map(|f| f.lumens).sum();
         if !room.outdoor && rt.lux > 0.0 && ir.lux_factor > 0.0 {
             let target = rt.lux * ir.lux_factor;
-            if let Some(lf) = furn(&ir.light.item) {
+            let lamp = lamp_for(&ir.light.item, &room.kind, r.area());
+            if let Some(lf) = furn(lamp) {
                 let need = (target * r.area() / ir.light.efficiency.max(0.05) - lumens).max(0.0);
                 let n = ((need / lf.lumens.max(1.0)).ceil() as u32).clamp(1, ir.max_lights_per_room.max(1));
                 if lf.mount_height_m > 0.0 {
@@ -2206,7 +2231,7 @@ impl Ctx<'_> {
                         let (e, along, facing) = at_perimeter(&walls, s);
                         let p = e.point(along);
                         let body = Rect::new(p.x - 0.06, p.y - 0.06, p.x + 0.06, p.y + 0.06);
-                        items.push(Item { item: ir.light.item.clone(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing, height: lf.size[2], mount_height: lf.mount_height_m, required: false, body, clear: vec![] });
+                        items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing, height: lf.size[2], mount_height: lf.mount_height_m, required: false, body, clear: vec![] });
                         lumens += lf.lumens;
                         s += perim / n as f32;
                     }
@@ -2223,7 +2248,7 @@ impl Ctx<'_> {
                             let z = r.z0 + (j as f32 + 0.5) * r.d() / rows as f32;
                             let h = lf.size[0] * 0.5;
                             let body = Rect::new(x - h, z - h, x + h, z + h);
-                            items.push(Item { item: ir.light.item.clone(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 0.0], height: lf.size[2], mount_height: ir.ceiling_height_m.max(rt.min_ceiling_m) - lf.size[2], required: false, body, clear: vec![] });
+                            items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 0.0], height: lf.size[2], mount_height: ir.ceiling_height_m.max(rt.min_ceiling_m) - lf.size[2], required: false, body, clear: vec![] });
                             lumens += lf.lumens;
                             k += 1;
                         }

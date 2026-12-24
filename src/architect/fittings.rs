@@ -64,7 +64,7 @@ impl F {
             "icon_niche" => self.niche(),
             "light_switch" => self.switch(),
             "hydroponic_rack" => self.hydroponics(),
-            k if ["lamp", "led", "pendant", "sconce", "torch", "strip"].iter().any(|s| k.contains(s)) => self.lamp(k),
+            k if ["lamp", "led", "pendant", "sconce", "torch", "strip", "track_spots", "downlight", "shade_light"].iter().any(|s| k.contains(s)) => self.lamp(k),
             _ => return false,
         }
         true
@@ -1362,7 +1362,7 @@ impl F {
         let (w, h) = (self.w * 0.5, self.h);
         let fr = if self.e < 5 { bright([0.8, 0.6, 0.28], 0.4) } else { self.c.metal };
         self.k.bx([-w, 0.0, -0.015], [w, h, 0.005], &fr);
-        self.k.bx([-w + 0.025, 0.025, 0.005], [w - 0.025, h - 0.025, 0.008], &bright([0.96, 0.98, 1.0], 0.08));
+        self.k.bx([-w + 0.025, 0.025, 0.005], [w - 0.025, h - 0.025, 0.008], &bright([0.66, 0.71, 0.74], 0.06));
     }
 
     fn tapestry(&mut self) {
@@ -1441,6 +1441,28 @@ impl F {
                 let r = w.min(0.22);
                 self.k.turned(Vec3::ZERO, &[(0.0, 0.0), (r * 0.8, 0.004), (r * 0.97, h * 0.3), (r, h * 0.8)], 20, [1.0; 2], &glow);
                 self.k.turned(Vec3::ZERO, &[(r, h * 0.7), (r * 1.06, h * 0.7), (r * 1.06, h)], 20, [1.0; 2], &iron);
+            }
+            // a black rail with lamp heads turned to the walls
+            "track_spots" => {
+                self.k.bx([-w, h - 0.03, -0.018], [w, h, 0.018], &iron);
+                for (i, x) in [-0.8f32, -0.28, 0.28, 0.8].into_iter().enumerate() {
+                    let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let (a, b) = (v3(x * w, h * 0.55, side * 0.01), v3(x * w, h * 0.12, side * 0.075));
+                    self.k.tube(&[v3(x * w, h - 0.03, 0.0), a], 0.008, 5, &iron);
+                    self.k.tube(&[a + (a - b) * 0.25, b], 0.034, 10, &iron);
+                    self.k.tube(&[b, b + (b - a) * 0.04], 0.029, 10, &glow);
+                }
+            }
+            "downlight" => {
+                self.k.turned(Vec3::ZERO, &[(w * 0.72, h), (w * 0.72, h * 0.2), (w, 0.0), (w, h)], 16, [1.0; 2], &plain([0.93, 0.93, 0.92], 0.5));
+                self.k.prism(Vec3::ZERO, w * 0.72, h * 0.3, h, 14, &glow, false);
+            }
+            // a fabric drum close under the ceiling
+            "shade_light" => {
+                let cloth = plain([1.0, 0.9, 0.74], 0.9);
+                self.k.prism(Vec3::ZERO, 0.05, h - 0.02, h, 12, &metal, false);
+                self.k.tube(&[v3(0.0, h * 0.6, 0.0), v3(0.0, h, 0.0)], 0.008, 6, &metal);
+                self.k.turned(Vec3::ZERO, &[(0.0, 0.012), (w * 0.96, 0.012), (w, 0.0), (w * 0.96, h * 0.75), (0.0, h * 0.75)], 24, [1.0; 2], &cloth);
             }
             "led_panel" | "ambient_strip" => {
                 self.k.bx([-w, 0.0, -d], [w, h, d], &iron);
