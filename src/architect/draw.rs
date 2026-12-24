@@ -4,7 +4,7 @@
 use super::floorplan::BuildingPlan;
 use super::geom::{self, Obb};
 use super::junctions::Edge;
-use super::settlement::SettlementPlan;
+use super::settlement::{Feature, SettlementPlan};
 use super::terrain::Ground;
 use crate::engine::StampDef;
 use crate::lights::EntityLight;
@@ -841,6 +841,34 @@ pub fn pad_edits(plan: &SettlementPlan, body: &str) -> Vec<StampDef> {
             let p = b.obb.to_world(axis * (half * (2 * i + 1) as f32 - long));
             edits.push(StampDef { x: p.x, z: p.y, radius, height: level, kind: 0.0, falloff: (1.5 + 1.6 * depth).clamp(2.0, 7.0), body: body.into(), road_end: None });
         }
+    }
+    edits
+}
+
+/// Runways and aprons: an even strip each, cut and filled, with nothing growing on it. The runway runs straight from
+/// the land at one end to the land at the other, and the apron lies in its plane.
+pub fn airfield_edits(plan: &SettlementPlan, body: &str, ground: &dyn Ground) -> Vec<StampDef> {
+    // the ends of a strip, its margin included
+    let ends = |f: &Feature, margin: f32| {
+        let (c, a) = (Vec2::new(f.pos[0], f.pos[2]), f.yaw_deg.to_radians());
+        let half = Vec2::new(a.sin(), a.cos()) * (f.size[2] * 0.5 + margin);
+        (c - half, c + half)
+    };
+    let mut edits = vec![];
+    let mut first = None;
+    for f in &plan.features {
+        let margin = match f.kind.as_str() {
+            "runway" => 12.0,
+            "apron" => 3.0,
+            _ => continue,
+        };
+        let (a, b) = ends(f, margin);
+        let own = (a, b, ground.height(a.x, a.y), ground.height(b.x, b.y));
+        let (o, e, h0, h1) = if f.kind == "runway" { first.get_or_insert(own); own } else { first.unwrap_or(own) };
+        let level = |p: Vec2| h0 + (h1 - h0) * (p - o).dot(e - o) / (e - o).length_squared().max(1.0);
+        // the banks are as long as the deepest cut or fill asks for
+        let depth = (0..=24).map(|i| a.lerp(b, i as f32 / 24.0)).map(|p| (ground.height(p.x, p.y) - level(p)).abs()).fold(0.0, f32::max);
+        edits.push(StampDef { x: a.x, z: a.y, radius: f.size[0] * 0.5 + margin, height: level(a), kind: 5.0, falloff: (10.0 + 4.0 * depth).min(60.0), body: body.into(), road_end: Some([b.x, level(b), b.y]) });
     }
     edits
 }

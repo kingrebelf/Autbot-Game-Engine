@@ -240,11 +240,14 @@ Measured on a shared 4-core machine without a GPU (release-like `fast` build):
 | nothing broken, or all debris at rest | 0.01 ms a frame |
 | a brick wall into 14 pieces, with their meshes | 0.2 ms, once |
 | opening a two-storey house (4,600 vertices, 39 parts) | about 3 ms, once |
-| opening an eight-storey block (54,000 vertices, 226 parts) | about 60 ms, once: a visible hitch |
+| cutting up an eight-storey block (54,000 vertices, 226 parts) | 17 ms, on another thread while the blast's front is on its way |
+| opening it once it is cut | 3 to 8 ms, once |
 | working out what still stands (226 parts) | 0.1 ms |
-| 40 kg inside a house in a hamlet of 21 buildings | about 11 ms a frame while the front passes, 24 ms at worst |
+| 100 kg in a town of 1,265 buildings | the whole simulation takes 5 ms in the middle frame of the next few seconds, 72 ms in the worst |
+| 1,000 kg there | 25 ms in the middle frame, 75 ms in the worst |
 
 A blast stops starting new work after 3 ms of a frame and goes on in the next one, but a building is opened in one go.
+A building that is not cut up yet when the front arrives falls a few frames late instead of holding the picture up.
 Physics of the pieces comes on top while they move. For at most a few seconds after a big collapse a quarter more
 pieces than `debris_max` may be seen while the oldest sink away; those are no longer bodies.
 

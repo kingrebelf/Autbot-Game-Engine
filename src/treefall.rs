@@ -181,6 +181,8 @@ pub fn meet(e: &mut Engine, dt: f64) {
                 }
             });
         }
+        // stones and dead wood (but its own stump, and what it grew beside)
+        things.extend(crate::vehicle::bodies::stones(e, (lo + hi) * 0.5, ((hi - lo) * 0.5).length()).filter(|t| t.solids[0].dist(rod.hinge).0 > rod.r + 0.5));
         // the trees it may fall into: looked up once
         if f.near.is_none() {
             let site = e.sites[fb];

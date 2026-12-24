@@ -445,6 +445,18 @@ pub fn find_trees_in(e: &Engine, circles: &[(DVec3, f64)]) -> Vec<Found> {
     per_tile.into_iter().flatten().collect()
 }
 
+/// Can `find_trees` answer at once? If not, the tiles that are missing are made on other threads: ask again in the
+/// next frame.
+pub fn trees_soon(e: &Engine, center: DVec3, radius: f64) -> bool {
+    let data = &e.cosmos.bodies[e.frame_body].data;
+    if !data.biome.vegetation || !center.is_finite() || !radius.is_finite() {
+        return true;
+    }
+    let stamps = e.body_stamps_of(e.frame_body);
+    // (all of them are asked for, not only the first that is missing)
+    e.forest.tiles_near(0, center, radius).into_iter().fold(true, |all, k| e.forest.tile_soon(k, data, &stamps) && all)
+}
+
 pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<Found> {
     let fb = e.frame_body;
     let data = e.cosmos.bodies[fb].data.clone();
@@ -453,22 +465,14 @@ pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<F
     }
     let stamps = e.body_stamps_of(fb);
     let up = center.normalize_or_zero();
-    let (t1, t2) = tangent_basis(up);
-    let (_, _, arc) = e.forest.layer_grid(0);
-    let step = (arc * 0.5).max(1.0);
-    let n = ((radius + arc) / step).ceil() as i64;
-    let mut keys = vec![];
-    let mut seen = std::collections::HashSet::new();
-    for i in -n..=n {
-        for j in -n..=n {
-            let off = t1 * (i as f64 * step) + t2 * (j as f64 * step);
-            if off.length() > radius + arc {
-                continue;
-            }
-            let k = e.forest.tile_at(0, center + off);
-            if seen.insert(k) {
-                keys.push(k);
-            }
+    let keys = e.forest.tiles_near(0, center, radius);
+    // (tiles that are not loaded are made on all cores, and remembered)
+    if keys.len() > 1 {
+        use rayon::prelude::*;
+        let forest = &e.forest;
+        let new: Vec<TileKey> = keys.iter().copied().filter(|k| !forest.tile_known(*k, &stamps)).collect();
+        if new.len() > 1 {
+            new.par_iter().for_each(|k| drop(forest.tile_now(*k, &data, &stamps)));
         }
     }
     let mut out = vec![];
