@@ -1714,8 +1714,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     if (AX.a.x + abs(AX.a.y) + abs(AX.a.z) > 0.0) {
         let dryk = smoothstep(0.05, 0.45, clamp(AX.a.x + AX.a.y * inst.pos.x + AX.a.z * inst.pos.z, 0.0, 1.0));
         let own = rand_u(sid * 23u + 9u);
-        // (sagebrush keeps its silver leaves through any drought)
-        if ((mat == MAT_LEAF && (inst.packed & 0x3fu) != 62u) || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
+        // (sagebrush keeps its silver leaves through any drought, and bunch grass is straw already)
+        if ((mat == MAT_LEAF && (inst.packed & 0x3fu) < 62u) || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u)) {
             let d = dryk * (0.45 + 0.55 * own);
             let lum = dot(tint, vec3f(0.3, 0.55, 0.15));
             tint = mix(tint, mix(tint, vec3f(lum), 0.35) * vec3f(2.05, 0.94, 0.42), d);
