@@ -25,6 +25,39 @@ fn text<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
     p.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty())
 }
 
+/// Ways out of a place whose own roads end at its last house: the ends of its streets that lie furthest out, one to each
+/// side; where no street has an open end, the outermost points of its streets.
+fn street_ends(plans: &[&SettlementPlan], c: Vec2) -> Vec<Exit> {
+    let streets: Vec<(Vec<Vec2>, &crate::architect::roads::Road)> = plans.iter().flat_map(|p| &p.roads).filter(|r| r.points.len() > 1 && r.width_m >= 3.0 && !r.class.contains("foot")).map(|r| (r.xz(), r)).collect();
+    let side = |q: Vec2| (((q.y - c.y).atan2(q.x - c.x) / std::f32::consts::FRAC_PI_2).round() as i32).rem_euclid(4) as usize;
+    let mut best: [Option<(f32, Exit)>; 4] = Default::default();
+    let put = |best: &mut [Option<(f32, Exit)>; 4], q: Vec2, dir: Vec2, y: f32, width_m: f32| {
+        let (k, d) = (side(q), q.distance(c));
+        if best[k].as_ref().is_none_or(|b| d > b.0) {
+            best[k] = Some((d, Exit { p: q.into(), dir: dir.normalize_or(Vec2::X).into(), y: Some(y), width_m, freight: 0.0 }));
+        }
+    };
+    for (i, (xz, r)) in streets.iter().enumerate() {
+        let n = xz.len();
+        for (e, inner) in [(0, 3.min(n - 1)), (n - 1, n.saturating_sub(4))] {
+            let q = xz[e];
+            let open = streets.iter().enumerate().all(|(j, (o, _))| j == i || geom::dist_point_poly(q, o).0 > 5.0);
+            // (a street that ends towards the middle leads nowhere)
+            if open && (q - xz[inner]).dot(q - c) > 0.0 {
+                put(&mut best, q, q - xz[inner], r.points[e][1], r.width_m);
+            }
+        }
+    }
+    if best.iter().all(|b| b.is_none()) {
+        for (xz, r) in &streets {
+            for (q, p) in xz.iter().zip(&r.points) {
+                put(&mut best, *q, *q - c, p[1], r.width_m);
+            }
+        }
+    }
+    best.into_iter().flatten().map(|b| b.1).collect()
+}
+
 /// What a settlement or site is to the roads: where it is, how big, and where roads leave it.
 fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
     let main = plans.iter().max_by_key(|p| p.population).unwrap();
@@ -51,6 +84,9 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
             }
             exits.push(Exit { p: q.into(), dir: (q - at(j)).normalize_or(Vec2::X).into(), y: Some(r.points[i][1]), width_m: r.width_m, freight: stat(p, "freight_per_day") / ends.len() as f32 });
         }
+    }
+    if exits.is_empty() {
+        exits = street_ends(plans, c);
     }
     let of = |f: &dyn Fn(&crate::architect::settlement::Site) -> String, k: &str| main.buildings.first().map(f).filter(|s| !s.is_empty()).or_else(|| main.stats.get(k).and_then(|v| v.as_str()).map(String::from)).unwrap_or_default();
     let keep_clear = plans.iter().flat_map(|p| p.stats.get("keep_clear").and_then(|v| serde_json::from_value::<Vec<[f32; 3]>>(v.clone()).ok()).unwrap_or_default()).collect();

@@ -588,6 +588,7 @@ pub fn build_world_area(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let mut out = json!({"area": {"x": c.x.round(), "z": c.y.round(), "radius_km": r / 1000.0}, "places": made, "joined": joins.len()});
     if joins.len() < 2 {
+        out["note"] = json!("There is only one place in this area, so there was nothing to join it to: a larger radius_km finds its neighbours.");
         return Ok(out);
     }
     let mut ask = json!({"places": joins, "era": prof.era, "year": prof.year, "technology": prof.technology, "region": prof.region, "seed": seed, "build": p.get("build").and_then(|v| v.as_bool()).unwrap_or(true), "name": p.get("name").and_then(|v| v.as_str()).unwrap_or("highways")});
