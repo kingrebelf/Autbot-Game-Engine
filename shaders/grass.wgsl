@@ -14,7 +14,7 @@ const CARDS: u32 = 9u;
 const CARD_TEETH: f32 = 8.0;
 // The far sward: beyond the blades, clumps on a lattice FAR times as wide, each a few upright cards cut into blades
 const FAR: i32 = 4;
-const FAR_TEETH: f32 = 9.0;
+const FAR_TEETH: f32 = 8.5; // and up to four more
 // Blades within this distance (m) have three bends, beyond it one
 const NEAR_BLADES: f32 = 15.0;
 
@@ -446,10 +446,10 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     let perp = vec2f(cos(ang), sin(ang));
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * 0.9;
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let height = 0.60 * (0.45 + 0.75 * tb.amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w * (0.70 + 0.5 * rand_u(cseed + 3u)) * up;
+    let height = 0.60 * (0.45 + 0.75 * tb.amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w * (0.45 + 0.9 * rand_u(cseed + 3u)) * up;
     let time = G.cam_pos.w;
     let gust = wind_gust(p, time);
-    let q = d + perp * s * 0.95 + vec2f(1.0, 0.35) * (0.1 + gust) * G.fog.w * 0.2 * height * t;
+    let q = d + perp * s * (0.55 + 0.65 * rand_u(cseed + 6u)) + vec2f(1.0, 0.35) * (0.1 + gust) * G.fog.w * 0.2 * height * t;
     let wp = vec3f(p.x + q.x, tuft.a.y - (n.x * q.x + n.z * q.y) / max(n.y, 0.4) - 0.04 + height * t, p.y + q.y);
     let rel = wp - G.cam_pos.xyz;
     o.clip = P.view_proj * vec4f(rel, 1.0);
@@ -457,11 +457,11 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     o.normal = normalize(n + vec3f(-perp.y, 0.0, perp.x) * 0.2);
     let gk = gust * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t));
     let hue = rand_u(h0 + 5u);
-    o.color = grass_tinted(grass_albedo(p, h0, 0.55, sea, 0.35), tb.tint) * mix(vec3f(0.95, 0.99, 1.08), vec3f(1.08, 1.01, 0.90), hue) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
+    o.color = grass_tinted(grass_albedo(p, h0, 0.55, sea, 0.35), tb.tint) * mix(vec3f(0.95, 0.99, 1.08), vec3f(1.08, 1.01, 0.90), hue) * (0.86 + 0.28 * rand_u(cseed + 7u)) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
-    o.form = FAR_TEETH;
+    o.form = FAR_TEETH + floor(rand_u(cseed + 4u) * 5.0);
     return o;
 }
 
@@ -569,7 +569,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let hg = 0.22 + 0.78 * rand_u(ts);
             let u = i.t / hg;
             let c = 0.5 + (rand_u(ts + 1u) - 0.5) * 0.4 + (rand_u(ts + 2u) - 0.5) * 1.6 * u * u;
-            if (u < 1.0 && abs(xr - cell - c) < select(0.26, 0.40, i.form == FAR_TEETH) * (1.0 - u * 0.85)) {
+            if (u < 1.0 && abs(xr - cell - c) < select(0.26, 0.40, i.form >= FAR_TEETH) * (1.0 - u * 0.85)) {
                 hit = true;
                 tt = u;
                 alb = i.color * (0.65 + 0.7 * rand_u(ts + 3u));
