@@ -1,17 +1,22 @@
 // RT_NO_REFLECTIONS: bark, rocks, animals and grass keep the sky in their reflection (lighting.wgsl RT_REFLECT)
-// Procedural grass: no buffers at all. Each instance is a tuft of blades on a
-// camera-snapped grid; position, height and density come from world functions.
+// Procedural grass. Each instance is a tuft of blades on a camera-snapped grid; position, height and density come from
+// world functions, worked out by `prep` as cells come into the grid. Each frame `gather` lists the tufts in view, each
+// on the list of its level, and the draws take their counts from there.
 
 struct PassU { view_proj: mat4x4f, params: vec4u };
 @group(1) @binding(0) var<uniform> P: PassU;
 
 const SPACING: f32 = 0.42;
 const BLADES: u32 = 7u;
-const VERTS_PER_BLADE: u32 = 15u; // 3 segments: two quads and a tip triangle (7 x 15 = the 105 vertices the renderer draws)
 // Under-layer: short cards, each cut into a row of fine blades in the fragment shader (thatch,
 // dead straw, the mat that hides the ground between the tall blades). Near the camera only.
 const CARDS: u32 = 9u;
 const CARD_TEETH: f32 = 8.0;
+// The far sward: beyond the blades, clumps on a lattice FAR times as wide, each a few upright cards cut into blades
+const FAR: i32 = 4;
+const FAR_TEETH: f32 = 9.0;
+// Blades within this distance (m) have three bends, beyond it one
+const NEAR_BLADES: f32 = 15.0;
 
 struct VOut {
     @builtin(position) clip: vec4f,
@@ -21,9 +26,10 @@ struct VOut {
     @location(3) t: f32,
     @location(4) side: f32,
     @location(5) @interpolate(flat) card: u32,   // 0 = a tall blade, otherwise the card's seed
+    @location(6) @interpolate(flat) form: f32,   // a card: how many blades are cut across it; -1 a seed head; 0 a blade
 };
 
-struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.x, the place's season (tuft_season), normal.z, unused
+struct Tuft { a: vec4f, b: vec4f }; // a: x, h, z, amount (<0 = none); b: normal.x, the place's season (tuft_season), normal.z, its clump (clump_of)
 // The ground normal of a tuft (its y comes back from x and z: the ground near the camera faces up).
 fn tuft_normal(t: Tuft) -> vec3f { return vec3f(t.b.x, sqrt(max(1.0 - t.b.x * t.b.x - t.b.z * t.b.z, 0.0)), t.b.z); }
 // The season of the tuft's own place (season_set at the prep pass, packed 9/5/5/5 bits): its grass dries, freshens
@@ -33,20 +39,57 @@ fn tuft_season(t: Tuft) -> vec4f {
     return vec4f(f32(u & 511u) / 127.75, f32((u >> 9u) & 31u) / 31.0, f32((u >> 14u) & 31u) / 31.0, 0.5 + f32((u >> 19u) & 31u) / 62.0);
 }
 @group(2) @binding(0) var<storage, read> tufts: array<Tuft>;
+@group(2) @binding(1) var<storage, read> far: array<Tuft>;   // the far sward's; [0] is FarHead
+@group(2) @binding(2) var<storage, read> list: array<u32>;   // what is in view, a run of slots for each draw
 @group(3) @binding(0) var<storage, read_write> tufts_w: array<Tuft>;
 
 // The buffer wraps round: a lattice cell keeps its slot for as long as the grid covers it, so when the camera
 // moves only the cells that enter the grid are worked out.
 fn grass_side() -> i32 { return i32(min(u32(2.0 * G.misc.y / SPACING), 600u)); }
 // The lowest cell of the grid, on the cube face.
-fn grass_low(n: i32) -> vec2i { return PL.grass_cell.xy + vec2i(i32(PL.grass.morph_start), i32(PL.grass.morph_end)) - vec2i(n / 2); }
+fn grass_at() -> vec2i { return PL.grass_cell.xy + vec2i(i32(PL.grass.morph_start), i32(PL.grass.morph_end)); }
+fn grass_low(n: i32) -> vec2i { return grass_at() - vec2i(n / 2); }
 // The cell on the cube face that slot `ii` holds.
 fn tuft_cell(ii: u32) -> vec2i {
     let n = grass_side();
-    let low = grass_low(n);
-    return low + ((vec2i(i32(ii) % n, i32(ii) / n) - low) % n + n) % n;
+    return slot_cell(ii, n, grass_low(n));
 }
-// How much of its grass a cell this far from the camera keeps, and whether its tuft is one of those kept.
+fn slot_cell(ii: u32, n: i32, low: vec2i) -> vec2i { return low + ((vec2i(i32(ii) % n, i32(ii) / n) - low) % n + n) % n; }
+// The far lattice's cells are FAR near ones a side (>> 2 rounds down for negative cells too).
+fn far_low(n: i32) -> vec2i { return (grass_at() >> vec2u(2u)) - vec2i(n / 2); }
+// The head of the far buffer (renderer.rs): which cells are due (as PL.grass_cell.z), cells a side, how far it reaches
+struct FarHead { due: i32, n: i32, reach: f32 };
+fn far_head(t: Tuft) -> FarHead { return FarHead(bitcast<i32>(t.a.x), bitcast<i32>(t.a.y), t.a.z); }
+// The far sward stands up where the blades thin out, and sinks into the ground at its end.
+fn far_rise(dist: f32, reach: f32) -> f32 {
+    return smoothstep(G.misc.y * 0.45, G.misc.y * 0.85, dist) * (1.0 - smoothstep(reach * 0.62, reach * 0.98, dist));
+}
+
+// Grass grows in clumps, blades of one plant and its runners: they share their height, their colour and the way they
+// lean, away from the clump's middle. c: a place on the lattice, in cells. Returns the middle of its clump there and
+// the clump's seed.
+struct Clump { at: vec2f, seed: u32 };
+fn clump_of(ci: vec2i, jitter: vec2f) -> Clump {
+    let q = vec2i(floor(vec2f(ci) / 3.0));
+    let c = vec2f(ci) + jitter;
+    var best = Clump(c, 0u);
+    var bd = 1e9;
+    for (var i = 0; i < 9; i++) {
+        let k = q + vec2i(i % 3 - 1, i / 3 - 1);
+        let h = hash3(vec3i(k, PL.grass_cell.w), 0xc1a9u);
+        let m = (vec2f(k) + vec2f(f32(h & 0xffffu), f32(h >> 16u)) / 65535.0) * 3.0;
+        let d = distance(m, c);
+        if (d < bd) { bd = d; best = Clump(m, hash3(vec3i(k, PL.grass_cell.w), 0x3b17u)); }
+    }
+    return best;
+}
+struct ClumpBio { out: vec2f, d: f32, tall: f32, hue: f32, seed: u32 }; // out: the way it splays, d: how far from its middle (0..1)
+fn tuft_clump(w: f32) -> ClumpBio {
+    let u = u32(max(w, 0.0));
+    let a = f32((u >> 6u) & 127u) * (6.2831853 / 128.0);
+    let s = u >> 13u;
+    return ClumpBio(vec2f(cos(a), sin(a)), f32(u & 63u) / 63.0, rand_u(s * 7u + 1u), rand_u(s * 7u + 2u), s);
+}// How much of its grass a cell this far from the camera keeps, and whether its tuft is one of those kept.
 fn tuft_keep(dist: f32) -> f32 { return 1.0 - smoothstep(G.misc.y * 0.35, G.misc.y, dist); }
 fn tuft_kept(cell: vec2i, keep: f32) -> bool {
     return f32((hash3(vec3i(cell, PL.grass_cell.w), 0x6a55u) >> 7u) & 0xffu) / 255.0 <= keep;
@@ -54,33 +97,49 @@ fn tuft_kept(cell: vec2i, keep: f32) -> bool {
 
 // Per-frame prep: one thread per grid cell, does all the expensive world queries once. PL.grass_cell.z says which
 // cells are due (renderer.rs grass_due): all of them (0), or those the camera's last step brought in and every eighth row.
+// (binding 0: the near tufts for `prep`, the far ones for `prep_far`)
 @compute @workgroup_size(64)
 fn prep(@builtin(global_invocation_id) gid: vec3u) {
-    let radius = G.misc.y;
     let n_side = grass_side();
     let ii = gid.x + gid.y * 65535u * 64u;
     if (ii >= u32(n_side * n_side)) { return; }
-    let ci = tuft_cell(ii);
-    let due = PL.grass_cell.z;
+    let low = grass_low(n_side);
+    let ci = slot_cell(ii, n_side, low);
+    if (cell_due(ii, ci, n_side, low, PL.grass_cell.z)) { tufts_w[ii] = tuft_make(ci, 1, G.misc.y + 4.0); }
+}
+@compute @workgroup_size(64)
+fn prep_far(@builtin(global_invocation_id) gid: vec3u) {
+    let hd = far_head(tufts_w[0]);
+    let ii = gid.x;
+    if (ii >= u32(hd.n * hd.n)) { return; }
+    let low = far_low(hd.n);
+    let ci = slot_cell(ii, hd.n, low);
+    if (cell_due(ii, ci, hd.n, low, hd.due)) { tufts_w[ii + 1u] = tuft_make(ci, FAR, hd.reach + 8.0); }
+}
+fn cell_due(ii: u32, ci: vec2i, n_side: i32, low: vec2i, due: i32) -> bool {
     if (due != 0) {
-        let old = grass_low(n_side) - vec2i((due & 0xffff) - 32768, ((due >> 16u) & 0xfff) - 2048);
+        let old = low - vec2i((due & 0xffff) - 32768, ((due >> 16u) & 0xfff) - 2048);
         let held = all(ci >= old) && all(ci < old + vec2i(n_side));
-        if (held && ((i32(ii) / n_side) & 7) != ((due >> 28u) & 7)) { return; }
+        if (held && ((i32(ii) / n_side) & 7) != ((due >> 28u) & 7)) { return false; }
     }
+    return true;
+}
+// The tuft of a cell, `mul` cells of the near lattice wide (1, or FAR), if it lies within `reach`.
+fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     var out: Tuft;
     out.a = vec4f(0.0, 0.0, 0.0, -1.0);
     out.b = vec4f(0.0, 1.0, 0.0, 0.0);
     // The grass lattice lives on the camera's cube face (see Planets.grass),
     // so tufts stay put on the planet as the camera moves.
-    if ((body_flags(0u) & 2u) == 0u) { tufts_w[ii] = out; return; }
+    if ((body_flags(0u) & 2u) == 0u) { return out; }
     let node = PL.grass;
     g_mtn_off = (node.info & 0x2000u) != 0u;
     // offset from the lattice origin cell (the origin is snapped so it rarely moves; the
     // camera's offset from it rides in the node's two morph fields)
-    let go = ci - PL.grass_cell.xy;
-    let h0 = hash3(vec3i(ci, PL.grass_cell.w), 0x6a55u);
+    let go = ci * mul - PL.grass_cell.xy;
+    let h0 = hash3(vec3i(ci, PL.grass_cell.w), select(0x6a55u, 0x7f31u, mul > 1));
     let jitter = vec2f(f32(h0 & 0xffffu), f32(h0 >> 16u)) / 65535.0;
-    let sp = sphere_point(node.uv0, node.info & 7u, (vec2f(go) + jitter) * node.half);
+    let sp = sphere_point(node.uv0, node.info & 7u, (vec2f(go) + jitter * f32(mul)) * node.half);
     let off = sp.off * PL.bodies[0].center.w;
     let wp = wpos_add(WPos(node.pos_i, node.pos_f), off);
     let rot = body_rot(0u);
@@ -88,7 +147,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     let dist = length(flat.xz);
     // (the vertex shader leaves out the tufts that are too far this frame; here with room to spare, for the camera
     // comes nearer before the cell is worked out again)
-    if (dist > radius + 4.0 || !tuft_kept(ci, tuft_keep(dist) + 0.3)) { tufts_w[ii] = out; return; }
+    if (dist > reach || (mul == 1 && !tuft_kept(ci, tuft_keep(dist) + 0.3)) || (mul > 1 && dist < G.misc.y * 0.45 - 8.0)) { return out; }
     // (the four heights for the slope, 0.6 m away, use this spot's shape multipliers: finding them is the dear part)
     let hq = terrain_height_hq(0u, wp, sp.dir);
     let h = hq.h;
@@ -132,7 +191,7 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
         }
     }
     // in the open every cell carries a tuft (thin places get shorter grass, not bare cells)
-    if (rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { tufts_w[ii] = out; return; }
+    if (rand_u(h0) > amount * mix(1.7, 1.0, smoothstep(0.22, 0.62, dens_forest))) { return out; }
     // stored in the camera's tangent frame (x, height, z), like G.cam_pos
     var packed = amount;
     if (bio) {
@@ -152,8 +211,16 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     }
     let qs = vec4u(clamp(g_sea * vec4f(127.75, 31.0, 31.0, 62.0) - vec4f(0.0, 0.0, 0.0, 31.0) + 0.5, vec4f(0.0), vec4f(511.0, 31.0, 31.0, 31.0)));
     let nr = rot * nb;
-    out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, 0.0);
-    tufts_w[ii] = out;
+    var clump = 0.0;
+    if (mul == 1) {
+        let c = clump_of(ci, jitter);
+        let m = sphere_point(node.uv0, node.info & 7u, (c.at - vec2f(PL.grass_cell.xy)) * node.half);
+        let v = (rot * (off - m.off * PL.bodies[0].center.w)).xz;
+        let a = u32(fract(atan2(v.y, v.x) / 6.2831853 + 1.0) * 128.0) & 127u;
+        clump = f32(u32(clamp(length(v) / 0.95, 0.0, 1.0) * 63.0) | (a << 6u) | ((c.seed & 0x3ffu) << 13u));
+    }
+    out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, clump);
+    return out;
 }
 
 // The heights of the ground round the camera, for the herds that run over it (common.wgsl HG_AT). Worked out anew
@@ -194,8 +261,60 @@ fn tuft_unpack(w: f32) -> TuftBio {
 // every blade as the player walks.
 fn tuft_seed(cell: vec2i) -> u32 { return hash3(vec3i(cell, PL.grass_cell.w), 0x51edu); }
 
+// ------------------------------------------------------------------ what is in view
+// The list, by draw: blades close by, under-layer cards, the far sward, blades further off (must match renderer.rs)
+const LIST_CARDS: u32 = 8192u;
+const LIST_FAR: u32 = LIST_CARDS + 65536u;
+const LIST_MID: u32 = LIST_FAR + 65536u;
+@group(3) @binding(0) var<storage, read> tufts_g: array<Tuft>;
+@group(3) @binding(1) var<storage, read> far_g: array<Tuft>;
+@group(3) @binding(2) var<storage, read_write> list_w: array<u32>;
+@group(3) @binding(3) var<storage, read_write> args_w: array<atomic<u32>>; // four draws: vertices, instances, first vertex, first instance
+
+fn in_view(rel: vec3f, r: f32) -> bool {
+    for (var i = 0u; i < 6u; i++) {
+        let pl = G.frustum[i];
+        if (dot(pl.xyz, rel) + pl.w < -r) { return false; }
+    }
+    return true;
+}
+
+@compute @workgroup_size(64)
+fn gather(@builtin(global_invocation_id) gid: vec3u) {
+    let ii = gid.x + gid.y * 65535u * 64u;
+    let n = grass_side();
+    if (ii >= u32(n * n)) { return; }
+    let tuft = tufts_g[ii];
+    if (tuft.a.w < 0.0) { return; }
+    let rel = tuft.a.xyz + vec3f(0.0, 0.3, 0.0) - G.cam_pos.xyz;
+    let dist = length(rel.xz);
+    if (dist > G.misc.y || !in_view(rel, 1.0)) { return; }
+    let d3 = length(rel);
+    // (the cards stand under every tuft, kept or thinned)
+    if (d3 < G.misc.y * 0.38) { list_w[LIST_CARDS + min(atomicAdd(&args_w[5], 1u), 65535u)] = ii; }
+    if (!tuft_kept(tuft_cell(ii), tuft_keep(dist) + 0.15)) { return; }
+    if (d3 < NEAR_BLADES) { list_w[min(atomicAdd(&args_w[1], 1u), LIST_CARDS - 1u)] = ii; } else { list_w[LIST_MID + atomicAdd(&args_w[13], 1u)] = ii; }
+}
+@compute @workgroup_size(64)
+fn gather_far(@builtin(global_invocation_id) gid: vec3u) {
+    let hd = far_head(far_g[0]);
+    let ii = gid.x;
+    if (ii >= u32(hd.n * hd.n)) { return; }
+    let tuft = far_g[ii + 1u];
+    if (tuft.a.w < 0.0) { return; }
+    let rel = tuft.a.xyz + vec3f(0.0, 0.3, 0.0) - G.cam_pos.xyz;
+    if (far_rise(length(rel.xz), hd.reach) <= 0.02 || !in_view(rel, 1.8)) { return; }
+    list_w[LIST_FAR + min(atomicAdd(&args_w[9], 1u), 65535u)] = ii;
+}
+
+// ------------------------------------------------------------------ blades
 @vertex
-fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut {
+fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut { return blade_vertex(vid, list[li], 21u); }
+@vertex
+fn vs_mid(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut { return blade_vertex(vid, list[LIST_MID + li], 9u); }
+
+// nv: vertices a blade has: quads of six and a tip of three
+fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     var o: VOut;
     o.clip = vec4f(0.0, 0.0, -2.0, 1.0); // culled by default
     let tuft = tufts[ii];
@@ -206,79 +325,152 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ii: u32) -> VOut
     let h = tuft.a.y;
     let n = tuft_normal(tuft);
     let sea = tuft_season(tuft);
-    let relc = vec3f(p.x, h + 0.3, p.y) - G.cam_pos.xyz;
-    for (var i = 0u; i < 6u; i++) {
-        let pl = G.frustum[i];
-        if (dot(pl.xyz, relc) + pl.w < -1.0) { return o; }
-    }
-    let cell = tuft_cell(ii);
-    let dist = length(relc.xz);
-    let keep = tuft_keep(dist);
-    if (dist > G.misc.y || !tuft_kept(cell, keep + 0.15)) { return o; }
-    let h0 = tuft_seed(cell);
+    let cb = tuft_clump(tuft.b.w);
+    let keep = tuft_keep(length(p - G.cam_pos.xz));
+    let h0 = tuft_seed(tuft_cell(ii));
     o.card = 0u;
-    let blade = vid / VERTS_PER_BLADE;
-    let k = vid % VERTS_PER_BLADE;
+    o.form = 0.0;
+    let blade = vid / nv;
+    let k = vid % nv;
     // fewer, wider blades with distance
     let active_blades = u32(mix(2.0, f32(BLADES) + 0.5, smoothstep(0.25, 0.8, keep)));
     if (blade >= active_blades) { return o; }
+    // dry country grows bunchgrass: full in the middle of the plant, bare between plants
+    let bunch = smoothstep(1.0, 1.3, tb.tint.r / max(tb.tint.g, 0.01));
     let bseed = h0 + blade * 7919u;
+    if (rand_u(bseed + 20u) < bunch * smoothstep(0.35, 0.9, cb.d)) { return o; }
+    // a plant's flowering stems stand over its leaves from early summer until winter breaks them
+    let culm = blade == 0u && rand_u(bseed + 14u) < (0.10 + 0.45 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
+    // blades of one tuft share a root and splay outwards, and lean with their clump
     let ang = rand_u(bseed) * 6.283;
-    let dir = vec2f(cos(ang), sin(ang));
+    let lay = 0.35 + 0.9 * cb.d;
+    let dir = normalize(vec2f(cos(ang), sin(ang)) + cb.out * lay + vec2f(1e-3, 0.0));
     let perp = vec2f(-dir.y, dir.x);
-    // blades of one tuft share a root and splay outwards: reads as a clump
-    let root = p + dir * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
+    let root = p + vec2f(cos(ang), sin(ang)) * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let height = (0.16 + 0.50 * rand_u(bseed + 2u)) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w; // (tint_a.w: the body's flora grass_height dial, 1 by default)
-    let lean = 0.15 + 0.75 * rand_u(bseed + 3u);
-    let width = (0.005 + 0.008 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.5);
-    // strip layout: three quads then the tip
-    var seg_t = array<f32, 4>(0.0, 0.42, 0.80, 1.0);
+    let r2 = rand_u(bseed + 2u);
+    var height = (0.16 + 0.50 * r2) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w // (tint_a.w: the body's flora grass_height dial, 1 by default)
+        * (0.62 + 0.72 * cb.tall) * (1.18 - 0.42 * cb.d);
+    let r3 = rand_u(bseed + 3u);
+    // most blades arch, the long ones nod
+    var lean = 0.18 + 0.60 * r3 + 0.55 * r2 * r3;
+    var width = (0.0045 + 0.0060 * rand_u(bseed + 4u)) * (0.75 + 0.5 * cb.hue) * (1.0 + (1.0 - keep) * 2.5);
+    if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
+    // strip layout: quads from the root up, then the tip
     var t = 1.0;
     var s = 0.0;
-    if (k < 12u) {
+    var seg_t = array<f32, 5>(0.0, 0.30, 0.58, 0.82, 1.0);
+    if (nv == 9u) { seg_t = array<f32, 5>(0.0, 0.55, 1.0, 1.0, 1.0); }
+    let quads = (nv - 3u) / 6u;
+    if (k < quads * 6u) {
         let q = k / 6u;
         let c = k % 6u;
         let upper = c == 2u || c == 3u || c == 5u;
         t = seg_t[q + select(0u, 1u, upper)];
         s = select(-1.0, 1.0, c == 1u || c == 4u || c == 5u);
-    } else if (k < 14u) {
-        t = seg_t[2];
-        s = select(-1.0, 1.0, k == 13u);
+    } else if (k < nv - 1u) {
+        t = seg_t[quads];
+        s = select(-1.0, 1.0, k == nv - 2u);
     }
-    let w = width * (1.0 - t * 0.8);
+    // the outline: widest a little above the root, drawn out to a point
+    var w = width * (1.0 - t * t * 0.85) * (0.80 + 0.45 * t);
+    var th = t;
+    if (culm) {
+        w = width;
+        if (nv == 21u) {
+            if (k < 12u) {
+                t = t * (0.76 / 0.58);
+            } else if (k < 18u) {
+                // the seed head: a card the fragment shader cuts into a panicle or a spike
+                th = select(0.0, 1.0, t > 0.7);
+                t = mix(0.70, 1.0, th);
+                w = height * (0.030 + 0.050 * cb.hue);
+                o.form = -1.0;
+                o.card = h0;
+            } else { return o; }
+        } else if (k < 6u) {
+            t = t * (0.72 / 0.55);
+        } else {
+            w = select(0.0, height * (0.022 + 0.030 * cb.hue), k < 8u);
+            t = select(1.0, 0.68, k < 8u);
+        }
+    }
     // bend: own curvature plus gusty wind
     let time = G.cam_pos.w;
     let gust = wind_gust(p, time);
     let wind = ((sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + sin(time * 3.1 + p.x * 0.9 + f32(blade)) * 0.2) * (0.35 + 0.65 * gust) + 0.1 + 1.0 * gust) * G.fog.w;
     let bend = dir * lean * t * t + vec2f(1.0, 0.35) * wind * 0.22 * t * t;
     let off = perp * s * w + bend * height;
-    let rise = height * (t - 0.32 * lean * t * t);
-    let wp = vec3f(root.x + off.x, h + rise, root.y + off.y);
+    let rise = height * (t - 0.38 * lean * t * t * t);
+    // (the root goes with the slope of the ground under the tuft)
+    let gd = root - p;
+    let wp = vec3f(root.x + off.x, h - (n.x * gd.x + n.z * gd.y) / max(n.y, 0.4) + rise, root.y + off.y);
     let rel = wp - G.cam_pos.xyz;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
-    o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.45);
+    o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.55);
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
-    o.color = grass_tinted(grass_albedo(p, bseed, t, sea), tb.tint) * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
-    o.t = t;
+    var c = grass_tinted(grass_albedo(p, bseed, t, sea), tb.tint) * clump_tone(cb);
+    // the seeds ripen from a purplish green to straw
+    if (culm) { c = mix(c, mix(vec3f(0.115, 0.085, 0.070), vec3f(0.270, 0.215, 0.130), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
+    o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
+    o.t = select(t, th, o.form < 0.0);
     o.side = s;
     return o;
 }
 
-// The under-layer is drawn for the square of cells around the camera only (see the renderer).
+// One plant is a shade yellower or bluer, paler or deeper than the next.
+fn clump_tone(cb: ClumpBio) -> vec3f { return mix(vec3f(0.90, 0.98, 1.16), vec3f(1.16, 1.02, 0.80), cb.hue) * (0.84 + 0.32 * rand_u(cb.seed * 7u + 5u)); }
+
+// ------------------------------------------------------------------ the far sward
 @vertex
-fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) -> VOut {
+fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut {
+    var o: VOut;
+    o.clip = vec4f(0.0, 0.0, -2.0, 1.0);
+    let hd = far_head(far[0]);
+    let ii = list[LIST_FAR + li];
+    let tuft = far[ii + 1u];
+    let tb = tuft_unpack(tuft.a.w);
+    if (tb.amount < 0.0) { return o; }
+    let p = tuft.a.xz;
+    let n = tuft_normal(tuft);
+    let sea = tuft_season(tuft);
+    let up = far_rise(length(p - G.cam_pos.xz), hd.reach);
+    let h0 = hash3(vec3i(slot_cell(ii, hd.n, far_low(hd.n)), PL.grass_cell.w), 0x2d13u);
+    let cseed = h0 + (vid / 6u) * 104729u;
+    let c = vid % 6u;
+    let s = select(-1.0, 1.0, c == 1u || c == 4u || c == 5u);
+    let t = select(0.0, 1.0, c == 2u || c == 3u || c == 5u);
+    // three cards round the clump, each facing its own way
+    let ang = (f32(vid / 6u) + rand_u(h0)) * 1.0472;
+    let perp = vec2f(cos(ang), sin(ang));
+    let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * 0.9;
+    let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
+    let height = 0.60 * (0.45 + 0.75 * tb.amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w * (0.70 + 0.5 * rand_u(cseed + 3u)) * up;
+    let time = G.cam_pos.w;
+    let gust = wind_gust(p, time);
+    let q = d + perp * s * 0.95 + vec2f(1.0, 0.35) * (0.1 + gust) * G.fog.w * 0.2 * height * t;
+    let wp = vec3f(p.x + q.x, tuft.a.y - (n.x * q.x + n.z * q.y) / max(n.y, 0.4) - 0.04 + height * t, p.y + q.y);
+    let rel = wp - G.cam_pos.xyz;
+    o.clip = P.view_proj * vec4f(rel, 1.0);
+    o.rel = rel;
+    o.normal = normalize(n + vec3f(-perp.y, 0.0, perp.x) * 0.2);
+    let gk = gust * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t));
+    let hue = rand_u(h0 + 5u);
+    o.color = grass_tinted(grass_albedo(p, h0, 0.55, sea), tb.tint) * mix(vec3f(0.95, 0.99, 1.08), vec3f(1.08, 1.01, 0.90), hue) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
+    o.t = t;
+    o.side = s;
+    o.card = cseed | 1u;
+    o.form = FAR_TEETH;
+    return o;
+}
+
+@vertex
+fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut {
     var o: VOut;
     o.clip = vec4f(0.0, 0.0, -2.0, 1.0); // culled by default
     o.card = 1u;
-    let n_side = min(u32(2.0 * G.misc.y / SPACING), 600u);
-    let n_near = min((n_side * 38u / 200u) * 2u + 2u, n_side);
-    let m = (n_side - n_near) / 2u;
-    let low = grass_low(i32(n_side));
-    let cell = low + vec2i(i32(ci % n_near + m), i32(ci / n_near + m));
-    let slot = (cell % i32(n_side) + i32(n_side)) % i32(n_side);
-    let ii = u32(slot.x + slot.y * i32(n_side));
+    let ii = list[LIST_CARDS + li];
     let tuft = tufts[ii];
     let tb = tuft_unpack(tuft.a.w);
     let amount = tb.amount;
@@ -288,11 +480,8 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     let n = tuft_normal(tuft);
     let sea = tuft_season(tuft);
     let relc = vec3f(p.x, h + 0.1, p.y) - G.cam_pos.xyz;
-    for (var i = 0u; i < 6u; i++) {
-        let pl = G.frustum[i];
-        if (dot(pl.xyz, relc) + pl.w < -0.5) { return o; }
-    }
-    let h0 = tuft_seed(cell);
+    let h0 = tuft_seed(tuft_cell(ii));
+    let cb = tuft_clump(tuft.b.w);
     let fade = 1.0 - smoothstep(G.misc.y * 0.24, G.misc.y * 0.38, length(relc));
     if (fade <= 0.0) { return o; }
     let cv = vid;
@@ -319,10 +508,11 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
     // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
     // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
     let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
-    o.color = grass_tinted(grass_albedo(p, cseed, 0.45, sea), tb.tint) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
+    o.color = grass_tinted(grass_albedo(p, cseed, 0.45, sea), tb.tint) * clump_tone(cb) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
+    o.form = CARD_TEETH;
     return o;
 }
 
@@ -332,17 +522,17 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) ci: u32) ->
 // green blades seen through yellow glass.
 fn grass_tinted(c: vec3f, tint: vec3f) -> vec3f {
     let dry = smoothstep(1.02, 1.30, tint.r / max(tint.g, 0.01));
-    return mix(c * tint, vec3f(0.21, 0.18, 0.09) * (0.7 + 2.5 * c.g) * mix(vec3f(1.0), tint, 0.3), dry * 0.8);
+    return mix(c * tint, vec3f(0.235, 0.190, 0.112) * (0.7 + 2.5 * c.g) * mix(vec3f(1.0), tint, 0.3), dry * 0.8);
 }
 
 fn grass_albedo(p: vec2f, bseed: u32, t: f32, sea: vec4f) -> vec3f {
     let var1 = vnoise_d(p * 0.02, 21u).x * 0.5 + 0.5;
     let var2 = vnoise_d(p * 0.11, 22u).x * 0.5 + 0.5;
-    var base = mix(vec3f(0.036, 0.082, 0.024), vec3f(0.075, 0.120, 0.036), var1);
+    var base = mix(vec3f(0.042, 0.080, 0.026), vec3f(0.084, 0.118, 0.041), var1);
     base = mix(base, vec3f(0.058, 0.108, 0.030), rand_u(bseed + 9u) * 0.6);
     // no two blades alike: yellower or bluer, brighter or duller
     base = mix(base, mix(vec3f(0.090, 0.115, 0.028), vec3f(0.034, 0.082, 0.040), rand_u(bseed + 12u)), 0.35) * (0.78 + 0.44 * rand_u(bseed + 11u));
-    let dry = smoothstep(0.80, 0.95, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
+    let dry = smoothstep(0.76, 0.93, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
     base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
     // seasons: fresh in spring, drying through autumn, mostly straw in winter (nothing in summer)
     if (sea.y + sea.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0), sea); }
@@ -355,9 +545,20 @@ fn fs(i: VOut) -> @location(0) vec4f {
     var s = surface_default();
     var alb = i.color * (1.0 - 0.12 * i.side * i.side);       // faint midrib/edge shading
     var tt = i.t;
-    if (i.card != 0u) {
+    if (i.form < 0.0) {
+        // a seed head: spikelets either side of the stem, in a narrow spike or a loose panicle
+        let k = i.t * 7.0 + f32(i.card & 7u) * 0.13;
+        let x = abs(i.side);
+        let row = fract(k + select(0.0, 0.5, i.side > 0.0));
+        let shape = smoothstep(0.0, 0.22, i.t) * (1.0 - i.t * i.t);
+        // (each spikelet slants upwards from the stem)
+        let u = row - x * 0.55;
+        if (x > 0.10 && (x > shape || abs(fract(u + 1.0) - 0.45) > 0.34 * (1.0 - x * 0.45))) { discard; }
+        alb *= 0.78 + 0.45 * fract(u + 1.0);
+        tt = 1.0;
+    } else if (i.card != 0u) {
         // two overlapping rows of fine blades cut out of the card; each has its own height, lean and tone
-        let x = (i.side * 0.5 + 0.5) * CARD_TEETH;
+        let x = (i.side * 0.5 + 0.5) * i.form;
         var hit = false;
         for (var r = 0u; r < 2u; r++) {
             let xr = x + f32(r) * 0.5;
@@ -366,7 +567,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let hg = 0.22 + 0.78 * rand_u(ts);
             let u = i.t / hg;
             let c = 0.5 + (rand_u(ts + 1u) - 0.5) * 0.4 + (rand_u(ts + 2u) - 0.5) * 1.6 * u * u;
-            if (u < 1.0 && abs(xr - cell - c) < 0.26 * (1.0 - u * 0.85)) {
+            if (u < 1.0 && abs(xr - cell - c) < select(0.26, 0.40, i.form == FAR_TEETH) * (1.0 - u * 0.85)) {
                 hit = true;
                 tt = u;
                 alb = i.color * (0.65 + 0.7 * rand_u(ts + 3u));
@@ -384,8 +585,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.rough = 0.74;
     s.f0 = 0.025;
     s.wrap = 0.5;
-    s.ao = 0.55 + 0.45 * smoothstep(0.0, 0.7, tt);            // roots sit in the thatch
-    s.trans = alb * vec3f(0.9, 1.1, 0.4) * 0.7 * tt * select(1.0, 0.5, i.card != 0u);
+    s.ao = 0.42 + 0.58 * smoothstep(0.0, 0.8, tt);            // roots sit in the thatch
+    s.trans = alb * vec3f(0.95, 1.05, 0.45) * 0.62 * tt * select(1.0, 0.5, i.card != 0u);
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
