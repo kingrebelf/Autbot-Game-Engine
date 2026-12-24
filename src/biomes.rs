@@ -1109,16 +1109,17 @@ impl Climate {
         let nm = fbm3(p, self.moist_kn.0, self.moist_kn.1, 4, seed ^ 0xc2);
         let mut far = 0.0;
         let (temp, moist) = if self.showcase > 0.0 {
-            let mut tm = showcase_tm(nt, nm, d1, d2, d3, alt, self.lapse);
+            // (a simulated planet keeps Earth's lapse for its alpine rule; its showcase cools as fast as any)
+            let mut tm = showcase_tm(nt, nm, d1, d2, d3, alt, if body.geo.is_some() { SHOWCASE_LAPSE } else { self.lapse });
             if let Some(h) = self.home {
                 let w = showcase_far((up - h).length() * body.radius as f32, nt, d1);
-                if w > 0.0 {
+                far = w;
+                if w > 0.0 && body.geo.is_none() {
                     let ntf = fbm3(p, self.far_temp_kn.0, self.far_temp_kn.1, 3, seed ^ 0xc1);
                     let nmf = fbm3(p, self.far_moist_kn.0, self.far_moist_kn.1, 4, seed ^ 0xc2);
                     let f = far_remap(far_tm(lat.min(1.0).asin() * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, self.t0, self.grad, self.wet0), &self.far_remap);
                     // (the temperature turns first: no ice and snow from a cold showcase region left in a hot land)
                     tm = (tm.0 + (f.0 - tm.0) * w.sqrt(), tm.1 + (f.1 - tm.1) * w);
-                    far = w;
                 }
             }
             tm
@@ -1139,10 +1140,18 @@ impl Climate {
         // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
         // (and a simulated planet's from its own winds and rain, see geology.rs; lava fields and salt pans are as rare as on Earth)
         let (temp, moist) = if let Some(m) = &body.geo {
-            far = 1.0;
             let g = m.at(p, up, true);
             let (t, m) = crate::earth::earth_tm(g.e, alt, d1, d2, d3);
-            (t + self.t0, crate::geomap::damp(&g, m + self.wet0))
+            let f = (t + self.t0, crate::geomap::damp(&g, m + self.wet0));
+            if self.showcase > 0.0 {
+                // (the showcase round the spawn, greener by its rivers too; the planet's own climate beyond)
+                let f = if far > 0.0 { far_remap(f, &self.far_remap) } else { f };
+                let moist = crate::geomap::damp(&g, moist);
+                (temp + (f.0 - temp) * far.sqrt(), moist + (f.1 - moist) * far)
+            } else {
+                far = 1.0;
+                f
+            }
         } else if body.earth { far = 0.0; crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
         ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far + body.volcano_lava(p), local: d2 - FAR_LOCAL * far, delta: Default::default() }
     }
@@ -2450,6 +2459,104 @@ mod showcase_probe {
         for b in best.iter().take(10) {
             println!("{:2} biomes within 8 km, farthest {:6} m: lat {:.4} lon {:.4}  spawn {} at {:.0} m", b.0, -b.1, b.2, b.3, b.4, b.5);
         }
+    }
+
+    /// Start places on simulated land, where the most biomes, a coast, a river and mountains are close:
+    /// `SEED=244 KM=2.5 cargo test --release start_places -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn start_places() {
+        use rayon::prelude::*;
+        let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        let (t, bi) = procgen::preset("simulated", 320_000.0).unwrap();
+        let rules = ClimateRules { showcase_km: env("KM", 2.5) as f32, ..Default::default() };
+        let body = BodyData::compile("t", 320_000.0, env("SEED", 244.0) as u32, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap();
+        let mut rng = procgen::Rng::new(7);
+        let (reach, step) = (8_000.0, 250.0);
+        let sites: Vec<(f64, f64)> = (0..env("TRIES", 3000.0) as usize).map(|_| (env("LAT", 0.0) + (rng.next() * 2.0 - 1.0) * env("SPAN", 38.0), env("LON", 0.0) + (rng.next() * 2.0 - 1.0) * env("SPAN", 180.0))).collect();
+        let mut best: Vec<_> = sites
+            .into_par_iter()
+            .filter_map(|(lat, lon)| {
+                let site = crate::universe::Site::new(0, body.radius, lat, lon);
+                let h = |x: f64, z: f64| body.height_dir(site.dir(x, z), crate::procgen::Stamps::none()) - body.sea_level;
+                // a coarse look first: land here, some sea and some high ground about
+                let ring: Vec<f32> = (0..90).map(|i| (i as f64 * 2.399, 9_000.0 * ((i as f64 + 0.5) / 90.0).sqrt())).map(|(a, r)| h(r * a.cos(), r * a.sin())).collect();
+                let sea = ring.iter().filter(|h| **h < 0.0).count() as f32 / 90.0;
+                let top = ring.iter().cloned().fold(0.0, f32::max);
+                if !(0.06..0.45).contains(&sea) || top < 350.0 {
+                    return None;
+                }
+                let n = (reach / step) as i64;
+                let mut near: BTreeMap<&str, f64> = BTreeMap::new();
+                let (mut flat, mut land) = (0.0, 0.0f32);
+                let mut home: Option<(f64, f64, f64)> = None;
+                for iz in -n..=n {
+                    for ix in -n..=n {
+                        let (x, z) = (ix as f64 * step, iz as f64 * step);
+                        let d = x.hypot(z);
+                        let a = h(x, z);
+                        if d > reach || a < 0.0 {
+                            continue;
+                        }
+                        let slope = (h(x + 40.0, z) - a).hypot(h(x, z + 40.0) - a) / 40.0;
+                        let dir = site.dir(x, z);
+                        let name = body.biome_name(WPos::from_d(dir * body.radius), dir.as_vec3(), a + body.sea_level, slope);
+                        land += 1.0;
+                        flat += (slope < 0.08) as u32 as f32;
+                        let e = near.entry(name).or_insert(f64::MAX);
+                        *e = e.min(d);
+                        if d < 2_500.0 && slope < 0.05 && (12.0..160.0).contains(&a) && name == "temperate_broadleaf_forest" && home.is_none_or(|h| d < h.2) {
+                            home = Some((x, z, d));
+                        }
+                    }
+                }
+                let g = body.geo.as_ref().unwrap();
+                let river = (0..1200).map(|i| (i as f64 * 2.399, 5_000.0 * ((i as f64 + 0.5) / 1200.0).sqrt())).map(|(a, r)| (r, g.at(WPos::from_d(site.dir(r * a.cos(), r * a.sin()) * body.radius), site.dir(r * a.cos(), r * a.sin()).as_vec3(), true))).filter(|(_, g)| g.d < g.hw * 3.0).map(|(r, _)| r).fold(1e9, f64::min);
+                let (hx, hz, _) = home?;
+                let (hlat, hlon) = crate::universe::latlon_from_dir(site.dir(hx, hz) * body.radius);
+                let missing: Vec<&str> = BIOMES.iter().map(|b| b.name).filter(|n| !near.contains_key(n)).collect();
+                Some((near.len(), flat / land, hlat, hlon, sea, top, river, missing))
+            })
+            .collect();
+        best.sort_by(|a, b| (b.0 as f32 + b.1 * 4.0 - (b.6 > 4000.0) as u32 as f32 * 1.5).total_cmp(&(a.0 as f32 + a.1 * 4.0 - (a.6 > 4000.0) as u32 as f32 * 1.5)));
+        println!("{} places", best.len());
+        for b in best.iter().take(14) {
+            println!("{:2} biomes within 8 km, level {:.2}, lat {:.4} lon {:.4}, sea {:.2}, top {:4.0} m, river {:5.0} m, without {:?}", b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7);
+        }
+    }
+
+    /// The land round a start place as numbers, for choosing where the towns go: `OUT` gets a square of
+    /// 2 x `HALF` m in steps of `STEP` m, row by row from the north-west, five 32-bit floats a point: height above
+    /// the sea, slope (rise over run), biome (index in `BIOMES`), metres to the nearest river, share of a lake.
+    #[test]
+    #[ignore]
+    fn start_land() {
+        use rayon::prelude::*;
+        let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(d);
+        let (t, bi) = procgen::preset("simulated", 320_000.0).unwrap();
+        let rules = ClimateRules { showcase_km: env("KM", 2.5) as f32, ..Default::default() };
+        let (lat, lon) = (env("LAT", SHOWCASE_SPAWN[0]), env("LON", SHOWCASE_SPAWN[1]));
+        let body = BodyData::compile("t", 320_000.0, env("SEED", 244.0) as u32, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap().with_climate_home(lat, lon);
+        let site = crate::universe::Site::new(0, body.radius, lat, lon);
+        let (half, step) = (env("HALF", 9_000.0), env("STEP", 50.0));
+        let n = (2.0 * half / step) as usize + 1;
+        let h = |x: f64, z: f64| body.height_dir(site.dir(x, z), crate::procgen::Stamps::none()) - body.sea_level;
+        let out: Vec<u8> = (0..n * n)
+            .into_par_iter()
+            .flat_map_iter(|i| {
+                let (x, z) = ((i % n) as f64 * step - half, (i / n) as f64 * step - half);
+                let a = h(x, z);
+                let slope = (h(x + 20.0, z) - a).hypot(h(x, z + 20.0) - a) / 20.0;
+                let dir = site.dir(x, z);
+                let p = WPos::from_d(dir * body.radius);
+                let name = body.biome_name(p, dir.as_vec3(), a + body.sea_level, slope);
+                let g = body.geo.as_ref().unwrap().at(p, dir.as_vec3(), true);
+                [a, slope, BIOMES.iter().position(|b| b.name == name).map_or(-1.0, |i| i as f32), g.d - g.hw, g.lake].into_iter().flat_map(|v| v.to_le_bytes())
+            })
+            .collect();
+        std::fs::write(std::env::var("OUT").unwrap_or("/tmp/start_land.bin".into()), out).unwrap();
+        println!("{n} x {n}; {}", BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(" "));
+        println!("cells moved beyond the showcase: {:?}", body.climate.as_ref().unwrap().far_remap);
     }
 
     /// (a map of the showcase world's biomes round the spawn, 2 x `MAP_KM` across: `cargo test --release biome_map -- --ignored`)

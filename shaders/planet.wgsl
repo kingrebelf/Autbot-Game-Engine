@@ -2331,16 +2331,17 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let sc = PL.bodies[b].tint_b;
     let mode = u32(sc.w);
     if (sc.w > 0.0 && (mode & 3u) != 3u) {
-        tm = showcase_tm(nt, nm, d1, d2, d3, alt, cl4.y);
+        // (a simulated planet keeps Earth's lapse for its alpine rule; its showcase cools as fast as any)
+        tm = showcase_tm(nt, nm, d1, d2, d3, alt, select(cl4.y, 1.0 / 1600.0, geo_on(b)));
         if ((mode & 3u) == 2u) {
             let w = showcase_far(length(up - sc.xyz) * PL.bodies[b].center.w, nt, d1);
-            if (w > 0.0) {
+            far = w;
+            if (w > 0.0 && !geo_on(b)) {
                 let f = mode >> 2u;
                 let ntf = fbm3(p, i32(f & 3u) * 2 + 1, (f >> 2u) & 31u, 3u, seed ^ 0xc1u);
                 let nmf = fbm3(p, i32((f >> 7u) & 3u) * 2 + 1, (f >> 9u) & 31u, 4u, seed ^ 0xc2u);
                 let fr = far_remap(b, far_tm(asin(min(lat, 1.0)) * 0.63661977, alt, ntf, nmf, d1, d2, d3, lee, lift, PL.bodies[b].az2.z, climate_gradient(b), PL.bodies[b].az2.w));
                 tm = mix(tm, fr, vec2f(sqrt(w), w));
-                far = w;
             }
         }
     } else {
@@ -2358,9 +2359,17 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     // (a simulated planet's climate comes from its own winds and rain, see geology.rs)
     if (geo_on(b)) {
         let g = geo_at(b, p, up, !g_river_off);
-        tm = earth_tm(g.e, alt, d1, d2, d3) + PL.bodies[b].az2.zw;
-        tm.y = geo_damp(g.open, tm.y);
-        far = 1.0;
+        var f = earth_tm(g.e, alt, d1, d2, d3) + PL.bodies[b].az2.zw;
+        f.y = geo_damp(g.open, f.y);
+        if (sc.w > 0.0 && (mode & 3u) != 3u) {
+            // (the showcase round the spawn, greener by its rivers too; the planet's own climate beyond)
+            if (far > 0.0) { f = far_remap(b, f); }
+            tm.y = geo_damp(g.open, tm.y);
+            tm = mix(tm, f, vec2f(sqrt(far), far));
+        } else {
+            far = 1.0;
+            tm = f;
+        }
     }
     // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
     if (earth_on(b)) { tm = earth_tm(earth_sample(up), alt, d1, d2, d3); far = 0.0; }
