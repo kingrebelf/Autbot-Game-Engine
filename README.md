@@ -216,7 +216,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | knock characters down as rag dolls, make them stagger when pushed and get up again | [docs/RAGDOLL.md](docs/RAGDOLL.md) |
 | let characters open doors, sit, get into cars, pick things up, vault fences and face whoever talks | [docs/INTERACTIONS.md](docs/INTERACTIONS.md) |
 | play in third person, tune the character controller and camera, give a game its player model | [docs/CHARACTER.md](docs/CHARACTER.md) |
-| make rigged, animated people from a profile (body, face, blend shapes, skin, hair, clothes) with no art files | [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md) |
+| make rigged, animated people from a profile (body, face, blend shapes, skin, hair, clothes) from measured shapes and photographed skins, all built in | [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md) |
 | make skirts, coats and long hair swing and blow in the wind, give hair cards to characters | [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md) |
 | add smoke, fire, sparks, dust and other particle effects | [docs/PARTICLES.md](docs/PARTICLES.md) |
 | light the night with lamps, torches, street lights and fires | [docs/LIGHTS.md](docs/LIGHTS.md) |
@@ -284,16 +284,15 @@ Two things set it apart:
 
 ![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 | Third person | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
-| Character Studio | People made in code from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age, height, weight, muscle, posture, 8 body and 14 face sliders, melanin and haemoglobin skin with freckles and weathering, baked per-person skin textures (albedo, normal map with pores and age wrinkles, occlusion and roughness; 512 to 4096 px, most texels on the face), textured eyes with an iris behind a cornea, lash cards, teeth and tongue, expression lines in the blend shapes, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 10 hair styles as hair cards, beards and stubble, and 12 layered garments, on a UE-style skeleton with twist bones and idle, walk and run clips. Same seed, same person; cached as `.glb`; residents can wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
-| Cloth and hair | Skirts, coats, hems and long hair are simulated (XPBD on a coarse proxy, pinned to the skin, capsule collisions from the skeleton, wind, inertia, teleport resets) and added in the GPU skinning pass; level of detail by distance and a particle budget. Hair is alpha-tested cards with generated strand textures (melanin per strand, grey with age), clumping and frizz. `cloth_state`, `set_cloth`. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md). |
+| Character Studio | People from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age (2 to 100), ancestry, height, weight, muscle, posture, 8 body and 14 face sliders, with seeded facial differences so no two seeds look alike. Bodies and faces come from measured shapes, skin from eighteen photographed skins tinted by a melanin and haemoglobin model, all CC0 and built in. Eyes behind corneas, lashes, brows, teeth and tongue, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 10 hair styles, beards and stubble, and 19 fitted, layered garments, on a UE-style skeleton with twist bones. A dressed person takes about a tenth of a second to make, 1.4 MB for a crowd and 3 MB up close. Same seed, same person; residents wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
+| Cloth and hair | Skirts, coats, hems and long hair are simulated (XPBD on a coarse proxy, pinned to the skin, capsule collisions from the skeleton, wind, inertia, teleport resets) and added in the GPU skinning pass; level of detail by distance and a particle budget. Hair is cut-out strand sheets that lie on collars and stay under hats. `cloth_state`, `set_cloth`. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md). |
 
 
-![Character Studio: eight generated people, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
+![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
 | | |
 | --- | --- |
 | ![Face blend shapes: neutral, smile, talking](docs/images/charstudio_face.jpg) | ![Generated people walking, one with a clip retargeted from another model](docs/images/charstudio_walk.jpg) |
-| ![Ruth close up, before and after baked skin and eye textures, in pairs: lamp front, lamp three-quarter, canopy](docs/images/charstudio_face_textures.jpg) | ![Ruth close up before (left) and after (right): the red-orange glow on her neck and chin gone, finer bob; below, black hair in daylight no longer grey](docs/images/charstudio_polish.jpg) |
 | ![A coat and a skirt swinging mid-walk](docs/images/cloth_walk.jpg) | ![Hair cards: short, fade, bob, long, curly, afro, ponytail, bun](docs/images/hair_styles.jpg) |
 
 Honest status: version 0.1.0. It is an engine with one star system and a first- and third-person controller, not a game.

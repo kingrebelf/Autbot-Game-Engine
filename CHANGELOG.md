@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People who look like people
+- Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
+  skins (MakeHuman's CC0 data, 27.6 MB, built into the program), in place of blended ellipsoids and painted textures.
+  Profiles, presets, bone names, blend shapes, hair and garment names stay as they were; every person looks different
+  from before.
+- New: `ancestry` in the profile; garments suit, vest, leggings, overalls, cap, hardhat and police_cap; facial
+  differences drawn from the seed.
+- Garments are fitted to the body and layered with a gap, hair lies on collars and stays under hats, tongues follow the
+  jaw, and faces at crowd detail can blink and talk.
+- Nobody goes unclothed at any age: missing clothes are filled in, and every skin has underwear painted in.
+- Making a dressed person takes 0.09 to 0.17 s (was 0.34 to 3.9 s), a third of the vertices and a fifth to a third of
+  the file size. Skin, hair and cloth pictures are shared between people.
+- Files in `characters/cache/` are made again on first use.
+
 ### People move like people
 - Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
   swimming, jumping, fighting, farm work) in place of the three calculated clips. Each clip is fitted to the person the
