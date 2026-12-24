@@ -156,6 +156,14 @@ impl Solid {
     }
 }
 
+/// A step, landing or porch floor: a box people walk on but do not stand about on.
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub at: Solid,
+    /// height of its top (site frame)
+    pub top: f32,
+}
+
 // ------------------------------------------------------------------ the graph
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +216,9 @@ pub struct WalkNet {
     segs: Grid,
     pub solids: Vec<Solid>,
     sgrid: Grid,
+    /// what people walk up and down on in front of doors
+    steps: Vec<Step>,
+    step_grid: Grid,
     /// carriageway pieces: ends and half width
     roads: Vec<(Vec2, Vec2, f32)>,
     rgrid: Grid,
@@ -232,8 +243,13 @@ const WALL: f32 = 0.35;
 
 impl WalkNet {
     /// The pavements of a road network and the walls round them.
-    pub fn build(net: Option<&RoadNetwork>, solids: Vec<Solid>) -> WalkNet {
-        let mut w = WalkNet { solids, ..Default::default() };
+    pub fn build(net: Option<&RoadNetwork>, solids: Vec<Solid>, steps: Vec<Step>) -> WalkNet {
+        let mut w = WalkNet { solids, steps, ..Default::default() };
+        for i in 0..w.steps.len() {
+            let c = w.steps[i].at.corners(1.0);
+            let (lo, hi) = c.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            put(&mut w.step_grid, lo, hi, (i as u32, 0));
+        }
         for i in 0..w.solids.len() {
             let c = w.solids[i].corners(1.0);
             let (lo, hi) = c.iter().fold((Vec2::MAX, Vec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
@@ -266,11 +282,12 @@ impl WalkNet {
         self.edges.push(Edge { a: na, b: nb, pts: pts.into_iter().map(a).collect(), len, kind, crossing, cost });
     }
 
-    /// Move points that lie in a wall to the nearest free place across the way they go.
+    /// Move points that lie in a wall or on a flight of steps to the nearest free place across the way they go.
     fn out_of_walls(&self, pts: &mut [Vec2]) {
+        let blocked = |p: Vec2| self.solid(a(p), WALL + 0.1) || self.steps_at(a(p), 0.2).next().is_some();
         let n = pts.len();
         for i in 0..n {
-            if !self.solid(a(pts[i]), WALL + 0.1) {
+            if !blocked(pts[i]) {
                 continue;
             }
             let d = (pts[(i + 1).min(n - 1)] - pts[i.saturating_sub(1)]).normalize_or(Vec2::X);
@@ -278,7 +295,7 @@ impl WalkNet {
             'o: for k in 1..=24 {
                 for side in [1.0f32, -1.0] {
                     let q = pts[i] + r * side * k as f32 * 0.35;
-                    if !self.solid(a(q), WALL + 0.1) {
+                    if !blocked(q) {
                         pts[i] = q;
                         break 'o;
                     }
@@ -443,6 +460,15 @@ impl WalkNet {
         self.sgrid.get(&cell(v(p))).is_some_and(|l| l.iter().any(|(i, _)| self.solids[*i as usize].contains(p, margin)))
     }
 
+    fn steps_at(&self, p: P2, margin: f32) -> impl Iterator<Item = &Step> {
+        self.step_grid.get(&cell(v(p))).into_iter().flatten().map(|(i, _)| &self.steps[*i as usize]).filter(move |s| s.at.contains(p, margin))
+    }
+
+    /// The top of the step someone here has under their feet, if there is one.
+    pub fn step_top(&self, p: P2) -> Option<f32> {
+        self.steps_at(p, 0.0).map(|s| s.top).reduce(f32::max)
+    }
+
     /// Is this point on the part of a road that vehicles use?
     pub fn carriageway(&self, p: P2) -> bool {
         let q = v(p);
@@ -454,9 +480,9 @@ impl WalkNet {
         })
     }
 
-    /// A place someone can stand: out of the walls and off the road.
+    /// A place someone can stand about: out of the walls, off the road and not on anyone's steps.
     pub fn standable(&self, p: P2) -> bool {
-        !self.solid(p, 0.4) && !self.carriageway(p)
+        !self.solid(p, 0.4) && !self.carriageway(p) && self.steps_at(p, 0.3).next().is_none()
     }
 
     /// The first wall a straight walk runs into.
@@ -922,7 +948,7 @@ pub mod tests {
                 }
             }
         }
-        (WalkNet::build(Some(&net), solids), fronts)
+        (WalkNet::build(Some(&net), solids, vec![]), fronts)
     }
 
     #[test]
@@ -958,8 +984,21 @@ pub mod tests {
     }
 
     #[test]
+    fn steps_are_climbed_but_not_stood_about_on() {
+        // a house with its door to the -z side, a landing and two steps down from it
+        let step = |z: f32, top: f32| Step { at: Solid::new([0.0, z], [2.0, 0.4], 0.0), top };
+        let w = WalkNet::build(None, vec![Solid::new([0.0, 0.0], [10.0, 8.0], 0.0)], vec![step(-4.2, 0.45), step(-4.6, 0.3), step(-5.0, 0.15)]);
+        assert_eq!(w.step_top([0.0, -4.2]), Some(0.45));
+        assert_eq!(w.step_top([0.5, -5.0]), Some(0.15));
+        assert_eq!(w.step_top([0.0, -5.4]), None);
+        assert!(!w.standable([0.0, -4.8]) && !w.standable([1.2, -4.8]) && w.standable([0.0, -5.7]) && w.standable([1.8, -4.8]));
+        let p = w.open_spot([0.0, -4.7], 4.0, &[], 0.0, 0.0).unwrap();
+        assert!(w.step_top(p).is_none() && !w.solid(p, 0.4), "{p:?}");
+    }
+
+    #[test]
     fn without_roads_people_still_go_round_buildings() {
-        let w = WalkNet::build(None, vec![Solid::new([0.0, 0.0], [20.0, 10.0], 0.3), Solid::new([25.0, 0.0], [20.0, 14.0], -0.2)]);
+        let w = WalkNet::build(None, vec![Solid::new([0.0, 0.0], [20.0, 10.0], 0.3), Solid::new([25.0, 0.0], [20.0, 14.0], -0.2)], vec![]);
         let p = w.route([-20.0, 0.0], [50.0, 1.0]);
         let mut s = 0.0;
         while s < p.len() {

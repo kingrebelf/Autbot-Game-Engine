@@ -222,6 +222,8 @@ pub fn position(r: &Resident, places: &[Place], now: f64) -> [f32; 2] {
 /// A decision: what to do, where, until when (absolute hours), and why (for debugging and agents).
 #[derive(Debug, Clone)]
 pub struct Choice {
+    /// not to a place: out through the streets for the sake of it, `place` being where they live
+    pub stroll: bool,
     pub activity: Activity,
     pub place: usize,
     pub until: f64,
@@ -233,6 +235,34 @@ fn lead_time(r: &Resident, places: &[Place], here: [f32; 2]) -> f32 {
     let Some(w) = r.workplace else { return 0.0 };
     let m = d2(here, places[w].front()).sqrt() * 1.25;
     travel_hours(r, m, r.owns_car && m > 1500.0) + 0.03 + r.personality.conscientiousness * 0.14 + quirk(r.id, 4) * 0.08
+}
+
+/// Why someone is out walking for its own sake.
+const STROLL: &str = "out for a walk";
+
+/// Out on a walk (home is where they belong meanwhile; see `STROLL`)?
+pub fn strolling(r: &Resident) -> bool {
+    r.activity == Activity::Leisure && r.at == Some(r.home) && r.spot.is_some()
+}
+
+/// How likely someone who is free to choose goes for a walk round the streets: with the dog, for the air, to see
+/// who is about. Mornings and evenings more than the middle of the day.
+fn walk_chance(r: &Resident, hour: f32) -> f32 {
+    if r.age < 10.0 || !(6.0..21.5).contains(&hour) || r.needs.energy < 0.2 || r.status != Status::Ok {
+        return 0.0;
+    }
+    if strolling(r) {
+        // on round another corner instead of straight back
+        return 0.3;
+    }
+    let likes = r.likes.iter().any(|l| l == "park" || l == "sport");
+    let c = 0.08 + 0.07 * r.personality.openness + if likes { 0.05 } else { 0.0 } + if r.occupation == "retired" { 0.05 } else { 0.0 };
+    c * if (7.0..9.5).contains(&hour) || (16.5..20.0).contains(&hour) { 1.35 } else if hour > 20.0 { 0.4 } else { 1.0 } * (1.0 - rain() * 1.2).max(0.05)
+}
+
+/// Where a walk leads next: someone's front a few streets off.
+fn stroll_to(places: &[Place], from: [f32; 2], rng: &mut Rng) -> Option<[f32; 2]> {
+    (0..40).map(|_| places[rng.below(places.len())].front()).find(|p| (110.0 * 110.0..520.0 * 520.0).contains(&d2(*p, from)))
 }
 
 /// Utility-based choice of the next activity.
@@ -303,6 +333,9 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
                 options.push((s, Activity::Socialise, pl, rng.range(1.0, 2.5), format!("lonely ({:.2}), meeting people at {}", n.social, places[pl].label)));
             }
         }
+        if rng.chance(walk_chance(r, hour)) {
+            options.push((1.8 + n.fun, Activity::Leisure, home, 0.1, STROLL.into()));
+        }
         // leisure from what they like
         for like in r.likes.iter() {
             let what = match like.as_str() {
@@ -359,7 +392,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
             best.3 = leave;
         }
     }
-    Choice { activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
+    Choice { stroll: best.4 == STROLL, activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
 }
 
 /// Advance one resident to `now`. Returns true when they arrived somewhere or started a trip.
@@ -382,6 +415,12 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMa
         let c = decide(r, places, homes, now, &mut rng);
         r.activity = c.activity;
         r.until = c.until;
+        if c.stroll && let Some(to) = stroll_to(places, position(r, places, now), &mut rng) {
+            walk_to(r, places, now, to, false);
+            r.at = Some(r.home);
+            r.until = r.trip.as_ref().map_or(now, |t| t.arrive);
+            return true;
+        }
         if r.at != Some(c.place) || r.spot.is_some() {
             let mut start = now;
             if matches!(c.activity, Activity::Work | Activity::School) && r.spot.is_none() {

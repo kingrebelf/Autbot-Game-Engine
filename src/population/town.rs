@@ -3,7 +3,7 @@
 
 use super::model::*;
 use crate::engine::Engine;
-use crate::nav::walk::{Path, Solid, WalkNet};
+use crate::nav::walk::{Path, Solid, Step, WalkNet};
 use crate::roadnet::{CrossingId, RoadNetwork};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -50,7 +50,7 @@ pub fn front_of(net: &WalkNet, p: &Place) -> P2 {
     }
     let o = p.outward();
     let at = |d: f32| [p.door[0] + o[0] * d, p.door[1] + o[1] * d];
-    for d in [1.5, 1.1, 2.0, 2.6, 0.8] {
+    for d in [1.5, 1.1, 2.0, 2.6, 0.8, 3.3, 4.0, 4.8, 5.6] {
         if net.standable(at(d)) {
             return at(d);
         }
@@ -132,12 +132,18 @@ impl Town {
                 }
             });
         }
+        let doors: Vec<_> = {
+            use rayon::prelude::*;
+            let ground = Engine::ground_fn(e);
+            sites.par_iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| crate::architect::draw::front_steps(s, &ground)).collect()
+        };
         let places = e.population.places.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
             let t = std::time::Instant::now();
             let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
-            let net = WalkNet::build(roads.as_ref(), solids);
+            let steps = doors.into_iter().flat_map(|s| s.boxes()).map(|(c, size, angle, top)| Step { at: Solid::new(c, size, angle), top }).collect();
+            let net = WalkNet::build(roads.as_ref(), solids, steps);
             let fronts = places.iter().map(|p| front_of(&net, p)).collect();
             let _ = tx.send(Built { sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
         };

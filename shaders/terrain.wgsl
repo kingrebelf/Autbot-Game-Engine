@@ -2953,9 +2953,30 @@ fn terrain_material(i0: VOut) -> GroundMat {
     return m;
 }
 
+// Whether the water over a bed hides it. From above: by the same path and loss as the water's own cover (alpha in
+// water.wgsl, twin of `path` and `warm` there), once less than one part in 3,000 of the bed's light is left, with 3 m
+// to spare for the waves. From under water: over 130 m (WATER_EXT).
+fn bed_unseen(i: VOut, dist: f32) -> bool {
+    let depth = i.wl - i.height;
+    if (G.misc.w > 0.0) { return depth > 0.0 && dist > 130.0; }
+    // (far off the meshes of water and bed are coarse, and along a coast the bed can lie bare between them)
+    if (depth < 10.0 || dist > 8000.0) { return false; }
+    let up = normalize(i.up);
+    var warm = 0.0;
+    if (biome_mode(i.body)) {
+        let ub = up * body_rot(i.body);
+        warm = smoothstep(0.60, 0.80, 1.0 + PL.bodies[i.body].az2.z - pow(abs(ub.y), 1.4) * 1.02 * climate_gradient(i.body));
+    }
+    let cos_i = max(dot(-i.rel, up) / dist, 0.0);
+    let path = (depth - 3.0) * (1.0 + 1.0 / sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653));
+    return path * mix(0.42, 0.11, warm) > 8.0;
+}
+
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
+    // the floor of deep water: only the water shows
+    if ((body_flags(i.body) & 1u) != 0u && bed_unseen(i, dist)) { return vec4f(apply_fog(vec3f(0.0), i.rel), 1.0); }
     var mat: GroundMat;
     var j = i;
     // Far coasts: the sea is a sphere and this a coarse mesh of flat triangles, so the line where they meet is a

@@ -464,14 +464,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // moving caustic lines in the shallows.
     let wdepth = G.world.y - altitude(rel) - s.lift;
     if (wdepth > 0.0 && (body_flags(0u) & 1u) != 0u) {
-        let wp = wpos_from_rel(0u, rel);
-        let t = G.cam_pos.w;
-        // a slow swell bends the pattern and makes it brighter in some places than others
-        let sw = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, -t * 0.09)), 1, 1u, 73u).x;
-        let c1 = vnoise3(wpos_add(wp, vec3f(t * 0.35 + sw * 0.5, t * 0.1, t * 0.22 - sw * 0.4)), 2, 0u, 71u).x;
-        let c2 = vnoise3(wpos_add(wp, vec3f(-t * 0.21 - sw * 0.4, t * 0.1, t * 0.31 + sw * 0.5)), 3, 0u, 72u).x;
-        let ridge = pow(1.0 - min(min(abs(c1), abs(c2)) * 2.0, 1.0), 3.0) * (0.35 + smoothstep(-0.35, 0.45, sw));
-        let caust = (ridge * 1.5 - 0.2) * smoothstep(0.0, 0.4, wdepth) * exp(-wdepth * 0.18) * (1.0 - smoothstep(25.0, 60.0, dist));
+        var caust = 0.0;
+        // (not where they have faded out: far off, or too deep)
+        if (dist < 60.0 && wdepth < 40.0) {
+            let wp = wpos_from_rel(0u, rel);
+            let t = G.cam_pos.w;
+            // a slow swell bends the pattern and makes it brighter in some places than others
+            let sw = vnoise3(wpos_add(wp, vec3f(t * 0.12, 0.0, -t * 0.09)), 1, 1u, 73u).x;
+            let c1 = vnoise3(wpos_add(wp, vec3f(t * 0.35 + sw * 0.5, t * 0.1, t * 0.22 - sw * 0.4)), 2, 0u, 71u).x;
+            let c2 = vnoise3(wpos_add(wp, vec3f(-t * 0.21 - sw * 0.4, t * 0.1, t * 0.31 + sw * 0.5)), 3, 0u, 72u).x;
+            let ridge = pow(1.0 - min(min(abs(c1), abs(c2)) * 2.0, 1.0), 3.0) * (0.35 + smoothstep(-0.35, 0.45, sw));
+            caust = (ridge * 1.5 - 0.2) * smoothstep(0.0, 0.4, wdepth) * exp(-wdepth * 0.18) * (1.0 - smoothstep(25.0, 60.0, dist));
+        }
         sun *= exp(-wdepth * WATER_EXT / max(L.y, 0.25)) * (1.0 + caust);
     }
     // planet-scale terminator: no sun where it is below the surface's own horizon

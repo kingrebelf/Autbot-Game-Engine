@@ -334,7 +334,13 @@ fn tick_all(e: &mut Engine, dt: f32) {
     let me = player_xz(e);
     let rate = (e.clock_rate() / 3600.0) as f64;
     let share = (e.population.residents.len() as f32 * (dt / TICK_S)).ceil() as usize;
-    e.population.live_on(now, me, share, rate);
+    // (after a jump of the clock hours are to be lived through: a few people at a time then, within a frame's means)
+    let mut left = share;
+    while left > 0 && t.elapsed().as_secs_f32() < 0.004 {
+        let n = left.min(48);
+        e.population.live_on(now, me, n, rate);
+        left -= n;
+    }
     let t = e.population.parts.note("live", t);
     e.population.acc += dt;
     if e.population.acc < TICK_S {
@@ -368,6 +374,13 @@ impl PopState {
             if !matches!(r.status, Status::Arrested | Status::Dead) {
                 r.at = Some(r.home);
                 r.activity = Activity::Home;
+                // as rested and fed as such an hour finds them, however often the clock has been moved
+                let (day, hour) = ((from / 24.0).floor() as i64, from.rem_euclid(24.0) as f32);
+                let [bed, wake] = sim::sleep_window_on(r, day, hour);
+                let since = |h: f32| (hour - h).rem_euclid(24.0);
+                let e = if sim::in_window(hour, [bed, wake]) { 0.2 + 0.135 * since(bed) } else { 1.0 - 0.055 * since(wake) };
+                r.needs.energy = e.clamp(0.1, 1.0);
+                r.needs.hunger = r.needs.hunger.min(0.2 + 0.4 * sim::quirk(r.id, 62));
             }
             // (nights in the middle of the past: whoever would be at work since long goes there first)
             r.until = from + sim::quirk(r.id, 61) as f64 * 0.5;
@@ -405,12 +418,14 @@ impl PopState {
                 continue;
             }
             let embodied = self.bodies.contains_key(&r.id);
-            // long gaps are lived through in steps so that needs and plans keep up
+            // long gaps are lived through in steps so that needs and plans keep up, from one thing they do to the next:
+            // so whoever set off a few minutes ago is on the way now
             let mut t = self.last[i];
             let mut moved = false;
             while t < now {
-                let h = (now - t).min(0.5);
-                t += h;
+                let next = r.trip.as_ref().map_or(r.until, |x| x.arrive);
+                let h = (now - t).min((next - t).clamp(0.02, 0.5));
+                t = if now - t - h < 1e-9 { now } else { t + h };
                 moved |= sim::step(r, &self.places, &self.cache.homes, t, h as f32, embodied, self.seed);
             }
             self.last[i] = now;
