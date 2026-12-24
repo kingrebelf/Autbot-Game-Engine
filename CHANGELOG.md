@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### People who work out of town
+- A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
+  bus, from the nearest stop, or by car, and come home in the evening. In a test town of 5,293 people 236 are without
+  work instead of 2,108, and 1,700 commute. `populate_district` reports `commuters`.
+- In towns from before cars, people work the fields around them or a trade at home, and nobody has a car or a phone.
+
 ### Streets with people all over them
 - Residents go out for a walk now and then, more in the morning and the evening and less in the rain, so quiet streets
   have people on them too.
