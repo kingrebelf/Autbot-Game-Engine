@@ -107,6 +107,15 @@ pub struct Sim {
 /// Collider for an entity's mesh and scale, centred on its position.
 fn shape_collider(e: &Entity) -> ColliderBuilder {
     let s = [(e.scale[0] as f64).abs().max(0.01), (e.scale[1] as f64).abs().max(0.01), (e.scale[2] as f64).abs().max(0.01)];
+    // pieces of broken things, and fallen street furniture, by their convex hulls
+    if let Some(h) = crate::breakables::hulls(e) {
+        let shapes: Vec<_> = h.iter().filter_map(|p| rp::SharedShape::convex_hull(&p.iter().map(|v| rv(*v)).collect::<Vec<_>>())).map(|s| (rp::Pose::IDENTITY, s)).collect();
+        match shapes.len() {
+            0 => {}
+            1 => return ColliderBuilder::new(shapes.into_iter().next().unwrap().1),
+            _ => return ColliderBuilder::compound(shapes),
+        }
+    }
     match shape_of(&e.mesh) {
         Shape::Sphere => ColliderBuilder::ball((s[0] + s[1] + s[2]) / 6.0),
         Shape::Cylinder if e.mesh == "capsule" => {
@@ -251,6 +260,13 @@ impl Sim {
             let (h, _) = self.statics.remove(&id).unwrap();
             self.world.remove_collider(h);
         }
+    }
+
+    /// Push a body with `j` (N s) at `at` (site frame): it moves and turns. False: there is no such body (yet).
+    pub fn push(&mut self, id: u32, j: DVec3, at: DVec3) -> bool {
+        let Some(s) = self.slots.get(&id) else { return false };
+        self.world.bodies[s.body].apply_impulse_at_point(rv(j), rv(at), true);
+        true
     }
 
     /// Bodies that are awake and where they are, for looking up trees near them.

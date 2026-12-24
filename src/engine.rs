@@ -985,6 +985,7 @@ impl Engine {
         // felled trees fall and lie; stumps rot, trees grow back
         let t = crate::perf::Stopwatch::new();
         crate::destruction::tick(self, dt);
+        crate::breakables::tick(self, dt);
         self.renderer.perf.cpu("sim destruction", t.ms());
         // play time and autosave
         crate::savegame::tick(self, dt);
@@ -1186,6 +1187,11 @@ impl Engine {
     /// Position of an entity in the frame of body `b` (the body it is on).
     pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// Push a dynamic entity with an impulse (N s) at a point (site frame). False: the physics does not have it yet.
+    pub(crate) fn kick_body(&mut self, id: u32, j: DVec3, at: DVec3) -> bool {
+        self.sims.values_mut().any(|s| s.push(id, j, at))
     }
 
     /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
@@ -2915,6 +2921,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "explode" | "smash" => crate::breakables::console(self, &cmd, args),
             "shoulder" | "character" => crate::character::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "world" => crate::world::console(self, args),
@@ -2988,6 +2995,7 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
+            "breakables": crate::breakables::save(self),
             "vehicles": crate::vehicle::world::save(self),
             "gameplay": crate::gameplay_api::save(self),
             "roads": crate::roadnet::tools::save(self),
@@ -3192,6 +3200,9 @@ impl Engine {
             if let Err(e) = crate::destruction::load(self, d) {
                 warnings.push(e);
             }
+        }
+        if let Err(e) = crate::breakables::load(self, v.get("breakables")) {
+            warnings.push(e);
         }
         if let Some(d) = v.get("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
@@ -4486,6 +4497,7 @@ bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetb
 prompts auto|keyboard|xbox|playstation|nintendo | pads | padtest   button prompt style, connected gamepads, print every gamepad button and stick
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
+explode [kg] [metres]  set off that much TNT where you look; smash  break what you look at
 swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
 fell                          fell the tree in front of you at once, away from you
 map [area|world|system|galaxy] [style] [size_m]   save a map image (styles: modern dark satellite topo scroll blueprint hologram pixel minimal sketch)
@@ -4509,7 +4521,7 @@ is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random
 NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),
 npc_follow(id,target_id,distance) (-1 = the player), npc_patrol(id,[[x,z],...] or [names]), npc_stop(id), npc_state(id)->state,
 find_path(x0,z0,x1,z1)->[[x,y,z],...] (a walker's route through roads, doors and terrain; [] if there is no way).
-Destruction: damage_tree(x,z,joules) (into the cut of the nearest tree; it falls when the cut is through), fell_tree(x,z,yaw),
+Destruction: hit_entity(id,joules) (breaks objects and building parts), explode(x,y,z,kg), damage_tree(x,z,joules) (into the cut of the nearest tree; it falls when the cut is through), fell_tree(x,z,yaw),
 clear_trees(x,z,radius) (leaves stumps), destruction_profile()->name. Events tree_damaged, tree_felled, tree_landed, tree_limbed.
 Positions are in the local site frame of the body the player is on (x east, z south, y above the datum).
 Example (bobbing, spinning cube): fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0],p[2]) + 1.5 + sin(time()*2.0)*0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt*90.0, 0.0, 0.0); }";

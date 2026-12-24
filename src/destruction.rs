@@ -35,10 +35,19 @@ pub struct DestructionCfg {
     pub profile: String,
     /// trees can be damaged and felled
     pub trees: bool,
-    /// what may damage trees
+    /// objects can be broken: crates, windows, fences, lamp posts, signs (src/breakables)
+    pub props: bool,
+    /// buildings and their parts can be broken, and come down when what held them up is gone
+    pub buildings: bool,
+    /// what may break things
     pub causes: Vec<String>,
     /// multiplier on the real energy it takes to cut through a trunk: 1 = realistic, 0 = one hit
     pub effort: f32,
+    /// multiplier on the real energy it takes to break an object, and a part of a building
+    pub prop_effort: f32,
+    pub building_effort: f32,
+    /// most pieces of broken things lying about at once; the oldest sink away past it (0 = only dust)
+    pub debris_max: u32,
     /// how the effort grows with trunk size: 2 = with the cut area (realistic), 1 = with the
     /// diameter, 0.5 = gently (big trees still take longer, but not ten times longer)
     pub size_exponent: f32,
@@ -46,7 +55,8 @@ pub struct DestructionCfg {
     pub swing_energy: f32,
     /// metres the player can reach with a swing
     pub swing_reach: f32,
-    /// seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed)
+    /// seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed), and pieces of
+    /// broken things lie about (0 = until there are too many)
     pub debris_seconds: f32,
     /// a felled tree leaves logs (otherwise it is gone once it has lain its time)
     pub logs: bool,
@@ -65,11 +75,11 @@ impl Default for DestructionCfg {
 pub fn profile_about(name: &str) -> &'static str {
     match name {
         "static" => "nothing breaks (exploration, flight, walking games)",
-        "light" => "trees can be chopped and felled with some effort; stumps and logs rot away after a day; nothing grows back (RPG, adventure). The default.",
+        "light" => "trees can be chopped and felled with some effort; stumps and logs rot away after a day; nothing grows back; crates, windows, fences and lamp posts break a little easier than real ones, buildings as they would (RPG, adventure). The default.",
         "survival" => "every tree can be chopped; logs stay as resources, stumps stay, trees grow back after a week of game days (survival, crafting, colony)",
         "sandbox" => "realistic effort: cutting through a trunk takes the energy real wood needs; everything stays (physics sandbox, simulation)",
-        "warfare" => "blasts and projectiles fell trees, debris clears after five minutes (shooters, tanks, artillery)",
-        "arcade" => "one hit fells a tree; debris goes quickly and trees grow back within a day (casual, kids)",
+        "warfare" => "blasts and projectiles fell trees and breach walls, buildings come down, debris clears after five minutes (shooters, tanks, artillery)",
+        "arcade" => "one hit fells a tree or smashes a crate; debris goes quickly and trees grow back within a day (casual, kids)",
         _ => "",
     }
 }
@@ -80,8 +90,13 @@ pub fn profile(name: &str) -> Option<DestructionCfg> {
     let base = DestructionCfg {
         profile: name.into(),
         trees: true,
+        props: true,
+        buildings: true,
         causes: all(),
         effort: 1.0,
+        prop_effort: 1.0,
+        building_effort: 1.0,
+        debris_max: 300,
         size_exponent: 2.0,
         swing_energy: 120.0,
         swing_reach: 2.6,
@@ -91,12 +106,12 @@ pub fn profile(name: &str) -> Option<DestructionCfg> {
         regrow_days: 0.0,
     };
     Some(match name {
-        "static" => DestructionCfg { trees: false, causes: vec![], ..base },
-        "light" => DestructionCfg { causes: some(&["tool", "melee", "blast", "vehicle", "script"]), effort: 0.035, size_exponent: 0.5, debris_seconds: 45.0, stump_days: 1.0, ..base },
-        "survival" => DestructionCfg { effort: 0.06, size_exponent: 1.0, debris_seconds: 120.0, regrow_days: 7.0, ..base },
-        "sandbox" => DestructionCfg { effort: 1.0, debris_seconds: 600.0, ..base },
-        "warfare" => DestructionCfg { effort: 0.5, debris_seconds: 300.0, stump_days: 0.0, ..base },
-        "arcade" => DestructionCfg { effort: 0.0, debris_seconds: 5.0, logs: false, stump_days: 0.05, regrow_days: 1.0, ..base },
+        "static" => DestructionCfg { trees: false, props: false, buildings: false, causes: vec![], debris_max: 0, ..base },
+        "light" => DestructionCfg { causes: some(&["tool", "melee", "blast", "vehicle", "script"]), effort: 0.035, prop_effort: 0.6, debris_max: 150, size_exponent: 0.5, debris_seconds: 45.0, stump_days: 1.0, ..base },
+        "survival" => DestructionCfg { effort: 0.06, prop_effort: 0.8, debris_max: 200, size_exponent: 1.0, debris_seconds: 120.0, regrow_days: 7.0, ..base },
+        "sandbox" => DestructionCfg { effort: 1.0, debris_max: 400, debris_seconds: 600.0, ..base },
+        "warfare" => DestructionCfg { effort: 0.5, prop_effort: 0.8, building_effort: 0.7, debris_max: 500, debris_seconds: 300.0, stump_days: 0.0, ..base },
+        "arcade" => DestructionCfg { effort: 0.0, prop_effort: 0.0, building_effort: 0.25, debris_max: 80, debris_seconds: 5.0, logs: false, stump_days: 0.05, regrow_days: 1.0, ..base },
         _ => return None,
     })
 }
@@ -877,6 +892,11 @@ pub fn player_swing(e: &mut Engine) -> Result<String, String> {
         let facing = vh.normalize_or_zero().dot(fh);
         (gap <= reach && (facing > 0.6 || gap < 0.3)).then_some((gap, f, vh.normalize_or_zero()))
     }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    // something breakable nearer than the tree takes the blow
+    let gap = target.as_ref().map(|t| t.0.max(0.3)).unwrap_or(reach) + 0.4;
+    if let Some(s) = crate::breakables::swing(e, gap.min(reach)) {
+        return Ok(s);
+    }
     match (target, lying) {
         (Some((_, f, away)), _) => {
             let energy = e.destroy.cfg.swing_energy;
@@ -990,6 +1010,9 @@ pub fn set_destruction(e: &mut Engine, p: &Value) -> Result<Value, String> {
         return Err(format!("unknown cause '{bad}' (causes: {})", CAUSES.join(", ")));
     }
     new.effort = new.effort.clamp(0.0, 100.0);
+    new.prop_effort = new.prop_effort.clamp(0.0, 100.0);
+    new.building_effort = new.building_effort.clamp(0.0, 100.0);
+    new.debris_max = new.debris_max.min(1000);
     new.size_exponent = new.size_exponent.clamp(0.0, 3.0);
     new.swing_energy = new.swing_energy.clamp(0.0, 1.0e7);
     new.swing_reach = new.swing_reach.clamp(0.5, 20.0);
@@ -1012,14 +1035,14 @@ pub fn describe_destruction(e: &mut Engine, _p: &Value) -> Result<Value, String>
         "active": cfg_json(e),
         "profiles": PROFILES.iter().map(|n| json!({"name": n, "about": profile_about(n), "settings": profile(n)})).collect::<Vec<_>>(),
         "causes": CAUSES,
-        "breakable": {"trees": "every tree species (choppable, felled with a stump and logs)", "later": "rocks, deadwood, props, glass, building parts, vehicles, terrain (see docs/DESTRUCTION.md)"},
+        "breakable": {"trees": "every tree species (choppable, felled with a stump and logs)", "objects_and_buildings": crate::breakables::material::describe(), "later": "rocks, deadwood, terrain (see docs/DESTRUCTION.md)"},
         "wood": {
             "toughness_j_per_m2": WOOD_TOUGHNESS, "cut_fraction": CUT_FRACTION,
             "reference_radius_m": REF_RADIUS,
             "formula": "energy to fell = pi r_ref^2 x cut_fraction x toughness x (r / r_ref)^size_exponent x hardness(species) x effort (size_exponent 2 is the real cut area)",
             "hardness": woods.into_iter().map(|(n, h)| json!({"species": n, "hardness": h})).collect::<Vec<_>>(),
         },
-        "state": {"damaged": damaged, "felled": felled, "gone": gone, "falling_or_lying": e.destroy.fallers.len()},
+        "state": {"damaged": damaged, "felled": felled, "gone": gone, "falling_or_lying": e.destroy.fallers.len(), "things": crate::breakables::state_json(e)},
     }))
 }
 
@@ -1109,7 +1132,8 @@ pub fn query_damage(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out.push(json!({"species": ch.species, "position": local3(e, pos), "state": lying.unwrap_or(match ch.state { TreeState::Damaged => "damaged", TreeState::Felled => "felled", TreeState::Gone => "gone" }), "cut": if ch.hp > 0.0 { (ch.damage / ch.hp).min(1.0) } else { 1.0 }, "logs": ch.logs.len(), "stump": ch.stump.is_some(), "cause": ch.cause}));
     }
     let total = e.destroy.changes.len();
-    Ok(json!({"count": out.len(), "total_on_all_bodies": total, "trees": out}))
+    let things = crate::breakables::query(e, e.site().to_local(c), r);
+    Ok(json!({"count": out.len(), "total_on_all_bodies": total, "trees": out, "things": things}))
 }
 
 pub fn restore(e: &mut Engine, p: &Value) -> Result<Value, String> {
@@ -1136,7 +1160,9 @@ pub fn restore(e: &mut Engine, p: &Value) -> Result<Value, String> {
         }
     }
     rebuild_edits(e);
-    Ok(json!({"restored": before - e.destroy.changes.len(), "remaining": e.destroy.changes.len()}))
+    let (at, r) = if all { (DVec3::ZERO, 0.0) } else { (e.site().to_local(here(e, p)?), p.get("radius").and_then(Value::as_f64).unwrap_or(50.0)) };
+    let things = crate::breakables::restore(e, all, at, r);
+    Ok(json!({"restored": before - e.destroy.changes.len(), "remaining": e.destroy.changes.len(), "things": things, "things_remaining": e.breakables.records.len()}))
 }
 
 pub fn swing(e: &mut Engine, _p: &Value) -> Result<Value, String> {
@@ -1146,24 +1172,29 @@ pub fn swing(e: &mut Engine, _p: &Value) -> Result<Value, String> {
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
-    use crate::tools::{arr, boolean, num, string, Tool};
+    use crate::tools::{arr, boolean, int, num, string, Tool};
     const XZ: &str = "Site-frame X of the spot (with z). Default: where the player stands.";
     vec![
-        Tool::new("set_destruction", "destruction", "Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. Phase 1 covers trees: chopping, felling, stumps, logs, rot and regrowth.")
+        Tool::new("set_destruction", "destruction", "Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. It covers trees (chopping, felling, stumps, logs, rot and regrowth), objects (crates, windows, fences, lamp posts, signs, anything of a known material) and buildings (walls, floors and roofs that come down when their support goes).")
             .param(string("profile", "static, light, survival, sandbox, warfare or arcade.").choices(PROFILES))
             .param(boolean("trees", "Trees can be damaged and felled."))
-            .param(arr("causes", "What may damage trees: tool, melee, projectile, blast, vehicle, fire, script."))
+            .param(boolean("props", "Objects can be broken: crates, windows, fences, street furniture."))
+            .param(boolean("buildings", "Buildings can be broken and collapse."))
+            .param(arr("causes", "What may break things: tool, melee, projectile, blast, vehicle, fire, script."))
             .param(num("effort", "Multiplier on the real energy it takes to cut through a trunk: 1 = realistic, 0.1 = ten times easier, 0 = one hit.").range(0.0, 100.0))
+            .param(num("prop_effort", "Multiplier on the real energy it takes to break an object (0 = any touch).").range(0.0, 100.0))
+            .param(num("building_effort", "Multiplier on the real energy it takes to break a part of a building.").range(0.0, 100.0))
+            .param(int("debris_max", "Most pieces of broken things lying about at once; the oldest sink away past it (0 = only dust).").range(0.0, 1000.0))
             .param(num("size_exponent", "How effort grows with trunk size: 2 = with the cut area (realistic), 1 = with the diameter, 0.5 = gently, 0 = every tree the same.").range(0.0, 3.0))
             .param(num("swing_energy", "Joules one swing of the player's axe puts into a cut (a strong swing is about 120).").range(0.0, 1.0e7))
             .param(num("swing_reach", "Metres the player can reach with a swing.").range(0.5, 20.0))
-            .param(num("debris_seconds", "Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once).").range(0.0, 1.0e6))
+            .param(num("debris_seconds", "Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once), and pieces of broken things lie about (0 = until there are more than debris_max).").range(0.0, 1.0e6))
             .param(boolean("logs", "Felled trees leave logs."))
             .param(num("stump_days", "Game days until stumps and logs rot away (0 = never).").range(0.0, 1.0e5))
             .param(num("regrow_days", "Game days until a felled or cleared tree has grown back (0 = never).").range(0.0, 1.0e5))
-            .returns("{profile, trees, causes, effort, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}")
+            .returns("{profile, trees, props, buildings, causes, effort, prop_effort, building_effort, debris_max, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}")
             .run(set_destruction),
-        Tool::new("describe_destruction", "destruction", "The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, and how many trees are damaged, felled, gone, falling or lying.")
+        Tool::new("describe_destruction", "destruction", "The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, the materials things break by, how many trees are damaged, felled, gone, falling or lying, and what is broken, collapsing and lying about.")
             .returns("{active, profiles, causes, breakable, wood: {toughness_j_per_m2, cut_fraction, formula, hardness}, state}")
             .run(describe_destruction),
         Tool::new("damage", "destruction", "Put energy into the nearest standing tree's cut (like an axe swing, a shot or a blast would). It falls when the cut is through. Obeys the destruction profile.")
@@ -1189,20 +1220,20 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("leave", "stumps (default), logs (stumps and logs) or nothing.").choices(&["stumps", "logs", "nothing"]))
             .returns("{trees, leave, center, radius}")
             .run(clear_area),
-        Tool::new("query_damage", "destruction", "Trees that have been cut, felled or cleared near a spot on the body the player is on: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump.")
+        Tool::new("query_damage", "destruction", "What has been damaged near a spot on the body the player is on. Trees: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump. Things: objects and building parts that are damaged (0-1), broken, fallen, opened (a building cut into parts), cut (a fence with a gap) or have their windows out.")
             .param(num("x", XZ))
             .param(num("z", "Site-frame Z of the centre."))
             .param(num("radius", "Metres (default 100).").range(0.1, 1.0e6))
-            .returns("{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}]}")
+            .returns("{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}], things: [{id, name, state, position, damage | cause}]}")
             .run(query_damage),
-        Tool::new("restore", "destruction", "Undo destruction: trees near a spot (or everywhere with all) stand again as generated.")
+        Tool::new("restore", "destruction", "Undo destruction: trees near a spot (or everywhere with all) stand again as generated, broken objects and buildings are whole again, and their pieces are gone.")
             .param(num("x", XZ))
             .param(num("z", "Site-frame Z of the centre."))
             .param(num("radius", "Metres (default 50).").range(0.1, 1.0e7))
             .param(boolean("all", "Every record on every body."))
-            .returns("{restored, remaining}")
+            .returns("{restored, remaining, things, things_remaining}")
             .run(restore),
-        Tool::new("swing", "destruction", "The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs.")
+        Tool::new("swing", "destruction", "The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs, a breakable object or part of a building is damaged by it.")
             .returns("{result}")
             .run(swing),
     ]
@@ -1245,6 +1276,7 @@ fn script_requests(e: &mut Engine) {
             "fell" => fell_tree(e, &p).map(|_| ()),
             "clear" => clear_area(e, &p).map(|_| ()),
             "profile" => set_destruction(e, &p).map(|_| ()),
+            "hit" | "explode" => crate::breakables::request(e, &what, &p),
             _ => Ok(()),
         };
         if let Err(er) = r {

@@ -71,13 +71,19 @@ pub enum Sound {
     Creak,
     Crash,
     Splash,
+    /// a pane shattering
+    Glass,
+    /// sheet metal or a post struck
+    Clang { freq: f32 },
+    /// an explosion; size 1 is a kilogram of TNT, growing with the cube root of the charge
+    Boom { size: f32 },
     Tone { freq: f32, seconds: f32 },
     Sample { data: Arc<Vec<f32>>, channels: usize, rate: f32 },
     /// A running engine (loops until stopped); rpm and load are its first values.
     Engine { profile: Profile, rpm: f32, load: f32 },
 }
 
-pub const PROCEDURAL: &[&str] = &["footstep", "thud", "chop", "creak", "crash", "splash", "tone"];
+pub const PROCEDURAL: &[&str] = &["footstep", "thud", "chop", "creak", "crash", "splash", "glass", "clang", "boom", "tone"];
 
 /// Where a voice sits for the listener, worked out by the engine every frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -381,6 +387,9 @@ fn duration(s: &Sound) -> f32 {
         Sound::Creak => 1.8,
         Sound::Crash => 2.2,
         Sound::Splash => 0.9,
+        Sound::Glass => 1.4,
+        Sound::Clang { .. } => 1.6,
+        Sound::Boom { size } => (1.4 + 1.0 * size).min(2.45),
         Sound::Tone { seconds, .. } => *seconds,
         Sound::Sample { data, channels, rate } => data.len() as f32 / (*channels).max(1) as f32 / rate.max(1.0),
         Sound::Engine { .. } => f32::INFINITY,
@@ -470,6 +479,32 @@ impl Gen {
                 let bubble_f = 500.0 + 700.0 * ((t * 23.0).sin() * 0.5 + 0.5) * v;
                 self.phase += TAU * bubble_f * p / sr;
                 burst * 1.2 + self.phase.sin() * 0.12 * (-t / 0.3).exp() * ((t * 40.0).sin().max(0.0))
+            }
+            Sound::Glass => {
+                // the crack of the pane, then shards ringing as they land, fewer and fewer
+                let crack = self.f1.hp(n, 3000.0, sr) * (-t / 0.025).exp() * 1.4;
+                let hit = if self.rng.unit() < 0.006 * (-t / 0.35).exp() { 1.0 } else { 0.0 };
+                let f = 2600.0 + 3800.0 * v;
+                let ring = self.bp.run(hit * n.signum() * 9.0, f * p, 24.0, sr) * 2.2 + self.bp2.run(hit * 7.0, (f * 1.62).min(9500.0) * p, 28.0, sr) * 1.6;
+                crack + ring
+            }
+            Sound::Clang { freq } => {
+                // a struck tube: partials that are not harmonic, the high ones dying first
+                self.phase += TAU * freq * p / sr;
+                let q = self.phase;
+                let a = q.sin() * (-t / 0.45).exp() + (q * 2.76).sin() * 0.6 * (-t / 0.25).exp() + (q * 5.4).sin() * 0.35 * (-t / 0.12).exp();
+                a * 0.6 + self.f1.lp(n, 5000.0, sr) * (-t / 0.008).exp() * 0.8
+            }
+            Sound::Boom { size } => {
+                // the front, a deep push that falls in pitch, and debris and echoes rolling after it
+                let k = size.clamp(0.3, 8.0);
+                let f = 62.0 / k.sqrt() * p * (1.0 - 0.45 * (t / 0.4).min(1.0));
+                self.phase += TAU * f / sr;
+                let front = n * (-t / 0.006).exp() * 1.3;
+                let push = self.phase.sin() * (-t / (0.22 * k.sqrt())).exp() * 1.5;
+                let roll = self.f1.lp(n, 220.0 / k.sqrt() + 90.0, sr) * (-t / (0.45 * k.sqrt())).exp() * 2.6;
+                let grit = self.f2.hp(n, 1800.0, sr) * (-t / 0.18).exp() * 0.22;
+                (front + push + roll + grit) * (1.0 - (t / self.dur).powi(3)).max(0.0)
             }
             Sound::Tone { freq, .. } => {
                 self.phase = (self.phase + TAU * freq * p / sr) % TAU;
@@ -1242,6 +1277,9 @@ pub(crate) mod tests {
             Sound::Creak,
             Sound::Crash,
             Sound::Splash,
+            Sound::Glass,
+            Sound::Clang { freq: 400.0 },
+            Sound::Boom { size: 0.5 },
             Sound::Tone { freq: 880.0, seconds: 0.2 },
             Sound::Sample { data: Arc::new(vec![0.5; 4800]), channels: 1, rate: 48_000.0 },
         ];

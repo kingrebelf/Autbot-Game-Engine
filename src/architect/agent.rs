@@ -130,6 +130,15 @@ pub(super) fn plan_entities() -> Vec<(String, Vec<u32>)> {
     PLANS.lock().unwrap().iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.entities.clone())).collect()
 }
 
+/// What a plan's entity broke into belongs to the plan too (src/breakables): clearing it takes them away.
+pub fn adopt_entities(of: u32, ids: &[u32]) {
+    for s in PLANS.lock().unwrap().values_mut() {
+        if s.entities.contains(&of) {
+            s.entities.extend(ids);
+        }
+    }
+}
+
 /// Draw a stored building's furnished interior inside its shell (the near distance tier). Returns the new ids.
 pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site) -> Result<Vec<u32>, String> {
     let params = PLANS.lock().unwrap().get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
@@ -361,6 +370,7 @@ pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
 /// Take a built plan out of the world: its entities, clearings and felled trees.
 fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     let n = remove_ids(e, &st.entities);
+    crate::breakables::forget(e, &st.entities);
     e.gc_generated_meshes();
     let before = e.stamps.len();
     // Identical edits can belong to separate plans. Remove only this

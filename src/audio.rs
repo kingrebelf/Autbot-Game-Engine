@@ -695,6 +695,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     // the engine's events, placed where they happen
     let since = e.audio.last_seq;
     e.audio.last_seq = e.agent.next_seq();
+    let mut breaks = 0;
     for (kind, data) in e.agent.events_from(since) {
         let at = |d: &Value| -> Option<[f64; 3]> {
             let a = d["position"].as_array()?;
@@ -722,6 +723,34 @@ pub fn tick(e: &mut Engine, dt: f32) {
             "entity_hit" => {
                 let speed = data["speed"].as_f64().unwrap_or(4.0) as f32;
                 fire(e, Sound::Thud { freq: 70.0 + speed * 6.0 }, (speed / 15.0).clamp(0.1, 0.9), "thud");
+            }
+            // (a collapse breaks a hundred things: the first few are what is heard)
+            "entity_broken" | "building_damaged" | "windows_broken" | "entity_damaged" if {
+                breaks += 1;
+                breaks > 5
+            } => {}
+            "entity_broken" | "building_damaged" | "windows_broken" | "collapse_started" => {
+                let big = (data["mass"].as_f64().unwrap_or(200.0) as f32 / 400.0).clamp(0.25, 1.0);
+                match (kind.as_str(), data["material"].as_str().unwrap_or("")) {
+                    ("windows_broken", _) | (_, "glass") => fire(e, Sound::Glass, big.max(0.5), "glass"),
+                    (_, "metal") => {
+                        fire(e, Sound::Clang { freq: 420.0 - 200.0 * big }, 0.8, "clang");
+                        fire(e, Sound::Creak, 0.4, "creak");
+                    }
+                    (_, "wood") => {
+                        fire(e, Sound::Chop, 0.8, "chop");
+                        fire(e, Sound::Crash, 0.5 * big, "crash");
+                    }
+                    ("collapse_started", _) => fire(e, Sound::Creak, 1.0, "creak"),
+                    _ => fire(e, Sound::Crash, big.max(0.4), "crash"),
+                }
+            }
+            "entity_damaged" if data["cause"].as_str() != Some("blast") => fire(e, if data["material"] == "wood" { Sound::Chop } else { Sound::Thud { freq: 110.0 } }, 0.6, "hit"),
+            "explosion" => {
+                // (a kilogram is a sharp crack and a boom; a ton rolls)
+                let kg = data["kg_tnt"].as_f64().unwrap_or_else(|| (data["radius"].as_f64().unwrap_or(5.0) / 10.0).powi(3)) as f32;
+                let k = kg.max(0.01).cbrt();
+                fire(e, Sound::Boom { size: k.clamp(0.4, 8.0) }, 1.0, "explosion");
             }
             "tree_limbed" => fire(e, Sound::Chop, 0.7, "chop"),
             "entered_water" | "submerged" => e.audio.send(effect(Sound::Splash, 0.6, 0.0, "splash")),
@@ -1286,6 +1315,9 @@ fn play_sound(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "creak" => Sound::Creak,
         "crash" => Sound::Crash,
         "splash" => Sound::Splash,
+        "glass" => Sound::Glass,
+        "clang" => Sound::Clang { freq: p["freq"].as_f64().unwrap_or(380.0) as f32 },
+        "boom" => Sound::Boom { size: p["size"].as_f64().unwrap_or(1.0).clamp(0.3, 8.0) as f32 },
         "tone" => Sound::Tone { freq: p["freq"].as_f64().unwrap_or(660.0) as f32, seconds: p["seconds"].as_f64().unwrap_or(0.4).clamp(0.02, 10.0) as f32 },
         path if path.to_ascii_lowercase().ends_with(".wav") => {
             let (data, channels, rate) = load_wav(e, path)?;
