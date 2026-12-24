@@ -971,6 +971,8 @@ fn shader_dir_override(mut full: String) -> String {
         ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
         ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
         ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
+        ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
+        ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
