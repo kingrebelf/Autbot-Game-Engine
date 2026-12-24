@@ -21,6 +21,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
 
+### Big cities run faster
+- Downtown in a city of 300,000 a frame takes 25 ms instead of 48 on the test server (Tesla V100, 1080p), and seen
+  from the air 39 instead of 50. The picture is the same.
+- Buildings are drawn nearest first, so hidden walls are not shaded.
+- What does not move keeps its place from frame to frame, and the rest of the work on entities is shared by the
+  frame's threads. Lamp shadows and ray tracing no longer go through the whole city every frame.
+- Grass is not worked out on built ground, and the ground finds faster which pad or road it lies on.
+- The video memory for building meshes grows in steps of 150 MB once it is big, where it used to double.
+- `autbot bench --views "x,z,height,yaw,pitch;..."` measures several places in one run.
+
 ### Loading a scene leaves nothing behind
 - A city built with `plan_city` stayed in the world when the start scene was loaded again, with its roads, terrain edits,
   residents and traffic. A scene with a `universe` now replaces the whole world; what it does not list is gone.
@@ -75,6 +85,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars turning round in a very short dead end no longer block the junction before it for good.
 - Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
   stops clear of side streets, and who waits within 22 m of the door walks to it.
+
 ### Buses
 - Small buses go round a town's bus stops from 5:00 to 23:30, draw in to the kerb, wait and pull out again. The commuters
   at the stop walk to the door and leave with the bus; before, they vanished when it was due and no bus was seen.

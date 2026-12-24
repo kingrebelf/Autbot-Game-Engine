@@ -158,19 +158,20 @@ pub struct Planner {
     pub faces_drawn: u64,
 }
 
-/// A caster for `plan`: its centre (camera-relative), bounding radius and a fingerprint of its mesh and transform.
+/// A caster for `plan`: its centre (camera-relative) and bounding radius.
 #[derive(Clone, Copy, Debug)]
 pub struct Caster {
     pub center: Vec3,
     pub radius: f32,
-    pub key: u64,
 }
 
 impl Planner {
     /// This frame's plan: which lights have maps (their first layer written into `lights[i].shadow[0]`, -1 for the
     /// rest, and the map shape into `shadow[3]`) and the faces to draw. `cam`: the camera's position (in the render
     /// frame's axes), so a light standing still is known from frame to frame. `view`: the view's planes.
-    pub fn plan(&mut self, lights: &mut [LightGpu], view: &[Vec4], max: usize, cam: Vec3, casters: &[Caster]) -> Vec<Face> {
+    /// `key`: the fingerprint of a caster's mesh and transform, asked for only where a chosen light reaches it (a city
+    /// is ten thousand casters and more, and working them all out took 11 ms a frame).
+    pub fn plan(&mut self, lights: &mut [LightGpu], view: &[Vec4], max: usize, cam: Vec3, casters: &[Caster], key: impl Fn(usize) -> u64) -> Vec<Face> {
         self.frame += 1;
         for l in lights.iter_mut() {
             l.shadow[0] = -1.0;
@@ -216,10 +217,10 @@ impl Planner {
             let l = lights[i];
             let p = lp(&l);
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            for c in casters {
+            for (k, c) in casters.iter().enumerate() {
                 if c.center.distance(p) - c.radius.min(1e6) < l.pos_range[3] {
                     let q = ((c.center - p) * 100.0).round();
-                    std::hash::Hash::hash(&[q.x as i64, q.y as i64, q.z as i64, c.key as i64], &mut h);
+                    std::hash::Hash::hash(&[q.x as i64, q.y as i64, q.z as i64, key(k) as i64], &mut h);
                 }
             }
             let casters_now = std::hash::Hasher::finish(&h);
@@ -347,15 +348,15 @@ mod tests {
         assert_eq!(pick(&lights, &view, 8), vec![2, 3, 4]);
         assert_eq!(pick(&lights, &view, 2), vec![2, 3]);
         let mut p = Planner::default();
-        let casters = [Caster { center: Vec3::new(1.0, 0.5, -9.0), radius: 0.8, key: 1 }];
+        let casters = [Caster { center: Vec3::new(1.0, 0.5, -9.0), radius: 0.8 }];
         // 6 + 1 faces fit in the first frame, the third light's 6 do not all fit (12 a frame)
-        let f1 = p.plan(&mut lights, &view, 8, Vec3::ZERO, &casters);
+        let f1 = p.plan(&mut lights, &view, 8, Vec3::ZERO, &casters, |_| 1);
         assert_eq!(f1.len(), FACES_PER_FRAME);
         assert!(lights[2].shadow[0] >= 0.0 && lights[3].shadow[0] >= 0.0 && lights[4].shadow[0] < 0.0, "a light with half its maps is unshadowed");
         assert!(lights[3].shadow[3] > 1.5, "the street light takes one wide map");
         assert!(f1.iter().filter(|f| f.light == 3).count() == 1 && f1.iter().all(|f| f.light != 0 && f.light != 1));
         assert!(f1.iter().filter(|f| f.light == 3).all(|f| f.ground));
-        let f2 = p.plan(&mut lights, &view, 8, Vec3::ZERO, &casters);
+        let f2 = p.plan(&mut lights, &view, 8, Vec3::ZERO, &casters, |_| 1);
         assert_eq!(f2.len(), 1, "the rest of the third light");
         assert!(lights[4].shadow[0] >= 0.0);
         // the camera moves; nothing else does: nothing to draw, the slots stay
@@ -363,24 +364,24 @@ mod tests {
         let step = Vec3::new(0.3, 0.0, -0.4);
         let mut moved: Vec<LightGpu> = lights.iter().map(|l| LightGpu { pos_range: [l.pos_range[0] - step.x, l.pos_range[1] - step.y, l.pos_range[2] - step.z, l.pos_range[3]], ..*l }).collect();
         let cm = [Caster { center: casters[0].center - step, ..casters[0] }];
-        assert!(p.plan(&mut moved, &view, 8, step, &cm).is_empty());
+        assert!(p.plan(&mut moved, &view, 8, step, &cm, |_| 1).is_empty());
         assert_eq!(moved[2].shadow[0], slot);
         // a caster in the reach of the first light and the street light moves: their faces again (not the far light's)
         let cm2 = [Caster { center: cm[0].center + Vec3::X * 0.5, ..cm[0] }];
-        let f3 = p.plan(&mut moved, &view, 8, step, &cm2);
+        let f3 = p.plan(&mut moved, &view, 8, step, &cm2, |_| 1);
         assert_eq!(f3.len(), 7);
         assert!(f3.iter().all(|f| f.light == 2 || f.light == 3));
         // after REFRESH_FRAMES they are drawn again anyway, within the budget
         let mut total = 0;
         for _ in 0..REFRESH_FRAMES + 2 {
-            let n = p.plan(&mut moved, &view, 8, step, &cm2).len();
+            let n = p.plan(&mut moved, &view, 8, step, &cm2, |_| 1).len();
             assert!(n <= FACES_PER_FRAME);
             total += n;
         }
         assert!(total >= 13, "refreshed: {total} faces");
         // a light that goes gives its slot up
         moved.truncate(3);
-        p.plan(&mut moved, &view, 8, step, &cm2);
+        p.plan(&mut moved, &view, 8, step, &cm2, |_| 1);
         assert_eq!(p.slots.iter().filter(|s| s.used).count(), 1);
     }
 }

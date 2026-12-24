@@ -23,7 +23,8 @@
 use crate::forest::{Instance, TileXf};
 use crate::treegen::{Archetype, Vertex, MAT_BARK, MAT_CAP, MAT_LEAF, MAT_SOLID, MAT_TRIPLANAR};
 use glam::{Mat3, Mat4, Vec3};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -255,8 +256,8 @@ pub struct Rt {
     terrain_size: wgpu::BlasTriangleGeometrySizeDescriptor,
     terrain: Vec<Option<wgpu::Blas>>,
     // entities
-    ents: HashMap<(u32, i32, u32), EntAs>,
-    ent_dirty: HashSet<(u32, i32)>,
+    ents: FxHashMap<(u32, i32, u32), EntAs>,
+    ent_dirty: FxHashSet<(u32, i32)>,
     /// camera position (Globals::cam_pos) when the plants were last laid
     anchor: Vec3,
     laid: bool,
@@ -440,7 +441,7 @@ fn plant_kinds(plants: &[Option<PlantAs>]) -> Vec<Option<(bool, bool)>> {
 }
 
 /// Which BLAS a main TLAS instance uses.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum MainBlas {
     Dummy,
     Terrain(u32),
@@ -456,8 +457,16 @@ struct MainInst {
     mask: u8,
 }
 
-/// The main TLAS's instance list as it was last built: the TLAS is built again only when the new list differs,
-/// or when a BLAS it uses was built this frame.
+impl MainInst {
+    /// The same but for the rounding of where it stands (the camera moved): a millimetre does not count.
+    fn is_still(&self, o: &MainInst) -> bool {
+        let (a, b) = (&self.xf, &o.xf);
+        self.blas == o.blas && self.data == o.data && self.mask == o.mask && (0..12).all(|i| a[i] == b[i] || (i % 4 == 3 && (a[i] - b[i]).abs() < 1e-3))
+    }
+}
+
+/// The main TLAS's instance list as it was last built: only the places that differ from it are written, and the TLAS
+/// is built again only when there are any, or when a BLAS it uses was built this frame.
 #[derive(Default)]
 struct MainList {
     built: Vec<MainInst>,
@@ -465,16 +474,26 @@ struct MainList {
 }
 
 impl MainList {
-    /// Whether the TLAS must be built from `new`; keeps `new` as the last built list when it must.
-    fn update(&mut self, new: &mut Vec<MainInst>, blas_built: bool) -> bool {
-        if self.valid && !blas_built && self.built == *new {
-            new.clear();
-            return false;
+    /// Whether the TLAS must be built from `new`. `put` gets each place whose instance is another one now, or uses a
+    /// BLAS made this frame (`fresh`); `new` is empty afterwards.
+    fn update(&mut self, new: &mut Vec<MainInst>, fresh: &FxHashSet<MainBlas>, blas_built: bool, mut put: impl FnMut(usize, &MainInst)) -> bool {
+        if !self.valid {
+            self.built.clear();
         }
-        std::mem::swap(&mut self.built, new);
+        let mut build = blas_built || !self.valid || self.built.len() != new.len();
+        for (i, m) in new.iter().enumerate() {
+            match self.built.get_mut(i) {
+                Some(b) if b.is_still(m) && (fresh.is_empty() || !fresh.contains(&m.blas)) => continue,
+                Some(b) => *b = *m,
+                None => self.built.push(*m),
+            }
+            put(i, m);
+            build = true;
+        }
+        self.built.truncate(new.len());
         new.clear();
         self.valid = true;
-        true
+        build
     }
 }
 
@@ -662,8 +681,8 @@ impl Rt {
             tile_counter: 0,
             terrain_size,
             terrain: vec![],
-            ents: HashMap::new(),
-            ent_dirty: HashSet::new(),
+            ents: Default::default(),
+            ent_dirty: Default::default(),
             anchor: Vec3::ZERO,
             laid: false,
             laid_tiles: LaidTiles::default(),
@@ -829,6 +848,8 @@ impl Rt {
 
         // --- bottom level: what must be (re)built this frame
         let mut builds: Vec<Which> = vec![];
+        // the BLASes that are new objects this frame: the TLAS holds the old ones until their places are written again
+        let mut fresh: FxHashSet<MainBlas> = Default::default();
         if !self.dummy_built {
             builds.push(Which::Dummy);
         }
@@ -848,6 +869,9 @@ impl Rt {
             if new {
                 self.terrain[s] = Some(new_blas(device, "rt ground", vec![self.terrain_size.clone()]));
             }
+            if new {
+                fresh.insert(MainBlas::Terrain(t.slot));
+            }
             if new || baked.contains(&t.slot) {
                 builds.push(Which::Terrain(s));
             }
@@ -856,8 +880,13 @@ impl Rt {
         let mut dyn_verts = 0u32;
         // (see-through glass is left out: light goes through it, and a puddle's reflection sees past it)
         let mut mats: Option<Vec<crate::pbr::GpuMaterial>> = None;
+        // (a city is thousands of entities of far fewer meshes: each mesh is looked at once)
+        let mut looked: FxHashSet<(u32, i32, u32)> = Default::default();
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
+            if !looked.insert(k) {
+                continue;
+            }
             if !self.ents.contains_key(&k) {
                 // (leaf cards and impostors of entity meshes are left out: they would cast solid shadows)
                 let end = ((e.first_index + e.index_count) as usize).min(bufs.ent_indices.len());
@@ -873,10 +902,8 @@ impl Rt {
                 let blas = new_blas(device, "rt entity", vec![size.clone()]);
                 let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
                 let mean = mesh_mean_color(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
+                fresh.insert(MainBlas::Entity(k));
                 self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, mean });
-            }
-            if builds.iter().any(|b| matches!(b, Which::Entity(x) if *x == k)) {
-                continue;
             }
             let dirty = self.ent_dirty.contains(&(e.first_index, e.base_vertex));
             if let Some(a) = self.ents.get_mut(&k) {
@@ -892,6 +919,7 @@ impl Rt {
                     dyn_verts += a.size.vertex_count;
                     if !a.dynamic {
                         a.dynamic = true;
+                        fresh.insert(MainBlas::Entity(k));
                         a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD);
                     }
                     builds.push(Which::Entity(k));
@@ -940,27 +968,22 @@ impl Rt {
             self.main_list.valid = false;
             self.regroup = true;
         }
-        let build_main = self.main_list.update(&mut list, main_blas_built);
+        let n = list.len();
+        let (dummy, ground, meshes, tlas) = (&self.dummy, &self.terrain, &self.ents, &mut self.tlas);
+        let build_main = self.main_list.update(&mut list, &fresh, main_blas_built, |i, m| {
+            let blas = match m.blas {
+                MainBlas::Dummy => Some(dummy),
+                MainBlas::Terrain(s) => ground.get(s as usize).and_then(|b| b.as_ref()),
+                MainBlas::Entity(k) => meshes.get(&k).map(|a| &a.blas),
+            };
+            tlas[i] = blas.map(|b| wgpu::TlasInstance::new(b, m.xf, m.data, m.mask));
+        });
         self.main_scratch = list;
-        if build_main {
-            let mut n = 0;
-            for m in &self.main_list.built {
-                let blas = match m.blas {
-                    MainBlas::Dummy => Some(&self.dummy),
-                    MainBlas::Terrain(s) => self.terrain.get(s as usize).and_then(|b| b.as_ref()),
-                    MainBlas::Entity(k) => self.ents.get(&k).map(|a| &a.blas),
-                };
-                if let Some(b) = blas {
-                    self.tlas[n] = Some(wgpu::TlasInstance::new(b, m.xf, m.data, m.mask));
-                    n += 1;
-                }
-            }
-            for i in n..self.n_total {
-                self.tlas[i] = None;
-            }
-            self.n_total = n;
-            self.main_builds += 1;
+        for i in n..self.n_total {
+            self.tlas[i] = None;
         }
+        self.n_total = n;
+        self.main_builds += build_main as u64;
         // the plants TLAS: [dummy, plants], laid again only when the tiles in reach changed
         if lay_later && !relay {
             // in the frame of the camera now (offset 0), put in when done
@@ -1124,23 +1147,39 @@ mod tests {
         use super::{MainBlas, MainInst, MainList};
         let inst = |slot: u32, x: f32| MainInst { blas: MainBlas::Terrain(slot), xf: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], data: slot, mask: 1 };
         let mut m = MainList::default();
+        let none = Default::default();
+        // the places written for a list, None when nothing has to be built
+        let mut run = |m: &mut MainList, l: &[MainInst], fresh: &rustc_hash::FxHashSet<MainBlas>, built: bool| {
+            let (mut l, mut put) = (l.to_vec(), vec![]);
+            let build = m.update(&mut l, fresh, built, |i, _| put.push(i));
+            assert!(l.is_empty());
+            build.then_some(put)
+        };
         // the first list is always built, and is kept
-        let mut l = vec![inst(0, 1.0), inst(1, 2.0)];
-        assert!(m.update(&mut l, false));
-        assert!(l.is_empty() && m.built.len() == 2);
-        // the same list again: nothing to build
-        let mut l = vec![inst(0, 1.0), inst(1, 2.0)];
-        assert!(!m.update(&mut l, false));
-        assert!(l.is_empty() && m.built.len() == 2);
-        // ... unless one of its BLASes was built this frame
-        let mut l = vec![inst(0, 1.0), inst(1, 2.0)];
-        assert!(m.update(&mut l, true));
-        // an instance that moves, one more, one fewer, another BLAS: built
-        for new in [vec![inst(0, 1.0), inst(1, 2.5)], vec![inst(0, 1.0), inst(1, 2.5), inst(2, 0.0)], vec![inst(0, 1.0)], vec![MainInst { blas: MainBlas::Dummy, ..inst(0, 1.0) }]] {
-            let mut l = new.clone();
-            assert!(m.update(&mut l, false));
+        let two = [inst(0, 1.0), inst(1, 2.0)];
+        assert_eq!(run(&mut m, &two, &none, false), Some(vec![0, 1]));
+        assert_eq!(m.built.len(), 2);
+        // the same list again, or one that differs by rounding: nothing to build
+        assert_eq!(run(&mut m, &two, &none, false), None);
+        assert_eq!(run(&mut m, &[inst(0, 1.0004), inst(1, 2.0)], &none, false), None);
+        // (rounding does not add up: what is compared with is what was built)
+        assert_eq!(run(&mut m, &[inst(0, 1.0012), inst(1, 2.0)], &none, false), Some(vec![0]));
+        // one of its BLASes was built this frame, or is a new object
+        assert_eq!(run(&mut m, &two, &none, true).map(|p| p.len()), Some(1));
+        assert_eq!(run(&mut m, &two, &[MainBlas::Terrain(1)].into_iter().collect(), true), Some(vec![1]));
+        // an instance that moves, one more, one fewer, another BLAS: built, and only what differs is written
+        for (new, put) in [
+            (vec![inst(0, 1.0), inst(1, 2.5)], vec![1]),
+            (vec![inst(0, 1.0), inst(1, 2.5), inst(2, 0.0)], vec![2]),
+            (vec![inst(0, 1.0)], vec![]),
+            (vec![MainInst { blas: MainBlas::Dummy, ..inst(0, 1.0) }], vec![0]),
+        ] {
+            assert_eq!(run(&mut m, &new, &none, false), Some(put));
             assert_eq!(m.built, new);
         }
+        // a TLAS made again: everything
+        m.valid = false;
+        assert_eq!(run(&mut m, &two, &none, false), Some(vec![0, 1]));
     }
 
     #[test]
