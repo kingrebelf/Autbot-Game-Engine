@@ -156,6 +156,31 @@ fn prep(@builtin(global_invocation_id) gid: vec3u) {
     tufts_w[ii] = out;
 }
 
+// The heights of the ground round the camera, for the herds that run over it (common.wgsl HG_AT). Worked out anew
+// only when the camera has gone some way or the ground has changed (renderer.rs).
+@group(3) @binding(0) var<storage, read_write> herd_w: array<f32>;
+@compute @workgroup_size(64)
+fn herd_ground(@builtin(global_invocation_id) gid: vec3u) {
+    let head = HG_AT * 16u;
+    if (gid.x >= HG_N * HG_N) { return; }
+    let first = round(G.cam_pos.xz / HG_STEP) * HG_STEP - HG_STEP * f32(HG_N / 2u);
+    if (gid.x == 0u) {
+        herd_w[head] = first.x;
+        herd_w[head + 1u] = first.y;
+        herd_w[head + 2u] = f32(body_flags(0u) >> 1u & 1u);
+    }
+    g_mtn_off = (PL.grass.info & 0x2000u) != 0u;
+    let q = first + vec2f(f32(gid.x % HG_N), f32(gid.x / HG_N)) * HG_STEP;
+    // the point of the datum under this post (the frame's origin lies on it, bar rounding)
+    let rad = G.planet.w;
+    let c = G.planet.xyz + G.cam_pos.xyz;
+    let top = c.y + rad;
+    let base = vec3f(q.x, select(top, 0.0, abs(top) < 1.0) - dot(q - c.xz, q - c.xz) / (2.0 * rad), q.y);
+    let up = normalize(base - c);
+    let h = terrain_height(0u, wpos_from_rel(0u, base - G.cam_pos.xyz), up * body_rot(0u));
+    herd_w[head + 16u + gid.x] = base.y + h * up.y;
+}
+
 // What the prep pass stored in a tuft's fourth float: on bodies with biomes the amount shares it
 // with the biome's grass tint and blade height.
 struct TuftBio { amount: f32, tint: vec3f, tall: f32 };

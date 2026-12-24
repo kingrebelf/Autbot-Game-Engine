@@ -10,6 +10,12 @@ use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
 pub const MAX_ARCH: usize = 80; // must match cull.wgsl (64 archetypes, then the large animals' lists: beasts.rs)
+/// Where the heights of the ground round the camera lie in the archetype table, behind the large animals' rigs, and
+/// how many a side (common.wgsl HG_AT, HG_N; worked out by grass.wgsl `herd_ground`)
+const HERD_AT: usize = MAX_ARCH + crate::beasts::KINDS * crate::beasts::RIG_VEC4 / 4;
+const HERD_N: usize = 192;
+/// The camera goes this far (m) before they are worked out anew
+const HERD_STEP: f32 = 12.0;
 /// The first of the large animals' lists, one to a kind (ARCH_BEAST in common.wgsl).
 const ARCH_BEAST: usize = 64;
 pub const NUM_VIEWS: usize = 5;
@@ -677,6 +683,9 @@ pub struct Renderer {
     tuft_buf: wgpu::Buffer,
     bg_grass_r: wgpu::BindGroup,
     bg_grass_w: wgpu::BindGroup,
+    /// the heights of the ground under running herds (HERD_AT): what they were last worked out for, and from where
+    bg_herd_w: wgpu::BindGroup,
+    herd_key: (u64, [f32; 2]),
     tuft_cap: u32,
     bgl_storage_r: wgpu::BindGroupLayout,
     bgl_storage_w: wgpu::BindGroupLayout,
@@ -743,6 +752,7 @@ pub struct Renderer {
     p_skybake: wgpu::ComputePipeline,
     // (ground agent) the five pipelines that read terrain heights exist twice: [without, with] the shape field
     p_grass_prep: [Lazy<wgpu::ComputePipeline>; 2],
+    p_herd_ground: [Lazy<wgpu::ComputePipeline>; 2],
     /// index: shaped | low-poly art style << 1 (the second pair has `LOWPOLY_CODE` compiled in, see terrain.wgsl)
     p_terrain: [Lazy<wgpu::RenderPipeline>; 4],
     /// (ground agent) the terrain without the tributaries, and without them and the waterfall steps, [plain, shaped]
@@ -1455,7 +1465,7 @@ impl Renderer {
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
         let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX | rt_usage });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
-        let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>() + crate::beasts::KINDS * crate::beasts::RIG_VEC4 * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let arch_buf = buf(&device, "arch", ((HERD_AT + 1) * std::mem::size_of::<ArchGpu>() + HERD_N * HERD_N * 4) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
         // (the large animals' rigs ride behind the archetypes: BZ_RIG in veg.wgsl)
         let rigs: Vec<[f32; 4]> = (0..crate::beasts::KINDS).flat_map(crate::beasts::rig).collect();
         queue.write_buffer(&arch_buf, (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, bytemuck::cast_slice(&rigs));
@@ -1646,6 +1656,7 @@ impl Renderer {
         let tuft_buf = buf(&device, "tufts", tuft_cap as u64 * 32, wgpu::BufferUsages::STORAGE);
         let bg_grass_r = one(&tuft_buf, &bgl_storage_r);
         let bg_grass_w = one(&tuft_buf, &bgl_storage_w);
+        let bg_herd_w = one(&arch_buf, &bgl_storage_w);
 
         // --- entities
         let ent_size = std::mem::size_of::<EntGpu>();
@@ -1937,6 +1948,7 @@ impl Renderer {
         ];
         let l_grass_prep = layout(&[Some(&bgl_globals_lite), None, None, Some(&bgl_storage_w)]);
         let p_grass_prep = [&m_grass, &m_grass_s].map(|m| lazy_compute(&l_grass_prep, m, "prep", &[]));
+        let p_herd_ground = [&m_grass, &m_grass_s].map(|m| lazy_compute(&l_grass_prep, m, "herd_ground", &[]));
         let p_veg = render("veg", &l_veg, &m_veg, "vs", Some("fs"), &vl, &hdr_target, prim(None), depth_main(true, ge), msaa_state(true), &[]);
         let p_veg_shadow = render("veg shadow", &l_veg_sh, &m_veg, "vs", Some("fs_shadow"), &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         // depth pre-pass for the nearest LODs (inside the main pass: colour writes masked), then colour at depth-equal
@@ -2129,6 +2141,8 @@ impl Renderer {
             tuft_buf,
             bg_grass_r,
             bg_grass_w,
+            bg_herd_w,
+            herd_key: (0, [0.0; 2]),
             tuft_cap,
             bgl_storage_r,
             bgl_storage_w,
@@ -2169,6 +2183,7 @@ impl Renderer {
             p_finalize,
             p_skybake,
             p_grass_prep,
+            p_herd_ground,
             p_terrain,
             p_terrain_lean,
             p_terrain_shadow,
@@ -2951,6 +2966,7 @@ impl Renderer {
             }
         }
         now.push(self.p_grass_prep[sh].maker());
+        now.push(self.p_herd_ground[sh].maker());
         if vc_on {
             now.push(self.p_terrain_shadow_vc.maker());
             // (the full ones first of all: they stand in for the others, see `ground_kind`)
@@ -3752,6 +3768,18 @@ impl Renderer {
             (self.grass_key, self.grass_cell) = (key, cell);
             q.write_buffer(&self.planets_buf, at as u64 + 72, &due.to_le_bytes());
         }
+        let herd = f.planets.len() as u64 == PLANETS_SIZE && {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped), &mut hs);
+            let key = std::hash::Hasher::finish(&hs) | 1;
+            let at = [f.globals.cam_pos[0], f.globals.cam_pos[2]];
+            let went = (at[0] - self.herd_key.1[0]).hypot(at[1] - self.herd_key.1[1]);
+            let due = key != self.herd_key.0 || f.reanchored || went > HERD_STEP;
+            if due {
+                self.herd_key = (key, at);
+            }
+            due
+        };
         let mut draws = 0u32;
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
@@ -3837,6 +3865,12 @@ impl Renderer {
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);
                 cpass.dispatch_workgroups(n_tufts.div_ceil(64).min(65535), n_tufts.div_ceil(64 * 65535).max(1), 1);
+            }
+            if herd {
+                cpass.set_pipeline(self.p_herd_ground[f.shaped as usize].get());
+                cpass.set_bind_group(0, &self.bg_shadow, &[]);
+                cpass.set_bind_group(3, &self.bg_herd_w, &[]);
+                cpass.dispatch_workgroups((HERD_N * HERD_N).div_ceil(64) as u32, 1, 1);
             }
             // (ground agent) the shape multipliers of the terrain nodes that are new this frame (counted with "grass prep")
             if let (false, Some(bg)) = (bake.is_empty(), &self.bg_shape_bake) {
