@@ -303,6 +303,10 @@ Built settlements and cities change what they show with the player's distance (`
     city_lod {cluster_m: 1200}                    # proxies sooner
     city_lod {enabled: false}                     # everything as built, no interiors
 
+The rooms are cut to the footprint the plot allows: what is optional goes first, then bedrooms, then every room but the
+needed ones; a shallow cottage has its rooms side by side and a narrow house one behind the other. A building whose rooms
+still do not fit stays shut.
+
 Interiors come from the same floor plans `plan_building` makes (to the era's codes) and are taken away when the
 player walks off (with 20% slack so the edge does not flicker). Parks, pitches, rail yards, construction sites,
 stadiums, airports and buildings over 3,000 m2 of floor or six storeys get none. Proxies and interiors are runtime

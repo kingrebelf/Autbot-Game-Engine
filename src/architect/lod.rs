@@ -466,7 +466,8 @@ fn update(e: &mut Engine) {
     let mut collider_on: Vec<u32> = vec![];
     for (k, it) in st.interiors.iter_mut() {
         let Some(site) = sites.get(k) else { continue };
-        let inside = site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside;
+        // (a building whose rooms could not be planned stays shut)
+        let inside = !it.ids.is_empty() && (site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside);
         // (the modelled front stays drawn until the doorway: it is what the player is looking at)
         let hidden = inside && (site.obb.grow(0.6).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M);
         if let Some(sh) = it.shell {

@@ -105,6 +105,19 @@ fn main() {
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
             if a.get("shots").is_some() { let mut st: Vec<_> = plan.discs.iter().map(|d| d.stamp("")).collect(); st.extend(draw::pad_edits(&plan, "")); st.extend(draw::road_edits(&plan.roads, "", &graded)); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
         }
+        // lab rooms '{"era":..,"plans":"plan.json"}': plans the inside of every building of a saved town in its footprint
+        "rooms" => {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(a["plans"].as_str().unwrap()).unwrap()).unwrap();
+            let v = v.get("result").unwrap_or(&v); let v = v.get("plan").unwrap_or(v);
+            let (mut by, mut why): (std::collections::BTreeMap<String, (u32, u32)>, std::collections::BTreeMap<String, u32>) = Default::default();
+            for b in v["buildings"].as_array().unwrap() {
+                let k = b["building"].as_str().unwrap().to_string(); let f = |i: usize| Some(b["size"][i].as_f64().unwrap() as f32);
+                let r = floorplan::plan_building(&rs, &Input { building: k.clone(), width: f(0), depth: f(1), floors: b["floors"].as_u64().map(|v| v as u32), tier: b["tier"].as_str().unwrap_or("middle").into(), seed: b["seed"].as_u64().unwrap() });
+                let e = by.entry(k).or_default(); e.1 += 1;
+                if let Err(m) = r { e.0 += 1; *why.entry(format!("{m} [{:.1} x {:.1}, {}]", f(0).unwrap(), f(1).unwrap(), b["floors"])).or_default() += 1; }
+            }
+            println!("no rooms, of: {by:?} in {:?}", t0.elapsed()); for (m, n) in why.iter().take(400) { println!("{n} {m}"); }
+        }
         // lab city '{"era":..,"population_scale":1,"seed":..,"districts":[{"kind":"downtown"}],"plan":"out.json"}': a city of districts, all in one plan file
         "city" => {
             let g = ground(&a);

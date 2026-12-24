@@ -25,6 +25,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The player walks into buildings, through doorways and up stairs. Walls, floors, ramps and furniture collide with
   their real shape (`src/solids.rs`); before, every object was a round column as wide as its longest side, so a wall
   blocked the whole street and the inside of a house could not be entered. Anything up to 0.42 m high is stepped onto.
+- Nearly every building of a town has rooms. The planner cuts the programme to the footprint the plot allows (fewer
+  bedrooms, no study, rooms side by side in a cottage or one behind the other in a narrow house, one room to live in for
+  the poor) where it used to give up: buildings that were empty inside went from 137 of 289 to 5 of 283 in a modern town,
+  and from 222 of 311 to 2 in a medieval one. The few left stay shut. The way in is always behind the front door.
 - A building's front stays drawn until the player is in the doorway (it vanished 6 m away).
 - Roads in the Americas have yellow centre lines. `road_network_build` takes that, and the side of the road traffic
   keeps to, from the settlement's region.

@@ -508,3 +508,19 @@ fn straight_survey_roads_have_finite_profiles_on_both_axes() {
         assert!(r.points.iter().all(|p| p[1] == 90.0 && p.iter().all(|v| v.is_finite())));
     }
 }
+
+/// The houses of a town have rooms: their inside can be planned in the footprint the street plan gave them.
+#[test]
+fn the_buildings_of_a_town_have_an_inside() {
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let plan = generate(&Flat { h: 60.0, water: 40.0 }, &rs, &Options { population: Some(2500), seed: 4, max_buildings: 400, ..Default::default() });
+    let (mut n, mut fails) = (0, vec![]);
+    for b in plan.buildings.iter().step_by(4) {
+        n += 1;
+        let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed };
+        if let Err(e) = plan_building(&rs, &inp) {
+            fails.push(e);
+        }
+    }
+    assert!(n > 40 && fails.len() * 10 <= n, "{} of {n} have no rooms: {}", fails.len(), fails.join("; "));
+}
