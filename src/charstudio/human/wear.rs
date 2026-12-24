@@ -34,8 +34,10 @@ struct Look {
 
 fn tint_for(tex: &str, color: [f32; 3]) -> [f32; 3] {
     let m = mean_color(tex);
-    // (a tint cannot brighten: white cloth stays at its texture's own white)
-    [0, 1, 2].map(|i| (color[i] / m[i].max(0.02)).clamp(0.0, 1.0))
+    // (a tint cannot brighten: a colour lighter than the texture keeps its hue)
+    let t = [0, 1, 2].map(|i| color[i] / m[i].max(0.02));
+    let over = t[0].max(t[1]).max(t[2]).max(1.0);
+    t.map(|x| (x / over).max(0.0))
 }
 
 /// A picture dyed for a garment: tinted when plain, a two-coloured copy when it has a pattern.
@@ -386,31 +388,26 @@ pub fn hair(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     let m = p.mesh(name);
     let mut pos = fitted(name, &m, b);
     // --- nothing sinks into the skull, and a hat presses it down
-    let skull: Vec<u16> = (0..b.v.len()).filter(|&i| !p.ring[i].is_empty() && p.base[i].y > 5.6 && p.base[i].x.abs() < 1.2).map(|i| i as u16).collect();
+    let bodied: Vec<u16> = (0..b.v.len()).filter(|&i| !p.ring[i].is_empty() && p.base[i].y > 1.0 && p.base[i].x.abs() < 2.6).map(|i| i as u16).collect();
+    let skull: Vec<u16> = bodied.iter().copied().filter(|&i| p.base[i as usize].y > 5.6 && p.base[i as usize].x.abs() < 1.2).collect();
     let near: Vec<u16> = {
         use rayon::prelude::*;
         pos.par_iter()
-            .map(|q| *skull.iter().min_by(|a, c| (b.v[**a as usize] - *q).length_squared().total_cmp(&(b.v[**c as usize] - *q).length_squared())).unwrap_or(&0))
+            .map(|q| *if q.y < b.marks.chin_y { &bodied } else { &skull }.iter().min_by(|a, c| (b.v[**a as usize] - *q).length_squared().total_cmp(&(b.v[**c as usize] - *q).length_squared())).unwrap_or(&0))
             .collect()
     };
     let hanging = b.marks.chin_y;
     for (q, &s) in pos.iter_mut().zip(&near) {
         let (s, n) = (s as usize, ward.nrm[s as usize]);
         let d = (*q - b.v[s]).dot(n);
-        let mut want = d.max(0.02 * b.unit);
+        // long hair lies on what is worn, not in it
+        let worn = if q.y < hanging { ward.out[s] + 0.10 * b.unit } else { 0.0 };
+        let mut want = d.max(0.02 * b.unit).max(worn);
         if hat && ward.out[s] > 0.0 && ward.covered[s] {
             want = want.min((ward.out[s] - 0.05 * b.unit).max(0.01 * b.unit));
         }
         if d.abs() < 1.6 * b.unit {
             *q += n * (want - d);
-        }
-        // long hair lies on what is worn, not in it
-        if q.y < hanging {
-            let o = ward.out[s] + 0.05 * b.unit;
-            let d = (*q - b.v[s]).dot(n);
-            if d < o && ward.out[s] > 0.0 {
-                *q += n * (o - d);
-            }
         }
     }
     let tex = p.asset(name).tex.clone();
@@ -476,14 +473,17 @@ fn shell(name: &str, mat: Mat, color: [f32; 3], len: f32, ward: &Wardrobe) -> Pi
 pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let len = match r.facial_hair.as_str() {
         "stubble" => 0.0,
-        "moustache" => 0.07,
-        "goatee" => 0.13,
-        "beard" => 0.17,
+        "moustache" => 0.05,
+        "goatee" => 0.09,
+        "beard" => 0.10,
         _ => return None,
     };
     let mut p = shell(&r.facial_hair, Mat::Beard, r.facial_hair_color, len, ward);
     if r.facial_hair == "stubble" {
         p.name = "stubble".into();
+        // (cut hairs are finer than a texel: skin shows between them)
+        let skin = super::albedo(r.melanin, r.redness);
+        p.tint = [0, 1, 2].map(|i| p.tint[i] * 0.6 + skin[i] * 0.4);
         p.occl.clear();
     }
     Some(p)
@@ -545,8 +545,9 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     out.push(teeth);
     out.push(tongue);
     let lash = if r.sex < 0.5 { ["lash1", "lash4"][(rng.u64() % 2) as usize] } else { "lash2" };
-    let dark = r.hair_color.map(|c| (c * 0.35).min(0.05) + 0.004);
-    out.push(make(lash, "lashes", Mat::Lash, Look { tex: lash.into(), nor: String::new(), tint: dark }));
+    let soft = if r.sex >= 0.5 || r.age < 15.0 || r.age > 60.0 { "|soft" } else { "" };
+    let dark = r.hair_color.map(|c| (c * 0.35).min(0.05) + 0.006);
+    out.push(make(lash, "lashes", Mat::Lash, Look { tex: format!("{lash}{soft}"), nor: String::new(), tint: dark }));
     let brows: &[&str] = if r.sex < 0.5 { &["brow1", "brow10", "brow4", "brow8"] } else { &["brow12", "brow9", "brow2", "brow6"] };
     // brows are darker than fair hair, and grey later than it
     let c = r.hair_color;

@@ -360,7 +360,7 @@ def bleed(im, mask):
     return im[i[0], i[1]]
 
 
-def heal(im, mask, r=18):
+def heal(im, mask, r=90):
     """Paint out a mark: smooth colour from around it, with the grain of the cloth beside it."""
     m = nd.binary_dilation(mask, iterations=5)
     w = nd.gaussian_filter((~m).astype(np.float32), r)[..., None]
@@ -451,7 +451,15 @@ def fill_gaps(uv, tri):
     return uv
 
 
-def atlas(m, src_dir, size, diffuse=None, target_mean=0.5, gray=False, heal_mask=None, keep_color=False, ao=0.7, fix=None):
+def dark_patches(l, level, area):
+    """Large patches darker than `level` (openings painted black), not seams or buttons."""
+    lab, n = nd.label(l < level)
+    size = np.bincount(lab.ravel())
+    size[0] = 0
+    return nd.binary_dilation((size > area)[lab], iterations=5)
+
+
+def atlas(m, src_dir, size, diffuse=None, target_mean=0.5, gray=False, heal_mask=None, keep_color=False, ao=0.7, fix=None, lining=False):
     """Cut the garment's part out of its suit's textures: (colour with its own tint divided out, normal map).
     The mesh's uvs move into the cut."""
     files = os.listdir(src_dir)
@@ -486,6 +494,10 @@ def atlas(m, src_dir, size, diffuse=None, target_mean=0.5, gray=False, heal_mask
         if gray:
             c = np.repeat((c @ [0.2126, 0.7152, 0.0722])[..., None], 3, 2)
         c = c / np.maximum(c[mk].mean(0), 1e-4) * target_mean
+    if lining:
+        # the black inside of a collar goes: it takes the cloth's colour, a little deeper
+        hole = dark_patches(c.mean(2), 0.16 * target_mean, 2500)
+        c = np.where(hole[..., None], bleed(c, mk & ~nd.binary_dilation(hole, iterations=14)) * 0.85, c)
     c = bleed(c, mk)
     im = Image.fromarray(srgb(c)).resize((w, h), Image.LANCZOS)
     n = None
@@ -520,9 +532,28 @@ def bind(p, b, group, scale=None):
 TORSO = clo("clothes", "male_casualsuit04").scale
 
 
+def settle(m, b):
+    """Vertices bound far outside their triangle (a sliver of one) go to its nearest corner instead: they would fly off
+    on other bodies, and do not fit the packed weights."""
+    bad = np.abs(m.w).max(1) > 2.0
+    if bad.any():
+        p = m.fit(b)[bad]
+        r = m.ref[bad]
+        near = np.linalg.norm(b[r] - p[:, None], axis=2).argmin(1)
+        r = r[np.arange(len(r)), near]
+        k = np.ones(3)
+        for a, (i, j, d) in m.scale.items():
+            k[a] = abs(b[i, a] - b[j, a]) / d
+        m.ref, m.w, m.off = m.ref.copy(), m.w.copy(), m.off.copy()
+        m.ref[bad] = r[:, None]
+        m.w[bad] = [1, 0, 0]
+        m.off[bad] = (p - b[r]) / k
+    return m
+
+
 def emit(name, m, home, tex, **kw):
     """Write an asset. `home`: the body it was made for (coverage is measured on it)."""
-    m = m.compact()
+    m = settle(m.compact(), BODY[home] if home else base.v)
     pair = np.stack([m.tri.ravel(), m.uvi.ravel()], 1)
     u, inv = np.unique(pair, axis=0, return_inverse=True)
     rec = dict(tex=tex, scale=[list(m.scale[a]) if a in m.scale else [0, 0, 0] for a in range(3)], **kw)
@@ -577,7 +608,9 @@ def blue_mark(x0, y0, x1, y1):
         m = np.zeros(d.shape[:2], bool)
         m[int(y0 * 2048):int(y1 * 2048), int(x0 * 2048):int(x1 * 2048)] = True
         low = np.stack([nd.median_filter(d[::8, ::8, c], 41) for c in range(3)], 2).repeat(8, 0).repeat(8, 1)
-        return nd.binary_dilation(m & (np.abs(d - low).sum(2) > 42), iterations=4)
+        hit = nd.binary_dilation(m & (np.abs(d - low).sum(2) > 30), iterations=3)[::8, ::8]
+        # (the whole print, not its strokes: what is left of them would be pressed into the cloth's relief)
+        return nd.binary_dilation(nd.binary_closing(hit, iterations=8), iterations=2).repeat(8, 0).repeat(8, 1)
     return f
 
 
@@ -589,23 +622,33 @@ def trim_gray(d):
     return np.where(nd.binary_dilation(m, iterations=2)[..., None], ref * 0.72 * l, d)
 
 
+def plain_tee(d):
+    """A t-shirt without its print and its coloured panels: one cloth, and the piping's lines as its seams."""
+    m = (d[..., 0] > d[..., 2] + 25)
+    # (prints have piping's colour too: they are short, seams are long)
+    lab, n = nd.label(nd.binary_dilation(m, iterations=3))
+    ext = np.array([0] + [max(s.stop - s.start for s in o) for o in nd.find_objects(lab)])
+    m &= (ext > 330)[lab]
+    g = m
+    low = 150.0
+    seam = nd.gaussian_filter(nd.binary_dilation(m, iterations=2).astype(np.float32), 1)
+    wear = nd.gaussian_filter(rng.standard_normal(g.shape), 1.2) * 0.05 + nd.gaussian_filter(rng.standard_normal(g.shape), 25) * 0.8
+    return np.repeat((low * (1 - 0.26 * seam) * (1 + wear))[..., None], 3, 2).astype(np.float32)
+
+
 # --- tops
 c = clo("clothes", "male_casualsuit04")
 top = lambda y0, y1, n, uv: y1 > 3 and n > 400
 low = lambda y0, y1, n, uv: y0 < -2 and n > 400
 m = part(c, top)
-put("tee_m", atlas(m, c.dir, 1024, target_mean=0.72, gray=True, fix=trim_gray, heal_mask=blue_mark(.44, .04, .7, .24)))
+put("tee_m", atlas(m, c.dir, 1024, target_mean=0.72, gray=True, fix=plain_tee))
 emit("tee_m", m, "male", "tee_m")
 m = part(c, low)
 put("jeans_m", atlas(m, c.dir, 1024, target_mean=0.36))
 emit("jeans_m", m, "male", "jeans_m")
-c = clo("clothes", "male_casualsuit02")
-m = part(c, top)
-put("long_m", atlas(m, c.dir, 1024, target_mean=0.72, gray=True, fix=trim_gray, heal_mask=blue_mark(.45, .02, .68, .25)))
-emit("long_m", m, "male", "long_m")
 c = clo("clothes", "female_casualsuit01")
 m = part(c, top)
-put("tee_f", atlas(m, c.dir, 1024, target_mean=0.72, gray=True, fix=trim_gray, heal_mask=blue_mark(.68, .1, .88, .36)))
+put("tee_f", atlas(m, c.dir, 1024, target_mean=0.72, gray=True, fix=plain_tee))
 emit("tee_f", m, "female", "tee_f")
 m = part(c, low)
 put("jeans_f", atlas(m, c.dir, 1024, target_mean=0.36))
@@ -635,6 +678,10 @@ def shirt(c, m, name, home):
     # seams and folds of the normal map darken a little (they hold their own shadow)
     edge = np.hypot(nz[..., 0] - 128, nz[..., 1] - 128) / 128
     sh = 0.74 * np.clip(g, 0, 1.2) ** 0.9 * (1 - 0.35 * np.clip(edge - 0.05, 0, 1))
+    # (the openings are painted black: inside a collar or cuff there is shaded cloth)
+    hole = dark_patches(sh, 0.2, 900)
+    fill = bleed(sh[..., None], mk & ~nd.binary_dilation(hole, iterations=8))[..., 0] * 0.88
+    sh = np.where(hole, fill, sh)
     P.img(name, srgb(bleed(sh[..., None].repeat(3, 2), mk)))
     P.img(name + "_n", n)
     P.img(name + "_stripe", np.round(bleed(s[..., None], mk)[..., 0] * 255).astype(np.uint8), 80)
@@ -707,7 +754,7 @@ emit("suit_shirt", inner, "male", "suit_shirt")
 # --- the field jacket and what shows of the shirt inside it
 c = clo("clothes", "male_casualsuit05")
 m = part(c, lambda y0, y1, n, uv: n > 3000)
-put("jacket", atlas(m, c.dir, 1024, target_mean=0.55, gray=True))
+put("jacket", atlas(m, c.dir, 1024, target_mean=0.55, gray=True, lining=True))
 emit("jacket", m, "male", "jacket")
 m = part(c, lambda y0, y1, n, uv: y1 > 3 and n < 1000)
 shirt(c, m, "jacket_shirt", "male")
@@ -1079,7 +1126,7 @@ def peak(length, drop, width, y, zf, th=0.05):
         lo = len(rows) > 3
         x = width * np.sin(a * 1.25) / np.sin(1.25)
         z = zf - (1 - np.cos(a * 1.25)) * width * 0.95 + t * length * np.sqrt(np.maximum(1 - (a * 0.98) ** 2, 0)) ** 0.8
-        yy = y - drop * t ** 1.3 - 0.10 * np.abs(a) ** 2 * (0.4 + t) - (th if lo else 0)
+        yy = y - drop * t ** 1.3 * np.sqrt(np.maximum(1 - (a * 0.98) ** 2, 0)) ** 0.8 - 0.10 * np.abs(a) ** 2 * (0.4 + t) - (th if lo else 0)
         rows.append(np.stack([x, yy, z], 1))
     return hat_grid(np.array(rows))
 
@@ -1100,7 +1147,7 @@ emit("cap", merge([(m1, v), peak(0.85, 0.22, 0.72, yf + 0.06, zf - 0.05)]), "mal
 m1, v, fl, mid = dome(0.34, brow_y + 0.34, hd[1] + 0.75, 60)
 ring = lambda dy, k: np.stack([mid[0] + np.sin(np.linspace(0, 2 * np.pi, 33)[:-1]) * (np.abs(v[:, 0]).max() + k), np.full(32, v[:, 1].min() + dy),
                               mid[2] + np.cos(np.linspace(0, 2 * np.pi, 33)[:-1]) * ((np.ptp(v[:, 2])) / 2 + k * np.where(np.cos(np.linspace(0, 2 * np.pi, 33)[:-1]) > 0.2, 1.9, 1))], 1)
-rows = np.stack([ring(0.42, 0.0), ring(0.2, 0.05), ring(0.12, 0.3), ring(0.08, 0.3), ring(0.12, 0.0)])
+rows = np.stack([ring(0.55, -0.35), ring(0.36, 0.0), ring(0.2, 0.05), ring(0.12, 0.3), ring(0.08, 0.3), ring(0.12, 0.0)])
 emit("hardhat", merge([(m1, v), hat_grid(rows, True)]), "male", "plain", reach=1.0)
 # a peaked cap: band, a wide flat crown, a glossy peak (a part of its own)
 m1, v, fl, mid = dome(0.15, brow_y + 0.2, hd[1] + 0.75)
@@ -1114,6 +1161,28 @@ emit("police_cap", merge([hat_grid(rows, True)]), "male", "fabric", reach=1.2)
 zf = mz + rz
 yf = tilt(y0 + 0.16, zf)
 emit("police_peak", merge([peak(0.62, 0.42, 0.85, yf + 0.08, zf - 0.02)]), None, "plain")
+
+def part_fringe(m):
+    """The bob's fringe hangs over one eye: below the brow it is combed round to the side of the face."""
+    p = m.fit(bf)
+    e = J(bf, "joint-l-eye")
+    zc = J(bf, "head")[2] + 0.1
+    a = np.arctan2(p[:, 0], p[:, 2] - zc)
+    r = np.hypot(p[:, 0], p[:, 2] - zc)
+    t = beard.st(e[1] + 0.62, e[1] + 0.05, p[:, 1])
+    least = np.radians(58) * t
+    side = np.where(a > np.radians(32), 1, -1)
+    turn = np.where(side < 0, np.radians(32) - a, a - np.radians(32)) / np.where(side < 0, np.pi + np.radians(32), np.pi - np.radians(32))
+    lo = np.where(side < 0, -np.radians(32) * (1 - t) + least, np.radians(32) * (1 - t) + least)
+    b = side * (lo + np.clip(turn, 0, 1) * (np.pi - lo))
+    front = beard.st(-0.3, 0.3, p[:, 2] - zc)
+    b = a + (b - a) * t * front
+    q = np.stack([np.sin(b) * r, p[:, 1], zc + np.cos(b) * r], 1)
+    k = np.ones(3)
+    for ax, (i, j, d) in m.scale.items():
+        k[ax] = abs(bf[i, ax] - bf[j, ax]) / d
+    m.off = (m.off + (q - p) / k).astype(np.float32)
+
 
 # --- hair
 for name, tm in (("short01", 0.42), ("short02", 0.45), ("short03", 0.45), ("short04", 0.42), ("bob02", 0.5), ("long01", 0.45), ("ponytail01", 0.45), ("afro01", 0.4)):
@@ -1142,6 +1211,8 @@ for name, tm in (("short01", 0.42), ("short02", 0.45), ("short03", 0.45), ("shor
         H["pony"] = [[int(l), int((lab == l).sum()), pb[lab == l].min(0).round(2).tolist(), pb[lab == l].max(0).round(2).tolist()] for l in big[:12]]
         PONY = (m, lab, pb)
     m.scale = c.scale
+    if name == "bob02":
+        part_fringe(m)
     emit("hair_" + name, m, None, "hair_" + name, sim="hair" if name in ("long01", "ponytail01") else "")
 
 # a bun: the ponytail's drawn-back hair with a wound knot in place of the tail
@@ -1240,7 +1311,7 @@ vals = np.concatenate([b0, arm[:, None], nb], 1)
 pm, smask = paint_map(vals, S)
 px_, py_, pz_, pa_ = pm[..., 0], pm[..., 1], pm[..., 2], pm[..., 3]
 # the base layer: a plain vest and shorts, painted into every skin
-strap = (np.abs(np.abs(px_) - 1.05) < 0.33) & (py_ < 6.1)
+strap = (np.abs(np.abs(px_) - 1.42) < 0.24) & (py_ < 6.1)
 layer = smask & (pa_ < 0.45) & (((py_ > -2.6) & (py_ < 4.75)) | ((py_ >= 4.75) & strap))
 layer = nd.binary_closing(layer, iterations=2)
 rim = layer & ~nd.binary_erosion(layer, iterations=7)
@@ -1248,7 +1319,61 @@ yy, xx = np.mgrid[0:S, 0:S]
 weave = 0.93 + 0.05 * ((xx // 2 + yy // 2) % 2) + 0.02 * rng.standard_normal((S, S))
 cloth = np.stack([weave * v for v in (0.42, 0.43, 0.45)], 2) * np.where(rim, 0.75, 1)[..., None]
 SK = f"{ROOT}/skins/"
+# --- the photographs carry their studio's light: a bright yellow face on a pink body. The slow part of the colour is
+# measured on the mesh (so it runs across the seams of the uv layout) and mostly taken out; lips, pores and lines stay
+eye_ = J(b0, "joint-l-eye")
+mouth_ = (b0[467] + b0[468]) / 2  # (where the lips meet; the joint of that name lies above them)
+on_skin = np.zeros(NV, bool)
+on_skin[BVERT] = True
+hairy = beard.scalp(np.abs(b0[:, 0]), b0[:, 1], b0[:, 2], eye_) > 0.05
+lips = np.linalg.norm((b0 - mouth_) / [0.34, 0.14, 0.5], axis=1) < 1
+sockets = np.linalg.norm((np.abs(b0) * [1, 1, 1] - eye_) / [0.24, 0.16, 0.4], axis=1) < 1
+inner = (np.abs(b0[:, 0]) < 0.5) & (b0[:, 1] > 6.2) & (b0[:, 1] < 6.95) & (b0[:, 2] < 1.36 - 0.9 * np.abs(b0[:, 0])) & (b0[:, 2] > 0.35)
+under = (arm < 0.45) & (((b0[:, 1] > -2.7) & (b0[:, 1] < 4.85)) | ((b0[:, 1] >= 4.75) & (np.abs(np.abs(b0[:, 0]) - 1.42) < 0.32) & (b0[:, 1] < 6.1)))
+plain = on_skin & ~hairy & ~lips & ~sockets & ~inner & ~under
+eT = np.concatenate([BTI[:, [0, 1]], BTI[:, [1, 2]], BTI[:, [2, 0]]])
+G_ = coo_matrix((np.ones(len(eT) * 2), (np.r_[eT[:, 0], eT[:, 1]], np.r_[eT[:, 1], eT[:, 0]])), (NV, NV)).tocsr()
+G_.data[:] = 1
+corner_v, corner_uv = BT[:, :, 0].ravel(), base.vt[BT[:, :, 1].ravel()] * [S - 1, 1 - S] + [0, S - 1]
+
+
+lm, _ = paint_map(np.stack([
+    np.clip(1.25 - np.hypot(b0[:, 0] / 0.27, (b0[:, 1] - mouth_[1]) / 0.095), 0, 1) * (b0[:, 2] > 1.2) * 0.9,
+    0.34 * np.exp(-((np.abs(b0[:, 0]) - 0.42) / 0.2) ** 2 - ((b0[:, 1] - 6.93) / 0.17) ** 2) * (b0[:, 2] > 0.8),
+    0.30 * np.exp(-(b0[:, 0] / 0.14) ** 2 - ((b0[:, 1] - 6.92) / 0.10) ** 2) * (b0[:, 2] > 1.5)], 1), S)
+rosy = nd.gaussian_filter(lm.max(2), 3)
+
+
+def even(a, want):
+    f = nd.gaussian_filter(a, (5, 5, 0))
+    ij = np.clip(np.round(corner_uv).astype(int), 0, S - 1)
+    c = f[ij[:, 1], ij[:, 0]]
+    n = np.bincount(corner_v, minlength=NV)[:, None].clip(1)
+    c = np.stack([np.bincount(corner_v, c[:, k], NV) for k in range(3)], 1) / n
+    w = plain.astype(np.float64)[:, None]
+    v = c * w
+    for _ in range(14):
+        v, w = v + 0.5 * (G_ @ v), w + 0.5 * (G_ @ w)
+        m = max(w.max(), 1)
+        v, w = v / m, w / m
+    low = np.where(w > 1e-9, v / np.maximum(w, 1e-9), want)
+    l, lw = low @ [0.3, 0.6, 0.1], np.dot(want, [0.3, 0.6, 0.1])
+    # (all of the wrong hue goes, and two thirds of the wrong lightness)
+    g = (want / np.maximum(low, 1e-3)) * (l / lw)[:, None] ** 0.18
+    g[inner] = 1
+    g = np.clip(g, 0.4, 2.2)
+    for _ in range(2):
+        g = 0.5 * g + 0.5 * (G_ @ g) / np.maximum(G_.sum(1).A if hasattr(G_.sum(1), "A") else np.asarray(G_.sum(1)), 1)
+    m, _ = paint_map(g, S)
+    a = a * np.where(m > 0.05, m, 1)
+    # blood shows in the lips, the cheeks, the nose and the ears
+    a = a * (1 - rosy[..., None] * np.array([0.10, 0.34, 0.26]))
+    return np.where(a > 0.8, 0.8 + 0.2 * np.tanh((a - 0.8) / 0.2), a)
+
+
 means, hp = {}, {}
+sc = beard.scalp(np.abs(px_), py_, pz_, eye_) * smask
+brow_band = smask & (pz_ > 0.9) & (np.abs(px_) < 0.45) & (py_ > eye_[1] + 0.36) & (py_ < eye_[1] + 0.58)
 face = smask & (py_ > 6.4) & (pz_ > 0.9)
 for age in ("young", "middleage", "old"):
     for race in ("caucasian", "african", "asian"):
@@ -1257,14 +1382,15 @@ for age in ("young", "middleage", "old"):
             a = lin(load(SK + n + ".png", S))
             # the photographs were lit differently: every skin of an ancestry gets the same colour on the face, and
             # the generator tints from there (a tint can only darken, so the dark ones are lifted a little)
-            want = np.array({"caucasian": (0.64, 0.37, 0.26), "asian": (0.62, 0.38, 0.24), "african": (0.22, 0.10, 0.055)}[race])
+            want = np.array({"caucasian": (0.64, 0.37, 0.26), "asian": (0.62, 0.38, 0.24), "african": (0.22, 0.108, 0.066)}[race])
             arms, fc_ = np.median(a[smask & ~layer & (pa_ > 0.5)], 0), np.median(a[face], 0)
             y_ = beard.st(5.2, 6.3, py_)[..., None]  # (hands and arms on their own, blending up the neck)
             gain = (want / fc_) * y_ + (want * 0.97 / arms) * (1 - y_)
             # (highlights keep their detail: a soft shoulder)
             a = a * gain
             a = np.where(a > 0.8, 0.8 + 0.2 * np.tanh((a - 0.8) / 0.2), a)
-            means[n] = [round(float(x), 4) for x in np.median(a[smask & ~layer & (pa_ > 0.5)], 0)] + [round(float(x), 4) for x in np.median(a[face], 0)]
+            a = even(a, want)
+            means[n] = [round(float(x), 4) for x in np.median(a[smask & ~layer & (pa_ > 0.5)], 0)] + [round(float(x), 4) for x in np.median(a[face], 0)] + [round(float(x), 4) for x in np.median(a[brow_band], 0)]
             if race == "caucasian":
                 hp[age, g] = a @ [0.3, 0.6, 0.1]
             a = np.where(layer[..., None], cloth, a)
@@ -1272,8 +1398,7 @@ for age in ("young", "middleage", "old"):
             P.img("skin_" + n, srgb(a), 88)
 H["skin_means"] = means
 # where the skins have a painted scalp (a bald head paints it over), and where freckles may lie
-sc = beard.scalp(np.abs(px_), py_, pz_, J(b0, "joint-l-eye")) * smask
-P.img("scalp", Image.fromarray(np.round(nd.gaussian_filter(np.maximum(sc, nd.maximum_filter(sc, 25) * 0.9), 6) * 255).astype(np.uint8)).resize((512, 512), Image.BOX), 85)
+P.img("scalp", Image.fromarray(np.round(np.maximum(sc, nd.gaussian_filter(nd.maximum_filter(sc, 61), 26)) * 255).astype(np.uint8)).resize((512, 512), Image.BOX), 85)
 frk = beard.st(6.3, 6.9, py_) * beard.st(0.7, 1.1, pz_) * beard.st(8.2, 7.6, py_) + 0.35 * (pa_ > 0.5)
 P.img("freckle", Image.fromarray(np.round(np.clip(frk, 0, 1) * smask * 255).astype(np.uint8)).resize((512, 512), Image.BOX), 85)
 # relief from the photographs: pores and lines (a high pass of the skin's lightness), and roughness and occlusion
@@ -1291,7 +1416,7 @@ for (age, g), l in hp.items():
 # ---------------------------------------------------------------- beards, stubble and cropped hair
 # where hair grows on the face: a value per base vertex and style
 fx, fy, fz = np.abs(b0[:, 0]), b0[:, 1], b0[:, 2]
-mouth = J(b0, "joint-mouth")
+mouth = (b0[467] + b0[468]) / 2
 jaw = J(b0, "joint-jaw")
 eyeb = J(b0, "joint-l-eye")
 H["face_marks"] = dict(mouth=mouth.tolist(), jaw=jaw.tolist(), eye=eyeb.tolist())

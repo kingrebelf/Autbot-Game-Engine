@@ -183,7 +183,7 @@ pub struct Stats {
 }
 
 /// Bumped whenever the output for a given profile changes (cache keys include it).
-pub const GENERATOR_VERSION: &str = "charstudio-20";
+pub const GENERATOR_VERSION: &str = "charstudio-21";
 
 /// Area-weighted vertex normals of a triangle mesh.
 pub fn mesh_normals(pos: &[Vec3], tris: &[[u32; 3]]) -> Vec<Vec3> {
@@ -212,7 +212,7 @@ pub fn albedo(melanin: f32, blood: f32) -> [f32; 3] {
     let cm = 0.1 + 3.2 * melanin.clamp(0.0, 1.0).powf(1.3);
     let ch = 0.25 + 0.7 * blood.max(0.0);
     let cy = 0.5 * (1.0 - 0.5 * melanin.clamp(0.0, 1.0));
-    let (sm, sh, sy) = ([0.45, 0.62, 0.85], [0.03, 0.55, 0.42], [0.0, 0.08, 0.55]);
+    let (sm, sh, sy) = ([0.47, 0.61, 0.73], [0.03, 0.55, 0.42], [0.0, 0.08, 0.55]);
     let base = [0.95, 0.9, 0.85];
     [0, 1, 2].map(|i| base[i] * (-(cm * sm[i] + ch * sh[i] + cy * sy[i])).exp() * 0.8)
 }

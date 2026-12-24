@@ -8,6 +8,7 @@
 //! - `skin_<age>_<ancestry>_<sex>[|bald][|f<freckles>]`
 //! - `eye|r,g,b` (iris colour)
 //! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
+//! - `<lash>|soft` (finer lashes)
 //! - `hair_<style>` (strands, tinted by the material, with their cut-out)
 
 use glam::Vec3;
@@ -235,10 +236,10 @@ impl Pack {
             _ => [1.0; 3],
         }
     }
-    /// A skin's own colour on the arms and on the face (medians, linear).
-    pub fn skin_mean(&self, name: &str) -> ([f32; 3], [f32; 3]) {
+    /// A skin's own colour on the arms, on the face and on the forehead (medians, linear).
+    pub fn skin_mean(&self, name: &str) -> ([f32; 3], [f32; 3], [f32; 3]) {
         let m = &self.head.skin_means[name.trim_start_matches("skin_")];
-        ([m[0], m[1], m[2]], [m[3], m[4], m[5]])
+        ([m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]])
     }
 
     fn jpeg(&self, name: &str) -> Option<image::DynamicImage> {
@@ -307,6 +308,12 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     if base == "eye" {
         return eye(p, args.first().and_then(|a| floats(a)));
     }
+    if args[..] == ["soft"] {
+        // finer strands: a man's or a child's lashes
+        let mut im = texture(base)?;
+        im.pixels_mut().for_each(|c| c.0[3] = (c.0[3] as f32 * 0.55) as u8);
+        return Some(im);
+    }
     if let [pattern, a, b] = args[..] {
         return patterned(p, base, pattern, floats(a)?, floats(b)?);
     }
@@ -336,7 +343,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
         let g = |x, y| m.get_pixel(x, y).0[0] as f32 / 255.0;
         (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
     };
-    let face = p.skin_mean(base).1;
+    let fore = p.skin_mean(base).2;
     for a in args {
         if *a == "bald" {
             let m = p.jpeg("scalp")?.to_luma8();
@@ -347,7 +354,7 @@ fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
                         let c = im.get_pixel_mut(x, y);
                         let n = noise(x, y, 5) * 0.03 + noise(x / 9, y / 9, 6) * 0.03 + noise(x / 40, y / 40, 7) * 0.05;
                         for i in 0..3 {
-                            let s = face[i] * (1.0 + n);
+                            let s = fore[i] * (1.0 + n);
                             c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + s * k);
                         }
                     }
@@ -398,6 +405,9 @@ fn noise(x: u32, y: u32, s: u32) -> f32 {
 fn eye(p: &Pack, color: Option<[f32; 3]>) -> Option<image::RgbaImage> {
     let mut im = p.jpeg("eye")?.to_rgba8();
     let Some(color) = color else { return Some(im) };
+    // (named eye colours are what people call them; irises are greyer)
+    let grey = color.iter().sum::<f32>() / 3.0;
+    let color = color.map(|c| (c * 0.6 + grey * 0.4) * 0.85);
     let s = im.width() as f32;
     for (cx, cy) in EYE_CENTRES {
         let (cx, cy, r) = (cx * s, cy * s, IRIS_R * s);
@@ -445,7 +455,7 @@ fn patterned(p: &Pack, base: &str, pattern: &str, a: [f32; 3], b: [f32; 3]) -> O
         let t = (x / period).rem_euclid(1.0);
         ((duty - (t - 0.5).abs() * 2.0) * period * 0.25 + 0.5).clamp(0.0, 1.0)
     };
-    let (n_check, n_stripe) = if tile { (4.0, 6.0) } else { (13.0, 22.0) };
+    let (n_check, n_stripe) = if tile { (4.0, 6.0) } else { (13.0, 40.0) };
     let (pc, ps) = (w as f32 / n_check, w as f32 / n_stripe);
     Some(image::RgbaImage::from_fn(w, h, |x, y| {
         let c = im.get_pixel(x, y).0;

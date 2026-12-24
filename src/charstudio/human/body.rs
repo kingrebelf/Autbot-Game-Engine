@@ -93,6 +93,9 @@ fn three(x: f32) -> [f32; 3] {
     [(1.0 - 2.0 * x).max(0.0), 1.0 - (2.0 * x - 1.0).abs(), (2.0 * x - 1.0).max(0.0)]
 }
 
+/// Base vertices in the middle of the upper and lower lip, where they meet.
+const LIPS: [usize; 2] = [467, 468];
+
 const AGES: [&str; 4] = ["baby", "child", "young", "old"];
 const LEVELS: [&str; 3] = ["min", "average", "max"];
 
@@ -173,11 +176,11 @@ fn shape(p: &Pack, r: &Resolved) -> Vec<Vec3> {
     for n in p.hidden_axes() {
         let sd = match n {
             "x_belly" => 0.0,
-            "x_eye_bag" | "x_laugh" | "x_double_chin" => 0.18,
-            "x_chin_cleft" => 0.22,
-            "x_head_age" => 0.12,
-            n if n.starts_with("x_asym") => 0.35,
-            _ => 0.32,
+            "x_eye_bag" | "x_laugh" | "x_double_chin" | "x_head_round" | "x_head_oval" | "x_head_diamond" | "x_head_depth" | "x_chin_w" | "x_progn" | "x_brow_angle" => 0.15,
+            "x_chin_cleft" => 0.2,
+            "x_head_age" => 0.1,
+            n if n.starts_with("x_asym") => 0.3,
+            _ => 0.24,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
         let fat = r.weight - 0.5;
@@ -188,11 +191,17 @@ fn shape(p: &Pack, r: &Resolved) -> Vec<Vec3> {
             "x_cheek_vol" => x += fat * 0.5 - old * 0.25,
             "x_eye_bag" => x = x.abs() * 0.6 + old * 0.5,
             "x_laugh" => x = x.abs() * 0.6 + old * 0.6,
+            // (MakeHuman's resting face is stern: the brows ease and the mouth's corners lift a little)
+            "x_brow_angle" => x += 0.35,
+            "x_mouth_ang" => x += 0.22,
+            "x_head_oval" => x += 0.22 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,
             _ => {}
         }
         p.axis(n, x * soft, &mut v);
     }
+    // the trace of a smile
+    p.add("e/mouth-corner-puller", 0.05 + 0.10 * rng.f(), &mut v);
     // --- the head's size, about the top of the neck
     let hs = r.b("head_size") * 0.05;
     if hs != 0.0 {
@@ -266,10 +275,11 @@ pub fn build(r: &Resolved) -> Body {
     }
     let crown_y = r.height;
     // the chin's lowest point: the skin in front of the jaw, below the mouth
-    let mouth = j("joint-mouth");
-    let base_mouth = p.joint("joint-mouth", &p.base);
+    // (where the lips meet)
+    let mouth = (v[LIPS[0]] + v[LIPS[1]]) * 0.5;
+    let base_mouth = (p.base[LIPS[0]] + p.base[LIPS[1]]) * 0.5;
     let chin_y = (0..p.base.len())
-        .filter(|&i| !p.ring[i].is_empty() && p.base[i].x.abs() < 0.15 && p.base[i].z > base_mouth.z - 0.2 && p.base[i].y < base_mouth.y && p.base[i].y > base_mouth.y - 0.75)
+        .filter(|&i| !p.ring[i].is_empty() && p.base[i].x.abs() < 0.15 && p.base[i].z > base_mouth.z - 0.35 && p.base[i].y < base_mouth.y && p.base[i].y > base_mouth.y - 0.55)
         .map(|i| v[i].y)
         .fold(mouth.y, f32::min);
     let head = HeadFrame { origin: (eyes[0] + eyes[1]) * 0.5, rot: Quat::IDENTITY, hh: crown_y - chin_y };

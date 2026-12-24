@@ -13,30 +13,30 @@ def st(a, b, x):
 def fields(X, Y, Z, mouth, eye):
     """Growth (0..1) per style, from places on MakeHuman's neutral head (decimetres)."""
     my, mz = mouth[1], Z
-    lip = np.hypot(X / 0.30, (Y - my) / 0.105)  # 1 on the lips' edge
+    lip = np.hypot(X / 0.27, (Y - my) / 0.085)  # 1 on the lips' edge
     off_lips = st(1.0, 1.35, lip)
     front = st(0.35, 0.7, mz)
     # a line from the sideburn (by the ear) down the cheek to the mouth's corner
-    cheek = my + 0.12 + 1.35 * np.clip(X - 0.30, 0, 1) ** 1.35
+    cheek = my + 0.07 + 1.15 * np.clip(X - 0.30, 0, 1) ** 1.3
     side = Y < eye[1] + 0.05
-    under = st(5.95, 6.2, Y - 0.25 * (Z < 0.9) * np.clip(0.9 - Z, 0, 0.5))
+    under = st(5.9, 6.12, Y - 0.25 * (Z < 0.9) * np.clip(0.9 - Z, 0, 0.5))
     beard = st(0.0, 0.14, cheek - Y) * off_lips * under * side * st(0.02, 0.22, Z)
-    nose = my + 0.31
-    mou = st(0.0, 0.05, Y - (my + 0.03)) * st(0.0, 0.06, nose - Y) * st(0.0, 0.08, 0.42 - X) * off_lips * front
-    mou = np.maximum(mou, st(0, 0.06, 0.10 - np.abs(X - 0.36)) * st(-0.18, -0.05, Y - my) * st(0, 0.1, my + 0.12 - Y) * front * 0.9)
-    chin = st(0.0, 0.1, 0.36 - X) * st(0.0, 0.06, my - 0.07 - Y) * st(6.05, 6.25, Y) * off_lips * front
+    nose = my + 0.175
+    mou = st(0.0, 0.04, Y - (my + 0.03)) * st(0.0, 0.05, nose - Y) * st(0.0, 0.08, 0.33 - X) * off_lips * front
+    mou = np.maximum(mou, st(0, 0.05, 0.075 - np.abs(X - 0.31)) * st(-0.12, -0.03, Y - my) * st(0, 0.06, my + 0.08 - Y) * front * 0.9)
+    chin = st(0.0, 0.1, 0.30 - X) * st(0.0, 0.05, my - 0.075 - Y) * st(6.0, 6.18, Y) * off_lips * front
     return dict(beard=np.maximum(beard, mou), moustache=mou, goatee=np.maximum(chin, mou * 0.95), stubble=np.maximum(beard, mou))
 
 
 def scalp(X, Y, Z, eye):
     """Where a cropped head has hair: the hairline over the brow, round the temples and ears, down to the nape."""
-    front = eye[1] + 0.72 - 0.25 * np.clip(X - 0.35, 0, 1) - 0.0 * Z
+    front = eye[1] + 0.66 + 0.06 * st(0.1, 0.35, X) - 0.46 * st(0.42, 0.68, X)
     back = eye[1] - 0.45
     t = st(0.75, 0.05, Z)
     line = front * (1 - t) + back * t
-    burn = (X > 0.55) & (Z > 0.25) & (Z < 0.6)
+    burn = (X > 0.55) & (Z > 0.25) & (Z < 0.68)
     line = np.where(burn, np.minimum(line, eye[1] - 0.05), line)
-    return st(0.0, 0.10, Y - line)
+    return st(0.0, 0.14, Y - line) * np.where(Y < 7.5, st(0.77, 0.72, X), 1)  # (not on the ears)
 
 
 def make(P, H, X, Y, Z, XS, mask, mouth, eye, base, BT, b0, rng, S):
@@ -98,7 +98,7 @@ def make(P, H, X, Y, Z, XS, mask, mouth, eye, base, BT, b0, rng, S):
     shells("beard", f3["beard"], f2["beard"], 6, 512, 5.0, 0.9, 1, 0.92)
     shells("moustache", f3["moustache"], f2["moustache"], 4, 512, 6.0, 1.2, 2, 0.92)
     shells("goatee", f3["goatee"], f2["goatee"], 6, 512, 5.0, 1.0, 3, 0.92)
-    shells("stubble", f3["stubble"], f2["stubble"], 1, 1024, 1.6, 0.8, 4, 0.42)
+    shells("stubble", f3["stubble"], f2["stubble"], 1, 1024, 1.3, 0.8, 4, 0.33)
     s3 = scalp(np.abs(V[:, 0]), V[:, 1], V[:, 2], eye)
     s2 = scalp(X, Y, Z, eye)
     shells("buzz", s3, s2, 2, 1024, 1.6, 0.9, 5, 0.85)
