@@ -194,6 +194,9 @@ pub struct FurnSpec {
     pub era: String,
     pub tier: String,
     pub seed: u64,
+    /// The modern era before computers: typewriters, dials and lamps.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub analog: bool,
 }
 
 pub fn key_of<T: Serialize>(tag: &str, s: &T) -> String {
@@ -256,6 +259,7 @@ pub(super) struct F {
     pub w: f32,
     pub h: f32,
     pub d: f32,
+    pub analog: bool,
 }
 
 /// A piece in metres.
@@ -264,7 +268,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
     let mut r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     let c = colours(e, tier, &mut r);
     let [w, h, d] = s.size;
-    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d };
+    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, analog: s.analog };
     match s.item.as_str() {
         "bed_single" | "bed_double" | "bed_king" => f.bed(),
         "crib" => f.crib(),

@@ -129,6 +129,9 @@ impl F {
     /// A lit display facing +z with something on it.
     pub(super) fn screen(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, z: f32) {
         let (w, h) = (x1 - x0, y1 - y0);
+        if self.analog {
+            return self.dials(x0, y0, x1, y1, z);
+        }
         self.k.bx([x0, y0, z - 0.03], [x1, y1, z], &black());
         let b = 0.012f32.min(w * 0.04);
         let c = [[0.06, 0.14, 0.24], [0.07, 0.18, 0.18], [0.1, 0.11, 0.2], [0.82, 0.86, 0.9]][self.r.int(0, 3) as usize];
@@ -148,8 +151,55 @@ impl F {
             }
         }
     }
+    /// What stood there before screens: a board of flaps when it is wide, else a panel with dials and lamps.
+    fn dials(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, z: f32) {
+        let (w, h) = (x1 - x0, y1 - y0);
+        if w > 1.0 {
+            self.k.bx([x0, y0, z - 0.05], [x1, y1, z], &black());
+            let ink = plain([0.9, 0.88, 0.8], 0.6);
+            for i in 0..(h / 0.11) as i32 {
+                let y = y1 - 0.09 - i as f32 * 0.11;
+                for (a, b) in [(0.04, 0.16), (0.2, 0.62), (0.68, 0.78), (0.83, 0.95)] {
+                    let b = a + (b - a) * self.r.range([0.6, 1.0]);
+                    self.k.bx([x0 + w * a, y, z], [x0 + w * b, y + 0.04, z + 0.002], &ink);
+                }
+            }
+            return;
+        }
+        self.k.bx([x0, y0, z - 0.03], [x1, y1, z], &plain([0.36, 0.42, 0.38], 0.5));
+        let r = (h * 0.24).min(w * 0.2);
+        let n = ((w / (r * 2.6)) as i32).clamp(1, 4);
+        for i in 0..n {
+            self.gauge(v3(x0 + w * (i as f32 + 0.5) / n as f32, y0 + h * 0.64, z), r);
+        }
+        for i in 0..n * 2 {
+            let (x, y, q) = (x0 + w * (i as f32 + 0.5) / (n * 2) as f32, y0 + h * 0.2, r * 0.22);
+            let c = [[0.9, 0.2, 0.12], [0.2, 0.75, 0.3], [0.95, 0.7, 0.2]][self.r.int(0, 2) as usize];
+            self.lying(v3(x, y, z), v3(x, y, z + 1.0), &[(q, 0.0), (q, q * 0.6), (0.0, q)], 8, &plain(c, 0.3));
+        }
+    }
+    /// A typewriter with a sheet in it, its keys towards +z.
+    fn typewriter(&mut self, at: Vec3) {
+        let k = self.apart(|f| {
+            let m = plain([0.12, 0.14, 0.13], 0.4);
+            f.k.soft([-0.19, 0.01, -0.16], [0.19, 0.12, 0.02], 0.02, &m);
+            f.k.beam(v3(0.0, 0.04, 0.17), v3(0.0, 0.09, 0.0), Vec3::Y, 0.34, 0.03, &m);
+            f.drum(v3(-0.23, 0.15, -0.09), v3(0.23, 0.15, -0.09), 0.025, 10, &black());
+            f.k.beam(v3(0.0, 0.13, -0.12), v3(0.0, 0.32, -0.17), Vec3::Z, 0.21, 0.002, &white());
+            for row in 0..4 {
+                for i in 0..10 {
+                    let (x, y, z) = (-0.14 + 0.03 * i as f32 + 0.005 * row as f32, 0.068 + 0.014 * row as f32, 0.15 - 0.034 * row as f32);
+                    f.k.bx([x - 0.01, y, z - 0.01], [x + 0.01, y + 0.012, z + 0.01], &plain([0.85, 0.83, 0.75], 0.5));
+                }
+            }
+        });
+        self.k.place(&k, at, 0.0);
+    }
     /// A monitor on a foot, its screen towards +z.
     pub(super) fn monitor(&mut self, at: Vec3, w: f32) {
+        if self.analog {
+            return self.typewriter(at + Vec3::Z * 0.1);
+        }
         let k = self.apart(|f| f.screen(-w * 0.5, 0.12, w * 0.5, 0.12 + w * 0.58, 0.0));
         self.k.place(&k, at, 0.0);
         self.k.bx([at.x - 0.025, at.y, at.z - 0.06], [at.x + 0.025, at.y + 0.2, at.z - 0.03], &black());
@@ -159,6 +209,14 @@ impl F {
     pub(super) fn desk_top(&mut self, at: Vec3, turned: bool) {
         let e = self.e;
         let k = self.apart(|f| {
+            if f.analog {
+                f.typewriter(Vec3::ZERO);
+                f.table_lamp(v3(-0.42, 0.0, -0.12));
+                let black = black();
+                f.k.soft([0.32, 0.0, -0.12], [0.5, 0.07, 0.04], 0.03, &black);
+                f.k.soft([0.3, 0.08, -0.06], [0.52, 0.12, -0.01], 0.02, &black);
+                return;
+            }
             if e >= 5 {
                 f.monitor(v3(0.0, 0.0, -0.14), 0.52);
                 f.k.bx([-0.2, 0.0, 0.08], [0.2, 0.018, 0.2], &black());

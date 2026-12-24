@@ -156,8 +156,11 @@ fn main() {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(k) = kinds.get(i) else { break };
                 let mut text = String::new();
-                for era in ["early_modern", "industrial", "modern", "near_future"] {
-                    let prof = profile_from(&json!({"era": era, "region": a.get("region").cloned().unwrap_or(json!("north_america")), "settlement": "city"})).0;
+                // {"years": [1935, 1965]} walks through years, else the default year of each era
+                let times: Vec<Value> = a.get("years").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| ["early_modern", "industrial", "modern", "near_future"].map(|e| json!(e)).to_vec());
+                for time in &times {
+                    let era = &time.to_string();
+                    let prof = profile_from(&json!({if time.is_string() { "era" } else { "year" }: time, "region": a.get("region").cloned().unwrap_or(json!("north_america")), "settlement": "city"})).0;
                     let rs = Library::get().resolve(&prof).unwrap();
                     let (mut bad, mut notes, mut n, mut t, mut slow, mut rooms) = (vec![], std::collections::BTreeMap::<String, u32>::new(), 0, 0.0, 0.0f32, 0);
                     for seed in 0..seeds { for fixed in [false, true] {
@@ -196,7 +199,7 @@ fn main() {
                     let (c, r) = ((i % cols) as f32, (rows - 1 - i / cols) as f32); let at = Vec3::new((c - (cols as f32 - 1.0) * 0.5) * 2.3, r * 1.9, -r * 1.9);
                     sc.prim("cube", at + Vec3::new(0.0, -0.05, 0.0), Quat::IDENTITY, Vec3::new(2.24, 0.1, 1.84), Vec3::splat(0.42), 0.0);
                     let size: Vec<f32> = all[k]["size"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
-                    let spec = furniture::FurnSpec { item: k.clone(), size: [size[0], size[2], size[1]], era: prof.era.clone(), tier: "middle".into(), seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1) };
+                    let spec = furniture::FurnSpec { analog: prof.technology < 7.9 && prof.era == "modern", item: k.clone(), size: [size[0], size[2], size[1]], era: prof.era.clone(), tier: "middle".into(), seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1) };
                     let m = furniture::furniture(&spec); let f = 1.45 / (size[0].hypot(size[1]) * 0.95).max(size[2]);
                     let lo = m.vertices.iter().fold(Vec3::MAX, |q, v| q.min(Vec3::from(v.pos))); let hi = m.vertices.iter().fold(Vec3::MIN, |q, v| q.max(Vec3::from(v.pos)));
                     println!("  {} {k} {size:?} tris {} x {:.2}..{:.2} y {:.2}..{:.2} z {:.2}..{:.2}", i + 1, m.indices.len() / 3, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z);

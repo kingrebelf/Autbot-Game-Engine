@@ -246,6 +246,9 @@ impl Library {
         rs.settlement = p.settlement.clone();
         rs.year = p.year;
         rs.technology = p.technology;
+        for r in rs.rooms.values_mut() {
+            r.furniture.retain(|f| civic::exists(&f.item, p.technology));
+        }
         // substitutions (a region's church is a temple or a mosque)
         let sub = rs.substitute.clone();
         let swap = |b: &str| -> String { sub.get(b).cloned().unwrap_or_else(|| b.to_string()) };

@@ -183,6 +183,9 @@ pub struct BuildingPlan {
     pub name: String,
     #[serde(skip)]
     pub year: i32,
+    /// 0 = not said: things are drawn as the era has them.
+    #[serde(skip)]
+    pub technology: f32,
     pub label: String,
     pub plan: String,
     pub width: f32,
@@ -419,7 +422,7 @@ impl<'a> Ctx<'a> {
         let bedrooms = if trim >= 2 { bedrooms.min(bt.bedrooms[0]).saturating_sub(trim - 2).max(bt.bedrooms[0].min(1)) } else { bedrooms };
         if bt.plan == "none" || bt.program.is_empty() {
             let (w, d) = (inp.width.unwrap_or(20.0), inp.depth.unwrap_or(20.0));
-            return Ok(BuildingPlan { name: String::new(), year: 0, building: inp.building.clone(), label: bt.label.clone(), plan: "none".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m, occupants: 0, bedrooms: 0, wcs_required: 0, levels: vec![], stairs: vec![], notes: vec!["A structure without a floor plan (monument, open-air venue or engineering work); its form is drawn from form_params.".into()], is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: is_public(bt) });
+            return Ok(BuildingPlan { name: String::new(), year: 0, technology: 0.0, building: inp.building.clone(), label: bt.label.clone(), plan: "none".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m, occupants: 0, bedrooms: 0, wcs_required: 0, levels: vec![], stairs: vec![], notes: vec!["A structure without a floor plan (monument, open-air venue or engineering work); its form is drawn from form_params.".into()], is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: is_public(bt) });
         }
         // ---- programme
         let gross_guess: f32 = bt.program.iter().map(|p| room_type(rs, &p.room).target_area_m2 * p.scale * p.count.max(1.0)).sum::<f32>() * 1.3;
@@ -567,7 +570,7 @@ impl<'a> Ctx<'a> {
         let t = ir.exterior_wall_m;
         let wi = ir.interior_wall_m;
         let mut plan = BuildingPlan {
-            name: String::new(), year: 0, building: inp.building.clone(),
+            name: String::new(), year: 0, technology: 0.0, building: inp.building.clone(),
             label: bt.label.clone(),
             plan: bt.plan.clone(),
             width: r3(w),
@@ -1883,7 +1886,7 @@ impl<'a> Ctx<'a> {
         }
         let _ = trs;
         let hall_d = ir.corridor_width_m.max(1.1).max(room_type(rs, "entry").min_width_m);
-        let mut plan = BuildingPlan { name: String::new(), year: 0, building: key.into(), label: bt.label.clone(), plan: "suite".into(), width: r3(w), depth: r3(d), floors: 1, floor_height_m: 2.8, exterior_wall_m: 0.0, interior_wall_m: wi, occupants: (bedrooms as f32 * 1.7).ceil() as u32, bedrooms, wcs_required: 0, levels: vec![Level { index: 0, y: 0.0, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }], stairs: vec![], notes: vec![], is_unit: true, tier: tier.into(), seed: 0, is_public: false };
+        let mut plan = BuildingPlan { name: String::new(), year: 0, technology: 0.0, building: key.into(), label: bt.label.clone(), plan: "suite".into(), width: r3(w), depth: r3(d), floors: 1, floor_height_m: 2.8, exterior_wall_m: 0.0, interior_wall_m: wi, occupants: (bedrooms as f32 * 1.7).ceil() as u32, bedrooms, wcs_required: 0, levels: vec![Level { index: 0, y: 0.0, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }], stairs: vec![], notes: vec![], is_unit: true, tier: tier.into(), seed: 0, is_public: false };
         let back_depth = d - hall_d - wi;
         let mut back: Vec<Req> = reqs.iter().filter(|r| room_type(rs, &r.kind).daylight || reqs.len() > 2).cloned().collect();
         let mut beside: Vec<Req> = reqs.iter().filter(|r| !(room_type(rs, &r.kind).daylight || reqs.len() > 2)).cloned().collect();

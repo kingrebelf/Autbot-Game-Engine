@@ -29,6 +29,8 @@ pub struct Book {
     pub suites: BTreeMap<String, Suite>,
     /// Where the pieces of a room stand, by room kind.
     pub sets: BTreeMap<String, Vec<Piece>>,
+    /// From which technology level a room, suite or piece exists, and until which (0 = still).
+    pub tech: BTreeMap<String, [f32; 2]>,
     /// The room table itself is read by the rules; here only how each room is finished.
     pub rooms: BTreeMap<String, Look>,
 }
@@ -197,6 +199,11 @@ fn in_era(r: &Option<[u8; 2]>, e: u8) -> bool {
     r.is_none_or(|[a, b]| (a..=b).contains(&e))
 }
 
+/// Does a room, suite or piece exist at a level of technology?
+pub fn exists(what: &str, tech: f32) -> bool {
+    book().tech.get(what).is_none_or(|[a, b]| tech >= *a && (*b == 0.0 || tech < *b))
+}
+
 /// The upper part of a room that rises through two storeys.
 pub fn is_void(kind: &str) -> bool {
     kind.starts_with("void_")
@@ -250,6 +257,7 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Option<BuildingPlan> {
     best.map(|(_, mut p)| {
         p.name = super::names::company(&inp.building, inp.seed, &super::names::Place::of(rs, "")).name;
         p.year = rs.year;
+        p.technology = rs.technology;
         p
     })
 }
@@ -358,7 +366,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
     let mut wants: Vec<(usize, Unit, u32)> = vec![];
     let mut more: Vec<(f32, Unit, u32)> = vec![];
     for (di, d) in depts.iter().enumerate() {
-        for w in d.rooms.iter().filter(|w| in_era(&w.eras, e)) {
+        for w in d.rooms.iter().filter(|w| in_era(&w.eras, e) && exists(&w.room, rs.technology) && exists(&w.suite, rs.technology)) {
             let Some(u) = unit_of(rs, w, di, zone_no(&d.zone)) else { return Err(format!("civic.json: no room or suite '{}{}'", w.room, w.suite)) };
             if w.more > 0.0 {
                 more.push((w.more, Unit { must: false, ..u.clone() }, 0));
@@ -374,7 +382,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
         }
     }
     let area_of = |u: &Unit| if u.len > 0.0 { u.len * (u.d[0] + u.d[1].min(u.d[0] * 1.5)) * 0.5 } else { u.area };
-    let ends: Vec<&End> = br.ends.iter().filter(|x| in_era(&x.eras, e)).collect();
+    let ends: Vec<&End> = br.ends.iter().filter(|x| in_era(&x.eras, e) && exists(&x.suite, rs.technology)).collect();
     // ---- footprint
     let (w, d) = match (inp.width, inp.depth) {
         (Some(w), Some(d)) => (w, d),
@@ -403,7 +411,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
         per_floor_wc = ((occupants as f32 / per_wc / floors as f32).ceil() as u32).clamp(1, 10);
     }
     let mut plan = BuildingPlan {
-        name: String::new(), year: 0, building: inp.building.clone(), label: bt.label.clone(), plan: "civic".into(), width: r3(w), depth: r3(d), floors, floor_height_m: fh, exterior_wall_m: t, interior_wall_m: wi, occupants, bedrooms: 0, wcs_required: 0,
+        name: String::new(), year: 0, technology: 0.0, building: inp.building.clone(), label: bt.label.clone(), plan: "civic".into(), width: r3(w), depth: r3(d), floors, floor_height_m: fh, exterior_wall_m: t, interior_wall_m: wi, occupants, bedrooms: 0, wcs_required: 0,
         levels: (0..floors).map(|i| Level { index: i, y: r3(i as f32 * fh), rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }).collect(),
         stairs: vec![], notes, is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: true,
     };
@@ -522,7 +530,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
         }
     }
     // ---- spare lengths: more of what the departments there are made of
-    let fillers: Vec<Unit> = br.filler.iter().filter_map(|k| unit_of(rs, &Want { room: k.clone(), ..Default::default() }, 0, 1)).collect();
+    let fillers: Vec<Unit> = br.filler.iter().filter(|k| exists(k, rs.technology)).filter_map(|k| unit_of(rs, &Want { room: k.clone(), ..Default::default() }, 0, 1)).collect();
     for (l, lv) in rows.iter_mut().enumerate() {
         let mut filled: Vec<String> = vec![];
         for row in lv.iter_mut() {
@@ -1425,7 +1433,7 @@ pub(super) fn arrange(rs: &RuleSet, room: &Room, doors: &[Door], wins: &[Window]
     let mut gates: Vec<f32> = doors.iter().filter(|d| d.kind == "garage").map(|d| d.centre - if d.axis == Axis::X { r.x0 } else { r.z0 }).map(|c| if pl.flip { len - c } else { c }).collect();
     gates.sort_by(f32::total_cmp);
     let mut items: Vec<Item> = vec![];
-    for p in set.iter().filter(|p| in_era(&p.eras, e) && r.area() >= p.from_m2) {
+    for p in set.iter().filter(|p| in_era(&p.eras, e) && exists(&p.item, rs.technology) && r.area() >= p.from_m2) {
         let Some(f) = rs.furniture.get(&p.item) else { continue };
         if p.chance < 1.0 && !rng.chance(p.chance) || p.alt && items.iter().any(|i| i.item == p.item) {
             continue;
