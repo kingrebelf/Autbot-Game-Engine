@@ -219,6 +219,35 @@ fn a_boulder_hits_a_parked_car() {
     }
 }
 
+/// However big and wherever it hits, a ball stays outside the car: the procedural cars have a metre between nodes.
+#[test]
+fn balls_do_not_get_between_the_nodes() {
+    for level in [Level::Full, Level::Rigid] {
+        for d in [0.4f32, 0.8, 1.2, 1.6] {
+            for off in [-0.9f32, 0.0, 0.5] {
+                let mut w = World::new(true);
+                w.car("sedan", 0.0, 0.0, 0.0, level);
+                w.cars[0].sim.controls.handbrake = 1.0;
+                let c = w.cars[0].sim.com;
+                let half = c.z - reach_of(&w.cars[0].sim).0.z;
+                let k = w.add("sphere", [d; 3], 4200.0 * (d * d * d) * 0.52, [c.x as f32 + off, d * 0.5, (c.z - half - 1.5) as f32 - d]);
+                w.ents[k].velocity = [0.0, 0.0, 6.0];
+                let mut deepest = f64::MIN;
+                for _ in 0..180 {
+                    w.frame();
+                    // (against the car's boxes as it lies now: hit near an end it swings round)
+                    let p = glam::Vec3::from(w.ents[k].position).as_dvec3();
+                    for s in hull_of(&w.cars[0].sim) {
+                        deepest = deepest.max(d as f64 * 0.5 - s.dist(p).0);
+                    }
+                }
+                println!("{level:?} ball of {d} m at {off}: {deepest:.2} m into the side");
+                assert!(deepest < 0.15, "{level:?} {d} {off}: {deepest}");
+            }
+        }
+    }
+}
+
 /// A crate on the roof of a car stays there: parked, it comes to rest; driving off gently it rides along.
 #[test]
 fn a_crate_on_the_roof_rides_along() {

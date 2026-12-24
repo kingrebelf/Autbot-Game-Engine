@@ -315,12 +315,6 @@ pub const VEHICLE_ID: u32 = 0xF000_0000;
 /// The same for trunks and logs on the ground: this plus the place in the list of lying wood.
 pub const LYING_ID: u32 = 0xE000_0000;
 
-/// The local axes of entity `x` at `p` (body frame) in the body frame.
-pub fn body_axes(site: &Site, p: DVec3, x: &Entity) -> DMat3 {
-    let (ex, eu, ez) = site.axes_at(p);
-    DMat3::from_cols(ex, eu, ez) * crate::solids::axes_of(x)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

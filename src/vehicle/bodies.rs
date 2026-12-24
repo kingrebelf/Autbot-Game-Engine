@@ -231,9 +231,9 @@ fn points(sim: &Sim, s: &Solid, margin: f64, wheels: bool) -> Vec<Pt> {
             take(*x, Pt::node(i));
         }
     }
-    let slim = s.slimness().1;
-    if slim < 1.2 {
-        let gap = (slim * 0.6).clamp(0.06, 0.3);
+    // (a ball of a metre goes between the nodes of a car made of few: panels bigger than the gap get points inside)
+    {
+        let gap = (s.slimness().1 * 0.4).clamp(0.06, 0.4);
         for (ti, t) in sim.aero.iter().enumerate() {
             if !t.collision || t.n.iter().any(|i| !wheels && sim.wheel_of(*i) >= 0) {
                 continue;
@@ -247,6 +247,9 @@ fn points(sim: &Sim, s: &Solid, margin: f64, wheels: bool) -> Vec<Pt> {
             }
             let long = a.distance(b).max(b.distance(c)).max(c.distance(a));
             let n = ((long / gap).ceil() as usize).clamp(1, 24);
+            if n < 2 {
+                continue;
+            }
             for i in 0..=n {
                 for j in 0..=n - i {
                     let k = n - i - j;

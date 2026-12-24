@@ -1123,19 +1123,6 @@ impl Sim {
             s.vel = e.velocity;
         }
     }
-
-    /// Mass of a body, kg.
-    pub fn mass_of(&self, id: u32) -> Option<f64> {
-        self.by_id.get(&id).map(|k| self.slots[*k].mass)
-    }
-
-    /// (velocity of the point `x` of a body)
-    pub fn velocity_at(&self, id: u32, x: DVec3) -> Option<DVec3> {
-        let s = &self.slots[*self.by_id.get(&id)?];
-        let rb = &self.world.bodies[s.body];
-        let com = gv(rb.translation()) + gq(rb.rotation()) * s.com;
-        Some(gv(rb.linvel()) + gv(rb.angvel()).cross(x - com))
-    }
 }
 
 fn current_moves(v: DVec3) -> bool {

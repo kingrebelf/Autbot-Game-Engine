@@ -86,10 +86,6 @@ impl Rod1 {
         self.up * self.theta.cos() + self.dir * self.theta.sin()
     }
 
-    pub fn energy(&self) -> f64 {
-        0.5 * self.inertia * self.omega * self.omega
-    }
-
     /// Its shape: the trunk, thinner towards the top. The outer fifth of the crown is twigs that stop nothing.
     pub fn proxy(&self, slot: u32) -> Proxy {
         let a = self.along();
