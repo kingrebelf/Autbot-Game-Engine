@@ -18,6 +18,7 @@
     {"method": "spawn_npc", "params": {"count": 1, "name": "Ruth", "at": [44, -30], "profile": "elder", "color": [0.6, 0.3, 0.5], "tags": ["ruth", "civilian"], "wander": 4}},
     {"method": "spawn_npc", "params": {"count": 1, "name": "Marco", "at": [84, -60], "profile": "walker", "color": [0.2, 0.3, 0.7], "tags": ["marco", "civilian"], "wander": 3}},
     {"method": "spawn_npc", "params": {"count": 1, "name": "June", "at": [-56, -150], "profile": "walker", "color": [0.9, 0.6, 0.2], "tags": ["june", "civilian"], "wander": 3}},
+    {"method": "spawn_npc", "params": {"count": 1, "name": "Sal", "at": [152, 46], "profile": "elder", "color": [0.4, 0.35, 0.3], "tags": ["sal", "civilian"], "wander": 2}},
     {"method": "spawn_npc", "params": {"count": 12, "at": [20, 0], "spread": 120, "profile": "walker", "tags": ["civilian", "townsfolk"], "wander": 60}},
     {"method": "spawn_npc", "params": {"count": 2, "at": [-10, 30], "spread": 40, "profile": "soldier", "color": [0.15, 0.2, 0.45], "tags": ["police"], "wander": 80}},
     {"method": "spawn_npc", "params": {"count": 3, "at": [-70, -170], "spread": 20, "profile": "walker", "color": [0.7, 0.1, 0.1], "tags": ["triads", "enemy"], "wander": 15}}

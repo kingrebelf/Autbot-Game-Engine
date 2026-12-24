@@ -31,6 +31,9 @@
 //! - `custom`: `scoring` rules ({event, where, points}) add up; done at `target_score`, or when
 //!   `time_limit` runs out if there is no target.
 //!
+//! A delivery that fails or is stopped takes its item back. Starting an activity with an action
+//! ends the one that is running; the `activity_start` operation refuses instead.
+//!
 //! Every kind may have `time_limit` (fail when it runs out; custom without a target ends there),
 //! `fail_if` (a condition), `requires` (to start), `start`/`start_radius` (a marker for the glue),
 //! `repeatable` (default true), `on_start`, `on_complete`, `on_fail`, and medals: `medal_by` time
@@ -287,6 +290,8 @@ pub struct Run {
     pub baseline: u32,
     pub grace: f64,
     pub name: String,
+    /// The delivery's item was handed over by this run (and goes back if the run fails).
+    pub given: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -408,6 +413,7 @@ impl Activities {
             run.picked_up = true;
             if !d.item.is_empty() {
                 actions.push(Action::GiveItem { item: d.item.clone(), count: 1 });
+                run.given = true;
             }
         }
         self.records.entry(a.into()).or_default().attempts += 1;
@@ -426,6 +432,11 @@ impl Activities {
         o.event("activity_failed", json!({"id": run.id, "reason": reason, "time": round2(run.elapsed), "score": run.score}));
         if let Some(d) = self.defs.get(&run.id) {
             let a = d.on_fail.clone();
+            if run.given {
+                // the goods go back: starting and aborting deliveries must not fill the bag
+                let item = d.item.clone();
+                self.pending.push(vec![Action::If { cond: Cond::carrying(&item), then: vec![Action::TakeItem { item, count: 1 }], otherwise: vec![] }]);
+            }
             self.queue(&a);
         }
         true
@@ -526,6 +537,7 @@ impl Activities {
                         if near(pos, p, d.checkpoint_radius) {
                             run.picked_up = true;
                             if !d.item.is_empty() {
+                                run.given = true;
                                 let a = [Action::GiveItem { item: d.item.clone(), count: 1 }];
                                 if self.pending.len() < MAX_PENDING {
                                     self.pending.push(a.to_vec());
@@ -536,7 +548,7 @@ impl Activities {
                     }
                 } else if let Some(p) = d.dropoff {
                     // the item is given through pending actions at the end of the frame: check from the next
-                    if !d.item.is_empty() && run.elapsed > dt && g.inventory.count(&d.item) == 0 && self.pending.is_empty() {
+                    if !d.item.is_empty() && run.elapsed > dt && g.inventory.count(&d.item) == 0 && !g.inventory.waiting.contains_key(&d.item) && self.pending.is_empty() {
                         failed = Some("lost_item");
                     } else if near(pos, p, d.checkpoint_radius) {
                         if !d.item.is_empty() {
@@ -554,7 +566,9 @@ impl Activities {
                     let need = if d.count > 0 { d.count } else { d.points.len() as u32 };
                     for (i, p) in d.points.iter().enumerate() {
                         if !run.reached.get(i).copied().unwrap_or(true) && near(pos, *p, d.checkpoint_radius) {
-                            run.reached[i] = true;
+                            if let Some(x) = run.reached.get_mut(i) {
+                                *x = true;
+                            }
                             run.count += 1;
                             o.event("activity_progress", json!({"id": id, "index": i, "count": run.count, "of": need}));
                         }
@@ -583,7 +597,7 @@ impl Activities {
                 for e in events {
                     for r in &d.scoring {
                         if r.event == e.kind && event_matches(&e.data, r.matching.as_ref()) {
-                            run.score += r.points;
+                            run.score = super::finite(run.score + r.points);
                         }
                     }
                 }
@@ -602,7 +616,7 @@ impl Activities {
                 for e in events {
                     for r in &d.scoring {
                         if r.event == e.kind && event_matches(&e.data, r.matching.as_ref()) {
-                            run.score += r.points;
+                            run.score = super::finite(run.score + r.points);
                         }
                     }
                 }
@@ -736,6 +750,41 @@ pub fn activities_tick(g: &mut Gameplay, dt: f64, view: &WorldView, out: &mut Ou
             g.run_actions(&a, view, out);
         }
     }
+}
+
+/// Start an activity for a mission or another action: it takes over from one that is running
+/// (which ends as aborted), so a mission's delivery is not refused because of a race.
+pub fn start_from_action(g: &mut Gameplay, id: &str, view: &WorldView, out: &mut Out) -> Result<(), String> {
+    let mut acts = std::mem::take(&mut g.activities);
+    let running = acts.active.take();
+    let mut r = Err(format!("activity '{id}' is already running"));
+    let mut dropped = vec![];
+    if running.as_deref() != Some(id) {
+        // would it start if nothing else ran?
+        r = match acts.why_not(id, g, view) {
+            Some(e) => Err(e),
+            None => {
+                acts.active = running.clone();
+                if running.is_some() {
+                    acts.fail("replaced", out);
+                    dropped = std::mem::take(&mut acts.pending);
+                }
+                Ok(())
+            }
+        };
+    }
+    if r.is_err() {
+        acts.active = running;
+    }
+    g.activities = acts;
+    r?;
+    for a in dropped {
+        g.run_actions(&a, view, out);
+    }
+    let mut acts = std::mem::take(&mut g.activities);
+    let r = acts.start(id, g, view, out);
+    g.activities = acts;
+    r
 }
 
 pub fn ops() -> Vec<OpSpec> {

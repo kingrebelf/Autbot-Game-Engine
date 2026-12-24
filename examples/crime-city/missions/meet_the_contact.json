@@ -7,31 +7,46 @@
   "start_when": {"near": [40, 0, -30], "radius": 8},
   "start": "go",
   "nodes": {
-    "go": {"type": "objective", "text": "Meet Ruth at the diner", "goals": [{"reach": [40, 0, -30], "radius": 6, "text": "Go inside Ruth's Diner"}], "next": "intro"},
+    "go": {"type": "objective", "text": "Meet Ruth at the diner", "goals": [{"reach": [40, 0, -30], "radius": 6, "text": "Go to the door of Ruth's Diner"}], "next": "intro"},
     "intro": {"type": "cinematic", "name": "diner_intro", "seconds": 6, "next": "talk"},
     "talk": {"type": "dialogue",
       "lines": [
-        {"speaker": "Ruth", "text": "You look like you could use a job and a coffee. Sit.", "mood": "warm"},
-        {"speaker": "Ruth", "text": "There's a driver, Marco. The triads say he owes them. He doesn't.", "mood": "serious"},
-        {"speaker": "Ruth", "text": "He needs someone to get him to the east garage in one piece. You in?", "mood": "serious"}
+        {"speaker": "Ruth", "text": "You look like you could use a job and a coffee. The coffee's free.", "mood": "warm"},
+        {"speaker": "Ruth", "text": "There's a driver, Marco. He saw the triads move something through the docks, and he can't unsee it.", "mood": "serious"},
+        {"speaker": "Ruth", "text": "He's hiding behind my kitchen. I need somebody to get him to the east garage in one piece. You in?", "mood": "serious"}
       ],
       "choices": [
-        {"text": "Help the driver", "next": "helped", "actions": [
+        {"text": "I'll get him there", "next": "helped", "actions": [
           {"do": "set", "var": "chose_help", "value": true},
           {"do": "add", "var": "ruth_trust", "amount": 10},
           {"do": "faction", "faction": "drivers", "amount": 15}]},
-        {"text": "Walk away", "next": "walked", "actions": [
+        {"text": "What did he see?", "next": "ask"},
+        {"text": "Not my fight", "next": "walked", "actions": [
           {"do": "set", "var": "chose_help", "value": false},
           {"do": "add", "var": "ruth_trust", "amount": -20}]}
+      ]},
+    "ask": {"type": "dialogue",
+      "lines": [
+        {"speaker": "Ruth", "text": "Crates with no papers and a man who went in with them and didn't come out.", "mood": "low"},
+        {"speaker": "Ruth", "text": "So. Now you know as much as I do, and you're still standing here.", "mood": "dry"}
+      ],
+      "choices": [
+        {"text": "Where is he?", "next": "helped", "actions": [
+          {"do": "set", "var": "chose_help", "value": true},
+          {"do": "add", "var": "ruth_trust", "amount": 15},
+          {"do": "faction", "faction": "drivers", "amount": 15}]},
+        {"text": "That's exactly why it's not my fight", "next": "walked", "actions": [
+          {"do": "set", "var": "chose_help", "value": false},
+          {"do": "add", "var": "ruth_trust", "amount": -15}]}
       ]},
     "helped": {"type": "action", "actions": [
       {"do": "unlock_mission", "mission": "the_chase"},
       {"do": "contact", "contact": "marco"},
-      {"do": "text", "from": "ruth", "text": "Marco's by the blue car behind the diner. Don't be late."}], "next": "end_help"},
+      {"do": "text", "from": "ruth", "text": "Marco's by the blue car behind the diner. Bring good shoes."}], "next": "end_help"},
     "walked": {"type": "action", "actions": [
       {"do": "unlock_mission", "mission": "new_work"},
       {"do": "contact", "contact": "june"},
-      {"do": "text", "from": "ruth", "text": "Your call. June at the docks might have something less... heroic."}], "next": "end_walk"},
+      {"do": "text", "from": "ruth", "text": "Your call. June at the docks might have something less heroic."}], "next": "end_walk"},
     "end_help": {"type": "end", "outcome": "helped", "actions": [{"do": "xp", "amount": 50}]},
     "end_walk": {"type": "end", "outcome": "walked", "actions": [{"do": "xp", "amount": 25}]}
   }

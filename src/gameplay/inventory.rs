@@ -31,7 +31,10 @@
 //! Containers are named stores of items that are not on the player (a stash, a car trunk, a
 //! safehouse locker). They hold any number of items unless a weight capacity is set for them.
 //!
-//! Events: `item_added`, `item_removed`, `item_used`, `inventory_full`, `item_dropped`,
+//! Items handed over by an action (a mission reward, a gift) are never lost: what does not fit
+//! waits (`item_waiting`, and `waiting` in `inventory_state`) and is added as soon as there is room.
+//!
+//! Events: `item_added`, `item_removed`, `item_used`, `inventory_full`, `item_waiting`, `item_dropped`,
 //! `item_stored`, `item_retrieved`, `item_equipped`, `item_unequipped`, `items_confiscated`.
 //!
 //! This module also holds small helpers the other systems of this framework share: [`def_list`]
@@ -116,6 +119,10 @@ pub struct Inventory {
     pub containers: BTreeMap<String, BTreeMap<String, u32>>,
     /// Weight limits of containers in kg (missing or 0 = unlimited).
     pub container_capacity: BTreeMap<String, f64>,
+    /// Items the game handed over that did not fit: they arrive by themselves as soon as there is
+    /// room (so a full bag cannot lose a mission's keycard).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub waiting: BTreeMap<String, u32>,
 }
 
 impl Inventory {
@@ -205,7 +212,7 @@ impl Inventory {
 
     /// Inventory slots in use.
     pub fn slots_used(&self) -> u32 {
-        self.items.iter().map(|(k, n)| n.div_ceil(self.stack_size(k))).sum()
+        self.items.iter().fold(0u32, |a, (k, n)| a.saturating_add(n.div_ceil(self.stack_size(k))))
     }
 
     /// How many more of this item the player can carry (weight and slots).
@@ -257,6 +264,56 @@ impl Inventory {
         Ok(total)
     }
 
+    /// Hand items over for a mission, a reward or an interaction: what does not fit waits and is
+    /// delivered once there is room. Errors only on an unknown item.
+    pub fn give(&mut self, item: &str, n: u32, o: &mut Out) -> Result<(), String> {
+        self.check_known(item)?;
+        let fits = n.min(self.room_for(item));
+        if fits > 0 {
+            self.add(item, fits, o)?;
+        }
+        if fits < n {
+            let left = n - fits;
+            let w = self.waiting.entry(item.to_string()).or_default();
+            *w = w.saturating_add(left);
+            let name = self.defs.get(item).map(|d| d.display_name().to_string()).unwrap_or(item.to_string());
+            o.event("item_waiting", json!({"item": item, "count": left, "weight": round2(self.total_weight()), "max_weight": self.config.max_weight}));
+            o.toast(format!("No room for {name}: drop, use or store something and it is yours"));
+        }
+        Ok(())
+    }
+
+    /// Take items back for a mission: from the bag, and from what still waits for room.
+    pub fn take_back(&mut self, item: &str, n: u32, o: &mut Out) -> Result<(), String> {
+        let short = n.saturating_sub(self.count(item));
+        let waiting = self.waiting.get(item).copied().unwrap_or(0);
+        if short == 0 || waiting < short {
+            return self.remove(item, n, o);
+        }
+        if waiting == short {
+            self.waiting.remove(item);
+        } else {
+            self.waiting.insert(item.to_string(), waiting - short);
+        }
+        if n > short { self.remove(item, n - short, o) } else { Ok(()) }
+    }
+
+    /// Hand over waiting items that fit now.
+    pub fn deliver_waiting(&mut self, o: &mut Out) {
+        if self.waiting.is_empty() {
+            return;
+        }
+        for (item, n) in std::mem::take(&mut self.waiting) {
+            let fits = if self.check_known(&item).is_ok() { n.min(self.room_for(&item)) } else { n };
+            if fits > 0 {
+                let _ = self.add(&item, fits, o);
+            }
+            if fits < n {
+                self.waiting.insert(item, n - fits);
+            }
+        }
+    }
+
     /// Take items from the player; errors if they carry fewer.
     pub fn remove(&mut self, item: &str, n: u32, o: &mut Out) -> Result<(), String> {
         self.take_raw(item, n)?;
@@ -274,6 +331,16 @@ impl Inventory {
             self.equipped.retain(|_, v| v != item);
         } else {
             self.items.insert(item.to_string(), c - n);
+            // the same item in more slots than are left
+            let mut left = c - n;
+            self.equipped.retain(|_, v| {
+                if v != item {
+                    return true;
+                }
+                let keep = left > 0;
+                left = left.saturating_sub(1);
+                keep
+            });
         }
         Ok(())
     }
@@ -374,6 +441,8 @@ impl Inventory {
         if self.count(item) < n {
             return Err(format!("not enough '{item}': carrying {}, need {n}", self.count(item)));
         }
+        // everything that can refuse comes before the item leaves the player's hands
+        self.check_known(item)?;
         self.container_room(container, item, n)?;
         self.take_raw(item, n)?;
         self.container_put(container, item, n)?;
@@ -458,6 +527,7 @@ impl Inventory {
             "max_slots": self.config.max_slots,
             "equipped": self.equipped,
             "containers": containers,
+            "waiting": self.waiting,
         })
     }
 }
@@ -605,7 +675,7 @@ pub fn arg_bool(p: &Value, k: &str) -> bool {
 
 pub fn ops() -> Vec<OpSpec> {
     vec![
-        OpSpec { name: "inventory_state", doc: "What the player carries, its weight against the limit, equipped items and the containers that hold items.", params: &[], returns: "{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}}" },
+        OpSpec { name: "inventory_state", doc: "What the player carries, its weight against the limit, equipped items and the containers that hold items.", params: &[], returns: "{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}, waiting: {item: count}}" },
         OpSpec {
             name: "inventory_add",
             doc: "Give the player items. As many as fit the carry limit are added; an `inventory_full` event reports the rest.",

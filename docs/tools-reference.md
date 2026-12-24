@@ -3014,7 +3014,7 @@ Every loaded mission with its state (available, locked, active, done, failed), t
 
 No parameters.
 
-Returns: `{missions: [{id, title, category, state, outcome, nodes}], active, journal}`
+Returns: `{missions: [{id, title, description, category, giver, state, outcome, nodes, start_at (where its marker is, or null), can_retry}], active, focus, journal, load_errors}`
 
 ### `get_mission`
 
@@ -3093,13 +3093,13 @@ Returns: `{}`
 
 ### `mission_state`
 
-What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far.
+What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far, or why it failed. Every goal has kind, met, progress (0..1), and position and distance when it is somewhere in the world.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | no | The mission (default: the followed one). |
 
-Returns: `{hud, run}`
+Returns: `{id, state, hud: {title, objective, goals: [{text, kind, met, optional, progress, position?, distance?, radius?, count?, of?, seconds_left?}], marker?, distance?, progress, time_left?, time_total?, speaker?, line?, choices?}, run, outcome, failure}`
 
 ### `mission_graph`
 
@@ -3132,6 +3132,14 @@ The whole game state: variables, money, missions and journal, inventory, propert
 No parameters.
 
 Returns: `{vars, money, missions, inventory, properties, progression, reputation, law, stealth, combat, interactions, phone, activities}`
+
+### `gameplay_ids`
+
+Everything a mission or definition can name, with display names: items, shops, weapons, factions, reputation axes, crimes, properties, contacts, activities, interactions, missions, skills, variables, speakers, moods and voices in use, cutscenes, the tags of the entities near the player with where they are, and the player's position. The mission editor fills its lists from it.
+
+No parameters.
+
+Returns: `{items: [{id, name}], shops, weapons, factions, axes, crimes, properties, contacts, activities, interactions, missions, skills, vars, speakers, moods, voices, cutscenes, actors: [{tag, name, count, position}], player: [x, y, z]}`
 
 ### `gameplay_var`
 
@@ -3192,7 +3200,7 @@ What the player carries, its weight against the limit, equipped items and the co
 
 No parameters.
 
-Returns: `{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}}`
+Returns: `{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}, waiting: {item: count}}`
 
 ### `inventory_add`
 
@@ -3791,7 +3799,7 @@ Returns: `{wanted}`
 
 ### `wanted_bribe`
 
-Pay off the police to drop one star. Returns the cost (bribe cost per star x current stars); the caller takes the money.
+Pay off the police to drop one star. Costs the bribe cost per star x current stars, taken from the player's money; refused when they cannot pay.
 
 No parameters.
 
