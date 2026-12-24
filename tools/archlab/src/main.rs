@@ -15,7 +15,8 @@ impl Ground for Hill {
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         for &i in self.grid.get(&((x / 32.0).floor() as i32, (z / 32.0).floor() as i32)).into_iter().flatten() { let s = &self.stamps[i]; let e = s.road_end.unwrap_or([s.x, s.height, s.z]);
             let (d, t) = geom::dist_point_seg(Vec2::new(x, z), Vec2::new(s.x, s.z), Vec2::new(e[0], e[2])); let k = ((d - s.radius) / s.falloff.max(0.01)).clamp(0.0, 1.0); let k = 1.0 - k * k * (3.0 - 2.0 * k); if k <= 0.0 { continue; }
-            if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - 0.02 * d; } w = w.max(k); }
+            if s.kind > 3.5 { if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } let a = Vec2::new(e[0] - s.x, e[2] - s.z); let o = Vec2::new(x - s.x, z - s.z); let k = ((o.length() - s.radius) / s.falloff).clamp(0.0, 1.0); h = mix(h, s.height + (e[1] - s.height) * o.dot(a) / a.length_squared(), 1.0 - k * k * (3.0 - 2.0 * k)); }
+            else if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - 0.02 * d; } w = w.max(k); }
             else { if s.kind < 1.5 && w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } if s.kind < 0.5 { h = mix(h, s.height, k); } else if s.kind < 1.5 { h += s.height * k; } } }
         if w > 0.0 { mix(h, bed, w) } else { h }
     }
@@ -99,10 +100,10 @@ fn main() {
             let g = ground(&a); let n = |k: &str| a.get(k).and_then(|v| v.as_u64()); let c = a.get("centre").map(|v| Vec2::new(v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32)).unwrap_or(Vec2::ZERO);
             let plan = generate(g.as_ref(), &rs, &Options { centre: c, population: n("population").map(|v| v as u32), seed: n("seed").unwrap_or(1), find_site: a.get("find_site").and_then(|v| v.as_bool()).unwrap_or(false), max_buildings: n("max_buildings").unwrap_or(1500) as usize, ..Default::default() });
             println!("{} buildings {} roads housed {}/{} in {:?}", plan.buildings.len(), plan.roads.len(), plan.housed_households, plan.households, t0.elapsed()); for n in &plan.notes { println!("  note: {n}"); }
-            let rep = validate::settlement(&plan, &rs, g.as_ref()); println!("errors {} warnings {}", rep.errors.len(), rep.warnings.len());
+            let graded = grade::Graded::new(g.as_ref(), &plan.discs); let rep = validate::settlement(&plan, &rs, &graded); println!("errors {} warnings {}", rep.errors.len(), rep.warnings.len());
             let mut by: std::collections::BTreeMap<&str, u32> = Default::default(); for b in &plan.buildings { *by.entry(&b.building).or_default() += 1; } println!("{by:?}");
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
-            if a.get("shots").is_some() { let mut st = draw::pad_edits(&plan, ""); st.extend(draw::road_edits(&plan.roads, "", g.as_ref())); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
+            if a.get("shots").is_some() { let mut st: Vec<_> = plan.discs.iter().map(|d| d.stamp("")).collect(); st.extend(draw::pad_edits(&plan, "")); st.extend(draw::road_edits(&plan.roads, "", &graded)); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
         }
         // lab city '{"era":..,"population_scale":1,"seed":..,"districts":[{"kind":"downtown"}],"plan":"out.json"}': a city of districts, all in one plan file
         "city" => {

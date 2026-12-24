@@ -72,7 +72,7 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
-    /// Other end [x,y,z] of a graded road segment (kind 3).
+    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub road_end: Option<[f32; 3]>,
     pub x: f32,

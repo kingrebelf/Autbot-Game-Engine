@@ -11,6 +11,7 @@
 //! lights, stops, hydrants, fields; 10. validate and drop anything that fails.
 
 use super::geom::{self, r2, Obb, Rng};
+use super::grade;
 use super::roads::{CostField, Road, Router};
 use super::rules::{BuildingType, RuleSet};
 use super::terrain::{Ground, HeightCache};
@@ -131,6 +132,9 @@ pub struct Field {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct SettlementPlan {
+    /// How the land is shaped before anything else is built (`grade`).
+    #[serde(skip)]
+    pub discs: Vec<super::grade::Disc>,
     pub rules: String,
     pub label: String,
     pub seed: u64,
@@ -160,13 +164,15 @@ pub struct Options {
     pub max_buildings: usize,
     /// Leave out fields and street furniture (faster, fewer entities).
     pub essentials_only: bool,
+    /// The land is as the streets need it already (a city grades all of its districts at once).
+    pub graded: bool,
     /// District name written on every building (city districts; "" for a plain settlement).
     pub district: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false, district: String::new() }
+        Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false, graded: false, district: String::new() }
     }
 }
 
@@ -213,7 +219,7 @@ pub(super) struct Gen<'a> {
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
 }
 
-pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
+pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
     let mut rng = Rng::new(opt.seed);
     let pop = opt.population.unwrap_or(rs.population.default).clamp(rs.population.range[0].max(1), rs.population.range[1].max(1));
     let households = (pop as f32 / rs.population.household_size.max(1.0)).ceil().max(1.0) as u32;
@@ -260,7 +266,18 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
     }
     let mut centre = opt.centre;
     if opt.find_site {
-        centre = find_site(ground, rs, centre, radius, &mut rng);
+        centre = find_site(land, rs, centre, radius, &mut rng);
+    }
+    // the land is shaped first, as far as the place is likely to spread (density gives a first estimate)
+    let mut shaped = None;
+    if !opt.graded && radius > 60.0 {
+        shaped = grade::plan(land, &[(centre, radius * 0.95)], grade::limit(&rs.roads.pattern), grade::most(&rs.roads.pattern));
+    }
+    let discs = shaped.as_ref().map(|s| s.discs.clone()).unwrap_or_default();
+    let graded = grade::Graded::new(land, &discs);
+    let ground: &dyn Ground = &graded;
+    if let Some(s) = shaped.filter(|s| s.cut.max(s.fill) > 1.0) {
+        notes.push(format!("The land was graded for the streets: up to {:.0} m of cut and {:.0} m of fill.", s.cut, s.fill));
     }
     let needs_airfield = rs.landmarks.iter().any(|l| rs.buildings.get(&l.building).map(|b| b.form_params.contains_key("runway_m")).unwrap_or(false) && pop >= l.min_population);
     let extra = if needs_airfield { 4200.0 } else { 0.0 };
@@ -286,6 +303,7 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         fields: vec![],
         notes,
         stats: json!({}),
+        discs: discs.clone(),
     };
     let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None };
     gn.water_field(centre, half);
@@ -422,10 +440,11 @@ pub fn households_per(bt: &BuildingType) -> u32 {
 
 /// Look round for a better site: dry, buildable, near water and high ground as the era likes.
 pub fn find_site(g: &dyn Ground, rs: &RuleSet, around: Vec2, radius: f32, rng: &mut Rng) -> Vec2 {
-    let search = rs.site.search_radius_m.max(radius);
+    let search = rs.site.search_radius_m.max(radius * 3.0);
     let wl = g.water_level();
     let mut best = (f32::MIN, around);
-    let n = 140;
+    let n = 260;
+    let limit = grade::limit(&rs.roads.pattern);
     for i in 0..n {
         let a = i as f32 * 2.399_963 + rng.f() * 0.1;
         let r = search * ((i as f32 + 0.5) / n as f32).sqrt();
@@ -454,6 +473,19 @@ pub fn find_site(g: &dyn Ground, rs: &RuleSet, around: Vec2, radius: f32, rng: &
             }
         }
         let buildable = ok / wsum.max(1e-6);
+        // how much earth would have to move: what is left of the heights beside an even slope the streets can take
+        let (mut gx, mut gz, mut s2) = (0.0f32, 0.0f32, 0.0f32);
+        const M: i32 = 4;
+        let q: Vec<(Vec2, f32)> = (-M..=M).flat_map(|j| (-M..=M).map(move |i| Vec2::new(i as f32, j as f32) * radius / M as f32)).filter(|o| o.length() <= radius * 1.05).map(|o| (o, g.height(c.x + o.x, c.y + o.y))).collect();
+        let mean = q.iter().map(|v| v.1).sum::<f32>() / q.len() as f32;
+        for (o, h) in &q {
+            gx += o.x * (h - mean);
+            gz += o.y * (h - mean);
+            s2 += o.length_squared() * 0.5;
+        }
+        let tilt = Vec2::new(gx, gz) / s2.max(1.0);
+        let keep = tilt.clamp_length_max(limit * 0.8);
+        let earth = (q.iter().map(|(o, h)| (h - mean - keep.dot(*o)).powi(2)).sum::<f32>() / q.len() as f32).sqrt();
         // water distance by rays
         let mut wd = 3000.0f32;
         for k in 0..16 {
@@ -472,7 +504,7 @@ pub fn find_site(g: &dyn Ground, rs: &RuleSet, around: Vec2, radius: f32, rng: &
         let [wlo, whi] = rs.site.water_distance;
         let wscore = if wd < wlo { wd / wlo.max(1.0) } else if wd <= whi { 1.0 } else { (1.0 - (wd - whi) / 2000.0).max(0.0) };
         let high = ((hc - hsum / tot as f32) / 20.0).clamp(-1.0, 1.0);
-        let score = buildable * 3.0 * rs.site.flat_weight + wscore * rs.site.water_weight + high * rs.site.high_ground_weight - r / search * 0.3;
+        let score = buildable * 3.0 * rs.site.flat_weight + wscore * rs.site.water_weight + high * rs.site.high_ground_weight - r / search * 0.3 - (earth / 8.0).min(6.0);
         if score > best.0 {
             best = (score, c);
         }

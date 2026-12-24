@@ -18,6 +18,7 @@ mod fittings;
 pub mod floorplan;
 pub mod furniture;
 pub mod geom;
+pub mod grade;
 mod grading;
 pub mod interior;
 pub(crate) mod junctions;

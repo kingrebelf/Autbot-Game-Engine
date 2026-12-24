@@ -7,6 +7,7 @@
 //! waterfront looks for it), and anything one district would build on another's roads or buildings is dropped.
 
 use super::geom::{self, Obb, Rng};
+use super::grade::{self, Graded};
 use super::roads::{CostField, Road, Router};
 use super::rules::{Landmark, RuleSet};
 use super::settlement::{generate, Options, SettlementPlan};
@@ -60,6 +61,9 @@ pub struct CityPlan {
     /// Arterial roads and highways between district centres.
     pub arterials: Vec<Road>,
     pub notes: Vec<String>,
+    /// How the land under the whole city is shaped (`grade`).
+    #[serde(skip)]
+    pub discs: Vec<super::grade::Disc>,
 }
 
 /// The district's definition with the era's block applied (fields of the block replace the base fields).
@@ -399,7 +403,12 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
         used.push(name.clone());
         named.push(name);
     }
-    let plan_all = |centres: &[Vec2]| -> Vec<SettlementPlan> {
+    // one shape of the land for the whole city, so districts and the roads between them meet at one height
+    let shape = |centres: &[Vec2], radii: &[f32]| {
+        let areas: Vec<(Vec2, f32)> = centres.iter().zip(radii).map(|(c, r)| (*c, r + 30.0)).collect();
+        grade::plan(g, &areas, grade::limit("grid"), grade::most("grid"))
+    };
+    let plan_all = |centres: &[Vec2], g: &dyn Ground| -> Vec<SettlementPlan> {
         let one = |i: usize| {
             let (req, rs, _, pop, _) = &prepared[i];
             generate(g, rs, &Options {
@@ -409,6 +418,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
                 find_site: false,
                 max_buildings: opt.max_buildings.max(10),
                 essentials_only: opt.essentials_only && req.kind != "rural",
+                graded: true,
                 district: named[i].clone(),
             })
         };
@@ -417,15 +427,23 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     // The first plans show how much ground each district really takes; the city is then set out again with those
     // sizes, so its districts stand against each other instead of lying apart like villages.
     let mut radii: Vec<f32> = prepared.iter().map(|p| p.4).collect();
-    let mut plans = plan_all(&centres);
+    let mut shaped = shape(&centres, &radii);
+    let mut plans = plan_all(&centres, &Graded::new(g, shaped.as_ref().map_or(&[], |s| &s.discs)));
     if prepared.len() > 1 {
         for (i, plan) in plans.iter().enumerate() {
             radii[i] = built_radius(plan, centres[i]).clamp(60.0, radii[i].max(60.0));
         }
         let items: Vec<(String, f32, bool)> = prepared.iter().zip(&radii).map(|(p, r)| item(&p.2, *r)).collect();
         centres = layout(g, opt.centre, &items, opt.seed);
-        plans = plan_all(&centres);
+        shaped = shape(&centres, &radii);
+        plans = plan_all(&centres, &Graded::new(g, shaped.as_ref().map_or(&[], |s| &s.discs)));
     }
+    let discs = shaped.as_ref().map(|s| s.discs.clone()).unwrap_or_default();
+    if let Some(s) = shaped {
+        notes.push(format!("The land was graded for the streets: up to {:.0} m of cut and {:.0} m of fill.", s.cut, s.fill));
+    }
+    let graded = Graded::new(g, &discs);
+    let g: &dyn Ground = &graded;
     let mut districts = vec![];
     for (i, plan) in plans.into_iter().enumerate() {
         let (req, rs, def, pop, _) = &prepared[i];
@@ -480,7 +498,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     super::grading::join(&mut roads);
     resolve_conflicts(&mut districts, &arterials, &mut notes);
     let label = format!("{}-district {} city", districts.len(), base.era.replace('_', " "));
-    Ok(CityPlan { label, centre: [geom::r2(opt.centre.x), geom::r2(opt.centre.y)], seed: opt.seed, districts, arterials, notes })
+    Ok(CityPlan { label, centre: [geom::r2(opt.centre.x), geom::r2(opt.centre.y)], seed: opt.seed, districts, arterials, notes, discs })
 }
 
 /// How far the built-up ground of a plan reaches from `c`: nearly all of its buildings, its airfields, half its fields.

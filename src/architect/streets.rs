@@ -440,6 +440,7 @@ impl Gen<'_> {
         if pat == "cul_de_sac" {
             self.closes(&mut net, &st, &mains, centre, radius, wall, &street, grade(&street, self));
         }
+        self.one_network(centre);
         self.dead_ends(&net, &art);
     }
 
@@ -643,6 +644,34 @@ impl Gen<'_> {
                 }
             }
         }
+    }
+
+    /// Streets that broken ground cut off from the centre are no part of the place.
+    fn one_network(&mut self, centre: Vec2) {
+        let lines: Vec<Vec<Vec2>> = self.plan.roads.iter().map(|r| r.xz()).collect();
+        let Some(first) = (0..lines.len()).min_by(|a, b| geom::dist_point_poly(centre, &lines[*a]).0.total_cmp(&geom::dist_point_poly(centre, &lines[*b]).0)) else { return };
+        let meet = |a: &[Vec2], b: &[Vec2]| {
+            let ends = |p: &[Vec2], q: &[Vec2]| [p[0], p[p.len() - 1]].iter().any(|e| geom::dist_point_poly(*e, q).0 < 3.0);
+            ends(a, b) || ends(b, a) || a.windows(2).any(|v| b.windows(2).any(|w| geom::seg_intersect(v[0], v[1], w[0], w[1]).is_some()))
+        };
+        let mut on = vec![false; lines.len()];
+        on[first] = true;
+        let mut todo = vec![first];
+        while let Some(i) = todo.pop() {
+            for j in 0..lines.len() {
+                // (the streets round a square belong together, whatever stands between them)
+                let square = self.plan.roads[i].role == "square" && self.plan.roads[j].role == "square";
+                if !on[j] && (square || meet(&lines[i], &lines[j])) {
+                    on[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+        let mut k = 0;
+        self.plan.roads.retain(|_| {
+            k += 1;
+            on[k - 1]
+        });
     }
 
     /// A turning circle at the end of every close that cars use.

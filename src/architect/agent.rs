@@ -4,6 +4,7 @@
 
 use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
 use super::geom::{self, Obb};
+use super::grade::Graded;
 use super::draw::{draw_building, draw_settlement, pad_edits, road_edits, Canvas};
 use super::roads::{CostField, Router};
 use super::settlement::{generate, Options, SettlementPlan};
@@ -328,7 +329,9 @@ pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
     };
     let (prof, _) = profile_from(&st.params);
     let rs = Library::get().resolve(&prof)?;
-    let g = EngineGround(e);
+    // (a plan that is not built yet stands on the land as it will be shaped)
+    let land = EngineGround(e);
+    let g = Graded::new(&land, if st.stamps.is_empty() { &st.plan.discs } else { &[] });
     let rep = validate::settlement(&st.plan, &rs, &g);
     let mut out = report_json(&rep);
     // optionally check the floor plans of some of its buildings
@@ -390,7 +393,7 @@ const FIELD_STAMPS: usize = 10;
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
 /// groups of fields, and trees taken out along roads and on outlying sites.
 fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Result<(Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>), String> {
-    let mut edits = road_edits(&plan.roads, &body_name(e), &EngineGround(e));
+    let mut edits = road_edits(&plan.roads, &body_name(e), &Graded::new(&EngineGround(e), &plan.discs));
     if edits.len() + e.stamps.len() > Engine::MAX_TERRAIN_EDITS {
         return Err(format!("grading needs {} terrain edits, only {} available", edits.len(), Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len())));
     }
@@ -399,16 +402,26 @@ fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Res
         let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE);
         circles = clearings(e, plan, &mut edits, room);
     }
+    // the land is shaped under everything already built, but over what a person raised or lowered there by hand
+    let discs: Vec<_> = plan.discs.iter().map(|d| d.stamp(&body_name(e))).collect();
+    if discs.len() + edits.len() + e.stamps.len() + STAMP_RESERVE > Engine::MAX_TERRAIN_EDITS {
+        return Err(format!("grading the land needs {} terrain edits, more than are left of {}", discs.len(), Engine::MAX_TERRAIN_EDITS));
+    }
+    if !discs.is_empty() {
+        let at = e.stamps.iter().position(|s| s.road_end.is_some() || s.kind < 0.5).unwrap_or(e.stamps.len());
+        e.stamps.splice(at..at, discs.iter().cloned());
+    }
     // building pads go in under every road, those of a city's other districts too
     let mut pads = pad_edits(plan, &body_name(e));
     pads.truncate(Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE));
-    if !edits.is_empty() || !pads.is_empty() {
-        let at = e.stamps.iter().position(|s| s.road_end.is_some()).unwrap_or(e.stamps.len());
+    if !edits.is_empty() || !pads.is_empty() || !discs.is_empty() {
+        let at = e.stamps.iter().position(|s| s.road_end.is_some() && s.kind < 3.5).unwrap_or(e.stamps.len());
         e.stamps.splice(at..at, pads.iter().cloned());
         e.stamps.extend(edits.iter().cloned());
         e.compile_stamps();
     }
     edits.extend(pads);
+    edits.extend(discs);
     let trees = if circles.is_empty() { vec![] } else { crate::destruction::remove_trees_near(e, &circles, "construction") };
     Ok((edits, trees))
 }
@@ -731,7 +744,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
 }
 
 fn empty_plan() -> SettlementPlan {
-    SettlementPlan { rules: String::new(), label: String::new(), seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
+    SettlementPlan { discs: vec![], rules: String::new(), label: String::new(), seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
 }
 
 // ------------------------------------------------------------------ navigation export
@@ -901,7 +914,10 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut nav_places: Vec<Value> = vec![];
     // arterials first: the roads between districts matter more than one more house
     let art_key = format!("{name}/arterials");
-    let art_plan = SettlementPlan { roads: plan.arterials.clone(), stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), ..empty_plan() };
+    let art_plan = SettlementPlan { roads: plan.arterials.clone(), stats: json!({"era": prof.era, "region": prof.region}), label: "Arterial roads".into(), discs: if plan.arterials.is_empty() { vec![] } else { std::mem::take(&mut plan.discs) }, ..empty_plan() };
+    if let Some(d) = plan.districts.first_mut() {
+        d.plan.discs = std::mem::take(&mut plan.discs);
+    }
     let mut art_ids = vec![];
     let mut art_trees = vec![];
     let mut art_stamps = vec![];
