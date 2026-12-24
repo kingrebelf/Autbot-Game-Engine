@@ -86,6 +86,9 @@ struct Globals {
     // up there the sun sets later and reddens less than on the ground; and the same at the height of the cirrus
     cloud_sun: vec4f,
     cirrus_sun: vec4f,
+    // the roofed space round the camera (src/shelter.rs), where no rain or snow is drawn (postfx.wgsl): rows that take a
+    // place relative to the camera into it, inside from -1 to 1; the camera is outside (w 2) with nothing overhead
+    dry: array<vec4f, 3>,
 };
 
 // (renderer.rs SCARE_POINTS)

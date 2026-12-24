@@ -135,7 +135,7 @@ Slip roads join and leave motorways in a lane that runs into the carriageway. `g
 
 - There are no tunnels: the terrain is a height field. Deep cuttings and viaducts take their place.
 - Interchanges are diamonds. Roundabouts are not laid between towns.
-- Building many kilometres takes thousands of terrain edits (of 65,536 in a world): about 60 a kilometre. `max_km`
+- Building many kilometres takes thousands of terrain edits (of 262,144 in a world): about 60 a kilometre. `max_km`
   (200) stops the planner before that is a worry.
 - A road is planned round the places that exist. After building another town, call `plan_highways` again.
 

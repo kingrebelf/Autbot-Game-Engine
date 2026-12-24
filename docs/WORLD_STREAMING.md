@@ -228,7 +228,12 @@ Measured headless on lavapipe (stream radius 600 m, `interior_radius` 80 m): fiv
 Towns from `plan_settlement` draw each building as one kit mesh without an interior, so their live count is the
 same before and after.
 
-## Settings## Settings
+**Models of town parts** follow the same rule. A part carries the recipe it is made from (`data.kit`), so its mesh is on
+the graphics card only while something near the camera uses it (`src/townmesh.rs`). It is made on another core when the
+part comes into view and drawn a few frames later; before the buffers would have to grow, meshes nobody uses give their
+place back. The far districts of a big city cost no video memory.
+
+## Settings
 
 | Setting | Default | |
 | --- | --- | --- |

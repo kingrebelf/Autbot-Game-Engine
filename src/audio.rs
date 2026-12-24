@@ -453,7 +453,7 @@ fn entity_surface(ent: &crate::scene::Entity) -> Option<Surface> {
 }
 
 /// Position of an entity in the site frame of the body the player is on (None if it is elsewhere).
-fn entity_pos(e: &Engine, ent: &crate::scene::Entity) -> Option<DVec3> {
+pub(crate) fn entity_pos(e: &Engine, ent: &crate::scene::Entity) -> Option<DVec3> {
     if e.body_index(&ent.body).ok()? != e.frame_body {
         return None;
     }

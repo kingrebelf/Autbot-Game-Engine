@@ -472,7 +472,7 @@ result. Rooms and furniture of a building load only within 80 m of it.
 ![A damaged storefront (left) and the same place three days later (right)](docs/images/world/storefront_days.jpg)
 
 Terrain edits are no longer capped at 128: a spatial grid on the CPU and GPU lets a town use one per plot and road
-(65,536). Entities are drawn by size on screen instead of the nearest 16,384, so far towers stay while small props
+(262,144 in a world). Entities are drawn by size on screen instead of the nearest 16,384, so far towers stay while small props
 thin out, and adding a model while playing no longer stalls the game (170 ms to 0.04 ms).
 See [TERRAIN_EDITS.md](docs/TERRAIN_EDITS.md) and [PERFORMANCE.md](docs/PERFORMANCE.md#entities-at-city-scale).
 

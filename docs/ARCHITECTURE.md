@@ -276,7 +276,7 @@ Details: [VEGETATION.md](VEGETATION.md).
 - **Entities** live in one list owned by the script context, so scripts and the engine see the same data. Each
   belongs to a body and, by its position, to a world cell; the entities of far cells are unloaded into the world
   store and come back as the camera nears ([WORLD_STREAMING.md](WORLD_STREAMING.md)). All entity meshes share one vertex and index buffer; a glTF file is appended on first use.
-- **Terrain edits** are a list of up to 65,536 stamps per scene, kept per body with a spatial hash grid
+- **Terrain edits** are a list of up to 262,144 stamps per scene, kept per body with a spatial hash grid
   (`src/stamp_grid.rs`) that both height functions use, so each query visits only the edits near it. The grid and
   the edits go to the GPU in one storage buffer, re-sent only when they change. See [TERRAIN_EDITS.md](TERRAIN_EDITS.md).
 - **Scripts** are compiled Rhai programs, cached by source text. See [SCRIPTING.md](SCRIPTING.md).

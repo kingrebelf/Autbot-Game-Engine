@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Big cities from one call, and dry rooms
+- `plan_city {describe: "a modern coastal city", population: 300000, build: true}` builds its port, airport and industry.
+  The districts used to take every terrain edit of the world for themselves. A world holds 262,144 now (65,536 before),
+  the sites' share is set aside, and a district that does not fit says so in `not_built` instead of stopping the build.
+- The models of a town's far parts stay off the graphics card until the camera comes near, and are made on other cores
+  then. Cities of hundreds of thousands no longer fill it and lose houses.
+- Rain and snow stop at the roof over the camera: rooms, halls, porches and caves are dry, and rain is still seen
+  through their doors and windows.
+- The numbers painted on a port's yard read from the land side.
+
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
   bus, from the nearest stop, or by car, and come home in the evening. In a test town of 5,293 people 236 are without

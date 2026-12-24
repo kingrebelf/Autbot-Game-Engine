@@ -256,7 +256,7 @@ railings, furniture and lights. A build stops at the world's limit of 262,144 en
 are built first and anything left out is listed under `built.skipped`. The renderer draws what is big enough on screen.
 
 Building a settlement also makes room for it, as builders do: the forest is cleared over the built-up area and over
-groups of fields (terrain `clear` edits, keeping 32 of the 128 free for you), and the trees along roads and on
+groups of fields (terrain `clear` edits, keeping some free for you), and the trees along roads and on
 outlying sites are felled and removed (the destruction change layer, so they stay gone when you leave and come back).
 `built.clearings` and `built.trees_removed` say how much. `clear_settlement` takes the clearings out and puts the
 trees back. Pass `clear_vegetation: false` to build into the forest as it stands.
@@ -319,6 +319,8 @@ Arterial roads (highways beyond 2.5 km) join each district to its nearest neighb
 others beside it, so the main roads form loops. They run from the end of one district's main street to the next one's
 and go round the houses. Anything one district would build on
 another's roads or buildings, or on an arterial, is left out and noted. The same seed and knobs give the same city.
+The districts leave room for the port, the airport and the industry, which come last. A district the ground has no
+[terrain edits](TERRAIN_EDITS.md) left for says so in its `not_built`; the rest of the city is built.
 
 Every building site in every stored plan (cities and plain settlements) carries `district` (its district's name,
 `""` in a plain settlement) and `jobs`, its workplace capacity: floor area (footprint times floors) divided by the

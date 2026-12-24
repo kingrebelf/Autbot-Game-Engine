@@ -31,6 +31,15 @@ fn rel_at(uv: vec2f, d: f32) -> vec3f {
     return p.xyz / p.w;
 }
 
+// Metres from the camera along `d` to the end of the roof it stands under (src/shelter.rs), 0 in the open.
+fn roof_ends(d: vec3f) -> f32 {
+    let p = vec3f(G.dry[0].w, G.dry[1].w, G.dry[2].w);
+    if (any(abs(p) > vec3f(1.0))) { return 0.0; }
+    let v = vec3f(dot(G.dry[0].xyz, d), dot(G.dry[1].xyz, d), dot(G.dry[2].xyz, d));
+    let t = (1.0 - p * sign(v)) / max(abs(v), vec3f(1e-6));
+    return min(t.x, min(t.y, t.z));
+}
+
 fn depth_at(px: vec2i) -> f32 {
     let dims = vec2i(textureDimensions(t_depth));
     return textureLoad(t_depth, clamp(px, vec2i(0), dims - 1), 0);
@@ -669,12 +678,13 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         var acc = 0.0;
         var scene_d = 1.0e6;
         if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
+        let roof = roof_ends(normalize(rel_at(i.uv, max(fd, 1e-5))));
         // the wind leans them, a little differently as gusts pass
         let lean = 0.05 + 0.05 * clamp(G.fog.w, 0.0, 4.0) + 0.02 * sin(G.cam_pos.w * 0.7);
         for (var layer = 0; layer < 4; layer++) {
             let lf = f32(layer);
             let dl = 1.6 * exp2(lf * 1.25);                     // metres to the sheet
-            let seen = smoothstep(dl * 0.8, dl * 1.3, scene_d);
+            let seen = select(0.0, smoothstep(dl * 0.8, dl * 1.3, scene_d), dl > roof);
             if (seen <= 0.0) { continue; }
             // columns a few centimetres apart at the sheet; a drop falls about 8 m/s
             let cols = 16.0 * exp2(lf * 0.95);
@@ -706,12 +716,13 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let tt = G.cam_pos.w;
         var scene_d = 1.0e6;
         if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
+        let roof = roof_ends(normalize(rel_at(i.uv, max(fd, 1e-5))));
         let vel = vec2f(-0.9 * G.fog.w, 1.2); // m/s across and down the picture
         let run = normalize(vel);
         for (var layer = 0; layer < 7; layer++) {
             let lf = f32(layer);
             let dl = 1.0 * exp2(lf * 0.8);
-            let seen = smoothstep(dl * 0.8, dl * 1.3, scene_d);
+            let seen = select(0.0, smoothstep(dl * 0.8, dl * 1.3, scene_d), dl > roof);
             if (seen <= 0.0) { continue; }
             let sc = 5.0 * exp2(lf * 0.62);        // cells in the picture's height
             let m = sc / (dl * 1.15);              // cells in a metre of the sheet

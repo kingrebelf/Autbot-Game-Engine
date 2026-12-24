@@ -173,6 +173,10 @@ pub struct Engine {
     pub exposure_adapt: f32,
     /// Duration of the last simulated frame (drives exposure adaptation).
     pub frame_dt: f32,
+    /// Kit meshes being made for what came near (townmesh.rs).
+    pub town_meshes: crate::townmesh::TownMeshes,
+    /// The roof over the camera, for rain and snow (shelter.rs).
+    pub shelter: crate::shelter::Shelter,
     /// The rain now or lately: follows `rain` up at once and fades over some minutes after it stops (the air stays
     /// wet: the rainbow after a shower).
     pub rain_after: f32,
@@ -440,6 +444,8 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            town_meshes: Default::default(),
+            shelter: Default::default(),
             wetness: None,
             wx_place: None,
             shadow_sched: crate::shadows::ShadowScheduler::new(),
@@ -1237,7 +1243,7 @@ impl Engine {
             use rayon::prelude::*;
             missing.into_par_iter().filter_map(|(name, data)| crate::architect::kit::from_data(&data).map(|m| (name, m))).collect()
         };
-        self.renderer.add_entity_meshes(&made);
+        self.add_town_meshes(&made);
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
@@ -1752,7 +1758,6 @@ impl Engine {
         // (taken out for the loop and put back after it, instead of copying thousands of entities every frame)
         let list: Vec<Entity> = std::mem::take(&mut self.scripts.ctx.borrow_mut().entities);
         let mut extra = vec![];
-        let mut regen: Vec<(String, crate::treegen::Mesh)> = vec![];
         // Most entities are plain placed meshes (a town is tens of thousands of building parts): where each stands
         // and its matrix are worked out on all cores; the others (trees, meshes not made yet) one by one after.
         enum Quick {
@@ -1850,10 +1855,9 @@ impl Engine {
                     Some(i) if i.mesh == e.mesh => i.range,
                     _ => {
                         let Some(m) = self.mesh_for(&e.mesh) else {
-                            if e.mesh.starts_with("arch:") && !regen.iter().any(|(n, _)| *n == e.mesh) && regen.len() < 256 {
-                                if let Some(m) = crate::architect::kit::from_data(&e.data) {
-                                    regen.push((e.mesh.clone(), m));
-                                }
+                            // (made on another core, drawn some frames from now)
+                            if e.mesh.starts_with("arch:") && self.town_meshes.wants(&e.mesh) {
+                                self.town_meshes.ask(&e.mesh, &e.data);
                             }
                             continue;
                         };
@@ -1877,17 +1881,17 @@ impl Engine {
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
         }
         self.renderer.perf.cpu("bf ent list", slow.ms());
-        if !regen.is_empty() {
-            // drawn from the next frame on
-            let t = crate::perf::Stopwatch::new();
-            self.renderer.add_entity_meshes(&regen);
-            self.renderer.perf.cpu("bf ent new meshes", t.ms());
-        }
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
             let mut ctx = self.scripts.ctx.borrow_mut();
             let added = std::mem::replace(&mut ctx.entities, list);
             ctx.entities.extend(added);
+        }
+        {
+            let t = crate::perf::Stopwatch::new();
+            crate::townmesh::collect(self);
+            self.renderer.perf.cpu("bf ent new meshes", t.ms());
+            crate::shelter::update(self, eye);
         }
         self.renderer.perf.cpu("bf entities", part.ms());
         let part = crate::perf::Stopwatch::new();
@@ -2119,6 +2123,7 @@ impl Engine {
             },
             cloud_sun: high_sun(3000.0),
             cirrus_sun: high_sun(9000.0),
+            dry: self.shelter.dry.map_or(crate::shelter::OPEN, |b| b.rows(a, -(a * eye))),
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
             shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
             // (the renderer chooses rays or maps, see local_shadows.rs)
@@ -2278,6 +2283,7 @@ impl Engine {
         if gone.is_empty() {
             return;
         }
+        self.town_meshes.forgive();
         let moved = self.renderer.remove_entity_meshes(&gone);
         self.anims.remap(&moved);
         crate::vehicle::world::remap(&mut self.vehicles, &moved);
@@ -2548,10 +2554,10 @@ impl Engine {
     }
 
     /// A sanity cap on terrain edits, not a budget: queries on the CPU and the GPU only visit the edits near the
-    /// point (stamp_grid.rs), so a city's thousands of plot and road edits cost about what a few cost. 65,536 keeps
-    /// the GPU buffer (edits, hash table, index lists) within tens of megabytes even for edits a hundred metres
-    /// across, far under the 128 MB a storage buffer may hold.
-    pub const MAX_TERRAIN_EDITS: usize = 65_536;
+    /// point (stamp_grid.rs), so a city's thousands of plot and road edits cost about what a few cost. A city of
+    /// 300,000 people takes some 65,000. The GPU buffer (edits, hash table, index lists) stays under the 128 MB a
+    /// storage buffer may hold; past that `GpuEdits::build_within` leaves out the last ones.
+    pub const MAX_TERRAIN_EDITS: usize = 262_144;
 
     fn stamp_room(&self) -> Result<(), String> {
         if self.stamps.len() >= Self::MAX_TERRAIN_EDITS {

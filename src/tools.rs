@@ -709,7 +709,7 @@ fn build() -> Vec<Tool> {
             .param(num("radius", "Radius in metres (default 100).").min(0.0))
             .returns("{radius, counts: {species: n}}"),
         // ------------------------------------------------------------ terrain
-        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 65,536 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.")
+        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.")
             .param(string("kind", "What to do.").choices(&["flatten", "raise", "clear"]).req())
             .param(num("x", "Centre X (or pass lat/lon)."))
             .param(num("z", "Centre Z (or pass lat/lon)."))
