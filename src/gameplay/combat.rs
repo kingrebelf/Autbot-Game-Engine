@@ -38,7 +38,7 @@
 //! `weapon_reload_started`, `weapon_reloaded`, `weapon_empty`, `actor_damaged`, `actor_killed`
 //! {id, tags, weapon, by, type, position, crime}, `player_damaged`, `player_downed`,
 //! `player_revived`, `player_died`, `player_respawned`, `player_healed`. Shots, damage and kills by the player carry a
-//! `crime` hint (`shots_fired`, `assault`, `murder`, `cop_killer`; configurable) that the glue may
+//! `crime` hint (`shots_fired`, `assault`, `murder`, `cop_killing`; configurable) that the glue may
 //! pass to the law system.
 
 use super::*;

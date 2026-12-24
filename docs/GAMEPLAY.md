@@ -8,7 +8,9 @@ interactions, the phone, and side activities. Missions (see [MISSIONS.md](MISSIO
 Nothing here is compiled into a game. A game folder holds its definitions in `gameplay/*.json` (any number of
 files, loaded in name order, reloaded whenever one changes) and its missions in `missions/*.json`. Agents load
 definitions with `gameplay_define {defs, file?}`; `gameplay_state` shows everything; the whole state is saved in
-save games and scenes (`"gameplay"` key). `examples/crime-city/` is a complete small game built this way.
+save games and scenes (`"gameplay"` key). `gameplay_ids` lists every id the game knows with its name and place
+(items, shops, contacts, missions, actor tags and so on): what to write in a mission, and what the mission
+editor offers while you type. `examples/crime-city/` is a complete small game built this way.
 
 ## Definitions file
 
@@ -81,6 +83,7 @@ messages, stealth disguises and law zones:
 | `{"activity": "street_race", "state": "done"}` | side activity done or running |
 | `{"time_between": [20, 6]}` | solar hours, wrapping past midnight |
 | `{"near": [x, y, z], "radius": 10}`, `{"near_actor": "ruth", "radius": 5}` | where the player is |
+| `{"dead": "marco"}` | an actor with that tag was killed (`fail_if` of a mission to keep somebody alive); the tag must be tracked by [combat](#combat) |
 | `{"in_vehicle": true}`, `{"detected": true}` | driving; spotted by a guard or witness |
 | `{"script": "time_of_day() > 18.0"}` | any Rhai expression |
 
@@ -103,17 +106,19 @@ update: show a toast or widget, call a tool (police arrive with `spawn_npc`, gua
 `actor_killed`, `activity_completed`... Engine events (`entity_hit`, `npc_arrived`, `vehicle_damage`, a script's
 `emit("job_taken", ...)`) reach missions and systems the same way.
 
-Some rules join systems: shots, assaults and kills by the player are crimes (combat tells the law), a busted
-player pays the fine, `wanted_bribe` takes the money, a killed actor falls over and stops walking, and a dead
-player is back on their feet (at the hospital, if `combat.hospital` is set) after 6 seconds.
+Some rules join systems: shots, assaults and kills by the player are crimes (combat tells the law, one crime for
+one deed), a busted player pays the fine and loses every `illegal` item, a killed actor falls over and stops
+walking, and a dead player is back on their feet after 6 seconds (at the hospital, if `combat.hospital` is set),
+with the police called off. Police arrive some 50 m away and out of the way, run after the player while they see
+them, search where they last did, and leave the world 25 seconds after the chase is over.
 
 ## The HUD
 
 While a game uses the framework, the engine draws a small HUD with the game UI (all of it in screenshots too):
 money and wanted stars (top right), the followed mission's objective with goals, distance to markers and time
-left (under it), dialogue lines with numbered choices (bottom; keys `1`-`4` or the d-pad's left, right and down, `Enter` or the right
+left (under it), what a finished mission paid and why a failed one failed, dialogue lines with numbered choices (bottom; keys `1`-`4` or the d-pad's left, right and down, `Enter` or the right
 bumper skips), the interaction prompt (centre), the side activity's progress (top) and health when hurt.
-`gameplay_hud {on: false}` turns it off for games that draw their own from `mission_state` and `gameplay_state`.
+For a minute after a failed mission, `Backspace` or the d-pad's up tries it again. `gameplay_hud {on: false}` turns it off for games that draw their own from `mission_state` and `gameplay_state`.
 
 ![The gameplay HUD: an objective with distance, money](images/gameplay_objective.jpg)
 ![Dialogue with choices and a wanted level](images/gameplay_dialogue.jpg)
@@ -171,7 +176,10 @@ defined, an unknown id is an error with a "did you mean" hint.
 Containers are named stores of items that are not on the player (a stash, a car trunk, a
 safehouse locker). They hold any number of items unless a weight capacity is set for them.
 
-Events: `item_added`, `item_removed`, `item_used`, `inventory_full`, `item_dropped`,
+Items handed over by an action (a mission reward, a gift) are never lost: what does not fit
+waits (`item_waiting`, and `waiting` in `inventory_state`) and is added as soon as there is room.
+
+Events: `item_added`, `item_removed`, `item_used`, `inventory_full`, `item_waiting`, `item_dropped`,
 `item_stored`, `item_retrieved`, `item_equipped`, `item_unequipped`, `items_confiscated`.
 
 This module also holds small helpers the other systems of this framework share: `def_list`
@@ -447,9 +455,11 @@ How it plays:
    actor that sees the player (within `sight_range`, line of sight) updates the last known
    position, and when none sees the player the search starts: a circle around the last known
    position that grows with time. Staying outside it and unseen for `evade_seconds_per_star` x
-   stars clears the wanted level. Standing still next to an officer for `busted_seconds` gets the
-   player busted (the fine is reported; the engine glue takes the money). `wanted_bribe` drops one
-   star for `bribe_cost_per_star` x stars (reported; the glue pays).
+   stars clears the wanted level; hiding inside it works too, at a quarter of the speed. When
+   every officer is dead or gone, more are sent after three `dispatch_interval`s. Standing
+   still next to an officer for `busted_seconds` gets the player busted (the engine glue takes
+   the fine and every `illegal` item). `wanted_bribe` drops one star for `bribe_cost_per_star` x
+   stars, taken from the player's money.
 5. At 0 stars heat slowly decays. Reported crimes move reputation: the crime's `faction` (default
    `police`) loses `anger` standing (default heat / 4) and each `reputation` axis moves.
 
@@ -472,7 +482,7 @@ JSON: `crimes` (a list or an object keyed by id) and `law` (settings, all option
 
 If the game defines no crimes, a default catalog is used: trespass, theft, assault,
 vehicle_theft, vandalism, armed_robbery, murder, cop_killing, hit_and_run, speeding,
-reckless_driving, carrying_illegal. The first `crimes` definition replaces that catalog.
+reckless_driving, shots_fired, carrying_illegal. The first `crimes` definition replaces that catalog.
 
 Zones: entering one commits its crime once, unless `requires` holds (a pass, a uniform). Zone
 conditions need the whole game state, so they are evaluated by `law_tick`; `Law::tick` on
@@ -492,7 +502,7 @@ Operations (each is also a tool):
 | `law_define_crimes` | Add or replace crimes (list or object keyed by id). The first definition replaces the default catalog. |
 | `law_configure` | Change law settings such as thresholds, police response, search and evade times, bribe cost or restricted zones. Keys not given are kept. |
 | `wanted_set` | Set the wanted level directly, 0 to 5 stars (0 clears it). |
-| `wanted_bribe` | Pay off the police to drop one star. Returns the cost (bribe cost per star x current stars); the caller takes the money. |
+| `wanted_bribe` | Pay off the police to drop one star. Costs the bribe cost per star x current stars, taken from the player's money; refused when they cannot pay. |
 
 ## Stealth and perception
 
@@ -583,7 +593,7 @@ Events: `weapon_given`, `weapon_equipped`, `weapon_fired`, `noise` {position, lo
 `weapon_reload_started`, `weapon_reloaded`, `weapon_empty`, `actor_damaged`, `actor_killed`
 {id, tags, weapon, by, type, position, crime}, `player_damaged`, `player_downed`,
 `player_revived`, `player_died`, `player_respawned`, `player_healed`. Shots, damage and kills by the player carry a
-`crime` hint (`shots_fired`, `assault`, `murder`, `cop_killer`; configurable) that the glue may
+`crime` hint (`shots_fired`, `assault`, `murder`, `cop_killing`; configurable) that the glue may
 pass to the law system.
 
 Operations (each is also a tool):
@@ -733,6 +743,9 @@ Kinds and what completes them:
 - `hunt`: kill `count` actors with `tag` (`actor_killed` events).
 - `custom`: `scoring` rules ({event, where, points}) add up; done at `target_score`, or when
   `time_limit` runs out if there is no target.
+
+A delivery that fails or is stopped takes its item back. Starting an activity with an action
+ends the one that is running; the `activity_start` operation refuses instead.
 
 Every kind may have `time_limit` (fail when it runs out; custom without a target ends there),
 `fail_if` (a condition), `requires` (to start), `start`/`start_radius` (a marker for the glue),

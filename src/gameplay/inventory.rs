@@ -31,7 +31,10 @@
 //! Containers are named stores of items that are not on the player (a stash, a car trunk, a
 //! safehouse locker). They hold any number of items unless a weight capacity is set for them.
 //!
-//! Events: `item_added`, `item_removed`, `item_used`, `inventory_full`, `item_dropped`,
+//! Items handed over by an action (a mission reward, a gift) are never lost: what does not fit
+//! waits (`item_waiting`, and `waiting` in `inventory_state`) and is added as soon as there is room.
+//!
+//! Events: `item_added`, `item_removed`, `item_used`, `inventory_full`, `item_waiting`, `item_dropped`,
 //! `item_stored`, `item_retrieved`, `item_equipped`, `item_unequipped`, `items_confiscated`.
 //!
 //! This module also holds small helpers the other systems of this framework share: [`def_list`]

@@ -1062,6 +1062,28 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                 v["hud"] = json!(e.gameplay.hud);
                 Ok(v)
             }),
+        Tool::new("gameplay_ids", "gameplay", "Everything a mission or definition can name, with display names: items, shops, weapons, factions, reputation axes, crimes, properties, contacts, activities, interactions, missions, skills, variables, speakers, moods and voices in use, cutscenes, the tags of the entities near the player with where they are, and the player's position. The mission editor fills its lists from it.")
+            .returns("{items: [{id, name}], shops, weapons, factions, axes, crimes, properties, contacts, activities, interactions, missions, skills, vars, speakers, moods, voices, cutscenes, actors: [{tag, name, count, position}], player: [x, y, z]}")
+            .run(|e, _| {
+                let f = frame(e);
+                let mut v = e.gameplay.state.catalog();
+                // nearest entity of each tag
+                let mut tags: BTreeMap<&str, (&ActorView, usize)> = BTreeMap::new();
+                for a in &f.actors {
+                    for t in &a.tags {
+                        let x = tags.entry(t.as_str()).or_insert((a, 0));
+                        x.1 += 1;
+                        if gameplay::dist2d(a.pos, f.player) < gameplay::dist2d(x.0.pos, f.player) {
+                            x.0 = a;
+                        }
+                    }
+                }
+                let r2 = |p: [f64; 3]| p.map(|x| (x * 100.0).round() / 100.0);
+                v["actors"] = json!(tags.iter().map(|(t, (a, n))| json!({"tag": t, "name": if *n == 1 { a.name.as_str() } else { "" }, "count": n, "position": r2(a.pos)})).collect::<Vec<_>>());
+                v["player"] = json!(r2(f.player));
+                v["cutscenes"] = json!(e.cinematic.list());
+                Ok(v)
+            }),
         Tool::new("gameplay_var", "gameplay", "Read a world-state variable, or set it with value (flags are variables set to true). Missions, conditions and scripts share them.")
             .param(string("var", "Variable name.").req())
             .param(any("value", "New value (number, text, true/false)."))
@@ -1287,7 +1309,7 @@ mod tests {
         let mut host = crime_city();
         let v = WorldView::empty();
         let mut out = Out::default();
-        host.state.combat.damage_player(1000.0, Default::default(), "test", &mut out);
+        host.state.combat.damage_player(1000.0, gameplay::combat::DamageType::Explosion, "test", &mut out);
         assert!(host.state.combat.player.dead);
         host.state = serde_json::from_value(serde_json::to_value(&host.state).unwrap()).unwrap();
         host.state.law.wanted = 2;

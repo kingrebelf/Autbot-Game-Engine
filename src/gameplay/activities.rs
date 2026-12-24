@@ -31,6 +31,9 @@
 //! - `custom`: `scoring` rules ({event, where, points}) add up; done at `target_score`, or when
 //!   `time_limit` runs out if there is no target.
 //!
+//! A delivery that fails or is stopped takes its item back. Starting an activity with an action
+//! ends the one that is running; the `activity_start` operation refuses instead.
+//!
 //! Every kind may have `time_limit` (fail when it runs out; custom without a target ends there),
 //! `fail_if` (a condition), `requires` (to start), `start`/`start_radius` (a marker for the glue),
 //! `repeatable` (default true), `on_start`, `on_complete`, `on_fail`, and medals: `medal_by` time

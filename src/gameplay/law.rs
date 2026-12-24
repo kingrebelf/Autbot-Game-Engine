@@ -15,9 +15,10 @@
 //!    position, and when none sees the player the search starts: a circle around the last known
 //!    position that grows with time. Staying outside it and unseen for `evade_seconds_per_star` x
 //!    stars clears the wanted level; hiding inside it works too, at a quarter of the speed. When
-//!    every officer is dead or gone, more are sent after three `dispatch_interval`s. Standing still next to an officer for `busted_seconds` gets the
-//!    player busted (the fine is reported; the engine glue takes the money). `wanted_bribe` drops one
-//!    star for `bribe_cost_per_star` x stars, taken from the player's money.
+//!    every officer is dead or gone, more are sent after three `dispatch_interval`s. Standing
+//!    still next to an officer for `busted_seconds` gets the player busted (the engine glue takes
+//!    the fine and every `illegal` item). `wanted_bribe` drops one star for `bribe_cost_per_star` x
+//!    stars, taken from the player's money.
 //! 5. At 0 stars heat slowly decays. Reported crimes move reputation: the crime's `faction` (default
 //!    `police`) loses `anger` standing (default heat / 4) and each `reputation` axis moves.
 //!

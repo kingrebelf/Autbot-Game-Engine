@@ -689,6 +689,47 @@ impl Gameplay {
         })
     }
 
+    /// Everything a mission can name, with display names: what the mission editor offers while typing.
+    pub fn catalog(&self) -> Value {
+        fn list<'a>(it: impl Iterator<Item = (&'a String, &'a str)>) -> Vec<Value> {
+            it.map(|(id, name)| json!({"id": id, "name": name})).collect()
+        }
+        let mut speakers = std::collections::BTreeSet::new();
+        let mut moods = std::collections::BTreeSet::new();
+        let mut voices = std::collections::BTreeSet::new();
+        for m in self.missions.defs.values() {
+            for n in m.nodes.values() {
+                if let mission::NodeDef::Dialogue { lines, .. } = n {
+                    for l in lines {
+                        for (set, s) in [(&mut speakers, &l.speaker), (&mut moods, &l.mood), (&mut voices, &l.voice)] {
+                            if !s.is_empty() {
+                                set.insert(s.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        json!({
+            "items": list(self.inventory.defs.values().map(|d| (&d.id, d.name.as_str()))),
+            "shops": self.economy.shops.values().map(|d| json!({"id": d.id, "name": d.name, "position": d.position, "items": d.stock.iter().map(|s| &s.item).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "weapons": list(self.combat.weapons.values().map(|d| (&d.id, d.name.as_str()))),
+            "factions": list(self.reputation.factions.values().map(|d| (&d.id, d.name.as_str()))),
+            "axes": self.reputation.axes.keys().collect::<Vec<_>>(),
+            "crimes": list(self.law.crimes.values().map(|d| (&d.id, d.name.as_str()))),
+            "properties": self.property.defs.values().map(|d| json!({"id": d.id, "name": d.name, "position": d.position})).collect::<Vec<_>>(),
+            "contacts": list(self.phone.contacts.values().map(|d| (&d.id, d.name.as_str()))),
+            "activities": self.activities.defs.values().map(|d| json!({"id": d.id, "name": d.name, "position": d.start.or(d.pickup)})).collect::<Vec<_>>(),
+            "interactions": self.interact.defs.values().map(|d| json!({"id": d.id, "name": d.prompt, "position": d.position, "actor": d.actor})).collect::<Vec<_>>(),
+            "missions": list(self.missions.defs.values().map(|d| (&d.id, d.title.as_str()))),
+            "skills": list(self.progression.config.skills.values().map(|d| (&d.id, d.name.as_str()))),
+            "vars": self.vars,
+            "speakers": speakers,
+            "moods": moods,
+            "voices": voices,
+        })
+    }
+
     /// Ids every kind of definition uses, for the validator's "unknown id" checks.
     pub fn known_ids(&self) -> KnownIds {
         KnownIds {
@@ -787,6 +828,15 @@ pub struct KnownIds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/GAMEPLAY.md lists every operation with the text agents see (print the rows with
+    /// `cargo test gameplay_docs -- --nocapture`).
+    #[test]
+    fn gameplay_docs_list_every_operation() {
+        let md = include_str!("../../docs/GAMEPLAY.md");
+        let missing: Vec<String> = all_ops().iter().map(|(_, o)| format!("| `{}` | {} |", o.name, o.doc)).filter(|r| !md.contains(r.as_str())).collect();
+        assert!(missing.is_empty(), "docs/GAMEPLAY.md: update these rows\n{}", missing.join("\n"));
+    }
 
     #[test]
     fn actions_parse_from_json() {
