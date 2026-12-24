@@ -108,6 +108,8 @@ pub struct PopState {
     /// residents someone else moves this frame
     lent: Vec<u32>,
     cands: Vec<(f32, u32, usize)>,
+    /// residents who get a body in the next frames, the nearest last
+    to_spawn: Vec<(u32, Tier)>,
     /// (resident, stay) for which there was no room outside
     no_room: HashMap<u32, i64>,
     /// residents others walk with
@@ -306,6 +308,7 @@ fn tick_all(e: &mut Engine, dt: f32) {
     e.population.recache();
     // embodied walkers move every frame; daily life goes on a share of the people at a time, everyone within a
     // quarter of a second, so no frame carries them all
+    bodies::spawn_some(e);
     bodies::frame(e, dt);
     let me = player_xz(e);
     let rate = (e.clock_rate() / 3600.0) as f64;

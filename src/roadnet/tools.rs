@@ -417,10 +417,19 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cfg = Config::default();
     let mut source = vec![];
     if let Some(name) = p.get("settlement").and_then(|v| v.as_str()) {
-        let got = crate::architect::agent::with_plan(name, |plan| from_settlement(plan, name)).ok_or_else(|| format!("no settlement plan named '{name}' (plan_settlement first; get_plan lists them)"))?;
-        inputs.extend(got.0);
-        lots = got.1;
-        cfg = got.2;
+        // (a city is several plans: its districts and the roads between them)
+        for part in crate::architect::agent::plans_of(name) {
+            let Some(got) = crate::architect::agent::with_plan(&part, |plan| from_settlement(plan, &part)) else { continue };
+            // the districts' streets say how the city is, the arterials have no buildings to tell from
+            if inputs.is_empty() || !part.ends_with("/arterials") {
+                cfg = got.2;
+            }
+            inputs.extend(got.0);
+            lots.extend(got.1);
+        }
+        if inputs.is_empty() {
+            return Err(format!("no settlement plan or city named '{name}' (plan_settlement or plan_city first; get_plan lists them)"));
+        }
         source.push(format!("settlement {name}"));
     }
     if let Some(r) = p.get("roads") {

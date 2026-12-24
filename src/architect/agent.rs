@@ -506,6 +506,14 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
 }
 
 /// Read a stored settlement plan (the road network builds from its roads and car parks).
+/// The plans a name stands for: the plan itself, or every plan of the city of that name.
+pub fn plans_of(name: &str) -> Vec<String> {
+    match CITIES.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+        Some(c) => c.plans.clone(),
+        None => vec![name.to_string()],
+    }
+}
+
 pub fn with_plan<R>(name: &str, f: impl FnOnce(&SettlementPlan) -> R) -> Option<R> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).map(|st| f(&st.plan))
 }

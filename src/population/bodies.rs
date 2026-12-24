@@ -247,6 +247,8 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                     b.stride = stride;
                     speed = (v / stride).clamp(0.3, 1.7);
                     c
+                } else if q.turning().abs() > if b.clip.starts_with("turn_") { 0.25 } else { 0.7 } && !(b.sits && b.clip.starts_with("sit")) {
+                    pick(if q.turning() > 0.0 { &["turn_left", "idle"] } else { &["turn_right", "idle"] })
                 } else if let Some(s) = at_stand {
                     let speaks = s.circle != 0 && st.street.speaker(s.circle, t, |m| m == *id || st.street.stands.get(&m).is_some_and(|o| bodies_near(people, st, m, o))) == Some(*id);
                     let l = s.stance.clips(*id, t, speaks);
@@ -572,14 +574,12 @@ pub fn choose(e: &mut Engine, now: f64) {
         .collect();
     despawn_list(e, &gone);
     wardrobe(e, &cands, cold);
-    let mut spawned = 0;
+    let mut missing = std::mem::take(&mut e.population.to_spawn);
+    missing.clear();
     for &(_, id, i) in &cands {
         let Some(&(tier, _)) = want.get(&id) else { continue };
         if !e.population.bodies.contains_key(&id) {
-            // (after a jump of the clock or a change of place everyone may be missing: a few at a time)
-            if spawned < 24 && spawn(e, id, i, tier, cold) {
-                spawned += 1;
-            }
+            missing.push((id, tier));
             continue;
         }
         let st = &mut e.population;
@@ -593,7 +593,30 @@ pub fn choose(e: &mut Engine, now: f64) {
             a.state = if q.path.is_some() { State::Moving } else { State::Idle };
         }
     }
+    missing.reverse();
+    e.population.to_spawn = missing;
     e.population.cands = cands;
+}
+
+/// Give the next few who need one a body. A body costs the frame it appears in (its place in the vertex buffer, its
+/// first pose), so there are at most two a frame, four when everyone is missing after a jump of the clock.
+pub fn spawn_some(e: &mut Engine) {
+    if e.population.to_spawn.is_empty() {
+        return;
+    }
+    let cold = e.population.cold;
+    let now = now_hours(e);
+    let mut left = if e.time < e.population.settle_until { 4 } else { 2 };
+    while left > 0
+        && let Some((id, tier)) = e.population.to_spawn.pop()
+    {
+        // (things may have changed since they were chosen)
+        let st = &e.population;
+        let Some(i) = st.cache.index.get(&id).copied().filter(|i| outside(&st.residents[*i], now) && !st.bodies.contains_key(&id)) else { continue };
+        if spawn(e, id, i, tier, cold) {
+            left -= 1;
+        }
+    }
 }
 
 /// Give a walker the walk and the pace their resident has now.

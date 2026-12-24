@@ -72,11 +72,13 @@ impl Stance {
         let roll = quirk(id, 0x7_0000 + phase);
         match self {
             Stance::Stand => match () {
-                _ if roll < 0.55 => &["idle"],
+                _ if roll < 0.25 => &["idle"],
+                _ if roll < 0.42 => &["idle_look", "idle"],
+                _ if roll < 0.58 => &["idle_shift", "idle"],
                 _ if roll < 0.8 => &["idle_fold_arms", "idle"],
                 _ => &["idle_phone", "idle"],
             },
-            Stance::FoldArms => if roll < 0.7 { &["idle_fold_arms", "idle"] } else { &["idle"] },
+            Stance::FoldArms => if roll < 0.6 { &["idle_fold_arms", "idle"] } else { &["idle_look", "idle"] },
             Stance::Phone => &["idle_phone", "idle"],
             Stance::Report => &["idle_phone", "idle_talk", "idle"],
             Stance::Talk => match () {
@@ -84,6 +86,7 @@ impl Stance {
                 _ if roll < 0.25 => &["yes", "idle"],
                 _ if roll < 0.33 => &["idle_no", "idle"],
                 _ if roll < 0.6 => &["idle_fold_arms", "idle"],
+                _ if roll < 0.8 => &["idle_shift", "idle"],
                 _ => &["idle"],
             },
             Stance::Argue => if speaking { &["idle_no", "idle_talk", "idle"] } else { &["idle_fold_arms", "idle"] },
@@ -93,12 +96,13 @@ impl Stance {
             Stance::Queue => match () {
                 _ if roll < 0.35 => &["idle_phone", "idle"],
                 _ if roll < 0.55 => &["idle_fold_arms", "idle"],
-                _ => &["idle"],
+                _ if roll < 0.8 => &["idle_shift", "idle"],
+                _ => &["idle_look", "idle"],
             },
             Stance::Lean => &["idle_rail", "idle_fold_arms", "idle"],
             Stance::Work => if roll < 0.75 { &["fix_kneel", "interact", "idle"] } else { &["interact", "idle"] },
             Stance::Dance => &["dance", "idle_talk", "idle"],
-            Stance::Watch => if roll < 0.4 { &["idle_fold_arms", "idle"] } else if roll < 0.55 { &["idle_phone", "idle"] } else { &["idle"] },
+            Stance::Watch => if roll < 0.4 { &["idle_fold_arms", "idle"] } else if roll < 0.55 { &["idle_phone", "idle"] } else if roll < 0.8 { &["idle_shift", "idle"] } else { &["idle"] },
             Stance::Cheer => if roll < 0.45 { &["dance", "yes", "idle"] } else if roll < 0.75 { &["yes", "idle"] } else { &["idle"] },
             Stance::Play => if roll < 0.6 { &["dance", "jump", "idle"] } else { &["idle_talk", "idle"] },
             Stance::Cower => &["crouch_idle", "idle"],
@@ -301,7 +305,7 @@ impl Street {
                     None => {
                         let seats = if rng.chance(0.55) { 2 } else if rng.chance(0.75) { 3 } else { 4 };
                         let radius = [0.0, 0.0, 0.48, 0.62, 0.78][seats];
-                        let c = net.open_spot(about(&mut rng), 6.0, &taken, 1.9, 0.3)?;
+                        let c = net.open_ring(about(&mut rng), 6.0, &taken, 1.9, radius)?;
                         self.next_circle += 1;
                         self.circles.insert(self.next_circle, Circle { at: c, seats, place: pi, members: vec![], radius });
                         self.next_circle

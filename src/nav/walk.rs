@@ -770,6 +770,23 @@ impl WalkNet {
         }
     }
 
+    /// Like [`Self::open_spot`], for the middle of a ring of people `radius` metres from it: every side has to be free.
+    pub fn open_ring(&self, near: P2, reach: f32, taken: &[P2], gap: f32, radius: f32) -> Option<P2> {
+        let ok = |p: P2| {
+            !self.solid(p, 0.4)
+                && taken.iter().all(|q| v(*q).distance_squared(v(p)) > gap * gap)
+                && (0..8).all(|k| {
+                    let t = k as f32 * std::f32::consts::FRAC_PI_4;
+                    self.standable([p[0] + radius * t.sin(), p[1] + radius * t.cos()])
+                })
+        };
+        (0..)
+            .map(|k| (0.5 * (k as f32).sqrt(), k as f32 * 2.399_963))
+            .take_while(|(r, _)| *r <= reach)
+            .map(|(r, t)| [near[0] + r * t.cos(), near[1] + r * t.sin()])
+            .find(|p| ok(*p))
+    }
+
     /// How much of a disc of radius `r` people can stand in (0..1).
     pub fn openness(&self, c: P2, r: f32) -> f32 {
         let mut n = 0;

@@ -14,6 +14,8 @@ use std::sync::Arc;
 /// Seconds between two looks around.
 const LOOK_S: f32 = 0.1;
 const CELL: f32 = 3.0;
+/// How fast people turn on the spot, radians a second.
+pub const TURN: f32 = 1.75;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Gait {
@@ -133,6 +135,11 @@ impl Walker {
 
     pub fn speed_now(&self) -> f32 {
         Vec2::from(self.vel).length()
+    }
+
+    /// How far they still have to turn on the spot (radians, positive to their left).
+    pub fn turning(&self) -> f32 {
+        self.face.filter(|_| self.path.is_none()).map_or(0.0, |f| wrap(f - self.yaw))
     }
 
     pub fn gait(&self) -> Gait {
@@ -531,7 +538,8 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
     let aim = if moving && sp > 0.25 { Some(nv.x.atan2(nv.y)) } else { q.face };
     if let Some(a) = aim {
         let d = wrap(a - q.yaw);
-        let rate = if run { 7.0 } else if moving { 4.5 } else { 3.0 };
+        // (on the spot they step round, a quarter turn in about a second: the turn clips keep time with it)
+        let rate = if run { 7.0 } else if moving { 4.5 } else if q.told { 3.5 } else { TURN };
         q.yaw = wrap(q.yaw + (d * (1.0 - (-8.0 * dt).exp())).clamp(-rate * dt, rate * dt));
     }
 }
