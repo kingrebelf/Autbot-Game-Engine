@@ -175,7 +175,7 @@ fn as_model(c: &human::Character) -> Flat {
         pos.extend_from_slice(&p.pos);
         tris.extend(p.tris.iter().map(|t| [t[0] + base, t[1] + base, t[2] + base]));
         for i in 0..p.pos.len() {
-            inf.push(p.vertex_weights(i).top4());
+            inf.push(p.weights[i].top4());
         }
         if !p.sim.is_empty() {
             parts.push(PartSrc { name: p.name.clone(), kind: p.sim.clone(), start: base, count: p.pos.len() as u32, pin: p.pin.clone() });
@@ -198,77 +198,40 @@ fn bones(c: &human::Character) -> Vec<BoneSrc> {
 }
 
 #[test]
-fn hair_cards_are_the_same_for_the_same_seed() {
-    let r = resolve(json!({"seed": 41, "sex": "female", "age": 25, "detail": "crowd", "hair": {"style": "curly"}}));
-    let a = human::generate(&r);
-    let b = human::generate(&r);
-    let cards = |c: &human::Character| c.pieces.iter().find(|p| p.name == "hair_cards").map(|p| p.pos.clone()).expect("curly hair has cards");
-    assert_eq!(cards(&a), cards(&b));
-    assert_eq!(a.textures[0].rgba, b.textures[0].rgba);
-    let other = human::generate(&resolve(json!({"seed": 42, "sex": "female", "age": 25, "detail": "crowd", "hair": {"style": "curly"}})));
-    assert_ne!(cards(&a), cards(&other), "another seed, other hair");
-}
-
-#[test]
-fn hair_cards_have_uvs_from_root_to_tip_and_a_cut_out_texture() {
+fn long_hair_is_pinned_at_the_scalp_and_free_at_the_tips() {
     let c = long_haired();
-    let p = c.pieces.iter().find(|p| p.name == "hair_cards").expect("long hair has cards");
-    let Mat::HairCards(t) = p.mat else { panic!("hair cards material") };
-    let tex = &c.textures[t];
-    assert_eq!(tex.rgba.len(), (tex.w * tex.h * 4) as usize);
-    let alpha: Vec<u8> = tex.rgba.chunks(4).map(|x| x[3]).collect();
-    let clear = alpha.iter().filter(|a| **a == 0).count() as f32 / alpha.len() as f32;
-    let solid = alpha.iter().filter(|a| **a > 200).count() as f32 / alpha.len() as f32;
-    assert!(clear > 0.2 && solid > 0.1, "strands with gaps between them: {clear:.2} clear, {solid:.2} solid");
+    let p = c.pieces.iter().find(|p| p.mat == Mat::HairCards).expect("long hair has cards");
+    assert_eq!((p.sim.as_str(), p.pin.len()), ("hair", p.pos.len()));
     assert!(p.uv.iter().all(|uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])));
-    // v runs from the root (near the scalp, pinned) to the tip (free)
-    let (mut root_pin, mut tip_pin) = (0.0, 0.0);
-    for (uv, w) in p.uv.iter().zip(&p.pin) {
-        if uv[1] < 0.02 {
-            root_pin += w;
-        } else if uv[1] > 0.98 {
-            tip_pin += w;
-        }
+    let (chin, h) = (c.body.marks.chin_y, c.body.marks.height);
+    for (v, w) in p.pos.iter().zip(&p.pin) {
+        assert!(v.y < chin + 0.05 * h || *w > 0.99, "a strand over the ears is loose: {w} at {v}");
+        assert!(v.y > chin - 0.12 * h || *w < 0.2, "a tip is pinned: {w} at {v}");
     }
-    assert!(root_pin > 0.0 && tip_pin == 0.0, "roots pinned, tips free");
-    // cards cover both faces (the renderer culls back faces)
-    assert_eq!(p.tris.len() % 2, 0);
-    // the scalp shell is still there underneath
-    assert!(c.pieces.iter().any(|p| p.name == "hair" && p.mat == Mat::Hair));
-    // grey strands come in with age: an old man's texture has light strands, a young one's few
-    let old = human::generate(&resolve(json!({"seed": 9, "sex": "male", "age": 75, "detail": "crowd", "hair": {"style": "short"}})));
-    let young = human::generate(&resolve(json!({"seed": 9, "sex": "male", "age": 22, "detail": "crowd", "hair": {"style": "short"}})));
-    let light = |c: &human::Character| c.textures[0].rgba.chunks(4).filter(|x| x[3] > 200 && x[0] > 150).count();
-    assert!(light(&old) > light(&young) * 4 + 50, "grey strands: old {} young {}", light(&old), light(&young));
+    // short hair is not simulated
+    let short = human::generate(&resolve(json!({"seed": 9, "sex": "male", "age": 22, "detail": "crowd", "hair": {"style": "short"}, "clothing": ["tshirt", "jeans"]})));
+    assert!(short.pieces.iter().all(|p| p.sim.is_empty()));
 }
 
 #[test]
-fn strand_textures_have_the_asked_colour() {
-    // darker hair holds more eumelanin, red hair more pheomelanin against it
-    let (black, bp) = human::hair::melanin_fit([0.012, 0.011, 0.010]);
-    let (blonde, _) = human::hair::melanin_fit([0.55, 0.38, 0.18]);
-    assert!(black > blonde * 3.0);
-    let (ge, gp) = human::hair::melanin_fit([0.42, 0.14, 0.04]);
-    assert!(gp / ge.max(0.01) > bp / black.max(0.01), "ginger: eu {ge} pheo {gp}, black: eu {black} pheo {bp}");
-    // the strands' mean (where they are opaque, past the darker roots) is the colour, in linear terms
-    let lin = |c: u8| {
-        let s = c as f32 / 255.0;
-        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
-    };
-    for c in [[0.012, 0.011, 0.010], [0.09, 0.045, 0.02], [0.55, 0.38, 0.18], [0.42, 0.14, 0.04]] {
-        let t = human::hair::strand_texture("t", c, 0.0, 0.0, 3, 64, 128, 1);
-        let (mut sum, mut n) = ([0.0f32; 3], 0.0);
-        for (i, px) in t.rgba.chunks(4).enumerate() {
-            if px[3] > 230 && i as u32 / t.w > t.h / 4 {
-                for k in 0..3 {
-                    sum[k] += lin(px[k]);
-                }
-                n += 1.0;
+fn hair_pictures_are_cut_out_and_take_the_asked_colour() {
+    for style in ["short", "curly", "afro", "bob", "long", "ponytail", "bun"] {
+        for (name, color) in [("black", [0.012, 0.011, 0.010]), ("brown", [0.09, 0.045, 0.02]), ("ginger", [0.42, 0.14, 0.04])] {
+            let c = human::generate(&resolve(json!({"seed": 41, "sex": "female", "age": 25, "detail": "crowd", "hair": {"style": style, "color": name}})));
+            let p = c.pieces.iter().find(|p| p.mat == Mat::HairCards).unwrap();
+            let im = human::pack::texture(&p.tex).unwrap();
+            let n = (im.width() * im.height()) as f32;
+            let clear = im.pixels().filter(|x| x[3] < 20).count() as f32 / n;
+            let solid = im.pixels().filter(|x| x[3] > 200).count() as f32 / n;
+            assert!(clear > 0.05 && solid > 0.05, "{style}: strands with gaps between them: {clear:.2} clear, {solid:.2} solid");
+            // the picture's own lightness times the tint is the colour (a texture cannot be brightened, so light
+            // colours may come out a little darker, but of the same hue)
+            let m = human::pack::mean_color(&p.tex);
+            let got = [0, 1, 2].map(|i| m[i] * p.tint[i]);
+            for i in 0..3 {
+                assert!((got[i] / got[0] - color[i] / color[0]).abs() < 0.05, "{style} {name}: {got:?}");
             }
-        }
-        let mean = sum.map(|x| x / n);
-        for k in 0..3 {
-            assert!((mean[k] - c[k]).abs() < 0.01 + c[k] * 0.35, "{c:?}: strands average {mean:?}");
+            assert!(got[0] <= color[0] * 1.05 && got[0] > color[0] * 0.5, "{style} {name}: {got:?} for {color:?}");
         }
     }
 }

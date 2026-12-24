@@ -20,6 +20,7 @@ fn place(i: usize, kind: &str, category: &str, door: [f32; 2], households: u32, 
         occupants: households * 3,
         jobs,
         open: [0.0, 0.0],
+        ..Default::default()
     };
     p.open = default_open(&p);
     p
@@ -42,6 +43,11 @@ fn town() -> Vec<Place> {
     v.push(place(n + 6, "church", "religious", [300.0, 100.0], 0, 2));
     v.push(place(n + 7, "cafe", "commercial", [60.0, 20.0], 0, 4));
     v
+}
+
+/// The first `n` people of the test town.
+pub fn some_people(n: usize) -> Vec<Resident> {
+    populate(&town(), &GenOptions { seed: 6, max: n, first_id: 1 })
 }
 
 #[test]
@@ -144,7 +150,7 @@ fn trips_take_time_and_end_at_the_door() {
     assert_eq!(r.activity, Activity::Work, "{:?}", r.activity);
     let t = r.trip.clone().expect("walks to work");
     let dist = d2(t.from, t.to).sqrt();
-    assert!(((t.arrive - t.start) * 3600.0 - (dist / if t.by_car { DRIVE_MS } else { WALK_MS }) as f64).abs() < 1.0);
+    assert!(((t.arrive - t.start) * 3600.0 - (dist / if t.by_car { DRIVE_MS } else { walk_speed(r, false) }) as f64).abs() < 1.0);
     let mid = t.pos((t.start + t.arrive) / 2.0);
     assert!((d2(mid, t.from).sqrt() - dist / 2.0).abs() < 1.0);
     step(r, &places, &homes, t.arrive + 0.01, 0.0, false, 1);
@@ -443,5 +449,201 @@ mod event_tests {
         }
         assert!(dispatch(&places, &people, "accident", [0.0, 0.0], 2).is_empty());
         assert!(responders_for("music").is_empty());
+    }
+}
+
+mod week {
+    use super::super::genesis::*;
+    use super::super::model::*;
+    use super::super::sim::*;
+    use super::super::*;
+    use super::town;
+
+    /// Five weekdays and a weekend against what time-use surveys find.
+    #[test]
+    fn a_week_looks_like_real_time_use() {
+        let mut st = PopState::default();
+        add_population(&mut st, town(), 11, 0, 0.0);
+        let n = st.residents.len();
+        // (a walk across this town takes two or three minutes: coarser steps would never see anyone on the way)
+        let step = 0.02;
+        // (hour of the week, share asleep, at work or school, away from home, on the way)
+        let mut log: Vec<[f32; 5]> = vec![];
+        let mut last_out: Vec<f64> = vec![0.0; n];
+        let mut slept = vec![0.0f32; n];
+        for k in 1..=(9 * 1200) {
+            let now = k as f64 * step;
+            st.live_on(now, [0.0, 0.0], n, 1.0 / 3600.0);
+            if now < 48.0 {
+                continue; // settling in
+            }
+            let mut s = [((now - 48.0) % 168.0) as f32, 0.0, 0.0, 0.0, 0.0];
+            for (i, r) in st.residents.iter().enumerate() {
+                let moving = r.trip.as_ref().is_some_and(|t| t.start <= now);
+                if r.activity == Activity::Sleep && !moving {
+                    s[1] += 1.0;
+                    slept[i] += step as f32;
+                }
+                s[2] += matches!(r.activity, Activity::Work | Activity::School) as i32 as f32;
+                let away = moving || r.at != Some(r.home);
+                s[3] += away as i32 as f32;
+                s[4] += moving as i32 as f32;
+                if away {
+                    last_out[i] = now;
+                }
+                assert!(r.trip.as_ref().is_none_or(|t| t.arrive - now < 3.0), "{} is on a trip that never ends: {:?}", r.name, r.trip);
+                assert!(r.until < now + 26.0, "{} plans {} hours of {:?}", r.name, r.until - now, r.activity);
+                let q = &r.needs;
+                assert!([q.energy, q.hunger, q.social, q.fun].iter().all(|x| (0.0..=1.0).contains(x)));
+            }
+            for x in s[1..].iter_mut() {
+                *x /= n as f32;
+            }
+            log.push(s);
+        }
+        // the log starts on a Wednesday: hours into it for a weekday-counted-from-Monday
+        let at = |day: usize, h: f32, col: usize| -> f32 {
+            let t = ((day + 7 - 2) % 7) as f32 * 24.0 + h;
+            log.iter().min_by(|a, b| (a[0] - t).abs().total_cmp(&(b[0] - t).abs())).unwrap()[col]
+        };
+        for day in 0..5 {
+            let [z3, z7, z11, z22, z2359] = [3.0, 7.0, 11.0, 22.0, 23.9].map(|h| at(day, h, 1));
+            assert!(z3 > 0.85, "day {day}: {z3} asleep at 3");
+            assert!((0.05..0.75).contains(&z7), "day {day}: {z7} asleep at 7");
+            assert!(z11 < 0.12, "day {day}: {z11} asleep at 11");
+            assert!((0.05..0.75).contains(&z22), "day {day}: {z22} asleep at 22");
+            assert!(z2359 > 0.5, "day {day}: {z2359} asleep at midnight");
+            let work = at(day, 10.5, 2);
+            assert!((0.3..0.8).contains(&work), "day {day}: {work} at work at 10:30");
+            assert!(at(day, 21.0, 2) < 0.2 && at(day, 3.0, 2) < 0.1);
+            let out = at(day, 18.5, 3);
+            assert!((0.04..0.7).contains(&out), "day {day}: {out} away from home at 18:30");
+            // some leave the office at noon
+            assert!(at(day, 10.5, 2) > at(day, 12.6, 2) + 0.02, "nobody has lunch on day {day}");
+        }
+        // Saturday: a lie-in, hardly anyone at work, more people out in the afternoon than on a Tuesday morning at home
+        assert!(at(5, 8.5, 1) > at(1, 8.5, 1) + 0.05, "Saturday {} Tuesday {}", at(5, 8.5, 1), at(1, 8.5, 1));
+        assert!(at(5, 10.5, 2) < at(1, 10.5, 2) * 0.6);
+        // and someone is up late in town on the night to Saturday
+        assert!(at(4, 23.5, 3) > 0.01, "nobody out on Friday night");
+        // the street always has someone on it by day, never everyone
+        for h in [8.2, 12.5, 15.2, 17.5] {
+            let m = at(1, h, 4);
+            assert!((0.002..0.35).contains(&m), "{m} on the move at {h}");
+        }
+        // nobody is stuck indoors for good, nobody is worn out by the week, everybody sleeps
+        let now = 216.0;
+        let shut_in = st.residents.iter().zip(&last_out).filter(|(r, l)| r.age > 5.0 && now - **l > 96.0).count();
+        assert!((shut_in as f32) < n as f32 * 0.1, "{shut_in} of {n} have not been out for four days");
+        for (r, s) in st.residents.iter().zip(&slept) {
+            let per_night = s / 7.0;
+            assert!((4.5..13.0).contains(&per_night), "{} ({}, {}) sleeps {per_night} h a night", r.name, r.age, r.occupation);
+        }
+        let mean = |f: &dyn Fn(&Resident) -> f32| st.residents.iter().map(f).sum::<f32>() / n as f32;
+        let (e, h, s, f) = (mean(&|r| r.needs.energy), mean(&|r| r.needs.hunger), mean(&|r| r.needs.social), mean(&|r| r.needs.fun));
+        assert!(e > 0.45 && h < 0.6 && s < 0.85 && f < 0.85, "energy {e} hunger {h} social {s} fun {f}");
+    }
+
+    #[test]
+    fn an_office_does_not_empty_all_at_once() {
+        let mut st = PopState::default();
+        add_population(&mut st, town(), 11, 0, 0.0);
+        let office = st.places.iter().position(|p| p.kind == "office_tower").unwrap();
+        let mut left: Vec<f64> = vec![];
+        let mut arrive: Vec<f64> = vec![];
+        let mut was: Vec<bool> = vec![false; st.residents.len()];
+        let n = st.residents.len();
+        for k in 1..(24 * 240) {
+            let now = k as f64 / 240.0;
+            st.live_on(now, [0.0, 0.0], n, 1.0 / 3600.0);
+            for (i, r) in st.residents.iter().enumerate() {
+                let there = r.activity == Activity::Work && r.workplace == Some(office) && r.trip.is_none();
+                if there != was[i] {
+                    if there { arrive.push(now) } else if now > 15.0 { left.push(now) }
+                    was[i] = there;
+                }
+            }
+        }
+        assert!(left.len() >= 15, "{}", left.len());
+        let peak = |l: &[f64], w: f64| l.iter().map(|t| l.iter().filter(|u| **u >= *t && **u < *t + w).count()).max().unwrap();
+        // no more than a third within any two minutes, and it takes a good while
+        assert!(peak(&left, 2.0 / 60.0) * 3 <= left.len() + 2, "{} of {} left within two minutes", peak(&left, 2.0 / 60.0), left.len());
+        assert!(left.last().unwrap() - left[0] > 0.2);
+        let morning: Vec<f64> = arrive.iter().copied().filter(|t| *t < 9.5).collect();
+        assert!(peak(&morning, 2.0 / 60.0) * 3 <= morning.len() + 2, "{} of {} came within two minutes", peak(&morning, 2.0 / 60.0), morning.len());
+        // nearly all in time (8:30), few very early
+        assert!(morning.iter().filter(|t| **t < 8.6).count() * 10 >= morning.len() * 8 && morning.iter().filter(|t| **t < 8.0).count() * 5 <= morning.len());
+    }
+
+    #[test]
+    fn people_walk_at_their_own_pace() {
+        let mut folk = populate(&town(), &GenOptions { seed: 3, max: 0, first_id: 1 });
+        for r in folk.iter_mut() {
+            r.needs.energy = 0.9;
+        }
+        let of = |f: &dyn Fn(&Resident) -> bool| {
+            let v: Vec<f32> = folk.iter().filter(|r| f(r)).map(|r| walk_speed(r, false)).collect();
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (m, (v.iter().map(|x| (x - m).powi(2)).sum::<f32>() / v.len() as f32).sqrt())
+        };
+        let (adult, spread) = of(&|r| (20.0..60.0).contains(&r.age));
+        let (old, _) = of(&|r| r.age > 72.0);
+        let (small, _) = of(&|r| r.age < 8.0);
+        assert!((1.2..1.5).contains(&adult) && (0.06..0.25).contains(&spread), "{adult} +- {spread}");
+        assert!(old < adult * 0.9 && small < adult * 0.9, "{old} {small}");
+        assert!(folk.iter().all(|r| walk_speed(r, true) > walk_speed(r, false)));
+    }
+
+    #[test]
+    fn families_go_out_together() {
+        let mut st = PopState::default();
+        add_population(&mut st, town(), 11, 0, 0.0);
+        let n = st.residents.len();
+        let (mut with, mut small_alone) = (0, 0);
+        for k in 1..=(240 * 7) {
+            let now = k as f64 / 10.0;
+            st.live_on(now, [0.0, 0.0], n, 1.0 / 3600.0);
+            for r in &st.residents {
+                if let (Some(l), Some(t)) = (r.with, &r.trip) {
+                    let l = &st.residents[st.cache.index[&l]];
+                    if let Some(lt) = &l.trip {
+                        if lt.to == t.to {
+                            with += 1;
+                            assert!((lt.start - t.start).abs() < 1e-6 && lt.from == t.from);
+                        }
+                    }
+                }
+                small_alone += (r.age < 7.0 && r.with.is_none() && !st.leaders.contains(&r.id) && r.trip.as_ref().is_some_and(|t| t.start <= now && t.to == st.places[r.at.unwrap()].front() && r.at != Some(r.home)) && r.activity != Activity::School) as i32;
+            }
+        }
+        assert!(with > 50, "{with} company steps in a week");
+        println!("small children out alone: {small_alone} resident steps");
+    }
+
+    /// Cost of daily life for 3,000 people (run with --ignored --nocapture).
+    #[test]
+    #[ignore]
+    fn life_cost() {
+        let mut places = vec![];
+        for k in 0..12 {
+            for mut p in town() {
+                p.door[0] += k as f32 * 900.0;
+                p.building += k * 1000;
+                places.push(p);
+            }
+        }
+        let mut st = PopState::default();
+        add_population(&mut st, places, 5, 3000, 0.0);
+        let n = st.residents.len();
+        st.live_on(8.0, [0.0, 0.0], n, 1.0 / 3600.0);
+        // sixty frames a second for a minute at one game minute a second
+        let t = std::time::Instant::now();
+        let (frames, mut worst) = (3600, 0.0f64);
+        for f in 0..frames {
+            let t1 = std::time::Instant::now();
+            st.live_on(8.0 + f as f64 / 3600.0, [0.0, 0.0], n / 15, 1.0 / 60.0);
+            worst = worst.max(t1.elapsed().as_secs_f64() * 1000.0);
+        }
+        println!("{n} residents, {} places: {:.4} ms a frame, worst {worst:.3} ms", st.places.len(), t.elapsed().as_secs_f64() * 1000.0 / frames as f64);
     }
 }

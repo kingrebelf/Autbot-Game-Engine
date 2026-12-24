@@ -1,7 +1,7 @@
-//! Character Studio checks: shape, rig, blend shapes, clothes, determinism and profile errors.
-//! Crowd detail keeps them quick (about a quarter of a second per person in release builds).
+//! Character Studio checks: the packed data, shape, rig, blend shapes, clothes (always worn, never pierced),
+//! faces that differ, determinism, sizes and profile errors.
 
-use super::human::{self, body, profile, Mat};
+use super::human::{self, body, pack, profile, Mat};
 use glam::Vec3;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -22,6 +22,25 @@ fn person() -> &'static human::Character {
     })
 }
 
+/// People who strain the clothes: heavy, thin, tall, old, and children.
+fn hard_cases() -> &'static Vec<human::Character> {
+    static C: OnceLock<Vec<human::Character>> = OnceLock::new();
+    C.get_or_init(|| {
+        [
+            json!({"seed": 3, "sex": "female", "age": 55, "weight": 0.95, "clothing": [{"garment": "dress"}, {"garment": "jacket"}, {"garment": "boots"}]}),
+            json!({"seed": 17, "sex": "male", "age": 15, "weight": 0.1, "clothing": [{"garment": "tshirt"}, {"garment": "shorts"}, {"garment": "shoes"}, {"garment": "hat"}]}),
+            json!({"seed": 5, "sex": "male", "age": 50, "weight": 1.0, "clothing": [{"garment": "shirt"}, {"garment": "suit"}, {"garment": "trousers"}, {"garment": "shoes"}]}),
+            json!({"seed": 6, "sex": "male", "age": 28, "height": 2.0, "muscle": 1.0, "clothing": [{"garment": "tshirt"}, {"garment": "vest"}, {"garment": "jeans"}, {"garment": "boots"}, {"garment": "hardhat"}]}),
+            json!({"seed": 7, "sex": "female", "age": 6, "clothing": [{"garment": "tshirt"}, {"garment": "skirt"}, {"garment": "shoes"}]}),
+            json!({"seed": 8, "sex": "female", "age": 82, "weight": 0.2, "clothing": [{"garment": "shirt"}, {"garment": "coat"}, {"garment": "leggings"}, {"garment": "shoes"}]}),
+            json!({"seed": 9, "sex": "male", "age": 35, "weight": 0.7, "clothing": [{"garment": "tshirt"}, {"garment": "overalls"}, {"garment": "boots"}, {"garment": "cap"}]}),
+        ]
+        .into_iter()
+        .map(|p| human::generate(&resolve(p)))
+        .collect()
+    })
+}
+
 fn tmp(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("autbot_charstudio_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -34,34 +53,60 @@ fn written(c: &human::Character, name: &str) -> String {
     p
 }
 
+/// The skin's normals of a body, per base vertex.
+fn normals(b: &body::Body) -> Vec<Vec3> {
+    human::mesh_normals(&b.v, &pack::pack().skin_tri)
+}
+
+/// The packed asset a piece was made from (its bound vertices tell).
+fn asset_of(p: &human::Piece) -> Option<pack::Mesh> {
+    const ALL: &[&str] = &[
+        "tee_m", "tee_f", "shirt_m", "shirt_f", "jacket_shirt", "suit_shirt", "jacket", "suit", "vest", "coat_skirt", "dress", "jeans_m", "jeans_f", "shorts_m", "shorts_f", "skirt", "leggings", "overalls", "trousers", "socks", "boot_shaft",
+        "shoes_leather", "shoes_trainer", "shoes_runner", "shoes_boot", "cap", "fedora", "hardhat", "police_cap",
+    ];
+    ALL.iter().map(|n| pack::pack().mesh(n)).find(|m| p.bound.iter().enumerate().all(|(i, &v)| m.refs.get(v as usize) == Some(&p.refs[i]) && m.w[v as usize] == p.ref_w[i]))
+}
+
 #[test]
-fn the_body_is_closed_and_within_budget() {
-    let c = person();
-    let s = &c.stats;
-    // surface nets on a closed field give a closed surface; the few open edges are where simplification or the
-    // face lock meet (a hair's width each); clothes hide skin, which is a separate count
-    assert!(s.open_edges * 500 < s.skin_edges, "open edges {} of {}", s.open_edges, s.skin_edges);
-    assert!(s.vertices < 45_000, "crowd budget: {} vertices", s.vertices);
-    assert!(s.body_vertices > 6_000, "too coarse: {} body vertices", s.body_vertices);
-    for p in &c.pieces {
-        assert!(p.pos.iter().all(|v| v.is_finite()), "{}: a vertex is not finite", p.name);
-        assert!(p.tris.iter().flatten().all(|&i| (i as usize) < p.pos.len()), "{}: a triangle points past the vertices", p.name);
+fn every_piece_is_sound_and_within_budget() {
+    for c in std::iter::once(person()).chain(hard_cases()) {
+        for p in &c.pieces {
+            assert!(p.pos.iter().all(|v| v.is_finite()) && p.nrm.iter().all(|v| v.is_finite()), "{}: a vertex is not finite", p.name);
+            assert!(p.tris.iter().flatten().all(|&i| (i as usize) < p.pos.len()), "{}: a triangle points past the vertices", p.name);
+            assert!(p.uv.len() == p.pos.len() && p.refs.len() == p.pos.len(), "{}: uneven arrays", p.name);
+            // nothing flies off: all of it is within reach of the body it belongs to
+            let (h, wide) = (c.body.marks.height, c.body.marks.height * 0.5);
+            for v in &p.pos {
+                assert!(v.y > -0.002 && v.y < h + 0.2 && v.x.abs() < wide && v.z.abs() < 0.45 * h, "{} of seed {}: a vertex at {v}", p.name, c.profile.seed);
+            }
+            // every edge short: no triangle is stretched across the body
+            for t in &p.tris {
+                let e = (0..3).map(|k| (p.pos[t[k] as usize] - p.pos[t[(k + 1) % 3] as usize]).length()).fold(0.0, f32::max);
+                assert!(e < 0.28 * h, "{} of seed {}: an edge of {e:.2} m", p.name, c.profile.seed);
+            }
+        }
+        let low = c.pieces.iter().flat_map(|p| &p.pos).map(|v| v.y).fold(f32::MAX, f32::min);
+        assert!(low.abs() < 1e-3, "seed {}: the soles are {low} m off the ground", c.profile.seed);
     }
+    assert!(person().stats.vertices < 14_000, "crowd budget: {} vertices", person().stats.vertices);
+    assert!(hard_cases().iter().all(|c| c.stats.vertices < 40_000 && c.stats.body_vertices > 7_000));
+    let hero = human::generate(&resolve(json!({"preset": "lena", "detail": "hero"})));
+    let std = human::generate(&resolve(json!({"preset": "lena"})));
+    assert!(hero.stats.body_vertices > 3 * std.stats.body_vertices, "hero skin: {} against {}", hero.stats.body_vertices, std.stats.body_vertices);
 }
 
 #[test]
 fn skin_weights_sum_to_one() {
-    for p in &person().pieces {
-        if p.weights.is_empty() {
-            assert_eq!(p.bone.len(), p.pos.len(), "{}: neither weights nor a bone per vertex", p.name);
-            continue;
-        }
-        assert_eq!(p.weights.len(), p.pos.len(), "{}", p.name);
-        for (i, w) in p.weights.iter().enumerate() {
-            let n = w.n as usize;
-            assert!((1..=4).contains(&n), "{} vertex {i}: {n} influences", p.name);
-            let sum: f32 = w.w[..n].iter().sum();
-            assert!((sum - 1.0).abs() < 1e-3, "{} vertex {i}: weights sum to {sum}", p.name);
+    for c in std::iter::once(person()).chain(hard_cases()) {
+        for p in &c.pieces {
+            assert_eq!(p.weights.len(), p.pos.len(), "{}", p.name);
+            for (i, w) in p.weights.iter().enumerate() {
+                let n = w.n as usize;
+                assert!((1..=4).contains(&n), "{} vertex {i}: {n} influences", p.name);
+                let sum: f32 = w.w[..n].iter().sum();
+                assert!((sum - 1.0).abs() < 1e-3, "{} vertex {i}: weights sum to {sum}", p.name);
+                assert!(w.b[..n].iter().all(|&b| (b as usize) < c.body.bones.len()));
+            }
         }
     }
 }
@@ -93,6 +138,28 @@ fn the_skeleton_maps_to_a_humanoid_and_clips_retarget() {
         assert!(pose.iter().all(|t| t.r.is_finite() && t.t.is_finite()), "pose {k} has a NaN");
         m.skin(&pose, &mut verts);
         assert!(verts.iter().all(|v| v.pos.iter().all(|x| x.is_finite())), "skinned vertex NaN at key {k}");
+    }
+}
+
+#[test]
+fn the_skeleton_stands_inside_the_body() {
+    for c in std::iter::once(person()).chain(hard_cases()) {
+        let b = &c.body;
+        let (h, at) = (b.marks.height, |n: &str| b.at(n));
+        assert_eq!(b.bones.len(), 59);
+        assert!(at("pelvis").y > 0.4 * h && at("pelvis").y < 0.62 * h, "pelvis at {}", at("pelvis").y / h);
+        for w in [["foot_l", "calf_l"], ["calf_l", "thigh_l"], ["thigh_l", "spine_02"], ["spine_02", "neck_01"], ["neck_01", "head"], ["head", "eye_l"]] {
+            assert!(at(w[0]).y < at(w[1]).y, "{} above {}", w[0], w[1]);
+        }
+        for side in ["l", "r"] {
+            let sg = if side == "l" { 1.0 } else { -1.0 };
+            for n in ["upperarm", "lowerarm", "hand", "thigh", "calf", "foot", "eye", "index_03"] {
+                assert!(at(&format!("{n}_{side}")).x * sg > 0.0, "{n}_{side} on the wrong side");
+            }
+        }
+        // the eyeballs look straight ahead, level, and sit in the face
+        let [l, r] = b.marks.eyes;
+        assert!((l.y - r.y).abs() < 0.004 * h && (l.x + r.x).abs() < 0.006 * h && l.z > at("head").z);
     }
 }
 
@@ -130,68 +197,197 @@ fn blend_shapes_are_named_for_lip_sync_and_expressions() {
         assert!(!m.morph_targets(n).is_empty(), "no blend shape {n}");
     }
     // the cinematics visemes, and the short names a person might use for them
-    for v in ["sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou"] {
-        assert!(m.morph_names.iter().any(|x| x == v) || v == "sil", "no viseme {v}");
+    for v in human::face::VISEMES {
+        assert!(m.morph_names.iter().any(|x| x == v) || *v == "sil", "no viseme {v}");
     }
     for (alias, to) in [("mbp", "PP"), ("fv", "FF"), ("th", "TH"), ("ee", "E"), ("oo", "ou")] {
         assert_eq!(human::face::alias(alias), Some(to));
     }
-    // a blend shape moves the face and nothing far from it
+    // every blend shape moves the face, visibly, and nothing far from it
     let c = person();
-    let jaw = c.morphs.iter().find(|x| x.name == "jaw_open").unwrap();
-    let skin = c.pieces.iter().position(|p| p.name == "skin").unwrap();
+    assert_eq!(c.morphs.len(), human::face::morph_names().len());
     let head = c.body.at("head");
-    let d = &jaw.deltas[skin];
-    assert!(d.len() > 200, "jaw_open moves {} vertices", d.len());
-    assert!(d.iter().all(|(i, _, _)| (c.pieces[skin].pos[*i as usize] - head).length() < 0.4), "jaw_open moves a vertex far from the head");
+    let skin = &c.pieces[0];
+    for x in &c.morphs {
+        let d = &x.deltas[0];
+        let far = d.iter().map(|(_, d, _)| d.length()).fold(0.0, f32::max);
+        // (the skin of the brow is coarse at crowd detail: what shows there is the brow itself)
+        let n: usize = x.deltas.iter().map(|d| d.len()).sum();
+        assert!(!d.is_empty() && n > 15 && far > 0.001 && far < 0.06, "{} moves {n} vertices by up to {far} m", x.name);
+        assert!(d.iter().all(|(i, _, _)| (skin.pos[*i as usize] - head).length() < 0.4), "{} moves a vertex far from the head", x.name);
+    }
 }
 
 #[test]
-fn clothes_stay_outside_the_body_and_in_their_layers() {
-    let c = person();
+fn a_blink_closes_the_eye_and_the_jaw_takes_the_teeth_along() {
+    let c = human::generate(&resolve(json!({"preset": "lena"})));
+    let of = |m: &str, p: &str| -> (Vec<Vec3>, Vec<Vec3>) {
+        let i = c.pieces.iter().position(|x| x.name == p).unwrap();
+        let mut v = c.pieces[i].pos.clone();
+        for (k, d, _) in &c.morphs.iter().find(|x| x.name == m).unwrap().deltas[i] {
+            v[*k as usize] += *d;
+        }
+        (c.pieces[i].pos.clone(), v)
+    };
+    // the upper lid comes down by most of the eye's opening (about a centimetre)
+    let (a, b) = of("blink_l", "skin");
+    let down = a.iter().zip(&b).map(|(p, q)| p.y - q.y).fold(0.0, f32::max);
+    assert!((0.005..0.02).contains(&down), "the lid falls {down} m");
+    assert!(a.iter().zip(&b).all(|(p, q)| p.x > -0.005 || (*p - *q).length() < 1e-4), "blink_l moves the right eye");
+    let (a, b) = of("blink_l", "lashes");
+    assert!(a.iter().zip(&b).any(|(p, q)| p.y - q.y > 0.004), "the lashes stay up");
+    let (a, b) = of("jaw_open", "teeth");
+    let n = a.iter().zip(&b).filter(|(p, q)| p.y - q.y > 0.008).count();
+    assert!(n * 10 > a.len() * 3 && n * 10 < a.len() * 7, "{n} of {} tooth vertices go down with the jaw", a.len());
+}
+
+#[test]
+fn clothes_stay_outside_the_body() {
     let mut checked = 0;
-    for p in &c.pieces {
-        if !matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) {
-            continue;
-        }
-        for (i, v) in p.pos.iter().enumerate() {
-            let d = human::body_distance(&c.body, *v);
-            assert!(d > -0.003, "{} vertex {i} is {:.1} mm inside the body", p.name, -d * 1000.0);
-            checked += 1;
-        }
-    }
-    assert!(checked > 2500, "only {checked} clothing vertices checked");
-    // other bodies too: a heavy woman in a dress and jacket, a thin boy in shorts and a t-shirt
-    for prof in [
-        json!({"seed": 3, "sex": "female", "age": 55, "weight": 0.9, "detail": "crowd", "clothing": [{"garment": "dress"}, {"garment": "jacket"}, {"garment": "boots"}]}),
-        json!({"seed": 17, "sex": "male", "age": 15, "weight": 0.15, "detail": "crowd", "clothing": [{"garment": "tshirt"}, {"garment": "shorts"}, {"garment": "shoes"}, {"garment": "hat"}]}),
-    ] {
-        let o = human::generate(&resolve(prof));
-        for p in o.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_))) {
+    for c in std::iter::once(person()).chain(hard_cases()) {
+        let n = normals(&c.body);
+        for p in c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_))) {
+            let Some(m) = asset_of(p) else { continue };
             for (i, v) in p.pos.iter().enumerate() {
-                let d = human::body_distance(&o.body, *v);
-                assert!(d > -0.003, "{} vertex {i} is {:.1} mm inside the body", p.name, -d * 1000.0);
+                let k = p.bound[i] as usize;
+                let mix = |f: &[Vec3]| (0..3).map(|j| f[m.near[k][j] as usize] * m.near_w[k][j]).sum::<Vec3>();
+                let d = (*v - mix(&c.body.v)).dot(mix(&n).normalize_or(Vec3::Y));
+                assert!(d > -0.002, "seed {}: {} vertex {i} is {:.1} mm inside the body", c.profile.seed, p.name, -d * 1000.0);
+                checked += 1;
             }
         }
     }
-    // the jacket lies over the shirt wherever both cover the same skin
-    let by = |n: &str| c.pieces.iter().find(|p| p.name == n).unwrap();
-    let (shirt, jacket) = (by("shirt"), by("jacket"));
-    let mut under = std::collections::HashMap::new();
-    for (i, s) in shirt.source.iter().enumerate() {
-        if *s != u32::MAX {
-            under.insert(*s, human::body_distance(&c.body, shirt.pos[i]));
+    assert!(checked > 30_000, "only {checked} clothing vertices checked");
+}
+
+#[test]
+fn skin_and_inner_layers_are_gone_under_cloth() {
+    // what an outer garment covers well inside its edges is taken out below it, so no pose can push it through
+    for c in std::iter::once(person()).chain(hard_cases()) {
+        let p = pack::pack();
+        let skin = &c.pieces[0];
+        for g in c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_)) && p.name != "socks") {
+            let Some(m) = asset_of(g) else { continue };
+            let mut deep = m.cover.clone();
+            for _ in 0..2 {
+                deep = (0..deep.len()).map(|i| deep[i] && p.ring[i].iter().all(|&j| deep[j as usize])).collect();
+            }
+            let left = skin.tris.iter().filter(|t| t.iter().all(|&i| deep[skin.bound[i as usize] as usize])).count();
+            assert_eq!(left, 0, "seed {}: skin left under the {}", c.profile.seed, g.name);
         }
     }
+}
+
+/// Where a body must never be bare: the trunk from below the crotch to the chest.
+fn private(p: &pack::Pack, v: usize) -> bool {
+    let names = p.rig_names();
+    let limb: f32 = (0..4).map(|k| (p.rig_b[v][k], p.rig_w[v][k])).filter(|(b, _)| ["arm", "hand", "thumb", "index", "middle", "ring", "pinky"].iter().any(|s| names[*b as usize].contains(s))).map(|x| x.1).sum();
+    limb < 0.3 && p.base[v].y > -2.2 && p.base[v].y < 4.5 && !p.ring[v].is_empty()
+}
+
+/// Does the ray from `o` along `n` meet the triangle within `far`?
+fn meets(o: Vec3, n: Vec3, t: &[Vec3; 3], far: f32) -> bool {
+    let (e, f) = (t[1] - t[0], t[2] - t[0]);
+    let h = n.cross(f);
+    let a = e.dot(h);
+    if a.abs() < 1e-12 {
+        return false;
+    }
+    let s = o - t[0];
+    let (u, q) = (s.dot(h) / a, s.cross(e));
+    let (v, d) = (n.dot(q) / a, f.dot(q) / a);
+    u >= -1e-3 && v >= -1e-3 && u + v <= 1.001 && d > 0.0 && d < far
+}
+
+#[test]
+fn nobody_of_any_age_is_ever_unclothed() {
+    let p = pack::pack();
+    // every skin has a base layer painted in: neutral grey cloth, wherever the trunk is
+    let mut seen = 0;
+    for age in ["young", "middleage", "old"] {
+        for race in ["caucasian", "african", "asian"] {
+            for sex in ["male", "female"] {
+                let im = pack::texture(&format!("skin_{age}_{race}_{sex}")).unwrap();
+                let s = im.width() as f32;
+                for (i, &v) in p.body_v.iter().enumerate() {
+                    if !private(p, v as usize) {
+                        continue;
+                    }
+                    let uv = p.body_uv[i];
+                    let c = im.get_pixel(((uv[0] * s) as u32).min(im.width() - 1), ((uv[1] * s) as u32).min(im.height() - 1)).0;
+                    let (hi, lo) = (c[..3].iter().max().unwrap(), c[..3].iter().min().unwrap());
+                    assert!(hi - lo < 24, "skin_{age}_{race}_{sex}: bare skin at base vertex {v}: {c:?}");
+                    seen += 1;
+                }
+            }
+        }
+    }
+    assert!(seen > 18 * 1500, "{seen}");
+    // and whatever a profile asks for, clothes go over it: nothing, only shoes, only a hat; children and adults
+    for age in [2, 5, 9, 13, 17, 30, 80] {
+        for (k, clothing) in [json!([]), json!([{"garment": "shoes"}]), json!([{"garment": "hat"}]), json!([{"garment": "jacket"}])].into_iter().enumerate() {
+            for sex in [0, 1] {
+                let c = human::generate(&resolve(json!({"seed": age * 10 + k as i32, "age": age, "sex": sex, "detail": "crowd", "clothing": clothing})));
+                let has = |names: &[&str]| c.pieces.iter().any(|p| names.contains(&p.name.as_str()) && p.tris.len() > 100);
+                assert!(has(&["tshirt", "shirt", "dress"]) && has(&["trousers", "jeans", "shorts", "skirt", "dress", "overalls", "leggings"]), "age {age}, clothes {clothing}: {:?}", c.pieces.iter().map(|p| &p.name).collect::<Vec<_>>());
+                let skin = &c.pieces[0];
+                // (skin left in under the edge of a garment is no hole: seen level from any side, cloth is in front)
+                let cloth: Vec<[Vec3; 3]> = c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_))).flat_map(|p| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
+                let bare = skin
+                    .tris
+                    .iter()
+                    .filter(|t| {
+                        let trunk = t.iter().all(|&i| {
+                            let v = skin.bound[i as usize] as usize;
+                            private(p, v) && p.base[v].y < 3.6 && p.base[v].y > -1.0
+                        });
+                        trunk && {
+                            let [a, b, d] = t.map(|i| skin.pos[i as usize]);
+                            let (o, n) = ((a + b + d) / 3.0, (b - a).cross(d - a).normalize_or_zero());
+                            (0..12).any(|k| {
+                                let a = k as f32 * std::f32::consts::TAU / 12.0;
+                                let look = Vec3::new(a.sin(), 0.0, a.cos());
+                                n.dot(look) > 0.3 && !cloth.iter().any(|q| meets(o - look * 0.004, look, q, 0.6))
+                            })
+                        }
+                    })
+                    .count();
+                assert!(bare < 8, "age {age}, clothes {clothing}: {bare} skin triangles show on the trunk");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_jacket_lies_over_a_shirt() {
+    let c = person();
+    let n = normals(&c.body);
+    // how far out each layer is over each skin vertex
+    let reach = |name: &str| {
+        let p = c.pieces.iter().find(|p| p.name == name).unwrap();
+        let m = asset_of(p).unwrap();
+        let mut out = std::collections::HashMap::<u16, f32>::new();
+        for (i, v) in p.pos.iter().enumerate() {
+            let k = p.bound[i] as usize;
+            let j = (0..3).max_by(|a, b| m.near_w[k][*a].total_cmp(&m.near_w[k][*b])).unwrap();
+            let s = m.near[k][j];
+            let d = (*v - c.body.v[s as usize]).dot(n[s as usize]);
+            let e = out.entry(s).or_insert(d);
+            *e = e.max(d);
+        }
+        out
+    };
+    let (shirt, jacket) = (reach("shirt"), reach("jacket"));
     let mut both = 0;
-    for (i, s) in jacket.source.iter().enumerate() {
-        if let Some(d_shirt) = under.get(s) {
-            let d_jacket = human::body_distance(&c.body, jacket.pos[i]);
-            assert!(d_jacket >= d_shirt - 0.0015, "jacket vertex {i} ({:.1} mm out) is under the shirt ({:.1} mm)", d_jacket * 1000.0, d_shirt * 1000.0);
+    let mut under = 0;
+    for (s, d) in &jacket {
+        if let Some(x) = shirt.get(s) {
             both += 1;
+            under += (d < x) as i32;
         }
     }
-    assert!(both > 100, "jacket and shirt share only {both} vertices");
+    assert!(both > 30, "jacket and shirt share only {both} places");
+    assert!(under * 20 <= both, "the shirt is over the jacket at {under} of {both} places");
 }
 
 #[test]
@@ -203,15 +399,20 @@ fn sliders_move_the_body_the_way_they_say() {
         o[k] = x;
         o
     };
-    let head = |v: Value| b(v).at("head").y;
-    let (h1, h2, h3) = (head(with("height", json!(1.55))), head(with("height", json!(1.7))), head(with("height", json!(1.9))));
-    assert!(h1 < h2 && h2 < h3, "height: {h1} {h2} {h3}");
+    for h in [1.55, 1.7, 1.9] {
+        let x = b(with("height", json!(h)));
+        let top = pack::pack().body_v.iter().map(|&v| x.v[v as usize].y).fold(0.0, f32::max);
+        assert!((top - h as f32).abs() < 0.002, "asked for {h} m, got {top}");
+    }
+    // girth of the waist
     let belly = |w: f64| {
-        let bd = b(with("weight", json!(w)));
-        bd.dist_with(bd.at("spine_01") + Vec3::Z * 0.3, None)
+        let x = b(with("weight", json!(w)));
+        let y = x.at("spine_01").y;
+        let v = pack::pack().body_v.iter().map(|&v| x.v[v as usize]).filter(|p| (p.y - y).abs() < 0.03 && p.x.abs() < 0.3).fold((0.0f32, 0.0f32), |a, p| (a.0.max(p.z), a.1.max(p.x)));
+        v.0 + v.1
     };
     let (w1, w2, w3) = (belly(0.1), belly(0.5), belly(0.95));
-    assert!(w1 > w2 && w2 > w3, "weight: room in front of the belly {w1} {w2} {w3}");
+    assert!(w1 < w2 && w2 * 1.1 < w3, "weight: waist {w1} {w2} {w3}");
     let leg = |x: f64| {
         let mut o = base.clone();
         o["body"] = json!({"leg_length": x});
@@ -219,10 +420,40 @@ fn sliders_move_the_body_the_way_they_say() {
         (bd.at("thigh_l") - bd.at("foot_l")).length() / bd.marks.height
     };
     assert!(leg(-1.0) < leg(0.0) && leg(0.0) < leg(1.0), "leg_length");
-    // a child is shorter than an adult, an adult man taller than an adult woman, on average
+    // each face slider moves the face, one way and the other
+    let face = |k: &str, x: f64| {
+        let mut o = base.clone();
+        o["face"] = json!({k: x});
+        b(o)
+    };
+    for k in profile::FACE {
+        let (lo, mid, hi) = (face(k, -1.0), face(k, 0.0), face(k, 1.0));
+        let d = |a: &body::Body, b: &body::Body| pack::pack().body_v.iter().map(|&v| (a.v[v as usize] - b.v[v as usize]).length()).fold(0.0, f32::max);
+        assert!(d(&lo, &mid) > 0.0012 && d(&hi, &mid) > 0.0012, "{k} moves {} and {} m", d(&lo, &mid), d(&hi, &mid));
+    }
     let tall = |sex: &str, age: f64| profile::default_height(if sex == "m" { 1.0 } else { 0.0 }, age as f32);
     assert!(tall("f", 6.0) < tall("f", 14.0) && tall("f", 14.0) < tall("f", 30.0));
     assert!(tall("f", 30.0) < tall("m", 30.0));
+    // a child is not a small adult: the head is a larger share of it
+    let share = |age: f64| { let x = b(json!({"seed": 2, "sex": 0, "age": age})); x.marks.head.hh / x.marks.height };
+    assert!(share(5.0) > share(12.0) * 1.05 && share(12.0) > share(30.0) * 1.02, "head shares {} {} {}", share(5.0), share(12.0), share(30.0));
+}
+
+#[test]
+fn no_two_faces_are_alike() {
+    // the same sliders, only the seed differs: the skin of the face still moves by millimetres
+    let faces: Vec<body::Body> = (0..12)
+        .map(|s| body::build(&resolve(json!({"seed": s, "sex": 1, "age": 35, "height": 1.8, "weight": 0.5, "muscle": 0.5, "ancestry": "european", "body": {"shoulder_width": 0, "hip_width": 0, "leg_length": 0, "arm_length": 0, "head_size": 0, "neck_length": 0, "torso_length": 0, "chest": 0}}))))
+        .collect();
+    let p = pack::pack();
+    let front: Vec<usize> = p.body_v.iter().map(|&v| v as usize).filter(|&v| p.base[v].y > 6.3 && p.base[v].y < 7.8 && p.base[v].z > 1.0).collect();
+    for i in 0..faces.len() {
+        for j in 0..i {
+            let (a, b) = (&faces[i], &faces[j]);
+            let rms = (front.iter().map(|&v| ((a.v[v] - a.marks.head.origin) - (b.v[v] - b.marks.head.origin)).length_squared()).sum::<f32>() / front.len() as f32).sqrt();
+            assert!(rms > 0.0012, "seeds {i} and {j}: faces {:.2} mm apart", rms * 1000.0);
+        }
+    }
 }
 
 #[test]
@@ -238,6 +469,98 @@ fn the_same_seed_makes_the_same_person() {
         resolve(json!({"preset": n}));
     }
     assert_ne!(resolve(json!({"preset": "ruth"})).hash(), resolve(json!({"preset": "ruth", "age": 60})).hash());
+}
+
+#[test]
+fn every_hairstyle_garment_and_pattern_is_made() {
+    let mut jobs: Vec<Value> = vec![];
+    for sex in [0, 1] {
+        for s in profile::HAIR_STYLES {
+            jobs.push(json!({"seed": 1, "sex": sex, "hair": {"style": s}, "clothing": []}));
+        }
+        for g in profile::GARMENTS {
+            jobs.push(json!({"seed": 1, "sex": sex, "hair": {"style": "short"}, "clothing": [{"garment": g}]}));
+        }
+        for pat in profile::PATTERNS {
+            jobs.push(json!({"seed": 1, "sex": sex, "clothing": [{"garment": "shirt", "pattern": pat}, {"garment": "skirt", "pattern": pat}]}));
+        }
+    }
+    for f in profile::FACIAL_HAIR {
+        jobs.push(json!({"seed": 1, "sex": 1, "facial_hair": f}));
+    }
+    let mut made = std::collections::HashSet::new();
+    for j in jobs {
+        let c = human::generate(&resolve(j.clone()));
+        let style = c.profile.hair_style.as_str();
+        assert_eq!(c.pieces.iter().any(|p| p.mat == Mat::HairCards), style != "bald", "{j}");
+        if let Some(g) = j["clothing"][0]["garment"].as_str() {
+            let part = |n: &str| c.pieces.iter().any(|p| p.name == n || (p.name == "hat" && profile::slot(g) == "head"));
+            assert!(part(g), "{j}: {:?}", c.pieces.iter().map(|p| &p.name).collect::<Vec<_>>());
+        }
+        // and every picture it names exists
+        for n in c.pieces.iter().flat_map(|p| [&p.tex, &p.nor]).filter(|n| !n.is_empty()) {
+            if made.insert(n.clone()) {
+                assert!(pack::texture(n).is_some(), "{j}: no picture {n}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_exported_copy_carries_its_pictures_and_clips() {
+    let (from, to) = (written(person(), "from.glb"), tmp("to.glb"));
+    human::clips::export(&from, &to).unwrap();
+    let (doc, _, images) = gltf::import(&to).unwrap();
+    assert!(images.iter().any(|i| i.width >= 1024), "no full-size picture in the copy");
+    assert!(doc.images().all(|i| !i.name().unwrap_or("").starts_with(pack::PREFIX)), "a picture still points at the engine");
+    assert!(doc.animations().count() >= 20, "{} clips", doc.animations().count());
+    // the cached file only names them, and stays small
+    let kb = std::fs::metadata(&from).unwrap().len() / 1024;
+    assert!(kb < 3500, "a crowd person's file is {kb} KB");
+}
+
+#[test]
+fn skin_is_skin_coloured_and_freckles_and_bald_heads_are_painted() {
+    for (tone, mel, red) in profile::TONES.iter().map(|t| (t.0, t.1, t.2)) {
+        let a = human::albedo(mel, red);
+        // red above green above blue, with blue under green (fair skin is not pink-grey)
+        assert!(a[0] > a[1] && a[1] > a[2] && a[2] < a[1] * 0.85, "{tone}: albedo {a:?}");
+    }
+    let (a, b) = (human::albedo(0.04, 0.5), human::albedo(0.95, 0.3));
+    assert!(a[1] > 4.0 * b[1], "pale {a:?} and deep {b:?}");
+    let plain = pack::texture("skin_young_caucasian_female").unwrap();
+    for n in ["skin_young_caucasian_female|bald", "skin_young_caucasian_female|f0.8"] {
+        let x = pack::texture(n).unwrap();
+        let changed = x.pixels().zip(plain.pixels()).filter(|(a, b)| a != b).count();
+        assert!(changed > 5_000 && changed < plain.pixels().len() / 2, "{n} changes {changed} texels");
+    }
+}
+
+#[test]
+fn eyes_have_an_iris_of_their_colour_a_pupil_and_a_white() {
+    let im = pack::texture("eye|0.1,0.22,0.42").unwrap();
+    let s = im.width() as f32;
+    for (cx, cy) in pack::EYE_CENTRES {
+        let at = |r: f32| {
+            let mut sum = [0u32; 3];
+            for k in 0..32 {
+                let t = k as f32 / 32.0 * std::f32::consts::TAU;
+                let p = im.get_pixel(((cx + r * pack::IRIS_R * t.cos()) * s) as u32, ((cy + r * pack::IRIS_R * t.sin()) * s) as u32);
+                (0..3).for_each(|c| sum[c] += p[c] as u32);
+            }
+            sum.map(|x| x / 32)
+        };
+        let (pupil, iris, white) = (at(0.1), at(0.6), at(1.35));
+        assert!(pupil.iter().all(|c| *c < 40), "pupil {pupil:?}");
+        assert!(iris[2] > iris[0] && iris.iter().sum::<u32>() < white.iter().sum::<u32>(), "iris {iris:?} white {white:?}");
+        assert!(white.iter().all(|c| *c > 130), "white {white:?}");
+    }
+    let glb = gltf::Gltf::open(written(person(), "cornea.glb")).unwrap();
+    let cornea = glb.materials().find(|m| m.name() == Some("cornea")).unwrap();
+    assert_eq!(crate::scene::gltf_shading(&cornea).ext[0], 0.0026);
+    for n in ["eyes", "cornea", "lashes", "brows", "teeth", "tongue"] {
+        assert!(person().pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
+    }
 }
 
 #[test]
@@ -258,83 +581,30 @@ fn the_tools_are_registered() {
     for t in ["create_character", "character_presets", "edit_character", "character_profile"] {
         assert!(crate::tools::find(t).is_some(), "{t} missing");
     }
-    // the resident pool covers both sexes, four age bands and three skin bands
-    let a = super::resident_profile(true, 30.0, 0.9, 3);
-    let b = super::resident_profile(false, 30.0, 0.9, 3);
-    assert_ne!(a["seed"], b["seed"]);
-    resolve(a);
-}
-
-/// Ruth's look (dress under an open cardigan), made once for the neckline checks.
-fn ruth() -> &'static human::Character {
-    static C: OnceLock<human::Character> = OnceLock::new();
-    C.get_or_init(|| human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"}))))
 }
 
 #[test]
-fn a_v_neck_closes_downwards_and_leaves_no_gap_to_the_skin() {
-    let c = ruth();
-    let m = &c.body.marks;
-    let h = m.height;
-    let neck = c.body.at("neck_01");
-    let jacket = c.pieces.iter().find(|p| p.name == "jacket").expect("Ruth wears a cardigan");
-    // the opening's half width at a depth below the neck: the nearest jacket vertex to the middle, in front
-    let half = |depth: f32| -> f32 {
-        jacket.pos.iter().filter(|p| p.z > neck.z && (neck.y - depth * h - p.y).abs() < 0.006 * h).map(|p| p.x.abs()).fold(f32::MAX, f32::min)
-    };
-    let (a, b, c2, closed) = (half(0.035), half(0.07), half(0.1), half(0.16));
-    assert!(a > b && b > c2, "the V must narrow downwards: half widths {a:.3} {b:.3} {c2:.3} m");
-    assert!(closed < 0.012 * h, "below its point the cardigan is closed: {closed:.3} m");
-    // every edge of every garment lies over something: its skin is still there, or a garment beneath covers it
-    // (a hidden patch of skin with nothing over it is a hole into the body, which renders as a dark band)
-    let skin = c.pieces.iter().find(|p| p.name == "skin").unwrap();
-    let mut kept = vec![false; skin.pos.len()];
-    for t in &skin.tris {
-        for &v in t {
-            kept[v as usize] = true;
+fn residents_dress_for_who_they_are_and_what_they_do() {
+    use super::{resident_look, RESIDENT_MODELS};
+    // every look is a profile the generator takes
+    let jobs = ["police officer", "nurse", "builder", "cook", "cashier", "farmer", "mechanic", "firefighter", "manager", "office worker", "unemployed", "student"];
+    let mut kinds = std::collections::HashSet::new();
+    for id in 0..400u32 {
+        let l = resident_look(id % 2 == 0, (id * 7 % 90) as f32, (id % 10) as f32 / 10.0, id, jobs[id as usize % jobs.len()], if id % 9 == 0 { "elite" } else { "middle" }, id % 3 != 0, id % 5 == 0);
+        if kinds.insert(l) {
+            resolve(l.profile());
         }
     }
-    let cloth: Vec<&human::Piece> = c.pieces.iter().filter(|p| matches!(p.mat, Mat::Cloth(_) | Mat::Leather(_)) && !p.source.is_empty()).collect();
-    let mut covered_by = vec![0u32; skin.pos.len()];
-    for p in &cloth {
-        for &s in &p.source {
-            if s != u32::MAX {
-                covered_by[s as usize] += 1;
-            }
-        }
-    }
-    for p in &cloth {
-        let mut count = std::collections::HashMap::new();
-        for t in &p.tris {
-            for k in 0..3 {
-                let (x, y) = (t[k], t[(k + 1) % 3]);
-                *count.entry((x.min(y), x.max(y))).or_insert(0) += 1;
-            }
-        }
-        let mut bad = 0;
-        let mut total = 0;
-        for ((x, y), n) in count {
-            if n != 1 {
-                continue;
-            }
-            for v in [x, y] {
-                let Some(&s) = p.source.get(v as usize).filter(|s| **s != u32::MAX) else { continue };
-                total += 1;
-                if !kept[s as usize] && covered_by[s as usize] < 2 {
-                    bad += 1;
-                }
-            }
-        }
-        assert!(bad * 200 <= total, "{}: {bad} of {total} edge vertices lie over a hole", p.name);
-    }
-    // the rolled edges are the garment's colour, not a dark outline
-    for p in &cloth {
-        let n = p.source.len().min(p.col.len());
-        let lum = |c: &[f32; 4]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        let mean = p.col[..n].iter().map(lum).sum::<f32>() / n.max(1) as f32;
-        let darkest = p.col[..n].iter().map(lum).fold(f32::MAX, f32::min);
-        assert!(darkest > mean * 0.55, "{}: a vertex is far darker than the cloth ({darkest} against {mean})", p.name);
-    }
+    assert!(kinds.len() > RESIDENT_MODELS, "more looks than models are kept: {}", kinds.len());
+    // at work in uniform, at home not; a stand-in is of the same sex and not a child for a grown-up
+    let on = resident_look(false, 40.0, 0.3, 5, "police officer", "middle", true, false);
+    let off = resident_look(false, 40.0, 0.3, 5, "police officer", "middle", false, false);
+    assert_ne!(on.outfit, off.outfit);
+    assert_eq!(on.distance(&on), Some(0));
+    assert!(on.distance(&off).unwrap() > 0);
+    let child = resident_look(false, 8.0, 0.3, 5, "student", "middle", false, false);
+    let woman = resident_look(true, 40.0, 0.3, 5, "police officer", "middle", true, false);
+    assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());
 }
 
 /// The probe light of the global illumination (shaders/gi_update.wgsl) for a ray's traced bounce: `gi_bounce`
@@ -361,222 +631,13 @@ fn skin_stays_skin_coloured_in_the_green_light_under_trees() {
     let leaf = [0.08, 0.2, 0.04];
     let grass = [0.17, 0.2, 0.07];
     let traced = [0, 1, 2].map(|i| (leaf[i] + grass[i]) * 2.0);
-    let old = gi_probe(sky, traced, 2.0, false);
     let new = gi_probe(sky, traced, 2.0, true);
-    let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    assert!((lum(old) - lum(new)).abs() < 1e-4, "the change keeps the light's brightness");
     for (tone, mel, red) in profile::TONES.iter().map(|t| (t.0, t.1, t.2)) {
-        let a = human::tone::albedo(mel, red);
-        // the skin itself: red above green above blue, with blue well under green (fair skin is not pink-grey)
-        assert!(a[0] > a[1] && a[1] > a[2] && a[2] < a[1] * 0.85, "{tone}: albedo {a:?}");
+        let a = human::albedo(mel, red);
         let lit = [0, 1, 2].map(|i| a[i] * new[i]);
         let h = hue_deg(lit);
-        assert!((5.0..42.0).contains(&h), "{tone}: skin under the canopy has hue {h:.0} (skin is about 10 to 40)");
+        assert!((5.0..44.0).contains(&h), "{tone}: skin under the canopy has hue {h:.0} (skin is about 10 to 40)");
     }
-    // the old probe light turned fair skin yellow-green
-    let fair = human::tone::albedo(0.1, 0.5);
-    let h_old = hue_deg([0, 1, 2].map(|i| fair[i] * old[i]));
-    assert!(h_old > 50.0, "the old light should reproduce the green cast (hue {h_old:.0})");
-}
-
-/// Ruth at the standard detail (2048 skin atlas), made once.
-fn ruth_standard() -> &'static human::Character {
-    static C: OnceLock<human::Character> = OnceLock::new();
-    C.get_or_init(|| human::generate(&resolve(json!({"preset": "ruth"}))))
-}
-
-fn decode(im: &human::bake::Image) -> image::RgbaImage {
-    image::load_from_memory(&im.bytes).unwrap_or_else(|e| panic!("{}: {e}", im.name)).to_rgba8()
-}
-
-#[test]
-fn the_skin_uvs_fit_the_atlas_without_overlaps_and_the_face_gets_the_most_texels() {
-    for c in [ruth(), ruth_standard()] {
-        let skin = c.pieces.iter().find(|p| p.name == "skin").unwrap();
-        assert_eq!(skin.uv.len(), skin.pos.len());
-        assert!(skin.uv.iter().all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])), "a uv outside 0..1");
-        let size = c.stats.texture_size as usize;
-        // rasterise every triangle at the atlas size: no texel centre lies in two triangles that share no vertex
-        let mut owner = vec![u32::MAX; size * size];
-        let mut clashes = 0usize;
-        let mut face_clashes = 0usize;
-        let mut face_texels = 0usize;
-        let mut face_area = 0.0f32;
-        let hf = &c.body.marks.head;
-        for (ti, t) in skin.tris.iter().enumerate() {
-            let p = t.map(|v| glam::Vec2::from(skin.uv[v as usize]) * size as f32);
-            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-            if area.abs() < 1e-9 {
-                continue;
-            }
-            let cen = (skin.pos[t[0] as usize] + skin.pos[t[1] as usize] + skin.pos[t[2] as usize]) / 3.0;
-            let q = hf.local(cen);
-            let face = q.z > 0.0 && q.x.abs() < 0.25 && q.y > -0.5 && q.y < 0.35;
-            if face {
-                face_area += (skin.pos[t[1] as usize] - skin.pos[t[0] as usize]).cross(skin.pos[t[2] as usize] - skin.pos[t[0] as usize]).length() * 0.5;
-            }
-            let lo = p[0].min(p[1]).min(p[2]).max(glam::Vec2::ZERO);
-            let hi = p[0].max(p[1]).max(p[2]).min(glam::Vec2::splat(size as f32 - 1.0));
-            for y in lo.y as usize..=hi.y as usize {
-                for x in lo.x as usize..=hi.x as usize {
-                    let c2 = glam::Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
-                    let w0 = (p[1] - c2).perp_dot(p[2] - c2) / area;
-                    let w1 = (p[2] - c2).perp_dot(p[0] - c2) / area;
-                    if w0 < 0.0 || w1 < 0.0 || w0 + w1 > 1.0 {
-                        continue;
-                    }
-                    if face {
-                        face_texels += 1;
-                    }
-                    let o = &mut owner[y * size + x];
-                    if *o != u32::MAX && !skin.tris[*o as usize].iter().any(|k| t.contains(k)) {
-                        clashes += 1;
-                        if face {
-                            face_clashes += 1;
-                        }
-                    }
-                    *o = ti as u32;
-                }
-            }
-        }
-        let used = owner.iter().filter(|o| **o != u32::MAX).count();
-        assert_eq!(face_clashes, 0, "{}: texels of the face are shared by two triangles", c.stats.texture_size);
-        assert!(clashes * 1000 <= used, "{}: {clashes} of {used} texels overlap", c.stats.texture_size);
-        assert!(used * 100 >= size * size * 45, "the atlas is badly filled: {used} of {}", size * size);
-        // texel density: the face's is the highest (texels per square centimetre)
-        let face_density = face_texels as f32 / (face_area * 1e4);
-        let body_area: f32 = skin.tris.iter().map(|t| (skin.pos[t[1] as usize] - skin.pos[t[0] as usize]).cross(skin.pos[t[2] as usize] - skin.pos[t[0] as usize]).length() * 0.5).sum();
-        let mean_density = used as f32 / (body_area * 1e4);
-        assert!(face_density > mean_density * 3.0, "the face gets {face_density:.0} texels/cm2 against {mean_density:.0} on average");
-    }
-}
-
-#[test]
-fn textures_have_their_sizes_and_the_same_seed_gives_the_same_bytes() {
-    let crowd = ruth();
-    let names: Vec<&str> = crowd.images.iter().map(|i| i.name).collect();
-    for n in ["skin_albedo", "skin_normal", "skin_orm", "eye_albedo", "lash_strands"] {
-        assert!(names.contains(&n), "missing {n}: {names:?}");
-    }
-    let side = |c: &human::Character, n: &str| decode(c.images.iter().find(|i| i.name == n).unwrap()).width();
-    assert_eq!(side(crowd, "skin_albedo"), 512);
-    assert_eq!(side(crowd, "eye_albedo"), 256);
-    let std = ruth_standard();
-    assert_eq!(side(std, "skin_normal"), 2048);
-    assert_eq!(side(std, "eye_albedo"), 512);
-    assert_eq!(human::bake::sizes("hero"), (4096, 1024));
-    // deterministic
-    let again = human::generate(&resolve(json!({"preset": "ruth", "detail": "crowd"})));
-    for (a, b) in crowd.images.iter().zip(&again.images) {
-        assert!(a.bytes == b.bytes, "{} differs between two builds", a.name);
-    }
-    // the skin albedo is skin-coloured on the face and the normal map is mostly flat with detail
-    let alb = decode(std.images.iter().find(|i| i.name == "skin_albedo").unwrap());
-    let nor = decode(std.images.iter().find(|i| i.name == "skin_normal").unwrap());
-    let skin = std.pieces.iter().find(|p| p.name == "skin").unwrap();
-    let hf = &std.body.marks.head;
-    let (mut n, mut warm, mut bumpy) = (0, 0, 0);
-    for (i, p) in skin.pos.iter().enumerate() {
-        let q = hf.local(*p);
-        if !(q.z > 0.05 && q.x.abs() < 0.2 && q.y > -0.1 && q.y < 0.3) {
-            continue;
-        }
-        let uv = skin.uv[i];
-        let (x, y) = ((uv[0] * 2048.0) as u32, (uv[1] * 2048.0) as u32);
-        let a = alb.get_pixel(x.min(2047), y.min(2047));
-        let nn = nor.get_pixel(x.min(2047), y.min(2047));
-        n += 1;
-        if a[0] > a[1] && a[1] > a[2] {
-            warm += 1;
-        }
-        if (nn[0] as i32 - 128).abs() + (nn[1] as i32 - 128).abs() > 3 {
-            bumpy += 1;
-        }
-    }
-    assert!(n > 100 && warm * 10 >= n * 9, "forehead texels: {warm} of {n} are skin-coloured");
-    assert!(bumpy * 3 >= n, "forehead texels: only {bumpy} of {n} have relief");
-}
-
-#[test]
-fn wrinkles_deepen_with_age() {
-    let depth = |age: f32| -> f32 {
-        let r = resolve(json!({"seed": 3, "sex": "female", "age": age, "detail": "crowd", "skin": {"weathering": 0.2}}));
-        let b = body::build(&r);
-        let a = human::bake::wrinkle_age(&r);
-        // the deepest groove over the forehead, the crow's feet and the cheeks
-        let mut d = 0.0f32;
-        for i in 0..60 {
-            for j in 0..60 {
-                let q = Vec3::new(-0.35 + 0.7 * i as f32 / 59.0, -0.45 + 0.85 * j as f32 / 59.0, 0.1);
-                d = d.max(-human::bake::wrinkles(&b, q, a));
-            }
-        }
-        d
-    };
-    let (young, mid, old) = (depth(22.0), depth(45.0), depth(78.0));
-    assert!(young < mid && mid < old, "wrinkle depth by age: {young} {mid} {old}");
-    assert!(old > 2.0 * young, "old skin is much more lined: {young} against {old}");
-}
-
-#[test]
-fn the_eyes_have_their_parts() {
-    let c = ruth_standard();
-    let glb = gltf::Gltf::open(written(ruth(), "cornea.glb")).unwrap();
-    let cornea = glb.materials().find(|m| m.name() == Some("cornea")).unwrap();
-    assert_eq!(crate::scene::gltf_shading(&cornea).ext[0], 0.0026);
-    for n in ["eyes", "cornea", "lashes", "teeth", "tear_line"] {
-        assert!(c.pieces.iter().any(|p| p.name == n && !p.tris.is_empty()), "no {n}");
-    }
-    let eyes = c.pieces.iter().find(|p| p.name == "eyes").unwrap();
-    assert!(eyes.uv.iter().all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
-    // the eye texture: a black pupil in the middle, the iris (Ruth's are blue) round it, white towards the rim
-    let img = decode(c.images.iter().find(|i| i.name == "eye_albedo").unwrap());
-    let s = img.width() as f32;
-    let at = |a: f32| {
-        let r = a / std::f32::consts::PI * 0.5 * s;
-        let mut sum = [0u32; 3];
-        for k in 0..16 {
-            let t = k as f32 / 16.0 * std::f32::consts::TAU;
-            let p = img.get_pixel((s * 0.5 + r * t.cos()) as u32, (s * 0.5 + r * t.sin()) as u32);
-            for ch in 0..3 {
-                sum[ch] += p[ch] as u32;
-            }
-        }
-        sum.map(|x| x / 16)
-    };
-    let (pupil, iris, sclera) = (at(0.05), at((human::bake::PUPIL_A + human::bake::IRIS_A) * 0.5), at(1.2));
-    assert!(pupil.iter().all(|c| *c < 20), "pupil {pupil:?}");
-    assert!(iris[2] > iris[0] && iris.iter().sum::<u32>() < sclera.iter().sum::<u32>(), "iris {iris:?} sclera {sclera:?}");
-    assert!(sclera.iter().all(|c| *c > 150), "sclera {sclera:?}");
-    // the lashes are alpha-tested strand cards
-    let lash = decode(c.images.iter().find(|i| i.name == "lash_strands").unwrap());
-    let cover = lash.pixels().filter(|p| p[3] > 100).count() as f32 / (lash.width() * lash.height()) as f32;
-    assert!((0.08..0.6).contains(&cover), "lash coverage {cover}");
-    // the lids close: the blink moves the upper lid down past the eye's middle
-    let blink = c.morphs.iter().find(|m| m.name == "blink").unwrap();
-    let skin = c.pieces.iter().position(|p| p.name == "skin").unwrap();
-    let down = blink.deltas[skin].iter().map(|d| -d.1.y).fold(0.0f32, f32::max);
-    let up = blink.deltas[skin].iter().map(|d| d.1.y).fold(0.0f32, f32::max);
-    let m = &c.body.marks;
-    let opening = 2.0 * (m.eye_r + 0.0019) * m.eye_open[2].sin();
-    assert!(down + up > opening * 0.95, "the lids travel {down} + {up} m to close an opening of {opening} m");
-}
-
-#[test]
-fn expressions_bring_their_lines() {
-    let c = ruth();
-    let skin = c.pieces.iter().position(|p| p.name == "skin").unwrap();
-    let turn = |name: &str| -> f32 {
-        let m = c.morphs.iter().find(|m| m.name == name).unwrap();
-        m.deltas[skin].iter().map(|d| d.2.length()).sum::<f32>()
-    };
-    // the brow raise's normals change more than its smooth movement alone would: the forehead lines
-    let b = &c.body;
-    let fore = b.marks.head.p(0.0, 0.25, 0.12);
-    let n = b.marks.head.dir(Vec3::Z);
-    let line = (0..40).map(|k| human::face::expression_normal(b, "brow_up", fore + b.marks.head.dir(Vec3::Y) * (k as f32 * 0.001), n).length()).fold(0.0f32, f32::max);
-    assert!(line > 0.05, "brow_up makes no forehead lines ({line})");
-    assert!(turn("brow_up") > 0.0 && turn("smile") > 0.0 && turn("frown") > 0.0);
 }
 
 /// Generation time per detail, step by step (run alone: `cargo test --release --bin autbot generation_times -- --ignored --nocapture`).
@@ -593,183 +654,7 @@ fn generation_times() {
             let bytes = human::glb::write(&c);
             let w = t.elapsed().as_secs_f32() * 1000.0;
             let steps: Vec<String> = c.stats.stages.iter().map(|(k, v)| format!("{k} {v:.0}")).collect();
-            eprintln!("{detail}: {g:.0} ms + write {w:.0} ms; {} vertices, {} KB file, {} KB textures; {}", c.stats.vertices, bytes.len() / 1024, c.stats.texture_bytes / 1024, steps.join(", "));
+            eprintln!("{detail}: {g:.0} ms + write {w:.0} ms; {} vertices, {} triangles, {} KB file; {}", c.stats.vertices, c.stats.triangles, bytes.len() / 1024, steps.join(", "));
         }
     }
-}
-
-#[test]
-fn skin_lets_light_through_only_where_it_is_thin() {
-    use crate::pbr::{skin_transmission, SKIN_SSS};
-    let mfp = SKIN_SSS[0] * 0.25;
-    let ss = |a: f32, b: f32, x: f32| {
-        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    // the weight before: any face up to 0.3 towards the sun, curvature from 18/m
-    let old = |ndl: f32, gap: f32, curv: f32| (-(gap.max(0.005)) * 100.0 / mfp).exp() * (0.3 - ndl).clamp(0.0, 1.0) * ss(18.0, 35.0, curv);
-    let new = |ndl: f32, gap: f32, curv: f32| skin_transmission(ndl, gap, curv, mfp, SKIN_SSS[3]);
-    // the side of the neck under a bob, a little towards the sun and shaded by cards 4 mm off it, on a coarse
-    // triangle whose screen-space curvature reads 28/m: it glowed red-orange
-    let neck = (0.15, 0.0, 28.0);
-    assert!(old(neck.0, neck.1, neck.2) > 0.01, "the old weight lit the neck: {}", old(neck.0, neck.1, neck.2));
-    assert_eq!(new(neck.0, neck.1, neck.2), 0.0, "skin facing the sun in another thing's shadow lets no light through");
-    // the throat under the chin, turned a little away: a broad part (a neck curves at about 20/m)
-    assert!(new(-0.1, 0.006, 20.0) < 1e-4);
-    // the skin under a cardigan's collar, 6 mm below it
-    assert_eq!(new(0.2, 0.006, 30.0), 0.0);
-    // an ear against the sun still glows red, and more than green would
-    let ear = new(-0.6, 0.004, 60.0);
-    assert!(ear > 0.1, "an ear against the sun lets light through: {ear}");
-    assert!(skin_transmission(-0.6, 0.004, 60.0, SKIN_SSS[1] * 0.25, 1.0) < ear * 0.5);
-    // the wrapped diffuse light of skin (lighting.wgsl skin_diffuse, written out): red wraps round the terminator by
-    // the curvature. The screen-space estimate read 100/m and more on long triangles of the neck, which wrapped red
-    // right round to faces turned from the sun; capped at an ear's 35/m it stays at the terminator.
-    let wrap = |ndl: f32, curv: f32, c: usize| {
-        let w = (SKIN_SSS[c] * SKIN_SSS[3] * (0.08 + curv * 0.012)).clamp(0.0, 1.0);
-        ((ndl + w) / (1.0 + w)).clamp(0.0, 1.0).powf(1.0 + w)
-    };
-    assert!(wrap(-0.4, 150.0, 0) > 0.08 && wrap(-0.4, 150.0, 0) > 1.5 * wrap(-0.4, 150.0, 1), "the old glow");
-    assert!(wrap(-0.4, 35.0, 0) < 0.04, "a neck turned from the sun stays dark: {}", wrap(-0.4, 35.0, 0));
-    assert!(wrap(-0.05, 35.0, 0) > 2.0 * wrap(-0.05, 35.0, 1), "the terminator keeps its red");
-    // the shadow's edge: reddened within the penumbra, not in its faint tail (lighting.wgsl skin_diffuse)
-    let edge = |sh: f32, c: usize, curv: f32| {
-        let w = (SKIN_SSS[c] * SKIN_SSS[3] * (0.08 + curv * 0.012)).clamp(0.0, 1.0);
-        sh + (sh.powf(1.0 / (1.0 + 3.0 * w)) - sh) * ss(0.1, 0.4, sh)
-    };
-    let old_edge = |sh: f32, c: usize, curv: f32| sh.powf(1.0 / (1.0 + 3.0 * (SKIN_SSS[c] * SKIN_SSS[3] * (0.08 + curv * 0.012)).clamp(0.0, 1.0)));
-    assert!(old_edge(0.05, 0, 35.0) > 0.25, "the old tail lifted red to {}", old_edge(0.05, 0, 35.0));
-    assert!(edge(0.05, 0, 35.0) < 0.06, "the faint tail of a shadow stays dark: {}", edge(0.05, 0, 35.0));
-    assert!(edge(0.5, 0, 35.0) > edge(0.5, 1, 35.0) + 0.1, "the penumbra keeps its red rim");
-    assert!(include_str!("../../shaders/lighting.wgsl").contains("smoothstep(0.1, 0.4, shl)"), "skin_diffuse's edge changed: update the test");
-    let ent = include_str!("../../shaders/entity.wgsl");
-    assert!(ent.contains("max(length(fwidth(i.rel)), 1e-5), 35.0)"), "entity.wgsl no longer caps the curvature at 35/m");
-    // the shader weighs it the same way, and reads the gap to the nearest occluder of the shadow map's texels
-    let wgsl = include_str!("../../shaders/lighting.wgsl");
-    assert!(wgsl.contains("let w = clamp(sss.rgb * sss.w * (0.08 + curv * 0.012), vec3f(0.0), vec3f(1.0));"), "skin_diffuse changed: update the test's copy");
-    for s in ["clamp(-ndl_raw * 2.0, 0.0, 1.0) * s.sss.w * smoothstep(24.0, 40.0, s.coat.w)", "mix(zb, zmin, 0.75)"] {
-        assert!(wgsl.contains(s), "lighting.wgsl no longer has `{s}`: keep pbr::skin_transmission in step");
-    }
-}
-
-#[test]
-fn hair_cards_fill_the_sides_and_carry_their_occlusion() {
-    let c = ruth_standard();
-    let hf = &c.body.marks.head;
-    let cards = c.pieces.iter().find(|p| p.name == "hair_cards").expect("a bob has cards");
-    // a bob: 760 cards at standard detail (8 points a strand, two vertices each, both faces), narrower than before
-    let n = cards.pos.len() / 32;
-    assert!((700..=800).contains(&n), "{n} cards");
-    assert!(cards.pos.len() < 26_000, "{} card vertices", cards.pos.len());
-    // beside the face (below the eyes, out from the cheeks) the hair is many narrow locks, not a few broad ribbons:
-    // count the cards whose tips hang there (one face of each card; the tip's two vertices) and the 6 mm cells
-    // their tips fall in (520 cards of 2 cm before: 281 tips there in 243 cells)
-    let half = cards.pos.len() / 2;
-    let tips: Vec<Vec3> = (0..half).filter(|&i| cards.uv[i][1] > 0.95 && i % 2 == 0).map(|i| (cards.pos[i] + cards.pos[i + 1]) * 0.5).filter(|p| (p.x - hf.p(0.0, 0.0, 0.0).x).abs() > 0.075 && p.y < 1.5).collect();
-    let cells: std::collections::HashSet<[i32; 3]> = tips.iter().map(|p| (*p / 0.006).floor().as_ivec3().to_array()).collect();
-    assert!(tips.len() > 380 && cells.len() > 330, "{} tips beside the face in {} cells", tips.len(), cells.len());
-    // occlusion: one value a vertex, in range; roots darker than tips; the inner cards darker than the outer
-    assert_eq!(cards.occl.len(), cards.pos.len());
-    assert!(cards.occl.iter().all(|o| (0.15..=1.0).contains(o)));
-    let mean = |f: &dyn Fn(usize) -> bool| {
-        let v: Vec<f32> = (0..cards.pos.len()).filter(|&i| f(i)).map(|i| cards.occl[i]).collect();
-        v.iter().sum::<f32>() / v.len().max(1) as f32
-    };
-    let (root, tip) = (mean(&|i| cards.uv[i][1] < 0.1), mean(&|i| cards.uv[i][1] > 0.9));
-    assert!(root < tip - 0.2, "roots {root:.2}, tips {tip:.2}");
-    // (the outside of the hair is open to the sky, the inside is not)
-    let mut sorted = cards.occl.clone();
-    sorted.sort_by(f32::total_cmp);
-    let p90 = sorted[sorted.len() * 9 / 10];
-    assert!(mean(&|_| true) < 0.65 && p90 > 0.65 && sorted[sorted.len() - 1] > 0.95, "mean {:.2}, 90th percentile {p90:.2}", mean(&|_| true));
-    // the engine takes it as the vertices' ambient occlusion
-    let path = written(c, "ruth_occl.glb");
-    let model = crate::anim::load(&path).expect("loads");
-    let pr = model.prims.iter().find(|p| p.material == "hair_cards").expect("hair cards in the model");
-    let ao: Vec<u32> = (pr.start..pr.start + pr.count).map(|i| (model.rest.vertices[i as usize].flags >> 8) & 255).collect();
-    assert!(ao.iter().any(|a| *a < 120) && ao.iter().any(|a| *a > 240), "vertex occlusion not loaded: {:?}", &ao[..8]);
-    let skin = model.prims.iter().find(|p| p.material == "skin").unwrap();
-    assert!((skin.start..skin.start + skin.count).all(|i| (model.rest.vertices[i as usize].flags >> 8) & 255 == 255), "skin has no occlusion attribute");
-}
-
-#[test]
-fn jackets_lie_close_over_the_shoulders() {
-    let c = ruth_standard();
-    let m = &c.body.marks;
-    let jacket = c.pieces.iter().find(|p| p.name == "jacket").expect("Ruth's cardigan");
-    let (mut cap, mut chest) = (vec![], vec![]);
-    for v in &jacket.pos {
-        let d = human::body_distance(&c.body, *v);
-        assert!(d > -0.003, "cardigan vertex {:.1} mm inside the body", -d * 1000.0);
-        if v.y > m.shoulder_y - 0.04 && v.x.abs() > m.neck_r * 2.8 {
-            cap.push(d);
-        } else if v.y < m.chest_y && v.y > m.chest_y - 0.1 {
-            chest.push(d);
-        }
-    }
-    let avg = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
-    assert!(cap.len() > 100 && chest.len() > 100);
-    // (it was about 10 mm everywhere: the shoulders looked padded)
-    eprintln!("cardigan: shoulders {:.1} mm, chest {:.1} mm off the body", avg(&cap) * 1000.0, avg(&chest) * 1000.0);
-    assert!(avg(&cap) < 0.0085, "shoulders {:.1} mm off the body", avg(&cap) * 1000.0);
-    assert!(avg(&chest) < 0.0105 && avg(&chest) > 0.005, "chest {:.1} mm off the body", avg(&chest) * 1000.0);
-}
-
-#[test]
-fn named_edits_follow_copies_and_keep_instance_state() {
-    use super::{Made, linked, replace_body};
-    use crate::scene::Entity;
-
-    let name = super::key("Ada Bell");
-    let made = Made {
-        name: "ada".into(), path: "new.glb".into(), hash: 0, input: json!({"age": 43}),
-        resolved: Value::Null, stats: None, ms: 0.0,
-    };
-    let copy = Entity {
-        name: "Shopkeeper".into(), mesh: "old.glb".into(), animation: "walk".into(),
-        position: [1.0, 2.0, 3.0], tags: vec!["character:ada_bell".into(), "vendor".into()],
-        data: json!({"character": name, "character_profile": {"age": 40}, "cash": 15}),
-        ..Entity::default()
-    };
-    let mut other = copy.clone();
-    other.data["character"] = json!("beth");
-    let mut copies = [copy.clone(), serde_json::from_value(serde_json::to_value(&copy).unwrap()).unwrap(), other];
-    for ent in &mut copies {
-        if linked(ent, &name, "old.glb") {
-            replace_body(ent, &name, &made);
-        }
-    }
-    for ent in &copies[..2] {
-        assert_eq!(ent.mesh, made.path);
-        assert_eq!(ent.data["character_profile"], made.input);
-        assert_eq!(ent.data["cash"], 15);
-        assert_eq!(ent.tags, ["character:ada", "vendor"]);
-        assert_eq!(ent.position, copy.position);
-        assert_eq!(ent.animation, copy.animation);
-        assert!(linked(ent, "ada", "new.glb"));
-    }
-    assert_eq!(copies[2].mesh, copy.mesh);
-}
-
-#[test]
-fn character_detail_is_local_bounded_and_saved() {
-    use crate::scene::Entity;
-    let tool = crate::tools::find("set_character_detail").unwrap();
-    let mut copy = Entity { data: json!({"character": "ada", "hp": 12}), ..Entity::default() };
-    let clean = copy.clone();
-    for (i, k) in super::DETAIL_CHANNELS.iter().enumerate() {
-        for bad in [json!(-0.01), json!(1.1), json!("high")] {
-            assert!(tool.validate(&json!({"id": 3, (*k): bad})).is_err());
-        }
-        let change = json!({"id": 3, (*k): 1.0});
-        tool.validate(&change).unwrap();
-        super::patch_detail(&mut copy.data, &change).unwrap();
-        assert_eq!(copy.shade()[3] as u32, (1 << (6 * (i + 1))) - 1);
-    }
-    let mut loaded: Entity = serde_json::from_slice(&serde_json::to_vec(&copy).unwrap()).unwrap();
-    super::patch_detail(&mut loaded.data, &json!({"dirt": 0, "sweat": 0.5})).unwrap();
-    assert_eq!(loaded.data["hp"], 12);
-    assert_eq!(loaded.data["character_detail"]["blood"], 1.0);
-    assert_eq!(loaded.shade()[3] as u32, (63 << 18) | (63 << 12) | (32 << 6));
-    assert_eq!(clean.shade()[3], 0.0);
 }

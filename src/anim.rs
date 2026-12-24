@@ -823,6 +823,16 @@ impl Anims {
         self.models.entry(path.to_string()).or_insert_with(|| load(path).map(Arc::new).map_err(|e| e.to_string())).clone()
     }
 
+    /// Move an entity's looping clip to a part of its cycle (0..1), so a crowd playing one clip is not in step.
+    pub fn set_phase(&mut self, id: u32, f: f32) {
+        if let Some(i) = self.inst.get_mut(&id)
+            && let Some(Ok(m)) = self.models.get(&i.mesh)
+            && let Some(c) = i.clip.and_then(|c| m.clips.get(c))
+        {
+            i.time = f.rem_euclid(1.0) * c.duration;
+        }
+    }
+
     pub fn vertices(&self) -> usize {
         self.inst.values().filter_map(|i| self.models.get(&i.mesh).and_then(|m| m.as_ref().ok())).map(|m| m.rest.vertices.len()).sum()
     }
@@ -851,6 +861,11 @@ impl Anims {
         }
     }
 
+    /// Is anyone animated with this model?
+    pub fn uses(&self, mesh: &str) -> bool {
+        self.inst.values().any(|i| i.mesh == mesh)
+    }
+
     /// Drop a model and every instance of it (hot reload): the next frame loads it again.
     pub fn forget(&mut self, mesh: &str) {
         self.models.remove(mesh);
@@ -876,8 +891,11 @@ impl Anims {
         if want != i.clip {
             i.rested = false;
             i.from = Some((i.clip, i.time, 1.0));
+            // from one gait to another the legs carry on where they were in the stride
+            let gait = |c: Option<usize>| c.and_then(|c| model.clips.get(c)).filter(|c| c.speed > 0.0);
+            let phase = gait(i.clip).zip(gait(want)).map(|(a, b)| i.time / a.duration.max(1e-3) * b.duration);
             i.clip = want;
-            i.time = 0.0;
+            i.time = phase.unwrap_or(0.0);
             i.finished = false;
         }
         if let Some(f) = &mut i.from {
