@@ -528,9 +528,9 @@ pub fn step(e: &mut Engine, dt: f64) {
         // trees and collider entities nearby, refreshed a few times a second
         let speed = v.sim.com_v.length();
         v.tree_age += dt;
-        if v.tree_age > 0.2 {
+        let reach = 8.0 + speed * 0.5;
+        if v.tree_age > 0.2 && crate::destruction::trees_soon(e, site.to_body(com), reach) {
             v.tree_age = 0.0;
-            let reach = 8.0 + speed * 0.5;
             v.trees = crate::destruction::find_trees(e, site.to_body(com), reach, 48);
             v.sim.trunks = v
                 .trees
@@ -794,6 +794,8 @@ pub fn state(v: &Vehicle) -> Value {
         "position": ([s.com.x, s.com.y, s.com.z].map(|x| (x * 100.0).round() / 100.0)),
         "heading": heading.round(), "pitch": pitch.round(), "roll": roll.round(), "upside_down": up.y < 0.0,
         "speed_ms": (s.speed() * 100.0).round() / 100.0, "speed_kmh": (s.speed() * 3.6 * 10.0).round() / 10.0,
+        // (along the nose and over the ground: a car that slides or rolls sideways has little of the first)
+        "ground_speed_kmh": (s.com_v.x.hypot(s.com_v.z) * 36.0).round() / 10.0, "reversing": a.gear < 0 && s.speed() < -0.5,
         "gear": a.gear, "rpm": a.rpm.round(), "throttle": a.throttle, "brake": a.brake, "clutch": (a.clutch * 100.0).round() / 100.0,
         "steering": (s.steer_now * 100.0).round() / 100.0, "tcs_active": a.tcs,
         "controls": s.controls,
@@ -1058,7 +1060,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("vehicle_control", "vehicles", "Drive a vehicle as an agent: pedals, steering and gear. Values stay until changed. Controlling the player's car takes it over.")
             .param(int("id", "Vehicle id."))
             .param(num("throttle", "0-1.").range(0.0, 1.0))
-            .param(num("brake", "0-1. Held at a standstill with automatic gears, it selects reverse.").range(0.0, 1.0))
+            .param(num("brake", "0-1. Held at a standstill with automatic gears, it selects reverse and the car backs away: to keep it standing use handbrake 1. Time also runs between calls unless the engine is paused.").range(0.0, 1.0))
             .param(num("steer", "-1 (left) to 1 (right).").range(-1.0, 1.0))
             .param(num("handbrake", "0-1.").range(0.0, 1.0))
             .param(num("clutch", "0-1 (1 = pedal down); 0 lets the automatic clutch work.").range(0.0, 1.0))

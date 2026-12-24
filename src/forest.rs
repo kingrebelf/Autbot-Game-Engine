@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use glam::{DMat3, DVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub const TILE_CAP: usize = 1024;
 /// Slots for loose vegetation (felled trees while they fall and lie whole): one instance
@@ -170,8 +170,24 @@ struct Layer {
     resident: TileMap<(u32, TileGeo)>,
 }
 
+/// Forest version and state of the terrain edits a tile was made with, and the tile without its edits.
+type Asked = ((u64, u64), Arc<Vec<Instance>>);
+/// Tiles kept that were asked for but are not loaded.
+const ASKED_MAX: usize = 256;
+
+fn keep_asked(asked: &Mutex<TileMap<Asked>>, key: TileKey, stamp: (u64, u64), v: &Arc<Vec<Instance>>) {
+    let mut m = asked.lock().unwrap_or_else(|p| p.into_inner());
+    if m.len() >= ASKED_MAX {
+        m.clear();
+    }
+    m.insert(key, (stamp, v.clone()));
+}
+
 pub struct Forest {
     layers: Vec<Layer>,
+    asked: Arc<Mutex<TileMap<Asked>>>,
+    /// Those being made on other threads (`tile_soon`).
+    making: Arc<Mutex<HashSet<TileKey, TileHash>>>,
     pending: HashSet<TileKey, TileHash>,
     tx: Sender<TileResult>,
     rx: Receiver<TileResult>,
@@ -218,6 +234,8 @@ impl Forest {
         let (tx, rx) = unbounded();
         let mut f = Forest {
             layers: vec![],
+            asked: Default::default(),
+            making: Default::default(),
             pending: HashSet::default(),
             tx,
             rx,
@@ -460,21 +478,80 @@ impl Forest {
         TileKey { layer: layer as u8, face: face as u8, x: cell(u), y: cell(v) }
     }
 
+    /// The tiles of `layer` that reach within `r` metres of the body-frame point `p`.
+    pub fn tiles_near(&self, layer: usize, p: DVec3, r: f64) -> Vec<TileKey> {
+        let up = p.normalize_or_zero();
+        let a = up.any_orthonormal_vector();
+        let b = up.cross(a);
+        // (looked for on a grid of half a tile; a tile that lies askew to it can poke a corner a quarter of its
+        // side between two points unseen)
+        let half = self.layers[layer].tile_arc * 0.5;
+        let r = r + half * 0.5;
+        let n = (r / half).ceil().max(1.0) as i64;
+        let step = r / n as f64;
+        let mut out: Vec<TileKey> = Vec::with_capacity(((2 * n + 1) * (2 * n + 1)) as usize / 2);
+        for i in -n..=n {
+            for j in -n..=n {
+                let k = self.tile_at(layer, p + a * (i as f64 * step) + b * (j as f64 * step));
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+        out
+    }
+
     /// Geometry of a tile (resident or not).
     pub fn geo_of(&self, key: TileKey) -> TileGeo {
         tile_geo(key.face as usize, self.layers[key.layer as usize].depth, key.x, key.y, self.radius)
     }
 
     /// The instances of a tile as they stand now (edits applied): the resident copy, or
-    /// generated on the spot for a tile that is not loaded.
+    /// generated on the spot for a tile that is not loaded. (Those are remembered as they grew, without the edits:
+    /// a tile takes tens of milliseconds, and a car or a heap of rubble far from the camera asks for its trees
+    /// again and again.)
     pub fn tile_now(&self, key: TileKey, body: &BodyData, stamps: &Stamps) -> Arc<Vec<Instance>> {
         if let Some(d) = self.data.get(&key) {
             return d.clone();
         }
-        let l = &self.layers[key.layer as usize];
-        let mut v = generate_tile(key, l.depth, l.cells, body, stamps);
-        apply_edits(self.edits.get(&key), &mut v);
+        let stamp = (self.version, stamps.generation());
+        let known = self.asked.lock().unwrap_or_else(|p| p.into_inner()).get(&key).filter(|t| t.0 == stamp).map(|t| t.1.clone());
+        let raw = known.unwrap_or_else(|| {
+            let l = &self.layers[key.layer as usize];
+            let v = Arc::new(generate_tile(key, l.depth, l.cells, body, stamps));
+            keep_asked(&self.asked, key, stamp, &v);
+            v
+        });
+        let Some(ed) = self.edits.get(&key) else { return raw };
+        let mut v = raw.as_ref().clone();
+        apply_edits(Some(ed), &mut v);
         Arc::new(v)
+    }
+
+    /// Can `tile_now` answer at once?
+    pub fn tile_known(&self, key: TileKey, stamps: &Stamps) -> bool {
+        let stamp = (self.version, stamps.generation());
+        self.data.contains_key(&key) || self.asked.lock().unwrap_or_else(|p| p.into_inner()).get(&key).is_some_and(|t| t.0 == stamp)
+    }
+
+    /// Can `tile_now` answer at once? If not, another thread starts on the tile: for what may as well ask again in the
+    /// next frame.
+    pub fn tile_soon(&self, key: TileKey, body: &Arc<BodyData>, stamps: &Arc<Stamps>) -> bool {
+        if self.tile_known(key, stamps) {
+            return true;
+        }
+        let stamp = (self.version, stamps.generation());
+        if self.making.lock().unwrap_or_else(|p| p.into_inner()).insert(key) {
+            let l = &self.layers[key.layer as usize];
+            let (depth, cells, body, stamps) = (l.depth, l.cells, body.clone(), stamps.clone());
+            let (asked, making) = (self.asked.clone(), self.making.clone());
+            crate::robust::later("a vegetation tile", move || {
+                let v = crate::robust::guard("a vegetation tile", || generate_tile(key, depth, cells, &body, &stamps)).unwrap_or_default();
+                keep_asked(&asked, key, stamp, &Arc::new(v));
+                making.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+            });
+        }
+        false
     }
 
     /// Record an edit and, if the tile is resident, apply it in place (uploaded with the next `update`).
@@ -2590,3 +2667,28 @@ pub(crate) const LIBRARY_TREES: &[(u32, &str)] = &[
     (ARCH_DWARF_WILLOW, "dwarf_willow"), (ARCH_HEATHER, "heather"),
 ];
 
+#[cfg(test)]
+mod near_tests {
+    use super::*;
+
+    /// Every place within the distance lies on one of the tiles, wherever on the planet and however far.
+    #[test]
+    fn the_tiles_near_a_place_cover_it() {
+        let f = Forest::new(300.0, 60.0, 320_000.0, &[]);
+        let mut rng = crate::breakables::fracture::Rng(5);
+        for _ in 0..300 {
+            let up = DVec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0)).normalize();
+            let p = up * 320_050.0;
+            let (a, r) = (up.any_orthonormal_vector(), rng.range(1.0, 160.0));
+            let b = up.cross(a);
+            for layer in 0..2 {
+                let tiles = f.tiles_near(layer, p, r);
+                for _ in 0..200 {
+                    let (t, d) = (rng.range(0.0, std::f64::consts::TAU), rng.range(0.0, r));
+                    let k = f.tile_at(layer, p + a * (t.cos() * d) + b * (t.sin() * d));
+                    assert!(tiles.contains(&k), "{d:.1} m of {r:.1} m from {up:?}, layer {layer}");
+                }
+            }
+        }
+    }
+}

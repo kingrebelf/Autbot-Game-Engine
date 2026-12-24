@@ -317,6 +317,7 @@ celestial body in its site frame. Each step (1/60 s or shorter) every entity get
   - **other dynamic entities**;
   - **static entities** with `collider: true` (walls, floors, ramps you build out of cubes);
   - **tree trunks** near them, on the body the player is on (felled trees stop being obstacles);
+  - the **rocks, stumps, fallen trunks and logs** of the forest, in the shape they are drawn;
   - **vehicles**, both ways: a car shoves a crate and is slowed by what the crate gains, scatters cones, is stopped by
     a block and thrown aside by a boulder; a crate on a roof rides along;
   - **falling trees** and the trunks and logs they leave (a log under 600 kg comes loose when hit and rolls away);

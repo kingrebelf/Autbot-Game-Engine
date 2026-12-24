@@ -17,6 +17,8 @@ const WORK: usize = 40;
 const FRAME_MS: f32 = 3.0;
 /// Shells whose windows are redrawn as broken in one frame (each is a mesh).
 const PANES: usize = 4;
+/// Frames a building may take to be cut up on another thread before the blast cuts it itself.
+const PATIENCE: u32 = 120;
 const MAX_REACH: f64 = 600.0;
 const MAX_BLOCKS: usize = 1500;
 
@@ -43,6 +45,10 @@ pub struct Blast {
     /// hurt people (a weapon's own rules have done it already)
     hurt: bool,
     panes: Vec<u32>,
+    /// buildings it opens, but that are still being cut up on another thread, and how many frames that has taken
+    waits: Vec<(u32, u32)>,
+    /// trees within this many metres are still to be looked up
+    woods: Option<f64>,
 }
 
 /// Distance (m) at which a target takes at least `energy` J: area m^2, mass kg.
@@ -122,13 +128,10 @@ pub fn start(e: &mut Engine, at: DVec3, kg: f64, limit: Option<f64>, hurt: bool)
     }
     blocks.sort_by(|a, b| a.0.total_cmp(&b.0));
     blocks.truncate(MAX_BLOCKS);
+    let mut woods = None;
     if e.destroy.cfg.trees && e.destroy.cfg.causes.iter().any(|c| c == "blast") {
         // the thinnest trunk worth looking for snaps at about this distance
-        let r = reach.min(radius_for(w, p0, 4.0, 60.0, 300.0)).min(150.0);
-        let c = e.site().to_body(at);
-        for f in crate::destruction::find_trees(e, c, r, 500) {
-            targets.push((f.dist.max((f.pos - c).length() - f.height as f64 * 0.5), Target::Tree(Box::new(f))));
-        }
+        woods = Some(reach.min(radius_for(w, p0, 4.0, 60.0, 300.0)).min(150.0));
     }
     for v in e.vehicles.list.iter().filter(|v| v.body == fb) {
         let d = v.sim.com.distance(at);
@@ -155,9 +158,28 @@ pub fn start(e: &mut Engine, at: DVec3, kg: f64, limit: Option<f64>, hurt: bool)
         }
     }
     targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // (the walls it will breach: the buildings are taken apart on other threads while the front is on its way)
+    let near = radii(w, p0)[1] * 1.3;
+    for (d, t) in &targets {
+        if *d > near {
+            break;
+        }
+        if let Target::Entity(id) = t
+            && let Some(s) = shell_of(e, *id)
+        {
+            super::building::cut_soon(&s);
+        }
+    }
     let n = targets.len();
-    e.breakables.blasts.push(Blast { body: fb, at, w, p0, r: 0.0, reach, targets, next: 0, blocks: blocks.into_iter().map(|b| b.1).collect(), hurt, panes: vec![] });
+    e.breakables.blasts.push(Blast { body: fb, at, w, p0, r: 0.0, reach, targets, next: 0, blocks: blocks.into_iter().map(|b| b.1).collect(), hurt, panes: vec![], waits: vec![], woods });
     (reach, n)
+}
+
+/// What a building that is still whole was built from.
+fn shell_of(e: &Engine, id: u32) -> Option<crate::architect::kit::KitSpec> {
+    let c = e.scripts.ctx.borrow();
+    let x = c.entities.iter().find(|x| x.id == id)?;
+    serde_json::from_value(x.data.get("kit")?.get("b")?.clone()).ok()
 }
 
 /// The point of a fence (drawn in metres about its entity) nearest to `p`.
@@ -207,6 +229,31 @@ pub fn tick(e: &mut Engine, dt: f64) {
             b.r += blast::front_speed(blast::overpressure(b.w, b.r.max(0.3), b.p0), b.p0) * h;
             left -= h;
         }
+        if e.frame_body != b.body {
+            (b.woods, b.waits) = (None, vec![]);
+        }
+        // the trees: the land may still have to be worked out, on other threads
+        let site = e.sites[b.body];
+        if let Some(r) = b.woods
+            && crate::destruction::trees_soon(e, site.to_body(b.at), r)
+        {
+            b.woods = None;
+            let c = site.to_body(b.at);
+            for f in crate::destruction::find_trees(e, c, r, 500) {
+                b.targets.push((f.dist.max((f.pos - c).length() - f.height as f64 * 0.5), Target::Tree(Box::new(f))));
+            }
+            b.targets[b.next..].sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        // buildings that were being cut up when the front came
+        for (id, n) in std::mem::take(&mut b.waits) {
+            if slow() {
+                b.waits.push((id, n));
+            } else if n >= PATIENCE || shell_of(e, id).is_none_or(|s| super::building::cut_soon(&s)) {
+                entity(e, b, id, true);
+            } else {
+                b.waits.push((id, n + 1));
+            }
+        }
         while work > 0 && looks > 0 && !slow() && b.next < b.targets.len() && b.targets[b.next].0 <= b.r {
             looks -= 1;
             let (d, t) = std::mem::replace(&mut b.targets[b.next], (0.0, Target::Entity(0)));
@@ -215,7 +262,7 @@ pub fn tick(e: &mut Engine, dt: f64) {
                 continue;
             }
             let did = match t {
-                Target::Entity(id) => entity(e, b, id),
+                Target::Entity(id) => entity(e, b, id, false),
                 Target::Vehicle(id) => vehicle(e, b, id),
                 Target::Tree(f) => tree(e, b, &f, d),
                 Target::Person(id) => person(e, b, id),
@@ -230,12 +277,13 @@ pub fn tick(e: &mut Engine, dt: f64) {
             blow_windows(e, id);
         }
     }
-    list.retain(|b| b.next < b.targets.len() || !b.panes.is_empty());
+    list.retain(|b| b.next < b.targets.len() || !b.panes.is_empty() || !b.waits.is_empty() || b.woods.is_some());
     list.append(&mut e.breakables.blasts);
     e.breakables.blasts = list;
 }
 
-fn entity(e: &mut Engine, b: &mut Blast, id: u32) -> bool {
+/// `now`: do not wait for a building to be cut up.
+fn entity(e: &mut Engine, b: &mut Blast, id: u32, now: bool) -> bool {
     let Some(x) = live(e, id) else { return false };
     let c = centre(e, &x);
     let block = block_of(&x, c);
@@ -266,6 +314,10 @@ fn entity(e: &mut Engine, b: &mut Blast, id: u32) -> bool {
     let p = b.push(r, area, mass, s);
     if spec.is_some() && p.energy >= need * 0.05 {
         let shell = spec.as_ref().is_some_and(|s| s.shell);
+        if shell && !now && p.energy >= need * 0.5 && shell_of(e, id).is_some_and(|s| !super::building::cut_soon(&s)) {
+            b.waits.push((id, 0));
+            return false;
+        }
         if super::strike(e, id, p.energy, near, dir * p.impulse, "blast") {
             b.blocks.retain(|x| x.id != id);
             if shell && let Some(parts) = e.breakables.records.get(&id).map(|r| r.parts.clone()) {

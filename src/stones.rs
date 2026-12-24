@@ -2,8 +2,8 @@
 //! that things run into: cars, loose bodies, falling trees and the player all ask [`near`].
 //!
 //! A stone's shape is the hull of what the shader draws for it: the archetype's mesh in the habit of the region's
-//! rock ([`habit`], as `rock_shape` in veg.wgsl), turned, tilted and scaled like its instance. The shapes of a tile
-//! are made when something first comes near and kept until the tile changes, so asking again costs next to nothing.
+//! rock ([`habit`], as `rock_shape` in veg.wgsl), turned, tilted and scaled like its instance. The shape of
+//! each is made when something first comes near and kept until its tile changes, so asking again costs next to nothing.
 //! (Logs cut from felled trees can move: they are kept by treefall.rs.)
 
 use crate::engine::Engine;
@@ -13,14 +13,14 @@ use crate::solids::{Hull, Kind, Solid};
 use crate::treegen::{Archetype, ARCH_BOULDER, ARCH_DRYBOULDER, ARCH_DRYSTONE, ARCH_FALLEN, ARCH_FROSTBLOCK, ARCH_LOG, ARCH_ROCK, ARCH_STUMP, ARCH_WINDTHROW};
 use glam::{DMat3, DVec3, Vec3};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Friction of dry stone and dead wood against what slides over it.
 pub const FRICTION: f64 = 0.7;
 /// Stones smaller than this (their size times their scale, m) are stepped and driven over.
 const SMALLEST: f32 = 0.3;
 /// How far from its instance the longest of these things reaches, m: a windthrown trunk; a stone.
-const FAR: [f64; 2] = [18.0, 2.5];
+pub const FAR: [f64; 2] = [18.0, 2.5];
 /// Tiles kept.
 const KEEP: usize = 512;
 
@@ -32,13 +32,27 @@ pub struct Stone {
     pub solid: Solid,
 }
 
-type Tile = ((u64, usize, usize), Arc<Vec<Stone>>);
+/// One instance: about where it is (body frame), how far it reaches, and its shapes once something has come near.
+struct Spot {
+    at: DVec3,
+    reach: f64,
+    inst: Instance,
+    made: OnceLock<Vec<Stone>>,
+}
+
+/// What lies on one tile.
+struct Tile {
+    geo: TileGeo,
+    /// the rocks of the region (`BodyData::rock_kind`)
+    rock: [f32; 4],
+    spots: Vec<Spot>,
+}
 
 /// The shapes made so far, by tile, and the corners of the archetypes' meshes.
 #[derive(Default)]
 pub struct Stones {
-    tiles: Mutex<HashMap<TileKey, Tile>>,
-    corners: std::sync::OnceLock<HashMap<u32, Vec<Vec3>>>,
+    tiles: Mutex<HashMap<TileKey, ((u64, usize, usize), Arc<Tile>)>>,
+    corners: OnceLock<HashMap<u32, Vec<Vec3>>>,
 }
 
 /// The rock a stone is a piece of (`rock_pick` in veg.wgsl): granite, limestone, sandstone, basalt, or 4 for none.
@@ -95,14 +109,15 @@ pub fn habit(q: Vec3, kind: u32, c: f32, r: f32, sid: u32) -> Vec3 {
     Vec3::Y * (c + k * (0.46 * r - half_h)) + u * (l + (rr - l) * k)
 }
 
-/// The convex hull of the points farthest out along 26 directions: enough for a stone, and cheap to test.
+/// The convex hull of the points farthest out along 40 directions: enough for a stone, and cheap to test.
 fn hull_of(pts: &[DVec3]) -> Option<(Hull, DVec3)> {
     let mut far: Vec<DVec3> = vec![];
-    for k in 0..27 {
-        let d = DVec3::new((k % 3 - 1) as f64, (k / 3 % 3 - 1) as f64, (k / 9 - 1) as f64);
-        if d == DVec3::ZERO {
-            continue;
-        }
+    for k in 0..40 {
+        // (evenly over the ball, along a spiral)
+        let y = 1.0 - (k as f64 + 0.5) / 20.0;
+        let (sin, cos) = (k as f64 * 2.399963229728653).sin_cos();
+        let r = (1.0 - y * y).sqrt();
+        let d = DVec3::new(cos * r, y, sin * r);
         let p = pts.iter().copied().max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))?;
         if !far.iter().any(|q| q.distance_squared(p) < 1e-6) {
             far.push(p);
@@ -112,6 +127,21 @@ fn hull_of(pts: &[DVec3]) -> Option<(Hull, DVec3)> {
     let mid = p.verts.iter().copied().sum::<DVec3>() / p.verts.len() as f64;
     let tris = p.faces.iter().map(|(_, f)| [f[0], f[1], f[2]]).collect();
     Some((Hull::new(p.verts.iter().map(|v| *v - mid).collect(), tris)?, mid))
+}
+
+/// How far from its place an instance reaches (at most), m; None for anything that is not a stone, a stump or dead
+/// wood, or too small to matter.
+fn reach_of(inst: &Instance, archs: &[Archetype]) -> Option<f64> {
+    let a = archs.get(inst.arch() as usize)?;
+    let s = inst.scale() as f64;
+    match inst.arch() {
+        ARCH_ROCK | ARCH_DRYSTONE | ARCH_BOULDER | ARCH_DRYBOULDER | ARCH_FROSTBLOCK => (a.species.height * inst.scale() >= SMALLEST).then_some((a.bound_radius * 1.1 + a.bound_center_y.abs()) as f64 * s),
+        ARCH_STUMP => Some(a.species.height as f64 * s + 0.5),
+        ARCH_LOG => Some(3.6 * s),
+        ARCH_FALLEN => Some(11.5 * s),
+        ARCH_WINDTHROW => Some(13.5 * s),
+        _ => None,
+    }
 }
 
 /// The shapes of one instance, in its tile's frame. Empty for anything that is not a stone, a stump or dead wood.
@@ -158,7 +188,8 @@ impl Stones {
             [ARCH_ROCK, ARCH_DRYSTONE, ARCH_BOULDER, ARCH_DRYBOULDER, ARCH_FROSTBLOCK]
                 .into_iter()
                 .filter_map(|a| {
-                    let m = archs.get(a as usize)?.lods.last()?;
+                    // (the finest: the far ones of a pile of frost-split blocks leave some of it out)
+                    let m = archs.get(a as usize)?.lods.first()?;
                     let mut pts: Vec<Vec3> = vec![];
                     for v in &m.vertices {
                         let p = Vec3::from(v.pos);
@@ -172,8 +203,8 @@ impl Stones {
         })
     }
 
-    /// The stones of a tile (body frame), made now if they are not known.
-    fn tile(&self, e: &Engine, key: TileKey) -> Option<Arc<Vec<Stone>>> {
+    /// What lies on a tile, looked up now if it is not known.
+    fn tile(&self, e: &Engine, key: TileKey) -> Option<Arc<Tile>> {
         let loaded = e.forest.data.get(&key);
         // (the small stones come and go with the ground cover round the camera; the big ones are there for anybody)
         if loaded.is_none() && key.layer > 0 {
@@ -188,22 +219,22 @@ impl Stones {
             return Some(t.clone());
         }
         let body = &e.cosmos.bodies[e.frame_body].data;
+        if !e.forest.tile_soon(key, body, &e.body_stamps_of(e.frame_body)) {
+            return None;
+        }
         let list = e.forest.tile_now(key, body, &e.body_stamps_of(e.frame_body));
         let geo: TileGeo = e.forest.geo_of(key);
-        let corners = self.corners(&e.archetypes);
+        // (logs cut from a tree are kept, and may be pushed about, in treefall.rs)
+        let cut = |i: &Instance| i.arch() == ARCH_LOG && edits.is_some_and(|m| m.values().any(|x| x.adds.iter().any(|a| a.pos == i.pos && a.packed == i.packed)));
+        let spots = list
+            .iter()
+            .filter_map(|i| {
+                let reach = reach_of(i, &e.archetypes).filter(|_| !cut(i))?;
+                Some(Spot { at: geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3(), reach, inst: *i, made: OnceLock::new() })
+            })
+            .collect();
         let rock = body.rock_kind(crate::procgen::WPos::from_d(geo.origin.normalize() * body.radius));
-        let mut out = vec![];
-        for i in list.iter() {
-            // (logs cut from a tree are kept, and may be pushed about, in treefall.rs)
-            if i.arch() == ARCH_LOG && edits.is_some_and(|m| m.values().any(|x| x.adds.iter().any(|a| a.pos == i.pos && a.packed == i.packed))) {
-                continue;
-            }
-            let id = veg_seed(i.pos, i.packed) << 2;
-            for (k, s) in shapes(i, &e.archetypes, corners, rock).into_iter().enumerate() {
-                out.push(Stone { id: id | k as u32, solid: s.placed(geo.origin, geo.frame) });
-            }
-        }
-        let out = Arc::new(out);
+        let out = Arc::new(Tile { geo, rock, spots });
         let mut tiles = self.tiles.lock().unwrap_or_else(|p| p.into_inner());
         if tiles.len() >= KEEP {
             tiles.clear();
@@ -211,42 +242,39 @@ impl Stones {
         tiles.insert(key, (stamp, out.clone()));
         Some(out)
     }
+
+    /// The shapes of one of them (body frame), made the first time something comes near.
+    fn made<'a>(&self, e: &Engine, t: &Tile, s: &'a Spot) -> &'a [Stone] {
+        s.made.get_or_init(|| {
+            let id = veg_seed(s.inst.pos, s.inst.packed) << 2;
+            let list = shapes(&s.inst, &e.archetypes, self.corners(&e.archetypes), t.rock);
+            list.into_iter().enumerate().map(|(k, x)| Stone { id: id | k as u32, solid: x.placed(t.geo.origin, t.geo.frame) }).collect()
+        })
+    }
 }
 
-/// The stones, stumps and dead trunks within `r` metres of `at` (body frame) on the body the player is on, by the
-/// balls that hold them. They are given in the body frame.
+/// The stones, stumps and dead trunks within `r` metres along the ground of `at` (body frame, on the body the
+/// player is on), by the balls that hold them. They are given in the body frame.
 pub fn near(e: &Engine, at: DVec3, r: f64, mut f: impl FnMut(&Stone)) {
     let up = at.normalize_or_zero();
     if up == DVec3::ZERO || !e.cosmos.bodies[e.frame_body].data.biome.vegetation {
         return;
     }
-    let a = up.any_orthonormal_vector();
-    let b = up.cross(a);
-    let mut keys: Vec<TileKey> = vec![];
+    let flat = |p: DVec3| {
+        let d = p - at;
+        (d - up * d.dot(up)).length_squared()
+    };
     for (layer, far) in FAR.into_iter().enumerate() {
-        let (_, _, arc) = e.forest.layer_grid(layer);
-        let reach = r + far;
-        // (tiles are up to a third smaller at the corners of a face)
-        let n = (reach / (arc * 0.5)).ceil().max(1.0) as i64;
-        let step = reach / n as f64;
-        for i in -n..=n {
-            for j in -n..=n {
-                let k = e.forest.tile_at(layer, at + a * (i as f64 * step) + b * (j as f64 * step));
-                if !keys.contains(&k) {
-                    keys.push(k);
-                }
+        for k in e.forest.tiles_near(layer, at, r + far) {
+            let Some(t) = e.stones.tile(e, k) else { continue };
+            for s in t.spots.iter().filter(|s| flat(s.at) < (s.reach + r).powi(2)) {
+                e.stones.made(e, &t, s).iter().filter(|s| flat(s.solid.center) < (s.solid.reach + r).powi(2)).for_each(&mut f);
             }
-        }
-    }
-    for k in keys {
-        let Some(t) = e.stones.tile(e, k) else { continue };
-        for s in t.iter().filter(|s| s.solid.center.distance_squared(at) < (s.solid.reach + r).powi(2)) {
-            f(s);
         }
     }
 }
 
-/// [`near`] in the site frame, for a point in it.
+/// [`near`] in the site frame, for a point in it. (What lies on land that is not known yet comes a few frames later.)
 pub fn near_site(e: &Engine, at: DVec3, r: f64) -> Vec<Stone> {
     let site = &e.sites[e.frame_body];
     let mut out = vec![];
@@ -256,6 +284,16 @@ pub fn near_site(e: &Engine, at: DVec3, r: f64) -> Vec<Stone> {
         out.push(Stone { id: s.id, solid: Solid { center: site.to_local(s.solid.center), axes, ..s.solid.clone() } });
     });
     out
+}
+
+/// A granite boulder on level ground at `at`, for the tests of what runs into it.
+#[cfg(test)]
+pub fn test_boulder(at: DVec3, scale: f32) -> Stone {
+    let archs = crate::treegen::build_archetypes();
+    let st = Stones::default();
+    let i = Instance::new(Vec3::ZERO, ARCH_BOULDER, 0.2, scale);
+    let s = shapes(&i, &archs, st.corners(&archs), [1.0, 0.0, 0.0, 0.0]).remove(0);
+    Stone { id: 7, solid: s.placed(at, DMat3::IDENTITY) }
 }
 
 #[cfg(test)]
@@ -289,6 +327,7 @@ mod tests {
                 let i = Instance::tilted(Vec3::new(3.0 + kind as f32, 1.5, -7.0 + n as f32), arch, 0.17 * (kind + 1) as f32, 1.1, Vec2::new(0.3, -0.2));
                 let s = shapes(&i, &archs, corners, rock);
                 assert_eq!(s.len(), 1);
+                assert!((s[0].center - Vec3::from(i.pos).as_dvec3()).length() + s[0].reach <= reach_of(&i, &archs).unwrap() * 1.05);
                 let a = &archs[arch as usize];
                 let sid = veg_seed(i.pos, i.packed);
                 let k = if arch == ARCH_FROSTBLOCK { 4 } else { kind as u32 };
