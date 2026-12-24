@@ -61,7 +61,7 @@ Swing at a tree that lies whole and you cut it into logs at once. Console `swing
 button; `fell` drops the tree in front of you at once.
 
 The same swing works on objects and walls: whatever breakable thing is nearest in front of you takes the
-120 J. A crate takes a few swings, a brick wall a couple of dozen (`crate: 28% broken`).
+120 J. A crate takes a few swings, a brick wall a couple of dozen (`crate: 33% broken`). The axe comes down in an arc, so what stands below eye level is struck too.
 
 ## How hard a tree is to fell
 
@@ -207,14 +207,19 @@ never more than its share of the charge.
 
 | Charge | Like | Windows break to | Brick walls breached to | Overpressure at 10 m |
 | --- | --- | --- | --- | --- |
-@@TABLE@@
+| 0.2 kg | hand grenade | 4 m | 0.7 m | 5 kPa |
+| 1 kg | small satchel | 17 m | 2 m | 13 kPa |
+| 10 kg | large satchel | 78 m | 6.3 m | 49 kPa |
+| 100 kg | car bomb, aircraft bomb | 360 m | 21 m | 276 kPa |
 
-(`light` profile, open ground.) The front spreads at its own speed, faster than sound close in, so far windows go a
+(`light` profile, open ground, 1 m above it.) The front spreads at its own speed, faster than sound close in, so far windows go a
 moment later. Walls and hills in the way let 35 % through, each; a wall that has just been blown out stops nothing. A
 blast breaks objects and building parts, blows the glass out of buildings that stand, fells trees away from it, throws
 loose bodies, cars (soft-body cars node by node, the near side hardest) and people (rag dolls above 1.5 m/s), and hurts
 them from 15 kPa on when the game uses combat. Explosions and shots of the game's own weapons (`weapon_fired`,
 `explosion` events) do the same to the world. `static` lets blasts push but not break.
+
+![A brick terraced house brought down by 2.5 kg of TNT at its corner; the neighbours stand, their windows are out](images/destruction_house.jpg)
 
 ## How broken things are remembered
 
@@ -228,7 +233,18 @@ made anew each time.
 
 Measured on a shared 4-core machine without a GPU (release-like `fast` build):
 
-@@COSTS@@
+| What | Time |
+| --- | --- |
+| nothing broken, or all debris at rest | 0.01 ms a frame |
+| a brick wall into 14 pieces, with their meshes | 0.2 ms, once |
+| opening a two-storey house (4,600 vertices, 39 parts) | about 3 ms, once |
+| opening an eight-storey block (54,000 vertices, 226 parts) | about 60 ms, once: a visible hitch |
+| working out what still stands (226 parts) | 0.1 ms |
+| 40 kg inside a house in a hamlet of 21 buildings | about 11 ms a frame while the front passes, 24 ms at worst |
+
+A blast stops starting new work after 3 ms of a frame and goes on in the next one, but a building is opened in one go.
+Physics of the pieces comes on top while they move. For at most a few seconds after a big collapse a quarter more
+pieces than `debris_max` may be seen while the oldest sink away; those are no longer bodies.
 
 `describe_destruction` returns the time the breakables took in the last frame and the most since the start
 (`state.things.ms`, `ms_max`).

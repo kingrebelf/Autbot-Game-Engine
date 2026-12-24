@@ -142,8 +142,9 @@ pub fn start(e: &mut Engine, at: DVec3, kg: f64, limit: Option<f64>, hurt: bool)
     if feet.distance(at) < reach.min(120.0) {
         targets.push((feet.distance(at), Target::Person(me)));
     }
+    // (a model whose skeleton nobody has looked at yet may be a person: the rag doll finds out)
     for (id, inst) in e.anims.inst.iter() {
-        if *id == me || !e.anims.ik.rigs.get(&inst.mesh).is_some_and(|r| r.map.is_humanoid()) {
+        if *id == me || e.anims.ik.rigs.get(&inst.mesh).is_some_and(|r| !r.map.is_humanoid()) {
             continue;
         }
         if let Some(x) = e.scripts.ctx.borrow().entities.iter().find(|x| x.id == *id && e.body_or_home(&x.body) == fb) {
