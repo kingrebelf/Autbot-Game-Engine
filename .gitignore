@@ -37,3 +37,6 @@ assets/imported/
 # Character Studio cache (generated people, made again from their profiles)
 characters/cache/
 /tools/archlab/assets
+
+# Light copies of the prop library's models (tools/props/build_pack.py makes them)
+assets/props/

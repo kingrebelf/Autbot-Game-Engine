@@ -533,6 +533,7 @@ pub fn architect_options(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "seed": "variation",
         "rules": "overrides of any rule field",
     });
+    c["props"] = super::props::list();
     Ok(c)
 }
 
@@ -1666,6 +1667,8 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
         }
         let st = Arc::make_mut(s);
         let mut patches = std::collections::HashSet::new();
+        // (what stood against their walls and before their doors goes with them)
+        let round: Vec<Obb> = st.plan.buildings.iter().filter(|b| gone.contains(&b.id)).map(|b| b.lot.unwrap_or(b.obb).grow(0.5)).collect();
         for b in st.plan.buildings.iter().filter(|b| gone.contains(&b.id)) {
             patches.extend(super::yards::patches_of(&b.lot.unwrap_or(b.obb).grow(45.0)));
         }
@@ -1681,7 +1684,8 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
                 Some(id) => gone.contains(&(id as usize)),
                 None if of("kind").is_some_and(|v| v == "yards") => patches.contains(&super::yards::patch_at(at)),
                 // lamps, trees and benches along what is now a road
-                None => of("road").is_none() && of("feature").is_some() && hit(&Obb { c: at, half: Vec2::splat(0.4), angle: 0.0 }),
+                None if of("road").is_some() || of("feature").is_none() => false,
+                None => x.data.pointer("/kit/p").is_some() && round.iter().any(|o| o.contains(at)) || hit(&foot_of(x)),
             }
         });
         let left = budget(e, 4000);
@@ -1715,6 +1719,14 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     for i in (0..n).filter(|&i| changed[i] || longer[i]) {
         jobs.entry(index[i].0).or_default().push(i);
     }
+    // ---- lamps, benches and trees of one plan that stand in the street of another
+    let mut lanes = Lanes::default();
+    for (r, k) in own.iter().zip(plan.iter().copied()).chain(ways.iter().map(|r| (r, usize::MAX))) {
+        lanes.add(r, k);
+    }
+    for (k, (_, s)) in all.iter().enumerate() {
+        remove_ids_if(e, &s.entities, |x| x.data.get("feature").is_some() && x.data.get("road").is_none() && x.data.get("site").is_none() && lanes.blocked_by(x, k));
+    }
     let body = body_name(e);
     for (k, list) in jobs {
         let (name, s) = &mut all[k];
@@ -1736,6 +1748,69 @@ pub(super) fn join_up(e: &mut Engine) -> usize {
     e.gc_generated_meshes();
     bump();
     down
+}
+
+/// The ground a small thing stands on.
+fn foot_of(x: &crate::scene::Entity) -> Obb {
+    Obb { c: Vec2::new(x.position[0], x.position[2]), half: Vec2::new(x.scale[0], x.scale[2]).abs() * 0.5, angle: x.rotation[0].to_radians() }
+}
+
+/// The carriageways of several plans, in cells of 32 m: ends, half width, plan.
+#[derive(Default)]
+struct Lanes(HashMap<(i32, i32), Vec<(Vec3, Vec3, f32, usize)>>);
+
+impl Lanes {
+    const CELL: f32 = 32.0;
+
+    fn add(&mut self, r: &super::roads::Road, plan: usize) {
+        let w = r.width_m * 0.5;
+        for s in r.points.windows(2) {
+            let (a, b) = (Vec3::from(s[0]), Vec3::from(s[1]));
+            let n = (a.distance(b) / Self::CELL).ceil().max(1.0) as usize;
+            for i in 0..n {
+                let (p, q) = (a.lerp(b, i as f32 / n as f32), a.lerp(b, (i + 1) as f32 / n as f32));
+                let lo = ((p.min(q) - w) / Self::CELL).floor().as_ivec3();
+                let hi = ((p.max(q) + w) / Self::CELL).floor().as_ivec3();
+                for x in lo.x..=hi.x {
+                    for z in lo.z..=hi.z {
+                        self.0.entry((x, z)).or_default().push((p, q, w, plan));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the middle of this small thing of plan `own` is on another plan's lanes (not under or over its bridge).
+    fn blocked_by(&self, x: &crate::scene::Entity, own: usize) -> bool {
+        // (gatehouses, bridges and the like are no furniture)
+        if x.scale[0].abs().max(x.scale[2].abs()) > 4.0 && x.data.pointer("/kit/p").is_none() {
+            return false;
+        }
+        let at = Vec2::new(x.position[0], x.position[2]);
+        let foot = x.position[1] - x.scale[1].abs() * 0.5;
+        let c = (at / Self::CELL).floor().as_ivec2();
+        self.0.get(&(c.x, c.y)).into_iter().flatten().any(|&(p, q, w, k)| {
+            let (a, b) = (Vec2::new(p.x, p.z), Vec2::new(q.x, q.z));
+            let t = ((at - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            k != own && a.lerp(b, t).distance(at) < w && (p.y + (q.y - p.y) * t - foot).abs() < 2.5
+        })
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+
+    #[test]
+    fn furniture_in_another_plans_street_is_found() {
+        let mut lanes = Lanes::default();
+        lanes.add(&super::super::roads::Road { points: vec![[0.0, 10.0, 0.0], [200.0, 10.0, 0.0]], width_m: 8.0, ..Default::default() }, 1);
+        let lamp = |x: f32, y: f32, z: f32| crate::scene::Entity { position: [x, y, z], scale: [0.4, 2.0, 0.4], ..Default::default() };
+        assert!(lanes.blocked_by(&lamp(150.0, 11.0, 3.0), 0));
+        assert!(!lanes.blocked_by(&lamp(150.0, 11.0, 3.0), 1), "its own street");
+        assert!(!lanes.blocked_by(&lamp(150.0, 11.0, 4.6), 0), "on the pavement");
+        assert!(!lanes.blocked_by(&lamp(150.0, 3.0, 3.0), 0), "under a bridge");
+    }
 }
 
 /// The towns that stand in the world, and the ground of its cities' districts and its sites (centre, radius).

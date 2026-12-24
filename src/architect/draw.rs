@@ -54,6 +54,8 @@ pub(super) struct Painter<'a> {
     pub(super) light: Option<EntityLight>,
     pub(super) region: String,
     pub(super) era: String,
+    /// The year it is set in (props.rs).
+    pub(super) year: i32,
     /// Non-empty: parts drawn are this building's interior (world streaming keeps them in the interior layer,
     /// live only near the building) unless `shell` is set.
     interior: String,
@@ -65,7 +67,7 @@ pub(super) struct Painter<'a> {
 
 impl<'a> Painter<'a> {
     pub fn new(e: &'a mut dyn Canvas, tags: Vec<String>, body: String, left: usize, region: String, era: String) -> Self {
-        Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, region, era, interior: String::new(), shell: false, storeys: None }
+        Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, year: super::props::year_of(0, &era), region, era, interior: String::new(), shell: false, storeys: None }
     }
 
     /// Everything drawn: the entities, and what there was no room for.
@@ -164,6 +166,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     let region = plan.buildings.first().map(|b| b.region.clone()).unwrap_or_else(|| from_stats("region"));
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| from_stats("era"));
     let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, region, era);
+    pt.year = super::props::year_of(plan.year, &pt.era);
     for r in &plan.roads {
         draw_road(&mut pt, r);
     }
@@ -235,7 +238,8 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     super::signs::draw_signs(&mut pt, plan, name);
     if plan.facility.is_none() {
-        super::yards::draw_yards(&mut pt, plan, None);
+        let (trees, fences) = super::yards::draw_yards(&mut pt, plan, None);
+        super::props::dress(&mut pt, plan, &trees, &fences);
     }
     super::sitedraw::draw(&mut pt, plan);
     pt.upload();
@@ -304,7 +308,7 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
 
 /// `kit_spec` with how far the ground in front of the door lies below the floor (stairs lead down to it), to 0.1 m so
 /// that similar houses share meshes.
-fn seated_spec(e: &mut dyn Canvas, b: &super::settlement::Site) -> super::kit::KitSpec {
+pub(super) fn seated_spec(e: &mut dyn Canvas, b: &super::settlement::Site) -> super::kit::KitSpec {
     seated_on(b, &|x, z| e.ground(x, z))
 }
 
@@ -584,12 +588,9 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                 pt.put("tree", species[(k + 1) % species.len()], Vec3::new(q.x, g(pt, q), q.y), [rng.f() * 360.0, 0.0, 0.0], Vec3::splat(0.9 + rng.f() * 0.4), [1.0; 3], 0.0, false, data.clone());
             }
             for k in 0..4 {
-                let spec = super::kit::PropSpec { kind: "bench".into(), era: pt.era.clone(), seed: 0 };
-                let (_, size, cy) = super::kit::prop_m(&spec);
                 let q = at(3.2, (k as f32 - 1.5) * d * 0.2);
-                let bdata = json!({"feature": "bench", "kit": {"x": spec}});
-                let sp = spec.clone();
-                pt.put_kit("bench", spec.key(), move || super::kit::prop_unit(&sp), Vec3::new(q.x, g(pt, q) + cy, q.y), [yaw + 90.0, 0.0, 0.0], size, [1.0; 3], true, bdata);
+                let spec = super::kit::PropSpec { kind: "bench".into(), era: pt.era.clone(), seed: 0 };
+                pt.put_furniture(spec, Vec3::new(q.x, g(pt, q), q.y), yaw + 90.0, true);
             }
         }
         "pitch" => {
@@ -1278,10 +1279,8 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
     // props from the kit
     if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") || super::grounds::KINDS.contains(&f.kind.as_str()) {
         let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if matches!(f.kind.as_str(), "market_stall" | "filter_bed") { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
-        let (_, size, cy) = super::kit::prop_m(&spec);
+        let (_, _, cy) = super::kit::prop_m(&spec);
         let g = pt.e.ground(p.x, p.z);
-        let data = json!({"feature": f.kind, "kit": {"x": spec}});
-        let sp = spec.clone();
         // lamps light up
         if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
             let modern = !matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
@@ -1291,7 +1290,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
                 EntityLight { color: "#ffc27a".into(), brightness: 5.0, range: 15.0, offset: [0.0, 3.5 - cy, 0.0], flicker: if pt.era == "industrial" { 0.0 } else { 0.25 }, dusk: true, ..Default::default() }
             });
         }
-        pt.put_kit(&f.kind, spec.key(), move || super::kit::prop_unit(&sp), Vec3::new(p.x, g + cy, p.z), yaw, size, [1.0; 3], !matches!(f.kind.as_str(), "fire_pit"), data);
+        pt.put_furniture(spec, Vec3::new(p.x, g, p.z), f.yaw_deg, !matches!(f.kind.as_str(), "fire_pit"));
         return;
     }
     if f.kind == "gatehouse" {
@@ -1358,12 +1357,9 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
                     pt.put("tree", sp, Vec3::new(q.x, g, q.y), [((i * 37 + j * 91) % 360) as f32, 0.0, 0.0], Vec3::splat(0.8), [1.0; 3], 0.0, false, d.clone());
                     if (i + j) % 2 == 0 {
                         let spec = super::kit::PropSpec { kind: "bench".into(), era: pt.era.clone(), seed: 0 };
-                        let (_, size, cy) = super::kit::prop_m(&spec);
                         let bq = q + ax * 2.2;
                         let gb = pt.e.ground(bq.x, bq.y);
-                        let data = json!({"feature": "bench", "kit": {"x": spec}});
-                        let sp2 = spec.clone();
-                        pt.put_kit("bench", spec.key(), move || super::kit::prop_unit(&sp2), Vec3::new(bq.x, gb + cy, bq.y), [f.yaw_deg + 90.0, 0.0, 0.0], size, [1.0; 3], true, data);
+                        pt.put_furniture(spec, Vec3::new(bq.x, gb, bq.y), f.yaw_deg + 90.0, true);
                     }
                 }
             }

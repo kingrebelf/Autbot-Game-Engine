@@ -722,7 +722,7 @@ fn build() -> Vec<Tool> {
             .returns("{edits}"),
         Tool::new("undo_terrain", "terrain", "Remove the most recent terrain edit.").returns("string"),
         // ------------------------------------------------------------ entities
-        Tool::new("spawn_entity", "entities", "Create an entity. mesh is cube, sphere, cylinder, cone, plane, tree:<species> or a path to a .gltf/.glb file. Without a position it appears on the ground in front of the player.")
+        Tool::new("spawn_entity", "entities", "Create an entity. mesh is cube, sphere, cylinder, cone, plane, tree:<species>, a path to a .gltf/.glb file or prop:<id> (street furniture and yard goods, listed by architect_options under props; the position is its foot and scale multiplies its real size). Without a position it appears on the ground in front of the player.")
             .alias("spawn")
             .param(string("mesh", "Mesh name or glTF path.").req())
             .params(entity_fields())
