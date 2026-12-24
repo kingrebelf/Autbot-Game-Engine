@@ -1162,6 +1162,10 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     if let Some(b) = k.get("b") {
         return serde_json::from_value::<KitSpec>(b.clone()).ok().map(|s| building_unit(&s));
     }
+    if k.get("p").is_some() {
+        // a model of the prop library (props.rs)
+        return super::props::from_kit(k);
+    }
     if let Some(x) = k.get("x") {
         return serde_json::from_value::<PropSpec>(x.clone()).ok().map(|s| prop_unit(&s));
     }

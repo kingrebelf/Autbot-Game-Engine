@@ -288,7 +288,8 @@ impl Lots {
     }
 }
 
-pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) {
+/// Returns where the trees stand.
+pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) -> Vec<Vec2> {
     let h = habit(&pt.era, &pt.region);
     let lots = Lots::new(plan);
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
@@ -310,7 +311,9 @@ pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) {
     for s in &plan.squares {
         square(&mut ys, &h, s, &mut Dice(plan.seed ^ 0x77));
     }
+    let trees = ys.plants.iter().map(|p| p.0).collect();
     ys.finish();
+    trees
 }
 
 fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, lots: &Lots, r: &mut Dice) {
@@ -550,10 +553,8 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
     let lawn = is_lawn(&ys.pt.era, &ys.pt.region, &s.kind);
     let bench = |ys: &mut Yards, p: Vec2, face: Vec2| {
         let spec = kit::PropSpec { kind: "bench".into(), era: ys.pt.era.clone(), seed: 0 };
-        let (_, size, cy) = kit::prop_m(&spec);
         let y = ys.y(p) + 0.07;
-        let sp = spec.clone();
-        ys.pt.put_kit("bench", spec.key(), move || kit::prop_unit(&sp), Vec3::new(p.x, y + cy, p.y), [geom::seg_angle(-face).to_degrees(), 0.0, 0.0], size, [1.0; 3], true, json!({"feature": "bench", "kit": {"x": spec}}));
+        ys.pt.put_furniture(spec, Vec3::new(p.x, y, p.y), geom::seg_angle(-face).to_degrees(), true);
     };
     if lawn {
         let m = 2.5;

@@ -1838,7 +1838,8 @@ impl Engine {
                 if e.mesh.starts_with("tree:") {
                     return Quick::Slow;
                 }
-                let mesh = match anim.get(&e.id) {
+                let prop = e.mesh.starts_with(crate::architect::props::MESH);
+                let mut mesh = match anim.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
                     _ => match meshes.get(&e.mesh) {
                         Some(m) => *m,
@@ -1864,6 +1865,13 @@ impl Engine {
                         Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
                         None => Quick::Skip,
                     };
+                }
+                // (a library prop has a lighter model for afar)
+                if prop && rel.length() > crate::propmesh::far_from(e.scale) {
+                    match meshes.get(&format!("{}{}", e.mesh, crate::architect::props::FAR)) {
+                        Some(m) => mesh = *m,
+                        None => return Quick::Slow,
+                    }
                 }
                 let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
@@ -1922,8 +1930,13 @@ impl Engine {
                         continue;
                     }
                 }
+                let rel = (b2r * wp + center).as_vec3();
                 let mesh = match self.anims.inst.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
+                    _ if e.mesh.starts_with(crate::architect::props::MESH) => {
+                        let Some(m) = self.prop_mesh(e, rel.length()) else { continue };
+                        m
+                    }
                     _ => {
                         let Some(m) = self.mesh_for(&e.mesh) else {
                             // (made on another core, drawn some frames from now)
@@ -1935,7 +1948,6 @@ impl Engine {
                         m
                     }
                 };
-                let rel = (b2r * wp + center).as_vec3();
                 if rel.length() > 400_000.0 {
                     continue;
                 }
@@ -2342,6 +2354,25 @@ impl Engine {
         }
     }
 
+    /// The version of a library prop's mesh for this distance, asked for if it is not here yet; the other meanwhile.
+    fn prop_mesh(&mut self, e: &Entity, dist: f32) -> Option<renderer::MeshRange> {
+        use crate::architect::props;
+        let far_name = format!("{}{}", e.mesh, props::FAR);
+        let far = dist > crate::propmesh::far_from(e.scale);
+        let (want, other) = if far { (&far_name, &e.mesh) } else { (&e.mesh, &far_name) };
+        if let Some(m) = self.renderer.ent_meshes.get(want) {
+            return Some(*m);
+        }
+        if self.town_meshes.wants(want) {
+            if far {
+                self.town_meshes.ask(want, &props::far_recipe(&e.data));
+            } else {
+                self.town_meshes.ask(want, &e.data);
+            }
+        }
+        self.renderer.ent_meshes.get(other).copied()
+    }
+
     /// Upload generated meshes (building kit) in one go.
     pub fn add_generated_meshes(&mut self, list: &[(String, crate::treegen::Mesh)]) {
         self.renderer.add_entity_meshes(list);
@@ -2350,7 +2381,7 @@ impl Engine {
     /// Free building-kit meshes that no entity uses any more.
     pub fn gc_generated_meshes(&mut self) {
         let used: std::collections::HashSet<String> = self.scripts.ctx.borrow().entities.iter().filter(|e| e.mesh.starts_with("arch:")).map(|e| e.mesh.clone()).collect();
-        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| k.starts_with("arch:") && !used.contains(*k)).cloned().collect();
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| k.starts_with("arch:") && !used.contains(k.strip_suffix(crate::architect::props::FAR).unwrap_or(k))).cloned().collect();
         if gone.is_empty() {
             return;
         }
