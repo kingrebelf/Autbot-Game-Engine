@@ -3635,6 +3635,7 @@ impl Renderer {
         if n_snodes > 0 {
             q.write_buffer(&self.shadow_nodes_buf, 0, bytemuck::cast_slice(snodes_up));
         }
+        let mut part = crate::perf::Stopwatch::new(); // (the parts of "render encode" that grow with the entities)
         // the instance buffer grows (doubling) when the selection hands over more than it holds
         if let Some(cap) = crate::ent_draw::instance_capacity(self.ent_cap, f.entities.len(), self.ent_ceiling) {
             self.ent_buf = buf(&self.device, "ents", (cap * std::mem::size_of::<EntGpu>()) as u64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
@@ -3648,6 +3649,8 @@ impl Renderer {
         }
         // the solid entities come first, then the dissolving ones (drawn with the pipeline that can leave pixels out)
         let n_solid = f.entities[..n_ents].partition_point(|e| e.gpu.model[0][3] <= 0.0);
+        self.perf.cpu("re ent upload", part.ms());
+        part = crate::perf::Stopwatch::new();
         // Which entities each view can see: the sphere round each (from the selection) against the view's planes;
         // into a shadow cascade only the casters the selection chose for it. A town is thousands of meshes, each a
         // draw call in the main view and three cascades; most are behind the camera or outside a cascade.
@@ -3675,6 +3678,8 @@ impl Renderer {
                 Self::note_textured_views(&mut self.ent_pbr, &self.ent_arena, h, f, n_ents, &ents_seen[0]);
             }
         }
+        self.perf.cpu("re ent cull", part.ms());
+        part = crate::perf::Stopwatch::new();
         // See-through glass in view (Settings::glass_refraction): drawn in the glass pass over a copy of the opaque
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
         let mut glass_seen: Vec<bool> = vec![];
@@ -3706,6 +3711,7 @@ impl Renderer {
         }
         // what the main view sees of animated entities, for their level of detail next frame
         self.skin.observe(f.entities[..n_ents].iter().map(|e| (e.mesh.base_vertex, &e.gpu.model)), &f.cull_planes[0]);
+        self.perf.cpu("re ent glass", part.ms());
         let mut ent_stats = EntityStats { select: f.entity_stats, instance_capacity: self.ent_cap as u32, instance_ceiling: self.ent_ceiling as u32, arena_grows: self.ent_arena.grows, ..Default::default() };
         let (used, cap) = self.ent_arena.bytes();
         ent_stats.arena_bytes = [used, cap];
@@ -3886,6 +3892,7 @@ impl Renderer {
             due
         };
         let mut draws = 0u32;
+        part = crate::perf::Stopwatch::new();
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
         let ents = &f.entities[..n_ents];
@@ -3912,6 +3919,8 @@ impl Renderer {
             q.write_buffer(&self.ent_args_buf, 0, bytemuck::cast_slice(&runs.args));
         }
 
+        self.perf.cpu("re ent runs", part.ms());
+        part = crate::perf::Stopwatch::new();
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         // animated entities: their new poses into the entity vertex buffer, before anything draws it
         if self.gpu_skinning_ok() {
@@ -4116,6 +4125,8 @@ impl Renderer {
             self.perf.cpu("rt total", t_rt.ms());
             self.rt = Some(rt_own);
         }
+        self.perf.cpu("re compute, rt", part.ms());
+        part = crate::perf::Stopwatch::new();
         // shadow cascades
         for c in 0..4 {
             if !f.cull.views[c + 1].active {
@@ -4518,6 +4529,7 @@ impl Renderer {
         if let Some(ml) = self.meshlet.as_mut() {
             ml.copy_counts(&mut enc);
         }
+        self.perf.cpu("re passes", part.ms());
         let tf = crate::perf::Stopwatch::new();
         before.push(enc.finish());
         self.perf.cpu("render finish", tf.ms());
