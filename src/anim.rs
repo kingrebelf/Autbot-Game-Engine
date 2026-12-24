@@ -1067,15 +1067,15 @@ pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: 
 /// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
-    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String)> = e
-        .scripts
-        .ctx
-        .borrow()
-        .entities
-        .iter()
-        .filter(|x| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id)))
-        .map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone()))
-        .collect();
+    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String)> = {
+        use rayon::prelude::*;
+        let ctx = e.scripts.ctx.borrow();
+        let all: &[crate::scene::Entity] = &ctx.entities;
+        let animated = |x: &&crate::scene::Entity| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id));
+        // (looking through a city takes a millisecond on one core)
+        let found: Vec<&crate::scene::Entity> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().with_min_len(512).filter(animated).collect()) } else { all.iter().filter(animated).collect() };
+        found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone())).collect()
+    };
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
     let gone: Vec<u32> = e.anims.inst.iter().filter(|(id, i)| ids.get(*id) != Some(&i.mesh.as_str())).map(|(id, _)| *id).collect();
