@@ -43,6 +43,14 @@ pub mod nav { pub mod world {
     impl RoadKind { pub fn named(_: &str) -> Option<RoadKind> { None } }
 } }
 
+/// The prop library's models are the engine's business.
+pub mod propmesh {
+    pub const NEAR_TRIS: usize = 0;
+    pub fn load(_: &std::path::Path, _: usize, _: bool) -> Option<crate::treegen::Mesh> {
+        None
+    }
+}
+
 /// Pieces of broken things are the engine's business.
 pub mod breakables {
     pub fn mesh_from_data(_: &serde_json::Value) -> Option<crate::treegen::Mesh> {
