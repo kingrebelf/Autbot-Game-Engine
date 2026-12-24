@@ -419,10 +419,19 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cfg = Config::default();
     let mut source = vec![];
     if let Some(name) = p.get("settlement").and_then(|v| v.as_str()) {
-        let got = crate::architect::agent::with_plan(name, |plan| from_settlement(plan, name)).ok_or_else(|| format!("no settlement plan named '{name}' (plan_settlement first; get_plan lists them)"))?;
-        inputs.extend(got.0);
-        lots = got.1;
-        cfg = got.2;
+        // (a city is several plans: its districts and the roads between them)
+        for part in crate::architect::agent::plans_of(name) {
+            let Some(got) = crate::architect::agent::with_plan(&part, |plan| from_settlement(plan, &part)) else { continue };
+            // the districts' streets say how the city is, the arterials have no buildings to tell from
+            if inputs.is_empty() || !part.ends_with("/arterials") {
+                cfg = got.2;
+            }
+            inputs.extend(got.0);
+            lots.extend(got.1);
+        }
+        if inputs.is_empty() {
+            return Err(format!("no settlement plan or city named '{name}' (plan_settlement or plan_city first; get_plan lists them)"));
+        }
         source.push(format!("settlement {name}"));
     }
     if let Some(r) = p.get("roads") {
@@ -485,7 +494,7 @@ fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
             "id": j.id.0, "pos": geom::v3(j.pos), "kind": j.kind, "control": j.control, "control_override": j.control_override,
             "legs": j.legs.iter().map(|l| json!({"road": l.road.0, "name": net.road(l.road).map(|r| r.name.clone()), "rank": l.rank, "major": l.major, "control": l.control, "trim": geom::r2(l.trim), "crossing": l.crossing})).collect::<Vec<_>>(),
             "connectors": j.connectors.iter().map(|c| json!({"idx": c.id.idx, "from": c.from, "to": c.to, "movement": c.movement, "length": geom::r2(c.length), "speed_limit": geom::r2(c.speed_limit), "control": c.control, "priority": c.priority, "conflicts": c.conflicts.len(), "signal": net.signal_state(c.id, t), "grade_separated": c.grade_separated})).collect::<Vec<_>>(),
-            "banned": j.banned, "crossings": j.crossings.iter().map(|x| json!({"idx": x.id.idx, "kind": x.kind, "road": x.road.0, "walk": net.crossing_state(x.id, t)})).collect::<Vec<_>>(),
+            "banned": j.banned, "crossings": j.crossings.iter().map(|x| json!({"idx": x.id.idx, "kind": x.kind, "road": x.road.0, "points": x.points.iter().map(|p| geom::v3(*p)).collect::<Vec<_>>(), "walk": net.crossing_state(x.id, t)})).collect::<Vec<_>>(),
             "signal": j.signal.as_ref().map(|s| s.describe()),
         }));
     }

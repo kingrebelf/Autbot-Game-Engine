@@ -1,8 +1,8 @@
 # Cloth and hair
 
 Characters' clothes and long hair move: a skirt swings round the legs as its wearer walks, coat tails lag behind a
-turn, hems and cuffs settle, long hair hangs, sways and blows in the wind. Hair is made of **hair cards** (strips
-of alpha-tested quads with generated strand textures), not shells. This works for every
+turn, hems and cuffs settle, long hair hangs, sways and blows in the wind. Hair is made of **hair cards** (sheets
+of cut-out strands). This works for every
 [Character Studio](CHARACTER_STUDIO.md) person and for any glTF character that names its cloth parts.
 
 ![A coat and a skirt swinging mid-walk, long hair in the wind](images/cloth_walk.jpg)
@@ -21,50 +21,30 @@ set_settings {cloth: false}              # every character back to plain skinnin
 ## Hair cards
 
 Hair styles (`hair.style` in a profile): `bald`, `buzz`, `short`, `fade`, `bob`, `long`, `curly`, `afro`, `ponytail`,
-`bun`. Bald and buzz are shells on the scalp (bald keeps a horseshoe past 40); every other style is cards over a
-thin, dark scalp shell that hides the skin between them.
+`bun`. Buzz is layers of short hairs on the scalp; every other style is a set of strand sheets.
 
 ![Hair styles: short, fade, bob, long, curly, afro, ponytail and bun](images/hair_styles.jpg)
 
-How a style is grown (`src/charstudio/human/hair.rs`):
+How a style is put on (`src/charstudio/human/wear.rs`; the sheets are MakeHuman's CC0 hair, packed by
+`tools/human/pack_human.py`):
 
-- **Roots** are spread over the scalp shell by area (300 to 950 cards at standard detail, 0.4 times that at crowd
-  detail, 1.6 times at hero; a bob 760). Long styles put half as many roots again over the sides and the back,
-  where the hair hangs beside the face. A **fade** grows cards only on the top; its sides are a shell shaded from the hair
-  colour down to the skin.
-- **Guides**: one root in six grows a guide strand (one in four for long styles). It leaves the scalp at the style's `lift`, is combed away
-  from the parting (picked by seed: left, middle, right or none) or towards a gather point (ponytail, bun), is
-  pulled down by gravity (`droop`) and kept `volume` clear of the head by the body's distance field. Long hair is
-  kept out of the face. Curly and afro strands are curled round their own axis (radius and turns per metre).
-- **Clumping and frizz**: every card follows the guide nearest its root, closer towards the tip; each clump
-  gathers more or less tightly, and a quarter of the cards hang loose between the clumps; noise grows towards the
-  tip, and the tips end at different lengths.
-- **Occlusion**: each card vertex carries how much of the light the hair around it lets in (the `_OCCLUSION`
-  attribute, 0.15 to 1): its depth in the hair (its distance from the skin against the outermost card within a
-  couple of centimetres) and its nearness to the root. The engine's glTF loader reads `_OCCLUSION` on any model as
-  the vertices' ambient occlusion. The hair shading uses it for the sky's light and reflection, the highlights
-  and half the sun, eased by the hair's brightness: light hair scatters light on into the strands beneath, dark
-  hair does not, so black hair stays black and grey hair stays light.
-- **Cards**: a ribbon along the strand, lying flat to the head, both faces modelled (the renderer culls back faces),
-  1.3 cm (bob) to 2.4 cm wide at the root, tapering. The texture's **v axis runs root to tip**, which is the strand
-  direction the renderer's hair shading reads (Kajiya-Kay with Marschner's shifted highlights,
-  [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials)). The material `hair_cards` is `alphaMode: MASK`,
-  which the renderer dithers round its cut-off so TAA softens it.
-- **Ponytail and bun**: the scalp cards end at the tie; a tail of cards hangs from it (simulated), or arcs of cards
-  wrap a ball (the bun).
-- **Texture**: 256 x 512, four card variants side by side (the last one sparse, for flyaways). Each strand has its
-  own width, waviness, length (tips taper and end at different places) and **melanin**: the profile's colour is
-  fitted to eumelanin and pheomelanin concentrations (d'Eon et al.'s absorption coefficients), each strand varies
-  them, a tint makes up what two pigments cannot reach so the strands' mean is the asked colour, tips are a little
-  lighter and roots darker. **Grey strands** come in from about 38 with age, as many as keep the mean at the
-  profile's colour (a naturally greying person's colour already includes them).
-- **Facial hair**: beards, moustaches and goatees are short cards (`beard_cards`, their own strand texture) over a
-  darker shell; they are in the face mesh and follow the jaw and the visemes through the blend shapes (each card
-  follows the skin vertex under its root). **Stubble** is a layer 0.4 mm off the skin cut out by a tiling stubble
-  texture (`beard_stubble`), over the darkening the skin colour already has. Brows and lashes are unchanged.
+- **Fit.** The sheets are bound to the head's surface, so they follow every skull. Vertices that would sink into the
+  skull are lifted off it. Hair below the chin lies on what is worn (a collar, a coat's shoulders), not in it.
+- **Hats.** Under a hat the hair is pressed below it, and ends at the brim.
+- **Colour.** The strand picture is tinted by the material, so one picture serves every colour. Light colours keep their
+  hue.
+- **Occlusion.** Each vertex carries how much light the hair around it lets in (the `_OCCLUSION` attribute): less near
+  the skull. The engine's glTF loader reads `_OCCLUSION` on any model as the vertices' ambient occlusion. The hair
+  shading eases it by the hair's brightness: light hair scatters light into the strands beneath, dark hair does not, so
+  black hair stays black.
+- **Shading.** The materials (`hair_cards`, `beard`, `eyebrow`, `eyelash`) are `alphaMode: MASK`, which the renderer
+  dithers round its cut-off so TAA softens it, and get its hair shading (Kajiya-Kay with Marschner's shifted
+  highlights, [RENDERING.md](RENDERING.md#skin-hair-and-layered-materials)).
+- **Facial hair** (beard, moustache, goatee, stubble) is layers of cut-out hairs grown on the skin, each layer further out
+  and lower. They are in the face mesh and follow the jaw and the visemes.
 
-Short styles are skinned to the head. Long styles (bob, long, curly, the ponytail's tail) carry pin weights for the
-simulation: 1 at the root, falling to 0 between 2.5 and 11 cm along the strand.
+Short styles are skinned to the head. Long hair and the bob carry pin weights for the simulation: 1 above the chin,
+falling to 0 over 16 cm; a ponytail is free below its tie.
 
 ## Cloth simulation
 
@@ -179,9 +159,8 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 - Cloth dropped over a capsule never ends up inside it.
 - Switching to fewer substeps moves no particle more than 1 cm in a frame; the fade scales the offsets.
 - Teleports reset (every particle on its target, at rest); walking does not.
-- Hair cards are identical for a seed and differ for another; the texture is cut out (clear and solid texels), uvs run
-  root (pinned) to tip (free), cards have both faces, the scalp shell stays; an old person's texture has grey strands.
-- The strands' mean colour is the asked colour; darker hair holds more eumelanin.
+- Long hair is pinned at the scalp and free at the tips.
+- Hair pictures are cut out (clear and solid texels) and take the asked colour.
 - Long hair and a skirt on a generated person in a strong wind while it turns: finite, moving, and no free particle
   inside a capsule.
 - The .glb carries the pins: the engine reads the hair and skirt parts and their pins from the file, and a part named
@@ -195,10 +174,8 @@ Proxies: hair 600 to 800 particles for long hair, a coat about 800, a skirt abou
 - No self-collision and no collision between layers (a coat over a skirt is kept apart only by both staying near
   the body). Cloth does not collide with the world (walls, other characters) apart from the floor and a seat.
 - The proxy is coarse (5 cm): folds smaller than that come only from the skinned shell.
-- Hair under a hat stays a shell. Brows and lashes are not cards.
 - Cards are drawn opaque with a dithered cut-out; without TAA they look grainy.
 - Dark hair keeps its colour in daylight now (occlusion per card vertex), but the occlusion is a per-vertex estimate,
-  not traced: hair under a hat brim or against a collar is not darkened by them. Short spiky styles (afro, fade's top) look
-  like spikes more than like coils.
+  not traced: hair under a hat brim or against a collar is not darkened by them.
 - A coat over a skirt: both are simulated but not against each other, so the skirt can show through the coat's
   open front and seams when they swing.
