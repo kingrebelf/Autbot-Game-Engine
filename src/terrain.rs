@@ -269,6 +269,22 @@ impl Terrain {
         }
     }
 
+    /// The ground of body `id` changed within `reach` metres of `at` (on the datum sphere): forget the height bounds of
+    /// the nodes there. All the others stay (working out thousands of them again is a stop of its own), and so do the
+    /// cirque lakes, which terrain edits do not move.
+    pub fn edited(&mut self, id: u32, at: DVec3, reach: f64) {
+        let (dir, radius) = (at.normalize(), at.length());
+        self.bounds.retain(|k, n| k.0 != id || n.patch.dir0.distance(dir) * radius > n.patch.angle * radius * 1.01 + reach + 10.0);
+        if let Some(a) = &mut self.ahead {
+            a.epoch += 1;
+            a.arrived.clear();
+            a.at = None;
+            if let Some(w) = &mut a.walker {
+                w.edited(id, at, reach);
+            }
+        }
+    }
+
     /// Work out the nodes the camera is about to need, in every direction, on other threads: the frame that first
     /// meets a node otherwise waits for its bounds, and a turn of the head or a fast flight meets many at once.
     /// Call once a frame before `select`. It changes nothing but when a node's bounds are worked out: what it has

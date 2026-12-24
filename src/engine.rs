@@ -126,6 +126,8 @@ pub struct Engine {
     /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
+    /// terrain edits made one by one in this frame: (`time`, how many)
+    edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
     pub faults: crate::robust::Faults,
     /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
@@ -406,6 +408,7 @@ impl Engine {
             gpu_edits_key: vec![(u32::MAX, 0)],
             tree_normals: Default::default(),
             snap_pos: Default::default(),
+            edits_in_frame: (0.0, 0),
             faults: Default::default(),
             tile_aux: vec![],
             tile_aux_key: (u64::MAX, 0, 0),
@@ -2558,21 +2561,39 @@ impl Engine {
         if b >= self.body_stamps.len() {
             return self.compile_stamps(); // (a body added since the last compile)
         }
-        // (the entities out of the edit's reach stand where they stood: a crater does not move the town around it)
-        let ground = Self::ground_id(&self.cosmos, &self.body_stamps, b);
-        let reach = crate::stamp_grid::reach(&s) + 1.0;
-        let radius = self.sites[b].radius;
-        let mut kept = std::mem::take(&mut *self.snap_pos.write().unwrap_or_else(|e| e.into_inner()));
-        kept.retain(|_, (_, body, g, p)| *body != b || (*g == ground && WPos::from_d(p.normalize() * radius).delta(s.center).length() as f64 > reach));
-        self.body_stamps[b] = Arc::new(self.body_stamps[b].pushed(s));
-        self.ground_changed();
-        let ground = Self::ground_id(&self.cosmos, &self.body_stamps, b);
-        for (_, body, g, _) in kept.values_mut() {
-            if *body == b {
-                *g = ground;
-            }
+        let stamps = self.body_stamps[b].pushed(s);
+        self.ground_edited(b, &s, stamps);
+    }
+
+    /// The edits of body `b` are now `stamps`: they were the same but for `s`, just added or taken away.
+    fn ground_edited(&mut self, b: usize, s: &Stamp, stamps: Stamps) {
+        // A batch changes the ground hundreds of times in one frame: after a few it is cheaper to start afresh.
+        self.edits_in_frame = if self.edits_in_frame.0 == self.time { (self.time, self.edits_in_frame.1 + 1) } else { (self.time, 1) };
+        if self.edits_in_frame.1 > 16 {
+            self.body_stamps[b] = Arc::new(stamps);
+            return self.ground_changed();
         }
-        *self.snap_pos.write().unwrap_or_else(|e| e.into_inner()) = kept;
+        // One edit: only what lies in its reach is worked out again. The town and the woods around a crater stand
+        // where they stood.
+        let old = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        let (reach, radius) = (crate::stamp_grid::reach(s), self.sites[b].radius);
+        // (the old list is held to the end, so the two cannot have the same address)
+        let _before = std::mem::replace(&mut self.body_stamps[b], Arc::new(stamps));
+        let new = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        self.snap_pos.write().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, body, ground, p)| {
+            if *body != b {
+                return true;
+            }
+            let keep = *ground == old && WPos::from_d(p.normalize() * radius).delta(s.center).length() as f64 > reach + 1.0;
+            *ground = new;
+            keep
+        });
+        self.tree_normals.clear();
+        let at = s.center.to_d();
+        self.terrain.edited(b as u32, at, reach);
+        if b == self.frame_body {
+            self.forest.edited(at, reach);
+        }
     }
 
     /// Tells one state of a body's ground from another: the same while its data and edits are the same allocations.
@@ -2587,8 +2608,8 @@ impl Engine {
         // (the compiled list ends with this edit unless the bodies changed since: then compile them all)
         match self.body_stamps.get(b).and_then(|l| l.last()) {
             Some(l) if l.center.i == s.center.i && l.radius == s.radius && l.height == s.height => {
-                self.body_stamps[b] = Arc::new(self.body_stamps[b].popped());
-                self.ground_changed();
+                let stamps = self.body_stamps[b].popped();
+                self.ground_edited(b, &s, stamps);
             }
             _ => self.compile_stamps(),
         }
