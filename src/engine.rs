@@ -38,6 +38,8 @@ const GRASS_SPACING: f64 = 0.42;
 const GRASS_MAX: f32 = 126.0;
 /// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
 const RAIN_AFTER_S: f32 = 240.0;
+/// The light of a clear night with no moon, as a share of a full moon's. (Really about 1/100; the eye adapts to it.)
+const STARLIGHT: f32 = 0.06;
 
 pub struct Console {
     pub open: bool,
@@ -1373,8 +1375,9 @@ impl Engine {
     // ------------------------------------------------------------------ render
 
     /// Sun (or moonlight) for the camera: direction, colour, intensity, ambient, night factor.
-    /// `sin_el` is the sine of the sun's elevation above the local horizontal.
-    fn sun_light(sun: Vec3, sin_el: f32, alt: f64, radius: f64, air: f32) -> (Vec3, Vec3, f32, f32, f32) {
+    /// `sin_el` is the sine of the sun's elevation above the local horizontal, `moon` where the night's light comes
+    /// from and how strong it is (`moonlight`).
+    fn sun_light(sun: Vec3, sin_el: f32, alt: f64, radius: f64, air: f32, moon: (Vec3, f32)) -> (Vec3, Vec3, f32, f32, f32) {
         // from high up the horizon dips, so the sun stays visible for longer
         let dip = (radius / (radius + alt.max(0.0))).clamp(-1.0, 1.0).acos() as f32;
         let el = (sin_el.clamp(-1.0, 1.0).asin() + dip).min(std::f32::consts::FRAC_PI_2);
@@ -1387,10 +1390,25 @@ impl Engine {
         if elev > -0.034 {
             (sun, trans, 3.0 * day, 0.75, night)
         } else {
-            // moonlight
-            let moon = Vec3::new(-sun.x, (-sun.y).max(0.25), -sun.z).normalize();
-            (moon, Vec3::new(0.55, 0.65, 1.0), 0.36, 1.0, night)
+            (moon.0, Vec3::new(0.55, 0.65, 1.0), 0.36 * moon.1, 1.0, night)
         }
+    }
+
+    /// The light of the night at a place with this sky: the direction (body frame) and strength (1 = a full moon as big
+    /// as ours, high up) of the brightest moon or planet above the horizon, by its phase, its size in the sky and the
+    /// eclipse it may be in. With none up, the faint light of the stars from overhead.
+    fn moonlight(sky: &universe::Sky, up: DVec3) -> (DVec3, f32) {
+        let mut best = (up, 0.0f32);
+        for b in sky.bodies.iter().filter(|b| b.kind != BodyKind::Star) {
+            let size = b.angular_diameter / 0.5;
+            let size = if size < 1.0 { size * size } else { (1.0 + 0.3 * size.ln()).min(1.5) };
+            let up_there = noise::smoothstep(-0.01, 0.12, b.dir.dot(up) as f32);
+            let s = (b.phase.clamp(0.0, 1.0).powf(1.3) * (1.0 - 0.97 * b.in_shadow.clamp(0.0, 1.0)) * size) as f32 * up_there;
+            if s > best.1 {
+                best = (b.dir, s);
+            }
+        }
+        if best.1 > STARLIGHT { best } else { (up, STARLIGHT) }
     }
 
     /// Where the camera is and where it looks (body frame), and a field of view in degrees
@@ -1501,7 +1519,8 @@ impl Engine {
             }
             _ => (Vec3::new(0.3, 0.9, 0.3).normalize(), 0.9),
         };
-        let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space));
+        let moon = if sin_el < 0.05 { Self::moonlight(&self.cosmos.sky(t, fb, eye), cam_dir) } else { (cam_dir, STARLIGHT) };
+        let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space), ((a * moon.0).as_vec3(), moon.1));
         let sun_body = (a.transpose() * sun_r.as_dvec3()).as_vec3();
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
@@ -2160,7 +2179,7 @@ impl Engine {
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
-                [self.rain_after * atmosphere, t, ang, 0.0]
+                [self.rain_after * atmosphere, t, ang, moon.1.min(1.0)]
             },
             stacks: stack_fx,
             weather: match wx_place {
@@ -2183,7 +2202,7 @@ impl Engine {
             // (the renderer chooses rays or maps, see local_shadows.rs)
             lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
-            post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
+            post: [s.exposure * (1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
             // rain: that is when shafts of light show between the trees
             light: [s.ao, s.bounce, air * volc_mist * s.mist * (1.0 - night) * (0.35 + 0.65 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
@@ -4873,6 +4892,29 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
 #[cfg(test)]
 mod rock_tests {
     use super::*;
+
+    #[test]
+    fn moonlight_follows_the_moon() {
+        use crate::universe::{Sky, SkyBody};
+        let body = |kind, dir: DVec3, phase, in_shadow, angular_diameter| SkyBody { name: "b".into(), kind, dir: dir.normalize(), distance: 1.0e6, angular_diameter, phase, in_shadow };
+        let light = |b: SkyBody| Engine::moonlight(&Sky { sun_dir: -DVec3::Y, sun_distance: 1.0e11, eclipse: 0.0, eclipsed_by: None, bodies: vec![b] }, DVec3::Y);
+        let high = DVec3::new(0.5, 1.0, 0.0);
+        let full = light(body(BodyKind::Moon, high, 1.0, 0.0, 0.5));
+        assert!((full.1 - 1.0).abs() < 1e-3 && full.0.dot(high.normalize()) > 0.999, "{full:?}");
+        let half = light(body(BodyKind::Moon, high, 0.5, 0.0, 0.5)).1;
+        assert!(half < 0.6 && half > STARLIGHT);
+        // nothing but starlight, from overhead: a new moon, one below the horizon, an eclipsed one, a planet that is a
+        // point of light, a star
+        for b in [
+            body(BodyKind::Moon, high, 0.01, 0.0, 0.5),
+            body(BodyKind::Moon, DVec3::new(1.0, -0.3, 0.0), 1.0, 0.0, 0.5),
+            body(BodyKind::Moon, high, 1.0, 1.0, 0.5),
+            body(BodyKind::Planet, high, 1.0, 0.0, 0.001),
+            body(BodyKind::Star, high, 1.0, 0.0, 0.5),
+        ] {
+            assert_eq!(light(b), (DVec3::Y, STARLIGHT));
+        }
+    }
 
     /// Prints where each kind of mountain is on the default planet, in site coordinates, with cameras:
     /// No cirque lake near home is perched: at every detail the water stands at most a little over the ground at its

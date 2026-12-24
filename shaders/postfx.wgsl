@@ -604,7 +604,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // Local exposure: the eye settles on each part of a scene. Where the surroundings (the wide blur of the bloom) are
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), (LOCAL_EXPOSURE + 0.15 * G.style.y) * (1.0 - G.space.w)), 0.90, 2.2);
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), (LOCAL_EXPOSURE + 0.24 * G.style.y) * (1.0 - G.space.w)), 0.90, 2.2 + 1.2 * G.style.y);
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }

@@ -35,6 +35,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Traffic: a car that left a parking space could shoot off at hundreds of metres a second (its time parked counted as one
   step). Drivers leave the car behind room before changing lane, watch for cars turning into that lane, and fall in
   behind when they run out of road while passing.
+
+### Nights lit by the real moon
+- Moonlight comes from where the moon stands in the sky and follows its phase and eclipses. It used to be a full moon
+  opposite the sun every night. Nights with no moon have a darker sky and more stars; other worlds in the sky give light too.
+- Moonlit woods and hills are no longer nearly black: the exposure opens up in the dark parts of a night picture.
+
 ### Autbot Studio
 - **Create** tab: towns, cities, buildings with rooms, roads, residents, traffic, people, vehicles, effects, lights and
   landscapes as short forms. Click in the view to place them; "Another version" tries the next variation in place.
