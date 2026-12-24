@@ -18,6 +18,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the file size. Skin, hair and cloth pictures are shared between people.
 - Files in `characters/cache/` are made again on first use.
 
+### Time period, technology and names
+- Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
+  spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or
+  behind it. Every planning tool takes `year` and `technology` for one call, and buildings that do not exist yet are left
+  out. The new tool `technology` says what a period can build. Settings and rules: `rules/architect/technology.json`.
+- Made-up names for the whole engine (`make_names`): airlines, shipping lines, factories, shops of 50 trades, pubs,
+  hotels, ships, towns and products that fit the region and the year, each with a code and three colours. An agent with
+  a story in mind fills the lore book (`lore`), whose names win everywhere and are saved with the scene.
+- Real lettering on signs: any text as a mesh, painted or raised, in eleven typefaces chosen by century.
+- Terrain edits of kind 5 and 6: rectangular pads, level across and even along, for runways, quays and yards.
+
 ### Towns, cities and interiors that follow how real ones are built
 - Streets are laid out anew: surveyed grids with blocks turned to the slope, market towns grown along their old
   roads, radial towns with rings, villages along one street, suburbs of collectors and closes with turning circles.

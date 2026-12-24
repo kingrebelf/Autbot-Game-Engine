@@ -74,7 +74,8 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
-    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4).
+    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4),
+    /// or the far end of the axis of a rectangular pad (kinds 5 and 6, `procgen::Stamp`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub road_end: Option<[f32; 3]>,
     pub x: f32,
@@ -3264,6 +3265,7 @@ impl Engine {
             "vehicles": crate::vehicle::world::save(self),
             "gameplay": crate::gameplay_api::save(self),
             "roads": crate::roadnet::tools::save(self),
+            "lore": crate::architect::names::lore(),
             "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
@@ -3478,6 +3480,9 @@ impl Engine {
             if let Err(e) = crate::gameplay_api::load(self, d) {
                 warnings.push(e);
             }
+        }
+        if let Some(d) = v.get("lore") {
+            crate::architect::names::set_lore(d);
         }
         if let Some(d) = v.get("roads") {
             if let Err(e) = crate::roadnet::tools::load(self, d) {

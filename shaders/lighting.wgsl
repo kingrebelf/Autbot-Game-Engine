@@ -1267,7 +1267,12 @@ fn cirrus(dir: vec3f) -> vec4f {
 }
 
 fn cloud_march(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
-    var near = cloud_march_near(dir, t_max, jitter);
+    return cloud_layers(cloud_march_near(dir, t_max, jitter), dir, t_max);
+}
+
+// The high ice clouds and, from above, the far deck behind the marched clouds `marched` (cloud_march_near).
+fn cloud_layers(marched: vec4f, dir: vec3f, t_max: f32) -> vec4f {
+    var near = marched;
     if (t_max > 1.0e8 && near.a > 0.01) {
         let hi = cirrus(dir);
         near = vec4f(near.rgb + near.a * hi.rgb, near.a * hi.a);

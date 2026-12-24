@@ -33,6 +33,8 @@ flate2 = "1"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 block_compression = { version = "0.11.0", default-features = false, features = ["bc15", "bc7"] }
 fontdue = "0.9.5"
+# outlines of the sign lettering (src/architect/lettering.rs)
+ttf-parser = "0.25.1"
 # Autbot Studio (src/studio): the editor UI drawn over the engine view
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38.1", default-features = false }

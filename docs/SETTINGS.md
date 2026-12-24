@@ -66,6 +66,8 @@ These describe the world. They are saved in scenes.
 | `seed` | 1337 | 0 to 4,294,967,295 | World seed. Changing it generates a different world. |
 | `planet_radius` | 320000 m | 2,000 to 100,000,000 | Radius of the home planet of the default star system. Changing it rebuilds the universe. |
 | `world_size` | 80000 m | 1,000 to 250,000 | Size of the flat world of old scenes. Only used to re-base their heights when they are loaded onto the planet. |
+| `world_year` | 2025 | -10,000 to 3,000 | Calendar year of the world (negative = BCE). Planning tools build for it when a call names no period of its own. |
+| `technology` | -1 | -1 to 10 | Technology level: 0 stone age, 5 railways, 6 airfields, 7.3 container ports, 10 spaceflight. -1 follows `world_year`. |
 | `water_level` | 40 m | -1,000 to 5,000 | Sea level of the home planet, in metres above its datum radius. |
 | `canopy_height` | 1 | 0 to 5 | Height multiplier of the far canopy layer. |
 | `time_of_day` | 9.5 h | 0 to 24 | Hour of the day at the home planet's spawn site. Values outside wrap around. Setting it moves the simulation clock within the current day; while the clock runs, the value follows it. |

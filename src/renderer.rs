@@ -548,6 +548,8 @@ pub struct Renderer {
     sky_age: u32,
     bg_skybake: wgpu::BindGroup,
     skyatmo: crate::skyatmo::SkyAtmo,
+    /// the marched clouds at half size, read by the sky dome (sky_clouds.rs)
+    sky_clouds: crate::sky_clouds::SkyClouds,
     bg_sky_out: wgpu::BindGroup,
     bg_pass: wgpu::BindGroup,
     shadow_sampler: wgpu::Sampler,
@@ -1344,7 +1346,8 @@ impl Renderer {
         let m_postfx = module(&device, "postfx", &crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl")), true);
         // cloud shadows (cloudshadow.rs): baked in the compute pass, sampled through binding 19
         // the air's tables, the cloud noise and the maps of the finished sky (skyatmo.rs)
-        let skyatmo = crate::skyatmo::SkyAtmo::new(&device, &queue, &module(&device, "sky", include_str!("../shaders/sky.wgsl"), true), &bgl_globals_lite);
+        let m_sky_lite = module(&device, "sky", include_str!("../shaders/sky.wgsl"), true);
+        let skyatmo = crate::skyatmo::SkyAtmo::new(&device, &queue, &m_sky_lite, &bgl_globals_lite);
         let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals_lite);
         let cloud_white = crate::cloudshadow::white(&device, &queue);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals_lite, out_format, width, height);
@@ -1814,6 +1817,7 @@ impl Renderer {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(l), module: m, entry_point: Some(entry), compilation_options: Default::default(), cache: pcache.as_ref() })
         };
         let hiz = crate::hiz::HiZ::new(&device, postfx.depth(), width, height, 1);
+        let sky_clouds = crate::sky_clouds::SkyClouds::new(&device, &m_sky_lite, &bgl_globals_lite, &hiz.bgl_cull, width, height);
         let l_cull = layout(&[Some(&bgl_globals_lite), Some(&bgl_cull), Some(&hiz.bgl_cull)]);
         let p_cull = compute(&l_cull, &m_cull, "cull");
         let p_finalize = compute(&l_cull, &m_cull, "finalize");
@@ -1996,7 +2000,8 @@ impl Renderer {
         // (in the order of grass.wgsl's lists)
         let l_grass = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_grass)]);
         let p_grass = GRASS_DRAWS.map(|(e, _)| render("grass", &l_grass, &m_grass, e, Some("fs"), &[], &hdr_target, prim(None), depth_main(true, ge), msaa_state(false), &[]));
-        let p_sky = render("sky", &l_simple, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let l_sky = layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&sky_clouds.bgl_read)]);
+        let p_sky = render("sky", &l_sky, &m_sky, "vs", Some("fs"), &[], &hdr_target, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let pbr = pbr_on.then(|| crate::pbr::PbrGpu::new(&device));
         let l_ent = match pbr.as_ref() {
             Some(p) => layout(&[Some(&bgl_globals), Some(&bgl_pass), Some(&bgl_storage_r), Some(&p.bgl)]),
@@ -2075,6 +2080,7 @@ impl Renderer {
             sky_age: 0,
             bg_skybake,
             skyatmo,
+            sky_clouds,
             bg_sky_out,
             bg_pass,
             shadow_sampler,
@@ -2590,6 +2596,7 @@ impl Renderer {
         }
         self.rebuild_scene_groups();
         self.hiz.resize(&self.device, self.postfx.depth(), rw, rh);
+        self.sky_clouds.resize(&self.device, rw, rh);
     }
 
     /// Size of the scene render targets: the output size times `render_scale`.
@@ -3902,6 +3909,8 @@ impl Renderer {
                 self.perf.gpu_mark_cp(&mut cpass, "cloud shadow");
                 self.cloud.bake(&mut cpass, &self.bg_skybake);
             }
+            self.perf.gpu_mark_cp(&mut cpass, "sky clouds");
+            self.sky_clouds.march(&mut cpass, &self.bg_shadow, &self.hiz.bg_cull);
 
             self.perf.gpu_mark_cp(&mut cpass, "cull");
             // clusters first: tiles that survive get one thread per instance
@@ -4325,6 +4334,7 @@ impl Renderer {
             }
             self.perf.gpu_mark_rp(&mut pass, "sky");
             pass.set_pipeline(&self.p_sky);
+            pass.set_bind_group(2, &self.sky_clouds.bg_read, &[]);
             pass.draw(0..3, 0..1);
             self.perf.gpu_mark_rp(&mut pass, "water");
             if n_wnodes > 0 {
