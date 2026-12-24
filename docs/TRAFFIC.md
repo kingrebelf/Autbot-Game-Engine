@@ -241,7 +241,7 @@ These need no mod or GPU. Numbers from one run (they vary a little between runs 
 ## Limits and what comes next
 
 - Roundabouts are driven as give-way entries with circulating priority. There is no special lane discipline on
-  multi-lane roundabouts.
+  multi-lane roundabouts. Whoever has found no gap for 100 s goes next: the others hold back.
 - Merges that the road network's conflict list does not cover are handled only by the leader search (the merging
   car follows the car in the target connector), not by booking.
 - Heavy congestion makes long waits from spillback: a car keeping the box clear behind a slowly moving queue can wait

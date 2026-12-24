@@ -69,7 +69,7 @@ fn tail_out(c: &Car) -> bool {
 
 /// How long a car waits at a line before others in slow traffic let it in, s.
 const PATIENCE: f32 = 25.0;
-/// ... and before the others at a roundabout hold back for it, s
+/// ... and before the others at a roundabout hold back for it, 25 s in each minute, s
 const STARVED: f32 = 100.0;
 /// Why a car waits when the lane it wants to enter is full.
 pub const FULL: &str = "keeping the junction clear";
@@ -119,7 +119,7 @@ impl Book {
                                 let w = b.patient.entry(k).or_default();
                                 *w = w.max(c.wait);
                             }
-                            if c.wait > STARVED && dist < 6.0 && con.control == Control::Roundabout && c.why == "waiting for the junction to clear" {
+                            if c.wait > STARVED && sim.t % 60.0 < 25.0 && dist < 6.0 && con.control == Control::Roundabout && c.why == "waiting for the junction to clear" {
                                 let w = b.starved.entry(k).or_default();
                                 *w = w.max(c.wait);
                             }
@@ -242,7 +242,17 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         },
     }
     // only the first car before the line asks for (or keeps) a turn through the junction
-    let behind_someone = sim.occ.get(&c.seg).is_some_and(|v| v.iter().any(|o| o.idx != i && !o.reverse && o.s > c.s && (o.lat - c.lat).abs() < (c.width + sim.cars[o.idx].width) * 0.5));
+    // (also when it has edged aside to see past the one in front: a turn given to the second car in a queue blocks
+    // the junction for the first one, and so for good)
+    let behind_someone = sim.occ.get(&c.seg).is_some_and(|v| {
+        v.iter().any(|o| {
+            let ahead = &sim.cars[o.idx];
+            o.idx != i
+                && !o.reverse
+                && o.s > c.s
+                && ((o.lat - c.lat).abs() < (c.width + ahead.width) * 0.5 || (!c.emergency && ahead.yield_to.is_none() && ahead.conn.is_some() && !matches!(ahead.state, CarState::Crashed { .. })))
+        })
+    });
     if behind_someone && !crawl {
         return Approach { at_line, why: "queueing", ..Default::default() };
     }
@@ -272,6 +282,7 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
     }
     // a roundabout is never quite empty when the other entries are busy: who has waited longest goes next
+    // (not all the time: if it cannot go after all, the others must)
     if con.control == Control::Roundabout && !c.emergency && !tail && dist > 0.5 && con.conflicts.iter().any(|cf| book.starved.get(&cf.other).is_some_and(|w| *w > c.wait)) {
         return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
     }
