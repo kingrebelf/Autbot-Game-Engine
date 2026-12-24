@@ -110,6 +110,9 @@ pub fn maintain(sim: &mut TrafficSim, net: &RoadNetwork) {
         c.p.idm.a = 1.1;
         c.bus = Some(k);
         c.state = CarState::AtStop { until: sim.t + DWELL_S };
+        if let Some((p, h)) = net.lane_point(at.lane, at.s) {
+            (c.pos, c.heading, c.y) = (Some(geom::xz(p)), h, p.y);
+        }
         sim.cars.push(c);
         sim.stats.spawned += 1;
         return;
