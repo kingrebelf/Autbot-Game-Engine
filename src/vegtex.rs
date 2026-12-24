@@ -1629,7 +1629,7 @@ fn larch_spray(n: usize, seed: u64) -> Layer {
                 if tip.x < 0.006 || tip.x > 0.994 || tip.y < 0.004 || tip.y > 0.996 {
                     continue;
                 }
-                let c = Vec3::new(0.040, 0.092, 0.024).lerp(Vec3::new(0.078, 0.140, 0.034), r0 * 0.6 + 0.4 * rng.next()) * if coat == 0 { 0.6 } else { 1.0 };
+                let c = Vec3::new(0.036, 0.074, 0.027).lerp(Vec3::new(0.060, 0.104, 0.036), r0 * 0.6 + 0.4 * rng.next()) * if coat == 0 { 0.6 } else { 1.0 };
                 cv.seg(*s * nf, tip * nf, nf * 0.0026, nf * 0.0012, c * 0.9, c * 1.2, 0.6, 0.0);
             }
         }
