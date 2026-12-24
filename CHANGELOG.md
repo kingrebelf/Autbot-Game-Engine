@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The engine's own cars take crash damage
+- The built-in sedan, hatchback and van are real soft bodies now, not stiff boxes: noses and tails crumple, bonnets
+  buckle, bumpers tear off, glass crazes and lamps go out. The cabin holds. It needs no mod.
+- They also look like cars: a modelled body with bonnet, grille, lamps, doors, mirrors, wheel arches and spoked wheels,
+  and they drive on wishbone suspension and air-filled tyres (0 to 100 km/h in about 12 s for the sedan).
+- Traffic cars go soft only in a crash or just before one, at most 8 at once (`crash_budget`), and keep their dents.
+- `set_vehicle_physics {profile: "durable"}` or `"arcade"` switches the damage off, as for mods.
+- A car that has lost a bumper or a wheel no longer thinks its middle lies somewhere between itself and the lost piece;
+  this also affected mods.
+
 ### Traffic in old towns keeps moving
 - Small towns with slow narrow streets no longer jam by themselves. In a survey of 48 towns at full density 29 jammed
   within 15 minutes, many of them completely; now 20 of 6,544 cars wait too long somewhere and the rest flows.

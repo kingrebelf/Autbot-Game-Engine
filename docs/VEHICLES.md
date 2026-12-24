@@ -270,11 +270,11 @@ Every vehicle runs at one of four levels, chosen per vehicle every frame:
 | `abstract` | traffic far away | position along its route and its speed only; not drawn | under 0.001 ms |
 
 \* a full Skyline R34 (684 nodes, 4,111 beams) with an optimised build on a 2.1 GHz cloud processor core
-(`step_cost_real_mod`); it was 2.8 ms before beams were worked out four at a time. A procedural car costs 0.24 ms at full, 0.03 ms rigid.
+(`step_cost_real_mod`); it was 2.8 ms before beams were worked out four at a time. A built-in car costs about 0.8 ms at full, 0.07 ms rigid, 0.005 ms light.
 
 The rigid level drives on the car's own suspension: shortly after a car is spawned a **virtual rig** (`rig.rs`)
 clamps its body in the background and pushes the wheels, about 1 s of CPU once per model and configuration, to
-measure spring and anti-roll rates, damping, travel and steering lock. Until it is done, and for procedural cars, a
+measure spring and anti-roll rates, damping, travel and steering lock. Until it is done, a
 family car's values stand in. `vehicle_info.suspension_rig` has the numbers. Light cars roll and steer their wheels.
 
 **Transitions keep the car's state, both ways.**
@@ -302,11 +302,12 @@ throttle gives) and its height within a centimetre.
    (light if not). `full_budget` (3) and `rigid_budget` (12) cars, nearest first.
 4. Hysteresis: a car keeps a level until it is `hysteresis` (15 %) beyond the radius, and wins a budget place
    against a car up to 15 % nearer; it is not demoted again within `min_dwell` (1 s) of a change.
-5. Pinned cars (`set_vehicle_level`) are left alone; procedural cars go no higher than rigid.
+5. Pinned cars (`set_vehicle_level`) are left alone.
 6. Cars whose own driver keeps them clear of each other (`LevelState::interact_only`, set on every traffic car)
    skip steps 1's near-collision rule against each other and step 3's rigid budget: they go physical only when a
    physical car that is not such a car (the player's, a parked mod car, a car someone drives with
-   `vehicle_control`) is within 30 m plus 2 s of closing speed, or after a collision. Otherwise they stay light near
+   `vehicle_control`) is within 30 m plus 2 s of closing speed (then rigid), or in or just before a collision (then full, at most
+   `crash_budget` (8) of them at once, nearest first, the rest rigid). Otherwise they stay light near
    the camera, where the traffic rules keep them apart.
 
 The settings are part of the vehicle physics settings (`describe_vehicle_physics` shows them under `levels`)
@@ -323,17 +324,36 @@ that is 572,800 cells (about 2.3 MB) built in 250 to 280 ms on the CPU, once. Wh
 terrain under such roads: drawn sunk into the road or tilted on the bank under it, and rigid ones slid down it and
 stuck.
 
-## Built-in traffic cars
+## Built-in cars
 
-Traffic does not need a mod: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van"}` builds a
-car from code: a body box and a cabin made of a small lattice of nodes and beams with collision triangles on
-its skin (46 to 50 nodes), four wheels on axle nodes, and a rear-driven powertrain (engine curve, five-speed
-gearbox, open differential, brakes). It is drawn with a mesh made at spawn (painted body, a cabin with dark opaque glass (there is no interior to see through),
-four wheels, lamp lenses for headlights, tail and brake lights, indicators and reversing lights that glow with the
-car's light state) bound to the lattice nodes the way flexbodies are, so the renderer treats it like any vehicle.
-Its wheels have no tyre nodes, so it runs at the rigid, light and abstract levels only. The console command
-`trafficloop [n] [kind]` puts n of them on a 40 m loop round the player. The traffic AI that drives them over the
-road network (`traffic_start`, console `traffic`) is described in [TRAFFIC.md](TRAFFIC.md).
+No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van"}` builds a car from a few
+numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
+
+![A built-in sedan after a wall at 56 km/h, and one that ran into a parked hatchback](images/vehicles/builtin_crash.jpg)
+
+**They are soft bodies like the mods** (`procedural/frame.rs`, about 360 nodes and 2,200 beams):
+
+- A shell of floor, sills, frame rails and waistline that bends easily ahead of the windscreen and behind the cabin and
+  holds round the people. At 56 km/h into a wall the nose gets 0.15 to 0.7 m shorter and the cabin under 8 cm.
+- A bonnet on hinges and a latch, bumpers on brackets that fold and tear off (one side can hold while the other lets
+  go), an engine block that does not crush, roof and pillars, bulkheads.
+- Double wishbones with springs, two-stage shock absorbers and bump stops, a steering rack, twelve-spoke air-filled
+  tyres, ABS brakes and rear-wheel drive with five gears. The sedan does 0 to 100 km/h in about 12 s.
+
+**What you see** (`procedural/skin.rs`, about 6,000 triangles) is modelled round that frame and bound to its nodes: it
+bends where the metal bends. The windscreen, the side windows and the rear window craze and the lamps of a corner go
+dark (and stop lighting the road) once the metal round them has bent (deform groups `glass_front`, `glass_rear`,
+`glass_left`, `glass_right`, `lamp_FL`, `lamp_FR`, `lamp_RL`, `lamp_RR`). There is no interior, so the glass is dark.
+
+**Switching it off** works as for mods: `set_vehicle_physics {profile}` with `softbody` (the default) dents, `durable`
+and `arcade` do not, `damage_scale` makes them tougher or softer. The profile is saved with the game's scenes.
+
+**In traffic** a car becomes a soft body only when it is in a crash or about to be, at most `crash_budget` (8) of them at
+once, nearest first; the others near it are rigid, and it keeps its dents when it goes back to a cheaper level. What
+has come off (`stray.rs`) stays on the road, and no longer counts for where the car's middle is or how big it is.
+
+The console command `trafficloop [n] [kind]` puts n of them on a 40 m loop round the player. The traffic AI that drives
+them over the road network (`traffic_start`, console `traffic`) is described in [TRAFFIC.md](TRAFFIC.md).
 
 ## Rust API for traffic
 

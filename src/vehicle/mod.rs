@@ -47,6 +47,7 @@ mod dampers;
 mod stability;
 pub mod sim;
 pub mod sound;
+pub mod stray;
 pub mod spray;
 #[cfg(test)]
 mod testcar;

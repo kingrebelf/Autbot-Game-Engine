@@ -159,18 +159,18 @@ spaces. Traffic marks the spaces it uses with ids that have bit 40 set, so they 
 
 | Distance from the camera | What it is | Cost |
 |---|---|---|
-| within `materialize_radius` (220 m, at most `max_materialized` = 40) | a fleet vehicle at the Light level, given its exact lane path, standing on the drawn road. It goes Rigid only next to the player's car or another non-traffic vehicle. Its pose is read back into the AI every frame. | the fleet's Light or Rigid cost |
+| within `materialize_radius` (220 m, at most `max_materialized` = 40) | a fleet vehicle at the Light level, given its exact lane path, standing on the drawn road. It goes Rigid only next to the player's car or another non-traffic vehicle, and becomes a soft body that dents only in a crash (at most `crash_budget`, 8, at once). Its pose is read back into the AI every frame. | the fleet's Light or Rigid cost |
 | within `coarse_radius` (300 m) | abstract, updated every frame | about 0.4 µs per car |
 | further | abstract, updated every 0.5 s with the same rules | about 0.6 µs per update |
 
 Cars without a body (abstract and parked ones) within `far_draw_radius` (1500 m, 0 turns it off) are drawn as
-simple instanced cars: one shared mesh per kind (`procedural::far_mesh`: body, cabin and lamps, under 100 triangles,
-no wheels), one instance per car at the simulation's own position and heading, on the ground (road decks
+simple instanced cars: one shared mesh per kind (`procedural::far_mesh`: body, cabin, wheels and lamps, about 400 triangles;
+within 45 m the whole model, `procedural::near_mesh`), one instance per car at the simulation's own position and heading, on the ground (road decks
 included, from a 2 m height cache filled as cars reach new cells), in its paint, with headlights at night and brake
 lights and indicators. No physics. So a view from above a busy town looks busy. Cost: in a modern town of 8000 at
 17:00 with about 900 cars, 400 to 860 far cars were drawn (one instanced draw per kind), and `traffic_state` reported
 the CPU side (`ms.far_cars`) at 0.4 to 1 ms a frame on a slow container CPU, up to 2.4 ms in the first frames
-after the camera jumps (ground look-ups for cells not yet cached); the GPU draws them as three instanced draws of under 100 triangles each; `far_draw_radius: 0` turns it off.
+after the camera jumps (ground look-ups for cells not yet cached); the GPU draws them as a few instanced draws; `far_draw_radius: 0` turns it off.
 
 Materialized cars carry the name `traffic:<id>`. Scenes do not save them. A scene saves the traffic settings
 instead (the `traffic` key), and loading it starts the traffic again once the road network is built.

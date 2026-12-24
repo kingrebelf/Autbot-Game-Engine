@@ -516,7 +516,13 @@ Vehicles are BeamNG mods driven by a soft-body simulation, and now they crash in
 each other at every one of the 2000 solver steps a second, with momentum conserved. Every car runs at one of four
 levels: a full soft body near you, a rigid body a little further out, a light car on its lane further still, and
 an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
-Built-in procedural sedans, hatchbacks and vans mean traffic needs no mods.
+
+No mod is needed for any of it. The built-in sedan, hatchback and van are soft bodies too, with crumple zones, a bonnet
+on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. In a crash the nose folds up, the
+windscreen crazes and the headlamps go out. Traffic cars become soft bodies only when they are in a crash, so a street
+full of them stays cheap, and one setting turns damage off for a game that does not want it.
+
+![A built-in sedan after a wall at 56 km/h, and one that ran into a parked hatchback](docs/images/vehicles/builtin_crash.jpg)
 
 `road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,

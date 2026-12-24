@@ -710,7 +710,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
 // ------------------------------------------------------------------ far cars
 
 /// Draw the cars that have no body (abstract and parked ones) out to `far_draw_radius`: one shared simple car mesh
-/// per kind (procedural::far_mesh, under 120 triangles, no wheels), one instance per car, placed from the
+/// per kind (procedural::far_mesh, some 400 triangles; the full model within `NEAR_MODEL`), one instance per car, placed from the
 /// traffic simulation's own positions on the ground (decks included), with their paint, headlights and brake
 /// lights. No physics. The renderer draws all instances of a mesh in one instanced draw.
 pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
@@ -728,6 +728,8 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
 }
 
 const FAR_CELL: f32 = 2.0;
+/// Within this many metres a parked car is drawn with the whole model.
+const NEAR_MODEL: f32 = 45.0;
 
 fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
     use crate::renderer::{EntGpu, EntityDraw};
@@ -738,15 +740,17 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     if radius <= 0.0 {
         return;
     }
-    let mut meshes = [None; 3];
+    let mut meshes = [[None; 2]; 3];
     for (k, kind) in [BodyKind::Sedan, BodyKind::Hatch, BodyKind::Van].into_iter().enumerate() {
-        let name = format!("traffic_far:{}", kind.name());
-        if !e.renderer.ent_meshes.contains_key(&name) {
-            if let Some(mesh) = crate::vehicle::procedural::far_mesh(kind.name()) {
-                e.renderer.add_entity_mesh(&name, &mesh);
+        for (near, model) in [("far", crate::vehicle::procedural::far_mesh as fn(&str) -> _), ("near", crate::vehicle::procedural::near_mesh)].into_iter().enumerate() {
+            let name = format!("traffic_{}:{}", model.0, kind.name());
+            if !e.renderer.ent_meshes.contains_key(&name) {
+                if let Some(mesh) = (model.1)(kind.name()) {
+                    e.renderer.add_entity_mesh(&name, &mesh);
+                }
             }
+            meshes[k][near] = e.renderer.ent_meshes.get(&name).copied();
         }
-        meshes[k] = e.renderer.ent_meshes.get(&name).copied();
     }
     let fb = e.frame_body;
     let site = e.sites[fb];
@@ -776,7 +780,7 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
             BodyKind::Sedan => 0,
             BodyKind::Hatch => 1,
             BodyKind::Van => 2,
-        }] else {
+        }][(p.distance_squared(c2) < NEAR_MODEL * NEAR_MODEL) as usize] else {
             continue;
         };
         // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)
