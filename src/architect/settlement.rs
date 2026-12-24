@@ -1959,10 +1959,44 @@ impl Gen<'_> {
                 t += 60.0;
             }
         }
-        for p in points {
+        for (i, p) in points.into_iter().enumerate() {
+            // (the one on the square stands in its middle, if that is not somebody's doorstep)
+            let open = i == 0 && !self.plan.squares.is_empty() && self.plan.buildings.iter().all(|b| Vec2::from(b.door).distance(p) > 4.0);
+            let p = if open { p } else { self.beside_street(p) };
             let h = self.g.height(p.x, p.y);
             self.plan.features.push(Feature { kind: kind.into(), pos: [p.x, h, p.y], yaw_deg: 0.0, size: [1.6, 1.2, 1.6] });
         }
+    }
+
+    /// The place at the edge of the street nearest to `p` that is not in front of someone's door, in a house or in
+    /// the way of the traffic.
+    fn beside_street(&self, p: Vec2) -> Vec2 {
+        let Some((_, _, q, _)) = self.nearest_road(p) else { return p };
+        let clear = |c: Vec2| self.plan.buildings.iter().all(|b| Vec2::from(b.door).distance(c) > 4.0 && !b.obb.grow(1.4).contains(c)) && self.plan.roads.iter().all(|r| geom::dist_point_poly(c, &r.xz()).0 > r.width_m * 0.5 + 0.4);
+        let mut best: Option<(f32, Vec2)> = None;
+        for r in self.plan.roads.iter().filter(|r| r.role != "exit") {
+            let line = r.xz();
+            if geom::dist_point_poly(q, &line).0 > 30.0 {
+                continue;
+            }
+            let len = geom::poly_len(&line);
+            let mut t = 2.0;
+            while t < len {
+                let (c, tan) = geom::poly_at(&line, t);
+                t += 2.0;
+                if c.distance(p) > 45.0 {
+                    continue;
+                }
+                for side in [-1.0f32, 1.0] {
+                    let s = c + tan.perp() * side * (r.width_m * 0.5 + 0.9);
+                    let d = s.distance(p);
+                    if best.is_none_or(|b| d < b.0) && clear(s) {
+                        best = Some((d, s));
+                    }
+                }
+            }
+        }
+        best.map_or(p, |b| b.1)
     }
 
     fn services(&mut self, centre: Vec2, radius: f32, _pop: u32) {

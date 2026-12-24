@@ -4578,6 +4578,19 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
 }
 
 /// Farm buildings: board-clad barns with a gambrel or steep roof, great doors, a hay door and a lean-to.
+/// A stone ramp for carts up to a wide door: shallow enough to walk and roll up.
+fn cart_ramp(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, drop: f32) {
+    let n = (drop / 0.12).ceil().max(1.0) as usize;
+    let m = Mat::new(M_RUBBLE, [0.52, 0.49, 0.44]);
+    let sm = if st.age == Age::Modern { Mat::new(M_CONCRETE, [0.62, 0.61, 0.59]) } else { m };
+    for i in 0..n {
+        let top = 0.01 - i as f32 * drop / n as f32;
+        let d = [if i == 0 { 0.0 } else { 0.5 + (i - 1) as f32 * 0.55 }, 0.5 + i as f32 * 0.55];
+        tread(k, f, [u - w * 0.5, u + w * 0.5], [-drop - 0.4, top], d, &sm);
+        cuboid_on(k, f, [u - w * 0.5, u + w * 0.5], [-drop - 0.4, top], d, &sm);
+    }
+}
+
 fn barn(k: &mut Kb, c: &Cx, r: &mut R) {
     let s = c.s;
     let mut st = c.st.clone();
@@ -4643,6 +4656,9 @@ fn barn(k: &mut Kb, c: &Cx, r: &mut R) {
         }
         if i % 2 == 0 {
             let u = f.u_of(Vec3::ZERO);
+            if i == 0 && !boat {
+                cart_ramp(k, &st, f, u, dw + 0.4, st.door_drop);
+            }
             if boat && i == 0 {
                 door(k, f, u);
             } else if i == 0 || r.chance(0.7) {
@@ -8550,7 +8566,10 @@ fn outbuilding(k: &mut Kb, c: &Cx, r: &mut R) {
         lathe(k, a, &[(0.26, 0.05), (0.26, 0.6)], 10, 0.0, true, true, &oak);
         cuboid(k, [a.x - 0.3, a.x + 0.22], [0.6, 0.85], [a.z - 0.1, a.z + 0.1], &Mat::new(M_METAL, [0.2, 0.2, 0.22]));
         chimney(k, &st, c.x[0] + c.w * 0.18, c.z[0] + open + 0.8, 0.5, c.body + m.rise + 0.9, 1.2, 1.0, 1);
-        entrance(k, &st, s, c.z[0] + open);
+        // its own door is level with the forge
+        entrance(k, &Style { door_drop: 0.0, garden: false, ..st.clone() }, s, c.z[0] + open);
+        // up to the open forge from the street
+        cart_ramp(k, &st, &c.front(), c.w * 0.5, 2.2, st.door_drop);
     } else {
         entrance(k, &st, s, c.z[0]);
     }

@@ -114,6 +114,7 @@ fn main() {
                 let k = b["building"].as_str().unwrap().to_string(); let f = |i: usize| Some(b["size"][i].as_f64().unwrap() as f32);
                 let r = floorplan::plan_building(&rs, &Input { building: k.clone(), width: f(0), depth: f(1), floors: b["floors"].as_u64().map(|v| v as u32), tier: b["tier"].as_str().unwrap_or("middle").into(), seed: b["seed"].as_u64().unwrap(), trade: b["trade"].as_str().unwrap_or("").into() });
                 let e = by.entry(k).or_default(); e.1 += 1;
+                if let Ok(p) = &r && let Some(d) = p.levels.first().and_then(|l| l.doors.iter().filter(|d| d.b == "outside" && d.at < 0.5).map(|d| (d.centre - p.width * 0.5).abs()).min_by(|a, b| a.total_cmp(b))) && d > 0.35 { *why.entry(format!("door {d:.1} m off the middle: {} [{:.1} x {:.1}, {}]", b["building"], f(0).unwrap(), f(1).unwrap(), b["floors"])).or_default() += 1; }
                 if let Err(m) = r { e.0 += 1; *why.entry(format!("{m} [{:.1} x {:.1}, {}]", f(0).unwrap(), f(1).unwrap(), b["floors"])).or_default() += 1; }
             }
             println!("no rooms, of: {by:?} in {:?}", t0.elapsed()); for (m, n) in why.iter().take(400) { println!("{n} {m}"); }

@@ -345,6 +345,7 @@ fn kind_of(b: &Site) -> Option<(&str, &'static str)> {
     }
     match (b.category.as_str(), b.building.as_str()) {
         (_, "pub" | "tavern" | "inn" | "taproom" | "restaurant" | "thermopolium") => Some((&b.building, "cafe")),
+        (_, "smithy") => Some(("blacksmith", "shop")),
         ("commercial", _) => Some((&b.building, "shop")),
         ("industrial", _) => Some((&b.building, "freight")),
         ("civic" | "transport" | "leisure", _) => Some((&b.building, "official")),

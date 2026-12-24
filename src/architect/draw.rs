@@ -1211,8 +1211,10 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
         let head = super::kit::gate_head(street, h);
         let pier = (s.x - street) * 0.5;
         for (x, y, size) in [(-0.5, 0.0, Vec3::new(pier, h, s.z)), (0.5, 0.0, Vec3::new(pier, h, s.z)), (0.0, head + 0.05, Vec3::new(street, h - head - 0.05, s.z))] {
-            let c = p.with_y(g) + turn * Vec3::new(x * (street + pier), y + size.y * 0.5, 0.0);
-            pt.put("gatehouse", "cube", c, yaw, size - Vec3::new(0.3, 0.1, 0.4), [0.5, 0.48, 0.44], 0.0, true, json!({"feature": "gatehouse_core"}));
+            // (the wall stands back between its towers)
+            let back = (pier * 0.5).max(1.0) * 0.6;
+            let c = p.with_y(g) + turn * Vec3::new(x * (street + pier), y + size.y * 0.5, back * 0.5);
+            pt.put("gatehouse", "cube", c, yaw, size - Vec3::new(0.3, 0.1, 0.4 + back), [0.5, 0.48, 0.44], 0.0, true, json!({"feature": "gatehouse_core"}));
         }
         return;
     }
