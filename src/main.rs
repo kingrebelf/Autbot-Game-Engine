@@ -1,6 +1,7 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
 mod raytrace;
+mod skyatmo;
 mod pipecache;
 mod pbr;
 mod texcodec;

@@ -97,6 +97,12 @@ const SCARE_N: u32 = 64u;
 @group(0) @binding(8) var sky_map: texture_depth_2d;  // vegetation seen from straight above
 @group(0) @binding(10) var fb_color: texture_2d<f32>; // last frame: the finished picture before tone mapping
 @group(0) @binding(19) var cloud_shadow_tex: texture_2d<f32>; // the clouds' shadow round the camera (cloudshadow.rs)
+// The clouds' tiling noise and the finished sky (skyatmo.rs)
+@group(0) @binding(24) var cloud_noise: texture_3d<f32>;
+@group(0) @binding(25) var cloud_detail: texture_3d<f32>;
+@group(0) @binding(26) var noise_sampler: sampler;
+@group(0) @binding(27) var sky_env: texture_2d<f32>;  // the sky with its clouds (the look-up's layout)
+@group(0) @binding(28) var sky_irr: texture_2d<f32>;  // the light it sheds on a surface facing any way, as mean radiance
 
 const PI: f32 = 3.14159265;
 
@@ -291,9 +297,24 @@ fn sky_radiance(d: vec3f) -> vec3f {
     return textureSampleLevel(sky_lut, lin_sampler, dir_to_lut_uv(normalize(dd)), 0.0).rgb;
 }
 
-// The sky table holds radiance for a sun of irradiance E, while surfaces are lit with E / PI:
-// diffuse sky light needs most of that factor back or open shade comes out several times too dark.
-const SKY_FILL: f32 = 2.6;
+// The sky with its clouds, for reflections (sky_radiance is the clear air alone).
+fn sky_env_at(d: vec3f) -> vec3f {
+    let dd = vec3f(d.x, max(d.y, 0.0), d.z);
+    return textureSampleLevel(sky_env, lin_sampler, dir_to_lut_uv(normalize(dd)), 0.0).rgb;
+}
+
+// What a surface of this roughness mirrors of the sky: from the sky itself to the blur of a matt surface.
+fn sky_env_rough(d: vec3f, rough: f32) -> vec3f {
+    let k = smoothstep(0.15, 0.75, rough);
+    return mix(sky_env_at(d), textureSampleLevel(sky_irr, lin_sampler, irr_uv(d), 0.0).rgb, k);
+}
+
+// Exposed so open shade reads as the eye sees it (1 = the sky's light as it is).
+const SKY_FILL: f32 = 1.25;
+
+fn irr_uv(n: vec3f) -> vec2f {
+    return vec2f(atan2(n.z, n.x) / (2.0 * PI) + 0.5, acos(clamp(n.y, -1.0, 1.0)) / PI);
+}
 
 // Seen from space the sky look-up is a daytime sky (see sky.wgsl); this is how much of it a
 // surface with this up vector gets: all by day, none on the night side. 1 on the ground.
@@ -301,18 +322,10 @@ fn sky_day(up: vec3f) -> f32 {
     return mix(1.0, smoothstep(-0.12, 0.22, dot(up, G.sun_true.xyz)), G.space.w);
 }
 
+// Light from the whole sky, its clouds and the lit ground on a surface facing `n` (+Y up): worked out once a frame
+// from the finished sky (sky.wgsl bake_irr).
 fn sky_ambient(n: vec3f) -> vec3f {
-    // Cheap irradiance: blend of zenith and horizon sky, weighted by normal.
-    let up = sky_radiance(vec3f(0.0, 1.0, 0.0));
-    let hor = sky_radiance(normalize(vec3f(G.sun_dir.x, 0.15, G.sun_dir.z)));
-    let hor2 = sky_radiance(normalize(vec3f(-G.sun_dir.x, 0.15, -G.sun_dir.z)));
-    let t = n.y * 0.5 + 0.5;
-    let side = mix(hor2, hor, dot(n.xz, normalize(G.sun_dir.xz + vec2f(1e-4))) * 0.5 + 0.5);
-    let ground = vec3f(0.08, 0.07, 0.05) * G.sun_dir.w * max(G.sun_dir.y, 0.0);
-    // An upward surface sees the whole dome, which is brighter than the zenith alone:
-    // horizon brightening, the glow around the sun and sunlit cloud.
-    let dome = mix(up, 0.5 * (hor + hor2), 0.45) * SKY_FILL;
-    return mix(mix(ground, side * SKY_FILL, smoothstep(0.0, 0.5, t)), dome, smoothstep(0.5, 1.0, t)) * G.sun_color.w;
+    return textureSampleLevel(sky_irr, lin_sampler, irr_uv(n), 0.0).rgb * (SKY_FILL * G.sun_color.w);
 }
 
 fn shadow_factor(rel_pos: vec3f, n: vec3f, view_dist: f32) -> f32 {

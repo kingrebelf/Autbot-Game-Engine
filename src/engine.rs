@@ -1226,11 +1226,8 @@ impl Engine {
         let dip = (radius / (radius + alt.max(0.0))).clamp(-1.0, 1.0).acos() as f32;
         let el = (sin_el.clamp(-1.0, 1.0).asin() + dip).min(std::f32::consts::FRAC_PI_2);
         let elev = el.sin();
-        // Kasten-Young air mass -> transmittance tint
-        let deg = elev.max(-0.05).asin().to_degrees();
-        let m = 1.0 / ((deg.to_radians()).sin().max(0.0) + 0.50572 * (deg + 6.07995).max(0.1).powf(-1.6364));
-        let beta = Vec3::new(5.8e-6, 13.5e-6, 33.1e-6) * 8000.0 + Vec3::splat(21e-6 * 1200.0 * 1.1);
-        let trans = Vec3::ONE.lerp(Vec3::new((-beta.x * m).exp(), (-beta.y * m).exp(), (-beta.z * m).exp()), air);
+        // the same air the sky is made of (skyatmo.rs)
+        let trans = Vec3::ONE.lerp(crate::skyatmo::sun_transmittance(alt, elev.max(-0.012) as f64), air);
         let day = noise::smoothstep(-0.04, 0.08, elev);
         let night = 1.0 - noise::smoothstep(-0.12, 0.12, elev);
         if day > 0.01 {

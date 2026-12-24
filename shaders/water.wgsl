@@ -429,7 +429,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // sky lookups expect +Y up: express the reflection in this point's own frame
     let rl = align_to_y(r, up);
     let sd = sky_day(up);
-    var refl = sky_radiance(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
+    var refl = sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
     // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
     // smeared into grey slabs with straight edges, so there the sky alone is reflected)
