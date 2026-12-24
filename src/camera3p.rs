@@ -116,7 +116,7 @@ pub struct Rig {
     pub aim: Spring,
     /// altitude of the feet as the camera follows it (smoothed)
     pub alt: Spring,
-    last_feet: Option<DVec3>,
+    pub last_feet: Option<DVec3>,
     /// what the feelers beside the boom found (fraction of the boom that is free): 15 and 35 degrees left, right
     feelers: [f64; 4],
     /// the feeler to look with next, and frames since the last reset

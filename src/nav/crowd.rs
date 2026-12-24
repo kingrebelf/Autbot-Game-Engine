@@ -678,7 +678,7 @@ mod tests {
 
     #[test]
     fn a_crowd_leaving_one_door_gets_away() {
-        let net = WalkNet::build(None, vec![Solid::new([0.0, -10.0], [30.0, 18.0], 0.0)]);
+        let net = WalkNet::build(None, vec![Solid::new([0.0, -10.0], [30.0, 18.0], 0.0)], vec![]);
         let mut w: Vec<Walker> = (0..40u32)
             .map(|i| {
                 let mut q = Walker::new(i, [(i % 8) as f32 * 0.5 - 2.0, 0.5 + (i / 8) as f32 * 0.5], 0.0, 1.0 + (i % 7) as f32 * 0.1);

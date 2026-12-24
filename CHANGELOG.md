@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Streets with people all over them
+- Residents go out for a walk now and then, more in the morning and the evening and less in the rain, so quiet streets
+  have people on them too.
+- After the clock is set, people are where such an hour finds them, some half way along their walks; before, nobody
+  was on the way. Setting it often no longer tires the whole town out, and it no longer stops the picture for a moment.
+- Fewer people stand outside one door: as many as its front has room for.
+- Residents climb the steps to a door and stand clear of them, instead of sunk in them.
+- The player's shoes stand on the road, not in it: roads are drawn a few centimetres above the ground.
+- `screenshot` from a given place in third person shows the character standing where it is. It was lifted into the air
+  before, and the first such picture was taken from behind it instead. The camera in the answer is the one the picture
+  was taken with.
+
 ### Rocks that stop cars, blasts that do not stutter
 - Rocks, stumps, fallen trunks and logs of the forest are solid in the shape they are drawn: cars hit and climb them,
   loose things and rubble come to rest on them, falling trees land on them and the player stands on them. Cars used to
@@ -65,7 +77,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
-
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

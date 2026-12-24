@@ -261,7 +261,8 @@ impl Street {
         self.leave(r.id);
         let here = self.stands.values().filter(|s| s.place == Some(pi)).count();
         let out = p.outdoor();
-        let room = if out { 60 } else { 12 };
+        // (as many as the front has room for without a crowd at the door)
+        let room = if out { 60 } else { ((p.size[0] / 3.5) as usize).clamp(3, 12) };
         if here >= room {
             return None;
         }
@@ -478,7 +479,7 @@ mod tests {
     #[test]
     fn people_outside_a_shop_stand_clear_of_walls_road_and_each_other() {
         let (net, fronts) = town(4);
-        let mut p = Place { kind: "shop".into(), category: "commercial".into(), centre: [30.0, 24.0], size: [16.0, 18.0], door: [30.0, 15.0], front: Some(fronts[0]), open: [9.0, 21.0], ..Default::default() };
+        let mut p = Place { kind: "shop".into(), category: "commercial".into(), centre: [30.0, 24.0], size: [36.0, 18.0], door: [30.0, 15.0], front: Some(fronts[0]), open: [9.0, 21.0], ..Default::default() };
         p.mask = p.offer_bits();
         let folk = super::super::tests::some_people(40);
         let mut st = Street::default();
@@ -486,7 +487,7 @@ mod tests {
             let want = [Stance::Talk, Stance::Window, Stance::Queue, Stance::Phone, Stance::Talk, Stance::Lean][i % 6];
             st.take(r, 0, &p, want, &net);
         }
-        assert!((8..=12).contains(&st.stands.len()), "{}", st.stands.len());
+        assert!((7..=10).contains(&st.stands.len()), "{}", st.stands.len());
         let l: Vec<&Stand> = st.stands.values().collect();
         for (i, s) in l.iter().enumerate() {
             assert!(!net.solid(s.at, 0.2) && !net.carriageway(s.at), "{s:?}");
