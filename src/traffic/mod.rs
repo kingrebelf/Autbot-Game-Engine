@@ -321,7 +321,10 @@ impl Default for TrafficConfig {
 /// Lookups built once per network.
 #[derive(Default, Clone)]
 pub struct NetIndex {
-    pub signature: (usize, usize, usize),
+    pub signature: (usize, usize, usize, u64),
+    /// bends inside each lane that are too tight for its limit: distance along it and the speed (m/s) a
+    /// comfortable driver takes there
+    pub bends: HashMap<LaneId, Vec<(f32, f32)>>,
     /// mid-block crossings on each lane, with the distance along it
     pub lane_crossings: HashMap<LaneId, Vec<(CrossingId, f32)>>,
     /// every crossing: id, kerb ends, half width
@@ -397,6 +400,27 @@ pub struct TrafficSim {
     pub recover: bool,
 }
 
+/// Where along a lane (every 5 m) its curve asks for less than 1.3 times its limit. 2.4 m/s^2 of sideways
+/// acceleration is what people drive bends at when nobody hurries them.
+fn bends(points: &[Vec3], len: f32, limit: f32) -> Vec<(f32, f32)> {
+    let mut out = vec![];
+    let mut s = 5.0;
+    while s < len - 3.0 {
+        // over 8 m each way: the points of a lane are not smooth enough to look closer
+        let r = 8.0f32.min(s).min(len - s);
+        let [a, b, c] = [s - r, s, s + r].map(|x| geom::xz(geom::at(points, x).0));
+        let area2 = (b - a).perp_dot(c - a).abs();
+        if r > 2.5 && area2 > 1e-3 {
+            let v = (2.4 * a.distance(b) * b.distance(c) * c.distance(a) / (2.0 * area2)).sqrt().max(3.0);
+            if v < limit * 1.3 {
+                out.push((s, v));
+            }
+        }
+        s += 5.0;
+    }
+    out
+}
+
 impl TrafficSim {
     pub fn new(cfg: TrafficConfig) -> TrafficSim {
         let rng = cfg.seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
@@ -444,7 +468,7 @@ impl TrafficSim {
 
     /// Build the per-network lookups (again, when the network changed).
     pub fn ensure_index(&mut self, net: &RoadNetwork) {
-        let sig = (net.lanes_iter().count(), net.connectors_iter().count(), net.spaces_iter().count());
+        let sig = (net.lanes_iter().count(), net.connectors_iter().count(), net.spaces_iter().count(), net.lanes_iter().map(|l| l.length as f64).sum::<f64>().to_bits());
         if sig == self.index.signature && !self.index.lanes.is_empty() {
             return;
         }
@@ -465,6 +489,10 @@ impl TrafficSim {
                 continue;
             }
             ix.lanes.push((l.id, l.length));
+            let b = bends(&l.points, l.length, l.speed_limit);
+            if !b.is_empty() {
+                ix.bends.insert(l.id, b);
+            }
         }
         ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
         for s in net.spaces_iter() {

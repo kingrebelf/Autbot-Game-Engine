@@ -348,6 +348,23 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         let ap = idm::approach(v, lim, ps.offset);
         note(ap * 0.8, "slowing for a bend or a lower limit", &mut a, &mut d);
     }
+    // bends inside the lanes: down to a comfortable speed before the bend, not in it
+    for ps in &path {
+        let Seg::Lane(l) = ps.seg else { continue };
+        for &(s, vb) in sim.index.bends.get(&l).map(|b| b.as_slice()).unwrap_or(&[]) {
+            if s < ps.from_s - 5.0 || s > ps.to_s {
+                continue;
+            }
+            let ap = idm::approach(v, vb * if c.emergency { 1.4 } else { c.p.speed_factor.sqrt() }, (ps.offset + s - ps.from_s).max(1.0));
+            if ap < -0.6 * p.b {
+                note(ap.max(-2.0 * p.b), "slowing for a bend or a lower limit", &mut a, &mut d);
+            }
+            // in the bend: no faster
+            if (s - ps.from_s + ps.offset).abs() < 5.0 {
+                note(idm::free(&p, v, vb * c.p.speed_factor.sqrt()), "slowing for a bend or a lower limit", &mut a, &mut d);
+            }
+        }
+    }
     // the car ahead (the passed car is ignored while overtaking)
     // (the passed car while overtaking is left out by the lateral test)
     let skip = None;
