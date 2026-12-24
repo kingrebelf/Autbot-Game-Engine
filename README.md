@@ -418,6 +418,20 @@ See [TERRAIN_EDITS.md](docs/TERRAIN_EDITS.md) and [PERFORMANCE.md](docs/PERFORMA
 ![2,025 terrain edits terracing a hillside](docs/images/world/terrain_edits.jpg)
 ![100,000 cubes and 12 towers: the nearest 16,384 (left) against drawing by size (right)](docs/images/world/entity_budget.jpg)
 
+## Hard to break
+
+- **A mistake costs one part of one frame, not the session.** Some twenty parts of the engine and every tool run behind
+  a guard: an internal error is caught, logged to `autbot_faults.log`, listed in `get_state.faults`, and the world is
+  saved once to the slot `recovered`. A part that keeps failing is switched off and the rest goes on.
+- **Files from anywhere.** Damaged models, vehicle mods, sounds and scenes are errors with a reason. Scripts have a time
+  limit and cannot put NaN into the world.
+- **Nothing is lost.** Undo covers entities that have streamed out, files are replaced only once the new one is complete,
+  a save that would leave something out is refused, and autosaves are written in the background while you play.
+- **An API that stays up.** The agent server is part of the engine, with limits on everything a client can hold.
+  Headless engines end with the agent that started them.
+
+What was found and fixed: [docs/HARDENING.md](docs/HARDENING.md).
+
 ## Cinematics and voice
 
 Cutscenes are timelines of cameras with real lenses (focal length, sensor, aperture and focus), a cut track
