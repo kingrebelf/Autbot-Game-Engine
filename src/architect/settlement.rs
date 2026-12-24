@@ -170,6 +170,9 @@ pub struct Options {
     pub district: String,
 }
 
+/// How far from the water a building that needs it may stand, in metres.
+const WATERSIDE_M: f32 = 90.0;
+
 impl Default for Options {
     fn default() -> Self {
         Options { centre: Vec2::ZERO, population: None, seed: 1, find_site: false, max_buildings: 1500, essentials_only: false, graded: false, district: String::new() }
@@ -1125,9 +1128,12 @@ impl Gen<'_> {
                     c.push(off(p, t, w, -1.0));
                 }
             }
-            "waterfront" => {
+            "waterfront" | "waterside" => {
                 let mut v = road_pts(self, &|_| true);
                 v.retain(|(p, _, _)| p.distance(centre) < radius * 1.3);
+                if placement == "waterside" {
+                    v.retain(|(p, _, _)| self.water_distance(*p) < WATERSIDE_M);
+                }
                 v.sort_by(|a, b| self.water_distance(a.0).partial_cmp(&self.water_distance(b.0)).unwrap());
                 for (p, t, w) in v.into_iter().take(300) {
                     c.push(off(p, t, w, 1.0));
@@ -1224,6 +1230,13 @@ impl Gen<'_> {
             let Some(bt) = self.rs.buildings.get(&key).cloned() else { continue };
             if let Some(rw) = bt.form_params.get("runway_m").copied() {
                 if self.place_airfield(&key, &bt, centre, radius, rw) {
+                    *placed.entry(key).or_default() += 1;
+                }
+                continue;
+            }
+            // a lighthouse, a marina or a watermill is nothing without its water: no water, no building
+            if placement == "waterfront" && (matches!(bt.form.as_str(), "lighthouse" | "marina") || matches!(key.as_str(), "watermill" | "boathouse")) {
+                if self.place_big(&key, &bt, "waterside", centre, radius, landmark) {
                     *placed.entry(key).or_default() += 1;
                 }
                 continue;

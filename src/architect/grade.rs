@@ -40,7 +40,7 @@ impl Disc {
 /// Steepest ground (rise over run, over about 50 m) the streets of a pattern are laid out on.
 pub fn limit(pattern: &str) -> f32 {
     match pattern {
-        "grid" => 0.10,
+        "grid" => 0.08,
         "radial" | "cul_de_sac" => 0.11,
         _ => 0.13,
     }

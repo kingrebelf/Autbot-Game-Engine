@@ -74,8 +74,10 @@ impl<'a> Painter<'a> {
         let color = color.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
         let mut tags = self.tags.clone();
         tags.push(what.into());
+        // streets stay when the buildings along them are put away: seen from a hill, a town is its streets
+        let stream = (what == "road").then_some(false);
         let interior = if self.shell { String::new() } else { self.interior.clone() };
-        let id = self.e.spawn(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), interior, light, ..Default::default() });
+        let id = self.e.spawn(Entity { mesh: mesh.into(), position: pos.into(), rotation: rot, scale: scale.into(), color, emissive, tags, data, collider, body: self.body.clone(), interior, light, stream, ..Default::default() });
         self.ids.push(id);
         true
     }
@@ -257,16 +259,35 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
     }
 }
 
+/// `kit_spec` with how far the ground in front of the door lies below the floor (stairs lead down to it), to 0.1 m so
+/// that similar houses share meshes.
+fn seated_spec(e: &mut dyn Canvas, b: &super::settlement::Site) -> super::kit::KitSpec {
+    let mut spec = kit_spec(b);
+    let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
+    spec.door_drop = ((b.floor_y - e.ground(out.x, out.y)) * 10.0).round() / 10.0;
+    spec
+}
+
+/// The front steps, porch or terrace of a building as solid pieces, to go with its interior. They sit a hair inside the
+/// drawn ones, which cover them until the player is in the doorway.
+pub fn draw_approach(e: &mut dyn Canvas, b: &super::settlement::Site, tags: Vec<String>, body: String, left: usize) -> Vec<u32> {
+    let spec = seated_spec(e, b);
+    let mut pt = Painter::new(e, tags, body, left, b.region.clone(), b.era.clone());
+    for t in super::kit::approach(&spec) {
+        let c = b.obb.to_world(Vec2::new(t.centre.x, t.centre.z));
+        let size = t.half * 2.0 - Vec3::new(0.02, 0.0, 0.02);
+        pt.put("step", "cube", Vec3::new(c.x, b.floor_y + t.centre.y - 0.008, c.y), [b.angle_deg, 0.0, 0.0], size, t.color, 0.0, true, json!({"site": b.id}));
+    }
+    pt.ids
+}
+
 fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
     if matches!(b.form.as_str(), "park" | "pitch" | "construction_site" | "rail_yard") {
         draw_open_site(pt, b);
         return;
     }
     if !matches!(b.form.as_str(), "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell") {
-        let mut spec = kit_spec(b);
-        // ground in front of the door (stairs lead down to it), to 0.1 m so similar houses share meshes
-        let out = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.0));
-        spec.door_drop = ((b.floor_y - pt.e.ground(out.x, out.y)) * 10.0).round() / 10.0;
+        let spec = seated_spec(pt.e, b);
         let (size, cy) = super::kit::building_box(&spec);
         let what = if b.landmark { "landmark" } else { "building" };
         let data = json!({"building": b.building, "label": b.label, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});

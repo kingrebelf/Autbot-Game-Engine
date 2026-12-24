@@ -1295,6 +1295,31 @@ impl Engine {
                 break;
             }
         }
+        // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
+        self.guarded("building tiers", crate::architect::lod::refresh);
+        self.make_town_meshes();
+    }
+
+    /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
+    /// makes them as they come into view, a frame late).
+    fn make_town_meshes(&mut self) {
+        let missing: Vec<(String, Value)> = {
+            let ctx = self.scripts.ctx.borrow();
+            let mut seen = std::collections::HashSet::new();
+            ctx.entities
+                .iter()
+                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
+                .map(|e| (e.mesh.clone(), e.data.clone()))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let made: Vec<(String, crate::treegen::Mesh)> = {
+            use rayon::prelude::*;
+            missing.into_par_iter().filter_map(|(name, data)| crate::architect::kit::from_data(&data).map(|m| (name, m))).collect()
+        };
+        self.renderer.add_entity_meshes(&made);
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).

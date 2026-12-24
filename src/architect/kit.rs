@@ -57,6 +57,8 @@ pub fn is_decal(m: u32) -> bool {
 
 pub struct Kb {
     pub m: Mesh,
+    /// What people walk on to reach the door: steps, porches, terraces (see `approach`).
+    pub treads: Vec<Tread>,
     win: u32,
 }
 
@@ -89,7 +91,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], win: 1 }
     }
 }
 
@@ -290,7 +292,7 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::{building, garages};
+pub use kit_building::{Tread, approach, building, garages};
 use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads
@@ -362,7 +364,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let walk = Mat::new(M_PAVING, [0.58, 0.57, 0.55]).layer(1);
     let curb = Mat::new(M_CURB, [0.62, 0.62, 0.6]);
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
-    let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(2) };
+    let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 { 6 } else { 2 }) };
     let origin = Vec3::from(s.origin);
     // Asphalt uses the layer byte plus the otherwise unused LOD nibble. Four bits for lanes,
     // eight for half-width in eighths of a metre. A byte alone wrapped on roads 16 m across.
@@ -397,6 +399,15 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
             let p = [Vec3::from(ra[j]) - origin, Vec3::from(ra[j + 1]) - origin, Vec3::from(rb[j + 1]) - origin, Vec3::from(rb[j]) - origin];
             // a verge steeper than 1:1 is a retaining wall holding the road up
             let steep = |a: Vec3, b: Vec3| (a.y - b.y).abs() > Vec2::new(a.x - b.x, a.z - b.z).length().max(0.01);
+            // along a pavement the lawns run right up to the slabs: only a real bank is drawn, else the slabs' own edge
+            if s.sidewalk > 0.2 && mid.abs() > hw && [(p[0], p[1]), (p[3], p[2])].iter().all(|(a, b)| (a.y - b.y).abs() < 0.4) {
+                let sg = mid.signum();
+                let (a, b) = if sg > 0.0 { (p[0], p[3]) } else { (p[1], p[2]) };
+                let out = if sg > 0.0 { p[1] - p[0] } else { p[0] - p[1] };
+                let down = Vec3::Y * 0.45;
+                k.quad_uv([a - down, b - down, b, a], [[da, 0.0], [db, 0.0], [db, 0.45], [da, 0.45]], Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X), &wall, [0.7, 0.7, 1.0, 1.0]);
+                continue;
+            }
             let m = if mid.abs() > hw {
                 if steep(p[0], p[1]) || steep(p[3], p[2]) { wall } else { verge }
             } else if s.sidewalk > 0.2 && mid.abs() > inner + 0.15 {

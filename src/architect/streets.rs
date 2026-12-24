@@ -74,6 +74,11 @@ impl Net {
             if s.road == skip || (s.b - s.a).normalize_or_zero().dot(d).abs() < 0.72 {
                 continue;
             }
+            // the street straight behind is the one this would carry on across the junction
+            let (a, b) = (s.a - p, s.b - p);
+            if a.dot(d).max(b.dot(d)) < 1.0 && a.perp_dot(d).abs().max(b.perp_dot(d).abs()) < 9.0 {
+                continue;
+            }
             let (dist, _) = geom::dist_point_seg(p, s.a, s.b);
             if dist < r {
                 best = best.min(dist);
@@ -260,7 +265,9 @@ impl Gen<'_> {
             let a = d.angle_to(h).clamp(-turn, turn);
             d = rot(d, a).normalize();
             let q = p + d * STEP;
-            if let Some((x, road, dir)) = net.hit(p, q, skip) {
+            // (just past a junction, so that three streets in one point are not met again and again)
+            let ahead = if joined == pts.len() { p + d * 0.6 } else { p };
+            if let Some((x, road, dir)) = net.hit(ahead, q, skip) {
                 let square = dir.perp_dot(d).abs();
                 if x.distance(p) > 0.5 {
                     pts.push(x);
@@ -319,11 +326,24 @@ impl Gen<'_> {
                 self.plan.roads.push(r);
                 Some(id)
             }
-            Err(_) => {
+            Err(why) => {
+                if std::env::var_os("ARCH_DEBUG").is_some() {
+                    eprintln!("street of {:.0} m not laid: {why}", geom::poly_len(pts));
+                }
                 // cut at the junctions nearest the middle and keep what works
                 let cuts: Vec<usize> = (1..pts.len() - 1).filter(|&i| net.near(pts[i], 2.0).any(|s| geom::dist_point_seg(pts[i], s.a, s.b).0 < 0.3)).collect();
-                let m = *cuts.iter().min_by_key(|&&i| i.abs_diff(pts.len() / 2))?;
-                let (a, b) = (pts[..=m].to_vec(), pts[m..].to_vec());
+                let (a, b) = match cuts.iter().min_by_key(|&&i| i.abs_diff(pts.len() / 2)) {
+                    Some(&m) => (pts[..=m].to_vec(), pts[m..].to_vec()),
+                    // no street on it yet: one bad stretch must not cost a whole axis of the place
+                    None if geom::poly_len(pts) > 260.0 => {
+                        let half = geom::poly_len(pts) * 0.5;
+                        let (m, _) = geom::poly_at(pts, half);
+                        let mut at = 0.0;
+                        let k = 1 + pts.windows(2).take_while(|w| { at += w[0].distance(w[1]); at < half }).count();
+                        ([&pts[..k], &[m]].concat(), [&[m], &pts[k..]].concat())
+                    }
+                    None => return None,
+                };
                 let first = self.lay(net, class, &a, role);
                 self.lay(net, class, &b, role).or(first)
             }
@@ -473,10 +493,22 @@ impl Gen<'_> {
                 }
             }
         }
-        for (e, d) in ends.into_iter().take(n_exits) {
-            let to = e + d * radius * 0.75;
-            if self.g.height(to.x, to.y) > self.g.water_level() + 0.5 {
-                self.route_road(&exit_class, e, to, "exit", false);
+        let classes = [exit_class.clone(), self.rs.roads.street_class.clone(), self.rs.roads.lane_class.clone()];
+        for (i, (e, d)) in ends.into_iter().enumerate() {
+            // over the hill if it can, round it or on a lesser road if it cannot
+            let tries = classes.iter().filter(|c| self.rs.roads.classes.contains_key(*c)).flat_map(|c| [0.0f32, 0.5, -0.5, 0.9, -0.9].map(|a| (c.clone(), rot(d, a))));
+            for (class, d) in tries.collect::<Vec<_>>() {
+                let to = e + d * radius * if i < n_exits.max(2) { 0.75 } else { 0.4 };
+                if self.g.height(to.x, to.y) <= self.g.water_level() + 0.5 {
+                    continue;
+                }
+                let Some(id) = self.route_road(&class, e, to, "exit", false) else { continue };
+                // it leaves: one that turns back into the town is no way out
+                let away = |p: &Vec2| p.distance(e) < 20.0 || (*p - centre).length() > e.distance(centre) - 5.0;
+                if self.plan.roads.iter().find(|r| r.id == id).is_some_and(|r| r.xz().iter().all(away)) {
+                    break;
+                }
+                self.plan.roads.retain(|r| r.id != id);
             }
         }
     }

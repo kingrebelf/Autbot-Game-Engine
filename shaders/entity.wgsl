@@ -1099,8 +1099,10 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     }
     if ((layer & 2u) == 2u) {
         // the verge: dirt giving way to grass
-        let g = smoothstep(-0.2, 0.5, n + fine * 0.3);
-        b = mix(b, vec3f(0.16, 0.2, 0.08) * (0.9 + 0.3 * fine), g * 0.7);
+        // (a bank below a town pavement is kept grass)
+        let kept = (layer & 4u) == 4u;
+        let g = max(smoothstep(-0.2, 0.5, n + fine * 0.3), select(0.0, 1.2, kept));
+        b = mix(b, select(vec3f(0.16, 0.2, 0.08), vec3f(0.09, 0.15, 0.04) * (1.0 + 0.35 * n), kept) * (0.9 + 0.3 * fine), g * 0.7);
     } else {
         // ruts where wheels run
         let rut = 1.0 - smoothstep(0.2, 0.45, abs(abs(uv.y) - 0.8));

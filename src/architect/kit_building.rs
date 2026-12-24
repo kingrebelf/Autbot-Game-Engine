@@ -1565,6 +1565,24 @@ fn cuboid_on(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], d: [f32; 2], m: &Mat)
     }
 }
 
+/// A piece of the way in, as a box in the building's frame (x along the front, y from the floor, -z out of the front).
+#[derive(Clone, Copy, Debug)]
+pub struct Tread {
+    pub centre: Vec3,
+    pub half: Vec3,
+    pub color: [f32; 3],
+}
+
+/// Remember a drawn box as something to walk on.
+fn tread(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], d: [f32; 2], m: &Mat) {
+    let h = f.t.abs() * ((u[1] - u[0]) * 0.5) + f.n.abs() * ((d[1] - d[0]) * 0.5) + Vec3::Y * ((y[1] - y[0]) * 0.5);
+    if h.min_element() > 1e-3 {
+        // (entity colours are given as people pick them, sRGB)
+        let color = if m.tint { [0.55, 0.53, 0.5] } else { m.col.to_array().map(|c| if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) };
+        k.treads.push(Tread { centre: f.at((u[0] + u[1]) * 0.5, (y[0] + y[1]) * 0.5, (d[0] + d[1]) * 0.5), half: h, color });
+    }
+}
+
 fn solar_rows(k: &mut Kb, m: &Mass, y: f32) {
     let pm = Mat::new(M_SOLAR, [0.1, 0.12, 0.2]);
     let gm = Mat::new(M_METAL, [0.55, 0.55, 0.57]);
@@ -2043,10 +2061,11 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
     let land = if n > 3 && !st.party { 1.1 } else { 0.35 };
     let foot = y0 - drop - 0.4;
     let sm = if st.age == Age::Old { st.plinth } else { st.sill };
-    let tread = 0.29;
+    let going = 0.29;
     for i in 0..n {
         let top = y0 + 0.02 - i as f32 * drop / n as f32;
-        let (a, b) = if i == 0 { (0.0, land) } else { (land + (i - 1) as f32 * tread, land + i as f32 * tread) };
+        let (a, b) = if i == 0 { (0.0, land) } else { (land + (i - 1) as f32 * going, land + i as f32 * going) };
+        tread(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
         if i == 0 {
             // whole, as it may stand off a curved foot
             cuboid_on(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
@@ -2056,7 +2075,7 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
     }
     if n > 4 {
         let rm = Mat::new(M_METAL, [0.13, 0.13, 0.14]);
-        let end = land + (n - 1) as f32 * tread;
+        let end = land + (n - 1) as f32 * going;
         let ye = y0 - drop * (n - 1) as f32 / n as f32;
         for s in [-1.0f32, 1.0] {
             let x = u + s * (hw - 0.06);
@@ -2195,6 +2214,7 @@ fn portico(k: &mut Kb, st: &Style, s: &KitSpec, zw: f32, half: f32, deep: f32, h
     let w = half * 2.0;
     let r = (h * 0.055).clamp(0.16, 0.7);
     cuboid_on(k, &f, [-0.25, w + 0.25], [-s.plinth.max(0.3), 0.04], [0.0, deep + 0.2], &st.plinth);
+    tread(k, &f, [-0.25, w + 0.25], [-s.plinth.max(0.3), 0.04], [0.0, deep + 0.2], &st.plinth);
     for i in 0..cols {
         let t = i as f32 / (cols - 1) as f32;
         // a wider middle bay in front of the door
@@ -2231,6 +2251,7 @@ fn portico(k: &mut Kb, st: &Style, s: &KitSpec, zw: f32, half: f32, deep: f32, h
         let d = deep + 0.2 + i as f32 * 0.32;
         let e = if cols > 3 { 0.25 } else { 0.0 };
         cuboid_on(k, &f, [-e, w + e], [-s.plinth.max(0.4), top], [d, d + 0.32], &sm);
+        tread(k, &f, [-e, w + e], [-s.plinth.max(0.4), top], [d, d + 0.32], &sm);
     }
 }
 
@@ -2500,6 +2521,7 @@ fn porch(k: &mut Kb, st: &Style, s: &KitSpec, f: &Fr, u: [f32; 2], depth: f32, d
     let boards = Mat::new(M_WOOD, [0.46, 0.44, 0.41]);
     let white = if st.trim.col.x < 0.2 { st.trim } else { Mat::new(M_PAINT, [0.92, 0.91, 0.88]) };
     cuboid_on(k, f, u, [deck - 0.2, deck], [0.0, depth], &boards);
+    tread(k, f, u, [deck - 0.2, deck], [0.0, depth], &boards);
     if deck - 0.2 - ground > 0.05 {
         let sk = if craftsman { st.base_mat } else { Mat::new(M_PAINT, [0.85, 0.84, 0.8]).layer(1) };
         cuboid_on(k, f, [u[0] + 0.05, u[1] - 0.05], [ground - 0.4, deck - 0.2], [0.0, depth - 0.06], &sk);
@@ -8577,6 +8599,16 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
 // ------------------------------------------------------------------ whole buildings
 
 pub fn building(s: &KitSpec) -> Mesh {
+    compose(s).m
+}
+
+/// The steps, porch and terrace that lead to the front door, as boxes to stand on: the drawn building is one mesh whose
+/// collider is its walls, and goes away as the player walks in.
+pub fn approach(s: &KitSpec) -> Vec<Tread> {
+    compose(s).treads
+}
+
+fn compose(s: &KitSpec) -> Kb {
     let mut kb = Kb::default();
     let k = &mut kb;
     let st = style(s);
@@ -8676,12 +8708,12 @@ pub fn building(s: &KitSpec) -> Mesh {
             _ => row_house(k, c, r),
         },
     }
-    kb.m
+    kb
 }
 
-fn finish(mut kb: Kb, f: impl FnOnce(&mut Kb)) -> Mesh {
+fn finish(mut kb: Kb, f: impl FnOnce(&mut Kb)) -> Kb {
     f(&mut kb);
-    kb.m
+    kb
 }
 
 pub(super) fn crenels(k: &mut Kb, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, m: &Mat) {

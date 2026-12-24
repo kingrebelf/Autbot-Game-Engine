@@ -5,7 +5,7 @@
 use super::floorplan::{plan_building as fp_plan, BuildingPlan, Input};
 use super::geom::{self, Obb};
 use super::grade::Graded;
-use super::draw::{draw_building, draw_settlement, pad_edits, road_edits, Canvas};
+use super::draw::{draw_approach, draw_building, draw_settlement, pad_edits, road_edits, Canvas};
 use super::roads::{CostField, Router};
 use super::settlement::{generate, Options, SettlementPlan};
 use super::terrain::Ground;
@@ -145,7 +145,10 @@ pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::
     // the plan's own footprint, centred on the building's
     let o = Obb { c: b.obb.c, half: Vec2::new(fp.width * 0.5, fp.depth * 0.5), angle: b.obb.angle };
     let tags = vec!["architect".into(), "lod_transient".into(), "interior".into(), format!("interior:{plan}:{}", b.id)];
-    Ok(draw_building(e, &fp, o, b.floor_y, true, tags, body, left, b.region.clone(), b.era.clone(), String::new()).0)
+    let mut ids = draw_approach(e, b, tags.clone(), body.clone(), left);
+    let left = left.saturating_sub(ids.len());
+    ids.extend(draw_building(e, &fp, o, b.floor_y, true, tags, body, left, b.region.clone(), b.era.clone(), String::new()).0);
+    Ok(ids)
 }
 
 fn body_name(e: &Engine) -> String {
@@ -227,6 +230,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         find_site: p.get("find_site").and_then(|v| v.as_bool()).unwrap_or(true),
         max_buildings: p.get("max_buildings").and_then(|v| v.as_u64()).unwrap_or(1200) as usize,
         essentials_only: p.get("essentials_only").and_then(|v| v.as_bool()).unwrap_or(false),
+        graded: false,
         district: String::new(),
     };
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement").to_string();
@@ -901,7 +905,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     };
     // replace an earlier city of this name
     let _ = clear_city(e, &json!({"name": name}));
-    let plan = {
+    let mut plan = {
         let g = EngineGround(e);
         city::plan_city(&g, &prof, &reqs, &opt)?
     };
