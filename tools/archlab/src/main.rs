@@ -185,6 +185,27 @@ fn main() {
             }); });
             for (k, t) in out.into_inner().unwrap() { println!("{k}\n{t}"); }
         }
+        // lab sheet '{"era":..,"items":["court_bench",..],"seed":1,"yaw":25,"out":"a.png"}': civic furniture side by side on steps, each scaled to its cell (all of it, 24 a picture, without items)
+        "sheet" => {
+            let book: Value = serde_json::from_str(include_str!("../../../rules/architect/civic.json")).unwrap(); let all = book["furniture"].as_object().unwrap();
+            let items: Vec<String> = a.get("items").and_then(|v| v.as_array()).map(|v| v.iter().map(|x| x.as_str().unwrap().to_string()).collect()).unwrap_or_else(|| all.keys().cloned().collect());
+            let out = a["out"].as_str().unwrap(); let cols = a.get("cols").and_then(|v| v.as_u64()).unwrap_or(6) as usize; let rows = a.get("rows").and_then(|v| v.as_u64()).unwrap_or(4) as usize; let yaw = a.get("yaw").and_then(|v| v.as_f64()).unwrap_or(25.0) as f32;
+            for (n, page) in items.chunks(cols * rows).enumerate() {
+                let mut sc = Scene::default(); println!("sheet {n}");
+                for (i, k) in page.iter().enumerate() {
+                    let (c, r) = ((i % cols) as f32, (rows - 1 - i / cols) as f32); let at = Vec3::new((c - (cols as f32 - 1.0) * 0.5) * 2.3, r * 1.9, -r * 1.9);
+                    sc.prim("cube", at + Vec3::new(0.0, -0.05, 0.0), Quat::IDENTITY, Vec3::new(2.24, 0.1, 1.84), Vec3::splat(0.42), 0.0);
+                    let size: Vec<f32> = all[k]["size"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+                    let spec = furniture::FurnSpec { item: k.clone(), size: [size[0], size[2], size[1]], era: prof.era.clone(), tier: "middle".into(), seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1) };
+                    let m = furniture::furniture(&spec); let f = 1.45 / (size[0].hypot(size[1]) * 0.95).max(size[2]);
+                    let lo = m.vertices.iter().fold(Vec3::MAX, |q, v| q.min(Vec3::from(v.pos))); let hi = m.vertices.iter().fold(Vec3::MIN, |q, v| q.max(Vec3::from(v.pos)));
+                    println!("  {} {k} {size:?} tris {} x {:.2}..{:.2} y {:.2}..{:.2} z {:.2}..{:.2}", i + 1, m.indices.len() / 3, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z);
+                    sc.mesh(&m, at - Vec3::Y * lo.y.min(0.0) * f, Quat::from_rotation_y(yaw.to_radians()), Vec3::splat(f), Vec3::ONE, 0.0);
+                }
+                let mid = Vec3::new(0.0, (rows as f32 - 1.0) * 0.95 + 0.5, -(rows as f32 - 1.0) * 0.95); let far = (cols as f32 * 2.3 * 0.5).max(rows as f32 * 1.75) / 0.2;
+                render(&sc, &Cam { eye: mid + Vec3::new(0.0, 0.42, 0.91) * far, look: mid, fov: 21.0, w: 1600, h: 1100 }, Vec3::new(0.5, 0.8, 0.6), true, &out.replace(".png", &format!("{n}.png")));
+            }
+        }
         "interior" => {
             let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let p = floorplan::plan_building(&rs, &Input { building: a["building"].as_str().unwrap().into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: a.get("tier").and_then(|v| v.as_str()).unwrap_or("middle").into(), seed: n("seed").unwrap_or(1.0) as u64 }).unwrap();
             println!("{} x {} m, {} levels", p.width, p.depth, p.levels.len()); for l in &p.levels { for r in &l.rooms { println!("  y{:.1} {} {} {:?}", l.y, r.id, r.kind, r.rect); } } if let Some(f) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(f, serde_json::to_string(&p).unwrap()).unwrap(); }

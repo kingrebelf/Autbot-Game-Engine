@@ -283,6 +283,7 @@ impl F {
 
     fn treadmill(&mut self) {
         let (w, d, h) = self.half();
+        self.feet(0.06);
         self.k.soft([-w, 0.05, -d], [w, 0.17, d], 0.02, &black());
         self.k.bx([-w + 0.12, 0.17, -d + 0.35], [w - 0.12, 0.175, d - 0.05], &plain([0.16, 0.16, 0.17], 0.9));
         for s in SIDES {
@@ -875,6 +876,7 @@ impl F {
             self.k.place(&k, Vec3::ZERO, 0.0);
             return self.drum(v3(-0.1, 0.95, 0.0), v3(-0.1, 1.19, 0.0), 0.07, 12, &clear_glass());
         }
+        self.casters();
         self.k.soft([-w, 0.1, -d], [w, 0.85, d - 0.05], 0.03, &white());
         self.fronts(-w + 0.03, w - 0.03, 0.15, 0.6, d - 0.05, 1, 3, true, &white());
         self.k.bx([-w, 0.85, -d], [w, 0.88, d], &grey());
@@ -1010,6 +1012,8 @@ impl F {
 
     fn incubator(&mut self) {
         let (w, d, h) = self.half();
+        self.casters();
+        self.rod(v3(0.0, 0.85, -d + 0.05), v3(0.0, h, -d + 0.05), 0.02, &grey());
         let linen = self.c.linen;
         self.k.soft([-w, 0.12, -d], [w, 0.85, d], 0.03, &white());
         self.fronts(-w + 0.04, w - 0.04, 0.2, 0.7, d, 2, 1, false, &white());
@@ -1030,6 +1034,9 @@ impl F {
         for i in 0..n {
             let x = -w + self.w * (i as f32 + 0.5) / n as f32;
             self.k.bx([x - 0.22, 0.1, -d + 0.04], [x + 0.22, 0.66, d - 0.06], &m);
+            for (a, b) in [(-0.18, -d + 0.08), (0.18, -d + 0.08), (-0.18, d - 0.1), (0.18, d - 0.1)] {
+                self.k.turned(v3(x + a, 0.0, b), &[(0.0, 0.0), (0.03, 0.01), (0.03, 0.05), (0.012, 0.06), (0.012, 0.11)], 8, [1.0; 2], &black());
+            }
             self.k.soft([x - 0.2, 0.68, -d + 0.06], [x + 0.2, 0.76, d - 0.08], 0.02, &linen);
             for (a, b, c, e) in [(-0.23, -0.215, -d + 0.03, d - 0.04), (0.215, 0.23, -d + 0.03, d - 0.04), (-0.215, 0.215, -d + 0.03, -d + 0.045), (-0.215, 0.215, d - 0.055, d - 0.04)] {
                 self.k.bx([x + a, 0.66, c], [x + b, 0.92, e], &clear_glass());
@@ -1087,6 +1094,7 @@ impl F {
             return;
         }
         self.k.soft([-w, 0.05, -d], [w, h, d - 0.08], 0.02, &steel());
+        self.feet(0.06);
         self.k.bx([-w + 0.05, h - 0.32, d - 0.08], [w - 0.05, h - 0.06, d - 0.06], &grey());
         self.screen(w * 0.15, h - 0.28, w * 0.75, h - 0.1, d - 0.05);
         let c = v3(0.0, h * 0.45, d - 0.09);
@@ -1097,6 +1105,7 @@ impl F {
 
     fn ice_bath(&mut self) {
         let (w, d, h) = self.half();
+        self.feet(0.06);
         let m = steel();
         self.k.bx([-w, 0.05, -d], [w, 0.12, d], &m);
         for (a, b, c, e) in [(-w, w, -d, -d + 0.05), (-w, w, d - 0.05, d), (-w, -w + 0.05, -d + 0.05, d - 0.05), (w - 0.05, w, -d + 0.05, d - 0.05)] {

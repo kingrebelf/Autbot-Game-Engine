@@ -219,6 +219,13 @@ impl F {
             }
         }
     }
+    /// Four stubby feet under a machine whose case starts a little off the floor.
+    pub(super) fn feet(&mut self, top: f32) {
+        let (w, d, _) = self.half();
+        for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            self.k.turned(v3(x * (w - 0.08), 0.0, z * (d - 0.12)), &[(0.0, 0.0), (0.035, 0.0), (0.03, top)], 8, [1.0; 2], &black());
+        }
+    }
     /// Parcels: brown boxes with tape.
     pub(super) fn parcel(&mut self, a: [f32; 3], b: [f32; 3]) {
         let c = shade([0.68, 0.52, 0.35], self.r.range([0.8, 1.12]));
@@ -435,7 +442,7 @@ impl F {
         for i in 0..8 {
             let (a, b) = (pins[self.r.int(0, 11) as usize], pins[(i * 5 + 3) % 12]);
             if a.distance(b) > 0.1 {
-                self.k.tube(&[a, b], 0.002, 3, &paint([0.8, 0.05, 0.05]));
+                self.k.tube(&[a, b], 0.004, 4, &paint([0.8, 0.05, 0.05]));
             }
         }
     }

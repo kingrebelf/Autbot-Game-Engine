@@ -394,6 +394,7 @@ impl F {
 
     fn vending(&mut self) {
         let (w, d, h) = self.half();
+        self.feet(0.1);
         if self.e < 5 {
             let k = self.part("break_counter", self.w, 1.6, self.d);
             return self.k.place(&k, Vec3::ZERO, 0.0);
@@ -456,6 +457,7 @@ impl F {
             self.rod(v3(-0.18, 1.25, 0.0), v3(0.18, 1.25, 0.0), 0.012, &iron);
             return;
         }
+        self.feet(0.06);
         let c = plain([0.84, 0.84, 0.82], 0.45);
         self.k.soft([-w * 0.62, 0.05, -d], [w * 0.62, h - 0.16, d - 0.03], 0.02, &c);
         for i in 0..3 {
@@ -625,6 +627,7 @@ impl F {
 
     fn safe(&mut self) {
         let (w, d, h) = self.half();
+        self.feet(0.1);
         let c = plain(if self.e < 5 { [0.1, 0.16, 0.13] } else { [0.3, 0.32, 0.34] }, 0.45);
         let metal = if self.e < 5 { brass() } else { steel() };
         self.k.soft([-w, 0.05, -d], [w, h, d - 0.06], 0.02, &c);
