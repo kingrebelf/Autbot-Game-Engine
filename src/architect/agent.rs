@@ -215,12 +215,47 @@ pub fn adopt_entities(of: u32, ids: &[u32]) {
     }
 }
 
-/// Draw a stored building's furnished interior inside its shell (the near distance tier). Returns the new ids.
-pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site) -> Result<Vec<u32>, String> {
+/// A building's rooms, planned ahead by `rooms_soon`; `None` while they are being worked out.
+type Rooms = Option<Result<BuildingPlan, String>>;
+static ROOMS: Mutex<BTreeMap<(u64, String, usize), Rooms>> = Mutex::new(BTreeMap::new());
+
+fn plan_rooms(plan: &str, b: &super::settlement::Site) -> Result<BuildingPlan, String> {
     let params = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
     let (prof, _) = profile_from(&params);
     let rs = Library::get().resolve(&prof)?;
-    let fp = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() })?;
+    fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() })
+}
+
+/// Are the rooms of a stored building planned? If not, another thread starts on them (a big house takes some tens of
+/// milliseconds: too long for a frame).
+pub(super) fn rooms_soon(plan: &str, b: &super::settlement::Site) -> bool {
+    let key = (plans_generation(), plan.to_string(), b.id);
+    let mut rooms = ROOMS.lock().unwrap_or_else(|e| e.into_inner());
+    // (what was planned for towns that have changed since)
+    rooms.retain(|k, _| k.0 == key.0);
+    match rooms.get(&key) {
+        Some(r) => r.is_some(),
+        None => {
+            if rooms.len() > 32 {
+                rooms.retain(|_, r| r.is_none());
+            }
+            rooms.insert(key.clone(), None);
+            let b = b.clone();
+            crate::robust::later("the rooms of a building", move || {
+                let r = crate::robust::guard_result("the rooms of a building", || plan_rooms(&key.1, &b));
+                if let Some(slot) = ROOMS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key) {
+                    *slot = Some(r);
+                }
+            });
+            false
+        }
+    }
+}
+
+/// Draw a stored building's furnished interior inside its shell (the near distance tier). Returns the new ids.
+pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site) -> Result<Vec<u32>, String> {
+    let ahead = ROOMS.lock().unwrap_or_else(|e| e.into_inner()).remove(&(plans_generation(), plan.to_string(), b.id)).flatten();
+    let fp = ahead.unwrap_or_else(|| plan_rooms(plan, b))?;
     let left = budget(e, 1500);
     if left < 50 {
         return Err("entity budget full".into());

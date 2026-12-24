@@ -3191,8 +3191,6 @@ pub fn build_archetypes() -> Vec<Archetype> {
             let c = (lo + hi) * 0.5;
             let r = ((hi - lo) * 0.5).length();
             let collision_radius = match sp.form {
-                Form::Rock => sp.height * 0.8,
-                Form::Stump => sp.trunk_radius * 1.2,
                 Form::Barrel => sp.trunk_radius,
                 f if f.is_tree() => sp.trunk_radius * 1.1,
                 _ => 0.0,

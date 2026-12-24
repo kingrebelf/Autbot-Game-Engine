@@ -301,6 +301,7 @@ fn key_of(w: What) -> u64 {
         What::Trunk(i) => 1 << 40 | i as u64,
         What::Tree(i) => 2 << 40 | i as u64,
         What::Log(i) => 3 << 40 | i as u64,
+        What::Stone(i) => 4 << 40 | i as u64,
     }
 }
 
@@ -309,7 +310,7 @@ pub fn prepare(sim: &mut Sim, dt: f64) {
     let mut near = std::mem::take(&mut sim.near);
     near.bulk = sim.com_v;
     // trunks and plain boxes stand behind the entities
-    near.things.retain(|t| matches!(t.what, What::Entity(id) if id != u32::MAX) || matches!(t.what, What::Log(_)));
+    near.things.retain(|t| matches!(t.what, What::Entity(id) if id != u32::MAX) || matches!(t.what, What::Log(_) | What::Stone(_)));
     for (i, t) in sim.trunks.iter().enumerate() {
         let half = (t.height * 0.5 + 0.15).max(0.2);
         let s = Solid::new(Kind::Cylinder, DVec3::new(t.x, t.base - 0.3 + half, t.z), DMat3::IDENTITY, DVec3::new(t.radius, half, t.radius));
@@ -450,7 +451,14 @@ pub fn scenery(e: &Engine, body: usize, sim: &Sim, dt: f64) -> Vec<Proxy> {
     });
     // trunks and logs on the ground
     out.extend(crate::treefall::lying_near(e, lo - grow, hi + grow));
+    // stones and dead wood
+    out.extend(stones(e, (lo + hi) * 0.5, ((hi - lo) * 0.5).length() + grow));
     out
+}
+
+/// The stones, stumps and dead trunks of the forest within `r` metres of `at`, as things that stand still.
+pub fn stones(e: &Engine, at: DVec3, r: f64) -> impl Iterator<Item = Proxy> {
+    crate::stones::near_site(e, at, r).into_iter().take(128).map(|s| Proxy::fixed(What::Stone(s.id), vec![s.solid], crate::stones::FRICTION))
 }
 
 /// The shapes of a car for whoever walks into it or stands on it: its body, and the cabin on top.

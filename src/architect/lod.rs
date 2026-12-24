@@ -145,13 +145,13 @@ pub fn tick(e: &mut Engine, dt: f32) {
         true
     });
     if run {
-        update(e);
+        update(e, false);
     }
 }
 
 /// Bring the tiers up to date now (screenshots, after the camera was placed).
 pub fn refresh(e: &mut Engine) {
-    update(e);
+    update(e, true);
 }
 
 /// Remove entities by id (and free kit meshes nobody uses).
@@ -449,7 +449,8 @@ pub fn proxy_mesh(origin: Vec3, boxes: &[ProxyBox]) -> crate::treegen::Mesh {
     kb.m
 }
 
-fn update(e: &mut Engine) {
+/// Bring the tiers up to date. `all`: every interior now; otherwise one at a time, once its rooms are planned.
+fn update(e: &mut Engine, all: bool) {
     let generation = agent::plans_generation();
     let mut st_guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = st_guard.get_or_insert_with(State::default);
@@ -530,11 +531,23 @@ fn update(e: &mut Engine) {
     if !gone.is_empty() {
         e.gc_generated_meshes();
     }
+    let mut spawned = false;
     for k in &want {
         if st.interiors.contains_key(k) || st.interiors.len() >= s.max_interiors {
             continue;
         }
         let Some(site) = sites.get(k) else { continue };
+        if !all {
+            if !agent::rooms_soon(&k.0, site) {
+                // (soon again, while there is something to wait for)
+                st.acc = 0.2;
+                continue;
+            }
+            if std::mem::replace(&mut spawned, true) {
+                st.acc = 0.2;
+                continue;
+            }
+        }
         let ids = agent::spawn_interior(e, &k.0, site).unwrap_or_default();
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
@@ -643,6 +656,6 @@ pub fn city_lod(e: &mut Engine, p: &Value) -> Result<Value, String> {
         reset(e, st);
         drop(g);
     }
-    update(e);
+    update(e, true);
     with(|st| Ok(json!({"settings": settings(st), "changed": changed, "loaded": st.last})))
 }
