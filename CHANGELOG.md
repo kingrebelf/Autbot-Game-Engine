@@ -17,6 +17,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Scenes with tens of thousands of objects no longer slow the panels down on every frame.
 - `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
   `studio` gained `open_scene` and `save_scene`.
+### Forests that follow the rules of a real wood
+- Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
+  are too close the larger stays, and the other dies or, if its kind bears shade (beech, fir, spruce, maple), waits as a
+  small tree under the canopy. Stands thin out by themselves as their trees grow.
+- Woods have an age structure: thickets, mature stands and old growth, with gaps where a giant fell and birch, pine,
+  seedlings, bushes and herbs crowd in. Light-loving kinds come first at edges and in gaps; shade-bearers rule the interior.
+- Slopes facing the pole are cooler and moister than those facing the equator and carry other trees. Willows and birches line
+  temperate rivers. Below the tree line trees are low and stand in clumps. Shrubs grow in clumps, seedlings near
+  their parents, bilberry under northern conifers.
+- Oaks and birches in the closed wood have a long bole and a narrow crown (`oak2`, `birch2`); the spreading forms stand at
+  the edge and in the open.
+- Fuller, finer conifers: firs, larches and pines no longer grow in storeys with daylight between them. Broadleaf
+  crowns further than about 20 m end in leaves instead of half-metre plates. Trunks under the canopy are no longer blue,
+  baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
+- Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
+
 
 ### People move like people
 - Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
@@ -35,6 +51,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (`cam_lead`), rises on the way down a slope, and with a gamepad swings back behind the character (`cam_recenter`).
   `cam_handheld` adds a hand-held camera's movement (off by default).
 - `list_animations` gives the ground speed of each clip of a generated person.
+
 ### Agents, games and releases
 - The agent API has its own web server (`src/http.rs`): connections stay open between calls, `localhost` answers at
   once on Windows (IPv6 too), and a stuck or hostile client cannot block the others or use up memory.
