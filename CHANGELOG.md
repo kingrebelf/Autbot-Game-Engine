@@ -23,7 +23,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   cars got about 55% more trips done.
 - At a busy roundabout an entry could wait nine minutes for a gap. Whoever has waited longest is now let in after 100 s.
 - The second car in a queue could be given its turn at a junction. The first one then waited for it, and the whole
-  town for both. In a survey of 48 towns 1 of 6,896 cars now waits too long; it was 13 of 6,547.
+  town for both. In a survey of 48 towns 1 of 6,896 cars waits too long.
 - Cars turning round in a very short dead end no longer block the junction before it for good.
 - Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
   stops clear of side streets, and who waits within 22 m of the door walks to it.
