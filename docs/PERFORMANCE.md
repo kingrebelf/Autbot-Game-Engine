@@ -132,6 +132,8 @@ first second after start is not representative.
 | Entities on the frame's threads | Placing, choosing, sorting and culling entities, the check of the collision index against them and the search for animated ones run on the frame's threads. | |
 | Commands in pieces | The frame is recorded in four pieces (up to the shadows, the main pass, glass, post). wgpu checks and translates what was recorded when a piece is finished, and the pieces are finished side by side. | |
 | Lamp shadow maps | On GPUs without ray tracing, only the entities a chosen lamp reaches are looked at to see whether its shadow map is still good. | `local_shadow_maps` |
+| Ray tracing: what moved | The list of what can be hit is compared with the one last built, place by place, and only the places that differ are written; each mesh is looked at once however many entities use it. | `raytracing` |
+| Memory from its own pool | The engine uses the mimalloc allocator: a frame asks for megabytes and gives them back, and the system allocators passed those to and from the kernel every time. | |
 | Built ground | A ground pixel in a town asks dozens of terrain edits whether it lies on a pad or a road; as only the strongest answer counts they are read without putting them in order first. Grass is not worked out where an edit cleared the ground. | |
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
