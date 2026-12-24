@@ -36,6 +36,7 @@ pub const MAT_TRIPLANAR: u32 = 4; // surface array, triplanar (rocks)
 pub const MAT_CAP: u32 = 5; // plain vertex colour (mushrooms)
 pub const MAT_SOLID: u32 = 6; // entity primitives
 pub const MAT_FAUNA: u32 = 7; // animals (fauna.rs): plain vertex colour, posed and moved in the vertex shader; the layer byte says which animal and part
+pub const MAT_BEAST: u32 = 8; // the large animals (beasts.rs): skinned in the vertex shader; the layer byte is the kind
 
 pub(crate) fn pack_snorm(v: Vec3) -> u32 {
     let f = |x: f32| ((x.clamp(-1.0, 1.0) * 127.0).round() as i8) as u8 as u32;

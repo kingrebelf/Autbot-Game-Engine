@@ -445,6 +445,11 @@ const VEG_SHADOW_DEBUG: f32 = 1.0; // the same for the shadow: below 1 mesh shad
 // draw distance (three times the ground-cover radius): insects come with the litter tiles and ground birds with
 // the ground-cover tiles, which reach less far on lower presets. Used by the culler and by veg.wgsl.
 const ARCH_FAUNA: u32 = 32u;
+// The large animals (beasts.rs) are instances of ARCH_FAUNA drawn from lists of their own, one to a kind: the culler
+// files them under this + the kind, with these distances (at scale 1, reference pixels) for their four levels.
+const ARCH_BEAST: u32 = 64u;
+const BZ_LOD: vec3f = vec3f(16.0, 42.0, 120.0);
+const BZ_FUR: f32 = 11.0; // how far the fur's shells are seen (m)
 fn fauna_far(species: u32, maxd: f32) -> f32 {
     if (species == 2u) { return min(45.0, maxd * 0.07); }
     if (species == 7u) { return min(30.0, maxd * 0.045); }
