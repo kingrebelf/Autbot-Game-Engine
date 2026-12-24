@@ -1386,8 +1386,27 @@ impl Gen<'_> {
                 if (h1 - h0).abs() / len > gmax || !self.free(&rw, 5.0, None) || rw.contains(centre) {
                     continue;
                 }
-                // terminal beside the runway's middle
                 let side = Vec2::new(-dir.y, dir.x);
+                // no stream through the runway, the apron or the ground between them
+                let mut strips = vec![(c, len + 60.0, -width * 0.5 - 10.0, width * 0.5 + 10.0), (c, len * 0.4, width * 0.5 + 10.0, width * 0.5 + 125.0)];
+                if bt.form_params.get("runways").copied().unwrap_or(1.0) >= 2.0 {
+                    strips.push((c - side * (width + 300.0), len + 60.0, -width * 0.5 - 10.0, width * 0.5 + 10.0));
+                }
+                let step = 8.0;
+                let wet = strips.iter().any(|&(m, long, from, to)| {
+                    let (n, k) = ((long / step).ceil() as i32, ((to - from) / 20.0).ceil() as i32);
+                    (0..=n).any(|i| {
+                        (0..=k).any(|j| {
+                            let q = m + dir * ((i as f32 / n as f32 - 0.5) * long) + side * (from + (to - from) * j as f32 / k as f32);
+                            let (h, w) = self.g.height_water(q.x, q.y);
+                            h < w + 0.5
+                        })
+                    })
+                });
+                if wet {
+                    continue;
+                }
+                // terminal beside the runway's middle
                 let (tw, td) = self.footprint(bt, 1.0);
                 let tc = c + side * (width * 0.5 + 40.0 + 90.0 + td * 0.5);
                 let to = obb_from(tc, tw, td, geom::seg_angle(side));
@@ -2186,6 +2205,21 @@ impl Gen<'_> {
             "features": by_feature,
             "landmarks": landmarks,
         });
+        // runways and aprons, as circles no road between towns runs through
+        let strips = self.plan.features.iter().filter(|f| matches!(f.kind.as_str(), "runway" | "apron"));
+        let clear: Vec<[f32; 3]> = strips
+            .flat_map(|f| {
+                let (a, r) = (f.yaw_deg.to_radians(), f.size[0] * 0.5 + 15.0);
+                let n = (f.size[2] / r).ceil().max(1.0) as i32;
+                (0..=n).map(move |i| {
+                    let t = (i as f32 / n as f32 - 0.5) * f.size[2];
+                    [r2(f.pos[0] + a.sin() * t), r2(f.pos[2] + a.cos() * t), r2(r)]
+                })
+            })
+            .collect();
+        if !clear.is_empty() {
+            self.plan.stats["keep_clear"] = json!(clear);
+        }
     }
 }
 
