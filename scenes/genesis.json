@@ -77,8 +77,8 @@
         "rotation_period": 85543.66179447024,
         "seed": 244,
         "spawn": [
-         10.0,
-         20.0
+         27.468,
+         -173.005
         ],
         "spin_phase": 302.6658008469576,
         "surface_gravity": 9.81,
@@ -158,6 +158,5 @@
   ],
   "home": "Terra",
   "name": "Autbot Universe"
- },
- "build": []
+ }
 }

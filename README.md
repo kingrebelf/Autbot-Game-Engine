@@ -199,6 +199,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
 | fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
+| make a planet by plates, rain and rivers, and find places on it | [docs/PLANETS.md](docs/PLANETS.md) |
 | drive the engine from an AI agent or a script | [AGENTS.md](AGENTS.md), [docs/AGENT_API.md](docs/AGENT_API.md), [docs/tools-reference.md](docs/tools-reference.md) |
 | write gameplay scripts | [docs/SCRIPTING.md](docs/SCRIPTING.md) |
 | read or write scene files | [docs/SCENES.md](docs/SCENES.md) |
@@ -311,6 +312,26 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 ![200 animated glTF characters skinned on the GPU, with the HUD counting them](docs/images/gpu_skinning_crowd.jpg)
 
 ![GPU-skinned characters and a fox casting ray-traced shadows in their walking pose](docs/images/gpu_skinning_rt_shadows.jpg)
+
+## Planets made by geology, not by noise
+
+The preset `simulated` makes a planet the way a real one comes to be. Tectonic plates collide and raise ranges, winds
+carry rain onto them and leave their far sides dry, and rivers wear the land down over millions of years until every one
+of them runs downhill from its springs to the sea or to a lake. Biomes follow from that climate. It takes about 25
+seconds the first time and is then kept on disk. Double-click **Play Genesis** to land on one, or type
+`planet simulate 42` in the console.
+
+![A simulated planet: ranges along its plate borders, rain shadows, rift lakes, trenches and rivers](docs/images/planets/map.jpg)
+
+| | |
+| --- | --- |
+| ![Snow peaks on the wet side of a range, red desert in its rain shadow](docs/images/planets/range.jpg) | ![A river in the valley it has cut](docs/images/planets/valley.jpg) |
+| ![A lowland river between forest and savanna](docs/images/planets/lowland.jpg) | ![The same planet from orbit](docs/images/planets/orbit.jpg) |
+
+Designers and agents steer it: `geology` sets the share of ocean, the number of plates, age, rainfall and lakes, and
+takes ranges, rifts, seas and lakes drawn as paths, which rivers and rain then react to. `planet_report` lists the
+continents, ranges, rivers and lakes and draws maps; `find_places` finds the best harbours, river mouths, passes and
+valleys to build in. See [docs/PLANETS.md](docs/PLANETS.md).
 
 ## Graphics: ray tracing, global illumination, textures, lights and weather
 
@@ -481,6 +502,7 @@ Press `` ` `` or `T`, type a command, press Enter. `help` lists them all.
     preset low|medium|high|ultra|extreme
     set <key> <value>               change one setting; get <key>; settings
     seed <n>                        generate a different world
+    planet simulate <seed>          make the planet by plates, rain and rivers; planet report; planet find harbour
     spawn <mesh> [x y z]            place an object; delete <id>; entities
     flatten [r] [h] | raise [r] [h] | clear [r] | undo_terrain
     undo [n] | redo [n] | history   take back or redo changes to the world (Ctrl+Z / Ctrl+Y)
