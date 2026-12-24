@@ -137,7 +137,8 @@ hunt). Nothing in it is compiled into the engine.
 
     autbot.exe --game examples\crime-city
 
-Walk to the diner marker to start the first mission; press `1`-`4` to answer in dialogue. With the engine running,
+Walk to the diner marker to start the first mission; press `1`-`4` to answer in dialogue and `Backspace` to try a
+failed mission again. With the engine running,
 open http://127.0.0.1:7777/missions/editor to see and edit the missions as graphs; saved changes take effect at
 once. As an agent: `list_missions`, `simulate_player {campaign: true}` (plays every branch of every mission),
 `start_mission {id: "meet_the_contact", autoplay: true}`. See [docs/MISSIONS.md](../docs/MISSIONS.md).

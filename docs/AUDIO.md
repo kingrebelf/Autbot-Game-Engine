@@ -15,19 +15,59 @@ always heard. An agent cannot listen, so every part of this can be checked with 
 
 | Sound | Follows |
 | --- | --- |
-| Wind | the `wind` setting, gusting; stronger the higher you are; none where there is no air (Selene) |
-| Leaves rustling | trees around you and the wind |
-| Water lapping | open water within about 30 m, or standing in it |
-| Birdsong | trees and daylight, loudest at dawn; quiet high up and under water |
-| Insects | warm nights (not on snow) |
-| Footsteps | the ground under you and your shoes (see below); faster when running |
+| Wind | the `wind` setting, in gusts that travel past; stronger the higher you are, sheltered among trees; also your own speed (an open car, a fall); none where there is no air (Selene) |
+| Leaves and needles | the trees around you and the wind; needles rush, leaves rustle |
+| Rain | the `rain` setting and what it falls on: spatter on paving, a soft hiss on soil, taps on leaves, a drumming roof when you are under one, and dull and far off from indoors |
+| Snow | is silent, and hushes everything else |
+| Thunder | lightning in a storm: each stroke has a distance (hundreds of metres to 12 km), the clap comes at the speed of sound and is a crack when near, a long rumble when far |
+| Sea, lakes, rivers | waves breaking on a coast, lapping by still water, running water and waterfalls by streams |
+| Birds | ten kinds with their own songs; from first light, loudest around sunrise; fewer in wind, rain and cold; owls and nightingales at night in woods; gulls by the sea |
+| Insects and frogs | crickets on warm nights (they chirp faster the warmer it is, as real ones do), cicadas in hot woods by day, frogs in wetlands at night |
+| A town | far-off traffic when there are buildings around |
+| Indoors | walls and a roof around you (or an indoor acoustic zone) shut the outside out |
+| Footsteps | the ground under you and your shoes (see below); faster when running; characters near you too |
 | Landing | a thud when you land hard |
-| Chopping, creaking, crashing | trees being cut, starting to fall and hitting the ground (placed where the tree is) |
+| Trees | being cut, starting to fall and hitting the ground (placed where the tree is) |
 | Splashes | going into the water or under it |
-| Vehicles | every vehicle near you has a synthesised engine following its rpm, throttle and gear changes |
+| Combat | shots by kind of gun, empty and reload clicks, explosions, hits on what was hit |
+| Collisions | vehicle crashes by how hard they are, breaking glass, broken parts, bodies falling |
+| Doors | opening and closing, wood or metal; car doors when you get in and out |
+| Streets | sirens, horns, crowds, fires, street music, fireworks and building work, from the city's events |
+| Vehicles | every vehicle near you has a synthesised engine following its rpm, throttle and gear changes, with tyres on the road or the dirt and a squeal when they slip |
+| Menus | clicks when you move and choose; the world is hushed while a menu is up |
+| Missions | short musical phrases for started, completed, failed and found out |
 | Music | only when a game turns it on (`set_music`) |
 | Under water | everything is muffled, with an underwater reverb |
-| Saving | a short tone (interface sounds) |
+
+![Weather, water and wildlife](images/audio/nature.png)
+
+## Sound effects
+
+`play_sound {sound}` takes these names besides `footstep`, `tone` and `.wav` files:
+
+| Group | Names |
+| --- | --- |
+| Combat | `gunshot` (with `weapon`: `pistol`, `smg`, `rifle`, `shotgun`, `sniper`, `suppressed`), `gun_empty`, `gun_reload`, `explosion` (with `size`), `punch`, `whoosh` |
+| Hits | `impact` (with `material`: `metal`, `panel`, `wood`, `stone`, `glass`, `plastic`, `soil`, `flesh`, and `size` 0..1), `glass_break`, `car_crash`, `crash`, `thud`, `chop`, `creak`, `splash` |
+| Doors | `door_open`, `door_close`, `door_metal`, `car_door` |
+| Streets | `siren`, `siren_yelp`, `siren_two_tone`, `horn`, `alarm`, `crowd`, `cheer`, `applause`, `fire`, `firework` |
+| Sky | `thunder` |
+| Interface | `ui_click`, `ui_hover`, `ui_back`, `ui_open`, `ui_confirm`, `ui_error`, `ui_notify`, `pickup`, `cash` |
+
+Sirens, horns, alarms, crowds and fires go on for `seconds`, or with `loop: true` until `stop_sounds {id}`. Each
+name has its own natural reach: a shot carries kilometres, a door some tens of metres. Every playing of a sound is
+a little different.
+
+Impacts are modelled as the struck thing ringing: a few modes with the spacing and damping of the material, struck
+by a pulse that is shorter, and so brighter, the harder the blow. Shots and blasts are a pressure wave (sharp
+front, long shallow dip), the hiss of the gas, the action of the gun and the ground's reflection.
+
+![Gameplay sounds](images/audio/effects.png)
+
+**From events.** Nothing needs wiring up: the engine listens to its own events (`weapon_fired`, `explosion`,
+`vehicle_collision`, `entity_hit`, `door_opened`, `mission_completed`...). A script can raise its own:
+`emit("gunshot", "120,-40")` (x and z as text), and the same for `explosion`, `car_crash`, `horn` and `glass`, are
+heard there.
 
 ## Footsteps: 15 surfaces, 5 shoes
 
@@ -71,7 +111,11 @@ An empty `markers` list removes them.
 - **Doppler:** from the relative velocity of the listener and the source (entity velocity, vehicle velocity, or how
   fast the position changes): rate = (343 + v_listener) / (343 + v_source), along the line between them, clamped to
   0.5..2 and smoothed. The voice is read at that fractional rate, so a passing car drops in pitch.
-- **Air absorption:** high frequencies fade with distance (low-pass at 20 kHz / (1 + d / 150 m), at least 1.5 kHz).
+- **Air absorption:** high frequencies fade with distance (low-pass at 20 kHz / (1 + d / 28 m), at least 250 Hz):
+  about 4.4 kHz at 100 m, 550 Hz at a kilometre, which is close to what air does on a mild day.
+- **The speed of sound:** a one-shot sound 340 m away is heard a second after it happens.
+- **Headphones:** with the `headphones` setting on, the far ear hears a sound up to 0.7 ms later and with its highs
+  shaded by the head (a sphere model), instead of only quieter. Leave it off for loudspeakers.
 - **Occlusion:** the line from the listener to the source is checked about 7 times a second against the terrain
   (14 samples along it) and against walls: entities with `collider` that are at least 1 m across and tall (rotated
   boxes; trees and `data.occlude: false` do not block). A hill or wall in the way lowers the level and the highs
@@ -188,7 +232,9 @@ Off until a game turns it on, so the default world has no music.
 
 The score is procedural and in a key: each state has a mode, a four-bar chord progression (one chord a bar), a
 tempo and its grooves. Layers come in with intensity: a pad (the chord over its root) always, bass from 0.2,
-percussion (kick, snare, hats) from 0.45 and an arpeggio from 0.7, each scaled by the state.
+percussion (kick, snare, hats) from 0.45 and an arpeggio from 0.7, each scaled by the state. The pad's voices move
+to the nearest notes of the next chord, the bass walks into chord changes, and the drums fill at the end of every
+fourth bar.
 
 | State | Mode, progression | Tempo |
 | --- | --- | --- |
@@ -215,7 +261,9 @@ fed its rpm, throttle and gear changes from the soft-body drivetrain each frame 
 - A four-stroke engine fires `cylinders` times every two revolutions: its fundamental is `rpm * cylinders / 120`
   Hz. Each firing is a pressure pulse, sharper under load and at revs, through exhaust and intake resonances; the
   per-cylinder pulse pattern gives each layout its character (the cross-plane V8's burble, the flat-six's rasp,
-  the V12's smooth wail).
+  the V12's smooth wail). The pulses travel down an exhaust pipe with reflections at its open end, and at low revs
+  the valve gear and the intake are heard on top.
+- Tyres: a roar that grows with speed, on tarmac or on loose ground, and a squeal when they slip on hard ground.
 - Profiles: `inline4` (turbo), `v6`, `v8`, `flat6` (turbo), `v12`, `electric` (a motor whine at rpm/60 x 8 with
   inverter tones). The profile is guessed from the vehicle's name (an inline-4 when nothing matches);
   `vehicle_sound {id, profile}` sets it.
@@ -259,7 +307,7 @@ without sound.
 
 | Tool | What it does |
 | --- | --- |
-| `play_sound {sound, position? \| entity?, volume?, pitch?, pan?, bus?, surface?, shoe?, loop?, min_distance?, max_distance?, rolloff?, freq?, seconds?}` | `footstep`, `thud`, `chop`, `creak`, `crash`, `splash`, `tone`, or a `.wav` file (cached); returns its `id` |
+| `play_sound {sound, position? \| entity?, volume?, pitch?, pan?, bus?, surface?, shoe?, weapon?, material?, size?, loop?, min_distance?, max_distance?, rolloff?, freq?, seconds?}` | any of the [sound effects](#sound-effects), `footstep`, `tone`, or a `.wav` file (cached); returns its `id` |
 | `stop_sounds {id?}` | stop one sound (any id, dialogue too), or every effect and dialogue line |
 | `audio_state` | everything below, in numbers |
 | `record_audio {path, seconds}` | record the mix to a `.wav`; event `audio_recorded {path, seconds, peak, rms}` |
@@ -299,6 +347,10 @@ and its `lowpass` is a few hundred Hz. With a line of dialogue playing, `buses.m
 `set_music {state: "combat"}` the `music.playing_state` changes at the next bar. In a quiet meadow at night,
 `ambience.birds` is near 0 and `insects` above 0. `record_audio` keeps a file a person can listen to later.
 
+`limiter_db` is how much the final limiter holds the mix down now (0 almost always; steady values above 3 or so
+mean the mix is too hot), and `mixer_load` the part of real time the mixer needs. `ambience` also has rain, surf,
+stream, frogs, cicadas, town, `roof`, `indoors` and the temperature the crickets go by.
+
 A headless engine has no speakers but still mixes the sound in real time, so meters and recordings work in the
 cloud and in CI.
 
@@ -313,14 +365,34 @@ cloud and in CI.
 | `src/audio_music.rs` | the adaptive score |
 | `src/audio_engine_synth.rs` | engine synthesis |
 | `src/audio_foley.rs` | footsteps |
+| `src/audio_fx.rs` | shots, blasts, thunder, impacts, glass, doors, sirens, crowds, fire, interface sounds |
+| `src/audio_nature.rs` | the ambience: wind, rain, water, birds, insects, frogs, a town |
+| `src/audio_prim.rs` | the parts they share: noise, filters, struck modes, band-limited waves |
+| `src/audio_world.rs` | which of them play when: surroundings, wildlife hours, and the engine's events |
 
 The mixer runs fed by the sound device (cpal: WASAPI on Windows, Core Audio on macOS, ALSA on Linux) or, without
-one, by a timer. It does not allocate while it renders, except when a sound starts (and the list of names it
-publishes now and then). At most 96 voices play at once (the oldest one-shot gives way; dialogue never does), 8
-bird calls and 16 waiting dialogue lines. A busy mix (64 moving voices with occlusion filters and reverb sends, the
-cathedral reverb, combat music at full intensity, two engines and the ambience) renders one second in about 100 ms
-on one core in a release build (10% of real time; measured on a shared 4-core cloud machine with
-`cargo test --release audio_busy_mix -- --nocapture`).
+one, by a timer. It never allocates or frees while it renders:
+voices are built on the engine's thread and handed over, and handed back when they end.
+
+At most 96 voices play at once. When one more is wanted, the voice that can be heard least (its level after
+distance, and its priority) fades out in 5 ms; dialogue never gives way, and interface sounds and loops only last. The master ends
+in a look-ahead limiter at -1 dBFS (3 ms ahead), so two dozen explosions at once are loud, not distorted.
+
+A worst case of 96 moving voices with filters and reverb sends, 16 of them engines, the cathedral reverb, combat
+music at full intensity and wind, leaves, water, birds and insects takes about 18% of real time on one core in a
+release build (measured on a shared cloud machine; a normal scene takes a few percent).
+
+The same five things rendered by the first version of the sound and by this one: birds, an idling V8, 24 crashes at
+once, a line of dialogue and a whisper (left before, right after; low notes at the bottom, on a logarithmic scale):
+
+![Before and after](images/audio/before_after.png)
+
+### Levels
+
+Nobody has tuned these by ear: they are set from measurements, with real sounds' levels as a guide. At full volume
+in LUFS (short, loud events as their loudest 0.4 s): a breeze about -35, a gale -17, steady rain -25, birds -30,
+crickets -37, footsteps -18 (gravel) to -32 (carpet), an idling V8 -33 and the same at full throttle -15, music -17
+to -23, speech -14 to -18, a rifle shot -12, an explosion near by -5.
 
 The figures on this page are rendered from the engine's own synthesis by `cargo test audio_figures -- --ignored`
 (`src/audio_figures.rs`), which writes them to `docs/images/audio/`.

@@ -234,18 +234,18 @@ impl Properties {
     /// Income per game day with upgrades.
     pub fn income_per_day(&self, id: &str) -> i64 {
         let (Some(d), st) = (self.defs.get(id), self.state.get(id)) else { return 0 };
-        d.income_per_day + st.map(|s| s.upgrades.iter().filter_map(|u| d.upgrade(u)).map(|u| u.income_bonus).sum::<i64>()).unwrap_or(0)
+        st.map(|s| s.upgrades.iter().filter_map(|u| d.upgrade(u)).fold(d.income_per_day, |a, u| a.saturating_add(u.income_bonus))).unwrap_or(d.income_per_day).max(0)
     }
 
     pub fn upkeep_per_day(&self, id: &str) -> i64 {
         let (Some(d), st) = (self.defs.get(id), self.state.get(id)) else { return 0 };
-        d.upkeep_per_day + st.map(|s| s.upgrades.iter().filter_map(|u| d.upgrade(u)).map(|u| u.upkeep_bonus).sum::<i64>()).unwrap_or(0)
+        st.map(|s| s.upgrades.iter().filter_map(|u| d.upgrade(u)).fold(d.upkeep_per_day, |a, u| a.saturating_add(u.upkeep_bonus))).unwrap_or(d.upkeep_per_day).max(0)
     }
 
     /// Vehicle slots with upgrades.
     pub fn capacity(&self, id: &str) -> u32 {
         let (Some(d), st) = (self.defs.get(id), self.state.get(id)) else { return 0 };
-        d.capacity + st.map(|s| s.upgrades.iter().filter_map(|u| d.upgrade(u)).map(|u| u.capacity_bonus).sum::<u32>()).unwrap_or(0)
+        st.map(|s| s.upgrades.iter().filter_map(|u| d.upgrade(u)).fold(d.capacity, |a, u| a.saturating_add(u.capacity_bonus))).unwrap_or(d.capacity)
     }
 
     fn max_stored(&self, id: &str) -> i64 {
@@ -446,7 +446,7 @@ pub fn sell_property(g: &mut Gameplay, id: &str, out: &mut Out) -> Result<Value,
         return Err(format!("you do not own {}", def.display_name()));
     }
     let st = g.property.state.get(id).cloned().unwrap_or_default();
-    let invested = def.price + st.upgrades.iter().filter_map(|u| def.upgrade(u)).map(|u| u.price).sum::<i64>();
+    let invested = st.upgrades.iter().filter_map(|u| def.upgrade(u)).fold(def.price, |a, u| a.saturating_add(u.price));
     let refund = (invested as f64 * def.sell_fraction).round() as i64;
     g.economy.add_money(refund.saturating_add(st.stored), &format!("sold property {id}"), out)?;
     g.property.owned.remove(id);
@@ -557,7 +557,7 @@ pub fn call(g: &mut Gameplay, op: &str, p: &Value, v: &WorldView, o: &mut Out) -
                         Some("not for sale".to_string())
                     } else if d.requires.as_ref().is_some_and(|c| !c.eval(g, v)) {
                         Some("requirements not met".to_string())
-                    } else if g.economy.money + g.economy.config.max_debt < d.price {
+                    } else if g.economy.money.saturating_add(g.economy.config.max_debt) < d.price {
                         Some("not enough money".to_string())
                     } else {
                         None

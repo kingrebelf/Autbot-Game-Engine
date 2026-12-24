@@ -5,17 +5,23 @@
   "category": "side",
   "giver": "June",
   "requires": {"contact": "june"},
-  "start": "pickup",
+  "start": "brief",
   "nodes": {
-    "pickup": {"type": "objective", "text": "Pick up June's package at the docks", "goals": [{"interact": "june_package"}], "next": "deliver",
+    "brief": {"type": "dialogue",
+      "lines": [
+        {"speaker": "June", "text": "Package on the pallet behind you. Motel, room at the end.", "mood": "dry"},
+        {"speaker": "June", "text": "If it ticks, that's a clock. Probably. Ninety seconds, and no police."}],
+      "next": "pickup"},
+    "pickup": {"type": "objective", "text": "Pick up June's package", "goals": [{"interact": "june_package", "text": "Take the package from the pallet"}], "next": "deliver",
       "on_complete": [{"do": "give_item", "item": "package"}]},
-    "deliver": {"type": "objective", "text": "Take the package to the motel", "goals": [{"reach": [200, 0, -90], "radius": 8}],
+    "deliver": {"type": "objective", "text": "Take the package to the motel", "goals": [{"reach": [200, 0, -90], "radius": 8, "text": "Reach the Starlite Motel"}, {"item": "package", "text": "Don't lose the package"}],
       "time_limit": 90, "on_timeout": "late", "next": "on_time",
       "fail_if": [{"if": {"wanted": 2, "op": ">="}, "reason": "You brought the police to June's client"}]},
     "on_time": {"type": "action", "actions": [{"do": "take_item", "item": "package"}], "next": "end_on_time"},
-    "late": {"type": "objective", "text": "Deliver it anyway", "goals": [{"reach": [200, 0, -90], "radius": 8}], "next": "late_hand"},
-    "late_hand": {"type": "action", "actions": [{"do": "take_item", "item": "package"}], "next": "end_late"},
-    "end_on_time": {"type": "end", "outcome": "on_time", "actions": [{"do": "money", "amount": 250}, {"do": "faction", "faction": "triads", "amount": 3}]},
-    "end_late": {"type": "end", "outcome": "late", "actions": [{"do": "money", "amount": 50}]}
-  }
+    "late": {"type": "objective", "text": "You're late. Deliver it anyway", "goals": [{"reach": [200, 0, -90], "radius": 8, "text": "Reach the Starlite Motel"}], "next": "late_hand"},
+    "late_hand": {"type": "action", "actions": [{"do": "if", "if": {"item": "package"}, "then": [{"do": "take_item", "item": "package"}]}], "next": "end_late"},
+    "end_on_time": {"type": "end", "outcome": "on_time", "actions": [{"do": "money", "amount": 250}, {"do": "xp", "amount": 40}, {"do": "faction", "faction": "triads", "amount": 3}, {"do": "text", "from": "june", "text": "Client's happy. Client is never happy."}]},
+    "end_late": {"type": "end", "outcome": "late", "actions": [{"do": "money", "amount": 50}, {"do": "text", "from": "june", "text": "Fifty. The rest was for being on time."}]}
+  },
+  "on_fail": [{"do": "if", "if": {"item": "package"}, "then": [{"do": "take_item", "item": "package"}]}]
 }

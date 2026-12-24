@@ -110,6 +110,23 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Settings, scenes, builds and other files are written whole or not at all, also when the power goes.
 - Graphics devices with small buffer limits (old GPUs, software renderers) start with shorter plant lists instead of
   stopping at start-up.
+### Missions and gameplay: an editor for everybody, and rules that hold
+- The mission editor (`/missions/editor`) builds a whole mission without JSON: forms for lines, answers, goals,
+  conditions, actions, rewards and fail rules, six templates, drag from a node to create the next one, copy and
+  paste, search, minimap, checks on the node while you type, every simulated way painted on the graph, names and
+  positions taken from the running game, autosave. `gameplay_ids` (new tool) lists the names. Saved mission files are laid out to be read: no default or
+  empty fields, nodes in the order they are played.
+- Trying a failed mission again works: `Backspace` or the d-pad's up within a minute. The player goes back to where
+  the checkpoint was, keeps the mission's start gifts and what other missions paid meanwhile, and the clock goes on.
+- Fixed: missions that stopped for good (a failed mission with `start_when`, an answer list with nothing to offer,
+  a retry that undid another mission, goals added while a mission runs), bonus variables that were never set,
+  events lost between two frames, item goals that stayed met after the item was gone.
+- Rewards that do not fit the inventory wait instead of vanishing. A failed delivery takes its parcel back.
+  Editing a definitions file no longer resets the player's money.
+- Police: officers arrive out of the way, search and go home; a chase can be ended by hiding; more are sent when all
+  are gone; a bribe costs money and is refused without it; an arrest takes illegal items; one kill is one crime.
+- `mission_state` goals have `kind`, `progress`, `position`, `distance`; new condition `{"dead": "tag"}`.
+- Crime City: all six missions rewritten, every branch playable to its end by a person, not only by the simulator.
 
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
