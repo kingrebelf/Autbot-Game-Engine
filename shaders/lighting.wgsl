@@ -126,7 +126,11 @@ fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
 // and brighter clearings. `fallback` is the material's own estimate, used
 // outside the map.
 fn sky_visibility(rel_pos: vec3f, n: vec3f, frag: vec2f, fallback: f32) -> f32 {
-    if (G.sky_occ.y < 0.5) { return fallback; }
+    // The map looks straight down, so it only means something for ground that faces up: on a rock
+    // face every tree on the clifftop would smear a dark band all the way down the wall (and the
+    // bands slid about as the map followed the camera).
+    let facing = smoothstep(0.45, 0.8, n.y);
+    if (G.sky_occ.y < 0.5 || facing <= 0.0) { return fallback; }
     let p = rel_pos + n * 0.4 + vec3f(0.0, 0.6, 0.0);
     let lp = G.sky_vp * vec4f(p, 1.0);
     let uv = lp.xy * vec2f(0.5, -0.5) + 0.5;
@@ -145,10 +149,6 @@ fn sky_visibility(rel_pos: vec3f, n: vec3f, frag: vec2f, fallback: f32) -> f32 {
     open *= 0.125;
     // even a closed canopy leaks some sky
     let vis = mix(0.28, 1.0, open * open);
-    // The map looks straight down, so it only means something for ground that faces up: on a rock
-    // face every tree on the clifftop would smear a dark band all the way down the wall (and the
-    // bands slid about as the map followed the camera).
-    let facing = smoothstep(0.45, 0.8, n.y);
     return mix(fallback, vis, smoothstep(0.0, 0.08, edge) * G.sky_occ.w * facing);
 }
 
@@ -203,7 +203,7 @@ fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
 // between leaves. Stands in for canopy-scale global illumination.
 fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
-    let up = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w;
+    let up = sky_ends().up * G.sun_color.w;
     let leaf = vec3f(0.56, 0.62, 0.40);
     return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
@@ -601,7 +601,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let down = 0.5 - 0.5 * nu.y;
     let ground_alb = vec3f(0.17, 0.15, 0.085);
     let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
-        + sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * sky_vis;
+        + sky_ends().up * G.sun_color.w * sky_vis;
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;

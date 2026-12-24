@@ -937,8 +937,6 @@ pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
 {}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() })
 }
 
-/// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
-/// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
 /// `PL.grass_cell.z` for the grass prep (`prep` in grass.wgsl): which cells of the lattice it works out. 0 is all of
 /// them; otherwise the step the camera's cell took since the last frame (those the grid did not cover are due) and
 /// which row in eight is redone.
@@ -950,6 +948,9 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
     }
     (dx + 32768) | (dy + 2048) << 16 | ((row & 7) as i32) << 28
 }
+
+/// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
+/// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
 fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
         let mut h: u64 = 0xcbf29ce484222325;

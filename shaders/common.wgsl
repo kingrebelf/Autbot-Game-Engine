@@ -301,11 +301,28 @@ fn sky_day(up: vec3f) -> f32 {
     return mix(1.0, smoothstep(-0.12, 0.22, dot(up, G.sun_true.xyz)), G.space.w);
 }
 
+// The sky at the zenith and at the horizon towards and away from the sun: the same for the whole picture, and read
+// up to four times by every lit pixel. Looked up once per pixel, at the first call of sky_ends.
+struct SkyEnds { up: vec3f, sunward: vec3f, away: vec3f };
+var<private> g_sky_ends: SkyEnds;
+var<private> g_sky_ends_known: bool = false;
+fn sky_ends() -> SkyEnds {
+    if (!g_sky_ends_known) {
+        g_sky_ends = SkyEnds(
+            sky_radiance(vec3f(0.0, 1.0, 0.0)),
+            sky_radiance(normalize(vec3f(G.sun_dir.x, 0.15, G.sun_dir.z))),
+            sky_radiance(normalize(vec3f(-G.sun_dir.x, 0.15, -G.sun_dir.z))));
+        g_sky_ends_known = true;
+    }
+    return g_sky_ends;
+}
+
 fn sky_ambient(n: vec3f) -> vec3f {
     // Cheap irradiance: blend of zenith and horizon sky, weighted by normal.
-    let up = sky_radiance(vec3f(0.0, 1.0, 0.0));
-    let hor = sky_radiance(normalize(vec3f(G.sun_dir.x, 0.15, G.sun_dir.z)));
-    let hor2 = sky_radiance(normalize(vec3f(-G.sun_dir.x, 0.15, -G.sun_dir.z)));
+    let ends = sky_ends();
+    let up = ends.up;
+    let hor = ends.sunward;
+    let hor2 = ends.away;
     let t = n.y * 0.5 + 0.5;
     let side = mix(hor2, hor, dot(n.xz, normalize(G.sun_dir.xz + vec2f(1e-4))) * 0.5 + 0.5);
     let ground = vec3f(0.08, 0.07, 0.05) * G.sun_dir.w * max(G.sun_dir.y, 0.0);
