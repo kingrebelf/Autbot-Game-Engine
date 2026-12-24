@@ -533,6 +533,7 @@ pub fn architect_options(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "seed": "variation",
         "rules": "overrides of any rule field",
     });
+    c["props"] = super::props::list();
     Ok(c)
 }
 
