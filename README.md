@@ -6,12 +6,12 @@ The world is a small star system: a forested planet 640 km across with mountains
 moon and a desert planet. You can walk through the forest, fly up until the horizon curves, orbit, and land on
 the moon. Nothing is stored on disk: terrain, trees and whole planets are generated from a seed while you move.
 
-![A river valley on the home planet](docs/images/hero.jpg)
+![Autumn woods under fair-weather clouds](docs/images/hero.jpg)
 
 | | |
 | --- | --- |
-| ![On the forest floor at noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
-| ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet and its moon from space](docs/images/globe.jpg) |
+| ![On the forest floor before noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
+| ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet from space](docs/images/globe.jpg) |
 
 Every picture in this repository was rendered by the engine itself and can be regenerated with one command
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
@@ -393,6 +393,7 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 |---|---|
 | ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
 | ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
+| ![Tundra under snow in the morning](docs/images/rendering/snow.jpg) | |
 
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
