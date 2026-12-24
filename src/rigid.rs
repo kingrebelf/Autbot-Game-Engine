@@ -29,6 +29,8 @@ const TILE: f64 = 16.0;
 const TILE_N: usize = 16;
 /// Seconds an unused ground tile, static collider or tree trunk is kept.
 const KEEP: f64 = 3.0;
+/// How far ahead rubble looks for what it will touch, m: some way more than it flies in a step.
+const RUBBLE_AHEAD: f64 = 0.5;
 /// The longest physics step; longer frames are split.
 const MAX_STEP: f64 = 1.0 / 60.0;
 /// Rolling resistance of balls and logs on open ground: the slope (rise over run) they stand still on.
@@ -139,7 +141,6 @@ struct Slot {
     rot: [f32; 3],
     vel: [f32; 3],
     /// where trees were last looked up for this body
-    trees_at: Option<DVec3>,
     /// its place in the list given to the last `sync`
     ent: usize,
     seen: bool,
@@ -194,7 +195,9 @@ pub struct Sim {
     by_id: HashMap<u32, usize>,
     statics: HashMap<u32, Static>,
     tiles: HashMap<(i64, i64), Tile>,
-    trunks: HashMap<(i64, i64), (ColliderHandle, f64)>,
+    trunks: HashMap<(i64, i64), ColliderHandle>,
+    /// the squares of land whose trunks and stones these are
+    wood: HashMap<(i64, i64), Wood>,
     movers: HashMap<u64, (RigidBodyHandle, DVec3, bool)>,
     /// weights standing on bodies for the next step: (entity, point, force)
     loads: Vec<(u32, DVec3, DVec3)>,
@@ -337,6 +340,24 @@ fn tile_span(lo: DVec3, hi: DVec3) -> Option<((i64, i64), (i64, i64))> {
     Some(((i0, j0), (i1, j1)))
 }
 
+/// Side of the squares of land whose trees and stones are looked up at once, m.
+pub const WOOD_CELL: f64 = 16.0;
+
+/// What stands on one of them: the names of its colliders, and when a body was last about.
+struct Wood {
+    keys: Vec<(i64, i64)>,
+    used: f64,
+}
+
+fn wood_cells(lo: DVec3, hi: DVec3) -> impl Iterator<Item = (i64, i64)> {
+    let k = |v: f64| (v / WOOD_CELL).floor() as i64;
+    let sound = lo.is_finite() && hi.is_finite() && lo.abs().max(hi.abs()).max_element() < 1.0e8;
+    let (i0, j0) = (k(lo.x), k(lo.z));
+    // (nothing is that big: a body that long is a mistake)
+    let (i1, j1) = if sound { (k(hi.x).min(i0 + 8), k(hi.z).min(j0 + 8)) } else { (i0 - 1, j0 - 1) };
+    (i0..=i1).flat_map(move |i| (j0..=j1).map(move |j| (i, j)))
+}
+
 fn tile_of(x: f64, z: f64) -> (i64, i64) {
     ((x / TILE).floor() as i64, (z / TILE).floor() as i64)
 }
@@ -356,7 +377,10 @@ impl Sim {
         let m = mass_props(e);
         let mat = material(m.material).unwrap();
         let rot = quat(e.rotation);
-        let mut b = RigidBodyBuilder::dynamic().translation(rv(v3(e.position))).linvel(rv(v3(e.velocity))).ccd_enabled(true).gravity_scale(0.0);
+        // (rubble flies apart by the hundred, piece against piece: following every pair of them through the step took
+        // a tenth of a second a frame. Looking ahead for contacts is enough to keep it out of the ground)
+        let rubble = e.tags.first().is_some_and(|t| t == crate::breakables::DEBRIS_TAG);
+        let mut b = RigidBodyBuilder::dynamic().translation(rv(v3(e.position))).linvel(rv(v3(e.velocity))).ccd_enabled(!rubble).soft_ccd_prediction(if rubble { RUBBLE_AHEAD } else { 0.0 }).gravity_scale(0.0);
         if e.upright {
             b = b.lock_rotations();
         }
@@ -393,7 +417,6 @@ impl Sim {
             pos: e.position,
             rot: e.rotation,
             vel: e.velocity,
-            trees_at: None,
             ent,
             seen: true,
             mass,
@@ -460,7 +483,6 @@ impl Sim {
             if e.position != s.pos {
                 rb.set_translation(rv(v3(e.position)), true);
                 s.pos = e.position;
-                s.trees_at = None;
                 s.water_h = None;
             }
             if e.rotation != s.rot {
@@ -538,47 +560,60 @@ impl Sim {
         true
     }
 
-    /// Bodies that are awake and where they are, for looking up trees near them.
-    pub fn awake_near(&mut self, min_move: f64) -> Vec<(u32, DVec3, f64)> {
-        let mut out = vec![];
-        for s in self.slots.iter_mut() {
+    /// The squares of land of [`WOOD_CELL`] metres that awake bodies are over or heading for and whose trees and
+    /// stones are not colliders yet: the middle of each, as high as the body is. Give each to `add_wood`.
+    pub fn bare_land(&mut self) -> Vec<((i64, i64), DVec3)> {
+        let mut out: Vec<((i64, i64), DVec3)> = vec![];
+        for s in &self.slots {
             let rb = &self.world.bodies[s.body];
             if rb.is_sleeping() {
                 continue;
             }
-            let p = gv(rb.translation());
-            if s.trees_at.is_none_or(|q| (q - p).length() > min_move) {
-                s.trees_at = Some(p);
-                let size = self.world.colliders[s.collider].compute_aabb().half_extents().length();
-                out.push((s.id, p, size));
+            let b = self.world.colliders[s.collider].compute_aabb();
+            let (lo, hi) = reach_box(gv(b.mins), gv(b.maxs), gv(rb.linvel()) * 0.1);
+            for k in wood_cells(lo, hi) {
+                if let Some(c) = self.wood.get_mut(&k) {
+                    c.used = self.time;
+                } else if !out.iter().any(|x| x.0 == k) {
+                    out.push((k, DVec3::new((k.0 as f64 + 0.5) * WOOD_CELL, (lo.y + hi.y) * 0.5, (k.1 as f64 + 0.5) * WOOD_CELL)));
+                }
             }
         }
         out
     }
 
-    /// Tree trunks near the bodies (see `awake_near`). Each stays a collider for a few seconds.
-    pub fn add_trunks(&mut self, trunks: &[Trunk]) {
+    /// The tree trunks, stones, stumps and dead trunks that reach into a square of land (see `bare_land`). They stay
+    /// colliders as long as a body is about there.
+    pub fn add_wood(&mut self, cell: (i64, i64), trunks: &[Trunk], stones: &[crate::stones::Stone]) {
+        let mut keys = vec![];
         for t in trunks {
             let key = ((t.base.x * 10.0).round() as i64, (t.base.z * 10.0).round() as i64);
-            if let Some(e) = self.trunks.get_mut(&key) {
-                e.1 = self.time;
-                continue;
+            keys.push(key);
+            if !self.trunks.contains_key(&key) {
+                let h = (t.height * 0.5).clamp(0.5, 6.0);
+                let c = ColliderBuilder::cylinder(h, t.radius.max(0.05)).translation(rv(t.base + DVec3::Y * (h - 0.3))).friction(0.8).build();
+                self.trunks.insert(key, self.world.insert_collider(c, None));
             }
-            let h = (t.height * 0.5).clamp(0.5, 6.0);
-            let c = ColliderBuilder::cylinder(h, t.radius.max(0.05)).translation(rv(t.base + DVec3::Y * (h - 0.3))).friction(0.8).build();
-            let hd = self.world.insert_collider(c, None);
-            self.trunks.insert(key, (hd, self.time));
         }
+        for s in stones {
+            // (no trunk has such a place)
+            let key = (i64::MAX, s.id as i64);
+            keys.push(key);
+            if !self.trunks.contains_key(&key) {
+                let mut c = solid_collider(&s.solid).translation(rv(s.solid.center)).friction(crate::stones::FRICTION).build();
+                c.set_rotation(rq(DQuat::from_mat3(&s.solid.axes)));
+                self.trunks.insert(key, self.world.insert_collider(c, None));
+            }
+        }
+        self.wood.insert(cell, Wood { keys, used: self.time });
     }
 
     /// Forget all tree trunks (trees were felled or regrew).
     pub fn clear_trunks(&mut self) {
-        for (_, (h, _)) in self.trunks.drain() {
+        for (_, h) in self.trunks.drain() {
             self.world.remove_collider(h);
         }
-        for s in self.slots.iter_mut() {
-            s.trees_at = None;
-        }
+        self.wood.clear();
     }
 
     /// The player, as a capsule that pushes things out of the way (it is not pushed back here; the player's own
@@ -1005,14 +1040,17 @@ impl Sim {
             }
             let b = self.world.colliders[s.collider].compute_aabb();
             self.touch_ground(gv(b.mins), gv(b.maxs));
+            for k in wood_cells(gv(b.mins), gv(b.maxs)) {
+                if let Some(w) = self.wood.get_mut(&k) {
+                    w.used = now;
+                }
+            }
             for p in self.world.narrow_phase.contact_pairs_with(self.slots[k].collider) {
                 let other = if p.collider1 == self.slots[k].collider { p.collider2 } else { p.collider1 };
                 // (static colliders have no body; which of the maps this one is in is found below)
                 if self.world.colliders.get(other).is_some_and(|c| c.parent().is_none()) {
                     if let Some(s) = self.statics.values_mut().find(|s| s.collider == other) {
                         s.used = now;
-                    } else if let Some(t) = self.trunks.values_mut().find(|t| t.0 == other) {
-                        t.1 = now;
                     }
                 }
             }
@@ -1032,13 +1070,19 @@ impl Sim {
             }
             keep
         });
-        self.trunks.retain(|_, t| {
-            let keep = now - t.1 <= KEEP;
-            if !keep {
-                drop.push(t.0);
-            }
-            keep
-        });
+        let cells = self.wood.len();
+        self.wood.retain(|_, w| now - w.used <= KEEP);
+        if self.wood.len() != cells {
+            // (what stands on an edge belongs to several squares)
+            let held: std::collections::HashSet<(i64, i64)> = self.wood.values().flat_map(|w| w.keys.iter().copied()).collect();
+            self.trunks.retain(|k, h| {
+                let keep = held.contains(k);
+                if !keep {
+                    drop.push(*h);
+                }
+                keep
+            });
+        }
         for h in drop {
             self.world.colliders.remove(h, &mut self.world.islands, &mut self.world.bodies, &mut self.world.soft_bodies, false);
         }
@@ -1201,6 +1245,32 @@ mod tests {
         assert!((e[0].position[1] - 10.5).abs() < 0.05, "rests on the ground: {:?}", e[0].position);
         assert!(o[0].contact.on_ground);
         assert!(e[0].velocity.iter().all(|v| v.abs() < 0.05), "{:?}", e[0].velocity);
+    }
+
+    /// Every square of land is looked up once, however many bodies are over it; what is found there holds things up,
+    /// and is dropped when nothing has been about for a while.
+    #[test]
+    fn things_land_on_the_stones_of_the_land() {
+        let flat = sf(|_, _| 0.0, None);
+        let env = env(&flat);
+        let mut sim = Sim::default();
+        let stone = crate::stones::test_boulder(DVec3::new(8.0, 0.0, 8.0), 1.0);
+        let top = stone.solid.top_at(8.0, 8.0, 10.0).unwrap().0;
+        let mut e = [ent(1, "cube", "stone", [8.0, 3.0 + top as f32, 8.0]), ent(2, "cube", "stone", [4.0, 0.6, 4.0])];
+        run(&mut sim, &env, &mut e, 1.0 / 60.0);
+        let land = sim.bare_land();
+        assert_eq!(land.iter().map(|l| l.0).collect::<Vec<_>>(), [(0, 0)], "one square for both");
+        sim.add_wood(land[0].0, &[Trunk { base: DVec3::new(2.0, 0.0, 12.0), radius: 0.2, height: 10.0 }], &[stone]);
+        assert!(sim.bare_land().is_empty() && sim.trunks.len() == 2);
+        run(&mut sim, &env, &mut e, 0.75);
+        let y = e[0].position[1] as f64;
+        assert!(y > top + 0.3 || (e[0].position[0] - 8.0).hypot(e[0].position[2] - 8.0) > 1.0, "it fell into the stone: {:?}, top {top:.2}", e[0].position);
+        // both go far away: the stone and the tree are forgotten
+        for (i, x) in e.iter_mut().enumerate() {
+            x.position = [500.0 + 9.0 * i as f32, 0.6, 500.0];
+        }
+        run(&mut sim, &env, &mut e, KEEP * 2.0);
+        assert!(sim.trunks.is_empty() && sim.wood.is_empty(), "{} left", sim.trunks.len());
     }
 
     #[test]

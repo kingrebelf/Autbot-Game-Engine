@@ -362,3 +362,21 @@ fn cost_of_things_around_a_car() {
     let (alone, among) = (t(0), t(12));
     println!("a soft car alone {alone:.3} ms a frame, among 12 crates and 36 posts {among:.3} ms");
 }
+
+/// A boulder in the grass stops a car, dents a soft one, and is told apart from entities.
+#[test]
+fn a_boulder_of_the_forest_stops_a_car() {
+    let stone = crate::stones::test_boulder(DVec3::new(9.0, 0.0, 0.2), 1.0);
+    let near = stone.solid.center.x - stone.solid.extents().x;
+    for level in [Level::Full, Level::Rigid] {
+        let mut w = World::new(true);
+        w.car("sedan", 0.0, 0.0, 15.0, level);
+        w.cars[0].sim.near.things.push(Proxy::fixed(What::Stone(stone.id), vec![stone.solid.clone()], crate::stones::FRICTION));
+        w.run(1.5);
+        let sim = &w.cars[0].sim;
+        println!("{level:?}: stopped at {:.2} before a stone from {near:.2}, {:.2} m/s", sim.com.x, sim.com_v.x);
+        assert!(sim.com.x < near, "{level:?}: at {:.2}, inside or behind the stone that begins at {near:.2}", sim.com.x);
+        assert!(sim.com_v.x < 3.0, "{level:?}: {:.2} m/s", sim.com_v.x);
+        assert!(w.hits.is_empty(), "nobody is told of a hit entity");
+    }
+}

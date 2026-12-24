@@ -2544,6 +2544,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let pfar = smoothstep(30.0, 200.0, dist);
         pool_w = smoothstep(pt, pt + 0.03 + 0.09 * pfar, pf) * lie * (1.0 - 0.75 * pmid);
         mud_rim = smoothstep(pt - 0.07 - 0.05 * pfar, pt, pf) * lie;
+        // (land that was cleared or levelled to be lived on has been drained)
+        if (mud_rim > 0.0) {
+            let undrained = 1.0 - drained(b, wp);
+            pool_w *= undrained;
+            mud_rim *= undrained;
+        }
     }
     let wet_all = max(wet, mud_rim);
     m.albedo *= 1.0 - 0.35 * wet_all;
@@ -2962,6 +2968,21 @@ fn bed_unseen(i: VOut, dist: f32) -> bool {
     let cos_i = max(dot(-i.rel, up) / dist, 0.0);
     let path = (depth - 3.0) * (1.0 + 1.0 / sqrt(1.0 - (1.0 - cos_i * cos_i) * 0.5653));
     return path * mix(0.42, 0.11, warm) > 8.0;
+}
+
+// How far the ground at p was cleared, levelled or paved by a terrain edit, 0..1 (towns, their fields, roads, glades).
+fn drained(b: u32, p: WPos) -> f32 {
+    var w = 0.0;
+    var it = edit_iter(b, p);
+    loop {
+        let k = edit_next(&it);
+        if (k == STAMP_NONE || w > 0.99) { break; }
+        let st = edit_at(k);
+        // (land only raised, lowered or smoothed keeps its water: kinds 1 and 4)
+        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.6 && st.p.y < 4.5)) { continue; }
+        w = max(w, 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 1.0), edit_sample(st, p).x));
+    }
+    return w;
 }
 
 @fragment
