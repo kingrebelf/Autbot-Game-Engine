@@ -926,7 +926,7 @@ impl Default for Arches {
 
 impl Arches {
     /// Find the cells round `cam` (body frame) and collect finished ones.
-    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Stamps>) {
+    pub fn update(&mut self, cam: DVec3, body: &Arc<BodyData>, stamps: &Arc<Stamps>, hurry: bool) {
         let tag = Arc::as_ptr(body) as usize ^ (Arc::as_ptr(stamps) as usize).rotate_left(17);
         if tag != self.tag {
             self.tag = tag;
@@ -989,7 +989,7 @@ impl Arches {
             }
             let (tx, tag, depth) = (self.tx.clone(), self.tag, self.depth);
             let (body, stamps) = (body.clone(), stamps.clone());
-            rayon::spawn(move || {
+            crate::engine::stream_job(hurry, move || {
                 let cell = crate::robust::guard("a rock cell", || cell_rocks(k, depth, &body, &stamps)).unwrap_or_default();
                 let _ = tx.send(CellResult { key: k, tag, cell });
             });
