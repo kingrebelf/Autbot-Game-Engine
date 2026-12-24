@@ -4826,9 +4826,11 @@ Open or close Autbot Studio, the visual editor in the game window (F1), and set 
 | `top_view` | boolean | no | Show the second, top-down view. |
 | `physics_preview` | boolean | no | Run the rigid bodies; turning it off puts them back where they were. |
 | `panels` | object | no | Panels to show or hide: {hierarchy, inspector, bottom} booleans. |
+| `open_scene` | string | no | Open this scene file in the editor and remember it as the one Save writes to. Unsaved changes are lost. |
+| `save_scene` | string | no | Save the scene to this file ("" = the one it came from). The game's own player position is saved, not the editor camera. |
 | `camera_speed` | number | no | Editor camera fly speed, m/s. Range 1 to 2000. |
 
-Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, scene, unsaved_changes, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
 
 ### `studio_state`
 
@@ -4836,7 +4838,30 @@ What Autbot Studio shows: whether it is open (and in a window), play-in-editor, 
 
 No parameters.
 
-Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, scene, unsaved_changes, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+
+### `studio_ui`
+
+Use the Studio's own panels without a window or a mouse: click by label, type, press keys, then get a picture of the editor or the list of what is on screen. For seeing what a person sees and for testing the editor; to edit the world, call the tools themselves. Opens the Studio if it is closed. Its panels are separate from those in the person's window, the world and the selection are the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `click` | any | no | Click this: a label as shown ("Create", "Town or village") or [x, y] in the picture. |
+| `hover` | any | no | Move the pointer here without clicking: a label or [x, y]. |
+| `nth` | integer | no | Which one, when several have the label (from 0). Minimum 0. |
+| `button` | string | no | Mouse button (default left). One of: left, right. |
+| `double` | boolean | no | Double-click. |
+| `drag_to` | array | no | Hold the button and drag to [x, y]. |
+| `with` | string | no | Hold these while clicking: ctrl, shift or ctrl+shift. |
+| `wheel` | number | no | Turn the wheel by this many points (up is positive). Range -10000 to 10000. |
+| `text` | string | no | Then type this into the field that has the keyboard. |
+| `key` | string | no | Then press this key: "ctrl+k", "enter", "f", "escape". |
+| `size` | array | no | Window size [width, height] (default [1600, 900], kept between calls). |
+| `picture` | string | no | Save a picture of the editor here (.png or .jpg). |
+| `world` | boolean | no | false leaves the world out of the picture, which is much faster. |
+| `widgets` | boolean | no | Also list what is on screen: [{label, kind, at}]. |
+
+Returns: `{picture?, widgets?, toasts, selection}`
 
 ## cinematics
 

@@ -19,21 +19,21 @@ version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Wind
 
 ## Autbot Studio: the editor inside the game
 
-Press **F1** (or run `autbot studio`) and the game window becomes a visual editor over the live world: a scene tree,
-an inspector for every entity field, move/rotate/scale gizmos with snapping, click and box selection, an asset
-browser you drag models from, a terrain brush, time and weather sliders, undo history, the world validator,
-play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
-the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
+Press **F1** (or run `autbot studio`) and the game window becomes a visual editor over the live world. **Create** makes
+towns from a sentence, cities, roads, buildings with rooms, people, traffic, landscapes and lights: fill in a short form,
+click where it goes, ask for another version until you like it. **Ctrl+K** finds any command, object, scene, setting or
+engine tool. There is a scene tree, an inspector that edits many things at once, move, rotate and scale gizmos, a
+terrain brush that lies on the land, an asset browser, missions, the world validator, and New, Open and Save with a
+recovery copy. Undo takes back anything, a whole town in one step. Every edit is an ordinary agent tool call, so people and
+AI agents edit the same world at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
 
-![Autbot Studio, real screenshot: a table selected with the move gizmo, the scene tree, the inspector, the top view and the asset browser](docs/images/studio_real_select.jpg)
+![Autbot Studio: the scene tree on the left, a selected crate with its move arrows, the inspector on the right](docs/images/studio.jpg)
 
-| The Validation tab flags the floating cube | Dragging the move gizmo (the cup is a child and follows) |
+| Create a town, and the Missions tab | Find anything (Ctrl+K) |
 | --- | --- |
-| ![Validation tab: "floater (3) floats 2.68 m above the terrain"](docs/images/studio_real_validation.jpg) | ![The table mid-drag along X with its gizmo arrow highlighted](docs/images/studio_real_gizmo_drag.jpg) |
+| ![The Create form for a town or village](docs/images/studio_create.jpg) | ![Typing "town" lists things to create, scenes, settings and tools](docs/images/studio_find.jpg) |
 
-*Real captures of the engine window (1920x1080, RTX 4090, Windows 11, main at 3acd6ec): 40-45 fps with the Studio
-open on the default planet, High preset. The world was built over the agent API: a table, a cup placed on it with
-`place_on_surface`, a cube left floating 2 m up, `clear_area` and `edit_terrain flatten` to level the spot.*
+*Drawn by the Studio's own code with sample data, over a picture made by the engine.*
 
 ### Undo, transactions and workspaces for many agents
 
@@ -245,7 +245,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 406 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 407 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,

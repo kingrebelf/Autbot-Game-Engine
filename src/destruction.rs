@@ -364,6 +364,18 @@ pub fn remove_trees_near(e: &mut Engine, circles: &[(f32, f32, f32)], cause: &st
 }
 
 /// Undo changes made by [`remove_trees_near`] (or any others): the trees stand again.
+/// The recorded changes behind these keys, to put back later (undo).
+pub fn changes_of(e: &Engine, keys: &[ChangeKey]) -> Vec<(ChangeKey, Change)> {
+    keys.iter().filter_map(|k| e.destroy.changes.get(k).map(|c| (k.clone(), c.clone()))).collect()
+}
+
+pub fn put_changes(e: &mut Engine, list: &[(ChangeKey, Change)]) {
+    if !list.is_empty() {
+        e.destroy.changes.extend(list.iter().cloned());
+        rebuild_edits(e);
+    }
+}
+
 pub fn forget_changes(e: &mut Engine, keys: &[ChangeKey]) -> usize {
     let n = keys.iter().filter(|k| e.destroy.changes.remove(*k).is_some()).count();
     if n > 0 {
