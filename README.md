@@ -235,6 +235,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | place objects where they physically belong and check a world for floating, buried or blocked things | [docs/PLACEMENT.md](docs/PLACEMENT.md) |
 | capture builds and catch visual and performance regressions | [docs/BUILDS.md](docs/BUILDS.md) |
 
+| dress towns with your own prop models by period, region and place | [docs/PROPS.md](docs/PROPS.md) |
 | index, search and import your asset library (LODs, collision, thumbnails, licences) | [docs/ASSETS.md](docs/ASSETS.md) |
 
 | make cutscenes with cameras, dialogue, subtitles, lip sync and directed voices | [docs/CINEMATICS.md](docs/CINEMATICS.md) |

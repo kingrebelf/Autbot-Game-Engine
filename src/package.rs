@@ -257,6 +257,17 @@ impl<'a> Needs<'a> {
         if let Some(files) = self.stems.get(s).cloned() {
             files.iter().for_each(|f| self.add(f));
         }
+        // the prop library's models: the ones a town has, or all of them where a town is planned while playing
+        let prop = s.strip_prefix(crate::architect::props::MESH).filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        if prop.is_some() || matches!(s, "plan_settlement" | "plan_city") {
+            for f in std::fs::read_dir(self.from.join("assets/props")).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.is_file()) {
+                let stem = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                if stem == "index" || prop.is_none_or(|id| id == stem) {
+                    self.add(&relative(&f, self.from));
+                }
+            }
+            return;
+        }
         let ext = s.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default();
         if s.len() > 400 || s.contains(['\n', '"', '*', '{']) || !NAMED_BY_PATH.contains(&ext.as_str()) {
             return;
@@ -643,6 +654,9 @@ mod tests {
             ("cinematics/other.json", "{}"),
             ("voices/ada.json", "{}"),
             ("missions/one.json", "{}"),
+            ("assets/props/index.json", "{}"),
+            ("assets/props/bench_slats.glb", "x"),
+            ("assets/props/trash_can.glb", "x"),
         ] {
             let p = d.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -653,9 +667,10 @@ mod tests {
             {"mesh": "./models\\hut.gltf", "script": "fn init() {\n play_cutscene(\"intro\"); play_sound(\"made/up.wav\");\n}"},
             {"mesh": "models/lost.glb"},
             {"mesh": "../outside.glb"},
+            {"mesh": "arch:p:bench_slats"},
         ]}));
         let (found, missing) = n.finish();
-        assert_eq!(found, ["cinematics/intro.json", "missions/one.json", "models/hut a.bin", "models/hut.asset.json", "models/hut.gltf", "sounds/bell.wav", "voices/ada.json"]);
+        assert_eq!(found, ["assets/props/bench_slats.glb", "assets/props/index.json", "cinematics/intro.json", "missions/one.json", "models/hut a.bin", "models/hut.asset.json", "models/hut.gltf", "sounds/bell.wav", "voices/ada.json"]);
         assert_eq!(missing, ["../outside.glb", "models/gone.png", "models/lost.glb"]);
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -131,6 +131,7 @@ mod particles;
 mod lights;
 mod local_shadows;
 mod prompts;
+mod propmesh;
 mod placement;
 mod validate;
 mod builds;

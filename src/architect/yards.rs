@@ -164,6 +164,7 @@ struct Yards<'p, 'e> {
     pt: &'p mut Painter<'e>,
     patches: BTreeMap<(i32, i32), (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>)>,
     plants: Vec<Plant>,
+    fences: Vec<(Vec2, Vec2)>,
 }
 
 impl Yards<'_, '_> {
@@ -217,13 +218,14 @@ impl Yards<'_, '_> {
         if kind.is_empty() || l < 0.8 {
             return;
         }
+        self.fences.push((a, b));
         let n = (l / 2.4).round().max(1.0) as usize;
         let posts = (0..=n).map(|i| a.lerp(b, i as f32 / n as f32)).map(|p| Vec3::new(p.x, self.y(p), p.y)).collect();
         self.patch((a + b) * 0.5).1.push((kind.into(), posts, seed));
     }
 
     fn finish(self) {
-        let Yards { pt, patches, plants } = self;
+        let Yards { pt, patches, plants, .. } = self;
         for ((cx, cz), (strips, fences)) in patches {
             let c = (Vec2::new(cx as f32, cz as f32) + 0.5) * PATCH;
             let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
@@ -288,13 +290,14 @@ impl Lots {
     }
 }
 
-pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) {
+/// Returns where the trees stand and the fences run.
+pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) -> (Vec<Vec2>, Vec<(Vec2, Vec2)>) {
     let h = habit(&pt.era, &pt.region);
     let lots = Lots::new(plan);
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     // no tree stands in a street, a building or a square
     let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && plan.squares.iter().all(|s| !s.obb.contains(p));
-    let mut ys = Yards { pt, patches: BTreeMap::new(), plants: vec![] };
+    let mut ys = Yards { pt, patches: BTreeMap::new(), plants: vec![], fences: vec![] };
     for b in &plan.buildings {
         if matches!(b.form.as_str(), "park" | "pitch" | "construction_site" | "rail_yard" | "airfield" | "airport") || b.stilts {
             continue;
@@ -310,7 +313,10 @@ pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) {
     for s in &plan.squares {
         square(&mut ys, &h, s, &mut Dice(plan.seed ^ 0x77));
     }
+    let trees = ys.plants.iter().map(|p| p.0).collect();
+    let fences = std::mem::take(&mut ys.fences);
     ys.finish();
+    (trees, fences)
 }
 
 fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, lots: &Lots, r: &mut Dice) {
@@ -550,10 +556,8 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
     let lawn = is_lawn(&ys.pt.era, &ys.pt.region, &s.kind);
     let bench = |ys: &mut Yards, p: Vec2, face: Vec2| {
         let spec = kit::PropSpec { kind: "bench".into(), era: ys.pt.era.clone(), seed: 0 };
-        let (_, size, cy) = kit::prop_m(&spec);
         let y = ys.y(p) + 0.07;
-        let sp = spec.clone();
-        ys.pt.put_kit("bench", spec.key(), move || kit::prop_unit(&sp), Vec3::new(p.x, y + cy, p.y), [geom::seg_angle(-face).to_degrees(), 0.0, 0.0], size, [1.0; 3], true, json!({"feature": "bench", "kit": {"x": spec}}));
+        ys.pt.put_furniture(spec, Vec3::new(p.x, y, p.y), geom::seg_angle(-face).to_degrees(), true);
     };
     if lawn {
         let m = 2.5;

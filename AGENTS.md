@@ -295,6 +295,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   rural, airport) joined by arterials; each district is the plan `<city>/<district>`, `clear_city` removes it all.
   Every building site has `district` and `jobs`. `city_lod` sets the distance tiers: block proxies far away,
   furnished interiors near doors.
+- **Street props** are models from `assets/props` where that pack is present (benches, lamps, bins, shop stands, yard and
+  building site gear), placed by `rules/architect/props.json`; `spawn_entity {mesh: "prop:<id>", position}` stands one
+  up by hand (position = its foot; `architect_options` lists them under `props`). See [docs/PROPS.md](docs/PROPS.md).
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
 - **Ports, airports, industrial zones:** `plan_site {kind: "airport" | "port" | "industrial", size?, year?, technology?, near?,

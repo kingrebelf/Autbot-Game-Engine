@@ -1879,16 +1879,15 @@ impl Engine {
                     out.slow.push(i);
                     return;
                 }
-                let mesh = match anim.get(&e.id) {
-                    Some(i) if i.mesh == e.mesh => i.range,
-                    _ => match meshes.get(&e.mesh) {
-                        Some(m) => *m,
-                        None => {
-                            out.slow.push(i);
-                            return;
-                        }
-                    },
+                let prop = e.mesh.starts_with(crate::architect::props::MESH);
+                let mut mesh = match anim.get(&e.id) {
+                    Some(i) if i.mesh == e.mesh => Some(i.range),
+                    _ => meshes.get(&e.mesh).copied(),
                 };
+                if mesh.is_none() && !prop {
+                    out.slow.push(i);
+                    return;
+                }
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return };
                 let ground = if e.snap_to_ground { grounds.get(bi).copied().unwrap_or(0) } else { 0 };
@@ -1911,12 +1910,20 @@ impl Engine {
                     };
                 }
                 let wp = kept.wp;
+                let rel = (b2r * wp + center).as_vec3();
+                // (a library prop has a lighter model for afar; the slow way asks for the one that is missing)
+                if prop && rel.length() > crate::propmesh::far_from(e.scale) {
+                    mesh = meshes.get(&format!("{}{}", e.mesh, crate::architect::props::FAR)).copied();
+                }
+                let Some(mesh) = mesh else {
+                    out.slow.push(i);
+                    return;
+                };
                 out.lights.extend(e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
-                let rel = (b2r * wp + center).as_vec3();
                 if rel.length() > 400_000.0 {
                     return; // (too far to draw; its light still counts)
                 }
@@ -1981,8 +1988,13 @@ impl Engine {
                         continue;
                     }
                 }
+                let rel = (b2r * wp + center).as_vec3();
                 let mesh = match self.anims.inst.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
+                    _ if e.mesh.starts_with(crate::architect::props::MESH) => {
+                        let Some(m) = self.prop_mesh(e, rel.length()) else { continue };
+                        m
+                    }
                     _ => {
                         let Some(m) = self.mesh_for(&e.mesh) else {
                             // (made on another core, drawn some frames from now)
@@ -1994,7 +2006,6 @@ impl Engine {
                         m
                     }
                 };
-                let rel = (b2r * wp + center).as_vec3();
                 if rel.length() > 400_000.0 {
                     continue;
                 }
@@ -2403,6 +2414,25 @@ impl Engine {
         }
     }
 
+    /// The version of a library prop's mesh for this distance, asked for if it is not here yet; the other meanwhile.
+    fn prop_mesh(&mut self, e: &Entity, dist: f32) -> Option<renderer::MeshRange> {
+        use crate::architect::props;
+        let far_name = format!("{}{}", e.mesh, props::FAR);
+        let far = dist > crate::propmesh::far_from(e.scale);
+        let (want, other) = if far { (&far_name, &e.mesh) } else { (&e.mesh, &far_name) };
+        if let Some(m) = self.renderer.ent_meshes.get(want) {
+            return Some(*m);
+        }
+        if self.town_meshes.wants(want) {
+            if far {
+                self.town_meshes.ask(want, &props::far_recipe(&e.data));
+            } else {
+                self.town_meshes.ask(want, &e.data);
+            }
+        }
+        self.renderer.ent_meshes.get(other).copied()
+    }
+
     /// Upload generated meshes (building kit) in one go.
     pub fn add_generated_meshes(&mut self, list: &[(String, crate::treegen::Mesh)]) {
         self.renderer.add_entity_meshes(list);
@@ -2411,7 +2441,7 @@ impl Engine {
     /// Free building-kit meshes that no entity uses any more.
     pub fn gc_generated_meshes(&mut self) {
         let used: std::collections::HashSet<String> = self.scripts.ctx.borrow().entities.iter().filter(|e| e.mesh.starts_with("arch:")).map(|e| e.mesh.clone()).collect();
-        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| k.starts_with("arch:") && !used.contains(*k)).cloned().collect();
+        let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| k.starts_with("arch:") && !used.contains(k.strip_suffix(crate::architect::props::FAR).unwrap_or(k))).cloned().collect();
         if gone.is_empty() {
             return;
         }
@@ -2451,6 +2481,9 @@ impl Engine {
     /// Check that a mesh name can be drawn, so a spawn with a bad mesh fails
     /// loudly instead of creating an invisible entity.
     pub(crate) fn check_mesh(&mut self, name: &str) -> Result<(), String> {
+        if name.strip_prefix(crate::architect::props::MESH).is_some_and(crate::architect::props::has) {
+            return Ok(());
+        }
         self.mesh_failures.remove(name); // the file may have been written since the last try
         if self.mesh_for(name).is_some() {
             return Ok(());
@@ -4239,7 +4272,10 @@ impl Engine {
             "spawn" => {
                 let mut e: Entity = serde_json::from_value(p.clone()).map_err(|e| e.to_string())?;
                 e.sanitize();
-                self.check_mesh(&e.mesh)?;
+                let prop = e.mesh.starts_with("prop:");
+                if !prop {
+                    self.check_mesh(&e.mesh)?;
+                }
                 crate::physics::check_material(&e.material)?;
                 if p.get("body").is_none() {
                     e.body = self.frame_body_name();
@@ -4254,8 +4290,11 @@ impl Engine {
                     e.snap_to_ground = true;
                 } else if p.get("position").is_none() {
                     let q = self.site().to_local(self.player.pos + self.player.heading * 6.0);
-                    e.position = [q.x as f32, 0.5, q.z as f32];
+                    e.position = [q.x as f32, if prop { 0.0 } else { 0.5 }, q.z as f32];
                     e.snap_to_ground = true;
+                }
+                if prop {
+                    crate::architect::props::by_hand(&mut e)?;
                 }
                 // (the limit is on the live list: an entity far away goes to the world store)
                 if self.scripts.ctx.borrow().entities.len() >= crate::script::MAX_SCRIPT_ENTITIES && !crate::world::would_store(self, &e) {
