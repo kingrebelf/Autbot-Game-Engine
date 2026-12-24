@@ -227,7 +227,7 @@ Returns: `string`
 
 ### `spawn_entity`
 
-Create an entity. mesh is cube, sphere, cylinder, cone, plane, tree:<species> or a path to a .gltf/.glb file. Without a position it appears on the ground in front of the player.
+Create an entity. mesh is cube, sphere, cylinder, cone, plane, tree:<species>, a path to a .gltf/.glb file or prop:<id> (street furniture and yard goods, listed by architect_options under props; the position is its foot and scale multiplies its real size). Without a position it appears on the ground in front of the player.
 
 Also accepted as `spawn`.
 
