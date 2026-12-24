@@ -1,0 +1,494 @@
+//! The packed people data (assets/human/people.bin, written by tools/human/pack_human.py from MakeHuman's CC0
+//! assets): the base mesh, its shape targets, garments, hair and their pictures. Everything is read on demand; the
+//! file itself is part of the program.
+//!
+//! Pictures are shared: a generated file names them (`human:<name>`) instead of holding them, and the engine's
+//! texture library loads each once however many people wear it (`texture`). A name can carry a recipe:
+//!
+//! - `skin_<age>_<ancestry>_<sex>[|bald][|f<freckles>]`
+//! - `eye|r,g,b` (iris colour)
+//! - `<garment>|<pattern>|r,g,b|r,g,b` (cloth colour, pattern colour)
+//! - `hair_<style>` (strands, tinted by the material, with their cut-out)
+
+use glam::Vec3;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::OnceLock;
+
+/// What names a picture of the pack in a generated file.
+pub const PREFIX: &str = "human:";
+
+static BIN: &[u8] = include_bytes!("../../../assets/human/people.bin");
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Asset {
+    pub tex: String,
+    /// per axis: two base vertices and the distance between them the offsets were measured at
+    pub scale: [(usize, usize, f32); 3],
+    /// the offsets' unit
+    pub off: f32,
+    /// uv origin and size
+    pub uv: [f32; 3],
+    #[serde(default)]
+    pub sim: String,
+}
+
+#[derive(Deserialize)]
+pub struct Shell {
+    pub layers: usize,
+    pub cols: usize,
+    pub rows: usize,
+}
+
+type Arr = (String, Vec<usize>, usize, usize);
+/// width, height, channels, offset, length, mean colour (linear)
+type Img = (u32, u32, u32, usize, usize, Vec<f32>);
+
+#[derive(Deserialize)]
+struct Head {
+    arrays: HashMap<String, Arr>,
+    images: HashMap<String, Img>,
+    targets: HashMap<String, f32>,
+    axes: Vec<String>,
+    base_scale: f32,
+    rig_names: Vec<String>,
+    joints: HashMap<String, Vec<usize>>,
+    assets: HashMap<String, Asset>,
+    shells: HashMap<String, Shell>,
+    skin_means: HashMap<String, Vec<f32>>,
+}
+
+/// The parts every person needs, unpacked once.
+pub struct Pack {
+    head: Head,
+    data: &'static [u8],
+    /// MakeHuman's base mesh (decimetres, y up, facing +z)
+    pub base: Vec<Vec3>,
+    pub rig_b: Vec<[u8; 4]>,
+    pub rig_w: Vec<[f32; 4]>,
+    /// the skin: base vertex per drawn vertex, uvs, triangles
+    pub body_v: Vec<u16>,
+    pub body_uv: Vec<[f32; 2]>,
+    pub body_tri: Vec<[u32; 3]>,
+    /// the skin's triangles over base vertices, and each base vertex's neighbours on it
+    pub skin_tri: Vec<[u32; 3]>,
+    pub ring: Vec<Vec<u16>>,
+}
+
+/// A garment, hairstyle or face part as packed.
+pub struct Mesh {
+    pub refs: Vec<[u16; 3]>,
+    pub w: Vec<[f32; 3]>,
+    pub off: Vec<Vec3>,
+    /// drawn vertices: which bound vertex, uv
+    pub v: Vec<u16>,
+    pub uv: Vec<[f32; 2]>,
+    pub tri: Vec<[u32; 3]>,
+    /// the skin under each bound vertex (empty where the pack does not measure it), and what it covers
+    pub near: Vec<[u16; 3]>,
+    pub near_w: Vec<[f32; 3]>,
+    pub cover: Vec<bool>,
+}
+
+pub fn pack() -> &'static Pack {
+    static P: OnceLock<Pack> = OnceLock::new();
+    P.get_or_init(|| {
+        assert_eq!(&BIN[..4], b"AHUM", "assets/human/people.bin is not a people pack");
+        let n = u32::from_le_bytes([BIN[4], BIN[5], BIN[6], BIN[7]]) as usize;
+        let head: Head = serde_json::from_slice(&inflate(&BIN[8..8 + n])).expect("assets/human/people.bin header");
+        let mut p = Pack { head, data: &BIN[8 + n..], base: vec![], rig_b: vec![], rig_w: vec![], body_v: vec![], body_uv: vec![], body_tri: vec![], skin_tri: vec![], ring: vec![] };
+        let s = p.head.base_scale;
+        p.base = p.i16s("base").chunks_exact(3).map(|c| Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) * s).collect();
+        p.rig_b = p.bytes("rig/b").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+        p.rig_w = p.bytes("rig/w").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]].map(|x| x as f32 / 255.0)).collect();
+        p.body_v = p.u16s("body/v");
+        p.body_uv = planes2(&p.u16s("body/uv")).into_iter().map(|c| c.map(|x| x as f32 / 65535.0)).collect();
+        p.body_tri = planes3(&p.u16s("body/tri")).into_iter().map(|c| c.map(|x| x as u32)).collect();
+        p.skin_tri = p.body_tri.iter().map(|t| t.map(|i| p.body_v[i as usize] as u32)).collect();
+        let mut ring: Vec<Vec<u16>> = vec![vec![]; p.base.len()];
+        for t in &p.skin_tri {
+            for k in 0..3 {
+                for o in [t[(k + 1) % 3], t[(k + 2) % 3]] {
+                    let r = &mut ring[t[k] as usize];
+                    if !r.contains(&(o as u16)) {
+                        r.push(o as u16);
+                    }
+                }
+            }
+        }
+        p.ring = ring;
+        p
+    })
+}
+
+fn inflate(b: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    flate2::read::ZlibDecoder::new(b).read_to_end(&mut out).expect("assets/human/people.bin is damaged");
+    out
+}
+
+/// (arrays are stored one component after another: they compress better)
+fn planes3<T: Copy>(v: &[T]) -> Vec<[T; 3]> {
+    let n = v.len() / 3;
+    (0..n).map(|i| [v[i], v[n + i], v[2 * n + i]]).collect()
+}
+fn planes2<T: Copy>(v: &[T]) -> Vec<[T; 2]> {
+    let n = v.len() / 2;
+    (0..n).map(|i| [v[i], v[n + i]]).collect()
+}
+
+impl Pack {
+    fn bytes(&self, name: &str) -> Vec<u8> {
+        let a = self.head.arrays.get(name).unwrap_or_else(|| panic!("people.bin has no array {name}"));
+        inflate(&self.data[a.2..a.2 + a.3])
+    }
+    fn u16s(&self, name: &str) -> Vec<u16> {
+        let b = self.bytes(name);
+        let n = b.len() / 2;
+        (0..n).map(|i| u16::from_le_bytes([b[i], b[n + i]])).collect()
+    }
+    fn i16s(&self, name: &str) -> Vec<i16> {
+        self.u16s(name).into_iter().map(|x| x as i16).collect()
+    }
+
+    /// Add `weight` of a shape target to `v` (nothing where the pack has no such target: the original is empty).
+    pub fn add(&self, name: &str, weight: f32, v: &mut [Vec3]) {
+        if weight == 0.0 {
+            return;
+        }
+        let Some(&scale) = self.head.targets.get(name) else { return };
+        let (idx, d) = (self.u16s(&format!("t/{name}/i")), self.i16s(&format!("t/{name}/d")));
+        let n = idx.len();
+        let k = scale * weight;
+        let mut at = 0u16;
+        let mut acc = [0i16; 3];
+        for i in 0..n {
+            at = at.wrapping_add(idx[i]);
+            for (c, a) in acc.iter_mut().enumerate() {
+                *a = a.wrapping_add(d[c * n + i]);
+            }
+            v[at as usize] += Vec3::new(acc[0] as f32, acc[1] as f32, acc[2] as f32) * k;
+        }
+    }
+
+    /// A slider's shape at `x` (-1 .. 1, a little beyond for the bold).
+    pub fn axis(&self, name: &str, x: f32, v: &mut [Vec3]) {
+        self.add(&format!("a/{name}{}", if x < 0.0 { "-" } else { "+" }), x.abs(), v);
+    }
+    /// The sliders only a seed sets.
+    pub fn hidden_axes(&self) -> impl Iterator<Item = &str> {
+        self.head.axes.iter().map(|s| s.as_str()).filter(|s| s.starts_with("x_"))
+    }
+
+    pub fn joint(&self, name: &str, v: &[Vec3]) -> Vec3 {
+        let c = self.head.joints.get(name).unwrap_or_else(|| panic!("people.bin has no joint {name}"));
+        c.iter().map(|&i| v[i]).sum::<Vec3>() / c.len() as f32
+    }
+    pub fn rig_names(&self) -> &[String] {
+        &self.head.rig_names
+    }
+
+    pub fn asset(&self, name: &str) -> &Asset {
+        self.head.assets.get(name).unwrap_or_else(|| panic!("people.bin has no asset {name}"))
+    }
+
+    pub fn mesh(&self, name: &str) -> Mesh {
+        let a = self.asset(name);
+        let q = |k: &str| format!("g/{name}/{k}");
+        let has = self.head.arrays.contains_key(&q("near"));
+        let cover = if has { self.bytes(&q("cover")).iter().flat_map(|b| (0..8).map(move |k| b >> k & 1 == 1)).take(self.base.len()).collect() } else { vec![] };
+        Mesh {
+            refs: planes3(&self.u16s(&q("ref"))),
+            w: planes3(&self.i16s(&q("w"))).into_iter().map(|c| c.map(|x| x as f32 / 8192.0)).collect(),
+            off: planes3(&self.i16s(&q("off"))).into_iter().map(|c| Vec3::from(c.map(|x| x as f32)) * a.off).collect(),
+            v: self.u16s(&q("v")),
+            uv: planes2(&self.u16s(&q("uv"))).into_iter().map(|c| [a.uv[0] + c[0] as f32 / 65535.0 * a.uv[2], a.uv[1] + c[1] as f32 / 65535.0 * a.uv[2]]).collect(),
+            tri: planes3(&self.u16s(&q("tri"))).into_iter().map(|c| c.map(|x| x as u32)).collect(),
+            near: if has { planes3(&self.u16s(&q("near"))) } else { vec![] },
+            near_w: if has { planes3(&self.bytes(&q("nb"))).into_iter().map(|c| c.map(|x| x as f32 / 255.0)).collect() } else { vec![] },
+            cover,
+        }
+    }
+
+    /// Hair worn as layers of cut-out skin (beards, cropped hair): the skin's vertices, uvs in one layer's tile,
+    /// triangles, how much grows at each vertex, and the layers.
+    #[allow(clippy::type_complexity)]
+    pub fn shell(&self, name: &str) -> (Vec<u16>, Vec<[f32; 2]>, Vec<[u32; 3]>, Vec<f32>, &Shell) {
+        let q = |k: &str| format!("s/{name}/{k}");
+        (
+            self.u16s(&q("v")),
+            planes2(&self.u16s(&q("uv"))).into_iter().map(|c| c.map(|x| x as f32 / 65535.0)).collect(),
+            planes3(&self.u16s(&q("tri"))).into_iter().map(|c| c.map(|x| x as u32)).collect(),
+            self.bytes(&q("g")).into_iter().map(|x| x as f32 / 255.0).collect(),
+            &self.head.shells[name],
+        )
+    }
+
+    pub fn has_image(&self, name: &str) -> bool {
+        self.head.images.contains_key(name)
+    }
+    fn mean(&self, name: &str) -> [f32; 3] {
+        match self.head.images.get(name).map(|i| i.5.as_slice()) {
+            Some([r, g, b, ..]) => [*r, *g, *b],
+            Some([l]) => [*l; 3],
+            _ => [1.0; 3],
+        }
+    }
+    /// A skin's own colour on the arms and on the face (medians, linear).
+    pub fn skin_mean(&self, name: &str) -> ([f32; 3], [f32; 3]) {
+        let m = &self.head.skin_means[name.trim_start_matches("skin_")];
+        ([m[0], m[1], m[2]], [m[3], m[4], m[5]])
+    }
+
+    fn jpeg(&self, name: &str) -> Option<image::DynamicImage> {
+        let i = self.head.images.get(name)?;
+        image::load_from_memory_with_format(&self.data[i.3..i.3 + i.4], image::ImageFormat::Jpeg).ok()
+    }
+}
+
+fn floats<const N: usize>(s: &str) -> Option<[f32; N]> {
+    let v: Vec<f32> = s.split(',').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    v.try_into().ok()
+}
+
+/// A colour as it is written in a texture's name.
+pub fn color_name(c: [f32; 3]) -> String {
+    let r = |x: f32| (x * 500.0).round() / 500.0;
+    format!("{},{},{}", r(c[0]), r(c[1]), r(c[2]))
+}
+
+/// The mean colour (linear) of a texture by name, without making it.
+pub fn mean_color(name: &str) -> [f32; 3] {
+    let mut parts = name.split('|');
+    let base = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    if base.starts_with("skin_") && !base.ends_with("_n") {
+        return pack().skin_mean(base).1;
+    }
+    if let [_, a, b] = rest[..]
+        && let (Some(a), Some(b)) = (floats::<3>(a), floats::<3>(b))
+    {
+        return [0, 1, 2].map(|i| a[i] * 0.65 + b[i] * 0.35);
+    }
+    pack().mean(base)
+}
+
+fn srgb_lut() -> &'static ([f32; 256], Vec<u8>) {
+    static L: OnceLock<([f32; 256], Vec<u8>)> = OnceLock::new();
+    L.get_or_init(|| {
+        let to = std::array::from_fn(|i| crate::vehicle::materials::srgb_to_linear(i as f32 / 255.0));
+        let from = (0..4096)
+            .map(|i| {
+                let x = i as f32 / 4095.0;
+                let v = if x <= 0.0031308 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+                (v * 255.0 + 0.5) as u8
+            })
+            .collect();
+        (to, from)
+    })
+}
+fn enc(x: f32) -> u8 {
+    srgb_lut().1[(x.clamp(0.0, 1.0) * 4095.0 + 0.5) as usize]
+}
+fn dec(x: u8) -> f32 {
+    srgb_lut().0[x as usize]
+}
+
+/// A picture by name (see the module's notes), RGBA8. None for a name the pack cannot make.
+pub fn texture(name: &str) -> Option<image::RgbaImage> {
+    let p = pack();
+    let mut parts = name.split('|');
+    let base = parts.next()?;
+    let args: Vec<&str> = parts.collect();
+    if base.starts_with("skin_") && !base.ends_with("_n") {
+        return skin(p, base, &args);
+    }
+    if base == "eye" {
+        return eye(p, args.first().and_then(|a| floats(a)));
+    }
+    if let [pattern, a, b] = args[..] {
+        return patterned(p, base, pattern, floats(a)?, floats(b)?);
+    }
+    // a cut-out: the strands' lightness (white where the pack has none) and the alpha map beside it
+    if let Some(a) = p.jpeg(&format!("{base}_a")) {
+        let a = a.to_luma8();
+        let c = p.jpeg(base).map(|c| c.to_rgb8());
+        return Some(image::RgbaImage::from_fn(a.width(), a.height(), |x, y| {
+            let c = c.as_ref().map_or([255; 3], |c| c.get_pixel(x, y).0);
+            image::Rgba([c[0], c[1], c[2], a.get_pixel(x, y).0[0]])
+        }));
+    }
+    p.jpeg(base).map(|i| i.to_rgba8())
+}
+
+/// A skin with its painted scalp taken off (bald) and freckles put on.
+fn skin(p: &Pack, base: &str, args: &[&str]) -> Option<image::RgbaImage> {
+    let mut im = p.jpeg(base)?.to_rgba8();
+    let size = im.width();
+    let at = |m: &image::GrayImage, x: u32, y: u32| -> f32 {
+        // (a small mask, read between its texels)
+        let k = m.width() as f32 / size as f32;
+        let (fx, fy) = (((x as f32 + 0.5) * k - 0.5).max(0.0), ((y as f32 + 0.5) * k - 0.5).max(0.0));
+        let (x0, y0) = (fx as u32, fy as u32);
+        let (x1, y1) = ((x0 + 1).min(m.width() - 1), (y0 + 1).min(m.height() - 1));
+        let (tx, ty) = (fx.fract(), fy.fract());
+        let g = |x, y| m.get_pixel(x, y).0[0] as f32 / 255.0;
+        (g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx) * (1.0 - ty) + (g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx) * ty
+    };
+    let face = p.skin_mean(base).1;
+    for a in args {
+        if *a == "bald" {
+            let m = p.jpeg("scalp")?.to_luma8();
+            for y in 0..size {
+                for x in 0..size {
+                    let k = at(&m, x, y);
+                    if k > 0.004 {
+                        let c = im.get_pixel_mut(x, y);
+                        let n = noise(x, y, 5) * 0.03 + noise(x / 9, y / 9, 6) * 0.03 + noise(x / 40, y / 40, 7) * 0.05;
+                        for i in 0..3 {
+                            let s = face[i] * (1.0 + n);
+                            c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + s * k);
+                        }
+                    }
+                }
+            }
+        } else if let Some(f) = a.strip_prefix('f').and_then(|x| x.parse::<f32>().ok()) {
+            let m = p.jpeg("freckle")?.to_luma8();
+            // spots of a millimetre or so, thrown over a grid
+            let cell = 9u32;
+            for cy in 0..size / cell {
+                for cx in 0..size / cell {
+                    let (r0, r1, r2, r3) = (rnd(cx, cy, 1), rnd(cx, cy, 2), rnd(cx, cy, 3), rnd(cx, cy, 4));
+                    let (px, py) = ((cx as f32 + r0) * cell as f32, (cy as f32 + r1) * cell as f32);
+                    let k = at(&m, (px as u32).min(size - 1), (py as u32).min(size - 1)) * f;
+                    if r2 > k * 0.85 {
+                        continue;
+                    }
+                    let r = 1.0 + 2.4 * r3 * r3;
+                    let deep = 0.30 + 0.35 * rnd(cx, cy, 5);
+                    for y in (py - r - 1.0).max(0.0) as u32..=((py + r + 1.0) as u32).min(size - 1) {
+                        for x in (px - r - 1.0).max(0.0) as u32..=((px + r + 1.0) as u32).min(size - 1) {
+                            let d = ((x as f32 - px).powi(2) + (y as f32 - py).powi(2)).sqrt();
+                            let a = (1.0 - (d / r).powi(2)).max(0.0) * deep;
+                            let c = im.get_pixel_mut(x, y);
+                            for (i, t) in [0.62, 0.42, 0.30].iter().enumerate() {
+                                c.0[i] = enc(dec(c.0[i]) * (1.0 - a * (1.0 - t)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(im)
+}
+
+fn rnd(x: u32, y: u32, s: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77) ^ s.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    ((h ^ (h >> 15)) >> 8) as f32 / 16_777_216.0
+}
+fn noise(x: u32, y: u32, s: u32) -> f32 {
+    rnd(x, y, s) * 2.0 - 1.0
+}
+
+/// MakeHuman's eye with another iris: its fibres and dark rim kept, their colour replaced.
+fn eye(p: &Pack, color: Option<[f32; 3]>) -> Option<image::RgbaImage> {
+    let mut im = p.jpeg("eye")?.to_rgba8();
+    let Some(color) = color else { return Some(im) };
+    let s = im.width() as f32;
+    for (cx, cy) in EYE_CENTRES {
+        let (cx, cy, r) = (cx * s, cy * s, IRIS_R * s);
+        for y in (cy - r * 1.2) as u32..(cy + r * 1.2) as u32 {
+            for x in (cx - r * 1.2) as u32..(cx + r * 1.2) as u32 {
+                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() / r;
+                let k = 1.0 - ((d - 0.97) / 0.10).clamp(0.0, 1.0);
+                if k <= 0.0 {
+                    continue;
+                }
+                let c = im.get_pixel_mut(x, y);
+                // (the brown iris is nearly all red: its red channel holds the fibres)
+                let l = dec(c.0[0]);
+                let fibre = (l / 0.10).powf(0.9);
+                let pupil = ((d - 0.30) / 0.06).clamp(0.0, 1.0);
+                let rim = 1.0 - 0.75 * ((d - 0.80) / 0.2).clamp(0.0, 1.0).powi(2);
+                let warm = 1.0 - ((d - 0.36) / 0.22).clamp(0.0, 1.0);
+                for i in 0..3 {
+                    // a little amber round the pupil, as most eyes have
+                    let base = color[i] * (1.0 - warm * 0.35) + [0.28, 0.15, 0.04][i] * warm * 0.35;
+                    let v = base * (0.35 + 0.75 * fibre.min(2.2)) * rim * pupil + 0.002;
+                    c.0[i] = enc(dec(c.0[i]) * (1.0 - k) + v * k);
+                }
+            }
+        }
+    }
+    Some(im)
+}
+/// Where the two irises lie in the eye texture, and their radius (fractions of its side).
+pub const EYE_CENTRES: [(f32, f32); 2] = [(0.7105, 0.2965), (0.2905, 0.7100)];
+pub const IRIS_R: f32 = 0.118;
+
+/// A garment's own shading dyed in two colours by a pattern.
+fn patterned(p: &Pack, base: &str, pattern: &str, a: [f32; 3], b: [f32; 3]) -> Option<image::RgbaImage> {
+    let im = p.jpeg(base)?.to_rgb8();
+    let (w, h) = im.dimensions();
+    let stripe = p.jpeg(&format!("{base}_stripe")).map(|s| s.to_luma8());
+    let mask = p.jpeg(&format!("{base}_mask")).map(|s| s.to_luma8());
+    let knit = if pattern == "knit" { p.jpeg("knit").map(|k| k.to_luma8()) } else { None };
+    // (tiling cloth must repeat; a garment's own picture spans about 1.2 m)
+    let tile = matches!(base, "fabric" | "leather" | "knit");
+    let mean = p.mean(base);
+    let l = mean.iter().sum::<f32>() / 3.0;
+    let band = |x: f32, period: f32, duty: f32| -> f32 {
+        let t = (x / period).rem_euclid(1.0);
+        ((duty - (t - 0.5).abs() * 2.0) * period * 0.25 + 0.5).clamp(0.0, 1.0)
+    };
+    let (n_check, n_stripe) = if tile { (4.0, 6.0) } else { (13.0, 22.0) };
+    let (pc, ps) = (w as f32 / n_check, w as f32 / n_stripe);
+    Some(image::RgbaImage::from_fn(w, h, |x, y| {
+        let c = im.get_pixel(x, y).0;
+        let shade = c.map(|v| dec(v) / l.max(0.05));
+        let (fx, fy) = (x as f32, y as f32);
+        let t = if let Some(m) = &mask {
+            m.get_pixel(x, y).0[0] as f32 / 255.0
+        } else {
+            match pattern {
+                "stripes" => match &stripe {
+                    Some(s) => s.get_pixel(x, y).0[0] as f32 / 255.0,
+                    None => band(if tile { fx } else { fy }, ps * 2.0, 0.5),
+                },
+                "check" => {
+                    // a twill weave of two bands and a thin over-check
+                    let tw = ((x + y) / 2 % 2) as f32;
+                    let (u, v) = (band(fx, pc, 0.45), band(fy, pc, 0.45));
+                    let over = band(fx + pc * 0.5, pc, 0.06).max(band(fy + pc * 0.5, pc, 0.06));
+                    (u * (0.35 + 0.3 * tw) + v * (0.65 - 0.3 * tw)).min(1.0).max(over * 0.8)
+                }
+                _ => 0.0,
+            }
+        };
+        let k = knit.as_ref().map_or(1.0, |k| dec(k.get_pixel(x * 2 % k.width(), y * 2 % k.height()).0[0]) / 0.45);
+        let o = [0, 1, 2].map(|i| enc((a[i] * (1.0 - t) + b[i] * t) * shade[i] * k));
+        image::Rgba([o[0], o[1], o[2], 255])
+    }))
+}
+
+/// A picture as a file, for a copy other programs can open.
+pub fn encoded(name: &str) -> Option<(Vec<u8>, &'static str)> {
+    let p = pack();
+    if let Some(i) = p.head.images.get(name)
+        && !p.head.images.contains_key(&format!("{name}_a"))
+    {
+        return Some((p.data[i.3..i.3 + i.4].to_vec(), "image/jpeg"));
+    }
+    let im = texture(name)?;
+    let mut out = std::io::Cursor::new(vec![]);
+    if im.pixels().any(|p| p.0[3] < 255) {
+        im.write_to(&mut out, image::ImageFormat::Png).ok()?;
+        return Some((out.into_inner(), "image/png"));
+    }
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88).encode_image(&image::DynamicImage::ImageRgba8(im).to_rgb8()).ok()?;
+    Some((out.into_inner(), "image/jpeg"))
+}

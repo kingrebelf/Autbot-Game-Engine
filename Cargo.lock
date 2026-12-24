@@ -302,6 +302,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "env_logger",
+ "flate2",
  "fontdue",
  "gilrs",
  "glam 0.34.3",

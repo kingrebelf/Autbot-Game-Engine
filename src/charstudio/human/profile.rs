@@ -16,10 +16,14 @@ pub const FACE: &[&str] = &[
 pub const BODY: &[&str] = &["shoulder_width", "hip_width", "leg_length", "arm_length", "head_size", "neck_length", "torso_length", "chest"];
 pub const HAIR_STYLES: &[&str] = &["bald", "buzz", "short", "bob", "long", "ponytail", "fade", "curly", "afro", "bun"];
 pub const FACIAL_HAIR: &[&str] = &["none", "stubble", "moustache", "goatee", "beard"];
-pub const GARMENTS: &[&str] = &["tshirt", "shirt", "jacket", "trousers", "jeans", "shorts", "dress", "shoes", "boots", "hat", "coat", "skirt"];
+pub const GARMENTS: &[&str] = &[
+    "tshirt", "shirt", "jacket", "trousers", "jeans", "shorts", "dress", "shoes", "boots", "hat", "coat", "skirt", "suit", "vest", "leggings", "overalls", "cap", "hardhat", "police_cap",
+];
+/// Whose faces a person takes after (shares that sum to one).
+pub const ANCESTRY: &[&str] = &["caucasian", "african", "asian"];
 pub const PATTERNS: &[&str] = &["plain", "stripes", "check", "denim", "knit"];
 pub const DETAILS: &[&str] = &["crowd", "standard", "hero"];
-const TOP: &[&str] = &["preset", "name", "seed", "describe", "sex", "age", "height", "weight", "muscle", "posture", "body", "face", "skin", "eyes", "hair", "facial_hair", "clothing", "detail"];
+const TOP: &[&str] = &["preset", "name", "seed", "describe", "sex", "age", "ancestry", "height", "weight", "muscle", "posture", "body", "face", "skin", "eyes", "hair", "facial_hair", "clothing", "detail"];
 
 /// Named skin tones: (melanin, redness).
 pub const TONES: &[(&str, f32, f32)] = &[
@@ -62,6 +66,8 @@ pub const COLORS: &[(&str, [f32; 3])] = &[
     ("pink", [0.75, 0.30, 0.38]),
     ("purple", [0.15, 0.05, 0.25]),
     ("orange", [0.70, 0.22, 0.03]),
+    ("hi_vis_yellow", [0.62, 0.85, 0.04]),
+    ("hi_vis_orange", [0.95, 0.20, 0.02]),
 ];
 
 /// One piece of clothing.
@@ -87,6 +93,8 @@ pub struct Resolved {
     pub muscle: f32,
     /// 0 upright .. 1 stooped
     pub posture: f32,
+    /// ANCESTRY shares, in that order
+    pub ancestry: [f32; 3],
     /// BODY sliders, in that order
     pub body: Vec<f32>,
     /// FACE sliders, in that order
@@ -125,6 +133,7 @@ impl Resolved {
         json!({
             "name": self.name, "seed": self.seed, "sex": r3(self.sex), "age": r3(self.age), "height": r3(self.height),
             "weight": r3(self.weight), "muscle": r3(self.muscle), "posture": r3(self.posture),
+            "ancestry": {"european": r3(self.ancestry[0]), "african": r3(self.ancestry[1]), "asian": r3(self.ancestry[2])},
             "body": body, "face": face,
             "skin": {"melanin": r3(self.melanin), "redness": r3(self.redness), "freckles": r3(self.freckles), "weathering": r3(self.weathering), "roughness": r3(self.skin_roughness)},
             "eyes": {"color": c3(self.eye_color)},
@@ -237,11 +246,11 @@ fn name_in(v: &Value, what: &str, list: &[&str]) -> Result<String, String> {
 pub fn slot(kind: &str) -> &'static str {
     match kind {
         "tshirt" | "shirt" => "top",
-        "jacket" | "coat" => "outer",
-        "trousers" | "jeans" | "shorts" | "skirt" => "legs",
+        "jacket" | "coat" | "suit" | "vest" => "outer",
+        "trousers" | "jeans" | "shorts" | "skirt" | "leggings" | "overalls" => "legs",
         "dress" => "dress",
         "shoes" | "boots" => "feet",
-        "hat" => "head",
+        "hat" | "cap" | "hardhat" | "police_cap" => "head",
         _ => "other",
     }
 }
@@ -534,6 +543,39 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         None => 0.45 + 0.2 * weathering,
     };
 
+    // --- ancestry: given, or likely for the skin (drawn on its own, so other draws stay as they were)
+    let ancestry = {
+        let mut rng = Rng::new(seed ^ 0xa9ce);
+        match get(&o, "ancestry") {
+            Some(Value::String(s)) => {
+                let n = name_in(&json!(s), "ancestry", &["european", "african", "asian"])?;
+                [(n == "european") as u8 as f32, (n == "african") as u8 as f32, (n == "asian") as u8 as f32]
+            }
+            Some(Value::Object(m)) => {
+                check_keys(&m, &["european", "african", "asian"], "ancestry")?;
+                let mut a = [0.0; 3];
+                for (i, k) in ["european", "african", "asian"].iter().enumerate() {
+                    if let Some(v) = m.get(*k) {
+                        a[i] = num(v, &format!("ancestry.{k}"), 0.0, 1.0)?;
+                    }
+                }
+                let s: f32 = a.iter().sum();
+                if s < 1e-3 {
+                    return Err("ancestry needs at least one share above 0, e.g. {\"asian\": 1}".into());
+                }
+                a.map(|x| x / s)
+            }
+            Some(_) => return Err("ancestry must be \"european\", \"african\" or \"asian\", or shares like {\"european\": 0.5, \"asian\": 0.5}".into()),
+            None => {
+                let (t, u) = (rng.f(), rng.f());
+                let african = ((melanin - 0.42) / 0.3).clamp(0.0, 1.0) * (0.75 + 0.25 * u);
+                let asian = if melanin < 0.14 { 0.0 } else if t < 0.4 { 0.75 + 0.25 * u } else { 0.25 * u };
+                let rest = 1.0 - african;
+                [rest * (1.0 - asian), african, rest * asian]
+            }
+        }
+    };
+
     // --- eyes
     let eo = match get(&o, "eyes") {
         Some(Value::Object(m)) => m,
@@ -688,6 +730,7 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         weight,
         muscle,
         posture,
+        ancestry,
         body,
         face,
         melanin,
@@ -721,6 +764,13 @@ fn default_color(kind: &str, rng: &mut Rng) -> ([f32; 3], &'static str) {
         "shirt" => (pick(rng, &["white", "sky", "cream", "pink", "grey", "navy"]), if rng.f() < 0.3 { "check" } else if rng.f() < 0.2 { "stripes" } else { "plain" }),
         "jacket" => (pick(rng, &["black", "brown", "navy", "khaki", "charcoal", "olive_drab", "tan_leather"]), "plain"),
         "dress" => (pick(rng, &["burgundy", "navy", "black", "sky", "green", "pink", "cream", "purple"]), if rng.f() < 0.25 { "stripes" } else { "plain" }),
+        "suit" => (pick(rng, &["charcoal", "navy", "black", "grey"]), "plain"),
+        "vest" => (pick(rng, &["hi_vis_yellow", "hi_vis_orange"]), "plain"),
+        "leggings" => (pick(rng, &["black", "charcoal", "navy"]), "plain"),
+        "overalls" => (pick(rng, &["denim", "navy", "khaki"]), "plain"),
+        "cap" => (pick(rng, &["black", "navy", "khaki", "red", "grey"]), "plain"),
+        "hardhat" => (pick(rng, &["yellow", "white", "orange"]), "plain"),
+        "police_cap" => (named("navy"), "plain"),
         "shoes" => (pick(rng, &["black", "brown", "white", "tan_leather"]), "plain"),
         "boots" => (pick(rng, &["black", "brown", "tan_leather"]), "plain"),
         "hat" => (pick(rng, &["black", "navy", "khaki", "red", "grey"]), "plain"),
@@ -745,14 +795,16 @@ pub fn merge(base: &mut Map<String, Value>, over: &Map<String, Value>) {
 
 pub fn presets() -> Vec<(&'static str, &'static str, Value)> {
     vec![
-        ("ruth", "Ruth, 72: warm, weathered, slight stoop, grey bob, cardigan-and-dress look", json!({"name": "Ruth", "seed": 72, "sex": 0.0, "age": 72, "weight": 0.58, "muscle": 0.15, "posture": 0.45, "skin": {"tone": "fair", "weathering": 0.85, "redness": 0.6}, "hair": {"style": "bob", "color": "grey"}, "eyes": {"color": "blue"}, "face": {"cheekbones": 0.3, "lip_fullness": -0.3}, "clothing": [{"garment": "dress", "color": "navy", "pattern": "plain"}, {"garment": "jacket", "color": "cream", "pattern": "knit"}, {"garment": "shoes", "color": "brown"}]})),
-        ("marcus", "Marcus, 34: tall, athletic, short black hair, stubble, jacket and jeans", json!({"name": "Marcus", "seed": 34, "sex": 1.0, "age": 34, "height": 1.88, "weight": 0.45, "muscle": 0.8, "skin": {"tone": "brown"}, "hair": {"style": "buzz", "color": "black"}, "facial_hair": "stubble", "face": {"jaw_width": 0.4, "chin": 0.3}, "clothing": [{"garment": "tshirt", "color": "white"}, {"garment": "jacket", "color": "black"}, {"garment": "jeans", "color": "denim"}, {"garment": "boots", "color": "black"}]})),
-        ("lena", "Lena, 26: slim, long auburn hair, freckles, shirt and jeans", json!({"name": "Lena", "seed": 26, "sex": 0.0, "age": 26, "weight": 0.32, "muscle": 0.35, "skin": {"tone": "pale", "freckles": 0.7}, "hair": {"style": "long", "color": "auburn"}, "eyes": {"color": "green"}, "face": {"eye_size": 0.3, "lip_fullness": 0.3, "nose_length": -0.2}, "clothing": [{"garment": "shirt", "color": "sky", "pattern": "check"}, {"garment": "jeans", "color": "denim"}, {"garment": "shoes", "color": "white"}]})),
-        ("hector", "Hector, 58: heavy-set, bald, full grey beard, shirt and trousers", json!({"name": "Hector", "seed": 58, "sex": 1.0, "age": 58, "height": 1.74, "weight": 0.85, "muscle": 0.45, "skin": {"tone": "olive", "weathering": 0.6}, "hair": {"style": "bald"}, "facial_hair": {"style": "beard", "color": "grey"}, "face": {"nose_width": 0.4, "jaw_width": 0.3}, "clothing": [{"garment": "shirt", "color": "white", "pattern": "stripes"}, {"garment": "trousers", "color": "charcoal"}, {"garment": "shoes", "color": "black"}]})),
-        ("amara", "Amara, 41: average build, ponytail, t-shirt and trousers", json!({"name": "Amara", "seed": 41, "sex": 0.0, "age": 41, "weight": 0.5, "muscle": 0.45, "skin": {"tone": "deep"}, "hair": {"style": "ponytail", "color": "black"}, "face": {"cheekbones": 0.5, "lip_fullness": 0.5, "nose_width": 0.3}, "clothing": [{"garment": "tshirt", "color": "burgundy"}, {"garment": "trousers", "color": "khaki"}, {"garment": "shoes", "color": "white"}]})),
-        ("kenji", "Kenji, 19: slight, short hair, hoodie-style jacket, shorts", json!({"name": "Kenji", "seed": 19, "sex": 1.0, "age": 19, "height": 1.72, "weight": 0.3, "muscle": 0.35, "skin": {"tone": "light"}, "hair": {"style": "short", "color": "black"}, "eyes": {"color": "dark_brown"}, "clothing": [{"garment": "tshirt", "color": "grey"}, {"garment": "shorts", "color": "navy"}, {"garment": "shoes", "color": "white"}, {"garment": "hat", "color": "red"}]})),
-        ("maya", "Maya, 8: a child, bob haircut, dress", json!({"name": "Maya", "seed": 8, "sex": 0.0, "age": 8, "skin": {"tone": "medium"}, "hair": {"style": "bob", "color": "dark_brown"}, "clothing": [{"garment": "dress", "color": "yellow"}, {"garment": "shoes", "color": "pink"}]})),
-        ("walter", "Walter, 84: frail, stooped, white hair, moustache, jacket and trousers", json!({"name": "Walter", "seed": 84, "sex": 1.0, "age": 84, "weight": 0.35, "muscle": 0.1, "posture": 0.85, "skin": {"tone": "fair", "weathering": 1.0}, "hair": {"style": "short", "color": "white"}, "facial_hair": {"style": "moustache", "color": "white"}, "clothing": [{"garment": "shirt", "color": "cream"}, {"garment": "jacket", "color": "brown", "pattern": "check"}, {"garment": "trousers", "color": "grey"}, {"garment": "shoes", "color": "brown"}]})),
-        ("officer", "A uniformed police officer, 30s, navy shirt and trousers, cap", json!({"name": "Officer", "seed": 101, "sex": 1.0, "age": 36, "weight": 0.55, "muscle": 0.65, "hair": {"style": "buzz"}, "clothing": [{"garment": "shirt", "color": "navy"}, {"garment": "trousers", "color": "navy"}, {"garment": "boots", "color": "black"}, {"garment": "hat", "color": "navy"}]})),
+        ("ruth", "Ruth, 72: warm, weathered, slight stoop, grey bob, cardigan-and-dress look", json!({"name": "Ruth", "seed": 72, "sex": 0.0, "age": 72, "weight": 0.58, "muscle": 0.15, "posture": 0.45, "skin": {"tone": "fair", "weathering": 0.85, "redness": 0.6}, "hair": {"style": "bob", "color": "grey"}, "eyes": {"color": "blue"}, "ancestry": "european", "face": {"cheekbones": 0.3, "lip_fullness": -0.3}, "clothing": [{"garment": "dress", "color": "navy", "pattern": "plain"}, {"garment": "jacket", "color": "cream", "pattern": "knit"}, {"garment": "shoes", "color": "brown"}]})),
+        ("marcus", "Marcus, 34: tall, athletic, short black hair, stubble, jacket and jeans", json!({"name": "Marcus", "seed": 34, "ancestry": {"african": 0.85, "european": 0.15}, "sex": 1.0, "age": 34, "height": 1.88, "weight": 0.45, "muscle": 0.8, "skin": {"tone": "brown"}, "hair": {"style": "buzz", "color": "black"}, "facial_hair": "stubble", "face": {"jaw_width": 0.4, "chin": 0.3}, "clothing": [{"garment": "tshirt", "color": "white"}, {"garment": "jacket", "color": "black"}, {"garment": "jeans", "color": "denim"}, {"garment": "boots", "color": "black"}]})),
+        ("lena", "Lena, 26: slim, long auburn hair, freckles, shirt and jeans", json!({"name": "Lena", "seed": 26, "ancestry": "european", "sex": 0.0, "age": 26, "weight": 0.32, "muscle": 0.35, "skin": {"tone": "pale", "freckles": 0.7}, "hair": {"style": "long", "color": "auburn"}, "eyes": {"color": "green"}, "face": {"eye_size": 0.3, "lip_fullness": 0.3, "nose_length": -0.2}, "clothing": [{"garment": "shirt", "color": "sky", "pattern": "check"}, {"garment": "jeans", "color": "denim"}, {"garment": "shoes", "color": "white"}]})),
+        ("hector", "Hector, 58: heavy-set, bald, full grey beard, shirt and trousers", json!({"name": "Hector", "seed": 58, "ancestry": {"european": 0.8, "asian": 0.2}, "sex": 1.0, "age": 58, "height": 1.74, "weight": 0.85, "muscle": 0.45, "skin": {"tone": "olive", "weathering": 0.6}, "hair": {"style": "bald"}, "facial_hair": {"style": "beard", "color": "grey"}, "face": {"nose_width": 0.4, "jaw_width": 0.3}, "clothing": [{"garment": "shirt", "color": "white", "pattern": "stripes"}, {"garment": "trousers", "color": "charcoal"}, {"garment": "shoes", "color": "black"}]})),
+        ("amara", "Amara, 41: average build, ponytail, t-shirt and trousers", json!({"name": "Amara", "seed": 41, "ancestry": "african", "sex": 0.0, "age": 41, "weight": 0.5, "muscle": 0.45, "skin": {"tone": "deep"}, "hair": {"style": "ponytail", "color": "black"}, "face": {"cheekbones": 0.5, "lip_fullness": 0.5, "nose_width": 0.3}, "clothing": [{"garment": "tshirt", "color": "burgundy"}, {"garment": "trousers", "color": "khaki"}, {"garment": "shoes", "color": "white"}]})),
+        ("kenji", "Kenji, 19: slight, short hair, hoodie-style jacket, shorts", json!({"name": "Kenji", "seed": 19, "ancestry": "asian", "sex": 1.0, "age": 19, "height": 1.72, "weight": 0.3, "muscle": 0.35, "skin": {"tone": "light"}, "hair": {"style": "short", "color": "black"}, "eyes": {"color": "dark_brown"}, "clothing": [{"garment": "tshirt", "color": "grey"}, {"garment": "shorts", "color": "navy"}, {"garment": "shoes", "color": "white"}, {"garment": "hat", "color": "red"}]})),
+        ("maya", "Maya, 8: a child, bob haircut, dress", json!({"name": "Maya", "seed": 8, "ancestry": {"european": 0.5, "african": 0.25, "asian": 0.25}, "sex": 0.0, "age": 8, "skin": {"tone": "medium"}, "hair": {"style": "bob", "color": "dark_brown"}, "clothing": [{"garment": "dress", "color": "yellow"}, {"garment": "shoes", "color": "pink"}]})),
+        ("walter", "Walter, 84: frail, stooped, white hair, moustache, jacket and trousers", json!({"name": "Walter", "seed": 84, "ancestry": "european", "sex": 1.0, "age": 84, "weight": 0.35, "muscle": 0.1, "posture": 0.85, "skin": {"tone": "fair", "weathering": 1.0}, "hair": {"style": "short", "color": "white"}, "facial_hair": {"style": "moustache", "color": "white"}, "clothing": [{"garment": "shirt", "color": "cream"}, {"garment": "suit", "color": "brown", "pattern": "check"}, {"garment": "trousers", "color": "grey"}, {"garment": "shoes", "color": "brown"}]})),
+        ("officer", "A uniformed police officer, 30s, navy shirt and trousers, cap", json!({"name": "Officer", "seed": 101, "skin": {"tone": "light"}, "ancestry": "european", "sex": 1.0, "age": 36, "weight": 0.55, "muscle": 0.65, "hair": {"style": "buzz"}, "clothing": [{"garment": "shirt", "color": "navy"}, {"garment": "trousers", "color": "navy"}, {"garment": "boots", "color": "black"}, {"garment": "police_cap", "color": "navy"}]})),
+        ("builder", "A site worker, 40s, hi-vis vest, hard hat, boots", json!({"name": "Builder", "seed": 203, "sex": 1.0, "age": 44, "weight": 0.62, "muscle": 0.65, "skin": {"tone": "tan", "weathering": 0.6}, "hair": {"style": "short"}, "facial_hair": "stubble", "clothing": [{"garment": "tshirt", "color": "navy"}, {"garment": "jeans", "color": "denim"}, {"garment": "vest", "color": "hi_vis_yellow"}, {"garment": "boots", "color": "tan_leather"}, {"garment": "hardhat", "color": "yellow"}]})),
+        ("claire", "Claire, 38: an office worker, bun, suit jacket, shirt and trousers", json!({"name": "Claire", "seed": 38, "sex": 0.0, "age": 38, "weight": 0.42, "skin": {"tone": "light"}, "hair": {"style": "bun", "color": "dark_brown"}, "clothing": [{"garment": "shirt", "color": "white"}, {"garment": "jacket", "color": "charcoal"}, {"garment": "trousers", "color": "charcoal"}, {"garment": "shoes", "color": "black"}]})),
     ]
 }

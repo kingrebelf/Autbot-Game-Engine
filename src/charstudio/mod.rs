@@ -1,4 +1,4 @@
-//! Autbot Character Studio: rigged, animatable people made from a profile, with no art files.
+//! Autbot Character Studio: rigged, animatable people made from a profile, shaped from the CC0 MakeHuman base mesh.
 //!
 //! [`human`] does the work (body, face, skin, hair, clothes, skeleton, weights, blend shapes, clips, glb).
 //! This module is the engine side: a cache of generated `.glb` files keyed by the profile's hash
@@ -47,18 +47,10 @@ impl Made {
         if let Some(s) = &self.stats {
             v["stats"] = json!({
                 "ms_total": (s.ms_total * 10.0).round() / 10.0,
-                "ms_mesh": (s.ms_mesh * 10.0).round() / 10.0,
                 "vertices": s.vertices,
                 "triangles": s.triangles,
                 "body_vertices": s.body_vertices,
-                "raw_vertices": s.raw_vertices,
-                "skin_edges": s.skin_edges,
-                "open_edges": s.open_edges,
-                "ms_textures": (s.ms_textures * 10.0).round() / 10.0,
-                "texture_size": s.texture_size,
-                "eye_texture_size": s.eye_texture_size,
-                "texture_kb": s.texture_bytes / 1024,
-                "uv_islands": s.uv_islands,
+                "textures": s.textures,
                 "ms_steps": s.stages.iter().map(|(k, v)| (k.to_string(), json!((v * 10.0).round() / 10.0))).collect::<Map<String, Value>>(),
             });
         }
