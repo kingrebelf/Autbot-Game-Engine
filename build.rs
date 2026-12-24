@@ -33,6 +33,9 @@ fn main() {
     println!("cargo:rustc-env=AUTBOT_SRC_HASH={:016x}", source_hash());
     println!("cargo:rerun-if-changed=assets/branding/autbot.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // Windows gives the main thread 1 MB of stack where Linux and macOS give 8; the engine is tested with 8
+        let flag = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") { "/STACK:8388608" } else { "-Wl,--stack,8388608" };
+        println!("cargo:rustc-link-arg-bins={flag}");
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/branding/autbot.ico");
         res.set("FileDescription", "Made with Autbot Engine");

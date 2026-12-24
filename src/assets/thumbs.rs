@@ -131,7 +131,9 @@ pub fn thumbnail(store: &Store, path: &Path, size: u32, refresh: bool) -> Result
     if let Some(p) = out.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    img.save(&out).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+    let mut png = std::io::Cursor::new(vec![]);
+    img.write_to(&mut png, image::ImageFormat::Png).map_err(|e| format!("cannot encode {}: {e}", out.display()))?;
+    crate::robust::write_atomic(&out, png.into_inner())?;
     Ok(json!({"path": out.display().to_string(), "cached": false, "width": img.width(), "height": img.height()}))
 }
 

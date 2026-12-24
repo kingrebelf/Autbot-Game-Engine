@@ -117,9 +117,43 @@ pub fn reserved_name(name: &str) -> bool {
         || (stem.chars().count() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.chars().last().is_some_and(|c| c.is_ascii_digit() && c != '0'))
 }
 
+/// A name about to become a file name: refused when Windows keeps it for a device.
+pub fn check_not_reserved(name: &str) -> Result<(), String> {
+    if reserved_name(name) { Err(format!("the name '{name}' is reserved by Windows (con, prn, aux, nul, com1, lpt1...); choose another")) } else { Ok(()) }
+}
+
+/// Run a program to its end and collect what it prints, stopping it when it takes longer than `limit`.
+pub fn output_within(cmd: &mut std::process::Command, limit: std::time::Duration) -> Result<std::process::Output, String> {
+    use std::process::Stdio;
+    fn drain(r: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut b);
+            }
+            b
+        })
+    }
+    let mut c = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let (out, err) = (drain(c.stdout.take()), drain(c.stderr.take()));
+    let end = std::time::Instant::now() + limit;
+    loop {
+        match c.try_wait() {
+            Ok(Some(status)) => return Ok(std::process::Output { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() }),
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(50)),
+            r => {
+                // (its output is not waited for: a program it started may hold the pipe open)
+                let _ = c.kill();
+                let _ = c.wait();
+                return Err(r.err().map_or_else(|| format!("it did not finish within {} s and was stopped", limit.as_secs()), |e| e.to_string()));
+            }
+        }
+    }
+}
+
 /// A title as a file name on every system: characters Windows refuses become spaces, no dots or spaces at the end.
 pub fn file_name_of(title: &str) -> String {
-    let s: String = title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*%&^!".contains(c) { ' ' } else { c }).collect();
+    let s: String = title.chars().map(|c| if c.is_control() || "<>:\"/\\|?*%&^".contains(c) { ' ' } else { c }).collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     let s: String = s.trim_end_matches(['.', ' ']).trim_start_matches('.').chars().take(100).collect();
     if s.is_empty() { "Game".into() } else if reserved_name(&s) { format!("{s} Game") } else { s }
@@ -293,5 +327,18 @@ mod tests {
         std::fs::write(&ok, format!(r#"{{{tri},{},{mesh},"nodes":[{{"mesh":0}}],"scenes":[{{"nodes":[0]}}]}}"#, acc(5125))).unwrap();
         assert!(crate::scene::load_gltf(ok.to_str().unwrap()).is_ok(), "{:?}", crate::scene::load_gltf(ok.to_str().unwrap()).err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_program_that_hangs_is_stopped() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+        let o = output_within(Command::new("sh").args(["-c", "echo hi; echo no >&2; exit 3"]), Duration::from_secs(10)).unwrap();
+        assert_eq!((o.status.code(), &o.stdout[..], &o.stderr[..]), (Some(3), &b"hi\n"[..], &b"no\n"[..]));
+        let t = Instant::now();
+        let e = output_within(Command::new("sleep").arg("30"), Duration::from_millis(200)).unwrap_err();
+        assert!(e.contains("was stopped") && t.elapsed() < Duration::from_secs(5), "{e}");
+        assert!(output_within(&mut Command::new("no-such-program-here"), Duration::from_secs(1)).is_err());
     }
 }
