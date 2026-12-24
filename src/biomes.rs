@@ -1928,6 +1928,40 @@ mod tests {
         assert_eq!(nums(&cut(cpu, "pub fn showcase_tm")), nums(&cut(src, "fn showcase_tm")), "showcase climate differs between biomes.rs and planet.wgsl");
     }
 
+    /// The start world (scenes/showcase.json) on simulated land: every biome close to the start, mountains, the sea
+    /// and a river near it, and each of its towns on dry, level ground clear of the others.
+    #[test]
+    fn start_world_has_everything_near() {
+        let scene: serde_json::Value = serde_json::from_str(include_str!("../scenes/showcase.json")).unwrap();
+        let terra = scene["universe"]["galaxies"][0]["systems"][0]["bodies"].as_array().unwrap().iter().find(|b| b["name"] == "Terra").unwrap();
+        let (seed, radius) = (terra["seed"].as_u64().unwrap() as u32, terra["radius"].as_f64().unwrap());
+        let [lat, lon] = [0, 1].map(|i| terra["spawn"][i].as_f64().unwrap());
+        let rules: ClimateRules = serde_json::from_value(terra["climate"].clone()).unwrap();
+        let (t, bi) = procgen::preset(terra["preset"].as_str().unwrap(), radius).unwrap();
+        let body = BodyData::compile("t", radius, seed, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap().with_climate_home(lat, lon);
+        let (_, near) = showcase_survey(&body, lat, lon, 9_000.0, 100.0);
+        let missing: Vec<&str> = BIOMES.iter().map(|b| b.name).filter(|n| !near.get(n).is_some_and(|d| *d <= 8_000.0)).collect();
+        assert!(missing.is_empty(), "not within 8 km of the start: {missing:?} ({near:?})");
+        let site = crate::universe::Site::new(0, radius, lat, lon);
+        let h = |x: f64, z: f64| body.height_dir(site.dir(x, z), crate::procgen::Stamps::none()) - body.sea_level;
+        let ring = |r: f64, n: usize| (0..n).map(move |i| (i as f64 * 2.399, r * ((i as f64 + 0.5) / n as f64).sqrt())).map(|(a, r)| (r * a.cos(), r * a.sin()));
+        assert!(ring(30.0, 40).all(|(x, z)| h(x, z) > 5.0), "the start is dry");
+        assert!(ring(12_000.0, 4000).any(|(x, z)| h(x, z) > 1200.0), "mountains near the start");
+        assert!(ring(6_000.0, 1000).any(|(x, z)| h(x, z) < -5.0), "the sea near the start");
+        assert!(ring(1_000.0, 4000).any(|(x, z)| body.height_water_dir(site.dir(x, z), crate::procgen::Stamps::none()).1 > body.sea_level + 0.5), "a river near the start");
+        let towns: Vec<(String, f64, f64)> = scene["build"].as_array().unwrap().iter().filter(|b| b["method"] == "plan_settlement").map(|b| &b["params"]).map(|p| (p["name"].as_str().unwrap().into(), p["x"].as_f64().unwrap(), p["z"].as_f64().unwrap())).collect();
+        assert_eq!(towns.len(), 7);
+        for (i, (name, x, z)) in towns.iter().enumerate() {
+            let hs: Vec<f32> = ring(150.0, 200).map(|(a, b)| h(x + a, z + b)).collect();
+            let (lo, hi) = hs.iter().fold((f32::MAX, f32::MIN), |(l, u), h| (l.min(*h), u.max(*h)));
+            assert!(lo > 1.0 && hi - lo < 25.0, "{name} stands on ground from {lo} to {hi} m");
+            assert!(x.hypot(*z) > 700.0, "{name} is too near the start");
+            for (other, a, b) in &towns[..i] {
+                assert!((x - a).hypot(z - b) > 900.0, "{name} and {other} are too close");
+            }
+        }
+    }
+
     /// Round its home site the showcase is exactly as without one; far away the planet's own climate rules,
     /// with deserts in the subtropics, boreal forest and tundra in the north and ice at the poles.
     #[test]
