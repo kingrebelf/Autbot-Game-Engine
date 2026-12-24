@@ -292,7 +292,7 @@ impl KitSpec {
 
 #[path = "kit_building.rs"]
 mod kit_building;
-pub use kit_building::{Tread, approach, building, garages};
+pub use kit_building::{Tread, approach, building, garages, gate_head};
 use kit_building::{R, ao_at, crenels, roof_plane};
 
 // ------------------------------------------------------------------ roads

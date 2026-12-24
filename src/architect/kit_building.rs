@@ -7024,6 +7024,11 @@ fn castle(k: &mut Kb, c: &Cx, r: &mut R) {
     entrance(k, &st, s, z0 + 0.9);
 }
 
+/// Height of the passage of a gatehouse `h` high to its eaves over a passage `gw` wide.
+pub fn gate_head(gw: f32, h: f32) -> f32 {
+    (h * 0.52).clamp(3.2, 5.0).max(gw * 0.75).min(h - 0.8)
+}
+
 /// A town gate: twin drum towers and a vaulted passage.
 fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
     let s = c.s;
@@ -7037,8 +7042,10 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
     st.win_w = 0.8;
     st.bay = 2.6;
     let h = c.body;
-    let gw = (c.w * 0.42).clamp(2.8, 4.2);
-    let gh = (h * 0.52).clamp(3.2, 5.0);
+    // a gate across a street is as wide as the street and stands open
+    let street = s.p("gate_w", 0.0);
+    let gw = if street > 0.0 { street.min(c.w - 3.0) } else { (c.w * 0.42).clamp(2.8, 4.2) };
+    let gh = gate_head(gw, h);
     let tr = ((c.w - gw) * 0.25).max(1.0);
     let f = c.front().shift(0.0, -tr * 0.6);
     let z = c.z[0] + tr * 0.6;
@@ -7052,10 +7059,34 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
         }
     }
     wall(k, &st, &f, c.w, 0.0, h, &ops, &st.wall_mat);
-    leaves(k, &st, &f.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    if street <= 0.0 {
+        leaves(k, &st, &f.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    } else {
+        // the passage: walls, a boarded ceiling, a portcullis drawn up under it and the leaves folded back
+        let (z0, z1) = (z + 0.02, c.z[1] - 0.02);
+        for s in [-1.0f32, 1.0] {
+            let x = |a: f32, b: f32| if s < 0.0 { [-b, -a] } else { [a, b] };
+            cuboid(k, x(gw * 0.5, gw * 0.5 + 0.3), [-0.3, gh], [z0, z1], &st.wall_mat);
+            let leaf = Mat::new(M_WOOD, [0.3, 0.2, 0.12]);
+            cuboid(k, x(gw * 0.5 - 0.1, gw * 0.5 - 0.02), [0.05, gh * 0.72], [z0 + 1.3, z0 + 1.3 + gw * 0.48], &leaf);
+            for y in [0.12, 0.38, 0.62] {
+                cuboid(k, x(gw * 0.5 - 0.115, gw * 0.5 - 0.1), [gh * y, gh * y + 0.09], [z0 + 1.35, z0 + 1.2 + gw * 0.46], &Mat::new(M_METAL, [0.12, 0.12, 0.12]));
+            }
+        }
+        cuboid(k, [-gw * 0.5 - 0.3, gw * 0.5 + 0.3], [gh, gh + 0.25], [z0, z1], &Mat::new(M_WOOD, [0.32, 0.22, 0.14]));
+        let iron = Mat::new(M_METAL, [0.1, 0.1, 0.1]);
+        let n = (gw / 0.35) as i32;
+        for i in 0..=n {
+            let x = -gw * 0.5 + gw * i as f32 / n as f32;
+            cuboid(k, [x - 0.03, x + 0.03], [gh * 0.88, gh], [z0 + 0.5, z0 + 0.56], &iron);
+        }
+        cuboid(k, [-gw * 0.5, gw * 0.5], [gh * 0.93, gh * 0.95], [z0 + 0.49, z0 + 0.57], &iron);
+    }
     let b = Fr::new(Vec3::new(c.x[1], 0.0, c.z[1]), -Vec3::X);
     wall(k, &st, &b, c.w, 0.0, h, &ops, &st.wall_mat);
-    leaves(k, &st, &b.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    if street <= 0.0 {
+        leaves(k, &st, &b.shift(0.0, -1.2), [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [0.0, gh], 0.0);
+    }
     for x in [c.x[0] + tr, c.x[1] - tr] {
         let p = Vec3::new(x, 0.0, z);
         lathe(k, p, &[(tr * 1.15, -s.plinth.max(0.3)), (tr, 1.6), (tr * 0.97, h + 0.6), (tr * 1.12, h + 1.1), (tr * 1.12, h + 1.6)], 14, 0.0, true, true, &st.wall_mat);
@@ -7069,6 +7100,9 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
     cuboid(k, [c.x[0], c.x[1]], [h, h + 0.25], [z - 0.12, c.z[1] + 0.12], &st.sill);
     crenels(k, c.x[0] + 0.3, c.x[1] - 0.3, z + 0.3, c.z[1] - 0.3, h + 0.25, &st.wall_mat);
     let foot = Mat::new(M_PAVING, [0.55, 0.53, 0.48]);
+    if street > 0.0 {
+        return;
+    }
     cuboid_on(k, &f, [c.w * 0.5 - gw * 0.5, c.w * 0.5 + gw * 0.5], [-s.plinth.max(0.3), 0.02], [-0.5, tr], &foot);
 }
 

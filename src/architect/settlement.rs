@@ -845,6 +845,8 @@ impl Gen<'_> {
         closed.push(pts[0]);
         // gates where roads cross
         let mut gates = vec![];
+        // the way in at each gate and the width of its street
+        let mut ways: Vec<(Vec2, f32)> = vec![];
         for r in &self.plan.roads {
             let rp = r.xz();
             for w in rp.windows(2) {
@@ -852,6 +854,8 @@ impl Gen<'_> {
                     if let Some((x, _, _)) = geom::seg_intersect(w[0], w[1], e[0], e[1]) {
                         if gates.iter().all(|g: &Vec2| g.distance(x) > 15.0) {
                             gates.push(x);
+                            let d = (w[1] - w[0]).normalize_or(Vec2::Y);
+                            ways.push((if d.dot(centre - x) < 0.0 { -d } else { d }, r.width_m));
                         }
                     }
                 }
@@ -882,11 +886,11 @@ impl Gen<'_> {
             moat: f.moat,
             clear_zone_m: f.clear_zone_m,
         });
-        for gpt in gates {
+        for (gpt, (way, street)) in gates.into_iter().zip(ways) {
             if f.kind == "stone_wall" || f.kind == "bastion" {
                 // gatehouses are features drawn on the wall
                 let h = self.g.height(gpt.x, gpt.y);
-                self.plan.features.push(Feature { kind: "gatehouse".into(), pos: [gpt.x, h, gpt.y], yaw_deg: 0.0, size: [12.0, f.wall_height_m + 4.0, 10.0] });
+                self.plan.features.push(Feature { kind: "gatehouse".into(), pos: [gpt.x, h, gpt.y], yaw_deg: way.x.atan2(way.y).to_degrees(), size: [street.clamp(4.0, 9.0) + 8.0, f.wall_height_m + 4.0, 8.0] });
             }
         }
     }

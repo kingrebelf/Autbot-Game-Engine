@@ -96,6 +96,9 @@ struct Block {
 
 struct Interior {
     ids: Vec<u32>,
+    /// what of it is drawn only while the shell is not (all but the lamps, whose light falls out of the windows): the
+    /// modelled building is not a plain box, and its rooms would show where it is smaller than its footprint
+    rooms: Vec<u32>,
     shell: Option<u32>,
     /// the shell lets the player through (its door is near)
     shell_open: bool,
@@ -460,7 +463,15 @@ fn update(e: &mut Engine) {
         let ids = agent::spawn_interior(e, &k.0, site).unwrap_or_default();
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
-        st.interiors.insert(k.clone(), Interior { ids, shell, shell_open: false, shell_hidden: false, shell_collider: col });
+        let mut rooms = vec![];
+        if shell.is_some() {
+            let set: HashSet<u32> = ids.iter().copied().collect();
+            for x in e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| set.contains(&x.id) && x.light.is_none()) {
+                x.hidden = true;
+                rooms.push(x.id);
+            }
+        }
+        st.interiors.insert(k.clone(), Interior { ids, rooms, shell, shell_open: false, shell_hidden: false, shell_collider: col });
     }
     // shells open when the player is at the door or inside
     let mut open_now = 0;
@@ -471,11 +482,13 @@ fn update(e: &mut Engine) {
         // (a building whose rooms could not be planned stays shut)
         let inside = !it.ids.is_empty() && (site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside);
         // (the modelled front stays drawn until the doorway: it is what the player is looking at)
-        let hidden = inside && (site.obb.grow(0.6).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M);
+        // (from the street it hides the bare outside of the rooms, also from someone brushing along its wall)
+        let hidden = inside && (site.obb.grow(-0.1).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M);
         if let Some(sh) = it.shell {
             if hidden != it.shell_hidden {
                 it.shell_hidden = hidden;
                 hide.insert(sh, hidden);
+                hide.extend(it.rooms.iter().map(|id| (*id, !hidden)));
             }
             if inside != it.shell_open {
                 it.shell_open = inside;
