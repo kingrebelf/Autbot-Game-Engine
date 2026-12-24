@@ -283,7 +283,7 @@ const SPECS: &[Spec] = &[
     clip("idle_torch", Legs::Stand),
     WALK,
     gait("walk_slow", "walk", 0.8, 0.98, 0.55, 0.8, 0.8),
-    gait("walk_fast", "walk", 1.32, 0.735, 0.68, 1.15, 1.35),
+    gait("walk_fast", "walk", 1.22, 0.68, 0.68, 1.1, 1.3),
     gait("walk_formal", "walk_formal", 1.1, 0.85, 0.62, 0.9, 1.0),
     gait("walk_carry", "walk_carry", 1.1, 0.75, 0.62, 0.9, 1.0),
     gait("jog", "run", 0.43, 0.82, 0.48, 0.42, 0.62),

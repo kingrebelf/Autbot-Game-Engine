@@ -7,7 +7,7 @@
 //!
 //! On top of them, per entity (`apply`): foot planting (each foot of a humanoid is put on the ground below
 //! it, terrain or entity colliders, and turned to the ground's slope; the pelvis drops so the lower foot
-//! reaches; feet lock in place while the clip has them in contact, which stops sliding; everything is
+//! reaches; feet lock in place (at the ball, so the heel can lift) while the clip has them in contact, which stops sliding; everything is
 //! smoothed over time), and reach targets set by tools (`set_ik_target`: a hand, a foot, the head or any
 //! named chain to a point or an entity).
 
@@ -374,8 +374,11 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
         anim[i] = fw;
         // how high the clip holds the ankle above the character's own floor
         let h = (fw.y - floor) - rig.ankle[i] * s;
+        // the ball of the foot: what stays on the ground while the heel lifts and the ankle goes on over it
+        let toe = rig.map.get(["toes_l", "toes_r"][i]).map(|t| (ent.point(world[t].t), rig.rest_world[t].t.y * s));
         // contact, with hysteresis
-        f.contact = if f.contact { h < 0.08 * leg } else { h < 0.04 * leg };
+        f.contact = if f.contact { h < 0.08 * leg || (h < 0.25 * leg && toe.is_some_and(|(p, rest)| p.y - floor - rest < 0.015 * leg)) } else { h < 0.04 * leg };
+        let to_ball = toe.map_or(Vec3::ZERO, |(p, _)| (p - fw).with_y(0.0));
         let hit = ground(fw.x, fw.z, fw.y + 0.6 * leg);
         let mut want = Vec3::ZERO;
         let mut normal = up;
@@ -398,10 +401,10 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
                 let fwd = (ent.r * rig.forward).with_y(0.0).normalize_or(Vec3::Z);
                 let foot = 0.14 * leg;
                 let d = tread_shift(&|o: f32| ground(free.x + fwd.x * o, free.z + fwd.z * o, free.y + 0.6 * leg).map(|g| g.0).unwrap_or(f32::NEG_INFINITY), foot, 0.8 * foot);
-                f.lock = Some(free + fwd * d);
+                f.lock = Some(free + to_ball + fwd * d);
             }
-            if f.lock.is_some_and(|l| (l - free).length() > 0.3 * leg) {
-                f.lock = Some(free);
+            if f.lock.is_some_and(|l| (l - free - to_ball).with_y(0.0).length() > 0.3 * leg) {
+                f.lock = Some(free + to_ball);
                 f.lock_w = 0.0;
             }
             f.lock_w += (1.0 - f.lock_w) * k_lock;
@@ -414,7 +417,7 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
         }
         // a locked foot keeps its place across, but follows the ground's height
         let target = match f.lock {
-            Some(l) => free.lerp(Vec3::new(l.x, free.y, l.z), f.lock_w),
+            Some(l) => free.lerp(Vec3::new(l.x - to_ball.x, free.y, l.z - to_ball.z), f.lock_w),
             None => free,
         };
         targets[i] = target;
