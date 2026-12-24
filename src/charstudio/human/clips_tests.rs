@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use crate::skeleton::Xf;
 
 fn model_of(profile: Value) -> &'static Model {
     static M: OnceLock<std::sync::Mutex<HashMap<String, &'static Model>>> = OnceLock::new();
@@ -172,6 +173,37 @@ fn planted_feet_do_not_slide_and_stay_on_the_ground() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Walking on level ground at the clip's own speed, foot planting (ik.rs) has next to nothing to correct.
+#[test]
+fn foot_planting_agrees_with_the_clips() {
+    let (_, m) = people().remove(0);
+    let rig = crate::ik::Rig::new(m.skeleton(), crate::skeleton::detect(&m.skeleton()));
+    let ground = |_x: f32, _z: f32, _top: f32| Some((0.0, Vec3::Y));
+    let hips = rig.map.get("hips").unwrap();
+    let mut bad = false;
+    for c in ["idle", "walk_slow", "walk", "walk_fast", "jog", "run", "sprint", "walk_left", "walk_back"] {
+        let i = m.clip(c).unwrap();
+        let (d, v) = (m.clips[i].duration, m.clips[i].speed);
+        let dir = SPECS.iter().find(|s| s.name == c).unwrap().dir;
+        let go = Quat::from_rotation_y(-dir.to_radians()) * Vec3::Z * v;
+        let mut st = crate::ik::EntIk::default();
+        let (mut drop, mut sum) = (0.0f32, 0.0);
+        for k in 0..240 {
+            let t = k as f32 / 60.0;
+            let place = Xf { t: go * t, r: Quat::IDENTITY, s: 1.0 };
+            let mut pose = m.pose(Some(i), t % d);
+            let mut w = rig.skel.world(&pose);
+            let before = w[hips].t.y;
+            crate::ik::plant_feet(&rig, &mut st, &mut pose, &mut w, place, &ground, 1.0 / 60.0);
+            drop = drop.min(w[hips].t.y - before);
+            sum += (w[hips].t.y - before) / 240.0;
+        }
+        println!("{c}: the hips are lowered by {:.1} cm at most, {:.2} on average", -drop * 100.0, -sum * 100.0);
+        bad |= drop < -0.035 || sum < -0.012;
+    }
+    assert!(!bad);
 }
 
 #[test]
