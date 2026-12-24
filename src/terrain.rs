@@ -790,6 +790,37 @@ mod tests {
         assert_eq!(count(&with), 0);
     }
 
+    /// After an edit of the ground `edited` leaves no node with height bounds from before it, and keeps most nodes.
+    #[test]
+    fn an_edit_renews_the_nodes_it_reaches() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let data = &cosmos.bodies[cosmos.home].data;
+        let up = DVec3::new(0.2, 0.9, 0.3).normalize();
+        let cam = up * (data.radius + 300.0);
+        let look = |t: &mut Terrain, stamps: &Stamps| {
+            let view = BodyView { index: 0, id: 0, data, stamps, cam, center_rel: -cam, b2r: DMat3::IDENTITY, planes: None, max_dist: f64::INFINITY };
+            t.select(&view, &mut vec![], 8192);
+        };
+        let bare = Stamps::default();
+        let hill = crate::procgen::Stamp { road: None, center: WPos::from_d((up * data.radius + up.any_orthonormal_vector() * 200.0).normalize() * data.radius), radius: 60.0, height: 900.0, kind: 1.0, falloff: 30.0 };
+        let raised = bare.pushed(hill);
+        let (mut kept, mut fresh) = (Terrain::new(), Terrain::new());
+        look(&mut kept, &bare);
+        let before = kept.bounds.len();
+        kept.edited(0, hill.center.to_d(), crate::stamp_grid::reach(&hill));
+        assert!(kept.bounds.len() * 2 > before && kept.bounds.len() < before, "{} of {before} nodes kept", kept.bounds.len());
+        look(&mut kept, &raised);
+        look(&mut fresh, &raised);
+        let mut same = 0;
+        for (k, v) in &fresh.bounds {
+            if let Some(w) = kept.bounds.get(k) {
+                assert_eq!(v.bounds, w.bounds, "{k:?}");
+                same += 1;
+            }
+        }
+        assert!(same * 10 > fresh.bounds.len() * 9);
+    }
+
     #[test]
     fn face_uv_round_trip_and_edges_match() {
         for face in 0..6 {
