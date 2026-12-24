@@ -3012,9 +3012,15 @@ impl Renderer {
         let sky_on = globals.sky_occ[3] > 0.0;
         let texel = 2.0 * SKY_MAP_HALF / SKY_MAP_RES as f32;
         self.sky_age += 1;
-        // (it is drawn from the far cascade's plant lists: only in a frame that fills them. Drawn in another it came out
-        // empty, and nothing was shaded by the crowns above it until the next time)
-        let sky_redraw = sky_on && f.cull.views[4].active && ((cam - self.sky_center).length() > SKY_MAP_HALF * 0.3 || self.sky_age >= 20 || frame == 0);
+        // (It is drawn from the far cascade's plant lists. In a frame that does not draw that cascade they are filled for
+        // the map alone, with the plants in its box: a small part of the 700 m the cascade has. So it waits, a few
+        // frames at most, for one that draws neither the far cascade nor the costly second one.)
+        let far = f.cull.views[4].active;
+        let moved = (cam - self.sky_center).length();
+        let due = moved > SKY_MAP_HALF * 0.3 || self.sky_age >= 20;
+        let late = moved > SKY_MAP_HALF * 0.45 || self.sky_age >= 24;
+        let sky_redraw = sky_on && (frame == 0 || late || (due && !far && !f.cull.views[2].active));
+        let sky_alone = sky_redraw && !far;
         if sky_redraw {
             self.sky_center = Vec3::new((cam.x / texel).round() * texel, cam.y, (cam.z / texel).round() * texel);
             self.sky_age = 0;
@@ -3085,11 +3091,16 @@ impl Renderer {
             let c = f.cull.views[v];
             // the main view's pixel size comes from the globals (already at internal resolution)
             let per_m = if v == 0 { globals.screen[3] } else { c.mpp_per_metre };
-            cp.view[v] = [per_m, c.mpp_const, c.min_pixels, if c.active { 1.0 } else { 0.0 }];
+            cp.view[v] = [per_m, c.mpp_const, c.min_pixels, if c.active || (v == 4 && sky_alone) { 1.0 } else { 0.0 }];
         }
         for v in 0..NUM_VIEWS {
             for p in 0..6 {
                 cp.planes[v * 6 + p] = f.cull_planes[v][p].to_array();
+            }
+        }
+        if sky_alone {
+            for (to, p) in cp.planes[4 * 6..].iter_mut().zip(frustum_planes(&sky_vp, true, false)) {
+                *to = p.to_array();
             }
         }
         q.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cp));
@@ -3980,6 +3991,7 @@ impl Renderer {
         }
         // sky occlusion map: the far cascade's vegetation lists, drawn from straight above
         if sky_redraw {
+            self.perf.gpu_mark(&mut enc, "canopy map");
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sky occlusion"),
                 color_attachments: &[],
