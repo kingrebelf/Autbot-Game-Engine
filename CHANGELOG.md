@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Streets with people all over them
+- Residents go out for a walk now and then, more in the morning and the evening and less in the rain, so quiet streets
+  have people on them too.
+- After the clock is set, people are where such an hour finds them, some half way along their walks; before, nobody
+  was on the way. Setting it often no longer tires the whole town out, and it no longer stops the picture for a moment.
+- Fewer people stand outside one door: as many as its front has room for.
+- Residents climb the steps to a door and stand clear of them, instead of sunk in them.
+- `screenshot` from a given place in third person shows the character standing where it is. It was lifted into the air
+  before, and the first such picture was taken from behind it instead. The camera in the answer is the one the picture
+  was taken with.
+
 ### The player's body far from the start
 - In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
   there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It

@@ -510,6 +510,19 @@ fn loco_state(e: &mut Engine, speed: f32, aiming: bool, dt: f32) -> LocoState {
     LocoState { grounded, speed, vertical, direction, stance, action, swimming: p.swimming, aiming, sliding: m.is_some_and(|m| m.sliding), air_time, landed, ..Default::default() }
 }
 
+/// Bring the third person camera and the body to where the player is now, without a frame going by (tools move the
+/// player and take a picture at once).
+pub fn follow(e: &mut Engine) {
+    let feet = e.player.pos;
+    if !e.character.cam.valid || e.character.cam.last_feet.is_none_or(|l| l.distance(feet) > 0.01) {
+        e.character.cam.reset();
+    }
+    update_camera(e, 0.0, &Default::default(), 0.0);
+    e.character.visible = true;
+    default_body(e);
+    sync_body(e);
+}
+
 fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f32) {
     let p = cam_params(&e.settings);
     let fb = e.frame_body;

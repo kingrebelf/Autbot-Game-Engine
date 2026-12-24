@@ -216,6 +216,8 @@ pub struct Engine {
     pub cinematic: crate::cinematic::Cinematic,
     /// The player's character in third person: body, facing, spring-arm camera (character/mod.rs)
     pub character: crate::character::Character,
+    /// a picture is being taken from here (eye and look, body frame), whatever the view is
+    pub photo: Option<(DVec3, DVec3)>,
     /// contextual interactions: doors, seats, vehicles, pickups, stepping over, looking at people (interact/)
     pub interact: crate::interact::Interact,
     /// Smoke, fire, sparks, dust and other particle effects.
@@ -457,6 +459,7 @@ impl Engine {
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
+            photo: None,
             interact: Default::default(),
             particles: Default::default(),
             falls: Default::default(),
@@ -1316,6 +1319,9 @@ impl Engine {
     fn camera_rig(&self) -> (DVec3, DVec3, Option<f32>) {
         if let Some(c) = crate::cinematic::camera_override(self) {
             return c;
+        }
+        if let Some((eye, look)) = self.photo {
+            return (eye, look, None);
         }
         if let Some(c) = crate::character::camera(self) {
             return c;
@@ -3884,7 +3890,18 @@ impl Engine {
             }
             "get_state" => Ok(self.state_json()),
             "screenshot" => {
+                // in third person a placed picture leaves the character where it is and shows it from there
+                let placed = ["x", "y", "z", "lat", "lon", "alt", "body", "look_at"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+                let third = self.settings.view == "third" && self.vehicles.driving.is_none();
+                let same_body = p.get("body").and_then(|b| b.as_str()).is_none_or(|b| self.body_index(b).is_ok_and(|b| b == self.frame_body));
+                let back = (third && placed && same_body).then(|| crate::agent::cam_save(self));
                 self.api_camera(p, true)?;
+                if back.is_some() {
+                    self.photo = Some((self.player.eye(), self.player.forward()));
+                } else if third {
+                    // (it may have been moved or turned since the last frame)
+                    crate::character::follow(self);
+                }
                 if let Some(t) = num("time_of_day") {
                     self.settings.time_of_day = t.rem_euclid(24.0);
                 }
@@ -3893,9 +3910,18 @@ impl Engine {
                 if p["settle"].as_bool().unwrap_or(true) {
                     self.settle(p["settle_seconds"].as_f64().unwrap_or(20.0) as f32);
                 }
-                let path = self.save_screenshot(p["path"].as_str().map(String::from), w, h, p["hud"].as_bool().unwrap_or(false))?;
+                let path = self.save_screenshot(p["path"].as_str().map(String::from), w, h, p["hud"].as_bool().unwrap_or(false));
                 let pj = self.player_json();
-                Ok(json!({"path": path, "width": w, "height": h, "camera": {"eye": pj["eye"], "yaw_deg": pj["yaw_deg"], "pitch_deg": pj["pitch_deg"], "body": pj["body"], "lat": pj["lat"], "lon": pj["lon"], "altitude": pj["altitude"]}}))
+                // (where the picture was taken from: in third person and the 2.5D views that is not the player's eyes)
+                let (eye, look, _) = self.camera_rig();
+                self.photo = None;
+                if let Some(b) = back {
+                    crate::agent::cam_restore(self, &b, false);
+                }
+                let path = path?;
+                let (ex, up, ez) = self.site().axes_at(eye);
+                let (yaw, pitch) = (look.dot(ex).atan2(-look.dot(ez)).to_degrees(), look.dot(up).clamp(-1.0, 1.0).asin().to_degrees());
+                Ok(json!({"path": path, "width": w, "height": h, "camera": {"eye": round3(self.site().to_local(eye)), "yaw_deg": yaw as f32, "pitch_deg": pitch as f32, "body": pj["body"], "lat": pj["lat"], "lon": pj["lon"], "altitude": pj["altitude"]}}))
             }
             "set_camera" | "teleport" => {
                 self.api_camera(p, false)?;

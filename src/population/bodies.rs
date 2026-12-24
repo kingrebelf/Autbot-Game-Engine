@@ -85,9 +85,10 @@ pub fn outside(r: &Resident, now: f64) -> bool {
     }
 }
 
-/// The street surface under someone: the ground, or the road drawn on it.
+/// The surface under someone: the ground, the road drawn on it, or the steps up to a door.
 fn surface(e: &Engine, p: P2) -> f32 {
     let g = e.ground(p[0], p[1]);
+    let g = e.population.town.net.as_ref().and_then(|n| n.step_top(p)).map_or(g, |s| s.max(g));
     match e.vehicles.decks.height(p[0] as f64, p[1] as f64) {
         Some(h) if (h as f32) > g - 0.05 && (h as f32) < g + 6.0 => h as f32,
         _ => g,
@@ -384,7 +385,8 @@ pub fn sync(e: &mut Engine, now: f64) {
                 q.stop();
                 sim::finish_trip(r, &st.places);
                 // whatever they came for takes a few minutes at least, however long the way was
-                r.until = r.until.max(now + 0.08);
+                // (a walk goes on, after a look round)
+                r.until = r.until.max(now + if sim::strolling(r) { 0.004 } else { 0.08 });
             } else {
                 let f = (q.s / path.len().max(0.1)).clamp(0.0, 0.995) as f64;
                 let rest = ((path.len() - q.s) / q.speed.max(0.3) / 3600.0) as f64;
