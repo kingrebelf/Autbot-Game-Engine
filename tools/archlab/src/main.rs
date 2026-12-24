@@ -34,7 +34,7 @@ impl Canvas for Lab {
     fn water_level(&self) -> f32 { self.g.water_level() }
     fn spawn(&mut self, mut e: scene::Entity) -> u32 { e.id = self.ents.len() as u32 + 1; self.ents.push(e); self.ents.len() as u32 }
     fn has_mesh(&self, n: &str) -> bool { self.meshes.contains_key(n) }
-    fn add_meshes(&mut self, m: &[(String, treegen::Mesh)]) { for (n, x) in m { self.meshes.insert(n.clone(), x.clone()); } }
+    fn add_meshes(&mut self, m: Vec<(String, treegen::Mesh)>) { self.meshes.extend(m); }
     fn local_frame(&self, o: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> { Box::new(move |p| p - o) }
 }
 impl Lab {
