@@ -237,6 +237,8 @@ pub struct Settings {
     pub lod_jitter: f32,
     /// Hi-Z occlusion culling of vegetation against last frame's depth.
     pub occlusion_culling: bool,
+    /// Leave out of the shadow cascades what casts no shadow the camera can see (shadows.rs CasterCull).
+    pub shadow_caster_culling: bool,
     /// Keep each ground patch's vertices between frames instead of working them out again every frame.
     pub ground_cache: bool,
     /// Draw entity meshes through GPU cluster (meshlet) culling (meshlets.rs) instead of one instanced draw per mesh.
@@ -428,6 +430,7 @@ impl Default for Settings {
             shadow_min_texels: 2.0,
             lod_jitter: 0.12,
             occlusion_culling: true,
+            shadow_caster_culling: true,
             ground_cache: true,
             meshlets: false,
             tree_thin_pixels: 4.0,
@@ -832,6 +835,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("shadow_far_lod_bias", 0.25, 16.0, "x", Scope::Quality, "Extra detail reduction for the farthest shadow cascade."),
     info("shadow_min_texels", 0.0, 32.0, "texels", Scope::Quality, "Casters smaller than this in the shadow map are skipped."),
     info("lod_jitter", 0.0, 0.5, "", Scope::Quality, "Random spread of each plant's LOD switch distance."),
+    info("shadow_caster_culling", 0.0, 1.0, "", Scope::Quality, "Leave out of the shadow maps the trees and buildings whose shadow the camera cannot see."),
     info("occlusion_culling", 0.0, 1.0, "", Scope::Quality, "Skip vegetation hidden behind what was drawn last frame."),
     info("meshlets", 0.0, 1.0, "", Scope::Quality, "Draw buildings, props, vehicles and imported models through GPU cluster culling: each mesh is cut into clusters of up to 124 triangles, and a compute pass drops the clusters outside the view, facing away, hidden behind last frame's depth or between pixel centres before anything is drawn. The same picture; off draws each mesh with its own instanced call."),
     info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against, and the grass's tufts until the camera has moved a step (the same picture, far less work). Off works them all out again every frame."),
@@ -1315,9 +1319,7 @@ impl UserConfig {
     /// Write atomically (temp file, then rename) so a crash cannot leave half a file.
     pub fn save(&self, path: &str) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = format!("{path}.tmp");
-        std::fs::write(&tmp, text).map_err(|e| format!("{tmp}: {e}"))?;
-        std::fs::rename(&tmp, path).map_err(|e| format!("{path}: {e}"))
+        crate::robust::write_atomic(std::path::Path::new(path), text)
     }
 }
 

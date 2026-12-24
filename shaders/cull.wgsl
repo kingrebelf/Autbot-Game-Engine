@@ -24,6 +24,8 @@ struct SlotInfo { offset: u32, capacity: u32 };
 @group(1) @binding(5) var<storage, read_write> visible: array<u32>;
 @group(1) @binding(7) var<storage, read> tile_list: array<u32>;   // [0] = number of visible tiles, then their slots
 @group(1) @binding(8) var<storage, read> tile_xf: array<TileXf>;
+@group(1) @binding(9) var<storage, read_write> draws: array<u32>; // the draw arguments in the order they are drawn, see finalize
+@group(1) @binding(10) var<storage, read> draw_order: array<u32>; // the slot of each
 
 const MAX_ARCH: u32 = 64u;   // must match renderer.rs
 const LOD_BAND_FAR: f32 = 0.92; // impostor to impostor (see veg.wgsl)
@@ -122,6 +124,7 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
         }
         if (2.0 * r < vi.z * mpp) { continue; } // too small to matter in this view
         if (!sphere_visible(v, c, r)) { continue; }
+        if (v > 0u && !shadow_matters(v, c, r)) { continue; }
         // nearby instances are few and would pop visibly when they come out from behind something
         if (v == 0u && main_lod > 0u && occluded(c, r)) { continue; }
         var slot = (v * MAX_ARCH + arch_i) * 4u + l;
@@ -155,12 +158,20 @@ fn cull(@builtin(global_invocation_id) gid: vec3u) {
     }
 }
 
-// Clamp counts to capacity after culling.
+// After culling: clamp counts to capacity, and lay the draw arguments out in drawing order, so that each pass is one
+// multi-draw over a run of them (VegDraws in renderer.rs) instead of a draw call per list.
 @compute @workgroup_size(64)
 fn finalize(@builtin(global_invocation_id) gid: vec3u) {
     let slot = gid.x;
     if (slot >= arrayLength(&slots)) { return; }
-    let cap = slots[slot].capacity;
-    let n = atomicLoad(&args[slot * 5u + 1u]);
-    if (n > cap) { atomicStore(&args[slot * 5u + 1u], cap); }
+    let from_slot = draw_order[slot];
+    if (from_slot < arrayLength(&slots)) {
+        draws[slot * 5u] = atomicLoad(&args[from_slot * 5u]);
+        draws[slot * 5u + 1u] = min(atomicLoad(&args[from_slot * 5u + 1u]), slots[from_slot].capacity);
+        draws[slot * 5u + 2u] = atomicLoad(&args[from_slot * 5u + 2u]);
+        draws[slot * 5u + 3u] = atomicLoad(&args[from_slot * 5u + 3u]);
+        draws[slot * 5u + 4u] = atomicLoad(&args[from_slot * 5u + 4u]);
+    }
+    // (min: another thread may be reading it)
+    atomicMin(&args[slot * 5u + 1u], slots[slot].capacity);
 }

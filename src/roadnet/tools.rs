@@ -30,7 +30,7 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    let mut g = STATE.lock().unwrap();
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(State::default))
 }
 
@@ -158,7 +158,7 @@ fn sync_nav(e: &mut Engine, net: &RoadNetwork, replace_covered: bool) -> Value {
     let roads = net.nav_roads();
     let walks = net.nav_footpaths();
     let lh = net.config.left_hand;
-    let w = e.nav.worlds.entry(b).or_default();
+    let w = std::sync::Arc::make_mut(e.nav.worlds.entry(b).or_default());
     let before = w.roads.edges.len();
     let covered = |a: [f32; 2], bb: [f32; 2]| {
         net.roads_iter().any(|r| {
@@ -192,10 +192,8 @@ fn sync_nav(e: &mut Engine, net: &RoadNetwork, replace_covered: bool) -> Value {
 // ------------------------------------------------------------------ drawing
 
 fn remove_tagged(e: &mut Engine, pred: impl Fn(&Entity) -> bool) -> usize {
-    let mut c = e.scripts.ctx.borrow_mut();
-    let before = c.entities.len();
-    c.entities.retain(|x| !pred(x));
-    before - c.entities.len()
+    // (far road pieces are kept in the world store)
+    crate::world::remove_where(e, "\"roadnet", pred)
 }
 
 /// Draw markings for these roads (all when None) and the signal heads; returns counts.
@@ -875,7 +873,7 @@ fn t_clear(e: &mut Engine, _p: &Value) -> Result<Value, String> {
     let b = body(e);
     let had = with(|s| s.nets.remove(&b).is_some());
     let n = remove_tagged(e, |x| x.tags.iter().any(|t| t == "roadnet" || t.starts_with("roadnet:")));
-    let w = e.nav.worlds.entry(b).or_default();
+    let w = std::sync::Arc::make_mut(e.nav.worlds.entry(b).or_default());
     w.roads.edges.retain(|ed| !ed.name.starts_with("rn:"));
     w.roads.rebuild();
     w.reindex();

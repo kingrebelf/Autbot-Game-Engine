@@ -25,6 +25,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub trait Doc {
     fn visit_entities(&self, f: &mut dyn FnMut(&Entity));
     fn entity(&self, id: u32) -> Option<Entity>;
+    /// The entities with these ids that are kept outside `visit_entities` (the world store's unloaded ones).
+    fn stored(&self, _ids: &HashSet<u32>) -> Vec<Entity> {
+        vec![]
+    }
     /// Insert or replace these entities (by id), keeping their ids.
     fn put_entities(&mut self, es: Vec<Entity>);
     fn remove_entities(&mut self, ids: &HashSet<u32>);
@@ -246,7 +250,8 @@ pub enum Scope {
 
 /// What was captured before a call.
 pub enum Pre {
-    Spawn(HashSet<u32>),
+    /// The highest id there was (new entities get higher ones).
+    Spawn(u32),
     Entity(u32, Option<Box<Entity>>),
     Full { stamps: Vec<Value>, scripts: Vec<(String, String)>, settings: Value, sections: Vec<(&'static str, Value)> },
 }
@@ -339,6 +344,70 @@ fn stamp_key(v: &Value) -> String {
     v.to_string()
 }
 
+/// The terrain edits while changes are applied: the last one with a given JSON is found without a search.
+struct StampList {
+    list: Vec<Option<Value>>,
+    by_key: HashMap<String, Vec<usize>>,
+}
+
+impl StampList {
+    fn new(list: Vec<Value>) -> Self {
+        let mut s = StampList { list: vec![], by_key: HashMap::new() };
+        list.into_iter().for_each(|v| s.push(v));
+        s
+    }
+    fn push(&mut self, v: Value) {
+        self.by_key.entry(stamp_key(&v)).or_default().push(self.list.len());
+        self.list.push(Some(v));
+    }
+    fn remove(&mut self, key: &str) {
+        if let Some(i) = self.by_key.get_mut(key).and_then(|l| l.pop()) {
+            self.list[i] = None;
+        }
+    }
+    fn into_list(self) -> Vec<Value> {
+        self.list.into_iter().flatten().collect()
+    }
+}
+
+/// Add what happened in the world store to the changes seen in the live list. An entity that only moved between
+/// the two is no change; ids up to `known` were live before (when the live diff does not list their past).
+fn merge_stored<D: Doc + ?Sized>(doc: &D, items: &mut Vec<Item>, mut before: HashMap<u32, Option<Entity>>, known: u32) {
+    let mut ask: HashSet<u32> = before.keys().copied().collect();
+    ask.extend(items.iter().filter(|i| i.after.is_none()).filter_map(|i| if let Key::Entity(id) = i.key { Some(id) } else { None }));
+    let mut now: HashMap<u32, Entity> = doc.stored(&ask).into_iter().map(|e| (e.id, e)).collect();
+    let boxed = |e: Entity| Payload::Entity(Box::new(e));
+    items.retain_mut(|i| {
+        let Key::Entity(id) = i.key else { return true };
+        let was = before.remove(&id);
+        let is = now.remove(&id);
+        if i.before.is_none() {
+            i.before = was.flatten().map(boxed);
+        }
+        if i.after.is_none() {
+            i.after = is.map(boxed);
+        }
+        match (&i.before, &i.after) {
+            (Some(Payload::Entity(a)), Some(Payload::Entity(b))) => fingerprint(&**a) != fingerprint(&**b),
+            (None, None) => false,
+            _ => true,
+        }
+    });
+    let mut rest: Vec<(u32, Option<Entity>)> = before.into_iter().filter(|(id, _)| *id > known).collect();
+    rest.sort_unstable_by_key(|r| r.0);
+    for (id, was) in rest {
+        let is = now.remove(&id);
+        let same = match (&was, &is) {
+            (Some(a), Some(b)) => fingerprint(a) == fingerprint(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            items.push(Item { key: Key::Entity(id), before: was.map(boxed), after: is.map(boxed) });
+        }
+    }
+}
+
 impl Journal {
     pub fn last_seq(&self) -> u64 {
         self.next_seq
@@ -368,11 +437,9 @@ impl Journal {
     pub fn pre<D: Doc + ?Sized>(&mut self, doc: &D, scope: &Scope) -> Pre {
         match scope {
             Scope::Spawn => {
-                let mut ids = HashSet::new();
-                doc.visit_entities(&mut |e| {
-                    ids.insert(e.id);
-                });
-                Pre::Spawn(ids)
+                let mut top = 0;
+                doc.visit_entities(&mut |e| top = top.max(e.id));
+                Pre::Spawn(top)
             }
             Scope::Entity(id) => Pre::Entity(*id, doc.entity(*id).map(Box::new)),
             Scope::Full { sections } => {
@@ -382,13 +449,29 @@ impl Journal {
         }
     }
 
-    /// What changed since `pre`.
-    pub fn post<D: Doc + ?Sized>(&mut self, doc: &D, pre: Pre) -> Vec<Item> {
+    /// What changed since `pre`. `stored`: what happened meanwhile to entities the world store keeps, as they were
+    /// there before (None: not there); see `Store::track_start`.
+    pub fn post<D: Doc + ?Sized>(&mut self, doc: &D, pre: Pre, stored: HashMap<u32, Option<Entity>>) -> Vec<Item> {
+        // (ids up to this were there before, and the live differences do not list their past)
+        let known = match &pre {
+            Pre::Spawn(top) => Some(*top),
+            Pre::Entity(..) => None,
+            Pre::Full { .. } => Some(0),
+        };
+        let mut items = self.post_live(doc, pre);
+        if let Some(known) = known
+            && !stored.is_empty() {
+                merge_stored(doc, &mut items, stored, known);
+            }
+        items
+    }
+
+    fn post_live<D: Doc + ?Sized>(&mut self, doc: &D, pre: Pre) -> Vec<Item> {
         let mut items = vec![];
         match pre {
-            Pre::Spawn(ids) => {
+            Pre::Spawn(top) => {
                 doc.visit_entities(&mut |e| {
-                    if !ids.contains(&e.id) {
+                    if e.id > top {
                         items.push(Item { key: Key::Entity(e.id), before: None, after: Some(Payload::Entity(Box::new(e.clone()))) });
                     }
                 });
@@ -478,9 +561,11 @@ impl Journal {
 
     /// Write one side of these items into the world, in order (`undo` = the before side, walked backwards).
     pub fn apply<D: Doc + ?Sized>(doc: &mut D, items: &[&Item], undo: bool) -> Result<(), String> {
-        let mut stamps: Option<Vec<Value>> = None;
+        let mut stamps: Option<StampList> = None;
         let mut settings = Map::new();
-        let mut put: Vec<Entity> = vec![];
+        // (by id, in the order first met: a town is tens of thousands of these)
+        let mut put: Vec<Option<Entity>> = vec![];
+        let mut at: HashMap<u32, usize> = HashMap::new();
         let mut remove: HashSet<u32> = HashSet::new();
         let seq: Box<dyn Iterator<Item = &&Item>> = if undo { Box::new(items.iter().rev()) } else { Box::new(items.iter()) };
         for it in seq {
@@ -489,24 +574,25 @@ impl Journal {
                 Key::Entity(id) => match target {
                     Some(Payload::Entity(e)) => {
                         remove.remove(id);
-                        put.retain(|x| x.id != *id);
-                        put.push((**e).clone());
+                        let i = *at.entry(*id).or_insert_with(|| {
+                            put.push(None);
+                            put.len() - 1
+                        });
+                        put[i] = Some((**e).clone());
                     }
                     _ => {
-                        put.retain(|x| x.id != *id);
+                        if let Some(i) = at.get(id) {
+                            put[*i] = None;
+                        }
                         remove.insert(*id);
                     }
                 },
                 Key::Stamp(k) => {
-                    let st = stamps.get_or_insert_with(|| doc.stamps());
+                    let st = stamps.get_or_insert_with(|| StampList::new(doc.stamps()));
                     // the side we go to has it: add one; it does not: remove one
                     match target {
                         Some(Payload::Json(v)) => st.push(v.clone()),
-                        _ => {
-                            if let Some(i) = st.iter().rposition(|s| &stamp_key(s) == k) {
-                                st.remove(i);
-                            }
-                        }
+                        _ => st.remove(k),
                     }
                 }
                 Key::Script(n) => {
@@ -531,11 +617,12 @@ impl Journal {
         if !remove.is_empty() {
             doc.remove_entities(&remove);
         }
+        let put: Vec<Entity> = put.into_iter().flatten().collect();
         if !put.is_empty() {
             doc.put_entities(put);
         }
         if let Some(st) = stamps {
-            doc.set_stamps(st)?;
+            doc.set_stamps(st.into_list())?;
         }
         if !settings.is_empty() {
             doc.set_settings(&settings)?;

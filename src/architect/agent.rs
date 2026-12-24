@@ -96,8 +96,8 @@ pub(super) fn plans_generation() -> u64 {
 /// Every stored plan's building sites (clones), for other modules (the population system reads homes, jobs and
 /// districts here). `name`: one plan, or a city (all its districts); None: every plan.
 pub fn stored_buildings(name: Option<&str>) -> Vec<(String, super::settlement::Site)> {
-    let city: Option<Vec<String>> = name.and_then(|n| CITIES.lock().unwrap().get(n).map(|c| c.plans.clone()));
-    let plans = PLANS.lock().unwrap();
+    let city: Option<Vec<String>> = name.and_then(|n| CITIES.lock().unwrap_or_else(|e| e.into_inner()).get(n).map(|c| c.plans.clone()));
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = vec![];
     for (k, st) in plans.iter() {
         let take = match (name, &city) {
@@ -114,7 +114,7 @@ pub fn stored_buildings(name: Option<&str>) -> Vec<(String, super::settlement::S
 
 /// Building sites whose front door lies within `r` of `p` (clones of only those), for the distance tiers.
 pub(super) fn sites_near(p: Vec2, r: f32) -> Vec<(String, super::settlement::Site)> {
-    let plans = PLANS.lock().unwrap();
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
     let mut out = vec![];
     for (k, st) in plans.iter() {
         if st.entities.is_empty() || Vec2::from(st.plan.centre).distance(p) > st.plan.radius_m * 2.5 + r + 500.0 {
@@ -127,12 +127,12 @@ pub(super) fn sites_near(p: Vec2, r: f32) -> Vec<(String, super::settlement::Sit
 
 /// The entities each stored plan spawned.
 pub(super) fn plan_entities() -> Vec<(String, Vec<u32>)> {
-    PLANS.lock().unwrap().iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.entities.clone())).collect()
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.entities.clone())).collect()
 }
 
 /// Draw a stored building's furnished interior inside its shell (the near distance tier). Returns the new ids.
 pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::Site) -> Result<Vec<u32>, String> {
-    let params = PLANS.lock().unwrap().get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
+    let params = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
     let (prof, _) = profile_from(&params);
     let rs = Library::get().resolve(&prof)?;
     let fp = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed })?;
@@ -249,7 +249,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["plan"] = serde_json::to_value(&plan).map_err(|e| e.to_string())?;
     }
     // replace any earlier plan with this name
-    let old = PLANS.lock().unwrap().remove(&name);
+    let old = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(&name);
     if let Some(o) = old {
         bump();
         unbuild(e, &o);
@@ -269,7 +269,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["nav_sent"] = send_nav(e, &nav);
         out["nav"] = nav;
     }
-    PLANS.lock().unwrap().insert(name, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
     bump();
     Ok(out)
 }
@@ -325,7 +325,7 @@ fn report_json(r: &validate::Report) -> Value {
 
 pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement");
-    let plans = PLANS.lock().unwrap();
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(st) = plans.get(name) else {
         let names: Vec<&str> = plans.keys().map(|s| s.as_str()).collect();
         return Err(format!("no plan named '{name}'{}; plans: [{}]", super::did_you_mean(name, names.iter().copied()), names.join(", ")));
@@ -349,10 +349,10 @@ pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
 
 pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("settlement");
-    if CITIES.lock().unwrap().contains_key(name) {
+    if CITIES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(name) {
         return clear_city(e, p);
     }
-    let st = PLANS.lock().unwrap().remove(name).ok_or_else(|| format!("no plan named '{name}'"))?;
+    let st = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(name).ok_or_else(|| format!("no plan named '{name}'"))?;
     bump();
     let (n, c, t) = unbuild(e, &st);
     Ok(json!({"name": name, "removed_entities": n, "removed_clearings": c, "restored_trees": t}))
@@ -507,15 +507,15 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
 
 /// Read a stored settlement plan (the road network builds from its roads and car parks).
 pub fn with_plan<R>(name: &str, f: impl FnOnce(&SettlementPlan) -> R) -> Option<R> {
-    PLANS.lock().unwrap().get(name).map(|st| f(&st.plan))
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).map(|st| f(&st.plan))
 }
 
 pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
-    let plans = PLANS.lock().unwrap();
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
     match p.get("name").and_then(|v| v.as_str()) {
-        None => Ok(json!({"plans": plans.iter().map(|(k, s)| json!({"name": k, "label": s.plan.label, "buildings": s.plan.buildings.len(), "entities": s.entities.len()})).collect::<Vec<_>>(), "cities": CITIES.lock().unwrap().keys().cloned().collect::<Vec<_>>()})),
-        Some(n) if !plans.contains_key(n) && CITIES.lock().unwrap().contains_key(n) => {
-            let summary = CITIES.lock().unwrap().get(n).map(|c| c.summary.clone()).unwrap_or(Value::Null);
+        None => Ok(json!({"plans": plans.iter().map(|(k, s)| json!({"name": k, "label": s.plan.label, "buildings": s.plan.buildings.len(), "entities": s.entities.len()})).collect::<Vec<_>>(), "cities": CITIES.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect::<Vec<_>>()})),
+        Some(n) if !plans.contains_key(n) && CITIES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(n) => {
+            let summary = CITIES.lock().unwrap_or_else(|e| e.into_inner()).get(n).map(|c| c.summary.clone()).unwrap_or(Value::Null);
             Ok(summary)
         }
         Some(n) => {
@@ -533,11 +533,13 @@ fn remove_ids(e: &mut Engine, ids: &[u32]) -> usize {
     let set: std::collections::HashSet<u32> = ids.iter().copied().collect();
     let mut c = e.scripts.ctx.borrow_mut();
     let before = c.entities.len();
-    c.entities.retain(|x| !set.contains(&x.id));
+    // (a plan made in another world lists ids that may be something else here)
+    let ours = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "architect");
+    c.entities.retain(|x| !set.contains(&x.id) || !ours(x));
     let n = before - c.entities.len();
     drop(c);
     // and the parts kept in the world store, far from the camera
-    n + crate::world::remove_ids(e, &set)
+    n + crate::world::remove_ids_if(e, &set, ours)
 }
 
 // ------------------------------------------------------------------ drawing
@@ -1405,15 +1407,13 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
         let start = bd.sample(stations[i0]);
         let origin = Vec3::new(start.p.x, start.y, start.p.y);
         let to_local = pt.local_frame(origin);
-        let mut rows: Vec<Vec<[f32; 3]>> = vec![];
-        let mut dist = vec![];
-        let mut bridge_rows = vec![];
-        for &s in &stations[i0..=i1] {
-            let row = road_row(&bd, s, &offs, &|x, z| pt.e.ground(x, z));
-            rows.push(row.into_iter().map(|v| to_local(v).to_array()).collect());
-            dist.push(s);
-            bridge_rows.push(bd.on_bridge(s));
-        }
+        let mut dist = stations[i0..=i1].to_vec();
+        let bridge_rows: Vec<bool> = dist.iter().map(|&s| bd.on_bridge(s)).collect();
+        let mut rows: Vec<Vec<[f32; 3]>> = {
+            use rayon::prelude::*;
+            let ground = pt.e.ground_fn();
+            dist.par_iter().map(|&s| road_row(&bd, s, &offs, &ground).into_iter().map(|v| to_local(v).to_array()).collect()).collect()
+        };
         // Close the exposed pavement at dead ends. These vertical faces
         // have zero plan area, so they add no slope to vehicle contacts.
         for end in [0, r.points.len() - 1] {
@@ -1486,8 +1486,6 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     let nx = (size.x / cell).ceil().max(1.0) as usize;
     let nz = (size.y / cell).ceil().max(1.0) as usize;
     let skirt = 0.6;
-    let mut rows = vec![];
-    let mut dist = vec![];
     // a grid over the patch plus a skirt all round that runs down under the grass
     let mut offs: Vec<f32> = vec![-size.x * 0.5 - skirt];
     offs.extend((0..=nx).map(|i| -size.x * 0.5 + size.x * i as f32 / nx as f32));
@@ -1496,29 +1494,30 @@ fn draw_patch_ex(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f
     zs.extend((0..=nz).map(|j| -size.y * 0.5 + size.y * j as f32 / nz as f32));
     zs.push(size.y * 0.5 + skirt);
     // the paving level at each grid point: above the highest ground within 1.5 m
+    let ground = pt.e.ground_fn();
     let level = |q: Vec2| -> f32 {
-        let mut g = pt.e.ground(q.x, q.y);
+        let mut g = ground(q.x, q.y);
         if reach > 0.0 {
             for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y, Vec2::new(0.7, 0.7), Vec2::new(-0.7, 0.7), Vec2::new(0.7, -0.7), Vec2::new(-0.7, -0.7)] {
                 let r = q + d * reach;
-                g = g.max(pt.e.ground(r.x, r.y));
+                g = g.max(ground(r.x, r.y));
             }
         }
         g + if reach > 0.0 { 0.08 } else { 0.12 }
     };
-    for (j, &lz) in zs.iter().enumerate() {
-        let mut row = vec![];
-        for (i, &lx) in offs.iter().enumerate() {
+    use rayon::prelude::*;
+    let rows: Vec<Vec<[f32; 3]>> = zs.par_iter().enumerate().map(|(j, &lz)| {
+        offs.iter().enumerate().map(|(i, &lx)| {
             let q = c + ax * lx + az * lz;
             // a round patch (turning circle): grid points outside the circle go under the grass
             let out_of_round = round && (lx * lx + lz * lz).sqrt() > size.x.min(size.y) * 0.5;
             let rim = j == 0 || j + 1 == zs.len() || i == 0 || i + 1 == offs.len() || out_of_round;
-            let y = if rim { pt.e.ground(q.x, q.y) - 0.3 } else { level(q) };
-            row.push(to_local(Vec3::new(q.x, y, q.y)).to_array());
-        }
-        rows.push(row);
-        dist.push(lz + size.y * 0.5);
-    }
+            let y = if rim { ground(q.x, q.y) - 0.3 } else { level(q) };
+            to_local(Vec3::new(q.x, y, q.y)).to_array()
+        }).collect()
+    }).collect();
+    drop(ground);
+    let dist = zs.iter().map(|lz| lz + size.y * 0.5).collect();
     // a patch is a "road" with no verges or markings: width covers every column
     let spec = kit::RoadSpec { surface: surface.to_string(), width: size.x + 10.0, lanes: 0, sidewalk: 0.0, shoulder: 0.0, origin: [0.0; 3], rows, offsets: offs, dist, seed: fxhash(&format!("{:.1}{:.1}", c.x, c.y)) };
     let name = format!("arch:p{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
@@ -1973,7 +1972,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let plan = SettlementPlan { roads: vec![road], stats: json!({"era": rs.era, "region": rs.region}), ..empty_plan() };
         let (stamps, trees) = prepare_ground(e, &plan, true)?;
         let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
-        let mut plans = PLANS.lock().unwrap();
+        let mut plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
         let mut key = name.clone();
         let mut suffix = 1;
         while plans.contains_key(&key) {
@@ -2192,10 +2191,10 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         built.push(json!({"district": d.name, "entities": ids.len()}));
         nav_places.push(json!({"name": d.name, "kind": "district", "pos": d.centre}));
         summaries.push(sum);
-        PLANS.lock().unwrap().insert(key.clone(), Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees });
+        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees });
         plans.push(key);
     }
-    PLANS.lock().unwrap().insert(art_key.clone(), Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees });
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees });
     plans.push(art_key);
     bump();
     let jobs: u32 = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).map(|b| b.jobs).sum();
@@ -2235,7 +2234,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let mut summary = out.clone();
     summary.as_object_mut().map(|o| o.remove("interpreted"));
-    CITIES.lock().unwrap().insert(name, CityRecord { plans: out["plans"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(), summary });
+    CITIES.lock().unwrap_or_else(|e| e.into_inner()).insert(name, CityRecord { plans: out["plans"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(), summary });
     Ok(out)
 }
 
@@ -2243,14 +2242,14 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn clear_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("city");
     // (one lock at a time: the guard of a `lock().remove()` lives to the end of the statement)
-    let rec = CITIES.lock().unwrap().remove(name);
+    let rec = CITIES.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
     let rec = rec.ok_or_else(|| {
-        let names: Vec<String> = CITIES.lock().unwrap().keys().cloned().collect();
+        let names: Vec<String> = CITIES.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         format!("no city named '{name}'; cities: [{}]", names.join(", "))
     })?;
     let (mut n, mut c, mut t) = (0, 0, 0);
     for k in &rec.plans {
-        let st = PLANS.lock().unwrap().remove(k);
+        let st = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(k);
         if let Some(st) = st {
             let (a, b, d) = unbuild(e, &st);
             n += a;

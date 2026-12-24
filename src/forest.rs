@@ -172,6 +172,8 @@ pub struct Forest {
     tx: Sender<TileResult>,
     rx: Receiver<TileResult>,
     pub version: u64,
+    /// The same for the pool jobs: one for an older version has nothing to do.
+    newest: Arc<std::sync::atomic::AtomicU64>,
     pub data: HashMap<TileKey, Arc<Vec<Instance>>>,
     pub collision_radius: Vec<f32>,
     pub total_slots: u32,
@@ -210,6 +212,7 @@ impl Forest {
             tx,
             rx,
             version: 1,
+            newest: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             data: HashMap::new(),
             collision_radius: archs.iter().map(|a| a.collision_radius).collect(),
             total_slots: 0,
@@ -267,6 +270,7 @@ impl Forest {
         self.instance_total = 0;
         self.last_scan = None;
         self.version += 1;
+        self.newest.store(self.version, std::sync::atomic::Ordering::Relaxed);
         self.cleared_slots = (0..base).collect();
         self.last_scan = None;
         self.wanted.clear();
@@ -289,6 +293,7 @@ impl Forest {
         self.last_scan = None;
         self.pending.clear();
         self.version += 1;
+        self.newest.store(self.version, std::sync::atomic::Ordering::Relaxed);
         self.last_scan = None;
         self.wanted.clear();
     }
@@ -377,7 +382,7 @@ impl Forest {
                 }
             }
             // nearest last, so they pop first
-            self.wanted.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            self.wanted.sort_by(|a, b| b.0.total_cmp(&a.0));
         }
         // 3. request missing tiles, nearest first
         let max_pending: usize = 96;
@@ -393,8 +398,14 @@ impl Forest {
             let (depth, cells) = (layer.depth, layer.cells);
             let stamps = stamps.clone();
             let body = body.clone();
+            let newest = self.newest.clone();
             rayon::spawn(move || {
-                let (instances, water) = generate_tile_water(key, depth, cells, &body, &stamps);
+                if newest.load(std::sync::atomic::Ordering::Relaxed) != version {
+                    let _ = tx.send(TileResult { key, version, instances: vec![], water: f64::NAN });
+                    return;
+                }
+                // (a panic in a pool job would end the process: the tile stays empty instead)
+                let (instances, water) = crate::robust::guard("a vegetation tile", || generate_tile_water(key, depth, cells, &body, &stamps)).unwrap_or((vec![], f64::NAN));
                 let _ = tx.send(TileResult { key, version, instances, water });
             });
         }

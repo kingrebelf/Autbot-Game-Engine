@@ -109,7 +109,7 @@ pub fn check_path(path: &str, write_exts: Option<&[&str]>) -> Result<PathBuf, St
     if t.contains('\0') {
         return Err("path contains a NUL character".into());
     }
-    if t.starts_with("\\\\") || t.starts_with("//") {
+    if crate::robust::is_network_path(t) {
         return Err(format!("network paths are not allowed: {t}"));
     }
     let pb = PathBuf::from(t);
@@ -532,8 +532,8 @@ fn select(e: &Engine, fl: &Filter, unloaded: bool) -> Vec<(Entity, Vec3)> {
     if unloaded {
         match &fl.ids {
             // by id: only the cells that hold them
-            Some(ids) => list.extend(ids.iter().filter_map(|id| crate::world::get(e, *id))),
-            None => list.extend(e.world.store.all_entities()),
+            Some(ids) => list.extend(e.world.store.get_many(ids.iter())),
+            None => list.extend(e.world.store.all_entities().0),
         }
     }
     let mut out: Vec<(Entity, Vec3)> = list.into_iter().map(|ent| (entity_pos(e, &ent), ent)).filter(|(wp, ent)| fl.matches(ent, *wp)).map(|(wp, ent)| (ent, wp)).collect();
@@ -1628,7 +1628,7 @@ pub fn scene_snapshot(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if e.agent.snapshots.len() >= 32 && !e.agent.snapshots.contains_key(&name) {
         return Err("at most 32 snapshots are kept; reuse a name".into());
     }
-    let scene = e.scene_json();
+    let scene = e.scene_json()?;
     let n = scene["entities"].as_array().map(|a| a.len()).unwrap_or(0);
     e.agent.snapshots.insert(name.clone(), scene);
     let mut names: Vec<&String> = e.agent.snapshots.keys().collect();
@@ -1638,7 +1638,7 @@ pub fn scene_snapshot(e: &mut Engine, p: &Value) -> Result<Value, String> {
 
 fn resolve_scene(e: &Engine, which: &str) -> Result<Value, String> {
     if which == "current" {
-        return Ok(e.scene_json());
+        return e.scene_json();
     }
     if let Some(s) = e.agent.snapshots.get(which) {
         return Ok(s.clone());

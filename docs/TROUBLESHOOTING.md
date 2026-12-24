@@ -8,6 +8,11 @@ Start by running the engine from a terminal rather than by double-clicking, so y
 For more detail, set `RUST_LOG=debug` first (`set RUST_LOG=debug` in cmd, `$env:RUST_LOG='debug'` in PowerShell).
 If the engine stopped unexpectedly, the reason is in `autbot_crash.log` in the folder it was started from.
 
+Most internal errors do not stop it. An error in one part (traffic, scripts, audio...) or in one tool call is caught,
+written to `autbot_faults.log` and reported in the console; the frame goes on. A part that fails five times is switched
+off until the next scene load, and at the first failure the game is saved to the slot `recovered` (`load_game
+{slot: "recovered"}`). `get_state` lists the parts and their errors under `faults`. Please report them: they are bugs.
+
 ## Contents
 
 - [Known problems](#known-problems)
