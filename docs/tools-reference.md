@@ -904,6 +904,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `depth` | number | no | Footprint depth in metres. Range 2 to 500. |
 | `floors` | integer | no | Storeys (default from the building type). Range 1 to 200. |
 | `tier` | string | no | Wealth tier of the household: poor, working, middle, affluent, elite (default: the wealth knob). |
+| `trade` | string | no | What the shop on the ground floor deals in, such as bakery, bookshop, barber or cookshop (default: picked by era, wealth and seed; a wrong name lists the trades of the era). |
 | `seed` | integer | no | Variation seed (default 1). Minimum 0. |
 | `build` | boolean | no | Draw it in the world (no roof unless roof is true, so you can look in). |
 | `x` | number | no | Centre X when building (default: in front of the player). |

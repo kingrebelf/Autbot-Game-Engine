@@ -26,6 +26,10 @@ impl F {
     /// Build one of this file's pieces; false if there is no such thing.
     pub fn trade_fitting(&mut self, item: &str) -> bool {
         match item {
+            "lounge_set" => self.lounge_set(),
+            "booth" => self.booth(),
+            "bottle_shelf" => self.bottle_shelf(),
+            "dartboard" => self.dartboard(),
             "bread_rack" => self.bread_rack(),
             "pastry_case" | "meat_case" | "jewel_case" | "cheese_case" => self.glass_case(item),
             "meat_rail" => self.meat_rail(),
@@ -76,6 +80,119 @@ impl F {
             _ => return false,
         }
         true
+    }
+
+    // -------------------------------------------------------------- places to sit and drink
+
+    /// Two sofas across a low table on a rug: the middle of a lobby.
+    fn lounge_set(&mut self) {
+        let (w, d) = (self.w, self.d);
+        let (cloth, cloth2, wood, dark, linen, green) = (self.c.cloth, self.c.cloth2, self.c.wood, self.c.dark, self.c.linen, plain([0.2, 0.36, 0.16], 0.8));
+        self.k.bx([-w * 0.5, 0.0, -d * 0.5 + 0.15], [w * 0.5, 0.012, d * 0.5 - 0.15], &cloth2);
+        self.k.bx([-w * 0.5 + 0.1, 0.012, -d * 0.5 + 0.25], [w * 0.5 - 0.1, 0.015, d * 0.5 - 0.25], &linen);
+        self.k.bx([-w * 0.5 + 0.16, 0.015, -d * 0.5 + 0.31], [w * 0.5 - 0.16, 0.018, d * 0.5 - 0.31], &cloth);
+        (self.w, self.d) = (w - 0.5, 0.9);
+        for s in [-1.0f32, 1.0] {
+            let sofa = self.apart(|f| f.sofa());
+            self.k.place(&sofa, v3(0.0, 0.015, s * (d * 0.5 - 0.45)), if s > 0.0 { PI } else { 0.0 });
+        }
+        (self.w, self.d) = (w, d);
+        // the table: a slab on a plinth, a bowl of green and some magazines
+        self.k.bx([-0.55, 0.018, -0.28], [0.55, 0.3, 0.28], &dark);
+        self.k.bx([-0.65, 0.3, -0.36], [0.65, 0.35, 0.36], &wood);
+        self.k.turned(v3(0.0, 0.35, 0.0), &[(0.05, 0.0), (0.12, 0.05), (0.14, 0.12), (0.12, 0.12)], 14, [1.0; 2], &linen);
+        for i in 0..14 {
+            let a = i as f32 * 2.4;
+            let r = 0.05 + 0.007 * i as f32;
+            self.ball(v3(a.cos() * r, 0.52 - r * 0.4, a.sin() * r), 0.05, 0.8, &green);
+        }
+        for (i, c) in [[0.7, 0.3, 0.2], [0.85, 0.83, 0.78], [0.25, 0.4, 0.5]].into_iter().enumerate() {
+            let x = 0.3 + 0.03 * i as f32;
+            self.k.bx([x, 0.35 + 0.006 * i as f32, -0.12 + 0.02 * i as f32], [x + 0.21, 0.355 + 0.006 * i as f32, 0.17 + 0.02 * i as f32], &plain(c, 0.4));
+        }
+    }
+
+    /// Two high-backed benches with a table between them.
+    fn booth(&mut self) {
+        let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
+        let (cloth, wood, dark, china, metal) = (self.c.cloth, self.c.wood, self.c.dark, self.c.china, self.c.metal);
+        for s in [-1.0f32, 1.0] {
+            let x = |a: f32, b: f32| if s < 0.0 { (-w + a, -w + b) } else { (w - b, w - a) };
+            let (a, b) = x(0.0, 0.06);
+            self.k.bx([a, 0.0, -d], [b, h, d], &wood);
+            self.k.bx([a - 0.015, h, -d - 0.01], [b + 0.015, h + 0.03, d + 0.01], &dark);
+            let (a, b) = x(0.06, 0.5);
+            self.k.bx([a, 0.0, -d], [b, 0.38, d], &wood);
+            let n = ((d * 2.0) / 0.42).round().max(2.0) as usize;
+            for i in 0..n {
+                let (z0, z1) = (-d + d * 2.0 * i as f32 / n as f32 + 0.004, -d + d * 2.0 * (i + 1) as f32 / n as f32 - 0.004);
+                self.k.soft([a, 0.38, z0], [b + 0.01, 0.49, z1], 0.04, &cloth);
+                let (a, b) = x(0.05, 0.17);
+                self.k.soft([a, 0.5, z0], [b, h - 0.06, z1], 0.04, &cloth);
+            }
+        }
+        let t = w - 0.5 + 0.05;
+        self.k.bx([-t, 0.72, -d + 0.04], [t, 0.76, d], &wood);
+        self.k.bx([-t - 0.005, 0.735, -d + 0.035], [t + 0.005, 0.75, d + 0.005], &dark);
+        self.k.bx([-0.05, 0.0, -d + 0.3], [0.05, 0.72, d - 0.3], &dark);
+        self.k.bx([-0.25, 0.0, -0.05], [0.25, 0.04, 0.05], &dark);
+        // glasses, a menu, salt and pepper by the wall
+        for (x, z) in [(-t * 0.5, 0.0), (t * 0.45, d * 0.4)] {
+            self.k.turned(v3(x, 0.76, z), &[(0.028, 0.0), (0.036, 0.13), (0.033, 0.13), (0.026, 0.01), (0.0, 0.01)], 12, [1.0; 2], &clear_glass());
+        }
+        self.k.turned(v3(t * 0.1, 0.76, -d * 0.2), &[(0.04, 0.0), (0.11, 0.015), (0.105, 0.02), (0.0, 0.01)], 16, [1.0; 2], &china);
+        for x in [-0.03f32, 0.03] {
+            self.k.prism(v3(x, 0.0, -d + 0.14), 0.018, 0.76, 0.84, 8, &metal, true);
+        }
+    }
+
+    /// Bottles on lit shelves with a mirror behind, for the wall at the back of a bar.
+    fn bottle_shelf(&mut self) {
+        let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
+        let wood = self.c.dark;
+        self.k.bx([-w, 0.0, -d], [w, h, -d + 0.02], &wood);
+        self.k.bx([-w + 0.06, 0.06, -d + 0.02], [w - 0.06, h - 0.1, -d + 0.024], &bright([0.62, 0.66, 0.68], 0.06));
+        for s in [-1.0f32, 1.0] {
+            self.k.bx([s * w - 0.03, -0.02, -d], [s * w + 0.03, h, d], &wood);
+        }
+        self.k.bx([-w - 0.06, h, -d], [w + 0.06, h + 0.05, d + 0.03], &wood);
+        let glass = [[0.1, 0.2, 0.1], [0.4, 0.2, 0.06], [0.75, 0.78, 0.76], [0.55, 0.3, 0.08], [0.12, 0.28, 0.34], [0.3, 0.05, 0.06]];
+        for i in 0..3 {
+            let y = h * i as f32 / 3.0;
+            self.k.bx([-w, y - 0.025, -d], [w, y, d], &wood);
+            let mut x = -w + 0.1;
+            while x < w - 0.08 {
+                let c = self.pick(&glass);
+                let (r, t) = (self.r.range([0.032, 0.045]), self.r.range([0.17, 0.24]).min(h / 3.0 - 0.09));
+                let z = self.r.range([-0.02, 0.03]);
+                self.k.turned(v3(x, y, z), &[(r, 0.0), (r, t * 0.66), (0.013, t * 0.84), (0.013, t), (0.0, t)], 9, [1.0; 2], &bright(c, 0.12));
+                self.k.turned(v3(x, y + t * 0.2, z), &[(r + 0.001, 0.0), (r + 0.001, t * 0.3)], 9, [1.0; 2], &plain([0.86, 0.8, 0.66], 0.8));
+                x += r * 2.0 + self.r.range([0.012, 0.05]);
+            }
+        }
+    }
+
+    fn dartboard(&mut self) {
+        let (r, c) = (self.w * 0.5, self.h * 0.5);
+        let black = plain([0.05, 0.05, 0.05], 0.8);
+        let z = -self.d * 0.5;
+        self.k.tube(&[v3(0.0, c, z), v3(0.0, c, z + 0.035)], r, 40, &black);
+        // twenty beds in cream and black, the rings red and green
+        for i in 0..20 {
+            let (a0, a1) = (TAU * (i as f32 - 0.5) / 20.0, TAU * (i as f32 + 0.5) / 20.0);
+            let odd = i % 2 == 0;
+            for (r0, r1, m) in [(0.1, 0.42, false), (0.42, 0.47, true), (0.47, 0.7, false), (0.7, 0.75, true)] {
+                let col = match (m, odd) {
+                    (false, true) => [0.82, 0.74, 0.56],
+                    (false, false) => [0.06, 0.06, 0.06],
+                    (true, true) => [0.12, 0.38, 0.18],
+                    (true, false) => [0.6, 0.08, 0.07],
+                };
+                let p = |a: f32, k: f32| v3(a.sin() * r * k, c + a.cos() * r * k, z + 0.037);
+                self.k.quad_uv([p(a0, r0), p(a1, r0), p(a1, r1), p(a0, r1)], [[0.0; 2]; 4], Vec3::Z, &plain(col, 0.8), [1.0; 4]);
+            }
+        }
+        self.k.tube(&[v3(0.0, c, z + 0.036), v3(0.0, c, z + 0.0385)], r * 0.09, 14, &plain([0.6, 0.08, 0.07], 0.8));
     }
 
     // -------------------------------------------------------------- shared parts

@@ -814,7 +814,7 @@ impl F {
 
     // -------------------------------------------------------------- sitting and tables
 
-    fn sofa(&mut self) {
+    pub fn sofa(&mut self) {
         // the sofa stands at the back of its body, a low table in front of it
         let w = self.w * 0.5;
         let (z0, z1) = (-self.d * 0.5, -self.d * 0.5 + 0.9f32.min(self.d));

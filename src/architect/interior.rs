@@ -442,6 +442,23 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
             f.wall = plaster(pick(&mut r, &[[0.9, 0.88, 0.83], [0.78, 0.82, 0.77], [0.86, 0.78, 0.64], [0.66, 0.72, 0.74], [0.82, 0.8, 0.78]]));
         }
     }
+    if kind == "taproom" && (4..=5).contains(&e) {
+        // dark panelling to the shoulder under a deep colour
+        let dark = wood(pick(&mut hr, &[[0.2, 0.12, 0.07], [0.28, 0.17, 0.1], [0.16, 0.11, 0.08]]));
+        f.wall = plaster(pick(&mut hr, &[[0.16, 0.24, 0.19], [0.36, 0.12, 0.11], [0.72, 0.62, 0.42], [0.15, 0.2, 0.28]]));
+        f.stripes = None;
+        f.dado = Some((1.15, dark, true));
+        f.trim = dark;
+        f.skirt = Some((0.16, dark));
+    }
+    if kind == "dining_hall" && e == 5 {
+        f.accent = Some(if hr.chance(0.3) { Mat::new(M_BRICK, [0.55, 0.3, 0.22]) } else { plaster(pick(&mut hr, &[[0.17, 0.25, 0.22], [0.5, 0.24, 0.16], [0.2, 0.24, 0.32]])) });
+    }
+    if kind == "lobby" && e == 5 {
+        let c = pick(&mut hr, &[[0.85, 0.83, 0.79], [0.72, 0.68, 0.62], [0.32, 0.33, 0.35]]);
+        f.floor = (Floor::Tiles(0.9, true), dressed_stone(c), dressed_stone(shade(c, 0.9)));
+        f.accent = Some(wood(oak));
+    }
     if kind == "prayer_hall" {
         f.floor = (Floor::Plain, plain([0.42, 0.1, 0.1], 1.0), plain([0.42, 0.1, 0.1], 1.0));
     }

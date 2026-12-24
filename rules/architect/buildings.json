@@ -3936,7 +3936,7 @@
     },
     {
      "room": "open_office",
-     "floor": "upper",
+     "floor": "every",
      "scale": 2
     },
     {
@@ -3985,7 +3985,7 @@
     },
     {
      "room": "open_office",
-     "floor": "upper",
+     "floor": "every",
      "scale": 3
     },
     {
@@ -5612,7 +5612,7 @@
     },
     {
      "room": "open_office",
-     "floor": "upper",
+     "floor": "every",
      "scale": 2
     },
     {

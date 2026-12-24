@@ -992,6 +992,7 @@ fn build() -> Vec<Tool> {
             .param(num("depth", "Footprint depth in metres.").range(2.0, 500.0))
             .param(int("floors", "Storeys (default from the building type).").range(1.0, 200.0))
             .param(string("tier", "Wealth tier of the household: poor, working, middle, affluent, elite (default: the wealth knob)."))
+            .param(string("trade", "What the shop on the ground floor deals in, such as bakery, bookshop, barber or cookshop (default: picked by era, wealth and seed; a wrong name lists the trades of the era)."))
             .param(int("seed", "Variation seed (default 1).").min(0.0))
             .param(boolean("build", "Draw it in the world (no roof unless roof is true, so you can look in)."))
             .param(num("x", "Centre X when building (default: in front of the player)."))

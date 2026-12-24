@@ -1455,7 +1455,7 @@ impl F {
             }
             "downlight" => {
                 self.k.turned(Vec3::ZERO, &[(w * 0.72, h), (w * 0.72, h * 0.2), (w, 0.0), (w, h)], 16, [1.0; 2], &plain([0.93, 0.93, 0.92], 0.5));
-                self.k.prism(Vec3::ZERO, w * 0.72, h * 0.3, h, 14, &glow, false);
+                self.k.turned(Vec3::ZERO, &[(0.0, h * 0.3), (w * 0.72, h * 0.3)], 14, [1.0; 2], &glow);
             }
             // a fabric drum close under the ceiling
             "shade_light" => {
