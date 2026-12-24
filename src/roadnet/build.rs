@@ -106,7 +106,10 @@ impl RoadNetwork {
         let on_structure = |r: &Source, s: f32| r.spans.iter().any(|sp| s >= sp.s0 - 2.0 && s <= sp.s1 + 2.0);
         // crossings in the middle of two roads
         let mut seen = std::collections::HashSet::new();
-        for list in buckets.values() {
+        // (in a fixed order: junctions are numbered as they are found, and the same roads must give the same network)
+        let mut cells: Vec<_> = buckets.iter().collect();
+        cells.sort_unstable_by_key(|c| *c.0);
+        for (_, list) in cells {
             for (x, &(i, ki)) in list.iter().enumerate() {
                 for &(j, kj) in &list[x + 1..] {
                     if i == j && (ki as i64 - kj as i64).abs() <= 1 {

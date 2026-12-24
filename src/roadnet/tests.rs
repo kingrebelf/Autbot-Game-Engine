@@ -536,6 +536,18 @@ fn saved_and_loaded() {
 }
 
 #[test]
+fn the_same_roads_give_the_same_network() {
+    // crossings at uneven distances: the order they are found in decides the numbers of the junctions
+    let mut inputs = grid(8, 70.0, "street");
+    inputs.push(road(&[(-20.0, -35.0), (510.0, 470.0)], "main"));
+    let of = |n: &RoadNetwork| (n.junctions_iter().map(|j| format!("{:?} {:?}", j.id, j.pos)).collect::<Vec<_>>(), n.connectors_iter().map(|c| format!("{:?} {:?} {:?}", c.id, c.from, c.to)).collect::<Vec<_>>());
+    let first = of(&build(&inputs));
+    for _ in 0..5 {
+        assert!(of(&build(&inputs)) == first);
+    }
+}
+
+#[test]
 fn settlement_plan_gives_a_connected_network() {
     use crate::architect::settlement::{generate, Options};
     use crate::architect::terrain::{Flat, Ground};
