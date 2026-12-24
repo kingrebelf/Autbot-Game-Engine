@@ -660,3 +660,27 @@ fn walls_belong_to_their_time() {
         }
     }
 }
+
+/// Streets that meet a road within a few metres of each other share one junction: drivers block each other between two
+/// that are a car's length apart.
+#[test]
+fn junctions_keep_their_distance() {
+    let (mut met, mut close) = (0, vec![]);
+    for (era, region, kind, pop) in [("medieval", "western_europe", "town", 2500), ("medieval", "middle_east", "town", 2500), ("early_modern", "western_europe", "town", 3000), ("modern", "north_america", "suburb", 1500)] {
+        let rs = lib().resolve(&profile(era, region, "middle", kind)).unwrap();
+        for seed in [3, 7] {
+            let plan = generate(&Valley { seed: 3, relief: 25.0 }, &rs, &Options { population: Some(pop), seed, ..Default::default() });
+            for r in &plan.roads {
+                let line = r.xz();
+                // where the ends of other streets stand on this one
+                let mut at: Vec<f32> = plan.roads.iter().filter(|o| o.id != r.id).flat_map(|o| { let p = o.xz(); [p[0], p[p.len() - 1]] })
+                    .map(|p| geom::dist_point_poly(p, &line)).filter(|d| d.0 < 1.0).map(|d| d.1).collect();
+                at.sort_by(f32::total_cmp);
+                met += at.len();
+                close.extend(at.windows(2).filter(|w| (1.5..8.0).contains(&(w[1] - w[0]))).map(|w| format!("{era} {region} {seed}: road {} at {:.0} and {:.1} m", r.id, w[0], w[1])));
+            }
+        }
+    }
+    assert!(met > 200, "only {met} street ends on other streets");
+    assert!(close.len() <= 2, "{close:#?}");
+}
