@@ -779,6 +779,8 @@ not expose. Not done.
 2. **Automatic exposure** (`exposure_speed`, `exposure`): the average brightness of the image is measured and the
    exposure adapts over time, like an eye or a camera: walking from a meadow into dense forest brightens the
    image after a moment. `exposure` multiplies the result.
+   A scene brighter than ordinary ground can be (snow, white cloud) keeps part of that, so snow is white and not the
+   middle grey a light meter would make of it.
    On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
    (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure

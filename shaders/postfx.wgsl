@@ -241,7 +241,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
         base = vec2i(i.clip.xy);
         cur = textureLoad(t_a, base, 0).rgb;
     }
-    if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(cur, 1.0); }
+    if (G.light3.z < 0.5 || G.light.w < 0.5) { return vec4f(finite3(cur), 1.0); }
     var dmax = 0.0;
     var m1 = vec3f(0.0);
     var m2 = vec3f(0.0);
@@ -265,8 +265,8 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
         pc = G.prev_view_proj * vec4f(normalize(rel), 0.0);
     }
     let puv = pc.xy / pc.w * vec2f(0.5, -0.5) + 0.5;
-    if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(cur, 1.0); }
-    var hist = to_ycocg(history_sample(puv));
+    if (pc.w <= 0.0 || any(puv < vec2f(0.0)) || any(puv > vec2f(1.0))) { return vec4f(finite3(cur), 1.0); }
+    var hist = to_ycocg(finite3(history_sample(puv)));
     // variance clipping towards the neighbourhood mean
     let gamma = select(1.1, 1.25, up);
     let lo = m1 - sigma * gamma;
@@ -282,7 +282,7 @@ fn fs_taa(i: VOut) -> @location(0) vec4f {
     let blend = select(0.08, 0.02 + 0.2 * conf, up);
     let wc = blend / (1.0 + luma(cur));
     let wh = (1.0 - blend) / (1.0 + luma(h));
-    return vec4f(max((cur * wc + h * wh) / (wc + wh), vec3f(0.0)), 1.0);
+    return vec4f(max(finite3((cur * wc + h * wh) / (wc + wh)), vec3f(0.0)), 1.0);
 }
 
 // Camera motion for an external upscaler (DLSS, dlss.rs): this pixel's unjittered screen position minus where
@@ -332,7 +332,9 @@ fn fs_gi(i: VOut) -> GiOut {
     let pd = rel_at(i.uv + vec2f(0.0, inv.y), depth_at(px + vec2i(0, 1)));
     let dx = select(pr - p, p - pl, dot(p - pl, p - pl) < dot(pr - p, pr - p));
     let dy = select(pd - p, p - pu, dot(p - pu, p - pu) < dot(pd - p, pd - p));
-    var n = normalize(cross(dy, dx));
+    // (no area: facing the eye)
+    var n = cross(dy, dx);
+    n = select(-p / max(dist, 1e-6), n / max(length(n), 1e-20), dot(n, n) > 1e-20);
     if (dot(n, p) > 0.0) { n = -n; }
 
     let radius = clamp(0.25 + dist * 0.035, 0.3, 3.5);         // metres
@@ -378,7 +380,7 @@ fn fs_gi(i: VOut) -> GiOut {
             gi = mix(prev.rgb, gi, 0.1);
         }
     }
-    o.gi = vec4f(gi, ao);
+    o.gi = vec4f(finite3(gi), clamp(ao, 0.0, 1.0));
     return o;
 }
 
@@ -417,8 +419,14 @@ fn down13(uv: vec2f, karis: bool) -> vec3f {
     return e * 0.125 + (a + c + g + k) * 0.03125 + (b + d + f + h) * 0.0625 + (j + l + m + n) * 0.125;
 }
 
+// A pixel that is not a number would spread through every wider blur and end as a black block on the screen.
+fn finite3(c: vec3f) -> vec3f {
+    let bad = (bitcast<vec3u>(c) & vec3u(0x7f800000u)) == vec3u(0x7f800000u);
+    return select(c, vec3f(0.0), any(bad));
+}
+
 @fragment
-fn fs_bloom_first(i: VOut) -> @location(0) vec4f { return vec4f(down13(i.uv, true), 1.0); }
+fn fs_bloom_first(i: VOut) -> @location(0) vec4f { return vec4f(finite3(down13(i.uv, true)), 1.0); }
 
 @fragment
 fn fs_bloom_down(i: VOut) -> @location(0) vec4f { return vec4f(down13(i.uv, false), 1.0); }
@@ -504,7 +512,10 @@ fn exposure_scale() -> f32 {
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
     let key = mix(0.26, 0.15, G.style.y);
-    let auto_e = key / pow(avg, 0.85);
+    // Snow and bright cloud are white, not the middle grey a meter takes them for: a scene brighter than the season's
+    // ordinary ground can be keeps part of it.
+    let ground = 0.52 * (1.0 - 0.5 * smoothstep(0.8, 1.0, G.style.z));
+    let auto_e = key / pow(avg, 0.85) * pow(max(avg / ground, 1.0), 0.45) * select(1.0, 0.75, G.misc.w > 0.0);
     return clamp(auto_e, 0.05, 40.0) * G.post.x;
 }
 
@@ -686,25 +697,40 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         // a drop bends the bright sky into the eye: it lightens what is dark behind it and hardly shows on the sky
         c = mix(c, max(c, vec3f(0.62, 0.66, 0.71) * (0.25 + 0.75 * (1.0 - dk))), min(acc, 0.6));
     }
-    // snow: soft flakes drifting down and sideways in four layers, the near ones large and few
+    // Snow: flakes on seven sheets from arm's length to some thirty metres, each at its true size and speed on its
+    // sheet: a few large blurred ones close by, a fine curtain far off. Whatever stands nearer than a sheet hides it.
     let sn = snow_fall() * (1.0 - G.space.w);
     if (sn > 0.0 && G.misc.w <= 0.0) {
-        var acc = 0.0;
+        var clear = 1.0;
         let tt = G.cam_pos.w;
-        for (var layer = 0; layer < 4; layer++) {
+        var scene_d = 1.0e6;
+        if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
+        let vel = vec2f(-0.9 * G.fog.w, 1.2); // m/s across and down the picture
+        let run = normalize(vel);
+        for (var layer = 0; layer < 7; layer++) {
             let lf = f32(layer);
-            let sc = 9.0 * (1.0 + lf * 0.9);
-            var p = vec2f(i.uv.x * dims.x / dims.y, i.uv.y) * sc;
-            p.y -= tt * (1.5 + 0.2 * lf) * (0.35 + 0.15 * G.fog.w);
-            p.x += tt * 0.45 * G.fog.w + lf * 3.7 + 0.35 * sin(tt * 0.6 + floor(p.y) * 1.7 + lf);
-            let cell = floor(p);
-            let h = fract(sin(dot(cell, vec2f(127.1, 311.7)) + lf * 17.0) * 43758.5453);
+            let dl = 1.0 * exp2(lf * 0.8);
+            let seen = smoothstep(dl * 0.8, dl * 1.3, scene_d);
+            if (seen <= 0.0) { continue; }
+            let sc = 5.0 * exp2(lf * 0.62);        // cells in the picture's height
+            let m = sc / (dl * 1.15);              // cells in a metre of the sheet
+            var p = vec2f(i.uv.x * dims.x / dims.y, i.uv.y) * sc - vel * (tt * m) + vec2f(lf * 3.7, lf * 1.9);
+            p.x += 0.22 * sin(tt * 0.9 + floor(p.y) * 1.7 + lf);
+            let id = floor(p);
+            let h = fract(sin(dot(id, vec2f(127.1, 311.7)) + lf * 17.0) * 43758.5453);
+            if (fract(h * 7.31) > 0.25 + 0.70 * sn) { continue; }
             let h2 = fract(h * 91.345 + 0.37);
-            let f = fract(p) - 0.5 - (vec2f(h, h2) - 0.5) * 0.7;
-            let r = 0.035 + 0.05 * h2;
-            acc += (1.0 - smoothstep(r * 0.3, r, length(f))) * step(1.0 - 0.2 - 0.75 * sn, fract(h * 7.31)) * (0.55 + 0.45 * h);
+            let f = fract(p) - 0.5 - (vec2f(h, h2) - 0.5) * 0.6;
+            // (out of focus close by; never finer than a pixel, but fainter)
+            let r0 = (0.0025 + 0.0035 * h2 * h2) * m * (1.0 + 1.2 / (dl * dl));
+            let r = max(r0, 0.7 * sc / dims.y);
+            let len = r + length(vel) * 0.008 * m;
+            let e = vec2f(dot(f, run) / len, dot(f, vec2f(-run.y, run.x)) / r);
+            let edge = smoothstep(0.5, 0.4, max(abs(fract(p.x) - 0.5), abs(fract(p.y) - 0.5)));
+            clear *= 1.0 - exp(-dot(e, e)) * edge * seen * min(1.6 * r0 / len, 1.0) * (0.55 + 0.35 * h) / (1.0 + 0.7 / dl);
         }
-        c = mix(c, vec3f(0.92, 0.94, 0.98) * (0.25 + 0.75 * (1.0 - dk)), min(acc, 1.0) * 0.85);
+        // (a flake is lit by the whole sky: white on what is dark, hardly seen on bright cloud)
+        c = mix(c, max(c, vec3f(0.90, 0.92, 0.96) * (0.25 + 0.75 * (1.0 - dk))), 1.0 - clear);
     }
     let line_r = i32(max(round(ddims.y / 1080.0), 1.0));
     if (style == 1) {
