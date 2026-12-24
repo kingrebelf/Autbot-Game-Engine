@@ -23,6 +23,7 @@ fn cull_tiles(@builtin(global_invocation_id) gid: vec3u) {
     for (var v = 0u; v < C.counts.y; v++) {
         if (C.view[v].w < 0.5 || !sphere_visible(v, c, r)) { continue; }
         if (v == 0u && occluded(c, r)) { continue; }
+        if (v > 0u && !shadow_matters(v, c, r)) { continue; }
         keep = true;
         break;
     }
