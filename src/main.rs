@@ -72,6 +72,7 @@ mod maps;
 mod navmap_api;
 mod population;
 mod destruction;
+mod breakables;
 mod editor;
 mod earth;
 mod geology;

@@ -444,7 +444,7 @@ pub fn scenery(e: &Engine, body: usize, sim: &Sim, dt: f64) -> Vec<Proxy> {
             let en = c.entities.get(x.at).filter(|n| n.id == x.id);
             let mu = en.and_then(|n| n.friction).map(|f| f as f64).unwrap_or(MU_SOLID);
             let mut p = Proxy::fixed(What::Entity(x.id), x.solids.to_vec(), mu);
-            p.yields = en.map_or(f64::INFINITY, crate::coupling::yield_energy_hook);
+            p.yields = en.map_or(f64::INFINITY, |n| crate::coupling::yield_energy_hook(e, n, x.rev));
             out.push(p);
         }
     });

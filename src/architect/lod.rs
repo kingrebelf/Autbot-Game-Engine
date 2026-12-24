@@ -296,6 +296,67 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
     st.indexed = true;
 }
 
+/// A building came apart into `parts` (src/breakables): they are hidden and shown with its block, the merged proxy
+/// is drawn without it, and it gets no furnished interior any more.
+pub fn building_opened(e: &mut Engine, id: u32, parts: &[u32]) {
+    let mut g = STATE.lock().unwrap();
+    let Some(st) = g.as_mut() else { return };
+    st.shells.retain(|_, s| *s != id);
+    let inside: Vec<(String, usize)> = st.interiors.iter().filter(|(_, i)| i.shell == Some(id)).map(|x| x.0.clone()).collect();
+    for k in inside {
+        let gone: HashSet<u32> = st.interiors.remove(&k).unwrap().ids.into_iter().collect();
+        remove(e, &gone);
+    }
+    let Some(b) = st.blocks.iter_mut().find(|b| b.ids.contains(&id)) else { return };
+    b.ids.extend(parts);
+    if b.clustered {
+        let set: HashSet<u32> = parts.iter().copied().collect();
+        e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| set.contains(&x.id)).for_each(|x| x.hidden = true);
+    }
+    redraw_proxy(e, b);
+}
+
+/// A building that had come apart was put back whole.
+pub fn building_closed(e: &mut Engine, id: u32, parts: &[u32]) {
+    let mut g = STATE.lock().unwrap();
+    let Some(st) = g.as_mut() else { return };
+    let Some(b) = st.blocks.iter_mut().find(|b| b.ids.contains(&id)) else { return };
+    b.ids.retain(|x| !parts.contains(x));
+    let key = {
+        let mut c = e.scripts.ctx.borrow_mut();
+        let Some(x) = c.entities.iter_mut().find(|x| x.id == id) else { return };
+        x.hidden = b.clustered;
+        let plan = x.tags.iter().find_map(|t| t.strip_prefix("settlement:")).map(String::from);
+        plan.zip(x.data.get("site").and_then(|v| v.as_u64()))
+    };
+    if let Some((plan, site)) = key {
+        st.shells.insert((plan, site as usize), id);
+    }
+    redraw_proxy(e, b);
+}
+
+/// Draw a block's proxy again from the buildings that stand in it now.
+fn redraw_proxy(e: &mut Engine, b: &Block) {
+    let Some(px) = b.proxy else { return };
+    let ids: HashSet<u32> = b.ids.iter().copied().collect();
+    let (boxes, at) = {
+        let c = e.scripts.ctx.borrow();
+        let boxes: Vec<(Vec3, Vec3, f32, [f32; 3])> = c.entities.iter().filter(|x| ids.contains(&x.id) && x.tags.iter().any(|t| t == "building" || t == "landmark")).map(|x| (Vec3::from(x.position), Vec3::from(x.scale), x.rotation[0], x.color)).collect();
+        (boxes, c.entities.iter().find(|x| x.id == px).map(|x| (Vec3::from(x.position), x.mesh.clone())))
+    };
+    let Some((origin, old)) = at else { return };
+    // (a new name: the old mesh is freed with the others nobody uses)
+    static VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{}:v{n}", old.split(":v").next().unwrap_or(&old));
+    // (the last building of the block gone: a speck in place of an empty mesh)
+    let mesh = if boxes.is_empty() { proxy_mesh(origin, &[(origin, Vec3::splat(0.01), 0.0, [0.5; 3])]) } else { proxy_mesh(origin, &boxes) };
+    e.add_generated_meshes(&[(name.clone(), mesh)]);
+    if let Some(x) = e.scripts.ctx.borrow_mut().entities.iter_mut().find(|x| x.id == px) {
+        x.mesh = name;
+    }
+}
+
 /// One box per building, in its colour, relative to `origin`.
 pub fn proxy_mesh(origin: Vec3, boxes: &[(Vec3, Vec3, f32, [f32; 3])]) -> crate::treegen::Mesh {
     let mut kb = super::kit::Kb::default();

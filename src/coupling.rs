@@ -363,14 +363,19 @@ impl Side for Rod<'_> {
 /// `destruction::CAUSES`). Returns true if it broke: it is then gone from the live list.
 ///
 /// (The one place this module's users report hits on entities: the breakables hang on here.)
-pub fn hit_entity_hook(_e: &mut crate::engine::Engine, _id: u32, _energy_j: f64, _point: DVec3, _impulse: DVec3, _cause: &str) -> bool {
-    false
+pub fn hit_entity_hook(e: &mut crate::engine::Engine, id: u32, energy_j: f64, point: DVec3, impulse: DVec3, cause: &str) -> bool {
+    // a car standing on planks or leaning on a wall presses on it every frame: that is a load, not a blow, and
+    // only blows add up
+    if energy_j < 0.1 * crate::breakables::whole_energy(e, id) {
+        return false;
+    }
+    crate::breakables::hit_entity(e, id, energy_j, point, impulse, cause)
 }
 
 /// Joules an entity takes before it gives way to a car or a tree *within* a frame (infinite: it stands until
 /// `hit_entity_hook` says it broke). With a finite value a car goes through a fence and loses only that much.
-pub fn yield_energy_hook(_e: &crate::scene::Entity) -> f64 {
-    f64::INFINITY
+pub fn yield_energy_hook(e: &crate::engine::Engine, x: &crate::scene::Entity, rev: u32) -> f64 {
+    crate::breakables::yield_energy(e, x, rev, "vehicle")
 }
 
 #[cfg(test)]

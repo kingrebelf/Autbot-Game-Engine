@@ -420,9 +420,41 @@ pub fn event(e: &mut Engine, kind: &str, d: &Value) {
         "weapon_empty" => e.audio.send(effect(Fx::Empty.into(), 0.6, 0.08, "gun_empty")),
         "weapon_reload_started" => e.audio.send(effect(Fx::Reload.into(), 0.6, 0.08, "gun_reload")),
         "explosion" => {
-            let r = d["radius"].as_f64().unwrap_or(6.0) as f32;
+            // (a charge: blasts scale with the cube root of it, and a hand grenade holds about 150 g)
+            let size = match d["kg_tnt"].as_f64() {
+                Some(kg) => (kg / 0.15).cbrt() as f32,
+                None => d["radius"].as_f64().unwrap_or(6.0) as f32 / 7.0,
+            };
             if let Some(p) = position(d) {
-                at(e, Fx::Explosion((r / 7.0).clamp(0.3, 4.0)), "explosion", p, 1.0);
+                at(e, Fx::Explosion(size.clamp(0.3, 4.0)), "explosion", p, 1.0);
+            }
+        }
+        "entity_damaged" => {
+            let hard = d["damage"].as_f64().unwrap_or(0.3).clamp(0.1, 1.0) as f32;
+            if let Some(p) = position(d) {
+                at(e, Fx::Impact(Mat::guess(d["material"].as_str().unwrap_or("")), 0.3 + 0.4 * hard), "impact", p, 0.4 + 0.4 * hard);
+            }
+        }
+        "entity_broken" => {
+            let m = Mat::guess(d["material"].as_str().unwrap_or(""));
+            // from a flower pot to a wall
+            let heavy = ((d["mass"].as_f64().unwrap_or(20.0).max(1.0) as f32).log10() / 3.5).clamp(0.15, 1.0);
+            if let Some(p) = position(d) {
+                match m {
+                    Mat::Glass => at(e, Fx::GlassBreak(heavy), "glass_break", p, 0.9),
+                    Mat::Wood => at(e, Fx::Crash, "crash", p, 0.3 + 0.7 * heavy),
+                    _ => at(e, Fx::Impact(m, 0.6 + 0.4 * heavy), "impact", p, 0.5 + 0.5 * heavy),
+                };
+            }
+        }
+        "windows_broken" => {
+            if let Some(p) = position(d) {
+                at(e, Fx::GlassBreak(1.0), "glass_break", p, 0.9);
+            }
+        }
+        "building_damaged" => {
+            if let Some(p) = position(d) {
+                at(e, Fx::Impact(Mat::Stone, 1.0), "impact", p, 1.0);
             }
         }
         "actor_damaged" | "player_damaged" => {

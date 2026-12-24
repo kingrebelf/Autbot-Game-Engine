@@ -732,7 +732,15 @@ pub fn tick(e: &mut Engine, dt: f32) {
     // the engine's events, placed where they happen
     let since = e.audio.last_seq;
     e.audio.last_seq = e.agent.next_seq();
+    let mut breaks = 0;
     for (kind, data) in e.agent.events_from(since) {
+        // a house coming down is many breaks at once: the first few of a frame say it
+        if matches!(kind.as_str(), "entity_broken" | "entity_damaged" | "windows_broken") {
+            breaks += 1;
+            if breaks > 5 {
+                continue;
+            }
+        }
         audio_world::event(e, &kind, &data);
     }
     // sounds scripts asked for

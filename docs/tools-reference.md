@@ -1384,27 +1384,32 @@ Returns: `{removed, residents}`
 
 ### `set_destruction`
 
-Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. Phase 1 covers trees: chopping, felling, stumps, logs, rot and regrowth.
+Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. It covers trees (chopping, felling, stumps, logs, rot and regrowth), objects (crates, windows, fences, lamp posts, signs, anything of a known material) and buildings (walls, floors and roofs that come down when their support goes).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `profile` | string | no | static, light, survival, sandbox, warfare or arcade. One of: static, light, survival, sandbox, warfare, arcade. |
 | `trees` | boolean | no | Trees can be damaged and felled. |
-| `causes` | array | no | What may damage trees: tool, melee, projectile, blast, vehicle, fire, script. |
+| `props` | boolean | no | Objects can be broken: crates, windows, fences, street furniture. |
+| `buildings` | boolean | no | Buildings can be broken and collapse. |
+| `causes` | array | no | What may break things: tool, melee, projectile, blast, vehicle, fire, script. |
 | `effort` | number | no | Multiplier on the real energy it takes to cut through a trunk: 1 = realistic, 0.1 = ten times easier, 0 = one hit. Range 0 to 100. |
+| `prop_effort` | number | no | Multiplier on the real energy it takes to break an object (0 = any touch). Range 0 to 100. |
+| `building_effort` | number | no | Multiplier on the real energy it takes to break a part of a building. Range 0 to 100. |
+| `debris_max` | integer | no | Most pieces of broken things lying about at once; the oldest sink away past it (0 = only dust). Range 0 to 1000. |
 | `size_exponent` | number | no | How effort grows with trunk size: 2 = with the cut area (realistic), 1 = with the diameter, 0.5 = gently, 0 = every tree the same. Range 0 to 3. |
 | `swing_energy` | number | no | Joules one swing of the player's axe puts into a cut (a strong swing is about 120). Range 0 to 10000000. |
 | `swing_reach` | number | no | Metres the player can reach with a swing. Range 0.5 to 20. |
-| `debris_seconds` | number | no | Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once). Range 0 to 1000000. |
+| `debris_seconds` | number | no | Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once), and pieces of broken things lie about (0 = until there are more than debris_max). Range 0 to 1000000. |
 | `logs` | boolean | no | Felled trees leave logs. |
 | `stump_days` | number | no | Game days until stumps and logs rot away (0 = never). Range 0 to 100000. |
 | `regrow_days` | number | no | Game days until a felled or cleared tree has grown back (0 = never). Range 0 to 100000. |
 
-Returns: `{profile, trees, causes, effort, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}`
+Returns: `{profile, trees, props, buildings, causes, effort, prop_effort, building_effort, debris_max, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}`
 
 ### `describe_destruction`
 
-The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, and how many trees are damaged, felled, gone, falling or lying.
+The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, the materials things break by, how many trees are damaged, felled, gone, falling or lying, and what is broken, collapsing and lying about.
 
 No parameters.
 
@@ -1453,7 +1458,7 @@ Returns: `{trees, leave, center, radius}`
 
 ### `query_damage`
 
-Trees that have been cut, felled or cleared near a spot on the body the player is on: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump.
+What has been damaged near a spot on the body the player is on. Trees: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump. Things: objects and building parts that are damaged (0-1), broken, fallen, opened (a building cut into parts), cut (a fence with a gap) or have their windows out.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1461,11 +1466,11 @@ Trees that have been cut, felled or cleared near a spot on the body the player i
 | `z` | number | no | Site-frame Z of the centre. |
 | `radius` | number | no | Metres (default 100). Range 0.1 to 1000000. |
 
-Returns: `{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}]}`
+Returns: `{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}], things: [{id, name, state, position, damage | cause}]}`
 
 ### `restore`
 
-Undo destruction: trees near a spot (or everywhere with all) stand again as generated.
+Undo destruction: trees near a spot (or everywhere with all) stand again as generated, broken objects and buildings are whole again, and their pieces are gone.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1474,15 +1479,54 @@ Undo destruction: trees near a spot (or everywhere with all) stand again as gene
 | `radius` | number | no | Metres (default 50). Range 0.1 to 10000000. |
 | `all` | boolean | no | Every record on every body. |
 
-Returns: `{restored, remaining}`
+Returns: `{restored, remaining, things, things_remaining}`
 
 ### `swing`
 
-The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs.
+The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs, a breakable object or part of a building is damaged by it.
 
 No parameters.
 
 Returns: `{result}`
+
+### `hit_entity`
+
+Strike an entity with some energy: a crate, window, fence, lamp post, or a part of a building. Damage adds up; when it reaches what the thing takes (its material's toughness times the section to be cut, times the profile's effort) it breaks: glass shatters, wood splinters, concrete and brick fall into chunks, metal posts shear off and topple. Striking a building opens it into walls, floors and roof, and what is left without support comes down. Obeys the destruction profile.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Entity id. Minimum 0. |
+| `energy` | number | no | Joules (default: one axe swing). A kick is about 150, a car at 50 km/h 100,000. Range 0 to 1000000000000. |
+| `point` | array | no | Where it is struck, [x, y, z] (default: its middle). Walls are breached there. |
+| `impulse` | array | no | The push the pieces take, N s [x, y, z] (default: none). |
+| `cause` | string | no | tool, melee, projectile, blast, vehicle, fire or script (default script). One of: tool, melee, projectile, blast, vehicle, fire, script. |
+| `break` | boolean | no | Break it whatever it takes. |
+
+Returns: `{id, broken, material, energy_to_break, damage (0-1), fragments}`
+
+### `explode`
+
+Set off an explosion. The blast wave follows Hopkinson-Cranz scaling (overpressure and impulse by distance and charge), spreads at its own speed, is weakened behind walls and hills, pushes loose things, cars and people, fells trees, breaks windows far out and walls close in. 0.2 kg is a hand grenade, 1 a rocket, 10 a car bomb's core, 100 brings down a house. Obeys the destruction profile (cause blast).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | array | yes | Centre of the charge, [x, y, z] in the site frame. |
+| `energy_kg_tnt` | number | no | Charge in kilograms of TNT (default 1). Range 0.0001 to 1000000. |
+| `energy_j` | number | no | Or its energy in joules (4.184e6 per kg of TNT). Range 1 to 4184000000000. |
+| `radius` | number | no | Leave out everything beyond this many metres (default: where windows stay whole, at most 600). Range 0.1 to 2000. |
+| `effects` | boolean | no | Fireball, smoke, light and sound (default true). |
+
+Returns: `{kg_tnt, reach_m, targets, overpressure_kpa: {at_5m, at_10m, at_25m, at_50m, at_100m}, radii_m: {windows, brick_walls, lethal}}`
+
+### `breakable_info`
+
+How an entity breaks: material, the energy it takes in this game's destruction profile, how it comes apart, its mass and the damage it has. Reads data.breakable and what is worked out from its material, size, mesh, tags and name.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Entity id. Minimum 0. |
+
+Returns: `{id, breakable, material, how, energy_to_break, energy_real, mass, damage, part?, building?}`
 
 ## vehicles
 

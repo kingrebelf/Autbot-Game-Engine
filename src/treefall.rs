@@ -176,7 +176,7 @@ pub fn meet(e: &mut Engine, dt: f64) {
                 // (what stands within the hinge was there when the tree grew)
                 if things.len() < 128 {
                     let mut p = Proxy::fixed(What::Entity(x.id), x.solids.to_vec(), 0.6);
-                    p.yields = c.entities.get(x.at).filter(|n| n.id == x.id).map_or(f64::INFINITY, crate::coupling::yield_energy_hook);
+                    p.yields = c.entities.get(x.at).filter(|n| n.id == x.id).map_or(f64::INFINITY, |n| crate::coupling::yield_energy_hook(e, n, x.rev));
                     things.push(p);
                 }
             });

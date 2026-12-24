@@ -51,6 +51,7 @@ pub const MATERIALS: &[Material] = &[
     mat("water", 1000.0, 0.0, 0.1),
     mat("rubber", 1100.0, 0.8, 0.9),
     mat("sand", 1600.0, 0.05, 0.7),
+    mat("brick", 1900.0, 0.2, 0.7),
     mat("concrete", 2400.0, 0.2, 0.7),
     mat("glass", 2500.0, 0.6, 0.4),
     mat("stone", 2650.0, 0.3, 0.7),

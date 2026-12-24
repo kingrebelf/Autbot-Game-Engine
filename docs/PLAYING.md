@@ -202,7 +202,9 @@ See [SCRIPTING.md](SCRIPTING.md) and [SCENES.md](SCENES.md).
 | `help` | List the commands. |
 | `quit` (also `exit`) | Close the engine. |
 | `destroy [static\|light\|survival\|sandbox\|warfare\|arcade]` | What can break in this game ([DESTRUCTION.md](DESTRUCTION.md)). |
-| `swing` (also `chop`) | Swing the axe at the tree in front of you. |
+| `swing` (also `chop`) | Swing the axe at the tree, object or wall in front of you. |
+| `explode [kg] [metres]` | Set off that much TNT where you look. |
+| `smash` | Break what you look at. |
 | `fell` | Fell the tree in front of you at once. |
 
 ## Things worth knowing
