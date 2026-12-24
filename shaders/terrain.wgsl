@@ -2948,6 +2948,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
     let dist = length(i.rel);
+    // the floor of deep water: only the water shows
+    if ((body_flags(i.body) & 1u) != 0u && bed_unseen(i.wl - i.height, dist)) { return vec4f(apply_fog(vec3f(0.0), i.rel), 1.0); }
     var mat: GroundMat;
     var j = i;
     // Far coasts: the sea is a sphere and this a coarse mesh of flat triangles, so the line where they meet is a
