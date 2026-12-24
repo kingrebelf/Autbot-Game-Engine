@@ -1301,6 +1301,8 @@ fn beast_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
         // (farther off the coat's own thickness is in the mesh)
         p += nn * len * 0.32 * (1.0 - near);
     }
+    // (its shadow is cast by a coarser level: a little slimmer than the one drawn, or it would blotch its own coat)
+    if (is_shadow) { p -= nn * select(0.022, 0.006, (bones & 31u) >= 10u || region != BZ_HAIR); }
     // it breathes
     let ba = bones & 31u;
     if (ba <= 1u) { p += nn * vec3f(1.0, 0.4, 0.0) * 0.0035 * sin(mv.d.t * mix(1.5, 5.0, max(mv.d.alarm, smoothstep(2.0, 5.0, mv.d.speed))) + mv.d.ph); }

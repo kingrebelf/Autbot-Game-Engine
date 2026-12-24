@@ -1048,6 +1048,14 @@ fn body(kind: usize, p: &Plan, g: &Geo) -> Sculpt {
                 let y = |t: f32| nsec(t.min(1.0))[1] * 0.97 + hgt * 0.5 * (t * 6.0).min(1.0);
                 v.push(mane(sdf::flat_cone(nk(a, y(a), 0.0), nk(c, y(c), 0.0), hgt * 0.62, hgt * 0.62, 0.28, Vec3::X), 0.008, bone));
             }
+            if kind == GNU {
+                // the fringe of its throat
+                for i in 0..4 {
+                    let t = 0.22 + 0.21 * i as f32;
+                    let r = nk(t, -nsec(t)[1] * 0.80, 0.0);
+                    v.push(mane(sdf::flat_cone(r, r + Vec3::new(0.0, -0.105, 0.0), 0.050, 0.020, 0.34, Vec3::X), 0.03, if t < 0.45 { B_NECK1 } else { B_NECK2 }));
+                }
+            }
         }
         BISON => {
             // the mop over the brow, the beard, the chaps of the forelegs
@@ -1672,11 +1680,11 @@ fn coat(kind: usize, p: &Plan, g: &Geo, q: Vec3, n: Vec3, hit: &Hit) -> (Vec3, f
             c *= 1.0 - 0.25 * under;
         }
         GNU => {
-            let slate = c3(0.40, 0.385, 0.365);
-            c = slate.lerp(c3(0.33, 0.31, 0.295), step(-0.2, 0.25, q.z));
+            let slate = c3(0.355, 0.325, 0.295);
+            c = slate.lerp(c3(0.29, 0.26, 0.235), step(-0.2, 0.25, q.z));
             // the brindle: dark upright bands over the forehand
             let b = ((q.z * 19.0 + (q.y - 0.7) * 2.5).sin() * 0.5 + 0.5).powf(2.0);
-            if matches!(part, Part::Trunk | Part::Neck) { c = c.lerp(c3(0.17, 0.155, 0.15), 0.75 * b * step(-0.18, 0.12, q.z) * step(0.18, 0.4, rel.max(if part == Part::Neck { 1.0 } else { 0.0 }))); }
+            if matches!(part, Part::Trunk | Part::Neck) { c = c.lerp(c3(0.125, 0.11, 0.10), 0.85 * b * step(-0.18, 0.12, q.z) * step(0.18, 0.4, rel.max(if part == Part::Neck { 1.0 } else { 0.0 }))); }
             if leg { c = c.lerp(c3(0.30, 0.245, 0.195), step(knee + 0.16, knee, q.y)); }
             if head { c = c3(0.095, 0.085, 0.08).lerp(slate * 0.85, step(0.24, 0.10, hs)); }
             if mane { c = black * 1.3; }
