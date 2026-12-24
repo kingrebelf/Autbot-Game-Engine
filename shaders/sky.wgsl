@@ -162,8 +162,8 @@ fn bake_irr(@builtin(global_invocation_id) gid: vec3u) {
     let th = uv.y * PI;
     let ph = (uv.x - 0.5) * 2.0 * PI;
     let n = vec3f(sin(th) * cos(ph), cos(th), sin(th) * sin(ph));
-    const NP: i32 = 32;
-    const NT: i32 = 12;
+    const NP: i32 = 20;
+    const NT: i32 = 8;
     var sum = vec3f(0.0);
     var up = vec3f(0.0);
     var below = 0.0;
