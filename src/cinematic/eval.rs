@@ -160,8 +160,41 @@ fn segment(ts: &[f32], t: f32) -> (usize, f32) {
     (i, if span > 1e-6 { (t - ts[i]) / span } else { 0.0 })
 }
 
-/// Interpolate N-vectors at keys `ts` with an easing per segment. Catmull-Rom is a cardinal Hermite spline
-/// through every key with tangents scaled for uneven key spacing, so it is smooth (C1) in time.
+/// The velocity a spline passes key `j` with. The slopes on both sides are weighted for uneven key spacing (the
+/// parabola through three keys), and held to three times the slower one: next to a hold (two equal keys) it is
+/// zero, so a camera told to stand still does, and a short move beside a long one does not swing past its key.
+/// Beside a segment with another easing it takes that segment's velocity, so nothing jerks at the join.
+fn velocity<const N: usize>(ts: &[f32], vs: &[[f32; N]], eases: &[Easing], j: usize) -> [f32; N] {
+    let n = ts.len();
+    let slope = |i: usize| -> [f32; N] {
+        let dt = ts[i + 1] - ts[i];
+        std::array::from_fn(|k| if dt > 1e-6 { (vs[i + 1][k] - vs[i][k]) / dt } else { 0.0 })
+    };
+    let own = |i: usize| match eases[i] {
+        Easing::Linear | Easing::CatmullRom => slope(i),
+        _ => [0.0; N],
+    };
+    if j == 0 {
+        return own(0);
+    }
+    if j == n - 1 {
+        return own(n - 2);
+    }
+    for i in [j - 1, j] {
+        if eases[i] != Easing::CatmullRom {
+            return own(i);
+        }
+    }
+    let (l, r) = (slope(j - 1), slope(j));
+    let (hl, hr) = (ts[j] - ts[j - 1], ts[j + 1] - ts[j]);
+    let size = |v: &[f32; N]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let v: [f32; N] = std::array::from_fn(|k| (l[k] * hr + r[k] * hl) / (hl + hr).max(1e-6));
+    let (m, cap) = (size(&v), 3.0 * size(&l).min(size(&r)));
+    if m > cap { std::array::from_fn(|k| v[k] * cap / m) } else { v }
+}
+
+/// Interpolate N-vectors at keys `ts` with an easing per segment. Catmull-Rom is a Hermite spline through every
+/// key with matched velocities, so it is smooth (C1) in time.
 pub fn interp<const N: usize>(ts: &[f32], vs: &[[f32; N]], eases: &[Easing], t: f32) -> [f32; N] {
     let n = ts.len();
     if n == 0 {
@@ -188,16 +221,11 @@ pub fn interp<const N: usize>(ts: &[f32], vs: &[[f32; N]], eases: &[Easing], t: 
         }
         Easing::CatmullRom => {
             let dt = ts[i + 1] - ts[i];
-            let tangent = |j: usize, k: usize| -> f32 {
-                // slope at key j (units per second), from its neighbours
-                let (l, r) = (j.saturating_sub(1), (j + 1).min(n - 1));
-                let span = ts[r] - ts[l];
-                if span <= 1e-6 { 0.0 } else { (vs[r][k] - vs[l][k]) / span }
-            };
+            let (va, vb) = (velocity(ts, vs, eases, i), velocity(ts, vs, eases, i + 1));
             let (u2, u3) = (u * u, u * u * u);
             let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
             for k in 0..N {
-                out[k] = h00 * a[k] + h10 * dt * tangent(i, k) + h01 * b[k] + h11 * dt * tangent(i + 1, k);
+                out[k] = h00 * a[k] + h10 * dt * va[k] + h01 * b[k] + h11 * dt * vb[k];
             }
         }
     }
@@ -246,6 +274,32 @@ fn lerp3(a: [f32; 3], b: [f32; 3], u: f32) -> [f32; 3] {
 /// Entity positions for tracking: given a reference, where it is (site frame), if known.
 pub type Locate<'a> = &'a dyn Fn(&EntityRef) -> Option<[f32; 3]>;
 
+/// Smooth noise in about -1..1, `rate` wiggles a second.
+fn drift(t: f32, rate: f32, seed: u32) -> f32 {
+    let x = t * rate;
+    let i = x.floor();
+    let at = |k: f32| {
+        let mut h = (k as i32 as u32).wrapping_mul(0x9E37_79B1) ^ seed.wrapping_mul(0x85EB_CA77);
+        h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+        h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+        ((h ^ (h >> 15)) >> 8) as f32 / 8_388_608.0 - 1.0
+    };
+    let u = x - i;
+    let s = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+    at(i) + (at(i + 1.0) - at(i)) * s
+}
+
+/// What an operator's body does to a camera: a slow sway from the breath and the feet, small corrections on
+/// top and a little tremor. (Metres sideways, up and forward; degrees of yaw, pitch and roll.) A long lens is
+/// held more carefully, as it magnifies every slip.
+fn hands(name: &str, t: f32, amount: f32, focal: f32) -> ([f32; 3], [f32; 3]) {
+    let seed = name.bytes().fold(17u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) & 0xffff;
+    let n = |k: u32, rate: f32| 0.72 * drift(t, rate, seed + k) + 0.23 * drift(t, rate * 3.1, seed + k + 50) + 0.05 * drift(t, rate * 13.0, seed + k + 90);
+    let a = amount.clamp(0.0, 2.0);
+    let turn = a * (35.0 / focal.max(10.0)).powf(0.7).min(1.5);
+    ([0.040 * a * n(1, 0.45), 0.028 * a * n(2, 0.6), 0.030 * a * n(3, 0.35)], [1.1 * turn * n(4, 0.55), 0.8 * turn * n(5, 0.7), 0.7 * turn * n(6, 0.4)])
+}
+
 /// Evaluate one camera track at t.
 pub fn eval_camera(c: &CameraTrack, t: f32, locate: Locate, y0: f32) -> Option<EvalCamera> {
     if c.keys.is_empty() {
@@ -262,12 +316,14 @@ pub fn eval_camera(c: &CameraTrack, t: f32, locate: Locate, y0: f32) -> Option<E
     if let Some(b) = follow_base {
         position = add(position, b);
     }
+    let mut aim_dist = None;
     let mut direction = if all_look {
         let tg: Vec<[f32; 3]> = c.keys.iter().map(|k| up(k.look_at.unwrap_or_default())).collect();
         let mut target = interp(&ts, &tg, &eases, t);
         if let Some(b) = follow_base {
             target = add(target, b);
         }
+        aim_dist = Some(len(sub(target, position)));
         norm(sub(target, position))
     } else {
         let mut yaws: Vec<f32> = vec![];
@@ -285,23 +341,30 @@ pub fn eval_camera(c: &CameraTrack, t: f32, locate: Locate, y0: f32) -> Option<E
         let [y, p] = interp(&ts, &yp, &eases, t);
         dir_from_yaw_pitch(y, p.clamp(-89.9, 89.9))
     };
-    let mut aim_dist = None;
     if let Some(la) = &c.look_at_entity
         && let Some(p) = locate(&la.entity) {
             let target = add(p, la.offset);
             aim_dist = Some(len(sub(target, position)));
             direction = norm(sub(target, position));
         }
-    let sc: Vec<[f32; 5]> = c.keys.iter().map(|k| [k.roll, k.focal_mm, k.sensor_mm, k.aperture, k.focus_distance]).collect();
+    // focus: a key that leaves it at 0 is focused on what the camera looks at now, so it holds as either moves
+    let auto = |k: &CamKey| aim_dist.or_else(|| k.look_at.map(|l| len(sub(l, k.position)))).unwrap_or(10.0);
+    let sc: Vec<[f32; 5]> = c.keys.iter().map(|k| [k.roll, k.focal_mm, k.sensor_mm, k.aperture, if k.focus_distance > 0.0 { k.focus_distance } else { auto(k) }]).collect();
     // lens settings ease rather than overshoot on the spline
     let lens_eases: Vec<Easing> = eases.iter().map(|e| if *e == Easing::CatmullRom { Easing::EaseInOut } else { *e }).collect();
-    let [roll, focal, sensor, aperture, mut focus] = interp(&ts, &sc, &lens_eases, t);
-    if focus <= 0.0 {
-        let (i, _) = segment(&ts, t);
-        let k = &c.keys[i];
-        focus = aim_dist.or_else(|| k.look_at.map(|l| len(sub(l, k.position)))).unwrap_or(10.0);
+    let [roll, focal, sensor, aperture, focus] = interp(&ts, &sc, &lens_eases, t);
+    let (mut yaw, mut pitch) = yaw_pitch_of(direction);
+    let mut roll = roll;
+    if c.handheld > 0.0 {
+        let (p, a) = hands(&c.name, t, c.handheld, focal);
+        let (s, co) = yaw.to_radians().sin_cos();
+        position = add(position, [co * p[0] + s * p[2], p[1], s * p[0] - co * p[2]]);
+        yaw += a[0];
+        pitch = (pitch + a[1]).clamp(-89.9, 89.9);
+        roll += a[2];
+        direction = dir_from_yaw_pitch(yaw, pitch);
+        (yaw, pitch) = yaw_pitch_of(direction);
     }
-    let (yaw, pitch) = yaw_pitch_of(direction);
     let hf = hfov_deg(focal, sensor);
     let (near, far) = dof_limits(focal, aperture, focus);
     Some(EvalCamera {
@@ -353,6 +416,8 @@ fn blend_camera(a: &EvalCamera, b: &EvalCamera, u: f32, whip: bool) -> EvalCamer
     let sensor = m(a.sensor_mm, b.sensor_mm);
     let hf = hfov_deg(focal, sensor);
     let (yaw, pitch) = yaw_pitch_of(direction);
+    let (aperture, focus) = (m(a.aperture, b.aperture), m(a.focus_distance, b.focus_distance));
+    let (near, far) = dof_limits(focal, aperture, focus);
     EvalCamera {
         name: if u < 0.5 { a.name.clone() } else { b.name.clone() },
         position: lerp3(a.position, b.position, s),
@@ -364,10 +429,10 @@ fn blend_camera(a: &EvalCamera, b: &EvalCamera, u: f32, whip: bool) -> EvalCamer
         sensor_mm: sensor,
         hfov_deg: hf,
         vfov_deg: vfov_deg(hf, 16.0 / 9.0),
-        aperture: m(a.aperture, b.aperture),
-        focus_distance: m(a.focus_distance, b.focus_distance),
-        dof_near: m(a.dof_near, b.dof_near),
-        dof_far: if a.dof_far < 0.0 || b.dof_far < 0.0 { -1.0 } else { m(a.dof_far, b.dof_far) },
+        aperture,
+        focus_distance: focus,
+        dof_near: near,
+        dof_far: if far.is_finite() { far } else { -1.0 },
     }
 }
 
