@@ -371,10 +371,13 @@ fn wave_plane(q: vec2f, foot: f32, s: vec3f) -> vec4f {
 // see from here. `cosv`: how squarely the surface is seen.
 fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     // (a pixel's footprint: long away from the eye, short across it)
-    let foot = dist * G.screen.w / sqrt(max(cosv, 0.02));
+    let foot = dist * G.screen.w / pow(max(cosv, 0.02), 0.7);
     // Cox and Munk's mean square slope for the wind (1 = a breeze of 5 m/s); sheltered, shallow water has no long waves
     let mss = 0.003 + 0.022 * clamp(G.swell2.y, 0.0, 4.0);
-    let s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28));
+    // cat's paws: gusts roughen the water in moving patches, with smoother lanes between them
+    let tg = G.cam_pos.w;
+    let gust = vnoise3(wpos_add(wp, vec3f(-tg * 3.0, 0.0, -tg * 1.1)), 8, 3u, 0x3c1u).x + 0.5 * vnoise3(wpos_add(wp, vec3f(-tg * 2.0, 0.0, -tg * 0.8)), 6, 3u, 0x3c2u).x;
+    let s = sqrt(mss * vec3f(0.36 * open, 0.36, 0.28) * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
     var w = pow(abs(ub), vec3f(6.0));
     w /= w.x + w.y + w.z;
     // (1440 m holds whole tiles of all three, turned as they are by a 3-4-5 triangle: no seam where it wraps)
@@ -385,6 +388,8 @@ fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     if (w.x > 0.02) { let t = wave_plane(q.zy, foot, s); sl += vec3f(0.0, t.y, t.x) * w.x; sq += t.w * w.x; }
     if (w.z > 0.02) { let t = wave_plane(q.xy, foot, s); sl += vec3f(t.x, t.y, 0.0) * w.z; sq += t.w * w.z; }
     sl -= ub * dot(sl, ub);
+    // (far off the tiles would show their repeats: their slope joins the waves too small to see)
+    sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
     return vec4f(sl, max(sq - dot(sl, sl), 0.0));
 }
 
@@ -475,14 +480,17 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // sky lookups expect +Y up: express the reflection in this point's own frame
     let rl = align_to_y(r, up);
     let sd = sky_day(up);
-    var refl = sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z))) * sd;
+    // (waves too small to see draw the reflection out up and down)
+    let sm = min(sig * 1.4, 0.35);
+    let refl0 = 0.4 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
+    var refl = (refl0 + 0.3 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z))) + 0.3 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
     // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
     // smeared into grey slabs with straight edges, so there the sky alone is reflected)
     let tilt = length(n - up * dot(n, up));
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
-    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.10, 0.25, tilt)) * (1.0 - rough));
+    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05, 0.16, tilt)) * (1.0 - smoothstep(0.06, 0.16, sig)) * (1.0 - rough));
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);

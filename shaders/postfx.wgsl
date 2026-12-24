@@ -99,7 +99,7 @@ fn crep_rays(uv: vec2f, clip: vec2f, d0: f32) -> vec3f {
     // shafts need air in front: less of them over near ground
     var air = 1.0;
     if (d0 > 0.0) { air = 0.3 + 0.7 * smoothstep(40.0, 2500.0, length(rel_at(uv, d0))); }
-    return acc * (gate * air * 0.055);
+    return acc * (gate * air * 0.035);
 }
 
 @fragment
@@ -593,7 +593,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // Local exposure: the eye settles on each part of a scene. Where the surroundings (the wide blur of the bloom) are
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), LOCAL_EXPOSURE * (1.0 - G.space.w)), 0.6, 1.9);
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), (LOCAL_EXPOSURE + 0.15 * G.style.y) * (1.0 - G.space.w)), 0.90, 2.2);
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
@@ -681,7 +681,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
             let px_c = cols / dims.y;                           // one pixel, in columns
             let w = max(0.022 * cols / (dl * 14.0), 0.55 * px_c);
             let x = (fract(q.x) - 0.5 - (h3 - 0.5) * 0.8) / w;
-            acc += exp(-x * x) * smoothstep(0.0, 0.3, fy) * smoothstep(1.0, 0.6, fy) * seen * (0.4 + 0.6 * h3) * (0.30 - 0.035 * lf);
+            acc += exp(-x * x) * smoothstep(0.0, 0.3, fy) * smoothstep(1.0, 0.6, fy) * seen * (0.4 + 0.6 * h3) * (0.42 - 0.045 * lf);
         }
         // a drop bends the bright sky into the eye: it lightens what is dark behind it and hardly shows on the sky
         c = mix(c, max(c, vec3f(0.62, 0.66, 0.71) * (0.25 + 0.75 * (1.0 - dk))), min(acc, 0.6));

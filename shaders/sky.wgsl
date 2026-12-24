@@ -88,6 +88,12 @@ fn scatter(dir: vec3f, sun: vec3f, lum: f32) -> vec3f {
     return sum * (PI * lum);
 }
 
+// Three wavelengths stand for the spectrum, and a screen's colours each cover a band of it (skyatmo.rs
+// screen_colour): without this dusk turns violet and the last sun a pure red.
+fn screen_colour(t: vec3f) -> vec3f {
+    return vec3f(t.x * 0.96 + t.y * 0.04, t.x * 0.17 + t.y * 0.83, t.x * 0.05 + t.y * 0.17 + t.z * 0.78);
+}
+
 // The direction of a texel of the look-up (common.wgsl dir_to_lut_uv the other way round).
 fn lut_dir(uv: vec2f) -> vec3f {
     let phi = (uv.x - 0.5) * 2.0 * PI;
@@ -122,6 +128,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     if (dot(G.sun_dir.xyz, st) < 0.9 && G.space.w < 1.0) {
         c += scatter(dh, G.sun_dir.xyz, G.sun_dir.w * MOON_SKY) * (1.0 - G.space.w);
     }
+    c = screen_colour(c);
     // overcast: the air under the clouds gets its light through them, grey and dimmer
     let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);

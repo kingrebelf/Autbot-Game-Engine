@@ -397,7 +397,13 @@ fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     let fog_amt = density * dist * atmo_mean(a0, a1, falloff);
     let ext = 1.0 - exp(-fog_amt);
     let sun_amt = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 8.0);
-    var horizon = sky_radiance(normalize(vec3f(dir.x, max(dir.y, 0.02), dir.z)));
+    // Haze shows the light that falls on it. Far off it is the sky at the horizon that it fades into. Near by it is
+    // looked at from another angle than the horizon under the sun (looking down, the sky as high above the horizon as
+    // the eye looks below it stands as far from a low sun), and more of its light comes from the whole sky.
+    let near = exp(-dist * (1.0 / 9000.0));
+    var horizon = sky_radiance(normalize(vec3f(dir.x, max(mix(dir.y, abs(dir.y), near), 0.02), dir.z)));
+    let low = 1.0 - smoothstep(0.02, 0.35, dot(local_up(vec3f(0.0)), G.sun_true.xyz));
+    horizon = mix(horizon, sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL, near * (0.25 + 0.45 * low) * (1.0 - G.space.w));
     // Far side of the globe seen from altitude: haze is only lit where the sun is up.
     let far = smoothstep(30000.0, 300000.0, dist);
     if (far > 0.0) { horizon *= mix(1.0, smoothstep(-0.15, 0.25, dot(local_up(rel_pos), G.sun_dir.xyz)), far); }

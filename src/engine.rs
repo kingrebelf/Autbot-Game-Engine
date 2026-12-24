@@ -1228,9 +1228,10 @@ impl Engine {
         let elev = el.sin();
         // the same air the sky is made of (skyatmo.rs)
         let trans = Vec3::ONE.lerp(crate::skyatmo::sun_transmittance(alt, elev.max(-0.012) as f64), air);
-        let day = noise::smoothstep(-0.04, 0.08, elev);
+        // (on the ground the last sun is lost behind trees and hills; the clouds keep it until it is well down)
+        let day = noise::smoothstep(-0.012, 0.09, elev);
         let night = 1.0 - noise::smoothstep(-0.12, 0.12, elev);
-        if day > 0.01 {
+        if elev > -0.034 {
             (sun, trans, 3.0 * day, 0.75, night)
         } else {
             // moonlight
@@ -2006,7 +2007,7 @@ impl Engine {
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
             // rain: that is when shafts of light show between the trees
-            light: [s.ao, s.bounce, volc_mist * s.mist * (1.0 - night) * (1.0 + 3.0 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
+            light: [s.ao, s.bounce, volc_mist * s.mist * (1.0 - night) * (1.0 + 1.2 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],

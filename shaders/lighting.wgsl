@@ -1045,7 +1045,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let group = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pb, 16u), 0.0);
     let clear = smoothstep(0.03, 0.22, g_cover);
     let solid = smoothstep(0.60, 0.95, g_cover);
-    var c = g_cover * 0.95 - g_cloud_lo * 0.6 + (group.r - 0.5) * 0.55 * (1.0 - solid);
+    var c = g_cover * mix(0.80, 0.95, solid) - g_cloud_lo * 0.6 + (group.r - 0.5) * 0.55 * (1.0 - solid);
     c = clamp(mix(c, 1.12, solid), 0.0, 1.12) * clear;
     if (c <= 0.01) { return 0.0; }
     let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pb, 13u), g_cl_blur);
@@ -1062,7 +1062,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
         fr = (fr - 0.5) * 1.9 + 0.55;
         if (near > 0.0) {
             let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 7u), log2(max(g_cl_pix / 2.0, 1.0)));
-            fr += (0.5 - e2.r) * 0.9 * near;
+            fr += (0.5 - e2.r) * 0.65 * near;
         }
         v -= max(fr, 0.0) * 0.24 * (1.0 - smoothstep(0.12, 0.50, v));
     } else {
@@ -1362,7 +1362,9 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
             continue;
         }
         t += ds;
-        g_cl_pix = ts * 0.0012;
+        // (no detail finer than the stride can follow: it would show as grain)
+        g_cl_pix = max(ts * 0.0012, fs * 0.2);
+        g_cl_blur = clamp(log2(fs / 70.0), 0.0, 2.5);
         let d = cloud_shape(p, f, true, 1.0 - smoothstep(4000.0, 10000.0, ts));
         if (d <= 0.002) { clear_n++; continue; }
         clear_n = 0;
