@@ -16,7 +16,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Missing parts are found in any mounted vehicle; missing wheels are replaced by the vehicle's own.
 - Cars at the rigid level use spring, damper, anti-roll, travel and steering lock measured from the mod. Light cars
   turn and steer their wheels.
-- Traffic slows for bends inside a lane, changes lanes along an eased path, and far cars glide instead of hopping.
+- Traffic slows for bends inside a lane, changes lanes along an eased path, and far cars glide instead of hopping. A
+  far car leaving its parking space no longer shoots off at 700 km/h (it owed all the time it had been parked), a
+  car changing lane minds the one ahead in the new lane, and slow queues let in who has waited long at the side.
 
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under

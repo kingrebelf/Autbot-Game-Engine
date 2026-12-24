@@ -254,8 +254,9 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
                 return;
             }
             // laterally clear: passing in the same lane (pulled over, overtaking)
-            let lat_me = if k == 0 { me.lat } else { 0.0 };
-            if (o.lat - lat_me).abs() > (me.width + sim.cars[o.idx].width) * 0.5 + 0.1 {
+            // (a car moving over also minds who is where it is going)
+            let (l0, l1) = if k == 0 { (me.lat.min(me.lat_target), me.lat.max(me.lat_target)) } else { (0.0, 0.0) };
+            if (o.lat - o.lat.clamp(l0, l1)).abs() > (me.width + sim.cars[o.idx].width) * 0.5 + 0.1 {
                 return;
             }
             let o_car = &sim.cars[o.idx];

@@ -519,6 +519,7 @@ fn town_ten_minutes_no_deadlock() {
     let mut speeds = vec![];
     let entries0 = sim.stats.junction_entries;
     let mut prev: Vec<Car> = vec![];
+    let mut watched = "";
     for step in 0..6000 {
         if std::env::var_os("TRAFFIC_DEBUG").is_some() {
             prev = sim.cars.clone();
@@ -549,6 +550,16 @@ fn town_ten_minutes_no_deadlock() {
                 }
             }
         }
+        // TRAFFIC_WATCH=<car>: what it waits for, every time that changes
+        if let Some(c) = std::env::var("TRAFFIC_WATCH").ok().and_then(|w| w.parse().ok()).and_then(|id: CarId| sim.car(id)) {
+            if watched != c.why {
+                watched = c.why;
+                println!("  watch {:.0} s: {}", step as f32 * 0.1, describe_stuck(&sim, &net, c));
+            }
+        }
+        if let Some(c) = sim.cars.iter().find(|c| c.v > 45.0) {
+            panic!("a car at {:.0} km/h in town: {}", c.v * 3.6, describe_stuck(&sim, &net, c));
+        }
         ms.push(sim.stats.ms_step);
         if sim.stats.us_per_fine_car > 0.0 {
             fine_us.push(sim.stats.us_per_fine_car);
@@ -561,6 +572,11 @@ fn town_ten_minutes_no_deadlock() {
         if step % 10 == 0 {
             breaches += conflict_breaches(&sim, &net).len();
             overlaps_n += overlaps(&sim).len();
+        }
+        if sim.stats.deadlocked > max_dead {
+            for c in sim.cars.iter().filter(|c| c.stuck > sim.cfg.stuck_s) {
+                println!("  deadlocked at {:.0} s: {}", step as f32 * 0.1, describe_stuck(&sim, &net, c));
+            }
         }
         max_dead = max_dead.max(sim.stats.deadlocked);
         long_waits = long_waits.max(sim.cars.iter().filter(|c| c.stuck > 120.0).count());

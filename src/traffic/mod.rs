@@ -672,8 +672,9 @@ impl TrafficSim {
         let mut due = vec![false; self.cars.len()];
         for (i, c) in self.cars.iter_mut().enumerate() {
             c.coarse = !c.external && focus.is_some_and(|f| c.pos.is_none_or(|p| p.distance(f) > coarse_r)) && !c.emergency;
-            c.acc_dt += dt;
-            due[i] = !c.coarse || c.acc_dt >= coarse_dt;
+            // (a parked car owes no time: it used to pull out after two minutes with all of it as one step, at 700 km/h)
+            c.acc_dt = if c.on_road() { (c.acc_dt + dt).min(coarse_dt + dt) } else { 0.0 };
+            due[i] = !c.coarse || !c.on_road() || c.acc_dt >= coarse_dt;
         }
         for i in 0..self.cars.len() {
             if due[i] {

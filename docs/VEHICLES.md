@@ -376,15 +376,17 @@ whole, and a traffic AI gives its cars their routes again.
   can slip through a gap in a mod's collision triangles. There is no self-collision within one car.
 - Two cars resting pressed together cost about 2 ms a frame for their contacts (test profile); the contact
   grid is rebuilt every solver step.
-- Rigid cars use a simple tyre model (slip stiffness and a friction circle, grip 1.1) and a 1.5 Hz
-  suspension made up from the car's mass, not the jbeam's springs; steering lock is a fixed 31 degrees.
-  Their wheels turn when drawn but their suspension travel is not shown. Light cars do not show wheel turn.
+- Rigid cars use a simple tyre model (slip stiffness and a friction circle, grip 1.1). Their suspension is measured
+  from the mod as spawned: a live tuning of springs or ride height reaches them only at the full level.
+- `chemEnergy` (fire), `torsionHydros`, `triggers` and `events` of a mod are not simulated; `vehicle_info` lists them
+  under `ignored_sections`. The modifier keys `$+`, `$*`, `$<+` and `$>+` are read as add, multiply, prepend and
+  append, which BeamNG does not document.
 - Every car keeps its full soft body in memory whatever its level (about 1 MB for an R34) and its own mesh on
   the GPU, so hundreds of BeamNG cars as distant traffic are heavy; use procedural cars for bulk traffic.
 - A BeamNG car spawned straight at the rigid or light level keeps its unloaded spawn shape and settles a
   few centimetres the first time it goes full.
 - Steering wheels, rev counters and speedometers move and lamps light up (see [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md));
-  pedals, gear levers, fuel and temperature gauges do not move yet.
+  boost, fuel, water and oil temperature gauges move too, pedals and gear levers do not yet.
 - Meshes only in BeamNG's compiled `.cdae` format cannot be read (BeamNG itself writes these for its stock
   vehicles; mods ship `.dae`). `vehicle_info` lists meshes that could not be found.
 - Engines are voiced by the audio engine (docs/AUDIO.md).
@@ -404,6 +406,10 @@ The engine's tests include parsers and a small built-in car. Tests against a rea
 stock and tuned, lamps, animated props and seats, `crash_two_real_cars` crashes two of them head on
 (`AUTBOT_TEST_SPEED` each, default 13.9 m/s; `AUTBOT_TEST_OFFSET` sideways) and prints the cost of one car at
 each level and the speed and height through level changes at speed.
+
+`power_real_mod` prints power, torque and boost of every configuration; `sweep_real_mod` settles, launches, brakes,
+corners and crashes each one (about 12 s of CPU per configuration) and fails if one explodes, leans or loses a wheel
+on the way (`AUTBOT_TEST_CONFIG`, `AUTBOT_TEST_RIG=1`, `AUTBOT_TEST_TRACE=1`, `AUTBOT_TEST_NOABS=1`).
 
 The level and collision tests (`cargo test vehicle::levels`) need no mod: procedural cars crash head on as
 soft bodies (momentum, both dent, one event), a 162 km/h car hits a standing one (no tunnelling), soft
