@@ -8,7 +8,7 @@ rules/architect/props.json says which props are used. Each one becomes a single 
 towards -z, foot at y = 0, one primitive per material, textures shrunk to --size pixels and stored as JPEG. The index
 (assets/props/index.json) holds sizes, solid boxes and what each model was made from; a model is only made again when
 its source or its entry changed. The library is only ever read. Needs Python 3.9+ and Pillow."""
-import argparse, hashlib, io, json, math, os, re, struct, sys
+import argparse, base64, hashlib, io, json, math, os, re, struct, sys, urllib.parse
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -84,15 +84,23 @@ def is_glass(mat):
 class Pack:
     """One prop being put together."""
 
-    def __init__(self, item, size):
-        self.item, self.size = item, size
+    def __init__(self, item, size, library):
+        self.item, self.size, self.library, self.path = item, size, os.path.realpath(library), ""
         self.groups, self.materials, self.images, self.pictures = {}, [], [], {}
 
     def picture(self, js, body, tex, kind):
         """A texture shrunk and stored again; the same picture is stored once."""
         img = js["images"][js["textures"][tex]["source"]]
-        v = js["bufferViews"][img["bufferView"]]
-        raw = body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]]
+        if "bufferView" in img:
+            v = js["bufferViews"][img["bufferView"]]
+            raw = body[v.get("byteOffset", 0):v.get("byteOffset", 0) + v["byteLength"]]
+        elif img["uri"].startswith("data:"):
+            raw = base64.b64decode(img["uri"].split(",", 1)[1])
+        else:
+            file = os.path.realpath(os.path.join(os.path.dirname(self.path), urllib.parse.unquote(img["uri"])))
+            if not file.startswith(self.library + os.sep):
+                raise ValueError("a texture lies outside the library")
+            raw = open(file, "rb").read()
         key = hashlib.sha1(raw).hexdigest() + kind
         if key not in self.pictures:
             im = Image.open(io.BytesIO(raw))
@@ -158,6 +166,7 @@ class Pack:
         return len(self.materials) - 1
 
     def add(self, path, at):
+        self.path = path
         js, body = read_glb(path)
         mats = {}
         turn = math.radians(self.item.get("turn", 0))
@@ -307,7 +316,7 @@ def main():
             if was and was.get("made_from") == made_from and os.path.exists(os.path.join(a.out, was["file"])) and not a.force:
                 out.append(was)
                 continue
-            pack = Pack(item, a.size)
+            pack = Pack(item, a.size, a.library)
             for p in parts:
                 pack.add(os.path.join(a.library, p["file"]), p.get("at", [0, 0, 0]))
             glb, size, tris = pack.finish()

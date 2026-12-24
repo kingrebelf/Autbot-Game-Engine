@@ -49,7 +49,7 @@
     {"id": "street_trash", "kind": "street_trash", "years": [1985, 2080], "file": "Prop Library/03.07 Clutter & small props (dense dressing)/Trash, Debris, Rubble Piles/modern/glb/clean/street_trash_A_clean_LOD2.glb", "solids": []},
     {"id": "cardboard_boxes", "kind": "cardboard", "years": [1955, 2080], "file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/open/CardboardBox_modern_open_medium_clean_LOD1.glb"},
     {"id": "cardboard_bundle", "kind": "cardboard", "years": [1955, 2080], "file": "Prop Library/03.01 Containers & storage/Cardboard Box/modern/flat_packed/CardboardBox_modern_bundle_medium_clean_LOD2.glb"},
-    {"id": "bottle_crates", "kind": "bottle_crate", "years": [1965, 2080], "file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/bottle_crate/BottleCrate_stacked_clean_LOD1.glb"},
+    {"id": "bottle_crates", "kind": "bottle_crate", "years": [1965, 2080], "file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/bottle_crate/BottleCrate_stacked_clean_LOD2.glb"},
     {"id": "milk_crates", "kind": "milk_crate", "years": [1965, 2080], "file": "Prop Library/03.01 Containers & storage/Milk Crate, Bottle Crate/modern/milk_crate/MilkCrate_stacked_clean_LOD2.glb"},
     {"id": "ale_cask", "kind": "cask", "years": [1750, 2080], "file": "Prop Library/03.01 Containers & storage/Wooden Keg, Cask on Stand/modern/keg_on_stand/KegOnStand_clean_LOD2.glb", "turn": 180},
     {"id": "map_totem", "kind": "map_totem", "years": [2005, 2080], "file": "Prop Library/03.06 Signage & information/Direction Signpost/modern/Signpost_totem_clean_LOD1.glb", "turn": 180},
