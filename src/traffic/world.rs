@@ -71,6 +71,8 @@ pub struct Manager {
     far_heights: HashMap<(i32, i32, i32), f32>,
     far_key: usize,
     pub far_ms: f32,
+    /// the network the bus stops were looked up for
+    stops_for: Option<(usize, usize, usize, u64)>,
 }
 
 #[derive(Default)]
@@ -139,6 +141,7 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
             far_heights: HashMap::new(),
             far_key: 0,
             far_ms: 0.0,
+            stops_for: None,
         });
     });
     Ok(st)
@@ -148,6 +151,7 @@ pub fn start(e: &mut Engine, cfg: TrafficConfig) -> Result<Stats, String> {
 pub fn stop(e: &mut Engine) -> usize {
     let b = body(e);
     let Some(m) = with(|s| s.mgrs.remove(&b)) else { return 0 };
+    super::bus::announce(None, false);
     let n = m.sim.cars.len();
     for fid in m.fleet_of.keys() {
         let _ = crate::vehicle::world::remove(e, *fid);
@@ -333,9 +337,20 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     let mut player_viol = vec![];
     let sim_t0 = now - dt as f64;
     let glue_pre = tg.elapsed().as_secs_f32() * 1000.0;
+    // the bus stops, again when the network has changed
+    let places = (m.stops_for != Some(m.sim.index.signature)).then(|| crate::architect::agent::features_of("bus_stop"));
     crate::roadnet::tools::with_network(e, |net| {
         let sim = &mut m.sim;
         sim.t = sim_t0;
+        if let Some(p) = &places {
+            let near = |p: &Vec2| sim.cfg.area.is_none_or(|(c, r)| Vec2::from(c).distance(*p) <= r);
+            sim.stops = super::bus::round(net, &p.iter().map(|p| Vec2::from(*p)).filter(near).collect::<Vec<_>>());
+            sim.cars.retain(|c| c.bus.is_none() || c.fleet.is_some());
+            for c in sim.cars.iter_mut().filter(|c| c.bus.is_some()) {
+                c.remove = true;
+            }
+            m.stops_for = Some(sim.index.signature);
+        }
         // read back the materialized cars
         for i in 0..sim.cars.len() {
             let id = sim.cars[i].id;
@@ -418,6 +433,8 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             player_viol = watch_player(&mut m.player, net, p, now, dt);
         }
     });
+    let left = crate::roadnet::tools::with_network(e, |net| net.config.left_hand).unwrap_or(false);
+    super::bus::announce(Some(&m.sim), left);
     let t_after = std::time::Instant::now();
     for v in player_viol {
         m.sim.violation(v);
@@ -710,7 +727,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
 // ------------------------------------------------------------------ far cars
 
 /// Draw the cars that have no body (abstract and parked ones) out to `far_draw_radius`: one shared simple car mesh
-/// per kind (procedural::far_mesh, under 120 triangles, no wheels), one instance per car, placed from the
+/// per kind (procedural::far_mesh, some 400 triangles; the full model within `NEAR_MODEL`), one instance per car, placed from the
 /// traffic simulation's own positions on the ground (decks included), with their paint, headlights and brake
 /// lights. No physics. The renderer draws all instances of a mesh in one instanced draw.
 pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
@@ -728,6 +745,8 @@ pub fn draw_far(e: &mut Engine, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<
 }
 
 const FAR_CELL: f32 = 2.0;
+/// Within this many metres a parked car is drawn with the whole model.
+const NEAR_MODEL: f32 = 45.0;
 
 fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec3, ents: &mut Vec<crate::renderer::EntityDraw>) {
     use crate::renderer::{EntGpu, EntityDraw};
@@ -738,15 +757,17 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
     if radius <= 0.0 {
         return;
     }
-    let mut meshes = [None; 3];
-    for (k, kind) in [BodyKind::Sedan, BodyKind::Hatch, BodyKind::Van].into_iter().enumerate() {
-        let name = format!("traffic_far:{}", kind.name());
-        if !e.renderer.ent_meshes.contains_key(&name) {
-            if let Some(mesh) = crate::vehicle::procedural::far_mesh(kind.name()) {
-                e.renderer.add_entity_mesh(&name, &mesh);
+    let mut meshes = [[None; 2]; 4];
+    for (k, kind) in [BodyKind::Sedan, BodyKind::Hatch, BodyKind::Van, BodyKind::Bus].into_iter().enumerate() {
+        for (near, model) in [("far", crate::vehicle::procedural::far_mesh as fn(&str) -> _), ("near", crate::vehicle::procedural::near_mesh)].into_iter().enumerate() {
+            let name = format!("traffic_{}:{}", model.0, kind.name());
+            if !e.renderer.ent_meshes.contains_key(&name) {
+                if let Some(mesh) = (model.1)(kind.name()) {
+                    e.renderer.add_entity_mesh(&name, &mesh);
+                }
             }
+            meshes[k][near] = e.renderer.ent_meshes.get(&name).copied();
         }
-        meshes[k] = e.renderer.ent_meshes.get(&name).copied();
     }
     let fb = e.frame_body;
     let site = e.sites[fb];
@@ -776,7 +797,8 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
             BodyKind::Sedan => 0,
             BodyKind::Hatch => 1,
             BodyKind::Van => 2,
-        }] else {
+            BodyKind::Bus => 3,
+        }][(p.distance_squared(c2) < NEAR_MODEL * NEAR_MODEL) as usize] else {
             continue;
         };
         // (cars on a bridge and under it are at the same spot, one storey of 5 m or more apart)

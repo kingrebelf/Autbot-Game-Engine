@@ -831,3 +831,39 @@ fn small_towns_survey() {
         println!("{era} {region} {kind} {seed}: {cars} cars, {junctions} junctions, dead {dead}, {:.1} km/h, {trips} trips\n    {text}", v * 3.6);
     });
 }
+
+/// Buses go round the stops: every stop is served again and again, the bus stands beside it, and says so while its
+/// door is open.
+#[test]
+fn buses_go_round_the_stops() {
+    let mut net = build(&[road(&[(0.0, 0.0), (300.0, 0.0)], "street"), road(&[(300.0, 0.0), (300.0, 300.0)], "street"), road(&[(300.0, 300.0), (0.0, 300.0)], "street"), road(&[(0.0, 300.0), (0.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.hour = 8.0;
+    let kerbs = [Vec2::new(150.0, 6.0), Vec2::new(294.0, 150.0), Vec2::new(150.0, 294.0), Vec2::new(150.0, 800.0)];
+    sim.stops = bus::round(&net, &kerbs);
+    assert_eq!(sim.stops.len(), 3, "a stop far from any road is left out");
+    let mut stood = [0; 3];
+    let mut was = [false; 3];
+    for _ in 0..9000 {
+        sim.step(&mut net, 0.1);
+        let mut now = [false; 3];
+        for c in sim.cars.iter().filter(|c| matches!(c.state, CarState::AtStop { .. })) {
+            let k = c.bus.unwrap();
+            assert!(c.pos.unwrap().distance(sim.stops[k].pos) < 14.0, "it stops at the stop: {:?}", c.pos);
+            now[k] = true;
+        }
+        for k in 0..3 {
+            stood[k] += (now[k] && !was[k]) as usize;
+        }
+        was = now;
+    }
+    println!("stood {stood:?}, {:?}", sim.cars.iter().map(|c| (c.body, c.why, c.v)).collect::<Vec<_>>());
+    assert!(stood.iter().all(|n| *n >= 3), "every stop in 15 minutes: {stood:?}");
+    assert!(sim.cars.iter().all(|c| c.body == BodyKind::Bus) && !sim.cars.is_empty() && sim.cars.len() <= 6);
+    // at night there are none
+    sim.hour = 2.0;
+    for _ in 0..30 {
+        sim.step(&mut net, 0.1);
+    }
+    assert!(sim.cars.is_empty());
+}

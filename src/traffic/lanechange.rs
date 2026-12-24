@@ -147,8 +147,10 @@ pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action>
 fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: LaneId, li: usize, gap: f32) -> Option<Action> {
     let c = &sim.cars[i];
     let ld = &sim.cars[li];
-    let stopped_obstacle = matches!(ld.state, CarState::Crashed { .. }) && ld.v < 0.5;
-    let slow = ld.v0 < 0.85 * c.v0 && ld.v < 0.85 * c.v0 && ld.hold_at.is_none() && ld.gap > 40.0;
+    let stopped_obstacle = matches!(ld.state, CarState::Crashed { .. } | CarState::AtStop { .. }) && ld.v < 0.5;
+    // (in town nobody overtakes a car that moves: side streets and queues leave no way back in)
+    let town = lane.speed_limit < 60.0 / 3.6 && lane.length < 600.0;
+    let slow = !town && ld.v0 < 0.85 * c.v0 && ld.v < 0.85 * c.v0 && ld.hold_at.is_none() && ld.gap > 40.0;
     if !(stopped_obstacle || (slow && lane.overtaking && c.p.overtakes)) || gap > 35.0 || c.emergency && !stopped_obstacle && !slow {
         return None;
     }
@@ -169,6 +171,11 @@ fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: Lan
     }
     // and there must be a place to go back to: not a queue that has closed up by then
     if !stopped_obstacle && (ld.v < 2.0 || ld.gap < d_pass + 15.0) {
+        return None;
+    }
+    // (nor round a bus into the back of the queue ahead of it)
+    let front = ld.s + ld.len * 0.5;
+    if ld.bus.is_some() && sim.occ.get(&ld.seg).is_some_and(|l| l.iter().any(|o| o.idx != li && !o.reverse && o.s > ld.s && o.s < front + c.len + 18.0)) {
         return None;
     }
     // the opposing lane must be clear for the whole manoeuvre

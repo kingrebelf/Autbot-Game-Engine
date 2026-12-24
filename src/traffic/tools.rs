@@ -62,6 +62,9 @@ fn apply_settings(cfg: &mut TrafficConfig, p: &Value) -> Result<(), String> {
     if let Some(x) = p.get("respawn").and_then(Value::as_bool) {
         cfg.respawn = x;
     }
+    if let Some(x) = p.get("buses").and_then(|v| v.as_bool()) {
+        cfg.buses = x;
+    }
     if let Some(x) = f("far_draw_radius") {
         cfg.far_draw_radius = x.clamp(0.0, 5000.0);
     }
@@ -131,6 +134,8 @@ fn state(e: &Engine, roads: usize, viol: usize) -> Value {
             "hour": r2(sim.hour),
             "counts": {"total": s.cars, "driving": s.driving, "parked": s.parked, "crashed_or_on_scene": s.crashed, "pulled_over": s.pulled_over, "target_on_road": r2(s.target)},
             "levels": {"full": lv[0], "rigid": lv[1], "light": lv[2], "abstract": lv[3], "abstract_coarse": s.coarse},
+            "bus_stops": sim.stops.iter().map(|s| [r2(s.pos.x), r2(s.pos.y)]).collect::<Vec<_>>(),
+            "buses": sim.cars.iter().filter(|c| c.bus.is_some()).map(|c| json!({"id": c.id, "stop": c.bus, "state": super::state_name(&c.state), "position": c.pos.map(|p| [r2(p.x), r2(p.y)]), "vehicle": c.fleet})).collect::<Vec<_>>(),
             "mean_speed_kmh": r2(s.mean_speed_ms * 3.6),
             "trips_done": s.trips_done, "junction_entries": s.junction_entries, "lane_changes": s.lane_changes, "overtakes": s.overtakes, "parked_ok": s.parked_ok,
             "spawned": s.spawned, "despawned": s.despawned,
@@ -225,6 +230,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(num("coarse_radius", "Abstract cars further than this from the camera update every half second (default 300 m).").range(0.0, 100000.0))
             .param(boolean("respawn", "Keep the density by spawning cars and giving finished cars new trips (default true)."))
             .param(num("far_draw_radius", "Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off).").range(0.0, 5000.0))
+            .param(boolean("buses", "Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true)."))
     };
     vec![
         settings(Tool::new("traffic_start", "traffic", "Start traffic on this body's road network: procedural cars (sedans, hatchbacks, vans in varied paint) fill the roads in an area at the density the network's profiles give for the hour, times `density`, plus parked cars. Each driver has a personality and follows the car ahead (IDM), changes lane and overtakes (MOBIL), obeys signals, stop and give-way signs and roundabouts, keeps junctions clear, stops for people, parks, pulls over for emergency vehicles. Cars near the camera are real vehicles; distant ones are abstract and cheap. Replaces running traffic. See docs/TRAFFIC.md.")
