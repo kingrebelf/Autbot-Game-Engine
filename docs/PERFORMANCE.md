@@ -31,8 +31,29 @@ How these were measured: the `high` and `ultra` rows were measured on an idle GP
 used about 16 % of the GPU; in that session `high` came out at 6.93 ms and `ultra` at 9.44 ms, so the two
 sessions agree within about 7 %. Instance counts are from the second session.
 
-Other hardware has not been measured. The cost of a frame is dominated by the GPU; the CPU side (streaming,
-physics, scripts) takes well under a millisecond in these runs.
+These numbers are from the first releases, before ray tracing, towns and the present woods and skies. The README's
+[Graphics](../README.md#graphics-ray-tracing-global-illumination-textures-lights-and-weather) section has a later one
+with ray tracing.
+
+### December 2026: 17 to 37 % less time a frame
+
+NVIDIA Tesla V100S (it has no ray tracing), 2560 x 1440, preset `high`, 600 frames, two
+runs each taken in turn with the showcase scene of that time, before (main at 6f0208d) and after the work listed in
+[How the engine stays fast](#how-the-engine-stays-fast). A benchmark frame is CPU and GPU time one after the other.
+
+| Flight | Average frame | GPU | Slowest 1 % of frames |
+| --- | --- | --- | --- |
+| `cruise`, over woods | 37.6 -> 26.4 ms | 28.4 -> 17.2 ms | 51 -> 40 ms |
+| `fastfly` | 50.1 -> 31.7 ms | 35.4 -> 21.9 ms | 70 -> 45 ms |
+| `walk`, in the woods | 30.2 -> 25.0 ms | 22.3 -> 17.7 ms | 39 -> 33 ms |
+| `cruise` over open ground, no scene | 31.3 -> 26.1 ms | 21.6 -> 19.3 ms | 42 -> 33 ms |
+
+The after column also pays for the new sky, light and woods that landed at the same time. The other presets in
+`cruise`, after: `low` 17.6 ms, `medium` 21.9 ms, `ultra` 35.6 ms.
+
+**Is wgpu the limit?** No. Of a 32 ms frame, wgpu itself took about 2 ms of CPU time (finishing the command buffers);
+22 ms were the GPU's own work, which would take as long under any API. The counters wgpu adds to shader loops were a
+further 1.3 to 1.8 ms, and they are off now. So the renderer stays on wgpu.
 
 ![The low preset from the same spot](images/preset_low.jpg)
 
