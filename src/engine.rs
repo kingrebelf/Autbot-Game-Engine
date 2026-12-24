@@ -3212,6 +3212,7 @@ impl Engine {
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
         let mut errs = vec![];
+        let seq = self.editor.last_seq();
         let t0 = std::time::Instant::now();
         let mut done = 0;
         while done < n {
@@ -3229,6 +3230,8 @@ impl Engine {
             }
             done += 1;
         }
+        // what the scene builds for itself is not a change to it
+        self.studio.saved_seq = self.studio.saved_seq.saturating_add(self.editor.last_seq() - seq);
         if done > 0 {
             log::info!("scene build: {done} call(s) in {:.1}s, {} left", t0.elapsed().as_secs_f32(), self.pending_builds.len());
         }
@@ -3497,11 +3500,12 @@ impl Engine {
 
     pub fn save_scene_file(&mut self, path: &str) -> Result<String, String> {
         let pb = crate::agent::check_path(path, Some(&["json"]))?;
-        let text = crate::world::snapshot::Snapshot::take(self, |scene| scene)?.text()?;
+        let text = crate::studio::files::as_game(self, |e| crate::world::snapshot::Snapshot::take(e, |scene| scene))?.text()?;
         if text.len() as u64 > Self::MAX_SCENE_BYTES {
             return Err(format!("not saved: the scene takes {} MB and scene files are limited to {} MB", text.len() >> 20, Self::MAX_SCENE_BYTES >> 20));
         }
         crate::robust::write_atomic(&pb, text)?;
+        crate::studio::files::mark(self, Some(path), 0);
         Ok(pb.display().to_string())
     }
 
@@ -3514,7 +3518,9 @@ impl Engine {
         }
         let text = std::fs::read_to_string(&pb).map_err(|e| format!("cannot read scene '{path}': {e}"))?;
         let v: Value = serde_json::from_str(&text).map_err(|e| format!("scene '{path}' is not valid JSON: {e}"))?;
-        self.load_scene(&v)
+        let warnings = self.load_scene(&v)?;
+        crate::studio::files::mark(self, Some(path), 1);
+        Ok(warnings)
     }
 
     // ------------------------------------------------------------------ local-frame helpers (agent tools)
