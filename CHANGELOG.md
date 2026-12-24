@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The player's body far from the start
+- In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
+  there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It
+  now stays with the player anywhere, and lost ones in a saved game are dropped when it loads.
+
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
   skins (MakeHuman's CC0 data, 27.6 MB, built into the program), in place of blended ellipsoids and painted textures.
