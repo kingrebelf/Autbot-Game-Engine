@@ -118,9 +118,9 @@ fn measure(e: &EntityDraw, s: &Select) -> (EntBound, f32) {
 pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
     let mut stats = SelectStats { submitted: ents.len() as u32, ..Default::default() };
     // measure every instance (on the frame pool when there are many: a town is 100,000 of them)
-    let measured: Vec<(EntBound, f32)> = if ents.len() > 8192 {
+    let measured: Vec<(EntBound, f32)> = if ents.len() > 4096 {
         use rayon::prelude::*;
-        crate::engine::frame_pool().install(|| ents.par_iter().with_min_len(2048).map(|e| measure(e, s)).collect())
+        crate::engine::frame_pool().install(|| ents.par_iter().with_min_len(1024).map(|e| measure(e, s)).collect())
     } else {
         ents.iter().map(|e| measure(e, s)).collect()
     };
@@ -138,7 +138,7 @@ pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
         ((measured[i as usize].1 > 0.0) as u32, m.first_index, m.base_vertex, m.index_count, i)
     };
     let mut keyed: Vec<(u32, u32, i32, u32, u32)> = keep.iter().map(|&i| key(i)).collect();
-    if keyed.len() > 32768 {
+    if keyed.len() > 4096 {
         use rayon::prelude::*;
         crate::engine::frame_pool().install(|| keyed.par_sort_unstable());
     } else {
@@ -153,9 +153,9 @@ pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
         e.gpu.model[0][3] = dissolve;
         (e, b)
     };
-    let (out, bounds): (Vec<EntityDraw>, Vec<EntBound>) = if keyed.len() > 16384 {
+    let (out, bounds): (Vec<EntityDraw>, Vec<EntBound>) = if keyed.len() > 4096 {
         use rayon::prelude::*;
-        crate::engine::frame_pool().install(|| keyed.par_iter().with_min_len(4096).map(take).unzip())
+        crate::engine::frame_pool().install(|| keyed.par_iter().with_min_len(1024).map(take).unzip())
     } else {
         keyed.iter().map(take).unzip()
     };

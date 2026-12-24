@@ -3700,7 +3700,7 @@ impl Renderer {
                     (v == 0 || b.shadow & bit != 0) && (!b.radius.is_finite() || (planes.iter().all(|p| p.truncate().dot(c) + p.w >= -b.radius) && (v == 0 || f.cull.casters.matters(v - 1, c, b.radius))))
                 }).collect();
             };
-            if n_ents > 16384 {
+            if n_ents > 4096 {
                 use rayon::prelude::*;
                 crate::engine::frame_pool().install(|| views.into_par_iter().for_each(test));
             } else {
