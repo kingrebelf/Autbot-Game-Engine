@@ -603,11 +603,12 @@ fn satisfy(id: &str, node_id: &str, i: usize, g: &super::mission::Goal, st: &mut
             let c: &Cond = g.when.as_ref().ok_or("goal without a condition")?;
             let w = view(st.time, st.pos, &[], &[]);
             if !c.eval(&st.g, &w) {
-                if c.world_dependent() && opts.assume_world {
+                if opts.assume_world && (c.world_dependent() || c.achievable()) {
                     if let Some(r) = st.g.missions.active.get_mut(id) {
                         if let Some(m) = r.met.get_mut(i) {
                             *m = true;
                         }
+                        r.force(i);
                     }
                     st.report.assumed.push(format!("{node_id}: {}", c.raw()));
                 } else {

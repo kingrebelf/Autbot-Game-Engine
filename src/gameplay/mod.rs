@@ -37,6 +37,8 @@ pub mod property;
 pub mod reputation;
 pub mod simulate;
 pub mod stealth;
+#[cfg(test)]
+mod stress;
 pub mod validate;
 
 use serde::{Deserialize, Serialize};
@@ -307,6 +309,21 @@ pub struct Gameplay {
     /// Each mission's state (and outcome) as conditions see it while the missions are out.
     #[serde(skip)]
     pub mission_view: BTreeMap<String, (String, Option<String>)>,
+    /// Events raised after the missions last looked (by a tool, a script, a reward or another
+    /// mission): they are shown to every system on the next tick, so none is lost between frames.
+    #[serde(skip)]
+    pub carried: Vec<GameEvent>,
+    /// Where in the current `Out` the events not yet in `carried` start (see `events_so_far`).
+    #[serde(skip)]
+    pub out_base: usize,
+}
+
+/// Events kept between two ticks.
+const MAX_CARRIED: usize = 4096;
+
+/// Numbers in the game state stay finite: JSON has no infinity, so one would be lost in a save.
+pub fn finite(x: f64) -> f64 {
+    if x.is_nan() { 0.0 } else { x.clamp(-1e15, 1e15) }
 }
 
 /// How many nested `if` actions or mission-start chains run before the framework stops (a mission
@@ -361,15 +378,15 @@ impl Gameplay {
                 }
             }
             Action::Add { var, amount } => {
-                let v = self.num(var) + amount;
+                let v = finite(self.num(var) + amount);
                 self.vars.insert(var.clone(), json!(v));
                 out.event("var_changed", json!({"var": var, "value": v}));
             }
             Action::GiveItem { item, count } => {
-                self.inventory.add(item, *count, out)?;
+                self.inventory.give(item, *count, out)?;
             }
             Action::TakeItem { item, count } => {
-                self.inventory.remove(item, *count, out)?;
+                self.inventory.take_back(item, *count, out)?;
             }
             Action::Money { amount, reason } => {
                 self.economy.add_money(*amount, reason, out)?;
@@ -393,7 +410,7 @@ impl Gameplay {
                 self.law.set_wanted(to.clamp(0, law::MAX_WANTED as i32) as u8, view, out);
             }
             Action::Crime { crime, witnessed } => {
-                self.law.commit(crime, view.player_pos, *witnessed, view, out)?;
+                self.commit_crime(crime, view.player_pos, *witnessed, view, out)?;
             }
             Action::Health { amount } => {
                 self.combat.heal_player(*amount, out);
@@ -435,10 +452,7 @@ impl Gameplay {
                 }
             }
             Action::StartActivity { activity } => {
-                let mut acts = std::mem::take(&mut self.activities);
-                let r = acts.start(activity, self, view, out);
-                self.activities = acts;
-                r?;
+                activities::start_from_action(self, activity, view, out)?;
             }
             Action::Toast { text, seconds } => out.effect(Effect::Toast { text: text.clone(), seconds: *seconds }),
             Action::Tool { method, params } => out.effect(Effect::Call { method: method.clone(), params: params.clone() }),
@@ -455,28 +469,90 @@ impl Gameplay {
         Ok(())
     }
 
+    /// Commit a crime with the actors that are still alive as witnesses.
+    pub fn commit_crime(&mut self, crime: &str, pos: [f64; 3], witnessed: bool, view: &WorldView, out: &mut Out) -> Result<(), String> {
+        let alive = self.living(view.actors);
+        let v = WorldView { actors: alive.as_deref().unwrap_or(view.actors), ..*view };
+        self.law.commit(crime, pos, witnessed, &v, out)
+    }
+
+    /// Commit the crime a combat event names. A game with its own catalog may call it something
+    /// else, or not have it: the nearest crime it knows is used, or none.
+    pub fn commit_combat_crime(&mut self, crime: &str, pos: [f64; 3], witnessed: bool, view: &WorldView, out: &mut Out) -> Result<(), String> {
+        let also: &[&str] = match crime {
+            "cop_killing" | "cop_killer" => &["cop_killing", "cop_killer", "murder"],
+            "shots_fired" => &["shots_fired", ""],
+            _ => &[],
+        };
+        let known = std::iter::once(crime).chain(also.iter().copied()).find(|c| self.law.crimes.contains_key(*c));
+        match known {
+            Some(c) => self.commit_crime(c, pos, witnessed, view, out),
+            None if also.contains(&"") => Ok(()),
+            None => self.commit_crime(crime, pos, witnessed, view, out),
+        }
+    }
+
+    /// The actors without the dead (a body neither witnesses a crime nor spots the player). None
+    /// when everybody is alive, so nothing is copied in the usual case.
+    fn living(&self, actors: &[ActorView]) -> Option<Vec<ActorView>> {
+        let dead = |a: &ActorView| self.combat.actors.get(&a.id).is_some_and(|f| f.dead);
+        actors.iter().any(dead).then(|| actors.iter().filter(|a| !dead(a)).cloned().collect())
+    }
+
+    /// How many events a mission node entered now must skip on the next tick: everything raised
+    /// before it was entered.
+    pub fn events_so_far(&self, out: &Out) -> usize {
+        self.carried.len() + out.events.len().saturating_sub(self.out_base)
+    }
+
+    /// Keep the events of `out` not seen by the systems yet for the next tick. The engine calls it
+    /// once it is done with an `Out` (after a tool, a script request or the end of a frame).
+    pub fn carry(&mut self, out: &Out) {
+        self.carried.extend(out.events.iter().skip(self.out_base).cloned());
+        let extra = self.carried.len().saturating_sub(MAX_CARRIED);
+        self.carried.drain(..extra);
+        self.out_base = 0;
+    }
+
     /// One frame of every system. Engine events and the game's own events are fed to missions,
-    /// so an objective can wait for "item_bought" as easily as for "entity_hit".
+    /// so an objective can wait for "item_bought" as easily as for "entity_hit". Events raised since
+    /// the last tick (see `carry`) come first.
     pub fn tick(&mut self, dt: f64, view: &WorldView, out: &mut Out) {
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         self.time += dt;
-        law::law_tick(self, dt, view, out);
-        stealth::stealth_tick(self, dt, view, out);
+        let first = out.events.len();
+        let mut seen = std::mem::take(&mut self.carried);
+        let carried = seen.len();
+        seen.extend(view.engine_events.iter().cloned());
+        let view = &WorldView { engine_events: &seen, ..*view };
+        {
+            // the dead neither witness, chase nor listen
+            let alive = self.living(view.actors);
+            let v = WorldView { actors: alive.as_deref().unwrap_or(view.actors), ..*view };
+            law::law_tick(self, dt, &v, out);
+            stealth::stealth_tick(self, dt, &v, out);
+        }
         self.combat.tick(dt, view, out);
         interact::interact_tick(self, dt, view, out);
         self.economy.tick(dt, view, out);
+        self.inventory.deliver_waiting(out);
         let mut props = std::mem::take(&mut self.property);
         props.tick(dt, view, self, out);
         self.property = props;
         phone::phone_tick(self, dt, view, out);
         activities::activities_tick(self, dt, view, out);
         // missions see this frame's engine events plus everything the systems raised so far
-        let mut seen: Vec<GameEvent> = view.engine_events.to_vec();
-        seen.extend(out.events.iter().cloned());
-        self.with_missions(|ms, g| ms.tick(dt, view, &seen, g, out));
+        let mut all = seen.clone();
+        all.extend(out.events.iter().skip(first).cloned());
+        self.out_base = out.events.len();
+        self.with_missions(|ms, g| ms.tick_from(dt, view, &all, carried, g, out));
         self.flush_mission_ops(view, out);
         // level-up rewards and perks (may start missions)
         progression::apply_rewards(self, view, out);
         self.flush_mission_ops(view, out);
+        // what missions and rewards raised is seen by everything on the next tick
+        self.carry(out);
+        self.out_base = out.events.len();
     }
 
     /// Carry out mission starts, stops and unlocks that mission actions asked for.
@@ -513,7 +589,7 @@ impl Gameplay {
             self.economy.define_shops(x)?;
         }
         if let Some(x) = obj.get("money") {
-            self.economy.money = x.as_i64().ok_or("money must be a whole number")?;
+            self.economy.set_start_money(x.as_i64().ok_or("money must be a whole number")?)?;
         }
         if let Some(x) = obj.get("properties") {
             self.property.define(x)?;

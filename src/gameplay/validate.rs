@@ -182,11 +182,12 @@ pub fn validate(m: &Mission, g: &Gameplay) -> Report {
                 if choices.is_empty() && next.is_none() {
                     r.errors.push(format!("{w}: dialogue has no choices and no 'next'"));
                 }
-                if !choices.is_empty() && next.is_some() {
+                let gated = !choices.is_empty() && choices.iter().all(|c| c.cond.is_some());
+                if !choices.is_empty() && next.is_some() && !gated {
                     r.warnings.push(format!("{w}: 'next' is not used when there are choices"));
                 }
-                if !choices.is_empty() && choices.iter().all(|c| c.cond.is_some()) {
-                    r.warnings.push(format!("{w}: every choice has a condition; if none holds the dialogue waits forever"));
+                if gated && next.is_none() {
+                    r.warnings.push(format!("{w}: every choice has a condition; if none holds the dialogue waits forever (add an unconditional choice, or a 'next' to take then)"));
                 }
                 if choice_seconds.is_some() && *default_choice >= choices.len() {
                     r.errors.push(format!("{w}: default_choice {default_choice} is out of range"));

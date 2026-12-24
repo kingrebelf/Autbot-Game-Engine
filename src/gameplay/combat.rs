@@ -398,7 +398,7 @@ impl Default for CombatConfig {
             crime_shots: "shots_fired".into(),
             crime_assault: "assault".into(),
             crime_kill: "murder".into(),
-            crime_kill_police: "cop_killer".into(),
+            crime_kill_police: "cop_killing".into(),
             police_tag: "police".into(),
         }
     }
@@ -558,14 +558,15 @@ impl Combat {
             if m <= 0.0 {
                 return Err("combat.player.max_health must be above 0".into());
             }
-            pl.health = if pl.health >= pl.max_health { m } else { pl.health.min(m) };
+            pl.health = if pl.health >= pl.max_health && !pl.dead { m } else { pl.health.min(m) };
             pl.max_health = m;
         }
         if let Some(m) = p.max_armor {
             pl.max_armor = m.max(0.0);
             pl.armor = pl.armor.min(pl.max_armor);
         }
-        if let Some(a) = p.armor {
+        // starting armour: the same definitions loaded again must not refill (or strip) it mid-game
+        if let Some(a) = p.armor.filter(|_| p.armor != self.config.player.armor) {
             pl.armor = a.clamp(0.0, pl.max_armor);
         }
         if let Some(x) = p.regen_rate {
@@ -730,11 +731,12 @@ impl Combat {
         }
         let (lost, armor) = f.apply(amount, ty, absorb);
         let mut d = json!({"id": id, "tags": f.tags, "amount": round2(lost), "armor_lost": round2(armor), "health": round2(f.health), "type": ty.name(), "weapon": weapon, "by": by, "position": f.pos});
-        if by_player {
+        let killed = f.health <= 0.0;
+        // a killing blow is the kill's crime alone, not an assault as well
+        if by_player && !killed {
             d["crime"] = json!(crime_assault);
         }
         out.event("actor_damaged", d);
-        let killed = f.health <= 0.0;
         if killed {
             f.dead = true;
             let mut k = json!({"id": id, "tags": f.tags, "weapon": weapon, "by": by, "type": ty.name(), "position": f.pos});
@@ -1190,6 +1192,7 @@ pub fn respawn(c: &mut Combat, out: &mut Out) -> Value {
     c.player.since_damage = 0.0;
     c.cooldown = 0.0;
     c.reload_left = 0.0;
+    c.player.downed_left = 0.0;
     out.event("player_respawned", json!({"position": c.config.hospital, "health": c.player.health}));
     if let Some(p) = c.config.hospital {
         out.effect(Effect::Teleport { position: p });
@@ -1379,7 +1382,15 @@ pub fn call(g: &mut Gameplay, op: &str, p: &Value, v: &WorldView, o: &mut Out) -
             let w = p.get("weapon").and_then(|x| x.as_str()).ok_or("weapon is required")?;
             npc_attack(g, id, w, v, o)
         }
-        "combat_respawn" => Ok(respawn(&mut g.combat, o)),
+        "combat_respawn" => {
+            let was_dead = g.combat.player.dead;
+            let r = respawn(&mut g.combat, o);
+            if was_dead {
+                // the police stop looking for somebody who died
+                g.law.stand_down("died", o);
+            }
+            Ok(r)
+        }
         _ => Err(format!("no combat op '{op}'")),
     }
 }
@@ -1572,7 +1583,7 @@ mod tests {
         assert!(out.events.iter().any(|e| e.kind == "explosion"));
         let r = call(&mut g, "combat_damage", &json!({"target": 2, "amount": 500, "by": "player"}), &v, &mut out).unwrap();
         assert_eq!(r["killed"], json!(true));
-        assert!(out.events.iter().any(|e| e.kind == "actor_killed" && e.data["crime"] == json!("cop_killer")));
+        assert!(out.events.iter().any(|e| e.kind == "actor_killed" && e.data["crime"] == json!("cop_killing")));
         assert!(call(&mut g, "combat_damage", &json!({"target": 99, "amount": 5}), &v, &mut out).is_err());
         assert!(call(&mut g, "combat_damage", &json!({"target": "player", "amount": 5, "type": "acid"}), &v, &mut out).unwrap_err().contains("acid"));
     }

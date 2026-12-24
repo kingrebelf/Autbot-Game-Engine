@@ -14,9 +14,10 @@
 //!    actor that sees the player (within `sight_range`, line of sight) updates the last known
 //!    position, and when none sees the player the search starts: a circle around the last known
 //!    position that grows with time. Staying outside it and unseen for `evade_seconds_per_star` x
-//!    stars clears the wanted level. Standing still next to an officer for `busted_seconds` gets the
+//!    stars clears the wanted level; hiding inside it works too, at a quarter of the speed. When
+//!    every officer is dead or gone, more are sent after three `dispatch_interval`s. Standing still next to an officer for `busted_seconds` gets the
 //!    player busted (the fine is reported; the engine glue takes the money). `wanted_bribe` drops one
-//!    star for `bribe_cost_per_star` x stars (reported; the glue pays).
+//!    star for `bribe_cost_per_star` x stars, taken from the player's money.
 //! 5. At 0 stars heat slowly decays. Reported crimes move reputation: the crime's `faction` (default
 //!    `police`) loses `anger` standing (default heat / 4) and each `reputation` axis moves.
 //!
@@ -39,7 +40,7 @@
 //!
 //! If the game defines no crimes, a default catalog is used: trespass, theft, assault,
 //! vehicle_theft, vandalism, armed_robbery, murder, cop_killing, hit_and_run, speeding,
-//! reckless_driving, carrying_illegal. The first `crimes` definition replaces that catalog.
+//! reckless_driving, shots_fired, carrying_illegal. The first `crimes` definition replaces that catalog.
 //!
 //! Zones: entering one commits its crime once, unless `requires` holds (a pass, a uniform). Zone
 //! conditions need the whole game state, so they are evaluated by [`law_tick`]; [`Law::tick`] on
@@ -57,6 +58,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_WANTED: u8 = 5;
+
+/// How fast the police lose a player who hides inside the search circle, compared with outside it.
+const HIDING_SPEED: f64 = 0.25;
 
 /// One kind of crime.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -130,6 +134,7 @@ pub fn default_crimes() -> BTreeMap<String, CrimeDef> {
         c("hit_and_run", "Hit and run", 20.0, 2, 35.0, 6.0, false, 1000, 2.0),
         c("speeding", "Speeding", 3.0, 1, 40.0, 0.0, true, 100, 0.0),
         c("reckless_driving", "Reckless driving", 8.0, 1, 40.0, 0.0, true, 300, 0.0),
+        c("shots_fired", "Shots fired", 6.0, 1, 60.0, 5.0, false, 200, 0.0),
         c("carrying_illegal", "Carrying an illegal weapon", 10.0, 2, 15.0, 0.0, true, 500, 0.0),
     ]
     .into_iter()
@@ -297,6 +302,8 @@ pub struct Law {
     pub last_dispatch: Option<f64>,
     pub dispatch_pending: bool,
     pub incidents: u64,
+    /// Seconds wanted with no officer left in the world; the station then sends more.
+    pub alone_time: f64,
     pub zones_inside: BTreeSet<String>,
     /// Zone `requires` results from the last [`law_tick`].
     #[serde(skip)]
@@ -325,6 +332,7 @@ impl Default for Law {
             last_dispatch: None,
             dispatch_pending: false,
             incidents: 0,
+            alone_time: 0.0,
             zones_inside: BTreeSet::new(),
             zone_allowed: BTreeMap::new(),
         }
@@ -489,6 +497,12 @@ impl Law {
         }
     }
 
+    /// The police give up at once and drop what was reported to them (the player died).
+    pub fn stand_down(&mut self, reason: &str, o: &mut Out) {
+        self.pending.clear();
+        self.clear(reason, o);
+    }
+
     fn base_search_radius(&self) -> f64 {
         (self.config.search_radius + self.config.search_radius_per_star * self.wanted as f64).min(self.config.search_max_radius.max(self.config.search_radius))
     }
@@ -509,10 +523,19 @@ impl Law {
             return;
         }
         let target = self.last_known.unwrap_or([0.0; 3]);
-        o.effect(Effect::Call {
-            method: "spawn_npc".into(),
-            params: json!({"count": r.units, "profile": r.profile, "goto": [target[0], target[2]], "tags": ["police", "wanted_response"]}),
+        // they come from some way off (not out of thin air beside the player), another side each time
+        let angle = self.incidents as f64 * 2.399 + self.clock;
+        let far = (self.config.sight_range * 0.9).clamp(30.0, 120.0);
+        let mut npc = json!({
+            "count": r.units, "profile": r.profile, "tags": ["police", "wanted_response"],
+            "at": [target[0] + angle.sin() * far, target[2] + angle.cos() * far], "spread": 8,
         });
+        if self.seen {
+            npc["follow"] = json!("player");
+        } else {
+            npc["goto"] = json!([target[0], target[2]]);
+        }
+        o.effect(Effect::Call { method: "spawn_npc".into(), params: npc });
         o.event(
             "police_dispatched",
             json!({"stars": self.wanted, "units": r.units, "profile": r.profile, "vehicles": r.vehicles, "helicopters": r.helicopters, "target": target}),
@@ -522,7 +545,13 @@ impl Law {
     /// The police received a report of this crime.
     fn report(&mut self, crime: &str, pos: [f64; 3], by: &str, witness: Option<u32>, o: &mut Out) {
         let Some(d) = self.crimes.get(crime).cloned() else { return };
-        self.heat += d.heat;
+        // a crime cannot push the heat past what it alone may lead to: a hundred thefts do not make
+        // the next small thing a manhunt
+        let cap = match d.max_stars {
+            m if m >= MAX_WANTED => self.threshold(MAX_WANTED) * 1.5,
+            m => self.threshold(m + 1) * 0.99,
+        };
+        self.heat = self.heat.max((self.heat + d.heat).min(cap));
         o.event("crime_reported", json!({"crime": crime, "position": pos, "by": by, "witness": witness, "heat": self.heat}));
         if !d.faction.is_empty() {
             let anger = d.anger.unwrap_or(d.heat / 4.0);
@@ -610,7 +639,7 @@ impl Law {
     }
 
     /// Drop one star for a price (`bribe_cost_per_star` x current stars). Returns the cost, which
-    /// the caller takes from the player.
+    /// the `wanted_bribe` operation takes from the player.
     pub fn bribe(&mut self, v: &WorldView, o: &mut Out) -> Result<i64, String> {
         if self.wanted == 0 {
             return Err("the player is not wanted".into());
@@ -702,16 +731,28 @@ impl Law {
         let target = up(v.player_pos, 1.0);
         let mut seen_by = None;
         let mut cop_close = false;
+        let mut officers = false;
         for a in v.actors {
             if !has_any(a, &cfg.police_tags) {
                 continue;
             }
+            officers = true;
             let d = dist(a.pos, v.player_pos);
             if d <= cfg.busted_radius {
                 cop_close = true;
             }
             if seen_by.is_none() && d <= cfg.sight_range && v.can_see(up(a.pos, cfg.eye_height), target) {
                 seen_by = Some(a.id);
+            }
+        }
+        // every officer sent is dead or gone: more come after a while
+        if officers {
+            self.alone_time = 0.0;
+        } else {
+            self.alone_time += dt;
+            if self.alone_time >= self.config.dispatch_interval.max(1.0) * 3.0 {
+                self.alone_time = 0.0;
+                self.dispatch_pending = true;
             }
         }
         // busted: an officer next to a player who has stopped
@@ -752,7 +793,8 @@ impl Law {
             if dist2d(v.player_pos, lk) > self.search_radius {
                 self.evade_time += dt;
             } else {
-                self.evade_time = 0.0;
+                // hiding inside the circle works too, but takes much longer than getting away
+                self.evade_time += dt * HIDING_SPEED;
             }
             if self.evade_time >= self.config.evade_seconds_per_star * self.wanted as f64 {
                 self.clear("evaded", o);
@@ -822,7 +864,7 @@ pub fn ops() -> Vec<OpSpec> {
         OpSpec { name: "law_define_crimes", doc: "Add or replace crimes (list or object keyed by id). The first definition replaces the default catalog.", params: params![p("crimes", "any", true, "Crime definitions")], returns: "{crimes: [id]}" },
         OpSpec { name: "law_configure", doc: "Change law settings such as thresholds, police response, search and evade times, bribe cost or restricted zones. Keys not given are kept.", params: params![p("settings", "obj", true, "Settings as in the game's law key")], returns: "{ok: true}" },
         OpSpec { name: "wanted_set", doc: "Set the wanted level directly, 0 to 5 stars (0 clears it).", params: params![p("level", "int", true, "Stars, 0..5")], returns: "{wanted}" },
-        OpSpec { name: "wanted_bribe", doc: "Pay off the police to drop one star. Returns the cost (bribe cost per star x current stars); the caller takes the money.", params: &[], returns: "{cost, wanted}" },
+        OpSpec { name: "wanted_bribe", doc: "Pay off the police to drop one star. Costs the bribe cost per star x current stars, taken from the player's money; refused when they cannot pay.", params: &[], returns: "{cost, wanted}" },
     ]
 }
 
@@ -834,7 +876,7 @@ pub fn call(g: &mut Gameplay, op: &str, params: &Value, view: &WorldView, out: &
             let crime = str_param(params, "crime")?;
             let pos = vec3_param(params, "position")?.unwrap_or(view.player_pos);
             let witnessed = params.get("witnessed").and_then(|x| x.as_bool()).unwrap_or(false);
-            g.law.commit(crime, pos, witnessed, view, out)?;
+            g.commit_crime(crime, pos, witnessed, view, out)?;
             g.law.apply_reputation(&mut g.reputation, out);
             Ok(json!({"crime": crime, "wanted": g.law.wanted, "heat": g.law.heat, "pending_reports": g.law.pending.len()}))
         }
@@ -855,7 +897,12 @@ pub fn call(g: &mut Gameplay, op: &str, params: &Value, view: &WorldView, out: &
             Ok(json!({"wanted": g.law.wanted}))
         }
         "wanted_bribe" => {
+            let cost = g.law.config.bribe_cost_per_star.saturating_mul(g.law.wanted as i64);
+            if g.law.wanted > 0 && g.economy.money.saturating_add(g.economy.config.max_debt) < cost {
+                return Err(format!("not enough money: a bribe costs ${cost}, have ${}", g.economy.money));
+            }
             let cost = g.law.bribe(view, out)?;
+            g.economy.add_money(-cost, "bribe", out)?;
             Ok(json!({"cost": cost, "wanted": g.law.wanted}))
         }
         _ => Err(format!("no law operation '{op}'")),
@@ -884,7 +931,7 @@ mod tests {
     #[test]
     fn default_catalog_and_define() {
         let mut l = Law::default();
-        assert_eq!(l.crimes.len(), 12);
+        assert_eq!(l.crimes.len(), 13);
         assert!(l.crimes.contains_key("cop_killing") && l.crimes.contains_key("carrying_illegal"));
         l.define(&json!({"smuggling": {"heat": 25, "max_stars": 3}})).unwrap();
         assert_eq!(l.crimes.len(), 1, "first definition replaces the default catalog");
@@ -1052,7 +1099,7 @@ mod tests {
         assert_eq!(back.pending.len(), 1);
         assert_eq!(back.wanted_level(), 2);
         let old: Law = serde_json::from_value(json!({"wanted": 1})).unwrap();
-        assert_eq!(old.crimes.len(), 12);
+        assert_eq!(old.crimes.len(), 13);
     }
 
     #[test]
@@ -1065,11 +1112,15 @@ mod tests {
         let r = call(&mut g, "law_commit", &json!({"crime": "murder"}), &v, &mut out).unwrap();
         assert_eq!(r["wanted"], 2);
         assert!(g.reputation.faction_standing("police") < 0.0, "police standing dropped");
+        assert!(call(&mut g, "wanted_bribe", &json!({}), &v, &mut out).unwrap_err().contains("not enough money"));
+        assert_eq!(g.law.wanted, 2, "no money, no favour");
+        g.economy.money = 2500;
         assert_eq!(call(&mut g, "wanted_bribe", &json!({}), &v, &mut out).unwrap()["cost"], 2000);
+        assert_eq!(g.economy.money, 500);
         assert!(call(&mut g, "wanted_set", &json!({"level": 9}), &v, &mut out).is_err());
         assert_eq!(call(&mut g, "wanted_set", &json!({"level": 4}), &v, &mut out).unwrap()["wanted"], 4);
         assert_eq!(call(&mut g, "law_state", &json!({}), &v, &mut out).unwrap()["wanted"], 4);
-        assert_eq!(call(&mut g, "law_crimes", &json!({}), &v, &mut out).unwrap()["crimes"].as_object().map(|m| m.len()), Some(12));
+        assert_eq!(call(&mut g, "law_crimes", &json!({}), &v, &mut out).unwrap()["crimes"].as_object().map(|m| m.len()), Some(13));
         assert!(call(&mut g, "law_nope", &json!({}), &v, &mut out).is_err());
     }
 }

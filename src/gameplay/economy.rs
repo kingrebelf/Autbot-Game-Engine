@@ -225,6 +225,9 @@ pub struct Economy {
     pub last_clock: Option<f64>,
     /// When each wage or bill is next due ("wage.id" / "bill.id" -> game hour).
     pub next_due: BTreeMap<String, f64>,
+    /// The `money` the game's definitions gave the player to start with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_money: Option<i64>,
     #[serde(skip)]
     last_quarter: Option<i64>,
 }
@@ -352,6 +355,19 @@ impl Economy {
         w
     }
 
+    /// The starting money of the game's definitions. Loading the same definitions again (a hot
+    /// reload while playing) leaves the player's money alone; a changed amount is applied.
+    pub fn set_start_money(&mut self, a: i64) -> Result<(), String> {
+        if a < -self.config.max_debt {
+            return Err(format!("money must be {} or more", -self.config.max_debt));
+        }
+        if self.start_money != Some(a) {
+            self.start_money = Some(a);
+            self.money = a;
+        }
+        Ok(())
+    }
+
     /// Give (positive) or take (negative) money. Fails, changing nothing, if money would go below
     /// the allowed debt.
     pub fn add_money(&mut self, a: i64, r: &str, o: &mut Out) -> Result<(), String> {
@@ -361,9 +377,9 @@ impl Economy {
         let new = self.money.saturating_add(a);
         if a < 0 && new < -self.config.max_debt {
             return Err(if self.config.max_debt > 0 {
-                format!("not enough money: have ${}, need ${} (debt limit ${})", self.money, -a, self.config.max_debt)
+                format!("not enough money: have ${}, need ${} (debt limit ${})", self.money, a.unsigned_abs(), self.config.max_debt)
             } else {
-                format!("not enough money: have ${}, need ${}", self.money, -a)
+                format!("not enough money: have ${}, need ${}", self.money, a.unsigned_abs())
             });
         }
         self.money = new;

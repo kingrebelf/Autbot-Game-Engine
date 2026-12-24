@@ -20,6 +20,12 @@ const MAX_ACTORS: usize = 512;
 const RELOAD_SECONDS: f64 = 1.0;
 /// Seconds after death before the player is sent back.
 const RESPAWN_SECONDS: f64 = 6.0;
+/// Seconds after a failure in which `mission_retry` tries the mission again.
+const RETRY_SECONDS: f64 = 60.0;
+/// Seconds after losing the police before the officers sent after the player leave the world.
+const RECALL_SECONDS: f64 = 25.0;
+/// The tag of officers the law sends (see `gameplay/law.rs`).
+const RESPONSE_TAG: &str = "wanted_response";
 /// Game input actions the HUD uses (defined when the framework first runs, unless the game did).
 const DIALOGUE_ACTIONS: &[(&str, &[&str], &str)] = &[
     ("dialogue_1", &["key:1", "pad:left"], "pick the first dialogue choice"),
@@ -27,6 +33,7 @@ const DIALOGUE_ACTIONS: &[(&str, &[&str], &str)] = &[
     ("dialogue_3", &["key:3", "pad:down"], "pick the third dialogue choice"),
     ("dialogue_4", &["key:4"], "pick the fourth dialogue choice"),
     ("dialogue_skip", &["key:enter", "pad:rb"], "skip a dialogue line or cinematic"),
+    ("mission_retry", &["key:backspace", "pad:up"], "try a mission that just failed again from its checkpoint"),
 ];
 
 pub struct GameplayHost {
@@ -37,8 +44,13 @@ pub struct GameplayHost {
     /// Modified time of every file loaded, to reload only what changed.
     loaded: BTreeMap<PathBuf, SystemTime>,
     reload_in: f64,
-    /// Agent event sequence already read as engine input.
+    /// Which mission each file holds, to drop it when the file is deleted or its id changes.
+    mission_files: BTreeMap<PathBuf, String>,
+    /// Agent event sequence already read as engine input, and what was read but not played yet.
     seen_seq: u64,
+    inbox: Vec<GameEvent>,
+    /// Seconds until officers sent after the player go home.
+    recall: Option<f64>,
     prev_actions: Vec<String>,
     actions_defined: bool,
     dead_for: Option<f64>,
@@ -57,7 +69,10 @@ impl Default for GameplayHost {
             defs_dir: PathBuf::from("gameplay"),
             loaded: BTreeMap::new(),
             reload_in: 0.0,
+            mission_files: BTreeMap::new(),
             seen_seq: 0,
+            inbox: vec![],
+            recall: None,
             prev_actions: vec![],
             actions_defined: false,
             dead_for: None,
@@ -107,6 +122,7 @@ pub fn reload(e: &mut Engine, force: bool) -> Value {
     let mut warnings = vec![];
     let defs_dir = e.gameplay.defs_dir.clone();
     let missions_dir = e.gameplay.missions_dir.clone();
+    let mut read = vec![]; // every file looked at, so its old errors go
     for path in json_files(&defs_dir) {
         let m = file_mtime(&path);
         if !force && m.is_some() && e.gameplay.loaded.get(&path) == m.as_ref() {
@@ -115,6 +131,7 @@ pub fn reload(e: &mut Engine, force: bool) -> Value {
         if let Some(m) = m {
             e.gameplay.loaded.insert(path.clone(), m);
         }
+        read.push(format!("{}: ", path.display()));
         let r = std::fs::read_to_string(&path).map_err(|x| x.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|x| x.to_string())).and_then(|v| e.gameplay.state.define(&v));
         match r {
             Ok(w) => {
@@ -126,7 +143,18 @@ pub fn reload(e: &mut Engine, force: bool) -> Value {
     }
     let mut missions = vec![];
     let mut mission_paths = vec![];
-    for path in json_files(&missions_dir) {
+    let files = json_files(&missions_dir);
+    let gone: Vec<PathBuf> = e.gameplay.mission_files.keys().filter(|p| p.parent() == Some(missions_dir.as_path()) && !files.contains(p)).cloned().collect();
+    for path in gone {
+        e.gameplay.loaded.remove(&path);
+        read.push(format!("{}: ", path.display()));
+        if let Some(id) = e.gameplay.mission_files.remove(&path) {
+            if !e.gameplay.mission_files.values().any(|x| *x == id) && e.gameplay.state.missions.remove(&id) {
+                e.console.print(format!("gameplay: {} is gone, mission '{id}' unloaded", path.display()));
+            }
+        }
+    }
+    for path in files {
         let m = file_mtime(&path);
         if !force && m.is_some() && e.gameplay.loaded.get(&path) == m.as_ref() {
             continue;
@@ -134,9 +162,16 @@ pub fn reload(e: &mut Engine, force: bool) -> Value {
         if let Some(m) = m {
             e.gameplay.loaded.insert(path.clone(), m);
         }
+        read.push(format!("{}: ", path.display()));
         let r = std::fs::read_to_string(&path).map_err(|x| x.to_string()).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|x| x.to_string())).and_then(|v| gameplay::mission::Mission::parse(&v));
         match r {
             Ok(mi) => {
+                // a file whose mission got another id no longer holds the old one
+                if let Some(old) = e.gameplay.mission_files.insert(path.clone(), mi.id.clone()).filter(|old| *old != mi.id) {
+                    if !e.gameplay.mission_files.values().any(|x| *x == old) {
+                        e.gameplay.state.missions.remove(&old);
+                    }
+                }
                 missions.push(mi);
                 mission_paths.push(path.display().to_string());
             }
@@ -171,16 +206,17 @@ pub fn reload(e: &mut Engine, force: bool) -> Value {
         let t = e.time;
         e.agent.emit(t, "gameplay_reloaded", json!({"files": loaded, "errors": errors, "warnings": warnings}));
     }
-    if !errors.is_empty() || force {
-        e.gameplay.load_errors = errors.clone();
+    if force {
+        e.gameplay.load_errors.clear();
     }
+    e.gameplay.load_errors.retain(|x| !read.iter().any(|p| x.starts_with(p.as_str())));
+    e.gameplay.load_errors.extend(errors.iter().cloned());
     json!({"loaded": loaded, "errors": errors, "warnings": warnings})
 }
 
 /// The world as the gameplay systems see it this frame.
 struct Frame {
     actors: Vec<ActorView>,
-    events: Vec<GameEvent>,
     actions: Vec<String>,
     player: [f64; 3],
     yaw: f64,
@@ -191,6 +227,34 @@ struct Frame {
     light: f64,
     time_of_day: f64,
     day: f64,
+}
+
+/// Take in the engine events since the last look. The gameplay's own events are skipped: it knows
+/// them already (`Gameplay::carry` keeps the ones its missions have not seen).
+fn pull(e: &mut Engine) {
+    let mut events = vec![];
+    for (kind, data) in e.agent.events_from(e.gameplay.seen_seq) {
+        match kind.as_str() {
+            // a script's emit("job_taken", ...) is the game event "job_taken"
+            "script_event" => {
+                if let Some(n) = data.get("name").and_then(|n| n.as_str()) {
+                    events.push(GameEvent::new(n, data.get("data").cloned().unwrap_or(Value::Null)));
+                }
+            }
+            // a cutscene that ends finishes the mission's cinematic node of the same name
+            "cutscene_finished" => {
+                events.push(GameEvent::new("cinematic_finished", json!({"name": data.get("name").cloned().unwrap_or(Value::Null)})));
+                events.push(GameEvent::new(&kind, data));
+            }
+            "console" | "settings_changed" | "screenshot" => {}
+            _ => events.push(GameEvent::new(&kind, data)),
+        }
+    }
+    e.gameplay.seen_seq = e.agent.next_seq();
+    let host = &mut e.gameplay;
+    host.inbox.extend(events);
+    let extra = host.inbox.len().saturating_sub(4096);
+    host.inbox.drain(..extra);
 }
 
 fn frame(e: &mut Engine) -> Frame {
@@ -212,32 +276,12 @@ fn frame(e: &mut Engine) -> Frame {
         actors.sort_by(|a, b| gameplay::dist2d(a.pos, player).total_cmp(&gameplay::dist2d(b.pos, player)));
         actors.truncate(MAX_ACTORS);
     }
-    // engine events since the last frame (the gameplay's own events are not read back)
-    let mut events = vec![];
-    for (kind, data) in e.agent.events_from(e.gameplay.seen_seq) {
-        match kind.as_str() {
-            // a script's emit("job_taken", ...) is the game event "job_taken"
-            "script_event" => {
-                if let Some(n) = data.get("name").and_then(|n| n.as_str()) {
-                    events.push(GameEvent::new(n, data.get("data").cloned().unwrap_or(Value::Null)));
-                }
-            }
-            // a cutscene that ends finishes the mission's cinematic node of the same name
-            "cutscene_finished" => {
-                events.push(GameEvent::new("cinematic_finished", json!({"name": data.get("name").cloned().unwrap_or(Value::Null)})));
-                events.push(GameEvent::new(&kind, data));
-            }
-            "console" | "settings_changed" | "screenshot" => {}
-            _ => events.push(GameEvent::new(&kind, data)),
-        }
-    }
     let actions: Vec<String> = e.scripts.ctx.borrow().actions.iter().filter(|(_, v)| **v > 0.5).map(|(k, _)| k.clone()).collect();
     let speed = e.player.vel.length();
     let sun = e.scripts.ctx.borrow().phys.sun_elevation;
     let light = ((sun + 6.0) / 30.0).clamp(0.05, 1.0);
     Frame {
         actors,
-        events,
         actions,
         player,
         yaw: e.yaw_deg() as f64,
@@ -273,6 +317,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     if !e.gameplay.in_use() {
         e.gameplay.seen_seq = e.agent.next_seq();
+        e.gameplay.inbox.clear();
         return;
     }
     if !e.gameplay.actions_defined {
@@ -286,6 +331,8 @@ pub fn tick(e: &mut Engine, dt: f32) {
             }
         }
     }
+    pull(e);
+    let events = std::mem::take(&mut e.gameplay.inbox);
     let f = frame(e);
     let pressed: Vec<String> = f.actions.iter().filter(|a| !e.gameplay.prev_actions.contains(a)).cloned().collect();
     let mut out = Out::default();
@@ -307,7 +354,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
             player_speed: f.speed,
             light: f.light,
             actors: &f.actors,
-            engine_events: &f.events,
+            engine_events: &events,
             actions: &f.actions,
             line_of_sight: Some(&los),
             eval_script: Some(&eval),
@@ -321,16 +368,20 @@ pub fn tick(e: &mut Engine, dt: f32) {
                     host.state.with_missions(|ms, g| ms.choose(None, i, g, &view, &mut out)).map(|_| ())
                 }
                 "dialogue_skip" => host.state.with_missions(|ms, g| ms.skip(None, g, &view, &mut out)),
+                "mission_retry" => match host.state.missions.retry_offer(host.state.time, RETRY_SECONDS).map(String::from) {
+                    Some(id) => host.state.with_missions(|ms, g| ms.retry(&id, g, &view, &mut out)).map(|_| ()),
+                    None => Ok(()),
+                },
                 _ => Ok(()),
             };
         }
         host.state.flush_mission_ops(&view, &mut out);
         follow_up(&mut host, &view, &mut out, dt as f64);
+        host.state.carry(&out);
         host.prev_actions = f.actions.clone();
     }
     e.gameplay = host;
     apply(e, out);
-    e.gameplay.seen_seq = e.agent.next_seq();
     e.gameplay.hud_in -= dt as f64;
     if e.gameplay.hud_in <= 0.0 {
         e.gameplay.hud_in = 0.1;
@@ -346,30 +397,44 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
     while i < out.events.len() {
         let ev = out.events[i].clone();
         i += 1;
-        match ev.kind.as_str() {
-            "weapon_fired" | "actor_damaged" | "actor_killed" if ev.data.get("by").and_then(|b| b.as_str()) == Some("player") => {
-                if let Some(c) = ev.data.get("crime").and_then(|c| c.as_str()) {
-                    if g.law.crimes.contains_key(c) {
-                        let pos = ev.data.get("position").and_then(|p| serde_json::from_value::<[f64; 3]>(p.clone()).ok()).unwrap_or(view.player_pos);
-                        let _ = g.law.commit(c, pos, false, view, out);
-                    }
-                }
+        // what the combat system saw the player do may be a crime
+        if matches!(ev.kind.as_str(), "weapon_fired" | "actor_damaged" | "actor_killed") && ev.data.get("by").and_then(|b| b.as_str()) == Some("player") {
+            if let Some(c) = ev.data.get("crime").and_then(|c| c.as_str()) {
+                let pos = ev.data.get("position").and_then(|p| serde_json::from_value::<[f64; 3]>(p.clone()).ok()).unwrap_or(view.player_pos);
+                let _ = g.commit_combat_crime(c, pos, false, view, out);
             }
+        }
+        match ev.kind.as_str() {
             "busted" => {
                 let fine = ev.data.get("fine").and_then(|f| f.as_i64()).unwrap_or(0).min(g.economy.money).max(0);
                 if fine > 0 {
                     let _ = g.economy.add_money(-fine, "fine", out);
                 }
-                out.effect(Effect::Toast { text: format!("Busted. Fine ${fine}"), seconds: 4.0 });
+                let taken: Vec<String> = g.inventory.confiscate_illegal(out).into_iter().map(|(k, n)| if n > 1 { format!("{k} x{n}") } else { k }).collect();
+                let taken = if taken.is_empty() { String::new() } else { format!(". They took {}", taken.join(", ").replace('_', " ")) };
+                out.effect(Effect::Toast { text: format!("Busted. Fine ${fine}{taken}"), seconds: 5.0 });
             }
-            "player_died" => host.dead_for = Some(0.0),
+            // officers chase whom they see, search where they lost them, and go home in the end
+            "player_spotted" => police(out, json!({"follow": "player", "distance": 1.5})),
+            "search_started" => {
+                if let Some(p) = ev.data.get("position").and_then(|p| serde_json::from_value::<[f64; 3]>(p.clone()).ok()) {
+                    let r = ev.data.get("radius").and_then(|r| r.as_f64()).unwrap_or(40.0);
+                    police(out, json!({"wander": r.clamp(10.0, 200.0), "center": [p[0], p[2]]}));
+                }
+            }
+            "police_dispatched" => host.recall = None,
+            "wanted_cleared" => {
+                host.recall = Some(RECALL_SECONDS);
+                police(out, json!({"wander": 80.0}));
+            }
             "mission_failed" => {
                 let reason = ev.data.get("reason").and_then(|r| r.as_str()).unwrap_or("Mission failed");
-                out.effect(Effect::Toast { text: format!("Mission failed: {reason}"), seconds: 5.0 });
+                let hint = if ev.data.get("can_retry").and_then(|r| r.as_bool()) == Some(true) { "  {mission_retry} Try again" } else { "" };
+                out.effect(Effect::Toast { text: format!("Mission failed: {reason}{hint}"), seconds: 8.0 });
             }
             "mission_completed" => {
                 let t = ev.data.get("title").and_then(|r| r.as_str()).unwrap_or("Mission");
-                out.effect(Effect::Toast { text: format!("{t} complete"), seconds: 5.0 });
+                out.effect(Effect::Toast { text: format!("{t} complete{}", reward_text(&ev.data["rewards"], g)), seconds: 6.0 });
             }
             "mission_started" => {
                 let t = ev.data.get("title").and_then(|r| r.as_str()).unwrap_or("Mission");
@@ -382,6 +447,17 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
             "text_received" => {
                 let from = ev.data.get("from").and_then(|r| r.as_str()).unwrap_or("");
                 out.effect(Effect::Toast { text: format!("New message from {from}"), seconds: 3.0 });
+            }
+            "call_incoming" => {
+                let from = ev.data.get("name").and_then(|r| r.as_str()).unwrap_or("Somebody");
+                out.effect(Effect::Toast { text: format!("{from} is calling"), seconds: 4.0 });
+            }
+            "purchase_failed" | "property_purchase_failed" => {
+                if let Some(why) = ev.data.get("reason").or(ev.data.get("error")).and_then(|r| r.as_str()) {
+                    let mut c = why.chars();
+                    let why: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                    out.effect(Effect::Toast { text: why, seconds: 3.0 });
+                }
             }
             // a mission cinematic node plays the cutscene of the same name, when there is one
             "cinematic_started" => {
@@ -402,7 +478,21 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
             break;
         }
     }
-    if let Some(t) = host.dead_for.as_mut() {
+    // the officers go home once the player has been left alone for a while
+    if host.state.law.wanted_level() > 0 {
+        host.recall = None;
+    } else if let Some(t) = host.recall.as_mut() {
+        *t -= dt;
+        if *t <= 0.0 {
+            host.recall = None;
+            out.effect(Effect::Call { method: "delete_entities".into(), params: json!({"filter": {"tag": RESPONSE_TAG}}) });
+        }
+    }
+    // death is read from the state, not from its event, so a game saved while dead goes on too
+    if !host.state.combat.player.dead {
+        host.dead_for = None;
+    } else {
+        let t = host.dead_for.get_or_insert(0.0);
         *t += dt;
         if *t >= RESPAWN_SECONDS {
             host.dead_for = None;
@@ -411,12 +501,47 @@ fn follow_up(host: &mut GameplayHost, view: &WorldView, out: &mut Out, dt: f64) 
     }
 }
 
+/// Tell the officers sent after the player what to do. None may be around: that is no error.
+fn police(out: &mut Out, mut order: Value) {
+    order["tag"] = json!(RESPONSE_TAG);
+    out.effect(Effect::Call { method: "npc_behave".into(), params: order });
+}
+
+/// "  +$800  +120 XP  Lockpick x2" for the message at the end of a mission.
+fn reward_text(r: &Value, g: &Gameplay) -> String {
+    let mut t = String::new();
+    match r["money"].as_i64() {
+        Some(m) if m > 0 => t += &format!("  +${m}"),
+        Some(m) if m < 0 => t += &format!("  -${}", m.unsigned_abs()),
+        _ => {}
+    }
+    if let Some(x) = r["xp"].as_u64().filter(|x| *x > 0) {
+        t += &format!("  +{x} XP");
+    }
+    for group in ["items", "weapons", "properties"] {
+        for (id, n) in r[group].as_object().into_iter().flatten() {
+            let name = match group {
+                "items" => g.inventory.defs.get(id).map(|d| d.name.clone()),
+                "weapons" => g.combat.weapons.get(id).map(|d| d.name.clone()),
+                _ => g.property.defs.get(id).map(|d| d.name.clone()),
+            };
+            let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| id.replace('_', " "));
+            let n = n.as_u64().unwrap_or(1);
+            t += &if n > 1 { format!("  {name} x{n}") } else { format!("  {name}") };
+        }
+    }
+    t
+}
+
 /// Carry out effects and report events.
 fn apply(e: &mut Engine, out: Out) {
+    // engine events up to here are read before the gameplay's own are added and skipped
+    pull(e);
     let now = e.time;
     for ev in out.events {
         e.agent.emit(now, &ev.kind, ev.data);
     }
+    e.gameplay.seen_seq = e.agent.next_seq();
     for fx in out.effects {
         let r: Result<(), String> = match fx {
             Effect::Toast { text, seconds } => e.game_ui.toast(&text, seconds).map(|_| ()),
@@ -433,6 +558,8 @@ fn apply(e: &mut Engine, out: Out) {
                     } else {
                         Ok(())
                     }
+                } else if params.get("tag").and_then(|t| t.as_str()) == Some(RESPONSE_TAG) && !e.scripts.ctx.borrow().entities.iter().any(|x| x.tags.iter().any(|t| t == RESPONSE_TAG)) {
+                    Ok(()) // no officer is around to be told
                 } else if method.starts_with("mission") || method == "batch" {
                     Err(format!("'{method}' cannot be called from a gameplay action"))
                 } else {
@@ -565,8 +692,20 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     if v.is_null() {
         return Ok(());
     }
-    let g: Gameplay = serde_json::from_value(v.clone()).map_err(|x| format!("gameplay: {x}"))?;
-    e.gameplay.state = g;
+    let mut g: Gameplay = serde_json::from_value(v.clone()).map_err(|x| format!("gameplay: {x}"))?;
+    if g.economy.start_money.is_none() {
+        // a save from before it was recorded: the definitions must not reset the money
+        g.economy.start_money = e.gameplay.state.economy.start_money;
+    }
+    let host = &mut e.gameplay;
+    host.state = g;
+    host.dead_for = None;
+    host.recall = None;
+    host.inbox.clear();
+    // the game's files are applied again on the next update, so a save made before they were edited
+    // plays with the current missions and definitions
+    host.loaded.clear();
+    host.reload_in = 0.0;
     Ok(())
 }
 
@@ -604,10 +743,42 @@ pub fn script_requests(e: &mut Engine) {
 
 /// Run a gameplay operation, mission call or variable change from a tool or a script.
 fn run_op(e: &mut Engine, op: &str, p: &Value) -> Result<Value, String> {
+    on_host(e, |host, view, out| {
+        let r = match op {
+            "set_var" => {
+                let var = p["var"].as_str().ok_or("set_var needs var")?;
+                let a = gameplay::Action::Set { var: var.into(), value: p.get("value").cloned().unwrap_or(Value::Bool(true)) };
+                host.state.run_actions(&[a], view, out);
+                Ok(json!({"var": var, "value": host.state.vars.get(var)}))
+            }
+            "actions" => {
+                let acts: Vec<gameplay::Action> = serde_json::from_value(p["actions"].clone()).map_err(|x| format!("actions: {x}"))?;
+                host.state.run_actions(&acts, view, out);
+                Ok(json!({"ran": acts.len()}))
+            }
+            "mission_start" => host.state.with_missions(|ms, g| ms.start(p["id"].as_str().unwrap_or(""), g, view, out, 0)).map(|_| json!({})),
+            "mission_choose" => host.state.with_missions(|ms, g| ms.choose(p["id"].as_str(), p["index"].as_u64().unwrap_or(0) as usize, g, view, out)),
+            "mission_stop" => {
+                host.state.missions.stop(p["id"].as_str().unwrap_or(""), out);
+                Ok(json!({}))
+            }
+            _ => host.state.call_op(op, p, view, out),
+        };
+        host.state.flush_mission_ops(view, out);
+        r
+    })
+}
+
+/// Run something on the game state with the world as it is now, then report and carry out what it
+/// did. Events it raises also reach the missions, on the next update.
+fn on_host<R>(e: &mut Engine, run: impl FnOnce(&mut GameplayHost, &WorldView, &mut Out) -> R) -> R {
     let f = frame(e);
     let mut out = Out::default();
+    let mut host = std::mem::take(&mut e.gameplay);
     let r = {
-        let host = &mut e.gameplay;
+        let eng: &Engine = e;
+        let eval = |src: &str| eng.scripts.eval_bool(src);
+        let los = |a: [f64; 3], b: [f64; 3]| terrain_los(eng, a, b);
         let view = WorldView {
             time: host.state.time,
             time_of_day: f.time_of_day,
@@ -622,43 +793,16 @@ fn run_op(e: &mut Engine, op: &str, p: &Value) -> Result<Value, String> {
             actors: &f.actors,
             engine_events: &[],
             actions: &f.actions,
-            line_of_sight: None,
-            eval_script: None,
+            line_of_sight: Some(&los),
+            eval_script: Some(&eval),
         };
-        let r = match op {
-            "set_var" => {
-                let var = p["var"].as_str().ok_or("set_var needs var")?;
-                let a = gameplay::Action::Set { var: var.into(), value: p.get("value").cloned().unwrap_or(Value::Bool(true)) };
-                host.state.run_actions(&[a], &view, &mut out);
-                Ok(json!({"var": var, "value": host.state.vars.get(var)}))
-            }
-            "actions" => {
-                let acts: Vec<gameplay::Action> = serde_json::from_value(p["actions"].clone()).map_err(|x| format!("actions: {x}"))?;
-                host.state.run_actions(&acts, &view, &mut out);
-                Ok(json!({"ran": acts.len()}))
-            }
-            "mission_start" => host.state.with_missions(|ms, g| ms.start(p["id"].as_str().unwrap_or(""), g, &view, &mut out, 0)).map(|_| json!({})),
-            "mission_choose" => host.state.with_missions(|ms, g| ms.choose(p["id"].as_str(), p["index"].as_u64().unwrap_or(0) as usize, g, &view, &mut out)),
-            "mission_stop" => {
-                host.state.missions.stop(p["id"].as_str().unwrap_or(""), &mut out);
-                Ok(json!({}))
-            }
-            _ => host.state.call_op(op, p, &view, &mut out),
-        };
-        host.state.flush_mission_ops(&view, &mut out);
-        follow_up(host, &view, &mut out, 0.0);
+        let r = run(&mut host, &view, &mut out);
+        follow_up(&mut host, &view, &mut out, 0.0);
+        host.state.carry(&out);
         r
     };
-    // money the law asks for (bribes) is paid here
-    if op == "wanted_bribe" {
-        if let Ok(v) = &r {
-            if let Some(cost) = v.get("cost").and_then(|c| c.as_i64()) {
-                let _ = e.gameplay.state.economy.add_money(-cost, "bribe", &mut out);
-            }
-        }
-    }
+    e.gameplay = host;
     apply(e, out);
-    e.gameplay.seen_seq = e.agent.next_seq();
     r
 }
 
@@ -685,17 +829,11 @@ fn save_mission_file(e: &Engine, m: &gameplay::mission::Mission) -> Result<Strin
 }
 
 fn with_view<R>(e: &mut Engine, f: impl FnOnce(&mut Gameplay, &WorldView, &mut Out) -> R) -> R {
-    let fr = frame(e);
-    let mut out = Out::default();
-    let r = {
-        let view = WorldView { player_pos: fr.player, player_yaw: fr.yaw, time_of_day: fr.time_of_day, day: fr.day, actors: &fr.actors, actions: &fr.actions, time: e.gameplay.state.time, ..WorldView::empty() };
-        let r = f(&mut e.gameplay.state, &view, &mut out);
-        e.gameplay.state.flush_mission_ops(&view, &mut out);
+    on_host(e, |host, view, out| {
+        let r = f(&mut host.state, view, out);
+        host.state.flush_mission_ops(view, out);
         r
-    };
-    apply(e, out);
-    e.gameplay.seen_seq = e.agent.next_seq();
-    r
+    })
 }
 
 pub fn tools() -> Vec<crate::tools::Tool> {
@@ -796,12 +934,12 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                 Ok(serde_json::to_value(gameplay::simulate::simulate(&m, &e.gameplay.state, &opts)).unwrap_or_default())
             }),
         Tool::new("list_missions", "missions", "Every loaded mission with its state (available, locked, active, done, failed), title, category and size, plus the journal.")
-            .returns("{missions: [{id, title, category, state, outcome, nodes}], active, journal}")
+            .returns("{missions: [{id, title, description, category, giver, state, outcome, nodes, start_at (where its marker is, or null), can_retry}], active, focus, journal, load_errors}")
             .run(|e, _| {
                 let g = &e.gameplay.state;
                 let w = WorldView::empty();
                 Ok(json!({
-                    "missions": g.missions.defs.values().map(|d| json!({"id": d.id, "title": d.display_title(), "category": d.category, "giver": d.giver, "state": g.missions.state_of(&d.id, g, &w), "outcome": g.missions.outcome(&d.id), "nodes": d.nodes.len()})).collect::<Vec<_>>(),
+                    "missions": g.missions.defs.values().map(|d| json!({"id": d.id, "title": d.display_title(), "category": d.category, "giver": d.giver, "state": g.missions.state_of(&d.id, g, &w), "outcome": g.missions.outcome(&d.id), "nodes": d.nodes.len(), "description": d.description, "start_at": d.start_when.as_ref().and_then(|c| c.place()).and_then(|p| p.0), "can_retry": g.missions.failed.get(&d.id).is_some_and(|f| f.retry.is_some())})).collect::<Vec<_>>(),
                     "active": g.missions.active.keys().collect::<Vec<_>>(),
                     "focus": g.missions.focus,
                     "journal": g.missions.journal.iter().rev().take(30).collect::<Vec<_>>(),
@@ -825,6 +963,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                     let path = e.gameplay.missions_dir.join(format!("{id}.json"));
                     file_removed = std::fs::remove_file(&path).is_ok();
                     e.gameplay.loaded.remove(&path);
+                    e.gameplay.mission_files.remove(&path);
                 }
                 Ok(json!({"removed": removed, "file_removed": file_removed}))
             }),
@@ -872,21 +1011,18 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                 with_view(e, |g, view, out| g.with_missions(|ms, g| ms.skip(id.as_deref(), g, view, out)))?;
                 Ok(json!({}))
             }),
-        Tool::new("mission_state", "missions", "What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far.")
+        Tool::new("mission_state", "missions", "What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far, or why it failed. Every goal has kind, met, progress (0..1), and position and distance when it is somewhere in the world.")
             .param(string("id", "The mission (default: the followed one)."))
-            .returns("{hud, run}")
+            .returns("{id, state, hud: {title, objective, goals: [{text, kind, met, optional, progress, position?, distance?, radius?, count?, of?, seconds_left?}], marker?, distance?, progress, time_left?, time_total?, speaker?, line?, choices?}, run, outcome, failure}")
             .run(|e, p| {
                 let fr = frame(e);
                 let g = &e.gameplay.state;
                 let view = WorldView { player_pos: fr.player, time_of_day: fr.time_of_day, actors: &fr.actors, ..WorldView::empty() };
                 let id = p["id"].as_str().map(String::from).or_else(|| g.missions.focus.clone());
-                let hud = match &id {
-                    Some(i) if g.missions.focus.as_deref() == Some(i.as_str()) => g.missions.hud(g, &view),
-                    _ => None,
-                };
+                let hud = id.as_ref().and_then(|i| g.missions.view_of(i, g, &view));
                 let run = id.as_ref().and_then(|i| g.missions.active.get(i)).map(|r| json!({"node": r.node, "path": r.path, "choices": r.choices, "elapsed": r.elapsed, "awaiting_choice": r.awaiting_choice, "autoplay": r.autoplay, "simulated": r.simulated}));
                 let state = id.as_ref().map(|i| g.missions.state_of(i, g, &view));
-                Ok(json!({"id": id, "state": state, "hud": hud, "run": run, "outcome": id.as_ref().and_then(|i| g.missions.outcome(i)), "failure": id.as_ref().and_then(|i| g.missions.failed.get(i))}))
+                Ok(json!({"id": id, "state": state, "hud": hud, "run": run, "outcome": id.as_ref().and_then(|i| g.missions.outcome(i)), "failure": id.as_ref().and_then(|i| g.missions.failed.get(i)).map(|f| json!({"reason": f.reason, "time": f.time, "attempts": f.attempts, "can_retry": f.retry.is_some(), "retry": f.retry.as_ref().map(|c| json!({"node": c.node, "name": c.name, "position": c.position}))}))}))
             }),
         Tool::new("mission_graph", "missions", "A mission's graph as a Mermaid flowchart (paste into any Mermaid viewer) or Graphviz DOT, for reviewing the flow. The visual editor is at http://127.0.0.1:7777/missions/editor.")
             .param(string("id", "The mission.").req())
@@ -948,6 +1084,10 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .run(|e, p| {
                 e.gameplay.state = Gameplay::default();
                 e.gameplay.loaded.clear();
+                e.gameplay.mission_files.clear();
+                e.gameplay.inbox.clear();
+                e.gameplay.dead_for = None;
+                e.gameplay.recall = None;
                 e.game_ui.widgets.retain(|k, _| !k.starts_with("hud.") && !k.starts_with("mission."));
                 if p["keep_empty"].as_bool() != Some(true) {
                     reload(e, true);
