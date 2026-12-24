@@ -412,7 +412,7 @@ pub fn find_trees_in(e: &Engine, circles: &[(DVec3, f64)]) -> Vec<Found> {
 pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<Found> {
     let fb = e.frame_body;
     let data = e.cosmos.bodies[fb].data.clone();
-    if !data.biome.vegetation {
+    if !data.biome.vegetation || !center.is_finite() || !radius.is_finite() {
         return vec![];
     }
     let stamps = e.body_stamps_of(fb);
@@ -422,6 +422,7 @@ pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<F
     let step = (arc * 0.5).max(1.0);
     let n = ((radius + arc) / step).ceil() as i64;
     let mut keys = vec![];
+    let mut seen = std::collections::HashSet::new();
     for i in -n..=n {
         for j in -n..=n {
             let off = t1 * (i as f64 * step) + t2 * (j as f64 * step);
@@ -429,7 +430,7 @@ pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<F
                 continue;
             }
             let k = e.forest.tile_at(0, center + off);
-            if !keys.contains(&k) {
+            if seen.insert(k) {
                 keys.push(k);
             }
         }
@@ -453,7 +454,7 @@ pub fn find_trees(e: &Engine, center: DVec3, radius: f64, limit: usize) -> Vec<F
             out.push(Found { key, q: qpos(inst.pos), inst: *inst, pos, dist, species: sp.name.to_string(), trunk_r: sp.trunk_radius * inst.scale(), height: sp.height * inst.scale() });
         }
     }
-    out.sort_by(|a, b| a.dist.partial_cmp(&b.dist).unwrap());
+    out.sort_by(|a, b| a.dist.total_cmp(&b.dist));
     out.truncate(limit);
     out
 }
@@ -876,7 +877,7 @@ pub fn player_swing(e: &mut Engine) -> Result<String, String> {
         let gap = vh.length() - f.trunk_r as f64;
         let facing = vh.normalize_or_zero().dot(fh);
         (gap <= reach && (facing > 0.6 || gap < 0.3)).then_some((gap, f, vh.normalize_or_zero()))
-    }).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    }).min_by(|a, b| a.0.total_cmp(&b.0));
     match (target, lying) {
         (Some((_, f, away)), _) => {
             let energy = e.destroy.cfg.swing_energy;

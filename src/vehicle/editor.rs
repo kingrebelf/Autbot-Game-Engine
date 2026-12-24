@@ -62,9 +62,7 @@ pub fn save_file(dir: &Path, name: &str, t: &Tuning) -> Result<PathBuf, String> 
     let mut t = t.clone();
     t.name = name.to_string();
     let text = serde_json::to_string_pretty(&t.to_json()).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    crate::robust::write_atomic(&path, text)?;
     Ok(path)
 }
 

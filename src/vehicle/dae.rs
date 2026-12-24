@@ -34,7 +34,7 @@ impl DaeMesh {
 }
 
 fn floats(s: &str) -> Vec<f32> {
-    s.split_ascii_whitespace().map(|t| t.parse::<f32>().unwrap_or(0.0)).collect()
+    s.split_ascii_whitespace().map(|t| t.parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(0.0)).collect()
 }
 
 fn ints(s: &str) -> Vec<u32> {
@@ -142,7 +142,7 @@ fn geometry(g: roxmltree::Node, bind: &HashMap<String, String>, world: DMat4) ->
     for s in mesh.children().filter(|c| c.has_tag_name("source")) {
         let id = s.attribute("id").unwrap_or("").to_string();
         let data = s.children().find(|c| c.has_tag_name("float_array")).and_then(|f| f.text()).map(floats).unwrap_or_default();
-        let stride = s.descendants().find(|c| c.has_tag_name("accessor")).and_then(|a| a.attribute("stride")).and_then(|x| x.parse().ok()).unwrap_or(3);
+        let stride = s.descendants().find(|c| c.has_tag_name("accessor")).and_then(|a| a.attribute("stride")).and_then(|x| x.parse().ok()).filter(|s| (1..=64).contains(s)).unwrap_or(3);
         src.insert(id, (data, stride));
     }
     // <vertices> maps to the position source (and sometimes normals)
@@ -165,7 +165,7 @@ fn geometry(g: roxmltree::Node, bind: &HashMap<String, String>, world: DMat4) ->
         for i in p.children().filter(|c| c.has_tag_name("input")) {
             let sem = i.attribute("semantic").unwrap_or("");
             let srcid = i.attribute("source").unwrap_or("").trim_start_matches('#').to_string();
-            let off: usize = i.attribute("offset").and_then(|x| x.parse().ok()).unwrap_or(0);
+            let off: usize = i.attribute("offset").and_then(|x| x.parse().ok()).filter(|o| *o < 64).unwrap_or(0);
             let set: usize = i.attribute("set").and_then(|x| x.parse().ok()).unwrap_or(0);
             max_off = max_off.max(off);
             match sem {

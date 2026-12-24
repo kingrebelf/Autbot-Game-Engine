@@ -610,7 +610,7 @@ pub fn load_embeddings(store: &Store) -> Option<Embeddings> {
     let dim = u32::from_le_bytes(b[4..8].try_into().ok()?) as usize;
     let n = u32::from_le_bytes(b[8..12].try_into().ok()?) as usize;
     let rec = 16 + dim * 4;
-    let mut vecs = HashMap::with_capacity(n);
+    let mut vecs = HashMap::with_capacity(n.min((b.len() - 12) / rec));
     for i in 0..n {
         let o = 12 + i * rec;
         if o + rec > b.len() {
@@ -790,8 +790,8 @@ pub fn http_post_json(url: &str, body: &Value) -> Result<Value, String> {
                 break;
             }
             let st = o + e + 2;
-            out.extend_from_slice(&payload[st..(st + n).min(payload.len())]);
-            o = st + n + 2;
+            out.extend_from_slice(&payload[st..st.saturating_add(n).min(payload.len())]);
+            o = st.saturating_add(n).saturating_add(2);
             if o >= payload.len() {
                 break;
             }

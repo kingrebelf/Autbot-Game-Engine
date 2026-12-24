@@ -1355,36 +1355,45 @@ impl Renderer {
         let mut args_template = vec![0u32; NUM_SLOTS * 5];
         let mut args_template_lp = vec![0u32; NUM_SLOTS * 5];
         let mut offset = 0u32;
-        let vis_cap_div: u32 = std::env::var("AUTBOT_VIS_CAP_DIV").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+        let full_cap = |v: usize, a: usize, l: usize| -> u32 {
+            let is_tree = a < archs.len() && archs[a].class == crate::treegen::Class::Tree;
+            // A LOD that has at least as many triangles as the finer one before it only
+            // pays off for the camera (less overdraw / aliasing); shadows skip it and the
+            // culling pass falls through to the next coarser LOD.
+            let dominated = |a: usize, l: usize| l > 0 && l + 1 < archs[a].lods.len() && archs[a].lods[l].triangles() >= archs[a].lods[l - 1].triangles();
+            match (v, is_tree, l) {
+                _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
+                _ if v > 0 && !archs[a].casts_shadow => 0,
+                _ if v > 0 && dominated(a, l) => 0,
+                (0, true, 0) => 8_000,
+                (0, true, 1) => 60_000,
+                (0, true, 2) => 200_000,
+                (0, true, 3) => 1_500_000,
+                (0, false, 0) => 24_000,
+                (0, false, _) => 40_000,
+                (1, true, 0) => 6_000,
+                (_, true, 0) => 0,
+                (_, true, 1) => 40_000,
+                (_, true, 2) => 60_000,
+                (_, true, 3) => 200_000,
+                (1 | 2, false, _) => 12_000,
+                _ => 0,
+            }
+        };
+        // the lists share one storage binding: a device that allows less than they need (128 MB on old GPUs and
+        // software renderers) gets shorter ones. AUTBOT_VIS_CAP_DIV shrinks them further.
+        let vis_cap_div: u32 = {
+            let asked = std::env::var("AUTBOT_VIS_CAP_DIV").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+            let entries: u64 = (0..NUM_VIEWS).flat_map(|v| (0..MAX_ARCH).flat_map(move |a| (0..4).map(move |l| (v, a, l)))).map(|(v, a, l)| full_cap(v, a, l) as u64).sum();
+            let limits = device.limits();
+            let most = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size) / 4;
+            asked.max(entries.div_ceil(most.max(1)) as u32)
+        };
         for v in 0..NUM_VIEWS {
             for a in 0..MAX_ARCH {
                 for l in 0..4 {
                     let slot = (v * MAX_ARCH + a) * 4 + l;
-                    let is_tree = a < archs.len() && archs[a].class == crate::treegen::Class::Tree;
-                    // A LOD that has at least as many triangles as the finer one before it only
-                    // pays off for the camera (less overdraw / aliasing); shadows skip it and the
-                    // culling pass falls through to the next coarser LOD.
-                    let dominated = |a: usize, l: usize| l > 0 && l + 1 < archs[a].lods.len() && archs[a].lods[l].triangles() >= archs[a].lods[l - 1].triangles();
-                    let cap: u32 = match (v, is_tree, l) {
-                        _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
-                        _ if v > 0 && !archs[a].casts_shadow => 0,
-                        _ if v > 0 && dominated(a, l) => 0,
-                        (0, true, 0) => 8_000,
-                        (0, true, 1) => 60_000,
-                        (0, true, 2) => 200_000,
-                        (0, true, 3) => 1_500_000,
-                        (0, false, 0) => 24_000,
-                        (0, false, _) => 40_000,
-                        (1, true, 0) => 6_000,
-                        (_, true, 0) => 0,
-                        (_, true, 1) => 40_000,
-                        (_, true, 2) => 60_000,
-                        (_, true, 3) => 200_000,
-                        (1 | 2, false, _) => 12_000,
-                        _ => 0,
-                    };
-                    // software renderers (lavapipe) cap a storage binding at 128 MB: AUTBOT_VIS_CAP_DIV shrinks the lists
-                    let cap = cap / vis_cap_div;
+                    let cap = full_cap(v, a, l) / vis_cap_div;
                     slots[slot] = [offset, cap];
                     if cap > 0 {
                         let r = lod_ranges[a][l];

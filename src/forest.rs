@@ -377,7 +377,7 @@ impl Forest {
                 }
             }
             // nearest last, so they pop first
-            self.wanted.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            self.wanted.sort_by(|a, b| b.0.total_cmp(&a.0));
         }
         // 3. request missing tiles, nearest first
         let max_pending: usize = 96;
@@ -394,7 +394,8 @@ impl Forest {
             let stamps = stamps.clone();
             let body = body.clone();
             rayon::spawn(move || {
-                let (instances, water) = generate_tile_water(key, depth, cells, &body, &stamps);
+                // (a panic in a pool job would end the process: the tile stays empty instead)
+                let (instances, water) = crate::robust::guard("a vegetation tile", || generate_tile_water(key, depth, cells, &body, &stamps)).unwrap_or((vec![], f64::NAN));
                 let _ = tx.send(TileResult { key, version, instances, water });
             });
         }
