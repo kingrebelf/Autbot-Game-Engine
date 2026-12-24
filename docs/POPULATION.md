@@ -38,7 +38,8 @@ its `households`, `occupants`, `jobs` (workplace capacity from its use and floor
   Children go to the nearest school; over-67s are retired.
 - **Work out of town**: when the town's own buildings have too few jobs, most of the others work elsewhere. They walk to
   the nearest bus stop and wait for the bus, or drive out by the widest road, are gone for the working day and the ride
-  (`doing: "out of town"`), and come home the same way. `populate_district` counts them as `commuters`. Some parents
+  (`doing: "out of town"`), and come home the same way. When traffic runs, the bus really comes
+  ([TRAFFIC.md](TRAFFIC.md#buses)): they wait up to 25 minutes for it, walk to its door and get on. `populate_district` counts them as `commuters`. Some parents
   keep house (`homemaker`), and 3 to 17% of the rest are out of work, more in poor homes. In a plan from before 1920
   nobody has a car: people work the fields around the village or a trade at home.
 - **Hours**: office hours, school hours, shops on two shifts, bars in the evening, farmers at dawn, builders early,

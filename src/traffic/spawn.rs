@@ -46,6 +46,7 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         personality: pers,
         p,
         emergency: false,
+        bus: None,
         signals,
         runs_red,
         seg,
@@ -344,7 +345,7 @@ pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     if !sim.cfg.respawn {
         return;
     }
-    let driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && !c.emergency).count();
+    let driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && !c.emergency && c.bus.is_none()).count();
     let total = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving | CarState::Crashed { .. })).count();
     if (driving as f32) < target && total < sim.cfg.max_cars {
         let k = (((target - driving as f32) * 0.1).ceil() as usize).clamp(1, 8);
@@ -411,9 +412,12 @@ fn detour(sim: &mut TrafficSim, net: &RoadNetwork, i: usize) -> bool {
 /// After each step: finished trips get a new one (or the car goes), stuck cars are recovered if asked.
 pub fn after_step(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     let target = sim.stats.target.max(1.0);
-    let mut driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count() as f32;
+    let mut driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.bus.is_none()).count() as f32;
     for i in 0..sim.cars.len() {
-        if sim.cars[i].finished && !sim.cars[i].remove {
+        if sim.cars[i].finished && !sim.cars[i].remove && sim.cars[i].bus.is_some() {
+            // on to the next stop (one with nowhere to go turns off into its yard)
+            sim.cars[i].remove = !super::bus::go_on(sim, net, i);
+        } else if sim.cars[i].finished && !sim.cars[i].remove {
             if sim.cfg.respawn && driving <= target * 1.05 && !sim.cars[i].emergency {
                 if !new_trip(sim, net, i) {
                     sim.cars[i].remove = true;

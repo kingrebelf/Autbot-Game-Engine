@@ -147,7 +147,7 @@ pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action>
 fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: LaneId, li: usize, gap: f32) -> Option<Action> {
     let c = &sim.cars[i];
     let ld = &sim.cars[li];
-    let stopped_obstacle = matches!(ld.state, CarState::Crashed { .. }) && ld.v < 0.5;
+    let stopped_obstacle = matches!(ld.state, CarState::Crashed { .. } | CarState::AtStop { .. }) && ld.v < 0.5;
     let slow = ld.v0 < 0.85 * c.v0 && ld.v < 0.85 * c.v0 && ld.hold_at.is_none() && ld.gap > 40.0;
     if !(stopped_obstacle || (slow && lane.overtaking && c.p.overtakes)) || gap > 35.0 || c.emergency && !stopped_obstacle && !slow {
         return None;

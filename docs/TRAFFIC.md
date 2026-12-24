@@ -148,6 +148,15 @@ the rigid autopilot then overshot stops and cut corners into the next lane, whic
 camera came from (21 of 554 cars in a short run with 600 cars). Light cars cannot collide, so crashes between
 traffic cars now happen only if someone (the player) is involved.
 
+## Buses
+
+Where a town has bus stops (the planner puts them up in towns from the 20th century on), small buses go round them from
+5:00 to 23:30 (`src/traffic/bus.rs`). A round takes each stop in turn, always the nearest one not yet served; there is
+a bus for about every seven minutes of it, six at most. A bus draws in to the kerb, stands there for 16 seconds and
+pulls out when nobody is coming from behind; cars overtake it where the other lane is free. The commuters who wait at
+the stop ([POPULATION.md](POPULATION.md)) walk to its door and are gone with it. `traffic_state` lists `bus_stops` and
+`buses` (the stop each goes to, and `at_stop` while it stands there). `traffic_start {buses: false}` or `set_traffic {buses: false}` leaves them out.
+
 ## Parking
 
 Trips that end in parking reserve a space (`occupy`) when the trip starts. The car stops alongside the space, drives

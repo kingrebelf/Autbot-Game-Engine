@@ -9,10 +9,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   buckle, bumpers tear off, glass crazes and lamps go out. The cabin holds. It needs no mod.
 - They also look like cars: a modelled body with bonnet, grille, lamps, doors, mirrors, wheel arches and spoked wheels,
   and they drive on wishbone suspension and air-filled tyres (0 to 100 km/h in about 12 s for the sedan).
+- They keep a straight line at full throttle, on grass as well: they have traction and stability control.
 - Traffic cars go soft only in a crash or just before one, at most 8 at once (`crash_budget`), and keep their dents.
 - `set_vehicle_physics {profile: "durable"}` or `"arcade"` switches the damage off, as for mods.
 - A car that has lost a bumper or a wheel no longer thinks its middle lies somewhere between itself and the lost piece;
   this also affected mods.
+
+### Buses
+- Small buses go round a town's bus stops from 5:00 to 23:30, draw in to the kerb, wait and pull out again. The commuters
+  at the stop walk to the door and leave with the bus; before, they vanished when it was due and no bus was seen.
+- `vehicle_spawn {model: "procedural", config: "bus"}` builds one to drive or crash.
 
 ### People who work out of town
 - A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
