@@ -1249,7 +1249,8 @@ fn beast_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     let shell = f32(bits >> 14u) / 7.0;
     let kind = (packed >> 15u) & 15u;
     // the fur's shells stand out only close by, and cast no shadow of their own
-    let near = 1.0 - smoothstep(BZ_FUR * 0.65, BZ_FUR, d / max(scale, 0.7));
+    let ds = veg_lod_ds(length(ipos - cam_l + vec3f(0.0, arch.bound.x * scale, 0.0)), scale, sid, arch.thin.zw);
+    let near = 1.0 - smoothstep(BZ_FUR * 0.65, BZ_FUR, ds);
     if (shell > 0.0 && (is_shadow || near <= 0.0 || G.style.x > 0.5)) { return o; }
     let young = kind < 11u && (bitcast<u32>(ipos.y) & 1u) == 1u;
     // the season of the animal's own place, as in fauna_vs
@@ -1338,8 +1339,6 @@ fn beast_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
     if (is_shadow) { o.opos = trot * lp; }
     if (!is_shadow) {
         // each level cross-fades into the next, as those of plants do (the culler draws both inside the band)
-        let dc = length(ipos - cam_l + vec3f(0.0, arch.bound.x * scale, 0.0));
-        let ds = veg_lod_ds(dc, scale, sid, arch.thin.zw);
         let l = (v.flags >> 16u) & 0xfu;
         if (l < 3u) { let x = smoothstep(BZ_LOD[l] * LOD_BAND, BZ_LOD[l], ds); o.dither.x = select(x, -1.0, x <= 0.0); }
         if (l > 0u) { let x = smoothstep(BZ_LOD[l - 1u] * LOD_BAND, BZ_LOD[l - 1u], ds); o.dither.y = select(x, 2.0, x >= 1.0); }
