@@ -449,6 +449,11 @@ Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the for
 update, the engine is ready in about 2 seconds (its shader pipelines are cached). Ray tracing is on by default where
 the GPU has it. Not done yet: DLSS Ray Reconstruction and frame generation, virtual texturing.
 
+Work in December 2026 took 30 % off the frame time of the same flight on a Tesla V100 (a server card without ray
+tracing): 37.6 to 26.4 ms at 2560 x 1440 on `high`, and 50 to 32 ms in fast flight, with fewer stutters. The clouds are
+marched at half size, plants and props that cast no visible shadow are left out of the shadow maps, and shaders do less
+work per pixel for the same picture. [docs/PERFORMANCE.md](docs/PERFORMANCE.md) has the figures and the reasons.
+
 ## A persistent, streamed world
 
 The planet is cut into 256 m cells. Things in far cells are put away (in memory, then on disk) and come back as you
@@ -601,7 +606,7 @@ Full reference with examples: [docs/PLAYING.md](docs/PLAYING.md).
 `--preset auto` picks `high` for a dedicated graphics card, `medium` for integrated graphics and `low` otherwise.
 Change the preset in the Esc menu, with `--preset`, or with the console command `preset ultra`; change any single
 value with `set`. `render_scale` below 1 (or `quality`, `balanced`, `performance`) renders fewer pixels and the
-temporal upscaler rebuilds the full picture. These frame times predate ray tracing and GI; see
+temporal upscaler rebuilds the full picture. These frame times are from the first releases, before ray tracing and GI; see
 [Graphics](#graphics-ray-tracing-global-illumination-textures-lights-and-weather) for the current ones.
 All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
