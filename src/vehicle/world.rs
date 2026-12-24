@@ -665,7 +665,7 @@ pub fn enter(e: &mut Engine, id: Option<u32>) -> Result<u32, String> {
                 .list
                 .iter()
                 .filter(|v| v.body == e.frame_body)
-                .min_by(|a, b| a.sim.com.distance(me).partial_cmp(&b.sim.com.distance(me)).unwrap())
+                .min_by(|a, b| a.sim.com.distance(me).total_cmp(&b.sim.com.distance(me)))
                 .filter(|v| v.sim.com.distance(me) < 12.0)
                 .map(|v| v.id)
                 .ok_or("no vehicle within 12 m: spawn one with vehicle_spawn, or pass its id")?
@@ -749,8 +749,9 @@ fn t_list(e: &mut Engine, _p: &Value) -> Result<Value, String> {
 
 fn t_mount(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let path = p.get("path").and_then(Value::as_str).ok_or("path is required")?;
+    let path = crate::agent::check_path(path, None).map_err(|m| format!("vehicle_mount: {m}"))?;
     e.vehicles.scan();
-    let n = e.vehicles.mount(Path::new(path))?;
+    let n = e.vehicles.mount(&path)?;
     let models = list_models(e);
     Ok(json!({"files_added": n, "models": models}))
 }

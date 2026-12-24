@@ -161,6 +161,7 @@ If the JSON cannot be parsed, `call` says so and exits with an error.
 | Screenshots from `F2` or the `screenshot` command | `screenshots\` in the working directory |
 | Scenes from `save <file>` | the path you typed, relative to the working directory |
 | `autbot_crash.log` | The working directory; written if the engine stops unexpectedly. |
+| `autbot_faults.log` | The working directory; internal errors the engine survived (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)). |
 | Log output | the terminal the engine was started from |
 
 The working directory is the folder the engine was started in. The launchers switch to their own folder first.

@@ -237,7 +237,7 @@ impl Model {
                 let n = &mut p[ch.node];
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
-                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::R => n.r = unit_quat(v),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
                     Path::W => {}
                 }
@@ -389,7 +389,7 @@ impl Model {
                 let Some(n) = out.get_mut(ch.node) else { continue };
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
-                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::R => n.r = unit_quat(v),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
                     // (morph weights are not part of a pose: Anims::morph)
                     Path::W => {}
@@ -405,7 +405,7 @@ impl Model {
                 let v = ch.sample(t);
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
-                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::R => n.r = unit_quat(v),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
                     // (morph weights are not part of a pose: Anims::morph)
                     Path::W => {}
@@ -439,6 +439,13 @@ pub fn skin_normal(m: &Mat4, n: Vec3) -> Vec3 {
     (cof * n * sign).normalize_or(Vec3::Y)
 }
 
+/// A rotation from a file: exporters write zero quaternions for bones they do not know.
+fn unit_quat(v: [f32; 4]) -> Quat {
+    let q = Quat::from_array(v);
+    let l = q.length_squared();
+    if l.is_finite() && l > 1e-12 { q.normalize() } else { Quat::IDENTITY }
+}
+
 pub fn unpack_snorm(n: u32) -> Vec3 {
     let f = |x: u32| ((x & 0xff) as u8 as i8) as f32 / 127.0;
     Vec3::new(f(n), f(n >> 8), f(n >> 16))
@@ -446,8 +453,12 @@ pub fn unpack_snorm(n: u32) -> Vec3 {
 
 /// Load a glTF/GLB for animation. Errors if it has no clips.
 pub fn load(path: &str) -> anyhow::Result<Model> {
+    crate::robust::guard_result("the animated model loader", || load_inner(path)).map_err(anyhow::Error::msg)
+}
+
+fn load_inner(path: &str) -> anyhow::Result<Model> {
     crate::scene::check_gltf_path(path)?;
-    let (doc, buffers, images) = gltf::import(path)?;
+    let (doc, buffers, images) = crate::robust::import_gltf(path).map_err(anyhow::Error::msg)?;
     let nodes: Vec<gltf::Node> = doc.nodes().collect();
     let mut parents = vec![None; nodes.len()];
     for n in &nodes {
@@ -475,7 +486,7 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
         .iter()
         .map(|n| {
             let (t, r, s) = n.transform().decomposed();
-            Trs { t: Vec3::from(t), r: Quat::from_array(r).normalize(), s: Vec3::from(s) }
+            Trs { t: Vec3::from(t), r: unit_quat(r), s: Vec3::from(s) }
         })
         .collect();
 

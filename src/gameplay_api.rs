@@ -680,7 +680,7 @@ fn save_mission_file(e: &Engine, m: &gameplay::mission::Mission) -> Result<Strin
     std::fs::create_dir_all(&e.gameplay.missions_dir).map_err(|x| x.to_string())?;
     let path = e.gameplay.missions_dir.join(format!("{}.json", m.id));
     let text = serde_json::to_string_pretty(m).map_err(|x| x.to_string())?;
-    std::fs::write(&path, text).map_err(|x| format!("{}: {x}", path.display()))?;
+    crate::robust::write_atomic(&path, text)?;
     Ok(path.display().to_string())
 }
 
@@ -907,7 +907,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                     gameplay::check_id("file", f)?;
                     std::fs::create_dir_all(&e.gameplay.defs_dir).map_err(|x| x.to_string())?;
                     let path = e.gameplay.defs_dir.join(format!("{f}.json"));
-                    std::fs::write(&path, serde_json::to_string_pretty(&p["defs"]).unwrap_or_default()).map_err(|x| x.to_string())?;
+                    crate::robust::write_atomic(&path, serde_json::to_string_pretty(&p["defs"]).map_err(|x| x.to_string())?)?;
                     if let Some(mt) = file_mtime(&path) {
                         e.gameplay.loaded.insert(path.clone(), mt);
                     }

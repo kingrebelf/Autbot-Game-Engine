@@ -595,7 +595,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky light, canopy-filtered light, and screen-space bounce
     let occ = s_ao * ss.a;
     // sky light that reaches a shaded surface has been filtered by leaves on the way
-    let sky_tint = mix(vec3f(0.98, 1.0, 0.62), vec3f(1.0), sky_vis);
+    let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
     // its hemisphere: less blue sky light, and warm light bounced off the lit ground.
     let down = 0.5 - 0.5 * nu.y;

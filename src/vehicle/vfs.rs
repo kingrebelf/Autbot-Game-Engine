@@ -15,6 +15,10 @@ enum Source {
     Zip(Mutex<zip::ZipArchive<std::io::BufReader<File>>>),
 }
 
+/// Files one mounted folder may hold, and the largest file read out of a zip.
+const MAX_FILES: usize = 400_000;
+const MAX_FILE_BYTES: u64 = 1 << 30;
+
 pub struct Vfs {
     sources: Vec<(String, Source)>,
     /// normalised path -> (source, the name as stored)
@@ -68,9 +72,13 @@ impl Vfs {
             };
             let mut stack = vec![path.to_path_buf()];
             while let Some(d) = stack.pop() {
+                if names.len() > MAX_FILES || stack.len() > MAX_FILES {
+                    return Err(format!("{label} holds more than {MAX_FILES} files: pass the folder of one mod or of the vehicles"));
+                }
                 for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?.flatten() {
                     let p = e.path();
-                    if p.is_dir() {
+                    // (links are not followed: they can loop)
+                    if e.file_type().is_ok_and(|t| t.is_dir()) {
                         stack.push(p);
                     } else if let Ok(rel) = p.strip_prefix(path) {
                         let stored = rel.to_string_lossy().replace('\\', "/");
@@ -124,9 +132,16 @@ impl Vfs {
             Source::Dir(root) => std::fs::read(root.join(stored)).map_err(|e| format!("{path}: {e}")),
             Source::Zip(z) => {
                 let mut z = z.lock().map_err(|_| "zip lock poisoned".to_string())?;
-                let mut f = z.by_name(stored).map_err(|e| format!("{path}: {e}"))?;
-                let mut buf = Vec::with_capacity(f.size() as usize);
-                f.read_to_end(&mut buf).map_err(|e| format!("{path}: {e}"))?;
+                let f = z.by_name(stored).map_err(|e| format!("{path}: {e}"))?;
+                // (the size is what the zip says: it may be wrong, or a bomb)
+                if f.size() > MAX_FILE_BYTES {
+                    return Err(format!("{path} is too large ({} MB unpacked)", f.size() >> 20));
+                }
+                let mut buf = Vec::with_capacity((f.size() as usize).min(64 << 20));
+                f.take(MAX_FILE_BYTES + 1).read_to_end(&mut buf).map_err(|e| format!("{path}: {e}"))?;
+                if buf.len() as u64 > MAX_FILE_BYTES {
+                    return Err(format!("{path} is too large"));
+                }
                 Ok(buf)
             }
         }
