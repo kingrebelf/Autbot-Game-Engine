@@ -34,6 +34,8 @@ use std::time::Instant;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_GPU_BODIES: usize = 8;
 const GRASS_SPACING: f64 = 0.42;
+/// The grass grid is 600 cells across at most (`grass_side` in grass.wgsl); this is its half width in metres.
+const GRASS_MAX: f32 = 126.0;
 /// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
 const RAIN_AFTER_S: f32 = 240.0;
 
@@ -121,6 +123,8 @@ pub struct Engine {
     /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
+    /// parts of the frame that failed and were caught (robust.rs)
+    pub faults: crate::robust::Faults,
     /// What the plants of each vegetation tile slot read of the climate there (dryness, stone colour),
     /// with the tile origin it was worked out for; `tile_aux_key` = (forest version, frame body, frames since sent).
     tile_aux: Vec<(DVec3, [f32; 16])>,
@@ -338,6 +342,7 @@ impl Engine {
             gpu_edits_key: vec![(u32::MAX, 0)],
             tree_normals: Default::default(),
             snap_pos: Default::default(),
+            faults: Default::default(),
             tile_aux: vec![],
             tile_aux_key: (u64::MAX, 0, 0),
             frame_body: home,
@@ -588,7 +593,7 @@ impl Engine {
     /// Drop what was worked out from the old ground.
     fn ground_changed(&mut self) {
         self.tree_normals.clear(); // the ground may have changed under them
-        self.snap_pos.write().unwrap().clear();
+        self.snap_pos.write().unwrap_or_else(|e| e.into_inner()).clear();
         self.terrain.clear_cache();
         self.forest.invalidate();
     }
@@ -622,6 +627,13 @@ impl Engine {
     /// Height of the ground at site-local (x, z) on the body the player is on.
     pub fn ground(&self, x: f32, z: f32) -> f32 {
         self.ground_on(self.frame_body, x as f64, z as f64)
+    }
+
+    /// `ground` as a function that several threads can call at once (the engine itself cannot be shared between them).
+    pub(crate) fn ground_fn(&self) -> impl Fn(f32, f32) -> f32 + Sync + '_ {
+        let b = self.frame_body;
+        let (d, site, stamps) = (&*self.cosmos.bodies[b].data, &self.sites[b], &*self.body_stamps[b]);
+        move |x, z| d.height_dir(site.dir(x as f64, z as f64), stamps)
     }
 
     /// Level of the water at site-local (x, z) on the body the player is on: the sea, or the river
@@ -812,6 +824,25 @@ impl Engine {
         s.snow = p * snow;
     }
 
+    /// Run one part of the frame. If it panics the engine goes on: the fault is counted and shown in the console, the
+    /// game is saved to the slot `recovered` the first time, and a part that keeps failing is switched off.
+    pub(crate) fn guarded(&mut self, part: &'static str, f: impl FnOnce(&mut Engine)) {
+        if self.faults.off(part) {
+            return;
+        }
+        let Err(msg) = crate::robust::guard(part, || f(self)) else { return };
+        let off = self.faults.add(part, msg.clone());
+        self.console.print(format!("error: {msg}{}", if off { " (it keeps failing and is off until a world is loaded)" } else { "" }));
+        if !self.faults.saved {
+            self.faults.saved = true;
+            let saved = crate::robust::guard("the emergency save", || crate::savegame::save(self, "recovered", "saved after an internal error"));
+            self.console.print(match saved {
+                Ok(Ok(_)) => "the game was saved to the slot 'recovered'".to_string(),
+                Ok(Err(e)) | Err(e) => format!("the emergency save failed: {e}"),
+            });
+        }
+    }
+
     pub fn update(&mut self, dt: f32) {
         if !self.pending_builds.is_empty() {
             // a start scene's towns go up one per frame, after the world is already on screen
@@ -849,7 +880,7 @@ impl Engine {
         }
         // world streaming first: cells that finished loading join this frame, far ones leave (world/mod.rs)
         let t = crate::perf::Stopwatch::new();
-        crate::world::tick(self, dt);
+        self.guarded("world streaming", |e| crate::world::tick(e, dt));
         self.renderer.perf.cpu("world stream", t.ms());
         if self.agent.paused {
             // paused: keep streaming and answering agents, but freeze the simulation
@@ -860,7 +891,7 @@ impl Engine {
         self.time += dt as f64;
         self.advance_clock(dt as f64);
         // building distance tiers: block proxies far away, furnished interiors close by
-        crate::architect::lod::tick(self, dt);
+        self.guarded("building tiers", |e| crate::architect::lod::tick(e, dt));
         self.frame_times.push(dt);
         if self.frame_times.len() > 60 {
             self.frame_times.remove(0);
@@ -885,7 +916,13 @@ impl Engine {
         let tc = crate::perf::Stopwatch::new();
         let colliders: Vec<(DVec3, f32)> = {
             let c = self.scripts.ctx.borrow();
-            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
+            let here = self.player_local().as_vec3();
+            // (only those within reach: working out where every collider of a city stands took most of this)
+            let near = |e: &Entity| {
+                let r = 100.0 + e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+                (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
+            };
+            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && near(e) && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
             // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
             v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
             v
@@ -924,16 +961,16 @@ impl Engine {
             self.player.update(dt, input, &env);
         }
         self.renderer.perf.cpu("sim player", t.ms());
-        self.step_entities(dt as f64);
+        self.guarded("rigid bodies", |e| e.step_entities(dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
-        crate::vehicle::world::step(self, dt as f64);
-        crate::roadnet::tools::step(self);
-        crate::traffic::world::step(self, dt as f64);
+        self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
+        self.guarded("road network", |e| crate::roadnet::tools::step(e));
+        self.guarded("traffic", |e| crate::traffic::world::step(e, dt as f64));
         // contextual interactions move the actors (interact/), then every rag doll takes a physics step (ragdoll.rs)
-        crate::interact::tick(self, dt, &input);
-        crate::ragdoll::step_all(self, dt);
+        self.guarded("interactions", |e| crate::interact::tick(e, dt, &input));
+        self.guarded("rag dolls", |e| crate::ragdoll::step_all(e, dt));
         // the character's facing, state, camera and body (after the chase camera, which moves the player)
-        crate::character::tick(self, dt, &input);
+        self.guarded("player character", |e| crate::character::tick(e, dt, &input));
 
         // scripts
         {
@@ -959,7 +996,7 @@ impl Engine {
             c.next_id = c.next_id.max(max_id);
         }
         let t = crate::perf::Stopwatch::new();
-        self.scripts.update(dt as f64, &mut self.script_inited);
+        self.guarded("scripts", |e| e.scripts.update(dt as f64, &mut e.script_inited));
         self.renderer.perf.cpu("sim scripts", t.ms());
         let (cmds, logs) = {
             let mut c = self.scripts.ctx.borrow_mut();
@@ -977,37 +1014,37 @@ impl Engine {
         }
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
-        crate::population::tick(self, dt);
-        crate::navmap_api::tick(self, dt);
+        self.guarded("population", |e| crate::population::tick(e, dt));
+        self.guarded("npcs and maps", |e| crate::navmap_api::tick(e, dt));
         self.renderer.perf.cpu("sim npcs", t.ms());
         // felled trees fall and lie; stumps rot, trees grow back
         let t = crate::perf::Stopwatch::new();
-        crate::destruction::tick(self, dt);
+        self.guarded("destruction", |e| crate::destruction::tick(e, dt));
         self.renderer.perf.cpu("sim destruction", t.ms());
         // play time and autosave
-        crate::savegame::tick(self, dt);
+        self.guarded("autosave", |e| crate::savegame::tick(e, dt));
         // game UI: what scripts asked for, and toasts running out
         crate::game_ui::script_requests(self);
         // missions and gameplay systems: what scripts asked for, then one step of the rules
-        crate::gameplay_api::script_requests(self);
+        self.guarded("gameplay requests", |e| crate::gameplay_api::script_requests(e));
         let t = crate::perf::Stopwatch::new();
-        crate::gameplay_api::tick(self, dt);
+        self.guarded("gameplay", |e| crate::gameplay_api::tick(e, dt));
         self.renderer.perf.cpu("sim gameplay", t.ms());
         // skeletons and moving parts of glTF models
         let t = crate::perf::Stopwatch::new();
-        crate::anim::tick(self, dt);
+        self.guarded("animation", |e| crate::anim::tick(e, dt));
         self.renderer.perf.cpu("sim animation", t.ms());
         let t = crate::perf::Stopwatch::new();
         crate::particles::script_requests(self);
         crate::swell::falls_tick(self);
-        crate::particles::tick(self, dt);
+        self.guarded("particles", |e| crate::particles::tick(e, dt));
         self.renderer.perf.cpu("sim particles", t.ms());
         // cutscenes: camera, actors, lights, dialogue, subtitles
-        crate::cinematic::tick(self, dt);
+        self.guarded("cutscenes", |e| crate::cinematic::tick(e, dt));
         self.game_ui.tick(dt);
         // what the player hears
         let t = crate::perf::Stopwatch::new();
-        crate::audio::tick(self, dt);
+        self.guarded("audio", |e| crate::audio::tick(e, dt));
         self.renderer.perf.cpu("sim audio", t.ms());
         // eye adaptation: open up the exposure under the forest canopy
         let eye = self.player.eye();
@@ -1059,15 +1096,40 @@ impl Engine {
                 }
             }
             sims.retain(|b, _| on.contains_key(b));
-            states.retain(|id, _| c.entities.iter().any(|e| e.id == *id && e.dynamic));
+            let live: std::collections::HashSet<u32> = on.values().flatten().map(|&i| c.entities[i].id).collect();
+            states.retain(|id, _| live.contains(id));
             for (b, idx) in on {
                 let rt = &self.cosmos.bodies[b];
                 let (site, data, stamps) = (self.sites[b], rt.data.clone(), self.body_stamps[b].clone());
                 let sim = sims.entry(b).or_default();
                 {
                     let dynamic: Vec<&Entity> = idx.iter().map(|&i| &c.entities[i]).collect();
-                    let statics: Vec<&Entity> =
-                        c.entities.iter().filter(|e| !e.dynamic && e.collider && !e.mesh.starts_with("tree:") && self.body_or_home(&e.body) == b).take(2048).collect();
+                    // the static ones near a dynamic one: its cell of 32 m or one beside it
+                    let cell = |x: f32| (x / 32.0).floor() as i64;
+                    let mut near: std::collections::HashSet<(i64, i64)> = Default::default();
+                    for e in &dynamic {
+                        let r = (e.scale[0].abs().max(e.scale[2].abs()) / 32.0).ceil().min(4.0) as i64;
+                        for i in -r..=r {
+                            for j in -r..=r {
+                                near.insert((cell(e.position[0]) + i, cell(e.position[2]) + j));
+                            }
+                        }
+                    }
+                    let statics: Vec<(&Entity, DVec3)> = c
+                        .entities
+                        .iter()
+                        .filter(|e| {
+                            if e.dynamic || !e.collider || self.body_or_home(&e.body) != b || e.mesh.starts_with("tree:") {
+                                return false;
+                            }
+                            let r = e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs())) * 0.87;
+                            let (i0, i1, j0, j1) = (cell(e.position[0] - r), cell(e.position[0] + r), cell(e.position[2] - r), cell(e.position[2] + r));
+                            // (a wide one, a floor or a deck, is asked once per cell it covers, a huge one is kept)
+                            i1 - i0 > 16 || j1 - j0 > 16 || (i0..=i1).any(|i| (j0..=j1).any(|j| near.contains(&(i, j))))
+                        })
+                        .take(8192)
+                        .map(|e| (e, if e.snap_to_ground { site.to_local(self.entity_body_pos(e, b)) } else { DVec3::new(e.position[0] as f64, e.position[1] as f64, e.position[2] as f64) }))
+                        .collect();
                     sim.sync(&dynamic, &statics);
                 }
                 if b == fb {
@@ -1079,7 +1141,7 @@ impl Engine {
                         sim.tree_version = tree_version;
                     }
                     for (_, p, size) in sim.awake_near(2.0) {
-                        let found = crate::destruction::find_trees(self, site.to_body(p), size + 6.0, 24);
+                        let found = crate::destruction::find_trees(self, site.to_body(p), size.min(64.0) + 6.0, 24);
                         let trunks: Vec<crate::rigid::Trunk> = found
                             .iter()
                             .map(|f| {
@@ -1198,14 +1260,14 @@ impl Engine {
         if e.snap_to_ground {
             // (kept per entity; the ground is the same one while its data and stamps are the same allocations)
             let ground = std::sync::Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (std::sync::Arc::as_ptr(&stamps[b]) as usize).rotate_left(17);
-            if let Some((at, body, g, p)) = snap_pos.read().unwrap().get(&e.id)
+            if let Some((at, body, g, p)) = snap_pos.read().unwrap_or_else(|e| e.into_inner()).get(&e.id)
                 && *at == e.position && *body == b && *g == ground {
                     return *p;
                 }
             let dir = site.dir(x, z);
             let h = cosmos.bodies[b].data.height_dir(dir, &stamps[b]) as f64;
             let p = dir * (site.radius + h + y);
-            let mut kept = snap_pos.write().unwrap();
+            let mut kept = snap_pos.write().unwrap_or_else(|e| e.into_inner());
             // (entities come and go: start again rather than keep the places of those that are gone)
             if kept.len() > 200_000 {
                 kept.clear();
@@ -1365,7 +1427,7 @@ impl Engine {
         // camera position relative to the anchor point (y = height above the datum)
         let cam_anchor = (a * (eye - aup * radius)).as_vec3();
         let force_shadows = std::mem::take(&mut self.shadow_force) || reanchored;
-        let shadow_plan = self.shadow_sched.plan(cam_anchor, sun_dir, &splits, self.renderer.shadow_res, [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far], force_shadows);
+        let shadow_plan = self.shadow_sched.plan(cam_anchor, crate::shadows::Look { dir: fwd, up: cam_up, zoom: [proj.x_axis.x, proj.y_axis.y] }, sun_dir, &splits, self.renderer.shadow_res, [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far], force_shadows);
         let cascades = shadow_plan.vp;
         let main_planes = renderer::frustum_planes(&vp, false, true);
         let mut cull_planes = [[Vec4::ZERO; 6]; NUM_VIEWS];
@@ -1376,10 +1438,11 @@ impl Engine {
 
         // bodies handed to the GPU: the frame body first, then the nearest others
         let mut order: Vec<usize> = (0..pos.len()).filter(|&i| i != fb && self.cosmos.bodies[i].def.kind != BodyKind::Star).collect();
-        order.sort_by(|&x, &y| (pos[x] - cam_sys).length_squared().partial_cmp(&(pos[y] - cam_sys).length_squared()).unwrap());
+        order.sort_by(|&x, &y| (pos[x] - cam_sys).length_squared().total_cmp(&(pos[y] - cam_sys).length_squared()));
         order.insert(0, fb);
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
+        let part = crate::perf::Stopwatch::new();
         let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
         let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
@@ -1389,6 +1452,7 @@ impl Engine {
         let mut edit_bodies: Vec<(u32, usize)> = vec![]; // (GPU body, body) of the bodies drawn, for their terrain edits
         let mut nodes: Vec<Node> = vec![];
         let mut shadow_nodes: Vec<Node> = vec![];
+        let mut casters = crate::shadows::CasterCull::OFF;
         let mut shadow_node_counts = [0u32; 4];
         let mut shadow_node_first = [0u32; 4];
         let mut frames: Vec<(usize, DMat3, DVec3)> = vec![]; // body, body -> render, centre
@@ -1482,6 +1546,7 @@ impl Engine {
                 view.max_dist = sd as f64 * 1.1;
                 view.planes = None;
                 self.terrain.sphere_log = Some(vec![]);
+                self.terrain.ground_log.clear();
                 self.terrain.select(&view, &mut shadow_nodes, 8192);
                 let spheres = self.terrain.sphere_log.take().unwrap_or_default();
                 let shadow_planes = [cull_planes[1], cull_planes[2], cull_planes[3], cull_planes[4]];
@@ -1490,9 +1555,11 @@ impl Engine {
                 let mut keyed: Vec<(Node, Vec4)> = shadow_nodes.iter().copied().zip(spheres.iter().copied()).collect();
                 let counts = crate::shadows::sort_casters(&mut keyed, &spheres, &shadow_planes);
                 let intervals = [1, s.shadow_update_near, s.shadow_update_mid, s.shadow_update_far];
+                casters = crate::shadows::CasterCull::new(&main_planes, sun_dir, &splits, intervals, &self.terrain.ground_log);
                 (shadow_nodes, shadow_node_first, shadow_node_counts) = Terrain::cull_shadow_casters(&keyed, counts, &main_planes, sun_dir, &splits, intervals, 8192);
             }
         }
+        self.renderer.perf.cpu("bf bodies", part.ms()); // (the parts of "build frame")
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
         // The terrain edits of the bodies drawn, with their hash grid (stamp_grid.rs), go to the GPU only when they
         // change: thousands of them are megabytes.
@@ -1560,6 +1627,7 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&biome_lut));
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
+        let part = crate::perf::Stopwatch::new();
         // vegetation tiles: one camera-relative transform per slot
         let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
         for (slot, geo) in self.forest.tiles() {
@@ -1625,6 +1693,8 @@ impl Engine {
             vec![]
         };
 
+        self.renderer.perf.cpu("bf tiles", part.ms());
+        let part = crate::perf::Stopwatch::new();
         // entities
         let mut ents = vec![];
         let mut lights = vec![];
@@ -1764,6 +1834,8 @@ impl Engine {
             let added = std::mem::replace(&mut ctx.entities, list);
             ctx.entities.extend(added);
         }
+        self.renderer.perf.cpu("bf entities", part.ms());
+        let part = crate::perf::Stopwatch::new();
         // particles live on the body the player is on
         let particles = match frames.iter().find(|f| f.0 == fb) {
             Some(&(_, b2r, center)) if !self.particles.emitters.is_empty() => {
@@ -1894,6 +1966,7 @@ impl Engine {
             let up = crate::forest::Upload { slot: self.forest.extra_slot, instances: Arc::new(self.forest.extra.clone()) };
             self.renderer.upload_tiles(&[up], &[]);
         }
+        self.renderer.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
@@ -1953,7 +2026,7 @@ impl Engine {
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
-            misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
+            misc: [s.canopy_height, s.grass_distance.min(GRASS_MAX), s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
@@ -2015,7 +2088,7 @@ impl Engine {
         self.wx_place = wx_place;
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
         crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
-        let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
+        let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance.min(GRASS_MAX) } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
@@ -2030,7 +2103,7 @@ impl Engine {
         }
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
-        let cull = crate::culling::CullFrame::new(s, &shadow_plan);
+        let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
         // which entities to draw: big enough on screen, the largest first within the budget (src/ent_draw.rs)
         let entities = crate::ent_draw::select(ents, &crate::ent_draw::Select {
             mpp: globals.screen[3],
@@ -2071,6 +2144,7 @@ impl Engine {
             shadow_node_counts,
             shadow_node_first,
             rebase,
+            reanchored,
         }
     }
 
@@ -2521,7 +2595,7 @@ impl Engine {
                 self.need_admin()?;
                 if matches!(args.first(), Some(&"ll") | Some(&"latlon")) {
                     let (lat, lon) = (f(1)? as f64, f(2)? as f64);
-                    let alt = args.get(3).and_then(|v| v.parse::<f64>().ok());
+                    let alt = args.get(3).and_then(|v| v.parse::<f64>().ok()).filter(|a| a.is_finite()).map(|a| a.clamp(-1.0e5, 1.0e10));
                     self.place_latlon(lat, lon, Some(alt.unwrap_or(1.0)));
                     return Ok(format!("teleported to lat {lat:.3} lon {lon:.3}, {:.0} m above the ground", alt.unwrap_or(1.0)));
                 }
@@ -2637,7 +2711,7 @@ impl Engine {
                 let b = &self.cosmos.bodies[self.frame_body];
                 let name = b.def.name.clone();
                 let r0 = b.def.radius;
-                let alt = args.first().and_then(|v| v.parse::<f64>().ok()).unwrap_or(r0 * 0.25).max(b.data.max_height as f64 + 500.0);
+                let alt = args.first().and_then(|v| v.parse::<f64>().ok()).filter(|a| a.is_finite()).unwrap_or(r0 * 0.25).min(1.0e10).max(b.data.max_height as f64 + 500.0);
                 let r = r0 + alt;
                 let v = (universe::G_CONST * b.mass * self.settings.gravity_scale as f64 / r).sqrt();
                 let thin_air = self.settings.air_drag && crate::physics::air_density(b.def.atmosphere as f64, alt) > 0.0;
@@ -3097,6 +3171,8 @@ impl Engine {
             self.settings = st;
             self.apply_settings_change(&old);
         }
+        // a new world gives parts that were switched off after errors another chance
+        self.faults.reset();
         let universe = new_universe.unwrap_or_else(|| Universe::default_system(self.settings.seed, self.settings.planet_radius.max(2000.0) as f64));
         self.day = v.get("day").and_then(|d| d.as_f64()).filter(|d| d.is_finite()).unwrap_or(0.0);
         if let Some(st) = new_stamps {
@@ -3283,13 +3359,8 @@ impl Engine {
     /// Write the scene to a .json file (temp file first, so a failure cannot truncate an existing scene).
     pub fn save_scene_file(&mut self, path: &str) -> Result<String, String> {
         let pb = crate::agent::check_path(path, Some(&["json"]))?;
-        if let Some(parent) = pb.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
-        }
         let text = crate::world::file_text(&self.scene_json())?;
-        let tmp = pb.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &pb).map_err(|e| format!("cannot write {}: {e}", pb.display()))?;
+        crate::robust::write_atomic(&pb, text)?;
         Ok(pb.display().to_string())
     }
 
@@ -3378,6 +3449,7 @@ impl Engine {
             "terrain_edits": self.stamps.len(),
             "admin": self.admin,
             "paused": self.agent.paused,
+            "faults": self.faults.json(),
             "console_seq": self.console.total,
         })
     }
@@ -4396,6 +4468,8 @@ pub struct FrameOwned {
     pub shadow_node_counts: [u32; 4],
     pub shadow_node_first: [u32; 4],
     pub rebase: Option<(Mat4, Vec3)>,
+    /// the render frame has new axes (also when there was none before, which leaves `rebase` empty)
+    pub reanchored: bool,
 }
 
 impl FrameOwned {
@@ -4431,6 +4505,7 @@ impl FrameOwned {
             shadow_node_counts: self.shadow_node_counts,
             shadow_node_first: self.shadow_node_first,
             rebase: self.rebase,
+            reanchored: self.reanchored,
         }
     }
 }
@@ -4723,10 +4798,10 @@ mod rock_tests {
         }
         println!("points of the 160 km square: {share:?}");
         for (k, v) in best.iter_mut() {
-            v.sort_by(|a, b| ((a.1 - 34726.0).powi(2) + (a.2 + 13853.0).powi(2)).partial_cmp(&((b.1 - 34726.0).powi(2) + (b.2 + 13853.0).powi(2))).unwrap());
+            v.sort_by(|a, b| ((a.1 - 34726.0).powi(2) + (a.2 + 13853.0).powi(2)).total_cmp(&((b.1 - 34726.0).powi(2) + (b.2 + 13853.0).powi(2))));
             println!("{k}: {} points; nearest to the spawn, and the highest:", v.len());
             for p in v.iter().take(6) { println!("   x {:.0} z {:.0} h {:.0} ({:.2})", p.1, p.2, p.0, p.3); }
-            v.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+            v.sort_by(|a, b| b.0.total_cmp(&a.0));
             for p in v.iter().take(4) { println!("   high: x {:.0} z {:.0} h {:.0} ({:.2})", p.1, p.2, p.0, p.3); }
         }
     }
@@ -4810,7 +4885,7 @@ mod rock_tests {
         }
         println!("share of the 160 km square: {share:?}");
         for (k, v) in best.iter_mut() {
-            v.sort_by(|a, b| (a.1 * a.1 + a.2 * a.2).partial_cmp(&(b.1 * b.1 + b.2 * b.2)).unwrap());
+            v.sort_by(|a, b| (a.1 * a.1 + a.2 * a.2).total_cmp(&(b.1 * b.1 + b.2 * b.2)));
             println!("{k}: {} steep points; nearest:", v.len());
             for p in v.iter().filter(|p| p.0 > 42.0).take(8) { println!("   x {:.0} z {:.0} h {:.0} slope {:.0}   {}", p.1, p.2, p.3, p.0, p.4); }
         }

@@ -100,6 +100,8 @@ pub fn speed_for_radius(r: f32) -> f32 {
 #[derive(Clone, Copy, PartialEq)]
 struct Node {
     f: f32,
+    /// cost of the way there when it was put on the heap
+    g: f32,
     idx: u32,
 }
 impl Eq for Node {}
@@ -185,22 +187,35 @@ impl Router<'_> {
                 if al.wander > 0.0 {
                     m += al.wander * 2.0 * geom::value_noise(p.x / al.wander_scale_m.max(10.0), p.y / al.wander_scale_m.max(10.0), wseed);
                 }
-                for (c, r) in &field.avoid {
-                    if p.distance(*c) < *r {
-                        m += 25.0;
-                    }
-                }
                 extra[k] = m;
             }
         }
-        if !field.reuse.is_empty() {
-            for j in 0..nz {
-                for i in 0..nx {
-                    let p = to_p(i, j);
-                    if field.reuse.iter().any(|r| geom::dist_point_poly(p, r).0 < cell * 0.75) {
-                        extra[(j * nx + i) as usize] *= 0.45;
-                    }
+        // Only the cells round a building or an old road are asked how far they are from it. (Every cell against every
+        // one of them was most of the time a town took to plan.)
+        let cells_in = |lo_p: Vec2, hi_p: Vec2| {
+            let (a, b) = ((lo_p - lo) / cell, (hi_p - lo) / cell);
+            let (i0, i1) = ((a.x.floor() as i32 - 1).max(0), (b.x.ceil() as i32 + 1).min(nx - 1));
+            let (j0, j1) = ((a.y.floor() as i32 - 1).max(0), (b.y.ceil() as i32 + 1).min(nz - 1));
+            (j0..=j1).flat_map(move |j| (i0..=i1).map(move |i| (i, j)))
+        };
+        for (c, r) in &field.avoid {
+            for (i, j) in cells_in(*c - Vec2::splat(*r), *c + Vec2::splat(*r)) {
+                if to_p(i, j).distance(*c) < *r {
+                    extra[(j * nx + i) as usize] += 25.0;
                 }
+            }
+        }
+        if !field.reuse.is_empty() {
+            let reach = cell * 0.75;
+            let mut near = vec![false; n];
+            for w in field.reuse.iter().flat_map(|r| r.windows(2)) {
+                for (i, j) in cells_in(w[0].min(w[1]) - Vec2::splat(reach), w[0].max(w[1]) + Vec2::splat(reach)) {
+                    let k = (j * nx + i) as usize;
+                    near[k] = near[k] || geom::dist_point_seg(to_p(i, j), w[0], w[1]).0 < reach;
+                }
+            }
+            for (e, _) in extra.iter_mut().zip(&near).filter(|(_, near)| **near) {
+                *e *= 0.45;
             }
         }
         let (si, sj) = to_c(a);
@@ -218,12 +233,16 @@ impl Router<'_> {
         for d in 0..nd {
             let s = sid(si, sj, d);
             gcost[s] = 0.0;
-            heap.push(Node { f: a.distance(b), idx: s as u32 });
+            heap.push(Node { f: a.distance(b), g: 0.0, idx: s as u32 });
         }
         let gmax = cls.max_grade_pct;
         let mut goal = None;
         let mut pops = 0usize;
-        while let Some(Node { idx, .. }) = heap.pop() {
+        while let Some(Node { idx, g: g_then, .. }) = heap.pop() {
+            // a better way there was found since, and has been followed already
+            if g_then > gcost[idx as usize] {
+                continue;
+            }
             pops += 1;
             if pops > 4_000_000 {
                 break;
@@ -278,7 +297,7 @@ impl Router<'_> {
                     gcost[nid] = ng;
                     prev[nid] = idx as u32;
                     let p = to_p(ni, nj);
-                    heap.push(Node { f: ng + p.distance(b), idx: nid as u32 });
+                    heap.push(Node { f: ng + p.distance(b), g: ng, idx: nid as u32 });
                 }
             }
         }
@@ -354,9 +373,25 @@ impl Router<'_> {
         if ctrl.len() < 2 {
             return Err("road needs two distinct points".into());
         }
-        let rmin = cls.min_radius_m();
-        let (pts, bends) = fillet(&ctrl, rmin, &al, cls.design_speed_kmh);
-        let pts = geom::resample(&pts, SAMPLE_M);
+        let (pts, bends) = fillet(&ctrl, cls.min_radius_m(), &al, cls.design_speed_kmh);
+        self.finish(id, class, cls, al, &pts, bends, role)
+    }
+
+    /// A road along a line already as smooth as it should be, kept exactly (its junctions lie on it).
+    pub fn build_line(&self, id: usize, class: &str, line: &[Vec2], role: &str) -> Result<Road, String> {
+        let cls = self.class(class);
+        let al = self.align(&cls);
+        let mut pts = line.to_vec();
+        pts.dedup_by(|a, b| a.distance_squared(*b) < 1e-6);
+        if pts.len() < 2 {
+            return Err("road needs two distinct points".into());
+        }
+        self.finish(id, class, cls, al, &pts, vec![], role)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish(&self, id: usize, class: &str, cls: RoadClass, al: Alignment, pts: &[Vec2], bends: Vec<Bend>, role: &str) -> Result<Road, String> {
+        let pts = geom::resample(pts, SAMPLE_M);
         let (ground, water): (Vec<f32>, Vec<f32>) = pts.iter().map(|p| self.g.height_water(p.x, p.y)).unzip();
         let y = grading::profile(&pts, &ground, &water, &cls, al.bridges);
         let points = pts.iter().zip(&y).map(|(p, y)| [p.x, *y, p.y]).collect();

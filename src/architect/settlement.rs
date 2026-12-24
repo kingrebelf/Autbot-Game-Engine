@@ -198,17 +198,13 @@ pub fn allowed_relief(rs: &RuleSet, w: f32, d: f32) -> f32 {
     small.max(terrace).max(0.8)
 }
 
-struct Gen<'a> {
-    g: &'a dyn Ground,
-    rs: &'a RuleSet,
-    rng: Rng,
-    plan: SettlementPlan,
+pub(super) struct Gen<'a> {
+    pub(super) g: &'a dyn Ground,
+    pub(super) rs: &'a RuleSet,
+    pub(super) rng: Rng,
+    pub(super) plan: SettlementPlan,
     wall_poly: Vec<Vec2>,
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
-    /// roads already lined with plots, and the radius they were lined to
-    plotted: BTreeMap<usize, f32>,
-    /// plots wanted when a trial housing showed the first estimate was short (0 = estimate)
-    plot_target: usize,
 }
 
 pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
@@ -285,75 +281,65 @@ pub fn generate(ground: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementP
         notes,
         stats: json!({}),
     };
-    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None, plotted: BTreeMap::new(), plot_target: 0 };
+    let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None };
     gn.water_field(centre, half);
-    gn.square(centre, radius);
-    gn.road_network(centre, radius);
-    for id in gn.plan.roads.iter().map(|r| r.id).collect::<Vec<_>>() {
-        gn.join_ends(id);
-    }
-    gn.walls(centre, radius);
-    gn.big_buildings(centre, radius, pop);
-    gn.plots(centre, radius, households, mean_hh);
-    // needs first: when the streets do not give every household a plot, lay out more lanes
-    // (back lanes, closes, side streets) and then let the place spread a little, as towns do
-    let mut need_plots = ((households as f32 / mean_hh) * 1.25) as usize + 4;
-    let grown = radius;
-    let mut housed = false;
-    if gn.rs.roads.pattern != "cluster" && gn.rs.roads.pattern != "none" {
-        let infill = if gn.rs.roads.lane_class.is_empty() { gn.rs.roads.street_class.clone() } else { gn.rs.roads.lane_class.clone() };
-        // big places are planned as a core; their infill is bounded so planning stays quick
-        let rounds = if grown > 1500.0 { 0 } else if core && grown > 500.0 { 3 } else { 6 };
-        for round in 0..rounds {
-            if gn.plan.plots.len() >= need_plots {
-                // enough plots on paper: try the housing, and keep it if everyone has a home
-                let snap = (gn.plan.clone(), gn.rng.clone());
-                let left = gn.housing(households);
-                if left <= 0 {
-                    housed = true;
-                    break;
-                }
-                (gn.plan, gn.rng) = snap;
-                let got = (households as i64 - left).max(1) as f32;
-                need_plots = ((gn.plan.plots.len() as f32 * households as f32 / got) * 1.1) as usize + 4;
-                gn.plot_target = need_plots;
-            }
-            if round >= 2 && !core && radius < grown * 1.5 {
-                radius = (radius * 1.12).min(grown * 1.5);
-            }
-            let spacing = (gn.rs.layout.setback_front_m[1] + gn.rs.layout.setback_rear_m + 6.0).max(gn.rs.layout.depth_m[0] * 0.6).max(14.0);
-            gn.branches_spaced(centre, radius, &infill, 2.0, spacing);
-            gn.prune_plots();
-            gn.plots(centre, radius, households, mean_hh);
+    let need = ((households as f32 / mean_hh) * 1.1) as usize + 4;
+    if matches!(rs.roads.pattern.as_str(), "cluster" | "none") {
+        gn.square(centre, radius);
+        gn.road_network(centre, radius);
+        for id in gn.plan.roads.iter().map(|r| r.id).collect::<Vec<_>>() {
+            gn.join_ends(id);
         }
-        if !housed && gn.plan.plots.len() < need_plots && gn.rs.layout.alley_m > 0.0 {
-            gn.alley_plots(centre, radius, need_plots);
-        }
-        if radius > grown {
-            gn.plan.radius_m = r2(radius);
-            gn.plan.notes.push(format!("The place spread from {grown:.0} m to {radius:.0} m to house everyone."));
-        }
-    }
-    // streets laid out later can pass close to the end of an earlier one: join those up too
-    for id in gn.plan.roads.iter().map(|r| r.id).collect::<Vec<_>>() {
-        gn.join_ends(id);
-    }
-    // a turning circle belongs at a dead end: where its street now meets another, it goes
-    {
-        let roads: Vec<Vec<Vec2>> = gn.plan.roads.iter().map(|r| r.xz()).collect();
-        gn.plan.features.retain(|f| {
-            if f.kind != "turning_circle" {
-                return true;
-            }
-            let p = Vec2::new(f.pos[0], f.pos[2]);
-            !roads.iter().any(|r| {
-                let own = r.first().map(|a| a.distance(p) < 2.0).unwrap_or(false) || r.last().map(|a| a.distance(p) < 2.0).unwrap_or(false);
-                !own && geom::dist_point_poly(p, r).0 < 14.0
-            })
-        });
-    }
-    if !housed {
+        gn.walls(centre, radius);
+        gn.big_buildings(centre, radius, pop);
+        gn.compounds(centre, radius, households);
         gn.housing(households);
+    } else {
+        // the density gives a first size; the land and the streets it allows decide the real one, so the
+        // whole place is laid out again a little larger or smaller until it fits its people
+        let blank = gn;
+        let mut best: Option<(i64, f32, Gen)> = None;
+        let mut r = radius;
+        for round in 0..if radius > 1200.0 { 2 } else { 5 } {
+            let mut g = Gen { g: blank.g, rs, rng: blank.rng.clone(), plan: blank.plan.clone(), wall_poly: vec![], water_dist: blank.water_dist.clone() };
+            g.plan.radius_m = r2(r);
+            g.central_square(centre, r);
+            g.street_network(centre, r);
+            g.village_green(centre);
+            g.walls(centre, r);
+            g.big_buildings(centre, r, pop);
+            let all = g.street_plots(centre, r);
+            let mut want = need;
+            let left = loop {
+                let snap = (g.plan.clone(), g.rng.clone());
+                g.plan.plots = all.iter().take(want).cloned().collect();
+                let left = g.housing(households);
+                if left <= 0 || want >= all.len() {
+                    break left;
+                }
+                let got = (households as i64 - left).max(1) as f32;
+                want = ((want as f32 * households as f32 / got) * 1.06) as usize + 2;
+                (g.plan, g.rng) = snap;
+            };
+            let spare = all.len() as f32 / want.min(all.len()).max(1) as f32;
+            if std::env::var_os("ARCH_DEBUG").is_some() {
+                eprintln!("layout {round}: radius {r:.0}, {} roads, {} plots, {want} wanted, {left} unhoused", g.plan.roads.len(), all.len());
+            }
+            let k = if left > 0 { (households as f32 / (households as i64 - left).max(1) as f32).sqrt().clamp(1.06, 1.35) } else { (1.08 / spare).sqrt() };
+            let better = best.as_ref().is_none_or(|b| if b.0.max(left) > 0 { left < b.0 } else { r < b.1 });
+            if better {
+                best = Some((left, r, g));
+            }
+            let next = (r * k).clamp(radius * 0.5, radius * if core { 1.1 } else { 1.7 });
+            if (left <= 0 && spare < 1.25) || (next / r - 1.0).abs() < 0.03 {
+                break;
+            }
+            r = next;
+        }
+        let (_, r, g) = best.unwrap();
+        gn = g;
+        radius = r;
+        gn.trim_streets(centre);
     }
     if !opt.essentials_only {
         gn.services(centre, radius, pop);
@@ -473,6 +459,31 @@ pub fn find_site(g: &dyn Ground, rs: &RuleSet, around: Vec2, radius: f32, rng: &
     best.1
 }
 
+/// Plots by place, so a new one is only held against its neighbours.
+#[derive(Default)]
+struct PlotIndex {
+    cells: std::collections::HashMap<(i32, i32), Vec<Obb>>,
+}
+
+impl PlotIndex {
+    const CELL: f32 = 40.0;
+    fn cells(o: &Obb) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let r = o.half.length();
+        let lo = ((o.c - Vec2::splat(r)) / Self::CELL).floor().as_ivec2();
+        let hi = ((o.c + Vec2::splat(r)) / Self::CELL).floor().as_ivec2();
+        (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).map(move |y| (x, y)))
+    }
+    fn add(&mut self, o: Obb) {
+        for c in Self::cells(&o) {
+            self.cells.entry(c).or_default().push(o);
+        }
+    }
+    fn free(&self, o: &Obb) -> bool {
+        let g = o.grow(-0.05);
+        Self::cells(o).all(|c| self.cells.get(&c).is_none_or(|v| !v.iter().any(|q| q.grow(-0.05).overlaps(&g))))
+    }
+}
+
 impl Gen<'_> {
     fn next_id(&self) -> usize {
         self.plan.buildings.iter().map(|b| b.id + 1).max().unwrap_or(0)
@@ -537,7 +548,7 @@ impl Gen<'_> {
         self.plan.squares.push(Square { kind: l.centre.clone(), centre: [r2(centre.x), r2(centre.y)], size: [r2(s), r2(s * shape)], angle_deg: deg(angle), obb });
     }
 
-    fn router(&self) -> Router<'_> {
+    pub(super) fn router(&self) -> Router<'_> {
         Router { g: self.g, rs: self.rs, seed: self.plan.seed }
     }
 
@@ -552,7 +563,7 @@ impl Gen<'_> {
         }
     }
 
-    fn route_road(&mut self, class: &str, a: Vec2, b: Vec2, role: &str, reuse: bool) -> Option<usize> {
+    pub(super) fn route_road(&mut self, class: &str, a: Vec2, b: Vec2, role: &str, reuse: bool) -> Option<usize> {
         let mut field = CostField::default();
         for s in &self.plan.squares {
             field.avoid.push((Vec2::from(s.centre), s.size[0].max(s.size[1]) * 0.5));
@@ -675,7 +686,7 @@ impl Gen<'_> {
         }
     }
 
-    fn exits(&mut self, centre: Vec2, radius: f32) -> Vec<(Vec2, Vec2)> {
+    pub(super) fn exits(&mut self, centre: Vec2, radius: f32) -> Vec<(Vec2, Vec2)> {
         let [lo, hi] = self.rs.roads.exits;
         let n = self.rng.int(lo as i64, hi.max(lo) as i64).max(1) as usize;
         let base = self.rng.f() * std::f32::consts::TAU;
@@ -705,259 +716,15 @@ impl Gen<'_> {
         out
     }
 
+    /// Places without streets (camps, clusters of compounds): only the ways in.
     fn road_network(&mut self, centre: Vec2, radius: f32) {
-        let pat = self.rs.roads.pattern.clone();
-        let art = self.rs.roads.arterial_class.clone();
-        let street = self.rs.roads.street_class.clone();
-        let lane = self.rs.roads.lane_class.clone();
-        let path = self.rs.roads.path_class.clone();
         let exits = self.exits(centre, radius);
-        match pat.as_str() {
-            "grid" => {
-                let theta = self.grid_angle(centre);
-                let [sx, sz] = self.rs.roads.grid_spacing_m;
-                let (ax, az) = (Vec2::new(theta.cos(), theta.sin()), Vec2::new(-theta.sin(), theta.cos()));
-                let r = radius;
-                let nx = (r / sx).ceil() as i32;
-                let nz = (r / sz).ceil() as i32;
-                for i in -nx..=nx {
-                    let off = i as f32 * sx;
-                    if off.abs() >= r {
-                        continue;
-                    }
-                    let l = (r * r - off * off).sqrt();
-                    let a = centre + ax * off - az * l;
-                    let b = centre + ax * off + az * l;
-                    let class = if i == 0 { &art } else { &street };
-                    self.grid_line(class, a, b, "grid");
-                }
-                for j in -nz..=nz {
-                    let off = j as f32 * sz;
-                    if off.abs() >= r {
-                        continue;
-                    }
-                    let l = (r * r - off * off).sqrt();
-                    let a = centre + az * off - ax * l;
-                    let b = centre + az * off + ax * l;
-                    let class = if j == 0 { &art } else { &street };
-                    self.grid_line(class, a, b, "grid");
-                }
-                // country roads from the edge of the grid (section-line roads in North America)
-                let ex = if self.rs.roads.exit_class.is_empty() || !self.rs.roads.classes.contains_key(&self.rs.roads.exit_class) { art.clone() } else { self.rs.roads.exit_class.clone() };
-                for (dir, end) in exits {
-                    let start = centre + dir * radius * 0.98;
-                    self.route_road(&ex, start, end, "exit", false);
-                }
-            }
-            "radial" => {
-                for (dir, end) in exits.iter() {
-                    let start = self.square_edge(centre, *dir);
-                    self.route_road(&art, start, *end, "exit", false);
-                }
-                let rings = if self.rs.roads.rings.is_empty() { vec![0.5, 0.85] } else { self.rs.roads.rings.clone() };
-                for f in rings {
-                    let rr = radius * f;
-                    let n = ((rr * std::f32::consts::TAU) / 20.0).ceil().max(12.0) as usize;
-                    let pts: Vec<Vec2> = (0..=n).map(|k| centre + Vec2::from_angle(k as f32 / n as f32 * std::f32::consts::TAU) * rr).collect();
-                    // try the ring whole, then in arcs
-                    if self.add_road(&street, &pts, "ring").is_none() {
-                        let q = n / 6;
-                        for a in 0..6 {
-                            let arc = &pts[a * q..((a + 1) * q + 1).min(pts.len())];
-                            if arc.len() >= 2 {
-                                self.add_road(&street, arc, "ring");
-                            }
-                        }
-                    }
-                }
-                self.branches(centre, radius, &street, 0.6);
-            }
-            "linear" => {
-                // one main street through the centre along the easiest line
-                let mut e = exits.clone();
-                if e.len() < 2 {
-                    let d = e.first().map(|x| x.0).unwrap_or(Vec2::X);
-                    e.push((-d, centre - d * radius * 1.7));
-                }
-                let (d0, e0) = e[0];
-                let opp = e.iter().skip(1).min_by(|a, b| a.0.dot(d0).partial_cmp(&b.0.dot(d0)).unwrap()).copied().unwrap();
-                self.route_road(&art, centre, e0, "main_street", false);
-                self.route_road(&art, centre, opp.1, "main_street", true);
-                for (dir, end) in e.iter().skip(1) {
-                    if end.distance(opp.1) > 1.0 {
-                        let start = centre + *dir * radius * 0.3;
-                        self.route_road(&street, start, *end, "exit", true);
-                    }
-                }
-                self.branches(centre, radius, &lane, 0.35);
-            }
-            "cul_de_sac" => {
-                for (dir, end) in exits.iter() {
-                    let start = self.square_edge(centre, *dir);
-                    self.route_road(&art, start, *end, "exit", false);
-                }
-                // collector loop
-                let n = 8;
-                let rr = radius * 0.55;
-                let mut pts = vec![];
-                for k in 0..n {
-                    let a = k as f32 / n as f32 * std::f32::consts::TAU + self.rng.f() * 0.2;
-                    pts.push(centre + Vec2::from_angle(a) * rr * self.rng.range([0.85, 1.15]));
-                }
-                for k in 0..n {
-                    self.route_road(&street, pts[k], pts[(k + 1) % n], "collector", true);
-                }
-                // dead-end branches with turning bulbs
-                let collectors: Vec<Vec<Vec2>> = self.plan.roads.iter().filter(|r| r.role == "collector").map(|r| r.xz()).collect();
-                for c in collectors {
-                    let len = geom::poly_len(&c);
-                    let mut s = self.rng.range([30.0, 60.0]);
-                    while s < len - 30.0 {
-                        let (p, t) = geom::poly_at(&c, s);
-                        let nrm = Vec2::new(-t.y, t.x);
-                        let side = if self.rng.chance(0.5) { 1.0 } else { -1.0 };
-                        let l = self.rng.range([60.0, 130.0]);
-                        let end = p + nrm * side * l + t * self.rng.range([-20.0, 20.0]);
-                        if end.distance(centre) < radius * 1.05 {
-                            if let Some(id) = self.add_road(&lane, &[p + nrm * side * 6.0, end], "cul_de_sac") {
-                                let e = *self.plan.roads.iter().find(|r| r.id == id).unwrap().points.last().unwrap();
-                                self.plan.features.push(Feature { kind: "turning_circle".into(), pos: e, yaw_deg: 0.0, size: [24.0, 0.1, 24.0] });
-                            }
-                        }
-                        s += self.rng.range([70.0, 110.0]);
-                    }
-                }
-            }
-            "cluster" => {
-                for (_dir, end) in exits.iter() {
-                    self.route_road(&art, centre, *end, "exit", true);
-                }
-                // compounds are laid out in `plots`; paths join them there
-                let _ = path;
-            }
-            "none" => {}
-            _ => {
-                // organic: exits from the square, then side streets that join up
-                for (dir, end) in exits.iter() {
-                    let start = self.square_edge(centre, *dir);
-                    self.route_road(&art, start, *end, "exit", true);
-                }
-                self.branches(centre, radius, &street, 1.0);
-                if radius > 250.0 {
-                    self.branches(centre, radius, &lane, 0.5);
-                }
+        if self.rs.roads.pattern == "cluster" {
+            let art = self.rs.roads.arterial_class.clone();
+            for (_, end) in exits {
+                self.route_road(&art, centre, end, "exit", true);
             }
         }
-    }
-
-    fn grid_angle(&mut self, centre: Vec2) -> f32 {
-        match self.rs.roads.grid_orientation.as_str() {
-            "random" => self.rng.f() * std::f32::consts::FRAC_PI_2,
-            "contour" | "river" => {
-                // along the slope's contour (rivers run in valleys, so this follows them too)
-                let e = 30.0;
-                let dx = self.g.height(centre.x + e, centre.y) - self.g.height(centre.x - e, centre.y);
-                let dz = self.g.height(centre.x, centre.y + e) - self.g.height(centre.x, centre.y - e);
-                if dx.abs() + dz.abs() < 0.05 { 0.0 } else { dz.atan2(dx) + std::f32::consts::FRAC_PI_2 }
-            }
-            _ => 0.0,
-        }
-    }
-
-    /// A straight grid street, split where it cannot be built (too steep, water).
-    fn grid_line(&mut self, class: &str, a: Vec2, b: Vec2, role: &str) {
-        if self.add_road(class, &[a, b], role).is_some() {
-            return;
-        }
-        let pts = geom::resample(&[a, b], 30.0);
-        let mut run: Vec<Vec2> = vec![];
-        let wl = self.g.water_level();
-        for p in pts {
-            if self.g.height(p.x, p.y) < wl + 0.3 {
-                let r = std::mem::take(&mut run);
-                self.add_road_pieces(class, &r, role);
-            } else {
-                run.push(p);
-            }
-        }
-        self.add_road_pieces(class, &run, role);
-    }
-
-    /// A straight street that breaks a rule as a whole (too steep somewhere) is built in the
-    /// pieces that keep the rules, as grid towns on hills do (stepped streets, dead ends).
-    fn add_road_pieces(&mut self, class: &str, pts: &[Vec2], role: &str) {
-        if pts.len() < 2 || self.add_road(class, pts, role).is_some() {
-            return;
-        }
-        if geom::poly_len(pts) < 50.0 || pts.len() < 3 {
-            return;
-        }
-        let m = pts.len() / 2;
-        let (a, b) = (pts[..=m].to_vec(), pts[m..].to_vec());
-        self.add_road_pieces(class, &a, role);
-        self.add_road_pieces(class, &b, role);
-    }
-
-    /// Side streets branching off existing roads, curving to join others.
-    fn branches(&mut self, centre: Vec2, radius: f32, class: &str, density: f32) {
-        self.branches_spaced(centre, radius, class, density, 0.0);
-    }
-
-    /// Side streets off the existing ones. With `spacing` > 0 (infill lanes) a new lane takes
-    /// its own line instead of joining the old ones, and is dropped when much of it runs closer
-    /// than `spacing` to another road (it would only cut plots, not add any).
-    fn branches_spaced(&mut self, centre: Vec2, radius: f32, class: &str, density: f32, spacing: f32) {
-        let parents: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().map(|r| (r.xz(), r.width_m)).collect();
-        let mut made = 0;
-        let cap = ((radius / 40.0).powf(1.4) * density) as usize + 2;
-        for (pts, w) in parents {
-            let len = geom::poly_len(&pts);
-            let mut s = self.rng.range(self.rs.roads.branch_spacing_m) * 0.5;
-            while s < len && made < cap {
-                let (p, t) = geom::poly_at(&pts, s);
-                s += self.rng.range(self.rs.roads.branch_spacing_m);
-                if p.distance(centre) > radius * 0.95 {
-                    continue;
-                }
-                let nrm = Vec2::new(-t.y, t.x) * if self.rng.chance(0.5) { 1.0 } else { -1.0 };
-                let l = self.rng.range(self.rs.roads.branch_length_m);
-                let turn = self.rng.range([-0.5, 0.5]);
-                let dir = (nrm * turn.cos() + t * turn.sin()).normalize();
-                let end = p + dir * l;
-                if end.distance(centre) > radius * 1.05 {
-                    continue;
-                }
-                let start = p + nrm * (w * 0.5 + 1.0);
-                if let Some(id) = self.route_road(class, start, end, "branch", spacing <= 0.0) {
-                    if spacing > 0.0 && self.crowded(id, spacing) {
-                        self.plan.roads.retain(|r| r.id != id);
-                        continue;
-                    }
-                    self.join_ends(id);
-                    made += 1;
-                }
-            }
-        }
-    }
-
-    /// Whether more than a quarter of road `id` (away from its ends) runs within `spacing` m
-    /// of another road.
-    fn crowded(&self, id: usize, spacing: f32) -> bool {
-        let Some(r) = self.plan.roads.iter().find(|r| r.id == id) else { return false };
-        let pts = r.xz();
-        let len = geom::poly_len(&pts);
-        let others: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().filter(|o| o.id != id).map(|o| (o.xz(), o.width_m * 0.5)).collect();
-        let (mut near, mut n) = (0, 0);
-        let mut s = spacing.min(len * 0.25);
-        while s < len - spacing.min(len * 0.25) {
-            let (p, _) = geom::poly_at(&pts, s);
-            n += 1;
-            if others.iter().any(|(o, hw)| geom::dist_point_poly(p, o).0 < spacing + hw + r.width_m * 0.5) {
-                near += 1;
-            }
-            s += 4.0;
-        }
-        n == 0 || near * 4 > n
     }
 
     fn walls(&mut self, centre: Vec2, radius: f32) {
@@ -1049,14 +816,16 @@ impl Gen<'_> {
             if Some(r.id) == ignore_road {
                 continue;
             }
-            let pts = r.xz();
             let hw = r.width_m * 0.5 + 0.5;
-            // quick reject
-            if geom::dist_point_poly(o.c, &pts).0 > o.half.length() + hw + 2.0 {
-                continue;
-            }
-            for w in pts.windows(2) {
-                if o.hits_segment(w[0], w[1], hw) {
+            let reach = Vec2::splat(o.half.length() + hw + 0.1);
+            let (lo, hi) = (o.c - reach, o.c + reach);
+            for w in r.points.windows(2) {
+                let (a, b) = (Vec2::new(w[0][0], w[0][2]), Vec2::new(w[1][0], w[1][2]));
+                // (a stretch whose box is clear of the plot's cannot touch it)
+                if a.min(b).cmpgt(hi).any() || a.max(b).cmplt(lo).any() {
+                    continue;
+                }
+                if o.hits_segment(a, b, hw) {
                     return Some("road");
                 }
             }
@@ -1066,8 +835,10 @@ impl Gen<'_> {
                 return Some("square");
             }
         }
+        let wide = o.grow(gap * 0.5);
         for b in &self.plan.buildings {
-            if o.grow(gap * 0.5).overlaps(&b.obb.grow(gap * 0.5)) {
+            let other = b.obb.grow(gap * 0.5);
+            if wide.c.distance(other.c) < wide.half.length() + other.half.length() && wide.overlaps(&other) {
                 return Some("building");
             }
         }
@@ -1507,31 +1278,22 @@ impl Gen<'_> {
         false
     }
 
-    fn plots(&mut self, centre: Vec2, radius: f32, households: u32, mean_hh: f32) {
-        if self.rs.roads.pattern == "cluster" {
-            self.compounds(centre, radius, households);
-            return;
-        }
-        let need = (((households as f32 / mean_hh) * 1.25) as usize + 4).max(self.plot_target);
+    /// Every plot the streets offer, the best placed first (near the centre, main streets before side streets).
+    fn street_plots(&mut self, centre: Vec2, radius: f32) -> Vec<Plot> {
         let l = self.rs.layout.clone();
         let art = self.rs.roads.arterial_class.clone();
-        // main streets first: they fill up first in real towns
         let mut order: Vec<usize> = (0..self.plan.roads.len()).collect();
+        // corner plots go to the more important street
         order.sort_by_key(|&i| {
             let r = &self.plan.roads[i];
             (if r.class == art { 0 } else if r.class == self.rs.roads.street_class { 1 } else { 2 }, (geom::dist_point_poly(centre, &r.xz()).0) as i64)
         });
+        let mut index = PlotIndex::default();
+        let mut out: Vec<Plot> = vec![];
+        let min_d = l.setback_front_m[1] + l.setback_rear_m + 6.0;
         let mut seq = 0usize;
-        let mut why = [0u32; 6];
         for i in order {
-            if self.plan.plots.len() >= need {
-                break;
-            }
             let r = self.plan.roads[i].clone();
-            if self.plotted.get(&r.id).is_some_and(|&done| done >= radius) {
-                continue;
-            }
-            self.plotted.insert(r.id, radius);
             let cls = self.rs.roads.classes.get(&r.class).cloned().unwrap_or_default();
             if !cls.frontage || r.role == "drive" || r.role == "airport_access" {
                 continue;
@@ -1540,89 +1302,78 @@ impl Gen<'_> {
             let pts = r.xz();
             let len = geom::poly_len(&pts);
             for side in [1.0f32, -1.0] {
-                let mut s = 4.0;
-                while s < len - 4.0 && self.plan.plots.len() < need {
-                    let f = self.rng.range(l.frontage_m) * if main { l.main_street_frontage_scale } else { 1.0 };
-                    let d = self.rng.range(l.depth_m);
+                let mut s = 2.0;
+                let mut f = self.rng.range(l.frontage_m) * if main { l.main_street_frontage_scale } else { 1.0 };
+                let mut d = self.rng.range(l.depth_m);
+                while s + f < len + 2.0 {
                     let (p, t) = geom::poly_at(&pts, s + f * 0.5);
-                    s += f;
                     let nrm = Vec2::new(-t.y, t.x) * side;
                     let front = p + nrm * (r.width_m * 0.5 + 0.5);
-                    let c = front + nrm * d * 0.5;
-                    if c.distance(centre) > radius * 1.08 {
-                        why[0] += 1;
-                        continue;
-                    }
-                    // a plot cut short by a back lane or a neighbour is still a plot, down to
-                    // the depth a house and its yard need (as burgage plots were)
-                    let min_d = l.setback_front_m[1] + l.setback_rear_m + 6.0;
+                    // a plot cut short by the street behind or a neighbour is still a plot, down to the depth a
+                    // house and its yard need (as burgage plots were)
                     let mut fit = None;
-                    for k in [1.0f32, 0.75, 0.55, 0.4, 0.3] {
+                    for k in [1.0f32, 0.88, 0.75, 0.62, 0.5, 0.4, 0.3] {
                         let dk = d * k;
                         if k < 1.0 && dk < min_d {
                             break;
                         }
                         let o = obb_from(front + nrm * dk * 0.5, f, dk, geom::seg_angle(nrm));
-                        if self.free(&o.grow(-0.05), 0.0, Some(r.id)) && !self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
-                            fit = Some(o);
+                        if index.free(&o) && self.free(&o.grow(-0.05), 0.0, Some(r.id)) {
+                            fit = Some((o, dk));
                             break;
                         }
                     }
-                    let Some(o) = fit else {
-                        why[1] += 1;
+                    let own = |o: &Obb| pts.windows(2).any(|w| o.grow(-0.3).hits_segment(w[0], w[1], r.width_m * 0.5));
+                    let Some((o, dk)) = fit.filter(|(o, _)| o.c.distance(centre) < radius * 1.2 && !own(o) && self.g.height(front.x, front.y) > self.g.water_level() + 0.3) else {
+                        // slide along to where the next one fits, so plots stand shoulder to shoulder
+                        s += (f * 0.25).clamp(1.0, 4.0);
+                        seq += 2;
                         continue;
                     };
-                    let c = o.c;
-                    // not crossing its own road elsewhere (bends)
-                    if pts.windows(2).any(|w| o.grow(-0.3).hits_segment(w[0], w[1], r.width_m * 0.5)) {
-                        why[2] += 1;
-                        continue;
-                    }
-                    if self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
-                        why[3] += 1;
-                        continue;
-                    }
-                    let h = self.g.height(front.x, front.y);
-                    if h < self.g.water_level() + 0.3 {
-                        why[4] += 1;
-                        continue;
-                    }
-                    let id = self.plan.plots.len();
                     seq += 1;
-                    self.plan.plots.push(Plot { id, road: r.id, side: side as i32, seq, main_street: main, tier: String::new(), centre: [r2(c.x), r2(c.y)], size: [r2(f), r2(d)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
+                    index.add(o);
+                    out.push(Plot { id: 0, road: r.id, side: side as i32, seq, main_street: main, tier: String::new(), centre: [r2(o.c.x), r2(o.c.y)], size: [r2(f), r2(dk)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
+                    s += f;
+                    f = self.rng.range(l.frontage_m) * if main { l.main_street_frontage_scale } else { 1.0 };
+                    d = self.rng.range(l.depth_m);
                 }
                 seq += 1000;
             }
         }
-        if std::env::var_os("ARCH_DEBUG").is_some() {
-            eprintln!("plots: need {need}, made {}, rejected far/blocked/own-road/overlap/wet {:?}", self.plan.plots.len(), &why[..5]);
+        if l.alley_m > 0.0 {
+            self.alley_plots(centre, radius, &mut index, &mut out);
         }
+        // a town fills up from its centre, and along its main streets first
+        out.sort_by(|a, b| {
+            // and behind its walls before anyone settles outside them
+            let k = |p: &Plot| p.obb.c.distance(centre) * if p.main_street { 0.85 } else { 1.0 } * if self.inside_wall(p.obb.c) { 1.0 } else { 1.5 };
+            k(a).total_cmp(&k(b))
+        });
+        for (i, p) in out.iter_mut().enumerate() {
+            p.id = i;
+        }
+        self.score_plots(centre, radius, &mut out);
+        out
+    }
 
-        // what each plot offers
-        let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
-        let hs: Vec<f32> = self.plan.plots.iter().map(|p| self.g.height(p.obb.c.x, p.obb.c.y)).collect();
-        for h in &hs {
-            hmin = hmin.min(*h);
-            hmax = hmax.max(*h);
-        }
+    /// What each plot offers.
+    fn score_plots(&self, centre: Vec2, radius: f32, plots: &mut [Plot]) {
+        let hs: Vec<f32> = plots.iter().map(|p| self.g.height(p.obb.c.x, p.obb.c.y)).collect();
+        let (hmin, hmax) = hs.iter().fold((f32::MAX, f32::MIN), |a, h| (a.0.min(*h), a.1.max(*h)));
         let wl = self.g.water_level();
-        for (k, p) in self.plan.plots.iter_mut().enumerate() {
-            let _ = k;
+        for (p, h) in plots.iter_mut().zip(hs) {
             p.score.insert("centre".into(), 1.0 - (p.obb.c.distance(centre) / radius).min(1.0));
-            p.score.insert("high_ground".into(), if hmax > hmin { (hs[k] - hmin) / (hmax - hmin) } else { 0.0 });
-            p.score.insert("flood".into(), if hs[k] - wl < 3.0 { 1.0 } else { 0.0 });
+            p.score.insert("high_ground".into(), if hmax > hmin { (h - hmin) / (hmax - hmin) } else { 0.0 });
+            p.score.insert("flood".into(), if h - wl < 3.0 { 1.0 } else { 0.0 });
             p.score.insert("main_street".into(), if p.main_street { 1.0 } else { 0.0 });
             p.score.insert("quiet".into(), if p.main_street { 0.0 } else { 1.0 });
-        }
-        let wd: Vec<f32> = self.plan.plots.iter().map(|p| self.water_distance(p.obb.c)).collect();
-        for (k, p) in self.plan.plots.iter_mut().enumerate() {
-            p.score.insert("water".into(), (-wd[k] / 150.0).exp());
+            p.score.insert("water".into(), (-self.water_distance(p.obb.c) / 150.0).exp());
         }
     }
 
     /// Plots packed between the streets, each reached by an alley: pairs of small plots back
     /// to back on a grid, each facing the nearest street, kept clear of roads, plots and buildings.
-    fn alley_plots(&mut self, centre: Vec2, radius: f32, need: usize) {
+    fn alley_plots(&mut self, centre: Vec2, radius: f32, index: &mut PlotIndex, out: &mut Vec<Plot>) {
         let l = self.rs.layout.clone();
         let f = (l.frontage_m[0] + l.frontage_m[1]) * 0.5;
         let d = (l.depth_m[0] + l.depth_m[1]) * 0.5;
@@ -1634,9 +1385,6 @@ impl Gen<'_> {
         let wl = self.g.water_level();
         for j in -nz..=nz {
             for i in -nx..=nx {
-                if self.plan.plots.len() >= need {
-                    return;
-                }
                 let p0 = centre + Vec2::new(i as f32 * sx, j as f32 * sz);
                 if p0.distance(centre) > radius {
                     continue;
@@ -1648,52 +1396,15 @@ impl Gen<'_> {
                     let c = p0 + Vec2::new(self.rng.range([-0.4, 0.4]), side * d * 0.5 + self.rng.range([-0.3, 0.3]));
                     let face = Vec2::new(0.0, -side); // the plot frame faces away from its front
                     let o = obb_from(c, f * 0.97, d * 0.97, geom::seg_angle(face) + self.rng.range([-0.07, 0.07]));
-                    if !self.free(&o.grow(-0.05), 0.0, None) || self.plan.plots.iter().any(|q| q.obb.grow(-0.05).overlaps(&o.grow(-0.05))) {
+                    if !index.free(&o) || !self.free(&o.grow(-0.05), 0.0, None) || self.g.height(c.x, c.y) < wl + 0.3 {
                         continue;
                     }
-                    if self.g.height(c.x, c.y) < wl + 0.3 {
-                        continue;
-                    }
-                    let id = self.plan.plots.len();
-                    seq += 1;
-                    self.plan.plots.push(Plot { id, road: rid, side: side as i32, seq, main_street: false, tier: String::new(), centre: [r2(c.x), r2(c.y)], size: [r2(f), r2(d)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
+                    seq += 2;
+                    index.add(o);
+                    out.push(Plot { id: 0, road: rid, side: side as i32, seq, main_street: false, tier: String::new(), centre: [r2(c.x), r2(c.y)], size: [r2(f), r2(d)], angle_deg: deg(o.angle), used: false, obb: o, score: BTreeMap::new() });
                 }
             }
         }
-    }
-
-    /// New lanes cut through plots laid out before them: shorten those plots behind the lane,
-    /// as back lanes cut burgage plots, or give them up.
-    fn prune_plots(&mut self) {
-        let l = self.rs.layout.clone();
-        let min_d = l.setback_front_m[1] + l.setback_rear_m + 6.0;
-        let mut keep = vec![];
-        for mut p in std::mem::take(&mut self.plan.plots) {
-            if self.free(&p.obb.grow(-0.05), 0.0, Some(p.road)) {
-                keep.push(p);
-                continue;
-            }
-            let depth = p.obb.half.y * 2.0;
-            for k in [0.75f32, 0.55, 0.4, 0.3] {
-                let dk = depth * k;
-                if dk < min_d {
-                    break;
-                }
-                let c = p.obb.to_world(Vec2::new(0.0, -p.obb.half.y + dk * 0.5));
-                let o = Obb { c, half: Vec2::new(p.obb.half.x, dk * 0.5), angle: p.obb.angle };
-                if self.free(&o.grow(-0.05), 0.0, Some(p.road)) {
-                    p.obb = o;
-                    p.centre = [r2(c.x), r2(c.y)];
-                    p.size = [p.size[0], r2(dk)];
-                    keep.push(p);
-                    break;
-                }
-            }
-        }
-        for (i, p) in keep.iter_mut().enumerate() {
-            p.id = i;
-        }
-        self.plan.plots = keep;
     }
 
     /// Compounds round shared yards (cluster pattern), joined by paths.

@@ -298,10 +298,19 @@ pub struct GroundRoute {
     pub levels: u32,
 }
 
+/// The longest route planned over open ground: the search box grows with the square of it.
+pub const MAX_ROUTE_M: f32 = 100_000.0;
+
 /// Outdoor route from `from` to `to`. Short trips search a fine lattice directly; long
 /// ones find a corridor on a coarse lattice first.
 pub fn route(s: &mut Sampler, from: P2, to: P2, fine: Option<f32>) -> Result<GroundRoute, String> {
+    if !from.iter().chain(&to).all(|x| x.is_finite()) {
+        return Err("a route needs finite coordinates".into());
+    }
     let d = super::world::dist(from, to);
+    if d > MAX_ROUTE_M {
+        return Err(format!("{:.0} km is too far for one route (limit {:.0} km)", d / 1000.0, MAX_ROUTE_M / 1000.0));
+    }
     let fine = fine.unwrap_or(if d < 400.0 { 2.0 } else if d < 3000.0 { 4.0 } else { 8.0 }).max(0.5);
     let pad = (d * 0.5).max(60.0);
     let bounds_for = |cell: f32, pad: f32| -> [i32; 4] {
@@ -313,13 +322,8 @@ pub fn route(s: &mut Sampler, from: P2, to: P2, fine: Option<f32>) -> Result<Gro
         // coarse pass
         let cc = (d / 100.0).clamp(fine * 4.0, 400.0);
         let cb = bounds_for(cc, pad);
-        let mut pts = vec![];
-        for i in cb[0]..=cb[2] {
-            for j in cb[1]..=cb[3] {
-                pts.push((i, j));
-            }
-        }
-        if pts.len() < 400_000 {
+        if (cb[2] - cb[0] + 1) as i64 * ((cb[3] - cb[1] + 1) as i64) < 400_000 {
+            let pts: Vec<(i32, i32)> = (cb[0]..=cb[2]).flat_map(|i| (cb[1]..=cb[3]).map(move |j| (i, j))).collect();
             s.prefetch(&pts, cc);
         }
         let coarse = astar(s, from, to, &Search { cell: cc, bounds: cb, corridor: None, max_expand: 300_000 });
@@ -428,6 +432,19 @@ mod tests {
         // the ridge at x=-200 has a pass at |z| < 20
         let r = route(&mut s, [-300.0, 150.0], [-100.0, 150.0], None).unwrap();
         assert!(r.points.iter().any(|q| (q[0] + 200.0).abs() < 15.0 && q[1].abs() < 25.0), "went through the pass: {:?}", r.points);
+    }
+
+    #[test]
+    fn impossible_routes_are_refused_at_once() {
+        let g = TestGround::new();
+        let w = NavWorld::default();
+        let p = Profile::default();
+        let mut s = Sampler::new(&g, &w, &p);
+        let t = std::time::Instant::now();
+        assert!(route(&mut s, [0.0, 0.0], [1.0e7, 0.0], None).is_err());
+        assert!(route(&mut s, [f32::NAN, 0.0], [10.0, 0.0], None).is_err());
+        assert!(route(&mut s, [0.0, 0.0], [f32::INFINITY, 0.0], None).is_err());
+        assert!(t.elapsed().as_millis() < 100);
     }
 
     #[test]

@@ -2529,8 +2529,12 @@ fn veg_alpha(i: VOut) -> f32 {
     return 1.0;
 }
 
-fn veg_shaded(i: VOut, front: bool) -> vec3f {
-    var m = veg_material(i, front, dpdx(i.rel), dpdy(i.rel), dpdx(i.uv), dpdy(i.uv), dpdx(i.opos), dpdy(i.opos));
+// Screen derivatives of what a fragment's material is looked up by.
+struct VegGrad { p1: vec3f, p2: vec3f, uv1: vec2f, uv2: vec2f, o1: vec3f, o2: vec3f };
+fn veg_grad(i: VOut) -> VegGrad { return VegGrad(dpdx(i.rel), dpdy(i.rel), dpdx(i.uv), dpdy(i.uv), dpdx(i.opos), dpdy(i.opos)); }
+
+fn veg_shaded(i: VOut, front: bool, g: VegGrad) -> vec3f {
+    var m = veg_material(i, front, g.p1, g.p2, g.uv1, g.uv2, g.o1, g.o2);
     let fauna = (i.mat & 0xffu) == MAT_FAUNA;
     if (fauna && i.imp.w > 5.0 && i.imp.w < 35.0) {
         // a grazer's face (the point on its head at rest, and whose head it is)
@@ -2658,8 +2662,13 @@ fn veg_shaded(i: VOut, front: bool) -> vec3f {
 
 @fragment
 fn fs(i: VOut, @builtin(front_facing) front: bool) -> FOut {
+    let g = veg_grad(i);
     let a = veg_alpha(i);
-    let col = veg_shaded(i, front);
+    // Most of a far tree's card is empty: it is not shaded. (Anything whose shading takes derivatives of its own, bark
+    // and the low-poly style, is shaded first: its neighbours need this fragment's values.)
+    let mat = i.mat & 0xffu;
+    if (a < 0.5 && (mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP) && G.style.x < 1.5) { discard; }
+    let col = veg_shaded(i, front, g);
     if (a < 0.5) { discard; }
     return FOut(vec4f(col, 1.0));
 }
@@ -2675,7 +2684,7 @@ fn fs_depth(i: VOut) -> FOut {
 // Colour pass after the pre-pass: depth test is EQUAL, so coverage is already decided.
 @fragment
 fn fs_equal(i: VOut, @builtin(front_facing) front: bool) -> FOut {
-    return FOut(vec4f(veg_shaded(i, front), 1.0));
+    return FOut(vec4f(veg_shaded(i, front, veg_grad(i)), 1.0));
 }
 
 @fragment

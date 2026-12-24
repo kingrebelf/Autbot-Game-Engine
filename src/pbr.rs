@@ -679,7 +679,8 @@ fn worker() {
         };
         match job {
             Job::Load { id, generation, source, role, max, bc } => {
-                let out = load(&source, role, max, bc);
+                // (a decoder that panics must not end the only thread that loads textures)
+                let out = crate::robust::guard("a texture decoder", || load(&source, role, max, bc)).unwrap_or(None);
                 lib().finish_load(id, generation, out);
             }
             Job::Fetch { id, generation, store, chain, from, to } => {

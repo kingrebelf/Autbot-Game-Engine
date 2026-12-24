@@ -25,11 +25,12 @@ impl Ground for Hill {
 struct Lab { g: Hill, ents: Vec<scene::Entity>, meshes: HashMap<String, treegen::Mesh> }
 impl Canvas for Lab {
     fn ground(&self, x: f32, z: f32) -> f32 { self.g.height(x, z) }
+    fn ground_fn(&self) -> Box<dyn Fn(f32, f32) -> f32 + Sync + '_> { Box::new(|x, z| self.g.height(x, z)) }
     fn water_level(&self) -> f32 { self.g.water_level() }
     fn spawn(&mut self, mut e: scene::Entity) -> u32 { e.id = self.ents.len() as u32 + 1; self.ents.push(e); self.ents.len() as u32 }
     fn has_mesh(&self, n: &str) -> bool { self.meshes.contains_key(n) }
     fn add_meshes(&mut self, m: &[(String, treegen::Mesh)]) { for (n, x) in m { self.meshes.insert(n.clone(), x.clone()); } }
-    fn local_frame(&self, o: Vec3) -> Box<dyn Fn(Vec3) -> Vec3> { Box::new(move |p| p - o) }
+    fn local_frame(&self, o: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> { Box::new(move |p| p - o) }
 }
 impl Lab {
     fn scene(&self, eye: Vec3, reach: f32) -> Scene {

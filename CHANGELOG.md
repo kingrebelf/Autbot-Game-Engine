@@ -4,6 +4,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The engine survives bad files, bad numbers and its own mistakes
+- An internal error in one part of the engine (traffic, vehicles, scripts, population, audio and some fifteen more) or
+  in one tool call no longer ends the game. It is caught, written to `autbot_faults.log`, listed in `get_state.faults`,
+  and the world is saved once to the slot `recovered`. A part that keeps failing is switched off, the rest goes on.
+- Damaged or hostile files are errors with a reason, not crashes: glTF with loops, wrong index types or network paths,
+  BeamNG mods nested thousands deep or with symbolic links, Collada with NaN, sound with absurd sample rates.
+- Scripts are held to a time limit as well as an operation limit, cannot flood the engine with requests, and setters
+  ignore NaN and infinity.
+- Loose objects rest on static entities near them, placed where they are drawn: `snap_to_ground` heights are resolved.
+  Before, a static table on a hill did not hold what was dropped on it.
+- NPC routes are planned in the background while the game runs, and routes over 100 km are refused at once.
+- Settings, scenes, builds and other files are written whole or not at all, also when the power goes.
+- Graphics devices with small buffer limits (old GPUs, software renderers) start with shorter plant lists instead of
+  stopping at start-up.
+
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
   an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow
