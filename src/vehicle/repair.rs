@@ -75,44 +75,72 @@ fn mount_loose(d: &mut VehicleDef) {
 }
 
 fn blank(a: usize, b: usize) -> BeamDef {
-    BeamDef {
-        a,
-        b,
-        kind: BeamKind::Normal,
-        spring: 1.0e6,
-        damp: 100.0,
-        deform: f64::MAX,
-        strength: f64::MAX,
-        precompression: 1.0,
-        precompression_range: 0.0,
-        short_bound: 1.0,
-        long_bound: 1.0,
-        short_range: None,
-        long_range: None,
-        limit_spring: 0.0,
-        limit_damp: 0.0,
-        limit_damp_rebound: 0.0,
-        damp_rebound: 100.0,
-        damp_fast: f64::NAN,
-        damp_rebound_fast: f64::NAN,
-        damp_split: f64::INFINITY,
-        spring_expansion: 1.0e6,
-        damp_expansion: 100.0,
-        deform_limit: f64::INFINITY,
-        deform_limit_expansion: f64::INFINITY,
-        break_group: String::new(),
-        break_group_passive: false,
-        deform_group: String::new(),
-        name: String::new(),
+    BeamDef { a, b, ..Default::default() }
+}
+
+/// The kind of gearbox and its number of gears a missing part's name speaks of ("etk_transmission_6M",
+/// "..._8A", "..._7DCT", "..._CVT", "..._6S_seq").
+fn gearbox_of(missing: &[String]) -> (&'static str, usize) {
+    for m in missing {
+        let part = m.split_once(": ").map(|x| x.1).unwrap_or(m).to_lowercase();
+        if !(part.contains("transmission") || part.contains("gearbox")) {
+            continue;
+        }
+        let words: Vec<&str> = part.split('_').collect();
+        let gears = words.iter().find_map(|w| w.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<usize>().ok()).filter(|n| (2..=12).contains(n));
+        let is = |k: &[&str]| words.iter().any(|w| k.contains(&w.trim_start_matches(|c: char| c.is_ascii_digit())));
+        let kind = if is(&["cvt"]) {
+            "cvtGearbox"
+        } else if is(&["dct", "dsg", "dualclutch"]) {
+            "dctGearbox"
+        } else if is(&["seq", "sequential", "sq", "race"]) {
+            "sequentialGearbox"
+        } else if is(&["a", "at", "auto", "automatic"]) {
+            "automaticGearbox"
+        } else {
+            "manualGearbox"
+        };
+        return (kind, gears.unwrap_or(6));
     }
+    ("manualGearbox", 6)
+}
+
+/// Gear ratios for `n` gears that suit a final drive: about 12.6 to 1 overall in first, a long top gear, the
+/// steps closing up as the gears rise.
+fn gear_set(n: usize, fd: f64) -> Vec<f64> {
+    let first = (12.6 / fd).clamp(2.4, 4.8);
+    let top = (2.75 / fd).clamp(0.55, 1.05);
+    let mut out = vec![-(first * 0.92 * 100.0).round() / 100.0, 0.0];
+    for i in 0..n {
+        let t = if n > 1 { i as f64 / (n - 1) as f64 } else { 0.0 };
+        // (more of the way in the first shifts)
+        let u = 1.0 - (1.0 - t).powf(1.35);
+        out.push((first * (top / first).powf(u) * 100.0).round() / 100.0);
+    }
+    out
 }
 
 /// Devices whose input does not exist get one: a gearbox after the engine, a transfer case after the gearbox,
-/// a plain shaft otherwise.
+/// a plain shaft otherwise. What the missing part was called says what kind.
 fn drivetrain(d: &mut VehicleDef) {
     let engine = d.devices.iter().find(|x| x.kind == "combustionEngine" || x.kind == "electricMotor").map(|x| x.name.clone());
     let Some(engine) = engine else { return };
-    let has_gearbox = d.devices.iter().any(|x| x.kind.ends_with("Gearbox") || x.kind == "gearbox");
+    // the ratio after the gearbox, along the way to a driven wheel
+    let fd = {
+        let ratio = |x: &DeviceDef| super::engine::val(&x.data, "gearRatio", 1.0).abs().max(0.01);
+        let mut best = 1.0f64;
+        for x in d.devices.iter().filter(|x| x.data.get("connectedWheel").is_some()) {
+            let (mut r, mut cur) = (ratio(x), x);
+            for _ in 0..20 {
+                let Some(p) = d.devices.iter().find(|y| y.name == cur.input).filter(|p| !p.kind.ends_with("Gearbox") && p.kind != "combustionEngine") else { break };
+                r *= ratio(p);
+                cur = p;
+            }
+            best = best.max(r);
+        }
+        if best > 1.5 { best } else { 3.7 }
+    };
+    let says = |d: &VehicleDef, k: &str| d.missing.iter().any(|m| m.to_lowercase().split_once(": ").is_some_and(|(_, p)| (p.contains("transfer") || p.contains("driveshaft")) && p.contains(k)));
     for _ in 0..4 {
         let names: Vec<String> = d.devices.iter().map(|x| x.name.clone()).collect();
         let holes: Vec<String> = d
@@ -129,18 +157,30 @@ fn drivetrain(d: &mut VehicleDef) {
         for h in holes {
             let low = h.to_lowercase();
             let gearbox_name = d.devices.iter().find(|x| x.kind.ends_with("Gearbox")).map(|x| x.name.clone());
+            let clutch = d.devices.iter().find(|x| matches!(x.kind.as_str(), "frictionClutch" | "torqueConverter")).map(|x| x.name.clone());
             let (kind, input, data, note) = if low.contains("gearbox") || low.contains("transmission") {
-                (
-                    "manualGearbox",
-                    engine.clone(),
-                    json!({"gearRatios": [-3.3, 0.0, 3.6, 2.2, 1.55, 1.2, 1.0, 0.82], "friction": 1.0, "stand_in": true}),
-                    format!("{h}: a 6-speed gearbox (the stock one is not in the mod)"),
-                )
+                let (kind, n) = gearbox_of(&d.missing);
+                let set = gear_set(n, fd);
+                let what = match kind { "automaticGearbox" => "automatic", "dctGearbox" => "dual clutch", "sequentialGearbox" => "sequential", "cvtGearbox" => "CVT", _ => "manual" };
+                let note = format!("{h}: a {n}-speed {what} gearbox to suit the {fd:.2} final drive (the stock one is not in the mod)");
+                let mut data = json!({"gearRatios": set, "friction": 1.0, "stand_in": true});
+                if kind == "cvtGearbox" {
+                    data["minGearRatio"] = json!(1.5 / fd);
+                    data["maxGearRatio"] = json!(12.0 / fd);
+                }
+                (kind, clutch.unwrap_or(engine.clone()), data, note)
             } else if low.contains("transfer") {
                 let src = gearbox_name.clone().unwrap_or_else(|| "gearbox".into());
-                ("splitShaft", src, json!({"torqueSplit": 0.6, "splitType": "viscous", "viscousCoef": 40.0, "stand_in": true}), format!("{h}: a transfer case sending 60 % of the torque to the rear"))
-            } else if low.contains("clutch") || low.contains("converter") {
-                ("shaft", engine.clone(), json!({"stand_in": true}), format!("{h}: a direct shaft"))
+                let outputs: std::collections::BTreeSet<i64> = d.devices.iter().filter(|x| x.input == h).map(|x| x.input_index).collect();
+                if outputs.len() < 2 || (says(d, "rwd") && !says(d, "awd")) {
+                    ("shaft", src, json!({"stand_in": true}), format!("{h}: a plain output shaft (one driven axle)"))
+                } else {
+                    ("splitShaft", src, json!({"splitType": "viscous", "viscousCoef": 40.0, "viscousTorque": 2500.0, "onDemand": true, "stand_in": true}), format!("{h}: a transfer case that drives the rear and brings the front in as the rear slips"))
+                }
+            } else if low.contains("converter") {
+                ("torqueConverter", engine.clone(), json!({"stand_in": true}), format!("{h}: a torque converter"))
+            } else if low.contains("clutch") {
+                ("frictionClutch", engine.clone(), json!({"stand_in": true}), format!("{h}: a clutch that holds the engine's torque"))
             } else {
                 let src = gearbox_name.clone().unwrap_or_else(|| "gearbox".into());
                 ("shaft", src, json!({"stand_in": true}), format!("{h}: a shaft from the gearbox"))
@@ -149,5 +189,24 @@ fn drivetrain(d: &mut VehicleDef) {
             d.substitutes.push(format!("drivetrain: {note}"));
         }
     }
-    let _ = has_gearbox;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_gearbox_is_told_by_its_name() {
+        let k = |p: &str| gearbox_of(&[format!("etk_transmission|x: {p}")]);
+        assert_eq!(k("etk_transmission_6M"), ("manualGearbox", 6));
+        assert_eq!(k("etk_transmission_8A_sport"), ("automaticGearbox", 8));
+        assert_eq!(k("etk_transmission_7DCT"), ("dctGearbox", 7));
+        assert_eq!(k("x_transmission_CVT").0, "cvtGearbox");
+        assert_eq!(k("x_transmission_6SQ_race"), ("sequentialGearbox", 6));
+        for fd in [3.07, 3.9, 4.6] {
+            let g = gear_set(6, fd);
+            println!("final drive {fd}: {g:?}");
+            assert!(g[2] > g[3] && g[6] > g[7] && g[2] / g[3] > g[6] / g[7], "steps close up");
+        }
+    }
 }

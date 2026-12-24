@@ -177,7 +177,7 @@ fn tuning_reaches_the_solver_and_does_not_drift() {
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
         assert!((s.beams[spring_fl].k - k0 * 1.5).abs() < 1e-6 * k0, "round {round}");
         assert!((s.beams[spring_fl].rest - rest0 - 0.03).abs() < 1e-9, "ride height once, round {round}");
-        assert!((s.beams[shock_rl].c_reb - 10000.0).abs() < 1.0 || s.beams[shock_rl].c_reb < 10000.0, "rebound");
+        assert!((s.rates(shock_rl).rebound - 10000.0).abs() < 1.0, "rebound {:?}", s.rates(shock_rl));
     }
     let front: f64 = s.wheels[..2].iter().map(|w| w.def.brake_torque).sum();
     let all: f64 = s.wheels.iter().map(|w| w.def.brake_torque).sum();

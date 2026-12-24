@@ -201,9 +201,10 @@ the player can be in it and under it.
 | Depth of the feet | What happens |
 | --- | --- |
 | up to 1.25 m | **Wading.** You walk on the bed, slower the deeper you are (down to 45% of walking speed). Jumping works. |
-| deeper | **Swimming.** You float with your eyes 27 cm above the water and tread water without input. Swimming speed is 2.2 m/s, 3.5 m/s with run: slower than walking. |
+| deeper | **Swimming.** You float with your eyes 27 cm above the water and tread water without input. Swimming speed is 1.8 m/s, 2.6 m/s with run (a fit swimmer): slower than walking. |
 | (waves) | The surface you float at is the moving one: a swimmer rides the swell up and down and the surf lifts you near a beach (see "Waves" below). |
-| under the surface | **Diving.** The movement keys work along the view direction. Letting go lets buoyancy bring you up slowly (about 0.4 m/s). |
+| at an edge | **Climbing out.** Swim against a ledge, a pontoon, a raft or a boat's side no more than 1.1 m above the water and you pull yourself up onto it. |
+| under the surface | **Diving.** The movement keys work along the view direction. Letting go lets buoyancy bring you up slowly (about 0.4 m/s, slower the deeper you are). |
 
 ### Waves
 
@@ -225,8 +226,9 @@ shading only. A flyer over the sea rides it too: a crest never rises over the ca
 | `Shift` (`run`) | swim faster |
 
 The body is 75 kg at 985 kg/m³, slightly lighter than water, so buoyancy (the weight of the displaced water)
-almost cancels gravity under water; treading water does the rest at the surface. Water drag stops a fall
-within a metre or two. The sea bed is solid: you can swim down to it and along it, not through it. Swimming
+almost cancels gravity under water; treading water does the rest at the surface. Swimming is a push against
+the water's drag, so you gather way, glide on when you stop, and drift with a river's current (wading in a strong
+one you are swept off your feet). Water drag stops a fall within a metre or two. The sea bed is solid: you can swim down to it and along it, not through it. Swimming
 towards a beach you find the bed, wade and walk out. In fly mode the camera can go under water too (the
 ground still stops it; noclip goes through everything).
 
@@ -299,19 +301,27 @@ Dynamic entities are simulated with [rapier](https://rapier.rs) as real rigid bo
 celestial body in its site frame. Each step (1/60 s or shorter) every entity gets:
 
 - **Gravity** of its body at its height, `G M / r^2` times `gravity_scale`.
-- **Buoyancy**: the weight of the water and air it displaces. Wood floats with 65% of its height under water,
-  ice with 92%, stone lies on the bed, a hollow iron ball floats, a helium balloon rises. The sea's surface moves
-  with the swell and the surf (see "Waves" below), so floating things ride them and do not go to sleep on them.
+- **Buoyancy**: the weight of the water and air it displaces. The hull is cut by the water's surface where it is
+  and as it lies, and the push acts at the middle of what is under water, so it rights or overturns the thing: a log
+  lies on its side, a tall thin box falls over, a raft heels under a load off its middle. Wood floats with 65% of its
+  volume under water, ice with 92%, stone lies on the bed, a hollow iron ball floats, a helium balloon rises. The sea's surface moves
+  with the swell and the surf (see "Waves" below), so floating things ride them, pitch on their slopes and do not go to sleep on them. Rivers carry things along at the speed
+  their slope and depth give (Manning's formula). Hitting the water throws up a splash (event `entity_splash`).
 - **Drag** from air and water, `1/2 rho Cd A v^2`, with the shape's drag coefficient and the area it shows to
-  the flow. This gives terminal velocity in air and a slow sink in water. Water also slows spinning.
-- **Contacts** with its real shape (box, ball, cylinder, cone, capsule, thin plane; imported models and trees
-  are boxes of their `scale`) and rotation. Things **tumble**, roll, topple off edges, **stack** and **knock
+  the flow. This gives terminal velocity in air and a slow sink in water. Under water it acts on each side of the
+  hull with the speed of that side, and the water that moves along adds to the mass.
+- **Contacts** with its real shape (box, ball, cylinder, cone, capsule, thin plane; an imported
+  model collides as its `.collision` sidecar if it has one (`generate_collision`), else as a box; a `tree:` entity as its trunk) and rotation. Things **tumble**, roll, topple off edges, **stack** and **knock
   each other over**. They hit:
   - the **ground**, including terrain edits (built as small height tiles around whatever is moving);
   - **other dynamic entities**;
   - **static entities** with `collider: true` (walls, floors, ramps you build out of cubes);
   - **tree trunks** near them, on the body the player is on (felled trees stop being obstacles);
-  - **the player**, who pushes them out of the way by walking into them.
+  - **vehicles**, both ways: a car shoves a crate and is slowed by what the crate gains, scatters cones, is stopped by
+    a block and thrown aside by a boulder; a crate on a roof rides along;
+  - **falling trees** and the trunks and logs they leave (a log under 600 kg comes loose when hit and rolls away);
+  - **the player**, who pushes them out of the way by walking into them, with a person's strength: a crate slides,
+    a car-sized block does not. You can stand on moving things and ride along.
   Bounce is the material's `restitution` (or the entity's own), sliding is `friction`.
 - **Sleep**: something at rest is skipped until it is moved, pushed, hit or changed.
 
@@ -405,12 +415,10 @@ So that nothing here is mistaken for more than it is:
   each other's orbits, and a planet does not wobble around the common centre of mass with its moon. The player
   and entities feel all of them; the bodies themselves do not.
 - **Time compression moves the sky only** (see [One clock](#one-clock)).
-- **Rigid bodies feel only their own body's gravity** (no tide) and none of the spin terms. The player pushes
-  them but does not stand on a moving one, and is pushed out of colliders as before rather than by the
-  simulation. Imported models collide as boxes. Trees are obstacles only on the body the player is on.
-  Positions are in the site frame, which is distorted far from the spawn site. Buoyancy uses the height of
-  the shape as it is turned, not its exact submerged volume.
-- **One sea level per body.** No lakes above it and no rivers with a current for physics bodies; the swell and
+- **Rigid bodies feel only their own body's gravity** (no tide) and none of the spin terms. Imported models without a
+  collision sidecar collide as boxes. Trees are obstacles only on the body the player is on.
+  Positions are in the site frame, which is distorted far from the spawn site.
+- **One sea level per body**, and rivers that run down to it. No lakes above it; the swell and
   the surf move the sea's surface, but things make no wakes. Water has no
   temperature and does not freeze.
 - **No damage, breath or stamina.** Falls, drowning and cold are game rules; the events and state are there to
