@@ -438,7 +438,7 @@ pub fn package(game: &Path, out: &Path, exe: Option<&Path>, target: Option<&str>
     let mut launchers = vec![];
     match target {
         "windows" => {
-            let bat = format!("@echo off\r\ncd /d \"%~dp0\"\r\nstart \"\" \"{exe_name}\" %*\r\n");
+            let bat = format!("@echo off\r\ncd /d \"%~dp0\"\r\nstart \"\" \"%~dp0{exe_name}\" %*\r\n");
             let p = format!("Play {title}.bat");
             std::fs::write(out.join(&p), bat).map_err(|e| e.to_string())?;
             launchers.push(p);
