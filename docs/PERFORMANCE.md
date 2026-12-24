@@ -121,7 +121,7 @@ first second after start is not representative.
 | Canopy map | The map of the crowns overhead (it shades the forest floor) is redrawn every 20 frames or so, from a plant list of its own that holds only what the map covers, in a frame that draws neither the second nor the far shadow cascade. The far cascade takes turns with the second one too, so no frame has all the shadow work. | `sky_occlusion` |
 | Cheaper shadow casters | Shadows use lower levels of detail, and casters too small to matter are skipped. | `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | No loop counters | wgpu adds a counter to every loop of a shader, to end loops that never would. The engine's own loops all end, so on Vulkan and Metal the counters are left out and the driver can unroll short loops. `AUTBOT_SHADER_CHECKS=1` puts them back, to find a shader that hangs. | |
-| Half-size clouds | The clouds are marched at half the picture's width and height, only where last frame's depth shows open sky, and blended up. On a Tesla V100 at 2560 x 1440 the sky went from 4.3 ms to 1.7 ms in the `cruise` benchmark. | |
+| Half-size clouds | The clouds are marched at half the picture's width and height, only where last frame's depth shows open sky, and blended up through a small filter that also takes the speckle off their edges. On a Tesla V100 at 2560 x 1440 the sky went from 4.3 ms to 1.7 ms in the `cruise` benchmark. | |
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
