@@ -2,10 +2,10 @@
 //!
 //! A step is two strikes (heel, then the ball of the foot) whose sharpness and
 //! weight come from the shoe, shaped by the surface: its body noise, its
-//! texture (gravel crunch, snow squeak, leaf crackle), its resonant modes (wood
+//! texture (gravel crunch, snow squeak, leaf crackle: showers of tiny impacts), its resonant modes (wood
 //! boards, metal plate, tiles) and whether it is wet (mud, water).
 
-use std::f32::consts::TAU;
+use crate::audio_prim::{Bq, Lp1, Ping, Rng};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
@@ -123,30 +123,32 @@ struct SurfaceModel {
     mode: f32,
     /// wet squelch / slosh
     wet: f32,
+    /// brings the surfaces to believable levels next to each other
+    level: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
-const fn sm(body_fc: f32, body: f32, tex_fc: f32, tex_q: f32, tex: f32, grain: f32, tex_decay: f32, hard: f32, modes: [f32; 2], ring: f32, mode: f32, wet: f32) -> SurfaceModel {
-    SurfaceModel { body_fc, body, tex_fc, tex_q, tex, grain, tex_decay, hard, modes, ring, mode, wet }
+const fn sm(body_fc: f32, body: f32, tex_fc: f32, tex_q: f32, tex: f32, grain: f32, tex_decay: f32, hard: f32, modes: [f32; 2], ring: f32, mode: f32, wet: f32, level: f32) -> SurfaceModel {
+    SurfaceModel { body_fc, body, tex_fc, tex_q, tex, grain, tex_decay, hard, modes, ring, mode, wet, level }
 }
 
 fn surface_model(s: Surface) -> SurfaceModel {
     match s {
-        Surface::Grass => sm(700.0, 0.5, 3200.0, 0.8, 0.8, 0.0, 0.05, 0.1, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Dirt => sm(650.0, 1.0, 1400.0, 1.0, 0.25, 0.0, 0.03, 0.25, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Gravel => sm(900.0, 0.5, 2600.0, 1.2, 2.6, 0.85, 0.12, 0.35, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Rock => sm(900.0, 0.4, 1800.0, 2.0, 0.4, 0.3, 0.02, 0.9, [1500.0, 2900.0], 0.02, 0.5, 0.0),
-        Surface::Concrete => sm(1000.0, 0.45, 2200.0, 1.2, 0.3, 0.0, 0.02, 1.0, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Asphalt => sm(800.0, 0.5, 1700.0, 1.0, 0.45, 0.5, 0.025, 0.8, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Tile => sm(1500.0, 0.3, 3000.0, 2.0, 0.2, 0.0, 0.01, 1.0, [1850.0, 3400.0], 0.035, 0.7, 0.0),
-        Surface::Wood => sm(500.0, 0.6, 1200.0, 1.5, 0.15, 0.0, 0.02, 0.8, [190.0, 430.0], 0.06, 1.1, 0.0),
-        Surface::Metal => sm(1200.0, 0.25, 4000.0, 2.0, 0.2, 0.0, 0.02, 1.0, [920.0, 2350.0], 0.35, 0.9, 0.0),
-        Surface::Carpet => sm(260.0, 1.0, 900.0, 0.7, 0.1, 0.0, 0.02, 0.0, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Sand => sm(1200.0, 0.2, 4200.0, 0.7, 1.1, 0.4, 0.09, 0.0, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Snow => sm(900.0, 0.5, 1700.0, 1.5, 1.6, 0.92, 0.12, 0.0, [0.0, 0.0], 0.0, 0.0, 0.0),
-        Surface::Mud => sm(380.0, 1.0, 700.0, 1.5, 0.3, 0.0, 0.15, 0.0, [0.0, 0.0], 0.0, 0.0, 1.0),
-        Surface::Water => sm(1800.0, 0.6, 1100.0, 0.8, 0.5, 0.0, 0.2, 0.0, [0.0, 0.0], 0.0, 0.0, 0.7),
-        Surface::Leaves => sm(1000.0, 0.3, 5200.0, 1.0, 2.2, 0.8, 0.1, 0.05, [0.0, 0.0], 0.0, 0.0, 0.0),
+        Surface::Grass => sm(700.0, 0.5, 3200.0, 0.8, 0.8, 0.0, 0.05, 0.1, [0.0, 0.0], 0.0, 0.0, 0.0, 0.42),
+        Surface::Dirt => sm(560.0, 1.3, 1100.0, 1.2, 0.30, 0.3, 0.03, 0.15, [0.0, 0.0], 0.0, 0.0, 0.0, 0.85),
+        Surface::Gravel => sm(900.0, 0.5, 2600.0, 1.2, 2.6, 0.85, 0.12, 0.35, [0.0, 0.0], 0.0, 0.0, 0.0, 0.6),
+        Surface::Rock => sm(900.0, 0.5, 2300.0, 2.0, 0.5, 0.3, 0.02, 0.9, [1500.0, 2900.0], 0.012, 1.2, 0.0, 0.85),
+        Surface::Concrete => sm(1000.0, 0.7, 2200.0, 1.2, 0.35, 0.0, 0.02, 0.9, [850.0, 1900.0], 0.006, 0.7, 0.0, 0.9),
+        Surface::Asphalt => sm(700.0, 0.8, 1500.0, 1.0, 0.5, 0.5, 0.025, 0.7, [0.0, 0.0], 0.0, 0.0, 0.0, 0.95),
+        Surface::Tile => sm(1500.0, 0.4, 3600.0, 2.0, 0.3, 0.0, 0.01, 1.0, [2350.0, 4300.0], 0.022, 2.2, 0.0, 0.8),
+        Surface::Wood => sm(420.0, 0.8, 1000.0, 1.5, 0.15, 0.0, 0.02, 0.55, [165.0, 390.0], 0.045, 2.6, 0.0, 0.8),
+        Surface::Metal => sm(1200.0, 0.3, 4000.0, 2.0, 0.25, 0.0, 0.02, 1.0, [1240.0, 3150.0], 0.22, 2.6, 0.0, 0.7),
+        Surface::Carpet => sm(230.0, 1.6, 700.0, 0.7, 0.1, 0.0, 0.02, 0.0, [0.0, 0.0], 0.0, 0.0, 0.0, 0.75),
+        Surface::Sand => sm(1200.0, 0.2, 4200.0, 0.7, 1.1, 0.4, 0.09, 0.0, [0.0, 0.0], 0.0, 0.0, 0.0, 0.5),
+        Surface::Snow => sm(900.0, 0.5, 1700.0, 1.5, 1.6, 0.92, 0.12, 0.0, [0.0, 0.0], 0.0, 0.0, 0.0, 0.6),
+        Surface::Mud => sm(380.0, 1.4, 600.0, 1.5, 0.3, 0.0, 0.15, 0.0, [0.0, 0.0], 0.0, 0.0, 1.0, 0.6),
+        Surface::Water => sm(1800.0, 0.6, 1400.0, 0.8, 0.8, 0.0, 0.2, 0.0, [0.0, 0.0], 0.0, 0.0, 0.7, 0.55),
+        Surface::Leaves => sm(1000.0, 0.3, 5200.0, 1.0, 2.2, 0.8, 0.1, 0.05, [0.0, 0.0], 0.0, 0.0, 0.0, 0.55),
     }
 }
 
@@ -175,67 +177,26 @@ fn shoe_model(s: Shoe) -> ShoeModel {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Biquad {
-    x1: f32,
-    x2: f32,
-    y1: f32,
-    y2: f32,
-    b0: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-}
-
-impl Biquad {
-    /// constant-peak band-pass
-    fn bandpass(fc: f32, q: f32, sr: f32) -> Self {
-        let w = TAU * fc.clamp(10.0, sr * 0.45) / sr;
-        let alpha = w.sin() / (2.0 * q.max(0.1));
-        let a0 = 1.0 + alpha;
-        Biquad { b0: alpha / a0, b2: -alpha / a0, a1: -2.0 * w.cos() / a0, a2: (1.0 - alpha) / a0, ..Default::default() }
-    }
-    #[inline]
-    fn run(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.b2 * self.x2 - self.a1 * self.y1 - self.a2 * self.y2;
-        self.x2 = self.x1;
-        self.x1 = x;
-        self.y2 = self.y1;
-        self.y1 = y;
-        y
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Lp {
-    a: f32,
-    y: f32,
-}
-impl Lp {
-    fn new(fc: f32, sr: f32) -> Self {
-        Lp { a: 1.0 - (-TAU * fc.clamp(1.0, sr * 0.45) / sr).exp(), y: 0.0 }
-    }
-    #[inline]
-    fn run(&mut self, x: f32) -> f32 {
-        self.y += self.a * (x - self.y);
-        self.y
-    }
-}
+const GRAINS: usize = 20;
 
 /// One footstep being played.
 pub struct Footstep {
     s: SurfaceModel,
     h: ShoeModel,
     t: f32,
-    rng: u32,
-    click: Biquad,
-    tex: Biquad,
-    mode: [Biquad; 2],
-    body: Lp,
-    thump: Lp,
-    wet_lp: Lp,
-    bubble: f32,
+    rng: Rng,
+    click: Bq,
+    tex: Bq,
+    mode: [Bq; 2],
+    body: [Lp1; 2],
+    thump: Lp1,
+    wet_lp: Lp1,
+    /// little impacts: stones turning over, snow crushing, leaves breaking
+    grains: [Ping; GRAINS],
+    grain_i: usize,
+    next_grain: f32,
     vary: f32,
+    sr: f32,
     pub dur: f32,
 }
 
@@ -243,7 +204,12 @@ impl Footstep {
     /// `vary` 0..1 changes the detail so repeated steps are not identical.
     pub fn new(surface: Surface, shoe: Shoe, vary: f32, seed: u32, sr: f32) -> Self {
         let s = surface_model(surface);
-        let h = shoe_model(shoe);
+        let mut h = shoe_model(shoe);
+        let mut rng = Rng::new(seed);
+        // no two steps land alike
+        h.gap *= 0.85 + 0.3 * rng.unit();
+        h.heel *= 0.88 + 0.24 * rng.unit();
+        h.toe *= 0.8 + 0.4 * rng.unit();
         let v = 0.92 + 0.16 * vary;
         let q_mode = |f: f32| (f * s.ring * 3.0).clamp(2.0, 400.0);
         let dur = h.gap + (s.tex_decay * 6.0).max(s.ring * 5.0).max(0.12) + s.wet * 0.25;
@@ -251,27 +217,20 @@ impl Footstep {
             s,
             h,
             t: 0.0,
-            rng: seed | 1,
-            click: Biquad::bandpass(h.click_fc * v, 1.4 + h.hardness * 2.0, sr),
-            tex: Biquad::bandpass(s.tex_fc * v, s.tex_q, sr),
-            mode: [Biquad::bandpass(s.modes[0].max(20.0) * v, q_mode(s.modes[0]), sr), Biquad::bandpass(s.modes[1].max(20.0) * v, q_mode(s.modes[1]), sr)],
-            body: Lp::new(s.body_fc * v, sr),
-            thump: Lp::new(90.0 + 160.0 * s.hard, sr),
-            wet_lp: Lp::new(900.0, sr),
-            bubble: 0.0,
+            click: Bq::bp(h.click_fc * v, 1.4 + h.hardness * 2.0, sr),
+            tex: Bq::bp(s.tex_fc * v, s.tex_q, sr),
+            mode: [Bq::bp(s.modes[0].max(20.0) * v, q_mode(s.modes[0]), sr), Bq::bp(s.modes[1].max(20.0) * v, q_mode(s.modes[1]), sr)],
+            body: [Lp1::new(s.body_fc * v * 1.4, sr); 2],
+            thump: Lp1::new(90.0 + 160.0 * s.hard, sr),
+            wet_lp: Lp1::new(900.0, sr),
+            grains: [Ping::default(); GRAINS],
+            grain_i: 0,
+            next_grain: 0.0,
             vary,
+            sr,
             dur,
+            rng,
         }
-    }
-
-    #[inline]
-    fn noise(&mut self) -> f32 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
     }
 
     #[cfg(test)]
@@ -290,38 +249,76 @@ impl Footstep {
         (t / a).min(1.0) * (-(t - a).max(0.0) / d).exp()
     }
 
-    pub fn next(&mut self, sr: f32) -> f32 {
-        let t = self.t;
-        self.t += 1.0 / sr;
+    /// How hard the foot works the ground `t` seconds after a strike (lasts longer than the strike).
+    #[inline]
+    fn press(&self, x: f32) -> f32 {
+        if x < 0.0 { 0.0 } else { (x / 0.004).min(1.0) * (-x / self.s.tex_decay.max(0.005)).exp() }
+    }
+
+    /// The next samples (at most `BLOCK`).
+    pub fn fill(&mut self, out: &mut [f32]) {
+        let dt = 1.0 / self.sr;
+        let n = out.len();
         let (s, h) = (self.s, self.h);
-        let toe_t = t - h.gap;
-        let e = self.strike(t) * h.heel + self.strike(toe_t) * h.toe;
-        // texture lasts longer than the strike (gravel settling, snow compressing)
-        let te = |x: f32| if x < 0.0 { 0.0 } else { (x / 0.004).min(1.0) * (-x / s.tex_decay.max(0.005)).exp() };
-        let tenv = te(t) * h.heel + te(toe_t) * h.toe * 0.8;
-        let n = self.noise();
-        // the shoe: a click (let through by hard surfaces) and a thump (weight)
-        let ex = n * e;
-        let click = self.click.run(ex) * h.hardness * s.hard * 3.0;
-        let thump = self.thump.run(ex) * h.thump * (0.5 + s.hard) * 2.0;
-        // the surface's own sound
-        let body = self.body.run(n) * e * s.body * (0.6 + 0.4 * (1.0 - h.hardness));
-        let g = if s.grain > 0.0 {
-            let r = self.noise() * 0.5 + 0.5;
-            if r > s.grain { 1.0 / (1.0 - s.grain).max(0.05).sqrt() } else { 0.0 }
-        } else {
-            1.0
-        };
-        let tex = self.tex.run(n * g) * tenv * s.tex * (0.7 + 0.3 * h.thump.min(1.0));
-        let modes = if s.mode > 0.0 { (self.mode[0].run(ex) + self.mode[1].run(ex) * 0.6) * s.mode * (0.4 + h.hardness) * 4.0 } else { 0.0 };
-        let wet = if s.wet > 0.0 {
-            let w = (te(t - 0.01) + te(toe_t) * 0.6) * s.wet;
-            self.bubble += TAU * (180.0 + 500.0 * (t / self.dur) + 120.0 * self.vary) / sr;
-            (self.wet_lp.run(n) * 1.5 + self.bubble.sin() * 0.25) * w
-        } else {
-            0.0
-        };
-        (click + thump + body + tex + modes + wet) * 0.9
+        let t0 = self.t;
+        let toe0 = t0 - h.gap;
+        let t1 = t0 + n as f32 * dt;
+        // envelopes are smooth: work them out at both ends and glide (the strike's own attack is
+        // under a millisecond, so that one is worked out every sample)
+        let (p0, p1) = (self.press(t0) * h.heel + self.press(toe0) * h.toe * 0.8, self.press(t1) * h.heel + self.press(t1 - h.gap) * h.toe * 0.8);
+        let (w0, w1) = ((self.press(t0 - 0.01) + self.press(toe0) * 0.6) * s.wet, (self.press(t1 - 0.01) + self.press(t1 - h.gap) * 0.6) * s.wet);
+        let thumpy = 0.7 + 0.3 * h.thump.min(1.0);
+        let smooth_tex = if s.grain > 0.0 { 0.28 } else { 1.0 };
+        let live = self.strike(t0.max(0.0)) > 1e-5 || self.strike(toe0) > 1e-5 || t0 < h.gap + 0.01;
+        for (i, o) in out.iter_mut().enumerate() {
+            let t = t0 + i as f32 * dt;
+            let k = i as f32 / n as f32;
+            let e = if live { self.strike(t) * h.heel + self.strike(t - h.gap) * h.toe } else { 0.0 };
+            let x = self.rng.next();
+            // the shoe: a click (let through by hard surfaces) and a thump (weight)
+            let ex = x * e;
+            let click = self.click.run(ex) * h.hardness * s.hard * 3.0;
+            let thump = self.thump.lp(ex) * h.thump * (0.5 + s.hard) * 2.0;
+            // the surface's own sound
+            let b = self.body[0].lp(x);
+            let body = self.body[1].lp(b) * e * s.body * (0.8 + 0.5 * (1.0 - h.hardness));
+            let tex = self.tex.run(x) * (p0 + (p1 - p0) * k) * s.tex * thumpy * smooth_tex;
+            let modes = if s.mode > 0.0 { (self.mode[0].run(ex) + self.mode[1].run(ex) * 0.6) * s.mode * (0.4 + h.hardness) * 4.0 } else { 0.0 };
+            let wet = if s.wet > 0.0 { self.wet_lp.lp(x) * 1.1 * (w0 + (w1 - w0) * k) } else { 0.0 };
+            *o = click + thump + body + tex + modes + wet;
+        }
+        // grains thin out as the foot settles; wet ground bubbles
+        let rate = (s.grain * 2600.0 + s.wet * 160.0) * (0.12 + p0);
+        if rate > 1.0 && p0 > 0.004 {
+            let mut most = 6;
+            self.next_grain = self.next_grain.max(t0);
+            while self.next_grain < t1 && most > 0 {
+                most -= 1;
+                let r = self.rng.unit();
+                let (f, ring, g) = if s.wet > 0.0 {
+                    (300.0 * 5f32.powf(self.rng.unit()), 0.003 + 0.012 * self.rng.unit(), 0.10 * s.wet)
+                } else {
+                    (s.tex_fc * (0.45 + 0.25 * self.vary) * 3.2f32.powf(self.rng.unit()), 0.0004 + 0.0022 * self.rng.unit() * self.rng.unit(), 0.42 * s.tex)
+                };
+                let g = g * (0.10 + 0.9 * r * r * r * r) * (0.15 + 0.85 * p0) * self.rng.next().signum();
+                self.grains[self.grain_i] = Ping::strike(f, ring, g, 0.0, self.sr).after(self.next_grain - t0, self.sr);
+                self.grain_i = (self.grain_i + 1) % GRAINS;
+                self.next_grain += self.rng.wait(rate);
+            }
+        }
+        for g in self.grains.iter_mut().filter(|g| g.left > 0) {
+            g.add_mono(out);
+        }
+        // the last few milliseconds close, so nothing is cut off
+        let fade = self.dur - 0.01;
+        for (i, o) in out.iter_mut().enumerate() {
+            *o *= s.level;
+            let t = t0 + i as f32 * dt;
+            if t > fade {
+                *o *= ((self.dur - t) / 0.01).clamp(0.0, 1.0);
+            }
+        }
+        self.t = t1;
     }
 }
 
@@ -331,7 +328,9 @@ pub(crate) fn render_step(surface: Surface, shoe: Shoe, seed: u32) -> Vec<f32> {
     let mut f = Footstep::new(surface, shoe, 0.5, seed, sr);
     let mut v = vec![];
     while !f.done() {
-        v.push(f.next(sr));
+        let mut b = [0.0; crate::audio_prim::BLOCK];
+        f.fill(&mut b);
+        v.extend(b);
     }
     v
 }
