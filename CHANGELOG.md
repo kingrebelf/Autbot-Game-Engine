@@ -29,6 +29,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Buildings are drawn nearest first, so hidden walls are not shaded.
 - What does not move keeps its place from frame to frame, and the rest of the work on entities is shared by the
   frame's threads. Lamp shadows and ray tracing no longer go through the whole city every frame.
+- Ray tracing over a big city costs the processor less: what is known from the last frame is
+  not looked up again, by the engine or by the graphics library (wgpu, of which it now has its own copy).
 - Grass is not worked out on built ground, and the ground finds faster which pad or road it lies on.
 - The video memory for building meshes grows in steps of 150 MB once it is big, where it used to double.
 - `autbot bench --views "x,z,height,yaw,pitch;..."` measures several places in one run.
