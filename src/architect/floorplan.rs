@@ -37,6 +37,11 @@ pub struct Room {
     pub lumens: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<Box<UnitPlan>>,
+    /// Public buildings: the department the room belongs to and who may enter it (public, staff or secure).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dept: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub zone: String,
     #[serde(skip)]
     pub r: Rect,
 }
@@ -178,6 +183,14 @@ pub struct Level {
 #[derive(Clone, Debug, Serialize)]
 pub struct BuildingPlan {
     pub building: String,
+    /// What it is called ("" = nothing over the door) and the year its signs were put up.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(skip)]
+    pub year: i32,
+    /// 0 = not said: things are drawn as the era has them.
+    #[serde(skip)]
+    pub technology: f32,
     pub label: String,
     pub plan: String,
     pub width: f32,
@@ -201,8 +214,6 @@ pub struct BuildingPlan {
     pub seed: u64,
     #[serde(skip)]
     pub is_public: bool,
-    #[serde(skip)]
-    pub year: i32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -241,7 +252,11 @@ fn unit_front(rs: &RuleSet, key: &str) -> f32 {
     rooms.iter().filter(|r| r.1 || rooms.len() > 2).map(|r| r.0 + wall).sum::<f32>() * 1.02
 }
 
-fn room_type(rs: &RuleSet, k: &str) -> RoomType {
+pub(super) fn room_type(rs: &RuleSet, k: &str) -> RoomType {
+    if let Some(below) = k.strip_prefix("void_") {
+        // the upper part of a tall room: its windows, none of its furniture
+        return RoomType { furniture: vec![], min_area_m2: 0.0, ..room_type(rs, below) };
+    }
     match k {
         "corridor" => RoomType { label: "Corridor".into(), min_area_m2: 0.0, target_area_m2: 0.0, min_width_m: 0.8, lux: 100.0, daylight: false, privacy: "circulation".into(), open: true, ..Default::default() },
         "landing" => RoomType { label: "Landing".into(), min_area_m2: 0.0, target_area_m2: 0.0, min_width_m: 0.8, lux: 100.0, daylight: false, privacy: "circulation".into(), open: true, ..Default::default() },
@@ -357,11 +372,11 @@ fn turn_plan(p: &mut BuildingPlan) {
     }
 }
 
-struct Ctx<'a> {
-    rs: &'a RuleSet,
-    bt: &'a BuildingType,
-    rng: Rng,
-    notes: Vec<String>,
+pub(super) struct Ctx<'a> {
+    pub(super) rs: &'a RuleSet,
+    pub(super) bt: &'a BuildingType,
+    pub(super) rng: Rng,
+    pub(super) notes: Vec<String>,
     /// How much room each flat, guest room or office gets when a floor is filled with them (times its target
     /// size); 0 leaves floors unfilled.
     fill: f32,
@@ -371,13 +386,13 @@ struct Ctx<'a> {
     /// bedrooms and one of each other room, every step after that one bedroom less, 4 a kitchen for a dining kitchen
     /// and no rooms but the needed ones, 5 small rooms, one living
     /// room for a house of an older time, and the rooms of a narrow house one behind the other (5 and 7).
-    trim: u32,
-    /// The corridor is being laid along the front instead of away from it (see `turn_plan`).
-    turned: bool,
+    pub(super) trim: u32,
     /// The footprint is that of a building in a town.
-    fixed: bool,
+    pub(super) fixed: bool,
+    /// The corridor is being laid along the front instead of away from it (see `turn_plan`).
+    pub(super) turned: bool,
     /// What the shops of the building deal in, in the order of its rooms.
-    trades: Vec<String>,
+    pub(super) trades: Vec<String>,
 }
 
 /// Plan a building. Without width/depth the footprint is sized from the programme.
@@ -386,6 +401,9 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> 
         return super::terminal::plan(rs, inp, &Default::default());
     }
     let bt = rs.buildings.get(&inp.building).ok_or_else(|| format!("unknown building '{}'{}", inp.building, super::did_you_mean(&inp.building, rs.buildings.keys().map(|s| s.as_str()))))?;
+    if let Some(p) = super::civic::plan_building(rs, inp) {
+        return Ok(p);
+    }
     let mut last_err = String::new();
     let fixed = inp.width.is_some() && inp.depth.is_some();
     let shops = if super::trades::has_shop(rs, &inp.building) { 4 } else { 0 };
@@ -448,7 +466,11 @@ fn shortfall(e: &str) -> Option<f32> {
     (len > 0.0).then_some(need / len)
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    pub(super) fn new(rs: &'a RuleSet, bt: &'a BuildingType, seed: u64, trim: u32, fixed: bool) -> Self {
+        Ctx { rs, bt, rng: Rng::new(seed), notes: vec![], fill: 0.0, added: 0, trim, turned: false, fixed, trades: vec![] }
+    }
+
     fn plan(&mut self, inp: &Input, grow: f32) -> Result<BuildingPlan, String> {
         let rs = self.rs;
         let bt = self.bt;
@@ -475,7 +497,7 @@ impl Ctx<'_> {
         let bedrooms = if trim >= 2 { bedrooms.min(bt.bedrooms[0]).saturating_sub(trim - 2).max(bt.bedrooms[0].min(1)) } else { bedrooms };
         if bt.plan == "none" || bt.program.is_empty() {
             let (w, d) = (inp.width.unwrap_or(20.0), inp.depth.unwrap_or(20.0));
-            return Ok(BuildingPlan { building: inp.building.clone(), label: bt.label.clone(), plan: "none".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m, occupants: 0, bedrooms: 0, wcs_required: 0, levels: vec![], stairs: vec![], notes: vec!["A structure without a floor plan (monument, open-air venue or engineering work); its form is drawn from form_params.".into()], is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: is_public(bt), year: rs.year });
+            return Ok(BuildingPlan { name: String::new(), year: rs.year, technology: 0.0, building: inp.building.clone(), label: bt.label.clone(), plan: "none".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m, occupants: 0, bedrooms: 0, wcs_required: 0, levels: vec![], stairs: vec![], notes: vec!["A structure without a floor plan (monument, open-air venue or engineering work); its form is drawn from form_params.".into()], is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: is_public(bt) });
         }
         // ---- programme
         let gross_guess: f32 = bt.program.iter().map(|p| room_type(rs, &p.room).target_area_m2 * p.scale * p.count.max(1.0)).sum::<f32>() * 1.3;
@@ -627,8 +649,7 @@ impl Ctx<'_> {
         let t = ir.exterior_wall_m;
         let wi = ir.interior_wall_m;
         let mut plan = BuildingPlan {
-            year: rs.year,
-            building: inp.building.clone(),
+            name: String::new(), year: rs.year, technology: 0.0, building: inp.building.clone(),
             label: bt.label.clone(),
             plan: bt.plan.clone(),
             width: r3(w),
@@ -740,9 +761,9 @@ impl Ctx<'_> {
         room
     }
 
-    fn new_room(&self, level: u32, n: usize, kind: &str, r: Rect) -> Room {
+    pub(super) fn new_room(&self, level: u32, n: usize, kind: &str, r: Rect) -> Room {
         let rt = room_type(self.rs, kind);
-        Room { id: format!("L{level}R{n}"), kind: kind.into(), label: rt.label.clone(), rect: r.arr(), area_m2: r3(r.area()), outdoor: kind == "courtyard" || rt.outdoor, open: rt.open, lux_target: rt.lux, lux_planned: 0.0, lumens: 0.0, unit: None, r }
+        Room { id: format!("L{level}R{n}"), kind: kind.into(), label: rt.label.clone(), rect: r.arr(), area_m2: r3(r.area()), outdoor: kind == "courtyard" || rt.outdoor, open: rt.open, lux_target: rt.lux, lux_planned: 0.0, lumens: 0.0, unit: None, dept: String::new(), zone: String::new(), r }
     }
 
     /// Pack rooms along an interval of a strip. Returns (kind, from, to) along the strip.
@@ -1785,7 +1806,7 @@ impl Ctx<'_> {
 
     // ------------------------------------------------------------ stairs
 
-    fn stairs(&mut self, plan: &mut BuildingPlan, spec: &StairSpec) -> Result<(), String> {
+    pub(super) fn stairs(&mut self, plan: &mut BuildingPlan, spec: &StairSpec) -> Result<(), String> {
         let ir = &self.rs.interior;
         let sr = &ir.stairs;
         let wi = ir.interior_wall_m;
@@ -1971,7 +1992,7 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn finish(&mut self, plan: &mut BuildingPlan, public: bool) -> Result<(), String> {
+    pub(super) fn finish(&mut self, plan: &mut BuildingPlan, public: bool) -> Result<(), String> {
         let rs = self.rs;
         let ir = &rs.interior;
         let t = ir.exterior_wall_m;
@@ -2151,7 +2172,7 @@ impl Ctx<'_> {
         }
         let _ = trs;
         let hall_d = ir.corridor_width_m.max(1.1).max(room_type(rs, "entry").min_width_m);
-        let mut plan = BuildingPlan { building: key.into(), label: bt.label.clone(), plan: "suite".into(), width: r3(w), depth: r3(d), floors: 1, floor_height_m: 2.8, exterior_wall_m: 0.0, interior_wall_m: wi, occupants: (bedrooms as f32 * 1.7).ceil() as u32, bedrooms, wcs_required: 0, levels: vec![Level { index: 0, y: 0.0, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }], stairs: vec![], notes: vec![], is_unit: true, tier: tier.into(), seed: 0, is_public: false, year: rs.year };
+        let mut plan = BuildingPlan { name: String::new(), year: rs.year, technology: 0.0, building: key.into(), label: bt.label.clone(), plan: "suite".into(), width: r3(w), depth: r3(d), floors: 1, floor_height_m: 2.8, exterior_wall_m: 0.0, interior_wall_m: wi, occupants: (bedrooms as f32 * 1.7).ceil() as u32, bedrooms, wcs_required: 0, levels: vec![Level { index: 0, y: 0.0, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }], stairs: vec![], notes: vec![], is_unit: true, tier: tier.into(), seed: 0, is_public: false };
         let back_depth = d - hall_d - wi;
         let mut back: Vec<Req> = reqs.iter().filter(|r| room_type(rs, &r.kind).daylight || reqs.len() > 2).cloned().collect();
         let mut beside: Vec<Req> = reqs.iter().filter(|r| !(room_type(rs, &r.kind).daylight || reqs.len() > 2)).cloned().collect();
@@ -2233,7 +2254,9 @@ impl Ctx<'_> {
         // keep door swings and approaches clear
         let mut keep: Vec<Rect> = vec![];
         for d in doors {
-            let depth = d.width.max(ir.main_path_m).min(r.min_side() * 0.6);
+            // (a wide opening or a gate needs no more room behind it than a door)
+            let wide = !room.zone.is_empty() && (d.open || d.kind == "garage");
+            let depth = d.width.max(ir.main_path_m).min(r.min_side() * 0.6).min(if wide { 1.3 } else { f32::MAX });
             keep.push(door_zone(d, r, depth));
         }
         let mut items: Vec<Item> = vec![];
@@ -2293,6 +2316,40 @@ impl Ctx<'_> {
         let r_main = (ir.main_path_m.min(doors.iter().map(|d| d.width).fold(f32::MAX, f32::min) - 0.05) * 0.5).max(0.2);
         let r_acc = (ir.access_path_m * 0.5).max(0.2);
         let mut missing = None;
+        // rooms with a set layout: those pieces first, all at once, or one by one if the room gets too tight to walk
+        let zones = |v: &[Item]| v.iter().filter(|p| p.mount_height == 0.0 && p.kind != "decor").map(access_zone).collect::<Vec<_>>();
+        let solid = |p: &Item| p.mount_height == 0.0 && (p.kind != "decor" || p.height >= 0.05);
+        let seed = self.rng.clone();
+        let set = super::civic::arrange(rs, room, doors, wins, &keep, &mut self.rng, &mut |_, _| true);
+        if !set.is_empty() {
+            set.iter().filter(|p| solid(p)).for_each(|p| grid.block(&p.body, true));
+            items = set;
+            if !grid.walkable(doors, r, r_main, r_acc, zones(&items)) {
+                grid = Grid::new(r);
+                self.rng = seed;
+                let g = &mut grid;
+                items = super::civic::arrange(rs, room, doors, wins, &keep, &mut self.rng, &mut |it, placed| {
+                    if !solid(it) {
+                        return true;
+                    }
+                    g.block(&it.body, true);
+                    let mut z = zones(placed);
+                    if it.kind != "decor" {
+                        z.push(access_zone(it));
+                    }
+                    let ok = g.walkable(doors, r, r_main, r_acc, z);
+                    if !ok {
+                        g.block(&it.body, false);
+                    }
+                    ok
+                });
+            }
+            for it in &items {
+                if let Some(i) = list.iter().position(|x| x.0 == it.item) {
+                    list.remove(i);
+                }
+            }
+        }
         let mut in_rows: BTreeMap<String, usize> = BTreeMap::new();
         for (k, required) in list.clone() {
             let Some(f) = furn(&k) else { continue };
@@ -2881,6 +2938,7 @@ pub fn fallbacks(k: &str) -> &'static [&'static str] {
         "commercial_line" => &["stove"],
         "stage" => &["lectern"],
         "altar" => &["shrine"],
+        "lavatory_bank" => &["vanity_double", "lavatory"],
         "manger" => &["hay_store"],
         _ => &[],
     }

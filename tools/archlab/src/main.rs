@@ -109,7 +109,7 @@ fn main() {
         // lab town '{"era":..,"settlement":..,"population":..,"seed":..,"plan":"out.json","shots":[{"eye":[x,h,z],"look":[x,h,z],"out":"a.png"}]}'
         "town" => {
             let g = ground(&a); let n = |k: &str| a.get(k).and_then(|v| v.as_u64()); let c = a.get("centre").map(|v| Vec2::new(v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32)).unwrap_or(Vec2::ZERO);
-            let plan = generate(g.as_ref(), &rs, &Options { centre: c, population: n("population").map(|v| v as u32), seed: n("seed").unwrap_or(1), find_site: a.get("find_site").and_then(|v| v.as_bool()).unwrap_or(false), max_buildings: n("max_buildings").unwrap_or(1500) as usize, ..Default::default() });
+            let mut plan = generate(g.as_ref(), &rs, &Options { centre: c, population: n("population").map(|v| v as u32), seed: n("seed").unwrap_or(1), find_site: a.get("find_site").and_then(|v| v.as_bool()).unwrap_or(false), max_buildings: n("max_buildings").unwrap_or(1500) as usize, ..Default::default() }); name_sites(&mut plan, &rs.region, rs.year, "", n("seed").unwrap_or(1), "lab");
             println!("{} buildings {} roads housed {}/{} in {:?}", plan.buildings.len(), plan.roads.len(), plan.housed_households, plan.households, t0.elapsed()); for n in &plan.notes { println!("  note: {n}"); }
             let graded = grade::Graded::new(g.as_ref(), &plan.discs); let rep = validate::settlement(&plan, &rs, &graded); println!("errors {} warnings {}", rep.errors.len(), rep.warnings.len());
             let mut by: std::collections::BTreeMap<&str, u32> = Default::default(); for b in &plan.buildings { *by.entry(&b.building).or_default() += 1; } println!("{by:?}");
@@ -158,6 +158,86 @@ fn main() {
             let spec: kit::KitSpec = serde_json::from_value(spec).unwrap(); let m = kit::building(&spec); println!("{} triangles, bounds {:?}", m.triangles(), m.bounds()); let col = a.get("color").and_then(arr3).unwrap_or(Vec3::new(0.75, 0.7, 0.62)); let mut lab = Lab { g: Hill::new(g, vec![]), ents: vec![], meshes: HashMap::new() }; lab.meshes.insert("b".into(), m); lab.ents.push(scene::Entity { mesh: "b".into(), position: [0.0, 60.0 + spec.plinth * 0.4, 0.0], scale: [1.0; 3], color: kit::srgb(col.to_array()).to_array(), ..Default::default() }); shots(&lab, &a, Vec3::ZERO, false);
         }
         // lab interior '{"building":..,"shots":[eye/look metres from the building's front left corner on the ground floor],"roof":false}'
+        // every public building in every era and many sizes: what the planner cannot do and what it leaves out
+        "civic" => {
+            let seeds = a.get("seeds").and_then(|v| v.as_u64()).unwrap_or(4);
+            let only = a.get("building").and_then(|v| v.as_str()).map(String::from);
+            let show = a.get("show").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
+            let kinds: Vec<String> = civic::book().buildings.keys().filter(|k| only.as_ref().is_none_or(|o| o == *k)).cloned().collect();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let out = std::sync::Mutex::new(std::collections::BTreeMap::new());
+            std::thread::scope(|sc| for _ in 0..4 { sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(k) = kinds.get(i) else { break };
+                let mut text = String::new();
+                // {"years": [1935, 1965]} walks through years, else the default year of each era
+                let times: Vec<Value> = a.get("years").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| ["early_modern", "industrial", "modern", "near_future"].map(|e| json!(e)).to_vec());
+                for time in &times {
+                    let era = &time.to_string();
+                    let prof = profile_from(&json!({if time.is_string() { "era" } else { "year" }: time, "region": a.get("region").cloned().unwrap_or(json!("north_america")), "settlement": "city"})).0;
+                    let rs = Library::get().resolve(&prof).unwrap();
+                    let (mut bad, mut notes, mut n, mut t, mut slow, mut rooms, mut wrong) = (vec![], std::collections::BTreeMap::<String, u32>::new(), 0, 0.0, 0.0f32, 0, 0);
+                    for seed in 0..seeds { for fixed in [false, true] {
+                        let mut inp = Input { building: k.clone(), tier: "middle".into(), seed, ..Default::default() };
+                        if fixed {
+                            // the footprint a town would give it
+                            let bt = &rs.buildings[k]; let br = &civic::book().buildings[k]; let mut r = geom::Rng::new(seed * 31 + 5);
+                            let area = r.range(br.area_m2.unwrap_or(bt.area_m2)).min(6000.0); let asp = r.range(br.aspect.unwrap_or(bt.aspect));
+                            inp.width = Some((area * asp).sqrt()); inp.depth = Some((area / asp).sqrt()); inp.floors = Some(r.int(bt.floors[0] as i64, bt.floors[1] as i64) as u32);
+                        }
+                        let t0 = std::time::Instant::now();
+                        let p = civic::plan_building(&rs, &inp);
+                        let dt = t0.elapsed().as_secs_f32(); t += dt; slow = slow.max(dt); n += 1;
+                        match p {
+                            Some(p) => { rooms += p.levels.iter().map(|l| l.rooms.len()).sum::<usize>(); for m in &p.notes { *notes.entry(m.clone()).or_default() += 1; } let rep = validate::building(&p, &rs); if !rep.errors.is_empty() { wrong += 1; } for w in rep.errors.iter() { if let Some((q, lv)) = w.room.as_ref().and_then(|id| p.levels.iter().find_map(|l| l.rooms.iter().find(|r| &r.id == id).map(|q| (q, l)))) { let ds: Vec<String> = lv.doors.iter().filter(|d| d.a == q.id || d.b == q.id).map(|d| format!("{:?}{:.1}", d.axis, d.width)).collect(); let miss = w.message.rsplit(" has no ").next().unwrap_or("").to_string(); if std::env::var("ROOMS").is_ok() { eprintln!("{k} {era} {} {:.2}x{:.2} no {miss} doors {ds:?} have {:?}", q.kind, q.r.w(), q.r.d(), lv.items.iter().filter(|i| i.room == q.id && i.kind != "light" && i.item != "light_switch").map(|i| i.item.clone()).collect::<Vec<_>>()); } } *notes.entry(format!("ERROR {}: {}", w.code, w.message.split(" on level").next().unwrap_or(""))).or_default() += 1; } for w in rep.warnings.iter() { *notes.entry(format!("{}: {}", w.code, w.message.split(" on level").next().unwrap_or(""))).or_default() += 1; } }
+                            None => bad.push(format!("seed {seed} {:?}x{:?} floors {:?}", inp.width, inp.depth, inp.floors)),
+                        }
+                    } }
+                    text += &format!("  {era}: {}/{n} planned, {wrong} with errors, {:.0} rooms each, {:.2} s each, {slow:.2} worst\n", n - bad.len(), rooms as f32 / (n - bad.len()).max(1) as f32, t / n as f32);
+                    for b in bad.iter().take(show) { text += &format!("    FAIL {b}\n"); }
+                    let mut v: Vec<_> = notes.into_iter().collect(); v.sort_by_key(|x| (!x.0.starts_with("ERROR"), std::cmp::Reverse(x.1)));
+                    for (m, c) in v.iter().take(show * 2) { text += &format!("    {c} x {m}\n"); }
+                }
+                out.lock().unwrap().insert(k.clone(), text);
+            }); });
+            for (k, t) in out.into_inner().unwrap() { println!("{k}\n{t}"); }
+        }
+        // lab sheet '{"era":..,"items":["court_bench",..],"seed":1,"yaw":25,"out":"a.png"}': civic furniture side by side on steps, each scaled to its cell (all of it, 24 a picture, without items)
+        "sheet" => {
+            let book: Value = serde_json::from_str(include_str!("../../../rules/architect/civic.json")).unwrap(); let all = book["furniture"].as_object().unwrap();
+            let items: Vec<String> = a.get("items").and_then(|v| v.as_array()).map(|v| v.iter().map(|x| x.as_str().unwrap().to_string()).collect()).unwrap_or_else(|| all.keys().cloned().collect());
+            let out = a["out"].as_str().unwrap(); let cols = a.get("cols").and_then(|v| v.as_u64()).unwrap_or(6) as usize; let rows = a.get("rows").and_then(|v| v.as_u64()).unwrap_or(4) as usize; let yaw = a.get("yaw").and_then(|v| v.as_f64()).unwrap_or(25.0) as f32;
+            for (n, page) in items.chunks(cols * rows).enumerate() {
+                let mut sc = Scene::default(); println!("sheet {n}");
+                for (i, k) in page.iter().enumerate() {
+                    let (c, r) = ((i % cols) as f32, (rows - 1 - i / cols) as f32); let at = Vec3::new((c - (cols as f32 - 1.0) * 0.5) * 2.3, r * 1.9, -r * 1.9);
+                    sc.prim("cube", at + Vec3::new(0.0, -0.05, 0.0), Quat::IDENTITY, Vec3::new(2.24, 0.1, 1.84), Vec3::splat(0.42), 0.0);
+                    let size: Vec<f32> = all[k]["size"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+                    let spec = furniture::FurnSpec { analog: prof.technology < 7.9 && prof.era == "modern", item: k.clone(), size: [size[0], size[2], size[1]], era: prof.era.clone(), tier: "middle".into(), seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1), ..Default::default() };
+                    let m = furniture::furniture(&spec); let f = 1.45 / (size[0].hypot(size[1]) * 0.95).max(size[2]);
+                    let lo = m.vertices.iter().fold(Vec3::MAX, |q, v| q.min(Vec3::from(v.pos))); let hi = m.vertices.iter().fold(Vec3::MIN, |q, v| q.max(Vec3::from(v.pos)));
+                    println!("  {} {k} {size:?} tris {} x {:.2}..{:.2} y {:.2}..{:.2} z {:.2}..{:.2}", i + 1, m.indices.len() / 3, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z);
+                    sc.mesh(&m, at - Vec3::Y * lo.y.min(0.0) * f, Quat::from_rotation_y(yaw.to_radians()), Vec3::splat(f), Vec3::ONE, 0.0);
+                }
+                let mid = Vec3::new(0.0, (rows as f32 - 1.0) * 0.95 + 0.5, -(rows as f32 - 1.0) * 0.95); let far = (cols as f32 * 2.3 * 0.5).max(rows as f32 * 1.75) / 0.2;
+                render(&sc, &Cam { eye: mid + Vec3::new(0.0, 0.42, 0.91) * far, look: mid, fov: 21.0, w: 1600, h: 1100 }, Vec3::new(0.5, 0.8, 0.6), true, &out.replace(".png", &format!("{n}.png")));
+            }
+        }
+        // lab views '{"era":..,"building":..,"seed":1,"rooms":["courtroom","corridor"],"dir":"out"}': plan a public building and take a picture of the first room of each kind from its best corner (every kind without rooms)
+        "views" => {
+            let b = a["building"].as_str().unwrap(); let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let dir = a.get("dir").and_then(|v| v.as_str()).unwrap_or("out");
+            let p = floorplan::plan_building(&rs, &Input { building: b.into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: "middle".into(), seed: n("seed").unwrap_or(1.0) as u64, ..Default::default() }).unwrap(); println!("{} {} x {} m, {} floors", p.name, p.width, p.depth, p.levels.len());
+            let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let o = geom::Obb { c: Vec2::new(p.width * 0.5, p.depth * 0.5), half: Vec2::new(p.width, p.depth) * 0.5, angle: 0.0 };
+            let r = draw::draw_building(&mut lab, &p, o, 60.3, true, vec![], String::new(), 100000, prof.region.clone(), prof.era.clone(), String::new()); let tris: usize = lab.ents.iter().filter_map(|e| lab.meshes.get(&e.mesh)).map(|m| m.indices.len() / 3).sum(); println!("{} entities {} meshes {tris} triangles", r.0.len(), lab.meshes.len());
+            let want: Option<Vec<&str>> = a.get("rooms").and_then(|v| v.as_array()).map(|v| v.iter().map(|x| x.as_str().unwrap()).collect()); let mut seen: Vec<String> = vec![]; let (w, h) = (a.get("w").and_then(|v| v.as_u64()).unwrap_or(960) as usize, a.get("h").and_then(|v| v.as_u64()).unwrap_or(600) as usize);
+            for l in &p.levels { for r in &l.rooms { if seen.contains(&r.kind) || r.kind.starts_with("void_") || want.as_ref().is_some_and(|k| !k.contains(&r.kind.as_str())) || want.is_none() && matches!(r.kind.as_str(), "stair" | "lift" | "storage") { continue; } seen.push(r.kind.clone());
+                let [x0, z0, x1, z1] = r.rect; let (cx, cz) = ((x0 + x1) * 0.5, (z0 + z1) * 0.5); let i = 0.35; let y = 60.3 + l.y;
+                // the corner with the least furniture in it
+                let eye = [(x0 + i, z0 + i), (x1 - i, z0 + i), (x0 + i, z1 - i), (x1 - i, z1 - i)].into_iter().max_by(|p, q| { let f = |c: &(f32, f32)| l.doors.iter().filter(|d| !d.open && (d.a == r.id || d.b == r.id)).map(|d| { let (x, z) = if d.axis == geom::Axis::X { (d.centre, d.at) } else { (d.at, d.centre) }; (x - c.0).hypot(z - c.1) - 0.9 }).fold(9.0f32, f32::min).min(l.items.iter().filter(|k| k.room == r.id && k.kind != "light" && k.height > 0.9).map(|k| { let dx = (k.rect[0] - c.0).max(c.0 - k.rect[2]).max(0.0); let dz = (k.rect[1] - c.1).max(c.1 - k.rect[3]).max(0.0); dx.hypot(dz) }).fold(9.0f32, f32::min)); f(p).total_cmp(&f(q)) }).unwrap();
+                let look = Vec3::new(cx + (cx - eye.0) * 0.25, y + 1.0, cz + (cz - eye.1) * 0.25); let out = format!("{dir}/{b}_{}.png", r.kind); println!("  {} {:.1} x {:.1} -> {out}", r.label, x1 - x0, z1 - z0);
+                let e = Vec3::new(eye.0, y + 1.75, eye.1); let sc = lab.scene(e, (x1 - x0).hypot(z1 - z0) + 14.0); render(&sc, &Cam { eye: e, look, fov: 66.0, w, h }, Vec3::new(0.55, 0.75, 0.45), true, &out);
+            } }
+        }
         "interior" => {
             let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let p = floorplan::plan_building(&rs, &Input { building: a["building"].as_str().unwrap().into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: a.get("tier").and_then(|v| v.as_str()).unwrap_or("middle").into(), seed: n("seed").unwrap_or(1.0) as u64, trade: a.get("trade").and_then(|v| v.as_str()).unwrap_or("").into() }).unwrap();
             println!("{} x {} m, {} levels", p.width, p.depth, p.levels.len()); for l in &p.levels { for r in &l.rooms { println!("  y{:.1} {} {} {:?}", l.y, r.id, r.kind, r.rect); } } if let Some(f) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(f, serde_json::to_string(&p).unwrap()).unwrap(); }

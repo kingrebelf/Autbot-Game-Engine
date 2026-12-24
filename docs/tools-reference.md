@@ -921,6 +921,7 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `town` | string | no | The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {"<plan name>/<building id>": "Holt Memorial Hospital"}. |
 | `x` | number | no | Centre X (default: the player). |
 | `z` | number | no | Centre Z (default: the player). |
 | `population` | integer | no | People (default from the settlement kind, or a number in describe). Range 1 to 50000000. |
@@ -967,11 +968,14 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `roof` | boolean | no | Put a flat roof on when building. |
 | `nav` | boolean | no | With build: also return the placed interior in the navigation format (rooms, doors, stairs per floor) and pass it to nav_add when the engine has it. |
 | `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
+| `title` | string | no | Public buildings (police_station, hospital, school, library, courthouse, prison, water_treatment, stadium...): the name on the signs, for example 'Holt Memorial Library'. Default: made up to fit the period and region, or taken from the lore book (kinds.<building>, sites.<name>). |
+| `town` | string | no | Town the made-up name belongs to. |
+| `clear` | boolean | no | With build: clear trees and grass from the footprint. Default true. |
 | `stream_interior` | boolean | no | With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true. |
 | `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |
 
-Returns: `{building, width, depth, floors, levels, stairs, validation, built?}`
+Returns: `{building, name, departments: {<part>: {zone: public | staff | secure, rooms}}, width, depth, floors, levels, stairs, validation, built?}`
 
 ### `plan_road`
 
@@ -1142,6 +1146,7 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `town` | string | no | The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {"<plan name>/<building id>": "Holt Memorial Hospital"}. |
 | `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport, port. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront and a port only when water is near). |
 | `x` | number | no | Centre X (default: the player). |
 | `z` | number | no | Centre Z (default: the player). |
