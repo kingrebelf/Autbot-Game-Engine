@@ -34,6 +34,8 @@ use std::time::Instant;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_GPU_BODIES: usize = 8;
 const GRASS_SPACING: f64 = 0.42;
+/// The grass grid is 600 cells across at most (`grass_side` in grass.wgsl); this is its half width in metres.
+const GRASS_MAX: f32 = 126.0;
 /// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
 const RAIN_AFTER_S: f32 = 240.0;
 
@@ -1956,7 +1958,7 @@ impl Engine {
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
-            misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
+            misc: [s.canopy_height, s.grass_distance.min(GRASS_MAX), s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
@@ -2018,7 +2020,7 @@ impl Engine {
         self.wx_place = wx_place;
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
         crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
-        let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
+        let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance.min(GRASS_MAX) } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
@@ -2074,6 +2076,7 @@ impl Engine {
             shadow_node_counts,
             shadow_node_first,
             rebase,
+            reanchored,
         }
     }
 
@@ -4399,6 +4402,8 @@ pub struct FrameOwned {
     pub shadow_node_counts: [u32; 4],
     pub shadow_node_first: [u32; 4],
     pub rebase: Option<(Mat4, Vec3)>,
+    /// the render frame has new axes (also when there was none before, which leaves `rebase` empty)
+    pub reanchored: bool,
 }
 
 impl FrameOwned {
@@ -4434,6 +4439,7 @@ impl FrameOwned {
             shadow_node_counts: self.shadow_node_counts,
             shadow_node_first: self.shadow_node_first,
             rebase: self.rebase,
+            reanchored: self.reanchored,
         }
     }
 }
