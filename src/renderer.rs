@@ -421,8 +421,8 @@ pub struct FrameData<'a> {
     pub shaped: bool,
     /// (ground agent) draw the terrain with its lean pipelines (camera near the ground), else with the full one
     pub lean_terrain: bool,
-    /// a body in `planets` is drawn from the Earth map (earth.rs): its texture must be uploaded
-    pub earth: bool,
+    /// the map a body in `planets` is drawn from: the Earth's (earth.rs) or a simulated planet's (geomap.rs)
+    pub map: Option<&'a crate::geomap::MapSrc>,
     /// one transform per vegetation tile slot
     pub tile_xf: &'a [TileXf],
     /// per vegetation tile slot: climate the plants read (see TileAux in veg.wgsl); empty = unchanged
@@ -501,10 +501,9 @@ pub struct Renderer {
     stamp_edits_ver: u64,
     planets_buf: wgpu::Buffer,
     vary_buf: wgpu::Buffer,
-    /// the Earth map (earth.rs), uploaded the first time a body uses it
-    earth_tex: wgpu::Texture,
+    /// the map of the planet drawn (`MapSrc`; one texel until there is one) and which it is
     earth_view: wgpu::TextureView,
-    earth_uploaded: std::cell::Cell<bool>,
+    map_id: u64,
     pass_buf: wgpu::Buffer,
     shadow_tex: wgpu::Texture,
     shadow_layers: Vec<wgpu::TextureView>,
@@ -901,6 +900,10 @@ pub const VOLC_OFF: &str = "const VOLC_CODE: bool = false;";
 pub const KARST_OFF: &str = "const KARST_CODE: bool = false;";
 pub const KARST_ON: &str = "const KARST_CODE: bool = true;";
 /// (vegetation) The river deltas go with the volcanoes: the modules without the volcanoes have no delta code either.
+/// The simulated planet's code (GEO_CODE in planet.wgsl) goes with the shape field's, but in the gully bake, which has
+/// one pipeline for all.
+pub const GEO_OFF: &str = "const GEO_CODE: bool = SHAPE_CODE;";
+pub const GEO_ON: &str = "const GEO_CODE: bool = true;";
 pub const DELTA_ON: &str = "override DELTA_CODE: bool = true;";
 pub const DELTA_OFF: &str = "const DELTA_CODE: bool = false;";
 pub const WATER_LEAN: &[(&str, f64)] = &[("TRIB_CODE", 0.0), ("STEP_CODE", 0.0), ("VOLC_CODE", 0.0), ("DELTA_CODE", 0.0), ("WATER_FX", 0.0)];
@@ -913,7 +916,10 @@ pub const GULLY_INLINE_OFF: &str = "const GULLY_INLINE: bool = false;";
 fn planet_for(src: &str) -> String {
     let planet = include_str!("../shaders/planet.wgsl");
     assert!(planet.contains(GULLY_INLINE_ON), "planet.wgsl lost its GULLY_INLINE switch");
-    if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") {
+    if src.contains("var<storage, read> gbake_nodes") {
+        assert!(planet.contains(GEO_OFF), "planet.wgsl lost its GEO_CODE switch");
+        planet.replace(GEO_OFF, GEO_ON)
+    } else if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") {
         planet.replace(GULLY_INLINE_ON, GULLY_INLINE_OFF)
     } else {
         planet.to_string()
@@ -1160,17 +1166,7 @@ impl Renderer {
         let stamps_buf = buf(&device, "stamps", STAMPS_BUF_MIN, wgpu::BufferUsages::STORAGE | copy_dst);
         let planets_buf = buf(&device, "planets", PLANETS_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
         let vary_buf = buf(&device, "biome variants", VARY_SIZE, wgpu::BufferUsages::UNIFORM | copy_dst);
-        let earth_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("earth map"),
-            size: wgpu::Extent3d { width: crate::earth::W as u32, height: crate::earth::H as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let earth_view = earth_tex.create_view(&Default::default());
+        let earth_view = Self::map_tex(&device, 1, 1).create_view(&Default::default());
         let pass_buf = buf(&device, "pass", PASS_STRIDE * (PASS_LOCAL + 6 * crate::local_shadows::MAX_LIGHTS as u64), wgpu::BufferUsages::UNIFORM | copy_dst);
         let (shadow_tex, shadow_layers) = Self::make_shadow(&device, shadow_res);
         let sky_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -1967,9 +1963,8 @@ impl Renderer {
             stamp_edits_ver: 0,
             planets_buf,
             vary_buf,
-            earth_tex,
             earth_view,
-            earth_uploaded: std::cell::Cell::new(false),
+            map_id: 0,
             pass_buf,
             shadow_tex,
             shadow_layers,
@@ -2305,6 +2300,55 @@ impl Renderer {
             entries.push(wgpu::BindGroupEntry { binding: 18, resource: wgpu::BindingResource::TextureView(vis) });
         }
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("globals bg"), layout, entries: &entries })
+    }
+
+    fn map_tex(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("planet map"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        })
+    }
+
+    /// A planet's map as a texture: the land, and under it (a simulated planet's) the rivers and lakes.
+    pub fn map_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &crate::geomap::MapSrc) -> wgpu::Texture {
+        use crate::geomap::MapSrc;
+        let (w, h) = (crate::earth::W as u32, crate::earth::H as u32);
+        let earth;
+        let parts: Vec<&[u8]> = match map {
+            MapSrc::Earth => {
+                earth = crate::earth::gpu_texels();
+                vec![bytemuck::cast_slice(&earth)]
+            }
+            MapSrc::Simulated(m) => m.gpu_texels().to_vec(),
+        };
+        let tex = Self::map_tex(device, w, h * parts.len() as u32);
+        for (i, px) in parts.iter().enumerate() {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: h * i as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+                px,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        tex
+    }
+
+    /// Put a planet's map on the GPU in place of the one there.
+    fn set_map(&mut self, map: &crate::geomap::MapSrc) {
+        if self.map_id == map.id() {
+            return;
+        }
+        self.map_id = map.id();
+        self.earth_view = Self::map_texture(&self.device, &self.queue, map).create_view(&Default::default());
+        self.rebuild_globals_groups();
+        // (nothing baked from the map before is good any more)
+        self.vc_gen.set(self.vc_gen.get() + 1);
     }
 
     fn vbake_bg(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, nodes: &wgpu::Buffer, shape: &wgpu::Buffer, gully: &wgpu::Buffer, vc: &wgpu::Buffer, jobs: &wgpu::Buffer) -> wgpu::BindGroup {
@@ -3000,6 +3044,9 @@ impl Renderer {
             self.stats.textures = (n, res, b >> 20, big);
             self.stats.texture_stream = crate::pbr::lib().stream_stats();
         }
+        if let Some(m) = f.map {
+            self.set_map(m);
+        }
         let q = &self.queue;
         // Temporal state: sub-pixel jitter, last frame's camera, history validity.
         // the scene is rendered at the internal resolution: pixel sizes in the globals follow it
@@ -3440,16 +3487,6 @@ impl Renderer {
         }
         if f.biome_vary.len() as u64 == VARY_SIZE {
             q.write_buffer(&self.vary_buf, 0, f.biome_vary);
-        }
-        if f.earth && !self.earth_uploaded.get() {
-            self.earth_uploaded.set(true);
-            let (w, h) = (crate::earth::W as u32, crate::earth::H as u32);
-            q.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &self.earth_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(&crate::earth::gpu_texels()),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
-                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            );
         }
         let n_xf = f.tile_xf.len().min(self.total_slots as usize);
         if n_xf > 0 {

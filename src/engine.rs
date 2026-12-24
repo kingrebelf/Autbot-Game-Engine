@@ -1509,7 +1509,7 @@ impl Engine {
         let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
         let mut shape_lut = vec![[0u32; 4]; crate::biomes::GRID * crate::biomes::GRID];
-        let mut earth = false; // a body is drawn from the Earth map
+        let mut map: Option<crate::geomap::MapSrc> = None; // the nearest body that is drawn from a map: its map
         let mut shaped = false; // a body needs the shape field: this frame is drawn with the pipelines that have it
         let mut edit_bodies: Vec<(u32, usize)> = vec![]; // (GPU body, body) of the bodies drawn, for their terrain edits
         let mut nodes: Vec<Node> = vec![];
@@ -1533,8 +1533,10 @@ impl Engine {
                 let c = b2r.col(k);
                 [c.x as f32, c.y as f32, c.z as f32, w]
             };
-            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3 | ((d.crest * 256.0) as i32) << 8;
-            earth |= d.earth;
+            let flags = d.has_water as i32 | (d.biome.vegetation as i32) << 1 | ((def.atmosphere > 0.01) as i32) << 2 | (d.earth as i32) << 3 | (d.geo.is_some() as i32) << 4 | ((d.crest * 256.0) as i32) << 8;
+            if map.is_none() {
+                map = if d.earth { Some(crate::geomap::MapSrc::Earth) } else { d.geo.clone().map(crate::geomap::MapSrc::Simulated) };
+            }
             let bi = &d.biome;
             planets.extend_from_slice(bytemuck::bytes_of(&BodyGpu {
                 center: [center.x as f32, center.y as f32, center.z as f32, d.radius as f32],
@@ -1583,7 +1585,8 @@ impl Engine {
                     s
                 },
             }));
-            shaped |= d.shape.as_ref().is_some_and(|s| s.field);
+            // (and a simulated planet: GEO_CODE in planet.wgsl)
+            shaped |= d.shape.as_ref().is_some_and(|s| s.field) || d.geo.is_some();
             if let (0, Some(l)) = (gi, d.shape.as_ref().and_then(|s| s.lut_gpu())) {
                 shape_lut.copy_from_slice(&l);
             }
@@ -2201,7 +2204,7 @@ impl Engine {
             biome_vary: bytemuck::cast_slice(&biome_vary).to_vec(),
             shaped,
             lean_terrain: self.lean_terrain,
-            earth,
+            map,
             tile_xf,
             tile_aux,
             entities: entities.ents,
@@ -2732,6 +2735,32 @@ impl Engine {
                         }
                         let v = self.api("get_body", &json!({"body": name}))?;
                         Ok(format!("{name} shape: {}   walkable (under 30 degrees): {:.0}% of the land   (presets: {})", v["shape_in_effect"], v["walkability"].as_f64().unwrap_or(0.0) * 100.0, crate::shape::SHAPE_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))
+                    }
+                    // a planet simulated from its seed: planet simulate 42 ocean:0.7 age:2 | planet report | planet find harbour
+                    Some("simulate") => {
+                        let name = self.cosmos.bodies[self.frame_body].def.name.clone();
+                        let mut call = json!({"body": name, "geology": {}});
+                        for (i, w) in args[1..].iter().enumerate() {
+                            match w.split_once(':') {
+                                Some((k, v)) => call["geology"][k] = json!(v.parse::<f64>().map_err(|_| format!("'{w}': expected a number after ':'"))?),
+                                None if i == 0 => {
+                                    call["seed"] = json!(w.parse::<u32>().map_err(|_| format!("'{w}': expected a seed (a whole number)"))?);
+                                    call["biomes"] = json!("all");
+                                }
+                                None => return Err("usage: planet simulate [seed] [ocean:0.62 plates:14 uplift:1 age:1 rain:1 warmth:0 contrast:1 lakes:1]".into()),
+                            }
+                        }
+                        let t0 = std::time::Instant::now();
+                        self.api("set_terrain", &call)?;
+                        Ok(format!("{name}: simulated in {:.0} s   (planet report, planet find river_mouth)", t0.elapsed().as_secs_f32()))
+                    }
+                    Some("report") => {
+                        let v = self.api("planet_report", &json!({"count": 1}))?;
+                        Ok(format!("{}: {:.0}% land, highest {} m at {}, longest river {} km (mouth {}), {} lakes, biggest {} km2 at {}", v["body"].as_str().unwrap_or(""), v["land_share"].as_f64().unwrap_or(0.0) * 100.0, v["highest"]["height_m"], v["highest"]["at"], v["rivers"][0]["length_km"], v["rivers"][0]["mouth"], v["lake_count"], v["lakes"][0]["area_km2"], v["lakes"][0]["at"]))
+                    }
+                    Some("find") => {
+                        let v = self.api("find_places", &json!({"kind": args.get(1).copied().unwrap_or(""), "count": 5}))?;
+                        Ok(v["places"].as_array().unwrap().iter().map(|p| format!("{} {} ({} m)", p["lat"], p["lon"], p["height_m"])).collect::<Vec<_>>().join("   "))
                     }
                     Some("biomes") => Ok(crate::biomes::BIOMES.iter().map(|b| b.name).collect::<Vec<_>>().join(", ")),
                     Some("new") => {
@@ -4290,7 +4319,7 @@ impl Engine {
                         Some(b) => {
                             let mut v = serde_json::to_value(&*b).unwrap();
                             for (k, val) in patch.as_object().unwrap() {
-                                v[k] = val.clone();
+                                v[k] = if k == "geology" && val.is_object() { json!(crate::geology::GeoRules::patched(b.geology.as_ref(), val)?) } else { val.clone() };
                             }
                             *b = serde_json::from_value(v).map_err(|e| e.to_string())?;
                         }
@@ -4411,12 +4440,33 @@ impl Engine {
                             body.shape = Some(r);
                         }
                     }
+                    // how a simulated planet was made; asking for it on another planet makes it a simulated one
+                    if let Some(t) = patch.get("geology") {
+                        if t.is_null() {
+                            body.geology = None;
+                        } else {
+                            body.geology = Some(crate::geology::GeoRules::patched(body.geology.as_ref(), t)?);
+                            if body.terrain.as_ref().is_some_and(|t| t.geology.is_none()) || body.terrain.is_none() && body.preset != "simulated" {
+                                body.preset = "simulated".into();
+                                body.terrain = None;
+                                body.biome = None;
+                            }
+                        }
+                    }
                     Ok(())
                 })?;
                 if reseed.is_some() && on_it {
                     self.spawn_player_default();
                 }
                 self.api("get_body", &json!({"body": name}))
+            }
+            "planet_report" => {
+                let b = self.api_body(p)?;
+                crate::planet_tools::planet_report(self, b, p)
+            }
+            "find_places" => {
+                let b = self.api_body(p)?;
+                crate::planet_tools::find_places(self, b, p)
             }
             "list_biomes" => Ok(json!({"biomes": crate::biomes::catalogue(), "flora": crate::biomes::flora_help(), "shape": crate::shape::shape_help(), "usage": "set_terrain {body, seed, biomes: {name: weight, ...} | \"all\" | \"name\"}; console: planet new <seed> forest:3 tundra:1 desert:1"})),
             "procgen_presets" => {
@@ -4540,7 +4590,7 @@ pub struct FrameOwned {
     pub biome_vary: Vec<u8>,
     pub shaped: bool,
     pub lean_terrain: bool,
-    pub earth: bool,
+    pub map: Option<crate::geomap::MapSrc>,
     pub tile_xf: Vec<TileXf>,
     pub tile_aux: Vec<[f32; 16]>,
     pub entities: Vec<EntityDraw>,
@@ -4577,7 +4627,7 @@ impl FrameOwned {
             biome_vary: &self.biome_vary,
             shaped: self.shaped,
             lean_terrain: self.lean_terrain,
-            earth: self.earth,
+            map: self.map.as_ref(),
             tile_xf: &self.tile_xf,
             tile_aux: &self.tile_aux,
             entities: &self.entities,
@@ -4633,6 +4683,7 @@ preset low|medium|high|ultra|extreme   quality presets
 set <key> <value> | get <key> | settings     e.g. set tree_distance 5000, set planet_radius 600000
 seed <n>                       new world
 planet flora [preset] [tree_scale:2 savanna.tree_density:0.3 fern:3 ...] | planet flora off   size and density of plants (presets: earth jurassic carboniferous ice_age miniature overgrown)
+planet simulate [seed] [ocean:0.62 plates:14 uplift:1 age:1 rain:1 warmth:0 contrast:1 lakes:1] | planet report | planet find <harbour|river_mouth|confluence|waterfall|pass|peak|lake|valley|plain|island>   a planet made by plates, rain and rivers (docs/PLANETS.md); what is on it; fly to a place
 planet shape [preset] [relief:0.5 ruggedness:1 mountain_height:1 valley_depth:1 flatness:1 cliffiness:1 max_slope:0 valley_width:1 taiga.ruggedness:2 ...] | planet shape off   how drastic or level the terrain is (presets: default gentle flat dramatic plateau playable)
 planet new <seed> [biome[:weight] ...] [tilt:23 temp:1 wet:1 showcase:2.5] [flora:jurassic] [shape:gentle] | planet climate [tilt:.. temp:.. contrast:.. wet:.. showcase:..] | planet biomes   new planet with a biome mix, e.g. planet new 42 forest:3 tundra:1 desert:1 (showcase:2.5 = every biome in equal 2.5 km patches); its climate rules
 spawn <mesh> [x y z] | delete <id> | entities

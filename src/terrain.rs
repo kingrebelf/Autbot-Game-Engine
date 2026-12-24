@@ -17,6 +17,7 @@ pub const RANGE_MULT: f64 = 6.0;
 /// Nodes wider than this draw no river water: their grid is too coarse to hold a channel (a river is
 /// at most some 40 m wide), so from far off a river shows as its bed.
 const RIVER_WATER_ARC: f64 = 1100.0;
+const LAKE_WATER_ARC: f64 = 70_000.0;
 /// Nodes wider than this draw no cirque lake's water (`procgen::tarn_site`): from beyond some 25 km a tarn, 110 to
 /// 220 m across, shows as its dark bed.
 const TARN_WATER_ARC: f64 = 4100.0;
@@ -416,6 +417,13 @@ impl Terrain {
             hi = hi.max(h);
             river |= arc < RIVER_WATER_ARC && r.rise > 0.0 && r.d < arc as f32 * 0.4 + 40.0;
         }
+        // (a simulated planet's rivers and lakes are on its map; its lakes are drawn from as far as they can be seen)
+        let mut mapped = false;
+        if let Some(m) = &d.geo {
+            let (w, lake, _) = m.around(corners[0].as_vec3(), arc as f32 * 0.75);
+            mapped = w > 0.0 || lake;
+            river = lake && arc < LAKE_WATER_ARC || w > 0.0 && arc < (130.0 * w as f64).max(400.0);
+        }
         let margin = 25.0 + arc as f32 * 0.12;
         // A cirque lake on the node (one within its reach of the node's middle, give or take the node's half
         // diagonal): its water is drawn as a river's is (bit 15), and its bowl and water are inside the box.
@@ -489,7 +497,7 @@ impl Terrain {
         // (bits of the node's info: 15 a river's or a cirque lake's water crosses it, 14 no river layer touches it, 3 no tributary
         // the shaders draw does and no volcano or erg reaches it, 7 no waterfall step does (without bit 3: no volcano or erg reaches it);
         // the last two pick the lean pipelines, see `variant`)
-        let (main_clear, trib_clear) = if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
+        let (main_clear, trib_clear) = if d.geo.is_some() { (!mapped, true) } else if arc < RIVER_WATER_ARC { d.river_flags(corners, &found, arc as f32) } else { (false, true) };
         let clear = !river && main_clear && trib_clear;
         let steps_clear = clear || d.steps_clear(&found, arc as f32);
         // (13: no alpine range and no crag on it)
