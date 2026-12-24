@@ -259,23 +259,26 @@ pub struct ClusterArena {
     pub grows: u32,
     /// meshes left without clusters (empty, malformed or no room)
     pub skipped: u32,
+    /// Meshes not cut into clusters yet, by first index (index count, base vertex, vertex count): cutting is slow (a
+    /// fifth of the time to build a town), so it waits until the cluster path is first used (`MeshArena::make_clusters`).
+    pub(crate) waiting: HashMap<u32, [u32; 3]>,
 }
 
 impl ClusterArena {
     pub fn new(device: &wgpu::Device, words: u32) -> Self {
         let alloc = RangeAlloc::new(words.max(4096));
         let max_bytes = device.limits().max_buffer_size.min(device.limits().max_storage_buffer_binding_size as u64);
-        ClusterArena { buf: Self::buffer(device, alloc.cap()), alloc, meshes: HashMap::new(), max_bytes, grows: 0, skipped: 0 }
+        ClusterArena { buf: Self::buffer(device, alloc.cap()), alloc, meshes: HashMap::new(), max_bytes, grows: 0, skipped: 0, waiting: HashMap::new() }
     }
 
     fn buffer(device: &wgpu::Device, cap: u32) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor { label: Some("ent clusters"), size: cap as u64 * WORD, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false })
     }
 
-    /// Cut a mesh (just placed in the arena at `first_index`, `base_vertex`) into clusters and upload them.
-    pub fn add(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, first_index: u32, base_vertex: u32, verts: &[Vertex], indices: &[u32]) {
+    /// Upload the clusters of the mesh at `first_index` of the arena, as `build` cut it (None: it could not).
+    pub fn add(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, first_index: u32, built: Option<(Vec<u32>, u32, u32)>) {
         // (made for word 0, then moved to where they go: the descriptors hold absolute word offsets)
-        let Some((mut words, count, triangles)) = build(verts, indices, base_vertex, 0) else {
+        let Some((mut words, count, triangles)) = built else {
             self.skipped += 1;
             return;
         };
@@ -315,6 +318,7 @@ impl ClusterArena {
     }
 
     pub fn free(&mut self, first_index: u32) {
+        self.waiting.remove(&first_index);
         if let Some(r) = self.meshes.remove(&first_index) {
             self.alloc.free(r.base, r.words);
         }
@@ -851,8 +855,8 @@ mod tests {
         let a = grid(24);
         let b = crate::scene::primitive_meshes().into_iter().find(|(n, _)| *n == "sphere").expect("sphere").1;
         let mut cl = ClusterArena::new(device, 1024);
-        cl.add(device, queue, 0, 0, &a.vertices, &a.indices);
-        cl.add(device, queue, 100_000, a.vertices.len() as u32, &b.vertices, &b.indices);
+        cl.add(device, queue, 0, build(&a.vertices, &a.indices, 0, 0));
+        cl.add(device, queue, 100_000, build(&b.vertices, &b.indices, a.vertices.len() as u32, 0));
         let (ca, cb) = (cl.get(0).unwrap(), cl.get(100_000).unwrap());
         let mut all = vec![0u32; (cb.base + cb.words) as usize];
         let wa = build(&a.vertices, &a.indices, 0, ca.base).unwrap().0;
