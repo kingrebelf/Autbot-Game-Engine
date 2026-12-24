@@ -237,6 +237,77 @@ fn ckey(body: &str, key: TileKey, q: [i32; 2]) -> ChangeKey {
     (body.to_string(), key, q)
 }
 
+/// What happened to the generated trees, by tree. Read it like a map; it changes only through the methods here, which
+/// keep the list of the records that have logs: a town clears tens of thousands of trees and leaves none, and what
+/// lies about is looked up every second.
+#[derive(Default)]
+pub struct Changes {
+    map: HashMap<ChangeKey, Change>,
+    logged: std::collections::HashSet<ChangeKey>,
+}
+
+impl std::ops::Deref for Changes {
+    type Target = HashMap<ChangeKey, Change>;
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl Extend<(ChangeKey, Change)> for Changes {
+    fn extend<T: IntoIterator<Item = (ChangeKey, Change)>>(&mut self, list: T) {
+        for (k, c) in list {
+            self.insert(k, c);
+        }
+    }
+}
+
+impl FromIterator<(ChangeKey, Change)> for Changes {
+    fn from_iter<T: IntoIterator<Item = (ChangeKey, Change)>>(list: T) -> Self {
+        let mut out = Changes::default();
+        out.extend(list);
+        out
+    }
+}
+
+impl Changes {
+    pub fn insert(&mut self, k: ChangeKey, c: Change) {
+        self.list(&k, !c.logs.is_empty());
+        self.map.insert(k, c);
+    }
+
+    pub fn remove(&mut self, k: &ChangeKey) -> Option<Change> {
+        self.logged.remove(k);
+        self.map.remove(k)
+    }
+
+    pub fn clear(&mut self) {
+        self.logged.clear();
+        self.map.clear();
+    }
+
+    /// Change one record; None if there is none.
+    pub fn edit<R>(&mut self, k: &ChangeKey, f: impl FnOnce(&mut Change) -> R) -> Option<R> {
+        let c = self.map.get_mut(k)?;
+        let out = f(c);
+        let logs = !c.logs.is_empty();
+        self.list(k, logs);
+        Some(out)
+    }
+
+    /// The records that have logs.
+    pub fn with_logs(&self) -> impl Iterator<Item = (&ChangeKey, &Change)> {
+        self.logged.iter().filter_map(|k| self.map.get_key_value(k))
+    }
+
+    fn list(&mut self, k: &ChangeKey, logs: bool) {
+        if !logs {
+            self.logged.remove(k);
+        } else if !self.logged.contains(k) {
+            self.logged.insert(k.clone());
+        }
+    }
+}
+
 /// A felled tree on its way down, or lying whole.
 #[derive(Clone, Debug)]
 pub struct Faller {
@@ -274,7 +345,7 @@ pub struct Faller {
 #[derive(Default)]
 pub struct Destruction {
     pub cfg: DestructionCfg,
-    pub changes: HashMap<ChangeKey, Change>,
+    pub changes: Changes,
     pub fallers: Vec<Faller>,
     /// the body whose records the forest holds (None = not given yet)
     edits_body: Option<String>,
@@ -516,7 +587,7 @@ pub fn hit_tree(e: &mut Engine, f: &Found, energy: f32, cause: &str, dir: Option
     let k = ckey(&body, f.key, f.q);
     let now = e.utime();
     let hp = fell_energy(&f.species, f.trunk_r, if force { 0.0 } else { e.destroy.cfg.effort }, e.destroy.cfg.size_exponent);
-    let ch = e.destroy.changes.entry(k.clone()).or_insert_with(|| Change {
+    let new = || Change {
         body: body.clone(),
         tile: [f.key.layer as u32, f.key.face as u32, f.key.x, f.key.y],
         q: f.q,
@@ -529,16 +600,22 @@ pub fn hit_tree(e: &mut Engine, f: &Found, energy: f32, cause: &str, dir: Option
         cause: cause.to_string(),
         stump: None,
         logs: vec![],
+    };
+    if !e.destroy.changes.contains_key(&k) {
+        e.destroy.changes.insert(k.clone(), new());
+    }
+    let cut = e.destroy.changes.edit(&k, |ch| {
+        if ch.state != TreeState::Damaged {
+            return None;
+        }
+        ch.damage += energy.max(0.0);
+        ch.cause = cause.to_string();
+        if force {
+            ch.damage = ch.damage.max(ch.hp);
+        }
+        Some((ch.damage, ch.hp))
     });
-    if ch.state != TreeState::Damaged {
-        return Err("that tree has already been felled".into());
-    }
-    ch.damage += energy.max(0.0);
-    ch.cause = cause.to_string();
-    if force {
-        ch.damage = ch.damage.max(ch.hp);
-    }
-    let (damage, hp) = (ch.damage, ch.hp);
+    let Some((damage, hp)) = cut.flatten() else { return Err("that tree has already been felled".into()) };
     let local = e.site().to_local(f.pos);
     let pos = [local.x as f32, local.y as f32, local.z as f32];
     let t = e.time;
@@ -574,12 +651,12 @@ fn stump_for(e: &Engine, f: &Found) -> (f32, Option<Instance>) {
 fn fell(e: &mut Engine, f: &Found, dir: Option<DVec3>, k: &ChangeKey) -> DVec3 {
     let (cut, stump) = stump_for(e, f);
     let now = e.utime();
-    if let Some(ch) = e.destroy.changes.get_mut(k) {
+    e.destroy.changes.edit(k, |ch| {
         ch.state = TreeState::Felled;
         ch.time = now;
         ch.stump = stump.map(SavedInst::of);
         ch.logs.clear();
-    }
+    });
     e.forest.put_edit(f.key, f.q, InstEdit { arch: f.inst.arch(), replace: stump, adds: vec![] });
     let geo = e.forest.geo_of(f.key);
     let up = geo.frame.col(1);
@@ -679,9 +756,7 @@ fn limb(e: &mut Engine, i: usize) {
     }
     let (tile, q) = ch.key();
     let logs = if fl.body == e.frame_body { logs_for(e, &fl, tile) } else { vec![] };
-    if let Some(c) = e.destroy.changes.get_mut(&fl.change) {
-        c.logs = logs.iter().copied().map(SavedInst::of).collect();
-    }
+    e.destroy.changes.edit(&fl.change, |c| c.logs = logs.iter().copied().map(SavedInst::of).collect());
     if fl.body == e.frame_body && e.destroy.edits_body.as_deref() == Some(ch.body.as_str()) {
         e.forest.put_edit(tile, q, InstEdit { arch: ch.arch, replace: ch.stump.map(SavedInst::inst), adds: logs });
     }
@@ -692,11 +767,8 @@ fn limb(e: &mut Engine, i: usize) {
 
 /// Take one log off the ground (it goes on as a loose body). None if it is not there.
 pub fn take_log(e: &mut Engine, key: &ChangeKey, k: usize) -> Option<()> {
-    let c = e.destroy.changes.get_mut(key)?;
-    if k >= c.logs.len() {
-        return None;
-    }
-    c.logs.remove(k);
+    e.destroy.changes.edit(key, |c| (k < c.logs.len()).then(|| c.logs.remove(k)))??;
+    let c = e.destroy.changes.get(key)?;
     let (tile, q) = c.key();
     let (ed, here) = (c.edit()?, e.destroy.edits_body.as_deref() == Some(key.0.as_str()));
     if here {
@@ -857,15 +929,14 @@ fn sweep(e: &mut Engine) {
     let name = body_name(e);
     let mut rebuild = false;
     for k in rot {
-        if let Some(c) = e.destroy.changes.get_mut(&k) {
+        let gone = e.destroy.changes.edit(&k, |c| {
             c.state = TreeState::Gone;
             c.stump = None;
             c.logs.clear();
-            if c.body == name {
-                let (tile, q) = c.key();
-                let ed = c.edit().unwrap();
-                e.forest.put_edit(tile, q, ed);
-            }
+            (c.body == name).then(|| (c.key(), c.edit().unwrap()))
+        });
+        if let Some(((tile, q), ed)) = gone.flatten() {
+            e.forest.put_edit(tile, q, ed);
         }
     }
     for k in regrow {
@@ -1341,6 +1412,43 @@ fn script_requests(e: &mut Engine) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_of_logs_follows_the_records() {
+        let log = SavedInst { pos: [0.0; 3], packed: 0 };
+        let rec = |x: u32, logs: usize| {
+            let c = Change { body: "Terra".into(), tile: [0, 0, x, 0], q: [1, 2], arch: 0, species: "oak".into(), state: TreeState::Felled, damage: 0.0, hp: 0.0, time: 0.0, cause: "axe".into(), stump: None, logs: vec![log; logs] };
+            (ckey(&c.body, c.key().0, c.q), c)
+        };
+        let right = |all: &Changes| {
+            let mut a: Vec<u32> = all.with_logs().map(|(k, _)| k.1.x).collect();
+            let mut b: Vec<u32> = all.values().filter(|c| !c.logs.is_empty()).map(|c| c.tile[2]).collect();
+            a.sort();
+            b.sort();
+            assert_eq!(a, b);
+            a.len()
+        };
+        let mut all: Changes = (0..100).map(|x| rec(x, (x % 10 == 0) as usize * 2)).collect();
+        assert_eq!(right(&all), 10);
+        // one log taken leaves one, the second takes the record off the list; a tree cut up comes onto it
+        let k = |x| rec(x, 0).0;
+        all.edit(&k(10), |c| c.logs.pop());
+        assert_eq!(right(&all), 10);
+        all.edit(&k(10), |c| c.logs.pop());
+        assert_eq!(right(&all), 9);
+        all.edit(&k(11), |c| c.logs.push(log));
+        assert_eq!(right(&all), 10);
+        assert!(all.edit(&k(1000), |_| ()).is_none());
+        // written over, removed, put back, cleared
+        all.extend([rec(20, 0), rec(21, 3)]);
+        assert_eq!(right(&all), 10);
+        let had = all.remove(&k(30)).unwrap();
+        assert_eq!(right(&all), 9);
+        all.insert(k(30), had);
+        assert_eq!(right(&all), 10);
+        all.clear();
+        assert_eq!((right(&all), all.len()), (0, 0));
+    }
 
     #[test]
     fn profiles_are_complete() {
