@@ -372,13 +372,13 @@ pub static BIOMES: &[BiomeDef] = &[
         vegetation: &[("fir", 1.0), ("spruce", 0.8), ("spruce2", 0.6), ("larch", 0.2), ("maple", 0.4), ("tree_fern", 0.2), ("fern", 2.5), ("mosspad", 3.0), ("mushroom", 2.0), ("twigs", 1.2), ("cones", 1.0), ("leaflitter", 0.6), ("sapling", 0.8), ("herb", 1.2), ("bush", 0.6), ("turf", 0.6)],
         lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("temperate_rainforest", &[], "giant conifers, ferns and moss on everything") },
-    BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.22, 1.03, 0.58], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
+    BiomeDef { temp: (0.52, 0.09), moist: (0.36, 0.08), grass_tint: [1.13, 1.03, 0.66], grass_height: 1.35, bare: [0.22, 0.17, 0.11], forest: 0.05, conifer: 0.0,
         vegetation: &[("oak", 0.3), ("willow", 0.2), ("tallgrass", 2.0), ("flower", 1.4), ("flower2", 1.2), ("herb", 0.8), ("turf", 0.5)],
         stand: 0.5, open: 0.002, lush: Pole { grass_height: 0.35, under: 1.8, species: &[("tallgrass", 1.6), ("flower", 1.5), ("flower2", 1.5)], ..NP },
         sparse: Pole { grass_cover: -0.30, grass_height: -0.70, stones: 0.12, under: 0.35, open: -1.0, ..NP },
         other: Pole { forest: 0.30, scrub: 0.30, grass_height: -0.2, open: 0.02, under: 1.2, species: &[("bush", 3.0), ("oak", 1.5)], ..NP }, old: NP,
         ..b("prairie", &["temperate_grassland", "grassland", "prairies"], "tall grass and wildflowers to the horizon, trees only along water") },
-    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.50, 1.20, 0.74], grass_cover: 0.50, grass_height: 0.5, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
+    BiomeDef { temp: (0.44, 0.10), moist: (0.22, 0.08), grass_tint: [1.40, 1.18, 0.80], grass_cover: 0.50, grass_height: 0.5, bare: [0.33, 0.27, 0.18], stones: 0.25, arid: 0.55, scrub: 0.16, scrub_tint: [0.082, 0.088, 0.064], forest: 0.01,
         vegetation: &[("pebbles", 2.0), ("bunchgrass", 2.0), ("sagebrush", 0.3)],
         stand: 0.0, open: 0.0, lush: Pole { grass_cover: 0.35, grass_height: 0.35, stones: -0.15, under: 1.8, ..NP },
         sparse: Pole { grass_cover: -0.32, grass_height: -0.15, stones: 0.25, bare_rock: 0.08, under: 0.4, rocks: 1.5, ..NP },
@@ -397,13 +397,13 @@ pub static BIOMES: &[BiomeDef] = &[
         sparse: Pole { scrub: -0.22, forest: -0.15, grass_cover: -0.20, stones: 0.30, bare_rock: 0.22, under: 0.5, rocks: 1.5, ..NP },
         other: Pole { scrub: -0.36, forest: -0.15, grass_cover: 0.35, grass_height: 0.25, stones: -0.20, under: 0.6, open: -0.03, ..NP }, old: NP,
         ..b("mediterranean_scrub", &["mediterranean", "chaparral", "maquis"], "evergreen scrub, dry grass, pale stony soil, scattered oaks and pines") },
-    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.45, 1.04, 0.42], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], arid: 0.35, forest: 0.06, conifer: 0.0,
+    BiomeDef { temp: (0.84, 0.08), moist: (0.42, 0.08), grass_tint: [1.32, 1.06, 0.60], grass_cover: 0.85, grass_height: 1.5, bare: [0.36, 0.22, 0.12], arid: 0.35, forest: 0.06, conifer: 0.0,
         vegetation: &[("acacia", 1.0), ("baobab", 0.08), ("tallgrass", 1.5), ("pebbles", 1.0), ("twigs", 0.5)],
         stand: 0.35, open: 0.012, lush: Pole { grass_cover: 0.12, grass_height: 0.20, under: 1.6, open: -0.006, ..NP },
         sparse: Pole { grass_cover: -0.40, grass_height: -0.85, stones: 0.15, under: 0.4, open: -0.008, ..NP },
         other: Pole { forest: 0.22, scrub: 0.25, grass_height: -0.3, stand: 1.3, open: 0.035, under: 1.3, species: &[("acacia", 1.4), ("baobab", 1.8)], ..NP }, old: NP,
         ..b("savanna", &["savannah", "tropical_grassland"], "golden tall grass with flat-topped trees far apart, red earth") },
-    BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.42, 1.05, 0.54], grass_cover: 0.62, grass_height: 0.8, bare: [0.37, 0.27, 0.17], stones: 0.05, arid: 0.45, scrub: 0.14, scrub_tint: [0.078, 0.062, 0.042], forest: 0.5, conifer: 0.0,
+    BiomeDef { temp: (0.84, 0.08), moist: (0.60, 0.07), grass_tint: [1.26, 1.06, 0.64], grass_cover: 0.62, grass_height: 0.8, bare: [0.37, 0.27, 0.17], stones: 0.05, arid: 0.45, scrub: 0.14, scrub_tint: [0.078, 0.062, 0.042], forest: 0.5, conifer: 0.0,
         vegetation: &[("mahogany", 0.5), ("acacia", 1.0), ("fig", 0.15), ("baobab", 0.12), ("snag", 0.32), ("bush", 0.4), ("leaflitter", 2.6), ("twigs", 2.2), ("sapling", 0.3), ("pebbles", 1.0)],
         stand: 0.38, open: 0.02, lush: WOODS[0], sparse: WOODS[1], other: WOODS[2], old: WOODS[3],
         ..b("tropical_dry_forest", &["monsoon_forest", "dry_forest"], "open seasonal forest, leafless in the dry months, grass beneath") },
@@ -780,7 +780,7 @@ impl Climate {
             c.moist_kn = wavelength_to_kn(km * 4.5);
             c.lapse = SHOWCASE_LAPSE;
         }
-        if body.earth {
+        if body.earth || body.geo.is_some() {
             // the Earth map's biomes already know the mountains: only the height above the map's own is colder
             c.lapse = crate::earth::LAPSE;
         }
@@ -1100,7 +1100,8 @@ impl Climate {
         let cl = (1.0 - lat * lat).max(0.0).sqrt();
         let wind = 3.0 * cl - 4.0 * cl * cl * cl;
         let east = Vec3::new(up.z, 0.0, -up.x);
-        let hu = body.height_macro(p.add(east * (-wind * self.shadow_d)), up).max(body.zero_level());
+        // (a simulated planet's rain has met its mountains already)
+        let hu = if body.geo.is_some() { h } else { body.height_macro(p.add(east * (-wind * self.shadow_d)), up) }.max(body.zero_level());
         let hh = h.max(body.zero_level());
         let lee = smoothstep(120.0, 600.0, hu - hh) * (wind.abs() * 2.0).min(1.0);
         let lift = smoothstep(100.0, 500.0, hh - hu) * (wind.abs() * 2.0).min(1.0);
@@ -1136,7 +1137,13 @@ impl Climate {
             }
         };
         // (a body drawn from the Earth map takes its climate from the map's biomes, see earth.rs)
-        let (temp, moist) = if body.earth { far = 0.0; crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
+        // (and a simulated planet's from its own winds and rain, see geology.rs; lava fields and salt pans are as rare as on Earth)
+        let (temp, moist) = if let Some(m) = &body.geo {
+            far = 1.0;
+            let g = m.at(p, up, true);
+            let (t, m) = crate::earth::earth_tm(g.e, alt, d1, d2, d3);
+            (t + self.t0, crate::geomap::damp(&g, m + self.wet0))
+        } else if body.earth { far = 0.0; crate::earth::earth_tm(crate::earth::sample(up), alt, d1, d2, d3) } else { (temp, moist) };
         ClimatePoint { temp: temp.clamp(0.0, 1.0), moist: moist.clamp(0.0, 1.0), lava: fbm3(p, 7, 15, 3, seed ^ 0xc5) - FAR_LAVA * far + body.volcano_lava(p), local: d2 - FAR_LOCAL * far, delta: Default::default() }
     }
 
