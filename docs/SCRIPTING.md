@@ -167,6 +167,8 @@ See [ANIMATION.md](ANIMATION.md) and [ANIMATION_GRAPHS.md](ANIMATION_GRAPHS.md).
 | `ui_bar(id, label, value, max)` | Show or change a bar such as health or stamina. |
 | `ui_remove(id)` | Take a widget off the screen. |
 | `ui_toast(text, seconds)` | A short message near the bottom of the screen that goes away by itself. |
+| `ui_notify(title, text, icon)` | A notice in the feed at the left edge, with a picture such as `"bag"` or `"star"` (`""` for none). |
+| `rumble(strength, seconds)` | Shake the player's gamepad, strength 0 to 1. |
 
 Place and style widgets with the `ui_show` tool; see [GAME_UI.md](GAME_UI.md).
 

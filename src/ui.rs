@@ -39,6 +39,8 @@ pub struct Ui {
     pub dragging: bool,
     /// When the menu or the controls screen last opened, for the short fade-in (None: fully shown).
     pub opened: Option<std::time::Instant>,
+    /// The key bindings screen, while it is open (over the pause menu).
+    pub binds: Option<crate::bindui::Binds>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,17 +54,21 @@ pub enum Row {
     TimeOfDay,
     Fov,
     Vsync,
+    HudScale,
+    SubtitleScale,
     Hud,
     Volume,
+    Bindings,
+    Rumble,
     HelpAtStart,
     Controls,
     Quit,
 }
 
-pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::Vsync, Row::Fov, Row::TimeOfDay, Row::Volume, Row::Hud, Row::HelpAtStart, Row::Controls, Row::Quit];
+pub const ROWS: &[Row] = &[Row::Resume, Row::SaveGame, Row::LoadGame, Row::Preset, Row::Resolution, Row::Fullscreen, Row::Vsync, Row::Fov, Row::TimeOfDay, Row::Volume, Row::HudScale, Row::SubtitleScale, Row::Hud, Row::Bindings, Row::Rumble, Row::Controls, Row::HelpAtStart, Row::Quit];
 
 /// The menu's sections: the row each starts at, and its heading ("" = only a dividing line).
-const GROUPS: &[(usize, &str)] = &[(3, "DISPLAY"), (8, "WORLD AND SOUND"), (10, "INTERFACE"), (13, "")];
+const GROUPS: &[(usize, &str)] = &[(3, "DISPLAY"), (8, "WORLD AND SOUND"), (10, "INTERFACE"), (13, "CONTROLS"), (17, "")];
 
 const RESOLUTIONS: &[(u32, u32)] = &[(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
 
@@ -86,6 +92,7 @@ impl Ui {
             return;
         }
         self.menu_open = false;
+        self.binds = None;
         self.dragging = false;
         agent.paused = self.was_paused;
     }
@@ -118,6 +125,10 @@ fn row_text(e: &Engine, row: Row) -> (&'static str, String) {
         Row::Fov => ("Field of view", format!("{:.0}", s.fov)),
         Row::Vsync => ("VSync", on_off(s.vsync).to_string()),
         Row::Hud => ("Stats HUD", on_off(s.hud).to_string()),
+        Row::HudScale => ("HUD size", format!("{:.0}%", s.hud_scale * 100.0)),
+        Row::SubtitleScale => ("Subtitle size", format!("{:.0}%", s.subtitle_scale * 100.0)),
+        Row::Bindings => ("Key bindings", String::new()),
+        Row::Rumble => ("Controller rumble", if s.rumble <= 0.0 { "off".into() } else { format!("{:.0}%", s.rumble * 100.0) }),
         Row::Volume => ("Volume", format!("{:.0}%", s.volume * 100.0)),
         Row::HelpAtStart => ("Show controls at startup", on_off(e.ui.show_help_on_start).to_string()),
         Row::Controls => ("Controls and commands", String::new()),
@@ -147,7 +158,7 @@ pub fn slider_at(w: u32, h: u32, mx: f32) -> Option<f32> {
 
 /// Whether a row is a slider (it can be dragged with the mouse).
 pub fn is_slider(row: Row) -> bool {
-    matches!(row, Row::Fov | Row::Volume | Row::TimeOfDay)
+    matches!(row, Row::Fov | Row::Volume | Row::TimeOfDay | Row::HudScale | Row::SubtitleScale | Row::Rumble)
 }
 
 /// Put the selected row's slider at `f` (0..1). Does nothing on other rows.
@@ -160,11 +171,35 @@ pub fn set_slider(e: &mut Engine, f: f32) {
         Row::Volume => e.settings.volume = (f * 20.0).round() / 20.0,
         // quarter hours, and never quite midnight again (the slider does not wrap)
         Row::TimeOfDay => e.settings.time_of_day = ((f * 96.0).round() / 4.0).min(23.75),
+        Row::HudScale => e.settings.hud_scale = lerp5(HUD_RANGE, f),
+        Row::SubtitleScale => e.settings.subtitle_scale = lerp5(SUB_RANGE, f),
+        Row::Rumble => e.settings.rumble = (f * 20.0).round() / 20.0,
         _ => return,
     }
-    if e.settings.fov != before.fov || e.settings.volume != before.volume || e.settings.time_of_day != before.time_of_day {
+    let read = |s: &crate::settings::Settings| [s.fov, s.volume, s.time_of_day, s.hud_scale, s.subtitle_scale, s.rumble];
+    if read(&e.settings) != read(&before) {
+        feel_rumble(e, before.rumble);
         e.apply_settings_change(&before);
         e.ui.actions.push(UiAction::SaveSettings);
+    }
+}
+
+const HUD_RANGE: (f32, f32) = (0.7, 1.5);
+const SUB_RANGE: (f32, f32) = (0.8, 2.0);
+
+/// The value at `f` (0..1) of a range, in steps of 5 %.
+fn lerp5((a, b): (f32, f32), f: f32) -> f32 {
+    (((a + (b - a) * f) * 20.0).round() / 20.0).clamp(a, b)
+}
+
+fn step5((a, b): (f32, f32), v: f32, step: i32) -> f32 {
+    (((v * 20.0).round() + step as f32) / 20.0).clamp(a, b)
+}
+
+/// The rumble slider is felt as it moves.
+fn feel_rumble(e: &mut Engine, before: f32) {
+    if e.settings.rumble != before {
+        crate::rumble::request(e, 0.7, 0.5, 0.2);
     }
 }
 
@@ -214,6 +249,16 @@ pub fn activate(e: &mut Engine, dir: i32) {
         Row::Fov => e.settings.fov = (e.settings.fov + 5.0 * step as f32).clamp(40.0, 120.0),
         Row::Vsync => e.settings.vsync = !e.settings.vsync,
         Row::Hud => e.settings.hud = !e.settings.hud,
+        Row::HudScale => e.settings.hud_scale = step5(HUD_RANGE, e.settings.hud_scale, step),
+        Row::SubtitleScale => e.settings.subtitle_scale = step5(SUB_RANGE, e.settings.subtitle_scale, step),
+        Row::Rumble => {
+            e.settings.rumble = ((e.settings.rumble * 10.0).round() + step as f32).clamp(0.0, 10.0) / 10.0;
+            feel_rumble(e, before.rumble);
+        }
+        Row::Bindings => {
+            e.ui.binds = Some(crate::bindui::Binds::new(e.input_map.prompt_family()));
+            changed = false;
+        }
         Row::Volume => e.settings.volume = ((e.settings.volume * 10.0).round() + step as f32).rem_euclid(11.0) / 10.0,
         Row::HelpAtStart => e.ui.show_help_on_start = !e.ui.show_help_on_start,
         Row::Controls => {
@@ -258,25 +303,14 @@ impl Layout {
 
 /// How long an overlay takes to fade in.
 const OPEN_SECONDS: f32 = 0.18;
-const GAP_TITLED: f32 = 34.0;
+const GAP_TITLED: f32 = 32.0;
 const GAP_PLAIN: f32 = 17.0;
 const MENU_W: f32 = 620.0;
 const MENU_HEAD: f32 = 92.0;
 const MENU_FOOT: f32 = 64.0;
-const ROW_H: f32 = 40.0;
+const ROW_H: f32 = 38.0;
 /// Width kept for a slider's number, right of its track.
 pub const SLIDER_NUM: f32 = 62.0;
-
-/// Old integer text scale; game UI widgets still size themselves from it.
-pub fn text_scale(h: u32) -> f32 {
-    if h >= 1300 {
-        3.0
-    } else if h >= 620 {
-        2.0
-    } else {
-        1.0
-    }
-}
 
 pub fn menu_layout(w: u32, h: u32) -> Layout {
     let gaps: f32 = GROUPS.iter().map(|(_, name)| if name.is_empty() { GAP_PLAIN } else { GAP_TITLED }).sum();
@@ -324,7 +358,7 @@ enum Control {
 fn control(e: &Engine, row: Row) -> Control {
     let s = &e.settings;
     match row {
-        Row::Resume | Row::SaveGame | Row::LoadGame | Row::Controls | Row::Quit => Control::Action,
+        Row::Resume | Row::SaveGame | Row::LoadGame | Row::Controls | Row::Bindings | Row::Quit => Control::Action,
         Row::Preset | Row::Resolution => Control::Choice,
         Row::Fullscreen => Control::Switch(e.ui.fullscreen),
         Row::Vsync => Control::Switch(s.vsync),
@@ -332,6 +366,9 @@ fn control(e: &Engine, row: Row) -> Control {
         Row::HelpAtStart => Control::Switch(e.ui.show_help_on_start),
         Row::Fov => Control::Slider((s.fov - 40.0) / 80.0),
         Row::Volume => Control::Slider(s.volume),
+        Row::HudScale => Control::Slider((s.hud_scale - HUD_RANGE.0) / (HUD_RANGE.1 - HUD_RANGE.0)),
+        Row::SubtitleScale => Control::Slider((s.subtitle_scale - SUB_RANGE.0) / (SUB_RANGE.1 - SUB_RANGE.0)),
+        Row::Rumble => Control::Slider(s.rumble),
         Row::TimeOfDay => Control::Slider(s.time_of_day / 24.0),
     }
 }
@@ -399,12 +436,12 @@ pub const COMMANDS: &[(&str, &str)] = &[
 ];
 
 /// The dimmed, darkened world behind an overlay.
-fn scrim(g: &mut Vec<Glyph>, w: u32, h: u32) {
+pub fn scrim(g: &mut Vec<Glyph>, w: u32, h: u32) {
     uikit::gradient(g, 0.0, 0.0, w as f32, h as f32, 0.0, theme::alpha(theme::SCRIM, 0x80), theme::alpha(theme::SCRIM, 0xc8));
 }
 
 /// The header every overlay shares: a title, with the engine's name small on the right.
-fn header(g: &mut Vec<Glyph>, x: f32, y: f32, width: f32, k: f32, title: &str) {
+pub fn header(g: &mut Vec<Glyph>, x: f32, y: f32, width: f32, k: f32, title: &str) {
     let pad = 28.0 * k;
     uikit::rect(g, x + pad, y + 30.0 * k, 5.0 * k, 34.0 * k, 2.5 * k, theme::ACCENT);
     uikit::text_mid(g, x + pad + 18.0 * k, y + 47.0 * k, title, sans(34.0 * k, theme::TEXT).bold(0.4));
@@ -532,7 +569,7 @@ fn draw_menu_rows(rows: &[MenuRow], menu_sel: usize, input_map: &crate::input::I
         let vstyle = sans(16.0 * k, vcol);
         match *ctl {
             Control::Action => {
-                if *row == Row::Controls {
+                if matches!(row, Row::Controls | Row::Bindings) {
                     uikit::icon(g, right - 16.0 * k, mid - 8.0 * k, 16.0 * k, 16.0 * k, uikit::IC_CHEVRON_RIGHT, 0, vcol);
                 } else if !value.is_empty() {
                     let ok = value == "saved";
@@ -593,6 +630,9 @@ pub fn draw(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) {
     let first = g.len();
     if e.ui.help_open {
         draw_help(&e.input_map, e.ui.menu_open, w, h, g);
+    } else if let Some(b) = &e.ui.binds {
+        scrim(g, w, h);
+        crate::bindui::draw(b, &e.input_map, w, h, g);
     } else if e.ui.menu_open {
         draw_menu(e, w, h, g);
     }
@@ -716,6 +756,10 @@ mod tests {
                         Row::Fov => ("Field of view", "75", Control::Slider(0.44)),
                         Row::TimeOfDay => ("Time of day", "16:30", Control::Slider(0.69)),
                         Row::Volume => ("Volume", "80%", Control::Slider(0.8)),
+                        Row::HudScale => ("HUD size", "100%", Control::Slider(0.375)),
+                        Row::SubtitleScale => ("Subtitle size", "120%", Control::Slider(0.33)),
+                        Row::Bindings => ("Key bindings", "", Control::Action),
+                        Row::Rumble => ("Controller rumble", "100%", Control::Slider(1.0)),
                         Row::Hud => ("Stats HUD", "on", Control::Switch(true)),
                         Row::HelpAtStart => ("Show controls at startup", "off", Control::Switch(false)),
                         Row::Controls => ("Controls and commands", "", Control::Action),

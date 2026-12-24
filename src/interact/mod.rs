@@ -616,7 +616,7 @@ fn player_prompt(e: &mut Engine, pressed: bool, input: &crate::player::Input) {
     let focus = if can { find_focus(e) } else { None };
     match &focus {
         Some((_, _, prompt)) => {
-            let q = json!({"kind": "text", "anchor": "bottom", "offset": [0.0, -200.0], "background": "#000000a0", "layer": 50, "text": prompt});
+            let q = json!({"kind": "prompt", "anchor": "bottom", "offset": [0.0, -200.0], "layer": 50, "text": prompt, "fade_in": 0.12});
             let r = if e.interact.prompt_up { e.game_ui.update(PROMPT_ID, &json!({"text": prompt})) } else { e.game_ui.show(PROMPT_ID, &q) };
             e.interact.prompt_up = r.is_ok();
         }

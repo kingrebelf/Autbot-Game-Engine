@@ -1260,6 +1260,7 @@ impl Missions {
                             } else if let Some(tag) = &gl.reach_actor {
                                 if let Some(a) = w.actors.iter().find(|a| a.has_tag(tag)) {
                                     gv["marker"] = json!(a.pos);
+                                    gv["actor"] = json!(true);
                                     gv["distance"] = json!((dist2d(w.player_pos, a.pos) * 10.0).round() / 10.0);
                                 }
                             }
@@ -1268,7 +1269,7 @@ impl Missions {
                     })
                     .collect::<Vec<_>>());
             }
-            NodeDef::Dialogue { lines, choices, .. } => {
+            NodeDef::Dialogue { lines, choices, choice_seconds, .. } => {
                 // the last line stays up while the player picks a choice
                 if let Some(l) = lines.get(run.line).or(if run.awaiting_choice { lines.last() } else { None }) {
                     v["speaker"] = json!(l.speaker);
@@ -1276,6 +1277,10 @@ impl Missions {
                 }
                 if run.awaiting_choice {
                     let offered = self.offered_choices(id, g, w);
+                    if let Some(s) = choice_seconds {
+                        v["choice_seconds"] = json!(s);
+                        v["choice_time_left"] = json!((s - run.line_time).max(0.0));
+                    }
                     v["choices"] = json!(offered.iter().map(|(shown, real)| json!({"index": shown, "text": choices[*real].text})).collect::<Vec<_>>());
                 }
             }
