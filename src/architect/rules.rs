@@ -53,6 +53,8 @@ pub struct RuleSet {
     pub landmarks: Vec<Landmark>,
     pub buildings: BTreeMap<String, BuildingType>,
     pub rooms: BTreeMap<String, RoomType>,
+    /// What shops deal in (rules/architect/trades.json): each becomes the room kind `shop_<trade>`.
+    pub trades: BTreeMap<String, Trade>,
     pub furniture: BTreeMap<String, Furniture>,
     pub interior: InteriorRules,
     pub materials: Materials,
@@ -571,11 +573,43 @@ pub struct FurnItem {
     pub per_m2: f32,
     pub max: u32,
     pub required: bool,
+    /// Instead of `item`: one of these, picked by the building's seed.
+    pub any: Vec<String>,
+    /// How often a room has it at all (1 = always).
+    pub chance: f32,
+    /// First and last era it is found in ("" = no limit).
+    pub from: String,
+    pub to: String,
 }
 
 impl Default for FurnItem {
     fn default() -> Self {
-        FurnItem { item: String::new(), count: 1.0, per_m2: 0.0, max: 99, required: false }
+        FurnItem { item: String::new(), count: 1.0, per_m2: 0.0, max: 99, required: false, any: vec![], chance: 1.0, from: String::new(), to: String::new() }
+    }
+}
+
+/// A trade a shop can carry on.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Trade {
+    pub label: String,
+    /// First and last era it exists in ("" = no limit).
+    pub from: String,
+    pub to: String,
+    /// How common it is against the others.
+    pub weight: f32,
+    /// More or less of it per wealth tier (1 when not listed).
+    pub tiers: BTreeMap<String, f32>,
+    /// More or less of it per region.
+    pub regions: BTreeMap<String, f32>,
+    /// tiles | boards | stone: what its floor is laid with.
+    pub floor: String,
+    pub furniture: Vec<FurnItem>,
+}
+
+impl Default for Trade {
+    fn default() -> Self {
+        Trade { label: String::new(), from: String::new(), to: String::new(), weight: 1.0, tiers: BTreeMap::new(), regions: BTreeMap::new(), floor: String::new(), furniture: vec![] }
     }
 }
 

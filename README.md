@@ -277,7 +277,7 @@ Two things set it apart:
 | Vegetation | Some sixty kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
 | Grass | Blades in natural clumps that differ in height, shade and lean, with stems and seed heads from summer on, bunchgrass in dry country and wind waves. A far sward carries it to hillsides and skylines at 3.2 times the blade distance; only what is in view is drawn. |
 | Forests | Laid out by ecological rules: trees compete for room by crown size and shade tolerance, stands have thickets, old growth and gaps with pioneers in them, slopes facing the pole carry other trees than slopes facing the equator, willows line rivers, seedlings grow near their parents ([docs/VEGETATION.md](docs/VEGETATION.md)). |
-| Cities and people | Towns are laid out as real ones grew (survey grids, market towns, villages along a street, suburbs of closes), on land graded for their streets, with houses level with the road and rooms to walk into. The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
+| Cities and people | Towns are laid out as real ones grew (survey grids, market towns, villages along a street, suburbs of closes), on land graded for their streets, with houses level with the road and rooms to walk into. Shops have a trade of their time, rooms fitted out for it and a name on their sign that an agent can change ([picture](docs/images/towns/gate_and_sign.jpg)). The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
 | Wildlife | Insects, fish, birds, waterfowl, and thirteen kinds of large animals sculpted in code from their real skeletons (deer, elk, caribou, gazelles, zebras, wildebeest, wild asses, bison, musk-oxen, mountain goats, wolves, lionesses): fur in strands close by, walk, trot and gallop with the footfalls of each kind and feet that stay where they are set, posed in the vertex shader with nothing simulated on the CPU. Herds feed at dawn and dusk and lie up at midday; wolves and big cats hunt them; startled animals freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
@@ -449,6 +449,11 @@ Measured on an RTX 4090 at 2560 x 1440 on the `high` preset (flying over the for
 update, the engine is ready in about 2 seconds (its shader pipelines are cached). Ray tracing is on by default where
 the GPU has it. Not done yet: DLSS Ray Reconstruction and frame generation, virtual texturing.
 
+Work in December 2026 took 30 % off the frame time of the same flight on a Tesla V100 (a server card without ray
+tracing): 37.6 to 26.4 ms at 2560 x 1440 on `high`, and 50 to 32 ms in fast flight, with fewer stutters. The clouds are
+marched at half size, plants and props that cast no visible shadow are left out of the shadow maps, and shaders do less
+work per pixel for the same picture. [docs/PERFORMANCE.md](docs/PERFORMANCE.md) has the figures and the reasons.
+
 ## A persistent, streamed world
 
 The planet is cut into 256 m cells. Things in far cells are put away (in memory, then on disk) and come back as you
@@ -601,7 +606,7 @@ Full reference with examples: [docs/PLAYING.md](docs/PLAYING.md).
 `--preset auto` picks `high` for a dedicated graphics card, `medium` for integrated graphics and `low` otherwise.
 Change the preset in the Esc menu, with `--preset`, or with the console command `preset ultra`; change any single
 value with `set`. `render_scale` below 1 (or `quality`, `balanced`, `performance`) renders fewer pixels and the
-temporal upscaler rebuilds the full picture. These frame times predate ray tracing and GI; see
+temporal upscaler rebuilds the full picture. These frame times are from the first releases, before ray tracing and GI; see
 [Graphics](#graphics-ray-tracing-global-illumination-textures-lights-and-weather) for the current ones.
 All settings: [docs/SETTINGS.md](docs/SETTINGS.md). How the numbers were measured: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
