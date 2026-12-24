@@ -96,6 +96,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
   where it used to pick the thickest wood nearby, often the inside of a bush.
 - Marsh pools keep off land that was cleared, levelled or paved: they lay in town parks, gardens and glades.
+- No more white blots of snow a few metres wide on lawns and meadows in warm places.
 - Town parks, gardens and verges on old marsh, bog and river land are grass: bare mud, straw-coloured sedge and red
   patches of river stones were still painted there. Banks in towns are sown too, and wild ground comes back in a
   ragged fringe round a town.
