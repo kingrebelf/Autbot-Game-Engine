@@ -156,6 +156,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
         })
         .collect();
     e.nav.plans.clear();
+    e.nav.route = RouteState { rev: e.nav.route.rev + 1, ..Default::default() };
     e.nav.agents.clear();
     for a in s.agents {
         let mut ag = Agent::new(a.id, a.profile, a.behaviour, a.foot_offset);

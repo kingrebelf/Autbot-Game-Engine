@@ -498,8 +498,9 @@ Details and more examples: [docs/SCRIPTING.md](docs/SCRIPTING.md).
   default and heights are re-based onto Terra. Put `"universe": {}` in hand-written scenes to use the default
   system with coordinates taken as written.
 - **A scene's `build` list** (`[{method, params}]`, e.g. `plan_settlement`) runs when it loads; see docs/SCENES.md.
-- **`load_scene` only replaces the sections the scene contains.** To clear everything, pass
-  `{"universe": {}, "entities": [], "terrain_edits": [], "scripts": []}`.
+- **`load_scene` with a `universe` replaces the whole world** (settings aside): towns, roads, residents, cars and all else
+  the scene does not list are gone. Without `universe` only the sections it has change, so `{"scripts": [...]}` adds
+  to the world there is. `{"universe": {}}` clears everything.
 - **`set_settings {"preset": "extreme"}` is refused** although the preset exists. Use `command {line: "preset extreme"}`.
 - **Large tree distances away from Terra can stop the engine.** Use the `high` preset or lower before `goto`
   another body, and do not raise `tree_distance` while on Selene or Rust.

@@ -160,6 +160,24 @@ fn strip(v: &Value, keys: &[&str]) -> Value {
     v
 }
 
+thread_local! {
+    static IN_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `skip_serializing_if` of the fields of a plan that tools do not show, but that a saved scene needs: left out unless
+/// the plan is being written by `in_full`.
+pub(crate) fn brief<T>(_: &T) -> bool {
+    !IN_FULL.with(|f| f.get())
+}
+
+/// A plan with every field, to be read back later.
+pub(crate) fn in_full(v: &impl serde::Serialize) -> Result<Value, String> {
+    let old = IN_FULL.with(|f| f.replace(true));
+    let out = serde_json::to_value(v);
+    IN_FULL.with(|f| f.set(old));
+    out.map_err(|e| e.to_string())
+}
+
 static LIB: OnceLock<Library> = OnceLock::new();
 
 impl Library {

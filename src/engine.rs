@@ -3294,6 +3294,7 @@ impl Engine {
             "character": crate::character::save(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
             "player": {"body": pj["body"], "position": pj["position"], "yaw": pj["yaw_deg"], "pitch": pj["pitch_deg"], "mode": self.player.mode},
+            "plans": crate::architect::agent::save(self),
             "nav": crate::navmap_api::save(self),
             "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
@@ -3342,7 +3343,41 @@ impl Engine {
         errs
     }
 
-    /// Load a scene. Scenes written for the flat world (no `universe` key) are
+    /// Does this scene say what the whole world is? One with a `universe` does, and so do the older ones without that
+    /// list both the entities and the terrain edits. Anything else is a part, put into the world there is.
+    fn replaces_world(v: &Value) -> bool {
+        v.get("universe").is_some() || v.get("entities").is_some() && v.get("terrain_edits").is_some()
+    }
+
+    /// Before another world is loaded: end or forget what belongs to this one and has no section of its own in a scene,
+    /// or one that only adds.
+    fn leave_world(&mut self) {
+        crate::cinematic::stop(self, true, false);
+        self.cinematic.sequences.clear();
+        self.pending_builds.clear();
+        self.particles.emitters.clear();
+        self.game_ui.widgets.clear();
+        self.interact.vault = None;
+        self.vehicles.cfg = Default::default();
+        if let Err(e) = crate::tools::call(self, "stop_sounds", &json!({})) {
+            log::warn!("sounds of the old world: {}", e.message);
+        }
+        (self.rain_after, self.wetness) = (0.0, None);
+        let mut c = self.scripts.ctx.borrow_mut();
+        c.commands.clear();
+        c.emitted.clear();
+        c.nav_requests.clear();
+        c.destroy_requests.clear();
+        c.sound_requests.clear();
+        c.ui_requests.clear();
+        c.particle_requests.clear();
+        c.ragdoll_requests.clear();
+        c.interact_requests.clear();
+        c.game_requests.clear();
+    }
+
+    /// Load a scene. One that says what the world is (`replaces_world`) leaves nothing of the world before; any other
+    /// changes only the parts it lists. Scenes written for the flat world (no `universe` key) are
     /// placed at the home planet's spawn site: their heights are re-based from
     /// the old terrain to the planet's, so things stay on the ground.
     /// A `build` list of tool calls ({method, params}) is run after the rest has loaded.
@@ -3368,6 +3403,10 @@ impl Engine {
             Some(u) => Some(serde_json::from_value(u.clone()).map_err(|e| format!("universe: {e}"))?),
             None => None,
         };
+        // a scene that says what the world is replaces all of it: what it does not list is not there
+        let whole = Self::replaces_world(v);
+        let nothing = json!({});
+        let part = |k: &str| v.get(k).or(whole.then_some(&nothing));
         let new_stamps = match v.get("terrain_edits") {
             Some(st) => {
                 let mut stamps: Vec<StampDef> = serde_json::from_value(st.clone()).map_err(|e| format!("terrain_edits: {e}"))?;
@@ -3382,7 +3421,7 @@ impl Engine {
                 }
                 Some(stamps)
             }
-            None => None,
+            None => whole.then(Vec::new),
         };
         let new_ents = match v.get("entities") {
             Some(es) => {
@@ -3397,10 +3436,13 @@ impl Engine {
                 }
                 Some(ents)
             }
-            None => None,
+            None => whole.then(Vec::new),
         };
         if let Some(u) = &new_universe {
             build_cosmos(u.clone(), &self.settings).map_err(|e| format!("universe: {e}"))?;
+        }
+        if whole {
+            self.leave_world();
         }
         if let Some(st) = new_settings {
             let old = self.settings.clone();
@@ -3457,7 +3499,14 @@ impl Engine {
             self.sceneedit.links = Default::default();
             self.rigid.clear();
             self.sims.clear();
+            self.sceneedit.selection.clear();
+            self.anims.ik.ents.clear();
+            self.anims.ragdolls.ents.clear();
+            self.interact.sessions.clear();
             crate::architect::lod::world_replaced();
+        }
+        if whole {
+            self.scripts.globals.clear();
         }
         if let Some(sc) = v.get("scripts").and_then(|s| s.as_array()) {
             self.scripts.globals = sc.iter().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["source"].as_str()?.to_string()))).collect();
@@ -3496,17 +3545,17 @@ impl Engine {
         for w in &warnings {
             self.console.print(format!("scene warning: {w}"));
         }
-        if let Some(n) = v.get("nav") {
+        if let Some(n) = part("nav") {
             if let Err(e) = crate::navmap_api::load(self, n) {
                 warnings.push(e);
             }
         }
-        if let Some(d) = v.get("population") {
+        if let Some(d) = part("population") {
             if let Err(e) = crate::population::load(self, d) {
                 warnings.push(e);
             }
         }
-        if let Some(d) = v.get("destruction") {
+        if let Some(d) = part("destruction") {
             if let Err(e) = crate::destruction::load(self, d) {
                 warnings.push(e);
             }
@@ -3514,10 +3563,13 @@ impl Engine {
         if let Err(e) = crate::breakables::load(self, v.get("breakables")) {
             warnings.push(e);
         }
-        if let Some(d) = v.get("vehicles") {
+        if let Some(d) = part("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
                 warnings.push(e);
             }
+        }
+        if whole && v.get("gameplay").is_none_or(|g| g.is_null()) {
+            crate::gameplay_api::reset(self);
         }
         if let Some(d) = v.get("gameplay") {
             if let Err(e) = crate::gameplay_api::load(self, d) {
@@ -3525,26 +3577,30 @@ impl Engine {
             }
         }
         crate::architect::highways::globe::load(self, v.get("world_plan").unwrap_or(&Value::Null));
-        if let Some(d) = v.get("lore") {
+        if let Some(d) = part("lore") {
             crate::architect::names::set_lore(d);
         }
+        // plans hold the ids of what they built, so they are always those of the entities
+        if entities_replaced && let Err(e) = crate::architect::agent::load(self, v.get("plans").unwrap_or(&Value::Null)) {
+            warnings.push(e);
+        }
         // (a scene that says nothing of sites but brings its own entities has none)
-        if v.get("sites").is_some() || v.get("entities").is_some() {
+        if v.get("sites").is_some() || entities_replaced {
             if let Err(e) = crate::architect::site_tools::load(self, v.get("sites").unwrap_or(&Value::Null)) {
                 warnings.push(e);
             }
         }
-        if let Some(d) = v.get("roads") {
+        if let Some(d) = part("roads") {
             if let Err(e) = crate::roadnet::tools::load(self, d) {
                 warnings.push(e);
             }
         }
-        if let Some(d) = v.get("traffic") {
+        if let Some(d) = part("traffic") {
             if let Err(e) = crate::traffic::world::load(self, d) {
                 warnings.push(e);
             }
         }
-        if let Some(d) = v.get("acoustics")
+        if let Some(d) = part("acoustics")
             && let Err(e) = crate::audio::load(self, d)
         {
             warnings.push(e);
@@ -3555,7 +3611,8 @@ impl Engine {
             }
         // a new world store for the scene's entities (the far ones go to it now), and the cells' last visits
         crate::world::after_load(self, v.get("world"), entities_replaced);
-        if let Some(d) = v.get("character") {
+        let same = Value::Null;
+        if let Some(d) = v.get("character").or(whole.then_some(&same)) {
             if let Err(e) = crate::character::load(self, d) {
                 warnings.push(format!("character: {e}"));
             }
@@ -5239,6 +5296,16 @@ mod rock_tests {
 #[cfg(test)]
 mod scene_entity_tests {
     use super::*;
+
+    #[test]
+    fn a_scene_is_a_world_or_a_part_of_one() {
+        for whole in [json!({"universe": {}}), json!({"universe": {}, "build": []}), json!({"entities": [], "terrain_edits": []})] {
+            assert!(Engine::replaces_world(&whole), "{whole}");
+        }
+        for part in [json!({}), json!({"scripts": []}), json!({"entities": []}), json!({"terrain_edits": []}), json!({"settings": {}, "build": []})] {
+            assert!(!Engine::replaces_world(&part), "{part}");
+        }
+    }
 
     #[test]
     fn one_bad_entity_does_not_cost_the_scene() {

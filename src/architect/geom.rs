@@ -185,7 +185,7 @@ pub fn r2(x: f32) -> f32 {
 /// Oriented rectangle on the ground: centre, half extents (along its own x =
 /// width and z = depth) and heading. `angle` turns the rect's +z (its back)
 /// away from world +z; its front (z = -half.y) faces the street.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Obb {
     pub c: Vec2,
     pub half: Vec2,
