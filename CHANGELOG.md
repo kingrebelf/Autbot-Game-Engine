@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The start world, finished off
+- You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
+  where it used to pick the thickest wood nearby, often the inside of a bush.
+- Marsh pools keep off land that was cleared, levelled or paved: they lay in town parks, gardens and glades.
+- The seven towns are joined by about 40 km of road (`plan_highways` in the scene's `build` list).
+- An airstrip outside a town is levelled and cleared, keeps off streams, and roads between towns go round it. Before,
+  trees stood on the runway. Where there is no dry strip the town goes without one.
+
 ### The player's body far from the start
 - In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
   there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It
