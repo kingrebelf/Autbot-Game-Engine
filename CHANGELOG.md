@@ -4,6 +4,26 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Destruction, phases 2 to 4: objects, buildings and explosions
+- **Objects break.** Crates, windows, fences, lamp posts, signs, benches, bins, walls: anything of a known material,
+  or whose tags, name or model say what it is. Each takes the energy its material and section really take, times the
+  profile's `prop_effort`. Glass shatters, wood splinters along the grain, brick and concrete fall into chunks, metal
+  posts shear off and topple. Pieces keep the volume and mass of the thing, are real rigid bodies with their own
+  meshes and hulls, and are the same every time. `data.breakable` overrides it.
+- **Buildings come apart and collapse.** The first breach opens an architect building into bays of wall, floor slabs
+  and roof parts cut out of its own mesh. A support graph decides what still stands; what does not falls in steps, and
+  overloaded walls give way after it. Works with `plan_building` buildings, distance tiers and world streaming.
+- **Explosions.** `explode {position, energy_kg_tnt}`: Kinney-Graham blast waves with Hopkinson-Cranz scaling, a front
+  that travels, shielding by walls and hills. They break, topple and throw things, cars and people, fell trees and take
+  the windows out of a street. Weapons of the gameplay systems do the same to the world.
+- `breakables::hit_entity(e, id, joules, point, impulse, cause)` is the hook for cars, falling objects and tools. The
+  player's axe works on objects and walls.
+- New profile fields `props`, `buildings`, `prop_effort`, `building_effort`, `debris_max`; tools `hit_entity`,
+  `explode`, `breakable_info`; `restore` and `query_damage` cover things too; console `explode`, `smash`; script
+  functions `hit_entity`, `explode`; events `entity_damaged`, `entity_broken`, `building_damaged`, `windows_broken`,
+  `collapse_started`, `collapse_finished`, `explosion`. New sounds `glass`, `clang`, `boom`; new material `brick`.
+  Guide: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
+
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
   an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow

@@ -231,11 +231,12 @@ fn sorted(d: DVec3) -> [f64; 3] {
 const REACH: f64 = 2.0;
 
 /// Area (m^2) that has to be cut to part a thing of these dimensions.
-pub fn section(size: DVec3, hollow: f64, round: bool) -> f64 {
+pub fn section(size: DVec3, hollow: f64, round: bool, post: bool) -> f64 {
     let [a, b, _] = sorted(size);
     if hollow > 0.0 {
         let t = hollow.min(a * 0.5);
-        let ring = 2.0 * (a.min(REACH) + b.min(REACH)) * t;
+        // a post has to be sheared all the way round; a crate is broken when one side of it is stove in
+        let ring = 2.0 * (a.min(REACH) + b.min(REACH)) * t * if post { 1.0 } else { 0.25 };
         return if round { ring * std::f64::consts::FRAC_PI_4 } else { ring };
     }
     a * b.min(REACH) * if round { std::f64::consts::FRAC_PI_4 } else { 1.0 }
@@ -345,7 +346,7 @@ pub fn derive(e: &Entity) -> Option<BreakSpec> {
         m = mat(n);
         hollow = e.data.get("break_hollow").and_then(Value::as_f64).unwrap_or(0.0);
     }
-    if !e.material.is_empty() {
+    if !e.material.is_empty() && e.data.get("break_mat").is_none() {
         match mat(&e.material) {
             Some(x) => {
                 if m.is_none_or(|y| y.name != x.name) {
@@ -385,6 +386,10 @@ pub fn derive(e: &Entity) -> Option<BreakSpec> {
         };
         hollow = 0.0;
     }
+    // a part cut out of a building: its box says nothing about how thick its walls are
+    if let Some(t) = e.data.get("break_thick").and_then(Value::as_f64) {
+        size = DVec3::new(t, 3.0, 4.0);
+    }
     if let Some(n) = get("material").and_then(Value::as_str) {
         m = mat(n);
         hollow = 0.0;
@@ -420,8 +425,9 @@ pub fn derive(e: &Entity) -> Option<BreakSpec> {
         let a = sorted(size)[0];
         cut = DVec3::from_array([size.x, size.y, size.z].map(|d| if d == a { a.min(0.006) } else { d }));
     }
-    let energy = get("energy").and_then(Value::as_f64).filter(|x| *x > 0.0).unwrap_or_else(|| (m.toughness * section(cut, hollow, round)).max(1.0));
-    let mass = if e.mass > 0.0 || e.density > 0.0 || (!e.material.is_empty() && hollow == 0.0) { mass_props(e).mass } else { m.density * matter(e, hollow) * if m.name == "glass" && hollow == 0.0 { cut.x * cut.y * cut.z / (size.x * size.y * size.z).max(1e-9) } else { 1.0 } };
+    let energy = get("energy").and_then(Value::as_f64).filter(|x| *x > 0.0).unwrap_or_else(|| (m.toughness * section(cut, hollow, round, m.behaviour == Behaviour::Topple)).max(1.0));
+    // (a building is mostly rooms: about 250 kg for every cubic metre of it)
+    let mass = if shell { 250.0 * (e.scale[0] * e.scale[1] * e.scale[2]).abs() as f64 } else if e.mass > 0.0 || e.density > 0.0 || (!e.material.is_empty() && hollow == 0.0) { mass_props(e).mass } else { m.density * matter(e, hollow) * if m.name == "glass" && hollow == 0.0 { cut.x * cut.y * cut.z / (size.x * size.y * size.z).max(1e-9) } else { 1.0 } };
     Some(BreakSpec { mat: m, energy, pieces: get("pieces").and_then(Value::as_u64).unwrap_or(0).min(64) as usize, on_break, hollow, part, shell, mass: mass.max(0.01) })
 }
 
@@ -457,7 +463,7 @@ pub fn check(v: &Value) -> Result<(), String> {
 
 pub fn describe() -> Value {
     json!({
-        "formula": "energy to break = toughness x section (the area to be cut: thickness x width, at most 2 m of it; for hollow things their walls) x prop_effort (building_effort for building parts)",
+        "formula": "energy to break = toughness x section (the area to be cut: thickness x width, at most 2 m of it; for hollow things the walls of one side, for posts all the way round) x prop_effort (building_effort for building parts)",
         "materials": MATS.iter().map(|m| json!({"material": m.name, "toughness_j_per_m2": m.toughness, "density": m.density, "breaks": m.behaviour.name(), "span_m": m.span})).collect::<Vec<_>>(),
         "breaks_by_default": "entities with one of these materials (or wood, stone, iron, steel, aluminium, ice... from list_materials), and entities whose tags, name, feature or model file say what they are: window, crate, barrel, bench, table, door, fence, street_light, sign, bin, bollard, statue, planter, cone...; parts and shells of architect buildings. Not: trees (see wood), roads, characters, animated models, solid steel thicker than 12 cm, solid blocks over 60 m^3.",
         "override": "data.breakable: false | true | {material, energy (J), pieces, on_break: fragments|topple|vanish|lifecycle, hollow (wall thickness, m)}",

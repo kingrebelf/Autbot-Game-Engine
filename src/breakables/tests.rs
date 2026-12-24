@@ -308,3 +308,33 @@ fn records_round_trip() {
     // a scene with nothing in it
     assert!(serde_json::from_value::<Save>(json!({})).unwrap().records.is_empty());
 }
+
+#[test]
+#[ignore = "prints how long opening a building takes"]
+fn time_to_open_a_building() {
+    for (name, s) in [("house", house(2)), ("block", kit::KitSpec { form: "block".into(), roof: "flat".into(), w: 40.0, d: 18.0, floors: 8, ..house(8) })] {
+        let t = std::time::Instant::now();
+        let whole = kit::building(&s);
+        let a = t.elapsed();
+        let t = std::time::Instant::now();
+        let c = building::cut(&s);
+        let b = t.elapsed();
+        let t = std::time::Instant::now();
+        let v: usize = c.iter().map(|c| c.unit_mesh().vertices.len()).sum();
+        let d = t.elapsed();
+        let g = graph_of(&s);
+        let t = std::time::Instant::now();
+        let limits = g.limits();
+        let _ = support::failing(&g, &|i| i == 5, &limits);
+        println!("{name}: {} vertices, {} parts of {v}; mesh {a:?}, cut {b:?}, unit meshes {d:?}, two solves {:?}", whole.vertices.len(), c.len(), t.elapsed());
+        let half = Poly::cuboid(DVec3::new(2.0, 1.5, 0.15));
+        let m = material::mat("brick").unwrap();
+        let t = std::time::Instant::now();
+        for k in 0..10 {
+            for p in fracture::fracture(&half, m, 14, DVec3::ZERO, k) {
+                std::hint::black_box(Frag::new(&p, &Look::PLAIN, m).0.mesh());
+            }
+        }
+        println!("a wall into 14 pieces with their meshes: {:?}", t.elapsed() / 10);
+    }
+}

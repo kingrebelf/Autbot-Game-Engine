@@ -23,6 +23,8 @@ pub struct Cut {
     pub size: Vec3,
     pub mat: &'static BreakMat,
     pub hollow: f64,
+    /// how thick it is where it breaks, m
+    pub thick: f64,
     /// kg
     pub mass: f64,
 }
@@ -138,18 +140,22 @@ fn cuts(n: usize, half: f32) -> Vec<f32> {
     (1..n).map(|i| -half + 2.0 * half * i as f32 / n as f32).collect()
 }
 
-/// Does anything of the building lie over the point (x, z), above `y`?
-fn covered(m: &Mesh, x: f32, z: f32, y: f32) -> bool {
-    m.indices.chunks_exact(3).any(|t| {
+/// Height of the highest thing of the building over the point (x, z).
+fn top(m: &Mesh, x: f32, z: f32) -> f32 {
+    let mut best = f32::MIN;
+    for t in m.indices.chunks_exact(3) {
         let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(m.vertices[t[k] as usize].pos));
-        if a.y.max(b.y).max(c.y) < y {
-            return false;
+        if a.y.max(b.y).max(c.y) <= best {
+            continue;
         }
         let e = |p: Vec3, q: Vec3| (q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x);
         let (u, v, w) = (e(a, b), e(b, c), e(c, a));
         let area = u + v + w;
-        area.abs() > 1e-6 && (u >= 0.0 && v >= 0.0 && w >= 0.0 || u <= 0.0 && v <= 0.0 && w <= 0.0) && a.y * v / area + b.y * w / area + c.y * u / area > y
-    })
+        if area.abs() > 1e-6 && (u >= 0.0 && v >= 0.0 && w >= 0.0 || u <= 0.0 && v <= 0.0 && w <= 0.0) {
+            best = best.max((a.y * v + b.y * w + c.y * u) / area);
+        }
+    }
+    best
 }
 
 /// Cut a building into its parts.
@@ -244,6 +250,8 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
     let slab_mat = mat(if old { "wood" } else { "concrete" }).unwrap();
     let hall = matches!(s.form.as_str(), "church" | "cathedral" | "clock_tower" | "gatehouse" | "temple" | "castle" | "palace" | "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "theatre" | "stone_circle" | "pyramid" | "stepped" | "mound" | "terraced_green" | "temple_east" | "shikhara");
     if !hall {
+        // (every storey asks about nearly the same points)
+        let mut tops: std::collections::HashMap<(i32, i32), f32> = Default::default();
         for i in 0..nx {
             for j in 0..nz {
                 let edge = |v: &[f32], i: usize, h: f32| (if i == 0 { -h } else { v[i - 1] }, if i == v.len() { h } else { v[i] });
@@ -257,7 +265,10 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
                         continue;
                     }
                     let (c, h) = ((lo + hi) * 0.5, (hi - lo) * 0.42);
-                    let all = [(0., 0.), (1., 1.), (1., -1.), (-1., 1.), (-1., -1.)].iter().all(|(u, v)| covered(&src, c.x + u * h.x, c.z + v * h.z, ys[k] - 0.4));
+                    let all = [(0., 0.), (1., 1.), (1., -1.), (-1., 1.), (-1., -1.)].iter().all(|(u, v)| {
+                        let q = [c.x + u * h.x, c.z + v * h.z].map(|x| (x * 4.0).round() as i32);
+                        *tops.entry((q[0], q[1])).or_insert_with(|| top(&src, q[0] as f32 * 0.25, q[1] as f32 * 0.25)) > ys[k] - 0.4
+                    });
                     if !all {
                         continue;
                     }
@@ -322,7 +333,13 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
                 FLOOR => (PartKind::Floor, slab_mat, if old { 0.03 } else { 0.0 }, (size.x * size.z) as f64 * if old { 60.0 } else { 0.24 * 2400.0 }),
                 _ => (PartKind::Column, slab_mat, 0.0, (size.x * size.y * size.z) as f64 * slab_mat.density),
             };
-            Cut { kind, mesh: b.m, centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
+            let deep = match kind {
+                PartKind::Wall => thick,
+                PartKind::Column => 0.4,
+                PartKind::Foundation => 1.0,
+                _ => 0.2,
+            };
+            Cut { thick: deep, kind, mesh: b.m, centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
         })
         .collect()
 }

@@ -98,7 +98,9 @@ pub struct Breakables {
     seen_seq: Option<u64>,
     frame_pieces: usize,
     scan: f64,
+    /// how long nothing has moved, and since the last look
     rest: f64,
+    look: f64,
     gc: bool,
     frozen: bool,
     pub broken_total: u64,
@@ -227,6 +229,7 @@ fn break_entity(e: &mut Engine, ent: &Entity, spec: &BreakSpec, power: f64, poin
         ensure_group(e, g);
     }
     let at = centre(e, ent);
+    wake_near(e, at, size_of(ent).length() + 1.5);
     remember(e, ent, "broken", cause, vec![]);
     remove(e, &[ent.id]);
     let made = match spec.on_break {
@@ -247,7 +250,6 @@ fn break_entity(e: &mut Engine, ent: &Entity, spec: &BreakSpec, power: f64, poin
     if let Some(g) = group {
         disturb(e, &g, ent.id);
     }
-    wake_near(e, at, size_of(ent).length() + 1.5);
     true
 }
 
@@ -460,6 +462,7 @@ fn phys_material(m: &str) -> &'static str {
         "metal" => "steel",
         "plastic" => "plastic",
         "stone" => "stone",
+        "brick" => "brick",
         _ => "concrete",
     }
 }
@@ -637,6 +640,8 @@ fn shatter(e: &mut Engine, ent: &Entity, spec: &BreakSpec, at: DVec3, power: f64
     let n = out.len();
     let ids = spawn(e, out);
     e.breakables.frame_pieces += n;
+    e.breakables.rest = 0.0;
+    e.breakables.frozen = false;
     e.breakables.fragments_total += n as u64;
     e.breakables.debris.extend(ids.into_iter().map(|id| Piece { id, born: now, fading: None, drop: 0.0 }));
     n
@@ -684,6 +689,8 @@ fn topple(e: &mut Engine, ent: &Entity, spec: &BreakSpec, at: DVec3, point: DVec
     // (a blow at the middle would only slide it)
     let p = if (p.y - at.y).abs() < half.y * 0.2 { at + DVec3::Y * half.y * 0.5 } else { p };
     e.breakables.kicks.push((id, j, p, 0));
+    e.breakables.frozen = false;
+    e.breakables.rest = 0.0;
     e.breakables.debris.push(Piece { id, born: now, fading: None, drop: 0.0 });
     1
 }
@@ -853,7 +860,7 @@ pub(crate) fn open_shell(e: &mut Engine, ent: &Entity, cause: &str) -> Vec<u32> 
                 scale: c.size.to_array(),
                 color: ent.color,
                 tags,
-                data: json!({"part_of": ent.id, "part": c.kind.name(), "break_mat": c.mat.name, "break_hollow": c.hollow, "site": site, "kit": kit}),
+                data: json!({"part_of": ent.id, "part": c.kind.name(), "break_mat": c.mat.name, "break_hollow": c.hollow, "break_thick": c.thick, "site": site, "kit": kit}),
                 collider: ent.collider,
                 body: ent.body.clone(),
                 material: phys_material(c.mat.name).into(),
@@ -1170,16 +1177,24 @@ fn debris_tick(e: &mut Engine, dt: f64) {
     }
     // once everything has come to rest the pieces cost nothing: they lie still until something breaks near them
     if !e.breakables.frozen {
+        // (small pieces in a heap can shiver for ever: slower than a hand's width a second for a while is at rest)
         e.breakables.rest += dt;
-        if e.breakables.rest > 1.0 {
-            e.breakables.rest = 0.0;
+        e.breakables.look += dt;
+        if e.breakables.look > 0.5 {
+            e.breakables.look = 0.0;
             let asleep = e.asleep_ids();
             let live: Vec<u32> = e.breakables.debris.iter().filter(|p| p.fading.is_none()).map(|p| p.id).collect();
-            if !live.is_empty() && live.iter().all(|id| asleep.contains(id)) {
+            let ids: HashSet<u32> = live.iter().copied().collect();
+            let moving = e.scripts.ctx.borrow().entities.iter().any(|x| ids.contains(&x.id) && x.velocity.iter().map(|v| v * v).sum::<f32>() > 0.04 && !asleep.contains(&x.id));
+            if moving {
+                e.breakables.rest = 0.0;
+            }
+            if !live.is_empty() && e.breakables.rest > 4.0 {
                 let set: HashSet<u32> = live.into_iter().collect();
                 for x in e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| set.contains(&x.id)) {
                     x.dynamic = false;
                     x.collider = false;
+                    x.velocity = [0.0; 3];
                 }
                 e.breakables.frozen = true;
                 e.breakables.falling.clear();
@@ -1190,13 +1205,13 @@ fn debris_tick(e: &mut Engine, dt: f64) {
 
 /// Resting pieces near something that broke move again.
 fn wake_near(e: &mut Engine, at: DVec3, r: f64) {
-    if !e.breakables.frozen || e.breakables.debris.is_empty() {
+    if e.breakables.debris.is_empty() {
         return;
     }
     let set: HashSet<u32> = e.breakables.debris.iter().filter(|p| p.fading.is_none()).map(|p| p.id).collect();
     let mut any = false;
     let r = r + 12.0;
-    for x in e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| set.contains(&x.id)) {
+    for x in e.scripts.ctx.borrow().entities.iter().filter(|x| !x.dynamic && set.contains(&x.id)) {
         if (x.position[0] as f64 - at.x).abs() < r && (x.position[2] as f64 - at.z).abs() < r {
             any = true;
         }
