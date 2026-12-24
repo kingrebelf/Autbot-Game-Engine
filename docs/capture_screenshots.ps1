@@ -50,14 +50,14 @@ $outDir = Join-Path $root 'docs\images'
 # hud     draw the HUD
 # set     optional settings applied for this shot only
 $shots = @(
-    @{ name = 'hero';           scene = '';                             cam = @(-4800, -2700, 120, 20, -14);  time = 9.0 },
-    @{ name = 'forest_floor';   scene = '';                             cam = @(599, 149, 2, 160, 6);         time = 12.0 },
+    @{ name = 'hero';           scene = 'scenes\showcase.json';       cam = @(-3250, -3250, 40, 60, 3);         time = 12.0; set = @{ weather = 'fair' } },
+    @{ name = 'forest_floor';   scene = '';                             cam = @(-150, 120, 1.7, 220, 4);        time = 11.0; set = @{ weather = 'fair' } },
     @{ name = 'golden_hour';    scene = '';                             cam = @(1484, 2825, 2, 245, 8);       time = 17.0 },
     @{ name = 'meadow';         scene = '';                             cam = @(2972, -1355, 2, 180, -5);     time = 10.0 },
     @{ name = 'aerial';         scene = '';                             cam = @(0, 0, 700, 230, -18);         time = 12.0 },
-    @{ name = 'low_orbit';      scene = '';                             orbit = @('Terra', 6.86, 153.02, 60000, 0, -25);     time = 12.0 },
-    @{ name = 'globe';          scene = '';                             orbit = @('Terra', 6.86, 153.02, 1400000, -30, -68); time = 12.0 },
-    @{ name = 'moon';           scene = '';                             orbit = @('Selene', -17.77, -59.56, 20000, 270, -30); time = 0.0 },
+    @{ name = 'low_orbit';      scene = 'scenes\showcase.json';       cam = @(0, 0, 60000, 60, -20);          time = 10.0; set = @{ weather = 'fair' } },
+    @{ name = 'globe';          scene = '';                             orbit = @('Terra', 15, 200, 430000, 0, -89);            time = 11.0; set = @{ weather = 'fair' } },
+    @{ name = 'moon';           scene = '';                             orbit = @('Selene', 10, 290, 20000, 60, -28);           time = 11.0 },
     @{ name = 'desert_planet';  scene = '';                             orbit = @('Rust', 0, 0, 3, 90, 3);                   time = 12.0 },
     @{ name = 'hud';            scene = '';                             cam = @(599, 149, 2, 250, 6);         time = 12.0; hud = $true },
     @{ name = 'preset_low';     scene = '';                             cam = @(0, 0, 300, 230, -12);         time = 12.0; preset = 'low' },

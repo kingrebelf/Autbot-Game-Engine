@@ -39,6 +39,7 @@ mod hdr;
 mod cloudshadow;
 mod denoise;
 mod dlss;
+mod beasts;
 mod biomes;
 mod procgen;
 mod stamp_grid;

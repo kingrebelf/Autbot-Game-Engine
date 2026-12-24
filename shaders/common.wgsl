@@ -370,7 +370,7 @@ const WATER_EXT: vec3f = vec3f(0.34, 0.085, 0.075);
 fn water_glow() -> vec3f {
     let sunl = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let light = (sky_ambient(vec3f(0.0, 1.0, 0.0)) + sunl * 0.6) * exp(-G.misc.w * WATER_EXT * 0.6);
-    return vec3f(0.016, 0.105, 0.095) * light;
+    return vec3f(0.018, 0.082, 0.092) * light;
 }
 // The part of a view ray that runs through water (the rest, above the surface, is air).
 fn water_path(dir: vec3f, dist: f32) -> f32 {
@@ -380,8 +380,12 @@ fn water_path(dir: vec3f, dist: f32) -> f32 {
 }
 fn water_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     let dist = length(rel_pos);
-    let t = water_path(rel_pos / max(dist, 1e-4), dist);
-    return col * exp(-t * WATER_EXT) + water_glow() * (1.0 - exp(-t * 0.13));
+    let dir = rel_pos / max(dist, 1e-4);
+    let t = water_path(dir, dist);
+    // (the light comes from above: brighter looking up, the deep dark below)
+    let c = dot(dir, local_up(vec3f(0.0)));
+    let up = 0.35 + 1.15 * smoothstep(-0.7, 0.9, c);
+    return col * exp(-t * WATER_EXT) + water_glow() * up * (1.0 - exp(-t * 0.13));
 }
 
 fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
@@ -470,6 +474,11 @@ const VEG_SHADOW_DEBUG: f32 = 1.0; // the same for the shadow: below 1 mesh shad
 // draw distance (three times the ground-cover radius): insects come with the litter tiles and ground birds with
 // the ground-cover tiles, which reach less far on lower presets. Used by the culler and by veg.wgsl.
 const ARCH_FAUNA: u32 = 32u;
+// The large animals (beasts.rs) are instances of ARCH_FAUNA drawn from lists of their own, one to a kind: the culler
+// files them under this + the kind, with these distances (at scale 1, reference pixels) for their four levels.
+const ARCH_BEAST: u32 = 64u;
+const BZ_LOD: vec3f = vec3f(16.0, 42.0, 120.0);
+const BZ_FUR: f32 = 11.0; // how far the fur's shells are seen (m)
 fn fauna_far(species: u32, maxd: f32) -> f32 {
     if (species == 2u) { return min(45.0, maxd * 0.07); }
     if (species == 7u) { return min(30.0, maxd * 0.045); }
