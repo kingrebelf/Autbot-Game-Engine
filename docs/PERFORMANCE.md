@@ -58,12 +58,17 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 `bench.bat` runs the `high` and `ultra` presets at 2560 x 1440 with 900 frames each.
 
 **Benchmarking the start world.** Bench `scenes/showcase.json` from a fixed view:
-`autbot bench --scene scenes/showcase.json --at 0,0 --preset high --size 2560x1440 --frames 600`. Its spawn
+`autbot bench --scene scenes/showcase.json --at 0,0 --preset high --size 2560x1440 --frames 600`. (It is night there at the scene's hour: add `--time 2.6` for noon, above all when you compare pictures.) Its spawn
 (latitude -5.221, longitude -142.5125) looks east over a large lake: from there the terrain and water passes cost
 more (about 11 ms on a V100 at 1440p high, measured 2026-12-06) because more water and ground are on screen. That
 is the price of that view, not a regression; compare builds with `--at 0,0`.
 
 For a fair number: close other programs that use the GPU, and run it twice (the first run after a build is slower while shaders are cached).
+
+The last lines name the eight slowest frames, what each spent more time on than a usual frame, and what was loaded in
+it: start there when a flight stutters. `AUTBOT_BENCH_CSV=<file>` writes every timer of every frame as a table, which
+shows patterns (a spike every 20 frames, say). A busy machine makes random slow frames: a cause in the engine shows in
+the same frame of every run.
 
 ### From an agent
 
@@ -89,13 +94,16 @@ first second after start is not representative.
 | Far thinning | Trees smaller than a few pixels are thinned out and the survivors enlarged. | `tree_thin_pixels`, `tree_thin_min_keep` |
 | Depth pre-pass | The nearest vegetation is drawn to depth first, so the expensive leaf shading runs once per pixel instead of once per overlapping leaf. | `depth_prepass_lods` |
 | Shadow scheduling | Only the nearest shadow cascade is redrawn every frame; the others every 2nd or 4th frame. | `shadow_update_near/mid/far` |
-| Shadow casters by what they shade | A plant or prop is left out of a cascade when its shadow, swept away from the sun as far as the cascade is read, cannot touch anything the camera sees. The picture is the same to the pixel. | `shadow_caster_culling` |
+| Shadow casters by what they shade | A plant or prop is left out of a cascade when its shadow, swept away from the sun as far as the cascade is read, cannot touch anything the camera sees. The picture does not change (by day at most 4 of 255 on single pixels, against drawing every caster). | `shadow_caster_culling` |
 | One draw call per pass | All plant meshes of a pass go in one multi-draw, and so do its entities, in an order that puts the nearest first. | |
 | Empty card pixels | Far trees are cards that are mostly empty: the empty part is thrown out before it is lit. | |
+| Canopy map | The map of the crowns overhead (it shades the forest floor) is redrawn every 20 frames or so, from a plant list of its own that holds only what the map covers, in a frame that draws neither the second nor the far shadow cascade. The far cascade takes turns with the second one too, so no frame has all the shadow work. | `sky_occlusion` |
 | Cheaper shadow casters | Shadows use lower levels of detail, and casters too small to matter are skipped. | `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Half-resolution mist | The volumetric pass runs at half resolution. | `mist` |
 | Render scale | The scene can be rendered below the window's resolution and scaled up. | `render_scale` |
 | Background streaming | Tiles are generated on worker threads, nearest first, into a fixed memory pool. | `tree_distance` |
+| Plant tiles: new ones only | When the camera has moved, only tiles at the edge of what the last look covered are checked; the climate a tile's plants are coloured by comes with it from the worker thread that made it. | |
+| Ground looked up ahead | The height bounds of ground patches are worked out on other threads for the place the camera will be in a third of a second, in every direction, so neither a turn nor a fast flight makes a frame wait for them. | |
 | Water bed cache | The water's vertices read the ground under them (depth, river level and flow) in both of the water's passes. That is kept per water patch like the ground's vertices; the swell and surf, which move, are still worked out every frame. | `ground_cache` |
 | Entity selection | Entities smaller than a pixel and a half on screen are not drawn (they dissolve out just above that); past the budget the largest on screen are kept. | `entity_min_pixels`, `entity_budget` |
 | Entity culling | Entities (a town is thousands of building parts) are tested against the main view and each shadow cascade on the CPU; only those a view can see are drawn in it, and only casters big enough in a cascade go into it. | `entity_shadow_pixels`, `shadow_min_texels` |

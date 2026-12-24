@@ -255,6 +255,7 @@ mod tests {
     /// (1.0 = 80 nits), HDR10 (PQ) and the HUD at paper white. Skips where there is no GPU.
     #[test]
     fn hdr_curve_on_the_gpu() {
+        let _gpu = crate::robust::gpu_test();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })) else {
             eprintln!("no GPU: hdr_curve_on_the_gpu skipped");

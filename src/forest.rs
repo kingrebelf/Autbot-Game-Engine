@@ -148,12 +148,16 @@ struct TileResult {
     version: u64,
     instances: Vec<Instance>,
     water: f64,
+    climate: Option<[f32; 16]>,
 }
 
 pub struct Upload {
     pub slot: u32,
     pub instances: Arc<Vec<Instance>>,
 }
+
+type TileHash = std::hash::BuildHasherDefault<crate::terrain::NodeHasher>;
+type TileMap<T> = HashMap<TileKey, T, TileHash>;
 
 struct Layer {
     cfg: LayerCfg,
@@ -163,18 +167,21 @@ struct Layer {
     cells: u32,
     tile_arc: f64,
     free: Vec<u32>,
-    resident: HashMap<TileKey, (u32, TileGeo)>,
+    resident: TileMap<(u32, TileGeo)>,
 }
 
 pub struct Forest {
     layers: Vec<Layer>,
-    pending: HashSet<TileKey>,
+    pending: HashSet<TileKey, TileHash>,
     tx: Sender<TileResult>,
     rx: Receiver<TileResult>,
     pub version: u64,
-    /// The same for the pool jobs: one for an older version has nothing to do.
+    pub data: TileMap<Arc<Vec<Instance>>>,
+    /// The climate (`engine::tile_climate`) of the tiles that arrived since the engine last took them, by slot:
+    /// (slot, tile origin, climate). Worked out with the tile, off the frame's thread.
+    pub climates: Vec<(u32, DVec3, [f32; 16])>,
+    /// The same as `version` for the pool jobs: one for an older version has nothing to do.
     newest: Arc<std::sync::atomic::AtomicU64>,
-    pub data: HashMap<TileKey, Arc<Vec<Instance>>>,
     pub collision_radius: Vec<f32>,
     pub total_slots: u32,
     pub cleared_slots: Vec<u32>,
@@ -190,6 +197,9 @@ pub struct Forest {
     pub queued: Vec<Upload>,
     radius: f64,
     last_scan: Option<DVec3>,
+    /// Where the last scan was made (the point of the datum sphere under the camera) if every tile it found missing
+    /// has been asked for and none was dropped since: the tiles well inside its range need no look in the next one.
+    known: Option<DVec3>,
     /// Running total of resident instances (kept in step with `data`).
     instance_total: usize,
     wanted: Vec<(f32, TileKey)>,
@@ -208,12 +218,13 @@ impl Forest {
         let (tx, rx) = unbounded();
         let mut f = Forest {
             layers: vec![],
-            pending: HashSet::new(),
+            pending: HashSet::default(),
             tx,
             rx,
             version: 1,
             newest: Arc::new(std::sync::atomic::AtomicU64::new(1)),
-            data: HashMap::new(),
+            data: HashMap::default(),
+            climates: vec![],
             collision_radius: archs.iter().map(|a| a.collision_radius).collect(),
             total_slots: 0,
             cleared_slots: vec![],
@@ -225,6 +236,7 @@ impl Forest {
             queued: vec![],
             radius: body_radius,
             last_scan: None,
+            known: None,
             instance_total: 0,
             wanted: vec![],
         };
@@ -259,7 +271,7 @@ impl Forest {
                 n = (2.0 * cfg.radius as f64 / tile_arc).ceil() + 3.0;
             }
             let count = (n * n * 1.2) as u32;
-            self.layers.push(Layer { cfg, depth, cells, tile_arc, free: (base..base + count).rev().collect(), resident: HashMap::new() });
+            self.layers.push(Layer { cfg, depth, cells, tile_arc, free: (base..base + count).rev().collect(), resident: HashMap::default() });
             base += count;
         }
         self.extra_slot = base;
@@ -269,6 +281,7 @@ impl Forest {
         self.data.clear();
         self.instance_total = 0;
         self.last_scan = None;
+        self.known = None;
         self.version += 1;
         self.newest.store(self.version, std::sync::atomic::Ordering::Relaxed);
         self.cleared_slots = (0..base).collect();
@@ -291,6 +304,7 @@ impl Forest {
         self.data.clear();
         self.instance_total = 0;
         self.last_scan = None;
+        self.known = None;
         self.pending.clear();
         self.version += 1;
         self.newest.store(self.version, std::sync::atomic::Ordering::Relaxed);
@@ -335,19 +349,31 @@ impl Forest {
             self.pending.remove(&res.key);
             if res.version != self.version {
                 self.last_scan = None;
+                self.known = None;
                 continue;
             }
             let layer = &mut self.layers[res.key.layer as usize];
             let mut geo = tile_geo(res.key.face as usize, layer.depth, res.key.x, res.key.y, radius);
             geo.water = res.water;
             if geo.origin.distance(cam_s) > layer.cfg.radius as f64 + layer.tile_arc * 1.5 {
+                self.known = None;
                 continue;
             }
             if layer.resident.contains_key(&res.key) {
                 continue;
             }
-            let Some(slot) = layer.free.pop() else { continue };
+            let Some(slot) = layer.free.pop() else {
+                self.known = None;
+                continue;
+            };
             layer.resident.insert(res.key, (slot, geo));
+            if let Some(c) = res.climate {
+                // (nobody takes them while nothing is drawn; the engine works out what is missing)
+                if self.climates.len() >= self.total_slots as usize {
+                    self.climates.clear();
+                }
+                self.climates.push((slot, geo.origin, c));
+            }
             let mut instances = res.instances;
             apply_edits(self.edits.get(&res.key), &mut instances);
             let arc = Arc::new(instances);
@@ -373,12 +399,16 @@ impl Forest {
                     }
                 }
             }
+            // (what is left on the list was not asked for, so the last scan's range is not all known)
+            let step = self.known.filter(|_| self.wanted.is_empty()).map(|p| p.distance(cam_s));
+            let inside: Vec<f64> = self.layers.iter().map(|l| step.map_or(0.0, |d| l.cfg.radius as f64 - d - 0.01)).collect();
+            self.known = Some(cam_s);
             self.wanted.clear();
             for (li, layer) in self.layers.iter().enumerate() {
                 // ground cover is cheap to see; prioritise it slightly
                 let prio = [1.0, 0.5, 0.25][li.min(2)];
                 for face in 0..6 {
-                    scan(face, 0, 0, 0, layer, li as u8, cam_s, radius, prio, &mut self.wanted);
+                    scan(face, 0, 0, 0, layer, li as u8, cam_s, radius, prio, inside[li], &mut self.wanted);
                 }
             }
             // nearest last, so they pop first
@@ -401,12 +431,16 @@ impl Forest {
             let newest = self.newest.clone();
             rayon::spawn(move || {
                 if newest.load(std::sync::atomic::Ordering::Relaxed) != version {
-                    let _ = tx.send(TileResult { key, version, instances: vec![], water: f64::NAN });
+                    let _ = tx.send(TileResult { key, version, instances: vec![], water: f64::NAN, climate: None });
                     return;
                 }
                 // (a panic in a pool job would end the process: the tile stays empty instead)
+                let mut geo = tile_geo(key.face as usize, depth, key.x, key.y, radius);
                 let (instances, water) = crate::robust::guard("a vegetation tile", || generate_tile_water(key, depth, cells, &body, &stamps)).unwrap_or((vec![], f64::NAN));
-                let _ = tx.send(TileResult { key, version, instances, water });
+                geo.water = water;
+                // (a climate that failed is worked out by the engine: no tile has this origin)
+                let climate = crate::robust::guard("a vegetation tile's climate", || crate::engine::tile_climate(&body, &stamps, &geo)).ok();
+                let _ = tx.send(TileResult { key, version, instances, water, climate });
             });
         }
         uploads
@@ -598,13 +632,16 @@ pub fn apply_edits(edits: Option<&HashMap<[i32; 2], InstEdit>>, v: &mut Vec<Inst
 
 /// Collect the tiles of one layer within its radius of `cam` that are not resident yet.
 #[allow(clippy::too_many_arguments)]
-fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVec3, radius: f64, prio: f32, out: &mut Vec<(f32, TileKey)>) {
+fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVec3, radius: f64, prio: f32, inside: f64, out: &mut Vec<(f32, TileKey)>) {
     let s = 2.0 / (1u64 << depth) as f64;
     let c = cube_dir(face, -1.0 + (x as f64 + 0.5) * s, -1.0 + (y as f64 + 0.5) * s) * radius;
     let arc = face_arc(radius) / (1u64 << depth) as f64;
     // tiles are at most `arc` wide, so 0.71 arc bounds the half diagonal (chords are shorter than arcs)
     let d = c.distance(cam) - arc * 0.71;
     if d > layer.cfg.radius as f64 {
+        return;
+    }
+    if c.distance(cam) + arc * 0.71 < inside {
         return;
     }
     if depth == layer.depth {
@@ -619,7 +656,7 @@ fn scan(face: usize, depth: u32, x: u32, y: u32, layer: &Layer, li: u8, cam: DVe
         return;
     }
     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-        scan(face, depth + 1, x * 2 + dx, y * 2 + dy, layer, li, cam, radius, prio, out);
+        scan(face, depth + 1, x * 2 + dx, y * 2 + dy, layer, li, cam, radius, prio, inside, out);
     }
 }
 
@@ -1867,6 +1904,52 @@ fn rest_on_ground(ground: &dyn Fn(f32, f32) -> Vec3, off: Vec2, axis: Vec2, span
     let cross = -tilt_n.dot(perp);
     let grad = axis * b + perp * cross;
     Some((Vec3::new(origin.x, y0, origin.z), -grad))
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    /// Leaving out the tiles known from the last scan finds the same missing tiles, in the same order, as looking at
+    /// every tile in range.
+    #[test]
+    fn a_scan_from_what_is_known_misses_no_tile() {
+        let radius = 320_000.0;
+        let mut f = Forest::new(900.0, 150.0, radius, &[]);
+        let mut cam = DVec3::new(0.3, 0.9, 0.2).normalize() * radius;
+        let mut last: Option<DVec3> = None;
+        let (mut new, mut all) = (0, 0);
+        for i in 0..60 {
+            // steps of a walk, a fast flight and now and then a jump
+            let far = [13.0, 13.0, 40.0, 110.0, 13.0, 700.0][i % 6];
+            let dir = DVec3::new((i as f64 * 0.7).sin(), 0.3, (i as f64 * 0.9).cos());
+            cam = (cam + dir.normalize() * far).normalize() * radius;
+            for li in 0..f.layers.len() {
+                let layer = &f.layers[li];
+                let r = layer.cfg.radius as f64;
+                let look = |inside: f64| {
+                    let mut out = vec![];
+                    for face in 0..6 {
+                        scan(face, 0, 0, 0, layer, li as u8, cam, radius, 1.0, inside, &mut out);
+                    }
+                    out
+                };
+                let full = look(0.0);
+                let quick = look(last.map_or(0.0, |p| r - p.distance(cam) - 0.01));
+                assert_eq!(full, quick, "step {i}, layer {li}");
+                (new, all) = (new + quick.len(), all + layer.resident.len());
+                let layer = &mut f.layers[li];
+                let out = r + layer.tile_arc * 1.5;
+                layer.resident.retain(|_, (_, g)| g.origin.distance(cam) <= out);
+                for (_, k) in quick {
+                    let geo = tile_geo(k.face as usize, layer.depth, k.x, k.y, radius);
+                    layer.resident.insert(k, (0, geo));
+                }
+            }
+            last = Some(cam);
+        }
+        assert!(new > 500 && all > new * 3, "{new} {all}");
+    }
 }
 
 #[cfg(test)]
