@@ -887,7 +887,10 @@ peak.
   as on a real sea. It reflects the sky with its clouds and the scene on screen, and light shines green through the crests. Rivers have their
   own ripples along the flow.
 - **Vegetation** (`shaders/veg.wgsl`): see [VEGETATION.md](VEGETATION.md).
-- **Grass** (`shaders/grass.wgsl`): no stored data; blades are generated around the camera each frame.
+- **Grass** (`shaders/grass.wgsl`): nothing comes from the CPU. Compute passes work out the tufts of two lattices as
+  their cells come into range (blades every 0.42 m, the far sward every 1.68 m) and list those in view by level each
+  frame; four indirect draws follow (near blades, under-layer cards, far sward, blades with one bend). See
+  [VEGETATION.md](VEGETATION.md#grass-and-the-far-canopy).
 - **Entities** (`shaders/entity.wgsl`): primitives, `tree:` meshes and glTF models with a colour and an emissive
   strength, lit by the same `lit()`. Instances that share a mesh are drawn in one instanced call. Which instances
   are drawn is chosen by projected size, not distance (`src/ent_draw.rs`): those under `entity_min_pixels` across

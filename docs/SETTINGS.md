@@ -147,7 +147,7 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `world_memory_mb` | 512 | 1 to 1,000,000 | RAM for unloaded cells; past it the least recently used go to `cache/world/`. |
 | `live_entity_budget` | 60,000 | 100 to 10,000,000 | Most live entities; past it the live radius shrinks (`get_state` `world.budget_limited`). |
 | `stream_apply_per_frame` | 20,000 | 1 to 10,000,000 | Most entities brought live per frame (whole cells, at least one a frame). |
-| `grass_distance` | 55 m | 0 to 300 | Radius for grass. 0 turns grass off. |
+| `grass_distance` | 55 m | 0 to 300 | Radius for blades of grass; a simpler far sward goes on to 3.2 times as far (200 m at most). 0 turns grass off. |
 | `lod0` | 45 m | 1 to 2,000 | Distance up to which trees use the full-detail mesh. |
 | `lod1` | 170 m | 1 to 5,000 | Distance up to which trees use the reduced mesh. |
 | `lod2` | 600 m | 1 to 20,000 | Distance up to which trees use the crossed impostor; a single billboard beyond. |
