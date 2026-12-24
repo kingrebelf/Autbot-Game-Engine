@@ -144,6 +144,47 @@ fn main() {
             let spec: kit::KitSpec = serde_json::from_value(spec).unwrap(); let m = kit::building(&spec); println!("{} triangles, bounds {:?}", m.triangles(), m.bounds()); let col = a.get("color").and_then(arr3).unwrap_or(Vec3::new(0.75, 0.7, 0.62)); let mut lab = Lab { g: Hill::new(g, vec![]), ents: vec![], meshes: HashMap::new() }; lab.meshes.insert("b".into(), m); lab.ents.push(scene::Entity { mesh: "b".into(), position: [0.0, 60.0 + spec.plinth * 0.4, 0.0], scale: [1.0; 3], color: kit::srgb(col.to_array()).to_array(), ..Default::default() }); shots(&lab, &a, Vec3::ZERO, false);
         }
         // lab interior '{"building":..,"shots":[eye/look metres from the building's front left corner on the ground floor],"roof":false}'
+        // every public building in every era and many sizes: what the planner cannot do and what it leaves out
+        "civic" => {
+            let seeds = a.get("seeds").and_then(|v| v.as_u64()).unwrap_or(4);
+            let only = a.get("building").and_then(|v| v.as_str()).map(String::from);
+            let show = a.get("show").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
+            let kinds: Vec<String> = civic::book().buildings.keys().filter(|k| only.as_ref().is_none_or(|o| o == *k)).cloned().collect();
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let out = std::sync::Mutex::new(std::collections::BTreeMap::new());
+            std::thread::scope(|sc| for _ in 0..4 { sc.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(k) = kinds.get(i) else { break };
+                let mut text = String::new();
+                for era in ["early_modern", "industrial", "modern", "near_future"] {
+                    let prof = profile_from(&json!({"era": era, "region": a.get("region").cloned().unwrap_or(json!("north_america")), "settlement": "city"})).0;
+                    let rs = Library::get().resolve(&prof).unwrap();
+                    let (mut bad, mut notes, mut n, mut t, mut slow, mut rooms) = (vec![], std::collections::BTreeMap::<String, u32>::new(), 0, 0.0, 0.0f32, 0);
+                    for seed in 0..seeds { for fixed in [false, true] {
+                        let mut inp = Input { building: k.clone(), tier: "middle".into(), seed, ..Default::default() };
+                        if fixed {
+                            // the footprint a town would give it
+                            let bt = &rs.buildings[k]; let br = &civic::book().buildings[k]; let mut r = geom::Rng::new(seed * 31 + 5);
+                            let area = r.range(br.area_m2.unwrap_or(bt.area_m2)).min(6000.0); let asp = r.range(br.aspect.unwrap_or(bt.aspect));
+                            inp.width = Some((area * asp).sqrt()); inp.depth = Some((area / asp).sqrt()); inp.floors = Some(r.int(bt.floors[0] as i64, bt.floors[1] as i64) as u32);
+                        }
+                        let t0 = std::time::Instant::now();
+                        let p = civic::plan_building(&rs, &inp);
+                        let dt = t0.elapsed().as_secs_f32(); t += dt; slow = slow.max(dt); n += 1;
+                        match p {
+                            Some(p) => { rooms += p.levels.iter().map(|l| l.rooms.len()).sum::<usize>(); for m in &p.notes { *notes.entry(m.clone()).or_default() += 1; } for w in validate::building(&p, &rs).warnings.iter() { *notes.entry(format!("{}: {}", w.code, w.message.split(" on level").next().unwrap_or(""))).or_default() += 1; } }
+                            None => bad.push(format!("seed {seed} {:?}x{:?} floors {:?}", inp.width, inp.depth, inp.floors)),
+                        }
+                    } }
+                    text += &format!("  {era}: {}/{n} planned, {:.0} rooms each, {:.2} s each, {slow:.2} worst\n", n - bad.len(), rooms as f32 / (n - bad.len()).max(1) as f32, t / n as f32);
+                    for b in bad.iter().take(show) { text += &format!("    FAIL {b}\n"); }
+                    let mut v: Vec<_> = notes.into_iter().collect(); v.sort_by_key(|x| std::cmp::Reverse(x.1));
+                    for (m, c) in v.iter().take(show * 2) { text += &format!("    {c} x {m}\n"); }
+                }
+                out.lock().unwrap().insert(k.clone(), text);
+            }); });
+            for (k, t) in out.into_inner().unwrap() { println!("{k}\n{t}"); }
+        }
         "interior" => {
             let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let p = floorplan::plan_building(&rs, &Input { building: a["building"].as_str().unwrap().into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: a.get("tier").and_then(|v| v.as_str()).unwrap_or("middle").into(), seed: n("seed").unwrap_or(1.0) as u64 }).unwrap();
             println!("{} x {} m, {} levels", p.width, p.depth, p.levels.len()); for l in &p.levels { for r in &l.rooms { println!("  y{:.1} {} {} {:?}", l.y, r.id, r.kind, r.rect); } } if let Some(f) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(f, serde_json::to_string(&p).unwrap()).unwrap(); }

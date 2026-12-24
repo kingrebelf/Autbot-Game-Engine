@@ -37,6 +37,11 @@ pub struct Room {
     pub lumens: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<Box<UnitPlan>>,
+    /// Public buildings: the department the room belongs to and who may enter it (public, staff or secure).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub dept: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub zone: String,
     #[serde(skip)]
     pub r: Rect,
 }
@@ -232,7 +237,11 @@ fn unit_front(rs: &RuleSet, key: &str) -> f32 {
     rooms.iter().filter(|r| r.1 || rooms.len() > 2).map(|r| r.0 + wall).sum::<f32>() * 1.02
 }
 
-fn room_type(rs: &RuleSet, k: &str) -> RoomType {
+pub(super) fn room_type(rs: &RuleSet, k: &str) -> RoomType {
+    if let Some(below) = k.strip_prefix("void_") {
+        // the upper part of a tall room: its windows, none of its furniture
+        return RoomType { furniture: vec![], min_area_m2: 0.0, ..room_type(rs, below) };
+    }
     match k {
         "corridor" => RoomType { label: "Corridor".into(), min_area_m2: 0.0, target_area_m2: 0.0, min_width_m: 0.8, lux: 100.0, daylight: false, privacy: "circulation".into(), open: true, ..Default::default() },
         "landing" => RoomType { label: "Landing".into(), min_area_m2: 0.0, target_area_m2: 0.0, min_width_m: 0.8, lux: 100.0, daylight: false, privacy: "circulation".into(), open: true, ..Default::default() },
@@ -289,11 +298,11 @@ pub fn stair_spec(sr: &StairRules, h: f32, public: bool, floors: u32) -> StairSp
     }
 }
 
-struct Ctx<'a> {
-    rs: &'a RuleSet,
-    bt: &'a BuildingType,
-    rng: Rng,
-    notes: Vec<String>,
+pub(super) struct Ctx<'a> {
+    pub(super) rs: &'a RuleSet,
+    pub(super) bt: &'a BuildingType,
+    pub(super) rng: Rng,
+    pub(super) notes: Vec<String>,
     /// How much room each flat, guest room or office gets when a floor is filled with them (times its target
     /// size); 0 leaves floors unfilled.
     fill: f32,
@@ -303,7 +312,7 @@ struct Ctx<'a> {
     /// bedrooms and one of each other room, every step after that one bedroom less, 4 a kitchen for a dining kitchen
     /// and no rooms but the needed ones, 5 small rooms, one living
     /// room for a house of an older time, and the rooms of a narrow house one behind the other (5 and 7).
-    trim: u32,
+    pub(super) trim: u32,
     /// The footprint is that of a building in a town.
     fixed: bool,
 }
@@ -311,6 +320,9 @@ struct Ctx<'a> {
 /// Plan a building. Without width/depth the footprint is sized from the programme.
 pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> {
     let bt = rs.buildings.get(&inp.building).ok_or_else(|| format!("unknown building '{}'{}", inp.building, super::did_you_mean(&inp.building, rs.buildings.keys().map(|s| s.as_str()))))?;
+    if let Some(p) = super::civic::plan_building(rs, inp) {
+        return Ok(p);
+    }
     let mut last_err = String::new();
     let fixed = inp.width.is_some() && inp.depth.is_some();
     // grows the footprint after a failure: by what a strip was short of, or a little
@@ -371,7 +383,11 @@ fn shortfall(e: &str) -> Option<f32> {
     (len > 0.0).then_some(need / len)
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    pub(super) fn new(rs: &'a RuleSet, bt: &'a BuildingType, seed: u64, trim: u32, fixed: bool) -> Self {
+        Ctx { rs, bt, rng: Rng::new(seed), notes: vec![], fill: 0.0, added: 0, trim, fixed }
+    }
+
     fn plan(&mut self, inp: &Input, grow: f32) -> Result<BuildingPlan, String> {
         let rs = self.rs;
         let bt = self.bt;
@@ -622,9 +638,9 @@ impl Ctx<'_> {
         room
     }
 
-    fn new_room(&self, level: u32, n: usize, kind: &str, r: Rect) -> Room {
+    pub(super) fn new_room(&self, level: u32, n: usize, kind: &str, r: Rect) -> Room {
         let rt = room_type(self.rs, kind);
-        Room { id: format!("L{level}R{n}"), kind: kind.into(), label: rt.label.clone(), rect: r.arr(), area_m2: r3(r.area()), outdoor: kind == "courtyard" || rt.outdoor, open: rt.open, lux_target: rt.lux, lux_planned: 0.0, lumens: 0.0, unit: None, r }
+        Room { id: format!("L{level}R{n}"), kind: kind.into(), label: rt.label.clone(), rect: r.arr(), area_m2: r3(r.area()), outdoor: kind == "courtyard" || rt.outdoor, open: rt.open, lux_target: rt.lux, lux_planned: 0.0, lumens: 0.0, unit: None, dept: String::new(), zone: String::new(), r }
     }
 
     /// Pack rooms along an interval of a strip. Returns (kind, from, to) along the strip.
@@ -1530,7 +1546,7 @@ impl Ctx<'_> {
 
     // ------------------------------------------------------------ stairs
 
-    fn stairs(&mut self, plan: &mut BuildingPlan, spec: &StairSpec) -> Result<(), String> {
+    pub(super) fn stairs(&mut self, plan: &mut BuildingPlan, spec: &StairSpec) -> Result<(), String> {
         let ir = &self.rs.interior;
         let sr = &ir.stairs;
         let wi = ir.interior_wall_m;
@@ -1696,7 +1712,7 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn finish(&mut self, plan: &mut BuildingPlan, public: bool) -> Result<(), String> {
+    pub(super) fn finish(&mut self, plan: &mut BuildingPlan, public: bool) -> Result<(), String> {
         let rs = self.rs;
         let ir = &rs.interior;
         let t = ir.exterior_wall_m;
@@ -1999,6 +2015,40 @@ impl Ctx<'_> {
         let r_main = (ir.main_path_m.min(doors.iter().map(|d| d.width).fold(f32::MAX, f32::min) - 0.05) * 0.5).max(0.2);
         let r_acc = (ir.access_path_m * 0.5).max(0.2);
         let mut missing = None;
+        // rooms with a set layout: those pieces first, all at once, or one by one if the room gets too tight to walk
+        let zones = |v: &[Item]| v.iter().filter(|p| p.mount_height == 0.0 && p.kind != "decor").map(access_zone).collect::<Vec<_>>();
+        let solid = |p: &Item| p.mount_height == 0.0 && (p.kind != "decor" || p.height >= 0.05);
+        let seed = self.rng.clone();
+        let set = super::civic::arrange(rs, room, doors, wins, &keep, &mut self.rng, &mut |_, _| true);
+        if !set.is_empty() {
+            set.iter().filter(|p| solid(p)).for_each(|p| grid.block(&p.body, true));
+            items = set;
+            if !grid.walkable(doors, r, r_main, r_acc, zones(&items)) {
+                grid = Grid::new(r);
+                self.rng = seed;
+                let g = &mut grid;
+                items = super::civic::arrange(rs, room, doors, wins, &keep, &mut self.rng, &mut |it, placed| {
+                    if !solid(it) {
+                        return true;
+                    }
+                    g.block(&it.body, true);
+                    let mut z = zones(placed);
+                    if it.kind != "decor" {
+                        z.push(access_zone(it));
+                    }
+                    let ok = g.walkable(doors, r, r_main, r_acc, z);
+                    if !ok {
+                        g.block(&it.body, false);
+                    }
+                    ok
+                });
+            }
+            for it in &items {
+                if let Some(i) = list.iter().position(|x| x.0 == it.item) {
+                    list.remove(i);
+                }
+            }
+        }
         let mut in_rows: BTreeMap<String, usize> = BTreeMap::new();
         for (k, required) in list.clone() {
             let Some(f) = furn(&k) else { continue };

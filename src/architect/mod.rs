@@ -13,6 +13,7 @@
 
 pub mod agent;
 pub mod city;
+pub mod civic;
 pub mod draw;
 mod fittings;
 pub mod floorplan;
@@ -142,6 +143,9 @@ impl Library {
         merge(&mut base, &json!({"furniture": rooms["furniture"], "rooms": rooms["rooms"]}));
         merge(&mut base, &json!({"buildings": b["buildings"], "rooms": b["rooms"]}));
         merge(&mut base, &json!({"buildings": b["units"]}));
+        // the rooms and furniture of public buildings live beside their briefs
+        let civic = parse("civic.json", &read_override("civic.json", civic::RULES));
+        merge(&mut base, &json!({"furniture": civic["furniture"], "rooms": civic["rooms"]}));
         let take = |name: &str, s: &'static str, key: &str| -> Map<String, Value> { parse(name, &read_override(name, s))[key].as_object().cloned().unwrap_or_default() };
         Library { base, eras: take("eras.json", ERAS, "eras"), regions: take("regions.json", REGIONS, "regions"), wealth: take("wealth.json", WEALTH, "wealth"), settlements: take("settlements.json", SETTLEMENTS, "settlements") }
     }

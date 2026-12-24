@@ -264,7 +264,9 @@ fn check_building(p: &BuildingPlan, rs: &RuleSet, prefix: &str, rep: &mut Report
                 r.kind == "guard" && hi > 0.3 && lo < 2.5 && (v.shrink(-0.2).contains_pt(Vec2::new(r.from[0], r.from[2])) || v.shrink(-0.2).contains_pt(Vec2::new(r.to[0], r.to[2])))
             };
             let guarded = p.stairs.iter().filter(|s| s.to_level == lvl.index || s.from_level == lvl.index).any(|s| s.railings.iter().any(near))
-                || lvl.railings.iter().any(|r| r.kind == "guard" && v.shrink(-0.2).contains_pt(Vec2::new(r.from[0], r.from[2])));
+                || lvl.railings.iter().any(|r| r.kind == "guard" && v.shrink(-0.2).contains_pt(Vec2::new(r.from[0], r.from[2])))
+                // the upper part of a tall room has walls all round
+                || lvl.rooms.iter().any(|r| super::civic::is_void(&r.kind) && r.r.shrink(-0.02).contains(v));
             if !guarded && p.floor_height_m >= sr.guard_drop_m {
                 rep.err(Issue { level: Some(lvl.index), ..issue("void_guard", format!("{prefix}the stairwell opening on level {} has no guard", lvl.index)) });
             }
@@ -440,7 +442,7 @@ fn reachability(p: &BuildingPlan, prefix: &str, rep: &mut Report) {
         }
     }
     for lvl in &p.levels {
-        for r in &lvl.rooms {
+        for r in lvl.rooms.iter().filter(|r| !super::civic::is_void(&r.kind)) {
             rep.count("reachable", 1);
             if !seen.contains(&(lvl.index, r.id.clone())) {
                 rep.err(Issue { level: Some(lvl.index), room: Some(r.id.clone()), ..issue("unreachable", format!("{prefix}{} on level {} cannot be reached from the entrance", r.label, lvl.index)) });
