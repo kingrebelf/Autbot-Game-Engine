@@ -304,6 +304,24 @@ pub const MAX_LIGHTS: usize = 4096;
 /// Most particles drawn in one frame.
 pub const MAX_PARTICLES: usize = 32768;
 
+/// Command encoders to command buffers, in the same order. wgpu checks and translates everything recorded only here,
+/// milliseconds of work in a town, so the pieces of the frame do it at the same time on the frame's threads.
+fn finish_parts(parts: Vec<wgpu::CommandEncoder>, perf: &mut crate::perf::Perf) -> Vec<wgpu::CommandBuffer> {
+    use rayon::prelude::*;
+    let done: Vec<(wgpu::CommandBuffer, f32)> = crate::engine::frame_pool().install(|| {
+        parts.into_par_iter().with_max_len(1).map(|e| {
+            let t = crate::perf::Stopwatch::new();
+            (e.finish(), t.ms())
+        }).collect()
+    });
+    let mut out = vec![];
+    for (i, (cb, ms)) in done.into_iter().enumerate() {
+        perf.cpu(["finish begin", "finish main", "finish post", "finish more"][i.min(3)], ms);
+        out.push(cb);
+    }
+    out
+}
+
 #[derive(Clone, Copy)]
 pub struct EntityDraw {
     pub mesh: MeshRange,
@@ -4299,6 +4317,8 @@ impl Renderer {
             draw_args(&mut pass, &self.veg_draws_buf, first, n0 + n1);
             draws += n0 + n1;
         }
+        // (the frame is recorded in three pieces, which finish_parts turns into commands side by side)
+        let mut parts = vec![std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame main") }))];
         // main pass
         self.perf.gpu_mark(&mut enc, "main begin");
         {
@@ -4436,6 +4456,7 @@ impl Renderer {
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
+        parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));
         // depth pyramid for next frame's occlusion culling, from the opaque scene: before the glass pass, whose
         // see-through panes write depth but hide nothing (built after it, the pyramid culled what stands behind a
         // window, and the next frame's glass showed the sky in its place)
@@ -4509,7 +4530,8 @@ impl Renderer {
                 match d.render(&mut enc, self.postfx.hdr(), self.postfx.depth(), self.postfx.motion(), self.postfx.history_target(), size, jp, !valid) {
                     Ok(cb) => {
                         let first = std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame after dlss") }));
-                        before.push(first.finish());
+                        parts.push(first);
+                        before = finish_parts(std::mem::take(&mut parts), &mut self.perf);
                         before.push(cb);
                         resolved = true;
                     }
@@ -4554,7 +4576,8 @@ impl Renderer {
         }
         self.perf.cpu("re passes", part.ms());
         let tf = crate::perf::Stopwatch::new();
-        before.push(enc.finish());
+        parts.push(enc);
+        before.extend(finish_parts(parts, &mut self.perf));
         self.perf.cpu("render finish", tf.ms());
         let ts = crate::perf::Stopwatch::new();
         self.queue.submit(before);
