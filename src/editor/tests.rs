@@ -449,3 +449,26 @@ fn history_lists_newest_first_with_details() {
     assert_eq!(full["items"][0]["after"]["mesh"], "cube");
     assert!(full["items"][0]["before"].is_null());
 }
+
+/// What a call does in the world store is part of its journal entry; streaming alone is not.
+#[test]
+fn changes_in_the_store_are_journaled() {
+    let ent = |id: u32, x: f32| Entity { id, mesh: "cube".into(), position: [x, 0.0, 0.0], ..Default::default() };
+    let mut log = crate::world::store::Log::new();
+    log.insert(1, (None, Some(ent(1, 5.0)))); // spawned straight into the store
+    log.insert(2, (Some(ent(2, 1.0)), None)); // deleted there
+    log.insert(3, (Some(ent(3, 1.0)), Some(ent(3, 1.0)))); // read and written back
+    log.insert(4, (Some(ent(4, 1.0)), None)); // came to life
+    log.insert(5, (Some(ent(5, 1.0)), None)); // came to life and was moved
+    let mut items = vec![
+        Item { key: Key::Entity(4), before: None, after: Some(Payload::Entity(Box::new(ent(4, 1.0)))) },
+        Item { key: Key::Entity(5), before: None, after: Some(Payload::Entity(Box::new(ent(5, 9.0)))) },
+    ];
+    Journal::add_stored(&mut items, log);
+    let of = |id: u32| items.iter().find(|i| i.key == Key::Entity(id)).map(|i| (i.before.is_some(), i.after.is_some()));
+    assert_eq!(of(1), Some((false, true)));
+    assert_eq!(of(2), Some((true, false)));
+    assert_eq!(of(3), None);
+    assert_eq!(of(4), None);
+    assert_eq!(of(5), Some((true, true)));
+}

@@ -92,6 +92,9 @@ pub fn scope(t: &Tool, p: &Value) -> Scope {
             if wide || t.category == "destruction" {
                 sections.push("destruction");
             }
+            if wide || t.category == "architect" {
+                sections.push("plans");
+            }
             Scope::Full { sections }
         }
     }
@@ -153,8 +156,11 @@ fn nested(e: &mut Engine, params: &Value, f: impl FnOnce(&mut Engine, &Value) ->
 /// Capture, run, diff, check region claims, record.
 fn journaled(e: &mut Engine, name: &str, params: &Value, scope: Scope, m: Meta, f: impl FnOnce(&mut Engine, &Value) -> Result<Value, String>) -> Result<Value, String> {
     let pre = with_journal(e, |j, e| j.pre(e, &scope));
+    e.world.store.log = Some(Default::default());
     let r = nested(e, params, f);
-    let items = with_journal(e, |j, e| j.post(e, pre));
+    let log = e.world.store.log.take().unwrap_or_default();
+    let mut items = with_journal(e, |j, e| j.post(e, pre));
+    Journal::add_stored(&mut items, log);
     if items.is_empty() {
         return r;
     }
@@ -237,9 +243,21 @@ impl Doc for Engine {
         }
     }
     fn entity(&self, id: u32) -> Option<Entity> {
-        self.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).cloned()
+        self.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).cloned().or_else(|| crate::world::get(self, id))
     }
     fn put_entities(&mut self, es: Vec<Entity>) {
+        // those that are not live go back to the world store or, where the camera is, into the live world
+        let live: HashSet<u32> = self.scripts.ctx.borrow().entities.iter().map(|x| x.id).collect();
+        let (es, away): (Vec<Entity>, Vec<Entity>) = es.into_iter().partition(|x| live.contains(&x.id) || !crate::world::would_store(self, x));
+        crate::world::remove_ids(self, &es.iter().chain(&away).map(|x| x.id).filter(|id| !live.contains(id)).collect());
+        for x in away {
+            self.script_inited.remove(&format!("entity:{}", x.id));
+            {
+                let mut c = self.scripts.ctx.borrow_mut();
+                c.next_id = c.next_id.max(x.id);
+            }
+            crate::world::place(self, x);
+        }
         let mut c = self.scripts.ctx.borrow_mut();
         let mut index: std::collections::HashMap<u32, usize> = c.entities.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
         for x in es {
@@ -263,6 +281,7 @@ impl Doc for Engine {
     }
     fn remove_entities(&mut self, ids: &HashSet<u32>) {
         self.scripts.ctx.borrow_mut().entities.retain(|x| !ids.contains(&x.id));
+        crate::world::remove_ids(self, ids);
         for id in ids {
             self.rigid.remove(id);
         }
@@ -304,6 +323,7 @@ impl Doc for Engine {
         match name {
             "universe" => serde_json::to_value(&self.cosmos.universe).unwrap_or(Value::Null),
             "destruction" => crate::destruction::save(self),
+            "plans" => crate::architect::agent::journal_plans(self),
             _ => Value::Null,
         }
     }
@@ -317,6 +337,10 @@ impl Doc for Engine {
                 Ok(())
             }
             "destruction" => crate::destruction::load(self, v),
+            n if n.starts_with("plan:") || n.starts_with("city:") => {
+                crate::architect::agent::restore_plan(self, n, v);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -585,7 +609,7 @@ fn rollback(e: &mut Engine, p: &Value) -> Result<Value, String> {
     for c in e.editor.changes.iter().filter(|c| sel.contains(&c.seq)) {
         for k in c.keys() {
             if let journal::Key::Section(n) = k
-                && let Some(s) = journal::SECTIONS.iter().find(|s| *s == n)
+                && let Some(s) = journal::SECTIONS.iter().find(|s| *s == n || (**s == "plans" && (n.starts_with("plan:") || n.starts_with("city:"))))
                 && !sections.contains(s) {
                     sections.push(s);
                 }
@@ -595,8 +619,12 @@ fn rollback(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let m = Meta { author: if m.author.is_empty() { "agent".into() } else { m.author }, workspace: m.workspace };
     let (seqs, conflicts, items) = with_journal(e, |j, e| -> Result<_, String> {
         let pre = j.pre(e, &Scope::Full { sections });
-        let (seqs, conflicts) = j.revert(e, &sel, force, partial)?;
-        let items = j.post(e, pre);
+        e.world.store.log = Some(Default::default());
+        let done = j.revert(e, &sel, force, partial);
+        let log = e.world.store.log.take().unwrap_or_default();
+        let (seqs, conflicts) = done?;
+        let mut items = j.post(e, pre);
+        Journal::add_stored(&mut items, log);
         Ok((seqs, conflicts, items))
     })?;
     if seqs.is_empty() {

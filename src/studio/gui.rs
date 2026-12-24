@@ -4,20 +4,19 @@
 //! panel state in `GuiState`; it returns the `Action`s the person asked for. Nothing here touches the engine, so
 //! the same code renders the README screenshot in a test (`preview_studio`) from a made-up scene.
 
+use super::chrome::{self, Icon, ACCENT, BAD, DIM, WARN};
+use super::forms::Form;
 use super::inspector::{Fields, LightFields};
 use super::math::{self, Cam, GizmoMode, Obb, Xf};
+use super::panels::{create, dialogs, find_anything, menus, missions, settings_panel, tool_window, DEFAULT_SCENE};
+use super::recipes::{self, Choices, Place, Recipe};
 use super::tree::{self, Node};
-use egui::{Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use egui::{Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use glam::DVec3;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-pub const ACCENT: Color32 = Color32::from_rgb(0xb8, 0xf0, 0x7a);
-const ACCENT_DEEP: Color32 = Color32::from_rgb(0x6f, 0xc2, 0x4a);
-const WARN: Color32 = Color32::from_rgb(0xff, 0xd1, 0x66);
-const BAD: Color32 = Color32::from_rgb(0xff, 0x7a, 0x6b);
-const DIM: Color32 = Color32::from_rgb(0xa9, 0xb4, 0xc2);
 const AXIS: [Color32; 3] = [Color32::from_rgb(0xf0, 0x5a, 0x5a), Color32::from_rgb(0x7c, 0xdc, 0x5a), Color32::from_rgb(0x5a, 0x9c, 0xf0)];
 
 /// One entity near the camera, for drawing and picking.
@@ -41,6 +40,50 @@ pub struct Issue {
     pub severity: String,
     pub message: String,
     pub position: Option<[f64; 3]>,
+}
+
+/// The ground around the view target, for a grid that follows the land.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Grid {
+    pub x0: f64,
+    pub z0: f64,
+    pub step: f64,
+    /// Points per side; `h` holds n * n heights, row by row along x.
+    pub n: usize,
+    pub h: Arc<Vec<f32>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MissionRow {
+    pub id: String,
+    pub title: String,
+    /// available, locked, active, done or failed
+    pub state: String,
+    pub category: String,
+    pub nodes: usize,
+}
+
+/// A town, city district or road plan the architect keeps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlanRow {
+    pub name: String,
+    pub label: String,
+    pub city: bool,
+}
+
+/// What the panels need gathered next frame (so that nothing costly is gathered for a hidden panel).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wants {
+    /// The mouse ray, when the ground under it matters (brush, placing).
+    pub ray: Option<(DVec3, DVec3)>,
+    /// Radius of the ring drawn there.
+    pub ring: f64,
+    pub grid: bool,
+    /// The list of scene files.
+    pub files: bool,
+    pub settings: bool,
+    pub missions: bool,
+    pub plans: bool,
 }
 
 /// Which of the tools the Studio builds on exist in this engine (other workstreams add some of them).
@@ -122,7 +165,9 @@ pub struct View {
     pub fwd: DVec3,
     pub up: DVec3,
     pub fov_y: f64,
-    pub items: Vec<Item>,
+    pub items: Arc<Vec<Item>>,
+    /// Entities near the camera left out of `items` because they are too small on screen to edit.
+    pub items_hidden: usize,
     pub nodes: Arc<Vec<Node>>,
     pub selection: Vec<u32>,
     /// The first selected entity's JSON (as get_entity gives it).
@@ -143,6 +188,22 @@ pub struct View {
     pub ground_y: f64,
     pub fps: f32,
     pub body: String,
+    pub grid: Option<Grid>,
+    /// The ground under the mouse, and a ring round it that follows the land.
+    pub cursor: Option<DVec3>,
+    pub ring: Vec<DVec3>,
+    pub choices: Arc<Choices>,
+    pub scene: Option<String>,
+    pub dirty: bool,
+    pub scenes: Arc<Vec<String>>,
+    pub prefabs: Arc<Vec<String>>,
+    pub missions: Vec<MissionRow>,
+    pub plans: Vec<PlanRow>,
+    /// Current value of every setting (only while the Settings tab shows).
+    pub settings: Value,
+    /// What the engine is working on: the panels say so and wait.
+    pub busy: Option<String>,
+    pub form_result: Option<Result<String, String>>,
     /// A lint result for the script box: (source it was made for, result).
     pub lint: Option<(String, Value)>,
 }
@@ -172,6 +233,29 @@ pub enum Action {
     PhysicsPreview(bool),
     Undo,
     Redo,
+    NewScene(&'static str),
+    OpenScene(String),
+    SaveScene(String),
+    /// Run a tool that may take a while: the view says what is being made first.
+    Run { label: String, tool: String, params: Map<String, Value> },
+    /// Run a tool from its form and show the result there.
+    RunForm { tool: String, params: Map<String, Value> },
+    Copy(Vec<u32>),
+    Paste(Option<(DVec3, DVec3)>),
+    Ground(Vec<u32>),
+    MakePrefab(String),
+    GotoPlan(String),
+    Mission { op: &'static str, id: String },
+    MissionEditor,
+    /// The game begins where the camera is now.
+    StartHere,
+    /// Change every selected entity: the same fields, and a position moved by the same amount.
+    UpdateAll { ids: Vec<u32>, fields: Map<String, Value>, shift: [f64; 3], light: Option<Value> },
+    /// Ask before doing this.
+    Ask(Box<Action>),
+    /// Everything between these two is one undo step.
+    Begin(String),
+    End,
     Lint(String),
     Validate,
     Fix,
@@ -187,6 +271,7 @@ pub enum Action {
 pub enum BottomTab {
     #[default]
     Assets,
+    Missions,
     Console,
     History,
     Validation,
@@ -197,6 +282,67 @@ pub enum RightTab {
     #[default]
     Inspector,
     World,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LeftTab {
+    #[default]
+    Scene,
+    Create,
+}
+
+/// Something chosen in the Create panel or the asset list, waiting for a click in the view.
+#[derive(Clone, Debug)]
+pub(super) struct Placing {
+    pub recipe: &'static Recipe,
+    pub params: Map<String, Value>,
+    /// Size on the ground, for the ring under the mouse.
+    pub radius: f64,
+    pub pts: Vec<[f64; 3]>,
+}
+
+/// One line of "Find anything".
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Hit {
+    Command(usize),
+    Recipe(&'static str),
+    Scene(String),
+    Setting(&'static str),
+    Tool(&'static str),
+    Entity(u32, String),
+}
+
+/// "Find anything" while it is open.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Find {
+    pub text: String,
+    /// The marked line.
+    pub at: usize,
+    /// What matches; None = search again.
+    pub hits: Option<Vec<Hit>>,
+}
+
+/// What a dialog over the window is asking.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Ask {
+    SaveAs(String),
+    Open(String),
+    New,
+    /// Unsaved changes: what was about to happen.
+    Unsaved(Box<Action>),
+    Drastic(Box<Action>),
+    Prefab(String),
+}
+
+/// The scene tree flattened once, and again only when it changes.
+#[derive(Default)]
+struct RowCache {
+    nodes: Arc<Vec<Node>>,
+    search: String,
+    expanded: Vec<u32>,
+    rows: Vec<tree::Row>,
+    index: HashMap<u32, usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -228,48 +374,59 @@ pub struct GuiState {
     rename: Option<(u32, String)>,
     pub bottom: BottomTab,
     pub right: RightTab,
+    pub left: LeftTab,
     pub top_zoom: f32,
+    pub wants: Wants,
+    rows: RowCache,
+    /// The recipe open in the Create panel and what is filled in, kept per recipe.
+    pub recipe: Option<&'static str>,
+    pub vals: HashMap<&'static str, Map<String, Value>>,
+    pub(super) placing: Option<Placing>,
+    /// Where the last thing was made, so that another version can replace it.
+    pub made: HashMap<&'static str, Vec<[f64; 3]>>,
+    pub(super) ask: Option<Ask>,
+    /// What to do once the scene is saved under a name.
+    pub(super) then: Option<Action>,
+    pub(super) find: Option<Find>,
+    pub form: Option<Form>,
+    pub settings_search: String,
+    stroke: bool,
+    /// The person has answered the question about unsaved work.
+    pub(super) sure: bool,
     terrain_last: Option<DVec3>,
     /// The viewport rectangle of the last frame (points), and whether the pointer is over it.
     pub viewport: Option<Rect>,
     pub hover_viewport: bool,
     /// The right mouse button is held over the viewport: mouse look (the host hides and locks the cursor).
     pub looking: bool,
+    /// The mouse ray over the view, last frame.
+    ray: Option<(DVec3, DVec3)>,
     styled: bool,
 }
 
-fn style(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::dark());
-    ctx.global_style_mut(|s| {
-        s.spacing.item_spacing = Vec2::new(6.0, 4.0);
-        s.spacing.button_padding = Vec2::new(7.0, 3.0);
-        let v = &mut s.visuals;
-        v.panel_fill = Color32::from_rgba_unmultiplied(0x0e, 0x13, 0x1a, 0xf2);
-        v.window_fill = Color32::from_rgba_unmultiplied(0x12, 0x18, 0x21, 0xf4);
-        v.extreme_bg_color = Color32::from_rgb(0x08, 0x0c, 0x11);
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(0x6f, 0xc2, 0x4a, 0x70);
-        v.selection.stroke = Stroke::new(1.0, ACCENT);
-        v.hyperlink_color = ACCENT;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT_DEEP);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-        v.window_corner_radius = CornerRadius::same(8);
-    });
-}
-
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).size(11.0).color(DIM).strong());
+    chrome::section(ui, text);
 }
 
 /// Draw the whole editor for one frame. `ui` is the root of the window.
 pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
     let ctx = ui.ctx().clone();
     if !st.styled {
-        style(&ctx);
+        chrome::install(&ctx);
         st.styled = true;
     }
     let mut out = vec![];
     let mut opts = v.opts.clone();
-    let typing = ctx.egui_wants_keyboard_input();
+    st.wants = Wants::default();
+    if v.form_result.is_some() && let Some(f) = st.form.as_mut() {
+        f.result = v.form_result.clone();
+    }
+    // the search opens from anywhere, also while typing
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::K)) {
+        st.find = if st.find.is_some() { None } else { Some(Find::default()) };
+    }
+    let dialog = st.ask.is_some() || st.find.is_some() || v.busy.is_some();
+    let typing = ctx.egui_wants_keyboard_input() || dialog;
     let screen = ctx.content_rect();
     let cam = Cam { x0: screen.min.x as f64, y0: screen.min.y as f64, ..Cam::looking(v.eye, v.fwd, v.up_or_y(), v.fov_y, screen.width() as f64, screen.height() as f64) };
 
@@ -285,6 +442,21 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
                 if !v.selection.is_empty() {
                     out.push(Action::Duplicate(v.selection.clone()));
                 }
+            } else if cmd && i.key_pressed(Key::S) {
+                match &v.scene {
+                    Some(p) if !i.modifiers.shift => out.push(Action::SaveScene(p.clone())),
+                    p => st.ask = Some(Ask::SaveAs(p.clone().unwrap_or(DEFAULT_SCENE.into()))),
+                }
+            } else if cmd && i.key_pressed(Key::O) {
+                st.ask = Some(Ask::Open(String::new()));
+            } else if cmd && i.key_pressed(Key::N) {
+                st.ask = Some(Ask::New);
+            } else if i.events.iter().any(|e| matches!(e, egui::Event::Copy)) {
+                if !v.selection.is_empty() {
+                    out.push(Action::Copy(v.selection.clone()));
+                }
+            } else if i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) {
+                out.push(Action::Paste(st.ray));
             } else if cmd && i.key_pressed(Key::A) {
                 out.push(Action::Select(v.items.iter().map(|it| it.id).collect()));
             } else if !st.looking && !cmd {
@@ -303,6 +475,9 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
                 if i.key_pressed(Key::G) {
                     opts.grid = !opts.grid;
                 }
+                if i.key_pressed(Key::End) && !v.selection.is_empty() {
+                    out.push(Action::Ground(v.selection.clone()));
+                }
                 if i.key_pressed(Key::Delete) && !v.selection.is_empty() {
                     out.push(Action::Delete(v.selection.clone()));
                 }
@@ -312,6 +487,8 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
                         if let Some(d) = st.drag.take() {
                             out.push(Action::Preview(d.before));
                         }
+                    } else if st.placing.take().is_some() {
+                        // nothing is placed
                     } else if !opts.brush.kind.is_empty() {
                         opts.brush.kind.clear();
                     } else {
@@ -323,79 +500,107 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
     }
 
     // ---------------------------------------------------------------- toolbar
-    egui::Panel::top("studio_toolbar").exact_size(34.0).show(ui, |ui| {
+    egui::Panel::top("studio_toolbar").exact_size(40.0).show(ui, |ui| {
         ui.horizontal_centered(|ui| {
-            ui.label(RichText::new("AUTBOT STUDIO").color(ACCENT).strong().size(13.0));
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.label(RichText::new("Autbot Studio").color(ACCENT).strong().size(14.0));
+            ui.add_space(6.0);
+            menus(ui, st, v, &mut opts, &mut out);
             ui.separator();
-            if ui.add_enabled(true, egui::Button::new("Undo")).on_hover_text("Ctrl+Z").clicked() {
+            if chrome::icon_button(ui, Icon::Save, false, v.dirty || v.scene.is_none(), "Save the scene (Ctrl+S)").clicked() {
+                match &v.scene {
+                    Some(p) => out.push(Action::SaveScene(p.clone())),
+                    None => st.ask = Some(Ask::SaveAs(DEFAULT_SCENE.into())),
+                }
+            }
+            if chrome::icon_button(ui, Icon::Undo, false, true, "Undo (Ctrl+Z)").clicked() {
                 out.push(Action::Undo);
             }
-            if ui.button("Redo").on_hover_text("Ctrl+Y / Ctrl+Shift+Z").clicked() {
+            if chrome::icon_button(ui, Icon::Redo, false, true, "Redo (Ctrl+Y)").clicked() {
                 out.push(Action::Redo);
             }
             ui.separator();
-            for (m, label, key) in [(GizmoMode::Translate, "Move", "W"), (GizmoMode::Rotate, "Rotate", "E"), (GizmoMode::Scale, "Scale", "R")] {
-                if ui.selectable_label(opts.gizmo == m, label).on_hover_text(key).clicked() {
+            for (m, icon, tip) in [(GizmoMode::Translate, Icon::Move, "Move (W)"), (GizmoMode::Rotate, Icon::Rotate, "Rotate (E)"), (GizmoMode::Scale, Icon::Scale, "Scale (R)")] {
+                if chrome::icon_button(ui, icon, opts.gizmo == m, true, tip).clicked() {
                     opts.gizmo = m;
                 }
             }
-            if ui.selectable_label(opts.local, if opts.local { "Local" } else { "World" }).on_hover_text("Gizmo axes: the entity's own or the world's").clicked() {
+            if ui.button(if opts.local { "Own axes" } else { "World axes" }).on_hover_text("Turn the handles with the entity, or keep them along the world").clicked() {
                 opts.local = !opts.local;
             }
-            ui.toggle_value(&mut opts.snap, "Snap").on_hover_text(format!("Move {} m, rotate {} deg, scale {}", opts.snap_move, opts.snap_angle, opts.snap_scale));
+            if chrome::icon_button(ui, Icon::Magnet, opts.snap, true, &format!("Snap: {} m, {}°, {} scale. Steps are under World", opts.snap_move, opts.snap_angle, opts.snap_scale)).clicked() {
+                opts.snap = !opts.snap;
+            }
+            if chrome::icon_button(ui, Icon::Grid, opts.grid, true, "Ground grid (G)").clicked() {
+                opts.grid = !opts.grid;
+            }
             ui.separator();
-            ui.toggle_value(&mut opts.grid, "Grid").on_hover_text("G");
-            ui.toggle_value(&mut opts.colliders, "Colliders");
-            ui.toggle_value(&mut opts.bounds, "Bounds");
-            ui.toggle_value(&mut opts.top_view, "Top view");
-            ui.separator();
-            let play_txt = if v.paused { "Resume sim" } else { "Pause sim" };
-            if ui.button(play_txt).on_hover_text("Pause or run the simulation (scripts, physics, the clock)").clicked() {
+            if chrome::icon_button(ui, if v.paused { Icon::Play } else { Icon::Pause }, v.paused, true, if v.paused { "The world stands still. Click to let scripts, physics and the clock run" } else { "Hold the world still (scripts, physics, the clock)" }).clicked() {
                 out.push(Action::Paused(!v.paused));
             }
-            let mut phys = v.physics_preview;
-            if ui.toggle_value(&mut phys, "Physics preview").on_hover_text("Run the rigid bodies; turning it off puts them back").changed() {
-                out.push(Action::PhysicsPreview(phys));
+            if chrome::icon_button(ui, Icon::Physics, v.physics_preview, true, "Try the physics; click again to put everything back").clicked() {
+                out.push(Action::PhysicsPreview(!v.physics_preview));
             }
-            if ui.add(egui::Button::new(RichText::new("Play").color(Color32::BLACK)).fill(ACCENT)).on_hover_text("Play in the editor: you walk from the camera's spot. Esc comes back.").clicked() {
+            ui.add_space(4.0);
+            if chrome::primary(ui, "Play here").on_hover_text("Walk from the camera's spot. Esc comes back.").clicked() {
                 out.push(Action::Play);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").on_hover_text("F1: back to the game").clicked() {
+                if ui.button("Close").on_hover_text("Back to the game (F1)").clicked() {
                     out.push(Action::Close);
                 }
-                ui.label(RichText::new(format!("{:.0} fps  {}  {} entities", v.fps, v.body, v.nodes.len())).color(DIM).size(11.0));
+                ui.add_space(4.0);
+                if ui.add(egui::Button::new(RichText::new("Find anything   Ctrl+K").color(DIM)).min_size(Vec2::new(170.0, 24.0))).on_hover_text("Commands, things to create, entities, scenes, settings and every engine tool").clicked() {
+                    st.find = Some(Find::default());
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("{:.0} fps", v.fps)).color(DIM).size(11.5));
+                let name = v.scene.as_deref().map(|p| tree::short_mesh(p).trim_end_matches(".json").to_string()).unwrap_or("Not saved yet".into());
+                ui.add(egui::Label::new(RichText::new(format!("{name}{}", if v.dirty { " •" } else { "" })).size(12.0).color(if v.dirty { WARN } else { DIM })).truncate()).on_hover_text(if v.dirty { "There are changes that are not saved" } else { "Saved" });
             });
         });
     });
 
     // ---------------------------------------------------------------- hierarchy
     if opts.panels.hierarchy {
-        egui::Panel::left("studio_hierarchy").default_size(250.0).min_size(180.0).resizable(true).show(ui, |ui| {
-            hierarchy(ui, st, v, &mut out);
+        egui::Panel::left("studio_hierarchy").default_size(270.0).min_size(220.0).resizable(true).show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut st.left, LeftTab::Scene, "Scene");
+                ui.selectable_value(&mut st.left, LeftTab::Create, "Create");
+            });
+            ui.separator();
+            match st.left {
+                LeftTab::Scene => hierarchy(ui, st, v, &mut out),
+                LeftTab::Create => create(ui, st, v, &mut out),
+            }
         });
     }
 
     // ---------------------------------------------------------------- inspector / world
     if opts.panels.inspector {
         egui::Panel::right("studio_inspector").default_size(310.0).min_size(240.0).resizable(true).show(ui, |ui| {
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut st.right, RightTab::Inspector, "Inspector");
                 ui.selectable_value(&mut st.right, RightTab::World, "World");
+                ui.selectable_value(&mut st.right, RightTab::Settings, "Settings");
             });
             ui.separator();
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match st.right {
                 RightTab::Inspector => inspector(ui, st, v, &mut out),
                 RightTab::World => world_panel(ui, v, &mut opts, &mut out),
+                RightTab::Settings => settings_panel(ui, st, v, &mut out),
             });
         });
     }
 
     // ---------------------------------------------------------------- bottom tabs
     if opts.panels.bottom {
-        egui::Panel::bottom("studio_bottom").default_size(190.0).min_size(110.0).resizable(true).show(ui, |ui| {
+        egui::Panel::bottom("studio_bottom").default_size(204.0).min_size(110.0).resizable(true).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut st.bottom, BottomTab::Assets, "Assets");
+                ui.selectable_value(&mut st.bottom, BottomTab::Missions, "Missions");
                 ui.selectable_value(&mut st.bottom, BottomTab::Console, "Console");
                 ui.selectable_value(&mut st.bottom, BottomTab::History, "History");
                 let n = v.issues.len();
@@ -404,6 +609,7 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
             ui.separator();
             match st.bottom {
                 BottomTab::Assets => assets(ui, st, v, &mut out),
+                BottomTab::Missions => missions(ui, st, v, &mut out),
                 BottomTab::Console => console(ui, st, v, &mut out),
                 BottomTab::History => history(ui, v, &mut out),
                 BottomTab::Validation => validation(ui, v, &mut out),
@@ -433,6 +639,34 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
         }
     });
 
+    dialogs(&ctx, st, v, &mut out);
+    find_anything(&ctx, st, v, &mut opts, &mut out);
+    tool_window(&ctx, st, v, &mut out);
+    if let Some(b) = &v.busy {
+        egui::Modal::new(egui::Id::unique("studio_busy")).show(&ctx, |ui| {
+            ui.set_width(300.0);
+            ui.label(RichText::new(b).size(15.0));
+            chrome::note(ui, "The view stands still until it is done.");
+        });
+        ctx.request_repaint();
+    }
+    // Paste only arrives when the clipboard holds text, so copying puts some there
+    if let Some(n) = out.iter().find_map(|a| if let Action::Copy(ids) = a { Some(ids.len()) } else { None }) {
+        ctx.copy_text(format!("{n} entities from Autbot Studio"));
+    }
+    if let Some(i) = out.iter().position(|a| matches!(a, Action::Ask(_)))
+        && let Action::Ask(a) = out.remove(i)
+    {
+        st.ask = Some(Ask::Drastic(a));
+    }
+    // opening another scene over unsaved work asks first, wherever it was asked for
+    if let Some(i) = out.iter().position(|a| matches!(a, Action::OpenScene(_) | Action::NewScene(_)))
+        && !std::mem::take(&mut st.sure)
+        && v.dirty
+    {
+        let a = out.remove(i);
+        st.ask = Some(Ask::Unsaved(Box::new(a)));
+    }
     if opts != v.opts {
         out.push(Action::SetOpts(opts));
     }
@@ -442,6 +676,12 @@ pub fn draw(ui: &mut egui::Ui, st: &mut GuiState, v: &View) -> Vec<Action> {
 impl View {
     fn up_or_y(&self) -> DVec3 {
         if self.up.length_squared() > 0.5 { self.up } else { DVec3::Y }
+    }
+
+    /// The ground under the mouse, else a point ahead of the camera.
+    pub fn cursor_or_ahead(&self) -> [f64; 3] {
+        let ahead = self.eye + DVec3::new(self.fwd.x, 0.0, self.fwd.z).normalize_or_zero() * 15.0;
+        self.cursor.unwrap_or(DVec3::new(ahead.x, self.ground_y, ahead.z)).to_array()
     }
 
     pub fn item(&self, id: u32) -> Option<&Item> {
@@ -454,44 +694,61 @@ fn hierarchy(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut st.search).hint_text("Search name, mesh, tag, #id").desired_width(f32::INFINITY));
     });
-    ui.horizontal(|ui| {
-        if ui.small_button("+ Cube").clicked() {
-            out.push(Action::Spawn(json!({"mesh": "cube", "name": "cube"})));
-        }
-        if ui.small_button("+ Sphere").clicked() {
-            out.push(Action::Spawn(json!({"mesh": "sphere", "name": "sphere"})));
-        }
-        if ui.small_button("+ Light").clicked() {
-            out.push(Action::Spawn(json!({"mesh": "sphere", "name": "light", "scale": [0.3, 0.3, 0.3], "emissive": 4.0, "_light": "lamp"})));
-        }
-    });
     let sel = !v.selection.is_empty();
     ui.horizontal(|ui| {
-        if ui.add_enabled(sel, egui::Button::new("Duplicate").small()).on_hover_text("Ctrl+D").clicked() {
+        ui.menu_button("Add", |ui| {
+            for (mesh, name) in [("cube", "Cube"), ("sphere", "Sphere"), ("cylinder", "Cylinder"), ("cone", "Cone"), ("plane", "Plane")] {
+                if ui.button(name).clicked() {
+                    out.push(Action::Spawn(json!({"mesh": mesh, "name": mesh})));
+                    ui.close();
+                }
+            }
+            if ui.button("Light").clicked() {
+                out.push(Action::Spawn(json!({"mesh": "sphere", "name": "light", "scale": [0.3, 0.3, 0.3], "emissive": 4.0, "_light": "lamp"})));
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Town, people, effects...").clicked() {
+                st.left = LeftTab::Create;
+                ui.close();
+            }
+        });
+        if ui.add_enabled(sel, egui::Button::new("Duplicate")).on_hover_text("Ctrl+D").clicked() {
             out.push(Action::Duplicate(v.selection.clone()));
         }
-        if ui.add_enabled(sel, egui::Button::new("Delete").small()).on_hover_text("Del").clicked() {
+        if ui.add_enabled(sel, egui::Button::new("Delete")).on_hover_text("Del").clicked() {
             out.push(Action::Delete(v.selection.clone()));
         }
-        if ui.add_enabled(sel && v.avail.set_parent, egui::Button::new("Unparent").small()).on_hover_text("Make the selection top level").clicked() {
-            out.push(Action::Reparent { ids: v.selection.clone(), parent: 0 });
-        }
     });
-    if !v.avail.hierarchy {
-        ui.label(RichText::new("Flat list (no hierarchy tools in this build)").size(10.5).color(DIM));
-    }
+    chrome::note(ui, match (v.nodes.len(), v.selection.len()) {
+        (0, _) => "Nothing here yet. Add a shape, or open the Create tab.".to_string(),
+        (n, 0) => format!("{} entit{}", thousands(n), if n == 1 { "y" } else { "ies" }),
+        (n, s) => format!("{} of {} selected", thousands(s), thousands(n)),
+    });
     ui.separator();
-    let rows = tree::build_rows(&v.nodes, &st.expanded, &st.search);
-    let by_id: HashMap<u32, &Node> = v.nodes.iter().map(|n| (n.id, n)).collect();
-    let row_h = 20.0;
+    // the tree is flattened again only when something about it changed
+    if !Arc::ptr_eq(&st.rows.nodes, &v.nodes) || st.rows.search != st.search || st.rows.expanded.len() != st.expanded.len() || st.rows.expanded.iter().any(|e| !st.expanded.contains(e)) {
+        st.rows = RowCache {
+            nodes: v.nodes.clone(),
+            search: st.search.clone(),
+            expanded: st.expanded.iter().copied().collect(),
+            rows: tree::build_rows(&v.nodes, &st.expanded, &st.search),
+            index: v.nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect(),
+        };
+    }
+    let cache = std::mem::take(&mut st.rows);
+    let rows = &cache.rows;
+    let sel_set: HashSet<u32> = v.selection.iter().copied().collect();
+    let row_h = 21.0;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, row_h, rows.len(), |ui, range| {
         for r in &rows[range] {
-            let Some(n) = by_id.get(&r.id) else { continue };
+            let Some(n) = cache.index.get(&r.id).and_then(|i| v.nodes.get(*i)) else { continue };
             ui.horizontal(|ui| {
                 ui.add_space(r.depth as f32 * 14.0);
                 if r.has_children {
-                    let arrow = if r.expanded { "v" } else { ">" };
-                    if ui.add(egui::Button::new(RichText::new(arrow).monospace().size(11.0)).frame(false)).clicked() && !st.expanded.remove(&r.id) {
+                    let (ar, aresp) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
+                    chrome::paint(ui.painter(), ar, if r.expanded { Icon::ChevronDown } else { Icon::ChevronRight }, if aresp.hovered() { ACCENT } else { DIM });
+                    if aresp.clicked() && !st.expanded.remove(&r.id) {
                         st.expanded.insert(r.id);
                     }
                 } else {
@@ -512,7 +769,7 @@ fn hierarchy(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
                     }
                     return;
                 }
-                let selected = v.selection.contains(&r.id);
+                let selected = sel_set.contains(&r.id);
                 let id = egui::Id::unique(("studio_row", r.id));
                 let resp = ui
                     .dnd_drag_source(id, r.id, |ui| {
@@ -552,6 +809,17 @@ fn hierarchy(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
                         out.push(Action::Frame(vec![r.id]));
                         ui.close();
                     }
+                    if ui.button("Drop to the ground (End)").clicked() {
+                        out.push(Action::Ground(vec![r.id]));
+                        ui.close();
+                    }
+                    if ui.button("Save as prefab...").clicked() {
+                        if !v.selection.contains(&r.id) {
+                            out.push(Action::Select(vec![r.id]));
+                        }
+                        st.ask = Some(Ask::Prefab(if n.name.is_empty() { "prefab".into() } else { n.name.clone() }));
+                        ui.close();
+                    }
                     if ui.button("Duplicate (Ctrl+D)").clicked() {
                         out.push(Action::Duplicate(vec![r.id]));
                         ui.close();
@@ -568,11 +836,18 @@ fn hierarchy(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
             });
         }
     });
+    st.rows = cache;
+}
+
+/// 12345 -> "12,345".
+fn thousands(n: usize) -> String {
+    let s = n.to_string();
+    s.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join(",")
 }
 
 fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut [f64; 3], speed: f64) -> egui::Response {
     ui.horizontal(|ui| {
-        ui.add_sized([58.0, 18.0], egui::Label::new(RichText::new(label).color(DIM)));
+        chrome::label(ui, label, 66.0, DIM);
         let mut r = ui.add(egui::DragValue::new(&mut v[0]).speed(speed).max_decimals(3).prefix("x "));
         r |= ui.add(egui::DragValue::new(&mut v[1]).speed(speed).max_decimals(3).prefix("y "));
         r |= ui.add(egui::DragValue::new(&mut v[2]).speed(speed).max_decimals(3).prefix("z "));
@@ -583,7 +858,7 @@ fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut [f64; 3], speed: f64) -> egu
 
 fn labeled<R>(ui: &mut egui::Ui, label: &str, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        ui.add_sized([58.0, 18.0], egui::Label::new(RichText::new(label).color(DIM)));
+        chrome::label(ui, label, 66.0, DIM);
         f(ui)
     })
     .inner
@@ -598,8 +873,8 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     let Some(src) = &v.primary else {
         st.insp = None;
         ui.add_space(12.0);
-        ui.label(RichText::new("Nothing selected").color(DIM));
-        ui.label(RichText::new("Click an entity in the view or the scene list. Drag a box to select several; Ctrl or Shift adds.").size(11.5).color(DIM));
+        ui.label("Nothing selected");
+        chrome::note(ui, "Click something in the view or the scene list. Drag a box to select several; Ctrl or Shift adds.");
         return;
     };
     let fresh = Fields::from_entity(src);
@@ -616,7 +891,7 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     }
     let (f, orig) = st.insp.as_mut().unwrap();
     if v.selection.len() > 1 {
-        ui.label(RichText::new(format!("{} selected; editing #{}", v.selection.len(), f.id)).color(WARN).size(11.5));
+        ui.label(RichText::new(format!("{} selected. What you change here changes on all of them; a move shifts them together.", thousands(v.selection.len()))).color(WARN).size(11.5));
     }
     let mut commit = false;
     heading(ui, "Entity");
@@ -632,7 +907,7 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     commit |= done(&vec3_row(ui, "rotation", &mut f.rotation, 0.5));
     commit |= done(&vec3_row(ui, "scale", &mut f.scale, 0.01));
     ui.horizontal(|ui| {
-        ui.add_space(62.0);
+        ui.add_space(70.0);
         commit |= ui.checkbox(&mut f.snap_to_ground, "snap to ground").changed();
     });
     ui.add_space(4.0);
@@ -660,7 +935,7 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     }
     heading(ui, "Physics");
     ui.horizontal(|ui| {
-        ui.add_space(62.0);
+        ui.add_space(70.0);
         commit |= ui.checkbox(&mut f.collider, "collider").changed();
         commit |= ui.checkbox(&mut f.dynamic, "dynamic").changed();
         commit |= ui.checkbox(&mut f.upright, "upright").changed();
@@ -687,7 +962,7 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
         light_changed |= done(&labeled(ui, "spot deg", |ui| ui.add(egui::DragValue::new(&mut l.spot).speed(0.5).range(0.0..=179.0))));
         light_changed |= done(&labeled(ui, "flicker", |ui| ui.add(egui::Slider::new(&mut l.flicker, 0.0..=1.0))));
         ui.horizontal(|ui| {
-            ui.add_space(62.0);
+            ui.add_space(70.0);
             light_changed |= ui.checkbox(&mut l.on, "on").changed();
         });
     }
@@ -731,8 +1006,15 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
     }
     if commit {
         match f.update_params(orig) {
-            Ok(Some(p)) => {
-                out.push(Action::Update(p));
+            Ok(Some(mut p)) => {
+                if v.selection.len() > 1 {
+                    // the position moves all by the same amount, everything else becomes the same
+                    let shift = if p.remove("position").is_some() { std::array::from_fn(|i| f.position[i] - orig.position[i]) } else { [0.0; 3] };
+                    p.remove("id");
+                    out.push(Action::UpdateAll { ids: v.selection.clone(), fields: p, shift, light: None });
+                } else {
+                    out.push(Action::Update(p));
+                }
                 *orig = Fields { script: f.script.clone(), ..f.clone() };
             }
             Ok(None) => {}
@@ -740,7 +1022,11 @@ fn inspector(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Actio
         }
     }
     if light_changed && let Some(p) = f.light_params(orig) {
-        out.push(Action::Light(p));
+        if v.selection.len() > 1 {
+            out.push(Action::UpdateAll { ids: v.selection.clone(), fields: Map::new(), shift: [0.0; 3], light: Some(p) });
+        } else {
+            out.push(Action::Light(p));
+        }
         orig.light = f.light.clone();
     }
 }
@@ -749,7 +1035,15 @@ fn world_panel(ui: &mut egui::Ui, v: &View, opts: &mut Opts, out: &mut Vec<Actio
     heading(ui, "Time and weather");
     for (key, label, lo, hi, val) in &v.env {
         let mut x = *val;
-        let r = labeled(ui, label, |ui| ui.add(egui::Slider::new(&mut x, *lo..=*hi).max_decimals(2)));
+        let r = labeled(ui, label, |ui| {
+            let s = egui::Slider::new(&mut x, *lo..=*hi);
+            ui.add(match *key {
+                "time_of_day" => s.custom_formatter(|h, _| format!("{:02}:{:02}", h as i64 % 24, (h * 60.0).round() as i64 % 60)),
+                "fog_density" => s.logarithmic(true).smallest_positive(1e-5).custom_formatter(|f, _| format!("{:.2} /km", f * 1000.0)),
+                "time_scale" => s.logarithmic(true).max_decimals(1).suffix("x"),
+                _ => s.max_decimals(2),
+            })
+        });
         if (r.drag_stopped() || (r.changed() && !r.dragged())) && x != *val {
             out.push(Action::Settings(json!({ *key: x })));
         }
@@ -764,11 +1058,16 @@ fn world_panel(ui: &mut egui::Ui, v: &View, opts: &mut Opts, out: &mut Vec<Actio
             }
         }
     });
-    labeled(ui, "radius m", |ui| ui.add(egui::Slider::new(&mut opts.brush.radius, 1.0..=200.0).logarithmic(true)));
-    labeled(ui, "height m", |ui| ui.add(egui::Slider::new(&mut opts.brush.strength, 0.1..=20.0).logarithmic(true)));
-    ui.label(RichText::new(format!("Click or drag in the view to paint. {} of 128 terrain edits used.", v.terrain_edits)).size(11.0).color(if v.terrain_edits > 110 { WARN } else { DIM }));
-    if ui.button("Undo last terrain edit").clicked() {
-        out.push(Action::UndoTerrain);
+    if !opts.brush.kind.is_empty() {
+        labeled(ui, "radius", |ui| ui.add(egui::Slider::new(&mut opts.brush.radius, 1.0..=200.0).logarithmic(true).suffix(" m")));
+        if matches!(opts.brush.kind.as_str(), "raise" | "lower") {
+            labeled(ui, "height", |ui| ui.add(egui::Slider::new(&mut opts.brush.strength, 0.1..=20.0).logarithmic(true).suffix(" m")));
+        }
+    }
+    chrome::note(ui, if opts.brush.kind.is_empty() { "Pick one, then click or drag in the view.".to_string() } else { "Click or drag in the view. One stroke is one undo. Esc stops.".to_string() });
+    let max = crate::engine::Engine::MAX_TERRAIN_EDITS;
+    if v.terrain_edits * 10 > max * 9 {
+        ui.label(RichText::new(format!("{} of {} terrain edits used", thousands(v.terrain_edits), thousands(max))).color(WARN));
     }
     ui.add_space(6.0);
     heading(ui, "Snapping");
@@ -779,34 +1078,19 @@ fn world_panel(ui: &mut egui::Ui, v: &View, opts: &mut Opts, out: &mut Vec<Actio
     heading(ui, "Camera");
     labeled(ui, "speed m/s", |ui| ui.add(egui::Slider::new(&mut opts.cam_speed, 1.0..=2000.0).logarithmic(true)));
     ui.label(RichText::new("Hold the right mouse button: look, WASD move, Q/E down/up, Shift faster, wheel changes speed. F frames the selection.").size(11.0).color(DIM));
-    ui.add_space(6.0);
-    heading(ui, "Engine tools the Studio uses");
-    let a = &v.avail;
-    for (on, name, without) in [
-        (a.undo, "undo / redo / history", "the Studio keeps its own undo of its edits"),
-        (a.hierarchy, "hierarchy", "flat scene list"),
-        (a.set_parent, "set_parent", "no re-parenting"),
-        (a.transform, "transform_entities", "gizmos commit with update_entity"),
-        (a.duplicate, "duplicate_entities", "copies are made with spawn_entity"),
-        (a.place, "place_on_surface", "drops snap to the ground under the mouse"),
-        (a.validate, "validate_world", "no validation"),
-        (a.assets, "search_assets", "lists glTF files in the working folder"),
-        (a.thumbs, "asset_thumbnail", "drawn icons"),
-    ] {
-        let t = if on { format!("{name}: yes") } else { format!("{name}: no ({without})") };
-        ui.label(RichText::new(t).size(10.5).color(if on { ACCENT_DEEP } else { DIM }));
-    }
 }
 
 fn assets(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Action>) {
     ui.horizontal(|ui| {
         let r = ui.add(egui::TextEdit::singleline(&mut st.asset_query).hint_text(if v.avail.assets { "Search the asset library" } else { "Filter glTF files in the working folder" }).desired_width(260.0));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search assets"));
         if ui.button("Search").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
             out.push(Action::SearchAssets(st.asset_query.clone()));
         }
         ui.label(RichText::new("Drag a model into the view to place it.").size(11.0).color(DIM));
     });
     let mut prims: Vec<String> = ["cube", "sphere", "cylinder", "cone", "plane", "tree:oak", "tree:pine"].iter().map(|s| s.to_string()).collect();
+    prims.extend(v.prefabs.iter().map(|p| format!("prefab:{p}")));
     prims.extend(v.assets.iter().cloned());
     egui::ScrollArea::horizontal().auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -820,12 +1104,13 @@ fn assets(ui: &mut egui::Ui, st: &mut GuiState, v: &View, out: &mut Vec<Action>)
                         if let Some(t) = st.thumbs.get(path) {
                             ui.painter().image(t.id(), r.shrink(2.0), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
                         } else {
-                            if v.avail.thumbs && !path.starts_with("tree:") && path.contains('.') && !st.thumb_wanted.contains(path) {
+                            if v.avail.thumbs && !path.starts_with("tree:") && !path.starts_with("prefab:") && path.contains('.') && !st.thumb_wanted.contains(path) {
                                 st.thumb_wanted.push(path.clone());
                             }
                             icon_for(ui.painter(), r, path);
                         }
-                        ui.label(RichText::new(tree::short_mesh(path)).size(10.5));
+                        let name = path.strip_prefix("prefab:").or(path.strip_prefix("tree:")).unwrap_or(tree::short_mesh(path)).trim_end_matches(".glb").trim_end_matches(".gltf");
+                        ui.add(egui::Label::new(RichText::new(name).size(11.0)).truncate()).on_hover_text(path);
                     });
                 });
             }
@@ -866,6 +1151,7 @@ fn icon_for(p: &egui::Painter, r: Rect, path: &str) {
             p.line_segment([c + Vec2::new(0.0, 22.0), c + Vec2::new(0.0, 4.0)], Stroke::new(3.0, Color32::from_rgb(0x8a, 0x6a, 0x4a)));
             p.circle_filled(c + Vec2::new(0.0, -6.0), 15.0, Color32::from_rgb(0x4a, 0x8a, 0x4a));
         }
+        _ if path.starts_with("prefab:") => chrome::paint(p, r.shrink(20.0), Icon::Building, ACCENT),
         _ => {
             p.text(c, Align2::CENTER_CENTER, "glTF", FontId::proportional(14.0), col);
         }
@@ -959,6 +1245,31 @@ fn obb_lines(p: &egui::Painter, cam: &Cam, o: &Obb, s: Stroke) {
     }
 }
 
+/// The ground grid: lines that follow the land and fade with distance.
+fn draw_grid(p: &egui::Painter, cam: &Cam, g: &Grid) {
+    if g.n < 2 || g.h.len() != g.n * g.n {
+        return;
+    }
+    let half = (g.n - 1) as f64 * 0.5;
+    let at = |i: usize, j: usize| DVec3::new(g.x0 + i as f64 * g.step, g.h[j * g.n + i] as f64 + 0.03 * g.step.min(3.0), g.z0 + j as f64 * g.step);
+    let major = |c: f64| ((c / g.step).round() as i64).rem_euclid(5) == 0;
+    for j in 0..g.n {
+        for i in 0..g.n {
+            let far = ((i as f64 - half).powi(2) + (j as f64 - half).powi(2)).sqrt() / half;
+            let fade = (1.0 - far).clamp(0.0, 1.0);
+            if fade < 0.04 {
+                continue;
+            }
+            let a = at(i, j);
+            for (ni, nj, m) in [(i + 1, j, major(a.z)), (i, j + 1, major(a.x))] {
+                if ni < g.n && nj < g.n {
+                    line(p, cam, a, at(ni, nj), Stroke::new(1.0, Color32::from_white_alpha((fade * if m { 120.0 } else { 55.0 }) as u8)));
+                }
+            }
+        }
+    }
+}
+
 fn to_pos(s: [f64; 2]) -> Pos2 {
     Pos2::new(s[0] as f32, s[1] as f32)
 }
@@ -1013,6 +1324,13 @@ fn viewport(ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, resp: &egui::Respo
     let ctx = ui.ctx().clone();
     let mouse = ctx.input(|i| i.pointer.hover_pos()).filter(|m| rect.contains(*m));
     let m = mouse.map(|m| [m.x as f64, m.y as f64]);
+    st.ray = m.map(|m| cam.ray(m[0], m[1]));
+    let sel_set: HashSet<u32> = v.selection.iter().copied().collect();
+    let brush_on = !opts.brush.kind.is_empty() && st.placing.is_none();
+    if brush_on || st.placing.is_some() {
+        st.wants.ray = st.ray;
+        st.wants.ring = if brush_on { opts.brush.radius } else { st.placing.as_ref().map(|p| p.radius).unwrap_or(1.0) };
+    }
 
     // ---------------------------------------------------------- fly camera (right mouse button)
     let rmb = ctx.input(|i| i.pointer.secondary_down());
@@ -1049,24 +1367,15 @@ fn viewport(ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, resp: &egui::Respo
     }
 
     // ---------------------------------------------------------- grid
-    if opts.grid {
-        let gy = v.ground_y;
-        let centre = DVec3::new((v.eye.x / 10.0).round() * 10.0, gy, (v.eye.z / 10.0).round() * 10.0);
-        let r = 100.0;
-        let mut k = -r;
-        while k <= r {
-            let major = ((centre.x + k) / 10.0).round() * 10.0 == (centre.x + k).round();
-            let a = if major { 70 } else { 28 };
-            let s = Stroke::new(1.0, Color32::from_white_alpha(a));
-            line(p, cam, DVec3::new(centre.x + k, gy, centre.z - r), DVec3::new(centre.x + k, gy, centre.z + r), s);
-            line(p, cam, DVec3::new(centre.x - r, gy, centre.z + k), DVec3::new(centre.x + r, gy, centre.z + k), s);
-            k += 5.0;
-        }
+    st.wants.grid = opts.grid;
+    if let Some(g) = v.grid.as_ref().filter(|_| opts.grid) {
+        draw_grid(p, cam, g);
     }
 
     // ---------------------------------------------------------- boxes
     if opts.colliders || opts.bounds {
-        for it in &v.items {
+        // (more boxes than this are a grey mess, and slow)
+        for it in v.items.iter().filter(|it| cam.depth(it.obb.center) > 0.0).take(3000) {
             if opts.colliders && it.collider {
                 let col = if it.dynamic { Color32::from_rgba_unmultiplied(0xff, 0xa0, 0x40, 0xc0) } else { Color32::from_rgba_unmultiplied(0x60, 0xe0, 0xa0, 0x90) };
                 obb_lines(p, cam, &it.obb, Stroke::new(1.0, col));
@@ -1076,31 +1385,31 @@ fn viewport(ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, resp: &egui::Respo
         }
     }
     // hover highlight
-    let hovered = m.filter(|_| st.drag.is_none() && !st.looking).and_then(|m| {
+    let boxes: Vec<(u32, Obb)> = if mouse.is_some() || st.box_start.is_some() { v.items.iter().map(|i| (i.id, i.obb)).collect() } else { vec![] };
+    let hovered = m.filter(|_| st.drag.is_none() && !st.looking && !brush_on && st.placing.is_none()).and_then(|m| {
         let (o, d) = cam.ray(m[0], m[1]);
-        let boxes: Vec<(u32, Obb)> = v.items.iter().map(|i| (i.id, i.obb)).collect();
         math::pick(o, d, &boxes, 5000.0).map(|(id, _)| id)
     });
-    if let Some(h) = hovered.filter(|h| !v.selection.contains(h)).and_then(|h| v.item(h)) {
+    if let Some(h) = hovered.filter(|h| !sel_set.contains(h)).and_then(|h| v.item(h)) {
         obb_lines(p, cam, &h.obb, Stroke::new(1.0, Color32::from_white_alpha(120)));
     }
     // selection outline and labels
-    for id in &v.selection {
-        if let Some(it) = v.item(*id) {
-            obb_lines(p, cam, &it.obb, Stroke::new(1.8, ACCENT));
-            if let Some(n) = v.nodes.iter().find(|n| n.id == *id)
-                && let Some(s) = cam.project(it.obb.center + it.obb.axes[1] * it.obb.half.y)
-            {
-                p.text(to_pos(s) + Vec2::new(0.0, -8.0), Align2::CENTER_BOTTOM, n.label(), FontId::proportional(12.0), ACCENT);
-            }
+    let few = v.selection.len() <= 12;
+    for it in v.items.iter().filter(|it| sel_set.contains(&it.id)).take(2000) {
+        let first = v.selection.first() == Some(&it.id);
+        obb_lines(p, cam, &it.obb, Stroke::new(if first || few { 1.8 } else { 1.0 }, ACCENT));
+        if (first || few)
+            && let Some(n) = v.nodes.iter().find(|n| n.id == it.id)
+            && let Some(s) = cam.project(it.obb.center + it.obb.axes[1] * it.obb.half.y)
+        {
+            p.text(to_pos(s) + Vec2::new(0.0, -8.0), Align2::CENTER_BOTTOM, n.label(), FontId::proportional(12.0), ACCENT);
         }
     }
 
     // ---------------------------------------------------------- gizmo
     let primary = v.selection.first().and_then(|id| v.item(*id));
-    let brush_on = !opts.brush.kind.is_empty();
     let mut gizmo_hot = None;
-    if let Some(pr) = primary.filter(|_| !brush_on) {
+    if let Some(pr) = primary.filter(|_| !brush_on && st.placing.is_none()) {
         let axes = math::gizmo_axes(opts.local, pr.stored.rot);
         let origin = pr.pivot;
         let (len, shapes) = gizmo_shapes(cam, origin, &axes, opts.gizmo);
@@ -1134,7 +1443,7 @@ fn viewport(ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, resp: &egui::Respo
             let dir = if axis < 3 { axes[axis] } else { cam.fwd };
             let start_t = math::closest_on_axis(o, d, origin, dir).unwrap_or(0.0);
             let start_vec = math::ray_plane(o, d, origin, dir).map(|h| h - origin).unwrap_or(DVec3::ZERO);
-            let before: Vec<(u32, Xf)> = v.selection.iter().filter_map(|id| v.item(*id).map(|it| (*id, it.stored))).collect();
+            let before: Vec<(u32, Xf)> = v.items.iter().filter(|it| sel_set.contains(&it.id)).map(|it| (it.id, it.stored)).collect();
             st.drag = Some(Drag { mode: opts.gizmo, axis, origin, dir, start_t: if start_t.abs() < len * 0.05 { len * 0.05 * start_t.signum().max(0.0).max(1.0) } else { start_t }, start_vec, start_mouse: m, last: before.clone(), before });
         }
     }
@@ -1196,37 +1505,65 @@ fn viewport(ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, resp: &egui::Respo
         ctx.request_repaint();
     }
 
-    // ---------------------------------------------------------- terrain brush
-    if brush_on && let Some(m) = m {
-        let (o, d) = cam.ray(m[0], m[1]);
-        if let Some(h) = math::ray_plane(o, d, DVec3::new(0.0, v.ground_y, 0.0), DVec3::Y) {
-            let pts: Vec<Pos2> = (0..=40).filter_map(|i| {
-                let t = i as f64 / 40.0 * std::f64::consts::TAU;
-                cam.project(h + DVec3::new(t.cos(), 0.0, t.sin()) * opts.brush.radius).map(to_pos)
-            }).collect();
-            p.add(egui::Shape::line(pts, Stroke::new(2.0, WARN)));
+    // ---------------------------------------------------------- terrain brush and placing
+    if (brush_on || st.placing.is_some()) && m.is_some() && !v.ring.is_empty() {
+        let pts: Vec<Pos2> = v.ring.iter().filter_map(|q| cam.project(*q).map(to_pos)).collect();
+        // (cut where part of the ring is behind the camera)
+        if pts.len() == v.ring.len() {
+            p.add(egui::Shape::closed_line(pts, Stroke::new(2.0, if brush_on { WARN } else { ACCENT })));
         }
-        let painting = resp.clicked() || (resp.dragged_by(egui::PointerButton::Primary));
-        if painting {
-            // one stamp per click, and along a drag one each half radius (there are only 128 edits)
-            let hit = math::ray_plane(o, d, DVec3::new(0.0, v.ground_y, 0.0), DVec3::Y);
-            let far_enough = match (hit, st.terrain_last) {
+        if let Some(c) = v.cursor.and_then(|c| cam.project(c)) {
+            p.circle_filled(to_pos(c), 3.0, Color32::WHITE);
+        }
+    }
+    if st.stroke && !ctx.input(|i| i.pointer.primary_down()) {
+        st.stroke = false;
+        st.terrain_last = None;
+        out.push(Action::End);
+    }
+    if brush_on {
+        if let Some((o, d)) = st.ray
+            && (resp.clicked() || resp.dragged_by(egui::PointerButton::Primary))
+        {
+            // one edit per click, and along a drag one each half radius
+            let far_enough = match (v.cursor, st.terrain_last) {
                 (Some(h), Some(l)) => (h - l).length() > opts.brush.radius * 0.5,
                 _ => true,
             };
             if far_enough || resp.clicked() {
-                st.terrain_last = hit;
+                if resp.dragged() && !st.stroke {
+                    st.stroke = true;
+                    out.push(Action::Begin(format!("{} the land", opts.brush.kind)));
+                }
+                st.terrain_last = v.cursor;
                 out.push(Action::Terrain { kind: opts.brush.kind.clone(), origin: o, dir: d, radius: opts.brush.radius, strength: opts.brush.strength });
             }
         }
-        if resp.drag_stopped() {
-            st.terrain_last = None;
+        return;
+    }
+    if let Some(pl) = st.placing.as_mut() {
+        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        if let (Some(a), Some(b)) = (pl.pts.first(), v.cursor) {
+            line(p, cam, DVec3::from_array(*a), b, Stroke::new(2.0, ACCENT));
+        }
+        let what = if matches!(pl.recipe.place, Place::Line(..)) { if pl.pts.is_empty() { "click where it starts" } else { "click where it ends" } } else { "click where it goes" };
+        p.text(rect.center_top() + Vec2::new(0.0, 14.0), Align2::CENTER_TOP, format!("{}: {what}   (Esc stops)", pl.recipe.title), FontId::proportional(14.0), ACCENT);
+        if resp.clicked() && let Some(c) = v.cursor {
+            pl.pts.push(c.to_array());
+            let need = if matches!(pl.recipe.place, Place::Line(..)) { 2 } else { 1 };
+            if pl.pts.len() == need {
+                let mut params = pl.params.clone();
+                recipes::place(pl.recipe, &mut params, &pl.pts);
+                st.made.insert(pl.recipe.id, pl.pts.clone());
+                out.push(super::panels::make(pl.recipe, params));
+                // small things are usually wanted more than once: Shift keeps going
+                if ctx.input(|i| i.modifiers.shift) { pl.pts.clear() } else { st.placing = None }
+            }
         }
         return;
     }
 
     // ---------------------------------------------------------- click and box select
-    let boxes: Vec<(u32, Obb)> = v.items.iter().map(|i| (i.id, i.obb)).collect();
     let add = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
     if resp.clicked_by(egui::PointerButton::Primary) && gizmo_hot.is_none()
         && let Some(m) = m
@@ -1282,7 +1619,7 @@ fn viewport(ui: &mut egui::Ui, p: &egui::Painter, rect: Rect, resp: &egui::Respo
 
     // help line
     if v.selection.is_empty() && st.drag.is_none() {
-        p.text(rect.left_bottom() + Vec2::new(12.0, -10.0), Align2::LEFT_BOTTOM, "RMB look + WASD fly   click select   drag box   W/E/R gizmo   F frame   Ctrl+D duplicate   Del delete   F1 close", FontId::proportional(11.5), Color32::from_white_alpha(150));
+        p.text(rect.left_bottom() + Vec2::new(12.0, -10.0), Align2::LEFT_BOTTOM, "Right mouse: look, WASD to fly    Click: select    F: look at it    Ctrl+K: find anything", FontId::proportional(11.5), Color32::from_white_alpha(150));
     }
 }
 
@@ -1315,13 +1652,20 @@ fn top_view(ui: &mut egui::Ui, rect: Rect, cam: &Cam, st: &mut GuiState, v: &Vie
         p.line_segment([to(v.eye.x - half_m, v.eye.z + (gx - v.eye.x)), to(v.eye.x + half_m, v.eye.z + (gx - v.eye.x))], Stroke::new(1.0, Color32::from_white_alpha(14)));
         gx += step;
     }
-    for it in &v.items {
+    let sel_set: HashSet<u32> = v.selection.iter().copied().collect();
+    let mut drawn = 0;
+    for it in v.items.iter() {
+        // specks would only cost time
+        if drawn > 4000 || it.obb.half.max_element() * k < 0.7 {
+            continue;
+        }
         let cs = it.obb.corners();
         let q = [cs[0], cs[1], cs[5], cs[4]].map(|p| to(p.x, p.z));
         if !q.iter().any(|q| r.contains(*q)) {
             continue;
         }
-        let sel = v.selection.contains(&it.id);
+        drawn += 1;
+        let sel = sel_set.contains(&it.id);
         let col = if sel { ACCENT } else if it.dynamic { Color32::from_rgb(0xff, 0xa0, 0x40) } else { Color32::from_rgb(0x8a, 0xa0, 0xb8) };
         p.add(egui::Shape::convex_polygon(q.to_vec(), col.gamma_multiply(if sel { 0.55 } else { 0.3 }), Stroke::new(1.0, col)));
     }
@@ -1387,7 +1731,7 @@ pub fn sample_view() -> View {
         fwd: (DVec3::new(0.5, 1.0, -9.0) - DVec3::new(-2.0, 7.0, 11.0)).normalize(),
         up: DVec3::Y,
         fov_y: 60f64.to_radians(),
-        items,
+        items: Arc::new(items),
         nodes: Arc::new(nodes),
         selection: vec![3],
         primary: Some(primary),
@@ -1405,13 +1749,46 @@ pub fn sample_view() -> View {
         ground_y: 0.0,
         fps: 60.0,
         body: "Terra".into(),
+        scene: Some("scenes/harbour_town.json".into()),
+        dirty: true,
+        scenes: Arc::new(vec!["scenes/harbour_town.json".into(), "scenes/showcase.json".into(), "scenes/earth.json".into()]),
+        prefabs: Arc::new(vec!["market stall".into()]),
+        plans: vec![PlanRow { name: "town".into(), label: "Medieval village".into(), city: false }],
+        missions: vec![MissionRow { id: "first".into(), title: "First Light".into(), state: "available".into(), category: "main".into(), nodes: 12 }],
+        settings: serde_json::to_value(crate::settings::Settings::default()).unwrap(),
+        choices: Arc::new(super::static_choices()),
+        grid: Some(Grid { x0: -20.0, z0: -20.0, step: 1.0, n: 41, h: Arc::new(vec![0.0; 41 * 41]) }),
         lint: Some(("fn update(dt) {\n    let r = get_rot(ID);\n    set_rot(ID, r[0] + dt * 20.0, 0.0, 0.0);\n}".into(), json!({"ok": true, "errors": [], "warnings": []}))),
+        ..View::default()
     }
+}
+
+/// The editor in the states worth a picture: (file suffix, how to get there).
+#[cfg(test)]
+#[allow(clippy::type_complexity)]
+pub fn sample_states() -> Vec<(&'static str, Box<dyn Fn(&mut GuiState)>)> {
+    vec![
+        ("", Box::new(|_| {})),
+        ("create", Box::new(|st| {
+            st.left = LeftTab::Create;
+            st.recipe = Some("settlement");
+            st.right = RightTab::World;
+            st.bottom = BottomTab::Missions;
+        })),
+        ("list", Box::new(|st| {
+            st.left = LeftTab::Create;
+            st.right = RightTab::Settings;
+            st.ask = Some(Ask::Open(String::new()));
+        })),
+        ("find", Box::new(|st| st.find = Some(Find { text: "town".into(), ..Find::default() }))),
+        ("tool", Box::new(|st| st.form = Some(Form::new("spawn_light")))),
+        ("new", Box::new(|st| st.ask = Some(Ask::New))),
+    ]
 }
 
 #[cfg(test)]
 pub fn env_sample() -> Vec<(&'static str, &'static str, f64, f64, f64)> {
-    vec![("time_of_day", "time", 0.0, 24.0, 15.5), ("time_scale", "time rate", 0.0, 100.0, 1.0), ("cloud_cover", "clouds", 0.0, 1.0, 0.35), ("rain", "rain", 0.0, 1.0, 0.0), ("snow", "snow", 0.0, 1.0, 0.0), ("fog_density", "fog", 0.0, 1.0, 0.1), ("wind", "wind", 0.0, 1.0, 0.3)]
+    vec![("time_of_day", "time", 0.0, 24.0, 15.5), ("time_scale", "time rate", 0.0, 100.0, 1.0), ("cloud_cover", "clouds", 0.0, 1.0, 0.35), ("rain", "rain", 0.0, 1.0, 0.0), ("snow", "snow", 0.0, 1.0, 0.0), ("fog_density", "fog", 0.0, 0.01, 0.0002), ("wind", "wind", 0.0, 1.0, 0.3)]
 }
 
 #[cfg(test)]

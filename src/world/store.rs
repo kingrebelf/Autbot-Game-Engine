@@ -177,7 +177,12 @@ fn worker(jobs: Receiver<Job>, done: Sender<Done>) {
     }
 }
 
+/// What a journaled call did in the store: each entity it touched, as it was and as it is (None = not stored).
+pub type Log = HashMap<u32, (Option<Entity>, Option<Entity>)>;
+
 pub struct Store {
+    /// Filled while a tool call that can be undone runs.
+    pub log: Option<Log>,
     pub cells: HashMap<CellKey, Cell>,
     /// Which cell holds each entity kept in the store (live entities are not listed).
     ids: HashMap<u32, CellKey>,
@@ -213,7 +218,7 @@ impl Drop for Store {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Store {
-        Store { cells: HashMap::new(), ids: HashMap::new(), max_id: 0, dir, epoch: 0, clock: 0, jobs: None, done: None, thread: None, wanting: Default::default(), dirty: false, last_budget: u64::MAX, errors: vec![], spills: 0, unspills: 0 }
+        Store { log: None, cells: HashMap::new(), ids: HashMap::new(), max_id: 0, dir, epoch: 0, clock: 0, jobs: None, done: None, thread: None, wanting: Default::default(), dirty: false, last_budget: u64::MAX, errors: vec![], spills: 0, unspills: 0 }
     }
 
     fn send(&mut self, job: Job) {
@@ -230,8 +235,20 @@ impl Store {
         }
     }
 
+    fn note(&mut self, id: u32, before: Option<Entity>, after: Option<Entity>) {
+        if let Some(l) = &mut self.log {
+            l.entry(id).or_insert((before, None)).1 = after;
+        }
+    }
+
     /// Forget everything (a new scene): the cell files go, and results still on their way are ignored.
     pub fn clear(&mut self) {
+        if self.log.is_some() {
+            let keys: Vec<CellKey> = self.cells.iter().filter(|(_, c)| !c.live && c.count > 0).map(|(k, _)| *k).collect();
+            for x in keys.into_iter().filter_map(|k| self.read(k).ok()).flatten().collect::<Vec<_>>() {
+                self.note(x.id, Some(x), None);
+            }
+        }
         self.cells.clear();
         self.ids.clear();
         self.wanting.clear();
@@ -291,6 +308,11 @@ impl Store {
             self.max_id = self.max_id.max(e.id);
         }
         let ids: Vec<u32> = ents.iter().map(|e| e.id).collect();
+        if self.log.is_some() && self.is_live(k) {
+            for x in &ents {
+                self.note(x.id, None, Some(x.clone()));
+            }
+        }
         let c = self.touch(k);
         if !c.live {
             // (should not happen: a cell is unloaded once; keep what is there and add these)
@@ -323,6 +345,9 @@ impl Store {
     pub fn add(&mut self, k: CellKey, e: Entity) {
         self.max_id = self.max_id.max(e.id);
         let id = e.id;
+        if self.log.is_some() {
+            self.note(id, None, Some(e.clone()));
+        }
         let path = self.path(k);
         let mut failed = false;
         let c = self.touch(k);
@@ -395,7 +420,18 @@ impl Store {
         }
         let mut ents = self.read(k)?;
         let before: Vec<u32> = ents.iter().map(|e| e.id).collect();
+        let was = self.log.is_some().then(|| ents.clone());
         let r = f(&mut ents);
+        if let Some(was) = was {
+            let now: HashMap<u32, &Entity> = ents.iter().map(|x| (x.id, x)).collect();
+            for x in was {
+                // (most of the cell is usually left alone)
+                match now.get(&x.id) {
+                    Some(n) if crate::editor::hash::fingerprint(&x) == crate::editor::hash::fingerprint(n) => {}
+                    n => self.note(x.id, Some(x.clone()), n.map(|n| (*n).clone())),
+                }
+            }
+        }
         for id in before {
             if self.ids.get(&id) == Some(&k) {
                 self.ids.remove(&id);
@@ -498,6 +534,9 @@ impl Store {
         self.wanting.remove(&k);
         for e in &ents {
             self.ids.remove(&e.id);
+            if self.log.is_some() {
+                self.note(e.id, Some(e.clone()), None);
+            }
         }
         Some((ents, last))
     }

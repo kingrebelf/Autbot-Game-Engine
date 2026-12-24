@@ -44,7 +44,10 @@ pub trait Doc {
 }
 
 /// The sections captured whole when a tool can change them.
-pub const SECTIONS: [&str; 2] = ["universe", "destruction"];
+///
+/// `plans` is an object with an entry for each town plan, journaled one by one (`section:plan:<name>`), so that two
+/// authors' towns do not conflict.
+pub const SECTIONS: [&str; 3] = ["universe", "destruction", "plans"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Key {
@@ -465,6 +468,16 @@ impl Journal {
                 }
                 for (name, b) in sections {
                     let a = doc.section(name);
+                    if name == "plans" {
+                        let none = Map::new();
+                        let (b, a) = (b.as_object().unwrap_or(&none), a.as_object().unwrap_or(&none));
+                        let keys: std::collections::BTreeSet<&String> = b.keys().chain(a.keys()).collect();
+                        for k in keys.into_iter().filter(|k| b.get(*k) != a.get(*k)) {
+                            let side = |m: &Map<String, Value>| Some(Payload::Json(m.get(k).cloned().unwrap_or(Value::Null)));
+                            items.push(Item { key: Key::Section(k.clone()), before: side(b), after: side(a) });
+                        }
+                        continue;
+                    }
                     if a != b {
                         items.push(Item { key: Key::Section(name.to_string()), before: Some(Payload::Json(b)), after: Some(Payload::Json(a)) });
                     }
@@ -474,13 +487,40 @@ impl Journal {
         items
     }
 
+    /// Add what the call did to entities that are not live (see `world::store::Log`). An entity that only moved
+    /// between the live world and the store has not changed.
+    pub fn add_stored(items: &mut Vec<Item>, log: crate::world::store::Log) {
+        if log.is_empty() {
+            return;
+        }
+        let pack = |e: Option<Entity>| e.map(|e| Payload::Entity(Box::new(e)));
+        let mut log = log;
+        for it in items.iter_mut() {
+            if let Key::Entity(id) = it.key
+                && let Some((b, a)) = log.remove(&id)
+            {
+                it.before = it.before.take().or(pack(b));
+                it.after = it.after.take().or(pack(a));
+            }
+        }
+        let mut rest: Vec<(u32, (Option<Entity>, Option<Entity>))> = log.into_iter().collect();
+        rest.sort_unstable_by_key(|(id, _)| *id);
+        items.extend(rest.into_iter().map(|(id, (b, a))| Item { key: Key::Entity(id), before: pack(b), after: pack(a) }));
+        items.retain(|it| match (&it.key, &it.before, &it.after) {
+            (Key::Entity(_), Some(Payload::Entity(b)), Some(Payload::Entity(a))) => fingerprint(b) != fingerprint(a),
+            (Key::Entity(_), None, None) => false,
+            _ => true,
+        });
+    }
+
     // ------------------------------------------------------------ applying
 
     /// Write one side of these items into the world, in order (`undo` = the before side, walked backwards).
     pub fn apply<D: Doc + ?Sized>(doc: &mut D, items: &[&Item], undo: bool) -> Result<(), String> {
         let mut stamps: Option<Vec<Value>> = None;
         let mut settings = Map::new();
-        let mut put: Vec<Entity> = vec![];
+        // (in order: a parent before its children)
+        let mut put: HashMap<u32, (usize, &Entity)> = HashMap::new();
         let mut remove: HashSet<u32> = HashSet::new();
         let seq: Box<dyn Iterator<Item = &&Item>> = if undo { Box::new(items.iter().rev()) } else { Box::new(items.iter()) };
         for it in seq {
@@ -489,11 +529,11 @@ impl Journal {
                 Key::Entity(id) => match target {
                     Some(Payload::Entity(e)) => {
                         remove.remove(id);
-                        put.retain(|x| x.id != *id);
-                        put.push((**e).clone());
+                        let n = put.len();
+                        put.entry(*id).or_insert((n, e)).1 = e;
                     }
                     _ => {
-                        put.retain(|x| x.id != *id);
+                        put.remove(id);
                         remove.insert(*id);
                     }
                 },
@@ -532,7 +572,9 @@ impl Journal {
             doc.remove_entities(&remove);
         }
         if !put.is_empty() {
-            doc.put_entities(put);
+            let mut list: Vec<(usize, &Entity)> = put.into_values().collect();
+            list.sort_unstable_by_key(|p| p.0);
+            doc.put_entities(list.into_iter().map(|p| p.1.clone()).collect());
         }
         if let Some(st) = stamps {
             doc.set_stamps(st)?;
