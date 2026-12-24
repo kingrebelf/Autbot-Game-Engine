@@ -1377,7 +1377,7 @@ impl Fleet {
             let lv = lv.min(c.st.max_level);
             if lv != c.st.level {
                 let from = c.st.level;
-                if transition(c.sim, c.st, c.def, lv, ground).is_ok() {
+                if super::decks::from_height(c.sim.com.y, || transition(c.sim, c.st, c.def, lv, ground)).is_ok() {
                     c.st.since = now;
                     c.st.reason = why.to_string();
                     out.push(LevelChange { id: c.id, from, to: c.st.level, reason: why.to_string() });
@@ -1569,7 +1569,7 @@ impl Fleet {
         for c in rest.iter_mut() {
             let t = std::time::Instant::now();
             match c.st.level {
-                Level::Light => step_light(c.sim, c.st, c.id, dt, &nbs, ground),
+                Level::Light => super::decks::from_height(c.sim.com.y, || step_light(c.sim, c.st, c.id, dt, &nbs, ground)),
                 Level::Abstract => step_abstract(c.sim, c.st, dt),
                 _ => {}
             }

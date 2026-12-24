@@ -21,6 +21,7 @@ pub mod furniture;
 pub mod geom;
 pub mod grade;
 mod grading;
+pub mod highways;
 pub mod interior;
 pub(crate) mod junctions;
 pub mod kit;

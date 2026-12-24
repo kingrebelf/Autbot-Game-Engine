@@ -218,6 +218,9 @@ pub struct RoadInput {
     pub width: Option<f32>,
     pub speed_kmh: Option<f32>,
     pub sidewalk_m: Option<f32>,
+    /// width of one lane and of the strip between the two directions, where they are known
+    pub lane_m: Option<f32>,
+    pub median_m: Option<f32>,
     /// kerbside parking (default: by rule)
     pub parking: Option<bool>,
     pub name: String,
@@ -291,6 +294,13 @@ impl RoadInput {
                 Some(true) if p.vehicles => p.parking_w = [2.2, 2.2],
                 _ if !parking_allowed => p.parking_w = [0.0; 2],
                 _ => {}
+            }
+        }
+        if let Some(l) = self.lane_m.filter(|_| p.vehicles) {
+            p.lane_w = l.clamp(1.2, 6.0);
+            p.median_w = self.median_m.unwrap_or(p.median_w).max(0.0);
+            if let Some(w) = self.width {
+                p.shoulder_w = ((w - 2.0 * p.sidewalk_w - p.median_w - p.lanes() as f32 * p.lane_w) * 0.5).max(0.0);
             }
         }
         p
