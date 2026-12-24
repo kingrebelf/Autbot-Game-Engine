@@ -48,8 +48,8 @@ impl Kind {
             Kind::Dust => ("dust", json!({"burst": 0, "duration": 0.0, "life": [1.6, 4.0], "speed": [0.2, 1.1], "spread": 75.0, "radius": 0.2, "gravity": -0.004, "drag": 1.1, "size": [0.4, 3.4], "color": ["#a08c6c80", "#b4a48800"], "max": 800})),
             Kind::Sand => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.9, 2.4], "speed": [0.4, 1.8], "spread": 60.0, "radius": 0.18, "gravity": 0.12, "drag": 1.3, "size": [0.3, 2.2], "color": ["#c9ae7ca0", "#d2bc9200"], "max": 700})),
             Kind::Snow => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.7, 2.0], "speed": [0.4, 2.0], "spread": 60.0, "radius": 0.18, "gravity": 0.15, "drag": 1.4, "size": [0.25, 1.7], "color": ["#eef4faa8", "#f4f8fc00"], "max": 700})),
-            Kind::Mud => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.5, 1.1], "speed": [0.5, 2.5], "spread": 40.0, "radius": 0.12, "gravity": 1.0, "drag": 0.2, "size": [0.09, 0.06], "color": ["#4a3826f0", "#4a382680"], "bounce": -1.0, "max": 500})),
-            Kind::Wash => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.45, 1.0], "speed": [0.6, 2.8], "spread": 45.0, "radius": 0.15, "gravity": 0.8, "drag": 0.9, "size": [0.10, 0.55], "color": ["#d3dfe4a0", "#dfe8ec00"], "bounce": -1.0, "max": 900})),
+            Kind::Mud => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.5, 1.1], "speed": [0.5, 2.5], "spread": 40.0, "radius": 0.12, "gravity": 1.0, "drag": 0.2, "size": [0.05, 0.035], "color": ["#33271bf0", "#33271b80"], "bounce": -1.0, "max": 500})),
+            Kind::Wash => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.35, 0.9], "speed": [0.8, 3.6], "spread": 45.0, "radius": 0.1, "gravity": 0.8, "drag": 0.9, "size": [0.03, 0.10], "color": ["#d3dfe4a0", "#e4ecf000"], "bounce": -1.0, "max": 1800})),
         }
     }
 }
@@ -78,7 +78,7 @@ pub fn thrown(under: Under, wet: f64, speed: f64, slip: f64) -> Option<(Kind, f6
 /// The water a wheel throws aside that runs `depth` metres deep in it, particles a second: a wet film is `thrown`'s
 /// business, a hub-deep wheel throws no more than one half as deep.
 pub fn wash(depth: f64, speed: f64, slip: f64) -> f64 {
-    if depth <= 0.0 { 0.0 } else { ((depth / 0.12).min(1.0) * ((speed - 1.5).max(0.0) * 9.0 + (slip - 1.5).max(0.0) * 4.0)).min(140.0) }
+    if depth <= 0.0 { 0.0 } else { ((depth / 0.12).min(1.0) * ((speed - 1.5).max(0.0) * 24.0 + (slip - 1.5).max(0.0) * 10.0)).min(360.0) }
 }
 
 /// Every frame, after the cars have moved.
@@ -116,7 +116,7 @@ pub fn tick(e: &mut Engine, dt: f64) {
             let far = 1.0 - d / REACH * 0.7;
             let surface = s.flood.water.map(|w| w.at.y).or(s.ground.sea).unwrap_or(f64::MIN);
             // (marsh mud lies in a few centimetres of water that is only drawn)
-            let deep = (surface - foot.y).max(if under == Under::Mud { 0.04 } else { 0.0 });
+            let deep = (surface - foot.y).max(if under == Under::Mud { 0.02 } else { 0.0 });
             let washed = if physical { wash(deep, speed, slip) } else { 0.0 };
             if washed > 0.5 {
                 let away = (foot - s.com).normalize_or_zero();
