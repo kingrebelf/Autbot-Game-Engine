@@ -1354,7 +1354,7 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 3500.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
         let sd = s.shadow_distance;

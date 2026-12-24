@@ -203,7 +203,7 @@ fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
 // between leaves. Stands in for canopy-scale global illumination.
 fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
-    let up = sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w;
+    let up = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL;
     let leaf = vec3f(0.56, 0.62, 0.40);
     return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
@@ -601,7 +601,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let down = 0.5 - 0.5 * nu.y;
     let ground_alb = vec3f(0.17, 0.15, 0.085);
     let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
-        + sky_radiance(vec3f(0.0, 1.0, 0.0)) * G.sun_color.w * sky_vis;
+        + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
     let sd = sky_day(s.up);
     var amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + canopy_light(sky_vis) + ground_alb * ground_irr * down) * sd;

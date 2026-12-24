@@ -110,7 +110,7 @@ fn gi_update(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) 
     if (h.t < 0.0) {
         let du = align_to_y(d, up);
         if (du.y > -0.05) {
-            rad = sky_radiance(du) * SKY_FILL * G.sun_color.w * sky_day(up);
+            rad = sky_env_at(du) * SKY_FILL * G.sun_color.w * sky_day(up);
         } else {
             // below the horizon with nothing in the way: ground beyond the traced terrain
             rad = vec3f(0.12, 0.11, 0.08) * (sun * max(dot(up, L), 0.0) + sky_ambient(vec3f(0.0, 1.0, 0.0)) * 0.5);
