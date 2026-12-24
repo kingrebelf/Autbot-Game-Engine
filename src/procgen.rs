@@ -67,7 +67,7 @@ pub(crate) fn hashf3(x: i32, y: i32, z: i32, s: u32) -> f32 {
 }
 
 #[inline]
-fn mix(a: f32, b: f32, t: f32) -> f32 {
+pub fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
@@ -425,6 +425,10 @@ pub fn alpine_region(r: f32) -> f32 {
 /// hills. Twin of rugged_region in planet.wgsl.
 pub fn rugged_region(p: WPos, seed: u32) -> f32 {
     0.34 - 2.4 * vnoise3(p, 1, 16, seed ^ RUGGED_SEED).x.abs()
+}
+/// The same on a simulated planet: its map knows where the mountains are. Twin of geo_rugged in planet.wgsl.
+pub fn geo_rugged(relief: f32) -> f32 {
+    (relief - 0.5) * 0.9
 }
 pub const RUGGED_SEED: u32 = 0x2dfc51;
 
@@ -861,6 +865,12 @@ pub enum NoiseKind {
     /// `lo` metres (height in the map) of the shore, where the layers before draw the coast. No amplitude.
     #[serde(rename = "earth_coast")]
     EarthCoast,
+    /// the rivers and lakes of a simulated planet (geomap.rs; op river): their beds, banks and water. No amplitude.
+    #[serde(rename = "geo_river")]
+    GeoRiver,
+    /// a simulated planet's open ground: 0 on a valley's floor and in a lake, 1 away from them (a mask)
+    #[serde(rename = "geo_open")]
+    GeoOpen,
 }
 
 impl NoiseKind {
@@ -964,11 +974,15 @@ pub struct TerrainRecipe {
     /// sea level in metres above the datum radius; None = no water
     pub sea_level: Option<f32>,
     pub layers: Vec<Layer>,
+    /// simulate the planet (geology.rs) and draw the map layers (`earth`, `earth_relief`, `earth_coast`, `geo_river`,
+    /// `geo_open`) from what comes of it, not from the Earth map
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geology: Option<crate::geology::GeoRules>,
 }
 
 impl Default for TerrainRecipe {
     fn default() -> Self {
-        TerrainRecipe { base: 0.0, sea_level: None, layers: vec![] }
+        TerrainRecipe { base: 0.0, sea_level: None, layers: vec![], geology: None }
     }
 }
 
@@ -1060,6 +1074,8 @@ pub struct BodyData {
     pub walk30: std::sync::OnceLock<f32>,
     /// the recipe reads the Earth map (earth.rs)
     pub earth: bool,
+    /// the map this planet's simulation made (geomap.rs), for a recipe with `geology`
+    pub geo: Option<std::sync::Arc<crate::geomap::PlanetMap>>,
     /// the mountains have broken crests (`crest_breakup`) on bodies whose recipe has alpine ranges, this much of them
     /// (the relief and mountain_height knobs; in 256ths), 0 elsewhere
     pub crest: f32,
@@ -1143,6 +1159,10 @@ impl BodyData {
         if recipe.layers.len() > MAX_LAYERS {
             return Err(format!("terrain recipe has {} layers, the maximum is {MAX_LAYERS}", recipe.layers.len()));
         }
+        let geo = recipe.geology.as_ref().map(|g| g.check().map(|_| crate::geomap::get(seed, radius, g))).transpose()?;
+        if geo.is_none() && let Some(l) = recipe.layers.iter().find(|l| matches!(l.noise, NoiseKind::GeoRiver | NoiseKind::GeoOpen)) {
+            return Err(format!("layer '{}': this kind needs a recipe with `geology`", l.name));
+        }
         let mut layers = vec![];
         let sea = recipe.sea_level.unwrap_or(-1.0e6);
         // relief scales every height about the zero level (the sea, or the base of a dry body)
@@ -1188,16 +1208,18 @@ impl BodyData {
                 NoiseKind::Ridged | NoiseKind::Craters => 2.0,
                 NoiseKind::Alpine => 4.0,
                 // (a crag is a wall whatever its wavelength: it is held to a slope cap in the layer loop itself)
-                NoiseKind::Crag | NoiseKind::EarthRelief | NoiseKind::EarthCoast => 0.0,
+                NoiseKind::Crag | NoiseKind::EarthRelief | NoiseKind::EarthCoast | NoiseKind::GeoOpen => 0.0,
                 _ => 1.0,
             };
             let steep = l.power.max(1.0) * sharp * k as f32 / (1u64 << n) as f32
                 * if carve { 2.0 / (rhi - rlo).abs().max(1.0e-3) } else if class == 2 { 1.7 } else { 1.0 };
             // (a river's widths are metres already: its valley wall is as steep as it is deep over the valley's half width)
-            let steep = if l.op == Op::River { 1.5 / rhi.abs().max(1.0) } else { steep };
+            let steep = if l.noise == NoiseKind::GeoRiver { 1.0 / 60.0 } else if l.op == Op::River { 1.5 / rhi.abs().max(1.0) } else { steep };
             let l = &Layer { amplitude, lo: rlo, hi: rhi, target: if l.noise == NoiseKind::Alpine { l.target } else { l.target * k_rel }, blend_lo: l.blend_lo * k_rel, blend_hi: l.blend_hi * k_rel, ..l.clone() };
             // (a river's depth scales with the relief; the relief itself rides in the slot of blend_lo, see river_cut)
             let l = &if l.op == Op::River { Layer { bias: l.bias * k_rel, blend_lo: k_rel.max(0.01), ..l.clone() } } else { l.clone() };
+            // (the map's name rides in the map layer's unused slots: whatever is baked from the layers is baked anew for a new map)
+            let l = &if let (NoiseKind::Earth, Some(m)) = (l.noise, &geo) { Layer { lo: (m.id & 0xff_ffff) as f32, hi: (m.id >> 24 & 0xff_ffff) as f32, ..l.clone() } } else { l.clone() };
             layers.push(GpuLayer {
                 u: [l.noise as u32 | (l.remap as u32) << 8 | (l.op as u32) << 16 | mask << 24 | class << 28, k as u32, n, octaves],
                 v: [l.amplitude, l.lo, if l.hi == l.lo { l.lo + 1e-6 } else { l.hi }, l.power],
@@ -1211,7 +1233,7 @@ impl BodyData {
                     NoiseKind::Erosion => (-1.6, 1.6),
                     // (the main crest of a belt takes it up to 1.93: see the layer loop)
                     NoiseKind::Alpine => (0.0, 1.93),
-                    NoiseKind::Crag | NoiseKind::EarthRelief => (0.0, 1.0),
+                    NoiseKind::Crag | NoiseKind::EarthRelief | NoiseKind::GeoOpen => (0.0, 1.0),
                     // (the deepest sea and the highest ground of the map, with room)
                     NoiseKind::Earth => (-11000.0, 9000.0),
                     NoiseKind::EarthCoast => (0.0, 0.0),
@@ -1266,7 +1288,8 @@ impl BodyData {
             flora: None,
             shape: shape.map(std::sync::Arc::new),
             walk30: std::sync::OnceLock::new(),
-            earth: recipe.layers.iter().any(|l| l.noise.is_earth()),
+            earth: geo.is_none() && recipe.layers.iter().any(|l| l.noise.is_earth()),
+            geo,
             crest,
             volcanoes: vec![],
         };
@@ -1382,6 +1405,10 @@ impl BodyData {
             }
             let kind = if on_belt { u32::from((g >> 20) & 3 == 0) } else { u32::from((g >> 20) & 3 < 2) };
             let r = sc * if kind == 0 { 8000.0 + 3000.0 * u1 } else { 15000.0 + 7000.0 * u1 };
+            // (on a simulated planet a cone stands clear of the rivers that make their own way to the sea)
+            if self.geo.as_ref().is_some_and(|m| m.around(up, 0.5 * r).0 > 9.0) {
+                continue;
+            }
             if out.iter().any(|o| (o.c.to_d() - c.to_d()).length() < 4.0 * (o.r.max(r)) as f64) {
                 continue;
             }
@@ -1461,7 +1488,7 @@ impl BodyData {
     }
 
     /// `height_layers_reg` without the cirque lakes, and the share of the place the alpine range has (0 off them).
-    fn height_layers_raw(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River, f32) {
+    pub(crate) fn height_layers_raw(&self, p: WPos, up: Vec3, cap: u32, regs: Option<&mut [f32; MAX_LAYERS]>) -> (crate::shape::Sums, River, f32) {
         let mut alp = 0.0f32;
         let mut river = River { wl: self.sea_level, d: f32::MAX, rise: 0.0, hpre: f32::MIN, w: f32::MAX, wmax: f32::MIN, mf: f32::MIN, fall: 0.0, delta: 0.0, land: f32::MAX };
         let mut h = self.base;
@@ -1475,7 +1502,8 @@ impl BodyData {
         // and how far inside the belt (its spurs stand higher there)
         let mut spur = 0.0f32;
         // the Earth map here, read once (layers of the earth kinds)
-        let mut em: Option<[f32; 4]> = None;
+        let geo = self.geo.as_ref().map(|m| m.at(p, up, cap >= 3));
+        let mut em: Option<[f32; 4]> = geo.as_ref().map(|g| g.e);
         // the slope of the hill layers, per metre (erosion3g): the gullies run down it; a body has them if it has rivers
         // (gks: the river layer's relief, 0 without one)
         let mut gs = Vec3::ZERO;
@@ -1489,6 +1517,26 @@ impl BodyData {
             let mut mf = 1.0;
             if mask > 0 {
                 mf = l.w[1] + l.w[2] * reg[mask as usize - 1];
+            }
+            if noise == 9 {
+                // a simulated planet's rivers and lakes (see geomap::cut)
+                gks = l.x[0];
+                let Some(g) = geo.as_ref().filter(|_| cap >= 3) else { continue };
+                let (t, tgt, wl) = crate::geomap::cut(g, h, self.sea_level, l.x[0], l.v[0]);
+                if t > 0.0 || tgt != h {
+                    h = tgt;
+                    rcut = t;
+                    let keep = 1.0 - t;
+                    s.mtn *= keep;
+                    s.rug *= keep;
+                    s.carve *= keep;
+                    s.tc = s.tc * keep + t * tgt;
+                    s.pbw += l.x[3];
+                    s.pbt += l.x[3] * tgt;
+                    river = River { wl, d: if g.lake > 0.02 { 0.0 } else { g.d }, rise: wl - self.sea_level, fall: smoothstep(0.06, 0.15, g.fall) * t, ..river };
+                }
+                reg[i] = t;
+                continue;
             }
             if op == 3 {
                 // (for `river_clear`)
@@ -1519,7 +1567,7 @@ impl BodyData {
                     continue;
                 }
                 // (one field for both, asked once)
-                let r = *rugged.get_or_insert_with(|| rugged_region(p, self.seed));
+                let r = *rugged.get_or_insert_with(|| geo.as_ref().map_or_else(|| rugged_region(p, self.seed), |g| geo_rugged(g.e[3])));
                 let core = crag_region(r);
                 if noise == 5 {
                     mf = mf.min(1.0) * bl * core;
@@ -1663,6 +1711,7 @@ impl BodyData {
                 5 => crag3(p, k, n, seed),
                 6 => em.get_or_insert_with(|| crate::earth::sample(up))[0],
                 7 => em.get_or_insert_with(|| crate::earth::sample(up))[3],
+                10 => geo.as_ref().map_or(1.0, |g| g.open * crate::geomap::low(g.e[0])),
                 _ => fbm3(p, k, n, oct, seed),
             };
             // (the remap's slope, for the gullies' slope: plain and unit remaps only)
@@ -1781,6 +1830,9 @@ impl BodyData {
     /// info). `dirs` = the node's nine points, `arc` = its width in metres. `rugged_region` changes by less than
     /// 2.4e-4 a metre and no place of the node is further than 0.36 widths from one of the points.
     pub fn mountain_clear(&self, dirs: &[DVec3], arc: f32) -> bool {
+        if let Some(m) = &self.geo {
+            return geo_rugged(m.around(dirs[0].as_vec3(), arc * 0.75).2) < -0.24;
+        }
         !self.layers.iter().any(|l| l.u[0] & 0xff >= 4) || dirs.iter().all(|d| rugged_region(WPos::from_d(*d * self.radius), self.seed) + arc * 1.0e-4 < -0.24)
     }
 
@@ -1794,6 +1846,10 @@ impl BodyData {
     pub fn river_flags(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> (bool, bool) {
         // (terrain nodes are drawn from 3 to 6 times their width away, see terrain.rs: a node of 512 m or more is at
         // least 1.5 km off, beyond where the shaders draw tributaries)
+        if let Some(m) = &self.geo {
+            let (w, lake, _) = m.around(dirs[0].as_vec3(), arc * 0.75);
+            return (w == 0.0 && !lake, true);
+        }
         const TRIB_NODE_ARC: f32 = 300.0;
         let top = rivers.iter().fold(f32::MIN, |a, r| a.max(r.hpre));
         // all of it under the sea (deeper than a delta's silt plume reaches: 18 ks, see delta.rs), or where the
@@ -1846,6 +1902,9 @@ impl BodyData {
     /// what lies between them, or the coast's 32 km field says no delta there (it changes by well under 1e-4 a metre),
     /// or no river's line runs near enough.
     pub fn delta_clear(&self, dirs: &[DVec3], rivers: &[River], arc: f32) -> bool {
+        if self.geo.is_some() {
+            return true;
+        }
         for l in self.layers.iter().filter(|l| (l.u[0] >> 16) & 0xff == 3) {
             let ks = l.x[0];
             for (dir, r) in dirs.iter().zip(rivers) {
@@ -1956,7 +2015,9 @@ impl BodyData {
             return 0.0;
         }
         let b = &self.biome;
-        let n = fbm3(p, self.forest_kn.0, self.forest_kn.1, 4, self.seed ^ 0x77) * 0.5 + 0.5;
+        let cl = fbm3(p, 3, 9, 3, self.seed ^ 0x79);
+        // (the clearings' field also frays the edge of the woods: WOOD_FRAY in planet.wgsl)
+        let n = fbm3(p, self.forest_kn.0, self.forest_kn.1, 4, self.seed ^ 0x77) * 0.5 + 0.5 - cl * 0.26;
         let mut glades = 1.0;
         let mut d = match bs {
             // the biome moves the thresholds: 0.5 is the woods-and-clearings default, 1 closed forest, 0 none
@@ -1970,13 +2031,8 @@ impl BodyData {
         d *= 1.0 - smoothstep(b.treeline[0], b.treeline[1], self.climate_height(h, up));
         d *= smoothstep(wl + 1.5, wl + 5.0, h);
         d *= 1.0 - smoothstep(0.45, 0.75, slope);
-        d *= 1.0 - self.clearing(p) * glades;
+        d *= 1.0 - smoothstep(0.60, 0.72, cl * 0.5 + 0.5) * glades;
         d
-    }
-
-    /// Natural clearings and glades inside the forest (1 = open ground).
-    pub fn clearing(&self, p: WPos) -> f32 {
-        smoothstep(0.60, 0.72, fbm3(p, 3, 9, 3, self.seed ^ 0x79) * 0.5 + 0.5)
     }
 
     /// 0 = broadleaf, 1 = conifer mix factor.
@@ -2129,7 +2185,7 @@ fn layer(name: &str, noise: NoiseKind, wavelength: f32, octaves: u32, seed: u32,
     Layer { name: name.into(), noise, wavelength, octaves, seed, amplitude, ..Default::default() }
 }
 
-pub const PRESETS: &[&str] = &["earthlike", "showcase", "earth", "moon", "desert", "archipelago", "ice"];
+pub const PRESETS: &[&str] = &["earthlike", "showcase", "simulated", "earth", "moon", "desert", "archipelago", "ice"];
 /// The showcase planet: how much later its continents come in than earthlike's (noise units), and its lake districts
 /// (the lakes layer's smoothstep lo, hi, wavelength, seed). The band is narrow: a basin is filled all the way or
 /// not at all, as a half-filled one is a sheet of water a few metres deep, which from orbit was a shallow lake
@@ -2146,6 +2202,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
         // with oceans, highland belts and cold poles added.
         "earthlike" | "forest" => Some((
             TerrainRecipe {
+                geology: None,
                 base: 95.0,
                 sea_level: Some(40.0),
                 layers: vec![
@@ -2177,6 +2234,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
         // heights are true; on a smaller one the map shrinks with it and the mountains stand as tall as ever.
         "earth" => Some((
             TerrainRecipe {
+                geology: None,
                 base: 40.0,
                 sea_level: Some(40.0),
                 layers: vec![
@@ -2195,6 +2253,32 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
                     // full along a belt from relief 0.41, elsewhere from 0.79, none under 0.27)
                     Layer { bias: -0.22, target: 0.7, blend_lo: 20.0, blend_hi: 320.0, mask: "relief".into(), mask_bias: -4.5, mask_scale: 7.0, ..layer("alpine", NoiseKind::Alpine, 5000.0, 9, 0x78, 1700.0) },
                     Layer { blend_lo: 3.0, blend_hi: 15.0, mask: "rivers".into(), mask_bias: 1.0, mask_scale: -8.0, ..layer("crags", NoiseKind::Crag, 256.0, 4, 0x7b, 46.0) },
+                ],
+            },
+            Biome::default(),
+        )),
+        // A planet simulated from its seed (geology.rs): plates, uplift, winds and rain, rivers that cut their valleys and run
+        // to the sea, lakes in the hollows. The map gives the land down to half a kilometre; the layers here add what is
+        // smaller, most of it where the map is rugged and none of it across a river's way.
+        "simulated" => Some((
+            TerrainRecipe {
+                geology: Some(crate::geology::GeoRules::default()),
+                base: 40.0,
+                sea_level: Some(40.0),
+                layers: vec![
+                    Layer { amplitude: 1.0, ..layer("map", NoiseKind::Earth, 40000.0, 1, 0, 1.0) },
+                    Layer { op: Op::Mask, ..layer("relief", NoiseKind::EarthRelief, 40000.0, 1, 0, 0.0) },
+                    Layer { op: Op::Mask, ..layer("open", NoiseKind::GeoOpen, 40000.0, 1, 0, 0.0) },
+                    Layer { op: Op::Mask, mask: "open".into(), ..layer("rough", NoiseKind::EarthRelief, 40000.0, 1, 0, 0.0) },
+                    Layer { remap: Remap::Unit, power: 1.7, bias: -0.22, mask: "rough".into(), ..layer("mountains", NoiseKind::Erosion, 1300.0, 8, 0x33, 560.0) },
+                    Layer { mask: "open".into(), mask_bias: 0.25, mask_scale: 0.75, ..layer("hills", NoiseKind::Erosion, 420.0, 5, 0x44, 26.0) },
+                    Layer { mask: "open".into(), ..layer("mid", NoiseKind::Erosion, 1500.0, 4, 0x4a, 40.0) },
+                    layer("detail", NoiseKind::Fbm, 38.0, 3, 0x55, 1.2),
+                    Layer { bias: -0.22, target: 0.7, blend_lo: 20.0, blend_hi: 320.0, mask: "rough".into(), mask_bias: -3.4, mask_scale: 5.6, ..layer("alpine", NoiseKind::Alpine, 1800.0, 8, 0x78, 620.0) },
+                    // (the shore stays where the map has it, but for what the small hills do to it)
+                    Layer { lo: 5.0, amplitude: 0.0, ..layer("coast", NoiseKind::EarthCoast, 40000.0, 1, 0, 0.0) },
+                    Layer { op: Op::River, ..layer("rivers", NoiseKind::GeoRiver, 1000.0, 1, 0x66, 0.0) },
+                    Layer { blend_lo: 3.0, blend_hi: 15.0, mask: "open".into(), mask_bias: -0.4, mask_scale: 1.4, ..layer("crags", NoiseKind::Crag, 256.0, 4, 0x7b, 46.0) },
                 ],
             },
             Biome::default(),
@@ -2220,6 +2304,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
         }
         "moon" => Some((
             TerrainRecipe {
+                geology: None,
                 base: 0.0,
                 sea_level: None,
                 layers: vec![
@@ -2234,6 +2319,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
         )),
         "desert" => Some((
             TerrainRecipe {
+                geology: None,
                 base: 200.0,
                 sea_level: None,
                 layers: vec![
@@ -2249,6 +2335,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
         )),
         "archipelago" => Some((
             TerrainRecipe {
+                geology: None,
                 base: 20.0,
                 sea_level: Some(40.0),
                 layers: vec![
@@ -2263,6 +2350,7 @@ pub fn preset(name: &str, radius: f64) -> Option<(TerrainRecipe, Biome)> {
         )),
         "ice" => Some((
             TerrainRecipe {
+                geology: None,
                 base: 60.0,
                 sea_level: None,
                 layers: vec![

@@ -709,6 +709,7 @@ Add a planet or moon, or change fields of an existing one (matched by name). Siz
 | `spawn` | array | no | [lat, lon] of the body's site frame origin, in degrees. |
 | `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
 | `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
+| `geology` | any | no | How a simulated planet was made (preset `simulated`): {ocean, plates, uplift, age, rain, warmth, contrast, lakes, features}, each optional. ocean = share under the sea (0.62), plates = number of tectonic plates (0 = the seed's own), uplift = how fast mountains rise (1), age = how long rivers have worn them down (1; low is young and sharp, high old and rounded), rain (1), warmth added everywhere (0), contrast between equator and poles (1), lakes (1). features = land forms asked for by hand: [{kind: range\|rift\|land\|sea\|plateau\|plain\|lake\|rain, path: [[lat, lon], ...], width_km (40), strength (1)}]; they go into the simulation, so valleys, rivers and climate form round them. Fields change only what they name; null goes back to the preset's. Takes up to a minute (a map made before is kept). |
 
 Other parameters are accepted (see description).
 
@@ -739,8 +740,42 @@ Change how a body's terrain is generated: pick a preset, pass a layered noise re
 | `climate` | any | no | The planet's own climate rules for placing biomes: {tilt, temperature, contrast, wetness}, each optional. tilt = axial tilt in degrees (0 to 90; the poles are the ends of the spin axis; more tilt means a weaker fall of temperature from equator to pole). temperature, contrast and wetness are factors from 0 to 2 where 1 is Earth-like. showcase_km (0.5 to 50) shrinks the climate to that scale so every chosen biome gets a fair share in flowing regions a few times that size (0 = off). home_forest: true keeps the temperate broadleaf forest round the spawn, the planet's own climate beyond (the default world's Terra). null returns to Earth-like rules. |
 | `flora` | any | no | Dials for the size and density of plants and stones, saved with the body: a preset name (earth, jurassic, carboniferous, ice_age, miniature, overgrown) or {preset, tree_scale, tree_density, size_variance, undergrowth_scale, undergrowth_density, grass_height, rock_scale, rock_density, variation, species: {name: weight}, biomes: {biome: {same dials}}, fauna_scale}, each optional and 1 by default. Naming a preset starts again from it; other fields change only what they name; null removes the block. See list_biomes for ranges. |
 | `shape` | any | no | Terrain shape knobs, saved with the body: a preset name (default, gentle, flat, dramatic, plateau, playable) or {preset, relief, ruggedness, mountain_height, valley_depth, flatness, cliffiness, max_slope, valley_width, biomes: {biome: {same knobs}}}, each optional. All are 1 by default (no change) except max_slope (degrees, 0 = off). relief = overall height range, ruggedness = hills and small features, flatness = share of near-level land, cliffiness 0 = walkable slopes everywhere and above 1 = terraces and mesas, max_slope = gameplay slope cap. Naming a preset starts again from it; other fields change only what they name; null removes the block. get_body shows shape_in_effect and walkability. See list_biomes or describe_engine for ranges. |
+| `geology` | any | no | How a simulated planet was made (preset `simulated`): {ocean, plates, uplift, age, rain, warmth, contrast, lakes, features}, each optional. ocean = share under the sea (0.62), plates = number of tectonic plates (0 = the seed's own), uplift = how fast mountains rise (1), age = how long rivers have worn them down (1; low is young and sharp, high old and rounded), rain (1), warmth added everywhere (0), contrast between equator and poles (1), lakes (1). features = land forms asked for by hand: [{kind: range\|rift\|land\|sea\|plateau\|plain\|lake\|rain, path: [[lat, lon], ...], width_km (40), strength (1)}]; they go into the simulation, so valleys, rivers and climate form round them. Fields change only what they name; null goes back to the preset's. Takes up to a minute (a map made before is kept). |
 
 Returns: `the body, as get_body`
+
+### `planet_report`
+
+A simulated planet in numbers: share of land, continents, mountain ranges, the longest rivers with source and mouth, the biggest lakes, climate, each with [lat, lon]. With `map` it also draws the planet: the land, or one of the things that made it (plates, uplift, rain ...).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `body` | string | no | Body to report on (default: the one the player is on). |
+| `count` | integer | no | How many continents, ranges, rivers and lakes to list (default 6). Range 1 to 50. |
+| `map` | string | no | Also save a picture of the whole planet. One of: land, height, plates, uplift, rain, temperature, moisture, relief, rivers. |
+| `path` | string | no | Where to save that picture (default: screenshots/planet_<map>.png). |
+| `width` | integer | no | Its width in pixels (default 2048; the height is half of it). Range 256 to 4096. |
+
+Returns: `{body, seed, rules, land_share, highest, continents, ranges, rivers, lakes, climate, map?}`
+
+### `find_places`
+
+Find places of a kind on a simulated planet, the best first: a harbour for a port, a confluence or a river mouth for a town, a pass for a road, a plain for a farm. Use the result's lat and lon with teleport, screenshot, scatter or a body's spawn.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | yes | What to look for. One of: peak, pass, river, river_mouth, confluence, waterfall, lake, coast, harbour, valley, plain, island. |
+| `body` | string | no | Body to search (default: the one the player is on). |
+| `count` | integer | no | How many (default 5). Range 1 to 100. |
+| `lat` | number | no | Search round this latitude (with lon). Range -90 to 90. |
+| `lon` | number | no | Search round this longitude. Range -360 to 360. |
+| `within_km` | number | no | How far round lat and lon, or round the player without them (default 100 with lat and lon, else the whole planet). Range 1 to 1000000. |
+| `apart_km` | number | no | Least distance between two results (default 20). Range 0 to 1000000. |
+| `height` | array | no | [lowest, highest] metres above the sea. |
+| `temperature` | array | no | [lowest, highest], 0 polar to 1 equatorial (0.3 is about the edge of the taiga, 0.7 warm temperate). |
+| `moisture` | array | no | [lowest, highest], 0 desert to 1 rainforest. |
+
+Returns: `{body, kind, places: [{lat, lon, height_m, temperature, moisture, relief, river_width_m?, lake?, distance_km?}]}`
 
 ### `list_biomes`
 
