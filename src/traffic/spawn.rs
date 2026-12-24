@@ -366,8 +366,13 @@ fn fill_lane(sim: &mut TrafficSim, net: &mut RoadNetwork, l: LaneId, want: f32) 
         for k in 0..n {
             let s = 3.0 + slot * (k as f32 + 0.5) + (sim.rand() - 0.5) * (slot - 12.0).max(0.0);
             let v = lim * (0.4 + 0.3 * sim.rand());
-            if add_car(sim, net, l, s, v, None).is_some() {
+            if let Some(id) = add_car(sim, net, l, s, v, None) {
                 placed += 1;
+                if sim.windowed() {
+                    // (those far away are worked out twice a second: not all of a street, or a city, in the same step)
+                    let share = (id.wrapping_mul(0x9E37_79B9) >> 24) as f32 / 256.0;
+                    sim.cars.last_mut().unwrap().acc_dt = share * sim.cfg.coarse_dt;
+                }
             }
         }
     }
@@ -451,6 +456,14 @@ pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     }
     if !sim.cfg.respawn {
         return;
+    }
+    if let Some(f) = sim.focus.filter(|_| sim.windowed()) {
+        // the evening comes, or the clock was moved: fewer cars, first those nobody sees go
+        let on: Vec<usize> = (0..sim.cars.len()).filter(|&i| matches!(sim.cars[i].state, CarState::Driving) && sim.cars[i].bus.is_none() && !sim.cars[i].emergency).collect();
+        let over = (on.len() as f32 - target * 1.1).max(0.0) as usize;
+        for i in on.into_iter().filter(|&i| sim.cars[i].fleet.is_none() && sim.cars[i].pos.is_some_and(|p| p.distance(f) > 500.0)).take(over.min(60)).collect::<Vec<_>>() {
+            sim.cars[i].remove = true;
+        }
     }
     let driving = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && !c.emergency && c.bus.is_none()).count();
     let total = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving | CarState::Crashed { .. })).count();

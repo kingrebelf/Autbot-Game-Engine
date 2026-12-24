@@ -992,6 +992,15 @@ fn traffic_follows_the_camera_through_a_big_city() {
     assert!(there as f32 > want * 0.8, "{there} of {want}");
     assert_eq!(around(&sim, Vec2::new(-2000.0, 0.0), 1000.0), 0);
     assert!(sim.cars.len() <= sim.cfg.max_cars * 2);
+    // the small hours: the streets empty within a minute
+    sim.cfg.hour = Some(2.0);
+    sim.hour = 2.0;
+    for _ in 0..600 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net);
+    let there = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count();
+    assert!((there as f32) < want * 1.5 + 60.0, "{there} of {want}");
 }
 
 /// Cars that go where the traffic divides instead of by the best way keep moving and keep apart.

@@ -23,7 +23,7 @@ type P2 = [f32; 2];
 
 /// New routes planned per population tick (each a fraction of a millisecond at most).
 const ROUTES_PER_TICK: usize = 10;
-/// People looked at in a tick because they have no route yet.
+/// People looked at in a tick because they have no route yet, or to see whether what they do shows from the street.
 const ASKS_PER_TICK: usize = 400;
 /// Closer than this, people come out of a door rather than being there already.
 const SEEN_M: f32 = 70.0;
@@ -489,6 +489,7 @@ pub fn choose(e: &mut Engine, now: f64) {
     for (out, _) in &sorted {
         cands.extend(out);
     }
+    let mut asked = 0;
     for (d, i) in sorted.into_iter().flat_map(|x| x.1) {
         let r = &st.residents[i];
         let Some(pi) = r.at else { continue };
@@ -511,6 +512,11 @@ pub fn choose(e: &mut Engine, now: f64) {
             }
         }
         if r.spot.is_none() {
+            // (so many a tick, the others with the next: whoever has been asked is not asked again for a while)
+            asked += 1;
+            if asked > ASKS_PER_TICK {
+                continue;
+            }
             // is there something of what they do here that shows from the street? (asked again now and then)
             st.reach.quiet[i] = if p.kind == BUS_OUT { 0.0 } else { time + 15.0 + 15.0 * sim::quirk(r.id, 71) as f64 };
             let stay = (r.until * 8.0) as i64;
