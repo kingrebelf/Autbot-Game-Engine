@@ -31,6 +31,7 @@ pub mod names;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
+pub mod signs;
 mod streets;
 pub mod trades;
 pub mod yards;

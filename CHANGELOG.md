@@ -4,6 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Shops with a trade, a name and rooms to match
+- Every shop has a trade that fits its time and street (39 of them) and is furnished for it with some 50 new modelled
+  pieces: bread ovens, meat cases, looms of cloth, barber's chairs, dartboards. `plan_building {trade}` picks one.
+- Shops, inns, pubs, banks, offices and factories have names, on signs in the lettering of their time: Roman capitals
+  painted on the wall, a boot or a loaf on an iron bracket in the Middle Ages, gilt fascias, letters that glow after
+  dark. `lore` renames any of them, also in a town that stands already; `get_plan` lists the names.
+- Homes, pubs, hotel lobbies and offices differ from each other, with lamps to suit the room. Hotels, offices and flats
+  have their corridor along the building, so rooms are no longer long tunnels. Roman shops have rooms inside.
+- Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
+  runs up to them. They were a plain block across the road.
+- A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or

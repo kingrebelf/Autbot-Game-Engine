@@ -275,6 +275,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `technology` (`technology {year: 1890, set: true}`); `technology {year}` lists what a period can build.
 - **Names:** `make_names {kind: "airline", count, year, region}` makes names up; `lore {kinds, sites, words}` sets your own,
   which win on every sign and are saved with the scene.
+- **Shops:** each has a `trade` (`plan_building {building: "shop_house", trade: "bakery"}`) and a name on its sign
+  (`get_plan` gives `name` per building). `lore {sites: {"<plan>/<building id>": "The Gilded Eel"}}` renames one on the spot.
 - `plan_settlement {describe: "a poor riverside fishing village in medieval Japan", build: true}` plans and builds a
   whole place: site, roads over the land, walls, civic buildings and landmarks sized to the population, homes by wealth,
   wells, lights, bus stops, fields. Knobs (`era`, `region`, `wealth`, `settlement`, `population`, `seed`) win over the

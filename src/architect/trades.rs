@@ -81,6 +81,11 @@ pub fn deal(rs: &RuleSet, sites: &mut [Site]) {
     for s in sites.iter_mut().filter(|s| has_shop(rs, &s.building)) {
         let near: Vec<&String> = placed.iter().filter(|(c, _)| (c[0] - s.centre[0]).hypot(c[1] - s.centre[1]) < 120.0).map(|x| &x.1).collect();
         let mut rng = Rng::new(s.seed ^ 0x71);
+        // the counter of a post office sells paper and stamps, whatever its street is short of
+        if s.building == "post_office" && rs.trades.contains_key("newsagent") {
+            s.trade = "newsagent".into();
+            continue;
+        }
         s.trade = draw(rs, &s.tier, &mut rng, |k| 0.15f32.powi(near.iter().filter(|n| n.as_str() == k).count() as i32) / (1.0 + 0.5 * count.get(k).copied().unwrap_or(0.0)));
         *count.entry(s.trade.clone()).or_default() += 1.0;
         placed.push((s.centre, s.trade.clone()));

@@ -139,6 +139,7 @@ pub struct SettlementPlan {
     pub discs: Vec<super::grade::Disc>,
     pub rules: String,
     pub label: String,
+    pub year: i32,
     pub seed: u64,
     pub centre: [f32; 2],
     pub radius_m: f32,
@@ -292,6 +293,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     let plan = SettlementPlan {
         rules: rs.id.clone(),
         label: rs.label.clone(),
+        year: rs.year,
         seed: opt.seed,
         centre: [r2(centre.x), r2(centre.y)],
         radius_m: r2(radius),

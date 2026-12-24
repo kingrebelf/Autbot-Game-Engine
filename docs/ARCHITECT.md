@@ -74,6 +74,12 @@ in Pompeii "Pistrina Felicis". The same seed gives the same name, and signs in t
     lore {kinds: {airline: [{name: "Skylark Air", code: "SK", colors: ["#12315c", "#ffffff", "#d8412f"]}]},
           sites: {"harbour/12": "The Gilded Eel"}, words: {family: ["Holt", "Varga"], place: ["Dunmere"]}}
 
+Every shop, inn, pub, bank, office and factory of a town has a name, on a sign hung where its building has a board
+(`src/architect/signs.rs`): painted on the plaster in Roman capitals, a picture of the trade on an iron bracket in the
+Middle Ages, gilt letters on a painted fascia, cut-out letters that glow after dark. `get_plan {name}` gives each
+building's `name`. Site ids are `<plan>/<building id>`; when `lore` changes a name, the signs of towns that are already
+built are hung anew. The sign is an entity of its own (`data.sign`, `data.trade`, `data.site`).
+
 `kinds` names companies of a kind, `sites` one building, `words` the words other names are built from. The book is saved
 with the scene. `architect::lettering::write` puts a text on any plane as a mesh; `face_for` picks its typeface by year.
 
@@ -188,6 +194,11 @@ own suite plan), then adds:
 - **Windows** to the room's glazing ratio, clear of doors.
 - **Lights** from the room's lux target: lumens = lux × area / efficiency, with the era's light source (LED, gas,
   oil, candles, torches).
+- **Trades**: each shop has one (`rules/architect/trades.json`: 39 of them, from the scribe and the money changer to the
+  laundrette and the print lab, each with its period, regions and wealth) and is fitted out for it: ovens and loaf racks,
+  a meat case and rails, bolts of cloth, a barber's chairs. A town mixes them, so that neighbours differ;
+  `plan_building {building: "shop_house", trade: "bakery"}` picks one. Homes, pubs, lobbies and offices vary their
+  furniture the same way: an entry of a room in `rooms.json` can have a chance, a choice of pieces and a period.
 - **Furniture** with clearances (NKBA kitchen aisles, room round beds and tables, space behind seated diners), door
   swings kept clear, then proven walkable on a 10 cm grid: a path of main-path width between every pair of doors,
   and every item reachable at access width.
@@ -329,7 +340,7 @@ Built settlements and cities change what they show with the player's distance (`
 | `facade_m`..`cluster_m` (500 to 2000 m) | exterior | the building-kit meshes as built |
 | `near_m`..`facade_m` (100 to 500 m) | facade | the same meshes; at this range the kit's glass shows the rooms behind it (interior mapping: walls, floor, ceiling, furniture, curtains, varied per window, some lamps on after dark) |
 | within `near_m` (100 m) of a door | near | the building's furnished interior (floors, walls with doors and windows, stairs, railings, furniture, lights) is spawned inside its shell, nearest buildings first, at most `max_interiors` (3) at once |
-| within `enter_m` (6 m) of the door, or inside | inside | the shell stops colliding, and is hidden from the doorway on, so the player walks into the furnished rooms. The front steps, porch or terrace are solid pieces of their own |
+| within `enter_m` (6 m) of the door, or inside | inside | the shell stops colliding, and is hidden from the doorway on, so the player walks into the furnished rooms; until then the rooms are hidden and only their lamps shine out. The front steps, porch or terrace are solid pieces of their own |
 
     city_lod {}                                   # settings and what is loaded now
     city_lod {near_m: 60, max_interiors: 2}       # fewer interiors

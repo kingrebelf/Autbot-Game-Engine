@@ -73,6 +73,8 @@ struct Stored {
     stamps: Vec<crate::engine::StampDef>,
     /// trees removed along roads and on outlying sites
     trees: Vec<crate::destruction::ChangeKey>,
+    /// what its shops and other places are called (`signs`)
+    names: BTreeMap<usize, names::Name>,
 }
 
 static PLANS: Mutex<BTreeMap<String, Arc<Stored>>> = Mutex::new(BTreeMap::new());
@@ -259,15 +261,41 @@ pub fn make_names(e: &mut Engine, p: &Value) -> Result<Value, String> {
 }
 
 /// `lore`: the names an agent has chosen.
-pub fn lore(_e: &mut Engine, p: &Value) -> Result<Value, String> {
+pub fn lore(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if p.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) {
         names::set_lore(&Value::Null);
     }
     let part: serde_json::Map<String, Value> = ["kinds", "sites", "words"].iter().filter_map(|k| Some((k.to_string(), p.get(*k).filter(|v| !v.is_null())?.clone()))).collect();
+    let changed = p.get("clear").and_then(|v| v.as_bool()).unwrap_or(false) || !part.is_empty();
     if !part.is_empty() {
         names::add_lore(&Value::Object(part))?;
     }
-    Ok(json!({"lore": names::lore()}))
+    let signs = if changed { rehang(e) } else { 0 };
+    Ok(json!({"lore": names::lore(), "signs_changed": signs}))
+}
+
+/// Hang the signs of every built town anew where the lore book has changed them. Returns how many towns changed.
+fn rehang(e: &mut Engine) -> usize {
+    let plans: Vec<(String, Arc<Stored>)> = PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.clone())).collect();
+    let mut n = 0;
+    for (name, st) in plans {
+        let new = super::signs::names_of(&st.plan, &name);
+        if new == st.names || new.is_empty() {
+            continue;
+        }
+        let set: std::collections::HashSet<u32> = st.entities.iter().copied().collect();
+        let sign = |x: &crate::scene::Entity| x.tags.iter().any(|t| t == "architect") && x.data.get("sign").is_some();
+        e.scripts.ctx.borrow_mut().entities.retain(|x| !set.contains(&x.id) || !sign(x));
+        crate::world::remove_ids_if(e, &set, sign);
+        let body = st.params.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let ids = super::draw::draw_signs(e, &st.plan, &name, body, ENTITY_LIMIT);
+        let entities = st.entities.iter().copied().chain(ids).collect();
+        let st = Stored { plan: st.plan.clone(), params: st.params.clone(), entities, stamps: st.stamps.clone(), trees: st.trees.clone(), names: new };
+        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(st));
+        n += 1;
+    }
+    e.gc_generated_meshes();
+    n
 }
 
 // ------------------------------------------------------------------ catalogue and rules
@@ -380,7 +408,8 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["nav_sent"] = send_nav(e, &nav);
         out["nav"] = nav;
     }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees }));
+    let names = super::signs::names_of(&plan, &name);
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees, names }));
     bump();
     Ok(out)
 }
@@ -650,8 +679,14 @@ pub fn get_plan(_e: &mut Engine, p: &Value) -> Result<Value, String> {
         Some(n) => {
             let st = plans.get(n).ok_or_else(|| format!("no plan named '{n}'"))?;
             let mut v = serde_json::to_value(&st.plan).map_err(|e| e.to_string())?;
+            // what the shops, inns and offices are called
+            for b in v["buildings"].as_array_mut().into_iter().flatten() {
+                if let Some(n) = b["id"].as_u64().and_then(|id| st.names.get(&(id as usize))) {
+                    b["name"] = json!(n.name);
+                }
+            }
             if let Some(id) = p.get("building").and_then(|v| v.as_u64()) {
-                v = st.plan.buildings.iter().find(|b| b.id as u64 == id).map(|b| serde_json::to_value(b).unwrap_or_default()).ok_or(format!("no building {id} in '{n}'"))?;
+                v = v["buildings"].as_array().and_then(|l| l.iter().find(|b| b["id"].as_u64() == Some(id))).cloned().ok_or(format!("no building {id} in '{n}'"))?;
             }
             Ok(v)
         }
@@ -858,14 +893,14 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
             key = format!("{name}-{suffix}");
         }
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "plan": key, "terrain_edits": stamps.len()});
-        plans.insert(key, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees }));
+        plans.insert(key, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees, names: BTreeMap::new() }));
         bump();
     }
     Ok(out)
 }
 
 fn empty_plan() -> SettlementPlan {
-    SettlementPlan { discs: vec![], rules: String::new(), label: String::new(), seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
+    SettlementPlan { discs: vec![], rules: String::new(), label: String::new(), year: 0, seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0, pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![], stats: Value::Null }
 }
 
 // ------------------------------------------------------------------ navigation export
@@ -1073,10 +1108,10 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         built.push(json!({"district": d.name, "entities": ids.len()}));
         nav_places.push(json!({"name": d.name, "kind": "district", "pos": d.centre}));
         summaries.push(sum);
-        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Arc::new(Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees }));
+        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Arc::new(Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees, names: super::signs::names_of(&d.plan, &key) }));
         plans.push(key);
     }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Arc::new(Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees }));
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Arc::new(Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees, names: BTreeMap::new() }));
     plans.push(art_key);
     bump();
     let jobs: u32 = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).map(|b| b.jobs).sum();

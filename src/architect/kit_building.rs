@@ -2276,37 +2276,11 @@ fn balustrade(k: &mut Kb, f: &Fr, u: [f32; 2], y: f32, m: &Mat) {
 }
 
 /// A row of dentils and a deep cornice on one wall face at height `y` (its top).
-fn sign_band(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32, r: &mut R) {
+fn sign_band(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32, r: &mut R) {
     let board = Mat::new(M_PAINT, r.pick(&[[0.12, 0.22, 0.17], [0.13, 0.17, 0.28], [0.4, 0.1, 0.1], [0.1, 0.1, 0.11], [0.55, 0.42, 0.2], [0.18, 0.32, 0.36], [0.85, 0.83, 0.77]]));
-    let light = board.col.element_sum() > 1.0;
     slab(k, f, u, y, [0.0, out], &board);
-    // raised lettering read as a run of small blocks
-    let lm = Mat::new(M_PAINT, if light { [0.15, 0.15, 0.17] } else { [0.93, 0.9, 0.8] });
-    let h = (y[1] - y[0]) * 0.46;
-    let c = (u[0] + u[1]) * 0.5;
-    let n = 4 + (r.f() * 6.0) as usize;
-    let lw = (h * 0.62).min((u[1] - u[0]) * 0.8 / n as f32);
-    let ym = (y[0] + y[1]) * 0.5;
-    for i in 0..n {
-        if n > 6 && i == n / 2 {
-            continue;
-        }
-        // the reader faces the wall, so the text runs towards -u
-        let a = c - (i as f32 - n as f32 * 0.5) * lw;
-        let g = f.shift(0.0, out);
-        let mut stroke = |x0: f32, x1: f32, y0: f32, y1: f32, d: f32| slab(k, &g, [a - lw * x1, a - lw * x0], [ym + h * y0, ym + h * y1], [0.0, d], &lm);
-        // each letter an upright and an arm or two, from the head down
-        stroke(0.12, 0.32, -0.5, 0.5, 0.04);
-        let arms = 1 + (r.f() * 3.0) as usize;
-        for j in 0..arms {
-            let y = 0.5 - 0.4 * j as f32;
-            stroke(0.32, 0.82, y - 0.2, y, 0.04);
-        }
-        if r.chance(0.35) {
-            stroke(0.64, 0.82, -0.5, 0.5, 0.038);
-        }
-    }
-    let _ = st;
+    // the name is hung on it as an entity of its own (signs.rs)
+    k.signs.push(crate::architect::signs::SignSpot { at: f.at((u[0] + u[1]) * 0.5, (y[0] + y[1]) * 0.5, out), n: f.n, w: u[1] - u[0], h: y[1] - y[0] });
 }
 
 /// A canvas awning in stripes, sloping out over the pavement.
@@ -2397,7 +2371,7 @@ fn shop_wall(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, f: &Fr, len: f32, up
         for p in [a - 0.22, b] {
             slab(k, f, [p, p + 0.22], [y0 + 0.05, y0 + h + 0.55], [0.0, 0.09], &fm);
         }
-        sign_band(k, st, f, [a, b], [y0 + h, y0 + h + 0.5], 0.06, r);
+        sign_band(k, f, [a, b], [y0 + h, y0 + h + 0.5], 0.06, r);
         slab(k, f, [a - 0.24, b + 0.24], [y0 + h + 0.5, y0 + h + 0.62], [0.0, 0.2], &fm);
         if r.chance(0.55) && s.era != "ancient" {
             let c1 = Mat::new(M_PAINT, r.pick(&[[0.55, 0.12, 0.12], [0.12, 0.32, 0.22], [0.15, 0.25, 0.45], [0.75, 0.5, 0.15], [0.3, 0.3, 0.32]]));
@@ -3650,7 +3624,7 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
         for sd in [-1.0f32, 1.0] {
             let (a, b) = (u0 + sd * (core * 0.5 + 0.5), u0 + sd * (c.w * 0.5 - 0.6));
             if (a - b).abs() > 3.0 {
-                sign_band(k, &st, &f, [a.min(b), a.max(b)], [fh - 0.55, fh - 0.12], 0.08, r);
+                sign_band(k, &f, [a.min(b), a.max(b)], [fh - 0.55, fh - 0.12], 0.08, r);
             }
         }
     }
@@ -3751,7 +3725,7 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
     }
     if hotel {
         let c0 = c.w * 0.5;
-        sign_band(k, &st, &f, [c0 - c.w * 0.22, c0 + c.w * 0.22], [top + 0.05, top + 0.7], 0.12, r);
+        sign_band(k, &f, [c0 - c.w * 0.22, c0 + c.w * 0.22], [top + 0.05, top + 0.7], 0.12, r);
     }
     entrance(k, &st, s, c.z[0]);
 }
@@ -3800,7 +3774,7 @@ fn motel(k: &mut Kb, c: &Cx, r: &mut R) {
     let f = c.front();
     wall(k, &os, &f, c.w, 0.0, office.top(), &[Op::new(K::GlassDoor, c.w * 0.5, 1.9, 0.0, 2.4), Op::new(K::Strip, c.w * 0.21, c.w * 0.3, 0.5, 2.0), Op::new(K::Strip, c.w * 0.79, c.w * 0.3, 0.5, 2.0)], &os.wall_mat);
     canopy(k, &f, [0.4, c.w - 0.4], 2.75, 1.4, 0.25, 0, &st.accent);
-    sign_band(k, &st, &f, [c.w * 0.3, c.w * 0.7], [office.top() - 0.1, office.top() + 0.75], 0.15, r);
+    sign_band(k, &f, [c.w * 0.3, c.w * 0.7], [office.top() - 0.1, office.top() + 0.75], 0.15, r);
     entrance(k, &st, s, z0);
 }
 
@@ -4213,7 +4187,7 @@ fn big_box(k: &mut Kb, c: &Cx, r: &mut R) {
     cuboid_on(k, &f, [u0 - pw * 0.5 - 0.15, u0 + pw * 0.5 + 0.15], [ph, ph + 0.18], [-0.5, po + 0.15], &steel);
     let g = f.shift(0.0, po - 0.12);
     let sy = [dh + 0.5 + (ph - dh - 0.5) * 0.22, ph - (ph - dh - 0.5) * 0.18];
-    sign_band(k, &st, &g, [u0 - pw * 0.5 + pier + 0.3, u0 + pw * 0.5 - pier - 0.3], sy, 0.1, r);
+    sign_band(k, &g, [u0 - pw * 0.5 + pier + 0.3, u0 + pw * 0.5 - pier - 0.3], sy, 0.1, r);
     if mall || cinema {
         // an atrium roof light, or the auditorium boxes, rise above
         if mall {
@@ -4364,7 +4338,7 @@ fn warehouse(k: &mut Kb, c: &Cx, r: &mut R) {
         let ow = ob.min(c.w * 0.4).min(5.0);
         let u = c.w * 0.5;
         canopy(k, &f, [u - ow * 0.35, u + ow * 0.35], 2.7, 1.3, 0.16, 0, &st.accent);
-        sign_band(k, &st, &f, [u - 2.4, u + 2.4], [(h - 1.7).max(3.2), (h - 0.7).max(4.0)], 0.1, r);
+        sign_band(k, &f, [u - 2.4, u + 2.4], [(h - 1.7).max(3.2), (h - 0.7).max(4.0)], 0.1, r);
     }
     if data {
         canopy(k, &c.front(), [c.w * 0.5 - 2.6, c.w * 0.5 + 2.6], 2.9, 1.5, 0.3, 2, &st.accent);
@@ -4397,7 +4371,7 @@ fn factory(k: &mut Kb, c: &Cx, r: &mut R) {
     economy(&mut os, 2.0 * (c.w + off), of, 90.0);
     mass(k, &os, s, &om, r);
     let f = c.front();
-    sign_band(k, &st, &f, [c.w * 0.5 - (c.w * 0.25).min(8.0), c.w * 0.5 + (c.w * 0.25).min(8.0)], [om.top() + 0.1, om.top() + 0.85], 0.08, r);
+    sign_band(k, &f, [c.w * 0.5 - (c.w * 0.25).min(8.0), c.w * 0.5 + (c.w * 0.25).min(8.0)], [om.top() + 0.1, om.top() + 0.85], 0.08, r);
     // the shop floor
     let hall = walls_of(x0, x1, z0 + off, z1);
     let nz = 0;
@@ -4564,7 +4538,7 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
         let u = 0.4 + (c.w - 0.8) * i as f32 / n as f32;
         column(k, f.at(u, 0.0, -1.0), 0.28, 0.0, h, 2, &steel);
     }
-    sign_band(k, &st, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
+    sign_band(k, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
     let zs = z0 + front_d;
     if c.is(&["airport_terminal"]) || s.category != "transport" {
         // a gate pier with a lower roof and a glazed side
@@ -5052,7 +5026,7 @@ fn civic_modern(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &gs, &gf, ew, 0.0, 3.0f32.min(fh - 0.2), &[Op { hood: 9, ..Op::new(K::GlassDoor, ew * 0.5, dw, 0.0, 2.6) }], &conc);
     curtain(k, &st, &gf, ew, 3.0f32.min(fh - 0.2), 1.max(up - 1).max(1), (h - 0.4 - 3.0f32.min(fh - 0.2)) / 1.max(up - 1) as f32, 1.6, 0.0, &st.accent);
     canopy(k, &g, [u0 - ew * 0.5 - 0.9, u0 + ew * 0.5 + 0.9], 2.85, if small { 1.3 } else { 1.5 }, 0.26, if small { 0 } else { 3 }, &conc);
-    sign_band(k, &st, &g.shift(0.0, 0.02), [u0 - ew * 0.4, u0 + ew * 0.4], [h - 0.32, h + 0.32], 0.05, r);
+    sign_band(k, &g.shift(0.0, 0.02), [u0 - ew * 0.4, u0 + ew * 0.4], [h - 0.32, h + 0.32], 0.05, r);
     if c.is(&["police_station"]) {
         // blue lamp and an antenna mast
         lathe(k, Vec3::new(x1 - 2.0, 0.0, zf + 2.5), &[(0.12, h - 1.0), (0.05, h + 9.0)], 6, 0.0, true, true, &Mat::new(M_METAL, [0.7, 0.71, 0.72]));
@@ -5095,7 +5069,7 @@ fn fire_station(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &ds, &f, c.w, 0.0, c.body, &ops, &st.wall_mat);
     let conc = Mat::new(M_CONCRETE, [0.84, 0.83, 0.8]);
     canopy(k, &f, [0.4, c.w - 0.4], bh + 0.05, 1.0, 0.3, 0, &conc);
-    sign_band(k, &st, &f, [u0 - 4.0f32.min(c.w * 0.3), u0 + 4.0f32.min(c.w * 0.3)], [c.body + 0.05, c.body + 0.85], 0.1, r);
+    sign_band(k, &f, [u0 - 4.0f32.min(c.w * 0.3), u0 + 4.0f32.min(c.w * 0.3)], [c.body + 0.05, c.body + 0.85], 0.1, r);
     // garage tail and the hose tower
     let tail = Mass::new([c.x[0], c.x[1] - c.w * 0.3], [zb, c.z[1]], 1, c.fh, Roof::Flat).faces([Fa::Skip, Fa::Win, Fa::Win, Fa::Win]).parapet(0.5);
     mass(k, &st, s, &tail, r);
@@ -7322,7 +7296,7 @@ fn gas_station(k: &mut Kb, c: &Cx, r: &mut R) {
     wall(k, &st, &f, c.w, 0.0, h, &[Op { hood: 9, ..Op::new(K::GlassDoor, u, 1.9, 0.0, 2.5) }, Op { hood: 9, ..Op::new(K::Strip, (u - 1.25) * 0.5 + 0.2, u - 1.9, 0.6, 2.0) }, Op { hood: 9, ..Op::new(K::Strip, c.w - (u - 1.25) * 0.5 - 0.2, u - 1.9, 0.6, 2.0) }], &st.wall_mat);
     slab(k, &f, [0.0, c.w], [h - 0.35, h + 0.45], [0.0, 0.14], &brand);
     slab(k, &f, [0.0, c.w], [h - 0.47, h - 0.35], [0.0, 0.16], &white);
-    sign_band(k, &st, &f.shift(0.0, 0.14), [u - 2.4f32.min(u * 0.6), u + 2.4f32.min(u * 0.6)], [h - 0.28, h + 0.38], 0.04, r);
+    sign_band(k, &f.shift(0.0, 0.14), [u - 2.4f32.min(u * 0.6), u + 2.4f32.min(u * 0.6)], [h - 0.28, h + 0.38], 0.04, r);
     roof_plant(k, &st, c.x, [zs, z1], h + 0.02, 1, r);
     // canopy over the islands
     let ch = 4.9;
@@ -7427,7 +7401,7 @@ fn transit_canopy(k: &mut Kb, c: &Cx, r: &mut R) {
         wall(k, &st, &f, len, 0.0, h, &ops, &st.wall_mat);
     }
     canopy(k, &ws[0].0, [0.3, c.w - 0.3], 2.95, 1.4, 0.25, 0, &steel);
-    sign_band(k, &st, &ws[0].0, [c.w * 0.5 - 3.5, c.w * 0.5 + 3.5], [h - 0.25, h + 0.6], 0.12, r);
+    sign_band(k, &ws[0].0, [c.w * 0.5 - 3.5, c.w * 0.5 + 3.5], [h - 0.25, h + 0.6], 0.12, r);
     let nb = ((z1 - z0 - hd) / 9.0).round().max(1.0) as usize;
     let run = (z1 - z0 - hd) / nb as f32;
     for i in 0..nb {
@@ -8626,7 +8600,11 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
         slab(k, &g, [u[0] - 0.02, u[1] + 0.02], [0.85, 0.92], [0.3, 0.98], &Mat::new(M_WOOD, [0.45, 0.33, 0.22]));
     }
     let c1 = Mat::new(M_PAINT, r.pick(&[[0.6, 0.2, 0.15], [0.2, 0.35, 0.45], [0.7, 0.55, 0.25]]));
-    awning(k, &f, [0.25, c.w - 0.25], oh + 0.35, 1.2, &c1, &Mat::new(M_PAINT, [0.86, 0.8, 0.66]));
+    // the name is painted on the wall over the awning
+    if c.body > oh + 0.62 {
+        k.signs.push(crate::architect::signs::SignSpot { at: f.at(c.w * 0.5, oh + 0.36, 0.0), n: f.n, w: ow, h: 0.4 });
+    }
+    awning(k, &f, [0.25, c.w - 0.25], oh + 0.1, 1.0, &c1, &Mat::new(M_PAINT, [0.86, 0.8, 0.66]));
     steps(k, &st, &f, c.w * 0.5, 1.0, 0.03, st.door_drop);
 }
 
@@ -8634,6 +8612,11 @@ fn stall_shop(k: &mut Kb, c: &Cx, r: &mut R) {
 
 pub fn building(s: &KitSpec) -> Mesh {
     compose(s).m
+}
+
+/// The blank sign boards on a building.
+pub fn sign_spots(s: &KitSpec) -> Vec<crate::architect::signs::SignSpot> {
+    compose(s).signs
 }
 
 /// The steps, porch and terrace that lead to the front door, as boxes to stand on: the drawn building is one mesh whose

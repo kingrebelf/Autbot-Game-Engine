@@ -203,6 +203,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     for f in &plan.features {
         draw_feature(&mut pt, f, &footprints);
     }
+    super::signs::draw_signs(&mut pt, plan, name);
     super::yards::draw_yards(&mut pt, plan);
     pt.upload();
     if !field_planes {
@@ -284,6 +285,14 @@ pub fn draw_approach(e: &mut dyn Canvas, b: &super::settlement::Site, tags: Vec<
         let size = t.half * 2.0 - Vec3::new(0.02, 0.0, 0.02);
         pt.put("step", "cube", Vec3::new(c.x, b.floor_y + t.centre.y - 0.008, c.y), [b.angle_deg, 0.0, 0.0], size, t.color, 0.0, true, json!({"site": b.id}));
     }
+    pt.ids
+}
+
+/// The signs of a town alone (their names have changed).
+pub fn draw_signs(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, body: String, left: usize) -> Vec<u32> {
+    let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, String::new(), String::new());
+    super::signs::draw_signs(&mut pt, plan, name);
+    pt.upload();
     pt.ids
 }
 
