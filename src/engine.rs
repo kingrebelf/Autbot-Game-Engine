@@ -3257,6 +3257,8 @@ impl Engine {
         let new_ents = match v.get("entities") {
             Some(es) => {
                 let (mut ents, bad) = read_entities(es)?;
+                // (the player's body is made at run time: saves of some versions hold thousands of lost ones)
+                ents.retain(|x| !crate::character::is_body(x));
                 warnings.extend(bad);
                 let renumbered = settle_ids(&mut ents);
                 ents.iter_mut().for_each(|e| e.sanitize());
