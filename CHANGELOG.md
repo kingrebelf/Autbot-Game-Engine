@@ -33,6 +33,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the player. World maps show both.
 - Cars, traffic and walkers pass over and under highway bridges. See [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
 
+### Shops with a trade, a name and rooms to match
+- Every shop has a trade that fits its time and street (39 of them) and is furnished for it with some 50 new modelled
+  pieces: bread ovens, meat cases, looms of cloth, barber's chairs, dartboards. `plan_building {trade}` picks one.
+- Shops, inns, pubs, banks, offices and factories have names, on signs in the lettering of their time: Roman capitals
+  painted on the wall, a boot or a loaf on an iron bracket in the Middle Ages, gilt fascias, letters that glow after
+  dark. `lore` renames any of them, also in a town that stands already; `get_plan` lists the names.
+- Homes, pubs, hotel lobbies and offices differ from each other, with lamps to suit the room. Hotels, offices and flats
+  have their corridor along the building, so rooms are no longer long tunnels. Roman shops have rooms inside.
+- Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
+  runs up to them. They were a plain block across the road.
+- A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+=======
+
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
   skins (MakeHuman's CC0 data, 27.6 MB, built into the program), in place of blended ellipsoids and painted textures.

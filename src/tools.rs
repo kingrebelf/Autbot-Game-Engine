@@ -984,12 +984,12 @@ fn build() -> Vec<Tool> {
             .param(string("town", "The town they belong to (some names use it)."))
             .returns("{kind, year, region, rules_of, names: [{name, trade, code, colors, lore}]}")
             .run(ar::make_names),
-        Tool::new("lore", "architect", "The world's own names. Whatever is in the lore book wins over made-up names, on every sign, desk, ship and aircraft planned from then on, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: \"Skylark Air\", code: \"SK\", colors: [\"#12315c\", \"#ffffff\", \"#d8412f\"]}, \"Meridian\"]}. sites: the name of one building or site by its id, e.g. {\"Dorn/s12\": \"The Gilded Eel\"}. words: words to build names from, e.g. {family: [\"Holt\", \"Varga\"], place: [\"Dunmere\"], coined: [\"Zentra\"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.")
+        Tool::new("lore", "architect", "The world's own names. Whatever is in the lore book wins over made-up names, on every desk, ship and aircraft planned from then on and on the signs of towns that stand already, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: \"Skylark Air\", code: \"SK\", colors: [\"#12315c\", \"#ffffff\", \"#d8412f\"]}, \"Meridian\"]}. sites: the name of one building or site by its id, <plan>/<building id> as in get_plan, e.g. {\"Dorn/12\": \"The Gilded Eel\"}. words: words to build names from, e.g. {family: [\"Holt\", \"Varga\"], place: [\"Dunmere\"], coined: [\"Zentra\"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.")
             .param(obj("kinds", "{<kind>: [name or {name, trade?, code?, colors?: [main, second, accent]}]}"))
             .param(obj("sites", "{<site or building id>: name or {name, ...}}"))
             .param(obj("words", "{family | given | place | coined | geo | adj | beast | thing: [words]}"))
             .param(boolean("clear", "Empty the book first."))
-            .returns("{lore}")
+            .returns("{lore, signs_changed: towns whose signs were hung anew}")
             .run(ar::lore),
         Tool::new("plan_settlement", "architect", "Plan a whole place by rule and optionally build it: site, roads over the land, squares, walls and gates, civic buildings and landmarks sized to the population, plots, homes by wealth tier, wells, lights, bus stops, hydrants, fields. Describe it in words and/or set the knobs. Every plan is validated; anything that breaks a rule is dropped before you see it. Kept by name for validate_plan, get_plan and clear_settlement.")
             .params(place_params())
@@ -1016,6 +1016,7 @@ fn build() -> Vec<Tool> {
             .param(num("depth", "Footprint depth in metres.").range(2.0, 500.0))
             .param(int("floors", "Storeys (default from the building type).").range(1.0, 200.0))
             .param(string("tier", "Wealth tier of the household: poor, working, middle, affluent, elite (default: the wealth knob)."))
+            .param(string("trade", "What the shop on the ground floor deals in, such as bakery, bookshop, barber or cookshop (default: picked by era, wealth and seed; a wrong name lists the trades of the era)."))
             .param(int("seed", "Variation seed (default 1).").min(0.0))
             .param(boolean("build", "Draw it in the world (no roof unless roof is true, so you can look in)."))
             .param(num("x", "Centre X when building (default: in front of the player)."))
