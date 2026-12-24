@@ -316,7 +316,7 @@ fn finish_parts(parts: Vec<wgpu::CommandEncoder>, perf: &mut crate::perf::Perf) 
     });
     let mut out = vec![];
     for (i, (cb, ms)) in done.into_iter().enumerate() {
-        perf.cpu(["finish begin", "finish main", "finish post", "finish more"][i.min(3)], ms);
+        perf.cpu(["finish begin", "finish main", "finish glass", "finish post"][i.min(3)], ms);
         out.push(cb);
     }
     out
@@ -4317,7 +4317,7 @@ impl Renderer {
             draw_args(&mut pass, &self.veg_draws_buf, first, n0 + n1);
             draws += n0 + n1;
         }
-        // (the frame is recorded in three pieces, which finish_parts turns into commands side by side)
+        // (the frame is recorded in four pieces, which finish_parts turns into commands side by side)
         let mut parts = vec![std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame main") }))];
         // main pass
         self.perf.gpu_mark(&mut enc, "main begin");
@@ -4456,7 +4456,7 @@ impl Renderer {
             draws += 5;
             self.perf.gpu_mark_rp(&mut pass, "main end");
         }
-        parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));
+        parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame glass") })));
         // depth pyramid for next frame's occlusion culling, from the opaque scene: before the glass pass, whose
         // see-through panes write depth but hide nothing (built after it, the pyramid culled what stands behind a
         // window, and the next frame's glass showed the sky in its place)
@@ -4516,6 +4516,7 @@ impl Renderer {
             }
         }
         // post
+        parts.push(std::mem::replace(&mut enc, self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame post") })));
         self.perf.gpu_mark(&mut enc, "post");
         self.postfx.run_pre(&mut enc, &self.bg_post);
         // the temporal resolve: DLSS where it is the upscaler (its command buffer goes in the same submit, right
