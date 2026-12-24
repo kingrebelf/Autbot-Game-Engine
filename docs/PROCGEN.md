@@ -771,6 +771,8 @@ the script function `biome(x, z)` return the biome's name.
 
 ### Animals
 
+![Elk, deer, gazelles, wildebeest, bison, caribou, mountain goats and a zebra, all sculpted in code](images/wildlife_kinds.jpg)
+
 Small animals are placed by rule like plants and streamed with the vegetation tiles (`src/fauna.rs`); they are
 decoration only. `flora.fauna_scale` multiplies their numbers (0 = none).
 

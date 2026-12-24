@@ -87,6 +87,8 @@ moss, pebbles and turf.
 
 ## How a forest is laid out
 
+![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](images/forest_ecology.jpg)
+
 The rules are those of a real wood (`generate_plants` and `Rivals` in `src/forest.rs`):
 
 - **Room.** Every crown needs its place. Two trees may stand no closer than 66 % (in the wet tropics, where crowns stand in storeys, 45 %) of the sum of their crown radii, so

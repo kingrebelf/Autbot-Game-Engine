@@ -278,15 +278,16 @@ Two things set it apart:
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
 | World streaming | The surface is cut into 256 m cells; entities of far cells are unloaded into a world store (RAM, then disk) and come back as the camera nears, with a look-ahead along its velocity. 50,000 entities over 20 km cost 1.8 ms of CPU a frame instead of 27 ms. Saves keep every entity. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md). |
-
 | Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
-
-![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
-
-![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 | Third person | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
 | Character Studio | People made in code from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age, height, weight, muscle, posture, 8 body and 14 face sliders, melanin and haemoglobin skin with freckles and weathering, baked per-person skin textures (albedo, normal map with pores and age wrinkles, occlusion and roughness; 512 to 4096 px, most texels on the face), textured eyes with an iris behind a cornea, lash cards, teeth and tongue, expression lines in the blend shapes, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 10 hair styles as hair cards, beards and stubble, and 12 layered garments, on a UE-style skeleton with twist bones and idle, walk and run clips. Same seed, same person; cached as `.glb`; residents can wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
 | Cloth and hair | Skirts, coats, hems and long hair are simulated (XPBD on a coarse proxy, pinned to the skin, capsule collisions from the skeleton, wind, inertia, teleport resets) and added in the GPU skinning pass; level of detail by distance and a particle budget. Hair is alpha-tested cards with generated strand textures (melanin per strand, grey with age), clumping and frizz. `cloth_state`, `set_cloth`. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md). |
+
+![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
+
+![Elk, deer, gazelles, wildebeest, bison, caribou, mountain goats and a zebra, all sculpted in code](docs/images/wildlife_kinds.jpg)
+
+![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
 
 ![Character Studio: eight generated people, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
