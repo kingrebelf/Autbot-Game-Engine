@@ -421,9 +421,52 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
     gn.plan.notes = seen.into_iter().map(|(n, c)| if c > 1 { format!("{n} (x{c})") } else { n }).collect();
     super::junctions::reach_roads(&mut gn.plan.roads, &gn.plan.buildings, ground);
     super::grading::join(&mut gn.plan.roads.iter_mut().collect::<Vec<_>>());
-    gn.seat(ground);
+    if !discs.is_empty() {
+        gn.plan.discs = grade::follow(land, &discs, &gn.plan.roads.iter().collect::<Vec<_>>());
+    }
+    let new_discs = gn.plan.discs.clone();
+    let followed = grade::Graded::new(land, &new_discs);
+    let ground: &dyn Ground = if discs.is_empty() { ground } else { &followed };
+    if !discs.is_empty() {
+        gn.plan.roads.iter_mut().for_each(|r| r.reground(ground));
+    }
+    seat(&mut gn.plan, ground);
     gn.stats();
     gn.plan
+}
+
+/// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
+/// of the street at its door, as far as a cut of 3.4 m and a fill of 2 m allow.
+pub(super) fn seat(plan: &mut SettlementPlan, g: &dyn Ground) {
+    let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
+    for b in plan.buildings.iter_mut().filter(|b| !b.stilts) {
+        let (lo, hi, _) = footprint_ground(g, &b.obb);
+        if b.pad.is_none() {
+            // parks, fountains and stones lie on the ground as it is
+            b.floor_y = r2(b.floor_y + hi - b.ground_max);
+            (b.ground_min, b.ground_max) = (r2(lo), r2(hi));
+            continue;
+        }
+        let d = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.5));
+        let near = roads.iter().enumerate().map(|(i, (p, w))| {
+            let (dist, s) = geom::dist_point_poly(d, p);
+            (dist - w, i, s)
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < 30.0);
+        let want = match near {
+            Some((_, i, s)) => {
+                let r = &plan.roads[i];
+                let st = super::grading::stations(&roads[i].0);
+                let k = st.partition_point(|v| *v < s).clamp(1, st.len() - 1);
+                let t = ((s - st[k - 1]) / (st[k] - st[k - 1]).max(1e-3)).clamp(0.0, 1.0);
+                r.points[k - 1][1] + (r.points[k][1] - r.points[k - 1][1]) * t + 0.1
+            }
+            None => g.height(d.x, d.y),
+        };
+        let pad = want.min(lo + 2.0).max(hi - 3.4);
+        b.pad = Some(r2(pad));
+        b.floor_y = r2(pad + 0.3);
+        (b.ground_min, b.ground_max) = (r2(lo), r2(hi));
+    }
 }
 
 /// How many ordinary plots a building of this type needs side by side (blocks of flats take
@@ -933,34 +976,6 @@ impl Gen<'_> {
             }
         }
         best
-    }
-
-    /// Builders cut into the bank and fill below it until the floor meets the street: every pad goes to the level
-    /// of the street at its door, as far as a cut of 3.4 m and a fill of 2 m allow.
-    fn seat(&mut self, g: &dyn Ground) {
-        let roads: Vec<(Vec<Vec2>, f32)> = self.plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
-        for b in self.plan.buildings.iter_mut().filter(|b| b.pad.is_some()) {
-            let (lo, hi, _) = footprint_ground(g, &b.obb);
-            let d = b.obb.to_world(Vec2::new(0.0, -b.obb.half.y - 1.5));
-            let near = roads.iter().enumerate().map(|(i, (p, w))| {
-                let (dist, s) = geom::dist_point_poly(d, p);
-                (dist - w, i, s)
-            }).min_by(|a, b| a.0.total_cmp(&b.0)).filter(|n| n.0 < 30.0);
-            let want = match near {
-                Some((_, i, s)) => {
-                    let r = &self.plan.roads[i];
-                    let st = super::grading::stations(&roads[i].0);
-                    let k = st.partition_point(|v| *v < s).clamp(1, st.len() - 1);
-                    let t = ((s - st[k - 1]) / (st[k] - st[k - 1]).max(1e-3)).clamp(0.0, 1.0);
-                    r.points[k - 1][1] + (r.points[k][1] - r.points[k - 1][1]) * t + 0.1
-                }
-                None => g.height(d.x, d.y),
-            };
-            let pad = want.min(lo + 2.0).max(hi - 3.4);
-            b.pad = Some(r2(pad));
-            b.floor_y = r2(pad + 0.3);
-            (b.ground_min, b.ground_max) = (r2(lo), r2(hi));
-        }
     }
 
     /// Make a site record for a building type at an oriented footprint.

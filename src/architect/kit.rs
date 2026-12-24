@@ -600,7 +600,7 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
                 k.prism(Vec3::ZERO, 0.07, 0.5, 3.2, 8, &post, false);
                 k.prism(Vec3::ZERO, 0.12, 3.2, 3.3, 8, &post, true);
                 let mut gl = Mat::new(M_PAINT, [1.0, 0.85, 0.6]);
-                gl.layer = 0;
+                gl.layer = 8;
                 k.aabb(Vec3::new(-0.16, 3.3, -0.16), Vec3::new(0.16, 3.75, 0.16), &gl);
                 for (x, z) in [(-0.17, -0.17), (0.17, -0.17), (0.17, 0.17), (-0.17, 0.17)] {
                     k.aabb(Vec3::new(x - 0.02, 3.3, z - 0.02), Vec3::new(x + 0.02, 3.75, z + 0.02), &iron);
@@ -615,7 +615,7 @@ pub fn prop_m(s: &PropSpec) -> (Mesh, Vec3, f32) {
             k.beam(Vec3::new(0.0, 7.5, 0.0), Vec3::new(0.0, 7.75, 1.6), Vec3::X, 0.08, 0.08, &grey);
             k.aabb(Vec3::new(-0.16, 7.62, 1.3), Vec3::new(0.16, 7.8, 2.1), &grey);
             let mut lens = Mat::new(M_PAINT, [1.0, 0.95, 0.85]);
-            lens.layer = 0;
+            lens.layer = 8;
             k.aabb(Vec3::new(-0.13, 7.6, 1.35), Vec3::new(0.13, 7.62, 2.05), &lens);
             (k.m, Vec3::new(0.5, 7.8, 4.2), 3.9)
         }

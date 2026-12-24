@@ -8,6 +8,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Streets are laid out anew: surveyed grids with blocks turned to the slope, market towns grown along their old
   roads, radial towns with rings, villages along one street, suburbs of collectors and closes with turning circles.
   Every street meets the next at a junction, and a place is as large as its people need.
+- Towns on hills grade their land first and once more when the streets are laid (`src/architect/grade.rs`): planned on
+  the slopes of Terra, a town of 1,000 homes used to find room for a handful. It now builds in full, in about five
+  seconds, with its houses level with their streets.
+- Main roads run on into the country, and meet it at one height. Lighthouses, marinas and watermills need water.
+- After dark windows light up and street lamps glow, light the road and go out by day (`dusk` on any light). Moonlight
+  counted as daylight before, so towns stayed dark.
+- From afar a town keeps its streets and its skyline, with roofs, however short the streaming distance; a town built out
+  of the player's sight gets its interiors. Front steps and porches can be walked up. Lawns reach the pavement.
 - Houses stand level with their street on hillsides: the plot is cut or filled instead of the house standing on a tall
   plinth behind a long stair. Houses are wider than they are deep where real ones are.
 - Yards, drives, garden walls, hedges and fences by region and wealth; parks, greens and market squares laid out as
@@ -20,7 +28,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A building's front stays drawn until the player is in the doorway (it vanished 6 m away).
 - Roads in the Americas have yellow centre lines. `road_network_build` takes that, and the side of the road traffic
   keeps to, from the settlement's region.
-- Traffic: a driver leaves the car behind room to react before changing lane.
+- Traffic: a car that left a parking space could shoot off at hundreds of metres a second (its time parked counted as one
+  step). Drivers leave the car behind room before changing lane, watch for cars turning into that lane, and fall in
+  behind when they run out of road while passing.
 
 ### Forests that follow the rules of a real wood
 - Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that

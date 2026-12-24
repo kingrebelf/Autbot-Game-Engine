@@ -442,6 +442,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     if let Some(s) = shaped {
         notes.push(format!("The land was graded for the streets: up to {:.0} m of cut and {:.0} m of fill.", s.cut, s.fill));
     }
+    let land = g;
     let graded = Graded::new(g, &discs);
     let g: &dyn Ground = &graded;
     let mut districts = vec![];
@@ -496,6 +497,13 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     super::junctions::reach_roads(&mut arterials, &[], g);
     let mut roads: Vec<_> = arterials.iter_mut().chain(districts.iter_mut().flat_map(|d| &mut d.plan.roads)).collect();
     super::grading::join(&mut roads);
+    // the land follows the finished streets, and the houses the land
+    let discs = super::grade::follow(land, &discs, &roads.iter().map(|r| &**r).collect::<Vec<_>>());
+    if !discs.is_empty() {
+        let g = Graded::new(land, &discs);
+        roads.iter_mut().for_each(|r| r.reground(&g));
+        districts.iter_mut().for_each(|d| super::settlement::seat(&mut d.plan, &g));
+    }
     resolve_conflicts(&mut districts, &arterials, &mut notes);
     let label = format!("{}-district {} city", districts.len(), base.era.replace('_', " "));
     Ok(CityPlan { label, centre: [geom::r2(opt.centre.x), geom::r2(opt.centre.y)], seed: opt.seed, districts, arterials, notes, discs })

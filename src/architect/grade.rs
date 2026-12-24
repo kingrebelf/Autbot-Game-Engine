@@ -193,6 +193,60 @@ pub fn plan(g: &dyn Ground, areas: &[(Vec2, f32)], limit: f32, most: f32) -> Opt
     (!out.discs.is_empty()).then_some(out)
 }
 
+/// The discs moved so that the land follows the finished streets: where a street had to be cut or filled to keep its
+/// gradient, the ground along it goes with it, and houses stand level with their street instead of on a bank.
+pub fn follow(land: &dyn Ground, discs: &[Disc], roads: &[&super::roads::Road]) -> Vec<Disc> {
+    const REACH: f32 = 110.0;
+    let mut out = discs.to_vec();
+    if out.is_empty() {
+        return out;
+    }
+    // points along the streets, every 12 m or so; what crosses water or a dip on a bridge says nothing about the land
+    let mut pts: Vec<(Vec2, f32)> = vec![];
+    for r in roads {
+        let mut last = f32::MIN;
+        let st = super::grading::stations(&r.xz());
+        for (k, p) in r.points.iter().enumerate() {
+            let bridge = r.structures.iter().any(|x| matches!(x.kind.as_str(), "bridge" | "tunnel" | "ford") && st[k] > x.from_m - 6.0 && st[k] < x.to_m + 6.0);
+            if st[k] - last >= 12.0 && !bridge && r.water[k] < r.ground[k] {
+                last = st[k];
+                pts.push((Vec2::new(p[0], p[2]), p[1]));
+            }
+        }
+    }
+    let mut near: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+    for (i, (p, _)) in pts.iter().enumerate() {
+        near.entry(((p.x / REACH).floor() as i32, (p.y / REACH).floor() as i32)).or_default().push(i as u32);
+    }
+    for _ in 0..4 {
+        let miss: Vec<f32> = {
+            let g = Graded::new(land, &out);
+            pts.iter().map(|(p, y)| (y - g.height(p.x, p.y)).clamp(-12.0, 12.0)).collect()
+        };
+        // how far the ground at `q` is to move: the misses round it, the nearest counting most, less far from any street
+        let shift = |q: Vec2| {
+            let (cx, cy) = ((q.x / REACH).floor() as i32, (q.y / REACH).floor() as i32);
+            let (mut sum, mut w) = (0.0f32, 0.12f32);
+            for i in (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y))).filter_map(|c| near.get(&c)).flatten() {
+                let d2 = pts[*i as usize].0.distance_squared(q);
+                let k = (-d2 / (2.0 * 28.0 * 28.0)).exp();
+                sum += miss[*i as usize] * k;
+                w += k;
+            }
+            sum / w
+        };
+        out = out
+            .iter()
+            .map(|d| {
+                let e = 8.0;
+                let g = Vec2::new(shift(d.p + Vec2::X * e) - shift(d.p - Vec2::X * e), shift(d.p + Vec2::Y * e) - shift(d.p - Vec2::Y * e)) / (2.0 * e);
+                Disc { p: d.p, h: d.h + shift(d.p), slope: d.slope + g }
+            })
+            .collect();
+    }
+    out
+}
+
 /// A ground with discs laid on it.
 pub struct Graded<'a> {
     inner: &'a dyn Ground,

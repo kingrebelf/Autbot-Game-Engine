@@ -35,6 +35,12 @@ fn around(sim: &TrafficSim, lane: LaneId, s: f32, me: usize) -> (Option<(usize, 
     (lead, fol)
 }
 
+/// The car nearest behind position `s` of a lane that is still on a connector into it.
+fn turning_in(sim: &TrafficSim, net: &RoadNetwork, lane: &crate::roadnet::Lane, s: f32, my_len: f32) -> Option<(usize, f32)> {
+    let cars = lane.predecessors.iter().filter_map(|k| Some((net.connector(*k)?.length, sim.occ.get(&Seg::Conn(*k))?)));
+    cars.flat_map(|(len, list)| list.iter().map(move |o| (o.idx, s + len - o.s - (my_len + sim.cars[o.idx].len) * 0.5))).min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 fn acc(sim: &TrafficSim, i: usize, lead: Option<(usize, f32)>) -> f32 {
     let c = &sim.cars[i];
     let v0 = c.v0.max(2.0);
@@ -75,7 +81,10 @@ pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action>
             continue;
         }
         let s2 = c.s * bl.length / lane.length.max(0.1);
-        let (lead_b, fol_b) = around(sim, b, s2, i);
+        let (lead_b, mut fol_b) = around(sim, b, s2, i);
+        if fol_b.is_none() && s2 < 40.0 {
+            fol_b = turning_in(sim, net, bl, s2, c.len);
+        }
         // room for the car behind to see it and slow down (cars far from the player think only twice a second)
         let room = |f: usize| 1.0 + sim.cars[f].v * 0.6 + (sim.cars[f].v - c.v).max(0.0) * 0.8;
         if lead_b.is_some_and(|x| x.1 < 1.0) || fol_b.is_some_and(|x| x.1 < room(x.0)) {

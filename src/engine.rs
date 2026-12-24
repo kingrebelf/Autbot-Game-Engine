@@ -1835,7 +1835,7 @@ impl Engine {
                     let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
                     let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
                     let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
+                    let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                         let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                         let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                         crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
@@ -1867,7 +1867,7 @@ impl Engine {
                 let bi = self.body_or_home(&e.body);
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
                 let wp = self.entity_body_pos(e, bi);
-                if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
+                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark)) {
                     let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();

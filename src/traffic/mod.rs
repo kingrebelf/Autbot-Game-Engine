@@ -672,7 +672,7 @@ impl TrafficSim {
         let mut detectors = vec![];
         for i in 0..self.cars.len() {
             let Some(d) = decisions[i].take() else { continue };
-            let step_dt = if self.cars[i].coarse { self.cars[i].acc_dt } else { dt };
+            let step_dt = if self.cars[i].coarse { self.cars[i].acc_dt.min(coarse_dt + dt) } else { dt };
             self.cars[i].acc_dt = 0.0;
             if d.detector.is_some() && t - self.cars[i].last_detector > 1.0 {
                 detectors.push(d.detector.unwrap());
@@ -1111,6 +1111,7 @@ impl TrafficSim {
                         self.occ.entry(seg).or_default().push(Occ { s: s0, idx: i, lat: 0.0, reverse: false });
                         let c = &mut self.cars[i];
                         c.state = CarState::Driving;
+                        c.acc_dt = 0.0; // the time it stood here is not time it drove
                         c.v = 1.0;
                         if let Some(sp) = c.space.take() {
                             net.vacate(sp);

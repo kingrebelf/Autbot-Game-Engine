@@ -61,13 +61,14 @@ next to the executable overrides the built-in copies, so a game can ship its own
 The generator works in this order, reading every number from the rules:
 
 1. **Size** from population and density. Big cities are planned as their core plus main services (raise `max_buildings`).
-2. **Site** (with `find_site`): water nearby, flat ground, high ground for defence, weighted by era.
+2. **Site** (with `find_site`): water nearby, flat ground, high ground for defence, weighted by era, and as little earth
+   to move as can be found. Then the land is **graded** (see [Grading the land](#grading-the-land)).
 3. **Centre**: market place, forum, plaza, green or none.
 4. **Streets** by pattern: organic, grid, radial, linear, cul-de-sac, cluster (see [Streets](#streets) below). Exits
    are routed over the land to the edge of the area.
 5. **Walls**, gates and towers where the era and size call for them, with a clear zone outside.
 6. **Civic buildings and landmarks** placed where their rule says: centre, main street, waterfront, high ground,
-   edge, outside. Each has a population threshold, a chance and a maximum, so a town of 8,000 gets a gas station,
+   edge, outside. A lighthouse, marina or watermill is left out where there is no water. Each has a population threshold, a chance and a maximum, so a town of 8,000 gets a gas station,
    school, police and fire station, and a city gets a stadium, opera house, hospital, metro stations and an airport
    (on a flat runway strip of the right length).
 7. **Plots** shoulder to shoulder along the streets: medieval burgage strips, Roman insulae, suburban lots. Corner
@@ -122,6 +123,18 @@ too steep for it or the edge of town. What it follows while it is traced is the 
 | `cul_de_sac` | collectors off the main road, closes off the collectors, some of them loops; houses turn their back on the main road and only the shops near the middle front it |
 
 A street that ends in the open gets a turning circle when cars use it. At a junction the streets meet at one height and the kerbs drop across the crossing.
+
+Main roads run on into the country at both ends, over the hill or round it, so a town is never an island of streets.
+
+### Grading the land
+
+A place planned on hills shapes its land first, as its builders did (`src/architect/grade.rs`). The ground is smoothed
+only as far as its streets need: to 8% for a survey grid, 11% for radial towns and suburbs, 13% for towns that grew along
+their lanes. It moves at most about 28 m of earth for grids and suburbs and 16 m for older places, eases into the hills
+round it, and leaves rivers and shores alone. When the streets are laid, the ground is moved once more to follow them, so
+a street that had to be cut in or banked up to keep its gradient takes the land beside it along, and houses stand level
+with their street. The plan's notes say how much was cut and filled. A city is graded in one piece. The result is a
+lattice of sloping discs among the [terrain edits](TERRAIN_EDITS.md), taken back with the town by `clear_settlement`.
 
 To make a plan's roads drivable, call `road_network_build {settlement: "<name>"}`: it builds lanes, junctions with
 signals and signs, crossings, sidewalks and parking from the plan's roads and car parks, with rules from its era.
@@ -279,11 +292,11 @@ Built settlements and cities change what they show with the player's distance (`
 
 | Distance | Tier | What is drawn |
 |---|---|---|
-| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a box per building in its colour; the block's buildings and street props are hidden |
+| beyond `cluster_m` (2000 m) | cluster | each 200 m block of a plan is one merged proxy mesh, a body with its roof per building in its colours; the block's buildings and street props are hidden. Begins sooner where [world streaming](WORLD_STREAMING.md) puts buildings away before that, so a town keeps its skyline; streets are never put away |
 | `facade_m`..`cluster_m` (500 to 2000 m) | exterior | the building-kit meshes as built |
 | `near_m`..`facade_m` (100 to 500 m) | facade | the same meshes; at this range the kit's glass shows the rooms behind it (interior mapping: walls, floor, ceiling, furniture, curtains, varied per window, some lamps on after dark) |
 | within `near_m` (100 m) of a door | near | the building's furnished interior (floors, walls with doors and windows, stairs, railings, furniture, lights) is spawned inside its shell, nearest buildings first, at most `max_interiors` (3) at once |
-| within `enter_m` (6 m) of the door, or inside | inside | the shell stops colliding, and is hidden from the doorway on, so the player walks into the furnished rooms |
+| within `enter_m` (6 m) of the door, or inside | inside | the shell stops colliding, and is hidden from the doorway on, so the player walks into the furnished rooms. The front steps, porch or terrace are solid pieces of their own |
 
     city_lod {}                                   # settings and what is loaded now
     city_lod {near_m: 60, max_interiors: 2}       # fewer interiors

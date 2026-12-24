@@ -26,11 +26,11 @@ pub mod treegen {
 }
 pub mod scene {
     #[derive(Clone, Debug, Default)]
-    pub struct Entity { pub id: u32, pub name: String, pub mesh: String, pub position: [f32; 3], pub rotation: [f32; 3], pub scale: [f32; 3], pub color: [f32; 3], pub emissive: f32, pub tags: Vec<String>, pub data: serde_json::Value, pub collider: bool, pub body: String, pub interior: String, pub light: Option<crate::lights::EntityLight> }
+    pub struct Entity { pub id: u32, pub name: String, pub mesh: String, pub position: [f32; 3], pub rotation: [f32; 3], pub scale: [f32; 3], pub color: [f32; 3], pub emissive: f32, pub tags: Vec<String>, pub data: serde_json::Value, pub collider: bool, pub body: String, pub interior: String, pub stream: Option<bool>, pub light: Option<crate::lights::EntityLight> }
 }
 pub mod lights {
     #[derive(Clone, Debug, Default)]
-    pub struct EntityLight { pub color: String, pub brightness: f32, pub range: f32, pub spot: f32, pub direction: [f32; 3], pub offset: [f32; 3], pub flicker: f32, pub on: bool, pub shadows: bool, pub size: f32 }
+    pub struct EntityLight { pub color: String, pub brightness: f32, pub range: f32, pub spot: f32, pub direction: [f32; 3], pub offset: [f32; 3], pub flicker: f32, pub on: bool, pub dusk: bool, pub shadows: bool, pub size: f32 }
 }
 pub mod engine {
     #[derive(Clone, Debug, Default)]

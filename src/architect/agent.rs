@@ -239,8 +239,8 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         generate(&g, &rs, &opt)
     };
     let report = {
-        let g = EngineGround(e);
-        validate::settlement(&plan, &rs, &g)
+        let land = EngineGround(e);
+        validate::settlement(&plan, &rs, &Graded::new(&land, &plan.discs))
     };
     let mut out = summary(&plan);
     out["name"] = json!(name);

@@ -133,15 +133,25 @@ pub struct EntityLight {
     /// 0 steady .. 1 a guttering flame
     pub flicker: f32,
     pub on: bool,
+    /// lit only once it is dark (street lamps)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dusk: bool,
     /// casts shadows (the `local_shadows` setting): ray traced where the GPU can, else from shadow maps
     pub shadows: bool,
     /// radius of the glowing part, metres: the larger, the softer its shadows' edges
     pub size: f32,
 }
 
+impl EntityLight {
+    /// Whether it shines when the night is `dark` (0 by day .. 1).
+    pub fn shines(&self, dark: f32) -> bool {
+        self.on && self.brightness > 0.0 && (!self.dusk || dark > 0.05)
+    }
+}
+
 impl Default for EntityLight {
     fn default() -> Self {
-        EntityLight { color: "#ffd9a8".into(), brightness: 1.0, range: 12.0, spot: 0.0, direction: [0.0, -1.0, 0.0], offset: [0.0; 3], flicker: 0.0, on: true, shadows: true, size: 0.1 }
+        EntityLight { color: "#ffd9a8".into(), brightness: 1.0, range: 12.0, spot: 0.0, direction: [0.0, -1.0, 0.0], offset: [0.0; 3], flicker: 0.0, on: true, dusk: false, shadows: true, size: 0.1 }
     }
 }
 
@@ -191,7 +201,7 @@ pub fn merge(base: &EntityLight, p: &Value) -> Result<EntityLight, String> {
             if k == "preset" || k == "id" {
                 continue;
             }
-            if v.get(k).is_none() {
+            if v.get(k).is_none() && k != "dusk" {
                 let keys: Vec<String> = v.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
                 let hint = crate::settings::suggest(k, keys.iter().map(|s| s.as_str())).map(|s| format!(" (did you mean '{s}'?)")).unwrap_or_default();
                 return Err(format!("unknown light field '{k}'{hint}"));
@@ -309,7 +319,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("spawn_light", "lights", "A free-standing light: a small glowing bulb entity with a light (a preset and any fields), on the ground at [x, z] or at [x, y, z].")
             .param(any("position", "[x, y, z] in the site frame, or [x, z] for 2.5 m above the ground.").req())
             .param(string("preset", "lamp (default), torch, candle, street, spot, lantern, neon or campfire."))
-            .param(any("light", "Light fields over the preset: color, brightness, range, spot, direction, flicker, shadows, size."))
+            .param(any("light", "Light fields over the preset: color, brightness, range, spot, direction, flicker, shadows, size, dusk (lit only after dark)."))
             .param(string("name", "Entity name."))
             .returns("{id}")
             .run(|e, p| {

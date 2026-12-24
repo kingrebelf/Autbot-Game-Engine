@@ -132,8 +132,9 @@ fn stairs_meet_the_code() {
 
 fn check_settlement(g: &dyn Ground, p: &Profile, seed: u64, pop: Option<u32>) -> Result<(usize, usize), String> {
     let rs = lib().resolve(p)?;
-    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, district: String::new() });
-    let cache = terrain::HeightCache::new(g, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
+    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, graded: false, district: String::new() });
+    let graded = grade::Graded::new(g, &plan.discs);
+    let cache = terrain::HeightCache::new(&graded, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
     let rep = validate::settlement(&plan, &rs, &cache);
     if !rep.errors.is_empty() {
         return Err(format!("{}: {}", rs.id, rep.errors.iter().take(5).map(|e| e.message.clone()).collect::<Vec<_>>().join("; ")));

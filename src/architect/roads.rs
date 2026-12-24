@@ -75,6 +75,12 @@ pub struct Road {
 }
 
 impl Road {
+    /// The land under the road was reshaped: measure its cuts and fills again.
+    pub(super) fn reground(&mut self, g: &dyn Ground) {
+        self.ground = self.points.iter().map(|p| g.height(p[0], p[2])).collect();
+        let _ = self.measure(false);
+    }
+
     pub(super) fn drawn_sidewalk(&self) -> f32 {
         if self.sidewalk_m > 0.2 && self.width_m > 2.0 * self.sidewalk_m + 2.5 { self.sidewalk_m } else { 0.0 }
     }
