@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 407 tools. They are available three ways, with the same names and
+You control a running game engine through 410 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -272,6 +272,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Towns, buildings and roads by rule (architect)
 - `architect_options` lists every knob: eras (prehistoric to far future), regions, wealth levels, settlement kinds,
   road alignments and building types. `describe_rules` shows the resolved rules for a place, section by section.
+- **When:** `year` and `technology` (0 to 10) in any planning tool, or the world's own sliders `world_year` and
+  `technology` (`technology {year: 1890, set: true}`); `technology {year}` lists what a period can build.
+- **Names:** `make_names {kind: "airline", count, year, region}` makes names up; `lore {kinds, sites, words}` sets your own,
+  which win on every sign and are saved with the scene.
 - `plan_settlement {describe: "a poor riverside fishing village in medieval Japan", build: true}` plans and builds a
   whole place: site, roads over the land, walls, civic buildings and landmarks sized to the population, homes by wealth,
   wells, lights, bus stops, fields. Knobs (`era`, `region`, `wealth`, `settlement`, `population`, `seed`) win over the

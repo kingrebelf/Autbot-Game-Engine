@@ -2099,7 +2099,9 @@ pub fn tangent_basis(up: Vec3) -> (Vec3, Vec3) {
 pub use crate::stamp_grid::Stamps;
 
 /// A terrain edit resolved onto a body: a circle or road segment on the surface.
-/// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only.
+/// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only, 3 = a graded road segment,
+/// 4 = a disc of sloping plane, 5 = a rectangular pad from `center` to the far end of `road`, `radius` to each side,
+/// level across and even along (no plants on it), 6 = the same with its grass and flowers left (trees too).
 #[derive(Clone, Copy, Debug)]
 pub struct Stamp {
     /// Body-fixed chord and rise to the other end of a graded road.
@@ -2128,6 +2130,12 @@ impl Stamp {
             let axis = Vec3::new(x, y, z);
             let len2 = axis.length_squared().max(1e-6);
             let u = delta.dot(axis) / len2;
+            if self.kind > 4.5 {
+                let t = u.clamp(0.0, 1.0);
+                let over = (u - t).abs() * len2.sqrt();
+                let side = ((delta - axis * u).length() - self.radius).max(0.0);
+                return (self.radius + (side * side + over * over).sqrt(), self.height + t * rise, 1.0);
+            }
             if self.kind > 3.5 {
                 return (delta.length(), self.height + u * rise, 1.0); // a disc of sloping plane
             }
@@ -2179,7 +2187,7 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
 
 /// True inside flatten/clear edits (no vegetation there).
 pub fn cleared(p: WPos, stamps: &Stamps) -> bool {
-    stamps.near(p).any(|s| s.kind < 3.5 && (s.kind >= 1.5 || s.kind < 0.5) && s.sample(p).0 < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
+    stamps.near(p).any(|s| (s.kind < 3.5 && (s.kind >= 1.5 || s.kind < 0.5) || (s.kind > 4.5 && s.kind < 5.5)) && s.sample(p).0 < s.radius + if s.kind > 4.5 { 0.01 } else if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
 }
 
 // ------------------------------------------------------------------ presets
