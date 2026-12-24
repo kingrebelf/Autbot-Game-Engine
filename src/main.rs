@@ -1,5 +1,10 @@
 //! Autbot Engine entry point. Run `autbot --help` for the command line.
 
+/// Every frame asks for megabytes and gives them back; the system's allocators hand such blocks to and from the kernel
+/// each time, and have the threads wait for each other.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod raytrace;
 mod sky_clouds;
 mod skyatmo;
