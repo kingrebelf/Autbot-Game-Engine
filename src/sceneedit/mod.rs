@@ -69,7 +69,7 @@ fn ents(e: &Engine) -> std::cell::Ref<'_, Vec<Entity>> {
 pub fn sync_now(e: &mut Engine) {
     let rep = {
         let mut c = e.scripts.ctx.borrow_mut();
-        e.sceneedit.links.sync(&mut c.entities)
+        e.sceneedit.links.sync_with(&mut c.entities, &|id| e.world.store.contains(id))
     };
     if !rep.reparented.is_empty() || !rep.loops_broken.is_empty() {
         let list: Vec<Value> = rep.reparented.iter().map(|(c, p)| json!({"id": c, "parent": p})).collect();
@@ -439,7 +439,7 @@ fn transform_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
         for &i in &idx {
             c.entities[i].sanitize();
         }
-        let rep = e.sceneedit.links.sync(&mut c.entities);
+        let rep = e.sceneedit.links.sync_with(&mut c.entities, &|id| e.world.store.contains(id));
         (tops, rep.moved)
     };
     let list = ents(e);
@@ -797,7 +797,7 @@ fn reload(e: &mut Engine, k: &Kind) -> Value {
         },
         Kind::Scene(s) => {
             let text = std::fs::read_to_string(s).unwrap_or_default();
-            let ours = serde_json::to_string_pretty(&e.scene_json()).unwrap_or_default();
+            let ours = e.scene_json().and_then(|v| crate::world::file_text(&v)).unwrap_or_default();
             if text == ours {
                 return json!({"kind": "scene", "path": s, "skipped": "the file is what this engine last saved"});
             }

@@ -4,6 +4,34 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Sky, clouds, light and water
+- **Sky.** The air scatters light any number of times (Hillaire 2020) with ozone in it, so noon is a real blue, the
+  horizon pales, and dusk goes through orange and deep blue instead of flat red and sudden black. The moon lights
+  the air as the sun does. Sunlight on the ground is coloured by the same air.
+- **Clouds.** Volumetric cumulus from tiling 3D noise: cauliflower tops, flat dark bases, bright rims, frayed edges,
+  thin cirrus above. `cloud_cover` is now the share of the sky that is covered. They are lit by the sun at their own
+  height, so they hold its last light after it has left the ground.
+- **Sky light.** Shade, reflections, mist and the light probes take their light from the sky as it looks, clouds
+  included: even and grey under overcast, warm on one side and blue on the other at sunset.
+- **Water.** Small waves from a looping wind-sea spectrum. The sun's glitter widens with the waves too small to see,
+  far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
+- **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
+- **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
+
+### Undo, saves and streaming keep every object
+- Undo and redo cover entities that are unloaded, far from the camera: a town built 7 km away can be undone, and
+  undoing never leaves a second copy when an entity streamed out after the change. Undoing a 40,000-part town takes
+  a fraction of a second instead of growing with the square of its size.
+- Parents no longer stream away from their children (which then lost their link).
+- A cell file that cannot be read or written costs nothing: the cell is kept and tried again, and a save is refused
+  rather than written without it.
+- Loading a scene no longer mixes up entities of the old world with new ones that have the same id (residents, the
+  player's body, buildings hidden by the distance tiers). Buildings hidden at the moment of saving come back visible.
+- `road_network_build` and `remove_road` also remove road pieces that are unloaded.
+- Scene and save files may be up to 1 GB (was 256 MB), and one that is too large to load is not written.
+- Folders left in `cache/world` after a crash are removed.
+
 ### The engine survives bad files, bad numbers and its own mistakes
 - An internal error in one part of the engine (traffic, vehicles, scripts, population, audio and some fifteen more) or
   in one tool call no longer ends the game. It is caught, written to `autbot_faults.log`, listed in `get_state.faults`,
