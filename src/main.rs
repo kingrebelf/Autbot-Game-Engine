@@ -195,7 +195,7 @@ OPTIONS
   --game <dir>             run the game in this folder (its game.json); a packaged game
                            runs by itself because game.json sits beside the executable
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
-  bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
+  bench:  --frames <n> --path cruise|fastfly|walk|dig --speed <m/s> --out <file.png> --dump <n>
           --at <lat,lon> (start the path there instead of at the spawn: a fixed view to compare
            builds with; the reference for scenes/showcase.json is --at 4.2,-35)
           (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
@@ -254,7 +254,7 @@ pub struct Opts {
     pub sets: Vec<(String, String)>,
     /// Flags to hand to an engine started by `mcp`.
     pub passthrough: Vec<String>,
-    /// Bench path: cruise or fastfly.
+    /// Bench path: cruise, fastfly, walk, dig or descend.
     pub path: String,
     pub speed: Option<f32>,
 }

@@ -69,7 +69,7 @@ average, median and 99th-percentile frame times, GPU time per stage and CPU time
 | Option | Meaning |
 | --- | --- |
 | `--frames N` | frames to time |
-| `--path cruise`, `fastfly` or `walk` | a steady low flight, a fast one that stresses streaming, or eye height at walking pace (sees near detail). `walk` with `--cam x,z,height,yaw,pitch` holds that height, yaw and pitch while walking east, for frames in motion that look at one thing |
+| `--path cruise`, `fastfly`, `walk` or `dig` | a steady low flight, a fast one that stresses streaming, or eye height at walking pace (sees near detail), or that walk with a small hole dug ahead every second and a half. `walk` with `--cam x,z,height,yaw,pitch` holds that height, yaw and pitch while walking east, for frames in motion that look at one thing |
 | `--dump N` | with `--out`, save the last N frames as rendered in motion (`FILE_000.png` ...) |
 | `--speed N` | flight speed in m/s |
 | `--at LAT,LON` | start the path at this latitude and longitude instead of at the scene's spawn (a fixed view, so builds compare like for like even when a scene's spawn moves) |
@@ -121,6 +121,8 @@ first second after start is not representative.
 | Canopy map | The map of the crowns overhead (it shades the forest floor) is redrawn every 20 frames or so, from a plant list of its own that holds only what the map covers, in a frame that draws neither the second nor the far shadow cascade. The far cascade takes turns with the second one too, so no frame has all the shadow work. | `sky_occlusion` |
 | Cheaper shadow casters | Shadows use lower levels of detail, and casters too small to matter are skipped. | `shadow_lod_bias`, `shadow_far_lod_bias`, `shadow_min_texels` |
 | Deep water | The floor of a sea or lake is not shaded where the water over it hides it (about 12 m down in cool seas and 35 m in clear warm ones, or 130 m off for an eye under water), nor is the sky seen through that much water, and the moving light patterns are worked out only as far as they show. | |
+| Editing the ground | An edit made in play (`edit_terrain`, `dig`, its undo) renews only what is in its reach: the plant tiles near it are grown again behind the scenes and swapped when ready, and only the entities and ground nodes there are placed anew. (After more than 16 in one frame everything is.) | |
+| Threads in play | What a frame waits for runs on the frame's own threads. The minimap is drawn on at most four side threads: on all cores, each redraw held a flight up by 10 to 20 ms. | |
 | Biome lookup | A place's look is mixed from the table of biomes. Most places lie in the heart of one cell of it, so the neighbouring cells, and the special places (shores, mires, lava), are read only where they count. | |
 | No loop counters | wgpu adds a counter to every loop of a shader, to end loops that never would. The engine's own loops all end, so on Vulkan and Metal the counters are left out and the driver can unroll short loops. `AUTBOT_SHADER_CHECKS=1` puts them back, to find a shader that hangs. | |
 | Half-size clouds | The clouds are marched at half the picture's width and height, only where last frame's depth shows open sky, and blended up through a small filter that also takes the speckle off their edges. On a Tesla V100 at 2560 x 1440 the sky went from 4.3 ms to 1.7 ms in the `cruise` benchmark. | |
