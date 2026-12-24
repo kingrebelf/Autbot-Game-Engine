@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The player's body far from the start
+- In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
+  there (switching view, teleporting, changing character), and one lost body was added to the world every frame. It
+  now stays with the player anywhere, and lost ones in a saved game are dropped when it loads.
+
 ### The start world stands on simulated land
 - `scenes/showcase.json` now uses a planet made by plates, rain and rivers. You start in a wood by a river, 4 km from the
   coast, with snow peaks of 1,775 m on the horizon; all 27 biomes still lie within about 7 km.
@@ -274,6 +279,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are gone; a bribe costs money and is refused without it; an arrest takes illegal items; one kill is one crime.
 - `mission_state` goals have `kind`, `progress`, `position`, `distance`; new condition `{"dead": "tag"}`.
 - Crime City: all six missions rewritten, every branch playable to its end by a person, not only by the simulator.
+
 ### One physical world: cars, crates, water and trees
 - Vehicles and dynamic entities push each other with equal and opposite impulses (soft and rigid levels): crates are
   thrown, cones scatter, a boulder shoves a car, a heavy block stops it, a crate rides on the roof. Before, cars drove
@@ -288,6 +294,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   onto ledges, rafts and boats; stand on moving things and ride along.
 - Rigid bodies cost less: 2000 scattered on terrain about 19 ms a frame while falling (was about 36), 2000 stacked and
   asleep 0.5 ms (was 2.3).
+
 ### Vehicles: suspension, engines and brakes closer to BeamNG
 - Suspension arms no longer bend for good on the first hard launch. The solver softens links too stiff for its step
   rate and made them yield at the same stretch, so a 65 kN arm bent at 11 kN: every car toed its rear wheels 14 to 24
@@ -322,6 +329,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the land above zero, so on most land nobody saw them.
 - The soft body costs half of what it did (a full Skyline R34: 2.76 to 1.34 ms a frame on a slow cloud processor): beams are worked out four at a time (AVX2 and FMA where the processor has them).
 - Cars and falling trees break fences, posts, windows and walls (see below) and lose only the energy that took.
+
 ### Destruction, phases 2 to 4: objects, buildings and explosions
 - **Objects break.** Crates, windows, fences, lamp posts, signs, benches, bins, walls: anything of a known material,
   or whose tags, name or model say what it is. Each takes the energy its material and section really take, times the
