@@ -2804,7 +2804,7 @@ Make a rigged, animated person from a profile (Character Studio): body, face wit
 | `seed` | integer | no | Seed for everything the profile leaves out (same seed, same person). Minimum 0. |
 | `name` | string | no | Name (also the registry key for character:<name>). |
 | `describe` | string | no | The person in words, e.g. "a tall weathered old man with a grey beard in a jacket". |
-| `detail` | string | no | crowd (about 24k vertices), standard (default, about 75k) or hero (about 220k). One of: crowd, standard, hero. |
+| `detail` | string | no | crowd (about 9k vertices), standard (default, about 20k) or hero (about 50k). One of: crowd, standard, hero. |
 | `out` | string | no | Also copy the .glb to this path. |
 | `spawn` | object | no | Place it in the world: {position: [x, y, z], yaw?, animation? (idle, walk, run; default idle), snap_to_ground? (default true), body?, lat?, lon?}. |
 

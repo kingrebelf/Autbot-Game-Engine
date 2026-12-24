@@ -211,7 +211,7 @@ fn blend_shapes_are_named_for_lip_sync_and_expressions() {
     for x in &c.morphs {
         let d = &x.deltas[0];
         let far = d.iter().map(|(_, d, _)| d.length()).fold(0.0, f32::max);
-        assert!(d.len() > 15 && far > 0.001 && far < 0.06, "{} moves {} vertices by up to {far} m", x.name, d.len());
+        assert!(d.len() > 8 && far > 0.001 && far < 0.06, "{} moves {} vertices by up to {far} m", x.name, d.len());
         assert!(d.iter().all(|(i, _, _)| (skin.pos[*i as usize] - head).length() < 0.4), "{} moves a vertex far from the head", x.name);
     }
 }
