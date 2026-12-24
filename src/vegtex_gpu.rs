@@ -193,7 +193,7 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
     let samp_entry = |binding: u32| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
     let bgl_veg = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("veg textures"),
-        entries: &[tex_entry(0), tex_entry(1), tex_entry(2), tex_entry(3), tex_entry(4), tex_entry(5), samp_entry(6), tex_entry(7)],
+        entries: &[tex_entry(0), tex_entry(1), tex_entry(2), tex_entry(3), tex_entry(4), tex_entry(5), samp_entry(6), tex_entry(7), tex_entry(8)],
     });
     let views = [
         upload(device, queue, "surface a", &surf, &surf.a, true),
@@ -206,9 +206,14 @@ pub fn build(device: &wgpu::Device, queue: &wgpu::Queue, archs: &[Archetype]) ->
     // impostor depth in front of the card plane (red channel; see impostor.rs)
     let depth: Vec<u8> = impc.b.iter().step_by(4).copied().collect();
     let imp_c = upload_as(device, queue, "impostor c", &impc, &depth, wgpu::TextureFormat::R8Unorm);
+    // the leaves' cut-out alone (the alpha of `leaf a`, value for value): what decides which pixels a leaf covers reads
+    // a quarter of the memory, and that is most of the depth pass of a wood
+    let cut: Vec<u8> = leaf.a.iter().skip(3).step_by(4).copied().collect();
+    let leaf_m = upload_as(device, queue, "leaf cut-out", leaf, &cut, wgpu::TextureFormat::R8Unorm);
     let mut entries: Vec<wgpu::BindGroupEntry> = views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect();
     entries.push(wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&sampler) });
     entries.push(wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(&imp_c) });
+    entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&leaf_m) });
     let bg_veg = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("veg textures bg"), layout: &bgl_veg, entries: &entries });
 
     let bgl_ground = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ground textures"), entries: &[tex_entry(0), tex_entry(1), samp_entry(2)] });

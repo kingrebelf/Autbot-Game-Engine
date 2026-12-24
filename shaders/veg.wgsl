@@ -47,6 +47,8 @@ const TILE_CAP: u32 = 1024u;
 @group(3) @binding(6) var veg_samp: sampler;
 // impostor depth in front of the card plane: r = 0.5 + depth / (2 * card half-width) (src/impostor.rs)
 @group(3) @binding(7) var imp_c: texture_2d_array<f32>;
+// the alpha of leaf_a by itself (src/vegtex_gpu.rs), for what only asks whether a leaf covers the pixel
+@group(3) @binding(8) var leaf_m: texture_2d_array<f32>;
 
 const MAT_BARK: u32 = 0u;
 const MAT_LEAF: u32 = 1u;
@@ -2491,7 +2493,7 @@ fn veg_alpha(i: VOut) -> f32 {
         // (the single-leaf layers are drawn only near by, and their small mips have lost the leaf: a shed leaf
         // on the ground (sea.w -1, litter_v) a few metres off takes a finer one, or nothing of it is left)
         let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
-        let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg).a;
+        let ta = textureSampleGrad(leaf_m, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg).r;
         a = ta - thr;
         // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
         a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
@@ -2503,7 +2505,7 @@ fn veg_alpha(i: VOut) -> f32 {
             if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
                 // (and the spray itself is made of smaller sprays: without them its few branchlets merge into one lobed
                 // leaf half a metre across, a maple's on a spruce)
-                let sub = textureSampleGrad(leaf_a, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).a;
+                let sub = textureSampleGrad(leaf_m, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).r;
                 let fill = smoothstep(0.10, 0.36, sub);
                 a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta + (fill - 0.72) * 0.55) > ign(i.clip.xy + vec2f(23.0, 41.0)));
             }
@@ -2617,7 +2619,7 @@ fn fs_shadow(i: VOut) {
     let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
     if (mat == MAT_LEAF) {
-        let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a;
+        let ta = textureSampleGrad(leaf_m, veg_samp, i.uv, layer, duv1, duv2).r;
         a = ta - 0.4;
         if (i.sea.w > 0.5) {
             // a bare spray where the shadow map is too coarse for its twigs: the shade of a haze of twigs, as it
