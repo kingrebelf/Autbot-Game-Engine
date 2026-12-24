@@ -153,6 +153,9 @@ pub struct Globals {
     /// (`rt_reflection_roughness`), z the distance (m, `rt_reflection_distance`), w 1 = plants in them
     /// (`rt_reflection_plants`).
     pub rtr: [f32; 4],
+    /// Sunlight or moonlight at the height of the clouds and of the cirrus (rgb, colour times strength).
+    pub cloud_sun: [f32; 4],
+    pub cirrus_sun: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -537,6 +540,7 @@ pub struct Renderer {
     sky_center: Vec3,
     sky_age: u32,
     bg_skybake: wgpu::BindGroup,
+    skyatmo: crate::skyatmo::SkyAtmo,
     bg_sky_out: wgpu::BindGroup,
     bg_pass: wgpu::BindGroup,
     shadow_sampler: wgpu::Sampler,
@@ -951,7 +955,34 @@ fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i
 
 /// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
 /// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
+/// With `AUTBOT_SHADER_DIR=<folder>` (for working on shaders) the shared shader files, the sky, the water and the
+/// post-processing are read from that folder in place of the ones built in, so a change shows after a restart
+/// without a compile. Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
+fn shader_dir_override(mut full: String) -> String {
+    let Ok(dir) = std::env::var("AUTBOT_SHADER_DIR") else { return full };
+    for (name, built_in) in [
+        ("common.wgsl", include_str!("../shaders/common.wgsl")),
+        ("lighting.wgsl", include_str!("../shaders/lighting.wgsl")),
+        ("sky.wgsl", include_str!("../shaders/sky.wgsl")),
+        ("cloud_shadow.wgsl", include_str!("../shaders/cloud_shadow.wgsl")),
+        ("water.wgsl", include_str!("../shaders/water.wgsl")),
+        ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
+        ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
+        ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
+    ] {
+        let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
+        // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
+        let cut = |s: &str| s.split("// RT_STUB_BEGIN").next().unwrap_or("").to_string();
+        let (a, b) = (cut(built_in), cut(&disk));
+        if a != b && full.contains(&a) {
+            full = full.replacen(&a, &b, 1);
+        }
+    }
+    full
+}
+
 fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
+    let full = shader_dir_override(full);
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
         let mut h: u64 = 0xcbf29ce484222325;
         for b in full.bytes() {
@@ -1265,6 +1296,8 @@ impl Renderer {
                     count: None,
                 },
         ];
+        // the clouds' noise and the finished sky (skyatmo.rs, 24 to 28)
+        globals_entries.extend(crate::skyatmo::layout_entries(ALL));
         if rt_on {
             globals_entries.extend(crate::raytrace::layout_entries());
         }
@@ -1278,6 +1311,8 @@ impl Renderer {
         let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let m_postfx = module(&device, "postfx", &crate::hdr::with_hdr(include_str!("../shaders/postfx.wgsl")), true);
         // cloud shadows (cloudshadow.rs): baked in the compute pass, sampled through binding 19
+        // the air's tables, the cloud noise and the maps of the finished sky (skyatmo.rs)
+        let skyatmo = crate::skyatmo::SkyAtmo::new(&device, &queue, &module(&device, "sky", include_str!("../shaders/sky.wgsl"), true), &bgl_globals_lite);
         let cloud = crate::cloudshadow::CloudShadow::new(&device, &queue, &module(&device, "cloud shadow", include_str!("../shaders/cloud_shadow.wgsl"), true), &bgl_globals_lite);
         let cloud_white = crate::cloudshadow::white(&device, &queue);
         let postfx = crate::postfx::PostFx::new(&device, &m_postfx, &bgl_globals_lite, out_format, width, height);
@@ -1331,7 +1366,7 @@ impl Renderer {
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
         let make_gvc = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, rt.as_ref().map(|r| (r, &leaf_view, vis)))
+            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
         let make_gv = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, vis, cloud.view());
         let make_g = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(tlas, shadow, sky, fb, occ, &rt_vis_dummy);
@@ -1357,17 +1392,16 @@ impl Renderer {
         });
         let bgl_sky_out = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sky out"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::COMPUTE,
-                ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba16Float, view_dimension: wgpu::TextureViewDimension::D2 },
-                count: None,
-            }],
+            entries: &crate::skyatmo::bake_entries(),
         });
         let bg_sky_out = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky out bg"),
             layout: &bgl_sky_out,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&sky_view) }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&sky_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&skyatmo.trans) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&skyatmo.multi) },
+            ],
         });
 
         // --- vegetation meshes
@@ -1961,6 +1995,7 @@ impl Renderer {
             sky_center: Vec3::splat(1e9),
             sky_age: 0,
             bg_skybake,
+            skyatmo,
             bg_sky_out,
             bg_pass,
             shadow_sampler,
@@ -2235,6 +2270,9 @@ impl Renderer {
         earth: &wgpu::TextureView,
         cloud: &wgpu::TextureView,
         local_shadows: &wgpu::TextureView,
+        // (`sky_baking`: the passes that make the sky's two maps, see SkyViews::entries)
+        sky_views: &crate::skyatmo::SkyViews,
+        sky_baking: bool,
         rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
@@ -2255,6 +2293,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 19, resource: wgpu::BindingResource::TextureView(cloud) },
                 wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(local_shadows) },
         ];
+        entries.extend(sky_views.entries(sky_baking));
         if let Some((rt, leaf, vis)) = rt {
             if tlas {
                 entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
@@ -2351,7 +2390,7 @@ impl Renderer {
         // (local lights' shadow maps, local_shadows.rs: a stand-in until they are first needed, and in the shadow
         // passes, which draw them)
         let ls = self.lshadow_tex.as_ref().map_or(&self.dummy_depth_view, |t| &t.1);
-        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
         let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| gl(tlas, shadow, sky, fb, occ, vis, cloud, ls);
         let g = |tlas, shadow, sky, fb, occ, vis| gc(tlas, shadow, sky, fb, occ, vis, self.cloud.view());
         let main = |fb| g(true, &self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
@@ -3706,6 +3745,8 @@ impl Renderer {
             cpass.set_bind_group(0, &self.bg_skybake, &[]);
             cpass.set_bind_group(1, &self.bg_sky_out, &[]);
             cpass.dispatch_workgroups(SKY_W / 8, SKY_H / 8, 1);
+            self.perf.gpu_mark_cp(&mut cpass, "sky env");
+            self.skyatmo.bake(&mut cpass, &self.bg_shadow);
             if self.cloud.resolution() > 0 {
                 self.perf.gpu_mark_cp(&mut cpass, "cloud shadow");
                 self.cloud.bake(&mut cpass, &self.bg_skybake);
