@@ -283,10 +283,12 @@ pub fn get_highways(_e: &mut Engine, p: &Value) -> Result<Value, String> {
 pub fn road_inputs(name: &str) -> Option<(Vec<RoadInput>, Vec<String>, String, String)> {
     store::with_network(name, |n| {
         let inputs = n.ways.iter().map(|w| road_input(n, w, name)).collect();
-        let plans = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect();
+        let plans = n.places.iter().flat_map(|p| store::plans_of(&p.name)).collect::<Vec<_>>();
         (inputs, plans)
     })
-    .map(|(i, p)| {
+    .map(|(i, mut p)| {
+        // (a bare point has no plan)
+        p.retain(|n| store::with_plan(n, |_| ()).is_some());
         let s = |k: &str| store::with_plan(name, |p| p.stats.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string()).unwrap_or_default();
         (i, p, s("era"), s("region"))
     })

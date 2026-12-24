@@ -647,6 +647,14 @@ fn clearings(e: &Engine, plan: &SettlementPlan, stamps: &mut Vec<crate::engine::
     circles
 }
 
+/// The plans a name stands for: the plan itself, or every plan of the city of that name.
+pub fn plans_of(name: &str) -> Vec<String> {
+    match CITIES.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
+        Some(c) => c.plans.clone(),
+        None => vec![name.to_string()],
+    }
+}
+
 /// Read a stored settlement plan (the road network builds from its roads and car parks).
 pub fn with_plan<R>(name: &str, f: impl FnOnce(&SettlementPlan) -> R) -> Option<R> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).map(|st| f(&st.plan))
@@ -682,14 +690,6 @@ pub(super) fn forget(e: &mut Engine, name: &str) {
 
 pub(super) fn plan_names() -> Vec<String> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
-}
-
-/// The plans a place is made of: itself, or the districts of a city.
-pub(super) fn plans_of(name: &str) -> Vec<String> {
-    if let Some(c) = CITIES.lock().unwrap_or_else(|e| e.into_inner()).get(name) {
-        return c.plans.clone();
-    }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().filter(|k| *k == name).cloned().collect()
 }
 
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.

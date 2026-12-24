@@ -12,8 +12,9 @@ signals are the road network's ([ROADS.md](ROADS.md)).
 | | |
 | --- | --- |
 | ![A concrete motorway from the ground](images/highways/motorway.jpg) | ![The same motorway from the air, between a wood and a marsh](images/highways/motorway_air.jpg) |
-| ![A two-lane concrete road between two towns](images/highways/concrete_road.jpg) | ![A road crossing a river plain on a bank, with bridges](images/highways/river_plain.jpg) |
-| ![Four towns joined by main roads, second roads, a winding road and lanes](images/highways/network_map.jpg) | ![Cities and main roads planned for a whole planet](images/highways/planet_map.jpg) |
+| ![A winding road with a car on it](images/highways/country_road.jpg) | ![A road crossing a river plain on a bank, with bridges](images/highways/river_plain.jpg) |
+| ![A two-lane concrete road between two towns](images/highways/concrete_road.jpg) | ![Four towns joined by main roads, second roads, a winding road and lanes](images/highways/network_map.jpg) |
+| ![Cities and main roads planned for a whole planet](images/highways/planet_map.jpg) | |
 
 ## One call
 

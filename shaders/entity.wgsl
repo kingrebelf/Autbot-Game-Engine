@@ -1900,7 +1900,7 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
         s.n = select(p.n, -p.n, dot(p.n, rd) > 0.0);
         s.rough = p.rough;
         s.f0 = p.f0;
-        s.ao = p.ao;
+        s.ao = p.ao * i.ao;
         add = p.emit;
         // Plain blended materials can specify a short optical path (scene.rs, cornea).
         depth = select(0.25, p.ext.x, p.shade == 0u && p.ext.x > 0.0);

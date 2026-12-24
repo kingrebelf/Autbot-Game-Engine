@@ -118,7 +118,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   person, `marcus`; `"mannequin"` is a plain figure). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
   `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
-  spawn?: {position, animation?}}` makes a rigged, animated person with no art files: body, face (eyes, teeth, 28 blend
+  spawn?: {position, animation?}}` makes a rigged, animated person from measured shapes and photographed skins (all built in): body, face (eyes, teeth, 28 blend
   shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
   and 94 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
@@ -343,8 +343,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
   friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
   days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.
-- Four tiers by distance: full (entity + pathfinding + perception, 140 m), near (entity walking straight, 450 m),
-  district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
+- Outside they keep to pavements and crossings, wait at lights, walk with family, and are seen talking, sitting on
+  benches, queueing, phoning, working or playing (`doing` in `query_residents`). Bodies are Character Studio people made
+  in the background (default mesh `generated`).
+- Four tiers by distance: full (entity, steering, perception, 140 m), near (simpler steering, 450 m), district (schedules only), remote (bulk updates beyond 4 km). `set_population` tunes them and the mesh.
 - `population_info`, `query_residents {occupation, district, activity, mood, near}`, `get_resident {id | name | entity}`.
 - `population_stimulus {kind: "gunshot", by: "player"}` (or a script's `emit("gunshot", "x,z")`; crashes are noticed
   by themselves): people who see or hear it feel, remember, flee, watch, help or enjoy, and report serious things.

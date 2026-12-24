@@ -381,6 +381,14 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
     let mut tex = |t: Option<gltf::texture::Texture>, role: crate::pbr::Role| -> u32 {
         let Some(t) = t.filter(|_| textured) else { return crate::pbr::NO_TEX };
         let idx = t.source().index();
+        // a picture the program carries: one copy for every file that names it
+        if let Some(name) = t.source().name().filter(|n| n.starts_with(crate::charstudio::human::pack::PREFIX)) {
+            let short = &name[crate::charstudio::human::pack::PREFIX.len()..];
+            return lib.texture(name, role, || {
+                let key = format!("{short}\0{}", crate::charstudio::human::GENERATOR_VERSION).into_bytes();
+                Some(crate::pbr::Source::Made { key: std::sync::Arc::new(key), make: crate::charstudio::human::pack::texture })
+            });
+        }
         let Some(img) = images.get(idx) else { return crate::pbr::NO_TEX };
         lib.texture(&format!("{file}#image{idx}"), role, || {
             let (w, h) = (img.width, img.height);
