@@ -17,6 +17,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Making a dressed person takes 0.09 to 0.17 s (was 0.34 to 3.9 s), a third of the vertices and a fifth to a third of
   the file size. Skin, hair and cloth pictures are shared between people.
 - Files in `characters/cache/` are made again on first use.
+
 ### Autbot Studio
 - **Create** tab: towns, cities, buildings with rooms, roads, residents, traffic, people, vehicles, effects, lights and
   landscapes as short forms. Click in the view to place them; "Another version" tries the next variation in place.
@@ -59,6 +60,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
 - Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
 
+
+### Residents on the street
+- Residents walk on the pavements: a graph of sidewalks, corners and crossings built off the frame from the road
+  network (or from the architect's roads), with routes round buildings. They come out in front of doors instead of on
+  the wall line, wait for the walk signal and for cars, keep right, queue, overtake and walk beside their family.
+- Offices no longer empty as one clump: people leave over some twenty minutes, one after another through the door, at
+  their own pace; many go out for lunch. Family go out together and small children are taken to school.
+- They can be seen doing things: talking in rings with turns to speak, sitting on benches, queueing, window shopping,
+  phoning, eating, working outdoors, playing.
+- The default mesh is `generated`: Character Studio people dressed for their age, job, means and season, made in the
+  background (never a stall, never a cylinder), at most 48 models.
+- Reactions read on screen: a jump, then running along the streets in different directions, crouching, phoning for
+  help, rings of onlookers, a stumble when the player runs into someone.
+- `trigger_event` draws a crowd scaled to who is around, on open ground, in a ring (a performance had none before).
+- NPCs turn smoothly and character models face the way they walk (they walked backwards).
+- The navigation world is no longer copied every frame.
 
 ### People move like people
 - Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,

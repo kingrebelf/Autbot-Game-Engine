@@ -3,10 +3,12 @@
 //! insides of buildings. See docs/NAVIGATION.md.
 
 pub mod agents;
+pub mod crowd;
 pub mod grid;
 pub mod ground;
 pub mod plan;
 pub mod profile;
+pub mod walk;
 pub mod world;
 
 pub use ground::{BodyProbe, Ground};

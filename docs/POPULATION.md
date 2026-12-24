@@ -72,7 +72,40 @@ Rain makes parks and squares less tempting. Places have opening hours by what th
 shops 09:00 to 21:00, cafes 07:00 to 20:00...), and nobody picks a closed one.
 
 Going somewhere is a trip from door to door that takes as long as walking (or driving, for car owners going more
-than 1.2 km) really takes.
+than 1.2 km) really takes. People set off for work when they need to (the way there, plus a margin of their own of
+two to fifteen minutes), leave over some twenty minutes at the end of the day rather than on the stroke, and come
+out of a door one after another. Many who work through midday go out for lunch between 11:50 and 13:00. Those with
+nothing to get up for stay up later and sleep in. Family who have time come along to the shops, the park or a
+meal, and small children walk to school with a parent or an older brother or sister. Everybody has a walking pace
+of their own (adults about 1.35 m/s, give or take 0.15; children, the old, the tired and the downhearted slower;
+the frightened and people in the rain faster).
+
+## On the street
+
+People come out of a door onto the open ground in front of it, never into a wall: `front` of each place is checked
+against the buildings and the carriageway. From there they follow the **pavements**: sidewalks, corners and
+crossings from the road network (`road_network_build`), or the same worked out from the architect's roads when
+there is no network. They cross at crossings, wait at the kerb for the walk signal, look for cars where there are
+no lights, keep to the right, queue behind the slower or step past them, and walk beside the people they are with.
+See [NAVIGATION.md](NAVIGATION.md#crowds-on-pavements).
+
+What a resident is doing decides what can be seen of it (`query_residents` shows it as `doing`):
+
+| Doing | Who and where |
+| --- | --- |
+| talking | twos to fours in a ring, facing in, taking turns to speak; with someone they know if they can |
+| sitting | on real benches near by |
+| queueing, window shopping | along the front of shops and places to eat |
+| on the phone, eating, leaning | outside where they work, eat or shop |
+| working | builders, farmers and gardeners in the open; guards at the door |
+| playing | children in parks, and in front of the school at break and lunch |
+| performing, cheering, arguing, watching | city events (below) |
+
+Most people at an indoor place stay indoors; a share that depends on the place, hour and rain is outside. Idle
+clips change now and then and start at a different point for each person. The nearest eight turn their heads to
+whoever is speaking, to the show, or to the player passing by. Every stance names clips in order of preference
+(`idle_talk`, `idle_phone`, `sit_idle`, `consume`, `fix_kneel`, `crouch_idle`...) and falls back to `idle` or `walk`
+when the model does not have them; sitting without a clip uses the seated pose layer.
 
 ## Four levels of detail
 
@@ -80,15 +113,27 @@ Everyone is simulated all the time, at the detail their distance from the player
 
 | Tier | Who | What runs |
 | --- | --- | --- |
-| full | out of doors within `full_m` (140 m), the nearest `max_full` (60) | an entity walking by pathfinding (`find_path`: roads, doors, stairs), predictive avoidance, sight and hearing, reactions |
-| near | out of doors within `near_m` (450 m), the next `max_near` (120) | an entity walking straight from door to door, no pathfinding |
+| full | out of doors within `full_m` (140 m), the nearest `max_full` (60) | an entity on the pavements that looks round ten times a second, sight and hearing, reactions |
+| near | out of doors within `near_m` (450 m), the next `max_near` (120) | the same walk, looking round three times a second |
 | district | everyone else within `remote_m` (4 km) | which building they are in or which trip they are on, decided by needs four times a second |
 | remote | further away | the same, stepped every half hour of game time |
 
 People indoors have no entity; they appear at the door when they come out. Moving between tiers is seamless: the
 trip carries on from where the entity was. Entities are tagged `resident`, `resident:<id>` and `lod_transient`
-(never saved; they are made again after loading). `set_population {mesh: "characters/person.glb", walk_clip,
-idle_clip}` swaps the stand-in cylinders for a character model.
+(never saved; they are made again after loading). When the clock is set by hand, everyone's last three hours are
+lived again so that people are where that time of day would have them.
+
+### Bodies
+
+`mesh: "generated"` (the default) dresses residents as Character Studio people: by sex, age, skin tone, everyday
+clothes in four variants, uniforms for people at work (police, nurse, builder, kitchen, shop, farm, overalls,
+office, fire), better clothes for the well-off and coats in winter. Models are made one at a time in the background,
+for the people nearest the player first, and cached in `characters/cache/`. Until one is ready, a resident wears
+the closest one there is (same sex, never a child's for a grown-up), or is not shown if there is none yet; they
+change clothes only when more than 55 m away. At most 48 different models are made: a crowd model is a few megabytes
+of vertices, clips and textures, so that is a bound on memory however many people live in the city.
+`set_population {mesh: "characters/person.glb", walk_clip, idle_clip}` uses one model for all, `mesh: "cylinder"`
+the old stand-ins.
 
 ## Seeing, hearing and reacting
 
@@ -110,11 +155,16 @@ mood, anger at whoever did it), **remember** it (one memory per event: what, who
 bad) and **react**, chosen by a small behaviour tree weighted by their personality:
 
     selector
-    ├─ threat and afraid enough        → FLEE: run away 70-120 m (stay in if indoors), then home
+    ├─ threat and afraid enough        → FLEE: jump, then run 60-150 m along the streets, each their own way, and
+    │                                    look back, crouch or phone from there (stay in if indoors), then home;
+    │                                    the most fearful a little way off freeze and crouch where they are
     ├─ someone hurt, caring and brave  → HELP: run to it
-    ├─ pleasant (music, a parade)      → ENJOY: go and watch from a few metres
-    ├─ curious and not afraid          → WATCH: stop 10-16 m away for a few minutes
-    └─ IGNORE: carry on, but remember
+    ├─ pleasant (music, a parade)      → ENJOY: join the ring round it, about 0.9 m between people
+    ├─ curious and not afraid          → WATCH: a ring further back (7 m, up to 17 m from something dangerous)
+    └─ IGNORE: carry on, but remember  (a loud noise still makes them stop and turn to it)
+
+Someone the player runs into stumbles and turns to look at them. Sound takes its time: those further away react
+later.
 
 Conscientious witnesses of serious things also **report** them (`witness_report` events), which brings the
 emergency services.
@@ -135,7 +185,7 @@ things when the player is not on a mission:
 | Event | When and where | What happens |
 | --- | --- | --- |
 | argument | two people out at the same place, the angriest or least agreeable | both get angrier and dislike each other (rivals); passers-by watch |
-| performance | evenings, at a park, square or shopping street | a busker, magician, jazz trio, dancers; people gather and enjoy it |
+| performance | evenings, at a park, square or shopping street | a busker, magician, jazz trio, dancers on open ground; up to 40 of the people about stand round them |
 | match | weekend afternoons at a sports ground | fans who like sport go; cheering |
 | celebration, fireworks | public holidays (every four weeks), midday parade and night fireworks downtown | revellers come from up to 3 km |
 | closure | 06:00, about 3% of shops and bars | closed for the day; people go elsewhere |
@@ -144,7 +194,8 @@ things when the player is not on a mission:
 | accident | likelier at rush hour, along someone's drive | an accident; responders come |
 | emergency | witness reports of serious things, accidents, fires | the nearest on-duty police officers, nurses and firefighters (from the population, at work now) run or drive there |
 
-`trigger_event {kind, position?, hours?}` starts one now. `set_population {events: false}` turns them off;
+`trigger_event {kind, position?, hours?}` starts one now, on the nearest open ground; `people` says how many take
+part, which depends on who is around (nobody, in an empty street at night). `set_population {events: false}` turns them off;
 `event_rate` makes them rarer or more common.
 
 ## Settings
@@ -161,8 +212,8 @@ NPCs).
 
 ## Not done yet
 
-- Stand-in cylinders until a character model is set; no animation blending or contextual actions (sitting,
-  opening doors) yet: those come from the character and animation work.
-- Residents drive only in the simulation; there is no traffic yet, so car trips have no vehicle.
+- Doors do not open for residents: they appear and disappear at the threshold.
+- Residents' car trips are only simulated; the cars on the road belong to the traffic system.
+- Benches are the only seats residents use outdoors; cafe tables have none yet.
 - People indoors are not drawn inside the furnished interiors of the building distance tiers.
 - Conversations are not generated; memories and opinions are there for a dialogue system to read.

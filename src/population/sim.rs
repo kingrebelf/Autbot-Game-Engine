@@ -17,6 +17,43 @@ pub fn rain() -> f32 {
 pub const WALK_MS: f32 = 1.35;
 pub const DRIVE_MS: f32 = 9.0;
 
+/// A steady number 0..1 of a person for a purpose (and day): the same each time it is asked for.
+pub fn quirk(id: u32, salt: u64) -> f32 {
+    Rng::new(Rng::mix(id as u64 ^ 0x51ab_c0de, salt)).f()
+}
+
+/// How fast this person walks now, m/s: by age, size, character, tiredness, mood, the weather and whether they
+/// hurry. Adults average about 1.35 (children and the old are slower), and spread as people measured on real
+/// pavements do (roughly 0.15 either way).
+pub fn walk_speed(r: &Resident, hurry: bool) -> f32 {
+    let own = 1.0 + (quirk(r.id, 1) - 0.5) * 0.3;
+    let age = if r.age < 13.0 {
+        0.62 + r.age * 0.024
+    } else if r.age < 60.0 {
+        1.0
+    } else {
+        (1.0 - (r.age - 60.0) * 0.011).max(0.6)
+    };
+    if hurry {
+        // running
+        return (3.6 * own * if r.age < 13.0 { 0.75 } else if r.age > 60.0 { age * age * 0.75 } else { 1.0 }).max(1.3);
+    }
+    let sex = if r.female { 0.97 } else { 1.03 };
+    let mind = 0.96 + r.personality.conscientiousness * 0.08 - (0.5 - r.needs.energy).max(0.0) * 0.25 - (-0.3 - r.mood.valence).max(0.0) * 0.15 + r.mood.fear * 0.25;
+    WALK_MS * own * age * sex * mind * (1.0 + 0.12 * rain())
+}
+
+/// Hours it takes to walk or drive `m` metres.
+fn travel_hours(r: &Resident, m: f32, by_car: bool) -> f32 {
+    m / if by_car { DRIVE_MS } else { walk_speed(r, false) } / 3600.0
+}
+
+/// Lunch at work: when (None: they work through, or the shift has no midday).
+pub fn lunch(r: &Resident) -> Option<f32> {
+    let [s, e] = r.shift;
+    (s < 10.5 && e > 14.0 && s < e).then(|| 11.8 + quirk(r.id, 2) * 1.2)
+}
+
 /// 0 = Monday .. 6 = Sunday
 pub fn weekday(day: i64) -> i64 {
     day.rem_euclid(7)
@@ -73,6 +110,18 @@ pub fn sleep_window(r: &Resident) -> [f32; 2] {
         }
     }
     [bed.rem_euclid(24.0), wake.rem_euclid(24.0)]
+}
+
+/// `sleep_window` on a given day: people without work the next morning stay up later and sleep in.
+pub fn sleep_window_on(r: &Resident, day: i64, hour: f32) -> [f32; 2] {
+    let [bed, wake] = sleep_window(r);
+    // the morning that ends this night
+    let morning = if hour >= 12.0 { day + 1 } else { day };
+    if r.age < 13.0 || works_today(r, morning) || weekday(morning) < 5 || r.occupation == "retired" {
+        return [bed, wake];
+    }
+    let up = 0.6 + r.personality.extraversion * 1.8;
+    [(bed + up).rem_euclid(24.0), (wake + up * 0.8).rem_euclid(24.0)]
 }
 
 /// Change needs, money and mood over `dh` game hours of the current activity.
@@ -140,31 +189,34 @@ pub fn live(r: &mut Resident, dh: f32, places: &[Place]) {
 
 /// Nearest few places offering `what` that are open at `hour` (and will be for `stay` hours), by door distance.
 fn find_place(places: &[Place], from: [f32; 2], what: &str, hour: f32, rng: &mut Rng, max_m: f32) -> Option<usize> {
-    let mut best: Vec<(f32, usize)> = places
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.offers().contains(&what) && p.is_open(hour) && p.is_open((hour + 0.75).rem_euclid(24.0)))
-        .map(|(i, p)| (d2(p.door, from), i))
-        .filter(|(d, _)| *d < max_m * max_m)
-        .collect();
-    best.sort_by(|a, b| a.0.total_cmp(&b.0));
-    best.truncate(3);
-    if best.is_empty() {
-        None
-    } else {
-        Some(best[rng.below(best.len())].1)
+    let bit = OFFERS.iter().position(|o| *o == what).map(|i| 1u16 << i)?;
+    let later = (hour + 0.75).rem_euclid(24.0);
+    // the three nearest, without sorting them all
+    let mut best = [(f32::MAX, 0usize); 3];
+    for (i, p) in places.iter().enumerate() {
+        let d = d2(p.door, from);
+        if d < max_m * max_m && d < best[2].0 && p.is_open(hour) && p.is_open(later) && p.offer_bits() & bit != 0 {
+            best[2] = (d, i);
+            best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
     }
+    let n = best.iter().filter(|b| b.0 < f32::MAX).count();
+    (n > 0).then(|| best[rng.below(n)].1)
 }
 
-/// Where someone is now: their place's door, or along their trip.
+/// Where someone is now: in front of their place's door, or along their trip.
 pub fn position(r: &Resident, places: &[Place], now: f64) -> [f32; 2] {
     if let Some(t) = &r.trip {
+        if let Some(w) = &r.walk {
+            let f = if t.arrive > t.start { ((now - t.start) / (t.arrive - t.start)).clamp(0.0, 1.0) as f32 } else { 1.0 };
+            return w.at(f * w.len()).0;
+        }
         return t.pos(now);
     }
     if let Some(s) = r.spot {
         return s;
     }
-    places.get(r.at.unwrap_or(r.home)).map(|p| p.door).unwrap_or([0.0, 0.0])
+    places.get(r.at.unwrap_or(r.home)).map(|p| p.front()).unwrap_or([0.0, 0.0])
 }
 
 /// A decision: what to do, where, until when (absolute hours), and why (for debugging and agents).
@@ -176,6 +228,13 @@ pub struct Choice {
     pub why: String,
 }
 
+/// How long before their shift this person sets off (hours): the way there and a personal margin.
+fn lead_time(r: &Resident, places: &[Place], here: [f32; 2]) -> f32 {
+    let Some(w) = r.workplace else { return 0.0 };
+    let m = d2(here, places[w].front()).sqrt() * 1.25;
+    travel_hours(r, m, r.owns_car && m > 1500.0) + 0.03 + r.personality.conscientiousness * 0.14 + quirk(r.id, 4) * 0.08
+}
+
 /// Utility-based choice of the next activity.
 pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<u32, usize>, now: f64, rng: &mut Rng) -> Choice {
     let day = (now / 24.0).floor() as i64;
@@ -184,7 +243,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
     let n = r.needs;
     let p = r.personality;
     let child = r.age < 13.0;
-    let [bed, wake] = sleep_window(r);
+    let [bed, wake] = sleep_window_on(r, day, hour);
     let night = in_window(hour, [bed, wake]);
     let mut options: Vec<(f32, Activity, usize, f32, String)> = vec![];
     let home = r.home;
@@ -198,11 +257,26 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
     // work or school
     if let Some(w) = r.workplace {
         let [s, e] = r.shift;
-        let soon = hours_until(hour, s) < 0.6 || in_window(hour, [s, e]);
+        let lead = lead_time(r, places, here);
+        let soon = hours_until(hour, s) < lead.max(0.6) || in_window(hour, [s, e]);
         if works_today(r, if hour < e && s > e { day - 1 } else { day }) && soon {
-            let left = hours_until(hour, e).max(0.25);
+            // nobody downs tools on the dot: most leave within ten minutes, some stay on
+            let late = quirk(r.id, day as u64 + 100).powi(3) * if r.occupation == "student" { 0.3 } else { 0.8 } + quirk(r.id, day as u64 + 900) * 0.12;
+            let mut left = hours_until(hour, e).max(0.25) + late;
             let act = if r.occupation == "student" { Activity::School } else { Activity::Work };
-            options.push((7.0 + p.conscientiousness * 2.0 - (1.0 - n.energy) * 2.0, act, w, left, format!("shift {:.0}-{:.0}", s, e)));
+            let mut on_break = false;
+            if let Some(l) = lunch(r) {
+                if hour < l && l - hour < left {
+                    left = l - hour;
+                } else if hour - l < 0.3 && hour >= l && r.activity == act {
+                    // out for lunch, or a sandwich where they work
+                    on_break = true;
+                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.55;
+                    let place = if out { find_place(places, here, "eat", hour, rng, 700.0) } else { None };
+                    options.push((9.5, Activity::Eat, place.unwrap_or(w), 0.45 + quirk(r.id, 3) * 0.3, "lunch".into()));
+                }
+            }
+            options.push((if on_break { 0.0 } else { 7.0 } + p.conscientiousness * 2.0 - (1.0 - n.energy) * 2.0, act, w, left, format!("shift {:.0}-{:.0}", s, e)));
         }
     }
     // eating
@@ -275,7 +349,16 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
             }
         }
     }
-    let best = options.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    let mut best = options.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    // whatever it is, it ends in time to get ready for work
+    if r.workplace.is_some() && !matches!(best.1, Activity::Work | Activity::School) {
+        let to_go = hours_until(hour, r.shift[0]);
+        let tomorrow = if hour + to_go >= 24.0 { day + 1 } else { day };
+        let leave = to_go - lead_time(r, places, here);
+        if leave > 0.05 && best.3 > leave && works_today(r, tomorrow) {
+            best.3 = leave;
+        }
+    }
     Choice { activity: best.1, place: best.2, until: now + best.3 as f64, why: best.4 }
 }
 
@@ -297,54 +380,86 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMa
     if r.trip.is_none() && now >= r.until {
         let mut rng = Rng::new(Rng::mix(Rng::mix(seed, r.id as u64), (now * 4.0) as u64));
         let c = decide(r, places, homes, now, &mut rng);
-        let from = position(r, places, now);
-        let to = places[c.place].door;
         r.activity = c.activity;
         r.until = c.until;
         if r.at != Some(c.place) || r.spot.is_some() {
-            let dist = d2(from, to).sqrt();
-            let by_car = r.owns_car && dist > 1200.0;
-            let travel_h = dist / if by_car { DRIVE_MS } else if r.age > 70.0 { WALK_MS * 0.75 } else { WALK_MS } / 3600.0;
-            r.trip = Some(Trip { from, to, start: now, arrive: now + travel_h as f64, by_car, hurry: false });
-            r.spot = None;
-            r.at = Some(c.place);
-            // the activity starts on arrival, so it lasts as long as planned
-            r.until += travel_h as f64;
+            let mut start = now;
+            if matches!(c.activity, Activity::Work | Activity::School) && r.spot.is_none() {
+                // not all at once, and not half an hour early: they set off when they need to
+                let hour = now.rem_euclid(24.0) as f32;
+                let to_go = hours_until(hour, r.shift[0]);
+                if to_go < 6.0 {
+                    start += (to_go - lead_time(r, places, position(r, places, now))).max(0.0) as f64;
+                }
+            } else if r.spot.is_none() {
+                // coats, keys, goodbyes
+                start += rng.range(0.0, 0.05) as f64;
+            }
+            set_off(r, places, now, start, c.place);
             changed = true;
         }
     }
     changed
 }
 
-/// Send someone to a place for an activity until `until` (an event they go to: a match, a parade).
-pub fn send_to_place(r: &mut Resident, places: &[Place], now: f64, place: usize, activity: Activity, until: f64) {
+/// Start a trip to a place at `start` (later than now: they wait where they are until then).
+fn set_off(r: &mut Resident, places: &[Place], now: f64, start: f64, place: usize) {
     let from = position(r, places, now);
-    let to = places[place].door;
+    let to = places[place].front();
     let dist = d2(from, to).sqrt();
     let by_car = r.owns_car && dist > 1200.0;
-    let h = dist / if by_car { DRIVE_MS } else { WALK_MS } / 3600.0;
-    r.trip = if dist > 0.5 { Some(Trip { from, to, start: now, arrive: now + h as f64, by_car, hurry: false }) } else { None };
+    let h = travel_hours(r, dist, by_car) as f64;
+    r.trip = Some(Trip { from, to, start, arrive: start + h, by_car, hurry: false });
+    r.walk = None;
+    r.with = None;
     r.spot = None;
     r.at = Some(place);
+    // the activity starts on arrival, so it lasts as long as planned (work and school end by the clock)
+    if !matches!(r.activity, Activity::Work | Activity::School) {
+        r.until += h + (start - now);
+    }
+    r.until = r.until.max(start + h + 0.1);
+}
+
+/// Send someone to a place for an activity until `until` (an event they go to: a match, a parade).
+pub fn send_to_place(r: &mut Resident, places: &[Place], now: f64, place: usize, activity: Activity, until: f64) {
     r.activity = activity;
-    r.until = until.max(now + h as f64 + 0.25);
+    r.until = until;
+    if d2(position(r, places, now), places[place].front()).sqrt() > 0.5 {
+        set_off(r, places, now, now, place);
+        r.until = until.max(r.trip.as_ref().map_or(now, |t| t.arrive) + 0.25);
+    } else {
+        r.trip = None;
+        r.walk = None;
+        r.spot = None;
+        r.at = Some(place);
+    }
 }
 
 /// The trip is over: they are at its end, which is a door or a spot in the open.
 pub fn finish_trip(r: &mut Resident, places: &[Place]) {
+    r.walk = None;
+    r.with = None;
     if let Some(t) = r.trip.take() {
-        let door = places.get(r.at.unwrap_or(r.home)).map(|p| p.door).unwrap_or(t.to);
+        let door = places.get(r.at.unwrap_or(r.home)).map(|p| p.front()).unwrap_or(t.to);
         r.spot = if d2(t.to, door) > 1.0 { Some(t.to) } else { None };
     }
 }
 
 /// Send someone off on foot to a spot in the open (fleeing, going to watch or help) until `until`.
 pub fn go_to_spot(r: &mut Resident, places: &[Place], now: f64, to: [f32; 2], hurry: bool, until: f64) {
-    let from = position(r, places, now);
-    let dist = d2(from, to).sqrt();
-    let speed = if hurry { WALK_MS * 2.5 } else { WALK_MS };
-    r.trip = if dist > 0.5 { Some(Trip { from, to, start: now, arrive: now + (dist / speed / 3600.0) as f64, by_car: false, hurry }) } else { None };
-    r.spot = Some(to);
+    walk_to(r, places, now, to, hurry);
     r.activity = Activity::React;
     r.until = until;
+}
+
+/// Send someone on foot to a spot in the open, without changing what they are doing.
+pub fn walk_to(r: &mut Resident, places: &[Place], now: f64, to: [f32; 2], hurry: bool) {
+    let from = position(r, places, now);
+    let dist = d2(from, to).sqrt();
+    let h = (dist / walk_speed(r, hurry) / 3600.0) as f64;
+    r.trip = if dist > 0.5 { Some(Trip { from, to, start: now, arrive: now + h, by_car: false, hurry }) } else { None };
+    r.walk = None;
+    r.with = None;
+    r.spot = Some(to);
 }

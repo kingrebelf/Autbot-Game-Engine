@@ -1,0 +1,206 @@
+//! The walking side of a town for its residents: the pavement graph (nav/walk.rs) kept up to date in the
+//! background, where the fronts of the places are, and a cache of routes between them.
+
+use super::model::*;
+use crate::engine::Engine;
+use crate::nav::walk::{Path, Solid, WalkNet};
+use crate::roadnet::{CrossingId, RoadNetwork};
+use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
+
+type P2 = [f32; 2];
+
+struct Built {
+    sig: u64,
+    net: WalkNet,
+    fronts: Vec<P2>,
+    own_roads: bool,
+    ms: f32,
+}
+
+#[derive(Default)]
+pub struct Town {
+    pub net: Option<Arc<WalkNet>>,
+    sig: u64,
+    job: Option<Receiver<Built>>,
+    checked: f64,
+    by_front: HashMap<(i32, i32), usize>,
+    routes: HashMap<[i32; 4], Arc<Path>>,
+    /// how long the last build took (off the frame)
+    pub built_ms: f32,
+    /// the crossings belong to the engine's road network (so its signals apply)
+    pub signals: bool,
+}
+
+fn quant(p: P2) -> (i32, i32) {
+    ((p[0] * 4.0).round() as i32, (p[1] * 4.0).round() as i32)
+}
+
+/// Kinds of ground people walk on rather than round.
+fn open_form(form: &str) -> bool {
+    matches!(form, "park" | "pitch" | "construction_site" | "rail_yard" | "parking" | "airfield")
+}
+
+/// Where someone who has just come out of the door stands: on open ground a step or two from the wall, on the
+/// pavement side.
+pub fn front_of(net: &WalkNet, p: &Place) -> P2 {
+    if p.size == [0.0; 2] {
+        return p.door;
+    }
+    let o = p.outward();
+    let at = |d: f32| [p.door[0] + o[0] * d, p.door[1] + o[1] * d];
+    for d in [1.5, 1.1, 2.0, 2.6, 0.8] {
+        if net.standable(at(d)) {
+            return at(d);
+        }
+    }
+    net.open_spot(at(1.2), 12.0, &[], 0.0, 0.0).unwrap_or(at(1.2))
+}
+
+impl Town {
+    /// Put a finished net in place and start a new one when buildings or roads have changed (looked at once a second).
+    pub fn refresh(e: &mut Engine) {
+        let now = e.time;
+        if let Some(rx) = &e.population.town.job {
+            match rx.try_recv() {
+                Ok(b) => {
+                    let st = &mut e.population;
+                    st.town.job = None;
+                    if b.fronts.len() == st.places.len() {
+                        for (p, f) in st.places.iter_mut().zip(&b.fronts) {
+                            p.front = Some(*f);
+                        }
+                        st.town.by_front = st.places.iter().enumerate().map(|(i, p)| (quant(p.front()), i)).collect();
+                        st.town.net = Some(Arc::new(b.net));
+                        st.town.sig = b.sig;
+                        st.town.built_ms = b.ms;
+                        st.town.signals = !b.own_roads;
+                        st.town.routes.clear();
+                        for r in st.residents.iter_mut() {
+                            r.walk = None;
+                        }
+                    }
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(_) => e.population.town.job = None,
+            }
+        }
+        if (now - e.population.town.checked).abs() < 1.0 && e.population.town.net.is_some() {
+            return;
+        }
+        e.population.town.checked = now;
+        let mut sig = crate::architect::plans_generation().wrapping_mul(0x9e37_79b9) ^ (e.population.places.len() as u64) << 40 ^ (e.frame_body as u64) << 56;
+        let roads = crate::roadnet::tools::with_network(e, |n| (n.roads.len(), n.junctions.len(), n.lots.len(), n.junctions_iter().map(|j| j.crossings.len()).sum::<usize>()));
+        if let Some((a, b, c, d)) = roads {
+            sig ^= ((a as u64) << 1 ^ (b as u64) << 13 ^ (c as u64) << 25 ^ (d as u64) << 33 | 1).wrapping_mul(0xff51_afd7_ed55_8ccd);
+        }
+        if e.population.town.net.is_some() && e.population.town.sig == sig {
+            return;
+        }
+        // the inputs, copied; the work happens on another thread
+        let sites = crate::architect::agent::stored_buildings(None);
+        let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
+        for p in e.population.places.iter_mut() {
+            p.mask = 0;
+            p.mask = p.offer_bits();
+            if let Some(s) = by.get(&(p.plan.as_str(), p.building)) {
+                p.centre = s.centre;
+                p.size = s.size;
+                p.angle = s.angle_deg.to_radians();
+            }
+        }
+        let mut solids: Vec<Solid> = sites.iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| Solid::new(s.centre, s.size, s.angle_deg.to_radians())).collect();
+        let plans: std::collections::BTreeSet<&String> = sites.iter().map(|(p, _)| p).collect();
+        let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.clone())).flatten();
+        let own_roads = real.is_none();
+        let mut inputs = vec![];
+        let mut config = None;
+        for name in plans {
+            crate::architect::agent::with_plan(name, |plan| {
+                for f in &plan.features {
+                    let s = match f.kind.as_str() {
+                        "fountain" | "statue" | "market_stall" | "market_cross" | "well" | "fire_pit" => f.size,
+                        _ => continue,
+                    };
+                    solids.push(Solid::new([f.pos[0], f.pos[2]], [s[0].clamp(0.5, 12.0), s[2].clamp(0.5, 12.0)], f.yaw_deg.to_radians()));
+                }
+                if own_roads {
+                    let (r, _, c) = crate::roadnet::tools::from_settlement(plan, name);
+                    inputs.extend(r);
+                    config = Some(c);
+                }
+            });
+        }
+        let places = e.population.places.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let work = move || {
+            let t = std::time::Instant::now();
+            let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
+            let net = WalkNet::build(roads.as_ref(), solids);
+            let fronts = places.iter().map(|p| front_of(&net, p)).collect();
+            let _ = tx.send(Built { sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
+        };
+        if std::thread::Builder::new().name("pavements".into()).spawn(work).is_ok() {
+            e.population.town.job = Some(rx);
+        }
+    }
+
+    /// For tools: have the pavements ready now (waits for the build at most a few seconds).
+    pub fn ready(e: &mut Engine) {
+        for _ in 0..400 {
+            e.population.town.checked = f64::MIN;
+            Town::refresh(e);
+            if e.population.town.net.is_some() && e.population.town.job.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    pub fn place_at(&self, p: P2) -> Option<usize> {
+        self.by_front.get(&quant(p)).copied()
+    }
+
+    /// The walk from one spot to another, from door to door when they are the fronts of places. `fresh` counts the
+    /// routes that had to be planned.
+    pub fn route(&mut self, places: &[Place], from: P2, to: P2, fresh: &mut usize) -> Option<Arc<Path>> {
+        let net = self.net.clone()?;
+        let (a, b) = (quant(from), quant(to));
+        let key = [a.0, a.1, b.0, b.1];
+        if let Some(p) = self.routes.get(&key) {
+            return Some(p.clone());
+        }
+        *fresh += 1;
+        let mut path = net.route(from, to);
+        let door = |p: P2| self.place_at(p).map(|i| places[i].door).filter(|d| super::genesis::d2(*d, p) < 16.0);
+        let (first, last) = (door(from), door(to));
+        if path.pts.len() >= 2 && (first.is_some() || last.is_some()) {
+            let mut pts = path.pts.clone();
+            let shift = first.map_or(0.0, |d| super::genesis::d2(d, from).sqrt());
+            if let Some(d) = first {
+                pts.insert(0, d);
+            }
+            if let Some(d) = last {
+                pts.push(d);
+            }
+            let crossings = path.crossings.iter().map(|c| crate::nav::walk::Cross { s0: c.s0 + shift, s1: c.s1 + shift, id: c.id }).collect();
+            path = Path::new(pts);
+            path.crossings = crossings;
+        }
+        if self.routes.len() > 2048 {
+            self.routes.clear();
+        }
+        let p = Arc::new(path);
+        self.routes.insert(key, p.clone());
+        Some(p)
+    }
+}
+
+/// What the lights say to people on foot (always "look for yourself" without the engine's road network).
+pub fn signal(n: Option<&RoadNetwork>, own: bool, id: CrossingId, t: f64) -> crate::roadnet::signals::WalkState {
+    match n {
+        Some(n) if own => n.crossing_state(id, t),
+        _ => crate::roadnet::signals::WalkState::Uncontrolled,
+    }
+}
