@@ -126,6 +126,8 @@ pub struct Engine {
     /// worked out for: a town is thousands of them, and the ground's height under each was most of a frame's CPU
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
+    /// the heights under far entities that just streamed in, being worked out off the frame (`place_late`)
+    placing: Option<crossbeam_channel::Receiver<Vec<(u32, Snapped)>>>,
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
@@ -289,9 +291,11 @@ fn round3(v: DVec3) -> [f64; 3] {
     [(v.x * 1000.0).round() / 1000.0, (v.y * 1000.0).round() / 1000.0, (v.z * 1000.0).round() / 1000.0]
 }
 
-/// Where an entity on the ground stands: the position, body and ground (`Engine::ground_id`) it was worked out for, and
+/// Where an entity on the ground stands: the position, body and ground (`Stamps::generation`) it was worked out for, and
 /// the place in the body's frame.
-type Snapped = ([f32; 3], usize, usize, DVec3);
+type Snapped = ([f32; 3], usize, u64, DVec3);
+/// Further from the camera than this, an entity that just came may appear some frames late.
+const PLACE_LATE: f64 = 400.0;
 type SnapPos = std::sync::RwLock<std::collections::HashMap<u32, Snapped>>;
 
 /// The frame's own worker threads. Work the frame waits for runs here and not on rayon's shared pool: a thread that
@@ -413,6 +417,7 @@ impl Engine {
             gpu_edits_key: vec![(u32::MAX, 0)],
             tree_normals: Default::default(),
             snap_pos: Default::default(),
+            placing: None,
             edits_in_frame: (0.0, 0),
             faults: Default::default(),
             tile_aux: vec![],
@@ -677,6 +682,7 @@ impl Engine {
     fn ground_changed(&mut self) {
         self.tree_normals.clear(); // the ground may have changed under them
         self.snap_pos.write().unwrap_or_else(|e| e.into_inner()).clear();
+        self.placing = None;
         self.terrain.clear_cache();
         self.forest.invalidate();
     }
@@ -1221,6 +1227,7 @@ impl Engine {
         // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
         self.guarded("building tiers", crate::architect::lod::refresh);
         self.make_town_meshes();
+        self.place_all();
     }
 
     /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
@@ -1289,6 +1296,48 @@ impl Engine {
         kept.extend(new);
     }
 
+    /// Work out on other threads where entities (id, body, position) on the ground stand.
+    fn place_late(&self, late: Vec<(u32, usize, [f32; 3])>) -> crossbeam_channel::Receiver<Vec<(u32, Snapped)>> {
+        use rayon::prelude::*;
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let ground: Vec<_> = self.sites.iter().zip(&self.cosmos.bodies).zip(&self.body_stamps).map(|((s, b), st)| (*s, b.data.clone(), st.clone())).collect();
+        crate::terrain::ahead_pool().spawn(move || {
+            let place = |&(id, b, at): &(u32, usize, [f32; 3])| {
+                let (site, data, stamps) = &ground[b];
+                (id, (at, b, stamps.generation(), Self::on_ground(site, data, stamps, at)))
+            };
+            // (should it fail, the sender goes with it and the frame asks again)
+            if let Ok(placed) = crate::robust::guard("placing far entities", || late.par_iter().map(place).collect::<Vec<_>>()) {
+                let _ = tx.send(placed);
+            }
+        });
+        rx
+    }
+
+    /// Place every entity that streamed in now, for a picture that is taken as soon as the world is there.
+    fn place_all(&mut self) {
+        let late: Vec<(u32, usize, [f32; 3])> = {
+            let ctx = self.scripts.ctx.borrow();
+            let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
+            ctx.entities
+                .iter()
+                .filter(|e| e.snap_to_ground && !e.hidden)
+                .map(|e| (e.id, self.body_or_home(&e.body), e.position))
+                .filter(|(id, b, at)| known.get(id).is_none_or(|k| k.0 != *at || k.1 != *b || k.2 != self.body_stamps[*b].generation()))
+                .collect()
+        };
+        if !late.is_empty()
+            && let Ok(placed) = self.place_late(late).recv() {
+                Self::keep_snapped(&self.snap_pos, placed);
+            }
+    }
+
+    /// The place `at[1]` metres above the ground at the site position (`at[0]`, `at[2]`).
+    fn on_ground(site: &universe::Site, data: &procgen::BodyData, stamps: &Stamps, at: [f32; 3]) -> DVec3 {
+        let dir = site.dir(at[0] as f64, at[2] as f64);
+        dir * (site.radius + data.height_dir(dir, stamps) as f64 + at[1] as f64)
+    }
+
     /// `body_pos` from the places already known, and what to keep if it had to be worked out. (Many threads placing
     /// entities hold the one map open for reading together: taking the lock for each entity, and writing to it
     /// between, had them all wait for each other.)
@@ -1298,14 +1347,12 @@ impl Engine {
         if !e.snap_to_ground {
             return (site.to_body(DVec3::new(x, y, z)), None);
         }
-        let ground = Self::ground_id(cosmos, stamps, b); // (kept per entity)
+        let ground = stamps[b].generation(); // (every change of the ground has its own, see `compile_stamps`)
         if let Some((at, body, g, p)) = known.get(&e.id)
             && *at == e.position && *body == b && *g == ground {
                 return (*p, None);
             }
-        let dir = site.dir(x, z);
-        let h = cosmos.bodies[b].data.height_dir(dir, &stamps[b]) as f64;
-        let p = dir * (site.radius + h + y);
+        let p = Self::on_ground(site, &cosmos.bodies[b].data, &stamps[b], e.position);
         (p, Some((e.position, b, ground, p)))
     }
 
@@ -1780,14 +1827,22 @@ impl Engine {
             Slow,
             Draw(Option<renderer::LightGpu>, EntityDraw),
         }
-        let (quick, fresh): (Vec<Quick>, Vec<(u32, Snapped)>) = {
+        if let Some(got) = self.placing.as_ref().and_then(|rx| match rx.try_recv() {
+            Err(crossbeam_channel::TryRecvError::Empty) => None,
+            r => Some(r.unwrap_or_default()),
+        }) {
+            self.placing = None;
+            Self::keep_snapped(&self.snap_pos, got);
+        }
+        let (quick, fresh, late): (Vec<Quick>, Vec<(u32, Snapped)>, Vec<(u32, usize, [f32; 3])>) = {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
             let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
             let known: &std::collections::HashMap<u32, Snapped> = &known;
-            // (each new one took some 50 us to work out, so this lock is hardly ever waited for)
+            // (each new one took far longer to work out, so these locks are hardly ever waited for)
             let fresh: std::sync::Mutex<Vec<(u32, Snapped)>> = Default::default();
+            let late: std::sync::Mutex<Vec<(u32, usize, [f32; 3])>> = Default::default();
             let place = |e: &Entity| {
                 if e.hidden {
                     return Quick::Skip;
@@ -1804,10 +1859,25 @@ impl Engine {
                 };
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
-                let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
-                if let Some(new) = new {
-                    fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
-                }
+                // The ground's height under a new one takes long, and a town cell brings hundreds at once: 5 to 20 ms,
+                // even shared out. They come at the edge of the streaming radius, so those far off are drawn a few
+                // frames later, when another thread has found it (one near an edit of the ground stands as it stood
+                // until then). With nothing known at all (a new scene) everything is placed here and now.
+                let had = known.get(&e.id).filter(|k| k.0 == e.position && k.1 == bi);
+                let slow = e.snap_to_ground && !known.is_empty() && if had.is_some() { had.is_some_and(|k| k.2 != stamps[bi].generation()) } else { !known.contains_key(&e.id) };
+                let wp = if slow && (b2r * (sites[bi].dir(e.position[0] as f64, e.position[2] as f64) * sites[bi].radius) + center).length() > PLACE_LATE {
+                    late.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, bi, e.position));
+                    match had {
+                        Some(k) => k.3,
+                        None => return Quick::Skip,
+                    }
+                } else {
+                    let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
+                    if let Some(new) = new {
+                        fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
+                    }
+                    wp
+                };
                 let (ex, eu, ez) = sites[bi].axes_at(wp);
                 let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
@@ -1830,8 +1900,11 @@ impl Engine {
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
             // small enough to be shared out).
             let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(16).map(place).collect()) };
-            (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
+            (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()), late.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
+        if !late.is_empty() && self.placing.is_none() {
+            self.placing = Some(self.place_late(late));
+        }
         if !fresh.is_empty() {
             Self::keep_snapped(&self.snap_pos, fresh);
         }
@@ -2615,30 +2688,20 @@ impl Engine {
         }
         // One edit: only what lies in its reach is worked out again. The town and the woods around a crater stand
         // where they stood.
-        let old = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        let (old, new) = (self.body_stamps[b].generation(), stamps.generation());
         let (reach, radius) = (crate::stamp_grid::reach(s), self.sites[b].radius);
-        // (the old list is held to the end, so the two cannot have the same address)
-        let _before = std::mem::replace(&mut self.body_stamps[b], Arc::new(stamps));
-        let new = Self::ground_id(&self.cosmos, &self.body_stamps, b);
-        self.snap_pos.write().unwrap_or_else(|e| e.into_inner()).retain(|_, (_, body, ground, p)| {
-            if *body != b {
-                return true;
+        self.body_stamps[b] = Arc::new(stamps);
+        for (_, body, ground, p) in self.snap_pos.write().unwrap_or_else(|e| e.into_inner()).values_mut() {
+            if *body == b && *ground == old && WPos::from_d(p.normalize() * radius).delta(s.center).length() as f64 > reach + 1.0 {
+                *ground = new;
             }
-            let keep = *ground == old && WPos::from_d(p.normalize() * radius).delta(s.center).length() as f64 > reach + 1.0;
-            *ground = new;
-            keep
-        });
+        }
         self.tree_normals.clear();
         let at = s.center.to_d();
         self.terrain.edited(b as u32, at, reach);
         if b == self.frame_body {
             self.forest.edited(at, reach);
         }
-    }
-
-    /// Tells one state of a body's ground from another: the same while its data and edits are the same allocations.
-    fn ground_id(cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], b: usize) -> usize {
-        Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (Arc::as_ptr(&stamps[b]) as usize).rotate_left(17)
     }
 
     /// Remove the most recent edit; false if there is none.
