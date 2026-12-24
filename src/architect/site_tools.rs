@@ -1,7 +1,7 @@
 //! The tools that put ports, airports and industrial zones into the world and tell others about them: `plan_site`,
 //! `plan_sites`, `site_info`, `clear_site`, `flight_procedure`, `shipping_route`, `site_jobs`, `site_cargo`,
 //! `site_traffic`. A site is kept as a plan like a town's (`get_plan`, `validate_plan`), and its facility is saved with
-//! the scene, so its traffic and its loading places work after a load, when the plan itself is gone.
+//! the scene, so its traffic and its loading places work after a load, also from a save that has no plans.
 
 use super::agent::{self, fnum, in_world, player_xz, EngineGround, ENTITY_LIMIT};
 use super::geom::{self, r2, Rng};
@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// Sites that came with a scene: their plan is not here, but they work.
+/// Sites that came with a scene that has no plans: they work all the same.
 #[derive(Clone)]
 struct Loaded {
     facility: Arc<Facility>,
@@ -72,14 +72,15 @@ pub fn save(_e: &Engine) -> Value {
     json!({"sites": out, "stock": *STOCK.lock().unwrap_or_else(|e| e.into_inner()), "traffic": site_traffic::save()})
 }
 
-/// The sites of a scene that was loaded (Null: it has none).
+/// The sites of a scene that was loaded (Null: it has none). Its plans are loaded already (`agent::load`): a site whose
+/// plan came with them needs no copy here.
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
-    agent::drop_sites();
+    let planned: Vec<String> = agent::built_sites().into_iter().map(|s| s.0).collect();
     let mut l = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     l.clear();
     let mut bad = vec![];
     if let Some(m) = v.get("sites").and_then(|s| s.as_object()) {
-        for (n, s) in m {
+        for (n, s) in m.iter().filter(|(n, _)| !planned.contains(n)) {
             match serde_json::from_value::<Facility>(s["facility"].clone()) {
                 Ok(f) => {
                     l.insert(n.clone(), Loaded { facility: Arc::new(f), stamps: serde_json::from_value(s["stamps"].clone()).unwrap_or_default() });

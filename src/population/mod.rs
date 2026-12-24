@@ -1044,11 +1044,11 @@ pub fn save(e: &Engine) -> Value {
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     bodies::despawn_all(e);
     let now = now_hours(e);
+    // (nothing of the people before stays: their events, what they saw, who was about to step out)
+    let old = std::mem::take(&mut e.population);
     let st = &mut e.population;
+    (st.wardrobe, st.event_seq) = (old.wardrobe, old.event_seq);
     if v.is_null() {
-        st.residents.clear();
-        st.places.clear();
-        st.last.clear();
         return Ok(());
     }
     if let Some(s) = v.get("settings") {

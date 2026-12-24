@@ -89,11 +89,22 @@ entities, so a saved copy no longer needs the list.
 
 ## Loading rules
 
-- **Every top-level key is optional.** A key that is present replaces that part of the world; a key that is
-  absent leaves it as it is. A file with only `"scripts"` adds behaviour to whatever is loaded; `"entities": []`
-  deletes all entities. Loading a scene therefore does **not** clear the world by itself. To start empty:
+- **A scene with a `universe` is a whole world, and nothing of the world before stays.** What it does not list is empty:
+  entities, terrain edits, scripts, town plans, sites, roads, traffic, navigation, residents, vehicles, felled trees,
+  game state, sounds, particles and widgets. (Older scenes without `universe` count as whole when they have both
+  `entities` and `terrain_edits`.) Only `settings` stay as they are when the scene has none. To start empty:
 
-      load_scene {"scene": {"universe": {}, "entities": [], "terrain_edits": [], "scripts": []}}
+      load_scene {"scene": {"universe": {}}}
+
+- **Any other scene is a part.** Every top-level key is optional: a key that is present replaces that part of the world,
+  and one that is absent leaves it. A file with only `"scripts"` adds behaviour to whatever is loaded; `"entities": []`
+  deletes all entities, and with them the plans of the towns they made up. (Such a scene still gets the default star
+  system, see [`universe`](#universe).)
+- `plans` holds the plans of towns, cities, highways and sites, as `save_scene` writes them. With them a loaded town keeps
+  its interiors, and `get_plan`, `clear_city`, `road_network_build` and the like work on it. Scenes saved before
+  this section existed load with their towns, but without the plans.
+- Undoing a `load_scene` brings back entities, terrain edits, plans, scripts, settings, felled trees and the star system, but
+  not roads, navigation, residents or vehicles. Save first if you want to come back.
 
 - `engine` and `version` are written for information.
 - `load_scene` returns `{entities, warnings}`. Warnings name meshes that could not be loaded and scripts that
@@ -231,7 +242,7 @@ Checklist for hand-written scenes:
 2. Get heights from `query_terrain` rather than guessing, or use `snap_to_ground`.
 3. A unique positive `id` on every entity you want to refer to.
 4. No `settings` unless you mean to replace all settings.
-5. `"entities": []`, `"terrain_edits": []` or `"scripts": []` for the parts that should be emptied.
+5. Leave out the parts that should be empty: with a `universe`, nothing of the world before stays.
 6. Load it and read the `warnings` in the result (or `console_log`) for mesh and script errors.
 
 ## Scenes in this repository

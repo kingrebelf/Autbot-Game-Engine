@@ -123,3 +123,4 @@ The whole engine was read again for ways to stop it, lose data or stall a frame.
 | Packages missed the files the game used, kept ones it had dropped, and could give the program the name of a folder. | `create_game` follows references, the package's marker lists its files. |
 | `con`, `nul` and the like were accepted as slot, build, prefab, cutscene and mission names (on Windows those are devices). | Refused. |
 | Systems that remember entity ids (population, player body, city tiers, hierarchy links, physics) kept them across `load_scene`. | They are cleared when a scene's entities replace the world's. |
+| A city stayed in the world, with its roads, residents, traffic and plans, when a scene that did not mention entities (such as the start scene) was loaded; plans kept ids that belonged to other things afterwards. | A scene with a `universe` replaces the whole world (`Engine::leave_world`); plans are saved with scenes and loaded with the entities they name. |

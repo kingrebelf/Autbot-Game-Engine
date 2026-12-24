@@ -12,7 +12,7 @@ use super::grading;
 use super::rules::{Alignment, RoadClass, RuleSet};
 use super::terrain::Ground;
 use glam::Vec2;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
@@ -20,7 +20,8 @@ pub const SAMPLE_M: f32 = 4.0;
 pub const DECK_CLEARANCE_M: f32 = 3.0;
 pub const FORD_DEPTH_M: f32 = 0.8;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Structure {
     /// grade | cut | fill | bridge | tunnel | ford
     pub kind: String,
@@ -30,7 +31,8 @@ pub struct Structure {
     pub max_m: f32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Bend {
     pub at_m: f32,
     pub radius_m: f32,
@@ -40,7 +42,8 @@ pub struct Bend {
     pub hairpin: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Road {
     pub id: usize,
     pub class: String,
@@ -56,15 +59,15 @@ pub struct Road {
     pub length_m: f32,
     /// Centreline [x, y, z] every few metres; y is the finished road surface.
     pub points: Vec<[f32; 3]>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub ground: Vec<f32>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub water: Vec<f32>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub junction: Vec<bool>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub alignment_rules: Alignment,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub(super) mouths: Vec<super::junctions::Mouth>,
     pub structures: Vec<Structure>,
     pub bends: Vec<Bend>,

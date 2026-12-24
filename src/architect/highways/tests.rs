@@ -304,3 +304,12 @@ fn signs_belong_to_the_places_a_road_joins() {
     net.places.iter_mut().for_each(|p| p.era = "medieval".into());
     assert_eq!(modern(&net), 0);
 }
+
+#[test]
+fn a_network_is_saved_whole() {
+    let (net, _) = network("modern", "north_america", &Hills, &Options::default());
+    let v = super::super::in_full(&net).unwrap();
+    let back: Network = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
+    assert_eq!(super::super::in_full(&back).unwrap(), v);
+    assert!(!back.rules.kinds.is_empty() && back.ways.iter().zip(&net.ways).all(|(a, b)| a.ground == b.ground));
+}
