@@ -475,6 +475,7 @@ mod tests {
     /// Renders splash frames to `target/splash_frames/` when a GPU (or a software Vulkan driver) is present.
     #[test]
     fn render_frames() {
+        let _gpu = crate::robust::gpu_test();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let Ok(gpu) = pollster::block_on(crate::renderer::init_gpu(None, instance)) else {
             eprintln!("no GPU: splash frames not rendered");
