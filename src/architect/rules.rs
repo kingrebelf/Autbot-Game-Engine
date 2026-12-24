@@ -27,6 +27,9 @@ pub struct RuleSet {
     pub settlement: String,
     /// Calendar years the era covers (negative = BCE).
     pub years: [i32; 2],
+    /// The year and the technology level (0 to 10) of this place (`epoch`).
+    pub year: i32,
+    pub technology: f32,
     /// 0 = nothing follows a code (self-built), 1 = full modern code. Scales how
     /// strictly the interior rules are enforced (the rules themselves are already
     /// relaxed by the era and wealth layers; this is reported for agents).

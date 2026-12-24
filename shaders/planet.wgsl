@@ -2136,6 +2136,12 @@ fn edit_sample(st: StampGpu, p: WPos) -> vec3f {
         let road = bitcast<vec4f>(stamp_buf[stamp_buf[2].y + u32(st.p.w) - 1u]);
         let len2 = max(dot(road.xyz, road.xyz), 1e-6);
         let u = dot(delta, road.xyz) / len2;
+        if (st.p.y > 4.5) { // a rectangular pad
+            let along = clamp(u, 0.0, 1.0);
+            let past = abs(u - along) * sqrt(len2);
+            let side = max(length(delta - road.xyz * u) - st.cf.w, 0.0);
+            return vec3f(st.cf.w + length(vec2f(side, past)), st.p.x + along * road.w, 1.0);
+        }
         if (st.p.y > 3.5) { return vec3f(length(delta), st.p.x + u * road.w, 1.0); } // a disc of sloping plane
         let t = clamp(u, 0.0, 1.0);
         let over = abs(u - t) * sqrt(len2);
@@ -2222,7 +2228,7 @@ fn vegetation_mask(b: u32, p: WPos) -> f32 {
         let k = edit_next(&it);
         if (k == STAMP_NONE) { break; }
         let st = edit_at(k);
-        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || st.p.y > 3.5) { continue; }
+        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.5 && st.p.y < 4.5) || st.p.y > 5.5) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
         let bed_sample = edit_sample(st, p);
         let d = bed_sample.x;

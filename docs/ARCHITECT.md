@@ -46,6 +46,37 @@ Examples of `rules` overrides:
 
 Arrays replace, objects merge. Keys starting with `_` are ignored.
 
+### Time period and technology
+
+`year` (negative = BCE) and `technology` (0 to 10) say when a place is built and what its builders can do. The year picks
+the era, which decides how things look and how people live. Technology decides what can exist at all:
+
+| From | Level | Usual from |
+| --- | --- | --- |
+| sails, stone quays, paved roads | 1.2 to 2 | antiquity |
+| ocean-going ships | 3.6 | 1450 |
+| steam, railways, steamships | 4.7 to 5.1 | 1780 to 1850 |
+| airfields, motor roads | 6 | 1910 |
+| paved runways, motorways, instrument landing | 6.5 to 6.8 | 1935 to 1950 |
+| jets, containers, jet bridges | 7.1 to 7.3 | 1958 to 1970 |
+| driverless freight, vertiports | 9 | 2045 |
+
+Technology follows the year unless it is given, so `{year: 1850, technology: 6.5}` is a steam age with airfields. A call
+that names no period uses the world's own: the settings `world_year` and `technology`, or `technology {year: 1890, set:
+true}`. `technology {year}` lists what can be built. The numbers are in `rules/architect/technology.json`.
+
+### Names and signs
+
+`make_names {kind, count, year, region, town}` makes up names: `airline` in 1955 gives "Trans-Riviera Airways", `bakery`
+in Pompeii "Pistrina Felicis". The same seed gives the same name, and signs in the world use the same function
+(`architect::names::company`). To give a world names of its own, fill the lore book:
+
+    lore {kinds: {airline: [{name: "Skylark Air", code: "SK", colors: ["#12315c", "#ffffff", "#d8412f"]}]},
+          sites: {"harbour/12": "The Gilded Eel"}, words: {family: ["Holt", "Varga"], place: ["Dunmere"]}}
+
+`kinds` names companies of a kind, `sites` one building, `words` the words other names are built from. The book is saved
+with the scene. `architect::lettering::write` puts a text on any plane as a mesh; `face_for` picks its typeface by year.
+
 ## How rules are layered
 
 `base` → `era` → `region` (and the region's `by_era` block) → `wealth` (and its `by_era`) → `settlement` (and its
