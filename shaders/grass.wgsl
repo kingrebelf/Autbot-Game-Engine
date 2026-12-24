@@ -340,7 +340,7 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     let bseed = h0 + blade * 7919u;
     if (rand_u(bseed + 20u) < bunch * smoothstep(0.35, 0.9, cb.d)) { return o; }
     // a plant's flowering stems stand over its leaves from early summer until winter breaks them
-    let culm = blade == 0u && rand_u(bseed + 14u) < (0.10 + 0.45 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
+    let culm = blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
     // blades of one tuft share a root and splay outwards, and lean with their clump
     let ang = rand_u(bseed) * 6.283;
     let lay = 0.35 + 0.9 * cb.d;
@@ -384,14 +384,14 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
                 // the seed head: a card the fragment shader cuts into a panicle or a spike
                 th = select(0.0, 1.0, t > 0.7);
                 t = mix(0.70, 1.0, th);
-                w = height * (0.030 + 0.050 * cb.hue);
+                w = (0.0045 + 0.0110 * cb.hue) * min(tb.tall + 0.3, 1.4) * (1.0 + (1.0 - keep) * 2.0);
                 o.form = -1.0;
                 o.card = h0;
             } else { return o; }
         } else if (k < 6u) {
             t = t * (0.72 / 0.55);
         } else {
-            w = select(0.0, height * (0.022 + 0.030 * cb.hue), k < 8u);
+            w = select(0.0, (0.0045 + 0.0080 * cb.hue) * min(tb.tall + 0.3, 1.4) * (1.0 + (1.0 - keep) * 2.0), k < 8u);
             t = select(1.0, 0.68, k < 8u);
         }
     }
@@ -410,7 +410,7 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     o.rel = rel;
     o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.55);
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
-    var c = grass_tinted(grass_albedo(p, bseed, t, sea), tb.tint) * clump_tone(cb);
+    var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
     // the seeds ripen from a purplish green to straw
     if (culm) { c = mix(c, mix(vec3f(0.115, 0.085, 0.070), vec3f(0.270, 0.215, 0.130), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
@@ -457,7 +457,7 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     o.normal = normalize(n + vec3f(-perp.y, 0.0, perp.x) * 0.2);
     let gk = gust * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t));
     let hue = rand_u(h0 + 5u);
-    o.color = grass_tinted(grass_albedo(p, h0, 0.55, sea), tb.tint) * mix(vec3f(0.95, 0.99, 1.08), vec3f(1.08, 1.01, 0.90), hue) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
+    o.color = grass_tinted(grass_albedo(p, h0, 0.55, sea, 0.35), tb.tint) * mix(vec3f(0.95, 0.99, 1.08), vec3f(1.08, 1.01, 0.90), hue) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
@@ -508,7 +508,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     // (the cards are the sward from a few metres out: the gust's sheen must carry over them as a broad wave, or it
     // stops where the blades end; terrain.wgsl gust_far carries it on beyond them)
     let gk = wind_gust(p, time) * min(G.fog.w, 1.5) * (0.12 * t + 0.30 * (0.4 + 0.6 * t) * smoothstep(8.0, 35.0, length(relc)));
-    o.color = grass_tinted(grass_albedo(p, cseed, 0.45, sea), tb.tint) * clump_tone(cb) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
+    o.color = grass_tinted(grass_albedo(p, cseed, 0.45, sea, 0.35), tb.tint) * clump_tone(cb) * (1.0 + gk * vec3f(1.0, 0.96, 0.72));
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
@@ -525,15 +525,16 @@ fn grass_tinted(c: vec3f, tint: vec3f) -> vec3f {
     return mix(c * tint, vec3f(0.235, 0.190, 0.112) * (0.7 + 2.5 * c.g) * mix(vec3f(1.0), tint, 0.3), dry * 0.8);
 }
 
-fn grass_albedo(p: vec2f, bseed: u32, t: f32, sea: vec4f) -> vec3f {
+// cured: how strongly a dead one shows (1 a blade, less for a card, which stands for many)
+fn grass_albedo(p: vec2f, bseed: u32, t: f32, sea: vec4f, cured: f32) -> vec3f {
     let var1 = vnoise_d(p * 0.02, 21u).x * 0.5 + 0.5;
     let var2 = vnoise_d(p * 0.11, 22u).x * 0.5 + 0.5;
-    var base = mix(vec3f(0.042, 0.080, 0.026), vec3f(0.084, 0.118, 0.041), var1);
-    base = mix(base, vec3f(0.058, 0.108, 0.030), rand_u(bseed + 9u) * 0.6);
+    var base = mix(vec3f(0.045, 0.076, 0.029), vec3f(0.088, 0.111, 0.046), var1);
+    base = mix(base, vec3f(0.060, 0.099, 0.034), rand_u(bseed + 9u) * 0.6);
     // no two blades alike: yellower or bluer, brighter or duller
-    base = mix(base, mix(vec3f(0.090, 0.115, 0.028), vec3f(0.034, 0.082, 0.040), rand_u(bseed + 12u)), 0.35) * (0.78 + 0.44 * rand_u(bseed + 11u));
+    base = mix(base, mix(vec3f(0.092, 0.108, 0.036), vec3f(0.038, 0.076, 0.041), rand_u(bseed + 12u)), 0.35) * (0.78 + 0.44 * rand_u(bseed + 11u));
     let dry = smoothstep(0.76, 0.93, rand_u(bseed + 10u) + (var2 - 0.5) * 0.35);
-    base = mix(base, vec3f(0.22, 0.19, 0.095), dry);
+    base = mix(base, vec3f(0.215, 0.180, 0.105), dry * cured);
     // seasons: fresh in spring, drying through autumn, mostly straw in winter (nothing in summer)
     if (sea.y + sea.z > 0.0) { base = season_grass(base, clamp(rand_u(bseed + 13u) * 0.75 + var2 * 0.25, 0.0, 1.0), sea); }
     let tip = mix(base * 1.25 + vec3f(0.02, 0.02, 0.0), vec3f(0.20, 0.18, 0.09), 0.25 * smoothstep(0.7, 1.0, t));
@@ -547,14 +548,15 @@ fn fs(i: VOut) -> @location(0) vec4f {
     var tt = i.t;
     if (i.form < 0.0) {
         // a seed head: spikelets either side of the stem, in a narrow spike or a loose panicle
-        let k = i.t * 7.0 + f32(i.card & 7u) * 0.13;
+        let k = i.t * 17.0 + f32(i.card & 7u) * 0.13;
+        let fine = 1.0 - smoothstep(0.25, 0.6, fwidth(k));
         let x = abs(i.side);
         let row = fract(k + select(0.0, 0.5, i.side > 0.0));
         let shape = smoothstep(0.0, 0.22, i.t) * (1.0 - i.t * i.t);
         // (each spikelet slants upwards from the stem)
         let u = row - x * 0.55;
-        if (x > 0.10 && (x > shape || abs(fract(u + 1.0) - 0.45) > 0.34 * (1.0 - x * 0.45))) { discard; }
-        alb *= 0.78 + 0.45 * fract(u + 1.0);
+        if (x > 0.10 && (x > shape * mix(0.8, 1.0, fine) || (fine > 0.3 && abs(fract(u + 1.0) - 0.45) > 0.42 * (1.0 - x * 0.45)))) { discard; }
+        alb *= mix(1.0, 0.72 + 0.56 * fract(u + 1.0), fine);
         tt = 1.0;
     } else if (i.card != 0u) {
         // two overlapping rows of fine blades cut out of the card; each has its own height, lean and tone
@@ -586,7 +588,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.f0 = 0.025;
     s.wrap = 0.5;
     s.ao = 0.42 + 0.58 * smoothstep(0.0, 0.8, tt);            // roots sit in the thatch
-    s.trans = alb * vec3f(0.95, 1.05, 0.45) * 0.62 * tt * select(1.0, 0.5, i.card != 0u);
+    s.trans = alb * vec3f(1.0, 1.02, 0.50) * 0.52 * tt * select(1.0, 0.5, i.card != 0u);
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
