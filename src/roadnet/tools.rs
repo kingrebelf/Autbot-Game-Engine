@@ -146,7 +146,9 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
             .collect();
         lots.push(LotDef { centre: Vec3::from(f.pos), size, angle_deg: f.yaw_deg, keepout });
     }
-    (roads, lots, config_for_era(&era))
+    let region = plan.buildings.first().map(|b| b.region.as_str()).unwrap_or("");
+    let cfg = Config { yellow_centre: crate::architect::kit::yellow_centre(region), left_hand: crate::architect::kit::drives_left(region), ..config_for_era(&era) };
+    (roads, lots, cfg)
 }
 
 // ------------------------------------------------------------------ navigation
@@ -899,10 +901,10 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("settlement", "Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking."))
             .param(arr("roads", "Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway|highway|main|avenue|street|lane|track|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]."))
             .param(boolean("from_nav", "Also use the vehicle roads already in navigation (nav_add)."))
-            .param(boolean("left_hand", "Left-hand traffic (default false)."))
+            .param(boolean("left_hand", "Left-hand traffic (default: as the settlement's region drives; false for given roads)."))
             .param(boolean("signals", "Allow traffic signals and stop signs (default true; false for pre-modern settlements)."))
             .param(boolean("parking", "Kerbside and lot parking (default true)."))
-            .param(boolean("yellow_centre", "North American double yellow centre lines."))
+            .param(boolean("yellow_centre", "Yellow centre lines (default: on in the Americas)."))
             .param(boolean("draw", "Draw markings and signal heads (default true)."))
             .param(boolean("nav", "Send roads, sidewalks and crossings to navigation (default true)."))
             .returns("{from, stats: {roads, junctions, intersections, lanes, lane_km, connectors, conflicts, signals, crossings, parking_spaces, ...}, build_ms, report, check, nav, drawn}")

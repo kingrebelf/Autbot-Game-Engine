@@ -604,7 +604,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // Local exposure: the eye settles on each part of a scene. Where the surroundings (the wide blur of the bloom) are
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), (LOCAL_EXPOSURE + 0.15 * G.style.y) * (1.0 - G.space.w)), 0.90, 2.2);
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), (LOCAL_EXPOSURE + 0.24 * G.style.y) * (1.0 - G.space.w)), 0.90, 2.2 + 1.2 * G.style.y);
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
@@ -658,9 +658,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.008, 0.003, -0.006)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
-    // in the dark the eye loses colour and what is left leans blue
-    c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * dk));
-    c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), dk);
+    // in the dark the eye loses colour and what is left leans blue; what lamps and windows light keeps its own
+    let rods = dk * (1.0 - smoothstep(0.16, 0.42, max(c.r, max(c.g, c.b))));
+    c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * rods));
+    c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), rods);
     // rain: drops caught by the shutter as short streaks, in four sheets at their own distances. What stands nearer
     // than a sheet hides it, the far sheets are fine and dense, and every streak has its own place, length and light.
     let rn = G.style.w * (1.0 - G.space.w);

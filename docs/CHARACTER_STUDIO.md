@@ -138,9 +138,9 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Pictures | None in the cached file either: it names them (`human:skin_old_caucasian_female`, `human:eye|0.1,0.2,0.3`) and the engine makes each one once, however many people wear it. A copy written with `create_character {out}` holds real pictures, so it opens in Blender and other programs. |
 | Clips | None in the cached file: the engine gives every generated person its clip library when it loads the file (below). A copy written with `create_character {out}` carries a core set of 26 clips for other programs. |
 
-![Face blend shapes: neutral, smile + cheek_raise, aa + brow_up + eyes_wide](images/charstudio_face.jpg)
+![Lena at rest, and with smile + cheek_raise](images/charstudio_face.jpg)
 
-![Kenji (orange cap) walks with the Xbot test model's walk retargeted through animation_source; Amara (red top) walks with her own generated clip](images/charstudio_walk.jpg)
+![Marcus and Lena walk, an officer runs, a person from seed 7 walks fast, Walter (84) walks, Maya (8) runs](images/charstudio_walk.jpg)
 
 ## How they move
 

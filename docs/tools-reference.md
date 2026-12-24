@@ -1775,10 +1775,10 @@ Build the lane-level road network from an architect settlement plan, road polyli
 | `settlement` | string | no | Name of a stored architect plan (plan_settlement) whose roads and car parks to use; its era decides signals, signs and parking. |
 | `roads` | array | no | Road polylines: [{points: [[x,z] or [x,y,z], ...], class?: motorway\|highway\|main\|avenue\|street\|lane\|track\|path, lanes?, lanes_forward?, lanes_backward?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, surface?, bridges?: [[from_m, to_m]], tunnels?}]. |
 | `from_nav` | boolean | no | Also use the vehicle roads already in navigation (nav_add). |
-| `left_hand` | boolean | no | Left-hand traffic (default false). |
+| `left_hand` | boolean | no | Left-hand traffic (default: as the settlement's region drives; false for given roads). |
 | `signals` | boolean | no | Allow traffic signals and stop signs (default true; false for pre-modern settlements). |
 | `parking` | boolean | no | Kerbside and lot parking (default true). |
-| `yellow_centre` | boolean | no | North American double yellow centre lines. |
+| `yellow_centre` | boolean | no | Yellow centre lines (default: on in the Americas). |
 | `draw` | boolean | no | Draw markings and signal heads (default true). |
 | `nav` | boolean | no | Send roads, sidewalks and crossings to navigation (default true). |
 
@@ -3028,7 +3028,7 @@ A free-standing light: a small glowing bulb entity with a light (a preset and an
 | --- | --- | --- | --- |
 | `position` | any | yes | [x, y, z] in the site frame, or [x, z] for 2.5 m above the ground. |
 | `preset` | string | no | lamp (default), torch, candle, street, spot, lantern, neon or campfire. |
-| `light` | any | no | Light fields over the preset: color, brightness, range, spot, direction, flicker, shadows, size. |
+| `light` | any | no | Light fields over the preset: color, brightness, range, spot, direction, flicker, shadows, size, dusk (lit only after dark). |
 | `name` | string | no | Entity name. |
 
 Returns: `{id}`

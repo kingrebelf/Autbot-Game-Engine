@@ -2128,6 +2128,9 @@ impl Stamp {
             let axis = Vec3::new(x, y, z);
             let len2 = axis.length_squared().max(1e-6);
             let u = delta.dot(axis) / len2;
+            if self.kind > 3.5 {
+                return (delta.length(), self.height + u * rise, 1.0); // a disc of sloping plane
+            }
             let t = u.clamp(0.0, 1.0);
             let over = (u-t).abs() * len2.sqrt();
             ((delta - axis * t).length(), self.height + t * rise, 1.0 - smoothstep(2.0, 6.0, over))
@@ -2151,7 +2154,7 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
         if t <= 0.0 {
             continue;
         }
-        if st.road.is_some() {
+        if st.road.is_some() && st.kind < 3.5 {
             let score = d / st.radius;
             if score < best {
                 best = score;
@@ -2160,13 +2163,13 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
             weight = weight.max(t);
             continue;
         }
-        if st.kind < 1.5 && weight > 0.0 {
+        if (st.kind < 1.5 || st.kind > 3.5) && weight > 0.0 {
             h = mix(h, bed, weight);
             best = f32::INFINITY;
             weight = 0.0;
         }
-        if st.kind < 0.5 {
-            h = mix(h, st.height, t);
+        if st.kind < 0.5 || st.kind > 3.5 {
+            h = mix(h, height, t);
         } else if st.kind < 1.5 {
             h += st.height * t;
         }
@@ -2176,7 +2179,7 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
 
 /// True inside flatten/clear edits (no vegetation there).
 pub fn cleared(p: WPos, stamps: &Stamps) -> bool {
-    stamps.near(p).any(|s| (s.kind >= 1.5 || s.kind < 0.5) && s.sample(p).0 < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
+    stamps.near(p).any(|s| s.kind < 3.5 && (s.kind >= 1.5 || s.kind < 0.5) && s.sample(p).0 < s.radius + if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
 }
 
 // ------------------------------------------------------------------ presets

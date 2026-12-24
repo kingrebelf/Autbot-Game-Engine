@@ -632,6 +632,11 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
   you are on which planet. Its colour reddens near the horizon.
 - **Atmosphere strength** is a property of each body (`atmosphere`, 0 to 1): Selene has none and a black sky.
 - **Stars** are fixed to the star system and appear when the sky is dark.
+- **Night:** the light comes from the moon or planet that is really in the sky (`Engine::moonlight`): from where it
+  stands, by its phase, its size and any eclipse. With none up only starlight is left (6% of a full moon, more than in
+  nature, where the eye makes up for it). `get_sky` lists the phases. After dark, exposure by area reaches further into
+  the shadows, so moonlit land reads as land while the sky stays a night sky.
+  ![A hill at 23:00 before and after, by moon phase](images/rendering/night_moon.jpg)
 - **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
 - **Clouds:** a cumulus layer (1.9 to 4.3 km up), marched along each view ray through a tiling 3D noise (Perlin-Worley,
   128^3, plus a 64^3 detail noise for the edges). The noise is ranked, so `cloud_cover` is the share of sky covered. Light
@@ -877,7 +882,10 @@ peak.
   as on a real sea. It reflects the sky with its clouds and the scene on screen, and light shines green through the crests. Rivers have their
   own ripples along the flow.
 - **Vegetation** (`shaders/veg.wgsl`): see [VEGETATION.md](VEGETATION.md).
-- **Grass** (`shaders/grass.wgsl`): no stored data; blades are generated around the camera each frame.
+- **Grass** (`shaders/grass.wgsl`): nothing comes from the CPU. Compute passes work out the tufts of two lattices as
+  their cells come into range (blades every 0.42 m, the far sward every 1.68 m) and list those in view by level each
+  frame; four indirect draws follow (near blades, under-layer cards, far sward, blades with one bend). See
+  [VEGETATION.md](VEGETATION.md#grass-and-the-far-canopy).
 - **Entities** (`shaders/entity.wgsl`): primitives, `tree:` meshes and glTF models with a colour and an emissive
   strength, lit by the same `lit()`. Instances that share a mesh are drawn in one instanced call. Which instances
   are drawn is chosen by projected size, not distance (`src/ent_draw.rs`): those under `entity_min_pixels` across

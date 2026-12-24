@@ -46,7 +46,7 @@ struct Globals {
     // frame; w seconds since (over 1e5: unused, and so is every entry after it). The last slot: a sphere round them
     // all, xyz its centre, w its radius (-1: none)
     scare: array<vec4f, 64>,
-    sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), y weather clock (days, wrapped), z fronts' drift angle, w 0
+    sky_fx: vec4f,             // x wet air: the rain now or lately, 0..1 (Engine::rain_after), y weather clock (days, wrapped), z fronts' drift angle, w moonlight (1 = a full moon high up)
     weather: vec4f,            // x 1 = weather by place (wx_state), 0 = the settings rule the planet; y the camera's climate moisture, z its coldness, w 0
     // the sea stacks nearest the camera (water.wgsl stack_surf), two rows each: xyz foot at the water line (render
     // frame, from the camera), w radius; xyz the way out to sea (0: none), w height (0 ends the list)
@@ -477,6 +477,12 @@ const ARCH_FAUNA: u32 = 32u;
 // The large animals (beasts.rs) are instances of ARCH_FAUNA drawn from lists of their own, one to a kind: the culler
 // files them under this + the kind, with these distances (at scale 1, reference pixels) for their four levels.
 const ARCH_BEAST: u32 = 64u;
+// The lie of the land round the camera for the large animals that run over it (grass.wgsl `herd_ground` works it out,
+// veg.wgsl `hg_at` reads it): HG_N by HG_N heights HG_STEP metres apart in the camera's tangent frame. It lies in the
+// archetype table behind the rigs (renderer.rs HERD_AT), an entry of its own first: x, z of its first post, 1 once made.
+const HG_AT: u32 = 158u;
+const HG_N: u32 = 192u;
+const HG_STEP: f32 = 1.25;
 const BZ_LOD: vec3f = vec3f(16.0, 42.0, 120.0);
 const BZ_FUR: f32 = 11.0; // how far the fur's shells are seen (m)
 fn fauna_far(species: u32, maxd: f32) -> f32 {

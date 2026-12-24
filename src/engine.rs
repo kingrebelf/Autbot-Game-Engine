@@ -38,6 +38,8 @@ const GRASS_SPACING: f64 = 0.42;
 const GRASS_MAX: f32 = 126.0;
 /// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
 const RAIN_AFTER_S: f32 = 240.0;
+/// The light of a clear night with no moon, as a share of a full moon's. (Really about 1/100; the eye adapts to it.)
+const STARLIGHT: f32 = 0.06;
 
 pub struct Console {
     pub open: bool,
@@ -72,7 +74,7 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
-    /// Other end [x,y,z] of a graded road segment (kind 3).
+    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub road_end: Option<[f32; 3]>,
     pub x: f32,
@@ -972,17 +974,17 @@ impl Engine {
 
         // player
         let tc = crate::perf::Stopwatch::new();
-        let colliders: Vec<(DVec3, f32)> = {
+        let solids: Vec<crate::solids::Solid> = {
             let c = self.scripts.ctx.borrow();
             let here = self.player_local().as_vec3();
             // (only those within reach: working out where every collider of a city stands took most of this)
             let near = |e: &Entity| {
-                let r = 100.0 + e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-                (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
+                let r = 4.0 + Vec3::from(e.scale).abs().element_sum();
+                e.collider && (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
             };
-            let mut v: Vec<(DVec3, f32)> = c.entities.iter().filter(|e| e.collider && near(e) && self.body_or_home(&e.body) == fb).map(|e| (self.entity_body_pos(e, fb), e.scale.iter().cloned().fold(0.0, f32::max) * 0.5)).collect();
+            let mut v: Vec<_> = c.entities.iter().filter(|e| near(e) && self.body_or_home(&e.body) == fb).map(|e| self.solid(e, fb)).collect();
             // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
-            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()));
+            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).map(|(c, r)| crate::solids::Solid::ball(c, r as f64)));
             v
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
@@ -1001,7 +1003,7 @@ impl Engine {
             stamps: &stamps,
             gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
             forest: Some(&self.forest),
-            colliders: &colliders,
+            solids: &solids,
             arches: &arches,
             stacks: &stacks,
             blocks: &blocks,
@@ -1300,11 +1302,43 @@ impl Engine {
                 break;
             }
         }
+        // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
+        self.guarded("building tiers", crate::architect::lod::refresh);
+        self.make_town_meshes();
+    }
+
+    /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
+    /// makes them as they come into view, a frame late).
+    fn make_town_meshes(&mut self) {
+        let missing: Vec<(String, Value)> = {
+            let ctx = self.scripts.ctx.borrow();
+            let mut seen = std::collections::HashSet::new();
+            ctx.entities
+                .iter()
+                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
+                .map(|e| (e.mesh.clone(), e.data.clone()))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let made: Vec<(String, crate::treegen::Mesh)> = {
+            use rayon::prelude::*;
+            missing.into_par_iter().filter_map(|(name, data)| crate::architect::kit::from_data(&data).map(|m| (name, m))).collect()
+        };
+        self.renderer.add_entity_meshes(&made);
     }
 
     /// Position of an entity in the frame of body `b` (the body it is on).
     pub(crate) fn entity_body_pos(&self, e: &Entity, b: usize) -> DVec3 {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
+    }
+
+    /// The solid an entity makes for walkers and the camera, in the frame of body `b`.
+    pub(crate) fn solid(&self, e: &Entity, b: usize) -> crate::solids::Solid {
+        let p = self.entity_body_pos(e, b);
+        let (ex, up, ez) = self.sites[b].axes_at(p);
+        crate::solids::Solid::of(e, p, DMat3::from_cols(ex, up, ez))
     }
 
     /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
@@ -1341,8 +1375,9 @@ impl Engine {
     // ------------------------------------------------------------------ render
 
     /// Sun (or moonlight) for the camera: direction, colour, intensity, ambient, night factor.
-    /// `sin_el` is the sine of the sun's elevation above the local horizontal.
-    fn sun_light(sun: Vec3, sin_el: f32, alt: f64, radius: f64, air: f32) -> (Vec3, Vec3, f32, f32, f32) {
+    /// `sin_el` is the sine of the sun's elevation above the local horizontal, `moon` where the night's light comes
+    /// from and how strong it is (`moonlight`).
+    fn sun_light(sun: Vec3, sin_el: f32, alt: f64, radius: f64, air: f32, moon: (Vec3, f32)) -> (Vec3, Vec3, f32, f32, f32) {
         // from high up the horizon dips, so the sun stays visible for longer
         let dip = (radius / (radius + alt.max(0.0))).clamp(-1.0, 1.0).acos() as f32;
         let el = (sin_el.clamp(-1.0, 1.0).asin() + dip).min(std::f32::consts::FRAC_PI_2);
@@ -1355,10 +1390,25 @@ impl Engine {
         if elev > -0.034 {
             (sun, trans, 3.0 * day, 0.75, night)
         } else {
-            // moonlight
-            let moon = Vec3::new(-sun.x, (-sun.y).max(0.25), -sun.z).normalize();
-            (moon, Vec3::new(0.55, 0.65, 1.0), 0.36, 1.0, night)
+            (moon.0, Vec3::new(0.55, 0.65, 1.0), 0.36 * moon.1, 1.0, night)
         }
+    }
+
+    /// The light of the night at a place with this sky: the direction (body frame) and strength (1 = a full moon as big
+    /// as ours, high up) of the brightest moon or planet above the horizon, by its phase, its size in the sky and the
+    /// eclipse it may be in. With none up, the faint light of the stars from overhead.
+    fn moonlight(sky: &universe::Sky, up: DVec3) -> (DVec3, f32) {
+        let mut best = (up, 0.0f32);
+        for b in sky.bodies.iter().filter(|b| b.kind != BodyKind::Star) {
+            let size = b.angular_diameter / 0.5;
+            let size = if size < 1.0 { size * size } else { (1.0 + 0.3 * size.ln()).min(1.5) };
+            let up_there = noise::smoothstep(-0.01, 0.12, b.dir.dot(up) as f32);
+            let s = (b.phase.clamp(0.0, 1.0).powf(1.3) * (1.0 - 0.97 * b.in_shadow.clamp(0.0, 1.0)) * size) as f32 * up_there;
+            if s > best.1 {
+                best = (b.dir, s);
+            }
+        }
+        if best.1 > STARLIGHT { best } else { (up, STARLIGHT) }
     }
 
     /// Where the camera is and where it looks (body frame), and a field of view in degrees
@@ -1469,7 +1519,8 @@ impl Engine {
             }
             _ => (Vec3::new(0.3, 0.9, 0.3).normalize(), 0.9),
         };
-        let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space));
+        let moon = if sin_el < 0.05 { Self::moonlight(&self.cosmos.sky(t, fb, eye), cam_dir) } else { (cam_dir, STARLIGHT) };
+        let (sun_dir, sun_col, sun_int, amb, night) = Self::sun_light(sun_r, sin_el, alt, radius, atmosphere * (1.0 - in_space), ((a * moon.0).as_vec3(), moon.1));
         let sun_body = (a.transpose() * sun_r.as_dvec3()).as_vec3();
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
@@ -1610,6 +1661,9 @@ impl Engine {
             }
             edit_bodies.push((gi as u32, i));
             let mut view = BodyView { index: gi as u32, id: i as u32, data: d, stamps: &self.body_stamps[i], cam: cam_i, center_rel: center, b2r, planes: Some(main_planes.map(|p| p.as_dvec4())), max_dist: f64::INFINITY };
+            if i == fb {
+                self.terrain.look_ahead(i as u32, &self.cosmos.bodies[i].data, &self.body_stamps[i], cam_i);
+            }
             self.terrain.select(&view, &mut nodes, 8192);
             if i == fb {
                 // shadow casters: everything near the camera, sorted so each cascade draws a prefix
@@ -1698,28 +1752,33 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
         let part = crate::perf::Stopwatch::new();
-        // vegetation tiles: one camera-relative transform per slot
-        let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
-        for (slot, geo) in self.forest.tiles() {
-            if let Some(x) = tile_xf.get_mut(slot as usize) {
-                *x = TileXf::new(a * geo.frame, a * (geo.origin - eye));
-            }
-        }
         // what each tile's plants read of the climate: worked out once per tile, sent when any changed
         // (and now and then regardless: the renderer's buffer is rebuilt empty when the slot count changes)
-        let mut aux_dirty = self.tile_aux.len() != tile_xf.len() || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
+        let slots = self.forest.total_slots as usize;
+        let mut aux_dirty = self.tile_aux.len() != slots || self.tile_aux_key.0 != self.forest.version || self.tile_aux_key.1 != fb;
         if aux_dirty {
-            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); tile_xf.len()];
+            self.tile_aux = vec![(DVec3::NAN, [0.0; 16]); slots];
         }
         self.tile_aux_key = (self.forest.version, fb, self.tile_aux_key.2 + 1);
+        // (it comes with the tile, from the job that made it)
+        for (slot, origin, climate) in self.forest.climates.drain(..) {
+            if let Some(x) = self.tile_aux.get_mut(slot as usize) {
+                *x = (origin, climate);
+                aux_dirty = true;
+            }
+        }
+        // vegetation tiles: one camera-relative transform per slot
+        let mut tile_xf = vec![TileXf::zeroed(); slots];
         {
             let (body, stamps) = (&self.cosmos.bodies[fb].data, &self.body_stamps[fb]);
             for (slot, geo) in self.forest.tiles() {
-                if let Some(x) = self.tile_aux.get_mut(slot as usize)
-                    && x.0 != geo.origin {
+                if let (Some(xf), Some(x)) = (tile_xf.get_mut(slot as usize), self.tile_aux.get_mut(slot as usize)) {
+                    *xf = TileXf::new(a * geo.frame, a * (geo.origin - eye));
+                    if x.0 != geo.origin {
                         *x = (geo.origin, tile_climate(body, stamps, geo));
                         aux_dirty = true;
                     }
+                }
             }
         }
         // agent-placed trees live in the site frame of the frame body
@@ -1783,45 +1842,46 @@ impl Engine {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, snap, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
-            frame_pool().install(|| list.par_iter()
-                .with_min_len(256)
-                .map(|e| {
-                    if e.hidden {
-                        return Quick::Skip;
-                    }
-                    if e.mesh.starts_with("tree:") {
-                        return Quick::Slow;
-                    }
-                    let mesh = match anim.get(&e.id) {
-                        Some(i) if i.mesh == e.mesh => i.range,
-                        _ => match meshes.get(&e.mesh) {
-                            Some(m) => *m,
-                            None => return Quick::Slow,
-                        },
+            let place = |e: &Entity| {
+                if e.hidden {
+                    return Quick::Skip;
+                }
+                if e.mesh.starts_with("tree:") {
+                    return Quick::Slow;
+                }
+                let mesh = match anim.get(&e.id) {
+                    Some(i) if i.mesh == e.mesh => i.range,
+                    _ => match meshes.get(&e.mesh) {
+                        Some(m) => *m,
+                        None => return Quick::Slow,
+                    },
+                };
+                let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
+                let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
+                let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
+                let (ex, eu, ez) = sites[bi].axes_at(wp);
+                let light = e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
+                    let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
+                    let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
+                    crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
+                });
+                let rel = (b2r * wp + center).as_vec3();
+                if rel.length() > 400_000.0 {
+                    // (too far to draw; its light still counts, as before)
+                    return match light {
+                        Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
+                        None => Quick::Skip,
                     };
-                    let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
-                    let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return Quick::Skip };
-                    let wp = Self::body_pos(sites, cosmos, stamps, snap, e, bi);
-                    let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    let light = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0).map(|l| {
-                        let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
-                        let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
-                        crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
-                    });
-                    let rel = (b2r * wp + center).as_vec3();
-                    if rel.length() > 400_000.0 {
-                        // (too far to draw; its light still counts, as before)
-                        return match light {
-                            Some(l) => Quick::Draw(Some(l), EntityDraw { mesh: renderer::MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 }, gpu: EntGpu::zeroed() }),
-                            None => Quick::Skip,
-                        };
-                    }
-                    let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
-                    let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
-                    Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
-                })
-                .collect())
+                }
+                let frame = (b2r * DMat3::from_cols(ex, eu, ez)).as_mat3();
+                let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
+                Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
+            };
+            // (waking the other threads takes longer than a few hundred entities do)
+            if list.len() < 512 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(256).map(place).collect()) }
         };
+        self.renderer.perf.cpu("bf ent place", part.ms());
+        let slow = crate::perf::Stopwatch::new();
         for (e, q) in list.iter().zip(quick) {
             match q {
                 Quick::Skip => {}
@@ -1835,7 +1895,7 @@ impl Engine {
                 let bi = self.body_or_home(&e.body);
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { continue };
                 let wp = self.entity_body_pos(e, bi);
-                if let Some(l) = e.light.as_ref().filter(|l| l.on && l.brightness > 0.0) {
+                if let Some(l) = e.light.as_ref().filter(|l| l.shines(dark)) {
                     let (ex, eu, ez) = self.sites[bi].axes_at(wp);
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
@@ -1894,9 +1954,12 @@ impl Engine {
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
         }
+        self.renderer.perf.cpu("bf ent list", slow.ms());
         if !regen.is_empty() {
             // drawn from the next frame on
+            let t = crate::perf::Stopwatch::new();
             self.renderer.add_entity_meshes(&regen);
+            self.renderer.perf.cpu("bf ent new meshes", t.ms());
         }
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
@@ -2116,7 +2179,7 @@ impl Engine {
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
-                [self.rain_after * atmosphere, t, ang, 0.0]
+                [self.rain_after * atmosphere, t, ang, moon.1.min(1.0)]
             },
             stacks: stack_fx,
             weather: match wx_place {
@@ -2139,7 +2202,7 @@ impl Engine {
             // (the renderer chooses rays or maps, see local_shadows.rs)
             lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
-            post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
+            post: [s.exposure * (1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
             // rain: that is when shafts of light show between the trees
             light: [s.ao, s.bounce, air * volc_mist * s.mist * (1.0 - night) * (0.35 + 0.65 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
@@ -4791,7 +4854,7 @@ const STONE_TONE: f32 = 0.6;
 /// The climate a vegetation tile's plants are drawn by (TileAux in veg.wgsl): dryness at the tile's centre
 /// and its slope across the tile, and the colour loose stones take from the country they lie in
 /// (as an offset from white, so an unset slot changes nothing).
-fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
+pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) -> [f32; 16] {
     const STEP: f64 = 60.0;
     let at = |x: f64, z: f64| {
         let dir = (geo.origin + geo.frame * DVec3::new(x, 0.0, z)).normalize();
@@ -4842,6 +4905,29 @@ fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest::TileGeo) 
 #[cfg(test)]
 mod rock_tests {
     use super::*;
+
+    #[test]
+    fn moonlight_follows_the_moon() {
+        use crate::universe::{Sky, SkyBody};
+        let body = |kind, dir: DVec3, phase, in_shadow, angular_diameter| SkyBody { name: "b".into(), kind, dir: dir.normalize(), distance: 1.0e6, angular_diameter, phase, in_shadow };
+        let light = |b: SkyBody| Engine::moonlight(&Sky { sun_dir: -DVec3::Y, sun_distance: 1.0e11, eclipse: 0.0, eclipsed_by: None, bodies: vec![b] }, DVec3::Y);
+        let high = DVec3::new(0.5, 1.0, 0.0);
+        let full = light(body(BodyKind::Moon, high, 1.0, 0.0, 0.5));
+        assert!((full.1 - 1.0).abs() < 1e-3 && full.0.dot(high.normalize()) > 0.999, "{full:?}");
+        let half = light(body(BodyKind::Moon, high, 0.5, 0.0, 0.5)).1;
+        assert!(half < 0.6 && half > STARLIGHT);
+        // nothing but starlight, from overhead: a new moon, one below the horizon, an eclipsed one, a planet that is a
+        // point of light, a star
+        for b in [
+            body(BodyKind::Moon, high, 0.01, 0.0, 0.5),
+            body(BodyKind::Moon, DVec3::new(1.0, -0.3, 0.0), 1.0, 0.0, 0.5),
+            body(BodyKind::Moon, high, 1.0, 1.0, 0.5),
+            body(BodyKind::Planet, high, 1.0, 0.0, 0.001),
+            body(BodyKind::Star, high, 1.0, 0.0, 0.5),
+        ] {
+            assert_eq!(light(b), (DVec3::Y, STARLIGHT));
+        }
+    }
 
     /// Prints where each kind of mountain is on the default planet, in site coordinates, with cameras:
     /// No cirque lake near home is perched: at every detail the water stands at most a little over the ground at its

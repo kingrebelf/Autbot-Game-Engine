@@ -6,7 +6,7 @@ friends and coworkers, a personality, things they like, money, needs, a mood, me
 player. They live their days by themselves whether or not the player is near, see and hear what happens around
 them, react in character, tell their friends, and are saved with scenes and save games.
 
-![Residents leaving an office tower downtown for breakfast, in the headless engine (stand-in figures)](images/residents_street.jpg)
+![Residents on their way to work at half past eight, in the headless engine](images/residents_street.jpg)
 
 ## Quick start
 
@@ -205,9 +205,11 @@ event_rate}`; `population_info` shows them. They are saved with the population.
 
 ## Performance
 
-The population costs little away from the player: 3,232 residents of a ten-district city, stepped four times a
-second, plus 180 embodied walkers, ran inside the "sim npcs" timer of the headless cloud engine. Remote residents
-cost one step per half hour of game time. Pathfinding is limited to three new routes per frame (shared with other
+Measured with `population_info` (`cost_ms`) in a four-district city of 1,750 residents on a 4-core cloud machine without
+a GPU, 30 to 70 of them embodied near the player: 0.04 to 0.09 ms a frame on average. The worst single frames took 2 to
+6 ms, the longest while the camera jumped to another part of town. In the same runs (morning, noon and evening, 796
+positions) nobody stood inside a building or on the carriageway away from a crossing. Remote residents cost one step
+per half hour of game time. Pathfinding is limited to three new routes per frame (shared with other
 NPCs).
 
 ## Not done yet
