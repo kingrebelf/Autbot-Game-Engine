@@ -388,13 +388,6 @@ fn water_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     return col * exp(-t * WATER_EXT) + water_glow() * up * (1.0 - exp(-t * 0.13));
 }
 
-// Whether a bed `depth` metres under the water's surface shows nothing of itself at `dist` metres from the eye. From
-// above, the clearest sea lets through one part in 20,000 at 45 m (water.wgsl: 0.11 a metre, down and back); under
-// water the same is lost over 130 m (WATER_EXT).
-fn bed_unseen(depth: f32, dist: f32) -> bool {
-    return select(depth > 45.0, depth > 0.0 && dist > 130.0, G.misc.w > 0.0);
-}
-
 fn apply_fog(col: vec3f, rel_pos: vec3f) -> vec3f {
     if (G.misc.w > 0.0) { return water_fog(col, rel_pos); }
     let dist = length(rel_pos);
