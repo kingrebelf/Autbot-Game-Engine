@@ -67,7 +67,8 @@ At start-up, and whenever `vehicle_list` runs, the engine looks in:
 | `info*.json` | model and configuration names |
 
 Parts that are not in the mod are looked for in the other mounted content (the `common` vehicle first), as
-BeamNG does. Meshes go the same way: a flexbody or prop mesh the model's own `.dae` files lack is found by its
+BeamNG does, by an index of part names over every mounted vehicle. A wheel that is nowhere to be found is replaced by
+the vehicle's own wheel nearest in size, with a tyre of the size its missing part's name gives. Meshes go the same way: a flexbody or prop mesh the model's own `.dae` files lack is found by its
 node name in any `.dae` under `vehicles/common` (stock wheels sit in `common/wheels/wheels_collection/*.dae`,
 tyres in `common/tires/tires.dae`, brakes in `common/disc_brakes.dae`), and the shared `*.materials.json` there
 are read after the model's own. A Collada material binds to the definition whose `mapTo` names it, the newest
@@ -124,15 +125,32 @@ them all. Console: `carphysics arcade`. The profile is saved with scenes, so a g
   crumpled instead of springing the car back. Past `beamStrength` it snaps; past `deformLimit` it tears.
   Breaking any beam of a `breakGroup` drops the whole group (a door, a bumper, a wheel), except beams marked
   `breakGroupType: 1` (a snapped halfshaft loses drive but keeps the wheel on).
-- **Stability.** An explicit 2000 Hz solver blows up if a node is too light for its beams. The engine softens
-  only the beams around such nodes, by the amount needed (BeamNG avoids this by tuning; mods tuned for it are
-  rarely touched). Dampers never snap from speed alone; nodes are capped at 150 m/s.
+- **Stability.** An explicit 2000 Hz solver blows up if a node is too light for its beams. Each node has a budget
+  of stiffness and damping; when its beams ask for more, only the stiffest are capped until the sum fits
+  (`stability.rs`), so suspension springs, anti-roll bars and dampers keep the rates the mod gives them.
+- **Shock absorbers** (beams that only damp) are solved implicitly, in series with the rubber of their mounts
+  (`dampers.rs`): full rate at suspension speeds, stable between nodes of a kilogram. `beamDampVelocitySplit`,
+  `beamDampFast`, `beamDampRebound...` and `dampCutoffHz` count. Dampers never snap from speed alone; nodes are
+  capped at 150 m/s.
 - **Tyres** are rings of nodes held to the hub by beams, with pressure from the wheel's `pressurePSI`; the ground
   pushes on each node with BeamNG-style static and sliding friction (`frictionCoef`, `slidingFrictionCoef`,
   `noLoadCoef`, `loadSensitivitySlope`). A tyre bursts when a tyre beam snaps or its volume collapses.
-- **Drivetrain:** engine torque curve and inertia, clutch, gearbox (manual or automatic), differentials (open,
-  locked, LSD, viscous), transfer case, brakes with ABS and traction control. Torque reaches the wheel as forces
-  on the hub nodes, reacted by the axle.
+- **Engine** (`engine.rs`): the torque curve with its modifiers, friction and engine braking, idle control,
+  rev limiter (time or rev-drop cut), stalling and starter; a **turbocharger** (spool, lag, wastegate, pressure and
+  efficiency curves: 6 % torque per psi times the efficiency, after BeamNG's documentation), a **supercharger** and
+  **nitrous**; coolant and oil heat; damage from over-revving, too much torque and overheating; fuel (off by
+  default). `vehicle_state.powertrain` has boost, temperatures, damage and fuel, and the gauges show them.
+- **Drivetrain** (`driveline.rs`): friction clutch (it slips, heats and fades) or torque converter with lock-up;
+  manual, sequential, dual-clutch, automatic and CVT gearboxes, range box, electric motors with regeneration;
+  differentials and split shafts open, LSD, viscous, locked, torsen, dually and active. The shafts are flattened
+  into a plan once and solved every step without allocating. Torque reaches the wheel as forces on the hub nodes,
+  reacted by the axle.
+- **Brakes and aids** (`aids.rs`): pad and rotor heat with fade where the mod asks for it, bias, pressure delay; ABS per
+  wheel at 100 Hz inside the solver, traction control, and stability control (`esc`, off in `softbody`).
+- **What breaks with the body** (`deform.rs`): a `deformGroup` fires when one of its beams breaks or changes length
+  by its `deformationTriggerRatio`. It holes the radiator or oil pan, kills the turbo, bends a shaft, cracks
+  glass and puts lamps out; a device's `breakTriggerBeam` cuts it. `vehicle_state` lists `deform_groups_fired`; the
+  names also arrive in `vehicle_part_broken` as `deform:NAME`, `shaft:NAME`, `leak:fuel`.
 - **World:** the ground under each node (terrain, 1 m grid around the car; where an architect road is drawn above
   the terrain, on a bank or over a dip, its surface: see "Road decks" below), water (buoyancy and drag), air density
   and gravity from the planet, tree trunks (a hard hit fells the tree through the destruction system), and every
@@ -190,6 +208,11 @@ Every vehicle runs at one of four levels, chosen per vehicle every frame:
 
 \* from the test below with the test profile's `opt-level = 1`; a release build is about three times
 faster. A procedural car costs 0.24 ms at full, 0.03 ms rigid.
+
+The rigid level drives on the car's own suspension: shortly after a car is spawned a **virtual rig** (`rig.rs`)
+clamps its body in the background and pushes the wheels, about 1 s of CPU once per model and configuration, to
+measure spring and anti-roll rates, damping, travel and steering lock. Until it is done, and for procedural cars, a
+family car's values stand in. `vehicle_info.suspension_rig` has the numbers. Light cars roll and steer their wheels.
 
 **Transitions keep the car's state, both ways.**
 

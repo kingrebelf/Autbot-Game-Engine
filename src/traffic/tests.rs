@@ -492,7 +492,9 @@ fn town_ten_minutes_no_deadlock() {
         net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
     }
     let st = net.stats();
-    let mut tc = TrafficConfig { max_cars: 200, density: 3.0, hour: Some(17.0), seed: 7, ..Default::default() };
+    // (TRAFFIC_CARS=500 fills it up, to see what more cars cost)
+    let cars: usize = std::env::var("TRAFFIC_CARS").ok().and_then(|n| n.parse().ok()).unwrap_or(200);
+    let mut tc = TrafficConfig { max_cars: cars as _, density: cars as f32 / 66.7, hour: Some(17.0), seed: 7, ..Default::default() };
     tc.parked_share = 0.1;
     let mut sim = TrafficSim::new(tc);
     let t0 = std::time::Instant::now();
@@ -500,7 +502,7 @@ fn town_ten_minutes_no_deadlock() {
     let fill_ms = t0.elapsed().as_secs_f32() * 1000.0;
     // the first population is the asked-for number of cars, not a fraction of it
     let filled = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count();
-    let want = spawn::target_count(&sim, &net).min(200.0);
+    let want = spawn::target_count(&sim, &net).min(cars as f32);
     println!("fill: {filled} driving of {want:.0} wanted");
     assert!(filled as f32 >= want * 0.9, "fill placed {filled} of {want}");
     // the camera in the middle: cars within 300 m update every step, the rest every half second

@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Vehicles: suspension, engines and brakes closer to BeamNG
+- Suspension springs and dampers keep the rates the mod gives them. The solver's stability limit used to soften every
+  beam on a stiffly braced node, which took 60 to 80 percent off springs and dampers: an R34 stood on its bump
+  stops, about 60 mm too low. Shock absorbers are now solved implicitly.
+- Turbochargers with lag, superchargers, nitrous, torque modifiers, rev limiter types, stalling and starting, coolant and
+  oil heat, engine, clutch and brake damage and fade; every BeamNG gearbox and differential kind, range boxes and
+  electric motors. An R34 with 23 psi makes 1033 PS where it made 432.
+- `deformGroup` works: crashes hole radiators, kill turbos, bend and cut shafts, crack glass and put lamps out.
+- ABS runs per wheel inside the solver; new stability control (`esc`); traction control lets go again.
+- Missing parts are found in any mounted vehicle; missing wheels are replaced by the vehicle's own.
+- Cars at the rigid level use spring, damper, anti-roll, travel and steering lock measured from the mod. Light cars
+  turn and steer their wheels.
+- Traffic slows for bends inside a lane, changes lanes along an eased path, and far cars glide instead of hopping.
+
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
   an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow

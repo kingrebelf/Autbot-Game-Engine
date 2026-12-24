@@ -55,10 +55,10 @@ middle of a junction) until the target is met. When the density drops, cars that
 | Part | File | What it does |
 |---|---|---|
 | Car following | `idm.rs` | Intelligent Driver Model: desired speed, time headway, standstill gap, comfortable acceleration and braking, with an emergency limit of 9 m/s². The leader is searched along the car's path ahead: lane, connector, next lane and the cars merging into the same connector. |
-| Desired speed | `driver.rs` | The lane's limit × the personality's speed factor, lower on bends (lateral acceleration limit) and before lower limits ahead. |
+| Desired speed | `driver.rs` | The lane's limit × the personality's speed factor, lower on bends (2.4 m/s² of sideways acceleration, also for bends inside a lane: `NetIndex::bends`, looked at up to 160 m ahead, so a car brakes before the bend) and before lower limits ahead. |
 | Lane changes | `lanechange.rs` | MOBIL: the change goes ahead if the car gains more than its threshold plus politeness × the loss of the cars behind, and the new follower need not brake harder than a safe limit. The change is biased towards the lane the route needs. A car in the wrong lane for its turn reroutes after 8 s. |
 | Overtaking | `lanechange.rs` | On two-lane roads where the markings allow it, drivers who overtake (normal and aggressive) pass a car going under 85% of their speed in the opposing lane when the oncoming gap allows it and the pass ends at least 25 m before the lane ends. Any driver goes round a stopped wreck this way. |
-| Lateral | `mod.rs` | Each car has a lateral offset in its lane. It pulls to the kerb for emergency vehicles and swerves round obstacles. It will not move sideways into a car alongside. |
+| Lateral | `mod.rs` | Each car has a lateral offset in its lane and a sideways speed that eases in and out (at most 1.4 m/s² and 0.3 m/s + 22 % of its speed, 1.2 to 1.5 m/s at the top), so a lane change takes 3 to 5 s, a crawling car hardly gets sideways, and the nose points where the car goes. Cars far from the camera are worked out every half second but drawn rolling on between (`drawn_pose`). It pulls to the kerb for emergency vehicles and swerves round obstacles. It will not move sideways into a car alongside. |
 | Lights | `world.rs` | Indicators before turns and lane changes (a personality's `indicator_use`), brake lights when slowing, and hazards when crashed, broken down or on scene as an emergency vehicle. Headlights (low beam, with tail lights) when the sun is less than 4 degrees up, in rain (`rain` > 0.35) or fog (`fog_density` > 0.003). The procedural cars have lamp lenses that glow with these; materialized cars within 150 m of the camera also cast real light (two headlight spots, tail, brake and indicator lights, through `lights.rs`'s clustered lights), further ones and far cars only glow. |
 
 ### Personalities
@@ -225,7 +225,6 @@ These need no mod or GPU. Numbers from one run (they vary a little between runs 
   car follows the car in the target connector), not by booking.
 - Heavy congestion makes long waits from spillback: a car keeping the box clear behind a slowly moving queue can wait
   minutes (the town test peaks at about 160 s). It is congestion, not deadlock: those queues move.
-- Abstract cars change lane instantly. The lateral move is only animated for cars near the camera.
 - Materialized cars steer with the fleet's path follower. At the Rigid and Full levels speed is commanded, not
   modelled through the drivetrain exactly.
 - Crash detection in the engine relies on the fleet's collision list. Abstract and Light cars cannot collide with
