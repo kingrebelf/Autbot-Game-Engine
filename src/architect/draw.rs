@@ -10,7 +10,7 @@ use crate::engine::StampDef;
 use crate::lights::EntityLight;
 use crate::scene::Entity;
 use crate::treegen::Mesh;
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -167,17 +167,23 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         };
         let pts: Vec<Vec2> = w.points.iter().map(|q| Vec2::from(*q)).collect();
         let closed: Vec<Vec2> = pts.iter().copied().chain(pts.first().copied()).collect();
-        let gates: Vec<Vec2> = w.gates.iter().map(|g| Vec2::from(*g)).collect();
-        for s in closed.windows(2) {
+        // the wall runs into the flanks of its gatehouses
+        let gates: Vec<(Vec2, f32)> = w
+            .gates
+            .iter()
+            .map(|g| {
+                let g = Vec2::from(*g);
+                let house = plan.features.iter().find(|f| f.kind == "gatehouse" && Vec2::new(f.pos[0], f.pos[2]).distance(g) < 1.0);
+                (g, house.map_or(8.0, |f| f.size[0] * 0.5 - 1.0))
+            })
+            .collect();
+        for s in closed.windows(2).flat_map(|s| wall_runs(s[0], s[1], &gates)) {
             let len = s[0].distance(s[1]);
             let n = (len / 20.0).ceil().max(1.0) as usize;
             for i in 0..n {
                 let a = s[0].lerp(s[1], i as f32 / n as f32);
                 let b = s[0].lerp(s[1], (i + 1) as f32 / n as f32);
                 let mid = (a + b) * 0.5;
-                if gates.iter().any(|g| g.distance(mid) < 8.0) {
-                    continue;
-                }
                 // the foot at the lower end, the top level; pieces overlap a little at the joints
                 let ya = pt.e.ground(a.x, a.y).min(pt.e.ground(b.x, b.y)).min(pt.e.ground(mid.x, mid.y));
                 let yb = pt.e.ground(a.x, a.y).max(pt.e.ground(b.x, b.y)).max(pt.e.ground(mid.x, mid.y));
@@ -208,6 +214,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     for f in &plan.features {
         draw_feature(&mut pt, f, &footprints);
     }
+    super::signs::draw_signs(&mut pt, plan, name);
     super::yards::draw_yards(&mut pt, plan);
     pt.upload();
     if !field_planes {
@@ -289,6 +296,14 @@ pub fn draw_approach(e: &mut dyn Canvas, b: &super::settlement::Site, tags: Vec<
         let size = t.half * 2.0 - Vec3::new(0.02, 0.0, 0.02);
         pt.put("step", "cube", Vec3::new(c.x, b.floor_y + t.centre.y - 0.008, c.y), [b.angle_deg, 0.0, 0.0], size, t.color, 0.0, true, json!({"site": b.id}));
     }
+    pt.ids
+}
+
+/// The signs of a town alone (their names have changed).
+pub fn draw_signs(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, body: String, left: usize) -> Vec<u32> {
+    let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, String::new(), String::new());
+    super::signs::draw_signs(&mut pt, plan, name);
+    pt.upload();
     pt.ids
 }
 
@@ -1133,6 +1148,26 @@ pub(super) fn fxhash(s: &str) -> u64 {
     h
 }
 
+/// What is left of the wall from `a` to `b` once the openings (centre and radius) are taken out.
+fn wall_runs(a: Vec2, b: Vec2, gates: &[(Vec2, f32)]) -> Vec<[Vec2; 2]> {
+    let len = a.distance(b);
+    if len < 0.01 {
+        return vec![];
+    }
+    let dir = (b - a) / len;
+    let mut runs = vec![[0.0, len]];
+    for (g, r) in gates {
+        let along = (*g - a).dot(dir);
+        let off = (*g - a).perp_dot(dir).abs();
+        if off >= *r {
+            continue;
+        }
+        let half = (r * r - off * off).sqrt();
+        runs = runs.iter().flat_map(|q| [[q[0], q[1].min(along - half)], [q[0].max(along + half), q[1]]]).filter(|q| q[1] - q[0] > 0.3).collect();
+    }
+    runs.iter().map(|q| [a + dir * q[0], a + dir * q[1]]).collect()
+}
+
 fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[Obb]) {
     let p = Vec3::from(f.pos);
     let s = Vec3::from(f.size);
@@ -1155,6 +1190,43 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
             });
         }
         pt.put_kit(&f.kind, spec.key(), move || super::kit::prop_unit(&sp), Vec3::new(p.x, g + cy, p.z), yaw, size, [1.0; 3], !matches!(f.kind.as_str(), "fire_pit"), data);
+        return;
+    }
+    if f.kind == "gatehouse" {
+        // stands from below the lowest ground under it; its passage is at the level of the street
+        let g = pt.e.ground(p.x, p.z);
+        let turn = Quat::from_rotation_y(f.yaw_deg.to_radians());
+        let low = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(x, z)| p + turn * Vec3::new(s.x * x, 0.0, s.z * z)).iter().map(|q| pt.e.ground(q.x, q.z)).fold(g, f32::min);
+        let spec = super::kit::KitSpec {
+            form: "gatehouse".into(),
+            category: "defensive".into(),
+            building: "gatehouse".into(),
+            era: pt.era.clone(),
+            region: pt.region.clone(),
+            tier: "middle".into(),
+            wall: "stone".into(),
+            roof: "none".into(),
+            w: s.x,
+            d: s.z,
+            floors: 2,
+            floor_h: s.y * 0.5,
+            plinth: ((g - low + 0.6) * 4.0).ceil() / 4.0,
+            params: [("gate_w".to_string(), s.x - 8.0)].into(),
+            ..Default::default()
+        };
+        let (size, cy) = super::kit::building_box(&spec);
+        let sp = spec.clone();
+        pt.put_kit("gatehouse", spec.key(), move || super::kit::building_unit(&sp), Vec3::new(p.x, g + 0.02 + cy, p.z), yaw, size, [0.66, 0.64, 0.6], false, json!({"feature": f.kind, "kit": {"b": spec}}));
+        // what one bumps into: the piers beside the passage and the storey over it, inside the masonry
+        let (street, h) = (s.x - 8.0, s.y);
+        let head = super::kit::gate_head(street, h);
+        let pier = (s.x - street) * 0.5;
+        for (x, y, size) in [(-0.5, 0.0, Vec3::new(pier, h, s.z)), (0.5, 0.0, Vec3::new(pier, h, s.z)), (0.0, head + 0.05, Vec3::new(street, h - head - 0.05, s.z))] {
+            // (the wall stands back between its towers)
+            let back = (pier * 0.5).max(1.0) * 0.6;
+            let c = p.with_y(g) + turn * Vec3::new(x * (street + pier), y + size.y * 0.5, back * 0.5);
+            pt.put("gatehouse", "cube", c, yaw, size - Vec3::new(0.3, 0.1, 0.4 + back), [0.5, 0.48, 0.44], 0.0, true, json!({"feature": "gatehouse_core"}));
+        }
         return;
     }
     if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
@@ -1235,6 +1307,16 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
 #[cfg(test)]
 mod road_tests {
     use super::*;
+
+    #[test]
+    fn town_walls_run_up_to_their_gates() {
+        let (a, b) = (Vec2::ZERO, Vec2::X * 40.0);
+        assert_eq!(wall_runs(a, b, &[]), vec![[a, b]]);
+        assert_eq!(wall_runs(a, b, &[(Vec2::X * 20.0, 5.0)]), vec![[a, Vec2::X * 15.0], [Vec2::X * 25.0, b]]);
+        // a gate at a corner takes the end of the wall, one elsewhere takes nothing
+        assert_eq!(wall_runs(a, b, &[(b, 5.0), (Vec2::new(20.0, 9.0), 5.0)]), vec![[a, Vec2::X * 35.0]]);
+    }
+
     use crate::architect::{grading, junctions, kit, roads::{Road, Router, Structure}, Library, terrain::Flat};
 
     fn extend(mut roads: [Road; 2]) -> [Road; 2] {
