@@ -1342,14 +1342,12 @@ impl Engine {
         let dip = (radius / (radius + alt.max(0.0))).clamp(-1.0, 1.0).acos() as f32;
         let el = (sin_el.clamp(-1.0, 1.0).asin() + dip).min(std::f32::consts::FRAC_PI_2);
         let elev = el.sin();
-        // Kasten-Young air mass -> transmittance tint
-        let deg = elev.max(-0.05).asin().to_degrees();
-        let m = 1.0 / ((deg.to_radians()).sin().max(0.0) + 0.50572 * (deg + 6.07995).max(0.1).powf(-1.6364));
-        let beta = Vec3::new(5.8e-6, 13.5e-6, 33.1e-6) * 8000.0 + Vec3::splat(21e-6 * 1200.0 * 1.1);
-        let trans = Vec3::ONE.lerp(Vec3::new((-beta.x * m).exp(), (-beta.y * m).exp(), (-beta.z * m).exp()), air);
-        let day = noise::smoothstep(-0.04, 0.08, elev);
+        // the same air the sky is made of (skyatmo.rs)
+        let trans = Vec3::ONE.lerp(crate::skyatmo::sun_transmittance(alt, elev.max(-0.012) as f64), air);
+        // (on the ground the last sun is lost behind trees and hills; the clouds keep it until it is well down)
+        let day = noise::smoothstep(-0.012, 0.09, elev);
         let night = 1.0 - noise::smoothstep(-0.12, 0.12, elev);
-        if day > 0.01 {
+        if elev > -0.034 {
             (sun, trans, 3.0 * day, 0.75, night)
         } else {
             // moonlight
@@ -1473,9 +1471,19 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 3500.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
+        let by_sun = sun_dir.dot(sun_r) >= 0.9;
+        let high_sun = |h: f64| {
+            let c = if by_sun {
+                Vec3::ONE.lerp(crate::skyatmo::sun_transmittance((alt + 1.0).max(h), sin_el as f64), atmosphere) * 3.0
+            } else {
+                sun_col * sun_int * 0.45
+            };
+            [c.x, c.y, c.z, 0.0]
+        };
         let sd = s.shadow_distance;
         let splits = [0.1, sd * 0.035, sd * 0.11, sd * 0.32, sd];
         // camera position relative to the anchor point (y = height above the datum)
@@ -2116,6 +2124,8 @@ impl Engine {
                 // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
                 [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
             },
+            cloud_sun: high_sun(3000.0),
+            cirrus_sun: high_sun(9000.0),
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
             shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
             // (the renderer chooses rays or maps, see local_shadows.rs)
@@ -2124,7 +2134,7 @@ impl Engine {
             post: [s.exposure * (1.0 - 0.72 * dark), s.saturation, s.vignette, if self.renderer.out_format.is_srgb() { 1.0 } else { 0.0 }],
             // the air near the ground is thickest when the sun is low (cool, damp mornings and evenings) and in
             // rain: that is when shafts of light show between the trees
-            light: [s.ao, s.bounce, volc_mist * s.mist * (1.0 - night) * (1.0 + 3.0 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
+            light: [s.ao, s.bounce, volc_mist * s.mist * (1.0 - night) * (0.6 + 0.8 * (1.0 - noise::smoothstep(0.10, 0.60, sin_el)) + 1.5 * s.rain), 0.0],
             light2: [s.bloom, s.contrast, s.sharpen, (dt_adapt * s.exposure_speed).clamp(0.0, 1.0)],
             light3: [ground_h, if s.tonemap == "aces" { 0.0 } else { 1.0 }, if s.taa { 1.0 } else { 0.0 }, s.white_balance],
             sky_occ: [0.0, 0.0, 0.0, s.sky_occlusion],
