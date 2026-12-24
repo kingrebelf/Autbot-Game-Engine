@@ -616,7 +616,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
-    amb += NIGHT_SKY * (G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
+    amb += NIGHT_SKY * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w));
