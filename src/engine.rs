@@ -1260,8 +1260,7 @@ impl Engine {
         let site = &sites[b];
         let (x, y, z) = (e.position[0] as f64, e.position[1] as f64, e.position[2] as f64);
         if e.snap_to_ground {
-            // (kept per entity; the ground is the same one while its data and stamps are the same allocations)
-            let ground = std::sync::Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (std::sync::Arc::as_ptr(&stamps[b]) as usize).rotate_left(17);
+            let ground = Self::ground_id(cosmos, stamps, b); // (kept per entity)
             if let Some((at, body, g, p)) = snap_pos.read().unwrap_or_else(|e| e.into_inner()).get(&e.id)
                 && *at == e.position && *body == b && *g == ground {
                     return *p;
@@ -1786,8 +1785,12 @@ impl Engine {
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO);
                 Quick::Draw(light, EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
-            // (waking the other threads takes longer than a few hundred entities do)
-            if list.len() < 512 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(256).map(place).collect()) }
+            // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
+            // ground's height under them (about 50 us each, against well under 1 us once it is known). Those are the
+            // ones that just streamed in, all together at the end of the list: pieces small enough to be shared out,
+            // or one thread gets them all (that was a stop of 5 to 20 ms for each town cell that came near).
+            let known = snap.read().unwrap_or_else(|e| e.into_inner()).len();
+            if list.len() < 512 && list.len() < known + 32 { list.iter().map(place).collect() } else { frame_pool().install(|| list.par_iter().with_min_len(8).map(place).collect()) }
         };
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
@@ -2555,8 +2558,26 @@ impl Engine {
         if b >= self.body_stamps.len() {
             return self.compile_stamps(); // (a body added since the last compile)
         }
+        // (the entities out of the edit's reach stand where they stood: a crater does not move the town around it)
+        let ground = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        let reach = crate::stamp_grid::reach(&s) + 1.0;
+        let radius = self.sites[b].radius;
+        let mut kept = std::mem::take(&mut *self.snap_pos.write().unwrap_or_else(|e| e.into_inner()));
+        kept.retain(|_, (_, body, g, p)| *body != b || (*g == ground && WPos::from_d(p.normalize() * radius).delta(s.center).length() as f64 > reach));
         self.body_stamps[b] = Arc::new(self.body_stamps[b].pushed(s));
         self.ground_changed();
+        let ground = Self::ground_id(&self.cosmos, &self.body_stamps, b);
+        for (_, body, g, _) in kept.values_mut() {
+            if *body == b {
+                *g = ground;
+            }
+        }
+        *self.snap_pos.write().unwrap_or_else(|e| e.into_inner()) = kept;
+    }
+
+    /// Tells one state of a body's ground from another: the same while its data and edits are the same allocations.
+    fn ground_id(cosmos: &universe::Cosmos, stamps: &[Arc<Stamps>], b: usize) -> usize {
+        Arc::as_ptr(&cosmos.bodies[b].data) as usize ^ (Arc::as_ptr(&stamps[b]) as usize).rotate_left(17)
     }
 
     /// Remove the most recent edit; false if there is none.
