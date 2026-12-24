@@ -4,673 +4,1447 @@
 <meta charset="utf-8">
 <title>Autbot Mission Editor</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%230f1626'/%3E%3Cpath d='M4 4h4v3H4zM8 9h4v3H8zM6 7v3h2' fill='none' stroke='%23b8f07a' stroke-width='1.4'/%3E%3C/svg%3E">
 <style>
 :root {
-  --bg: #0f1626; --panel: #151e33; --panel2: #1b2640; --line: #2a3756; --text: #dfe6f3; --dim: #8a97b3;
-  --brand: #b8f07a; --red: #ff6b6b; --amber: #ffc861; --blue: #6fb6ff;
+  --bg: #0f1626; --panel: #151e33; --panel2: #1b2640; --panel3: #22304f; --line: #2a3756; --line2: #3a4a70;
+  --text: #dfe6f3; --dim: #93a0bc; --faint: #6b7896;
+  --brand: #b8f07a; --red: #ff7b7b; --amber: #ffc861; --blue: #6fb6ff;
   --font: Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; --mono: "JetBrains Mono", Consolas, ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); overflow: hidden; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 var(--font); overflow: hidden; }
 button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; }
-button { padding: 5px 10px; cursor: pointer; }
-button:hover { border-color: var(--brand); }
+button { padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--line2); background: var(--panel3); }
 button.primary { background: var(--brand); color: #0f1626; border-color: var(--brand); font-weight: 600; }
-button:disabled { opacity: .4; cursor: default; border-color: var(--line); }
-input, select { padding: 4px 6px; }
-textarea { width: 100%; padding: 6px; font: 12px/1.35 var(--mono); resize: vertical; min-height: 60px; }
-textarea.bad, input.bad { border-color: var(--red); }
-#app { display: grid; grid-template-rows: 46px 1fr 210px; grid-template-columns: 1fr 340px; height: 100%; }
-#top { grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
-#top .logo { font-weight: 700; letter-spacing: .3px; margin-right: 8px; }
-#top .logo span { color: var(--brand); }
-#top .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
-#top .grow { flex: 1; }
+button.primary:hover:not(:disabled) { background: #c8f795; border-color: #c8f795; }
+button.quiet { background: transparent; border-color: transparent; color: var(--dim); padding: 2px 6px; }
+button.quiet:hover:not(:disabled) { color: var(--text); background: var(--panel3); }
+button.add { border-style: dashed; background: transparent; color: var(--dim); }
+button.add:hover { color: var(--brand); border-color: var(--brand); background: transparent; }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 2px solid #b8f07a99; outline-offset: 1px; }
+input, select { padding: 4px 7px; height: 28px; min-width: 0; }
+input[type=checkbox] { height: 15px; width: 15px; accent-color: var(--brand); margin: 0; }
+select { padding-right: 4px; }
+textarea { width: 100%; padding: 6px 7px; resize: vertical; min-height: 34px; display: block; }
+textarea.code { font: 12px/1.4 var(--mono); min-height: 90px; }
+::placeholder { color: var(--faint); }
+.bad { border-color: var(--red) !important; }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: #2f3e61; border-radius: 6px; border: 2px solid var(--panel); } ::-webkit-scrollbar-track { background: transparent; }
+
+#app { display: grid; grid-template: 46px minmax(0, 1fr) auto / 184px minmax(0, 1fr) 372px; height: 100%; }
+#app.nopal { grid-template-columns: 0 minmax(0, 1fr) 372px; } #app.nopal #palette { display: none; }
+@media (max-width: 1400px) { #app { grid-template-columns: 164px minmax(0, 1fr) 344px; } #app.nopal { grid-template-columns: 0 minmax(0, 1fr) 344px; } .wide { display: none !important; } }
+@media (max-height: 800px) { #bottom:not(.shut) { height: 134px !important; } #palette .pal { padding-top: 3px; padding-bottom: 3px; } #palette small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+#top { grid-column: 1 / 4; display: flex; align-items: center; gap: 6px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
+.logo { font-weight: 700; margin-right: 6px; white-space: nowrap; } .logo span { color: var(--brand); }
+.sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; flex: none; }
+.grow { flex: 1; }
+#fname { color: var(--dim); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#fname b { color: var(--text); font-weight: 600; } #fname i { color: var(--amber); font-style: normal; }
 #engine { display: flex; align-items: center; gap: 6px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
-.dot.on { background: var(--brand); box-shadow: 0 0 6px var(--brand); }
-#canvas { position: relative; overflow: hidden; background:
-  radial-gradient(circle, #1d2945 1px, transparent 1px) 0 0 / 24px 24px, var(--bg); cursor: grab; }
-#canvas.panning { cursor: grabbing; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; flex: none; }
+.dot.on { background: var(--brand); }
+#eText { color: var(--dim); white-space: nowrap; }
+
+#palette { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 10px 8px; }
+#palette h4 { margin: 0 4px 6px; font-size: 12px; color: var(--dim); font-weight: 600; }
+.pal { display: block; width: 100%; text-align: left; padding: 5px 7px 6px 10px; margin-bottom: 3px; border-radius: 6px; border: 1px solid transparent; background: transparent; cursor: grab; white-space: normal; position: relative; }
+.pal::before { content: ""; position: absolute; left: 2px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--c); }
+.pal b { display: block; font-weight: 600; } .pal small { display: block; color: var(--dim); font-size: 11px; line-height: 1.3; }
+.pal:hover { background: var(--panel2); border-color: var(--line); }
+
+#canvas { position: relative; overflow: hidden; background: var(--bg); cursor: grab; touch-action: none; }
+#grid { position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(circle, #212d4b 1px, transparent 1.2px); }
+#canvas.panning { cursor: grabbing; } #canvas.linking { cursor: crosshair; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-#edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-#edges path { fill: none; stroke: #4a5b82; stroke-width: 2; }
-#edges path.sel { stroke: var(--brand); }
-#edges text { fill: var(--dim); font-size: 11px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
-#edges .drag { stroke: var(--brand); stroke-dasharray: 6 4; }
-.node { position: absolute; width: 200px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 4px 14px #0006; cursor: move; user-select: none; }
-.node.sel { border-color: var(--brand); box-shadow: 0 0 0 2px #b8f07a55, 0 4px 14px #0008; }
-.node.unvisited { border-color: var(--red); box-shadow: 0 0 0 2px #ff6b6b44; }
-.node.dead { border-style: dashed; border-color: var(--amber); }
-.node.start .hd::after { content: "START"; margin-left: auto; font-size: 10px; color: var(--brand); letter-spacing: .5px; }
-.node .hd { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-bottom: 1px solid var(--line); border-radius: 9px 9px 0 0; font-weight: 600; }
-.node .hd .ty { font-size: 10px; text-transform: uppercase; letter-spacing: .6px; padding: 1px 6px; border-radius: 4px; color: #0f1626; font-weight: 700; }
-.node .bd { padding: 6px 9px 8px; color: var(--dim); font-size: 12px; max-height: 64px; overflow: hidden; }
-.node .port { position: absolute; right: -7px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border-radius: 50%; background: var(--panel2); border: 2px solid var(--brand); cursor: crosshair; }
-.node .port:hover { background: var(--brand); }
-#side { grid-row: 2 / 4; grid-column: 2; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 12px; }
-#side h3 { margin: 4px 0 10px; font-size: 14px; }
-#side label { display: block; margin: 9px 0 3px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
-#side input, #side select { width: 100%; }
-#side .row { display: flex; gap: 6px; }
-#side .row > * { flex: 1; }
-#side .hint { color: var(--dim); font-size: 11px; margin-top: 2px; }
-#bottom { grid-column: 1; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-#tabs { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--line); }
-#tabs button { border: none; border-radius: 6px 6px 0 0; background: transparent; color: var(--dim); }
-#tabs button.on { background: var(--panel2); color: var(--text); }
-#out { flex: 1; overflow: auto; padding: 8px 12px; font-size: 12px; }
-#out .err { color: var(--red); } #out .warn { color: var(--amber); } #out .ok { color: var(--brand); }
-#out .path { padding: 4px 0; border-bottom: 1px solid #ffffff0d; cursor: pointer; }
-#out .path:hover { background: #ffffff08; }
-#out .tag { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; margin-right: 6px; background: var(--panel2); }
-#modal { position: fixed; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; z-index: 10; }
-#modal .box { width: min(760px, 92vw); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
-#modal textarea { height: 50vh; }
-#toast { position: fixed; bottom: 226px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--brand); padding: 7px 14px; border-radius: 8px; display: none; z-index: 11; }
+#edges { position: absolute; left: 0; top: 0; overflow: visible; }
+#edges .e { fill: none; stroke: #55678f; stroke-width: 2; pointer-events: none; }
+#edges .hit { fill: none; stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+#edges .hit:hover + .e { stroke: #9fb0d6; }
+#edges .e.near { stroke: #a8bbe3; } #edges .e.sel { stroke: var(--brand); stroke-width: 3; } #edges .e.onpath { stroke: var(--brand); }
+#edges .drag { stroke: var(--brand); stroke-dasharray: 6 4; fill: none; stroke-width: 2; pointer-events: none; }
+.node { position: absolute; width: 232px; background: var(--panel); border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 3px 10px #0007; cursor: move; user-select: none; }
+.node .hd { display: flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 7px 7px 0 0; background: color-mix(in srgb, var(--c) 17%, var(--panel)); min-height: 31px; }
+.node .hd .ty { font-size: 11px; font-weight: 600; color: var(--c); flex: none; }
+.node .hd .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.node .bd { padding: 6px 10px 7px; font-size: 12px; color: #c3cde0; overflow-wrap: anywhere; }
+.node .bd div { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.node .bd .d { color: var(--dim); } .node .bd b { color: var(--blue); font-weight: 600; }
+.node .bd .li { padding-left: 11px; position: relative; } .node .bd .li::before { content: ""; position: absolute; left: 1px; top: 7px; width: 4px; height: 4px; border-radius: 50%; background: var(--faint); }
+.slot { position: relative; border-top: 1px solid #ffffff0f; padding: 3px 14px 3px 10px; font-size: 12px; text-align: right; min-height: 24px; color: var(--text); }
+.slot span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot.alt { color: var(--dim); } .slot.open { color: var(--amber); } .slot.plus { color: var(--faint); }
+.slot:last-child { border-radius: 0 0 8px 8px; }
+.port { position: absolute; right: -8px; top: 50%; width: 15px; height: 15px; margin-top: -8px; border-radius: 50%; background: var(--c); border: 3px solid var(--bg); box-shadow: 0 0 0 1px var(--line2); cursor: crosshair; }
+.port::after { content: ""; position: absolute; inset: -9px; }
+.slot.open .port { background: var(--bg); border: 2px solid var(--amber); box-shadow: none; }
+.slot.plus .port { background: var(--bg); border: 2px dashed var(--faint); box-shadow: none; }
+.slot:hover .port { transform: scale(1.25); }
+.node .in { position: absolute; left: -5px; top: 11px; width: 9px; height: 9px; border-radius: 50%; background: #55678f; border: 2px solid var(--bg); }
+.node.start .in { background: var(--brand); }
+.badge { flex: none; font-size: 11px; font-weight: 700; border-radius: 9px; padding: 0 6px; line-height: 17px; color: #0f1626; }
+.badge.err { background: var(--red); } .badge.warn { background: var(--amber); } .badge.st { background: var(--brand); }
+.node.err { border-color: #ff7b7b99; }
+.node.sel { border-color: var(--brand); box-shadow: 0 0 0 2px #b8f07a66, 0 3px 10px #0007; }
+.node.never { border-style: dashed; border-color: var(--red); } .node.dimmed { opacity: .28; }
+.node.target { box-shadow: 0 0 0 3px var(--brand); }
+.node.live { box-shadow: 0 0 0 3px var(--blue); }
+.node .sim { display: block; padding: 2px 10px 4px; font-size: 11px; color: var(--brand); border-top: 1px solid #ffffff0f; } .node.never .sim { color: var(--red); }
+.node .step { position: absolute; left: -10px; top: -11px; min-width: 21px; height: 21px; border-radius: 11px; background: var(--brand); color: #0f1626; font-weight: 700; font-size: 11px; text-align: center; line-height: 21px; padding: 0 5px; }
+#marquee { position: absolute; border: 1px solid var(--brand); background: #b8f07a18; display: none; pointer-events: none; }
+.float { position: absolute; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 3px 12px #0006; cursor: default; }
+#search { left: 10px; top: 10px; display: flex; align-items: center; padding: 3px; gap: 2px; } #search input { border: none; background: transparent; width: 150px; } #search input:focus { width: 210px; } #search span { color: var(--dim); font-size: 11px; padding: 0 6px 0 2px; }
+#zoom { right: 10px; bottom: 10px; display: flex; padding: 2px; } #zoom button { padding: 2px 8px; } #zoom .pc { min-width: 46px; text-align: center; }
+#mini { right: 10px; bottom: 48px; width: 170px; height: 104px; overflow: hidden; cursor: pointer; }
+#mini canvas { display: block; width: 100%; height: 100%; }
+#clearsim { left: 50%; top: 10px; transform: translateX(-50%); padding: 4px 6px 4px 12px; display: none; align-items: center; gap: 8px; white-space: nowrap; }
+#empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; color: var(--dim); pointer-events: none; }
+
+#side { grid-row: 2 / 4; grid-column: 3; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding: 0 14px 30px; }
+#side .sh { position: sticky; top: 0; z-index: 3; background: var(--panel); padding: 11px 0 9px; border-bottom: 1px solid var(--line); margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+#side .sh .ty { font-weight: 600; color: var(--c, var(--brand)); } #side .sh h3 { margin: 0; font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc { color: var(--dim); font-size: 12px; margin: 6px 0 8px; }
+.f { margin: 9px 0; } .f > .lb, .lb { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; color: #b7c2d9; font-size: 12px; min-height: 18px; } .lb .q { color: var(--faint); font-size: 11px; } .lb .grow { flex: 1; }
+.f > input, .f > select { width: 100%; }
+.row { display: flex; gap: 6px; align-items: center; } .row > .g { flex: 1; min-width: 0; } .row input, .row select { width: 100%; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.chk { display: flex; align-items: center; gap: 8px; margin: 9px 0; cursor: pointer; } .chk small { color: var(--dim); }
+.sect { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 9px; }
+.sect > .lb { font-size: 13px; font-weight: 600; color: var(--text); } .sect > .lb .q { font-weight: 400; }
+.jt { font: 11px var(--mono); padding: 1px 5px; color: var(--faint); background: transparent; border-color: transparent; } .jt.on { color: var(--brand); border-color: var(--line2); }
+.card { background: #18223a; border: 1px solid var(--line); border-radius: 7px; margin: 6px 0; }
+.card > .ch { display: flex; align-items: center; gap: 2px; padding: 3px 4px 3px 9px; min-height: 30px; }
+.card > .ch .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; } .card > .ch .t em { font-style: normal; color: var(--dim); }
+.card > .ch .grip { color: var(--faint); cursor: grab; padding: 0 5px 0 0; font-size: 12px; letter-spacing: -1px; }
+.card > .cb { padding: 2px 10px 8px; border-top: 1px solid var(--line); } .card.over { border-color: var(--brand); }
+.card .ico { padding: 1px 5px; font-size: 12px; } .card .ico.del:hover { color: var(--red); }
+.cond { border-left: 2px solid var(--line2); padding: 1px 0 1px 9px; margin: 5px 0; } .cond.root { border-left: none; padding-left: 0; margin: 0; }
+.cond .row { margin: 4px 0; }
+.note { font-size: 12px; padding: 6px 9px; border-radius: 6px; margin: 6px 0; background: #ffc8611a; color: #ffdc9b; } .note.err { background: #ff7b7b1c; color: #ffb1b1; }
+.vec { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+.vec label { position: relative; } .vec label i { position: absolute; left: 7px; top: 5px; color: var(--faint); font-style: normal; font-size: 11px; pointer-events: none; } .vec input { padding-left: 20px; width: 100%; }
+
+#bottom { grid-column: 1 / 3; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; height: 178px; min-height: 0; } #bottom.shut { height: 33px; }
+#tabs { display: flex; gap: 2px; padding: 3px 10px 0; border-bottom: 1px solid var(--line); height: 32px; flex: none; align-items: center; }
+#tabs .tab { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--dim); padding: 4px 10px; height: 29px; } #tabs .tab.on { color: var(--text); border-color: var(--brand); }
+#out { flex: 1; overflow: auto; padding: 6px 12px; font-size: 12px; }
+.pb { display: flex; gap: 8px; padding: 3px 6px; border-radius: 5px; cursor: pointer; align-items: baseline; } .pb:hover { background: var(--panel2); }
+.pb .w { flex: none; width: 118px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.err { color: var(--red); } .node.err { color: inherit; } .badge.err, .badge.warn { color: #0f1626 !important; } .warn { color: var(--amber); } .ok { color: var(--brand); } .dim { color: var(--dim); }
+#out .err, #out .warn, #out .ok { font-weight: 600; } #out .sumr { padding: 3px 6px 6px; display: flex; gap: 16px; flex-wrap: wrap; }
+.path { padding: 4px 6px; border-radius: 5px; cursor: pointer; display: flex; gap: 10px; align-items: baseline; } .path:hover, .path.on { background: var(--panel2); } .path.on { box-shadow: inset 2px 0 var(--brand); }
+.path .r { flex: none; width: 70px; } .path .o { flex: none; width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .path .c { color: var(--dim); flex: 1; min-width: 0; } .path .m { flex: none; color: var(--dim); }
+
+.modal { position: fixed; inset: 0; background: #0009; display: none; align-items: center; justify-content: center; z-index: 20; } .modal.on { display: flex; }
+.box { width: min(820px, 94vw); max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; padding: 16px 18px; box-shadow: 0 12px 40px #000a; }
+.box h2 { margin: 0; font-size: 16px; flex: 1; } .box .bh { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+.tpls { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 8px; }
+.tpl { text-align: left; white-space: normal; padding: 10px 12px; display: block; background: var(--panel2); } .tpl b { display: block; font-size: 14px; margin-bottom: 2px; } .tpl span { color: var(--dim); display: block; font-size: 12px; } .tpl:hover { border-color: var(--brand); }
+.keys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 28px; } .keys div { display: flex; gap: 10px; justify-content: space-between; border-bottom: 1px solid #ffffff0a; padding: 3px 0; } kbd { font: 11px var(--mono); background: var(--panel3); border: 1px solid var(--line2); border-radius: 4px; padding: 1px 6px; }
+#toast { position: fixed; bottom: 200px; left: 50%; transform: translateX(-50%); background: var(--panel3); border: 1px solid var(--line2); padding: 7px 14px; border-radius: 8px; display: none; z-index: 30; box-shadow: 0 6px 20px #0008; }
+#quick { position: absolute; z-index: 8; width: 262px; padding: 5px; display: none; max-height: 420px; overflow: auto; } #quick .pal { margin: 0; padding-top: 4px; padding-bottom: 4px; }
+#ac { position: fixed; z-index: 40; background: var(--panel3); border: 1px solid var(--line2); border-radius: 7px; box-shadow: 0 8px 24px #000a; max-height: 232px; overflow: auto; display: none; padding: 4px; }
+#ac div { padding: 3px 8px; border-radius: 4px; cursor: pointer; display: flex; gap: 10px; justify-content: space-between; } #ac div small { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #ac div.on { background: #b8f07a2b; }
 </style>
 </head>
 <body>
 <div id="app">
   <div id="top">
-    <div class="logo">Autbot <span>Mission Editor</span></div>
-    <button id="bNew" title="Start a new mission">New</button>
-    <button id="bOpen" title="Open a mission .json file">Open</button>
-    <button id="bSave" title="Download the mission as .json">Save file</button>
-    <button id="bPaste" title="Paste or copy mission JSON">JSON</button>
+    <div class="logo">Autbot <span>Missions</span></div>
+    <button id="bPal" class="quiet" title="Show or hide the node list">&#9776;</button>
+    <button id="bNew" title="Start from a template">New</button>
+    <button id="bOpen" title="Open a mission file (Ctrl+O)">Open</button>
+    <button id="bSave" title="Save the mission as a file">Save file</button>
+    <button id="bJson" class="wide" title="See, copy or paste the whole mission as JSON">JSON</button>
     <div class="sep"></div>
-    <select id="addType" title="Node type to add">
-      <option>objective</option><option>dialogue</option><option>branch</option><option>action</option><option>wait</option>
-      <option>checkpoint</option><option>cinematic</option><option>random</option><option>fail</option><option>end</option>
-    </select>
-    <button id="bAdd">Add node</button>
-    <button id="bLayout" title="Arrange nodes in layers from the start">Auto layout</button>
-    <button id="bUndo" title="Undo (Ctrl+Z)">Undo</button>
-    <button id="bRedo" title="Redo (Ctrl+Y)">Redo</button>
-    <button id="bCheck" title="Check the mission (works offline)">Check</button>
+    <button id="bUndo" class="quiet" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="bRedo" class="quiet" title="Redo (Ctrl+Y)">Redo</button>
+    <button id="bLayout" class="quiet" title="Arrange the nodes from the start">Arrange</button>
+    <div class="sep"></div>
+    <div id="fname"></div>
     <div class="grow"></div>
+    <button id="bSim" title="Play every way through the mission">Simulate</button>
+    <div class="sep"></div>
     <div id="engine">
       <span class="dot" id="eDot"></span><span id="eText">No engine</span>
-      <select id="eList" title="Missions in the running engine" disabled><option value="">(missions)</option></select>
-      <button id="eLoad" disabled>Load</button>
-      <button id="eSave" class="primary" disabled title="Send to the engine and save to missions/">Save to engine</button>
-      <button id="eSim" disabled title="Play every branch in the engine's simulator">Simulate</button>
-      <button id="ePlay" disabled title="Start the mission in the game">Play</button>
+      <select id="eList" title="Missions in the running engine" style="width:128px"></select>
+      <button id="ePlay" title="Start the mission in the running game">Play</button>
+      <button id="eSave" class="primary" title="Send to the engine and save it in the game's missions folder (Ctrl+S)">Save to game</button>
     </div>
+    <button id="bHelp" class="quiet" title="Help and shortcuts (?)"><b>?</b></button>
   </div>
-  <div id="canvas"><div id="world"><svg id="edges" width="1" height="1"></svg></div></div>
+  <div id="palette"></div>
+  <div id="canvas" tabindex="-1">
+    <div id="grid"></div>
+    <div id="world"><svg id="edges" width="1" height="1"></svg></div>
+    <div id="marquee"></div>
+    <div id="empty"><div>Nothing here yet.<br>Drag a node from the left, or double-click.</div></div>
+    <div id="search" class="float"><input id="q" placeholder="Search (Ctrl+F)" spellcheck="false"><span id="qn"></span></div>
+    <div id="clearsim" class="float"><span></span><button class="quiet">Clear</button></div>
+    <div id="mini" class="float"><canvas></canvas></div>
+    <div id="zoom" class="float"><button class="quiet" data-z="out" title="Zoom out">&minus;</button><button class="quiet pc" data-z="one" title="Actual size (0)">100%</button><button class="quiet" data-z="in" title="Zoom in">+</button><button class="quiet" data-z="fit" title="Show everything (F)">Fit</button></div>
+    <div id="quick" class="float"></div>
+  </div>
   <div id="side"></div>
   <div id="bottom">
-    <div id="tabs"><button data-t="check" class="on">Checks</button><button data-t="sim">Simulation</button><button data-t="log">Log</button></div>
+    <div id="tabs"><button class="tab on" data-t="check">Problems</button><button class="tab" data-t="sim">Simulation</button><button class="tab" data-t="log">Log</button><div class="grow"></div><button id="bShut" class="quiet" title="Fold this panel">&#9662;</button></div>
     <div id="out"></div>
   </div>
 </div>
-<div id="modal"><div class="box">
-  <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><b style="flex:1">Mission JSON</b>
-    <button id="mCopy">Copy</button><button id="mApply" class="primary">Apply</button><button id="mClose">Close</button></div>
-  <textarea id="mText" spellcheck="false"></textarea>
-</div></div>
-<div id="toast"></div>
-<input type="file" id="file" accept=".json,application/json" style="display:none">
+<div id="modal" class="modal"><div class="box"></div></div>
+<div id="toast" role="status"></div>
+<div id="ac"></div>
+<input type="file" id="file" accept=".json,application/json" multiple style="display:none">
 <script>
 "use strict";
-// ---------------------------------------------------------------- model
+// ================================================================ what missions are made of
 const TYPES = {
-  objective: { color: "#b8f07a", sample: { type: "objective", text: "Do something", goals: [{ reach: [0, 0, 0], radius: 5 }] } },
-  dialogue: { color: "#6fb6ff", sample: { type: "dialogue", lines: [{ speaker: "", text: "Hello." }], choices: [] } },
-  branch: { color: "#ffc861", sample: { type: "branch", cases: [] } },
-  action: { color: "#c79bff", sample: { type: "action", actions: [{ do: "toast", text: "Something happens" }] } },
-  wait: { color: "#9aa8c7", sample: { type: "wait", seconds: 3 } },
-  checkpoint: { color: "#5ee0c8", sample: { type: "checkpoint", name: "", save: false } },
-  cinematic: { color: "#ff9ad5", sample: { type: "cinematic", name: "cutscene", seconds: 5 } },
-  random: { color: "#ffa36b", sample: { type: "random", options: [] } },
-  fail: { color: "#ff6b6b", sample: { type: "fail", reason: "Mission failed" } },
-  end: { color: "#e8f5d0", sample: { type: "end", outcome: "done", actions: [] } },
+  objective: { name: "Objective", color: "#b8f07a", doc: "The player has to do something: go somewhere, get something, survive.", sample: () => ({ type: "objective", text: "Do something", goals: [{ reach: here(), radius: 5 }] }) },
+  dialogue: { name: "Dialogue", color: "#6fb6ff", doc: "People talk. The player may pick an answer.", sample: () => ({ type: "dialogue", lines: [{ speaker: "", text: "Hello." }] }) },
+  action: { name: "Action", color: "#c79bff", doc: "Things happen at once: rewards, spawns, messages.", sample: () => ({ type: "action", actions: [{ do: "toast", text: "Something happens" }] }) },
+  branch: { name: "Branch", color: "#ffc861", doc: "Go one way or another, by what is true.", sample: () => ({ type: "branch", cases: [{ if: { flag: "some_flag" } }] }) },
+  random: { name: "Random", color: "#ffa36b", doc: "Take one of several ways by chance.", sample: () => ({ type: "random", options: [{ weight: 1 }, { weight: 1 }] }) },
+  wait: { name: "Wait", color: "#a9b6d3", doc: "A pause of some seconds.", sample: () => ({ type: "wait", seconds: 3 }) },
+  cinematic: { name: "Cinematic", color: "#ff9ad5", doc: "Play a cutscene, then go on.", sample: () => ({ type: "cinematic", name: "cutscene", seconds: 5 }) },
+  checkpoint: { name: "Checkpoint", color: "#5ee0c8", doc: "After a failure, the player tries again from here.", sample: () => ({ type: "checkpoint", name: "checkpoint" }) },
+  end: { name: "End", color: "#e8f5d0", doc: "The mission is done. Have several for several endings.", sample: () => ({ type: "end", outcome: "done", actions: [{ do: "money", amount: 100 }] }) },
+  fail: { name: "Fail", color: "#ff7b7b", doc: "The mission is lost, with a reason.", sample: () => ({ type: "fail", reason: "Mission failed" }) },
 };
-const SAMPLE = {
-  id: "new_mission", title: "New Mission", category: "story", start: "go",
-  nodes: {
+const ORDER = Object.keys(TYPES);
+
+// Field specs: {k: key, l: label, t: type, h: hint, d: default the engine uses, req: must be there}
+// types: str text num int bool vec3 sel cond actions json, or id:<list> for a name the game knows
+const F = (k, l, t, o) => Object.assign({ k, l, t }, o || {});
+const COUNT = F("count", "How many", "int", { d: 1, min: 1 });
+
+const ACTIONS = {
+  toast: { l: "Show a message", g: "Tell", f: [F("text", "Message", "str", { req: 1 }), F("seconds", "Seconds", "num", { d: 3 })], say: a => "Show “" + short(a.text, 34) + "”" },
+  text: { l: "Send a text message", g: "Tell", f: [F("from", "From", "id:contacts", { req: 1 }), F("text", "Message", "text", { req: 1 }), F("replies", "Replies", "replies", { h: "what the player can answer" })], say: a => "Text from " + nm("contacts", a.from) },
+  call: { l: "Phone call", g: "Tell", f: [F("from", "From", "id:contacts", { req: 1 }), F("lines", "What is said", "says", { h: "one line for each sentence" }), F("then", "When answered", "actions")], say: a => "Call from " + nm("contacts", a.from) },
+  sound: { l: "Play a sound", g: "Tell", f: [F("name", "Sound", "id:voices", { req: 1 }), F("position", "Where (empty: everywhere)", "vec3")], say: a => "Play sound " + (a.name || "?") },
+  money: { l: "Give or take money", g: "Give and take", f: [F("amount", "Amount", "int", { req: 1, h: "negative takes money" }), F("reason", "Reason", "str")], say: a => (a.amount < 0 ? "Take $" + -a.amount : "Give $" + (a.amount || 0)) },
+  xp: { l: "Give experience", g: "Give and take", f: [F("amount", "Amount", "int", { req: 1, min: 0 }), F("skill", "Skill", "id:skills")], say: a => "Give " + (a.amount || 0) + " XP" },
+  give_item: { l: "Give an item", g: "Give and take", f: [F("item", "Item", "id:items", { req: 1 }), COUNT], say: a => "Give " + times(a.count) + nm("items", a.item) },
+  take_item: { l: "Take an item", g: "Give and take", f: [F("item", "Item", "id:items", { req: 1 }), COUNT], say: a => "Take " + times(a.count) + nm("items", a.item) },
+  give_weapon: { l: "Give a weapon", g: "Give and take", f: [F("weapon", "Weapon", "id:weapons", { req: 1 }), F("ammo", "Ammo", "int", { d: 0 })], say: a => "Give " + nm("weapons", a.weapon) },
+  property: { l: "Hand over a property", g: "Give and take", f: [F("property", "Property", "id:properties", { req: 1 }), F("owned", "The player owns it", "bool", { d: true })], say: a => (a.owned === false ? "Take away " : "Hand over ") + nm("properties", a.property) },
+  health: { l: "Heal or hurt the player", g: "Give and take", f: [F("amount", "Health", "num", { req: 1, h: "negative hurts" })], say: a => (a.amount < 0 ? "Hurt by " + -a.amount : "Heal by " + (a.amount || 0)) },
+  set: { l: "Remember something", g: "Remember", f: [F("var", "Name", "id:vars", { req: 1 }), F("value", "Value", "any", { req: 1, h: "true, a number or a word" })], say: a => "Set " + (a.var || "?") + " to " + JSON.stringify(a.value) },
+  add: { l: "Add to a number", g: "Remember", f: [F("var", "Name", "id:vars", { req: 1 }), F("amount", "Amount", "num", { req: 1 })], say: a => (a.var || "?") + (a.amount < 0 ? " − " + -a.amount : " + " + (a.amount || 0)) },
+  faction: { l: "Change a faction's opinion", g: "Remember", f: [F("faction", "Faction", "id:factions", { req: 1 }), F("amount", "By", "num", { req: 1 })], say: a => nm("factions", a.faction) + " " + sign(a.amount) },
+  reputation: { l: "Change reputation", g: "Remember", f: [F("axis", "Which", "id:axes", { req: 1 }), F("amount", "By", "num", { req: 1 })], say: a => (a.axis || "?") + " " + sign(a.amount) },
+  wanted: { l: "Set the wanted level", g: "World", f: [F("level", "Stars", "int", { min: 0, max: 5, h: "0 calls the police off" }), F("add", "Or add stars", "int")], say: a => a.level != null ? "Wanted level " + a.level : "Wanted " + sign(a.add) },
+  crime: { l: "Commit a crime", g: "World", f: [F("crime", "Crime", "id:crimes", { req: 1 }), F("witnessed", "Always seen", "bool", { d: false })], say: a => "Crime: " + nm("crimes", a.crime) },
+  spawn: { l: "Put people in the world", g: "World", tool: "spawn_npc", make: () => ({ do: "tool", method: "spawn_npc", params: { count: 1, name: "Guard", at: here2(), tags: ["guard"], wander: 4 } }) },
+  behave: { l: "Tell people what to do", g: "World", tool: "npc_behave", make: () => ({ do: "tool", method: "npc_behave", params: { tag: "guard", follow: "player" } }) },
+  despawn: { l: "Remove people or things", g: "World", tool: "delete_entities", make: () => ({ do: "tool", method: "delete_entities", params: { filter: { tag: "guard" } } }) },
+  tool: { l: "Any engine tool", g: "World", f: [F("method", "Tool", "id:tools", { req: 1 }), F("params", "Its parameters", "json")], say: a => sayTool(a) },
+  start_mission: { l: "Start a mission", g: "Game", f: [F("mission", "Mission", "id:missions", { req: 1 })], say: a => "Start " + nm("missions", a.mission) },
+  stop_mission: { l: "Stop a mission", g: "Game", f: [F("mission", "Mission", "id:missions", { req: 1 })], say: a => "Stop " + nm("missions", a.mission) },
+  unlock_mission: { l: "Unlock a mission", g: "Game", f: [F("mission", "Mission", "id:missions", { req: 1 })], say: a => "Unlock " + nm("missions", a.mission) },
+  start_activity: { l: "Start a side activity", g: "Game", f: [F("activity", "Activity", "id:activities", { req: 1 })], say: a => "Start " + nm("activities", a.activity) },
+  contact: { l: "Unlock a phone contact", g: "Game", f: [F("contact", "Contact", "id:contacts", { req: 1 })], say: a => "Contact " + nm("contacts", a.contact) },
+  enable: { l: "Switch something on or off", g: "Game", f: [F("id", "Mission, shop, interaction or activity", "id:anything", { req: 1 }), F("on", "On", "bool", { d: true })], say: a => (a.on === false ? "Switch off " : "Switch on ") + (a.id || "?") },
+  save: { l: "Save the game", g: "Game", f: [F("slot", "Slot", "str", { d: "checkpoint" })], say: () => "Save the game" },
+  emit: { l: "Raise an event", g: "Advanced", f: [F("event", "Event", "id:events", { req: 1 }), F("data", "Data", "json")], say: a => "Event " + (a.event || "?") },
+  script: { l: "Run a script", g: "Advanced", f: [F("source", "Rhai code", "code", { req: 1 })], say: () => "Run a script" },
+  if: { l: "Only if…", g: "Advanced", f: [F("if", "When", "cond", { req: 1 }), F("then", "Do", "actions"), F("else", "Otherwise", "actions")], say: a => "If " + sayCond(a.if) + ": " + ((a.then || []).map(sayAction).join(", ") || "nothing") },
+};
+// Friendly forms for the engine tools missions use most. Other parameters stay as they are.
+const TOOLS = {
+  spawn_npc: [F("name", "Name", "str"), F("count", "How many", "int", { d: 1, min: 1 }), F("at", "Where", "vec2"), F("spread", "Spread (m)", "num"), F("profile", "Moves like", "sel", { o: ["", "walker", "runner", "elder", "soldier"] }), F("tags", "Tags", "tags", { h: "names other nodes use, such as enemy or guard" }), F("wander", "Wander within (m)", "num"), F("follow", "Follow", "str", { h: "player, or empty" })],
+  npc_behave: [F("tag", "Who (tag)", "id:tags"), F("follow", "Follow", "str", { h: "player, or empty" }), F("distance", "At a distance (m)", "num"), F("goto", "Go to", "vec2"), F("wander", "Wander within (m)", "num"), F("stop", "Stand still", "bool", { d: false })],
+  delete_entities: [F("filter.tag", "Everything with the tag", "id:tags")],
+};
+function sayTool(a) {
+  const p = a.params || {}, m = a.method;
+  if (m === "spawn_npc") return "Add " + times(p.count) + (p.name || (p.tags || [])[0] || "somebody");
+  if (m === "npc_behave") return (p.tag || p.name || "They") + (p.follow ? (p.follow === "player" ? " follows the player" : " follows " + p.follow) : p.goto ? " goes somewhere" : p.wander ? " walks around" : p.stop ? " stops" : " does something else");
+  if (m === "delete_entities") return "Remove " + ((p.filter || {}).tag || (p.filter || {}).name || "something");
+  if (m === "shop_buy") return "Buy " + (p.item || "?");
+  return m ? "Tool " + m : "Tool ?";
+}
+
+const OPS = [["", "at least"], [">", "more than"], ["==", "exactly"], ["<", "less than"], ["<=", "at most"], ["!=", "not"]];
+const OPS_EQ = [["", "is exactly"], [">=", "is at least"], [">", "is more than"], ["<", "is less than"], ["<=", "is at most"], ["!=", "is not"]];
+const opw = (c, d) => ({ ">=": "at least ", ">": "more than ", "==": "", "<": "less than ", "<=": "at most ", "!=": "not " }[c.op || d]);
+const CONDS = {
+  mission: { l: "Mission is…", f: [F("mission", "Mission", "id:missions", { req: 1 }), F("state", "State", "sel", { o: [["", "done"], ["active", "running"], ["failed", "failed"], ["available", "ready to start"], ["locked", "locked"]] }), F("outcome", "With the ending", "id:outcomes")], say: c => nm("missions", c.mission) + " is " + (c.state || "done") + (c.outcome ? " (" + c.outcome + ")" : "") },
+  flag: { l: "Was remembered", f: [F("flag", "Name", "id:vars", { req: 1 })], say: c => (c.flag || "?") + " is set" },
+  var: { l: "A number or word", f: [F("var", "Name", "id:vars", { req: 1 }), F("op", "Is", "sel", { o: OPS_EQ }), F("value", "Value", "any", { d: true })], say: c => (c.var || "?") + " is " + opw(c, "==") + JSON.stringify(c.value === undefined ? true : c.value) },
+  item: { l: "Player carries", f: [F("item", "Item", "id:items", { req: 1 }), F("op", "Amount", "sel", { o: OPS }), F("count", "", "num", { d: 1 })], say: c => "has " + (c.op || (c.count || 1) > 1 ? opw(c, ">=") + (c.count == null ? 1 : c.count) + " " : "") + nm("items", c.item) },
+  money: { l: "Player has money", f: [F("op", "Amount", "sel", { o: OPS }), F("money", "", "num", { req: 1 })], say: c => "has " + opw(c, ">=") + "$" + c.money },
+  near: { l: "Player is at a place", f: [F("near", "Place", "vec3", { req: 1 }), F("radius", "Within (m)", "num", { d: 5 })], say: () => "is at the place" },
+  near_actor: { l: "Player is near somebody", f: [F("near_actor", "Who (tag)", "id:tags", { req: 1 }), F("radius", "Within (m)", "num", { d: 5 })], say: c => "is within " + (c.radius == null ? 5 : c.radius) + " m of " + (c.near_actor || "?") },
+  dead: { l: "Somebody was killed", f: [F("dead", "Who (tag)", "id:tags", { req: 1 })], say: c => (c.dead || "?") + " is dead" },
+  wanted: { l: "Wanted level", f: [F("op", "Stars", "sel", { o: OPS_EQ }), F("wanted", "", "num", { req: 1, min: 0, max: 5 })], say: c => c.wanted === 0 && !c.op ? "no police after you" : "wanted level " + opw(c, "==") + c.wanted },
+  detected: { l: "Player was spotted", f: [F("detected", "Spotted", "bool", { req: 1 })], say: c => c.detected === false ? "not spotted" : "spotted" },
+  in_vehicle: { l: "Player is driving", f: [F("in_vehicle", "Driving", "bool", { req: 1 })], say: c => c.in_vehicle === false ? "on foot" : "driving" },
+  health: { l: "Player's health", f: [F("op", "Health", "sel", { o: OPS }), F("health", "", "num", { req: 1 })], say: c => "health " + opw(c, ">=") + c.health },
+  time_between: { l: "Time of day", f: [F("time_between", "Between the hours", "pair", { req: 1 })], say: c => "between " + (c.time_between || []).join(" and ") + " o'clock" },
+  faction: { l: "A faction's opinion", f: [F("faction", "Faction", "id:factions", { req: 1 }), F("op", "Standing", "sel", { o: OPS }), F("value", "", "num"), F("standing", "Or called", "str", { h: "friendly, hostile..." })], say: c => nm("factions", c.faction) + " " + (c.standing || opw(c, ">=") + c.value) },
+  rep: { l: "Reputation", f: [F("rep", "Which", "id:axes", { req: 1 }), F("op", "Is", "sel", { o: OPS }), F("value", "", "num", { req: 1 })], say: c => (c.rep || "?") + " " + opw(c, ">=") + c.value },
+  level: { l: "Player's level", f: [F("op", "Level", "sel", { o: OPS }), F("level", "", "num", { req: 1 })], say: c => "level " + opw(c, ">=") + c.level },
+  skill: { l: "A skill", f: [F("skill", "Skill", "id:skills", { req: 1 }), F("op", "Is", "sel", { o: OPS }), F("value", "", "num", { req: 1 })], say: c => (c.skill || "?") + " " + opw(c, ">=") + c.value },
+  weapon: { l: "Player has a weapon", f: [F("weapon", "Weapon", "id:weapons", { req: 1 })], say: c => "has " + nm("weapons", c.weapon) },
+  owns: { l: "Player owns a property", f: [F("owns", "Property", "id:properties", { req: 1 })], say: c => "owns " + nm("properties", c.owns) },
+  contact: { l: "Player knows a contact", f: [F("contact", "Contact", "id:contacts", { req: 1 })], say: c => "knows " + nm("contacts", c.contact) },
+  activity: { l: "Side activity is…", f: [F("activity", "Activity", "id:activities", { req: 1 }), F("state", "State", "sel", { o: [["", "done"], ["active", "running"]] })], say: c => nm("activities", c.activity) + " is " + (c.state || "done") },
+  script: { l: "A script says so", f: [F("script", "Rhai expression", "code", { req: 1 })], say: () => "a script is true" },
+};
+const CSAMPLE = { near: () => ({ near: here(), radius: 5 }), money: () => ({ money: 100 }), wanted: () => ({ wanted: 0 }), detected: () => ({ detected: true }), in_vehicle: () => ({ in_vehicle: true }), health: () => ({ health: 50 }), time_between: () => ({ time_between: [20, 6] }), faction: () => ({ faction: "", value: 0 }), rep: () => ({ rep: "", value: 10 }), level: () => ({ level: 2 }), skill: () => ({ skill: "", value: 1 }), var: () => ({ var: "", value: 1, op: ">=" }) };
+/** The kind of a condition: a key of CONDS, all, any, not, yes, no, or null for a form this page has no fields for. */
+function condKind(c) {
+  if (c === true) return "yes"; if (c === false) return "no";
+  if (Array.isArray(c)) return "all";
+  if (!c || typeof c !== "object") return null;
+  for (const k of ["all", "any", "not"]) if (k in c) return Object.keys(c).length === 1 ? k : null;
+  const ks = Object.keys(CONDS).filter(k => k in c);
+  if (ks.length !== 1) return ks.includes("var") && ks.length === 1 ? "var" : null;
+  const known = CONDS[ks[0]].f.map(f => f.k);
+  return Object.keys(c).every(k => known.includes(k)) ? ks[0] : null;
+}
+function sayCond(c) {
+  const k = condKind(c);
+  if (k === "yes") return "always"; if (k === "no") return "never";
+  if (k === "all" || k === "any") { const l = Array.isArray(c) ? c : c[k] || []; return l.length ? l.map(sayCond).join(k === "all" ? " and " : " or ") : (k === "all" ? "always" : "never"); }
+  if (k === "not") return "not " + (["all", "any"].includes(condKind(c.not)) ? "(" + sayCond(c.not) + ")" : sayCond(c.not));
+  return k ? CONDS[k].say(c) : c === undefined ? "…" : short(JSON.stringify(c), 40);
+}
+function sayAction(a) { const s = a && ACTIONS[a.do]; try { return s && s.say ? s.say(a) : (a && a.do) || "?"; } catch (e) { return a.do; } }
+
+const GOALS = {
+  reach: { l: "Go to a place", f: [F("reach", "Place", "vec3", { req: 1 }), F("radius", "Within (m)", "num", { d: 5 })], make: () => ({ reach: here(), radius: 5 }), say: () => "Reach the marker" },
+  reach_actor: { l: "Go to somebody", f: [F("reach_actor", "Who (tag)", "id:tags", { req: 1 }), F("radius", "Within (m)", "num", { d: 5 })], make: () => ({ reach_actor: "", radius: 3 }), say: g => "Go to " + (g.reach_actor || "?") },
+  interact: { l: "Use something", f: [F("interact", "Interaction", "id:interactions", { req: 1 })], make: () => ({ interact: "" }), say: g => "Use " + (g.interact || "?") },
+  item: { l: "Carry an item", f: [F("item", "Item", "id:items", { req: 1 }), COUNT], make: () => ({ item: "" }), say: g => "Get " + times(g.count) + nm("items", g.item) },
+  kill: { l: "Take somebody out", f: [F("kill", "Who (tag)", "id:tags", { req: 1 }), COUNT], make: () => ({ kill: "enemy", count: 1 }), say: g => "Take out " + times(g.count) + (g.kill || "?") },
+  survive: { l: "Hold out for a time", f: [F("survive", "Seconds", "num", { req: 1, min: 0 })], make: () => ({ survive: 30 }), say: g => "Survive " + g.survive + " s" },
+  when: { l: "Make a condition true", f: [F("when", "When", "cond", { req: 1 })], make: () => ({ when: { wanted: 0 } }), say: g => sayCond(g.when) },
+  event: { l: "Wait for an event", f: [F("event", "Event", "id:events", { req: 1 }), F("where", "Only with these details", "json", { h: "{\"item\": \"pistol\"}" }), COUNT], make: () => ({ event: "" }), say: g => times(g.count) + String(g.event || "?").replace(/_/g, " ") },
+};
+const goalKind = g => { const ks = Object.keys(GOALS).filter(k => g && g[k] !== undefined && g[k] !== null); return ks.length === 1 ? ks[0] : null; };
+function sayGoal(g) { if (g.text) return g.text; const k = goalKind(g); return k ? GOALS[k].say(g) : "a goal"; }
+
+const EVENTS = "item_bought item_sold item_added item_removed money_changed property_bought actor_killed actor_damaged player_hurt player_died player_respawned weapon_fired crime_committed crime_reported wanted_changed wanted_cleared busted player_spotted detected activity_started activity_completed activity_failed text_received text_replied call_answered mission_started mission_completed mission_failed objective_completed level_up skill_up interacted entity_hit npc_arrived vehicle_damage vehicle_entered vehicle_exited cutscene_finished".split(" ");
+const MOODS = "warm serious scared urgent dry angry sad grateful nervous low cold relieved".split(" ");
+const TOOL_NAMES = "spawn_npc npc_behave delete_entities spawn_entity spawn_entities update_entities spawn_light spawn_particles vehicle_spawn set_settings play_sound music shop_buy".split(" ");
+
+const FIELDS = {
+  mission: ["id", "title", "description", "category", "giver", "requires", "locked", "repeatable", "start_when", "start", "nodes", "fail_if", "time_limit", "on_start", "on_fail", "on_complete", "retry", "editor"],
+  objective: ["type", "text", "goals", "mode", "next", "actions", "on_complete", "time_limit", "on_timeout", "fail_if", "marker"],
+  dialogue: ["type", "lines", "choices", "next", "choice_seconds", "default_choice"],
+  branch: ["type", "cases", "else"], action: ["type", "actions", "next"], wait: ["type", "seconds", "next"], checkpoint: ["type", "name", "save", "next"],
+  cinematic: ["type", "name", "seconds", "actions", "skippable", "next"], random: ["type", "options"], fail: ["type", "reason"], end: ["type", "outcome", "actions"],
+};
+
+// ================================================================ templates
+const TEMPLATES = [
+  { t: "Meet and talk", d: "Go to somebody, talk, pick an answer. Two endings.", m: { id: "meet_somebody", title: "Meet Somebody", category: "story", start: "go", nodes: {
     go: { type: "objective", text: "Meet the contact", goals: [{ reach: [40, 0, -30], radius: 6 }], next: "talk" },
-    talk: { type: "dialogue", lines: [{ speaker: "Contact", text: "Will you help?" }],
-      choices: [{ text: "Help", next: "help" }, { text: "Walk away", next: "away" }] },
-    help: { type: "end", outcome: "helped", actions: [{ do: "money", amount: 500 }] },
-    away: { type: "end", outcome: "walked" },
-  },
-};
+    talk: { type: "dialogue", lines: [{ speaker: "Contact", text: "You came. Good.", mood: "warm" }, { speaker: "Contact", text: "I have a job, and nobody else to ask. Will you help?" }], choices: [{ text: "I'll help", next: "helped", actions: [{ do: "set", var: "helped_contact", value: true }] }, { text: "Not my problem", next: "refused" }] },
+    helped: { type: "end", outcome: "helped", actions: [{ do: "xp", amount: 50 }] },
+    refused: { type: "end", outcome: "refused" } } } },
+  { t: "Deliver something", d: "Pick up an item, take it across town before the time runs out.", m: { id: "delivery", title: "Special Delivery", category: "side", start: "pickup", nodes: {
+    pickup: { type: "objective", text: "Pick up the package", goals: [{ reach: [20, 0, 10], radius: 3, text: "Go to the pickup" }], on_complete: [{ do: "give_item", item: "package" }], next: "deliver" },
+    deliver: { type: "objective", text: "Deliver the package", goals: [{ reach: [150, 0, -60], radius: 6 }, { item: "package", text: "Don't lose the package" }], time_limit: 90, on_timeout: "late", next: "on_time" },
+    late: { type: "objective", text: "You're late. Deliver it anyway", goals: [{ reach: [150, 0, -60], radius: 6 }], next: "hand_late" },
+    on_time: { type: "end", outcome: "on_time", actions: [{ do: "take_item", item: "package" }, { do: "money", amount: 250 }] },
+    hand_late: { type: "end", outcome: "late", actions: [{ do: "take_item", item: "package" }, { do: "money", amount: 50 }] } } } },
+  { t: "Chase", d: "Get away from people who run after the player, or be caught.", m: { id: "getaway", title: "Getaway", category: "story", start: "warning", on_fail: [{ do: "tool", method: "delete_entities", params: { filter: { tag: "chasers" } } }], nodes: {
+    warning: { type: "dialogue", lines: [{ speaker: "Friend", text: "They found us. Run!", mood: "urgent" }], next: "ready" },
+    ready: { type: "checkpoint", name: "the getaway", next: "spawn" },
+    spawn: { type: "action", actions: [{ do: "tool", method: "delete_entities", params: { filter: { tag: "chasers" } } }, { do: "tool", method: "spawn_npc", params: { count: 3, name: "Chaser", at: [-15, 10], spread: 5, profile: "runner", tags: ["enemy", "chasers"], follow: "player" } }], next: "head_start" },
+    head_start: { type: "wait", seconds: 2, next: "run" },
+    run: { type: "objective", text: "Get away", mode: "any", goals: [{ reach: [180, 0, 60], radius: 8, text: "Reach the safe house", next: "safe" }, { when: { not: { near_actor: "chasers", radius: 60 } }, text: "Or lose them", next: "lost" }], time_limit: 120, on_timeout: "caught" },
+    lost: { type: "action", actions: [{ do: "toast", text: "You lost them" }], next: "safe" },
+    safe: { type: "end", outcome: "escaped", actions: [{ do: "tool", method: "delete_entities", params: { filter: { tag: "chasers" } } }, { do: "xp", amount: 100 }] },
+    caught: { type: "fail", reason: "They caught you" } } } },
+  { t: "Hold out", d: "Survive an attack that gets worse, with a bonus for not getting hurt.", m: { id: "hold_out", title: "Hold Out", category: "story", start: "go", fail_if: [{ if: { health: 0, op: "<=" }, reason: "You were overrun" }], nodes: {
+    go: { type: "objective", text: "Get to the roof", goals: [{ reach: [30, 0, 30], radius: 5 }], next: "ready" },
+    ready: { type: "checkpoint", name: "the roof", next: "first" },
+    first: { type: "objective", text: "Hold out until help comes", goals: [{ survive: 45, text: "Hold out" }], actions: [{ do: "tool", method: "spawn_npc", params: { count: 3, name: "Raider", at: [60, 30], spread: 8, profile: "runner", tags: ["enemy", "raiders"], follow: "player" } }], next: "second" },
+    second: { type: "objective", text: "One more wave", goals: [{ survive: 45, text: "Hold out" }, { when: { health: 80 }, text: "Bonus: stay in good shape", optional: true, bonus_var: "held_unhurt" }], actions: [{ do: "tool", method: "spawn_npc", params: { count: 5, name: "Raider", at: [0, 60], spread: 8, profile: "runner", tags: ["enemy", "raiders"], follow: "player" } }], next: "help" },
+    help: { type: "action", actions: [{ do: "tool", method: "delete_entities", params: { filter: { tag: "raiders" } } }, { do: "if", if: { flag: "held_unhurt" }, then: [{ do: "money", amount: 200, reason: "bonus" }] }], next: "done" },
+    done: { type: "end", outcome: "held", actions: [{ do: "money", amount: 300 }, { do: "xp", amount: 150 }] } } } },
+  { t: "Heist", d: "Plan, get in quietly or loudly, get out. Branches, a checkpoint, three endings.", m: { id: "heist", title: "The Vault", category: "story", start: "plan", nodes: {
+    plan: { type: "dialogue", lines: [{ speaker: "Planner", text: "One guard, one door, one vault. How do we do this?" }], choices: [{ text: "Quietly, through the back", next: "quiet" }, { text: "Fast, through the front", next: "loud" }, { text: "Bribe the guard ($500)", next: "bribed", if: { money: 500 }, actions: [{ do: "money", amount: -500, reason: "bribe" }] }] },
+    quiet: { type: "objective", text: "Reach the back door unseen", goals: [{ reach: [80, 0, -40], radius: 3 }], fail_if: [{ if: { detected: true }, reason: "The guard saw you" }], next: "inside" },
+    loud: { type: "objective", text: "Get past the guard", goals: [{ kill: "guard", text: "Take out the guard" }], actions: [{ do: "tool", method: "spawn_npc", params: { count: 1, name: "Guard", at: [76, -30], tags: ["guard", "enemy"], wander: 4 } }], on_complete: [{ do: "wanted", add: 1 }], next: "inside" },
+    bribed: { type: "objective", text: "Walk in", goals: [{ reach: [80, 0, -30], radius: 4 }], next: "inside" },
+    inside: { type: "checkpoint", name: "inside", save: true, next: "vault" },
+    vault: { type: "objective", text: "Empty the vault", goals: [{ survive: 20, text: "Wait for the drill" }], next: "police" },
+    police: { type: "branch", cases: [{ if: { wanted: 1, op: ">=" }, next: "escape" }], else: "walk_out" },
+    escape: { type: "objective", text: "Lose the police", goals: [{ when: { wanted: 0 }, text: "Get rid of the wanted level" }], time_limit: 300, on_timeout: "arrested", next: "rich" },
+    walk_out: { type: "end", outcome: "clean", actions: [{ do: "money", amount: 5000 }, { do: "xp", amount: 300 }] },
+    rich: { type: "end", outcome: "messy", actions: [{ do: "money", amount: 4000 }, { do: "xp", amount: 200 }] },
+    arrested: { type: "fail", reason: "The police closed the city" } } } },
+  { t: "Empty mission", d: "One objective and an ending. Build the rest yourself.", m: { id: "new_mission", title: "New Mission", category: "story", start: "go", nodes: {
+    go: { type: "objective", text: "Go to the marker", goals: [{ reach: [30, 0, 0], radius: 5 }], next: "done" },
+    done: { type: "end", outcome: "done", actions: [{ do: "money", amount: 100 }] } } } },
+];
+/** Move everything in a template by [dx, dz], so it starts around the player. */
+function shiftPlaces(v, dx, dz, key) {
+  if (Array.isArray(v)) {
+    if (["reach", "near", "position"].includes(key) && v.length === 3) return [r1(v[0] + dx), v[1], r1(v[2] + dz)];
+    if (["at", "goto", "center"].includes(key) && v.length === 2) return [r1(v[0] + dx), r1(v[1] + dz)];
+    return v.map(x => shiftPlaces(x, dx, dz));
+  }
+  if (v && typeof v === "object") { const o = {}; for (const k of Object.keys(v)) o[k] = shiftPlaces(v[k], dx, dz, k); return o; }
+  return v;
+}
 
-let mission = clone(SAMPLE);
-let selected = null;           // node id, or null for the mission itself
-let undoStack = [], redoStack = [];
-let marks = { unvisited: new Set(), dead: new Set() };
-let view = { x: 40, y: 40, z: 1 };
-let engineOn = false;
+// ================================================================ small helpers
+const $ = id => document.getElementById(id);
+function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+function short(s, n) { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+const r1 = x => Math.round(x * 10) / 10;
+const sign = x => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x || 0);
+const times = n => n > 1 ? n + " × " : "";
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+/** Make an element: h("div", {class: "x", onclick: f}, child, "text"). */
+function h(tag, at, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(at || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (k === "value" || k === "checked") e[k] = v; else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c !== undefined && c !== null && c !== false) e.append(c);
+  return e;
+}
+function getPath(o, p) { for (const k of p) { if (o == null) return undefined; o = o[k]; } return o; }
+function setPath(o, p, v) {
+  for (let i = 0; i < p.length - 1; i++) { if (o[p[i]] == null || typeof o[p[i]] !== "object") o[p[i]] = typeof p[i + 1] === "number" ? [] : {}; o = o[p[i]]; }
+  if (v === undefined) delete o[p[p.length - 1]]; else o[p[p.length - 1]] = v;
+}
 
-function clone(v) { return JSON.parse(JSON.stringify(v)); }
-function layout() { mission.editor = mission.editor || {}; mission.editor.layout = mission.editor.layout || {}; return mission.editor.layout; }
-
-/** Every link out of a node: [{to, label, path}] where path says where the link lives in the node. */
-function exits(n) {
-  const v = [];
+// ================================================================ the graph
+/** Every way out of a node: [{to, label, path, kind}]; `path` says where the link is kept.
+ *  Ways that should lead somewhere and do not are listed too, with `to` empty. */
+function slots(n) {
+  const v = [], add = (path, label, kind) => { const to = getPath(n, path); v.push({ to: typeof to === "string" ? to : "", label, path, kind: kind || "" }); };
   if (!n) return v;
+  const arr = x => Array.isArray(x) ? x : [];
   switch (n.type) {
-    case "objective":
-      if (n.next) v.push({ to: n.next, label: n.mode === "any" ? "complete" : "", path: ["next"] });
-      if (n.mode === "any") (n.goals || []).forEach((g, i) => { if (g.next) v.push({ to: g.next, label: goalLabel(g), path: ["goals", i, "next"] }); });
-      if (n.on_timeout) v.push({ to: n.on_timeout, label: "timeout", path: ["on_timeout"] });
+    case "objective": {
+      if (n.mode === "any") {
+        let shared = false;
+        arr(n.goals).forEach((g, i) => { if (g && g.next) add(["goals", i, "next"], sayGoal(g)); else if (g && !g.optional) shared = true; });
+        if (n.next || shared || !v.length) add(["next"], v.length ? "any other goal" : "when any goal is met");
+      } else add(["next"], "when done");
+      if (n.on_timeout || n.time_limit) add(["on_timeout"], "out of time" + (n.on_timeout ? "" : ": the mission fails"), n.on_timeout ? "alt" : "opt");
       break;
+    }
     case "dialogue":
-      (n.choices || []).forEach((c, i) => v.push({ to: c.next, label: c.text || ("choice " + i), path: ["choices", i, "next"] }));
-      if (n.next) v.push({ to: n.next, label: "", path: ["next"] });
+      arr(n.choices).forEach((c, i) => add(["choices", i, "next"], (c && c.text) || "choice " + (i + 1)));
+      if (!arr(n.choices).length) add(["next"], "after the lines");
+      else if (n.next || arr(n.choices).every(c => c && c.if !== undefined)) add(["next"], "nothing to choose", n.next ? "alt" : "opt");
       break;
     case "branch":
-      (n.cases || []).forEach((c, i) => v.push({ to: c.next, label: "if " + short(JSON.stringify(c.if), 22), path: ["cases", i, "next"] }));
-      if (n.else) v.push({ to: n.else, label: "else", path: ["else"] });
+      arr(n.cases).forEach((c, i) => add(["cases", i, "next"], "if " + sayCond(c && c.if)));
+      add(["else"], "otherwise", n.else ? "alt" : "");
       break;
-    case "random":
-      (n.options || []).forEach((o, i) => v.push({ to: o.next, label: "w" + (o.weight == null ? 1 : o.weight), path: ["options", i, "next"] }));
+    case "random": {
+      const w = arr(n.options).map(o => o && o.weight != null ? Math.max(0, Number(o.weight) || 0) : 1), t = w.reduce((a, b) => a + b, 0) || 1;
+      arr(n.options).forEach((o, i) => add(["options", i, "next"], Math.round(w[i] / t * 100) + "% chance"));
       break;
-    case "action": case "wait": case "checkpoint": case "cinematic":
-      if (n.next) v.push({ to: n.next, label: "", path: ["next"] });
-      break;
+    }
+    case "action": case "wait": case "checkpoint": case "cinematic": add(["next"], "then"); break;
   }
   return v;
 }
-function goalLabel(g) {
-  if (g.text) return g.text;
-  for (const k of ["reach", "reach_actor", "event", "kill", "item", "interact", "when", "survive"]) if (g[k] !== undefined) return k + (typeof g[k] === "string" ? " " + g[k] : "");
-  return "goal";
-}
-function short(s, n) { s = String(s == null ? "" : s); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
-function summary(n) {
+const exits = n => slots(n).filter(s => s.to);
+const PLUS = { dialogue: ["add an answer", "choices", to => ({ text: "New answer", next: to })], branch: ["add a case", "cases", to => ({ if: { flag: "some_flag" }, next: to })], random: ["add a way", "options", to => ({ weight: 1, next: to })] };
+
+/** The lines a node shows on the graph. */
+function preview(n) {
+  const L = [], li = s => L.push(h("div", { class: "li" }, s)), arr = x => Array.isArray(x) ? x : [], more = (a, k) => { if (a.length > k) L.push(h("div", { class: "d" }, "and " + (a.length - k) + " more")); };
   switch (n.type) {
-    case "objective": return (n.text || "") + ((n.goals || []).length ? " · " + n.goals.map(goalLabel).join(", ") : "") + (n.time_limit ? " · " + n.time_limit + " s" : "");
-    case "dialogue": { const l = (n.lines || [])[0]; return l ? (l.speaker ? l.speaker + ": " : "") + l.text : "(choices)"; }
-    case "branch": return (n.cases || []).length + " case(s)" + (n.else ? " + else" : "");
-    case "action": return (n.actions || []).map(a => a.do).join(", ");
-    case "wait": return (n.seconds || 0) + " s";
-    case "checkpoint": return (n.name || "checkpoint") + (n.save ? " · saves" : "");
-    case "cinematic": return (n.name || "") + " · " + (n.seconds || 0) + " s";
-    case "random": return (n.options || []).length + " option(s)";
-    case "fail": return n.reason || "";
-    case "end": return "outcome: " + (n.outcome || "") + ((n.actions || []).length ? " · " + n.actions.map(a => a.do).join(", ") : "");
+    case "objective":
+      L.push(h("div", {}, n.text || "(no text)"));
+      if (n.mode !== "any" || arr(n.goals).some(g => g && !g.next)) { const g = arr(n.goals).filter(g => g && (n.mode !== "any" || !g.next)); g.slice(0, 3).forEach(x => li((x.optional ? "bonus: " : "") + sayGoal(x))); more(g, 3); }
+      if (n.time_limit) L.push(h("div", { class: "d" }, "within " + n.time_limit + " s"));
+      break;
+    case "dialogue": arr(n.lines).slice(0, 2).forEach(l => L.push(h("div", {}, l && l.speaker ? h("b", {}, l.speaker + " ") : "", (l && l.text) || ""))); more(arr(n.lines), 2); break;
+    case "branch": break;
+    case "random": break;
+    case "action": arr(n.actions).slice(0, 4).forEach(a => li(sayAction(a))); more(arr(n.actions), 4); break;
+    case "wait": L.push(h("div", {}, (n.seconds || 0) + " seconds")); break;
+    case "checkpoint": L.push(h("div", {}, (n.name || "Retry from here") + (n.save ? ", saves the game" : ""))); break;
+    case "cinematic": L.push(h("div", {}, (n.name || "(no name)") + ", " + (n.seconds || 0) + " s")); arr(n.actions).slice(0, 2).forEach(a => li(sayAction(a))); break;
+    case "fail": L.push(h("div", {}, n.reason || "Mission failed")); break;
+    case "end": L.push(h("div", {}, "Ending: " + (n.outcome || "(no name)"))); arr(n.actions).slice(0, 4).forEach(a => li(sayAction(a))); more(arr(n.actions), 4); break;
   }
-  return "";
+  return L;
 }
 
-// ---------------------------------------------------------------- history
-function commit() { undoStack.push(JSON.stringify(mission)); if (undoStack.length > 200) undoStack.shift(); redoStack = []; }
-function undo() { if (!undoStack.length) return; redoStack.push(JSON.stringify(mission)); mission = JSON.parse(undoStack.pop()); fixSel(); renderAll(); }
-function redo() { if (!redoStack.length) return; undoStack.push(JSON.stringify(mission)); mission = JSON.parse(redoStack.pop()); fixSel(); renderAll(); }
-function fixSel() { if (selected && !(mission.nodes || {})[selected]) selected = null; }
-
-// ---------------------------------------------------------------- layout
-/** Layers by breadth-first distance from the start; unreachable nodes go in a last column. */
-function autoLayout(m) {
-  const nodes = m.nodes || {}, ids = Object.keys(nodes), depth = {};
-  const q = [];
-  if (nodes[m.start]) { depth[m.start] = 0; q.push(m.start); }
-  while (q.length) {
-    const id = q.shift();
-    for (const e of exits(nodes[id])) if (nodes[e.to] && depth[e.to] === undefined) { depth[e.to] = depth[id] + 1; q.push(e.to); }
-  }
-  const maxD = Math.max(0, ...Object.values(depth));
-  const cols = {};
-  for (const id of ids) { const d = depth[id] === undefined ? maxD + 1 : depth[id]; (cols[d] = cols[d] || []).push(id); }
-  const out = {};
-  for (const d of Object.keys(cols)) cols[d].forEach((id, i) => { out[id] = [Number(d) * 270, i * 130 + (Number(d) % 2) * 30]; });
-  return out;
-}
-function ensureLayout() {
-  const L = layout(), missing = Object.keys(mission.nodes || {}).filter(id => !L[id]);
-  if (!missing.length) return;
-  const auto = autoLayout(mission);
-  for (const id of missing) L[id] = auto[id] || [0, 0];
-}
-
-// ---------------------------------------------------------------- local checks (offline)
+// ================================================================ checks that need no engine
+/** Same wording as the engine's validator where it looks for the same thing, so the two lists merge. */
 function check(m) {
-  const errors = [], warnings = [], nodes = m.nodes || {}, ids = Object.keys(nodes);
-  if (!m.id) errors.push("the mission needs an id");
-  if (!nodes[m.start]) errors.push("start node '" + m.start + "' does not exist");
+  const P = [], nodes = m.nodes || {}, ids = Object.keys(nodes), arr = x => Array.isArray(x) ? x : [];
+  const err = (node, text, path) => P.push({ sev: "err", node, text, path }), warn = (node, text, path) => P.push({ sev: "warn", node, text, path });
+  const idok = s => /^[A-Za-z0-9_.-]{1,64}$/.test(s || "");
+  if (!m.id) err("", "The mission needs an id"); else if (!idok(m.id)) err("", "The id may only have letters, digits, _, - and .");
+  for (const k of Object.keys(m)) if (!FIELDS.mission.includes(k)) warn("", "Unknown mission field '" + k + "': the engine will refuse it");
+  if (!ids.length) err("", "The mission has no nodes");
+  else if (!nodes[m.start]) err("", m.start ? "The start node '" + m.start + "' does not exist" : "No node is marked as the start");
+  if (m.time_limit !== undefined && !(m.time_limit > 0)) err("", "The time limit must be more than 0");
+  const acts = (node, list, path) => arr(list).forEach((a, i) => {
+    const p = [...path, i], s = a && ACTIONS[a.do];
+    if (!s || s.tool) return err(node, "Action " + (i + 1) + ": " + (a && a.do ? "unknown action '" + a.do + "'" : "pick what it does"), p);
+    for (const f of s.f) if (f.req && (a[f.k] === undefined || a[f.k] === "" || a[f.k] === null)) err(node, "“" + s.l + "” needs: " + (f.l || f.k).toLowerCase(), p);
+    if (a.do === "wanted" && a.level == null && a.add == null) err(node, "“" + s.l + "” needs a number of stars", p);
+    if (a.do === "if") { if (a.if !== undefined) cond(node, a.if, [...p, "if"]); acts(node, a.then, [...p, "then"]); acts(node, a.else, [...p, "else"]); }
+    if (a.do === "call") acts(node, a.then, [...p, "then"]);
+  });
+  const cond = (node, c, path) => {
+    const k = condKind(c);
+    if (k === "all" || k === "any") return arr(Array.isArray(c) ? c : c[k]).forEach(x => cond(node, x, path));
+    if (k === "not") return cond(node, c.not, path);
+    if (k && CONDS[k]) { for (const f of CONDS[k].f) if (f.req && (c[f.k] === undefined || c[f.k] === "" || c[f.k] === null)) err(node, "The condition “" + CONDS[k].l.replace("…", "") + "” needs: " + (f.l || f.k).toLowerCase(), path); }
+    else if (!k && c !== undefined) { if (!c || typeof c !== "object") err(node, "A condition is not complete", path); }
+  };
+  for (const r of ["requires", "start_when"]) if (m[r] !== undefined) cond("", m[r], [r]);
+  arr(m.fail_if).forEach((r, i) => cond("", r && r.if, ["fail_if", i]));
+  for (const k of ["on_start", "on_complete", "on_fail"]) acts("", m[k], [k]);
   let ends = 0;
   for (const id of ids) {
     const n = nodes[id];
-    if (!TYPES[n.type]) { errors.push("node '" + id + "': unknown type '" + n.type + "'"); continue; }
-    for (const e of exits(n)) if (!nodes[e.to]) errors.push("node '" + id + "' leads to '" + e.to + "', which does not exist");
-    if (n.type === "end") ends++;
-    if (n.type === "objective") {
-      if (!(n.goals || []).length) errors.push("node '" + id + "': objective has no goals");
-      if (!n.next && n.mode !== "any") errors.push("node '" + id + "': objective has no next node");
+    if (!idok(id)) err(id, "The id may only have letters, digits, _, - and .");
+    if (!n || !TYPES[n.type]) { err(id, "Unknown node type '" + (n && n.type) + "'"); continue; }
+    for (const k of Object.keys(n)) if (!FIELDS[n.type].includes(k)) warn(id, "Unknown field '" + k + "': the engine will refuse it");
+    for (const s of slots(n)) {
+      if (s.to && !nodes[s.to]) err(id, "“" + short(s.label, 40) + "” leads to '" + s.to + "', which does not exist", s.path);
+      else if (!s.to && s.kind !== "opt") (n.type === "branch" && s.path[0] === "else" ? warn : err)(id, n.type === "branch" && s.path[0] === "else" ? "If no case holds, the mission waits here: link “otherwise”" : "“" + short(s.label, 40) + "” leads nowhere", s.path);
     }
-    if (n.type === "dialogue" && !(n.choices || []).length && !n.next) errors.push("node '" + id + "': dialogue has no choices and no next");
-    if (["action", "wait", "checkpoint", "cinematic"].includes(n.type) && !n.next) errors.push("node '" + id + "': needs a next node");
-    if (n.type === "branch" && !n.else) warnings.push("node '" + id + "': branch has no else");
-  }
-  if (!ends) errors.push("the mission has no end node");
-  const seen = new Set(), q = nodes[m.start] ? [m.start] : [];
-  while (q.length) { const id = q.shift(); if (seen.has(id)) continue; seen.add(id); exits(nodes[id]).forEach(e => nodes[e.to] && q.push(e.to)); }
-  const unreachable = ids.filter(id => !seen.has(id));
-  unreachable.forEach(id => warnings.push("node '" + id + "' can never be reached from the start"));
-  const canEnd = new Set(ids.filter(id => ["end", "fail"].includes(nodes[id].type)));
-  let grew = true;
-  while (grew) { grew = false; for (const id of ids) if (!canEnd.has(id) && exits(nodes[id]).some(e => canEnd.has(e.to))) { canEnd.add(id); grew = true; } }
-  const dead_ends = ids.filter(id => seen.has(id) && !canEnd.has(id));
-  dead_ends.forEach(id => errors.push("node '" + id + "' can never reach an end or fail node"));
-  return { ok: !errors.length, errors, warnings, unreachable, dead_ends };
-}
-
-// ---------------------------------------------------------------- rendering
-const $ = id => document.getElementById(id);
-const world = $("world"), edgesSvg = $("edges"), canvas = $("canvas");
-
-function renderAll() { ensureLayout(); renderGraph(); renderSide(); updateButtons(); }
-
-function renderGraph() {
-  world.querySelectorAll(".node").forEach(n => n.remove());
-  const L = layout(), nodes = mission.nodes || {};
-  for (const [id, n] of Object.entries(nodes)) {
-    const t = TYPES[n.type] || { color: "#888" };
-    const el = document.createElement("div");
-    el.className = "node" + (id === selected ? " sel" : "") + (id === mission.start ? " start" : "") +
-      (marks.unvisited.has(id) ? " unvisited" : "") + (marks.dead.has(id) ? " dead" : "");
-    el.dataset.id = id;
-    el.style.left = L[id][0] + "px"; el.style.top = L[id][1] + "px";
-    el.innerHTML = '<div class="hd"><span class="ty"></span><span class="nm"></span></div><div class="bd"></div><div class="port" title="Drag to another node to link"></div>';
-    el.querySelector(".ty").textContent = n.type; el.querySelector(".ty").style.background = t.color;
-    el.querySelector(".hd").style.background = t.color + "1a";
-    el.querySelector(".nm").textContent = id;
-    if (n.type === "end" || n.type === "fail") el.querySelector(".port").remove();
-    el.querySelector(".bd").textContent = summary(n);
-    world.appendChild(el);
-  }
-  renderEdges();
-  applyView();
-}
-
-function nodeBox(id) {
-  const el = world.querySelector('.node[data-id="' + CSS.escape(id) + '"]');
-  const L = layout()[id] || [0, 0];
-  return { x: L[0], y: L[1], w: 200, h: el ? el.offsetHeight : 70 };
-}
-
-function renderEdges(drag) {
-  const nodes = mission.nodes || {};
-  let svg = "";
-  let maxX = 0, maxY = 0;
-  for (const [id, n] of Object.entries(nodes)) {
-    const a = nodeBox(id);
-    maxX = Math.max(maxX, a.x + 400); maxY = Math.max(maxY, a.y + 300);
-    const ex = exits(n);
-    ex.forEach((e, i) => {
-      if (!nodes[e.to]) return;
-      const b = nodeBox(e.to);
-      const x1 = a.x + a.w, y1 = a.y + a.h / 2 + (i - (ex.length - 1) / 2) * 8;
-      const x2 = b.x, y2 = b.y + b.h / 2;
-      const back = x2 < x1 + 20;
-      const dx = Math.max(60, Math.abs(x2 - x1) / 2);
-      const d = back
-        ? `M${x1},${y1} C${x1 + 80},${y1} ${x1 + 80},${Math.max(y1, y2) + 90} ${(x1 + x2) / 2},${Math.max(y1, y2) + 90} S${x2 - 80},${y2} ${x2},${y2}`
-        : `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
-      const sel = id === selected || e.to === selected ? ' class="sel"' : "";
-      svg += `<path d="${d}"${sel} marker-end="url(#arrow)"/>`;
-      if (e.label) {
-        const mx = back ? (x1 + x2) / 2 : (x1 + x2) / 2, my = back ? Math.max(y1, y2) + 86 : (y1 + y2) / 2 - 4;
-        svg += `<text x="${mx}" y="${my}" text-anchor="middle">${esc(short(e.label, 28))}</text>`;
+    switch (n.type) {
+      case "end": ends++; acts(id, n.actions, ["actions"]); break;
+      case "action": if (!arr(n.actions).length) warn(id, "It does nothing yet: add an action", ["actions"]); acts(id, n.actions, ["actions"]); break;
+      case "cinematic": if (!(n.seconds > 0)) err(id, "Give the length in seconds", ["seconds"]); acts(id, n.actions, ["actions"]); break;
+      case "wait": if (!(n.seconds >= 0)) err(id, "Give the seconds to wait", ["seconds"]); break;
+      case "objective": {
+        const gs = arr(n.goals);
+        if (!n.text) warn(id, "No text for the player to read", ["text"]);
+        if (!gs.length) err(id, "The objective has no goals", ["goals"]);
+        else if (gs.every(g => g && g.optional)) err(id, "Every goal is a bonus, so the objective is over at once", ["goals"]);
+        if (n.time_limit !== undefined && !(n.time_limit > 0)) err(id, "The time limit must be more than 0", ["time_limit"]);
+        gs.forEach((g, i) => {
+          const k = goalKind(g), p = ["goals", i];
+          if (!k) return err(id, "Goal " + (i + 1) + ": pick one thing to do", p);
+          for (const f of GOALS[k].f) if (f.req && g[f.k] === "") err(id, "Goal " + (i + 1) + " needs: " + f.l.toLowerCase(), p);
+          if ((k === "reach" || k === "reach_actor") && g.radius !== undefined && !(g.radius > 0)) err(id, "Goal " + (i + 1) + ": the distance must be more than 0", p);
+          if (g.count !== undefined && !(g.count >= 1)) err(id, "Goal " + (i + 1) + ": the number must be at least 1", p);
+          if (k === "survive" && !(g.survive > 0)) err(id, "Goal " + (i + 1) + ": give the seconds", p);
+          if (k === "survive" && n.time_limit && n.time_limit < g.survive && n.mode !== "any") err(id, "Holding out takes longer than the time limit allows", p);
+          if (k === "when") cond(id, g.when, p);
+        });
+        arr(n.fail_if).forEach((r, i) => cond(id, r && r.if, ["fail_if", i]));
+        acts(id, n.actions, ["actions"]); acts(id, n.on_complete, ["on_complete"]);
+        break;
       }
-    });
+      case "dialogue": {
+        const cs = arr(n.choices);
+        if (!arr(n.lines).length && !cs.length) err(id, "Nobody says anything: add a line", ["lines"]);
+        arr(n.lines).forEach((l, i) => { if (!l || !String(l.text || "").trim()) warn(id, "Line " + (i + 1) + " is empty", ["lines", i]); });
+        cs.forEach((c, i) => { if (!c || !String(c.text || "").trim()) err(id, "Answer " + (i + 1) + " has no text", ["choices", i]); if (c && c.if !== undefined) cond(id, c.if, ["choices", i]); acts(id, c && c.actions, ["choices", i, "actions"]); });
+        if (cs.length > 4) warn(id, "The player can pick four answers with the keys; the rest cannot be reached", ["choices"]);
+        if (cs.length && cs.every(c => c && c.if !== undefined) && !n.next) warn(id, "Every answer has a condition; if none holds the dialogue waits forever. Link “nothing to choose”", ["next"]);
+        if (cs.length && n.next && !cs.every(c => c && c.if !== undefined)) warn(id, "“Nothing to choose” is never used: one answer is always there", ["next"]);
+        if (n.choice_seconds !== undefined && (n.default_choice || 0) >= cs.length) err(id, "The answer taken when time runs out does not exist", ["default_choice"]);
+        break;
+      }
+      case "branch": if (!arr(n.cases).length && !n.else) err(id, "The branch has no cases", ["cases"]); arr(n.cases).forEach((c, i) => c && c.if !== undefined ? cond(id, c.if, ["cases", i]) : err(id, "Case " + (i + 1) + " has no condition", ["cases", i])); break;
+      case "random": if (!arr(n.options).length) err(id, "Random has no ways to go", ["options"]); else if (arr(n.options).every(o => o && o.weight !== undefined && !(o.weight > 0))) err(id, "Every way has a chance of 0", ["options"]); break;
+    }
   }
-  if (drag) svg += `<path class="drag" d="M${drag.x1},${drag.y1} L${drag.x2},${drag.y2}"/>`;
-  edgesSvg.setAttribute("width", maxX); edgesSvg.setAttribute("height", maxY);
-  edgesSvg.innerHTML = '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6a7ca6"/></marker></defs>' + svg;
+  if (ids.length && !ends) err("", "The mission has no End node, so it can never be completed");
+  const w = walk(m);
+  w.unreachable.forEach(id => warn(id, "Nothing leads here from the start"));
+  w.dead.forEach(id => { if (exits(nodes[id]).some(e => nodes[e.to])) err(id, "From here the mission can never end (a loop with no way out)"); });
+  P.sort((a, b) => (a.sev === "err" ? 0 : 1) - (b.sev === "err" ? 0 : 1));
+  return P;
 }
-function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
-function applyView() { world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`; }
+/** Which nodes the start leads to, and from which no ending can be reached. */
+function walk(m) {
+  const nodes = m.nodes || {}, ids = Object.keys(nodes), seen = new Set(), q = nodes[m.start] ? [m.start] : [];
+  while (q.length) { const id = q.shift(); if (seen.has(id)) continue; seen.add(id); for (const e of exits(nodes[id])) if (nodes[e.to]) q.push(e.to); }
+  const can = new Set(ids.filter(id => ["end", "fail"].includes(nodes[id].type) || slots(nodes[id]).some(s => s.kind !== "opt" && !nodes[s.to])));
+  for (let grew = true; grew;) { grew = false; for (const id of ids) if (!can.has(id) && exits(nodes[id]).some(e => can.has(e.to))) { can.add(id); grew = true; } }
+  return { seen, unreachable: ids.filter(i => !seen.has(i)), dead: ids.filter(i => seen.has(i) && !can.has(i)) };
+}
+/** Without an engine: follow every way through the graph, taking every condition as possible. */
+function drySim(m, max) {
+  const nodes = m.nodes || {}, paths = [], stack = nodes[m.start] ? [{ at: m.start, nodes: [], choices: [] }] : [];
+  let cut = false;
+  while (stack.length) {
+    if (paths.length >= max) { cut = true; break; }
+    const p = stack.pop(), n = nodes[p.at], seen = p.nodes.filter(x => x === p.at).length;
+    const done = (result, detail) => paths.push({ nodes: [...p.nodes, p.at], choices: p.choices, result, detail });
+    if (!n) { paths.push({ nodes: p.nodes, choices: p.choices, result: "stuck", detail: "'" + p.at + "' does not exist" }); continue; }
+    if (n.type === "end") { done("completed", n.outcome || p.at); continue; }
+    if (n.type === "fail") { done("failed", n.reason || "Mission failed"); continue; }
+    const ex = exits(n);
+    if (n.type === "objective" && n.time_limit && !n.on_timeout) { /* running out of time fails: a way of its own, not followed */ }
+    if (!ex.length) { done("stuck", "nothing leads on from '" + p.at + "'"); continue; }
+    if (seen >= 1) continue; // round a loop once is enough: the other ways out were taken the first time
+    for (let i = ex.length - 1; i >= 0; i--) stack.push({ at: ex[i].to, nodes: [...p.nodes, p.at], choices: ex.length > 1 ? [...p.choices, [p.at, ex[i].label]] : p.choices });
+  }
+  const visited = new Set(paths.flatMap(p => p.nodes)), ends = Object.keys(nodes).filter(i => nodes[i].type === "end");
+  const name = i => nodes[i].outcome || i, got = new Set(paths.filter(p => p.result === "completed").map(p => p.detail));
+  const stuck = paths.filter(p => p.result === "stuck");
+  return { ok: !stuck.length && got.size > 0, dry: true, paths, truncated: cut, paths_completed: paths.filter(p => p.result === "completed").length, paths_failed: paths.filter(p => p.result === "failed").length, paths_stuck: stuck.length,
+    endings_reached: [...got], endings_unreached: ends.map(name).filter(e => !got.has(e)), node_coverage: { visited: visited.size, total: Object.keys(nodes).length, unvisited: Object.keys(nodes).filter(i => !visited.has(i)) }, issues: [] };
+}
+// ================================================================ state
+let mission = null;            // the document
+let listForm = false, hadStart = true;   // how the file wrote its nodes
+let pos = {};                  // node id -> [x, y] on screen; written to the mission only when the user places nodes
+let sel = new Set(), edge = null;        // selected nodes; or a selected link {from, path}
+let undoStack = [], redoStack = [], lastEdit = { key: "", t: 0 };
+let savedText = "", fileName = "";
+let view = { x: 40, y: 40, z: 1 };
+let engineOn = false, engineProblems = [], engineRev = -1, rev = 0;
+let known = {}, tagPos = {}, playerPos = null;
+let problems = [], sim = null, simRev = -1, simPath = -1, live = null;
+let tab = "check", logLines = [], rawOpen = new Set(), cardOpen = new Set();
+const canvas = $("canvas"), world = $("world"), edgesSvg = $("edges"), side = $("side");
 
-// ---------------------------------------------------------------- inspector
-const FIELDS = {
-  objective: [["text", "str", "Shown on the HUD"], ["mode", ["all", "any"], "all goals, or the first goal met"], ["next", "node"], ["time_limit", "num", "seconds (empty = none)"],
-    ["on_timeout", "node", "where to go when time runs out (empty = fail)"], ["marker", "bool"], ["goals", "json", "[{reach:[x,y,z],radius}, {event, where, count}, {kill: tag}, {item}, {interact}, {when: cond}, {survive: s}]"],
-    ["actions", "json", "run when the objective starts"], ["on_complete", "json"], ["fail_if", "json", "[{if: cond, reason}]"]],
-  dialogue: [["lines", "json", "[{speaker, text, mood, voice, seconds}]"], ["choices", "json", "[{text, next, if, actions}]"], ["next", "node", "used when there are no choices"],
-    ["choice_seconds", "num", "timed decision"], ["default_choice", "num"]],
-  branch: [["cases", "json", "[{if: cond, next}] — the first true case wins"], ["else", "node"]],
-  action: [["actions", "json", "[{do: ...}]"], ["next", "node"]],
-  wait: [["seconds", "num"], ["next", "node"]],
-  checkpoint: [["name", "str"], ["save", "bool", "also write a save game"], ["next", "node"]],
-  cinematic: [["name", "str"], ["seconds", "num"], ["skippable", "bool"], ["actions", "json"], ["next", "node"]],
-  random: [["options", "json", "[{weight, next}]"]],
-  fail: [["reason", "str"]],
-  end: [["outcome", "str"], ["actions", "json", "rewards"]],
-};
-const MISSION_FIELDS = [["id", "str"], ["title", "str"], ["description", "text"], ["category", "str", "story, side..."], ["giver", "str"], ["start", "node"],
-  ["locked", "bool", "hidden until an unlock_mission action"], ["repeatable", "bool"], ["retry", ["checkpoint", "start", "none"]], ["time_limit", "num"],
-  ["requires", "json", "condition, e.g. {\"mission\": \"intro\"}"], ["start_when", "json", "condition that starts it, e.g. {\"near\": [x,y,z], \"radius\": 5}"],
-  ["fail_if", "json"], ["on_start", "json"], ["on_complete", "json"], ["on_fail", "json"]];
+const nm = (list, id) => { const e = (known[list] || []).find(x => x.id === id); return (e && e.name) || (id || "?"); };
+const here = () => playerPos ? [r1(playerPos[0] + 10), r1(playerPos[1]), r1(playerPos[2])] : [0, 0, 0];
+const here2 = () => { const p = here(); return [p[0], p[2]]; };
+const one = () => sel.size === 1 ? [...sel][0] : null;
+const text = () => JSON.stringify(exportMission());
 
-function renderSide() {
-  const side = $("side");
-  side.innerHTML = "";
-  const n = selected && mission.nodes[selected];
-  const h = document.createElement("h3");
-  h.textContent = n ? "Node" : "Mission";
-  side.appendChild(h);
-  if (n) {
-    addInput(side, "id", "str", selected, v => renameNode(selected, v), "renaming updates every link");
-    addInput(side, "type", Object.keys(TYPES), n.type, v => changeType(selected, v));
-    for (const [k, ty, hint] of FIELDS[n.type] || []) addInput(side, k, ty, n[k], v => setField(n, k, v), hint);
-    const row = document.createElement("div"); row.className = "row"; row.style.marginTop = "12px";
-    row.appendChild(btn("Make start", () => { commit(); mission.start = selected; renderAll(); }));
-    row.appendChild(btn("Delete", () => deleteNode(selected)));
-    side.appendChild(row);
-    addRaw(side, "raw node JSON", n, v => { commit(); mission.nodes[selected] = v; renderAll(); });
-  } else {
-    for (const [k, ty, hint] of MISSION_FIELDS) addInput(side, k, ty, mission[k], v => setField(mission, k, v, k === "id"), hint);
-    const tip = document.createElement("div"); tip.className = "hint"; tip.style.marginTop = "12px";
-    tip.textContent = "Click a node to edit it. Drag from a node's green port to another node to link them. Drag the background to pan, scroll to zoom.";
-    side.appendChild(tip);
+/** The mission as it is written to a file: exactly what was loaded, plus what was changed. */
+function exportMission() {
+  if (!mission) return null;
+  const m = clone(mission);
+  if (!listForm) return m;
+  const o = {};
+  for (const k of Object.keys(m)) o[k] = k === "nodes" ? Object.entries(m.nodes).map(([id, n]) => Object.assign({ id }, n)) : m[k];
+  const first = o.nodes[0] && o.nodes[0].id;
+  if (!hadStart && o.start === first) delete o.start;
+  return o;
+}
+function dirty() { return text() !== savedText; }
+
+// ================================================================ changes and undo
+/** Change the mission. `key` joins quick changes of the same thing (typing) into one undo step. */
+function edit(f, key, opt) {
+  const now = Date.now(), snap = JSON.stringify([mission, pos]);
+  f();
+  if (JSON.stringify([mission, pos]) === snap) return;
+  if (!(key && lastEdit.key === key && now - lastEdit.t < 1200)) { undoStack.push(snap); if (undoStack.length > 300) undoStack.shift(); }
+  lastEdit = { key: key || "", t: now };
+  redoStack = [];
+  changed(opt);
+}
+function changed(opt) {
+  rev++; for (const i of [...sel]) if (!mission.nodes[i]) sel.delete(i);
+  if (!opt || opt.side !== false) renderSide();
+  renderGraph(); refresh();
+  clearTimeout(changed.t); changed.t = setTimeout(autosave, 400);
+  clearTimeout(changed.v); if (engineOn) changed.v = setTimeout(engineCheck, 700);
+}
+function step(from, to) {
+  if (!from.length) return;
+  to.push(JSON.stringify([mission, pos]));
+  [mission, pos] = JSON.parse(from.pop());
+  sel = new Set([...sel].filter(i => mission.nodes[i])); edge = null; lastEdit.key = "";
+  changed();
+}
+const undo = () => step(undoStack, redoStack), redo = () => step(redoStack, undoStack);
+function autosave() {
+  try {
+    if (dirty()) localStorage.setItem("autbot.missions.draft", JSON.stringify({ mission: exportMission(), pos, fileName, time: Date.now(), saved: savedText }));
+    else localStorage.removeItem("autbot.missions.draft");
+  } catch (e) { /* storage may be off or full */ }
+  title();
+}
+function title() {
+  const d = dirty();
+  $("fname").replaceChildren(h("b", {}, mission.title || mission.id || "Mission"), d ? h("i", { title: "Not saved yet. A copy is kept in this browser." }, " ● unsaved") : "");
+  document.title = (d ? "● " : "") + (mission.title || mission.id || "Mission") + " · Autbot Missions";
+}
+window.addEventListener("beforeunload", e => { if (mission && dirty()) { autosave(); e.preventDefault(); e.returnValue = ""; } });
+
+// ================================================================ layout
+/** Layers by distance from the start; within a layer, near what leads there. Needs the nodes on screen for their heights. */
+function arrange() {
+  const nodes = mission.nodes, ids = Object.keys(nodes), depth = {}, q = [];
+  if (nodes[mission.start]) { depth[mission.start] = 0; q.push(mission.start); }
+  while (q.length) { const id = q.shift(); for (const e of exits(nodes[id])) if (nodes[e.to] && depth[e.to] === undefined) { depth[e.to] = depth[id] + 1; q.push(e.to); } }
+  // push a node past what leads to it, as long as that does not go round a loop
+  const back = new Set(), state = {};
+  const dfs = id => { state[id] = 1; for (const e of exits(nodes[id])) if (nodes[e.to]) { if (state[e.to] === 1) back.add(id + ">" + e.to); else if (!state[e.to]) dfs(e.to); } state[id] = 2; };
+  if (nodes[mission.start]) dfs(mission.start);
+  for (let r = 0; r < ids.length; r++) { let moved = false; for (const id of ids) if (depth[id] !== undefined) for (const e of exits(nodes[id])) if (nodes[e.to] && e.to !== id && !back.has(id + ">" + e.to) && depth[e.to] < depth[id] + 1) { depth[e.to] = depth[id] + 1; moved = true; } if (!moved) break; }
+  const max = Math.max(-1, ...Object.values(depth)), cols = [];
+  for (const id of ids) { const d = depth[id] === undefined ? max + 1 : depth[id]; (cols[d] = cols[d] || []).push(id); }
+  const out = {}, H = id => size(id).h, GAPX = 300, GAPY = 26;
+  cols.forEach((col, d) => {
+    const want = {};
+    for (const id of col) {
+      const ys = [];
+      for (const p of ids) if (out[p]) slots(nodes[p]).forEach((s, i, all) => { if (s.to === id) ys.push(out[p][1] + H(p) - (all.length - i) * 24 - H(id) * 0.25); });
+      want[id] = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
+    }
+    col.sort((a, b) => want[a] - want[b]);
+    let y = -Infinity;
+    const at = col.map(id => { y = Math.max(y, want[id]); const r = y; y += H(id) + GAPY; return r; });
+    // when they had to be spread, spread them both ways
+    const shift = col.reduce((s, id, i) => s + want[id] - at[i], 0) / (col.length || 1);
+    col.forEach((id, i) => { out[id] = [d * GAPX, Math.round(at[i] + shift)]; });
+  });
+  return wrapRows(out, cols, GAPX);
+}
+/** A long mission becomes rows below each other, like text, cut where the fewest links cross. */
+function wrapRows(out, cols, gap) {
+  const n = cols.length, nodes = mission.nodes, H = id => size(id).h, at = {};
+  if (n < 6) return out;
+  cols.forEach((c, d) => c.forEach(id => { at[id] = d; }));
+  const cross = k => Object.keys(out).reduce((t, id) => t + exits(nodes[id]).filter(e => at[e.to] !== undefined && (at[id] < k) !== (at[e.to] < k)).length, 0);
+  let best = null;
+  for (let rows = 1; rows <= Math.min(5, Math.ceil(n / 3)); rows++) {
+    const cuts = [0]; let pen = 1;
+    for (let r = 1; r < rows; r++) {
+      const mid = n * r / rows; let c = 0, low = Infinity;
+      for (let k = Math.max(cuts[r - 1] + 2, Math.floor(mid - 1)); k <= Math.min(n - 1, Math.ceil(mid + 1)); k++) { const v = cross(k) + Math.abs(k - mid) * 0.2; if (v < low) { low = v; c = k; } }
+      if (!c) { pen = 0; break; } cuts.push(c); pen *= Math.pow(0.86, Math.max(0, cross(c) - 1));
+    }
+    if (!pen) continue;
+    cuts.push(n);
+    const p = {}; let y = 0, w = 0;
+    for (let r = 0; r < rows; r++) {
+      const ids = cols.slice(cuts[r], cuts[r + 1]).flat(), top = Math.min(...ids.map(i => out[i][1])), bot = Math.max(...ids.map(i => out[i][1] + H(i)));
+      for (const i of ids) p[i] = [(at[i] - cuts[r]) * gap, Math.round(y + out[i][1] - top)];
+      y += bot - top + 76; w = Math.max(w, (cuts[r + 1] - cuts[r]) * gap);
+    }
+    const score = Math.min(1, 980 / w, 580 / y) * pen; if (!best || score > best.score * 1.05) best = { score, p };
+  }
+  return best.p;
+}
+function placeMissing() {
+  const ids = Object.keys(mission.nodes), L = (mission.editor && mission.editor.layout) || {};
+  for (const id of ids) if (!pos[id] && Array.isArray(L[id]) && L[id].length === 2 && L[id].every(Number.isFinite)) pos[id] = [L[id][0], L[id][1]];
+  for (const id of Object.keys(pos)) if (!mission.nodes[id]) delete pos[id];
+  if (ids.some(id => !pos[id])) {
+    for (const id of ids) if (!pos[id]) pos[id] = null;
+    drawNodes();
+    const a = arrange(), had = ids.some(id => pos[id]);
+    if (!had) pos = a;
+    else { const low = Math.max(...ids.filter(i => pos[i]).map(i => pos[i][1] + size(i).h)) + 60; ids.filter(i => !pos[i]).forEach((id, k) => { pos[id] = [k * 300, low]; }); }
   }
 }
-function btn(t, f) { const b = document.createElement("button"); b.textContent = t; b.onclick = f; return b; }
-function addInput(parent, key, ty, val, onChange, hint) {
-  const lab = document.createElement("label"); lab.textContent = key; parent.appendChild(lab);
-  let el;
-  if (Array.isArray(ty) || ty === "node") {
-    el = document.createElement("select");
-    const opts = ty === "node" ? [""].concat(Object.keys(mission.nodes || {})) : [""].concat(ty);
-    for (const o of opts) { const op = document.createElement("option"); op.value = o; op.textContent = o || "(none)"; el.appendChild(op); }
-    el.value = val == null ? "" : val;
-    el.onchange = () => onChange(el.value === "" ? undefined : el.value);
-  } else if (ty === "bool") {
-    el = document.createElement("select");
-    for (const o of ["", "true", "false"]) { const op = document.createElement("option"); op.value = o; op.textContent = o || "(default)"; el.appendChild(op); }
-    el.value = val == null ? "" : String(val);
-    el.onchange = () => onChange(el.value === "" ? undefined : el.value === "true");
-  } else if (ty === "json" || ty === "text") {
-    el = document.createElement("textarea");
-    el.spellcheck = false;
-    el.value = ty === "text" ? (val || "") : (val === undefined ? "" : JSON.stringify(val, null, 1));
-    el.rows = ty === "text" ? 3 : Math.min(12, Math.max(2, el.value.split("\n").length));
-    el.onchange = () => {
-      if (ty === "text") return onChange(el.value || undefined);
-      if (el.value.trim() === "") { el.classList.remove("bad"); return onChange(undefined); }
-      try { const v = JSON.parse(el.value); el.classList.remove("bad"); onChange(v); } catch (e) { el.classList.add("bad"); toast("Not valid JSON: " + e.message); }
-    };
-  } else {
-    el = document.createElement("input");
-    el.value = val == null ? "" : val;
-    el.onchange = () => {
-      if (el.value === "") return onChange(undefined);
-      if (ty === "num") { const x = Number(el.value); if (isNaN(x)) { el.classList.add("bad"); return; } el.classList.remove("bad"); return onChange(x); }
-      onChange(el.value);
-    };
+/** Keep where the nodes are in the mission's `editor.layout` (only once the user has placed something). */
+function keepLayout() {
+  if (!mission.editor || typeof mission.editor !== "object") mission.editor = {};
+  const L = {}; for (const id of Object.keys(mission.nodes)) if (pos[id]) L[id] = [Math.round(pos[id][0]), Math.round(pos[id][1])];
+  mission.editor.layout = L;
+}
+const nodeEl = id => world.querySelector('.node[data-id="' + CSS.escape(id) + '"]');
+function size(id) { const e = nodeEl(id); return { w: 232, h: e ? e.offsetHeight : 90 }; }
+
+// ================================================================ the graph on screen
+function renderGraph() { placeMissing(); drawNodes(); drawEdges(); drawMini(); $("empty").style.display = Object.keys(mission.nodes).length ? "none" : "flex"; }
+function drawNodes() {
+  world.querySelectorAll(".node").forEach(n => n.remove());
+  const prob = {}; for (const p of problems) if (p.node) { const x = prob[p.node] = prob[p.node] || { err: [], warn: [] }; x[p.sev].push(p.text); }
+  const q = $("q").value.trim().toLowerCase(), hit = q ? new Set(find(q)) : null;
+  const path = sim && simPath >= 0 ? sim.paths[simPath] : null, visits = sim ? simVisits() : null;
+  for (const [id, n] of Object.entries(mission.nodes)) {
+    const t = TYPES[n && n.type] || { color: "#999", name: (n && n.type) || "?" }, p = prob[id], isEnd = n && n.type === "end";
+    const el = h("div", { class: "node", "data-id": id, style: "--c:" + t.color + (pos[id] ? ";left:" + pos[id][0] + "px;top:" + pos[id][1] + "px" : "") });
+    if (sel.has(id)) el.classList.add("sel"); if (id === mission.start) el.classList.add("start"); if (p && p.err.length) el.classList.add("err");
+    if (live && live.node === id) el.classList.add("live");
+    if (path ? !path.nodes.includes(id) : hit && !hit.has(id)) el.classList.add("dimmed");
+    el.append(h("div", { class: "in" }), h("div", { class: "hd" }, h("span", { class: "ty" }, t.name), h("span", { class: "nm", title: id }, id),
+      id === mission.start ? h("span", { class: "badge st" }, "Start") : "", live && live.node === id ? h("span", { class: "badge", style: "background:var(--blue)" }, "Now") : "",
+      p ? h("span", { class: "badge " + (p.err.length ? "err" : "warn"), title: [...p.err, ...p.warn].join("\n") }, String(p.err.length + p.warn.length)) : ""));
+    const lines = n ? preview(n) : []; if (lines.length) el.append(h("div", { class: "bd" }, lines));
+    if (visits) { const v = visits[id] || 0; if (!v) el.classList.add("never"); if (!v || isEnd) el.append(h("span", { class: "sim" }, v ? "Reached on " + plural(v, "way") : isEnd ? "This ending is never reached" : "Never played")); }
+    if (path) path.nodes.forEach((x, i) => { if (x === id && !el.querySelector(".step")) el.append(h("div", { class: "step" }, String(i + 1))); });
+    slots(n).forEach((s, i) => el.append(h("div", { class: "slot " + (s.kind === "opt" ? "alt plus" : !s.to || !mission.nodes[s.to] ? "open" : s.kind), title: s.label + (s.to ? " → " + s.to : ": drag to a node") }, h("span", {}, s.label), h("div", { class: "port", "data-i": i }))));
+    if (n && PLUS[n.type]) el.append(h("div", { class: "slot plus", title: "Drag to a node to " + PLUS[n.type][0] }, h("span", {}, PLUS[n.type][0]), h("div", { class: "port", "data-i": "+" })));
+    world.append(el);
   }
-  parent.appendChild(el);
-  if (hint) { const d = document.createElement("div"); d.className = "hint"; d.textContent = hint; parent.appendChild(d); }
 }
-function addRaw(parent, title, obj, onChange) {
-  addInput(parent, title, "json", obj, v => { if (v && typeof v === "object" && TYPES[v.type]) onChange(v); else toast("A node needs a known type"); });
+function portAt(id, i) {
+  const el = nodeEl(id), p = el && el.querySelector('.port[data-i="' + i + '"]'), s = p && p.parentElement;
+  return p ? [pos[id][0] + 232, pos[id][1] + s.offsetTop + s.offsetHeight / 2 + 1] : [pos[id][0] + 232, pos[id][1] + 16];
 }
-function setField(obj, k, v, rerenderAll) {
-  commit();
-  if (v === undefined) delete obj[k]; else obj[k] = v;
-  if (rerenderAll) renderAll(); else { renderGraph(); updateButtons(); }
+function curve(a, b, low) {
+  const [x1, y1] = a, [x2, y2] = b;
+  if (x2 > x1 + 12) { const d = Math.min(160, Math.max(36, (x2 - x1) / 2)); return `M${x1},${y1} C${x1 + d},${y1} ${x2 - d},${y2} ${x2},${y2}`; }
+  // back or down to the next row: out to the right, along below, in from the left
+  const y = low, a1 = Math.min(26, Math.abs(y - y1) / 2), a2 = Math.min(26, Math.abs(y - y2) / 2), s1 = y > y1 ? 1 : -1, s2 = y2 > y ? 1 : -1, xr = x1 + 30, xl = x2 - 30;
+  return `M${x1},${y1} Q${xr},${y1} ${xr},${y1 + a1 * s1} L${xr},${y - a1 * s1} Q${xr},${y} ${xr - 26},${y} L${xl + 26},${y} Q${xl},${y} ${xl},${y + a2 * s2} L${xl},${y2 - a2 * s2} Q${xl},${y2} ${x2},${y2}`;
+}
+/** The nearest height above `y` (not above `top`) where a line from x1 to x2 passes no node. */
+function channel(y, top, x1, x2) { for (let t = y; t >= top; t -= 8) if (!Object.keys(boxes).some(i => pos[i][0] < x2 && pos[i][0] + 232 > x1 && pos[i][1] < t + 6 && pos[i][1] + boxes[i].h > t - 6)) return t; return y; }
+let boxes = {};
+function drawEdges(d) {
+  boxes = {};
+  for (const id of Object.keys(mission.nodes)) boxes[id] = size(id);
+  const path = sim && simPath >= 0 ? sim.paths[simPath] : null, on = new Set();
+  if (path) for (let i = 1; i < path.nodes.length; i++) on.add(path.nodes[i - 1] + ">" + path.nodes[i]);
+  let s = "";
+  for (const [id, n] of Object.entries(mission.nodes)) slots(n).forEach((e, i) => {
+    if (!e.to || !mission.nodes[e.to]) return;
+    const a = portAt(id, i), b = [pos[e.to][0] - 5, pos[e.to][1] + 16], foot = pos[id][1] + boxes[id].h, low = pos[e.to][1] > foot + 24 ? channel(pos[e.to][1] - 32 - (i % 3) * 8, foot + 10, pos[e.to][0] - 30, pos[id][0] + 262) : Math.max(foot, pos[e.to][1] + boxes[e.to].h) + 30;
+    const c = curve(a, b, low), isSel = edge && edge.from === id && String(edge.path) === String(e.path);
+    s += `<path class="hit" d="${c}" data-f="${esc(id)}" data-i="${i}"><title>${esc(id)} → ${esc(e.to)}: ${esc(e.label)}</title></path><path class="e${isSel ? " sel" : on.has(id + ">" + e.to) ? " onpath" : sel.has(id) || sel.has(e.to) ? " near" : ""}" d="${c}" marker-end="url(#${isSel || on.has(id + ">" + e.to) ? "arrs" : "arr"})"${path && !on.has(id + ">" + e.to) ? ' opacity=".2"' : ""}/>`;
+  });
+  if (d) s += `<path class="drag" d="${curve([d.x1, d.y1], [d.x2, d.y2], Math.max(d.y1, d.y2) + 60)}"/>`;
+  const mk = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${c}"/></marker>`;
+  edgesSvg.innerHTML = "<defs>" + mk("arr", "#7588b3") + mk("arrs", "#b8f07a") + "</defs>" + s;
+}
+function applyView() {
+  world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.z})`;
+  const g = $("grid"), s = 24 * view.z; g.style.backgroundSize = s + "px " + s + "px"; g.style.backgroundPosition = view.x + "px " + view.y + "px"; g.style.opacity = view.z < 0.45 ? 0 : 1;
+  document.querySelector("#zoom .pc").textContent = Math.round(view.z * 100) + "%"; drawMini();
+}
+function bounds(ids) {
+  const l = (ids || Object.keys(mission.nodes)).filter(i => pos[i]); if (!l.length) return null;
+  return { x1: Math.min(...l.map(i => pos[i][0])), y1: Math.min(...l.map(i => pos[i][1])), x2: Math.max(...l.map(i => pos[i][0] + 232)), y2: Math.max(...l.map(i => pos[i][1] + size(i).h)) };
+}
+function fit(ids) {
+  const b = bounds(ids), r = canvas.getBoundingClientRect(); if (!b) return;
+  const w = r.width - 70, hh = r.height - 112;
+  view.z = Math.max(0.2, Math.min(ids ? 1 : 1, w / (b.x2 - b.x1), hh / (b.y2 - b.y1)));
+  view.x = (r.width - (b.x2 - b.x1) * view.z) / 2 - b.x1 * view.z; view.y = 54 + Math.max(0, (hh - (b.y2 - b.y1) * view.z) / 2) - b.y1 * view.z; applyView();
+}
+function zoomAt(z, mx, my) { z = Math.min(2, Math.max(0.15, z)); view.x = mx - (mx - view.x) * z / view.z; view.y = my - (my - view.y) * z / view.z; view.z = z; applyView(); }
+/** The first look at a mission: all of it when it can be read, otherwise its beginning. */
+function firstLook() {
+  fit(); if (view.z >= 0.62) return;
+  const r = canvas.getBoundingClientRect(), b = bounds(), s = pos[mission.start] || [b.x1, b.y1]; view.z = 0.8; view.x = 40 - s[0] * view.z;
+  view.y = Math.min(70 - b.y1 * view.z, Math.max(r.height * 0.42 - s[1] * view.z, r.height - 60 - b.y2 * view.z)); if ((b.y2 - b.y1) * view.z > r.height - 130) view.y = r.height * 0.42 - s[1] * view.z; applyView();
+}
+/** Bring a node into view and open it. */
+function goTo(id, path) {
+  if (id && mission.nodes[id]) {
+    const r = canvas.getBoundingClientRect(), s = size(id), z = view.z < 0.55 ? 0.8 : view.z;
+    const x = pos[id][0] * z + view.x, y = pos[id][1] * z + view.y;
+    if (z !== view.z || x < 20 || y < 50 || x + s.w * z > r.width - 20 || y + s.h * z > r.height - 20) { view.z = z; view.x = r.width / 2 - (pos[id][0] + s.w / 2) * z; view.y = r.height / 2 - (pos[id][1] + s.h / 2) * z; applyView(); }
+    select([id]);
+  } else select([]);
+  if (path) { for (let i = 1; i <= path.length; i++) cardOpen.add((id || "") + "/" + path.slice(0, i).join("/")); renderSide(); const el = side.querySelector('[data-p="' + CSS.escape(path.join("/")) + '"]') || side.querySelector('[data-p="' + CSS.escape(path.slice(0, 2).join("/")) + '"]') || side.querySelector('[data-p="' + CSS.escape(String(path[0])) + '"]'); if (el) { el.scrollIntoView({ block: "center" }); const f = el.querySelector("input,select,textarea"); if (f) f.focus({ preventScroll: true }); } }
+}
+function drawMini() {
+  const c = document.querySelector("#mini canvas"), W = 170, H = 104, b = mission && bounds(); if (!b) return;
+  if (c.width !== W * 2) { c.width = W * 2; c.height = H * 2; }
+  const g = c.getContext("2d"), r = canvas.getBoundingClientRect(), k = Math.min(W / (b.x2 - b.x1 + 120), H / (b.y2 - b.y1 + 120)), ox = (W - (b.x2 - b.x1) * k) / 2 - b.x1 * k, oy = (H - (b.y2 - b.y1) * k) / 2 - b.y1 * k;
+  drawMini.m = { k, ox, oy }; g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, W, H);
+  $("mini").style.visibility = b.x1 * view.z + view.x >= -4 && b.y1 * view.z + view.y >= -4 && b.x2 * view.z + view.x <= r.width + 4 && b.y2 * view.z + view.y <= r.height + 4 ? "hidden" : "visible"; // all in view: no need
+  const visits = sim ? simVisits() : null;
+  for (const [id, n] of Object.entries(mission.nodes)) if (pos[id]) { g.fillStyle = sel.has(id) ? "#ffffff" : visits && !visits[id] ? "#ff7b7b" : (TYPES[n.type] || { color: "#999" }).color; g.globalAlpha = 0.85; g.fillRect(pos[id][0] * k + ox, pos[id][1] * k + oy, Math.max(3, 232 * k), Math.max(2, size(id).h * k)); }
+  g.globalAlpha = 1; g.strokeStyle = "#dfe6f3"; g.lineWidth = 1; g.strokeRect(-view.x / view.z * k + ox, -view.y / view.z * k + oy, r.width / view.z * k, r.height / view.z * k);
+}
+const mini = $("mini");
+mini.addEventListener("pointerdown", e => { mini.setPointerCapture(e.pointerId); mini.on = true; miniMove(e); e.stopPropagation(); });
+mini.addEventListener("pointermove", e => mini.on && miniMove(e)); mini.addEventListener("pointerup", () => { mini.on = false; });
+function miniMove(e) { const b = mini.getBoundingClientRect(), m = drawMini.m, r = canvas.getBoundingClientRect(); if (!m) return; view.x = r.width / 2 - (e.clientX - b.left - m.ox) / m.k * view.z; view.y = r.height / 2 - (e.clientY - b.top - m.oy) / m.k * view.z; applyView(); }
+
+function select(ids, add) { if (!add) sel = new Set(ids); else ids.forEach(i => sel.has(i) ? sel.delete(i) : sel.add(i)); edge = null; world.querySelectorAll(".node").forEach(n => n.classList.toggle("sel", sel.has(n.dataset.id))); drawEdges(); drawMini(); side.scrollTop = 0; renderSide(); }
+
+// ================================================================ nodes: add, link, remove, copy
+function newId(base) { base = base.replace(/_\d+$/, ""); let i = 1, id = base; while (mission.nodes[id]) id = base + "_" + (++i); return id; }
+function addNode(type, at, from) {
+  let id;
+  edit(() => {
+    id = newId(type); mission.nodes[id] = TYPES[type].sample();
+    pos[id] = [Math.round(at[0]), Math.round(at[1])];
+    if (!mission.nodes[mission.start]) mission.start = id;
+    if (from) linkTo(from.id, from.i, id);
+    keepLayout();
+  }, "", { side: false });
+  select([id]); return id;
+}
+/** Point way `i` of node `from` at `to` ("+": a new way). */
+function linkTo(from, i, to) {
+  const n = mission.nodes[from];
+  if (i === "+") { const [, k, make] = PLUS[n.type]; if (!Array.isArray(n[k])) n[k] = []; n[k].push(make(to)); if (n.type === "dialogue" && n.next === to) delete n.next; } else { const s = slots(n)[i]; if (s) setPath(n, s.path, to); }
+}
+function unlink(id, path) { edit(() => { const n = mission.nodes[id]; if (["next", "on_timeout", "else"].includes(path[0]) && path.length === 1) delete n[path[0]]; else setPath(n, path, undefined); }); }
+function removeNodes(ids) {
+  if (!ids.length) return;
+  edit(() => {
+    for (const id of ids) {
+      const ex = exits(mission.nodes[id]).filter(e => e.to !== id && !ids.includes(e.to)), next = ex.length === 1 && mission.nodes[ex[0].to] ? ex[0].to : undefined;
+      delete mission.nodes[id]; delete pos[id];
+      // what led here goes on to where this went, or is left open
+      for (const n of Object.values(mission.nodes)) for (const s of exits(n)) if (s.to === id) setPath(n, s.path, next);
+      if (mission.start === id) mission.start = next || Object.keys(mission.nodes)[0] || "";
+    }
+    if (mission.editor && mission.editor.layout) keepLayout();
+  }, "", { side: false });
+  select([]);
 }
 function renameNode(old, nu) {
-  nu = (nu || "").trim();
-  if (!nu || nu === old) return;
-  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(nu)) return toast("Ids use letters, digits, '_', '-' and '.'");
-  if (mission.nodes[nu]) return toast("There is already a node '" + nu + "'");
-  commit();
-  const nodes = {};
-  for (const [k, v] of Object.entries(mission.nodes)) nodes[k === old ? nu : k] = v;
-  mission.nodes = nodes;
-  for (const n of Object.values(nodes)) for (const e of exits(n)) if (e.to === old) setPath(n, e.path, nu);
-  if (mission.start === old) mission.start = nu;
-  const L = layout(); L[nu] = L[old]; delete L[old];
-  selected = nu;
-  renderAll();
+  nu = nu.trim(); if (!nu || nu === old) return false;
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(nu)) { toast("Names use letters, digits, _, - and ."); return false; }
+  if (mission.nodes[nu]) { toast("There is already a node called '" + nu + "'"); return false; }
+  sel = new Set([nu]);
+  edit(() => {
+    const nodes = {}; for (const [k, v] of Object.entries(mission.nodes)) nodes[k === old ? nu : k] = v;
+    mission.nodes = nodes; pos[nu] = pos[old]; delete pos[old];
+    for (const n of Object.values(nodes)) for (const s of slots(n)) if (s.to === old) setPath(n, s.path, nu);
+    if (mission.start === old) mission.start = nu;
+    const L = mission.editor && mission.editor.layout; if (L && L[old]) { L[nu] = L[old]; delete L[old]; }
+  });
+  return true;
 }
-function setPath(obj, path, val) { let o = obj; for (let i = 0; i < path.length - 1; i++) o = o[path[i]]; o[path[path.length - 1]] = val; }
-function changeType(id, ty) {
-  commit();
-  const old = mission.nodes[id], n = clone(TYPES[ty].sample);
-  const nx = exits(old)[0];
-  if (nx && ["objective", "action", "wait", "checkpoint", "cinematic", "dialogue"].includes(ty)) n.next = nx.to;
-  if (ty === "dialogue" && n.next) delete n.choices;
-  mission.nodes[id] = n;
-  renderAll();
+let clip = null;
+function copy(ids) {
+  if (!ids.length) return;
+  clip = { autbot_nodes: Object.fromEntries(ids.map(i => [i, clone(mission.nodes[i])])), pos: Object.fromEntries(ids.map(i => [i, pos[i]])) };
+  try { localStorage.setItem("autbot.missions.clip", JSON.stringify(clip)); } catch (e) { /* fine */ }
+  toast(plural(ids.length, "node") + " copied");
 }
-function deleteNode(id) {
-  commit();
-  delete mission.nodes[id];
-  delete layout()[id];
-  if (mission.start === id) mission.start = Object.keys(mission.nodes)[0] || "";
-  selected = null;
-  renderAll();
-}
-function addNode(ty) {
-  commit();
-  let i = 1, id = ty;
-  while (mission.nodes[id]) id = ty + "_" + (++i);
-  mission.nodes = mission.nodes || {};
-  mission.nodes[id] = clone(TYPES[ty].sample);
-  const r = canvas.getBoundingClientRect();
-  layout()[id] = [Math.round((r.width / 2 - view.x) / view.z - 100), Math.round((r.height / 2 - view.y) / view.z - 30)];
-  if (!mission.start || !mission.nodes[mission.start]) mission.start = id;
-  selected = id;
-  renderAll();
-}
-/** Link `from` to `to` the way the node type links. */
-function link(from, to) {
-  const n = mission.nodes[from];
-  if (!n || from === to && ["action", "checkpoint"].includes(n.type)) return;
-  commit();
-  switch (n.type) {
-    case "dialogue": (n.choices = n.choices || []).push({ text: "Go to " + to, next: to }); break;
-    case "branch": if (!n.else) n.else = to; else (n.cases = n.cases || []).push({ if: true, next: to }); break;
-    case "random": (n.options = n.options || []).push({ weight: 1, next: to }); break;
-    case "fail": case "end": toast("A " + n.type + " node ends the mission"); undoStack.pop(); return;
-    default: n.next = to;
-  }
-  renderAll();
+function paste(c, off) {
+  try { c = c || JSON.parse(localStorage.getItem("autbot.missions.clip")) || clip; } catch (e) { c = c || clip; }
+  if (!c || !c.autbot_nodes) return toast("Nothing to paste");
+  const map = {}, ids = Object.keys(c.autbot_nodes);
+  edit(() => {
+    for (const id of ids) { const nu = newId(id); map[id] = nu; mission.nodes[nu] = clone(c.autbot_nodes[id]); }
+    for (const id of ids) { const n = mission.nodes[map[id]]; for (const s of exits(n)) { const to = map[s.to] || (mission.nodes[s.to] ? s.to : undefined); if (to !== s.to) setPath(n, s.path, to); } pos[map[id]] = [c.pos[id][0] + (off || 40), c.pos[id][1] + (off || 40)]; }
+    keepLayout();
+  }, "", { side: false });
+  select(ids.map(i => map[i]));
 }
 
-// ---------------------------------------------------------------- mouse
-let drag = null;
-canvas.addEventListener("mousedown", e => {
-  const port = e.target.closest(".port"), nodeEl = e.target.closest(".node");
-  const p = toWorld(e);
-  if (port) {
-    const id = nodeEl.dataset.id, b = nodeBox(id);
-    drag = { kind: "link", from: id, x1: b.x + b.w, y1: b.y + b.h / 2 };
-  } else if (nodeEl) {
-    const id = nodeEl.dataset.id, L = layout()[id];
-    if (selected !== id) { selected = id; renderAll(); }
-    drag = { kind: "move", id, dx: p.x - L[0], dy: p.y - L[1], moved: false };
-  } else {
-    drag = { kind: "pan", sx: e.clientX - view.x, sy: e.clientY - view.y, moved: false };
-    canvas.classList.add("panning");
-  }
-  e.preventDefault();
+// ================================================================ mouse
+let drag = null, space = false;
+const toWorld = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.z, (e.clientY - r.top - view.y) / view.z]; };
+const nodeUnder = e => { const x = document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest && x.closest(".node")).find(Boolean); return x && x.dataset.id; };
+canvas.addEventListener("pointerdown", e => {
+  if (e.target.closest(".float")) return;
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  hideQuick();
+  const port = e.target.closest(".port"), node = e.target.closest(".node"), p = toWorld(e), hit = e.target.closest(".hit");
+  if (e.button === 1 || space || e.button === 2) drag = { k: "pan", sx: e.clientX - view.x, sy: e.clientY - view.y, moved: true };
+  else if (e.button !== 0) return;
+  else if (port) { const id = node.dataset.id, i = port.dataset.i, a = portAt(id, i); drag = { k: "link", from: id, i, x1: a[0], y1: a[1] }; canvas.classList.add("linking"); }
+  else if (node) {
+    const id = node.dataset.id;
+    if (e.shiftKey || e.ctrlKey || e.metaKey) select([id], true); else if (!sel.has(id)) select([id]);
+    if (sel.has(id)) drag = { k: "move", p, at: Object.fromEntries([...sel].map(i => [i, pos[i]])), id, snap: JSON.stringify([mission, pos]), was: sel.size };
+  } else if (hit) { const s = slots(mission.nodes[hit.dataset.f])[hit.dataset.i]; sel = new Set(); edge = { from: hit.dataset.f, path: s.path, to: s.to, label: s.label }; renderGraph(); renderSide(); return; }
+  else if (e.shiftKey) drag = { k: "box", p, e0: e };
+  else drag = { k: "pan", sx: e.clientX - view.x, sy: e.clientY - view.y, moved: false };
+  if (drag.k === "pan") canvas.classList.add("panning");
+  canvas.setPointerCapture(e.pointerId); e.preventDefault();
 });
-window.addEventListener("mousemove", e => {
+canvas.addEventListener("pointermove", e => {
   if (!drag) return;
   const p = toWorld(e);
-  if (drag.kind === "move") {
-    if (!drag.moved) { commit(); drag.moved = true; }
-    const L = layout();
-    L[drag.id] = [Math.round(p.x - drag.dx), Math.round(p.y - drag.dy)];
-    const el = world.querySelector('.node[data-id="' + CSS.escape(drag.id) + '"]');
-    el.style.left = L[drag.id][0] + "px"; el.style.top = L[drag.id][1] + "px";
-    renderEdges();
-  } else if (drag.kind === "pan") {
-    drag.moved = true;
-    view.x = e.clientX - drag.sx; view.y = e.clientY - drag.sy; applyView();
-  } else if (drag.kind === "link") {
-    renderEdges({ x1: drag.x1, y1: drag.y1, x2: p.x, y2: p.y });
+  if (drag.k === "pan") { if (!drag.moved && Math.hypot(e.clientX - view.x - drag.sx, e.clientY - view.y - drag.sy) < 4) return; drag.moved = true; view.x = e.clientX - drag.sx; view.y = e.clientY - drag.sy; applyView(); }
+  else if (drag.k === "move") {
+    let dx = p[0] - drag.p[0], dy = p[1] - drag.p[1]; if (!drag.moved && Math.hypot(dx, dy) * view.z < 4) return; drag.moved = true;
+    const o = drag.at[drag.id]; dx = Math.round((o[0] + dx) / 12) * 12 - o[0]; dy = Math.round((o[1] + dy) / 12) * 12 - o[1];
+    for (const [i, a] of Object.entries(drag.at)) { pos[i] = [a[0] + dx, a[1] + dy]; const el = nodeEl(i); el.style.left = pos[i][0] + "px"; el.style.top = pos[i][1] + "px"; }
+    drawEdges(); drawMini();
+  } else if (drag.k === "link") {
+    drag.x2 = p[0]; drag.y2 = p[1]; drawEdges(drag); const t = nodeUnder(e); world.querySelectorAll(".node").forEach(n => n.classList.toggle("target", n.dataset.id === t && !(t === drag.from)));
+  } else if (drag.k === "box") {
+    const r = canvas.getBoundingClientRect(), m = $("marquee").style; m.display = "block"; m.left = Math.min(e.clientX, drag.e0.clientX) - r.left + "px"; m.top = Math.min(e.clientY, drag.e0.clientY) - r.top + "px"; m.width = Math.abs(e.clientX - drag.e0.clientX) + "px"; m.height = Math.abs(e.clientY - drag.e0.clientY) + "px"; drag.p2 = p;
   }
 });
-window.addEventListener("mouseup", e => {
-  if (!drag) return;
-  canvas.classList.remove("panning");
-  if (drag.kind === "link") {
-    const t = document.elementFromPoint(e.clientX, e.clientY);
-    const target = t && t.closest && t.closest(".node");
-    if (target) link(drag.from, target.dataset.id); else renderEdges();
-  } else if (drag.kind === "pan" && !drag.moved && selected !== null) {
-    selected = null; renderAll();
+function endDrag(e) {
+  const d = drag; drag = null; canvas.classList.remove("panning", "linking"); $("marquee").style.display = "none"; if (!d) return;
+  if (d.k === "move" && d.moved) { keepLayout(); undoStack.push(d.snap); redoStack = []; lastEdit.key = ""; changed({ side: false }); }
+  else if (d.k === "move" && !d.moved && d.was > 1 && !e.shiftKey && !e.ctrlKey && !e.metaKey) select([d.id]);
+  else if (d.k === "pan" && !d.moved) { if (sel.size || edge) { edge = null; select([]); } }
+  else if (d.k === "box" && d.p2) { const [x1, x2] = [d.p[0], d.p2[0]].sort((a, b) => a - b), [y1, y2] = [d.p[1], d.p2[1]].sort((a, b) => a - b); select(Object.keys(mission.nodes).filter(i => pos[i][0] < x2 && pos[i][0] + 232 > x1 && pos[i][1] < y2 && pos[i][1] + size(i).h > y1)); }
+  else if (d.k === "link") {
+    const t = nodeUnder(e); world.querySelectorAll(".target").forEach(n => n.classList.remove("target"));
+    if (t && d.x2 !== undefined && (t !== d.from || Math.abs(d.x2 - d.x1) + Math.abs(d.y2 - d.y1) > 60)) { edit(() => linkTo(d.from, d.i, t)); if (d.i === "+") select([d.from]); }
+    else if (!t && d.x2 !== undefined) { quickMenu(e, [d.x2, d.y2 - 16], { id: d.from, i: d.i }); return; }
+    drawEdges();
   }
-  drag = null;
-});
+}
+canvas.addEventListener("pointerup", endDrag); canvas.addEventListener("pointercancel", () => { drag = null; renderGraph(); });
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("dblclick", e => { if (!e.target.closest(".node,.float,.hit")) quickMenu(e, toWorld(e)); });
 canvas.addEventListener("wheel", e => {
-  e.preventDefault();
-  const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-  const z = Math.min(2.5, Math.max(0.25, view.z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
-  view.x = mx - (mx - view.x) * z / view.z; view.y = my - (my - view.y) * z / view.z; view.z = z;
-  applyView();
+  if (e.target.closest("#quick")) return; e.preventDefault();
+  const r = canvas.getBoundingClientRect(); zoomAt(view.z * Math.exp(-Math.max(-80, Math.min(80, e.deltaY)) * 0.0018), e.clientX - r.left, e.clientY - r.top);
 }, { passive: false });
-function toWorld(e) { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.z, y: (e.clientY - r.top - view.y) / view.z }; }
-window.addEventListener("keydown", e => {
-  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); }
-  else if ((e.key === "Delete" || e.key === "Backspace") && selected && !typing) { e.preventDefault(); deleteNode(selected); }
-  else if (e.key === "Escape") { $("modal").style.display = "none"; }
-});
 
-// ---------------------------------------------------------------- bottom panel
-let tab = "check", outputs = { check: "", sim: "<span class='dim'>Simulate needs the engine (run the game with the agent API on and open http://127.0.0.1:7777/missions/editor).</span>", log: "" };
-function setTab(t) { tab = t; document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); $("out").innerHTML = outputs[t]; bindPaths(); }
-document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => setTab(b.dataset.t));
-function log(s) { outputs.log = esc(new Date().toLocaleTimeString() + "  " + s) + "<br>" + outputs.log; if (tab === "log") setTab("log"); }
-function showCheck(r, where) {
-  let h = `<div class="${r.ok ? "ok" : "err"}">${r.ok ? "✓ No errors" : "✗ " + (r.errors || []).length + " error(s)"} <span class="tag">${esc(where)}</span></div>`;
-  for (const e of r.errors || []) h += `<div class="err">• ${esc(e)}</div>`;
-  for (const w of r.warnings || []) h += `<div class="warn">• ${esc(w)}</div>`;
-  if (r.endings) h += `<div>Endings: ${esc(r.endings.join(", "))}</div>`;
-  outputs.check = h;
-  marks.dead = new Set(r.dead_ends || []);
-  marks.unvisited = new Set(r.unreachable || []);
-  renderGraph();
-  setTab("check");
+function palItem(t, f) { const T = TYPES[t]; return h("button", { class: "pal", style: "--c:" + T.color, title: T.doc, draggable: f ? null : "true", "data-t": t, onclick: f }, h("b", {}, T.name), h("small", {}, T.doc)); }
+function quickMenu(e, at, from) {
+  const q = $("quick"), r = canvas.getBoundingClientRect();
+  q.replaceChildren(h("div", { class: "doc", style: "margin:4px 8px" }, from ? "What comes next?" : "Add a node"), ...ORDER.map(t => palItem(t, () => { hideQuick(); addNode(t, at, from); })));
+  q.style.display = "block"; q.style.maxHeight = r.height - 12 + "px"; q.style.left = Math.max(6, Math.min(e.clientX - r.left, r.width - 270)) + "px"; q.style.top = Math.max(6, Math.min(e.clientY - r.top, r.height - q.offsetHeight - 6)) + "px"; q.querySelector("button").focus();
 }
-function showSim(r) {
-  r = r.report || r;
-  const cov = r.node_coverage || {}, ch = r.choice_coverage || {};
-  let h = `<div class="${r.ok ? "ok" : "err"}">${r.ok ? "✓ Every path plays through" : "✗ Problems found"} · ${(r.paths || []).length} path(s): ${r.paths_completed || 0} completed, ${r.paths_failed || 0} failed, ${r.paths_stuck || 0} stuck${r.truncated ? " (cut short)" : ""}</div>`;
-  h += `<div>Nodes visited ${cov.visited}/${cov.total}${(cov.unvisited || []).length ? " — never visited: " + esc(cov.unvisited.join(", ")) : ""}</div>`;
-  h += `<div>Choices taken ${ch.taken}/${ch.total}${(ch.missed || []).length ? " — missed: " + esc(ch.missed.join("; ")) : ""}</div>`;
-  h += `<div>Endings reached: ${esc((r.endings_reached || []).join(", ") || "none")}${(r.endings_unreached || []).length ? " · <span class='warn'>never reached: " + esc(r.endings_unreached.join(", ")) + "</span>" : ""}</div>`;
-  for (const i of r.issues || []) h += `<div class="err">• ${esc(i)}</div>`;
-  (r.paths || []).forEach((p, i) => {
-    const cls = p.result === "completed" ? "ok" : p.result === "failed" ? "warn" : "err";
-    const choices = (p.choices || []).map(c => c[0] + " → " + c[1]).join(" · ") || "no decisions";
-    h += `<div class="path" data-i="${i}"><span class="tag ${cls}">${esc(p.result)}</span>${esc(p.detail || "")} <span class="tag">${p.seconds || 0} s</span>${p.money ? `<span class="tag">$${p.money}</span>` : ""}<br><span style="color:var(--dim)">${esc(choices)}</span></div>`;
-  });
-  outputs.sim = h;
-  simPaths = r.paths || [];
-  marks.unvisited = new Set(cov.unvisited || []);
-  renderGraph();
-  setTab("sim");
+function hideQuick() { if ($("quick").style.display === "block") { $("quick").style.display = "none"; drawEdges(); } }
+$("palette").append(h("h4", {}, "Drag onto the graph"), ...ORDER.map(t => palItem(t)));
+$("palette").addEventListener("dragstart", e => { const b = e.target.closest(".pal"); if (b) { e.dataTransfer.setData("text/x-autbot-node", b.dataset.t); e.dataTransfer.effectAllowed = "copy"; } });
+$("palette").addEventListener("click", e => { const b = e.target.closest(".pal"); if (!b) return; const r = canvas.getBoundingClientRect(), s = one(); addNode(b.dataset.t, s ? [pos[s][0] + 300, pos[s][1]] : [(r.width / 2 - view.x) / view.z - 116, (r.height / 2 - view.y) / view.z - 40]); });
+canvas.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+canvas.addEventListener("drop", e => { e.preventDefault(); const t = e.dataTransfer.getData("text/x-autbot-node"), p = toWorld(e); if (TYPES[t]) addNode(t, [p[0] - 116, p[1] - 16]); else if (e.dataTransfer.files.length) openFiles(e.dataTransfer.files); });
+
+// ================================================================ type-ahead
+const ac = $("ac"); let acFor = null, acIdx = -1;
+/** Names to offer for a list: from the engine or a definitions file, and from this mission. */
+function names(list) {
+  const out = new Map(), add = (id, name) => { if (id && !out.has(String(id))) out.set(String(id), name && name !== id ? name : ""); };
+  const from = l => (known[l] || []).forEach(x => typeof x === "string" ? add(x) : add(x.id, x.name));
+  if (list === "anything") ["missions", "shops", "interactions", "activities"].forEach(from); else from(list);
+  if (list === "vars" && known.vars && !Array.isArray(known.vars)) Object.keys(known.vars).forEach(k => add(k));
+  used(list).forEach(x => add(x));
+  if (list === "events") EVENTS.forEach(x => add(x)); if (list === "moods") MOODS.forEach(x => add(x)); if (list === "tools") TOOL_NAMES.forEach(x => add(x));
+  if (list === "tags") ["enemy", "police", "guard", "civilian"].forEach(x => add(x));
+  return [...out].map(([id, name]) => ({ id, name }));
 }
-let simPaths = [];
-function bindPaths() {
-  document.querySelectorAll("#out .path").forEach(el => el.onclick = () => {
-    const p = simPaths[Number(el.dataset.i)];
-    if (!p) return;
-    const on = new Set(p.nodes || []);
-    world.querySelectorAll(".node").forEach(n => n.style.opacity = on.has(n.dataset.id) ? 1 : 0.35);
-    setTimeout(() => world.querySelectorAll(".node").forEach(n => n.style.opacity = ""), 2500);
-  });
+/** Names this mission already uses. */
+function used(list) {
+  const s = new Set(), keys = { items: ["item"], weapons: ["weapon"], factions: ["faction"], axes: ["axis", "rep"], crimes: ["crime"], vars: ["var", "flag", "bonus_var"], tags: ["reach_actor", "kill", "near_actor", "dead", "tag"], contacts: ["contact"], interactions: ["interact"], speakers: ["speaker"], moods: ["mood"], voices: ["voice"], events: ["event"], skills: ["skill"], tools: ["method"] }[list] || [];
+  const go = v => { if (Array.isArray(v)) v.forEach(go); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { if (keys.includes(k) && typeof x === "string") s.add(x); if (list === "tags" && k === "tags" && Array.isArray(x)) x.forEach(t => s.add(t)); if (list === "outcomes" && v.type === "end" && k === "outcome") s.add(x); go(x); } };
+  go(mission.nodes); go(mission.on_start); go(mission.on_complete); go(mission.on_fail); go(mission.requires);
+  if (list === "outcomes") (known.missions || []).forEach(m => m.outcome && s.add(m.outcome));
+  return s;
+}
+function acShow(inp, list) {
+  const q = inp.value.trim().toLowerCase(), all = names(list), l = all.filter(x => !q || x.id.toLowerCase().includes(q) || x.name.toLowerCase().includes(q)).slice(0, 40);
+  if (!l.length || (l.length === 1 && l[0].id === inp.value)) return acHide();
+  acFor = inp; acIdx = -1; ac.replaceChildren(...l.map(x => h("div", { onpointerdown: e => { e.preventDefault(); inp.value = x.id; acHide(); inp.dispatchEvent(new Event("input")); inp.dispatchEvent(new Event("change")); } }, x.id, h("small", {}, x.name))));
+  const r = inp.getBoundingClientRect(); ac.style.display = "block"; ac.style.minWidth = r.width + "px"; ac.style.maxWidth = "360px"; ac.style.left = Math.min(r.left, innerWidth - 366) + "px"; const below = innerHeight - r.bottom > 240; ac.style.top = below ? r.bottom + 3 + "px" : ""; ac.style.bottom = below ? "" : innerHeight - r.top + 3 + "px";
+}
+function acHide() { ac.style.display = "none"; acFor = null; }
+function acKeys(e) {
+  if (ac.style.display !== "block") return; const d = [...ac.children];
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); acIdx = (acIdx + (e.key === "ArrowDown" ? 1 : -1) + d.length) % d.length; d.forEach((x, i) => x.classList.toggle("on", i === acIdx)); d[acIdx].scrollIntoView({ block: "nearest" }); }
+  else if ((e.key === "Enter" || e.key === "Tab") && acIdx >= 0) { if (e.key === "Enter") e.preventDefault(); d[acIdx].dispatchEvent(new Event("pointerdown", { cancelable: true })); }
+  else if (e.key === "Escape") { e.stopPropagation(); acHide(); }
 }
 
-// ---------------------------------------------------------------- files
-function download() {
-  const blob = new Blob([JSON.stringify(mission, null, 2) + "\n"], { type: "application/json" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = (mission.id || "mission") + ".json"; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+// ================================================================ forms
+/** Set a value in the object at `base` (a path from the selected node or the mission) and keep the form as it is while typing. */
+const rootObj = id => id ? mission.nodes[id] : mission;
+function ctx(id) {
+  return { id, get: p => getPath(rootObj(id), p),
+    set: (p, v, full) => edit(() => setPath(rootObj(id), p, v), full ? "" : (id || "") + "/" + p.join("/"), { side: full ? undefined : false }) };
 }
-function load(m, from) {
-  if (!m || typeof m !== "object") return toast("That is not a mission");
-  if (m.mission && !m.nodes) m = m.mission;
-  if (Array.isArray(m.nodes)) { const o = {}; m.nodes.forEach(n => { const id = n.id; const c = Object.assign({}, n); delete c.id; o[id] = c; }); if (!m.start && m.nodes[0]) m.start = m.nodes[0].id; m.nodes = o; }
-  commit(); mission = m; selected = null; marks = { unvisited: new Set(), dead: new Set() };
-  ensureLayout(); renderAll(); fit(); log("loaded " + (m.id || "mission") + " from " + from);
+/** One field with its label. */
+function field(c, base, f, opt) {
+  const path = [...base, ...f.k.split(".")], v = c.get(path), put = (x, full) => c.set(path, x, full);
+  const el = widget(c, path, f, v, put); if (f.t === "bool") return el;
+  if (!f.l && !(opt && opt.lab)) return el;
+  return h("div", { class: "f", "data-p": path.join("/") }, h("div", { class: "lb" }, f.l, f.h ? h("span", { class: "q" }, f.h) : ""), el);
 }
-$("file").onchange = e => {
-  const f = e.target.files[0]; if (!f) return;
-  f.text().then(t => { try { load(JSON.parse(t), f.name); } catch (er) { toast("Not valid JSON: " + er.message); } });
-  e.target.value = "";
+function widget(c, path, f, v, put) {
+  const clean = s => s === "" ? (f.req ? "" : undefined) : s, T = f.t;
+  if (T === "bool") return h("label", { class: "chk", "data-p": path.join("/") }, h("input", { type: "checkbox", checked: v === undefined ? !!f.d : !!v, onchange: e => put(e.target.checked === !!f.d && !f.req ? undefined : e.target.checked) }), h("span", {}, f.l), f.h ? h("small", {}, f.h) : "");
+  if (T === "num" || T === "int") return h("input", { inputmode: "decimal", value: v == null ? "" : v, placeholder: f.d != null ? String(f.d) : f.ph || "", oninput: e => { const s = e.target.value.trim().replace(",", "."), x = Number(s), bad = s !== "" && (!Number.isFinite(x) || (T === "int" && !Number.isInteger(x)) || (f.min != null && x < f.min) || (f.max != null && x > f.max)); e.target.classList.toggle("bad", bad); if (!bad) put(s === "" ? undefined : x); } });
+  if (T === "sel") return h("select", { onchange: e => put(e.target.value === "" ? undefined : e.target.value, true) }, f.o.map(o => { const [k, l] = Array.isArray(o) ? o : [o, o || "(any)"]; return h("option", { value: k, selected: k === (v == null ? "" : v) }, l); }), v != null && !f.o.some(o => (Array.isArray(o) ? o[0] : o) === v) ? h("option", { value: v, selected: true }, v) : "");
+  if (T === "vec3" || T === "vec2") return vec(path, v, put, T === "vec2");
+  if (T === "pair") return h("div", { class: "row" }, [0, 1].map(i => h("input", { value: (v || [])[i] ?? "", placeholder: i ? "to" : "from", oninput: e => { const x = Number(e.target.value), a = Array.isArray(c.get(path)) ? [...c.get(path)] : [0, 0]; if (e.target.value !== "" && x >= 0 && x <= 24) { a[i] = x; put(a); e.target.classList.remove("bad"); } else e.target.classList.add("bad"); } })));
+  if (T === "tags") return h("input", { value: Array.isArray(v) ? v.join(", ") : "", placeholder: "enemy, guard", spellcheck: "false", oninput: e => { const a = e.target.value.split(",").map(s => s.trim()).filter(Boolean); put(a.length ? a : undefined); } });
+  if (T === "any") return h("input", { value: v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v), placeholder: f.d != null ? String(f.d) : "", spellcheck: "false", oninput: e => { const s = e.target.value; if (s === "") return put(f.req ? "" : undefined); let x = s; if (/^(true|false|null|-?\d+(\.\d+)?)$/.test(s.trim())) x = JSON.parse(s.trim()); put(x); } });
+  if (T === "text") return area(h("textarea", { rows: 2, value: v || "", oninput: e => put(clean(e.target.value)) }));
+  if (T === "code") return h("textarea", { class: "code", spellcheck: "false", value: v || "", oninput: e => put(clean(e.target.value)) });
+  if (T === "json") return jsonBox(v, x => put(x));
+  if (T === "cond") return h("div", {}, condEdit(c, path, v));
+  if (T === "actions") return listEdit(c, path, "action"); if (T === "replies") return listEdit(c, path, "reply");
+  if (T === "says") return v !== undefined && !(Array.isArray(v) && v.every(x => typeof x === "string" && !x.includes("\n"))) ? jsonBox(v, x => put(x)) : area(h("textarea", { rows: 2, value: (v || []).join("\n"), placeholder: "Hello?\nCome over. I have work for you.", oninput: e => put(e.target.value.trim() ? e.target.value.split("\n").map(x => x.trimEnd()).filter(Boolean) : undefined) }));
+  if (T === "node") return nodePick(c, path, v, put);
+  if (T.startsWith("id:")) { const list = T.slice(3); return h("input", { value: v == null ? "" : v, spellcheck: "false", autocomplete: "off", placeholder: f.ph || "", oninput: e => { put(clean(e.target.value.trim())); acShow(e.target, list); }, onfocus: e => acShow(e.target, list), onclick: e => acShow(e.target, list), onblur: acHide, onkeydown: acKeys }); }
+  return h("input", { value: v == null ? "" : v, placeholder: f.ph || (f.d != null ? String(f.d) : ""), oninput: e => put(clean(e.target.value)) });
+}
+function area(t) { const fitH = () => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px"; }; t.addEventListener("input", fitH); requestAnimationFrame(fitH); return t; }
+function jsonBox(v, put) {
+  return h("textarea", { class: "code", spellcheck: "false", value: v === undefined ? "" : JSON.stringify(v, null, 1), rows: Math.min(16, Math.max(3, JSON.stringify(v === undefined ? "" : v, null, 1).split("\n").length)),
+    oninput: e => { const s = e.target.value.trim(); if (s === "") { e.target.classList.remove("bad"); return put(undefined); } try { const x = JSON.parse(s); e.target.classList.remove("bad"); e.target.title = ""; put(x); } catch (er) { e.target.classList.add("bad"); e.target.title = er.message; } } });
+}
+function vec(path, v, put, flat) {
+  const n = flat ? 2 : 3, L = flat ? ["x", "z"] : ["x", "y", "z"], a = Array.isArray(v) ? v : [], ins = L.map((l, i) => h("input", { value: a[i] ?? "", inputmode: "decimal", "aria-label": l, oninput: () => { const x = ins.map(e => e.value.trim() === "" ? null : Number(e.value)); ins.forEach((e, j) => e.classList.toggle("bad", x[j] !== null && !Number.isFinite(x[j]))); if (x.every(y => y === null)) put(undefined); else if (x.every(y => y === null || Number.isFinite(y))) put(x.map(y => y === null ? 0 : y)); } }));
+  const use = p => { put(flat ? [p[0], p[2]] : p); ins.forEach((e, i) => { e.value = flat ? [p[0], p[2]][i] : p[i]; e.classList.remove("bad"); }); };
+  const places = placeList();
+  return h("div", {}, h("div", { class: "vec", style: "grid-template-columns:repeat(" + n + ",1fr)" }, L.map((l, i) => h("label", {}, h("i", {}, l), ins[i]))),
+    h("div", { class: "row", style: "margin-top:5px" }, h("button", { disabled: !engineOn, title: engineOn ? "Stand in the right place in the game, then press this" : "Needs the running engine", onclick: async () => { const p = await player(); if (p) { use(p); toast("Took the player's position"); } } }, "Use player position"),
+      places.length ? h("select", { class: "g", title: "Take the position of something the game knows", onchange: e => { const p = places[e.target.value]; if (p) use(p.p); e.target.value = ""; } }, h("option", { value: "" }, "Use a place…"), places.map((p, i) => h("option", { value: i }, p.l))) : ""));
+}
+function placeList() {
+  const out = [];
+  for (const [l, w] of [["shops", "shop"], ["properties", "property"], ["interactions", "interaction"], ["activities", "activity"]]) for (const x of known[l] || []) if (Array.isArray(x.position)) out.push({ l: (l === "interactions" ? x.id : x.name || x.id) + " (" + w + ")", p: x.position.map(r1) });
+  for (const x of known.actors || []) out.push({ l: (x.name || x.tag) + " (" + (x.count > 1 ? "nearest " + x.tag : x.tag) + ")", p: x.position.map(r1) });
+  return out;
+}
+function nodePick(c, path, v, put) {
+  const ids = Object.keys(mission.nodes).filter(i => i !== c.id);
+  return h("div", { class: "row" }, h("div", { class: "g" }, h("select", { onchange: async e => { const x = e.target.value; if (x.startsWith("+")) { const p = c.id ? pos[c.id] : [0, 0]; let id; edit(() => { id = newId(x.slice(1)); mission.nodes[id] = TYPES[x.slice(1)].sample(); pos[id] = [p[0] + 316, p[1] + 40]; setPath(rootObj(c.id), path, id); keepLayout(); }); return; } put(x === "" ? undefined : x, true); } },
+    h("option", { value: "" }, "(not linked)"), ids.concat(c.id && v === c.id ? [c.id] : []).map(i => h("option", { value: i, selected: i === v }, i)), v && !mission.nodes[v] ? h("option", { value: v, selected: true }, v + " (missing)") : "", h("optgroup", { label: "New node" }, ORDER.map(t => h("option", { value: "+" + t }, TYPES[t].name))))),
+    h("button", { class: "quiet", title: "Go to that node", disabled: !mission.nodes[v], onclick: () => goTo(v) }, "→"));
+}
+
+/** A condition as rows of fields; all, any and not nest. */
+function condEdit(c, path, v, depth) {
+  const d = depth || 0, k = condKind(v), box = h("div", { class: "cond" + (d ? "" : " root"), "data-p": path.join("/") });
+  const opts = [["", "Choose…"], ...Object.entries(CONDS).map(([a, b]) => [a, b.l]), ["all", "All of these"], ["any", "Any of these"], ["not", "Not this"], ["yes", "Always"], ["no", "Never"], ["json", "Write it as JSON"]];
+  const js = rawOpen.has(c.id + "/" + path.join("/")) || (v !== undefined && !k);
+  const swap = x => {
+    rawOpen.delete(c.id + "/" + path.join("/"));
+    if (x === "json") { rawOpen.add(c.id + "/" + path.join("/")); return renderSide(); }
+    const kids = k === "all" || k === "any" ? (Array.isArray(v) ? v : v[k]) : k === "not" ? [v.not] : k && k !== "yes" && k !== "no" ? [v] : [];
+    c.set(path, x === "all" || x === "any" ? { [x]: kids } : x === "not" ? { not: kids[0] === undefined ? { flag: "" } : kids.length > 1 ? v : kids[0] } : x === "yes" ? true : x === "no" ? false : CSAMPLE[x] ? CSAMPLE[x]() : { [x]: "" }, true);
+  };
+  box.append(h("div", { class: "row" }, h("select", { class: "g", onchange: e => e.target.value && swap(e.target.value) }, opts.map(o => h("option", { value: o[0], selected: o[0] === (js ? "json" : k || "") }, o[1]))),
+    h("button", { class: "quiet ico", title: "Remove this condition", onclick: () => { const p = path.slice(0, -1), l = path[path.length - 1]; if (typeof l === "number") { const a = [...c.get(p)]; a.splice(l, 1); c.set(p, a, true); } else c.set(path, undefined, true); } }, "✕")));
+  if (js) box.append(jsonBox(v, x => c.set(path, x)));
+  else if (k === "all" || k === "any") { const p = Array.isArray(v) ? path : [...path, k], a = c.get(p) || []; a.forEach((x, i) => { if (i) box.append(h("div", { class: "q dim", style: "font-size:11px;padding-left:10px" }, k === "all" ? "and" : "or")); box.append(condEdit(c, [...p, i], x, d + 1)); }); box.append(h("button", { class: "add", onclick: () => c.set(p, [...a, { flag: "" }], true) }, "+ " + (k === "all" ? "And…" : "Or…"))); }
+  else if (k === "not") box.append(condEdit(c, [...path, "not"], v.not, d + 1));
+  else if (CONDS[k]) {
+    const fs = CONDS[k].f, rows = [];
+    for (let i = 0; i < fs.length; i++) { const f = fs[i], nx = fs[i + 1]; if (nx && nx.l === "") { rows.push(h("div", { class: "f" }, h("div", { class: "lb" }, f.l), h("div", { class: "row" }, h("div", { class: "g" }, field(c, path, Object.assign({}, f, { l: "" }))), h("div", { class: "g" }, field(c, path, nx))))); i++; } else rows.push(field(c, path, f)); }
+    box.append(...rows);
+  }
+  return box;
+}
+/** An optional condition with a button to add it. */
+function condField(c, key, label, hint) {
+  const v = c.get([key]);
+  return h("div", { class: "sect", "data-p": key }, h("div", { class: "lb" }, label, h("span", { class: "grow" }), v === undefined ? "" : ""), hint ? h("div", { class: "doc" }, hint) : "", v === undefined ? h("button", { class: "add", onclick: () => c.set([key], { mission: "" }, true) }, "+ Add a condition") : condEdit(c, [key], v));
+}
+
+// ---------------------------------------------------------------- lists of things
+const actionKey = a => a && a.do === "tool" && TOOLS[a.method] ? Object.keys(ACTIONS).find(k => ACTIONS[k].tool === a.method) : a && a.do;
+function actionMenu(cur, onpick, label) {
+  const groups = {}; for (const [k, a] of Object.entries(ACTIONS)) (groups[a.g] = groups[a.g] || []).push([k, a.l]);
+  return h("select", { onchange: e => { const k = e.target.value; if (k) onpick(k); if (label) e.target.value = ""; } }, label ? h("option", { value: "" }, label) : "", cur && !ACTIONS[cur] ? h("option", { value: cur, selected: true }, cur) : "", Object.entries(groups).map(([g, l]) => h("optgroup", { label: g }, l.map(([k, t]) => h("option", { value: k, selected: k === cur }, t)))));
+}
+const makeAction = k => { const s = ACTIONS[k]; if (s.make) return s.make(); const a = { do: k }; for (const f of s.f) if (f.req) a[f.k] = f.t === "cond" ? { flag: "" } : f.k === "value" ? true : f.t === "num" || f.t === "int" ? (k === "money" || k === "xp" ? 100 : f.k === "level" ? 0 : 10) : ""; if (k === "wanted") a.level = 0; return a; };
+const KINDS = {
+  action: { say: a => sayAction(a), make: null, body: (c, p, a) => {
+    const k = actionKey(a), s = ACTIONS[k], out = [h("div", { class: "f" }, actionMenu(k, x => c.set(p, makeAction(x), true)))];
+    if (!s) return [...out, h("div", { class: "note err" }, "The engine knows no action '" + a.do + "'"), jsonBox(a, x => c.set(p, x))];
+    const tf = s.tool && TOOLS[s.tool];
+    if (tf) {
+      out.push(h("div", { class: "two" }, tf.filter(f => !["vec2", "tags"].includes(f.t)).map(f => field(c, [...p, "params"], f))), ...tf.filter(f => ["vec2", "tags"].includes(f.t)).map(f => field(c, [...p, "params"], f)));
+      const rest = Object.keys(a.params || {}).filter(x => !tf.some(f => f.k.split(".")[0] === x)); if (rest.length) out.push(h("div", { class: "doc" }, "Also set: " + rest.join(", ") + " (see JSON)"));
+    } else out.push(...s.f.map(f => field(c, p, f)));
+    return out; } },
+  goal: { say: g => (g.optional ? "Bonus: " : "") + sayGoal(g), body: (c, p, g) => {
+    const k = goalKind(g), any = c.get(["mode"]) === "any";
+    const out = [h("div", { class: "f" }, h("select", { onchange: e => { const keep = {}; for (const x of ["text", "next", "optional", "bonus_var"]) if (g[x] !== undefined) keep[x] = g[x]; c.set(p, Object.assign(GOALS[e.target.value].make(), keep), true); } }, k ? "" : h("option", { value: "" }, "Choose…"), Object.entries(GOALS).map(([a, b]) => h("option", { value: a, selected: a === k }, b.l))))];
+    if (k) out.push(...GOALS[k].f.map(f => field(c, p, f)));
+    out.push(field(c, p, F("text", "What the player reads", "str", { ph: k ? GOALS[k].say(g) : "" })));
+    if (any) out.push(field(c, p, F("next", "Then go to", "node", { h: "its own way on" })));
+    out.push(field(c, p, F("optional", "Bonus goal", "bool", { d: false, h: "not needed to go on" })));
+    if (g.optional) out.push(field(c, p, F("bonus_var", "Remember it as", "id:vars", { h: "set to true when met" })));
+    return out; } },
+  line: { flat: true, say: l => (l.speaker ? l.speaker + ": " : "") + l.text, body: (c, p, l) => [
+    h("div", { class: "row", style: "margin:7px 0 5px" }, h("div", { class: "g" }, field(c, p, F("speaker", "", "id:speakers", { ph: "Who speaks" }))), h("div", { class: "g" }, field(c, p, F("mood", "", "id:moods", { ph: "Mood" })))),
+    field(c, p, F("text", "", "text", { req: 1 })),
+    ...(cardOpen.has(c.id + "/" + p.join("/") + "/more") || l.voice || l.seconds != null ? [h("div", { class: "two" }, field(c, p, F("voice", "Voice clip", "id:voices")), field(c, p, F("seconds", "Seconds", "num", { ph: String(r1(1.5 + String(l.text || "").length * 0.055)) })))] : [h("button", { class: "quiet", onclick: () => { cardOpen.add(c.id + "/" + p.join("/") + "/more"); renderSide(); } }, "Voice and timing")])] },
+  choice: { say: x => x.text || "(no text)", body: (c, p, x) => [field(c, p, F("text", "What the player can answer", "str", { req: 1 })), field(c, p, F("next", "Then go to", "node")),
+    h("div", { class: "f" }, h("div", { class: "lb" }, "Offered only when"), x.if === undefined ? h("button", { class: "add", onclick: () => c.set([...p, "if"], { flag: "" }, true) }, "+ Add a condition") : condEdit(c, [...p, "if"], x.if)),
+    h("div", { class: "f" }, h("div", { class: "lb" }, "What it does"), listEdit(c, [...p, "actions"], "action"))] },
+  reply: { say: x => x.text || "(no text)", body: (c, p) => [field(c, p, F("text", "What the player can reply", "str", { req: 1 })), h("div", { class: "f" }, h("div", { class: "lb" }, "What it does"), listEdit(c, [...p, "actions"], "action"))] },
+  case: { say: x => "If " + sayCond(x.if), body: (c, p, x) => [h("div", { class: "f" }, h("div", { class: "lb" }, "When"), condEdit(c, [...p, "if"], x.if)), field(c, p, F("next", "Go to", "node"))] },
+  option: { flat: true, say: x => x.next || "", body: (c, p) => [h("div", { class: "two" }, field(c, p, F("weight", "Weight", "num", { d: 1, min: 0, h: "2 is twice as likely as 1" })), field(c, p, F("next", "Go to", "node")))] },
+  rule: { say: x => "Fails if " + sayCond(x.if), body: (c, p, x) => [h("div", { class: "f" }, h("div", { class: "lb" }, "When"), condEdit(c, [...p, "if"], x.if)), field(c, p, F("reason", "What the player reads", "str", { ph: "Mission failed" }))] },
 };
-function fit() {
-  const L = layout(), pts = Object.values(L);
-  if (!pts.length) return;
-  const minX = Math.min(...pts.map(p => p[0])), minY = Math.min(...pts.map(p => p[1]));
-  const maxX = Math.max(...pts.map(p => p[0])) + 220, maxY = Math.max(...pts.map(p => p[1])) + 110;
-  const r = canvas.getBoundingClientRect();
-  view.z = Math.min(1.2, Math.max(0.3, Math.min(r.width / (maxX - minX + 80), r.height / (maxY - minY + 80))));
-  view.x = 40 - minX * view.z; view.y = 40 - minY * view.z; applyView();
+const LISTS = {
+  goal: ["+ Add a goal", () => GOALS.reach.make()], line: ["+ Add a line", a => ({ speaker: a.length > 1 ? a[a.length - 2].speaker || "" : a.length ? a[a.length - 1].speaker || "" : "", text: "" })], choice: ["+ Add an answer", () => ({ text: "" })], reply: ["+ Add a reply", () => ({ text: "" })], case: ["+ Add a case", () => ({ if: { flag: "" } })], option: ["+ Add a way", () => ({ weight: 1 })], rule: ["+ Add a rule", () => ({ if: { dead: "" }, reason: "" })],
+};
+let cardDrag = null;
+function listEdit(c, path, kind) {
+  const a = c.get(path), list = Array.isArray(a) ? a : [], K = KINDS[kind], key = i => c.id + "/" + path.join("/") + "/" + i, box = h("div", { "data-p": path.join("/") });
+  if (a !== undefined && !Array.isArray(a)) return h("div", {}, h("div", { class: "note err" }, "This should be a list"), jsonBox(a, x => c.set(path, x)));
+  const setList = l => c.set(path, l.length || a !== undefined && !["action", "rule", "reply"].includes(kind) ? l : undefined, true);
+  // open cards follow their entry when the list changes
+  const moveOpen = f => { const pre = c.id + "/" + path.join("/") + "/", mine = [...cardOpen].filter(k => k.startsWith(pre)); mine.forEach(k => cardOpen.delete(k)); mine.forEach(k => { const [i, ...r] = k.slice(pre.length).split("/"), j = f(Number(i)); if (j >= 0) cardOpen.add(pre + [j, ...r].join("/")); }); };
+  const move = (i, j) => { if (j < 0 || j >= list.length || i === j) return; const l = [...list], [x] = l.splice(i, 1); l.splice(j, 0, x); moveOpen(k => k === i ? j : i < j && k > i && k <= j ? k - 1 : i > j && k >= j && k < i ? k + 1 : k); setList(l); };
+  list.forEach((x, i) => {
+    const p = [...path, i], open = K.flat || cardOpen.has(key(i)), raw = rawOpen.has(key(i)), bad = !x || typeof x !== "object";
+    const card = h("div", { class: "card", "data-p": p.join("/") });
+    const ico = (t, tip, f, cls) => h("button", { class: "quiet ico " + (cls || ""), title: tip, onclick: f }, t);
+    const grip = h("span", { class: "grip", draggable: "true", title: "Drag to reorder" }, "⋮⋮");
+    grip.addEventListener("dragstart", e => { cardDrag = { path: path.join("/"), i }; e.dataTransfer.setData("text/plain", ""); e.stopPropagation(); }); grip.addEventListener("dragend", () => { cardDrag = null; });
+    card.addEventListener("dragover", e => { if (cardDrag && cardDrag.path === path.join("/")) { e.preventDefault(); e.stopPropagation(); card.classList.add("over"); } }); card.addEventListener("dragleave", () => card.classList.remove("over"));
+    card.addEventListener("drop", e => { if (cardDrag && cardDrag.path === path.join("/")) { e.preventDefault(); e.stopPropagation(); move(cardDrag.i, i); } });
+    card.append(h("div", { class: "ch" }, grip, h("div", { class: "t", title: K.flat ? "" : "Open or close", onclick: () => { if (K.flat) return; if (cardOpen.has(key(i))) cardOpen.delete(key(i)); else cardOpen.add(key(i)); renderSide(); } }, K.flat ? h("em", {}, String(i + 1)) : h("span", {}, (open ? "▾ " : "▸ "), bad ? "?" : K.say(x))),
+      h("button", { class: "jt" + (raw ? " on" : ""), title: "Edit this as JSON", onclick: () => { if (raw) rawOpen.delete(key(i)); else { rawOpen.add(key(i)); cardOpen.add(key(i)); } renderSide(); } }, "{ }"),
+      list.length > 1 ? [ico("↑", "Move up", () => move(i, i - 1)), ico("↓", "Move down", () => move(i, i + 1))] : "",
+      ico("⧉", "Duplicate", () => { const l = [...list]; l.splice(i + 1, 0, clone(x)); moveOpen(k => k > i ? k + 1 : k); setList(l); }), ico("✕", "Remove", () => { const l = [...list]; l.splice(i, 1); moveOpen(k => k === i ? -1 : k > i ? k - 1 : k); setList(l); }, "del")));
+    if (open || raw) card.append(h("div", { class: "cb" }, raw || bad ? jsonBox(x, y => c.set(p, y)) : K.body(c, p, x)));
+    box.append(card);
+  });
+  if (kind === "action") { const m = actionMenu("", k => { cardOpen.add(key(list.length)); setList([...list, makeAction(k)]); }, "+ Add an action…"); m.className = "add"; m.style.cssText = "width:auto;color:var(--dim)"; box.append(m); }
+  else box.append(h("button", { class: "add", onclick: () => { cardOpen.add(key(list.length)); setList([...list, LISTS[kind][1](list)]); } }, LISTS[kind][0]));
+  return box;
 }
-function toast(s) { const t = $("toast"); t.textContent = s; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 2600); }
+/** A titled block for a list, with a switch to raw JSON. */
+function section(c, key, label, kind, hint) {
+  const k = c.id + "/" + key, raw = rawOpen.has(k);
+  return h("div", { class: "sect", "data-p": key }, h("div", { class: "lb" }, label, hint ? h("span", { class: "q" }, hint) : "", h("span", { class: "grow" }), h("button", { class: "jt" + (raw ? " on" : ""), title: "Edit the list as JSON", onclick: () => { if (raw) rawOpen.delete(k); else rawOpen.add(k); renderSide(); } }, "{ } JSON")), raw ? jsonBox(c.get([key]), x => c.set([key], x)) : listEdit(c, [key], kind));
+}
 
-// ---------------------------------------------------------------- engine
+// ================================================================ the inspector
+function renderSide() {
+  acHide(); const top = side.scrollTop, act = document.activeElement, keep = act && side.contains(act) && act.closest("[data-p]"), keepP = keep && keep.dataset.p;
+  side.replaceChildren(...(edge ? edgeForm() : sel.size > 1 ? manyForm() : one() ? nodeForm(one()) : missionForm()));
+  side.scrollTop = top;
+  if (keepP && document.activeElement === document.body) { const e = side.querySelector('[data-p="' + CSS.escape(keepP) + '"]'), f = e && e.querySelector("input,select,textarea,button"); if (f) f.focus({ preventScroll: true }); }
+}
+const head = (t, ty, col, ...b) => h("div", { class: "sh", style: col ? "--c:" + col : "" }, h("span", { class: "ty" }, ty), h("h3", { title: t }, t), ...b);
+function edgeForm() {
+  const n = mission.nodes[edge.from]; if (!n) { edge = null; return missionForm(); }
+  return [head(edge.from + " → " + getPath(n, edge.path), "Link"), h("div", { class: "doc" }, "Taken: " + edge.label), field(ctx(edge.from), edge.path.slice(0, -1), F(String(edge.path[edge.path.length - 1]), "Leads to", "node")), h("div", { class: "row", style: "margin-top:12px" }, h("button", { onclick: () => goTo(edge.from, edge.path) }, "Edit the node"), h("button", { onclick: () => { const e = edge; edge = null; unlink(e.from, e.path); } }, "Remove link"))];
+}
+function manyForm() {
+  const ids = [...sel]; return [head(plural(ids.length, "node"), "Selected"), h("div", { class: "doc" }, ids.join(", ")), h("div", { class: "row", style: "flex-wrap:wrap" }, h("button", { onclick: () => copy(ids) }, "Copy"), h("button", { onclick: () => { copy(ids); paste(clip); } }, "Duplicate"), h("button", { onclick: () => removeNodes(ids) }, "Delete"), h("button", { onclick: () => fit(ids) }, "Zoom to them"))];
+}
+function nodeForm(id) {
+  const n = mission.nodes[id], c = ctx(id), T = TYPES[n.type] || { name: n.type || "?", color: "#999", doc: "" }, raw = rawOpen.has(id + "/#");
+  const mine = problems.filter(p => p.node === id);
+  const out = [head(id, T.name, T.color, h("button", { class: "jt" + (raw ? " on" : ""), title: "Edit the whole node as JSON", onclick: () => { if (raw) rawOpen.delete(id + "/#"); else rawOpen.add(id + "/#"); renderSide(); } }, "{ } JSON")), h("div", { class: "doc" }, T.doc), ...mine.slice(0, 4).map(p => h("div", { class: "note" + (p.sev === "err" ? " err" : "") }, p.text))];
+  const nameIn = h("input", { value: id, spellcheck: "false", onchange: e => { if (!renameNode(id, e.target.value)) e.target.value = id; } });
+  out.push(h("div", { class: "two" }, h("div", { class: "f" }, h("div", { class: "lb" }, "Name"), nameIn), h("div", { class: "f" }, h("div", { class: "lb" }, "Kind"), h("select", { onchange: e => changeType(id, e.target.value) }, ORDER.map(t => h("option", { value: t, selected: t === n.type }, TYPES[t].name)), TYPES[n.type] ? "" : h("option", { selected: true }, n.type)))));
+  if (raw) out.push(jsonBox(n, x => { if (x && typeof x === "object" && !Array.isArray(x)) edit(() => { mission.nodes[id] = x; }, id + "/#", { side: false }); }));
+  else switch (n.type) {
+    case "objective":
+      out.push(field(c, [], F("text", "What the player has to do", "str")), section(c, "goals", "Goals", "goal", n.mode === "any" ? "the first one met decides" : "all of them"),
+        field(c, [], F("mode", "To go on, the player needs", "sel", { o: [["", "every goal"], ["any", "any one goal"]] })), field(c, [], F("next", n.mode === "any" ? "Then go to (goals without their own way)" : "Then go to", "node")),
+        h("div", { class: "sect" }, h("div", { class: "lb" }, "Time limit"), h("div", { class: "two" }, field(c, [], F("time_limit", "Seconds", "num", { ph: "none", min: 0 })), field(c, [], F("on_timeout", "When it runs out", "node", {})))),
+        section(c, "fail_if", "Fails when", "rule"), section(c, "actions", "When it starts", "action"), section(c, "on_complete", "When it is done", "action"), h("div", { class: "sect" }, field(c, [], F("marker", "Show where to go", "bool", { d: true, h: "on the HUD and the map" }))));
+      break;
+    case "dialogue":
+      out.push(section(c, "lines", "Lines", "line"), section(c, "choices", "Answers", "choice", "what the player can pick"));
+      if (!(n.choices || []).length) out.push(field(c, [], F("next", "Then go to", "node")));
+      else { out.push(h("div", { class: "sect" }, h("div", { class: "lb" }, "Hurry the player"), h("div", { class: "two" }, field(c, [], F("choice_seconds", "Seconds to decide", "num", { ph: "no limit", min: 0 })), h("div", { class: "f" }, h("div", { class: "lb" }, "Then take"), h("select", { disabled: n.choice_seconds == null, onchange: e => c.set(["default_choice"], Number(e.target.value) || undefined) }, n.choices.map((x, i) => h("option", { value: i, selected: i === (n.default_choice || 0) }, (x && x.text) || "answer " + (i + 1)))))))); if (n.next || n.choices.every(x => x && x.if !== undefined)) out.push(field(c, [], F("next", "If no answer is offered, go to", "node"))); }
+      break;
+    case "branch": out.push(section(c, "cases", "Cases", "case", "the first that holds wins"), field(c, [], F("else", "Otherwise go to", "node"))); break;
+    case "action": out.push(section(c, "actions", "What happens", "action"), field(c, [], F("next", "Then go to", "node"))); break;
+    case "wait": out.push(field(c, [], F("seconds", "Seconds", "num", { req: 1, min: 0 })), field(c, [], F("next", "Then go to", "node"))); break;
+    case "checkpoint": out.push(field(c, [], F("name", "Name", "str")), field(c, [], F("save", "Also save the game", "bool", { d: false })), field(c, [], F("next", "Then go to", "node")), h("div", { class: "doc" }, "A retry brings back the player's money, items, position and everything else as it was here.")); break;
+    case "cinematic": out.push(field(c, [], F("name", "Cutscene", "id:cutscenes")), field(c, [], F("seconds", "Seconds", "num", { req: 1, min: 0, h: "at least as long as the cutscene" })), field(c, [], F("skippable", "The player may skip it", "bool", { d: true })), field(c, [], F("next", "Then go to", "node")), section(c, "actions", "When it starts", "action")); break;
+    case "random": out.push(section(c, "options", "Ways to go", "option")); break;
+    case "fail": out.push(field(c, [], F("reason", "What the player reads", "str"))); break;
+    case "end": out.push(field(c, [], F("outcome", "Name of this ending", "id:outcomes", { h: "other missions can ask for it" })), section(c, "actions", "Rewards", "action", "and what changes in the world")); break;
+    default: out.push(jsonBox(n, x => edit(() => { mission.nodes[id] = x; }, id + "/#", { side: false })));
+  }
+  const extra = TYPES[n.type] ? Object.keys(n).filter(k => !FIELDS[n.type].includes(k)) : [];
+  if (extra.length && !raw) out.push(h("div", { class: "note" }, "Fields the engine does not know: " + extra.join(", ") + ". They are kept; see JSON."));
+  out.push(h("div", { class: "sect row", style: "flex-wrap:wrap" }, h("button", { disabled: id === mission.start, onclick: () => edit(() => { mission.start = id; }) }, "Start here"), h("button", { onclick: () => { copy([id]); paste(clip); } }, "Duplicate"), h("button", { onclick: () => removeNodes([id]) }, "Delete")));
+  return out;
+}
+function changeType(id, ty) {
+  edit(() => {
+    const old = mission.nodes[id], n = TYPES[ty].sample(), to = exits(old)[0];
+    if (to) { const s = slots(n)[0]; if (s) setPath(n, s.path, to.to); }
+    // keep what both kinds have
+    for (const k of ["actions", "text", "name", "seconds"]) if (old[k] !== undefined && FIELDS[ty].includes(k)) n[k] = old[k];
+    mission.nodes[id] = n;
+  });
+}
+function missionForm() {
+  const c = ctx(""), raw = rawOpen.has("/#");
+  const out = [head(mission.title || mission.id || "Mission", "Mission", "", h("button", { class: "jt", onclick: showJson }, "{ } JSON")), h("div", { class: "doc" }, "Click a node to edit it. Drag from a dot on its right side to link it, or to empty space to add what comes next.")];
+  out.push(...problems.filter(p => !p.node).slice(0, 4).map(p => h("div", { class: "note" + (p.sev === "err" ? " err" : "") }, p.text)));
+  out.push(field(c, [], F("title", "Title", "str")), h("div", { class: "two" }, field(c, [], F("id", "Id", "str", { req: 1, h: "file name" })), field(c, [], F("category", "Kind", "str", { ph: "story, side…" }))), field(c, [], F("description", "Description", "text")), h("div", { class: "two" }, field(c, [], F("giver", "Given by", "id:speakers")), field(c, [], F("start", "First node", "node"))),
+    condField(c, "start_when", "Starts by itself when", "For example when the player walks up to a place. Without it, something has to start the mission: an interaction, a phone call, another mission."),
+    condField(c, "requires", "Can be played only when", "For example after another mission is done."),
+    h("div", { class: "sect" }, field(c, [], F("locked", "Hidden until another mission unlocks it", "bool", { d: false })), field(c, [], F("repeatable", "Can be played again", "bool", { d: false })), h("div", { class: "two" }, field(c, [], F("retry", "After a failure, try again from", "sel", { o: [["", "the last checkpoint"], ["start", "the start"], ["none", "nowhere"]] })), field(c, [], F("time_limit", "Time limit (s)", "num", { ph: "none", min: 0 })))),
+    section(c, "fail_if", "Fails when", "rule", "checked all the time"), section(c, "on_start", "When it starts", "action"), section(c, "on_complete", "When it is done", "action", "whatever the ending"), section(c, "on_fail", "When it fails", "action"));
+  const extra = Object.keys(mission).filter(k => !FIELDS.mission.includes(k)); if (extra.length) out.push(h("div", { class: "note" }, "Fields the engine does not know: " + extra.join(", ") + ". They are kept; see JSON."));
+  return out;
+}
+
+// ================================================================ problems, simulation, log
+function refresh() {
+  problems = check(mission);
+  if (engineRev === rev) for (const p of engineProblems) if (!problems.some(q => q.node === p.node && q.sev === p.sev && similar(q.text, p.text))) problems.push(p);
+  if (sim && simRev !== rev) { sim = null; simPath = -1; }
+  drawNodes(); drawEdges(); drawMini(); renderOut(); buttons(); title();
+  // the notes on top of the form
+  if (!side.contains(document.activeElement)) renderSide();
+}
+/** The engine often finds the same thing in other words. */
+function similar(a, b) {
+  const t = s => { s = s.toLowerCase(); return ["no goals", "nowhere|'next' is not|missing field `next`|no 'next'|does not exist", "no 'end'|no end node|never be completed", "never be reached|nothing leads here|unreachable", "never end|never reach an end|dead end", "no text|empty text|is empty", "waits forever", "waits there|waits here", "bonus|optional", "no cases", "holding out|survive"].findIndex(r => new RegExp(r).test(s)); };
+  const x = t(a); return a === b || x >= 0 && x === t(b);
+}
+function simVisits() { const v = {}; for (const p of sim.paths) for (const id of new Set(p.nodes)) v[id] = (v[id] || 0) + 1; return v; }
+function setTab(t) { tab = t; $("bottom").classList.remove("shut"); renderOut(); }
+function renderOut() {
+  const e = problems.filter(p => p.sev === "err").length, w = problems.length - e, out = $("out");
+  document.querySelectorAll("#tabs .tab").forEach(b => { b.classList.toggle("on", b.dataset.t === tab); if (b.dataset.t === "check") b.replaceChildren("Problems ", e ? h("span", { class: "badge err" }, String(e)) : "", w ? h("span", { class: "badge warn", style: "margin-left:3px" }, String(w)) : ""); });
+  $("bShut").textContent = $("bottom").classList.contains("shut") ? "▴" : "▾";
+  if (tab === "check") out.replaceChildren(problems.length ? "" : h("div", { class: "ok", style: "padding:4px 6px" }, "No problems. " + (sim ? "" : "Press Simulate to play every way through.")), ...problems.map(p => h("div", { class: "pb", onclick: () => goTo(p.node, p.path) }, h("span", { class: p.sev === "err" ? "err" : "warn" }, p.sev === "err" ? "Error" : "Check"), h("span", { class: "w" }, p.node || "mission"), h("span", {}, p.text))));
+  else if (tab === "log") out.replaceChildren(...(logLines.length ? logLines.map(l => h("div", { class: "dim" }, l)) : [h("div", { class: "dim" }, "What the engine answered is listed here.")]));
+  else if (!sim) out.replaceChildren(h("div", { class: "dim", style: "padding:4px 6px" }, engineOn ? "Press Simulate: the engine plays every answer, every branch and every failure, and shows here what a player could run into." : "Press Simulate to follow every way through the graph. With the game running, the engine plays it for real, with money, items and conditions."));
+  else {
+    const c = sim.node_coverage || {}, ch = sim.choice_coverage;
+    const word = p => p.result === "completed" ? "ok" : p.result === "failed" ? "warn" : "err";
+    out.replaceChildren(h("div", { class: "sumr" }, h("span", { class: sim.ok ? "ok" : "err" }, sim.ok ? "Every way plays through" : "Problems found"), h("span", {}, plural(sim.paths.length, "way") + ": " + (sim.paths_completed || 0) + " completed, " + (sim.paths_failed || 0) + " failed" + (sim.paths_stuck ? ", " + sim.paths_stuck + " stuck" : "") + (sim.truncated ? " (more exist)" : "")), h("span", {}, "Nodes played " + c.visited + " of " + c.total), ch ? h("span", {}, "Answers taken " + ch.taken + " of " + ch.total) : "", (sim.endings_unreached || []).length ? h("span", { class: "warn" }, "Never reached: " + sim.endings_unreached.join(", ")) : "", sim.dry ? h("span", { class: "dim" }, "Without the engine: conditions are not tested") : ""),
+      ...(sim.issues || []).map(i => h("div", { class: "pb", onclick: () => { const n = Object.keys(mission.nodes).find(k => i.includes("'" + k + "'")); if (n) goTo(n); } }, h("span", { class: "err" }, "Problem"), h("span", {}, i))),
+      ...sim.paths.map((p, i) => h("div", { class: "path" + (i === simPath ? " on" : ""), title: "Show this way on the graph", onclick: () => { simPath = simPath === i ? -1 : i; drawNodes(); drawEdges(); renderOut(); simBar(); } }, h("span", { class: "r " + word(p) }, p.result), h("span", { class: "o", title: p.detail }, p.detail || ""), h("span", { class: "c" }, (p.choices || []).map(x => String(x[1]).replace(/^(choice|goal \d+): /, "")).join(" › ") || "no decisions"), h("span", { class: "m" }, [p.money ? (p.money > 0 ? "+$" : "−$") + Math.abs(p.money) : "", p.xp ? "+" + p.xp + " XP" : "", p.seconds != null ? Math.round(p.seconds) + " s" : ""].filter(Boolean).join("  ")))));
+  }
+}
+function simBar() { const b = $("clearsim"); b.style.display = sim ? "flex" : "none"; if (sim) b.firstElementChild.textContent = simPath >= 0 ? "Way " + (simPath + 1) + ": " + sim.paths[simPath].result : sim.paths.length + " ways played" + ((sim.node_coverage.unvisited || []).length ? ", " + plural(sim.node_coverage.unvisited.length, "node") + " never" : ", every node reached"); }
+document.querySelector("#clearsim button").onclick = () => { if (simPath >= 0) simPath = -1; else sim = null; simBar(); drawNodes(); drawEdges(); drawMini(); renderOut(); };
+async function simulate() {
+  const at = rev;
+  if (engineOn) { const r = await ask("simulate_player", { mission: exportMission() }); if (r) sim = r.report || r; else return; } else sim = drySim(mission, 300);
+  simRev = at; simPath = -1; tab = "sim"; $("bottom").classList.remove("shut"); drawNodes(); drawEdges(); drawMini(); renderOut(); simBar();
+}
+function log(s) { logLines.unshift(new Date().toLocaleTimeString() + "  " + s); logLines.length = Math.min(logLines.length, 200); if (tab === "log") renderOut(); }
+document.querySelectorAll("#tabs .tab").forEach(b => { b.onclick = () => setTab(b.dataset.t); });
+$("bShut").onclick = () => { $("bottom").classList.toggle("shut"); renderOut(); };
+
+// ================================================================ files
+function setMission(m, from, saved) {
+  if (m && m.mission && !m.nodes) m = m.mission;
+  if (!m || typeof m !== "object" || !m.nodes || typeof m.nodes !== "object") return toast("That is not a mission: it has no nodes"), false;
+  m = clone(m); listForm = Array.isArray(m.nodes); hadStart = m.start !== undefined;
+  if (listForm) {
+    const o = {}; for (const [i, n] of m.nodes.entries()) { const id = n && n.id != null ? String(n.id) : "node_" + (i + 1), c = Object.assign({}, n); delete c.id; o[id] = c; }
+    if (!hadStart && m.nodes[0]) m.start = String(m.nodes[0].id);
+    m.nodes = o;
+  }
+  mission = m; pos = {}; sel = new Set(); edge = null; undoStack = []; redoStack = []; sim = null; simPath = -1; live = null; engineRev = -1; rawOpen.clear(); cardOpen.clear(); rev++;
+  savedText = saved === undefined ? text() : saved; simBar(); renderSide(); renderGraph(); refresh(); firstLook(); autosave(); if (engineOn) engineCheck(); log("Opened " + (m.id || "a mission") + " from " + from); return true;
+}
+const guard = async () => !mission || !dirty() || await confirmBox("Leave this mission?", "The changes to “" + (mission.title || mission.id) + "” are not saved.", "Leave without saving");
+async function openFiles(files) {
+  for (const f of files) {
+    let v; try { v = JSON.parse(await f.text()); } catch (e) { toast(f.name + " is not valid JSON: " + e.message); continue; }
+    if (v && !v.nodes && ["items", "shops", "contacts", "factions", "weapons", "activities", "interactions"].some(k => v[k])) { learn(definitions(v)); toast("Names from " + f.name + " are offered while you type"); continue; }
+    if (await guard()) { fileName = f.name; setMission(v, f.name); }
+  }
+}
+/** The names in a gameplay/*.json file, for working without the engine. */
+function definitions(d) {
+  const l = v => Array.isArray(v) ? v : v && typeof v === "object" ? Object.entries(v).map(([id, x]) => Object.assign({ id }, x)) : [], in1 = (v, k) => v && !Array.isArray(v) && v[k] ? v[k] : v;
+  return { items: l(d.items), shops: l(d.shops), weapons: l(d.weapons), factions: l(in1(d.factions, "factions")), crimes: l(d.crimes), properties: l(d.properties), contacts: l(in1(d.contacts, "contacts")), activities: l(d.activities).map(x => ({ id: x.id, name: x.name, position: x.start || x.pickup })), interactions: l(d.interactions).map(x => ({ id: x.id, name: x.prompt, position: x.position })), axes: Object.keys((d.factions && d.factions.axes) || {}), vars: Object.keys(d.vars || {}), skills: l((d.progression || {}).skills) };
+}
+function learn(k) { for (const [a, b] of Object.entries(k)) if (b && (!Array.isArray(b) || b.length)) known[a] = b; renderSide(); if (mission) { drawNodes(); drawEdges(); } }
+function download() {
+  const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(exportMission(), null, 2) + "\n"], { type: "application/json" })), download: (mission.id || "mission") + ".json" });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); savedText = text(); autosave(); log("Saved " + a.download);
+}
+$("file").onchange = e => { openFiles([...e.target.files]); e.target.value = ""; };
+
+// ================================================================ windows over the page
+function modal(...kids) { const m = $("modal"), b = m.querySelector(".box"); b.replaceChildren(...kids); m.classList.add("on"); const f = b.querySelector("[autofocus]") || b.querySelector("button"); if (f) f.focus(); return b; }
+function closeModal() { $("modal").classList.remove("on"); if (closeModal.cb) { const f = closeModal.cb; closeModal.cb = null; f(); } }
+$("modal").addEventListener("pointerdown", e => { if (e.target === $("modal")) closeModal(); });
+function confirmBox(t, s, yes) { return new Promise(ok => { modal(h("div", { class: "bh" }, h("h2", {}, t)), h("p", { class: "dim" }, s), h("div", { class: "row", style: "justify-content:flex-end" }, h("button", { onclick: () => closeModal() }, "Keep editing"), h("button", { class: "primary", onclick: () => { closeModal.cb = null; closeModal(); ok(true); } }, yes))); closeModal.cb = () => ok(false); }); }
+function showTemplates() {
+  modal(h("div", { class: "bh" }, h("h2", {}, "Start a new mission"), h("button", { class: "quiet", onclick: closeModal }, "Close")), h("p", { class: "dim", style: "margin-top:0" }, "Each one is complete and plays as it is" + (playerPos ? ", placed around the player." : ".") + " Change the words, the places and the rewards."),
+    h("div", { class: "tpls" }, TEMPLATES.map(t => h("button", { class: "tpl", onclick: async () => { closeModal(); if (!await guard()) return; let m = clone(t.m); if (playerPos) m = shiftPlaces(m, Math.round(playerPos[0]), Math.round(playerPos[2])); let id = m.id, i = 1; while ((known.missions || []).some(x => x.id === id)) id = m.id + "_" + (++i); m.id = id; fileName = ""; setMission(m, "a template"); } }, h("b", {}, t.t), h("span", {}, t.d)))));
+}
+function showJson() {
+  const t = h("textarea", { class: "code", style: "height:56vh", spellcheck: "false", value: JSON.stringify(exportMission(), null, 2) });
+  modal(h("div", { class: "bh" }, h("h2", {}, "Mission as JSON"), h("button", { onclick: () => navigator.clipboard && navigator.clipboard.writeText(t.value).then(() => toast("Copied")) }, "Copy"), h("button", { class: "primary", onclick: () => { try { const v = JSON.parse(t.value), s = savedText, u = JSON.stringify([mission, pos]), us = [...undoStack]; if (setMission(v, "JSON", s)) { undoStack = [...us, u]; buttons(); closeModal(); } } catch (e) { toast("Not valid JSON: " + e.message); } } }, "Use this"), h("button", { class: "quiet", onclick: closeModal }, "Close")), t);
+}
+function showHelp() {
+  const K = [["Add what comes next", "drag a dot to empty space"], ["Link two nodes", "drag a dot onto a node"], ["Add a node", "double-click"], ["Move around", "drag the background"], ["Zoom", "mouse wheel"], ["Select several", "Shift + drag, Shift + click"], ["Select all", "Ctrl A"], ["Show everything", "F"], ["Actual size", "0"], ["Search", "Ctrl F"], ["Copy, paste", "Ctrl C, Ctrl V"], ["Duplicate", "Ctrl D"], ["Delete", "Del"], ["Undo, redo", "Ctrl Z, Ctrl Y"], ["Nudge", "arrow keys"], ["Save", "Ctrl S"], ["Open", "Ctrl O"], ["Simulate", "Ctrl Enter"], ["Close, deselect", "Esc"], ["This help", "?"]];
+  modal(h("div", { class: "bh" }, h("h2", {}, "How it works"), h("button", { class: "quiet", onclick: closeModal }, "Close")),
+    h("p", { style: "margin-top:0" }, "A mission is a set of nodes. The player starts at the one marked Start and follows the links. Objectives wait for the player, dialogues wait for an answer, the rest happens at once. Every way should come to an End or a Fail."),
+    h("p", {}, "The panel at the bottom lists what is wrong while you work; click a line to go there. Simulate plays every way through and shows what is never reached. Your work is kept in this browser until you save it."),
+    h("p", { class: "dim" }, engineOn ? "The game is running: names, places and the player's position come from it, and Save to game writes missions/" + mission.id + ".json, which the game picks up at once." : "The game is not running, so names are offered only from this mission. Open a gameplay/*.json file of your game to load its items, people and places, or start the game and open http://127.0.0.1:7777/missions/editor."),
+    h("div", { class: "keys" }, K.map(k => h("div", {}, h("span", {}, k[0]), h("kbd", {}, k[1])))));
+}
+function toast(s) { const t = $("toast"); t.textContent = s; t.style.display = "block"; clearTimeout(toast.t); toast.t = setTimeout(() => { t.style.display = "none"; }, 3200); }
+
+// ================================================================ search
+function find(q) { return Object.entries(mission.nodes).filter(([id, n]) => id.toLowerCase().includes(q) || JSON.stringify(n).toLowerCase().includes(q) || (TYPES[n.type] || { name: "" }).name.toLowerCase() === q).map(e => e[0]); }
+let qi = -1;
+$("q").addEventListener("input", () => { const q = $("q").value.trim().toLowerCase(); qi = -1; $("qn").textContent = q ? plural(find(q).length, "node") : ""; drawNodes(); drawEdges(); });
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") { const l = find($("q").value.trim().toLowerCase()); if (l.length) { qi = (qi + (e.shiftKey ? -1 : 1) + l.length) % l.length; $("qn").textContent = (qi + 1) + " of " + l.length; goTo(l[qi]); $("q").focus(); } } else if (e.key === "Escape") { $("q").value = ""; $("qn").textContent = ""; $("q").blur(); drawNodes(); drawEdges(); e.stopPropagation(); } });
+
+// ================================================================ the engine
 async function rpc(method, params) {
-  const r = await fetch("/rpc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, params: params || {} }) });
-  const v = await r.json();
+  const r = await fetch("/rpc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, params: params || {} }) }), v = await r.json();
   if (v.ok === false || v.error) throw new Error(typeof v.error === "string" ? v.error : (v.error && v.error.message) || "error");
   return v.result !== undefined ? v.result : v;
 }
+async function ask(method, params) { try { const r = await rpc(method, params); log(method + ": ok"); return r; } catch (e) { log(method + ": " + e.message); toast(e.message.length > 160 ? short(e.message, 160) : e.message); return null; } }
 async function connect() {
   if (!location.protocol.startsWith("http")) return;
-  try {
-    const r = await rpc("list_missions", {});
-    const list = Array.isArray(r) ? r : (r.missions || r.defined || []);
-    const sel = $("eList"); sel.innerHTML = '<option value="">(missions)</option>';
-    for (const m of list) { const id = typeof m === "string" ? m : m.id; const o = document.createElement("option"); o.value = id; o.textContent = (m.title ? m.title + " — " : "") + id; sel.appendChild(o); }
-    engineOn = true; $("eDot").classList.add("on"); $("eText").textContent = "Engine";
-  } catch (e) { engineOn = false; $("eText").textContent = "No engine"; }
-  updateButtons();
-}
-function updateButtons() {
-  for (const id of ["eList", "eLoad", "eSave", "eSim", "ePlay"]) $(id).disabled = !engineOn;
-  $("bUndo").disabled = !undoStack.length; $("bRedo").disabled = !redoStack.length;
-}
-async function engineDo(label, f) {
-  try { const r = await f(); log(label + " ok"); return r; } catch (e) { log(label + ": " + e.message); toast(label + ": " + e.message); }
-}
-$("eLoad").onclick = () => { const id = $("eList").value; if (id) engineDo("get_mission " + id, async () => load(await rpc("get_mission", { id }), "the engine")); };
-$("eSave").onclick = () => engineDo("create_mission", async () => {
-  const r = await rpc("create_mission", { mission, save: true });
-  if (r && (r.errors || r.warnings)) showCheck({ ok: !(r.errors || []).length, errors: r.errors, warnings: r.warnings, dead_ends: r.dead_ends, unreachable: r.unreachable }, "engine");
-  toast("Saved to the engine"); connect();
-});
-$("eSim").onclick = () => engineDo("simulate_player", async () => showSim(await rpc("simulate_player", { mission })));
-$("ePlay").onclick = () => engineDo("start_mission", async () => { await rpc("create_mission", { mission, save: false }); await rpc("start_mission", { id: mission.id }); toast("Started in the game"); });
-$("bCheck").onclick = async () => {
+  let was = engineOn;
+  try { const l = await rpc("list_missions"); engineOn = true; known.missions = (l.missions || []).map(m => ({ id: m.id, name: m.title, outcome: m.outcome, state: m.state })); } catch (e) { engineOn = false; }
   if (engineOn) {
-    const r = await engineDo("validate_mission", () => rpc("validate_mission", { mission }));
-    if (r) return showCheck(r.report || r, "engine");
+    try { const k = await rpc("gameplay_ids"); playerPos = k.player || playerPos; tagPos = {}; known = Object.assign(known, k, { tags: (k.actors || []).map(a => ({ id: a.tag, name: a.name || (a.count > 1 ? a.count + " nearby" : "") })), missions: known.missions }); } catch (e) { /* an older engine: names from this mission only */ }
+    if (!was) { log("Connected to the engine"); if (mission) { engineCheck(); renderSide(); drawNodes(); drawEdges(); } }
   }
-  showCheck(check(mission), "local");
+  const s = $("eList"); s.replaceChildren(h("option", { value: "" }, "Open from game…"), ...(known.missions || []).map(m => h("option", { value: m.id }, (m.name || m.id) + (m.state ? " (" + m.state + ")" : ""))));
+  buttons();
+}
+function buttons() {
+  $("eDot").classList.toggle("on", engineOn); $("eText").textContent = engineOn ? "" : "No engine"; $("eDot").title = engineOn ? "Connected to the running engine" : "The game is not running";
+  for (const id of ["eList", "ePlay", "eSave"]) $(id).style.display = engineOn ? "" : "none";
+  $("bSave").className = engineOn ? "" : "primary"; $("bUndo").disabled = !undoStack.length; $("bRedo").disabled = !redoStack.length;
+}
+async function player() {
+  try { const k = await rpc("get_state"), p = k.player || k; const q = Array.isArray(p.position) ? p.position : [p.x, p.y, p.z]; if (q.every(Number.isFinite)) { playerPos = q.map(r1); return playerPos; } } catch (e) { toast(e.message); }
+  return null;
+}
+async function engineCheck() {
+  const at = rev; let r;
+  try { r = await rpc("validate_mission", { mission: exportMission() }); } catch (e) { r = { errors: [e.message], warnings: [] }; }
+  if (at !== rev) return;
+  const one1 = (sev, t) => { const m = /^node '([^']+)'(?: \(([^)]*)\)| goal (\d+)| choice (\d+)| line (\d+))?:? ?(.*)$/s.exec(t); if (!m) return { sev, node: "", text: t }; const p = m[3] ? ["goals", +m[3]] : m[4] ? ["choices", +m[4]] : m[5] ? ["lines", +m[5]] : undefined; return { sev, node: mission.nodes[m[1]] ? m[1] : "", path: p, text: (m[3] ? "Goal " + (+m[3] + 1) + ": " : m[4] ? "Answer " + (+m[4] + 1) + ": " : m[2] ? "(" + m[2] + ") " : "") + m[6] }; };
+  engineProblems = [...(r.errors || []).map(t => one1("err", t)), ...(r.warnings || []).map(t => one1("warn", t))]; engineRev = rev; const s = sim, p = simPath, sr = simRev; refresh(); if (sr === rev) { sim = s; simPath = p; }
+}
+async function saveEngine() {
+  const m = exportMission(), r = await ask("create_mission", { mission: m, save: true }); if (!r) { setTab("check"); return false; }
+  savedText = JSON.stringify(m); autosave(); toast("Saved" + (r.path ? " to " + r.path : "") + ((r.warnings || []).length ? " with " + plural(r.warnings.length, "warning") : "")); connect(); return true;
+}
+$("eSave").onclick = saveEngine;
+$("eList").onchange = async e => { const id = e.target.value; e.target.value = ""; if (!id || !await guard()) return; const r = await ask("get_mission", { id }); if (r) { fileName = ""; setMission(r.mission || r, "the game"); } };
+$("ePlay").onclick = async () => {
+  if (!await ask("create_mission", { mission: exportMission(), save: false })) return;
+  if (await ask("start_mission", { id: mission.id, force: true })) { toast("Started in the game. The graph shows where the player is."); follow(mission.id); }
 };
+/** While the mission runs in the game, mark the node the player is at. */
+async function follow(id) {
+  clearTimeout(follow.t); let r; try { r = await rpc("mission_state", { id }); } catch (e) { r = null; }
+  if (!mission || mission.id !== id) { live = null; return; }
+  const at = r && r.run && r.run.node, done = !at; if ((live && live.node) !== at) { live = at ? { node: at } : null; drawNodes(); drawEdges(); }
+  if (!done) follow.t = setTimeout(() => follow(id), 1000); else if (r) { const s = r.state === "failed" ? "Failed: " + ((r.failure || {}).reason || "") : "Finished: " + (r.outcome || r.state); log(s); toast(s); }
+}
+setInterval(() => { if (!document.hidden) connect(); }, 10000);
 
-// ---------------------------------------------------------------- toolbar
-$("bNew").onclick = () => load(clone(SAMPLE), "a template");
-$("bOpen").onclick = () => $("file").click();
-$("bSave").onclick = download;
-$("bPaste").onclick = () => { $("mText").value = JSON.stringify(mission, null, 2); $("modal").style.display = "flex"; };
-$("mClose").onclick = () => $("modal").style.display = "none";
-$("mCopy").onclick = () => { navigator.clipboard && navigator.clipboard.writeText($("mText").value).then(() => toast("Copied")); };
-$("mApply").onclick = () => { try { load(JSON.parse($("mText").value), "pasted JSON"); $("modal").style.display = "none"; } catch (e) { toast("Not valid JSON: " + e.message); } };
-$("bAdd").onclick = () => addNode($("addType").value);
-$("bLayout").onclick = () => { commit(); mission.editor = mission.editor || {}; mission.editor.layout = autoLayout(mission); renderAll(); fit(); };
-$("bUndo").onclick = undo; $("bRedo").onclick = redo;
+// ================================================================ buttons and keys
+$("bNew").onclick = showTemplates; $("bOpen").onclick = () => $("file").click(); $("bSave").onclick = download; $("bJson").onclick = showJson; $("bHelp").onclick = showHelp;
+$("bUndo").onclick = undo; $("bRedo").onclick = redo; $("bSim").onclick = simulate;
+$("bPal").onclick = () => { $("app").classList.toggle("nopal"); applyView(); };
+$("bLayout").onclick = () => { edit(() => { pos = arrange(); keepLayout(); }); fit(); };
+$("zoom").addEventListener("click", e => { const z = e.target.dataset.z, r = canvas.getBoundingClientRect(); if (z === "fit") fit(); else if (z) zoomAt(z === "one" ? 1 : view.z * (z === "in" ? 1.25 : 0.8), r.width / 2, r.height / 2); });
+window.addEventListener("resize", () => mission && applyView());
+window.addEventListener("keyup", e => { if (e.code === "Space") space = false; });
+window.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "") && document.activeElement.type !== "checkbox", mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), eat = f => { e.preventDefault(); f(); };
+  if (k === "escape") { if ($("modal").classList.contains("on")) return closeModal(); if ($("quick").style.display === "block") return hideQuick(); if (typing) return document.activeElement.blur(); if (sim) return document.querySelector("#clearsim button").click(); return select([]); }
+  if ($("modal").classList.contains("on")) return;
+  if (mod && k === "s") return eat(() => engineOn ? saveEngine() : download()); if (mod && k === "o") return eat(() => $("file").click()); if (mod && k === "f") return eat(() => { $("q").focus(); $("q").select(); }); if (mod && k === "enter") return eat(simulate);
+  if (typing) return;
+  if (mod && k === "z") return eat(e.shiftKey ? redo : undo); if (mod && k === "y") return eat(redo); if (mod && k === "a") return eat(() => select(Object.keys(mission.nodes)));
+  if (mod && k === "c" && sel.size && !String(getSelection())) return eat(() => copy([...sel])); if (mod && k === "v") return eat(() => paste()); if (mod && k === "d" && sel.size) return eat(() => { copy([...sel]); paste(clip); }); if (mod && k === "x" && sel.size) return eat(() => { copy([...sel]); removeNodes([...sel]); });
+  if (mod) return;
+  if (k === "delete" || k === "backspace") { if (edge) return eat(() => { const x = edge; edge = null; unlink(x.from, x.path); }); if (sel.size) return eat(() => removeNodes([...sel])); }
+  if (k === "f") return eat(() => fit(sel.size > 1 ? [...sel] : null)); if (k === "0") return eat(() => { const r = canvas.getBoundingClientRect(); zoomAt(1, r.width / 2, r.height / 2); }); if (e.key === "?") return eat(showHelp);
+  if (e.code === "Space" && !(document.activeElement || {}).matches?.("button")) { space = true; e.preventDefault(); }
+  const d = { arrowleft: [-12, 0], arrowright: [12, 0], arrowup: [0, -12], arrowdown: [0, 12] }[k];
+  if (d && sel.size) eat(() => edit(() => { for (const i of sel) pos[i] = [pos[i][0] + d[0], pos[i][1] + d[1]]; keepLayout(); }, "nudge", { side: false }));
+});
 
-renderAll();
-fit();
-showCheck(check(mission), "local");
-connect();
-if (typeof module !== "undefined") module.exports = { autoLayout, check, exits };
+// ================================================================ start
+(function () {
+  let d = null; try { d = JSON.parse(localStorage.getItem("autbot.missions.draft")); } catch (e) { /* none */ }
+  if (d && d.mission && d.mission.nodes) { setMission(d.mission, "this browser", d.saved || ""); if (d.pos) { pos = d.pos; renderGraph(); firstLook(); } fileName = d.fileName || ""; toast("Your unsaved work is back"); }
+  else { setMission(clone(TEMPLATES[0].m), "a template"); }
+  connect();
+})();
 </script>
 </body>
 </html>
