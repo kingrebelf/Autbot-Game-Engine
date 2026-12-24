@@ -75,6 +75,11 @@ impl F {
             "tool_board" => self.tool_board(),
             "pipe_wall" => self.pipes(),
             "flags" => self.flags(),
+            "ceiling_panel" => {
+                let (w, d, h) = self.half();
+                self.k.bx([-w, 0.0, -d], [w, h, d], &plain([0.7, 0.71, 0.72], 0.5));
+                self.k.bx([-w + 0.02, -0.004, -d + 0.02], [w - 0.02, 0.0, d - 0.02], &plain([0.98, 0.98, 0.96], 0.4));
+            }
             _ => return false,
         }
         true

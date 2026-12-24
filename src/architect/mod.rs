@@ -27,6 +27,7 @@ pub mod geom;
 pub mod grade;
 mod grading;
 pub mod interior;
+mod signs;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod lettering;

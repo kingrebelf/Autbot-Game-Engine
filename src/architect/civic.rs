@@ -29,6 +29,15 @@ pub struct Book {
     pub suites: BTreeMap<String, Suite>,
     /// Where the pieces of a room stand, by room kind.
     pub sets: BTreeMap<String, Vec<Piece>>,
+    /// The room table itself is read by the rules; here only how each room is finished.
+    pub rooms: BTreeMap<String, Look>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    /// grand | court | carpet | library | kids | lab | theatre | cell | heavy | plant | gallery | gym | wet | stand
+    pub look: String,
 }
 
 /// What one kind of building is made of.
@@ -193,6 +202,12 @@ pub fn is_void(kind: &str) -> bool {
     kind.starts_with("void_")
 }
 
+/// How a room of a public building is finished ("" = plain offices and corridors); None for any other building.
+pub fn look_of(building: &str, kind: &str) -> Option<&'static str> {
+    let b = book();
+    b.buildings.contains_key(building).then(|| b.rooms.get(kind.trim_start_matches("void_")).map_or("", |r| r.look.as_str()))
+}
+
 /// Plan a building that has a brief; None if it has none (or cannot follow it here), for the plain planner.
 pub fn plan_building(rs: &RuleSet, inp: &Input) -> Option<BuildingPlan> {
     let brief = book().buildings.get(&inp.building)?;
@@ -232,7 +247,11 @@ pub fn plan_building(rs: &RuleSet, inp: &Input) -> Option<BuildingPlan> {
             break;
         }
     }
-    best.map(|b| b.1)
+    best.map(|(_, mut p)| {
+        p.name = super::names::company(&inp.building, inp.seed, &super::names::Place::of(rs, "")).name;
+        p.year = rs.year;
+        p
+    })
 }
 
 // ------------------------------------------------------------------ the frame
@@ -286,7 +305,7 @@ impl Unit {
         if self.len > 0.0 { self.min_w } else { self.min_w.max(self.min_area / depth) }
     }
     fn usual(&self, depth: f32) -> f32 {
-        if self.len > 0.0 { self.len } else { self.min_w.max(self.area / depth) }
+        if self.len > 0.0 { self.len } else { self.min_w.max(self.area / depth).max(if self.area >= 9.0 { depth * 0.42 } else { 0.0 }) }
     }
 }
 
@@ -384,7 +403,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
         per_floor_wc = ((occupants as f32 / per_wc / floors as f32).ceil() as u32).clamp(1, 10);
     }
     let mut plan = BuildingPlan {
-        building: inp.building.clone(), label: bt.label.clone(), plan: "civic".into(), width: r3(w), depth: r3(d), floors, floor_height_m: fh, exterior_wall_m: t, interior_wall_m: wi, occupants, bedrooms: 0, wcs_required: 0,
+        name: String::new(), year: 0, building: inp.building.clone(), label: bt.label.clone(), plan: "civic".into(), width: r3(w), depth: r3(d), floors, floor_height_m: fh, exterior_wall_m: t, interior_wall_m: wi, occupants, bedrooms: 0, wcs_required: 0,
         levels: (0..floors).map(|i| Level { index: i, y: r3(i as f32 * fh), rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }).collect(),
         stairs: vec![], notes, is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: true,
     };
@@ -609,7 +628,7 @@ fn frame<'a>(cx: &mut Ctx, br: &Brief, ends: &[&'a End], w: f32, d: f32, floors:
     let one = |d: f32| (d - cw - 2.0 * wi) * 0.5;
     let mut ribs = vec![];
     let (front, back);
-    if one(id) < 9.2 && block_min == 0.0 || one(id) < 6.6 {
+    if one(id) < if attempt < 3 { (br.row_m * 1.35).min(9.2) } else { 9.2 } && block_min == 0.0 || one(id) < 6.6 {
         // one corridor, rooms before and behind it
         let rem = id - cw - 2.0 * wi;
         let b = (rem * 0.5).max(stair_d);
@@ -635,7 +654,8 @@ fn frame<'a>(cx: &mut Ctx, br: &Brief, ends: &[&'a End], w: f32, d: f32, floors:
         let rem = id - n as f32 * (cw + 2.0 * wi);
         let mut row = row;
         let mut m = (rem - 2.0 * row) / (n - 1) as f32;
-        let want = block_min.max(stair_d + 0.1).max(6.0);
+        // (a thin block is one row of stores and washrooms between the corridors)
+        let want = block_min.max(stair_d + 0.1).max(if block_min > 0.0 { 6.0 } else { 3.6 });
         if m < want {
             // take it from the outer rows
             row = (rem - (n - 1) as f32 * want) * 0.5;

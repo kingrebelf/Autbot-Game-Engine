@@ -206,6 +206,21 @@ fn main() {
                 render(&sc, &Cam { eye: mid + Vec3::new(0.0, 0.42, 0.91) * far, look: mid, fov: 21.0, w: 1600, h: 1100 }, Vec3::new(0.5, 0.8, 0.6), true, &out.replace(".png", &format!("{n}.png")));
             }
         }
+        // lab views '{"era":..,"building":..,"seed":1,"rooms":["courtroom","corridor"],"dir":"out"}': plan a public building and take a picture of the first room of each kind from its best corner (every kind without rooms)
+        "views" => {
+            let b = a["building"].as_str().unwrap(); let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let dir = a.get("dir").and_then(|v| v.as_str()).unwrap_or("out");
+            let p = floorplan::plan_building(&rs, &Input { building: b.into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: "middle".into(), seed: n("seed").unwrap_or(1.0) as u64 }).unwrap(); println!("{} {} x {} m, {} floors", p.name, p.width, p.depth, p.levels.len());
+            let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let o = geom::Obb { c: Vec2::new(p.width * 0.5, p.depth * 0.5), half: Vec2::new(p.width, p.depth) * 0.5, angle: 0.0 };
+            let r = draw::draw_building(&mut lab, &p, o, 60.3, true, vec![], String::new(), 100000, prof.region.clone(), prof.era.clone(), String::new()); let tris: usize = lab.ents.iter().filter_map(|e| lab.meshes.get(&e.mesh)).map(|m| m.indices.len() / 3).sum(); println!("{} entities {} meshes {tris} triangles", r.0.len(), lab.meshes.len());
+            let want: Option<Vec<&str>> = a.get("rooms").and_then(|v| v.as_array()).map(|v| v.iter().map(|x| x.as_str().unwrap()).collect()); let mut seen: Vec<String> = vec![]; let (w, h) = (a.get("w").and_then(|v| v.as_u64()).unwrap_or(960) as usize, a.get("h").and_then(|v| v.as_u64()).unwrap_or(600) as usize);
+            for l in &p.levels { for r in &l.rooms { if seen.contains(&r.kind) || r.kind.starts_with("void_") || want.as_ref().is_some_and(|k| !k.contains(&r.kind.as_str())) || want.is_none() && matches!(r.kind.as_str(), "stair" | "lift" | "storage") { continue; } seen.push(r.kind.clone());
+                let [x0, z0, x1, z1] = r.rect; let (cx, cz) = ((x0 + x1) * 0.5, (z0 + z1) * 0.5); let i = 0.35; let y = 60.3 + l.y;
+                // the corner with the least furniture in it
+                let eye = [(x0 + i, z0 + i), (x1 - i, z0 + i), (x0 + i, z1 - i), (x1 - i, z1 - i)].into_iter().max_by(|p, q| { let f = |c: &(f32, f32)| l.doors.iter().filter(|d| !d.open && (d.a == r.id || d.b == r.id)).map(|d| { let (x, z) = if d.axis == geom::Axis::X { (d.centre, d.at) } else { (d.at, d.centre) }; (x - c.0).hypot(z - c.1) - 0.9 }).fold(9.0f32, f32::min).min(l.items.iter().filter(|k| k.room == r.id && k.kind != "light" && k.height > 0.9).map(|k| { let dx = (k.rect[0] - c.0).max(c.0 - k.rect[2]).max(0.0); let dz = (k.rect[1] - c.1).max(c.1 - k.rect[3]).max(0.0); dx.hypot(dz) }).fold(9.0f32, f32::min)); f(p).total_cmp(&f(q)) }).unwrap();
+                let look = Vec3::new(cx + (cx - eye.0) * 0.25, y + 1.0, cz + (cz - eye.1) * 0.25); let out = format!("{dir}/{b}_{}.png", r.kind); println!("  {} {:.1} x {:.1} -> {out}", r.label, x1 - x0, z1 - z0);
+                let e = Vec3::new(eye.0, y + 1.75, eye.1); let sc = lab.scene(e, (x1 - x0).hypot(z1 - z0) + 14.0); render(&sc, &Cam { eye: e, look, fov: 66.0, w, h }, Vec3::new(0.55, 0.75, 0.45), true, &out);
+            } }
+        }
         "interior" => {
             let n = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32); let p = floorplan::plan_building(&rs, &Input { building: a["building"].as_str().unwrap().into(), width: n("width"), depth: n("depth"), floors: n("floors").map(|v| v as u32), tier: a.get("tier").and_then(|v| v.as_str()).unwrap_or("middle").into(), seed: n("seed").unwrap_or(1.0) as u64 }).unwrap();
             println!("{} x {} m, {} levels", p.width, p.depth, p.levels.len()); for l in &p.levels { for r in &l.rooms { println!("  y{:.1} {} {} {:?}", l.y, r.id, r.kind, r.rect); } } if let Some(f) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(f, serde_json::to_string(&p).unwrap()).unwrap(); }
