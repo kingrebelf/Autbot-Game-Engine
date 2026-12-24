@@ -12,7 +12,11 @@ From an agent, once the world looks right:
     create_game {dir: "games/woodcutter", name: "Woodcutter"}
 
 This writes `games/woodcutter/game.json` and saves the current world as `games/woodcutter/scenes/start.json`,
-along with the destruction profile and any game actions (`define_action`). Or write the folder by hand.
+along with the destruction profile and any game actions (`define_action`). The files the world uses come along at the
+same paths: models with their textures, `.bin` files and import records, sounds, `.rhai` files, prefabs, cutscenes and
+voices named by the scene, its scripts or each other, and everything in `missions/` and `gameplay/`. The answer lists
+`missing_files`: what is named but was not found. Two things to copy by hand: vehicle mods (`mods/`), and files whose
+names a script puts together from parts. Or write the folder by hand.
 
 ## 2. game.json
 
@@ -44,7 +48,8 @@ along with the destruction profile and any game actions (`define_action`). Or wr
 | `actions` | none | game actions with their default bindings (see [INPUT.md](INPUT.md)) |
 
 Unknown fields are refused, so typing mistakes are caught. `check_game {dir}` checks everything, including that
-the start scene exists.
+the start scene exists, and lists `missing_files`: models, sounds and scripts its scenes and data name but the folder
+does not have.
 
 ## 3. Try it
 
@@ -59,8 +64,9 @@ is always on headless).
     autbot package --game games/woodcutter --out dist/woodcutter
 
 or `package_game {game, out}` from an agent. The output folder must be new, empty, or an earlier package of the
-same game; it must not be inside the game folder. Saves, screenshots, the settings file, logs and `.git` are left
-out. The package contains:
+same game; it must not be inside the game folder. Saves, screenshots, captures, caches, the settings file, logs and
+`.git` are left out. Packaging again into the same folder removes files the game no longer has and keeps a player's
+saves there. The package contains:
 
 | File | |
 | --- | --- |

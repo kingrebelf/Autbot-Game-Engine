@@ -156,6 +156,7 @@ fn sanitize_label(l: &str) -> Result<String, String> {
     if s.is_empty() || s.len() > 64 || s.starts_with('.') || s != l {
         return Err(format!("build label '{l}' must be 1-64 letters, digits, '_', '-' or '.' (not starting with '.')"));
     }
+    crate::robust::check_not_reserved(&s)?;
     Ok(s)
 }
 

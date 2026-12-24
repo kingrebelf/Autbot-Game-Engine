@@ -214,7 +214,6 @@ have no usable graphics card, so the GPU tests only run in an optional second jo
 | `image` | PNG output for screenshots |
 | `fontdue` | Reads the interface fonts (Inter, JetBrains Mono in `assets/fonts/`) into the text atlas |
 | `serde`, `serde_json` | Settings, scenes, API messages |
-| `tiny_http` | Local HTTP server for the agent API |
 | `pollster` | Blocking on wgpu's async start-up calls |
 | `anyhow`, `log`, `env_logger` | Errors and logging |
 

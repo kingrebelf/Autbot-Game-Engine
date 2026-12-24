@@ -26,6 +26,7 @@ mod meshlets;
 mod fauna;
 mod forest;
 mod hiz;
+mod http;
 mod mcp;
 // the flat-world functions: kept to re-base old scenes onto the planet (and for their golden tests)
 #[cfg_attr(not(test), allow(dead_code))]
@@ -73,6 +74,9 @@ mod population;
 mod destruction;
 mod editor;
 mod earth;
+mod geology;
+mod geomap;
+mod planet_tools;
 mod savegame;
 mod input;
 mod audio;
@@ -169,6 +173,10 @@ OPTIONS
   --no-help                do not show the controls screen at startup
   --studio                 open Autbot Studio (the visual editor) when the window opens
   --no-audio               no sound (headless engines compute sound without playing it)
+  --dir <folder>           work in this folder: scenes, saves, screenshots and other relative
+                           paths are looked up there (for MCP clients that start elsewhere)
+  --exit-with-parent       headless: stop when standard input closes, so an engine started by
+                           a script or test does not outlive it
   --game <dir>             run the game in this folder (its game.json); a packaged game
                            runs by itself because game.json sits beside the executable
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
@@ -202,6 +210,10 @@ pub struct Opts {
     pub settings_file: Option<String>,
     pub out: String,
     pub headless_mcp: bool,
+    /// Work in this folder (scenes, screenshots, saves and other relative paths).
+    pub dir: Option<String>,
+    /// headless: stop when standard input closes, that is when the program that started it is gone.
+    pub exit_with_parent: bool,
     pub fullscreen: bool,
     pub windowed: bool,
     pub no_api: bool,
@@ -233,7 +245,7 @@ pub struct Opts {
 }
 
 pub const COMMANDS: &[&str] = &["play", "studio", "headless", "mcp", "call", "tools", "shot", "bench", "package", "help", "version"];
-const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--help", "--version"];
+const FLAGS: &[&str] = &["--port", "--size", "--scene", "--preset", "--settings", "--out", "--headless", "--fullscreen", "--windowed", "--no-api", "--no-help", "--studio", "--no-audio", "--game", "--exe", "--target", "--hud", "--frames", "--dump", "--time", "--clock", "--set", "--cam", "--at", "--markdown", "--path", "--speed", "--dir", "--exit-with-parent", "--help", "--version"];
 
 pub fn parse_size(s: &str) -> Result<(u32, u32), String> {
     let bad = || format!("--size expects WIDTHxHEIGHT, for example 1920x1080 (got '{s}')");
@@ -262,6 +274,8 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
         settings_file: None,
         out: "shot.png".into(),
         headless_mcp: false,
+        dir: None,
+        exit_with_parent: false,
         fullscreen: false,
         windowed: false,
         no_api: false,
@@ -320,6 +334,15 @@ pub fn parse_opts(args: &[String]) -> Result<Opts, String> {
             }
             "--headless" => {
                 o.headless_mcp = true;
+                forward = false;
+            }
+            "--dir" => {
+                // (an engine started by mcp inherits the folder)
+                o.dir = Some(value(args, &mut i, a)?);
+                forward = false;
+            }
+            "--exit-with-parent" => {
+                o.exit_with_parent = true;
                 forward = false;
             }
             "--fullscreen" => o.fullscreen = true,
@@ -590,9 +613,10 @@ fn run_headless(o: Opts) -> Result<(), String> {
         e.audio.start(false);
     }
     let rx = api::spawn_server(o.port).map_err(|_| port_busy(o.port))?;
+    let orphaned = o.exit_with_parent.then(watch_stdin);
     println!("Autbot Engine headless on {} - JSON-RPC at http://127.0.0.1:{}/rpc", e.renderer.adapter_name, o.port);
     let mut last = Instant::now();
-    while !e.quit {
+    while !e.quit && !orphaned.as_ref().is_some_and(|o| o.load(std::sync::atomic::Ordering::Relaxed)) {
         if let Ok(req) = rx.recv_timeout(std::time::Duration::from_millis(16)) {
             e.handle_api(req);
             while let Ok(req) = rx.try_recv() {
@@ -607,6 +631,36 @@ fn run_headless(o: Opts) -> Result<(), String> {
         // up until the GPU runs out of memory
         e.renderer.flush_gpu();
         check_device()?;
+    }
+    Ok(())
+}
+
+/// True once standard input has closed. An engine that has not stopped a while after that is stopped here.
+fn watch_stdin() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let gone = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let g = gone.clone();
+    let _ = std::thread::Builder::new().name("stdin".into()).spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+        g.store(true, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        std::process::exit(0);
+    });
+    gone
+}
+
+/// Where relative paths start: `--dir`, else the folder the engine was started in. MCP clients start it wherever
+/// they like, often in the root or the system folder, where nothing can be saved: then it is the engine's own.
+fn enter_folder(o: &Opts) -> Result<(), String> {
+    if let Some(d) = &o.dir {
+        return std::env::set_current_dir(d).map_err(|e| format!("--dir: cannot open the folder {d}: {e}"));
+    }
+    if o.command == "mcp"
+        && let Ok(cwd) = std::env::current_dir()
+        && (cwd.parent().is_none() || std::env::var_os("SystemRoot").is_some_and(|w| cwd.starts_with(w)))
+        && let Some(home) = std::env::current_exe().ok().and_then(|x| x.ancestors().skip(1).take(4).find(|d| d.join("scenes").is_dir()).map(|d| d.to_path_buf()))
+    {
+        log::info!("working in {} (started in {}; choose with --dir)", home.display(), cwd.display());
+        let _ = std::env::set_current_dir(home);
     }
     Ok(())
 }
@@ -1817,6 +1871,7 @@ fn install_panic_hook() {
 }
 
 fn run(mut o: Opts) -> Result<(), String> {
+    enter_folder(&o)?;
     if matches!(o.command.as_str(), "play" | "studio" | "headless")
         && let Some(note) = package::resolve(o.game.clone().as_deref(), &mut o)? {
             log::info!("game: {note}");
@@ -2004,6 +2059,14 @@ mod tests {
         let o = parse_opts(&args("mcp --headless --port 7804 --scene s.json --preset low --size 640x360 --set fov=80")).unwrap();
         assert!(o.headless_mcp);
         assert_eq!(o.passthrough, args("--scene s.json --preset low --size 640x360 --set fov=80"), "--port and --headless are handled by mcp itself");
+    }
+
+    #[test]
+    fn folder_and_parent_flags_stay_with_the_bridge() {
+        let o = parse_opts(&args("mcp --headless --dir games --exit-with-parent --hud")).unwrap();
+        assert_eq!((o.dir.as_deref(), o.exit_with_parent, o.passthrough), (Some("games"), true, args("--hud")));
+        let e = enter_folder(&Opts { dir: Some("no/such/folder".into()), ..parse_opts(&[]).unwrap() }).unwrap_err();
+        assert!(e.contains("--dir") && e.contains("no/such/folder"), "{e}");
     }
 
     #[test]

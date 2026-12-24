@@ -644,10 +644,12 @@ pub fn run_tts(cmd: &str, text: &str, p: &VoiceProfile, d: &Direction, dir: &std
     let req = serde_json::json!({"text": text, "profile": p, "direction": d, "out": out.display().to_string()});
     std::fs::write(&inp, req.to_string()).map_err(|e| e.to_string())?;
     let line = cmd.replace("{in}", &inp.display().to_string()).replace("{out}", &out.display().to_string());
-    let status = if cfg!(windows) { std::process::Command::new("cmd").args(["/C", &line]).status() } else { std::process::Command::new("sh").args(["-c", &line]).status() };
-    let ok = status.map_err(|e| format!("tts command failed to start: {e}"))?.success();
-    if !ok {
-        return Err("tts command failed".into());
+    let mut c = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+    c.args([if cfg!(windows) { "/C" } else { "-c" }, &line]);
+    let o = crate::robust::output_within(&mut c, std::time::Duration::from_secs(120)).map_err(|e| format!("tts command: {e}"))?;
+    if !o.status.success() {
+        let err = String::from_utf8_lossy(&o.stderr);
+        return Err(format!("tts command failed ({}): {}", o.status, err.trim().lines().last().unwrap_or("it said nothing")));
     }
     read_wav(&out)
 }
