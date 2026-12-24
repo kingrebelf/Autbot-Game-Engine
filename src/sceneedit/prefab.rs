@@ -31,7 +31,10 @@ pub struct Prefab {
 /// A prefab name is a file name: letters, digits, `_`, `-`, `.` and spaces.
 pub fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.trim().is_empty() && name.len() <= 100 && name.chars().all(|c| c.is_alphanumeric() || "_-. ".contains(c)) && !name.starts_with('.');
-    if ok { Ok(()) } else { Err(format!("prefab name '{name}' must be 1-100 letters, digits, '_', '-', '.' or spaces (it becomes prefabs/<name>.json)")) }
+    if !ok {
+        return Err(format!("prefab name '{name}' must be 1-100 letters, digits, '_', '-', '.' or spaces (it becomes prefabs/<name>.json)"));
+    }
+    crate::robust::check_not_reserved(name)
 }
 
 pub fn default_path(name: &str) -> String {

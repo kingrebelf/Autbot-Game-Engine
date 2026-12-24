@@ -2,7 +2,8 @@
 
 Character Studio makes rigged, animated people in code, from a short JSON profile and no art files. You get a
 whole person: body, face, eyes, teeth, tongue, lashes, brows, skin tone, hair, facial hair and clothes. It comes
-with a humanoid skeleton, skin weights, 28 face blend shapes and idle, walk and run clips, written as one `.glb`.
+with a humanoid skeleton, skin weights and 28 face blend shapes, written as one `.glb`, and moving with the engine's
+library of 94 human clips fitted to that person's body, age and build.
 The same profile always gives the same person, and anything the profile leaves out is drawn from its seed. One
 call can make a crowd of different people.
 
@@ -135,11 +136,41 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Skeleton | 59 bones in Unreal and Quaternius naming: root, pelvis, spine_01..03, neck_01, head, clavicle, upperarm, upperarm_twist_01, lowerarm, lowerarm_twist_01, hand, finger chains (thumb, index, middle, ring, pinky, three each), thigh, calf, foot and ball on each side, plus eye_l and eye_r. |
 | Weights | Every vertex has at most four influences that sum to 1. Blends across the joints are smooth, with finger chains, a soft torso and limb blend, and Laplacian smoothing. The twist bones take part of the forearm's and the upper arm's roll. Each one has `extras.twist {driver, axis, fraction}` in the file, which the engine applies to any model with such extras. So a turned wrist twists along the forearm instead of pinching at the wrist (no candy-wrapper). |
 | Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. Expression lines come with the shapes: `brow_up` creases the forehead, `frown` and `brow_down` the space between the brows, `smile` and `cheek_raise` bring crow's feet and deepen the nasolabial folds, `sneer` wrinkles the nose. They are baked into the shapes' normal deltas, so they cost nothing at run time and fade in with the weight. |
-| Clips | `idle` (8 s, breathing and weight shifts), `walk` (about 1.1 s a cycle) and `run`, made for the body's own proportions and posture. |
+| Clips | None in the cached file: the engine gives every generated person its clip library when it loads the file (below). A copy written with `create_character {out}` carries a core set of 26 clips for other programs. |
 
 ![Face blend shapes: neutral, smile + cheek_raise, aa + brow_up + eyes_wide](images/charstudio_face.jpg)
 
 ![Kenji (orange cap) walks with the Xbot test model's walk retargeted through animation_source; Amara (red top) walks with her own generated clip](images/charstudio_walk.jpg)
+
+## How they move
+
+`asset.extras.autbot_character` in a file marks a generated person. When the engine loads one, it attaches the clip
+library `assets/human/clips.bin` (629 KB for everybody; CC0, see `assets/human/LICENSES.md`), and fits each clip to
+that person the first time it plays (0.2 ms, then 10 to 40 KB in memory):
+
+- Bone directions are lined up with the library's, the hips move in proportion to the legs, and the feet are placed by
+  two-bone IK: soles on the ground, and a planted foot goes back exactly as fast as the body goes forward.
+- Cadence follows the length of the legs (a child takes shorter, quicker steps); a seat keeps its height whoever sits.
+- Arms are pushed out just as far as the body needs, so a heavy person's hands do not go through the thighs.
+- Age, weight, sex, `posture` and the seed give a steady personal way of moving: an old person takes short, low steps,
+  stooped, with little arm swing; a heavy one stands and steps wider; everybody's stride, cadence and swing differ by a
+  few per cent.
+
+| Kind | Clips |
+| --- | --- |
+| Standing | `idle`, `idle_look`, `idle_shift`, `idle_fold_arms`, `idle_talk`, `idle_phone`, `idle_rail`, `idle_rail_call`, `idle_no`, `yes`, `idle_lantern`, `idle_torch`, `turn_left`, `turn_right` |
+| On foot | `walk_slow`, `walk`, `walk_fast`, `walk_formal`, `walk_carry`, `jog`, `run`, `sprint`, `push`; `walk_*` and `run_*` with `fwd_left`, `fwd_right`, `left`, `right`, `back`, `back_left`, `back_right`; `crouch_idle`, `crouch_walk`, `crouch_left`, `crouch_right`, `crouch_back` |
+| In the air, on the ground, in water | `jump`, `fall`, `land`, `land_soft`, `roll`, `climb_up`, `slide_start`, `slide`, `slide_exit`, `swim`, `swim_idle` |
+| Sitting | `sit_enter`, `sit_idle`, `sit_talk`, `sit_exit`, `drive` |
+| Doing | `interact`, `pickup`, `consume`, `fix_kneel`, `throw`, `open_chest`, `dance`, `farm_harvest`, `farm_plant`, `farm_water`, `chop_tree` |
+| Fighting and falling | `punch_jab`, `punch_cross`, `punch_hook`, `aim`, `aim_up`, `aim_down`, `pistol_idle`, `pistol_shoot`, `pistol_reload`, `sword_*`, `shield_*`, `hit_chest`, `hit_head`, `knockback`, `death`, `get_up`, `zombie_*` |
+
+`list_animations {id}` gives each clip's `speed`: the ground speed (m/s) at which this person's feet do not slide.
+Loops start with the middle of the left foot's step at a quarter of the cycle, so walks and runs blend in step.
+Clips of the same name in the file are replaced by the library's; other clips stay.
+
+To look at them without the engine: `CLIPS=walk,run PEOPLE=adult,elder VIEW=90 SHEET=sheet.png cargo test --release
+--bin autbot contact_sheet -- --ignored` draws a contact sheet.
 
 ## Close up
 

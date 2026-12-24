@@ -115,4 +115,11 @@ The whole engine was read again for ways to stop it, lose data or stall a frame.
 | The plant lists needed a 392 MB storage binding; devices with less stopped at start. | The lists shrink to what the device allows. |
 | Undo and redo saw only live entities: undoing a change to something that had streamed out made a second copy or did nothing. | The world store notes what a tool call changes in it (`Store::track_start`), and the journal merges that with the live differences. |
 | One bad record made a whole world cell unreadable; a failed append dropped the cell; saves left out what they could not read. | Cells are read record by record, failed appends fall back to memory, and saves are refused when a cell cannot be read. |
+| Autosaves stalled the game for as long as the world took to write. | `src/world/snapshot.rs`: entities are copied, stored cells go in as the lines they are, and a thread writes the file. |
+| The HTTP library reserved or read whatever a client's Content-Length said, had no timeouts, and 64 silent connections shut everyone else out. | `src/http.rs`: a small server of our own with limits on headers, bodies, time and connections; a call takes one of the 64 places only while the engine works on it, and `/health` always answers. |
+| A headless engine started by an MCP client stayed behind when the client was killed. | `headless --exit-with-parent` stops when its standard input closes. |
+| Blender or a voice program that hung took the engine with it. | `robust::output_within` stops it after 10 (2) minutes. |
+| Importing a model onto itself emptied its textures; two textures of one name overwrote each other; a `.gltf` was checked for as `.glb`. | Same-file checks, numbered names, the right extension. |
+| Packages missed the files the game used, kept ones it had dropped, and could give the program the name of a folder. | `create_game` follows references, the package's marker lists its files. |
+| `con`, `nul` and the like were accepted as slot, build, prefab, cutscene and mission names (on Windows those are devices). | Refused. |
 | Systems that remember entity ids (population, player body, city tiers, hierarchy links, physics) kept them across `load_scene`. | They are cleared when a scene's entities replace the world's. |

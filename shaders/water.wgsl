@@ -159,6 +159,7 @@ fn water_bed(node: Node, vid: u32, with_bed: bool) -> WBed {
     // the depth pre-pass, which needs no bed, stays as cheap as it was.)
     // (the tributaries are worked out only near the camera, as the terrain does: see trib_near)
     g_tribd = length(node.center_rel + rot * gp.off);
+    g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
     var w: WBed;
     w.g = g;
     w.k = k;

@@ -37,7 +37,8 @@ echo Starting Autbot Engine (%EXE%)
 echo   F1 or H = controls    Esc = menu    ` or T = console
 echo.
 "%EXE%" play %SCENE% %FIRST% %*
-if errorlevel 1 goto failed
+rem (a crash ends with a negative code, which "if errorlevel 1" does not see)
+if not "%errorlevel%"=="0" goto failed
 exit /b 0
 
 :failed

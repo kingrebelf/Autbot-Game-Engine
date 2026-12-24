@@ -87,6 +87,9 @@ pub struct Body {
     /// (ground agent) terrain shape knobs (relief, ruggedness, flatness, slope cap ...), with per-biome overrides; None = the recipe as it is
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape: Option<crate::shape::ShapeRules>,
+    /// how the planet was made, for a recipe that simulates it (preset `simulated`, see geology.rs); None = as the recipe says
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geology: Option<crate::geology::GeoRules>,
     /// 0 = airless, 1 = Earth-like sky and haze
     pub atmosphere: f32,
     /// default site [latitude, longitude] in degrees
@@ -115,6 +118,7 @@ impl Default for Body {
             climate: None,
             flora: None,
             shape: None,
+            geology: None,
             atmosphere: 1.0,
             spawn: None,
         }
@@ -616,6 +620,9 @@ impl Cosmos {
             };
             if i == home && recipe.sea_level.is_some() {
                 recipe.sea_level = Some(home_sea);
+            }
+            if let (Some(g), true) = (&def.geology, recipe.geology.is_some()) {
+                recipe.geology = Some(g.clone());
             }
             let shape = if def.kind == BodyKind::Star { None } else { def.shape.as_ref() };
             let mut data = BodyData::compile_shaped(&def.name, def.radius, def.seed, &recipe, &biome, shape).map_err(|e| format!("body '{}': {e}", def.name))?;

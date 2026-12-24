@@ -65,15 +65,15 @@ jobs:
         run: |
           pkg="AutbotEngine-${{ matrix.name }}"
           mkdir -p "dist/$pkg"
-          cp -R scenes docs README.md LICENSE CHANGELOG.md AGENTS.md CLAUDE.md mcp.example.json "dist/$pkg/"
+          cp -R scenes cinematics voices examples docs README.md LICENSE CHANGELOG.md AGENTS.md CLAUDE.md mcp.example.json "dist/$pkg/"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp target/release/autbot.exe "Play Autbot.bat" play.bat bench.bat setup.bat install.ps1 "dist/$pkg/"
+            cp target/release/autbot.exe "Play Autbot.bat" "Play Earth.bat" play.bat bench.bat setup.bat install.ps1 "dist/$pkg/"
             (cd dist && 7z a -tzip "$pkg.zip" "$pkg" > /dev/null)
             echo "ASSET=dist/$pkg.zip" >> "$GITHUB_ENV"
           else
             cp target/release/autbot play.sh bench.sh setup.sh "dist/$pkg/"
             if [ "${{ runner.os }}" = "macOS" ]; then
-              cp "Play Autbot.command" "dist/$pkg/"
+              cp "Play Autbot.command" "Play Earth.command" "dist/$pkg/"
               # Ad-hoc signature so Apple Silicon will run the merged binary.
               codesign --force --sign - "dist/$pkg/autbot"
             fi

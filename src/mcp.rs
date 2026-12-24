@@ -81,7 +81,14 @@ impl EngineBackend {
             cmd.args(["--port", &self.port.to_string()]);
             cmd.args(&self.engine_args);
             // the engine's stdout must not reach ours (it would corrupt the protocol); keep its log on stderr
-            cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit());
+            // a headless engine watches its standard input, which closes when this process ends for any reason
+            // (clients often kill their servers), so it is never left behind; a window is the person's own
+            if self.headless {
+                cmd.arg("--exit-with-parent").stdin(std::process::Stdio::piped());
+            } else {
+                cmd.stdin(std::process::Stdio::null());
+            }
+            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::inherit());
             self.child = Some(cmd.spawn().map_err(|e| unavailable(format!("failed to start the engine: {e}")))?);
         }
         for _ in 0..480 {
@@ -112,8 +119,9 @@ impl Drop for EngineBackend {
     fn drop(&mut self) {
         if let Some(mut c) = self.child.take()
             && self.headless {
-                let _ = api::call(self.port, "command", json!({"line": "quit"}));
-                for _ in 0..20 {
+                // closing its input asks it to stop
+                drop(c.stdin.take());
+                for _ in 0..100 {
                     if matches!(c.try_wait(), Ok(Some(_))) {
                         return;
                     }
@@ -158,7 +166,7 @@ fn call_tool(backend: &mut dyn Backend, params: &Value) -> Result<Value, RpcErro
                     match std::fs::metadata(&path) {
                         Ok(m) if m.len() > MAX_INLINE_IMAGE => content.push(json!({"type": "text", "text": format!("(image {path} is {} MB, too large to inline; read the file instead)", m.len() / 1024 / 1024)})),
                         _ => match std::fs::read(&path) {
-                            Ok(bytes) => content.push(json!({"type": "image", "data": b64(&bytes), "mimeType": "image/png"})),
+                            Ok(bytes) => content.push(json!({"type": "image", "data": b64(&bytes), "mimeType": if path.to_ascii_lowercase().ends_with(".png") { "image/png" } else { "image/jpeg" }})),
                             Err(e) => content.push(json!({"type": "text", "text": format!("(could not read image {path}: {e})")})),
                         },
                     }

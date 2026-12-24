@@ -859,7 +859,7 @@ pub fn player_locked(e: &Engine) -> bool {
 
 /// The key of the player's rag doll: the glTF body entity, or [`PLAYER`] for the mannequin.
 pub fn player_key(e: &Engine) -> u32 {
-    e.character.body_entity.filter(|_| !e.character.cfg.model.is_empty()).unwrap_or(PLAYER)
+    e.character.body_entity.filter(|_| !e.character.body_model().is_empty()).unwrap_or(PLAYER)
 }
 
 fn gravity(e: &Engine, b: usize, y: f64) -> f64 {
