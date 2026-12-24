@@ -1038,7 +1038,14 @@ fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderM
             log::warn!("AUTBOT_DUMP_SHADERS: {e}");
         }
     }
-    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) })
+    let off = std::env::var("AUTBOT_CHECKS_OFF").unwrap_or_default();
+    let mut c = wgpu::ShaderRuntimeChecks::checked();
+    c.force_loop_bounding = !off.contains('l');
+    c.int_div_checks = !off.contains('d');
+    c.bounds_checks = !off.contains('b');
+    let d = wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(full.into()) };
+    // SAFETY: experiment
+    unsafe { device.create_shader_module_trusted(d, c) }
 }
 
 /// (ground agent) The same module with the terrain shape field compiled in (`SHAPE_CODE` in planet.wgsl).
