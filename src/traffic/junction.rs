@@ -40,10 +40,35 @@ pub struct Book {
     pub patient: HashMap<ConnectorId, f32>,
     /// the car that has waited longest at a line for room in a lane: how long, s, and from which connector
     pub first_for: HashMap<LaneId, (f32, ConnectorId)>,
+    /// where cars want to go that stand between two junctions with their tail still in the first one
+    pub tails: HashMap<ConnectorId, usize>,
+    /// who has set out through junctions so close together that it cannot stop between them: the ways it has still to
+    /// go. (Two that meet between two junctions, each with its tail in the other's way, would stand there for good.)
+    pub ahead: HashMap<ConnectorId, Vec<usize>>,
+}
+
+/// The connectors car `c` goes through after `con` before there is a lane it can stand in.
+fn no_stop<'a>(net: &'a RoadNetwork, c: &'a Car, con: &'a Connector) -> impl Iterator<Item = &'a Connector> {
+    let mut plan = c.plan.iter().skip(1);
+    std::iter::successors(Some(con), move |from| {
+        if net.lane(from.to).is_none_or(|to| to.length - from.to_s > c.len + 1.0) {
+            return None;
+        }
+        plan.next().and_then(|r| driver::resolve(net, from.to, *r)).and_then(|k| net.connector(k))
+    })
+    .skip(1)
+    .take(4)
+}
+
+/// Does the car stand in a lane too short for it, with its tail still in the junction behind?
+fn tail_out(c: &Car) -> bool {
+    c.v < 0.5 && c.prev_conn.is_some() && matches!(c.seg, Seg::Lane(_)) && c.s < c.len * 0.5
 }
 
 /// How long a car waits at a line before others in slow traffic let it in, s.
 const PATIENCE: f32 = 25.0;
+/// Why a car waits when the lane it wants to enter is full.
+pub const FULL: &str = "keeping the junction clear";
 const COURTESY: &str = "letting a waiting car in";
 
 impl Book {
@@ -56,6 +81,10 @@ impl Book {
             match c.seg {
                 Seg::Conn(k) => {
                     b.users.entry(k).or_default().push(User { car: i, rear: c.s - c.len * 0.5 });
+                    // (the plan still starts with the lane this connector leads to)
+                    if let Some(con) = net.connector(k) {
+                        no_stop(net, c, con).for_each(|n| b.ahead.entry(n.id).or_default().push(i));
+                    }
                     if c.emergency {
                         b.emergency.entry(k.junction).or_default().push(k);
                     }
@@ -69,8 +98,13 @@ impl Book {
                         let dist = con.from_s - c.s - c.len * 0.5;
                         if c.committed == Some(k) {
                             b.users.entry(k).or_default().push(User { car: i, rear: -dist - c.len });
+                            no_stop(net, c, con).for_each(|n| b.ahead.entry(n.id).or_default().push(i));
                         } else {
                             b.approaching.entry(k).or_default().push(Approacher { car: i, dist, v: c.v });
+                            if tail_out(c) && dist < 3.0 {
+                                b.tails.insert(k, i);
+                                no_stop(net, c, con).for_each(|n| b.ahead.entry(n.id).or_default().push(i));
+                            }
                             if c.wait > PATIENCE && dist < 6.0 {
                                 let e = b.first_for.entry(con.to).or_insert((0.0, k));
                                 if c.wait > e.0 {
@@ -99,6 +133,11 @@ impl Book {
     pub fn point_taken(&self, k: ConnectorId, s: f32, me: usize) -> bool {
         self.users.get(&k).is_some_and(|v| v.iter().any(|u| u.car != me && u.rear < s + CLEAR))
     }
+
+    /// Is somebody other than car `me` on the way to something in the way of `con`?
+    fn wanted(&self, con: &Connector, me: usize) -> bool {
+        !self.ahead.is_empty() && con.conflicts.iter().any(|cf| self.ahead.get(&cf.other).is_some_and(|v| v.iter().any(|c| *c != me)))
+    }
 }
 
 /// The outcome at a junction approach.
@@ -117,6 +156,16 @@ pub struct Approach {
 
 fn stop(why: &'static str) -> Approach {
     Approach { stop: true, why, ..Default::default() }
+}
+
+/// Metres free in the lane after connector `con` for car `i`, less what is on its way there, and what it needs.
+pub fn room_after(sim: &TrafficSim, net: &RoadNetwork, book: &Book, i: usize, con: &Connector) -> (f32, f32) {
+    let Some(to) = net.lane(con.to) else { return (f32::MAX, 0.0) };
+    let len = sim.cars[i].len;
+    let last = sim.occ.get(&Seg::Lane(con.to)).and_then(|l| l.iter().find(|o| o.s >= con.to_s - 1.0 && o.idx != i));
+    let back = last.map_or(to.length + 50.0, |o| o.s - sim.cars[o.idx].len * 0.5);
+    let coming: f32 = to.predecessors.iter().filter_map(|p| book.users.get(p)).flatten().filter(|u| u.car != i).map(|u| sim.cars[u.car].len + 2.0).sum();
+    (back - con.to_s - coming, (len + 2.0).min((to.length - con.to_s - 0.5).max(0.5)))
 }
 
 /// Decide whether car `i`, `dist` metres (front bumper) from the stop line of connector `con`, may enter.
@@ -207,6 +256,11 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
             }
         }
     }
+    // who stands between two junctions goes first: its tail blocks the one behind
+    let tail = tail_out(c);
+    if st == SignalState::Off && !c.emergency && !tail && dist > 0.5 && c.wait < 60.0 && !book.tails.is_empty() && con.conflicts.iter().any(|cf| book.tails.contains_key(&cf.other)) {
+        return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
+    }
     // in a slow queue on the main road, let in whoever has been waiting at the side for long: half of the time, so
     // neither stream starves
     if st == SignalState::Off && !c.emergency && v < 4.0 && dist > 0.5 && t % 16.0 < 8.0 && !book.patient.is_empty() {
@@ -218,26 +272,10 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         }
     }
     // keep the junction clear: room after it
-    if let Some(to) = net.lane(con.to) {
-        let mut back = to.length + 50.0;
-        let mut last_v = 0.0;
-        if let Some(list) = sim.occ.get(&Seg::Lane(con.to)) {
-            if let Some(o) = list.iter().find(|o| o.s >= con.to_s - 1.0 && o.idx != i) {
-                back = o.s - sim.cars[o.idx].len * 0.5;
-                last_v = sim.cars[o.idx].v;
-            }
-        }
-        let mut inflight = 0.0;
-        for p in &to.predecessors {
-            if let Some(us) = book.users.get(p) {
-                inflight += us.iter().filter(|u| u.car != i).map(|u| sim.cars[u.car].len + 2.0).sum::<f32>();
-            }
-        }
-        let need = (c.len + 2.0).min((to.length - con.to_s - 0.5).max(0.5));
-        let _ = last_v;
-        let room = back - con.to_s - inflight;
+    if net.lane(con.to).is_some() {
+        let (room, need) = room_after(sim, net, book, i, con);
         if room < need && !c.emergency {
-            return Approach { stop: true, why: "keeping the junction clear", at_line, ..Default::default() };
+            return Approach { stop: true, why: FULL, at_line, ..Default::default() };
         }
         // room for one car or so, and someone at another line has waited for it much longer: theirs. Without this a
         // stream that never quite stops takes every place that opens and the side road starves for good.
@@ -246,9 +284,25 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
         }
     }
     // conflict points must be free
-    for cf in &con.conflicts {
-        if book.point_taken(cf.other, cf.s_other, i) {
+    if con.conflicts.iter().any(|cf| book.point_taken(cf.other, cf.s_other, i)) {
+        return Approach { stop: true, why: "waiting for the junction to clear", at_line, ..Default::default() };
+    }
+    // Junctions a few metres apart are one to a driver: with no room to stop between them, the way through the next
+    // must be free too. Otherwise cars stand in one junction waiting for the other, and those in the other for them.
+    if !c.emergency && !tail {
+        // (whoever has waited long enough goes when the way is free, planned for or not, or a steady stream starves it)
+        let first = c.wait > 40.0;
+        if !first && book.wanted(con, i) {
             return Approach { stop: true, why: "waiting for the junction to clear", at_line, ..Default::default() };
+        }
+        for next in no_stop(net, c, con) {
+            let (room, need) = room_after(sim, net, book, i, next);
+            if room < need {
+                return Approach { stop: true, why: FULL, at_line, ..Default::default() };
+            }
+            if !first && book.wanted(next, i) || next.conflicts.iter().any(|cf| book.point_taken(cf.other, cf.s_other, i)) {
+                return Approach { stop: true, why: "waiting for the junction to clear", at_line, ..Default::default() };
+            }
         }
     }
     // give way where it must
@@ -271,7 +325,9 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
                     continue;
                 }
                 let o = &sim.cars[ap.car];
-                if o.yield_to.is_some() || o.why == COURTESY || matches!(o.state, CarState::Crashed { .. }) {
+                // (one that stands at its line because its own way is blocked is not coming)
+                let held = o.v < 0.3 && o.wait > 3.0 && matches!(o.why, FULL | "waiting for the junction to clear");
+                if held || o.yield_to.is_some() || o.why == COURTESY || matches!(o.state, CarState::Crashed { .. }) {
                     continue;
                 }
                 let t_o = (ap.dist.max(0.0) + cf.s_other) / o.v.max(1.0);
@@ -283,6 +339,8 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
     }
     // granted: book it now so nobody else gets a conflicting grant this step
     book.users.entry(con.id).or_default().push(User { car: i, rear: -dist.max(0.0) - c.len });
+    let next: Vec<ConnectorId> = no_stop(net, c, con).map(|n| n.id).collect();
+    next.into_iter().for_each(|k| book.ahead.entry(k).or_default().push(i));
     if let Some(list) = book.approaching.get_mut(&con.id) {
         list.retain(|a| a.car != i);
     }

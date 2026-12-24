@@ -209,6 +209,8 @@ pub struct Car {
     pub wait: f32,
     /// seconds standing still for no good reason (deadlock detection)
     pub stuck: f32,
+    /// when it may next look for another way round a full road
+    pub detour_at: f64,
     /// pulling over for this emergency vehicle, until
     pub yield_to: Option<(CarId, f64)>,
     pub overtake: Option<Overtake>,

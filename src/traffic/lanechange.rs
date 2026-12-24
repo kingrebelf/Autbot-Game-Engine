@@ -163,6 +163,10 @@ fn overtake(sim: &TrafficSim, net: &RoadNetwork, i: usize, lane: &Lane, opp: Lan
     if remaining < d_pass + 25.0 {
         return None;
     }
+    // and there must be a place to go back to: not a queue that has closed up by then
+    if !stopped_obstacle && (ld.v < 2.0 || ld.gap < d_pass + 15.0) {
+        return None;
+    }
     // the opposing lane must be clear for the whole manoeuvre
     let (dist_onc, v_onc) = oncoming(sim, net, c, lane, opp);
     let v_onc = v_onc.max(ol.speed_limit * 0.9);
