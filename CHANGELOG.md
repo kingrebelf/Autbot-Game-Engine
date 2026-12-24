@@ -17,6 +17,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
 - **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
 - **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- **Snow** is white in sunshine instead of grey, and falling snow is flakes at their true size and speed on several
+  distances, blurred by the wind and hidden by what stands in front.
+- **High ice clouds** are combed into fibres, without the straight seam that crossed the sky in some places.
+- **Under water** the light comes from above and the deep is dark. A single bad pixel can no longer turn into a black
+  block on the screen.
+- The moon has a black sky by day: the forest mist no longer hangs over worlds without air.
 - `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
 
 ### Undo, saves and streaming keep every object
