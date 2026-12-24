@@ -754,10 +754,12 @@ fn run_bench(o: Opts) -> Result<(), String> {
     // paths: "cruise" = 25 m/s low over the canopy (the reference number);
     // "fastfly" = 400 m/s at 150 m, a streaming stress test. --speed overrides.
     // "walk" = eye height at walking pace, turning the head: the number that sees near detail.
+    // "dig" = the walk with a small crater made ahead of the player every second and a half.
     // "descend" = a slow fly-down from 3 km to 60 m over the canopy, looking down ahead (for LOD bands).
     let fast = o.path == "fastfly";
     let descend = o.path == "descend";
-    let walk = o.path == "walk";
+    let dig = o.path == "dig";
+    let walk = o.path == "walk" || dig;
     let speed = o.speed.unwrap_or(if fast { 400.0 } else if walk { 1.5 } else { 25.0 });
     let height = if fast { 150.0 } else if walk { 1.7 } else { 35.0 };
     // warm up pipelines and the timer read-back ring, then start clean
@@ -793,6 +795,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
         e.place_camera(x, z, height, yaw, pitch);
         e.renderer.perf.tag = i as u32;
         let f0 = Instant::now();
+        if dig && i % 90 == 45 {
+            e.add_stamp(serde_json::from_value(serde_json::json!({"x": x + 12.0, "z": z, "radius": 2.5, "height": -1.0, "kind": 1.0, "falloff": 1.5})).map_err(|e| e.to_string())?);
+        }
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
         let _ = e.renderer.device.poll(wgpu::PollType::wait_indefinitely());
