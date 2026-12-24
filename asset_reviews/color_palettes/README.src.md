@@ -50,7 +50,8 @@ object itself (untick Only Local on the Raycast node for shadows from other obje
 - Tinting an entity: its `color` takes **linear** RGB. Use the `linear` values from the swatch `.json`; hex or rgb values come out pale.
 - Colors look more saturated in the engine's daylight than in the Blender previews (grass and red roofs most).
 - The engine's own `toon` picture style adds ink lines but also boosts saturation, so the toon palettes turn neon in it.
-  Use the default style for them, or try a lowpoly palette (same layout) with the toon style.
+  Use the default style for them, or a lowpoly palette (same layout) with the toon style: tested with summer, colors are
+  still boosted (the roof turns bright orange) but not neon.
 - The glow row stays visible at night but is weak, washes out towards white and lights nothing around it. Add a light with
   `spawn_light`, or use a separate glow piece as described in the Emissive, Glow Material Presets item.
 
