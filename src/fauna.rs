@@ -102,6 +102,16 @@ pub fn grazer(pos: Vec3, code: u32, yaw01: f32, scale: f32) -> Instance {
     i.packed |= (code.saturating_sub(8) & 15) << 15;
     // (not a young one unless marked so: see `young`)
     i.pos[1] = f32::from_bits(i.pos[1].to_bits() & !1);
+    sloped(i, Vec2::ZERO)
+}
+
+/// Tells a large animal how the ground lies under it: `g` is the rise to a metre along the tile frame's x and z. It
+/// rides in low bits of the position's x (1-6) and z (2-7), in fiftieths up to 0.62, which moves the animal by a few
+/// millimetres at most; the shader sets each foot on that slope and walks the animal along it (veg.wgsl gz_moving).
+pub fn sloped(mut i: Instance, g: Vec2) -> Instance {
+    let q = |v: f32| ((v * 50.0).round() + 32.0).clamp(0.0, 63.0) as u32;
+    i.pos[0] = f32::from_bits((i.pos[0].to_bits() & !(63 << 1)) | (q(g.x) << 1));
+    i.pos[2] = f32::from_bits((i.pos[2].to_bits() & !(63 << 2)) | (q(g.y) << 2));
     i
 }
 
@@ -181,15 +191,6 @@ pub fn hunt_bits(angle01: f32, dist: f32) -> (u32, Vec2) {
     }
     let a = ai as f32 / 32.0 * std::f32::consts::TAU;
     (ai << 2 | di, Vec2::new(a.cos(), a.sin()) * (40.0 + 20.0 * di as f32))
-}
-
-/// Which build a kind of large animal is drawn with: 1 the deer's, 2 the bison's, 3 the hunter's.
-pub fn build_of(code: u32) -> u32 {
-    match code {
-        BISON | WILDEBEEST | MUSK_OX => 2,
-        WOLF | BIG_CAT => 3,
-        _ => 1,
-    }
 }
 
 /// How many leaves one tree's `leaf` instance lets fall (the shader moves each on its own).
@@ -557,13 +558,6 @@ fn heron(m: &mut Mesh, lod: u32) {
 /// grazer: the shader stretches it into an antelope or a bison and paints the coat. The vertex colour is not a
 /// colour here but a pattern: r = the pale underside, g = the white of rump and tail, b = the dark of muzzle,
 /// hooves and lower legs; the coat itself comes from the kind (`fauna_pose`, sp 6).
-/// Which grazers draw a piece of the rig (kept in the vertex's pivot: veg.wgsl reads `uv.x` as pivot height +
-/// 10 x this; 0 = all of them). Deer and antelope share the deer's build; a bison has its own.
-const NOT_BISON: f32 = 1.0;
-const BISON_ONLY: f32 = 2.0;
-/// (the hunters' build: wolf and big cat)
-const HUNTER_ONLY: f32 = 3.0;
-
 /// Catmull-Rom through `c` (at least two points), `n` samples from the first point to the last.
 fn spline(c: &[Vec3], n: usize) -> Vec<Vec3> {
     let m = c.len() - 1;
@@ -581,279 +575,8 @@ fn spline(c: &[Vec3], n: usize) -> Vec<Vec3> {
         .collect()
 }
 
-fn deer(m: &mut Mesh, lod: u32) {
-    let sides = if lod == 0 { 6 } else { 4 };
-    let coat = Vec3::ZERO;
-    let pale = Vec3::X;
-    let white = Vec3::Y;
-    let dark = Vec3::Z;
-    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [10.0 * NOT_BISON, 0.0] };
-    // trunk, one smooth barrel from the haunch to the chest: pale beneath, the white rump patch behind
-    let prof: [[f32; 4]; 11] = [
-        [-0.60, 0.79, 0.93, 0.05],
-        [-0.575, 0.70, 1.005, 0.125],
-        [-0.50, 0.665, 1.05, 0.162],
-        [-0.42, 0.66, 1.065, 0.172],
-        [-0.30, 0.655, 1.075, 0.175],
-        [-0.10, 0.65, 1.07, 0.172],
-        [0.10, 0.635, 1.055, 0.17],
-        [0.30, 0.64, 1.06, 0.165],
-        [0.44, 0.67, 1.08, 0.14],
-        [0.52, 0.74, 1.05, 0.10],
-        [0.57, 0.83, 0.99, 0.04],
-    ];
-    b.loft(&prof, if lod == 0 { (16, 12) } else { (7, 6) }, 1.0, &|z, sn| coat.lerp(pale, smoothstep(-0.45, -0.9, sn)).lerp(white, smoothstep(-0.40, -0.52, z) * smoothstep(0.75, 0.1, sn.abs())));
-    // legs (one part each, swung at the hip), jointed: the foreleg's elbow, knee and fetlock, the hind leg's stifle
-    // forward and its hock back, slim cannons and small dark hooves
-    for (k, (x, z, hind)) in [(-0.10f32, 0.36f32, false), (0.10, 0.36, false), (-0.11, -0.40, true), (0.11, -0.40, true)].into_iter().enumerate() {
-        let lower = dark * 0.35;
-        let p = |y: f32, dz: f32| Vec3::new(x, y, z + dz);
-        let pts: Vec<(Vec3, f32, Vec3)> = if hind {
-            vec![(p(0.80, 0.04), 0.090, coat), (p(0.64, 0.07), 0.066, coat), (p(0.53, -0.01), 0.040, coat), (p(0.445, -0.095), 0.027, coat), (p(0.40, -0.10), 0.022, lower), (p(0.26, -0.075), 0.018, lower), (p(0.09, -0.045), 0.018, lower), (p(0.065, -0.04), 0.022, lower), (p(0.025, -0.02), 0.018, dark), (p(0.0, 0.005), 0.022, dark)]
-        } else {
-            vec![(p(0.74, 0.0), 0.066, coat), (p(0.60, -0.03), 0.050, coat), (p(0.48, -0.005), 0.034, coat), (p(0.385, 0.005), 0.029, lower), (p(0.33, 0.006), 0.020, lower), (p(0.10, 0.0), 0.018, lower), (p(0.068, 0.005), 0.022, lower), (p(0.03, 0.02), 0.018, dark), (p(0.0, 0.035), 0.022, dark)]
-        };
-        let (top, keep) = (pts[0].0, if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[pts.len() - 3], pts[pts.len() - 1]] });
-        b.layer = code(DEER, true, 4 + k as u32);
-        b.uv = [top.y + 10.0 * NOT_BISON, top.z];
-        b.tube_col(&keep, sides.min(5));
-    }
-    // tail: brown above, white below
-    b.layer = code(DEER, true, 3);
-    b.uv = [0.95 + 10.0 * NOT_BISON, -0.56];
-    b.tube(&[(Vec3::new(0.0, 0.95, -0.55), 0.030), (Vec3::new(0.0, 0.88, -0.60), 0.024), (Vec3::new(0.0, 0.81, -0.61), 0.008)], 4, white * 0.5);
-    // neck and head hinge at the shoulders (the pose is the head-up one; grazing swings it down)
-    b.layer = code(DEER, true, 1);
-    b.uv = [0.93 + 10.0 * NOT_BISON, 0.44];
-    // A smooth loft up the neck's own axis: deep from throat to mane and narrower across, as a deer's neck is,
-    // its foot sunk into the shoulders and no wider than the chest there, so it grows out of them without a ledge.
-    // (z up the neck from its foot, heights across it: + the throat side, - the mane side)
-    let np: [[f32; 4]; 6] = [
-        [0.0, -0.13, 0.12, 0.13],
-        [0.105, -0.11, 0.16, 0.115],
-        [0.22, -0.09, 0.125, 0.088],
-        [0.335, -0.072, 0.083, 0.066],
-        [0.44, -0.06, 0.06, 0.055],
-        [0.52, -0.05, 0.05, 0.05],
-    ];
-    let along = Vec3::new(0.0, 0.764, 0.645);
-    b.loft_in(&np, if lod == 0 { (9, 12) } else { (4, 6) }, 1.0, &|_, _| coat, (Vec3::new(0.0, 0.86, 0.34), Vec3::new(0.0, -0.645, 0.764), along));
-    // the head hinges again at the poll, so a grazing muzzle reaches the ground and an alert head is level
-    b.layer = code(DEER, true, 2);
-    // one smooth head down its own axis, from the back of the skull to the tip of the slim muzzle
-    // (z along the axis, heights across it: throat below, forehead and nose above)
-    let hp: [[f32; 4]; 9] = [
-        [0.0, -0.022, 0.028, 0.018],
-        [0.02, -0.055, 0.058, 0.048],
-        [0.06, -0.068, 0.072, 0.060],
-        [0.11, -0.066, 0.066, 0.058],
-        [0.16, -0.056, 0.046, 0.042],
-        [0.22, -0.046, 0.033, 0.032],
-        [0.27, -0.040, 0.026, 0.027],
-        [0.305, -0.028, 0.017, 0.019],
-        [0.325, -0.006, 0.003, 0.005],
-    ];
-    let along = Vec3::new(0.0, -0.293, 0.956);
-    let up = Vec3::new(0.0, 0.956, 0.293);
-    b.loft_in(&hp, if lod == 0 { (12, 10) } else { (6, 6) }, 1.0, &|z, _| coat.lerp(dark, smoothstep(0.27, 0.31, z)), (Vec3::new(0.0, 1.305, 0.63), up, along));
-    for side in [-1.0f32, 1.0] {
-        b.fan(&[(Vec3::new(0.05 * side, 1.33, 0.68), coat), (Vec3::new(0.075 * side, 1.36, 0.64), coat), (Vec3::new(0.135 * side, 1.45, 0.63), dark * 0.5), (Vec3::new(0.085 * side, 1.38, 0.69), pale)], Vec3::new(0.0, 0.3, 1.0));
-    }
-    // What only some wear, riding on the head (the shader shows each on its own kind): a stag's antlers and a
-    // gazelle's lyre horns, ringed for most of their length (col.r marks the ridges).
-    for side in [-1.0f32, 1.0] {
-        let v = |x: f32, y: f32, z: f32| Vec3::new(x * side, y, z);
-        b.layer = code(DEER, true, 8);
-        if lod == 0 {
-            b.tube(&[(v(0.035, 1.345, 0.685), 0.014), (v(0.09, 1.44, 0.64), 0.012), (v(0.15, 1.54, 0.66), 0.010), (v(0.16, 1.63, 0.72), 0.008), (v(0.13, 1.70, 0.78), 0.004)], 3, Vec3::ZERO);
-            b.tube(&[(v(0.075, 1.41, 0.648), 0.008), (v(0.08, 1.45, 0.76), 0.003)], 3, Vec3::ZERO);
-            b.tube(&[(v(0.15, 1.55, 0.665), 0.007), (v(0.155, 1.67, 0.625), 0.003)], 3, Vec3::ZERO);
-        } else {
-            b.tube(&[(v(0.035, 1.345, 0.685), 0.016), (v(0.15, 1.54, 0.66), 0.012), (v(0.13, 1.70, 0.78), 0.005)], 3, Vec3::ZERO);
-        }
-        b.layer = code(DEER, true, 10);
-        // from above the eye, up and back, out a little, the tips turning up and forward and in again: the lyre
-        let ctrl = [v(0.026, 1.335, 0.715), v(0.036, 1.42, 0.69), v(0.052, 1.50, 0.645), v(0.066, 1.57, 0.615), v(0.064, 1.635, 0.625), v(0.046, 1.675, 0.655)];
-        let n = if lod == 0 { 17 } else { 5 };
-        let path = spline(&ctrl, n);
-        let pts: Vec<(Vec3, f32, Vec3)> = path
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| {
-                let t = i as f32 / (n - 1) as f32;
-                let ridge = if lod == 0 && i % 2 == 1 && t < 0.78 { 1.0 } else { 0.0 };
-                (p, (0.0155 * (1.0 - t) + 0.0025) * (1.0 + 0.22 * ridge), Vec3::X * ridge)
-            })
-            .collect();
-        b.tube_col(&pts, if lod == 0 { 4 } else { 3 });
-    }
-    bison(b.m, lod);
-    hunter(b.m, lod);
-}
-
-/// A wolf, on the deer's moving parts: a lean barrel deep at the chest and tucked up at the loin, a neck carried
-/// forward, the wedge of a head with its long muzzle and upright pointed ears, straight forelegs and hind legs with
-/// the hock well back, and the bushy tail hanging behind. The big cat is the same build drawn longer and lower,
-/// with a short round head and a long thin tail (`gz_shape` in veg.wgsl).
-fn hunter(m: &mut Mesh, lod: u32) {
-    let sides = if lod == 0 { 6 } else { 4 };
-    let (pale, white, dark) = (Vec3::X, Vec3::Y, Vec3::Z);
-    let km = 10.0 * HUNTER_ONLY;
-    let mut b = Build { m, lod, layer: code(DEER, true, 0), uv: [km, 0.0] };
-    // the trunk: (z, belly, back, half width)
-    let prof: [[f32; 4]; 11] = [
-        [-0.56, 0.63, 0.70, 0.04],
-        [-0.53, 0.55, 0.76, 0.095],
-        [-0.44, 0.52, 0.775, 0.12],
-        [-0.28, 0.55, 0.765, 0.112],
-        [-0.08, 0.50, 0.775, 0.12],
-        [0.12, 0.42, 0.795, 0.135],
-        [0.28, 0.41, 0.815, 0.14],
-        [0.40, 0.46, 0.83, 0.125],
-        [0.48, 0.56, 0.82, 0.095],
-        [0.53, 0.66, 0.79, 0.05],
-        [0.55, 0.72, 0.76, 0.02],
-    ];
-    // (finer than the deer's: the big cat is this drawn half as broad again, and its round chest, shoulders and
-    // haunches are what you see of it)
-    b.loft(&prof, if lod == 0 { (20, 16) } else { (7, 6) }, 0.9, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.35, -0.85, sn) * smoothstep(-0.45, -0.2, z)).lerp(dark * 0.6, smoothstep(0.55, 0.95, sn) * smoothstep(-0.45, -0.15, z) * smoothstep(0.35, 0.05, z)));
-    // legs: (y, z offset, radius, how dark), from the top down
-    for (k, (x, z, hind)) in [(-0.085f32, 0.33f32, false), (0.085, 0.33, false), (-0.09, -0.40, true), (0.09, -0.40, true)].into_iter().enumerate() {
-        let raw: &[[f32; 4]] = if hind {
-            &[[0.74, 0.02, 0.085, 0.0], [0.56, 0.08, 0.07, 0.0], [0.45, 0.02, 0.045, 0.0], [0.27, -0.08, 0.030, 0.1], [0.20, -0.07, 0.024, 0.2], [0.06, -0.02, 0.022, 0.3], [0.02, 0.02, 0.026, 0.6], [0.0, 0.05, 0.022, 0.8]]
-        } else {
-            &[[0.72, 0.0, 0.075, 0.0], [0.55, -0.02, 0.055, 0.0], [0.40, 0.0, 0.034, 0.0], [0.30, 0.005, 0.028, 0.1], [0.06, 0.0, 0.022, 0.3], [0.02, 0.025, 0.026, 0.6], [0.0, 0.055, 0.022, 0.8]]
-        };
-        let pts: Vec<(Vec3, f32, Vec3)> = raw.iter().map(|r| (Vec3::new(x, r[0], z + r[1]), r[2], pale * 0.5 + dark * r[3])).collect();
-        let pts = if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[pts.len() - 1]] };
-        b.layer = code(DEER, true, 4 + k as u32);
-        b.uv = [pts[0].0.y + km, pts[0].0.z];
-        b.tube_col(&pts, if lod == 0 { 7 } else { sides.min(5) });
-    }
-    // the tail: thick with fur from the root, hanging, its tip dark
-    b.layer = code(DEER, true, 3);
-    b.uv = [0.72 + km, -0.53];
-    let tail = [(Vec3::new(0.0, 0.73, -0.53), 0.035, Vec3::ZERO), (Vec3::new(0.0, 0.66, -0.62), 0.055, Vec3::ZERO), (Vec3::new(0.0, 0.55, -0.71), 0.062, Vec3::ZERO), (Vec3::new(0.0, 0.44, -0.77), 0.052, dark * 0.5), (Vec3::new(0.0, 0.35, -0.80), 0.030, dark), (Vec3::new(0.0, 0.31, -0.81), 0.008, dark)];
-    b.tube_col(&if lod == 0 { tail.to_vec() } else { vec![tail[0], tail[2], tail[4], tail[5]] }, sides);
-    // the neck, carried forward and up from the shoulders, hinged there (and the head again at the poll)
-    b.layer = code(DEER, true, 1);
-    b.uv = [0.80 + km, 0.42];
-    let np: [[f32; 4]; 5] = [[0.0, -0.13, 0.11, 0.11], [0.08, -0.115, 0.115, 0.105], [0.17, -0.09, 0.095, 0.09], [0.25, -0.075, 0.075, 0.075], [0.31, -0.06, 0.06, 0.06]];
-    b.loft_in(&np, if lod == 0 { (8, 14) } else { (4, 6) }, 1.0, &|_, sn| Vec3::ZERO.lerp(pale, smoothstep(0.3, 0.9, sn)), (Vec3::new(0.0, 0.74, 0.40), Vec3::new(0.0, -0.6, 0.8), Vec3::new(0.0, 0.8, 0.6)));
-    b.layer = code(DEER, true, 2);
-    // the head down its own axis: the broad skull, the stop, the long narrowing muzzle to the dark nose
-    let hp: [[f32; 4]; 9] = [
-        [0.0, -0.03, 0.04, 0.03],
-        [0.025, -0.07, 0.075, 0.075],
-        [0.07, -0.08, 0.085, 0.085],
-        [0.12, -0.072, 0.07, 0.072],
-        [0.16, -0.06, 0.035, 0.05],
-        [0.22, -0.05, 0.022, 0.038],
-        [0.27, -0.042, 0.015, 0.030],
-        [0.295, -0.032, 0.010, 0.022],
-        [0.31, -0.012, 0.0, 0.008],
-    ];
-    b.loft_in(&hp, if lod == 0 { (14, 14) } else { (6, 6) }, 1.0, &|z, sn| Vec3::ZERO.lerp(pale, smoothstep(-0.2, -0.8, sn) * smoothstep(0.08, 0.16, z)).lerp(dark, smoothstep(0.27, 0.30, z)), (Vec3::new(0.0, 0.93, 0.55), Vec3::new(0.0, 0.97, 0.24), Vec3::new(0.0, -0.24, 0.97)));
-    for side in [-1.0f32, 1.0] {
-        // the ears: upright, pointed, a little apart
-        b.fan(&[(Vec3::new(0.045 * side, 0.99, 0.58), Vec3::ZERO), (Vec3::new(0.085 * side, 0.985, 0.565), Vec3::ZERO), (Vec3::new(0.068 * side, 1.09, 0.55), dark * 0.6), (Vec3::new(0.032 * side, 1.0, 0.585), white * 0.3)], Vec3::new(0.0, 0.1, 1.0));
-    }
-}
-
-/// A bison, on the deer's moving parts (the same part numbers, so it moves the same way) but built for itself:
-/// one trunk from a small rump to the deep chest with the hump over the shoulders in one line, the massive head
-/// carried low on a short thick neck, short black horns out from the sides of the broad skull and then up, the
-/// beard, heavy hind legs with the hock behind, and forelegs in woolly chaps to the knee. The wool's shag is the
-/// shader's: it lifts each vertex of the forehand by its own amount along the normal.
-fn bison(m: &mut Mesh, lod: u32) {
-    let sides = if lod == 0 { 6 } else { 4 };
-    let dark = Vec3::Z;
-    let mut b = Build { m, lod, layer: code(DEER, true, 12), uv: [10.0 * BISON_ONLY, 0.0] };
-    // the trunk: (z, belly, back, half width)
-    let prof: [[f32; 4]; 13] = [
-        [-0.97, 0.88, 0.97, 0.05],
-        [-0.92, 0.71, 1.035, 0.17],
-        [-0.82, 0.62, 1.09, 0.25],
-        [-0.62, 0.57, 1.11, 0.29],
-        [-0.38, 0.56, 1.12, 0.29],
-        [-0.12, 0.53, 1.17, 0.30],
-        [0.12, 0.50, 1.29, 0.32],
-        [0.32, 0.48, 1.39, 0.33],
-        [0.48, 0.48, 1.40, 0.32],
-        [0.62, 0.50, 1.31, 0.29],
-        [0.74, 0.55, 1.18, 0.25],
-        [0.84, 0.63, 1.06, 0.19],
-        [0.90, 0.72, 0.98, 0.10],
-    ];
-    b.loft(&prof, if lod == 0 { (20, 16) } else { (9, 7) }, 0.85, &|_, _| Vec3::ZERO);
-    // legs: top, joints down to the hoof (x, y, z, radius, how dark)
-    for (k, hind) in [false, false, true, true].into_iter().enumerate() {
-        let s = if k % 2 == 0 { -1.0 } else { 1.0 };
-        let raw: &[[f32; 5]] = if hind {
-            &[[0.13, 0.84, -0.58, 0.15, 0.0], [0.15, 0.64, -0.51, 0.125, 0.0], [0.15, 0.47, -0.61, 0.09, 0.2], [0.15, 0.34, -0.68, 0.06, 0.5], [0.15, 0.12, -0.66, 0.046, 0.7], [0.15, 0.06, -0.65, 0.048, 0.8], [0.15, 0.0, -0.62, 0.052, 1.0]]
-        } else {
-            &[[0.17, 0.78, 0.50, 0.14, 0.0], [0.17, 0.58, 0.51, 0.125, 0.0], [0.17, 0.43, 0.52, 0.09, 0.0], [0.17, 0.34, 0.52, 0.055, 0.5], [0.17, 0.12, 0.52, 0.045, 0.7], [0.17, 0.06, 0.53, 0.048, 0.8], [0.17, 0.0, 0.55, 0.052, 1.0]]
-        };
-        let pts: Vec<(Vec3, f32, Vec3)> = raw.iter().map(|r| (Vec3::new(r[0] * s, r[1], r[2]), r[3], dark * r[4])).collect();
-        let pts = if lod == 0 { pts } else { vec![pts[0], pts[2], pts[3], pts[6]] };
-        b.layer = code(DEER, true, 4 + k as u32);
-        b.uv = [pts[0].0.y + 10.0 * BISON_ONLY, pts[0].0.z];
-        b.tube_col(&pts, sides);
-    }
-    // the tail: a thin rope of a tail hanging from the rump, and its long-haired tuft (shagged by the shader)
-    b.layer = code(DEER, true, 3);
-    b.uv = [1.04 + 10.0 * BISON_ONLY, -0.94];
-    b.tube(&[(Vec3::new(0.0, 1.04, -0.94), 0.032), (Vec3::new(0.0, 0.95, -0.99), 0.022), (Vec3::new(0.0, 0.82, -1.005), 0.017), (Vec3::new(0.0, 0.72, -1.005), 0.018)], 4, Vec3::ZERO);
-    let (tu, tv) = if lod == 0 { (8, 5) } else { (4, 2) };
-    b.ellipsoid(Vec3::new(0.0, 0.64, -1.0), Vec3::new(0.042, 0.04, 0.11), -std::f32::consts::FRAC_PI_2, tu, tv, &|_| Vec3::ZERO);
-    if lod == 0 {
-        for (dx, dz) in [(-0.025f32, 0.01f32), (0.02, -0.015), (0.005, 0.02)] {
-            b.tube(&[(Vec3::new(dx * 0.5, 0.62, -1.0 + dz * 0.5), 0.016), (Vec3::new(dx * 1.6, 0.47, -1.0 + dz * 1.4), 0.004)], 3, Vec3::ZERO);
-        }
-    }
-    // neck, head, horns and beard hinge where the neck leaves the hump (and the head again at the poll, 0.90 / 1.00)
-    b.uv = [0.85 + 10.0 * BISON_ONLY, 0.66];
-    b.layer = code(DEER, true, 1);
-    let neck = spline(&[Vec3::new(0.0, 0.93, 0.60), Vec3::new(0.0, 0.88, 0.82), Vec3::new(0.0, 0.87, 0.95)], if lod == 0 { 5 } else { 3 });
-    let nr = spline(&[Vec3::new(0.27, 0.0, 0.0), Vec3::new(0.24, 0.0, 0.0), Vec3::new(0.12, 0.0, 0.0)], neck.len());
-    let pts: Vec<(Vec3, f32)> = neck.iter().zip(&nr).map(|(&p, r)| (p, r.x)).collect();
-    b.tube(&pts, if lod == 0 { 12 } else { 6 }, Vec3::ZERO);
-    b.layer = code(DEER, true, 2);
-    let (nu, nv) = if lod == 0 { (10, 7) } else { (6, 4) };
-    // One smooth head lofted down its own axis (BISON_HEAD in veg.wgsl): from the poll, where the wool of the hump runs
-    // on into it, over the broad woolly forehead and the eyes, down the long face to the broad, bare, dark muzzle.
-    // (z along the axis, heights across it: the throat side below, the forehead above.) The ears are lost in the wool.
-    let hp: [[f32; 4]; 12] = [
-        [-0.13, -0.07, 0.0, 0.03],
-        [-0.09, -0.11, 0.05, 0.09],
-        [-0.03, -0.135, 0.085, 0.13],
-        [0.05, -0.155, 0.14, 0.185],
-        [0.13, -0.165, 0.165, 0.195],
-        [0.22, -0.145, 0.135, 0.155],
-        [0.31, -0.118, 0.100, 0.112],
-        [0.40, -0.095, 0.085, 0.092],
-        [0.48, -0.080, 0.080, 0.088],
-        [0.53, -0.068, 0.070, 0.082],
-        [0.56, -0.040, 0.045, 0.055],
-        [0.578, -0.008, 0.008, 0.012],
-    ];
-    b.loft_in(&hp, if lod == 0 { (14, 12) } else { (7, 6) }, 0.9, &|z, _| dark * (0.6 * smoothstep(0.42, 0.50, z)), (Vec3::new(0.0, 0.98, 1.0), Vec3::new(0.0, 0.359, 0.933), Vec3::new(0.0, -0.933, 0.359)));
-    for side in [-1.0f32, 1.0] {
-        // horns: out of the skull's sides, out, then up and a little in, black, thick at the root
-        b.layer = code(DEER, true, 9);
-        let v = |x: f32, y: f32, z: f32| Vec3::new(x * side, y, z);
-        let path = spline(&[v(0.12, 0.925, 1.02), v(0.19, 0.935, 1.02), v(0.235, 0.975, 1.03), v(0.25, 1.04, 1.045), v(0.23, 1.10, 1.065)], if lod == 0 { 9 } else { 4 });
-        let n = path.len();
-        let pts: Vec<(Vec3, f32)> = path.iter().enumerate().map(|(i, &p)| (p, 0.036 * (1.0 - i as f32 / (n - 1) as f32).powf(0.8) + 0.004)).collect();
-        b.tube(&pts, if lod == 0 { 6 } else { 4 }, Vec3::ZERO);
-        b.layer = code(DEER, true, 2);
-    }
-    // the beard under the chin
-    b.layer = code(DEER, true, 11);
-    b.ellipsoid(Vec3::new(0.0, 0.47, 1.05), Vec3::new(0.045, 0.14, 0.05), 0.35, nu.min(7), nv.min(5), &|_| Vec3::ZERO);
-}
-
-/// The two meshes of the archetype (near, far): every animal in one, told apart by the vertex layer.
+/// The two meshes of the archetype (near, far): every small animal in one, told apart by the vertex layer. (The large
+/// animals have meshes of their own: beasts.rs.)
 pub fn meshes() -> Vec<Mesh> {
     (0..2)
         .map(|lod| {
@@ -865,7 +588,6 @@ pub fn meshes() -> Vec<Mesh> {
             bird(&mut m, lod);
             duck(&mut m, lod);
             heron(&mut m, lod);
-            deer(&mut m, lod);
             m
         })
         .collect()
@@ -1080,6 +802,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &m
     let cell_uv = s / n as f64;
     let (u_lo, v_lo) = (-1.0 + key.x as f64 * s, -1.0 + key.y as f64 * s);
     let seed = body.seed ^ 0xfa00_17a5 ^ (key.layer as u32).wrapping_mul(0x9e37) ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
+    let first = out.len();
     let (gx0, gy0) = (key.x as i64 * n as i64, key.y as i64 * n as i64);
     for j in 0..n {
         for i in 0..n {
@@ -1398,6 +1121,12 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &m
             }
         }
     }
+    // (the large animals stand on the ground as it lies: how it slopes under each)
+    for i in out[first..].iter_mut().filter(|i| species_of(i) == Some(DEER)) {
+        let wd = (geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3()).normalize();
+        let nl = (inv * body.normal_dir(wd, stamps, 1.5).as_dvec3()).as_vec3();
+        *i = sloped(*i, Vec2::new(-nl.x, -nl.z) / nl.y.max(0.3));
+    }
 }
 
 #[cfg(test)]
@@ -1428,8 +1157,22 @@ mod tests {
         let g = grazer(Vec3::new(12.345, 1.0, -3.0), ANTELOPE, 0.3, 1.0);
         let (a, b) = (prey(g, true), prey(g, false));
         assert!(is_prey(&a) && !is_prey(&b));
-        assert!((a.pos[0] - 12.345).abs() < 1e-5 && (b.pos[0] - 12.345).abs() < 1e-5);
+        assert!((a.pos[0] - 12.345).abs() < 2e-4 && (b.pos[0] - 12.345).abs() < 2e-4);
         assert_eq!(a.packed, g.packed);
+    }
+
+    /// The lie of the ground rides beside the other marks, as the shader reads it, and disturbs none of them.
+    #[test]
+    fn the_slope_is_in_the_position() {
+        let g = young(water_mark(prey(grazer(Vec3::new(312.3, 1.0, -301.7), ZEBRA, 0.3, 1.0), true), BY_WATER));
+        for v in [Vec2::ZERO, Vec2::new(0.24, -0.4), Vec2::new(-0.62, 0.62)] {
+            let s = sloped(g, v);
+            let read = |b: u32| (b as f32 - 32.0) * 0.02;
+            let back = Vec2::new(read((s.pos[0].to_bits() >> 1) & 63), read((s.pos[2].to_bits() >> 2) & 63));
+            assert!((back - v).abs().max_element() < 0.0101, "{back} for {v}");
+            assert!(is_prey(&s) && is_young(&s) && water_mark_of(&s) == BY_WATER && s.packed == g.packed);
+            assert!((Vec3::from(s.pos) - Vec3::from(g.pos)).length() < 0.012);
+        }
     }
 
     /// The dry-season mark rides in the last two bits of the position's z, apart from the straggler's in x.
@@ -1439,7 +1182,7 @@ mod tests {
         for m in [AWAY, BY_WATER, DRY_ONLY] {
             let w = water_mark(g, m);
             assert_eq!(water_mark_of(&w), m);
-            assert!(is_prey(&w) && (w.pos[2] + 301.7).abs() < 1e-3 && w.packed == g.packed);
+            assert!(is_prey(&w) && (w.pos[2] + 301.7).abs() < 9e-3 && w.packed == g.packed);
             let y = young(w);
             assert!(is_young(&y) && !is_young(&w) && is_prey(&y) && water_mark_of(&y) == m && (y.pos[1] - 1.0).abs() < 1e-6);
         }
@@ -1465,7 +1208,6 @@ mod tests {
             let rise = |i: &Instance| (((i.packed >> 6) & 63) as f32 - 32.0) * 0.25;
             assert_eq!((rise(&wolf), rise(&elk)), (2.0, -1.5));
         }
-        assert_eq!([build_of(DEER), build_of(MUSK_OX), build_of(BIG_CAT), build_of(ZEBRA)], [1, 2, 3, 1]);
     }
 
     /// Every animal is in both meshes that need it, and every vertex says whose it is.
@@ -1486,7 +1228,8 @@ mod tests {
             for (code, name) in SPECIES {
                 let sp = mesh_species(code);
                 // (the small mesh has a falling leaf and a mote in the butterfly's and firefly's places)
-                let need = lod == 0 || !matches!(sp, DRAGONFLY | FISH);
+                // (nor are the large animals here: beasts.rs)
+                let need = sp != DEER && (lod == 0 || !matches!(sp, DRAGONFLY | FISH));
                 assert_eq!(seen[sp as usize] > 0, need, "{name} in LOD {lod}");
             }
             println!("fauna LOD {lod}: {} vertices, {} triangles, per animal {:?}", mesh.vertices.len(), mesh.triangles(), seen);

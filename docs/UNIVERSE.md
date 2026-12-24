@@ -3,7 +3,7 @@
 The world of Autbot Engine is a star system of spherical bodies that you can walk on, fly around and orbit.
 This page explains how it is organised, how positions are measured, how gravity works and which tools change it.
 
-![The home planet Terra with its moon](images/globe.jpg)
+![The home planet Terra](images/globe.jpg)
 
 ## Contents
 

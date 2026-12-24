@@ -2318,7 +2318,7 @@ mod site_tests {
                         if per[sp].0 == 1 {
                             per[sp].1 = Vec3::from(inst.pos);
                             // (hunters: the hunt they are on, to time a picture of it: veg.wgsl gz_hunt)
-                            if crate::fauna::build_of(sp as u32) == 3 {
+                            if matches!(sp as u32, crate::fauna::WOLF | crate::fauna::BIG_CAT) {
                                 let p = geo.origin + geo.frame * per[sp].1.as_dvec3();
                                 let rel = p - d0 * body.radius;
                                 println!("hunt {sp} at {},{} bits {}", (x0 + rel.dot(east)) as i32, (z0 + rel.dot(south)) as i32, (inst.packed >> 19) & 127);

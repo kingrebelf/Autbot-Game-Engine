@@ -48,7 +48,10 @@ pub trait Doc {
 }
 
 /// The sections captured whole when a tool can change them.
-pub const SECTIONS: [&str; 2] = ["universe", "destruction"];
+///
+/// `plans` is an object with an entry for each town plan, journaled one by one (`section:plan:<name>`), so that two
+/// authors' towns do not conflict.
+pub const SECTIONS: [&str; 3] = ["universe", "destruction", "plans"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Key {
@@ -548,6 +551,16 @@ impl Journal {
                 }
                 for (name, b) in sections {
                     let a = doc.section(name);
+                    if name == "plans" {
+                        let none = Map::new();
+                        let (b, a) = (b.as_object().unwrap_or(&none), a.as_object().unwrap_or(&none));
+                        let keys: std::collections::BTreeSet<&String> = b.keys().chain(a.keys()).collect();
+                        for k in keys.into_iter().filter(|k| b.get(*k) != a.get(*k)) {
+                            let side = |m: &Map<String, Value>| Some(Payload::Json(m.get(k).cloned().unwrap_or(Value::Null)));
+                            items.push(Item { key: Key::Section(k.clone()), before: side(b), after: side(a) });
+                        }
+                        continue;
+                    }
                     if a != b {
                         items.push(Item { key: Key::Section(name.to_string()), before: Some(Payload::Json(b)), after: Some(Payload::Json(a)) });
                     }

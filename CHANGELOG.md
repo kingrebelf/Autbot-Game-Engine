@@ -31,6 +31,31 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Traffic: a car that left a parking space could shoot off at hundreds of metres a second (its time parked counted as one
   step). Drivers leave the car behind room before changing lane, watch for cars turning into that lane, and fall in
   behind when they run out of road while passing.
+### Autbot Studio
+- **Create** tab: towns, cities, buildings with rooms, roads, residents, traffic, people, vehicles, effects, lights and
+  landscapes as short forms. Click in the view to place them; "Another version" tries the next variation in place.
+- **Find anything** (Ctrl+K): commands, things to create, objects, scenes, settings and every engine tool, each tool as a
+  form made from its description.
+- New, Open, Save and Save as, with a warning before unsaved changes are lost and a recovery copy after a crash.
+- New look with the engine's own font and icons; Settings and Missions tabs; panels that can be resized.
+- The inspector edits everything selected at once. Copy and paste, set down on the ground (End), a grid and a brush ring
+  that follow the land. A brush stroke is one undo step.
+- Undoing or redoing a town or city brings back its plan and its felled trees too, not only the buildings.
+- Scenes with tens of thousands of objects no longer slow the panels down on every frame.
+- `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
+  `studio` gained `open_scene` and `save_scene`.
+
+### Large animals made anew
+- Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
+  are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
+  haunches, real heads, horns and antlers, up to 14,000 triangles close by (they were one deer stretched into others).
+- Fur: strands you can see close by, manes, beards and skirts of long hair, wet eyes and noses, crisp zebra stripes.
+- They walk, trot and gallop with the footfalls of their kind, and a foot on the ground no longer slides. They stand
+  and walk on the slope they are on.
+- Herds lie down to rest together, most at midday and at night, and are on their feet to feed at dawn and dusk.
+  Some gazelles bounce (stot) when they are startled.
+- Spruces, firs and pines from 10 to 150 m away have finely frayed crowns; their sprays no longer merge into big
+  maple-shaped leaves.
 
 ### Forests that follow the rules of a real wood
 - Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
@@ -66,6 +91,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (`cam_lead`), rises on the way down a slope, and with a gamepad swings back behind the character (`cam_recenter`).
   `cam_handheld` adds a hand-held camera's movement (off by default).
 - `list_animations` gives the ground speed of each clip of a generated person.
+
 ### Agents, games and releases
 - The agent API has its own web server (`src/http.rs`): connections stay open between calls, `localhost` answers at
   once on Windows (IPv6 too), and a stuck or hostile client cannot block the others or use up memory.
@@ -97,6 +123,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
 - **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
 - **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- **Snow** is white in sunshine instead of grey, and falling snow is flakes at their true size and speed on several
+  distances, blurred by the wind and hidden by what stands in front.
+- **High ice clouds** are combed into fibres, without the straight seam that crossed the sky in some places.
+- **Under water** the light comes from above and the deep is dark. A single bad pixel can no longer turn into a black
+  block on the screen.
+- The moon has a black sky by day: the forest mist no longer hangs over worlds without air.
 - `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
 
 ### Undo, saves and streaming keep every object
@@ -126,6 +158,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Settings, scenes, builds and other files are written whole or not at all, also when the power goes.
 - Graphics devices with small buffer limits (old GPUs, software renderers) start with shorter plant lists instead of
   stopping at start-up.
+
+### The game screen, controllers and sound
+- New gameplay HUD: dialogue with speaker and choices, objective tracker, world markers that follow the screen's edge,
+  wanted stars, rolling money, health, armour, ammo, notices and mission headlines. Games use them as `ui_*` widgets.
+- Key bindings screen for keyboard, mouse and gamepad that sorts out conflicts; `hud_scale` and `subtitle_scale`.
+- Controller rumble for hits, crashes, explosions and landings, with a setting and the tool `rumble`.
+- The minimap shows goals and the way to them.
+- Sound remade: rain, thunder, surf, wildlife, guns, explosions, crashes, sirens, crowds, engines, footsteps and music;
+  far sounds arrive late, voices start and stop without clicks, and the mix no longer clips.
+- Cutscene cameras move at an even speed, frame by thirds and keep to one side of the actors.
+
 ### Missions and gameplay: an editor for everybody, and rules that hold
 - The mission editor (`/missions/editor`) builds a whole mission without JSON: forms for lines, answers, goals,
   conditions, actions, rewards and fail rules, six templates, drag from a node to create the next one, copy and

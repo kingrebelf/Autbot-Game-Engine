@@ -39,6 +39,7 @@ mod hdr;
 mod cloudshadow;
 mod denoise;
 mod dlss;
+mod beasts;
 mod biomes;
 mod procgen;
 mod stamp_grid;
@@ -576,7 +577,10 @@ fn make_engine(gpu: &renderer::GpuInit, format: wgpu::TextureFormat, w: u32, h: 
             m.remove("settings");
         }
         match e.load_scene(&scene) {
-            Ok(_) => e.console.print(format!("loaded {path}")),
+            Ok(_) => {
+                studio::files::mark(&mut e, Some(path), 0);
+                e.console.print(format!("loaded {path}"));
+            }
             Err(err) => return Err(format!("scene '{path}' could not be loaded: {err}")),
         }
     }
@@ -1446,6 +1450,7 @@ impl App {
             hdr_poll: Instant::now(),
         };
         st.engine.studio.window = true;
+        st.engine.studio.port = port;
         if o.command == "studio" {
             studio::set_open(&mut st.engine, true);
             st.engine.ui.help_open = false;
@@ -1762,7 +1767,11 @@ impl ApplicationHandler for App {
             }
         }
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                // work in the editor that was not saved waits under File, Open
+                studio::files::recover(&mut st.engine);
+                el.exit()
+            }
             WindowEvent::Resized(size) => st.resize(size.width, size.height),
             WindowEvent::Focused(f) => {
                 st.focused = f;

@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 406 tools. They are available three ways, with the same names and
+You control a running game engine through 407 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -226,6 +226,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   panels?, camera_speed?}` opens or closes the editor and sets what it shows; `select: [ids]` with `frame: true` points
   the person at something. `studio_state` reports whether it is open (and in a window), the selection, gizmo, snapping,
   overlays and the editor camera. While it is open the camera is the editor's; closing it returns the player.
+- `studio {open_scene | save_scene}` opens and saves scene files as the person's File menu does. `studio_ui {click: "Create",
+  text?, key?, picture?, widgets?}` uses the panels without a window, to see or test what a person sees.
 - Console: `studio [on|off|play|state]`. Guide: [docs/STUDIO.md](docs/STUDIO.md).
 
 ## Planets and procedural generation

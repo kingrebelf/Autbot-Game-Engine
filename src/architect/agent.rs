@@ -15,7 +15,7 @@ use crate::scene::Entity;
 use glam::{Vec2, Vec3};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Most entities a build may bring the world to: the world's own limit (a memory one; the renderer draws what is
 /// big enough on screen within `entity_budget`, so a big town no longer loses its far half).
@@ -75,15 +75,85 @@ struct Stored {
     trees: Vec<crate::destruction::ChangeKey>,
 }
 
-static PLANS: Mutex<BTreeMap<String, Stored>> = Mutex::new(BTreeMap::new());
+static PLANS: Mutex<BTreeMap<String, Arc<Stored>>> = Mutex::new(BTreeMap::new());
 /// Bumped whenever a plan is stored or removed (the distance tiers re-index on change).
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Cities: name -> the plan names of its districts (and arterials) and its summary.
-static CITIES: Mutex<BTreeMap<String, CityRecord>> = Mutex::new(BTreeMap::new());
+static CITIES: Mutex<BTreeMap<String, Arc<CityRecord>>> = Mutex::new(BTreeMap::new());
 
 struct CityRecord {
     plans: Vec<String>,
     summary: Value,
+}
+
+// ------------------------------------------------------------------ undo
+
+/// A plan or city as it stood at some step of the change journal, with the trees that were taken out for it.
+#[derive(Clone)]
+enum Kept {
+    Plan(Arc<Stored>, Arc<Vec<(crate::destruction::ChangeKey, crate::destruction::Change)>>),
+    City(Arc<CityRecord>),
+}
+
+/// What the journal's plan keys stand for. The journal keeps a number for each plan, this keeps the plan (they are
+/// not JSON, and a city's are large). The oldest go first; an undo that far back leaves the plan list as it is.
+static KEPT: Mutex<BTreeMap<u64, Kept>> = Mutex::new(BTreeMap::new());
+const MAX_KEPT: usize = 256;
+
+/// Every plan and city by journal key (`plan:<name>`, `city:<name>`), each with a number that changes when it is
+/// planned again.
+pub fn journal_plans(e: &Engine) -> Value {
+    let mut out = serde_json::Map::new();
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    // (a kept plan stays allocated, so its address is not used again while the number is known)
+    let mut keep = |key: String, at: usize, make: &dyn Fn() -> Kept| {
+        let known = kept.iter().find(|(_, k)| match k { Kept::Plan(p, _) => Arc::as_ptr(p) as usize == at, Kept::City(c) => Arc::as_ptr(c) as usize == at }).map(|(n, _)| *n);
+        let n = known.unwrap_or_else(|| {
+            let n = kept.last_key_value().map(|(n, _)| n + 1).unwrap_or(1);
+            kept.insert(n, make());
+            n
+        });
+        out.insert(key, json!(n));
+    };
+    for (name, p) in PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        keep(format!("plan:{name}"), Arc::as_ptr(p) as usize, &|| Kept::Plan(p.clone(), Arc::new(crate::destruction::changes_of(e, &p.trees))));
+    }
+    for (name, c) in CITIES.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        keep(format!("city:{name}"), Arc::as_ptr(c) as usize, &|| Kept::City(c.clone()));
+    }
+    while kept.len() > MAX_KEPT {
+        kept.pop_first();
+    }
+    Value::Object(out)
+}
+
+/// Undo and redo: make the plan behind a journal key what it was (`null` = there was none), and take out or put
+/// back its trees. The entities and terrain edits are the journal's own.
+pub fn restore_plan(e: &mut Engine, key: &str, v: &Value) {
+    let kept = match v.as_u64() {
+        None => None,
+        Some(n) => match KEPT.lock().unwrap_or_else(|e| e.into_inner()).get(&n).cloned() {
+            Some(k) => Some(k),
+            None => return,
+        },
+    };
+    if let Some(name) = key.strip_prefix("plan:") {
+        let old = PLANS.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
+        if let Some(o) = old {
+            crate::destruction::forget_changes(e, &o.trees);
+        }
+        if let Some(Kept::Plan(p, trees)) = kept {
+            crate::destruction::put_changes(e, &trees);
+            PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), p);
+        }
+    } else if let Some(name) = key.strip_prefix("city:") {
+        let mut cities = CITIES.lock().unwrap_or_else(|e| e.into_inner());
+        cities.remove(name);
+        if let Some(Kept::City(c)) = kept {
+            cities.insert(name.to_string(), c);
+        }
+    }
+    bump();
 }
 
 fn bump() {
@@ -270,7 +340,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
         out["nav_sent"] = send_nav(e, &nav);
         out["nav"] = nav;
     }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees }));
     bump();
     Ok(out)
 }
@@ -741,7 +811,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
             key = format!("{name}-{suffix}");
         }
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "plan": key, "terrain_edits": stamps.len()});
-        plans.insert(key, Stored { plan, params: p.clone(), entities: ids, stamps, trees });
+        plans.insert(key, Arc::new(Stored { plan, params: p.clone(), entities: ids, stamps, trees }));
         bump();
     }
     Ok(out)
@@ -955,10 +1025,10 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         built.push(json!({"district": d.name, "entities": ids.len()}));
         nav_places.push(json!({"name": d.name, "kind": "district", "pos": d.centre}));
         summaries.push(sum);
-        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees });
+        PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Arc::new(Stored { plan: d.plan.clone(), params, entities: ids, stamps, trees }));
         plans.push(key);
     }
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees });
+    PLANS.lock().unwrap_or_else(|e| e.into_inner()).insert(art_key.clone(), Arc::new(Stored { plan: art_plan, params: json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": "city"}), entities: art_ids, stamps: art_stamps, trees: art_trees }));
     plans.push(art_key);
     bump();
     let jobs: u32 = plan.districts.iter().flat_map(|d| d.plan.buildings.iter()).map(|b| b.jobs).sum();
@@ -998,7 +1068,7 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     }
     let mut summary = out.clone();
     summary.as_object_mut().map(|o| o.remove("interpreted"));
-    CITIES.lock().unwrap_or_else(|e| e.into_inner()).insert(name, CityRecord { plans: out["plans"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(), summary });
+    CITIES.lock().unwrap_or_else(|e| e.into_inner()).insert(name, Arc::new(CityRecord { plans: out["plans"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(), summary }));
     Ok(out)
 }
 
