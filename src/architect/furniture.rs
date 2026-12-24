@@ -829,7 +829,10 @@ impl F {
             if self.e >= 5 && self.r.chance(0.35) {
                 self.k.bx([-a, 0.4, b], [a, 0.42, zc], &clear_glass());
                 for s in [-1.0f32, 1.0] {
-                    self.k.bx([s * a * 0.8 - 0.015, 0.0, b + 0.04], [s * a * 0.8 + 0.015, 0.4, zc - 0.04], &metal);
+                    // a hoop of bar at each end
+                    let (x, z0, z1) = (s * a * 0.8, b + 0.04, zc - 0.04);
+                    self.k.tube(&[v3(x, 0.39, z0), v3(x, 0.012, z0), v3(x, 0.012, z1), v3(x, 0.39, z1)], 0.012, 6, &metal);
+                    self.k.tube(&[v3(x, 0.39, z0), v3(x, 0.39, z1)], 0.012, 6, &metal);
                 }
             } else {
                 let t = self.apart(|f| f.legs(a * 2.0, zc - b, 0.38, 0.045, &dark));

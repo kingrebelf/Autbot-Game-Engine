@@ -1489,7 +1489,16 @@ impl Ctx<'_> {
         }
         let mut items: Vec<Item> = vec![];
         let mut list: Vec<(String, bool)> = vec![];
+        let era = super::furniture::era_index(&rs.era);
         for f in &rt.furniture {
+            // before television the room gathers round the fire; showers came with modern plumbing
+            let item = match f.item.as_str() {
+                "tv_unit" if era < 2 => continue,
+                "tv_unit" if era < 5 => "hearth".to_string(),
+                "shower" if era < 5 && !f.required => continue,
+                "desk" if era < 2 && !f.required => continue,
+                k => k.to_string(),
+            };
             let mut n = f.count;
             if f.per_m2 > 0.0 {
                 n = n.max((r.area() / f.per_m2).floor());
@@ -1506,7 +1515,7 @@ impl Ctx<'_> {
             // the first `count` (at least one) are required; extra ones by floor area are wanted, not required
             let need = if fixtures.is_some() && f.item.starts_with("wc_stall") { n } else { (f.count.round() as u32).max(1) };
             for i in 0..n {
-                list.push((f.item.clone(), f.required && i < need));
+                list.push((item.clone(), f.required && i < need));
             }
         }
         // accessible stall in public washrooms
@@ -1519,13 +1528,30 @@ impl Ctx<'_> {
         list.sort_by(|a, b| {
             let fa = furn(&a.0).map(|f| f.size[0] * f.size[1]).unwrap_or(0.0);
             let fb = furn(&b.0).map(|f| f.size[0] * f.size[1]).unwrap_or(0.0);
-            b.1.cmp(&a.1).then(fb.partial_cmp(&fa).unwrap())
+            b.1.cmp(&a.1).then(turn(&a.0).cmp(&turn(&b.0))).then(fb.partial_cmp(&fa).unwrap())
         });
         let r_main = (ir.main_path_m.min(doors.iter().map(|d| d.width).fold(f32::MAX, f32::min) - 0.05) * 0.5).max(0.2);
         let r_acc = (ir.access_path_m * 0.5).max(0.2);
         let mut missing = None;
-        for (k, required) in list {
+        let mut in_rows: BTreeMap<String, usize> = BTreeMap::new();
+        for (k, required) in list.clone() {
             let Some(f) = furn(&k) else { continue };
+            if let Some(left) = in_rows.get_mut(&k) {
+                if *left > 0 {
+                    *left -= 1;
+                    continue;
+                }
+            } else if ROWS.contains(&k.as_str()) {
+                // desks, pews, shelving...: all of them at once, in rows with aisles
+                let n = list.iter().filter(|x| x.0 == k).count();
+                let need = list.iter().filter(|x| x.0 == k && x.1).count();
+                let set = if n >= 2 { self.place_rows(&k, &f, room, &mut grid, &keep, doors, &items, r_main, r_acc, n, need) } else { vec![] };
+                in_rows.insert(k.clone(), if set.is_empty() { 0 } else { n - 1 });
+                if !set.is_empty() {
+                    items.extend(set);
+                    continue;
+                }
+            }
             if f.kind == "light" || f.mount_height_m > 0.0 || f.kind == "decor" && f.size[2] < 0.05 {
                 if f.kind != "light" {
                     // wall decor and rugs
@@ -1626,14 +1652,17 @@ impl Ctx<'_> {
                     continue;
                 }
                 let steps = ((len - fw) / 0.15).floor() as i32;
-                for s in 0..=steps.max(0) {
-                    let a = e.lo + s as f32 * 0.15;
-                    let (body, facing, clear) = oriented(&e, r, a, fw, fd, &f.clear);
-                    let mut score = far(body.centre()) + self.rng.f() * 0.4;
-                    // beds and sofas like the middle of a wall
-                    if matches!(key, "bed_double" | "bed_king" | "bed_single" | "sofa" | "hospital_bed") {
-                        score -= ((a + fw * 0.5) - (e.lo + e.hi) * 0.5).abs() * 0.3;
-                    }
+                // steps along the wall, the middle, the far corner, and hard against what already stands there
+                let mut at: Vec<f32> = (0..=steps.max(0)).map(|s| e.lo + s as f32 * 0.15).collect();
+                at.extend([(e.lo + e.hi - fw) * 0.5, e.hi - fw]);
+                for p in placed.iter().filter(|p| p.mount_height == 0.0) {
+                    let (lo, hi) = if e.axis == Axis::X { (p.body.x0, p.body.x1) } else { (p.body.z0, p.body.z1) };
+                    at.extend([lo - fw, hi, (lo + hi - fw) * 0.5]);
+                }
+                at.extend(wins.iter().filter(|w| w.axis == e.axis && (w.at - e.at).abs() < 0.6).map(|w| w.centre - fw * 0.5));
+                for a in at.into_iter().filter(|a| *a >= e.lo - 1e-3 && *a + fw <= e.hi + 1e-3) {
+                    let (body, facing, clear) = oriented(&e, r, a.clamp(e.lo, (e.hi - fw).max(e.lo)), fw, fd, &f.clear);
+                    let score = taste(key, &body, facing, &e, r, doors, wins, placed) + self.rng.f() * 0.15;
                     cands.push((score, body, facing, clear));
                 }
             }
@@ -1659,6 +1688,7 @@ impl Ctx<'_> {
                         if key.starts_with("pew") || key == "seat_row" || key == "classroom_desk" || key == "workstation" || key == "gondola" || key.starts_with("market") || key == "pallet_rack" || key == "machine" || key == "hospital_bed" {
                             score = -(i + j) as f32 * 0.01 + far(body.centre()) * 0.2 + self.rng.f() * 0.05;
                         }
+                        score += taste_free(key, &body, if rot { [1.0, 0.0] } else { [0.0, 1.0] }, r, wins, placed);
                         cands.push((score, body, if rot { [1.0, 0.0] } else { [0.0, 1.0] }, clear));
                     }
                 }
@@ -1673,7 +1703,9 @@ impl Ctx<'_> {
             if keep.iter().any(|k| k.overlaps(&body)) {
                 continue;
             }
-            if placed.iter().any(|p| p.mount_height == 0.0 && p.kind != "decor" && (p.body.overlaps(&body) || p.clear.iter().any(|c| c.overlaps(&body)) || clear.iter().any(|c| c.overlaps(&p.body)))) {
+            // a bedside table stands in the space beside the bed
+            let beside = |p: &Item| key == "nightstand" && p.item.contains("bed");
+            if placed.iter().any(|p| p.mount_height == 0.0 && p.kind != "decor" && (p.body.overlaps(&body) || !beside(p) && p.clear.iter().any(|c| c.overlaps(&body)) || clear.iter().any(|c| c.overlaps(&p.body)))) {
                 continue;
             }
             // standing decor (plants, statues) takes floor too; only rugs lie under things
@@ -1689,7 +1721,7 @@ impl Ctx<'_> {
                 break;
             }
             grid.block(&body, true);
-            let ok = grid.walkable(doors, r, r_main, r_acc, placed.iter().filter(|p| p.mount_height == 0.0 && p.kind != "decor").map(|p| access_zone(p)).chain(std::iter::once(access_zone_raw(&body, &clear))).collect());
+            let ok = grid.walkable(doors, r, r_main, r_acc, placed.iter().filter(|p| p.mount_height == 0.0 && p.kind != "decor").map(|p| access_zone(p)).chain(std::iter::once(clear.first().copied().unwrap_or(body.shrink(-0.3)))).collect());
             if ok {
                 let _ = key;
                 return Some(Item { item: key.to_string(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: 0.0, required, body, clear });
@@ -1699,30 +1731,156 @@ impl Ctx<'_> {
         None
     }
 
+    /// Many alike in rows: facing the room's focus (board, altar, stage), with aisles. All or nothing: empty if
+    /// fewer than `need` fit or somebody could not walk to one of them.
+    #[allow(clippy::too_many_arguments)]
+    fn place_rows(&mut self, key: &str, f: &Furniture, room: &Room, grid: &mut Grid, keep: &[Rect], doors: &[Door], placed: &[Item], r_main: f32, r_acc: f32, n: usize, need: usize) -> Vec<Item> {
+        let r = room.r;
+        let [fw, fd, fh] = f.size;
+        let [cf, cb, cl, cr] = f.clear;
+        let aisle = r_main * 2.0 + 0.25;
+        // the way to look: at the focus, else down the long side of the room
+        let focus = placed.iter().find(|p| matches!(p.item.as_str(), "altar" | "stage" | "shrine" | "mihrab" | "teacher_desk" | "lectern")).or_else(|| placed.iter().find(|p| p.item == "chalkboard"));
+        let look: Vec<[f32; 2]> = match focus {
+            Some(p) => {
+                let d = p.body.centre() - r.centre();
+                let to = if d.x.abs() / r.w() > d.y.abs() / r.d() { [d.x.signum(), 0.0] } else { [0.0, d.y.signum()] };
+                // a desk's front is its chair's side
+                vec![if key == "classroom_desk" { [-to[0], -to[1]] } else { to }]
+            }
+            None if r.w() > r.d() => vec![[1.0, 0.0], [0.0, 1.0]],
+            None => vec![[0.0, 1.0], [1.0, 0.0]],
+        };
+        let mut best: Vec<Item> = vec![];
+        for facing in look {
+            let turned = facing[0].abs() > 0.5;
+            // sx across the pieces, sz the way they face
+            let (sx, sz) = if turned { (r.d(), r.w()) } else { (r.w(), r.d()) };
+            let side = cl.max(cr);
+            // pieces that touch are joined in blocks with an aisle either side
+            let block = if side > 0.0 { 1 } else { ((6.5 / fw).floor() as usize).clamp(1, 3) };
+            let gap = if side > 0.0 { side.max(if key == "classroom_desk" { 0.45 } else { aisle }) } else { aisle };
+            let unit = fw * block as f32;
+            let max_blocks = ((sx - aisle * 2.0 + gap) / (unit + gap)).floor().max(if sx > unit + aisle { 1.0 } else { 0.0 }) as usize;
+            let pitch0 = fd + cf.max(cb);
+            for blocks in (1..=max_blocks).rev() {
+                let cols = blocks * block;
+                let rows = n.div_ceil(cols);
+                let max_rows = ((sz - 0.4 - fd) / pitch0).floor().max(0.0) as usize + 1;
+                let rows = rows.min(max_rows);
+                // a tenth more must fit for another arrangement to be worth trying
+                if best.len() == n || rows * cols < need || (rows * cols) * 10 < best.len() * 11 {
+                    continue;
+                }
+                // spare room opens up the aisles, up to a point
+                let g = gap + ((sx - blocks as f32 * (unit + gap) - gap) / (blocks as f32 + 1.0)).clamp(0.0, 0.8);
+                let taken = focus.map(|p| if turned { p.body.w() } else { p.body.d() } + 1.4).unwrap_or(0.0);
+                let pitch = pitch0 + ((sz - taken - 0.6 - fd - (rows - 1) as f32 * pitch0) / rows as f32).clamp(0.0, pitch0 * 0.35);
+                let wide = blocks as f32 * unit + (blocks - 1) as f32 * g;
+                let deep = fd + (rows - 1) as f32 * pitch;
+                // rows start behind the focus and run away from it; without one they are centred
+                let fwd = if key == "classroom_desk" { -1.0 } else { 1.0 };
+                let start = if focus.is_some() { sz * 0.5 - taken - fd * 0.5 } else { deep * 0.5 - fd * 0.5 };
+                for shift in [0.0, -0.4, -0.8, 0.4] {
+                    let mut set: Vec<Item> = vec![];
+                    for j in 0..rows {
+                        for i in 0..cols {
+                            if set.len() >= n {
+                                break;
+                            }
+                            let u = -wide * 0.5 + fw * 0.5 + i as f32 * fw + (i / block) as f32 * g;
+                            let v = start - j as f32 * pitch + shift;
+                            let f2 = glam::Vec2::from(facing);
+                            let c = r.centre() + glam::Vec2::new(f2.y, f2.x) * u + f2 * fwd * v;
+                            let (bw, bd) = if turned { (fd, fw) } else { (fw, fd) };
+                            let body = Rect::new(c.x - bw * 0.5, c.y - bd * 0.5, c.x + bw * 0.5, c.y + bd * 0.5);
+                            let front = |a: f32, b: f32| {
+                                let (p, q) = (c + f2 * a, c + f2 * b);
+                                let (lo, hi) = (p.min(q), p.max(q));
+                                if turned { Rect::new(lo.x, body.z0, hi.x, body.z1) } else { Rect::new(body.x0, lo.y, body.x1, hi.y) }
+                            };
+                            let mut clear = vec![front(fd * 0.5, fd * 0.5 + cf.max(0.3))];
+                            if cb > 0.0 {
+                                clear.push(front(-fd * 0.5 - cb, -fd * 0.5));
+                            }
+                            if !r.contains(&body) || clear.iter().any(|c| !r.contains(c)) || keep.iter().any(|k| k.overlaps(&body)) {
+                                continue;
+                            }
+                            if placed.iter().any(|p| p.mount_height == 0.0 && p.height >= 0.05 && (p.body.overlaps(&body) || p.clear.iter().any(|c| c.overlaps(&body)) || clear.iter().any(|c| c.overlaps(&p.body)))) {
+                                continue;
+                            }
+                            set.push(Item { item: key.to_string(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: 0.0, required: set.len() < need, body, clear });
+                        }
+                    }
+                    if set.len() < need.max(2) || set.len() * 10 < best.len() * 11 {
+                        continue;
+                    }
+                    for it in &set {
+                        grid.block(&it.body, true);
+                    }
+                    let zones = placed.iter().filter(|p| p.mount_height == 0.0 && p.kind != "decor").chain(&set).map(access_zone).collect();
+                    let ok = grid.walkable(doors, r, r_main, r_acc, zones);
+                    for it in &set {
+                        grid.block(&it.body, false);
+                    }
+                    if ok {
+                        best = set;
+                    }
+                }
+            }
+            if best.len() == n {
+                break;
+            }
+        }
+        for it in &best {
+            grid.block(&it.body, true);
+        }
+        best
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn place_mounted(&mut self, key: &str, f: &Furniture, room: &Room, doors: &[Door], wins: &[Window], placed: &[Item], required: bool) -> Option<Item> {
         let r = room.r;
         let [fw, fd, fh] = f.size;
         if f.mount_height_m == 0.0 {
-            // rugs: centre of the floor, under whatever is there
+            // rugs lie under what they belong to: in front of the sofa, at the side of the bed, else mid-floor
             if r.w() < fw + 0.4 || r.d() < fd + 0.4 {
                 return None;
             }
-            let c = r.centre();
-            let body = Rect::new(c.x - fw * 0.5, c.y - fd * 0.5, c.x + fw * 0.5, c.y + fd * 0.5);
-            return Some(Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 1.0], height: fh, mount_height: 0.0, required, body, clear: vec![] });
+            let anchor = placed.iter().find(|p| matches!(p.item.as_str(), "sofa") || p.item.starts_with("bed_"));
+            let (c, long_x) = match anchor {
+                Some(p) => {
+                    let f = glam::Vec2::from(p.facing);
+                    let deep = if f.x.abs() > 0.5 { p.body.w() } else { p.body.d() };
+                    (p.body.centre() + f * (deep * 0.5 - if p.item == "sofa" { 0.1 } else { 0.35 }), f.x.abs() < 0.5)
+                }
+                None => (r.centre(), r.w() >= r.d()),
+            };
+            let (rw, rd) = if long_x { (fw, fd) } else { (fd, fw) };
+            let c = glam::Vec2::new(c.x.clamp(r.x0 + rw * 0.5 + 0.1, (r.x1 - rw * 0.5 - 0.1).max(r.x0 + rw * 0.5 + 0.1)), c.y.clamp(r.z0 + rd * 0.5 + 0.1, (r.z1 - rd * 0.5 - 0.1).max(r.z0 + rd * 0.5 + 0.1)));
+            let body = Rect::new(c.x - rw * 0.5, c.y - rd * 0.5, c.x + rw * 0.5, c.y + rd * 0.5);
+            if !r.contains(&body) {
+                return None;
+            }
+            return Some(Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing: if long_x { [0.0, 1.0] } else { [1.0, 0.0] }, height: fh, mount_height: 0.0, required, body, clear: vec![] });
         }
         let mut edges = wall_edges(r);
         let n = edges.len();
         let k0 = self.rng.int(0, n as i64 - 1) as usize;
         edges.rotate_left(k0);
+        let mut best: Option<(f32, Item)> = None;
         for e in edges {
             if e.len() < fw + 0.4 {
                 continue;
             }
             let steps = ((e.len() - fw - 0.4) / 0.2).floor() as i32;
-            for s in 0..=steps {
-                let a = e.lo + 0.2 + s as f32 * 0.2;
+            let mut at: Vec<f32> = (0..=steps).map(|s| e.lo + 0.2 + s as f32 * 0.2).collect();
+            at.push((e.lo + e.hi - fw) * 0.5);
+            for p in placed.iter().filter(|p| p.mount_height == 0.0) {
+                let c = p.body.centre();
+                at.push(if e.axis == Axis::X { c.x } else { c.y } - fw * 0.5);
+            }
+            for a in at.into_iter().filter(|a| *a >= e.lo + 0.05 && *a + fw <= e.hi - 0.05) {
                 let (body, facing, clear) = oriented(&e, r, a, fw, fd.max(0.02), &f.clear);
                 // not over a door or window
                 let span = (a - 0.1, a + fw + 0.1);
@@ -1739,16 +1897,156 @@ impl Ctx<'_> {
                 }
                 // the view in front must be clear of anything tall enough to hide it
                 let bottom = f.mount_height_m - fh * 0.5;
-                if placed.iter().any(|p| p.mount_height == 0.0 && p.kind != "decor" && p.height > bottom && (clear.iter().any(|c| c.overlaps(&p.body)) || p.body.overlaps(&body))) {
+                if placed.iter().any(|p| p.mount_height == 0.0 && p.kind != "decor" && p.height > bottom && (key == "chalkboard" && clear.iter().any(|c| c.overlaps(&p.body)) || p.body.shrink(-0.05).overlaps(&body))) {
                     continue;
                 }
                 if placed.iter().any(|p| p.mount_height > 0.0 && p.body.overlaps(&body.shrink(-0.1))) {
                     continue;
                 }
-                return Some(Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required, body, clear });
+                let score = hang(key, &body, facing, &e, doors, placed);
+                if best.as_ref().is_none_or(|b| score > b.0 + 1e-3) {
+                    best = Some((score, Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required, body, clear }));
+                }
             }
         }
-        None
+        best.map(|b| b.1)
+    }
+}
+
+/// Things that come in numbers and stand in rows.
+const ROWS: [&str; 10] = ["classroom_desk", "pew", "seat_row", "workstation", "gondola", "machine", "market_stall", "dining_set_4", "dining_set_6", "trestle_table"];
+
+/// The order things find their places in: what a room is arranged round first, what goes beside it after.
+fn turn(k: &str) -> u8 {
+    match k {
+        "altar" | "stage" | "shrine" | "mihrab" | "chalkboard" | "plunge_pool" => 0,
+        "teacher_desk" | "lectern" | "bar_counter" | "reception_desk" => 1,
+        k if k.starts_with("bed_") => 1,
+        "sofa" | "kitchen_run" | "hearth" | "cauldron_hearth" => 1,
+        "tv_unit" | "nightstand" | "stove" => 2,
+        "fridge" | "wardrobe" => 3,
+        "armchair" | "desk" | "bathtub" => 4,
+        _ => 5,
+    }
+}
+
+/// How well a spot against a wall suits a piece, in rough metres of preference.
+#[allow(clippy::too_many_arguments)]
+fn taste(key: &str, body: &Rect, facing: [f32; 2], e: &Edge, r: Rect, doors: &[Door], wins: &[Window], placed: &[Item]) -> f32 {
+    use glam::Vec2;
+    let c = body.centre();
+    let f = Vec2::from(facing);
+    let span = |b: &Rect| if e.axis == Axis::X { (b.x0, b.x1) } else { (b.z0, b.z1) };
+    let (lo, hi) = span(body);
+    // to the nearer corner, off the middle, and to the nearest door
+    let corner = (lo - e.lo).min(e.hi - hi);
+    let off = ((lo + hi) - (e.lo + e.hi)).abs() * 0.5;
+    let far = doors.iter().map(|d| d.pos().distance(c)).fold(f32::MAX, f32::min).min(6.0);
+    let window = wins.iter().filter(|w| w.axis == e.axis && (w.at - e.at).abs() < 0.6).map(|w| (w.centre + w.width * 0.5).min(hi) - (w.centre - w.width * 0.5).max(lo)).fold(0.0, f32::max);
+    let to_window = wins.iter().map(|w| if w.axis == Axis::X { Vec2::new(w.centre, w.at) } else { Vec2::new(w.at, w.centre) }.distance(c)).fold(4.0, f32::min);
+    let find = |names: &[&str]| placed.iter().find(|p| p.mount_height == 0.0 && names.iter().any(|n| p.item.starts_with(n)));
+    // the gap to a piece on the same wall (none: on another wall)
+    let gap = |p: &Item| {
+        let (a, b) = span(&p.body);
+        (p.facing == facing && ((p.body.centre() - c).dot(f)).abs() < 0.6).then(|| (lo - b).max(a - hi).max(0.0))
+    };
+    // stands in a run with the others: 1 touching, fading over a metre
+    let run = |names: &[&str]| placed.iter().filter(|p| names.iter().any(|n| p.item.starts_with(n))).filter_map(gap).map(|g| (1.0 - g).max(0.0)).fold(0.0, f32::max);
+    // looking square at a piece across the room
+    let faces = |p: &Item| {
+        let d = p.body.centre() - c;
+        let side = (d - f * d.dot(f)).length();
+        if d.dot(f) > 0.0 && Vec2::from(p.facing).dot(f) < -0.5 { 3.0 - side * 2.0 } else { 0.0 }
+    };
+    let door_ahead = doors.iter().any(|d| { let v = d.pos() - c; v.dot(f) > 0.0 && (v - f * v.dot(f)).length() < (hi - lo) * 0.5 + d.width * 0.3 });
+    match key {
+        // head against a solid wall, seen from the door but not in line with it
+        k if k.starts_with("bed_") || k == "hospital_bed" => far * 0.5 - off * if hi - lo > 1.2 { 0.5 } else { 0.1 } - corner.min(0.5) * if hi - lo > 1.2 { 0.0 } else { 1.5 } - window * 1.2 - if door_ahead { 1.2 } else { 0.0 } + run(&["hospital_bed"]) * 0.3,
+        "nightstand" => match find(&["bed", "hospital_bed"]) {
+            Some(p) => gap(p).map(|g| 4.0 - g * 3.0).unwrap_or(-2.0) - if placed.iter().any(|q| q.item == "nightstand" && q.body.centre().distance(c) < 0.8) { 2.0 } else { 0.0 },
+            None => far * 0.3 - corner,
+        },
+        "sofa" => {
+            // room to look across, and back to a wall without a door beside it
+            let across = if e.axis == Axis::X { r.d() } else { r.w() };
+            (across.min(5.0) - 3.0) * 0.6 - off * 0.8 - window * 0.3 + far * 0.2 + find(&["hearth"]).map(faces).unwrap_or(0.0)
+        }
+        "tv_unit" => find(&["sofa"]).map(faces).unwrap_or(0.0) - off * 0.2 - window,
+        "hearth" => find(&["sofa"]).map(faces).unwrap_or(0.0) - off * 0.8 + far * 0.15,
+        "armchair" => match find(&["sofa", "desk"]) {
+            // turned to the coffee table from the side
+            Some(p) => {
+                let front = p.body.centre() + Vec2::from(p.facing) * 1.3;
+                -(front - c).length() * 0.8 + if Vec2::from(p.facing).dot(f).abs() < 0.5 { 0.6 } else { 0.0 }
+            }
+            None => -to_window * 0.4 - corner,
+        },
+        "wardrobe" => -corner * 0.8 + run(&["wardrobe"]) * 1.2 - window * 2.0 - find(&["bed"]).and_then(gap).map(|g| (1.0 - g).max(0.0)).unwrap_or(0.0) + far * 0.05,
+        "dresser" => find(&["bed", "dining"]).map(faces).unwrap_or(0.0) * 0.6 - off * 0.2 - window * 0.4,
+        // daylight on the page
+        "desk" => -to_window * 0.8 - corner * 0.3 + far * 0.1,
+        "kitchen_run" => window * 1.2 + off.min(0.5) * -0.2 + far * 0.15,
+        "stove" => run(&["kitchen_run", "fridge"]) * 2.5 - window * 2.0 - find(&["kitchen_run"]).map(|p| p.body.centre().distance(c)).unwrap_or(0.0) * 0.3,
+        "fridge" => run(&["kitchen_run", "stove"]) * 2.0 - corner * 0.6 - find(&["kitchen_run"]).map(|p| p.body.centre().distance(c)).unwrap_or(0.0) * 0.3,
+        // pipes in one wall; the pan out of sight of the door
+        "wc" | "wc_accessible" | "lavatory" | "shower" | "bathtub" | "squat_toilet" | "urinal" | "lavatory_bank" | "vanity_double" | "wc_stall" | "wc_stall_accessible" => {
+            let joined = run(&["wc", "lavatory", "shower", "bath", "urinal", "vanity"]);
+            let base = if placed.is_empty() { 0.0 } else { joined * 1.2 };
+            base + match key {
+                "wc" => far * 0.4 - if door_ahead { 1.0 } else { 0.0 } - corner * 0.3 - window * 0.3,
+                "shower" => -corner * 1.5 + far * 0.3 - window * 2.0,
+                "bathtub" => -corner * 1.2 + far * 0.4 + window * 0.3,
+                "lavatory" => -far * 0.1 - window * 0.5,
+                _ => joined * 1.5 - corner * 0.3,
+            }
+        }
+        // what a hall looks at: the middle of the wall across from the way in
+        "altar" | "stage" | "shrine" | "mihrab" | "statue" => far.min(20.0) + doors.iter().map(|d| (d.pos() - c).dot(f)).fold(0.0, f32::max) * 0.6 - off * 2.0,
+        "display_shelf" | "bookshelf" | "pantry_shelf" | "filing_cabinet" | "hydroponic_rack" | "manger" | "sack_pile" | "barrel_stack" | "hay_store" | "pallet_rack" | "straw_pallet" => -corner * 0.4 + run(&[key]) * 1.2 - window + far * 0.1,
+        "chest" => find(&["bed", "box_bed"]).and_then(gap).map(|g| 1.0 - g).unwrap_or(0.0) - corner * 0.3,
+        "plant" => -corner * 1.5 - to_window * 0.3,
+        "bar_counter" | "cauldron_hearth" | "forge" => far * 0.4 - off * 0.6,
+        _ => far * 0.4 - corner * 0.3,
+    }
+}
+
+/// The same for things that stand free in the room.
+fn taste_free(key: &str, body: &Rect, facing: [f32; 2], r: Rect, wins: &[Window], placed: &[Item]) -> f32 {
+    let c = body.centre();
+    let light = wins.iter().map(|w| if w.axis == Axis::X { glam::Vec2::new(w.centre, w.at) } else { glam::Vec2::new(w.at, w.centre) }.distance(c)).fold(6.0, f32::min);
+    // the long side of the piece along the long side of the room
+    let along = if (body.w() > body.d()) == (r.w() > r.d()) { 0.4 } else { 0.0 };
+    match key {
+        k if k.starts_with("dining_set") => {
+            let work = placed.iter().filter(|p| matches!(p.item.as_str(), "kitchen_run" | "stove" | "fridge")).map(|p| p.body.centre().distance(c)).fold(4.0, f32::min);
+            along + work * 0.4 - light * 0.15
+        }
+        "conference_table" | "kitchen_island" | "trestle_table" => along,
+        // the teacher stands between the board and the class
+        "teacher_desk" | "lectern" => placed.iter().find(|p| matches!(p.item.as_str(), "chalkboard" | "altar" | "stage")).map(|p| {
+            let (d, f) = (c - p.body.centre(), glam::Vec2::from(p.facing));
+            let ahead = d.dot(f);
+            let turned = glam::Vec2::from(facing).dot(f).abs() > 0.5;
+            2.0 - (ahead - 1.6).abs() * 1.5 - ((d - f * ahead).length() - 1.0).abs() * 0.4 + if turned { 0.8 } else { 0.0 }
+        }).unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Where a picture, mirror or board hangs best: over the piece it belongs to, else in the middle of a bare wall.
+fn hang(key: &str, body: &Rect, facing: [f32; 2], e: &Edge, doors: &[Door], placed: &[Item]) -> f32 {
+    let c = body.centre();
+    let f = glam::Vec2::from(facing);
+    let over = |names: &[&str]| placed.iter().filter(|p| p.mount_height == 0.0 && p.facing == facing && names.iter().any(|n| p.item.starts_with(n))).map(|p| {
+        let d = p.body.centre() - c;
+        if d.dot(f).abs() < 1.4 { 2.5 - (d - f * d.dot(f)).length() * 4.0 } else { 0.0 }
+    }).fold(0.0, f32::max);
+    let mid = -((if e.axis == Axis::X { c.x } else { c.y }) - (e.lo + e.hi) * 0.5).abs() * 0.3;
+    let crowd = placed.iter().filter(|p| p.mount_height > 0.0 && p.facing == facing && (p.body.centre() - c).dot(f).abs() < 0.3).count() as f32 * 0.6;
+    match key {
+        "mirror" => over(&["lavatory", "vanity", "console", "dresser"]) * 2.0 + mid,
+        "chalkboard" => mid * 3.0 + e.len() * -0.05 + doors.iter().map(|d| d.pos().distance(c)).fold(8.0, f32::min) * 0.2,
+        _ => over(&["sofa", "bed", "hearth", "desk", "dresser", "console", "chest", "bench"]) + mid - crowd,
     }
 }
 
@@ -1816,11 +2114,7 @@ fn oriented(e: &Edge, r: Rect, a: f32, fw: f32, fd: f32, clear: &[f32; 4]) -> (R
     (body, facing, cs.into_iter().filter(|c| c.area() > 1e-4).collect())
 }
 
-/// Where you stand to use an item: its front clearance, or its biggest one.
-fn access_zone_raw(body: &Rect, clear: &[Rect]) -> Rect {
-    clear.iter().copied().max_by(|a, b| a.area().partial_cmp(&b.area()).unwrap()).unwrap_or(body.shrink(-0.3))
-}
-
+/// Where you stand to use an item: its front clearance.
 pub fn access_zone(p: &Item) -> Rect {
     if p.clear.is_empty() { p.body.shrink(-0.3) } else { p.clear[0] }
 }
