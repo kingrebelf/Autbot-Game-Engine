@@ -19,6 +19,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
 - `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
 
+### Undo, saves and streaming keep every object
+- Undo and redo cover entities that are unloaded, far from the camera: a town built 7 km away can be undone, and
+  undoing never leaves a second copy when an entity streamed out after the change. Undoing a 40,000-part town takes
+  a fraction of a second instead of growing with the square of its size.
+- Parents no longer stream away from their children (which then lost their link).
+- A cell file that cannot be read or written costs nothing: the cell is kept and tried again, and a save is refused
+  rather than written without it.
+- Loading a scene no longer mixes up entities of the old world with new ones that have the same id (residents, the
+  player's body, buildings hidden by the distance tiers). Buildings hidden at the moment of saving come back visible.
+- `road_network_build` and `remove_road` also remove road pieces that are unloaded.
+- Scene and save files may be up to 1 GB (was 256 MB), and one that is too large to load is not written.
+- Folders left in `cache/world` after a crash are removed.
+
 ### The engine survives bad files, bad numbers and its own mistakes
 - An internal error in one part of the engine (traffic, vehicles, scripts, population, audio and some fifteen more) or
   in one tool call no longer ends the game. It is caught, written to `autbot_faults.log`, listed in `get_state.faults`,

@@ -317,6 +317,60 @@ fn rock_meshes() -> &'static Vec<(String, crate::treegen::Mesh)> {
     })
 }
 
+/// Entity ids stay below this, so that there is always room for new ones.
+const MAX_ENTITY_ID: u32 = 1 << 31;
+
+/// The entities of a scene, one by one: an entry that cannot be read costs a warning, not the scene.
+fn read_entities(list: &Value) -> Result<(Vec<Entity>, Vec<String>), String> {
+    let list = list.as_array().ok_or("entities: must be a list")?;
+    let mut out = Vec::with_capacity(list.len());
+    let mut warnings = vec![];
+    let mut bad = 0;
+    for (i, v) in list.iter().enumerate() {
+        match <Entity as serde::Deserialize>::deserialize(v) {
+            Ok(e) => out.push(e),
+            Err(e) => {
+                bad += 1;
+                if bad <= 5 {
+                    warnings.push(format!("entities[{i}]: skipped, {e}"));
+                }
+            }
+        }
+    }
+    if bad > 5 {
+        warnings.push(format!("entities: skipped {bad} entries that cannot be read"));
+    }
+    Ok((out, warnings))
+}
+
+/// Ids must be unique, non-zero and leave room above them: scripts and the API address entities by id. Returns
+/// how many got a new one; children follow a parent whose id changed.
+fn settle_ids(ents: &mut [Entity]) -> usize {
+    let mut seen: HashSet<u32> = HashSet::with_capacity(ents.len());
+    let mut next = ents.iter().map(|e| e.id).filter(|id| *id < MAX_ENTITY_ID).max().unwrap_or(0);
+    let mut moved: HashMap<u32, u32> = HashMap::new();
+    let mut n = 0;
+    for e in ents.iter_mut() {
+        if e.id == 0 || e.id >= MAX_ENTITY_ID || !seen.insert(e.id) {
+            next += 1;
+            if e.id >= MAX_ENTITY_ID {
+                moved.entry(e.id).or_insert(next);
+            }
+            e.id = next;
+            seen.insert(next);
+            n += 1;
+        }
+    }
+    if !moved.is_empty() {
+        for e in ents.iter_mut() {
+            if let Some(p) = moved.get(&e.parent) {
+                e.parent = *p;
+            }
+        }
+    }
+    n
+}
+
 impl Engine {
     /// `plain`: start on `Universe::default_system` (the forest planet), for a start scene that replaces the world
     /// anyway; otherwise the default world (`Universe::new_world`).
@@ -2223,6 +2277,8 @@ impl Engine {
     /// Forget a glTF model and load it again from disk (hot reload, sceneedit/). Animated copies follow.
     pub fn reload_mesh(&mut self, name: &str) -> Result<(), String> {
         self.mesh_failures.remove(name);
+        crate::pbr::lib().outdate(name);
+        crate::placement::forget_bounds(name);
         let prefix = format!("{name}#");
         let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
         self.anims.forget(name);
@@ -3015,7 +3071,9 @@ impl Engine {
     pub fn spawn_entity(&mut self, mut e: Entity) -> u32 {
         let id = {
             let mut c = self.scripts.ctx.borrow_mut();
-            let id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(c.next_id).max(self.world.store.max_id) + 1;
+            // (whatever adds entities with ids of its own keeps next_id at the highest, and every frame checks it:
+            // a search here would make building a town quadratic)
+            let id = c.next_id.max(self.world.store.max_id) + 1;
             c.next_id = id;
             id
         };
@@ -3051,7 +3109,14 @@ impl Engine {
         })
     }
 
-    pub fn scene_json(&self) -> Value {
+    /// The whole world as a scene. Fails when a part of it cannot be read back from the world store's files.
+    pub fn scene_json(&self) -> Result<Value, String> {
+        let entities = crate::world::scene_entities(self)?;
+        Ok(self.scene_with(serde_json::to_value(entities).map_err(|e| e.to_string())?))
+    }
+
+    /// The scene with this for its `entities`.
+    pub(crate) fn scene_with(&self, entities: Value) -> Value {
         let pj = self.player_json();
         json!({
             "engine": "autbot",
@@ -3062,7 +3127,7 @@ impl Engine {
             "terrain_edits": self.stamps,
             // every entity, live or unloaded in the world store, by id (the architect's distance-tier proxies and
             // streamed interiors, and the population's resident bodies, are rebuilt at run time, not saved)
-            "entities": crate::world::all_entities(self).into_iter().filter(|e| !e.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG)).collect::<Vec<_>>(),
+            "entities": entities,
             "world": crate::world::save_json(self),
             "character": crate::character::save(self),
             "scripts": self.scripts.globals.iter().map(|(n, s)| json!({"name": n, "source": s})).collect::<Vec<_>>(),
@@ -3152,20 +3217,10 @@ impl Engine {
         };
         let new_ents = match v.get("entities") {
             Some(es) => {
-                let mut ents: Vec<Entity> = serde_json::from_value(es.clone()).map_err(|e| format!("entities: {e}"))?;
-                // ids must be unique and non-zero; scripts and the API address entities by id
-                let mut seen = HashSet::new();
-                let mut next = ents.iter().map(|e| e.id).max().unwrap_or(0);
-                let mut renumbered = 0;
-                for e in ents.iter_mut() {
-                    if e.id == 0 || !seen.insert(e.id) {
-                        next += 1;
-                        e.id = next;
-                        seen.insert(next);
-                        renumbered += 1;
-                    }
-                    e.sanitize();
-                }
+                let (mut ents, bad) = read_entities(es)?;
+                warnings.extend(bad);
+                let renumbered = settle_ids(&mut ents);
+                ents.iter_mut().for_each(|e| e.sanitize());
                 if renumbered > 0 {
                     warnings.push(format!("entities: gave new ids to {renumbered} entities with missing or duplicate ids"));
                 }
@@ -3224,6 +3279,14 @@ impl Engine {
             }
             self.scripts.ctx.borrow_mut().entities = ents;
             self.script_inited.clear();
+            // what other systems remember by entity id is about the old world: the same ids are other things now
+            self.population.bodies.clear();
+            self.character.body_entity = None;
+            self.nav.agents.clear();
+            self.sceneedit.links = Default::default();
+            self.rigid.clear();
+            self.sims.clear();
+            crate::architect::lod::world_replaced();
         }
         if let Some(sc) = v.get("scripts").and_then(|s| s.as_array()) {
             self.scripts.globals = sc.iter().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["source"].as_str()?.to_string()))).collect();
@@ -3367,9 +3430,15 @@ impl Engine {
     }
 
     /// Write the scene to a .json file (temp file first, so a failure cannot truncate an existing scene).
+    /// Scene files larger than this are neither written nor read.
+    pub const MAX_SCENE_BYTES: u64 = 1 << 30;
+
     pub fn save_scene_file(&mut self, path: &str) -> Result<String, String> {
         let pb = crate::agent::check_path(path, Some(&["json"]))?;
-        let text = crate::world::file_text(&self.scene_json())?;
+        let text = crate::world::snapshot::Snapshot::take(self, |scene| scene)?.text()?;
+        if text.len() as u64 > Self::MAX_SCENE_BYTES {
+            return Err(format!("not saved: the scene takes {} MB and scene files are limited to {} MB", text.len() >> 20, Self::MAX_SCENE_BYTES >> 20));
+        }
         crate::robust::write_atomic(&pb, text)?;
         Ok(pb.display().to_string())
     }
@@ -3378,8 +3447,8 @@ impl Engine {
     pub fn load_scene_file(&mut self, path: &str) -> Result<Vec<String>, String> {
         let pb = crate::agent::check_path(path, None)?;
         let meta = std::fs::metadata(&pb).map_err(|e| format!("cannot open scene '{path}': {e}"))?;
-        if meta.len() > 256 * 1024 * 1024 {
-            return Err(format!("scene '{path}' is too large ({} MB; limit 256 MB)", meta.len() / 1024 / 1024));
+        if meta.len() > Self::MAX_SCENE_BYTES {
+            return Err(format!("scene '{path}' is too large ({} MB; limit {} MB)", meta.len() >> 20, Self::MAX_SCENE_BYTES >> 20));
         }
         let text = std::fs::read_to_string(&pb).map_err(|e| format!("cannot read scene '{path}': {e}"))?;
         let v: Value = serde_json::from_str(&text).map_err(|e| format!("scene '{path}' is not valid JSON: {e}"))?;
@@ -4105,7 +4174,7 @@ impl Engine {
                 };
                 Ok(json!({"entities": self.scripts.ctx.borrow().entities.len() + self.world.store.stored_entities(), "warnings": warnings}))
             }
-            "get_scene" => Ok(self.scene_json()),
+            "get_scene" => self.scene_json(),
             "set_input" => {
                 // drive the player like a human would (for agent play-testing)
                 self.input.forward = num("forward").unwrap_or(0.0);
@@ -4899,5 +4968,35 @@ mod rock_tests {
             println!("{k}: {} steep points; nearest:", v.len());
             for p in v.iter().filter(|p| p.0 > 42.0).take(8) { println!("   x {:.0} z {:.0} h {:.0} slope {:.0}   {}", p.1, p.2, p.3, p.0, p.4); }
         }
+    }
+}
+
+#[cfg(test)]
+mod scene_entity_tests {
+    use super::*;
+
+    #[test]
+    fn one_bad_entity_does_not_cost_the_scene() {
+        let good = serde_json::to_value(Entity { id: 5, name: "ok".into(), ..Default::default() }).unwrap();
+        let mut bad = good.clone();
+        bad["position"] = json!([null, 0, 0]);
+        let mut list = vec![json!("nonsense"), good.clone(), bad.clone()];
+        list.extend(std::iter::repeat_n(bad, 20));
+        let (v, w) = read_entities(&json!(list)).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(w.len(), 6, "five details and a count: {w:?}");
+        assert!(read_entities(&json!({"a": 1})).is_err());
+    }
+
+    #[test]
+    fn ids_are_unique_and_leave_room() {
+        let e = |id: u32, parent: u32| Entity { id, parent, ..Default::default() };
+        let mut v = vec![e(7, 0), e(0, 7), e(7, 0), e(u32::MAX, 0), e(3, u32::MAX)];
+        assert_eq!(settle_ids(&mut v), 3);
+        let ids: HashSet<u32> = v.iter().map(|x| x.id).collect();
+        assert_eq!(ids.len(), 5);
+        assert!(ids.iter().all(|id| *id > 0 && *id < 100));
+        assert_eq!(v[4].parent, v[3].id, "the child follows its parent's new id");
+        assert_eq!((v[0].id, v[4].id), (7, 3), "good ids stay");
     }
 }

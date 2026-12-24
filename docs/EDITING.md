@@ -21,7 +21,8 @@ A tool call that changes the world becomes one **change** in the journal, with:
 - `workspace`: the workspace it belongs to (see below), from `_workspace` or the author's newest open workspace.
 - `transaction`: the transaction it was made in, if any.
 - what changed, as **before and after** of each thing:
-  - entities, by id (only the ones that changed; a 16,000-entity world costs a few milliseconds per call),
+  - entities, by id, live or unloaded in the world store (only the ones that changed; a 16,000-entity world costs a
+    few milliseconds per call),
   - terrain edits,
   - global scripts, by name,
   - settings, key by key,

@@ -507,7 +507,7 @@ mod tests {
                 n += 1;
                 update(&mut w, t, &l);
                 if n % 997 == 0 {
-                    w = crate::world::store::decode(&crate::world::store::encode(&[w])).unwrap().remove(0);
+                    w = crate::world::store::decode(&crate::world::store::encode(&[w])).0.remove(0);
                 }
             }
             // came back once, ten days later
