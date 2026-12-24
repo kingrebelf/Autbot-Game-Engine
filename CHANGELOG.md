@@ -17,6 +17,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Scenes with tens of thousands of objects no longer slow the panels down on every frame.
 - `studio_ui` uses the Studio's panels without a window: click by label, type, take a picture, list what is on screen.
   `studio` gained `open_scene` and `save_scene`.
+
+### Large animals made anew
+- Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
+  are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and
+  haunches, real heads, horns and antlers, up to 14,000 triangles close by (they were one deer stretched into others).
+- Fur: strands you can see close by, manes, beards and skirts of long hair, wet eyes and noses, crisp zebra stripes.
+- They walk, trot and gallop with the footfalls of their kind, and a foot on the ground no longer slides. They stand
+  and walk on the slope they are on.
+- Herds lie down to rest together, most at midday and at night, and are on their feet to feed at dawn and dusk.
+  Some gazelles bounce (stot) when they are startled.
+- Spruces, firs and pines from 10 to 150 m away have finely frayed crowns; their sprays no longer merge into big
+  maple-shaped leaves.
+
 ### Forests that follow the rules of a real wood
 - Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
   are too close the larger stays, and the other dies or, if its kind bears shade (beech, fir, spruce, maple), waits as a
@@ -83,6 +96,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
 - **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
 - **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- **Snow** is white in sunshine instead of grey, and falling snow is flakes at their true size and speed on several
+  distances, blurred by the wind and hidden by what stands in front.
+- **High ice clouds** are combed into fibres, without the straight seam that crossed the sky in some places.
+- **Under water** the light comes from above and the deep is dark. A single bad pixel can no longer turn into a black
+  block on the screen.
+- The moon has a black sky by day: the forest mist no longer hangs over worlds without air.
 - `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
 
 ### Undo, saves and streaming keep every object
