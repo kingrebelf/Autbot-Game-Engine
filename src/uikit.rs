@@ -19,14 +19,24 @@ pub const SPREAD: f32 = 6.0;
 /// Where the pen position and the baseline sit inside a cell.
 const ORIGIN: [f32; 2] = [10.0, 45.0];
 pub const ATLAS_W: usize = CELL * 16;
-pub const ATLAS_H: usize = CELL * 12;
+pub const ATLAS_H: usize = CELL * 24;
 const FIRST: u32 = 32;
-const COUNT: usize = 96;
+/// ASCII, then Latin-1 (accented letters and the punctuation of European languages).
+const COUNT: usize = 192;
+/// Glyph codes of characters: `FIRST` plus the character's place in the atlas.
+pub const CHARS: std::ops::Range<u32> = FIRST..FIRST + COUNT as u32;
+
+/// The character in cell `i` of a face.
+fn char_at(i: usize) -> char {
+    let i = i as u32;
+    char::from_u32(if i < 96 { FIRST + i } else { 0xA0 + i - 96 }).unwrap_or(' ')
+}
 
 /// Glyph codes of shapes (see shaders/text.wgsl).
 pub const CH_ICON: u32 = 0xFFFF_FF03;
 pub const CH_SHADOW: u32 = 0xFFFF_FF04;
 pub const CH_GRADIENT: u32 = 0xFFFF_FF05;
+pub const CH_BAND: u32 = 0xFFFF_FF06;
 /// Icons drawn by the shader that the menus use.
 pub const IC_CHEVRON_LEFT: u32 = 9;
 pub const IC_CHEVRON_RIGHT: u32 = 10;
@@ -131,7 +141,7 @@ fn build() -> Fonts {
             (0..COUNT)
                 .into_par_iter()
                 .map(|i| {
-                    let ch = char::from_u32(FIRST + i as u32).unwrap_or(' ');
+                    let ch = char_at(i);
                     let (m, cov) = font.rasterize(ch, EM * SS as f32);
                     let mut inside = vec![false; hi * hi];
                     let x0 = ORIGIN[0] as i32 * SS as i32 + m.xmin;
@@ -166,16 +176,16 @@ fn build() -> Fonts {
                 .collect()
         };
         for (i, cell) in cells {
-            let (cx, cy) = ((i % 16) * CELL, (i / 16 + fi * 6) * CELL);
+            let (cx, cy) = ((i % 16) * CELL, (i / 16 + fi * 12) * CELL);
             for y in 0..CELL {
                 atlas[(cy + y) * ATLAS_W + cx..(cy + y) * ATLAS_W + cx + CELL].copy_from_slice(&cell[y * CELL..(y + 1) * CELL]);
             }
         }
         for i in 0..COUNT {
-            let a = char::from_u32(FIRST + i as u32).unwrap_or(' ');
+            let a = char_at(i);
             adv[i] = font.metrics(a, 1000.0).advance_width / 1000.0;
             for j in 0..COUNT {
-                let b = char::from_u32(FIRST + j as u32).unwrap_or(' ');
+                let b = char_at(j);
                 kern[i * COUNT + j] = font.horizontal_kern(a, b, 1000.0).unwrap_or(0.0) / 1000.0;
             }
         }
@@ -185,8 +195,8 @@ fn build() -> Fonts {
     Fonts { faces: [it.next().unwrap(), it.next().unwrap()], atlas }
 }
 
-/// The distance-field atlas (R8, ATLAS_W x ATLAS_H): Inter in the top six rows of cells, the
-/// monospaced face in the bottom six.
+/// The distance-field atlas (R8, ATLAS_W x ATLAS_H): Inter in the top twelve rows of cells, the
+/// monospaced face in the bottom twelve.
 pub fn atlas() -> &'static [u8] {
     &FONTS.atlas
 }
@@ -196,9 +206,26 @@ fn face(f: Font) -> &'static Face {
 }
 
 fn index(c: char) -> usize {
-    let c = c as u32;
-    // anything the fonts do not have is drawn as '?'
-    if (FIRST..FIRST + COUNT as u32 - 1).contains(&c) { (c - FIRST) as usize } else { ('?' as u32 - FIRST) as usize }
+    // what writers' tools put in text: curly quotes, long dashes, odd spaces
+    let c = match c {
+        '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{2032}' => '\'',
+        '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{2033}' => '"',
+        '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{ad}' => '-',
+        '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{a0}' | '\t' => ' ',
+        '\u{2022}' => '\u{b7}',
+        c => c,
+    } as u32;
+    match c {
+        0x20..=0x7E => (c - FIRST) as usize,
+        0xA1..=0xFF => (c - 0xA0 + 96) as usize,
+        // anything the fonts do not have is drawn as '?'
+        _ => ('?' as u32 - FIRST) as usize,
+    }
+}
+
+/// The atlas cells of a text; an ellipsis character is three dots.
+fn cells(s: &str) -> impl Iterator<Item = usize> + '_ {
+    s.chars().flat_map(|c| std::iter::repeat_n(if c == '\u{2026}' { index('.') } else { index(c) }, if c == '\u{2026}' { 3 } else { 1 }))
 }
 
 /// Width of `s` set at `size` pixels.
@@ -206,8 +233,7 @@ pub fn width(s: &str, font: Font, size: f32) -> f32 {
     let f = face(font);
     let mut w = 0.0;
     let mut prev: Option<usize> = None;
-    for c in s.chars() {
-        let i = index(c);
+    for i in cells(s) {
         if let Some(p) = prev {
             w += f.kern[p * COUNT + i];
         }
@@ -273,12 +299,11 @@ pub fn text_mid(out: &mut Vec<Glyph>, x: f32, cy: f32, s: &str, st: Style) -> f3
     let cell = CELL as f32 * k;
     let p0 = st.font as u32 | (((st.bold.clamp(0.0, 1.0) * 255.0) as u32) << 8);
     let mut prev: Option<usize> = None;
-    for c in s.chars() {
-        let i = index(c);
+    for i in cells(s) {
         if let Some(p) = prev {
             pen += f.kern[p * COUNT + i] * st.size;
         }
-        if c != ' ' {
+        if i != 0 {
             out.push(Glyph { pos: [pen - ORIGIN[0] * k, base - ORIGIN[1] * k], size: [cell, cell], ch: FIRST + i as u32, color: st.color, _pad: [p0, st.halo] });
         }
         pen += f.adv[i] * st.size;
@@ -315,10 +340,9 @@ pub fn raster(x: f32, cy: f32, s: &str, font: Font, size: f32, bold: f32, halo_p
     let base = (cy + f.cap * size * 0.5).round();
     let mut pen = x.round();
     let reach = SPREAD * k;
-    for c in s.chars() {
-        let i = index(c);
-        if c != ' ' {
-            let (cx, cyc) = (((i % 16) * CELL) as f32, ((i / 16 + (font as usize - 1) * 6) * CELL) as f32);
+    for i in cells(s) {
+        if i != 0 {
+            let (cx, cyc) = (((i % 16) * CELL) as f32, ((i / 16 + (font as usize - 1) * 12) * CELL) as f32);
             let (x0, y0) = (pen - ORIGIN[0] * k, base - ORIGIN[1] * k);
             for py in y0.floor() as i32..(y0 + CELL as f32 * k).ceil() as i32 {
                 for px in x0.floor() as i32..(x0 + CELL as f32 * k).ceil() as i32 {
@@ -361,6 +385,11 @@ pub fn gradient(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, radius: f3
     out.push(Glyph { pos: [x, y], size: [w, h], ch: CH_GRADIENT, color: top, _pad: [radius.max(0.0).to_bits(), bottom] });
 }
 
+/// A strip of colour that fades away towards its left and right ends; `fade` = the share of the width at each end.
+pub fn band(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, fade: f32, color: u32) {
+    out.push(Glyph { pos: [x, y], size: [w, h], ch: CH_BAND, color, _pad: [fade.clamp(0.0, 0.5).to_bits(), 0] });
+}
+
 /// A soft shadow under a rounded rectangle: `blur` pixels of fall-off, dropped by `drop` pixels.
 pub fn shadow(out: &mut Vec<Glyph>, x: f32, y: f32, w: f32, h: f32, radius: f32, blur: f32, drop: f32, color: u32) {
     out.push(Glyph { pos: [x - blur, y - blur + drop], size: [w + blur * 2.0, h + blur * 2.0], ch: CH_SHADOW, color, _pad: [radius.to_bits(), blur.max(0.5).to_bits()] });
@@ -381,7 +410,7 @@ pub fn fade(glyphs: &mut [Glyph], a: f32, dx: f32, dy: f32) {
         g.pos[1] += dy;
         g.color = scale(g.color);
         // a second colour rides in pad1: a letter's halo, a gradient's lower end
-        if (32..128).contains(&g.ch) || g.ch == CH_GRADIENT {
+        if CHARS.contains(&g.ch) || g.ch == CH_GRADIENT {
             g._pad[1] = scale(g._pad[1]);
         }
     }
@@ -466,8 +495,8 @@ mod tests {
         let a = atlas();
         assert_eq!(a.len(), ATLAS_W * ATLAS_H);
         for fi in 0..2 {
-            for i in 1..COUNT - 1 {
-                let (cx, cy) = ((i % 16) * CELL, (i / 16 + fi * 6) * CELL);
+            for i in (1..COUNT - 1).filter(|i| !matches!(char_at(*i), '\u{7f}' | '\u{a0}' | '\u{ad}')) {
+                let (cx, cy) = ((i % 16) * CELL, (i / 16 + fi * 12) * CELL);
                 let mut inside = 0;
                 for y in 0..CELL {
                     for x in 0..CELL {
@@ -475,11 +504,11 @@ mod tests {
                         inside += (v > 128) as u32;
                         // nothing may touch the cell's edge, or neighbours would bleed into each other
                         if x == 0 || y == 0 || x == CELL - 1 || y == CELL - 1 {
-                            assert!(v < 100, "font {fi} glyph {} reaches the edge of its cell", (FIRST + i as u32) as u8 as char);
+                            assert!(v < 100, "font {fi} glyph {} reaches the edge of its cell", char_at(i));
                         }
                     }
                 }
-                assert!(inside > 8, "font {fi} glyph {} is empty", (FIRST + i as u32) as u8 as char);
+                assert!(inside > 8, "font {fi} glyph {} is empty", char_at(i));
             }
         }
     }
@@ -513,8 +542,14 @@ mod tests {
         assert!((r[0].pos[0] - g[0].pos[0] - (300.0 - w)).abs() <= 1.0);
         // unknown characters become '?', never a missing glyph
         let mut u = vec![];
-        text(&mut u, 0.0, 0.0, "\u{e9}", st);
+        text(&mut u, 0.0, 0.0, "\u{4e2d}", st);
         assert_eq!(u[0].ch, '?' as u32);
+        // accented letters are letters, and an ellipsis is three dots
+        u.clear();
+        text(&mut u, 0.0, 0.0, "\u{e9}", st);
+        assert!(CHARS.contains(&u[0].ch) && u[0].ch != '?' as u32);
+        assert_eq!(width("a\u{2026}", Font::Sans, 20.0), width("a...", Font::Sans, 20.0));
+        assert_eq!(width("don\u{2019}t", Font::Sans, 20.0), width("don't", Font::Sans, 20.0));
         assert_eq!(fit("a long line of text", Font::Sans, 20.0, 60.0).chars().rev().take(3).collect::<String>(), "...");
         assert_eq!(fit("short", Font::Sans, 20.0, 600.0), "short");
     }

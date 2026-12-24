@@ -469,7 +469,7 @@ fn cinematic_shot_list_builds_cameras() {
         {"framing": "tracking", "subject": "June"}
     ]))
     .unwrap();
-    let s = shots::build("demo", &shots, &places, &|_, _| 0.0, &|l| l.text.len() as f32 * 0.08).unwrap();
+    let s = shots::build("demo", &shots, &places, &|_, _| 0.0, &|l| l.text.len() as f32 * 0.08, &|_, _| f32::INFINITY).unwrap();
     assert_eq!(s.cameras.len(), 5);
     assert_eq!(s.cuts.len(), 5);
     assert_eq!(s.dialogue.len(), 2);
@@ -480,7 +480,7 @@ fn cinematic_shot_list_builds_cameras() {
     assert!(os.focal_mm == 50.0);
     // close-up on June uses a long lens close in
     let cu = eval(&s, s.cuts[2].t + 0.01).camera.unwrap();
-    assert!(cu.focal_mm == 85.0 && (cu.position[0] - 2.0).abs() < 1.6);
+    assert!(cu.focal_mm == 85.0 && (1.0..3.5).contains(&cu.focus_distance), "{cu:?}");
     // tracking follows the entity
     let tr = &s.cameras[4];
     assert!(tr.follow.is_some() && tr.look_at_entity.is_some());
@@ -488,7 +488,7 @@ fn cinematic_shot_list_builds_cameras() {
     assert!(f.camera.unwrap().position[1] > 2.0);
     // bad input is refused with a reason
     let bad: Vec<shots::Shot> = serde_json::from_value(serde_json::json!([{"framing": "over_shoulder", "subject": "Ruth"}])).unwrap();
-    assert!(shots::build("x", &bad, &places, &|_, _| 0.0, &|_| 1.0).unwrap_err().contains("needs 'other'"));
+    assert!(shots::build("x", &bad, &places, &|_, _| 0.0, &|_| 1.0, &|_, _| f32::INFINITY).unwrap_err().contains("needs 'other'"));
 }
 
 #[test]
@@ -667,4 +667,95 @@ fn cinematic_write_demo() {
     let mut c = Cinematic::with_root(env!("CARGO_MANIFEST_DIR"));
     let s = demo(&mut c);
     println!("lighthouse: {:.2} s, {} lines", s.duration, s.dialogue.len());
+}
+
+#[test]
+fn cinematic_camera_holds_joins_and_hands() {
+    let key = |t: f32, x: f32, ease: Option<Easing>| CamKey { t, position: [x, 2.0, 0.0], look_at: Some([x, 2.0, -10.0]), ease, ..Default::default() };
+    // stands still from 2 to 4 s between two moves: not a millimetre of drift, and no swing past either key
+    let hold = CameraTrack { name: "h".into(), keys: vec![key(0.0, 0.0, None), key(2.0, 3.0, None), key(4.0, 3.0, None), key(5.0, 9.0, None)], ..Default::default() };
+    let x = |c: &CameraTrack, t: f32| eval_camera(c, t, &|_| None, 0.0).unwrap().position[0];
+    for i in 0..=100 {
+        let t = i as f32 * 0.05;
+        let v = x(&hold, t);
+        assert!((-0.001..=9.001).contains(&v));
+        if (2.0..=4.0).contains(&t) {
+            assert!((v - 3.0).abs() < 1e-4, "drifts to {v} at {t}");
+        }
+    }
+    // a spline beside an eased and a linear segment meets their speed
+    let mixed = CameraTrack { name: "m".into(), keys: vec![key(0.0, 0.0, None), key(2.0, 2.0, Some(Easing::EaseInOut)), key(4.0, 6.0, None), key(6.0, 9.0, Some(Easing::Linear)), key(8.0, 10.0, None)], ..Default::default() };
+    for t in [2.0f32, 4.0, 6.0] {
+        let h = 0.004;
+        let (a, b) = ((x(&mixed, t) - x(&mixed, t - h)) / h, (x(&mixed, t + h) - x(&mixed, t)) / h);
+        assert!((a - b).abs() < 0.06, "speed goes from {a} to {b} at {t}");
+    }
+    // automatic focus follows the subject without steps
+    let push = CameraTrack { name: "f".into(), keys: vec![key(0.0, 0.0, None), CamKey { t: 4.0, position: [0.0, 2.0, -8.0], look_at: Some([0.0, 2.0, -10.0]), ..Default::default() }], ..Default::default() };
+    let focus = |t: f32| eval_camera(&push, t, &|_| None, 0.0).unwrap().focus_distance;
+    assert!((focus(0.0) - 10.0).abs() < 0.01 && (focus(4.0) - 2.0).abs() < 0.01 && (focus(3.99) - focus(4.0)).abs() < 0.1);
+    // in the hand: it moves, a little, smoothly, and the same way every time
+    let held = CameraTrack { handheld: 0.5, ..CameraTrack { name: "x".into(), keys: vec![key(0.0, 0.0, None)], ..Default::default() } };
+    let at = |t: f32| eval_camera(&held, t, &|_| None, 0.0).unwrap();
+    let mut most = 0.0f32;
+    for i in 0..1200 {
+        let (a, b) = (at(i as f32 / 60.0), at((i + 1) as f32 / 60.0));
+        most = most.max(a.position[0].abs()).max(a.yaw.abs() * 0.05);
+        assert!((a.position[0] - b.position[0]).abs() < 0.004 && (a.yaw - b.yaw).abs() < 0.12, "jerks at frame {i}");
+        assert!(a.position[0].abs() < 0.05 && a.yaw.abs() < 1.5);
+    }
+    assert!(most > 0.005);
+    assert_eq!(at(7.3), at(7.3));
+}
+
+/// Where a point lands in a 2.39 picture: x and y from -1 (left, bottom) to 1.
+fn in_picture(c: &EvalCamera, p: [f32; 3]) -> [f32; 2] {
+    let d = c.direction;
+    let l = (d[0] * d[0] + d[2] * d[2]).sqrt();
+    let r = [-d[2] / l, 0.0, d[0] / l];
+    let u = [-r[2] * d[1], r[2] * d[0] - r[0] * d[2], r[0] * d[1]];
+    let v: Vec<f32> = (0..3).map(|i| p[i] - c.position[i]).collect();
+    let dot = |a: [f32; 3]| a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+    let half = (c.hfov_deg.to_radians() * 0.5).tan();
+    [dot(r) / dot(d) / half, dot(u) / dot(d) / half * 2.39]
+}
+
+#[test]
+fn cinematic_shots_are_framed() {
+    let a = ([0.0f32, 0.875, 0.0], 90.0f32, 1.75f32);
+    let b = ([1.6f32, 0.825, 0.3], 270.0f32, 1.65f32);
+    let places = |r: &EntityRef| Some(if matches!(r, EntityRef::Name(n) if n == "A") { a } else { b });
+    let list: Vec<shots::Shot> = ["wide", "medium", "close_up", "over_shoulder", "two_shot"]
+        .iter()
+        .flat_map(|f| [("A", "B"), ("B", "A")].map(|(s, o)| serde_json::from_value(serde_json::json!({"framing": f, "subject": s, "other": o})).unwrap()))
+        .collect();
+    let far = |_: [f32; 3], _: [f32; 3]| f32::INFINITY;
+    let mut s = shots::build("f", &list, &places, &|_, _| 0.0, &|_| 1.0, &far).unwrap();
+    s.cameras.iter_mut().for_each(|c| c.handheld = 0.0);
+    let line = [b.0[0] - a.0[0], b.0[2] - a.0[2]];
+    let mut sides = vec![];
+    for (i, sh) in list.iter().enumerate() {
+        let c = eval(&s, s.cuts[i].t + 0.1).camera.unwrap();
+        let of_a = i % 2 == 0;
+        let (p, o) = if of_a { (a, b) } else { (b, a) };
+        let eye = in_picture(&c, [p.0[0], p.0[1] + p.2 * 0.435, p.0[2]]);
+        let top = in_picture(&c, [p.0[0], p.0[1] + p.2 * 0.5, p.0[2]]);
+        let opp = in_picture(&c, [o.0[0], o.0[1] + o.2 * 0.435, o.0[2]]);
+        assert!((0.1..0.5).contains(&eye[1]) && top[1] < 0.95 && eye[0].abs() < 0.75, "{}: eyes at {eye:?}, top at {top:?}", sh.framing);
+        // one side of the line, always: whoever is on the left stays on the left
+        sides.push(line[0] * (c.position[2] - a.0[2]) - line[1] * (c.position[0] - a.0[0]) > 0.0);
+        let feet = in_picture(&c, [p.0[0], p.0[1] - p.2 * 0.5, p.0[2]]);
+        match sh.framing.as_str() {
+            "wide" => assert!(feet[1] > -1.0, "the feet are cut off: {feet:?}"),
+            // room in front of the face: it sits away from the side it looks to
+            "medium" | "close_up" => assert!(feet[1] < -1.0 && (opp[0] - eye[0]) * eye[0] < 0.0, "{eye:?} {opp:?}"),
+            "two_shot" => assert!(opp[0].abs() < 0.9 && opp[0] * eye[0] < 0.0),
+            _ => {}
+        }
+    }
+    assert!(sides.iter().all(|x| *x == sides[0]), "the camera crosses the line: {sides:?}");
+    // with a wall 1.2 m from the face the camera comes in front of it and the framing holds
+    let near = shots::build("n", &list[4..5], &places, &|_, _| 0.0, &|_| 1.0, &|_, _| 1.2).unwrap();
+    let c = eval(&near, 0.0).camera.unwrap();
+    assert!(c.focus_distance < 1.2 && c.focal_mm < 60.0 && c.focal_mm > 18.0, "{c:?}");
 }

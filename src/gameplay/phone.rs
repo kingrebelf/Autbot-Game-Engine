@@ -507,9 +507,13 @@ impl Phone {
 /// (take the phone out, tick it, put it back), for glue that wants one call.
 pub fn phone_tick(g: &mut Gameplay, dt: f64, view: &WorldView, out: &mut Out) {
     let mut ph = std::mem::take(&mut g.phone);
+    let pending = std::mem::take(&mut ph.pending);
     ph.tick(dt, view, g, out);
     let side = std::mem::replace(&mut g.phone, ph);
     g.phone.absorb(side);
+    // the actions run with the real phone in place, so a condition about a contact sees it
+    g.phone.pending.extend(pending);
+    run_pending(g, view, out);
 }
 
 /// Run the phone's pending actions now (ops do this so replies take effect at once).

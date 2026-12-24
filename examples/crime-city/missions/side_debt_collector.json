@@ -1,28 +1,41 @@
 {
   "id": "side_debt_collector",
   "title": "Debt Collector",
-  "description": "The pawn shop owner wants his money back from a man who keeps 'forgetting'. Ask nicely, or not.",
+  "description": "Sal at the pawn shop wants his money back from a man who keeps forgetting. Ask nicely, or not.",
   "category": "side",
-  "giver": "Pawn shop owner",
-  "requires": {"mission": "meet_the_contact", "state": "done"},
-  "repeatable": false,
+  "giver": "Sal",
+  "requires": {"mission": "meet_the_contact"},
   "start": "brief",
   "nodes": {
     "brief": {"type": "dialogue",
-      "lines": [{"speaker": "Sal", "text": "Fella by the motel owes me two hundred. Bring it back. How is your business."}],
-      "next": "collect"},
+      "lines": [
+        {"speaker": "Sal", "text": "Fella by the motel owes me two hundred. Great memory for faces. Terrible for numbers.", "mood": "tired"},
+        {"speaker": "Sal", "text": "Bring it back. How is your business."}],
+      "next": "spawn"},
+    "spawn": {"type": "action", "actions": [
+      {"do": "tool", "method": "delete_entities", "params": {"filter": {"tag": "debtor"}}},
+      {"do": "tool", "method": "spawn_npc", "params": {"count": 1, "name": "Debtor", "at": [204, -84], "profile": "walker", "color": [0.5, 0.5, 0.3], "tags": ["debtor", "civilian"], "wander": 6}}], "next": "collect"},
     "collect": {"type": "objective", "text": "Get Sal's money from the debtor", "mode": "any",
       "goals": [
-        {"event": "debt_paid", "text": "Talk him into paying", "next": "paid"},
-        {"kill": "debtor", "text": "Or make an example of him", "next": "rough"}
+        {"interact": "talk_debtor", "text": "Talk to him outside the motel", "next": "ask"},
+        {"kill": "debtor", "text": "Or make an example of him", "next": "end_rough"}
       ],
-      "time_limit": 300, "on_timeout": "gave_up",
-      "actions": [{"do": "tool", "method": "spawn_npc", "params": {"count": 1, "name": "Debtor", "at": [204, -84], "profile": "walker", "tags": ["debtor", "civilian"], "wander": 6}}]},
-    "paid": {"type": "random", "options": [{"weight": 3, "next": "end_paid"}, {"weight": 1, "next": "end_tip"}]},
-    "rough": {"type": "action", "actions": [{"do": "crime", "crime": "assault"}, {"do": "reputation", "axis": "notoriety", "amount": 5}], "next": "end_rough"},
+      "time_limit": 300, "on_timeout": "gave_up"},
+    "ask": {"type": "dialogue",
+      "lines": [{"speaker": "Debtor", "text": "Sal? I was just on my way there. For a week now.", "mood": "nervous"}],
+      "choices": [
+        {"text": "Then we'll walk together. With the money", "next": "talked"},
+        {"text": "You've heard what I did at the docks", "next": "scared", "if": {"any": [{"rep": "respect", "value": 5}, {"rep": "notoriety", "value": 5}]}},
+        {"text": "Keep it. I'll cover you this once ($200)", "next": "end_covered", "if": {"money": 200}, "actions": [{"do": "money", "amount": -200, "reason": "paid Sal's debt"}]}
+      ],
+      "choice_seconds": 20, "default_choice": 0},
+    "talked": {"type": "random", "options": [{"weight": 3, "next": "end_paid"}, {"weight": 1, "next": "end_tip"}]},
+    "scared": {"type": "dialogue",
+      "lines": [{"speaker": "Debtor", "text": "That was you? Take it. Take the watch too. Please.", "mood": "scared"}], "next": "end_tip"},
     "gave_up": {"type": "fail", "reason": "The debtor skipped town"},
-    "end_paid": {"type": "end", "outcome": "paid", "actions": [{"do": "money", "amount": 100}]},
-    "end_tip": {"type": "end", "outcome": "paid_with_tip", "actions": [{"do": "money", "amount": 150}, {"do": "give_item", "item": "stolen_watch"}]},
-    "end_rough": {"type": "end", "outcome": "rough", "actions": [{"do": "money", "amount": 200}, {"do": "faction", "faction": "police", "amount": -5}]}
+    "end_paid": {"type": "end", "outcome": "paid", "actions": [{"do": "money", "amount": 100, "reason": "Sal's cut"}, {"do": "xp", "amount": 30}]},
+    "end_tip": {"type": "end", "outcome": "paid_with_tip", "actions": [{"do": "money", "amount": 150, "reason": "Sal's cut"}, {"do": "xp", "amount": 30}, {"do": "give_item", "item": "stolen_watch"}]},
+    "end_covered": {"type": "end", "outcome": "covered", "actions": [{"do": "xp", "amount": 60}, {"do": "reputation", "axis": "respect", "amount": 15}, {"do": "add", "var": "ruth_trust", "amount": 10}, {"do": "text", "from": "ruth", "text": "Heard what you did for that fool at the motel. Coffee's still free."}]},
+    "end_rough": {"type": "end", "outcome": "rough", "actions": [{"do": "money", "amount": 200, "reason": "Sal's money"}, {"do": "reputation", "axis": "notoriety", "amount": 5}, {"do": "faction", "faction": "police", "amount": -5}]}
   }
 }

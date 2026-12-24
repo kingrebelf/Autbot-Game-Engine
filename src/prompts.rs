@@ -452,12 +452,14 @@ impl Badge {
                 rect(out, x, y, h, h, h * 0.5, 0.0, DISC);
                 rect(out, x, y, h, h, h * 0.5, edge * 1.6, CAP_EDGE);
                 // one letter (L, R) big, two (L3, LS) smaller so they fit in the ring
-                let tc = h * if t.chars().count() > 1 { 0.4 } else { 0.52 };
-                centred_text(out, x, y, h, h, tc, t, WHITE);
+                let tc = h * if t.chars().count() > 1 || dir.is_some() { 0.42 } else { 0.52 };
+                // (with an arrow the letter makes way for it)
+                let (ox, oy) = dir.map_or((0.0, 0.0), |a| (-a.sin() * h * 0.13, a.cos() * h * 0.13));
+                centred_text(out, x + ox, y + oy, h, h, tc, t, WHITE);
                 if let Some(a) = dir {
                     // a small arrow just inside the rim, pointing the way the stick is pushed
-                    let s = h * 0.3;
-                    let (cx, cy) = (x + h * 0.5 + a.sin() * h * 0.3, y + h * 0.5 - a.cos() * h * 0.3);
+                    let s = h * 0.36;
+                    let (cx, cy) = (x + h * 0.5 + a.sin() * h * 0.25, y + h * 0.5 - a.cos() * h * 0.25);
                     out.push(Glyph { pos: [cx - s * 0.5, cy - s * 0.5], size: [s, s], ch: ARROW, color: rgba(0xf0, 0xc0, 0x20, 0xff), _pad: [a.to_bits(), 0] });
                 }
             }
@@ -713,7 +715,7 @@ mod tests {
                     let w = b.draw(10.0, 20.0, 32.0, &mut g);
                     assert!(w >= 25.0 && (w - b.width(32.0)).abs() < 0.01, "{a} {f:?}");
                     // (a letter's quad is its whole atlas cell, which is larger than the letter)
-                    for gl in g.iter().filter(|gl| !(32..128).contains(&gl.ch)) {
+                    for gl in g.iter().filter(|gl| !crate::uikit::CHARS.contains(&gl.ch)) {
                         assert!(gl.pos[0] >= 9.9 && gl.pos[0] + gl.size[0] <= 10.0 + w + 0.1, "{a} {f:?} {gl:?}");
                         assert!(gl.pos[1] >= 19.9 && gl.pos[1] + gl.size[1] <= 52.1, "{a} {f:?} {gl:?}");
                     }

@@ -293,7 +293,7 @@ impl Reputation {
     }
 
     fn clamp(&self, x: f64) -> f64 {
-        if x.is_finite() { x.clamp(self.config.range[0], self.config.range[1]) } else { 0.0 }
+        if x.is_nan() { 0.0f64.clamp(self.config.range[0], self.config.range[1]) } else { x.clamp(self.config.range[0], self.config.range[1]) }
     }
 
     /// Move an axis (created at 0 on first use) and report `reputation_changed`.

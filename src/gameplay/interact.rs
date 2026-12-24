@@ -93,6 +93,11 @@ pub struct InteractionDef {
 }
 
 impl InteractionDef {
+    /// Where it is: a point, or the tag of the actor that offers it.
+    pub fn place(&self) -> (Option<[f64; 3]>, Option<&str>) {
+        (self.position, self.actor.as_deref())
+    }
+
     pub fn parse(v: &Value) -> Result<InteractionDef, String> {
         let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("?").to_string();
         let d: InteractionDef = serde_json::from_value(v.clone()).map_err(|e| format!("interaction '{id}': {e}"))?;

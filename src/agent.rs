@@ -808,6 +808,29 @@ pub fn ray_terrain(e: &Engine, o: Vec3, d: Vec3, max_t: f32) -> Option<f32> {
     None
 }
 
+/// How far one can see from `a` towards `b`: infinite, or the distance to the ground or the first solid block in
+/// between (`skip` are entities to look through). Models are left out: their boxes are mostly air.
+pub fn sight(e: &Engine, a: Vec3, b: Vec3, skip: &[u32]) -> f32 {
+    let Some(d) = (b - a).try_normalize() else { return f32::INFINITY };
+    let mut far = a.distance(b);
+    let mut best = f32::INFINITY;
+    if let Some(t) = ray_terrain(e, a, d, far) {
+        far = t;
+        best = t;
+    }
+    for ent in &e.scripts.ctx.borrow().entities {
+        if !matches!(ent.mesh.as_str(), "cube" | "sphere" | "plane") || skip.contains(&ent.id) {
+            continue;
+        }
+        if let Some(h) = ray_entity(ent, entity_pos(e, ent), a, d, far)
+            && h.t > 0.0 {
+                far = h.t;
+                best = h.t;
+            }
+    }
+    best
+}
+
 pub fn raycast(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let o = v3(p, "origin").unwrap_or_else(|| peye(e));
     let d = if let Some(d) = v3(p, "direction") {
