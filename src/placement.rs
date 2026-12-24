@@ -485,6 +485,11 @@ fn bounds_cache() -> &'static Mutex<HashMap<String, LocalBox>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// A model file changed: measure it again.
+pub fn forget_bounds(mesh: &str) {
+    bounds_cache().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k != mesh && !k.strip_prefix(mesh).is_some_and(|r| r.starts_with('#')));
+}
+
 pub fn mesh_box(m: &crate::treegen::Mesh) -> Option<LocalBox> {
     LocalBox::of_points(m.vertices.iter().map(|v| Vec3::from(v.pos)))
 }

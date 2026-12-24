@@ -22,9 +22,13 @@
 use super::cells::CellKey;
 use crate::scene::Entity;
 use crossbeam_channel::{Receiver, Sender};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How long a cell whose file could not be read or written rests before the next try.
+const RETRY: Duration = Duration::from_secs(5);
 
 /// The simulation clock when a cell was last live: whole days and the hour (the engine's `day`, `time_of_day`).
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -72,11 +76,17 @@ pub struct Cell {
     pub last_visit: Option<SimTime>,
     /// Store clock when last touched, for the least-recently-used spill.
     used: u64,
+    /// After a failed read or write: not tried again before this.
+    retry: Option<Instant>,
 }
 
 impl Cell {
     fn new() -> Cell {
-        Cell { data: Data::Empty, count: 0, live: true, want_live: false, rev: 0, inflight: None, last_visit: None, used: 0 }
+        Cell { data: Data::Empty, count: 0, live: true, want_live: false, rev: 0, inflight: None, last_visit: None, used: 0, retry: None }
+    }
+
+    fn resting(&self) -> bool {
+        self.retry.is_some_and(|t| Instant::now() < t)
     }
 
     /// A short name of the state, for tools.
@@ -121,7 +131,7 @@ enum Job {
 
 enum Done {
     Encoded(u32, CellKey, u32, Arc<Vec<u8>>),
-    Decoded(u32, CellKey, u32, Result<(Vec<Entity>, Arc<Vec<u8>>), String>),
+    Decoded(u32, CellKey, u32, Result<(Vec<Entity>, Arc<Vec<u8>>, usize), String>),
     Written(u32, CellKey, u32, Result<u64, String>),
 }
 
@@ -141,12 +151,35 @@ fn append(out: &mut Vec<u8>, e: &Entity) {
     out.push(b'\n');
 }
 
-pub fn decode(bytes: &[u8]) -> Result<Vec<Entity>, String> {
-    bytes
+/// The entities of a cell's bytes, and how many lines could not be read (one bad line does not cost the others).
+pub fn decode(bytes: &[u8]) -> (Vec<Entity>, usize) {
+    let mut bad = 0;
+    let ents = bytes
         .split(|b| *b == b'\n')
         .filter(|l| !l.is_empty())
-        .map(|l| serde_json::from_slice::<Entity>(l).map_err(|e| format!("world store: bad entity record: {e}")))
-        .collect()
+        .filter_map(|l| match serde_json::from_slice::<Entity>(l) {
+            Ok(e) => Some(e),
+            Err(e) => {
+                bad += 1;
+                log::error!("world store: an entity record cannot be read: {e}");
+                None
+            }
+        })
+        .collect();
+    (ents, bad)
+}
+
+fn read_file(p: &std::path::Path) -> Result<Vec<u8>, String> {
+    std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))
+}
+
+/// Append to a cell's file; a line written in part (a full disk) is cut off again.
+fn append_file(path: &std::path::Path, size: u64, line: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().append(true).open(path)?;
+    f.write_all(line).inspect_err(|_| {
+        let _ = f.set_len(size);
+    })
 }
 
 fn worker(jobs: Receiver<Job>, done: Sender<Done>) {
@@ -156,9 +189,12 @@ fn worker(jobs: Receiver<Job>, done: Sender<Done>) {
             Job::Decode(ep, k, rev, src) => {
                 let bytes = match src {
                     Src::Ram(b) => Ok(b),
-                    Src::File(p) => std::fs::read(&p).map(Arc::new).map_err(|e| format!("cannot read {}: {e}", p.display())),
+                    Src::File(p) => read_file(&p).map(Arc::new),
                 };
-                Done::Decoded(ep, k, rev, bytes.and_then(|b| decode(&b).map(|v| (v, b))))
+                Done::Decoded(ep, k, rev, bytes.map(|b| {
+                    let (v, bad) = decode(&b);
+                    (v, b, bad)
+                }))
             }
             Job::Write(ep, k, rev, path, bytes) => {
                 let r = (|| {
@@ -190,12 +226,17 @@ pub struct Store {
     done: Option<Receiver<Done>>,
     thread: Option<std::thread::JoinHandle<()>>,
     /// Cells with `want_live` (so a frame looks at those, not at every cell).
-    wanting: std::collections::HashSet<CellKey>,
+    wanting: HashSet<CellKey>,
     /// Something changed since the last `maintain` (it is skipped otherwise: a still camera costs nothing).
     dirty: bool,
     last_budget: u64,
     /// Errors from the thread (a cell file that could not be written or read), for get_state and the console.
     pub errors: Vec<String>,
+    /// How many errors there were in all.
+    pub error_count: u64,
+    /// While a tool call is journaled (editor/mod.rs): every entity the call changed in the store, took out of it or
+    /// put into it, as the store held it before (None: it was not here).
+    track: Option<HashMap<u32, Option<Entity>>>,
     /// Cells written to disk and read back, since the start.
     pub spills: u64,
     pub unspills: u64,
@@ -213,7 +254,7 @@ impl Drop for Store {
 
 impl Store {
     pub fn new(dir: PathBuf) -> Store {
-        Store { cells: HashMap::new(), ids: HashMap::new(), max_id: 0, dir, epoch: 0, clock: 0, jobs: None, done: None, thread: None, wanting: Default::default(), dirty: false, last_budget: u64::MAX, errors: vec![], spills: 0, unspills: 0 }
+        Store { cells: HashMap::new(), ids: HashMap::new(), max_id: 0, dir, epoch: 0, clock: 0, jobs: None, done: None, thread: None, wanting: Default::default(), dirty: false, last_budget: u64::MAX, errors: vec![], error_count: 0, track: None, spills: 0, unspills: 0 }
     }
 
     fn send(&mut self, job: Job) {
@@ -230,8 +271,39 @@ impl Store {
         }
     }
 
+    fn fail(&mut self, msg: String) {
+        log::warn!("world store: {msg}");
+        self.error_count += 1;
+        self.errors.push(msg);
+        if self.errors.len() > 64 {
+            self.errors.drain(..32);
+        }
+    }
+
+    /// Start noting what happens to stored entities (see `track`).
+    pub fn track_start(&mut self) {
+        self.track = Some(HashMap::new());
+    }
+
+    /// What was noted since `track_start`.
+    pub fn track_take(&mut self) -> HashMap<u32, Option<Entity>> {
+        self.track.take().unwrap_or_default()
+    }
+
+    fn note<'a>(&mut self, ents: impl Iterator<Item = &'a Entity>, was_here: bool) {
+        if let Some(t) = &mut self.track {
+            for e in ents {
+                t.entry(e.id).or_insert_with(|| was_here.then(|| e.clone()));
+            }
+        }
+    }
+
     /// Forget everything (a new scene): the cell files go, and results still on their way are ignored.
     pub fn clear(&mut self) {
+        if self.track.is_some() {
+            let (all, _) = self.all_entities();
+            self.note(all.iter(), true);
+        }
         self.cells.clear();
         self.ids.clear();
         self.wanting.clear();
@@ -285,20 +357,21 @@ impl Store {
 
     /// Take a live cell out of the live list: its entities (already removed from the live list by the caller)
     /// are kept here and encoded on the thread.
-    pub fn unload(&mut self, k: CellKey, ents: Vec<Entity>, now: SimTime) {
+    /// Returns the entities that could not be kept (normally none; the caller puts them back).
+    pub fn unload(&mut self, k: CellKey, mut ents: Vec<Entity>, now: SimTime) -> Vec<Entity> {
+        if !self.is_live(k) {
+            // (part of the cell is here already: these join it)
+            return ents.into_iter().filter_map(|e| self.add(k, e).err()).collect();
+        }
         let epoch = self.epoch;
-        for e in &ents {
+        for e in ents.iter_mut() {
+            // (a NaN has no JSON form: the entity could not be read back)
+            e.sanitize();
             self.max_id = self.max_id.max(e.id);
         }
+        self.note(ents.iter(), false);
         let ids: Vec<u32> = ents.iter().map(|e| e.id).collect();
         let c = self.touch(k);
-        if !c.live {
-            // (should not happen: a cell is unloaded once; keep what is there and add these)
-            for e in ents {
-                self.add(k, e);
-            }
-            return;
-        }
         c.live = false;
         c.want_live = false;
         c.last_visit = Some(now);
@@ -316,15 +389,46 @@ impl Store {
         for id in ids {
             self.ids.insert(id, k);
         }
+        vec![]
     }
 
     /// Add one entity to a cell that is not live (spawned far away, or loaded from a save). Cheap: one line is
-    /// appended to the cell's bytes (or to its file).
-    pub fn add(&mut self, k: CellKey, e: Entity) {
-        self.max_id = self.max_id.max(e.id);
+    /// appended to the cell's bytes (or to its file). Gives the entity back when the cell's file can be neither
+    /// written nor read: it belongs in the live list then, so that nothing is lost.
+    pub fn add(&mut self, k: CellKey, mut e: Entity) -> Result<(), Entity> {
+        e.sanitize();
         let id = e.id;
         let path = self.path(k);
-        let mut failed = false;
+        if let Some(Cell { data: Data::Disk(n), live: false, .. }) = self.cells.get(&k) {
+            let n = *n;
+            let mut line = vec![];
+            append(&mut line, &e);
+            if let Err(why) = append_file(&path, n, &line) {
+                // the file cannot take it (disk full, write protected): bring the cell back into memory
+                self.fail(format!("cannot append to {}: {why}", path.display()));
+                match read_file(&path) {
+                    Ok(b) => {
+                        self.touch(k).data = Data::Ram(Arc::new(b));
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    Err(why) => {
+                        self.fail(why);
+                        return Err(e);
+                    }
+                }
+            } else {
+                self.note(std::iter::once(&e), false);
+                self.max_id = self.max_id.max(id);
+                let c = self.touch(k);
+                c.rev = c.rev.wrapping_add(1);
+                c.count += 1;
+                c.data = Data::Disk(n + line.len() as u64);
+                self.ids.insert(id, k);
+                return Ok(());
+            }
+        }
+        self.note(std::iter::once(&e), false);
+        self.max_id = self.max_id.max(id);
         let c = self.touch(k);
         if c.live {
             // a cell that was live (or never seen) becomes a stored one holding just this
@@ -346,25 +450,10 @@ impl Store {
                 Arc::make_mut(v).push(e);
                 *b = None;
             }
-            Data::Disk(n) => {
-                use std::io::Write;
-                let mut line = vec![];
-                append(&mut line, &e);
-                let ok = std::fs::OpenOptions::new().append(true).open(&path).and_then(|mut f| f.write_all(&line)).is_ok();
-                if ok {
-                    *n += line.len() as u64;
-                } else {
-                    // the file is gone: nothing sensible to append to (should not happen); keep the entity anyway
-                    failed = true;
-                    c.data = Data::Ram(Arc::new(line));
-                    c.count = 1;
-                }
-            }
-        }
-        if failed {
-            self.errors.push(format!("cannot append to {}", path.display()));
+            Data::Disk(_) => unreachable!("handled above"),
         }
         self.ids.insert(id, k);
+        Ok(())
     }
 
     /// Read a stored cell's entities, wherever they are (decoding, or reading its file, right here).
@@ -376,8 +465,8 @@ impl Store {
         match &c.data {
             Data::Empty => Ok(vec![]),
             Data::Decoded(v, _) => Ok((**v).clone()),
-            Data::Ram(b) => decode(b),
-            Data::Disk(_) => decode(&std::fs::read(self.path(k)).map_err(|e| format!("cannot read {}: {e}", self.path(k).display()))?),
+            Data::Ram(b) => Ok(decode(b).0),
+            Data::Disk(_) => Ok(decode(&read_file(&self.path(k))?).0),
         }
     }
 
@@ -385,6 +474,44 @@ impl Store {
     pub fn get(&self, id: u32) -> Option<Entity> {
         let k = self.cell_of(id)?;
         self.read(k).ok()?.into_iter().find(|e| e.id == id)
+    }
+
+    /// Several stored entities by id, reading each cell once.
+    pub fn get_many<'a>(&self, ids: impl IntoIterator<Item = &'a u32>) -> Vec<Entity> {
+        let mut by_cell: HashMap<CellKey, HashSet<u32>> = HashMap::new();
+        for id in ids {
+            if let Some(k) = self.cell_of(*id) {
+                by_cell.entry(k).or_default().insert(*id);
+            }
+        }
+        let mut out = vec![];
+        for (k, set) in by_cell {
+            match self.read(k) {
+                Ok(v) => out.extend(v.into_iter().filter(|e| set.contains(&e.id))),
+                Err(e) => log::error!("world store: {e}"),
+            }
+        }
+        out.sort_by_key(|e| e.id);
+        out
+    }
+
+    /// The stored cells whose text holds `needle` (for finding tagged entities without decoding a whole city).
+    pub fn cells_with(&self, needle: &str) -> Vec<CellKey> {
+        let has = |b: &[u8]| std::str::from_utf8(b).is_ok_and(|t| t.contains(needle));
+        let mut out: Vec<CellKey> = self
+            .cells
+            .iter()
+            .filter(|(_, c)| !c.live && c.count > 0)
+            .filter(|(k, c)| match &c.data {
+                Data::Empty => false,
+                Data::Decoded(..) => true,
+                Data::Ram(b) => has(b),
+                Data::Disk(_) => read_file(&self.path(**k)).is_ok_and(|b| has(&b)),
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// Change a stored cell's entities in place (for tools that edit unloaded entities). `f` may change, add
@@ -395,7 +522,18 @@ impl Store {
         }
         let mut ents = self.read(k)?;
         let before: Vec<u32> = ents.iter().map(|e| e.id).collect();
+        let old = if self.track.is_some() { ents.clone() } else { vec![] };
         let r = f(&mut ents);
+        for e in ents.iter_mut() {
+            e.sanitize();
+        }
+        if self.track.is_some() {
+            use crate::editor::hash::fingerprint;
+            let after: HashMap<u32, u64> = ents.iter().map(|e| (e.id, fingerprint(e))).collect();
+            self.note(old.iter().filter(|e| after.get(&e.id) != Some(&fingerprint(e))), true);
+            let had: HashSet<u32> = before.iter().copied().collect();
+            self.note(ents.iter().filter(|e| !had.contains(&e.id)), false);
+        }
         for id in before {
             if self.ids.get(&id) == Some(&k) {
                 self.ids.remove(&id);
@@ -436,6 +574,7 @@ impl Store {
         }
         match &c.data {
             Data::Empty | Data::Decoded(..) => true,
+            _ if c.resting() => false,
             Data::Ram(b) => {
                 if c.inflight.is_none_or(|(op, _)| op != Op::Decode) {
                     let job = Job::Decode(epoch, k, c.rev, Src::Ram(b.clone()));
@@ -496,6 +635,7 @@ impl Store {
         c.inflight = None;
         let last = c.last_visit;
         self.wanting.remove(&k);
+        self.note(ents.iter(), true);
         for e in &ents {
             self.ids.remove(&e.id);
         }
@@ -566,15 +706,22 @@ impl Store {
                 }
             }
             Done::Decoded(.., r) => match r {
-                Ok((ents, bytes)) if current && matches!(c.data, Data::Ram(_) | Data::Disk(_)) => {
+                Ok((ents, bytes, bad)) if current && matches!(c.data, Data::Ram(_) | Data::Disk(_)) => {
                     if matches!(c.data, Data::Disk(_)) {
                         self.unspills += 1;
                         let _ = std::fs::remove_file(&path);
                     }
+                    c.count = ents.len() as u32;
                     c.data = Data::Decoded(Arc::new(ents), Some(bytes));
+                    if bad > 0 {
+                        self.fail(format!("cell {k}: {bad} entities could not be read"));
+                    }
                 }
                 Ok(_) => {}
-                Err(e) => self.errors.push(format!("cell {k}: {e}")),
+                Err(e) => {
+                    c.retry = Some(Instant::now() + RETRY);
+                    self.fail(format!("cell {k}: {e}"));
+                }
             },
             Done::Written(.., r) => match r {
                 Ok(n) if current && matches!(c.data, Data::Ram(_)) && !c.want_live => {
@@ -582,11 +729,12 @@ impl Store {
                     self.spills += 1;
                 }
                 Ok(_) => {}
-                Err(e) => self.errors.push(format!("cell {k}: {e}")),
+                Err(e) => {
+                    // (the cell stays in memory; a full disk is not hammered every frame)
+                    c.retry = Some(Instant::now() + RETRY);
+                    self.fail(format!("cell {k}: {e}"));
+                }
             },
-        }
-        if self.errors.len() > 64 {
-            self.errors.drain(..32);
         }
     }
 
@@ -616,7 +764,7 @@ impl Store {
         let ram = self.ram_bytes();
         if ram > ram_budget {
             let mut lru: Vec<(u64, CellKey, u64)> =
-                self.cells.iter().filter(|(_, c)| !c.live && !c.want_live && c.inflight.is_none() && matches!(c.data, Data::Ram(_))).map(|(k, c)| (c.used, *k, c.ram_bytes())).collect();
+                self.cells.iter().filter(|(_, c)| !c.live && !c.want_live && c.inflight.is_none() && !c.resting() && matches!(c.data, Data::Ram(_))).map(|(k, c)| (c.used, *k, c.ram_bytes())).collect();
             lru.sort_unstable();
             let mut over = ram - ram_budget;
             for (_, k, n) in lru {
@@ -637,29 +785,68 @@ impl Store {
         }
     }
 
-    /// Every stored entity (for saves), reading spilled cells from disk.
-    pub fn all_entities(&self) -> Vec<Entity> {
+    /// Every stored entity (for saves), reading spilled cells from disk; and the cells that could not be read, with
+    /// why (a save made without them would lose them).
+    pub fn all_entities(&self) -> (Vec<Entity>, Vec<(CellKey, String)>) {
         let mut keys: Vec<CellKey> = self.cells.iter().filter(|(_, c)| !c.live && c.count > 0).map(|(k, _)| *k).collect();
+        keys.sort_unstable();
+        let mut out = Vec::with_capacity(self.ids.len());
+        let mut failed = vec![];
+        for k in keys {
+            match self.read(k) {
+                Ok(v) => out.extend(v),
+                Err(e) => failed.push((k, e)),
+            }
+        }
+        (out, failed)
+    }
+
+    /// Every stored cell's entities, shared rather than copied (spilled cells are read from disk), and how many they
+    /// are; or the first cell that cannot be read.
+    pub fn parts(&self) -> Result<(Vec<super::snapshot::Part>, usize), (CellKey, String)> {
+        use super::snapshot::Part;
+        let mut out = vec![];
+        let mut n = 0;
+        for (k, c) in self.cells.iter().filter(|(_, c)| !c.live && c.count > 0) {
+            n += c.count as usize;
+            out.push(match &c.data {
+                Data::Empty => continue,
+                Data::Decoded(_, Some(b)) | Data::Ram(b) => Part::Lines(b.clone()),
+                Data::Decoded(v, None) => Part::List(v.clone()),
+                Data::Disk(_) => Part::Lines(Arc::new(read_file(&self.path(*k)).map_err(|e| (*k, e))?)),
+            });
+        }
+        Ok((out, n))
+    }
+
+    /// Take every stored entity back out (streaming turned off, or the grid changed): all cells become live, except
+    /// ones that cannot be read now, which stay with their files and are tried again.
+    pub fn drain_all(&mut self) -> Vec<Entity> {
+        let mut keys: Vec<CellKey> = self.cells.iter().filter(|(_, c)| !c.live && !c.resting()).map(|(k, _)| *k).collect();
         keys.sort_unstable();
         let mut out = Vec::with_capacity(self.ids.len());
         for k in keys {
             match self.read(k) {
-                Ok(v) => out.extend(v),
-                Err(e) => log::error!("world store: {e}"),
+                Ok(v) => {
+                    self.note(v.iter(), true);
+                    for e in &v {
+                        self.ids.remove(&e.id);
+                    }
+                    out.extend(v);
+                    self.wanting.remove(&k);
+                    let path = self.path(k);
+                    let c = self.touch(k);
+                    if matches!(c.data, Data::Disk(_)) {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    (c.data, c.count, c.live, c.want_live, c.inflight) = (Data::Empty, 0, true, false, None);
+                    c.rev = c.rev.wrapping_add(1);
+                }
+                Err(e) => {
+                    self.touch(k).retry = Some(Instant::now() + RETRY);
+                    self.fail(format!("cell {k}: {e}"));
+                }
             }
-        }
-        out
-    }
-
-    /// Take every stored entity back out (streaming turned off, or the grid changed): all cells become live.
-    pub fn drain_all(&mut self) -> Vec<Entity> {
-        let out = self.all_entities();
-        let visits: Vec<(CellKey, SimTime)> = self.cells.iter().filter_map(|(k, c)| c.last_visit.map(|t| (*k, t))).collect();
-        let max_id = self.max_id;
-        self.clear();
-        self.max_id = max_id;
-        for (k, t) in visits {
-            self.set_last_visit(k, t);
         }
         out
     }
@@ -688,10 +875,16 @@ mod tests {
     #[test]
     fn encode_round_trip() {
         let v: Vec<Entity> = (1..50).map(ent).collect();
-        let back = decode(&encode(&v)).unwrap();
+        let (back, bad) = decode(&encode(&v));
+        assert_eq!(bad, 0);
         assert_eq!(serde_json::to_value(&v).unwrap(), serde_json::to_value(&back).unwrap());
-        assert!(decode(b"").unwrap().is_empty());
-        assert!(decode(b"{bad\n").is_err());
+        assert!(decode(b"").0.is_empty());
+        // a bad line costs only itself
+        let mut b = encode(&v);
+        b.extend_from_slice(b"{bad\n");
+        b.extend_from_slice(&encode(&[ent(99)]));
+        let (back, bad) = decode(&b);
+        assert_eq!((back.len(), bad), (v.len() + 1, 1));
     }
 
     #[test]
@@ -713,7 +906,7 @@ mod tests {
             v.retain(|e| e.id != 5);
         })
         .unwrap();
-        s.add(key(1), ent(42));
+        s.add(key(1), ent(42)).unwrap();
         assert_eq!(s.get(4).unwrap().name, "renamed");
         assert!(s.get(5).is_none() && !s.contains(5));
         assert_eq!(s.get(42).unwrap().id, 42);
@@ -734,7 +927,7 @@ mod tests {
     #[test]
     fn add_to_unseen_cell_and_empty_cells() {
         let mut s = store("add");
-        s.add(key(3), ent(9));
+        s.add(key(3), ent(9)).unwrap();
         assert!(!s.is_live(key(3)));
         assert_eq!(s.read(key(3)).unwrap().len(), 1);
         s.unload(key(4), vec![], NOW);
@@ -760,7 +953,7 @@ mod tests {
         assert!(s.path(key(0)).exists());
         // lookups and edits still work on spilled cells
         assert_eq!(s.get(25).unwrap().name, "e25");
-        s.add(key(0), ent(77));
+        s.add(key(0), ent(77)).unwrap();
         assert_eq!(s.get(77).unwrap().id, 77, "appended to the file");
         s.edit(key(0), |v| v.iter_mut().for_each(|e| e.emissive = 2.0)).unwrap();
         assert_eq!(s.get(1).unwrap().emissive, 2.0);
@@ -773,10 +966,72 @@ mod tests {
         assert!(s.unspills >= 1);
         assert!(!s.path(spilled).exists());
         // saves see everything, spilled or not
-        assert_eq!(s.all_entities().len(), 8 * 50 + 1 - 50);
+        assert_eq!(s.all_entities().0.len(), 8 * 50 + 1 - 50);
         let dir = s.dir.clone();
         drop(s);
         assert!(!dir.exists(), "the cache folder goes with the store");
+    }
+
+    #[test]
+    fn entities_with_broken_numbers_can_be_read_back() {
+        let mut s = store("nan");
+        let mut e = ent(1);
+        e.position[1] = f32::NAN;
+        let mut f = ent(2);
+        f.scale[0] = f32::INFINITY;
+        s.unload(key(1), vec![e], NOW);
+        s.pump(u64::MAX, true);
+        s.add(key(1), f).unwrap();
+        assert_eq!(s.read(key(1)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_cell_file_that_goes_away_loses_nothing_else() {
+        let mut s = store("lost-file");
+        for c in 0..3 {
+            s.unload(key(c), (c * 100 + 1..=c * 100 + 50).map(ent).collect(), NOW);
+        }
+        s.pump(u64::MAX, true);
+        s.pump(0, true);
+        assert_eq!(s.cells[&key(0)].state(), "disk");
+        std::fs::remove_file(s.path(key(0))).unwrap();
+        // the new entity is handed back, and saves hear about the cell
+        assert_eq!(s.add(key(0), ent(77)).unwrap_err().id, 77);
+        let (all, failed) = s.all_entities();
+        assert_eq!((all.len(), failed.len()), (100, 1));
+        // a load is not asked for again every frame
+        s.request_load(key(0));
+        s.pump(0, true);
+        let n = s.error_count;
+        for _ in 0..50 {
+            s.request_load(key(0));
+            s.pump(0, true);
+        }
+        assert_eq!(s.error_count, n);
+        // everything readable comes back; the damaged cell stays listed
+        assert_eq!(s.drain_all().len(), 100);
+        assert_eq!(s.stored_entities(), 50);
+    }
+
+    #[test]
+    fn tracking_notes_what_was_here_before() {
+        let mut s = store("track");
+        s.unload(key(1), (1..=5).map(ent).collect(), NOW);
+        s.pump(u64::MAX, true);
+        s.track_start();
+        s.edit(key(1), |v| {
+            v[0].name = "changed".into();
+            v.retain(|e| e.id != 2);
+        })
+        .unwrap();
+        s.add(key(1), ent(9)).unwrap();
+        s.edit(key(1), |v| v.iter_mut().for_each(|e| e.emissive = 1.0)).unwrap();
+        let t = s.track_take();
+        assert_eq!(t[&1].as_ref().unwrap().name, "e1", "the first version counts");
+        assert!(t[&2].is_some() && t[&9].is_none());
+        assert_eq!(t[&3].as_ref().unwrap().emissive, 0.0);
+        s.track_start();
+        assert!(s.track_take().is_empty());
     }
 
     #[test]

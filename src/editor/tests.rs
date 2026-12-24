@@ -5,7 +5,7 @@ use super::workspaces::{Region, Workspace};
 use super::*;
 use crate::scene::Entity;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct World {
@@ -15,6 +15,8 @@ struct World {
     settings: Map<String, Value>,
     universe: Value,
     next_id: u32,
+    /// Entities the world store would hold.
+    far: Vec<Entity>,
 }
 
 impl World {
@@ -47,6 +49,9 @@ impl Doc for World {
     }
     fn entity(&self, id: u32) -> Option<Entity> {
         self.get(id).cloned()
+    }
+    fn stored(&self, ids: &HashSet<u32>) -> Vec<Entity> {
+        self.far.iter().filter(|e| ids.contains(&e.id)).cloned().collect()
     }
     fn put_entities(&mut self, es: Vec<Entity>) {
         for e in es {
@@ -107,7 +112,7 @@ fn meta(a: &str) -> Meta {
 fn edit(j: &mut Journal, w: &mut World, author: &str, workspace: &str, scope: Scope, f: impl FnOnce(&mut World)) -> Result<Option<u64>, String> {
     let pre = j.pre(w, &scope);
     f(w);
-    let items = j.post(w, pre);
+    let items = j.post(w, pre, HashMap::new());
     let m = Meta { author: author.into(), workspace: workspace.into() };
     if !items.is_empty()
         && let Err(e) = check_claims(&j.workspaces, &m, &items) {
@@ -260,7 +265,7 @@ fn rollback_by_author_without_and_with_conflict() {
     assert_eq!(sel.len(), 2);
     let pre = j.pre(&w, &full());
     let (seqs, conflicts) = j.revert(&mut w, &sel, false, false).unwrap();
-    let items = j.post(&w, pre);
+    let items = j.post(&w, pre, HashMap::new());
     assert!(conflicts.is_empty());
     let by = j.record("rollback_changes", &json!({}), &meta("lead"), items).unwrap();
     j.mark_reverted(&seqs, by);
@@ -448,4 +453,86 @@ fn history_lists_newest_first_with_details() {
     let full = j.find(1).unwrap().to_json(true);
     assert_eq!(full["items"][0]["after"]["mesh"], "cube");
     assert!(full["items"][0]["before"].is_null());
+}
+
+#[test]
+fn unloaded_entities_are_part_of_a_change() {
+    let ent = |id: u32, name: &str| Entity { id, name: name.into(), ..Default::default() };
+    let mut j = Journal::default();
+    let mut w = World::new();
+    w.entities = vec![ent(1, "stays"), ent(2, "goes away"), ent(3, "deleted")];
+    w.far = vec![ent(10, "edited"), ent(11, "deleted far"), ent(12, "comes back")];
+    let pre = j.pre(&w, &full());
+    // 2 is unloaded and 12 loaded (no change), 3 and 11 are deleted, 10 is renamed, 13 is spawned far away
+    w.entities = vec![ent(1, "stays"), ent(12, "comes back")];
+    w.far = vec![ent(10, "renamed"), ent(2, "goes away"), ent(13, "new")];
+    let noted = HashMap::from([(10, Some(ent(10, "edited"))), (11, Some(ent(11, "deleted far"))), (12, Some(ent(12, "comes back"))), (2, None), (13, None)]);
+    let mut items = j.post(&w, pre, noted);
+    items.sort_by(|a, b| a.key.cmp(&b.key));
+    let name = |p: &Option<Payload>| match p {
+        Some(Payload::Entity(e)) => e.name.clone(),
+        _ => String::new(),
+    };
+    let got: Vec<(String, String, String)> = items.iter().map(|i| (i.key.label(), name(&i.before), name(&i.after))).collect();
+    let want = [("entity:3", "deleted", ""), ("entity:10", "edited", "renamed"), ("entity:11", "deleted far", ""), ("entity:13", "", "new")];
+    assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
+    // adding one far away is one addition, whatever else is live
+    let pre = j.pre(&w, &Scope::Spawn);
+    w.far.push(ent(14, "far spawn"));
+    let items = j.post(&w, pre, HashMap::from([(14, None)]));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].key.label(), "entity:14");
+}
+
+#[test]
+fn undoing_a_town_is_quick() {
+    let mut w = World::new();
+    let n = 40_000;
+    let items: Vec<Item> = (1..=n)
+        .flat_map(|id| {
+            let e = Entity { id, ..Default::default() };
+            let s = json!({"x": id, "z": 0, "kind": 0.0, "radius": 5.0});
+            w.stamps.push(s.clone());
+            [Item { key: Key::Entity(id), before: Some(Payload::Entity(Box::new(e))), after: None }, Item { key: Key::Stamp(s.to_string()), before: None, after: Some(Payload::Json(s)) }]
+        })
+        .collect();
+    let refs: Vec<&Item> = items.iter().collect();
+    struct Count(World, usize);
+    impl Doc for Count {
+        fn visit_entities(&self, _: &mut dyn FnMut(&Entity)) {}
+        fn entity(&self, _: u32) -> Option<Entity> {
+            None
+        }
+        fn put_entities(&mut self, es: Vec<Entity>) {
+            self.1 += es.len();
+        }
+        fn remove_entities(&mut self, _: &HashSet<u32>) {}
+        fn stamps(&self) -> Vec<Value> {
+            self.0.stamps()
+        }
+        fn set_stamps(&mut self, s: Vec<Value>) -> Result<(), String> {
+            self.0.set_stamps(s)
+        }
+        fn scripts(&self) -> Vec<(String, String)> {
+            vec![]
+        }
+        fn set_script(&mut self, _: &str, _: Option<&str>) {}
+        fn settings(&self) -> Value {
+            Value::Null
+        }
+        fn set_settings(&mut self, _: &Map<String, Value>) -> Result<(), String> {
+            Ok(())
+        }
+        fn section(&self, _: &str) -> Value {
+            Value::Null
+        }
+        fn set_section(&mut self, _: &str, _: &Value) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let mut d = Count(w, 0);
+    let t = std::time::Instant::now();
+    Journal::apply(&mut d, &refs, true).unwrap();
+    assert_eq!((d.1, d.0.stamps.len()), (n as usize, 0));
+    assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
 }
