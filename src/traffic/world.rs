@@ -288,7 +288,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             let c = &m.sim.cars[i];
             let driving = matches!(c.state, CarState::Driving) && c.maneuver.is_none();
             let (pos, _, speed) = v.lv.pose(&v.sim);
-            let wants = driving && c.a > 0.3 && v.lv.target_speed > 1.0;
+            let wants = driving && c.a > 0.3;
             let st = m.stall.entry(fid).or_insert(0.0);
             if wants && speed.abs() < 0.3 {
                 *st += dt;

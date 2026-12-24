@@ -737,7 +737,11 @@ pub struct Neighbour {
     pub id: u32,
     pub pos: DVec3,
     pub vel: DVec3,
+    /// where its nose points
+    pub fwd: DVec3,
     pub half_len: f64,
+    /// a car of the traffic (`LevelState::interact_only`)
+    pub traffic: bool,
 }
 
 /// Driving limits of the light level and the autopilot.
@@ -766,8 +770,12 @@ pub fn speed_goal(path: Option<&VehPath>, s: f64, target: f64, pos: DVec3, fwd: 
     let rem = p.remaining(s);
     v = v.min((2.0 * BRAKE * 0.5 * (rem - 1.0).max(0.0)).sqrt());
     let right = fwd.cross(DVec3::Y);
+    // Traffic cars keep clear of each other through their drivers, who know the lanes and whose turn it is. Their
+    // bodies look out only for those ahead that go the same way: two that also braked for whatever stands before
+    // the nose would face each other in a narrow street, or in a junction, for good
+    let traffic = nbs.iter().any(|n| n.id == me && n.traffic);
     for nb in nbs {
-        if nb.id == me {
+        if nb.id == me || (traffic && nb.traffic && nb.fwd.dot(fwd) < 0.8) {
             continue;
         }
         let rel = flat(nb.pos - pos);
@@ -1403,8 +1411,8 @@ impl Fleet {
             .iter()
             .filter(|c| c.st.level != Level::Abstract)
             .map(|c| {
-                let (pos, _, _) = c.st.pose(c.sim);
-                Neighbour { id: c.id, pos, vel: c.sim.com_v, half_len: c.st.shape.half_len() }
+                let (pos, yaw, _) = c.st.pose(c.sim);
+                Neighbour { id: c.id, pos, vel: c.sim.com_v, fwd: fwd_of(yaw), half_len: c.st.shape.half_len(), traffic: c.st.interact_only }
             })
             .collect();
         // frame-level work of the physical cars
