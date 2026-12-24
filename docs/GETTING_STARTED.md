@@ -125,7 +125,7 @@ write `autbot.exe`.
 | `--out FILE.png` | `shot.png` | `shot`: output file. `bench`: also save the last frame. |
 | `--cam x,z,height,yaw,pitch` | spawn point | `shot`: camera position in metres east and south of the spawn site, height above the ground, and direction in degrees. |
 | `--hud` | off | `shot`: draw the HUD into the image. |
-| `--frames N`, `--path cruise\|fastfly`, `--speed M/S` | | `bench` only. |
+| `--frames N`, `--path cruise\|fastfly\|walk\|dig`, `--speed M/S` | | `bench` only. |
 
 An unknown option is an error: the engine prints `unknown option '--bogus'` and does not start.
 

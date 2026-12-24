@@ -134,7 +134,13 @@ impl Grid {
             }
         }
         // (by key, then by index: each cell's run keeps the edits in the order they were made)
-        pairs.sort_unstable();
+        if pairs.len() < 20_000 {
+            pairs.sort_unstable();
+        } else {
+            // (a start world full of towns: most of the time an edit takes to show)
+            use rayon::prelude::*;
+            crate::engine::frame_pool().install(|| pairs.par_sort_unstable());
+        }
         pairs.dedup();
         let cells = pairs.chunk_by(|a, b| a.0 == b.0).count();
         let size = (cells * 2).next_power_of_two().max(16);
