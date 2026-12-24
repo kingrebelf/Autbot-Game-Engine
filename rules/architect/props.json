@@ -65,7 +65,7 @@
     {"id": "field_cannon_monument", "kind": "monument_cannon", "years": [1866, 2080], "regions": ["north_america", "western_europe"], "metal": 0.4, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Cannon/modern/glb/clean/field_cannon_clean_LOD1.glb", "turn": 90, "same_as": "field_cannon"},
     {"id": "ballista", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.45, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/ballista_clean_LOD1.glb", "turn": 90},
     {"id": "catapult", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.45, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/catapult_clean_LOD1.glb", "turn": 90},
-    {"id": "tavern_keg", "kind": "barrel", "years": [1870, 2080], "file": "Prop Library/03.01 Containers & storage/Wooden Keg, Cask on Stand/modern/keg_on_stand/KegOnStand_worn_LOD1.glb", "turn": 180},
+    {"id": "tavern_keg", "kind": "barrel", "years": [1870, 2080], "file": "Prop Library/03.01 Containers & storage/Wooden Keg, Cask on Stand/modern/keg_on_stand/KegOnStand_worn_LOD2.glb", "turn": 180},
     {"id": "tanning_rack", "kind": "tanning_rack", "years": [-3000, 1880], "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Sawmill, Tanning Rack, Loom/modern/glb/clean/tanning_rack_clean_LOD1.glb", "keep_glass": true}
   ],
   "rules": [
