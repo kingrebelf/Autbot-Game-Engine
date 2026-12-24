@@ -41,7 +41,7 @@ pub fn showcase_tm(nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, alt: f32, lapse:
     (t, m)
 }
 
-/// The spawn of `scenes/showcase.json` (Terra, seed 244, `showcase_km` 2.5): latitude and longitude of a
+/// The spawn of `scenes/flora_test.json` (preset `showcase`, seed 244, `showcase_km` 2.5; the start world until December 2026): latitude and longitude of a
 /// place where every biome is within about 5 km (found with the ignored test `showcase_spawns`).
 pub const SHOWCASE_SPAWN: [f64; 2] = [-5.2210, -142.5125];
 
@@ -1913,7 +1913,7 @@ mod tests {
         for (name, v) in &share {
             assert!(*v > mean * 0.12 && *v < mean * 2.5, "{name}: {v:.3} of the land (fair share {mean:.3}); {share:?}");
         }
-        // the spawn of scenes/showcase.json: every biome, the azonal ones too, within 8 km
+        // the spawn of scenes/flora_test.json: every biome, the azonal ones too, within 8 km
         let (_, near) = showcase_survey(&body, SHOWCASE_SPAWN[0], SHOWCASE_SPAWN[1], 9_000.0, 150.0);
         let missing: Vec<&str> = BIOMES.iter().map(|b| b.name).filter(|n| !near.get(n).is_some_and(|d| *d <= 8_000.0)).collect();
         assert!(missing.is_empty(), "not within 8 km of the showcase spawn: {missing:?} ({near:?})");
@@ -1941,6 +1941,7 @@ mod tests {
         let body = BodyData::compile("t", radius, seed, &t, &bi).unwrap().with_biomes(&BiomeSel::Name("all".into()), &rules, 20.8).unwrap().with_climate_home(lat, lon);
         let (_, near) = showcase_survey(&body, lat, lon, 9_000.0, 100.0);
         let missing: Vec<&str> = BIOMES.iter().map(|b| b.name).filter(|n| !near.get(n).is_some_and(|d| *d <= 8_000.0)).collect();
+        assert!(include_str!("../shaders/planet.wgsl").contains("const SHOWCASE_LAPSE: f32 = 0.000625;") && SHOWCASE_LAPSE == 0.000625);
         assert!(missing.is_empty(), "not within 8 km of the start: {missing:?} ({near:?})");
         let site = crate::universe::Site::new(0, radius, lat, lon);
         let h = |x: f64, z: f64| body.height_dir(site.dir(x, z), crate::procgen::Stamps::none()) - body.sea_level;

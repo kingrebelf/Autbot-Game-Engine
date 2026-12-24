@@ -2333,7 +2333,7 @@ fn climate_point(b: u32, p: WPos, up: vec3f, h: f32) -> vec4f {
     let mode = u32(sc.w);
     if (sc.w > 0.0 && (mode & 3u) != 3u) {
         // (a simulated planet keeps Earth's lapse for its alpine rule; its showcase cools as fast as any)
-        tm = showcase_tm(nt, nm, d1, d2, d3, alt, select(cl4.y, 1.0 / 1600.0, geo_on(b)));
+        tm = showcase_tm(nt, nm, d1, d2, d3, alt, select(cl4.y, SHOWCASE_LAPSE, geo_on(b)));
         if ((mode & 3u) == 2u) {
             let w = showcase_far(length(up - sc.xyz) * PL.bodies[b].center.w, nt, d1);
             far = w;
@@ -2398,6 +2398,7 @@ fn far_tm(phi: f32, alt: f32, nt: f32, nm: f32, d1: f32, d2: f32, d3: f32, lee: 
     let t = 1.0 + t0 - 1.1 * pow(phi, 1.35) * grad - alt * FAR_LAPSE - 0.22 * smoothstep(1800.0, 2800.0, alt) + 0.05 * nt + 0.06 * d3 + 0.07 * (1.0 - smoothstep(0.06, 0.24, m));
     return vec2f(t, mix(m, 0.5, 1.0 - smoothstep(0.02, 0.12, t)));
 }
+const SHOWCASE_LAPSE: f32 = 0.000625;
 const FAR_LAVA: f32 = 1.2;
 const FAR_LOCAL: f32 = 0.8;
 

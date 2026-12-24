@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### The start world stands on simulated land
+- `scenes/showcase.json` now uses a planet made by plates, rain and rivers. You start in a wood by a river, 4 km from the
+  coast, with snow peaks of 1,775 m on the horizon; all 27 biomes still lie within about 7 km.
+- Its seven towns have new places that suit them, chosen with the new town planner on the real land.
+- `climate.showcase_km` works on simulated planets: the many-biome region lies round the spawn, and the climate the
+  simulation worked out takes over beyond it. Before, the setting did nothing there.
+
 ### Towns, cities and interiors that follow how real ones are built
 - Streets are laid out anew: surveyed grids with blocks turned to the slope, market towns grown along their old
   roads, radial towns with rings, villages along one street, suburbs of collectors and closes with turning circles.

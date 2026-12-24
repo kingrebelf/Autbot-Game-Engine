@@ -238,7 +238,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   (console: `planet new 42 forest:3 tundra:1 desert:1`). `biomes` picks from a library of 27 Earth biomes
   (`list_biomes`), placed by climate; `"all"` uses every one, a single name covers the planet.
   `climate: {showcase_km: 2.5}` shrinks the climate so every biome gets a fair share in flowing regions
-  a few km across (with seed 244, all within about 5 km of the scene's spawn); the default start scene `scenes/showcase.json` uses it.
+  a few km across; the default start scene `scenes/showcase.json` uses it on simulated land (preset `simulated`, seed 3): all
+  27 biomes lie within about 7 km of its spawn, with a river, the coast, 1,775 m peaks and seven towns.
   `define_body {name, parent, radius, surface_gravity, orbit, preset, terrain, ...}` adds a planet or moon.
   Pass any two of `radius`, `mass`, `density`, `surface_gravity`, `escape_velocity`; the rest is derived and
   contradictions are refused. Orbit periods follow from the parent's mass (`orbit.semi_major_axis` or
