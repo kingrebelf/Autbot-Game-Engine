@@ -1,7 +1,7 @@
 #![allow(dead_code, unused)]
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
-mod architect; mod raster; mod roads;
+mod architect; mod raster; mod roadnet; mod roads;
 use architect::{*, terrain::{Coast, Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;
@@ -113,6 +113,9 @@ fn main() {
             println!("{} buildings {} roads housed {}/{} in {:?}", plan.buildings.len(), plan.roads.len(), plan.housed_households, plan.households, t0.elapsed()); for n in &plan.notes { println!("  note: {n}"); }
             let graded = grade::Graded::new(g.as_ref(), &plan.discs); let rep = validate::settlement(&plan, &rs, &graded); println!("errors {} warnings {}", rep.errors.len(), rep.warnings.len());
             let mut by: std::collections::BTreeMap<&str, u32> = Default::default(); for b in &plan.buildings { *by.entry(&b.building).or_default() += 1; } println!("{by:?}");
+            // the lanes cars drive on: all joined?
+            let inputs: Vec<_> = plan.roads.iter().map(|r| roadnet::class::from_architect(r, "lab")).collect(); let net = roadnet::RoadNetwork::from_inputs(&inputs, Default::default(), &|x, z| graded.height(x, z)).0; let mut parts = net.lane_components(); parts.sort_by_key(|c| std::cmp::Reverse(c.len()));
+            println!("lanes {} cut off {}", parts.iter().map(|c| c.len()).sum::<usize>(), parts.iter().skip(1).map(|c| c.len()).sum::<usize>()); for c in parts.iter().skip(1) { let r: std::collections::BTreeSet<_> = c.iter().filter_map(|l| net.road(roadnet::RoadId(l.road))).map(|r| r.name.as_str()).collect(); println!("  cut off: {r:?}"); }
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
             if a.get("shots").is_some() { let mut st: Vec<_> = plan.discs.iter().map(|d| d.stamp("")).collect(); st.extend(draw::pad_edits(&plan, "")); st.extend(draw::road_edits(&plan.roads, "", &graded)); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
         }
@@ -204,7 +207,7 @@ fn main() {
         }
         // lab sheet '{"era":..,"items":["court_bench",..],"seed":1,"yaw":25,"out":"a.png"}': civic furniture side by side on steps, each scaled to its cell (all of it, 24 a picture, without items)
         "sheet" => {
-            let book: Value = serde_json::from_str(include_str!("../../../rules/architect/civic.json")).unwrap(); let all = book["furniture"].as_object().unwrap();
+            let book: Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/rules/architect/civic.json"))).unwrap(); let all = book["furniture"].as_object().unwrap();
             let items: Vec<String> = a.get("items").and_then(|v| v.as_array()).map(|v| v.iter().map(|x| x.as_str().unwrap().to_string()).collect()).unwrap_or_else(|| all.keys().cloned().collect());
             let out = a["out"].as_str().unwrap(); let cols = a.get("cols").and_then(|v| v.as_u64()).unwrap_or(6) as usize; let rows = a.get("rows").and_then(|v| v.as_u64()).unwrap_or(4) as usize; let yaw = a.get("yaw").and_then(|v| v.as_f64()).unwrap_or(25.0) as f32;
             for (n, page) in items.chunks(cols * rows).enumerate() {

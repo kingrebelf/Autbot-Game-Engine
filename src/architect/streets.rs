@@ -12,6 +12,8 @@ use glam::Vec2;
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+/// An end closer than this to another street looks like a gap in the road.
+const MISS: f32 = 20.0;
 const STEP: f32 = 6.0;
 const CELL: f32 = 24.0;
 
@@ -461,6 +463,7 @@ impl Gen<'_> {
             self.closes(&mut net, &st, &mains, centre, radius, wall, &street, grade(&street, self));
         }
         self.one_network(centre);
+        self.near_misses();
         self.dead_ends(&net, &art);
     }
 
@@ -704,6 +707,97 @@ impl Gen<'_> {
             k += 1;
             on[k - 1]
         });
+    }
+
+    /// A street that ends a few metres short of another reads as one that missed, and cars cannot go on. It runs on to
+    /// the other where it can turn that way, or stops well short of it.
+    fn near_misses(&mut self) {
+        for k in 0..self.plan.roads.len() {
+            for at_end in [false, true] {
+                let r = &self.plan.roads[k];
+                if r.role == "square" || r.role == "exit" {
+                    continue;
+                }
+                let (id, class, role) = (r.id, r.class.clone(), r.role.clone());
+                let mut pts = r.xz();
+                if !at_end {
+                    pts.reverse();
+                }
+                let e = pts[pts.len() - 1];
+                let others: Vec<Vec<Vec2>> = self.plan.roads.iter().filter(|o| o.id != id).map(|o| o.xz()).collect();
+                let near = |p: Vec2| others.iter().map(|l| (geom::dist_point_poly(p, l), l)).min_by(|a, b| a.0.0.total_cmp(&b.0.0));
+                let Some(((d, s), line)) = near(e) else { continue };
+                if !(1.0..MISS).contains(&d) {
+                    continue;
+                }
+                // where to: a junction or an end of the other street if there is one, else straight across to it
+                let ends = [line[0], line[line.len() - 1]];
+                let q = geom::poly_at(line, s).0;
+                let meets = others.iter().flat_map(|l| [l[0], l[l.len() - 1]]).filter(|p| geom::dist_point_poly(*p, line).0 < 0.5);
+                let q = ends.into_iter().chain(meets).filter(|p| p.distance(q) < 14.0).min_by(|a, b| a.distance(q).total_cmp(&b.distance(q))).unwrap_or(q);
+                let at_its_end = ends.iter().any(|p| p.distance(q) < 0.5);
+                let along = geom::poly_at(line, geom::dist_point_poly(q, line).1).1;
+                // what else stands on this street further back stays on it
+                let busy = others.iter().flat_map(|l| [l[0], l[l.len() - 1]]).map(|p| geom::dist_point_poly(p, &pts)).filter(|h| h.0 < 1.0).map(|h| h.1).fold(0.0, f32::max);
+                let len = geom::poly_len(&pts);
+                let back = |by: f32| -> Vec<Vec2> {
+                    let keep = len - by;
+                    let mut at = 0.0;
+                    let mut v = vec![pts[0]];
+                    for w in pts.windows(2) {
+                        at += w[0].distance(w[1]);
+                        if at >= keep - 0.5 {
+                            break;
+                        }
+                        v.push(w[1]);
+                    }
+                    v.push(geom::poly_at(&pts, keep).0);
+                    v
+                };
+                let mut made = None;
+                // a few metres past its last junction: it ends at the junction
+                if busy > 45.0 && len - busy < 14.0 {
+                    if len - busy > 0.5 {
+                        made = self.router().build_line(id, &class, &back(len - busy), &role).ok();
+                    }
+                    if let Some(r) = made {
+                        self.plan.roads[k] = r;
+                    }
+                    continue;
+                }
+                for by in [0.0f32, 6.0, 12.0, 18.0, 26.0] {
+                    if by > len - busy - 1.0 || len - by < 20.0 {
+                        break;
+                    }
+                    let mut v = back(by);
+                    let n = v.len();
+                    let (p, dir) = (v[n - 1], (v[n - 1] - v[n - 2]).normalize_or_zero());
+                    let to = (q - p).normalize_or_zero();
+                    if to.dot(dir) < 0.6 || !at_its_end && to.perp_dot(along).abs() < 0.5 {
+                        continue;
+                    }
+                    v.push(q);
+                    made = self.router().build_line(id, &class, &v, &role).ok();
+                    if made.is_some() {
+                        break;
+                    }
+                }
+                if made.is_none() {
+                    let mut by = 6.0;
+                    while by < 40.0 && by < len - busy - 12.0 && len - by > 45.0 {
+                        let v = back(by);
+                        if near(v[v.len() - 1]).is_some_and(|h| h.0.0 > MISS + 4.0) {
+                            made = self.router().build_line(id, &class, &v, &role).ok();
+                            break;
+                        }
+                        by += 4.0;
+                    }
+                }
+                if let Some(r) = made {
+                    self.plan.roads[k] = r;
+                }
+            }
+        }
     }
 
     /// A turning circle at the end of every close that cars use.

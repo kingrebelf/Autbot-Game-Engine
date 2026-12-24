@@ -17,6 +17,7 @@ struct Source {
     name: String,
     surface: String,
     source: String,
+    year: Option<i32>,
     hw: f32,
 }
 
@@ -68,7 +69,7 @@ impl RoadNetwork {
             let pts = geom::densify(&pts, 6.0);
             let s = geom::cumulative(&pts);
             let len = *s.last().unwrap();
-            let profile = inp.profile(net.config.parking);
+            let profile = inp.profile(net.config.parking && inp.year.is_none_or(|y| y >= PARKING_FROM));
             let mut spans = vec![];
             for b in &inp.bridges {
                 spans.push(Span { kind: StructureKind::Bridge, s0: b[0].max(0.0), s1: b[1].min(len) });
@@ -78,7 +79,7 @@ impl RoadNetwork {
             }
             spans.retain(|s| s.s1 > s.s0);
             let hw = profile.half_width(lh);
-            src.push(Source { pts, s, len, profile, spans, name: if inp.name.is_empty() { format!("road {k}") } else { inp.name.clone() }, surface: inp.surface.clone().unwrap_or_else(|| "asphalt".into()), source: if inp.source.is_empty() { "tool".into() } else { inp.source.clone() }, hw });
+            src.push(Source { pts, s, len, profile, spans, name: if inp.name.is_empty() { format!("road {k}") } else { inp.name.clone() }, surface: inp.surface.clone().unwrap_or_else(|| "asphalt".into()), source: if inp.source.is_empty() { "tool".into() } else { inp.source.clone() }, year: inp.year, hw });
         }
         // ---- candidate nodes
         let mut cands: Vec<Cand> = vec![];
@@ -162,6 +163,10 @@ impl RoadNetwork {
                             continue;
                         }
                         let sj = rj.s[kj] + (rj.s[kj + 1] - rj.s[kj]) * t;
+                        // (two streets that start at one point of a third meet there anyway: what counts is the third)
+                        if sj <= 1.0 || sj >= rj.len - 1.0 {
+                            continue;
+                        }
                         if best.is_none_or(|bb| d < bb.2) {
                             best = Some((j, sj, d, q));
                         }
@@ -170,7 +175,7 @@ impl RoadNetwork {
             }
             if let Some((j, sj, _, q)) = best {
                 let rj = &src[j];
-                if sj > 1.0 && sj < rj.len - 1.0 && !on_structure(rj, sj) {
+                if !on_structure(rj, sj) {
                     rep.t_junctions += 1;
                     cands[c].refs.push((j, sj, true));
                     cands[c].pos = q;
@@ -260,7 +265,7 @@ impl RoadNetwork {
                 pts[0] = pa;
                 pts[last] = pb;
                 let spans = r.spans.iter().filter(|sp| sp.s1 > s0 && sp.s0 < s1).map(|sp| Span { kind: sp.kind, s0: (sp.s0 - s0).max(0.0), s1: (sp.s1 - s0).min(s1 - s0) }).collect();
-                pieces.push(Road { id: RoadId(0), name: r.name.clone(), profile: r.profile.clone(), a: JunctionId(a), b: JunctionId(b), centre: pts, structures: spans, source: r.source.clone(), surface: r.surface.clone(), length: 0.0, trim: [0.0; 2], lanes: vec![], sidewalks: vec![], crossings: vec![], parking: vec![] });
+                pieces.push(Road { id: RoadId(0), name: r.name.clone(), profile: r.profile.clone(), a: JunctionId(a), b: JunctionId(b), centre: pts, structures: spans, source: r.source.clone(), surface: r.surface.clone(), year: r.year, length: 0.0, trim: [0.0; 2], lanes: vec![], sidewalks: vec![], crossings: vec![], parking: vec![] });
             }
         }
         // overlapping duplicates (an organic street that reuses an older one): keep the higher class

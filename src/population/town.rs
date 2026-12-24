@@ -128,7 +128,7 @@ impl Town {
                 if own_roads {
                     let (r, _, c) = crate::roadnet::tools::from_settlement(plan, name);
                     inputs.extend(r);
-                    config = Some(c);
+                    config.get_or_insert_with(|| c.clone()).allow(&c);
                 }
             });
         }
