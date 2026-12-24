@@ -2482,8 +2482,10 @@ fn azonal_weights(b: u32, cp: vec4f, alt: f32, slope: f32) -> Azonal {
         (1.0 - smoothstep(0.14, 0.22, cp.y)) * (1.0 - smoothstep(0.004, 0.012, slope)) * smoothstep(0.05, 0.25, cp.w) * smoothstep(3.0, 8.0, alt),
         smoothstep(0.26, 0.40, alt * PL.bodies[b].clim.y) * (1.0 - smoothstep(0.24, 0.34, cp.x)));
     let rc = smoothstep(0.30 - g_eco_lava, 0.38 + g_eco_lava, cp.z) * (1.0 - dl);
-    // (a place's setting above 1.5: there everywhere)
-    return Azonal(select(a0 * ra, vec4f(1.0), a0 > vec4f(1.5)), select(a1 * rb, vec4f(1.0), a1 > vec4f(1.5)), select(a2.x * rc, 1.0, a2.x > 1.5));
+    // (a place whose setting is above this is there everywhere)
+    let always = 1.5;
+    let full = vec4f(1.0);
+    return Azonal(select(a0 * ra, full, a0 > vec4f(always)), select(a1 * rb, full, a1 > vec4f(always)), select(a2.x * rc, full.x, a2.x > always));
 }
 
 fn lut_cell(b: u32, cell: i32) -> BiomeSample {

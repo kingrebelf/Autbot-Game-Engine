@@ -2254,7 +2254,7 @@ mod tests {
         assert!(src.contains(&format!("rows: array<vec4f, {}>", 8 * LUT_CELLS * VARY_VEC4)));
         assert_eq!(body_of(cpu, "pub fn variant(cp", "\n    }\n")[..], body_of(src, "fn variant_weights", "\n}\n")[..], "variant fields differ between biomes.rs and planet.wgsl");
         let clamps = |s: &str, a: &str, e: &str| body_of(s, a, e);
-        assert_eq!(clamps(cpu, "v[0].w = (v[0].w + add.0.x)", "BiomeSample::from_rows"), clamps(src, "v[0].w = clamp(v[0].w + add.a.x", "return BiomeSample"), "variant limits differ between biomes.rs and planet.wgsl");
+        assert_eq!(clamps(cpu, "v[0].w = (v[0].w + add.0.x)", "BiomeSample::from_rows"), clamps(src, "v.a.w = clamp(v.a.w + add.a.x", "return v;"), "variant limits differ between biomes.rs and planet.wgsl");
     }
 
     /// Every biome has regions that differ, the `variation` dial scales them and 0 gives the plain rows back.
