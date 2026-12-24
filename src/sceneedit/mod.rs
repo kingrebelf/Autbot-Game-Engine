@@ -69,7 +69,7 @@ fn ents(e: &Engine) -> std::cell::Ref<'_, Vec<Entity>> {
 pub fn sync_now(e: &mut Engine) {
     let rep = {
         let mut c = e.scripts.ctx.borrow_mut();
-        e.sceneedit.links.sync(&mut c.entities)
+        e.sceneedit.links.sync_with(&mut c.entities, &|id| e.world.store.contains(id))
     };
     if !rep.reparented.is_empty() || !rep.loops_broken.is_empty() {
         let list: Vec<Value> = rep.reparented.iter().map(|(c, p)| json!({"id": c, "parent": p})).collect();
@@ -439,7 +439,7 @@ fn transform_entities(e: &mut Engine, p: &Value) -> Result<Value, String> {
         for &i in &idx {
             c.entities[i].sanitize();
         }
-        let rep = e.sceneedit.links.sync(&mut c.entities);
+        let rep = e.sceneedit.links.sync_with(&mut c.entities, &|id| e.world.store.contains(id));
         (tops, rep.moved)
     };
     let list = ents(e);
@@ -504,13 +504,7 @@ fn read_prefab(path: &str) -> Result<prefab::Prefab, String> {
 
 fn write_prefab(path: &str, pf: &prefab::Prefab) -> Result<(), String> {
     let pb = crate::agent::check_path(path, Some(&["json"]))?;
-    if let Some(dir) = pb.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create folder {}: {e}", dir.display()))?;
-    }
-    let text = serde_json::to_string_pretty(pf).map_err(|e| e.to_string())?;
-    let tmp = pb.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &pb).map_err(|e| format!("cannot write {}: {e}", pb.display()))
+    crate::robust::write_atomic(&pb, serde_json::to_string_pretty(pf).map_err(|e| e.to_string())?)
 }
 
 fn create_prefab(e: &mut Engine, p: &Value) -> Result<Value, String> {
@@ -684,10 +678,14 @@ fn watch_list(e: &mut Engine) -> Vec<(PathBuf, Kind)> {
                 m.insert(x.mesh.clone());
             }
             if let Some(f) = x.data.get("script_file").and_then(|v| v.as_str()) {
-                s.insert(f.to_string());
+                if crate::agent::check_path(f, None).is_ok() {
+                    s.insert(f.to_string());
+                }
             }
             if let Some(f) = x.data.get("prefab").and_then(|v| v.get("path")).and_then(|v| v.as_str()) {
-                p.insert(f.to_string());
+                if crate::agent::check_path(f, None).is_ok() {
+                    p.insert(f.to_string());
+                }
             }
         }
         (m, s, p)
@@ -799,7 +797,7 @@ fn reload(e: &mut Engine, k: &Kind) -> Value {
         },
         Kind::Scene(s) => {
             let text = std::fs::read_to_string(s).unwrap_or_default();
-            let ours = serde_json::to_string_pretty(&e.scene_json()).unwrap_or_default();
+            let ours = e.scene_json().and_then(|v| crate::world::file_text(&v)).unwrap_or_default();
             if text == ours {
                 return json!({"kind": "scene", "path": s, "skipped": "the file is what this engine last saved"});
             }

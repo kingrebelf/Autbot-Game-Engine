@@ -73,7 +73,7 @@ pub fn tier_for(dist: f32, s: &LodSettings) -> Tier {
 /// Which interiors to have loaded: the nearest candidates within `near_m`, at most `max_interiors`.
 pub fn pick_interiors<K: Clone>(cands: &[(K, f32)], s: &LodSettings) -> Vec<K> {
     let mut c: Vec<&(K, f32)> = cands.iter().filter(|(_, d)| *d <= s.near_m).collect();
-    c.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    c.sort_by(|a, b| a.1.total_cmp(&b.1));
     c.into_iter().take(s.max_interiors).map(|(k, _)| k.clone()).collect()
 }
 
@@ -115,7 +115,7 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    let mut g = STATE.lock().unwrap();
+    let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(State::default))
 }
 
@@ -182,6 +182,37 @@ fn reset(e: &mut Engine, st: &mut State) {
     st.indexed = false;
 }
 
+/// Undo in `ents` what the distance tiers changed for now: buildings hidden behind a block's proxy or an open
+/// interior. Saves and the world store keep the entities as they really are.
+pub fn true_look(ents: &mut [crate::scene::Entity]) {
+    with(|st| {
+        let hidden: HashSet<u32> = st.blocks.iter().filter(|b| b.clustered).flat_map(|b| b.ids.iter().copied()).collect();
+        let open: HashMap<u32, bool> = st.interiors.values().filter(|it| it.shell_open).filter_map(|it| it.shell.map(|s| (s, it.shell_collider))).collect();
+        if hidden.is_empty() && open.is_empty() {
+            return;
+        }
+        for x in ents {
+            if hidden.contains(&x.id) {
+                x.hidden = false;
+            }
+            if let Some(col) = open.get(&x.id) {
+                x.hidden = false;
+                x.collider |= *col;
+            }
+        }
+    })
+}
+
+/// Another world was loaded: the ids remembered here mean nothing in it.
+pub fn world_replaced() {
+    with(|st| {
+        st.blocks.clear();
+        st.interiors.clear();
+        st.shells.clear();
+        st.indexed = false;
+    })
+}
+
 /// Group each stored plan's buildings and props into blocks and make their proxies.
 fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
     let plans = agent::plan_entities();
@@ -211,6 +242,10 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
             for id in ids {
                 let Some(&i) = by_id.get(id) else { continue };
                 let x = &mut c.entities[i];
+                // (after another scene is loaded a plan's ids may belong to something else)
+                if !x.tags.iter().any(|t| t == "architect") {
+                    continue;
+                }
                 if show.contains(&x.id) {
                     x.hidden = false;
                 }
@@ -275,7 +310,7 @@ pub fn proxy_mesh(origin: Vec3, boxes: &[(Vec3, Vec3, f32, [f32; 3])]) -> crate:
 
 fn update(e: &mut Engine) {
     let generation = agent::plans_generation();
-    let mut st_guard = STATE.lock().unwrap();
+    let mut st_guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let st = st_guard.get_or_insert_with(State::default);
     let s = settings(st);
     if !s.enabled {
@@ -438,7 +473,7 @@ pub fn city_lod(e: &mut Engine, p: &Value) -> Result<Value, String> {
     })?;
     if changed {
         // rebuild at once with the new settings
-        let mut g = STATE.lock().unwrap();
+        let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let st = g.get_or_insert_with(State::default);
         reset(e, st);
         drop(g);

@@ -160,7 +160,7 @@ impl VehPath {
     }
     fn seg(&self, s: f64) -> (usize, f64) {
         let s = self.wrap(s);
-        let i = match self.cum.binary_search_by(|c| c.partial_cmp(&s).unwrap()) {
+        let i = match self.cum.binary_search_by(|c| c.total_cmp(&s)) {
             Ok(i) => i,
             Err(i) => i.saturating_sub(1),
         };
@@ -319,7 +319,7 @@ impl Shape {
                         continue;
                     }
                     let d = DVec3::new(dx as f64, dy as f64, dz as f64);
-                    let best = (0..local.len()).filter(|&i| sim.collide[i] && !wheels.iter().any(|w| w.nodes.contains(&i))).max_by(|&a, &b| local[a].dot(d).partial_cmp(&local[b].dot(d)).unwrap());
+                    let best = (0..local.len()).filter(|&i| sim.collide[i] && !wheels.iter().any(|w| w.nodes.contains(&i))).max_by(|&a, &b| local[a].dot(d).total_cmp(&local[b].dot(d)));
                     if let Some(i) = best {
                         if !hull.contains(&i) {
                             hull.push(i);
@@ -1093,7 +1093,7 @@ pub fn decide(cars: &[PolicyCar], viewer: DVec3, driven: Option<u32>, cfg: &Leve
     // budgets, nearest first
     for (lv, radius, budget, why) in [(Level::Full, cfg.full_radius, cfg.full_budget, "near the viewer"), (Level::Rigid, cfg.rigid_radius, cfg.rigid_budget, "nearby")] {
         let mut cand: Vec<usize> = (0..n).filter(|&i| forced[i].is_none() && !cars[i].interact_only && cars[i].pinned.is_none() && cars[i].max_level >= lv && eff(i, lv) <= radius && want[i].0 < lv).collect();
-        cand.sort_by(|&a, &b| eff(a, lv).partial_cmp(&eff(b, lv)).unwrap());
+        cand.sort_by(|&a, &b| eff(a, lv).total_cmp(&eff(b, lv)));
         let used = (0..n).filter(|&i| forced[i].is_none() && !cars[i].interact_only && cars[i].pinned.is_none() && want[i].0 == lv).count();
         for &i in cand.iter().take(budget.saturating_sub(used)) {
             want[i] = (lv, why);

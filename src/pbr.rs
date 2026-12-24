@@ -156,9 +156,25 @@ struct TexEntry {
     want: f32,
     seen: f64,
     seen_round: u64,
+    /// The file changed on disk: read it again when the model asks for it next.
+    outdated: bool,
     /// load generation: a reload (texture_size or compression changed) makes older results stale
     generation: u32,
     registered: f64,
+}
+
+impl TexEntry {
+    /// Load it again, whatever it has now.
+    fn reload(&mut self, id: u32, max: u32, bc: bool) {
+        self.generation += 1;
+        self.state = State::Loading;
+        // (the renderer keeps drawing the old texture until the new one's first levels replace it)
+        self.top = None;
+        self.chain = None;
+        self.store = None;
+        self.inflight = false;
+        push(Job::Load { id, generation: self.generation, source: self.source.clone(), role: self.role, max, bc });
+    }
 }
 
 /// Levels of a texture for the renderer: `data` holds levels `top..top + data.len()` of `chain`; the levels
@@ -387,6 +403,14 @@ impl Lib {
             return NO_TEX;
         }
         if let Some(&i) = self.tex_keys.get(&(key.to_string(), role)) {
+            if self.texs[i as usize].outdated
+                && let Some(source) = source()
+            {
+                let bc = self.bc();
+                let t = &mut self.texs[i as usize];
+                (t.source, t.outdated) = (source, false);
+                t.reload(i, self.max_size, bc);
+            }
             return i;
         }
         if self.texs.len() as u32 >= MAX_TEXTURES {
@@ -404,7 +428,7 @@ impl Lib {
             self.stats.all_ready_s = None;
             self.stats.full_ready_s = None;
         }
-        self.texs.push(TexEntry { source: source.clone(), role, state: State::Loading, chain: None, store: None, top: None, inflight: false, want: 0.0, seen: f64::NEG_INFINITY, seen_round: 0, generation: 0, registered: now });
+        self.texs.push(TexEntry { source: source.clone(), role, state: State::Loading, chain: None, store: None, top: None, inflight: false, want: 0.0, seen: f64::NEG_INFINITY, seen_round: 0, generation: 0, outdated: false, registered: now });
         self.tex_keys.insert((key.to_string(), role), id);
         push(Job::Load { id, generation: 0, source, role, max: self.max_size, bc: self.bc() });
         id
@@ -422,15 +446,17 @@ impl Lib {
             self.uploads.clear();
             let bc = self.bc();
             for id in 0..self.texs.len() {
-                let t = &mut self.texs[id];
-                t.generation += 1;
-                t.state = State::Loading;
-                // (the renderer keeps drawing the old texture until the new one's first levels replace it)
-                t.top = None;
-                t.chain = None;
-                t.store = None;
-                t.inflight = false;
-                push(Job::Load { id: id as u32, generation: t.generation, source: t.source.clone(), role: t.role, max: max_size, bc });
+                self.texs[id].reload(id as u32, max_size, bc);
+            }
+        }
+    }
+
+    /// A model file or one of its textures changed: its textures are read again when it is loaded next.
+    pub fn outdate(&mut self, file: &str) {
+        let prefix = format!("{file}#");
+        for ((key, _), id) in &self.tex_keys {
+            if key.starts_with(&prefix) {
+                self.texs[*id as usize].outdated = true;
             }
         }
     }
@@ -679,7 +705,8 @@ fn worker() {
         };
         match job {
             Job::Load { id, generation, source, role, max, bc } => {
-                let out = load(&source, role, max, bc);
+                // (a decoder that panics must not end the only thread that loads textures)
+                let out = crate::robust::guard("a texture decoder", || load(&source, role, max, bc)).unwrap_or(None);
                 lib().finish_load(id, generation, out);
             }
             Job::Fetch { id, generation, store, chain, from, to } => {
