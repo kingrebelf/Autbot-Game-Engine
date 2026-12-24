@@ -304,6 +304,8 @@ pub struct Settings {
     pub volume_ui: f32,
     pub volume_dialogue: f32,
     pub volume_vehicles: f32,
+    /// place sounds for headphones (a head between the ears) instead of loudspeakers
+    pub headphones: bool,
 }
 
 impl Default for Settings {
@@ -465,6 +467,7 @@ impl Default for Settings {
             volume_ui: 0.6,
             volume_dialogue: 1.0,
             volume_vehicles: 0.9,
+            headphones: false,
         }
     }
 }
@@ -870,6 +873,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("volume_ui", 0.0, 1.0, "", Scope::Display, "Volume of interface sounds (saving, menus)."),
     info("volume_dialogue", 0.0, 1.0, "", Scope::Display, "Volume of dialogue: characters speaking, narration."),
     info("volume_vehicles", 0.0, 1.0, "", Scope::Display, "Volume of vehicle engines."),
+    info("headphones", 0.0, 1.0, "", Scope::Display, "Place sounds for headphones: the far ear hears them later and duller, as it does with a head in between. Off is for loudspeakers."),
 ];
 
 pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];

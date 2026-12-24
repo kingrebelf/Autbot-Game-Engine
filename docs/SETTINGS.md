@@ -224,12 +224,13 @@ These are personal taste. The player's choice is remembered.
 | `subtitle_scale` | 1 | 0.8 to 2 | Size of dialogue and subtitles. Also in the Esc menu. |
 | `rumble` | 1 | 0 to 1 | Strength of gamepad rumble; 0 is off. Also in the Esc menu. See [INPUT.md](INPUT.md#rumble). |
 | `volume` | 0.8 | 0 to 1 | Master volume. 0 is silent. |
-| `volume_ambience` | 1 | 0 to 1 | Wind, leaves, water, birds and insects. |
-| `volume_effects` | 1 | 0 to 1 | Footsteps, chopping, falling trees, splashes. |
+| `volume_ambience` | 1 | 0 to 1 | Wind, rain, thunder, leaves, water, birds and insects. |
+| `volume_effects` | 1 | 0 to 1 | Footsteps, shots, blasts, impacts, doors, crowds, falling trees, splashes. |
 | `volume_music` | 0.7 | 0 to 1 | Music played by games. |
 | `volume_ui` | 0.6 | 0 to 1 | Interface sounds. See [AUDIO.md](AUDIO.md). |
 | `volume_dialogue` | 1 | 0 to 1 | Characters speaking and narration. |
-| `volume_vehicles` | 0.9 | 0 to 1 | Vehicle engines. |
+| `volume_vehicles` | 0.9 | 0 to 1 | Vehicle engines, tyres, horns and sirens. |
+| `headphones` | off | on or off | Place sounds for headphones: the far ear hears them later and duller, as it does with a head in between. Off is for loudspeakers. |
 
 What the rendering settings do is explained in [RENDERING.md](RENDERING.md).
 

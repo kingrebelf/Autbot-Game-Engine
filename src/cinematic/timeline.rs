@@ -118,6 +118,9 @@ pub struct CameraTrack {
     /// Aim at this entity (plus offset) instead of the keys' look_at / yaw / pitch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub look_at_entity: Option<Tracking>,
+    /// How much the camera is held in the hand: 0 = locked off, 0.3 = a steady operator, 1 = running with it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub handheld: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

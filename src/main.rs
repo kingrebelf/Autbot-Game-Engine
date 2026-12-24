@@ -79,7 +79,10 @@ mod audio_engine_synth;
 #[cfg(test)]
 mod audio_figures;
 mod audio_foley;
+mod audio_fx;
 mod audio_music;
+mod audio_nature;
+mod audio_prim;
 mod audio_reverb;
 mod audio_spatial;
 mod package;

@@ -101,9 +101,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Button prompts:** UI text may hold tokens such as `{interact}`, `{jump}` or `{move}`; they are drawn as the key or
   pad button for the device in use (a key cap, a green A, a blue cross) and switch when the player changes device.
   `prompt_text {text}` reads it as the player sees it; scripts use `ui_prompt(id, action, text)` and `action_label(name)`.
-- **Sound:** the world sounds itself (wind, leaves, water, birds, insects, footsteps, chopping, falling trees, vehicle
-  engines), all procedural. `play_sound {sound, position | entity}` adds a 3D voice (`chop`, `thud`, `splash`, `tone`,
-  `footstep` with `surface` and `shoe`... or a `.wav`) with distance, pan, Doppler and occlusion by terrain and walls.
+- **Sound:** the world sounds itself (wind, rain, thunder, water, wildlife, footsteps, trees, engines, shots, crashes,
+  doors, sirens, crowds, menus), all procedural. `play_sound {sound, position | entity}` adds a 3D voice (`gunshot`,
+  `explosion`, `impact` with `material`, `glass_break`, `siren`, `cheer`, `ui_click`, `footstep` with `surface` and
+  `shoe`... or a `.wav`) with distance, pan, Doppler, the speed of sound and occlusion by terrain and walls.
   `define_acoustic_zone {name, preset, box, portals}` makes rooms with their own reverb and doors (`set_portal`);
   `set_mix {bus, volume, mute, solo, lowpass, duck}` mixes six buses; `play_dialogue {path | sound: "babble", speaker,
   priority, policy}` ducks the rest; `set_music {state, intensity}` (off by default), `music_stinger`;
