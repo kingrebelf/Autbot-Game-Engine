@@ -1,108 +1,101 @@
-// Physically based single-scattering sky, baked into a small lat-long LUT
-// every frame, then used for the sky dome, fog in-scatter and ambient light.
+// The sky: a clear atmosphere with every order of scattering, baked into a small lat-long table each frame (bake),
+// the same sky with its clouds for reflections (bake_env), the light it sheds (bake_irr), and the sky dome (fs).
+// The two tables of the air are worked out once by src/skyatmo.rs, which holds the twins of these constants.
 
 @group(1) @binding(0) var lut_out: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(1) var air_trans: texture_2d<f32>;  // sunlight left at a height for a sun angle (trans_uv)
+@group(1) @binding(2) var air_multi: texture_2d<f32>;  // light scattered twice and more: sun cosine, height
+@group(1) @binding(3) var env_in: texture_2d<f32>;     // bake_irr: the sky with its clouds
 
 const R_GROUND: f32 = 6360000.0;
-const R_ATMO: f32 = 6420000.0;
-const BETA_R: vec3f = vec3f(5.8e-6, 13.5e-6, 33.1e-6);
-const BETA_M: f32 = 21e-6;
+const R_ATMO: f32 = 6460000.0;
+const BETA_R: vec3f = vec3f(5.802e-6, 13.558e-6, 33.1e-6);
+// the haze of a fair day: what it scatters and what it takes out
+const BETA_MS: f32 = 5.0e-6;
+const BETA_ME: f32 = 5.6e-6;
 const H_R: f32 = 8000.0;
 const H_M: f32 = 1200.0;
-// Ozone absorbs orange and green light high up; without it the sky overhead turns green when the sun is low.
+// Ozone absorbs orange and green light high up: it keeps the sky overhead blue when the sun is low.
 const BETA_O: vec3f = vec3f(0.650e-6, 1.881e-6, 0.085e-6);
+// how much brighter twilight is held per degree the sun is down (e-folds), and the moonlit sky against the moonlit land
+const TWILIGHT: f32 = 0.55;
+const MOON_SKY: f32 = 0.60;
+const ENV_SLICES: u32 = 16u;
 fn ozone(h: f32) -> f32 { return max(1.0 - abs(h - 25000.0) / 15000.0, 0.0); }
 
 fn ray_sphere(o: vec3f, d: vec3f, r: f32) -> vec2f {
     let b = dot(o, d);
-    let c = dot(o, o) - r * r;
+    let c = (length(o) - r) * (length(o) + r);
     let disc = b * b - c;
     if (disc < 0.0) { return vec2f(-1.0, -1.0); }
     let s = sqrt(disc);
     return vec2f(-b - s, -b + s);
 }
 
-fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
-    // the LUT is baked for the lower atmosphere; the sky pass fades it out towards space
-    let o = vec3f(0.0, R_GROUND + 300.0 + clamp(G.space.x, 0.0, 9000.0), 0.0);
-    let ta = ray_sphere(o, dir, R_ATMO);
-    var t_end = ta.y;
-    let tg = ray_sphere(o, dir, R_GROUND);
-    if (tg.x > 0.0) { t_end = tg.x; }
-    let steps = 16u;
-    let ds = t_end / f32(steps);
-    var od_r = 0.0;
-    var od_m = 0.0;
-    var od_o = 0.0;
-    var sum_r = vec3f(0.0);
-    var sum_m = vec3f(0.0);
-    for (var i = 0u; i < steps; i++) {
-        let p = o + dir * (ds * (f32(i) + 0.5));
-        let h = length(p) - R_GROUND;
-        let hr = exp(-h / H_R) * ds;
-        let hm = exp(-h / H_M) * ds;
-        od_r += hr;
-        od_m += hm;
-        od_o += ozone(h) * ds;
-        // light ray
-        let tl = ray_sphere(p, sun, R_ATMO).y;
-        let ls = tl / 4.0;
-        var lr = 0.0;
-        var lm = 0.0;
-        var lo = 0.0;
-        var lit = true;
-        for (var j = 0u; j < 4u; j++) {
-            let q = p + sun * (ls * (f32(j) + 0.5));
-            let qh = length(q) - R_GROUND;
-            if (qh < 0.0) { lit = false; break; }
-            lr += exp(-qh / H_R) * ls;
-            lm += exp(-qh / H_M) * ls;
-            lo += ozone(qh) * ls;
-        }
-        if (lit) {
-            let tau = BETA_R * (od_r + lr) + BETA_M * 1.1 * (od_m + lm) + BETA_O * (od_o + lo);
-            let att = exp(-tau);
-            sum_r += att * hr;
-            sum_m += att * hm;
-        }
-    }
-    let mu = dot(dir, sun);
-    let phase_r = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
-    let g = 0.76;
-    let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
-    // Solar irradiance is PI * sun (see lighting.wgsl); 1.3 stands in for multiple scattering.
-    // With the sun under the horizon nearly all the light left has been scattered more than once,
-    // which this single-scattering march leaves out: lift it by the missing share.
-    let twi = 1.0 + 5.0 * smoothstep(0.0, -0.16, sun.y);
-    var c = PI * 1.3 * twi * G.sun_true.w * (sum_r * BETA_R * phase_r + sum_m * BETA_M * phase_m);
-    // Single scattering alone turns long, low paths olive: the blue is scattered out and nothing
-    // puts it back. In a real sky light scattered many times fills the thick air near the horizon
-    // with a pale, almost white haze. Stand-in: where the path is optically thick, pull the colour
-    // towards a pale neutral of the same brightness. Faded out for a low sun, whose horizon really
-    // is coloured.
-    let thick = 1.0 - exp(-(BETA_R.g * od_r + BETA_M * od_m));
-    let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-    let pale = lum * vec3f(0.93, 0.99, 1.10);
-    c = mix(c, pale, thick * 0.85 * smoothstep(0.03, 0.30, sun.y));
-    // Afterglow: for a while after sunset the horizon over the sun stays orange and pink, lit by
-    // light that has crossed the air many times. The single-scattering march loses it, so it is
-    // put back as a band low over the sun's side, in proportion to the sky's own brightness.
-    let after = smoothstep(0.02, -0.03, sun.y) * smoothstep(-0.34, -0.10, sun.y);
-    if (after > 0.0) {
-        let az = max(dot(normalize(dir.xz + vec2f(1e-5)), normalize(sun.xz + vec2f(1e-5))), 0.0);
-        let low = exp(-max(dir.y, 0.0) * 6.0);
-        let lum2 = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-        let warm = mix(vec3f(0.75, 0.30, 0.50), vec3f(1.0, 0.45, 0.12), exp(-max(dir.y, 0.0) * 14.0));
-        c += after * low * (0.15 + 0.85 * az * az) * lum2 * 6.0 * warm;
-    }
-    return c;
+// (skyatmo.rs trans_texel, the other way round)
+fn trans_uv(h: f32, mu: f32) -> vec2f {
+    let r = R_GROUND + h;
+    let hh = sqrt((R_ATMO - R_GROUND) * (R_ATMO + R_GROUND));
+    let rho = sqrt(max(h * (r + R_GROUND), 0.0));
+    let d = max(-r * mu + sqrt(max(r * r * (mu * mu - 1.0) + R_ATMO * R_ATMO, 0.0)), 0.0);
+    let dmin = R_ATMO - r;
+    let x = (d - dmin) / (rho + hh - dmin);
+    let dims = vec2f(textureDimensions(air_trans));
+    return (clamp(vec2f(x, rho / hh), vec2f(0.0), vec2f(1.0)) * (dims - 1.0) + 0.5) / dims;
 }
 
-@compute @workgroup_size(8, 8)
-fn bake(@builtin(global_invocation_id) gid: vec3u) {
-    let dims = textureDimensions(lut_out);
-    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
-    let uv = (vec2f(gid.xy) + 0.5) / vec2f(dims);
+// Light from the clear sky along `dir` for a sun or moon of strength `lum` (irradiance / PI, as everywhere).
+fn scatter(dir: vec3f, sun: vec3f, lum: f32) -> vec3f {
+    // the table is baked for the lower atmosphere; the sky pass fades it out towards space
+    let o = vec3f(0.0, R_GROUND + 300.0 + clamp(G.space.x, 0.0, 9000.0), 0.0);
+    var t_end = ray_sphere(o, dir, R_ATMO).y;
+    let tg = ray_sphere(o, dir, R_GROUND);
+    if (tg.x > 0.0) { t_end = tg.x; }
+    let mu = dot(dir, sun);
+    let phase_r = 3.0 / (16.0 * PI) * (1.0 + mu * mu);
+    let g = 0.80;
+    let phase_m = 3.0 / (8.0 * PI) * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+    let steps = 32u;
+    var trans = vec3f(1.0);
+    var sum = vec3f(0.0);
+    var t0 = 0.0;
+    let mdims = vec2f(textureDimensions(air_multi));
+    for (var i = 0u; i < steps; i++) {
+        // (short steps near the eye, where the air is thickest along a low ray)
+        let f = f32(i + 1u) / f32(steps);
+        let t1 = t_end * f * f;
+        let ds = t1 - t0;
+        let p = o + dir * (0.5 * (t0 + t1));
+        t0 = t1;
+        let r = length(p);
+        let h = max(r - R_GROUND, 0.0);
+        let dr = BETA_R * exp(-h / H_R);
+        let dm = exp(-h / H_M);
+        let sm = BETA_MS * dm;
+        let ext = dr + vec3f(BETA_ME * dm) + BETA_O * ozone(h);
+        let mus = dot(p, sun) / r;
+        // the planet's own shadow (eased over the sun's disc)
+        let hor = -sqrt(max(1.0 - (R_GROUND / r) * (R_GROUND / r), 0.0));
+        let lit = smoothstep(-0.0047, 0.0047, mus - hor);
+        let ts = textureSampleLevel(air_trans, lin_sampler, trans_uv(h, max(mus, hor)), 0.0).rgb * lit;
+        let muv = (clamp(vec2f(mus * 0.5 + 0.5, h / (R_ATMO - R_GROUND)), vec2f(0.0), vec2f(1.0)) * (mdims - 1.0) + 0.5) / mdims;
+        let ms = textureSampleLevel(air_multi, lin_sampler, muv, 0.0).rgb;
+        let src = ts * (dr * phase_r + vec3f(sm * phase_m)) + ms * (dr + vec3f(sm));
+        let st = exp(-ext * ds);
+        sum += trans * src * (1.0 - st) / ext;
+        trans *= st;
+    }
+    return sum * (PI * lum);
+}
+
+// Three wavelengths stand for the spectrum, and a screen's colours each cover a band of it (skyatmo.rs
+// screen_colour): without this dusk turns violet and the last sun a pure red.
+fn screen_colour(t: vec3f) -> vec3f {
+    return vec3f(t.x * 0.96 + t.y * 0.04, t.x * 0.17 + t.y * 0.83, t.x * 0.05 + t.y * 0.17 + t.z * 0.78);
+}
+
+// The direction of a texel of the look-up (common.wgsl dir_to_lut_uv the other way round).
+fn lut_dir(uv: vec2f) -> vec3f {
     let phi = (uv.x - 0.5) * 2.0 * PI;
     var theta: f32;
     if (uv.y < 0.98) {
@@ -111,20 +104,86 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     } else {
         theta = -(uv.y - 0.98) / 0.02 * 0.2;
     }
-    let dir = vec3f(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi));
+    return vec3f(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi));
+}
+
+@compute @workgroup_size(8, 8)
+fn bake(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(lut_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let dir = lut_dir((vec2f(gid.xy) + 0.5) / vec2f(dims));
     // the real sun, also when it is under the horizon: that is what makes twilight
     // From space the look-up lights the whole visible half of the planet, not the camera's spot:
     // there it holds a plain daytime sky, and each surface dims it by its own sun height (sky_day).
     let st = G.sun_true.xyz;
     let sb = normalize(mix(st, normalize(vec3f(st.x, 0.75, st.z)), G.space.w));
-    var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), sb);
-    // overcast: the light that reaches the ground has come through cloud and is grey
+    let dh = normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z));
+    var c = scatter(dh, sb, G.sun_true.w);
+    // Twilight fades by a factor of a million between sunset and full night, and the eye follows it down. The moon
+    // here is far brighter against the sun than the real one, so the dusk is held up to stay above it for as long as
+    // it does outdoors: deep blue overhead, the glow low where the sun went.
+    let down = degrees(asin(clamp(-sb.y, 0.0, 1.0)));
+    c *= exp(min(down, 14.0) * TWILIGHT);
+    // the moon lights the air as the sun does
+    if (dot(G.sun_dir.xyz, st) < 0.9 && G.space.w < 1.0) {
+        c += scatter(dh, G.sun_dir.xyz, G.sun_dir.w * MOON_SKY) * (1.0 - G.space.w);
+    }
+    c = screen_colour(c);
+    // overcast: the air under the clouds gets its light through them, grey and dimmer
     let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);
     c *= G.space.y; // airless bodies have a black sky
     // moon/night floor
     c += vec3f(0.0015, 0.002, 0.004) * max(G.space.y, 0.15);
     textureStore(lut_out, gid.xy, vec4f(c, 1.0));
+}
+
+// The sky with its clouds, a share of the rows a frame (what mirrors see; the sun's disc is not in it).
+@compute @workgroup_size(8, 8)
+fn bake_env(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(lut_out);
+    let px = vec2u(gid.x, gid.y * ENV_SLICES + u32(G.cam_delta.w) % ENV_SLICES);
+    if (px.x >= dims.x || px.y >= dims.y) { return; }
+    let dir = lut_dir((vec2f(px) + 0.5) / vec2f(dims));
+    let d = normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z));
+    var c = sky_radiance(d);
+    let cl = cloud_march(align_from_y(d, local_up(vec3f(0.0))), 1.0e9, 0.5);
+    c = c * cl.a + cl.rgb;
+    textureStore(lut_out, px, vec4f(c, 1.0));
+}
+
+// The light all of the sky sheds on a surface facing each way, over PI (so a white one in shade shows this value),
+// with the sunlit ground filling the lower half.
+@compute @workgroup_size(8, 8)
+fn bake_irr(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(lut_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let uv = (vec2f(gid.xy) + 0.5) / vec2f(dims);
+    let th = uv.y * PI;
+    let ph = (uv.x - 0.5) * 2.0 * PI;
+    let n = vec3f(sin(th) * cos(ph), cos(th), sin(th) * sin(ph));
+    const NP: i32 = 20;
+    const NT: i32 = 8;
+    var sum = vec3f(0.0);
+    var up = vec3f(0.0);
+    var below = 0.0;
+    for (var j = 0; j < NT; j++) {
+        // even steps in height are even steps of solid angle
+        let y = (f32(j) + 0.5) / f32(NT);
+        let s = sqrt(1.0 - y * y);
+        for (var i = 0; i < NP; i++) {
+            let a = (f32(i) + 0.5 * f32(j & 1)) / f32(NP) * 2.0 * PI;
+            let d = vec3f(s * cos(a), y, s * sin(a));
+            let l = textureSampleLevel(env_in, lin_sampler, dir_to_lut_uv(d), 0.0).rgb;
+            sum += l * max(dot(d, n), 0.0);
+            up += l * y;
+            below += max(dot(vec3f(d.x, -d.y, d.z), n), 0.0);
+        }
+    }
+    // (2 PI of solid angle over the samples, over PI)
+    let k = 2.0 / f32(NP * NT);
+    let ground = vec3f(0.12, 0.11, 0.08) * (up * k + G.sun_color.rgb * (G.sun_dir.w * max(G.sun_dir.y, 0.0)));
+    textureStore(lut_out, gid.xy, vec4f(sum * k + ground * (below * k), 1.0));
 }
 
 // ---------------------------------------------------------------- sky dome
