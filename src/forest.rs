@@ -174,6 +174,8 @@ struct Layer {
 
 /// Forest version and state of the terrain edits a tile was made with, and the tile without its edits.
 type Asked = ((u64, u64), Arc<Vec<Instance>>);
+/// Tiles near a terrain edit are grown again while fewer than this many are being made.
+const STALE_PENDING: usize = 8;
 /// How far beyond a terrain edit's reach the plants may depend on it: the large rocks that neighbours keep clear of
 /// (17 m), the slope they are measured on, and the arches and sea stacks trees make room for (300 m).
 const EDIT_MARGIN: f64 = 300.0;
@@ -482,14 +484,15 @@ impl Forest {
         // 3. request the tiles an edit changed, then the missing ones, nearest first
         let max_pending: usize = 96;
         let mut again: Vec<(f64, TileKey)> = vec![];
-        if !self.stale.is_empty() && self.pending.len() < max_pending {
+        // (those a few at a time: they are drawn as they were meanwhile, and a hundred at once crowd out the frame)
+        if !self.stale.is_empty() && self.pending.len() < STALE_PENDING {
             again.extend(self.stale.keys().filter(|k| !self.pending.contains(k)).map(|k| (self.geo_of(*k).origin.distance_squared(cam_s), *k)));
             again.sort_by(|a, b| b.0.total_cmp(&a.0));
         }
         while self.pending.len() < max_pending {
             let key = match again.pop() {
-                Some((_, key)) => key,
-                None => {
+                Some((_, key)) if self.pending.len() < STALE_PENDING => key,
+                _ => {
                     let Some((_, key)) = self.wanted.pop() else { break };
                     if self.layers[key.layer as usize].resident.contains_key(&key) || self.pending.contains(&key) {
                         continue;
