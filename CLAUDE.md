@@ -113,13 +113,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   seconds}` writes a `.wav`. See [docs/AUDIO.md](docs/AUDIO.md).
 - **Third person:** `set_settings {view: "third"}` (console `view 3p`, key `Tab`) shows the player's character over the
   shoulder; first person is the default. `set_player_character {model, scale, clips: {idle, walk, run, sprint, jump, fall,
-  land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a built-in
-  mannequin). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
+  land, crouch_idle, crouch_walk, swim, aim}}` gives a game its player model (missing clips fall back; default: a generated
+  person, `marcus`; `"mannequin"` is a plain figure). `get_state.character` / `character_state` report grounded, speed, stance and action; `set_input` and
   `play_test` take `sprint`, `walk`, `aim`. Tune with the `cam_*` and `char_*` settings. See [docs/CHARACTER.md](docs/CHARACTER.md).
 - **Generated people (Character Studio):** `create_character {profile | preset | seed | describe, name?, detail?, out?,
   spawn?: {position, animation?}}` makes a rigged, animated person with no art files: body, face (eyes, teeth, 28 blend
   shapes incl. the cinematics visemes), skin tone, hair, beards and layered clothes, a UE-style skeleton with twist bones,
-  and idle, walk and run clips, as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
+  and 94 clips fitted to the body (walks, strafes, idles, sitting, swimming, fighting...: docs), as a `.glb` cached in `characters/cache/` by profile hash (same profile, same person).
   `character_presets` (ruth, marcus, lena... and every slider), `edit_character {id | name, changes}`, `character_profile`;
   `set_player_character {model: "character:<name>"}`; `set_population {mesh: "generated"}` for residents.
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).

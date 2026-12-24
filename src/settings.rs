@@ -134,6 +134,12 @@ pub struct Settings {
     pub cam_sprint_fov: f32,
     /// Third person: how long the camera takes to settle (height on steps and landings, shoulder swaps, field of view). 0 = rigid.
     pub cam_smoothing: f32,
+    /// Third person: how far the view leads the character at full sprint.
+    pub cam_lead: f32,
+    /// Third person, gamepad: seconds without touching the look stick before the camera swings behind a moving character (0 = never).
+    pub cam_recenter: f32,
+    /// Third person: how much the camera moves like one held in the hand (0 = steady).
+    pub cam_handheld: f32,
     /// Third person: lowest the camera can look (negative is down).
     pub cam_pitch_min: f32,
     /// Third person: highest the camera can look.
@@ -146,6 +152,8 @@ pub struct Settings {
     pub char_sprint_speed: f32,
     /// Third person: moving crouched.
     pub char_crouch_speed: f32,
+    /// Third person: fastest pace while aiming (0 = no limit).
+    pub char_aim_speed: f32,
     /// Third person: how fast the character speeds up on the ground.
     pub char_accel: f32,
     /// Third person: how fast the character slows down and stops on the ground.
@@ -381,12 +389,16 @@ impl Default for Settings {
             cam_aim_fov: 50.0,
             cam_sprint_fov: 6.0,
             cam_smoothing: 0.12,
+            cam_lead: 0.45,
+            cam_recenter: 1.2,
+            cam_handheld: 0.0,
             cam_pitch_min: -70.0,
             cam_pitch_max: 60.0,
             char_walk_speed: 1.7,
             char_run_speed: 4.2,
             char_sprint_speed: 7.0,
             char_crouch_speed: 1.6,
+            char_aim_speed: 2.6,
             char_accel: 18.0,
             char_decel: 22.0,
             char_air_control: 0.25,
@@ -784,12 +796,16 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("cam_aim_fov", 10.0, 120.0, "deg", Scope::World, "Third person: vertical field of view while aiming (fov otherwise)."),
     info("cam_sprint_fov", 0.0, 30.0, "deg", Scope::World, "Third person: extra field of view at full sprint (0 = off)."),
     info("cam_smoothing", 0.0, 1.0, "s", Scope::World, "Third person: how long the camera takes to settle (height on steps and landings, shoulder swaps, field of view). 0 = rigid."),
+    info("cam_lead", 0.0, 3.0, "m", Scope::World, "Third person: how far the view leads the character the way it runs, at full sprint (0 = off)."),
+    info("cam_recenter", 0.0, 20.0, "s", Scope::World, "Third person with a gamepad: seconds without touching the look stick before the camera swings round behind a moving character (0 = never; the mouse never does)."),
+    info("cam_handheld", 0.0, 1.0, "x", Scope::World, "Third person: how much the camera moves like one held in the hand (0 = steady, the default)."),
     info("cam_pitch_min", -89.0, 0.0, "deg", Scope::World, "Third person: lowest the camera can look (negative is down)."),
     info("cam_pitch_max", 0.0, 89.0, "deg", Scope::World, "Third person: highest the camera can look."),
     info("char_walk_speed", 0.1, 30.0, "m/s", Scope::World, "Third person: walking pace (the walk action, or a lightly pushed stick)."),
     info("char_run_speed", 0.1, 30.0, "m/s", Scope::World, "Third person: the default pace with the stick pushed fully."),
     info("char_sprint_speed", 0.1, 40.0, "m/s", Scope::World, "Third person: sprint (the sprint or run action)."),
     info("char_crouch_speed", 0.1, 20.0, "m/s", Scope::World, "Third person: moving crouched."),
+    info("char_aim_speed", 0.0, 30.0, "m/s", Scope::World, "Third person: fastest pace while aiming (0 = no limit)."),
     info("char_accel", 0.5, 200.0, "m/s2", Scope::World, "Third person: how fast the character speeds up on the ground."),
     info("char_decel", 0.5, 200.0, "m/s2", Scope::World, "Third person: how fast the character slows down and stops on the ground."),
     info("char_air_control", 0.0, 1.0, "x", Scope::World, "Third person: steering in the air as a fraction of char_accel."),

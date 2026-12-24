@@ -18,6 +18,7 @@ play_animation  {id: 1, clip: "Run", speed: 1.2}
 play_animation  {id: 1, clip: "Survey", once: true}   # holds the last pose, raises animation_finished
 play_animation  {id: 1, clip: ""}            # back to the rest pose
 animation_state {id: 1}                      # {clip, time, seconds, finished, blending}
+list_animations {id: 1}                      # name, seconds, and for generated people the ground speed of each clip
 ```
 
 The same three fields can be set directly: `animation` (clip name), `animation_speed` (1 as authored,
