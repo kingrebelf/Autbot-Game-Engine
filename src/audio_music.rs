@@ -9,7 +9,7 @@
 
 #![allow(clippy::needless_range_loop)] // per-layer and per-channel DSP reads clearest with indices
 
-use std::f32::consts::TAU;
+use crate::audio_prim::{blep, lp_a, saw, sin1, Bq};
 use std::sync::Arc;
 
 pub const STATES: &[&str] = &["explore", "tension", "combat", "chase", "stealth", "victory", "calm", "mission_fail"];
@@ -63,6 +63,25 @@ pub fn state_def(i: usize) -> StateDef {
         // mission_fail: i iv VI v, slow and falling
         _ => StateDef { minor: true, bpm: 66.0, progression: [0, 3, 5, 4], layers: [1.0, 0.8, 0.2, 0.3], kick: 0b0000_0000_0000_0001, snare: 0, hat: 0, bass: 0b0000_0001_0000_0001, arp_every: 4, bright: 0.3 },
     }
+}
+
+/// The pad's next four notes: the root low down, and the chord's tones each in the octave nearest to where
+/// that voice is now, so that chords move by steps instead of leaping.
+fn lead(now: [i32; 4], ch: [i32; 3], root: i32) -> [i32; 4] {
+    if now[1] == 0 {
+        return [ch[0] - 12, ch[0], ch[1], ch[2]];
+    }
+    let near = |from: i32, tone: i32| {
+        let up = (tone - from).rem_euclid(12);
+        let n = from + if up > 6 { up - 12 } else { up };
+        // within an octave and a half of the tonic
+        if n > root + 17 { n - 12 } else if n < root - 5 { n + 12 } else { n }
+    };
+    // which voice takes which tone: the assignment that moves least
+    let orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let best = orders.into_iter().map(|o| std::array::from_fn::<i32, 3, _>(|k| near(now[k + 1], ch[o[k]]))).min_by_key(|v| (0..3).map(|k| (v[k] - now[k + 1]).abs()).sum::<i32>());
+    let v = best.unwrap_or(ch);
+    [ch[0] - 12, v[0], v[1], v[2]]
 }
 
 /// MIDI notes of the triad on scale degree `deg` of a key with tonic `root` (MIDI).
@@ -147,8 +166,23 @@ pub struct Music {
     rng: u32,
     // voices
     pad: [[Osc; 2]; 4],
-    pad_lp: [f32; 2],
+    pad_lp: [[f32; 2]; 2],
+    /// the pad's notes now (MIDI): each voice moves to the nearest tone of the next chord
+    pad_notes: [i32; 4],
+    /// slow coefficients, worked out every 32 samples
+    ctl: u32,
+    a_pad: f32,
+    a_bass: f32,
+    a_arp: f32,
     bass: Osc,
+    bass_vel: f32,
+    arp_vel: f32,
+    arp_pan: f32,
+    open_hat: bool,
+    snare_f: Bq,
+    /// a stereo echo for the arpeggio, three 16ths long
+    echo: Vec<[f32; 2]>,
+    echo_i: usize,
     bass_env: f32,
     bass_lp: f32,
     arp: Osc,
@@ -159,7 +193,6 @@ pub struct Music {
     snare: Hit,
     hat: Hit,
     hat_hp: f32,
-    snare_bp: (f32, f32),
     stinger: [Hit; 4],
     stinger_queue: Option<usize>,
 }
@@ -189,7 +222,19 @@ impl Music {
             stem_pos: 0,
             rng: 0x5eed_1234,
             pad: Default::default(),
-            pad_lp: [0.0; 2],
+            pad_lp: Default::default(),
+            pad_notes: [0; 4],
+            ctl: 0,
+            a_pad: 0.1,
+            a_bass: 0.05,
+            a_arp: 0.1,
+            bass_vel: 1.0,
+            arp_vel: 1.0,
+            arp_pan: 0.0,
+            open_hat: false,
+            snare_f: Bq::bp(2100.0, 0.55, sr),
+            echo: vec![[0.0; 2]; (sr * 1.2) as usize + 1],
+            echo_i: 0,
             bass: Osc::default(),
             bass_env: 0.0,
             bass_lp: 0.0,
@@ -201,7 +246,6 @@ impl Music {
             snare: Hit::default(),
             hat: Hit::default(),
             hat_hp: 0.0,
-            snare_bp: (0.0, 0.0),
             stinger: Default::default(),
             stinger_queue: None,
         }
@@ -280,49 +324,75 @@ impl Music {
         let bar = (self.bar() % 4) as usize;
         let ch = chord(self.root(), d.minor, d.progression[bar]);
         if s == 0 {
-            // pad: the chord, plus the root an octave down
-            let notes = [ch[0] - 12, ch[0], ch[1], ch[2]];
-            for (k, n) in notes.iter().enumerate() {
+            // pad: the root an octave down, and the chord in whichever inversion lies nearest
+            self.pad_notes = lead(self.pad_notes, ch, self.root());
+            for (k, n) in self.pad_notes.iter().enumerate() {
                 let f = midi_hz(*n as f32);
-                self.pad[k][0].freq = f * 1.004;
-                self.pad[k][1].freq = f * 0.996;
+                let wide = 0.0022 + 0.0012 * (k as f32);
+                self.pad[k][0].freq = f * (1.0 + wide);
+                self.pad[k][1].freq = f * (1.0 - wide);
             }
         }
+        // no two notes are played alike; strong beats are stronger
+        let human = 0.88 + 0.12 * self.noise();
+        let accent = human * if s.is_multiple_of(4) { 1.0 } else if s.is_multiple_of(2) { 0.8 } else { 0.64 };
+        // the last beat of every fourth bar leads into the next phrase
+        let fill = bar == 3 && s >= 12 && self.intensity_now > 0.55 && d.snare != 0;
         let bit = |m: u16| m & (1 << s) != 0;
         if bit(d.bass) {
-            self.bass.freq = midi_hz((ch[0] - 24) as f32 + if s % 8 == 6 { 7.0 } else { 0.0 });
+            // the root, now and then its fifth, and a step towards the next chord at the end of the bar
+            let next = chord(self.root(), d.minor, d.progression[(bar + 1) % 4])[0];
+            let n = if s >= 14 && next != ch[0] { ch[0] + (next - ch[0]).signum() * 2 } else if s % 8 == 6 { ch[2] } else { ch[0] };
+            // (the passing note stays in the key)
+            let sc = if d.minor { MINOR } else { MAJOR };
+            let n = if sc.contains(&(n - self.root()).rem_euclid(12)) { n } else { n - 1 };
+            self.bass.freq = midi_hz((n - 24) as f32);
             self.bass_env = 1.0;
+            self.bass_vel = accent.max(0.7);
         }
         if s.is_multiple_of(d.arp_every.max(1)) {
+            // up, up and down, or broken, by the phrase; with a rest here and there
+            const SHAPES: [[usize; 8]; 3] = [[0, 1, 2, 3, 4, 5, 4, 3], [0, 2, 1, 3, 2, 4, 3, 5], [5, 3, 4, 2, 3, 1, 2, 0]];
             let tones = [ch[0], ch[1], ch[2], ch[0] + 12, ch[1] + 12, ch[2] + 12];
-            let n = tones[self.arp_i % tones.len()] + 12;
+            let shape = SHAPES[(self.bar() / 4 % 3) as usize];
+            let n = tones[shape[self.arp_i % 8]] + 12;
             self.arp_i = self.arp_i.wrapping_add(1);
-            self.arp.freq = midi_hz(n as f32);
-            self.arp_env = 1.0;
+            if self.noise() < 0.8 {
+                self.arp.freq = midi_hz(n as f32);
+                self.arp_env = 1.0;
+                self.arp_vel = accent;
+                self.arp_pan = self.noise() * 0.5;
+            }
         }
         if bit(d.kick) {
-            self.kick = Hit { t: 0.0, on: true, freq: 0.0, gain: 1.0, phase: 0.0 };
+            self.kick = Hit { t: 0.0, on: true, freq: 0.0, gain: 0.85 + 0.15 * accent, phase: 0.0 };
         }
-        if bit(d.snare) {
-            self.snare = Hit { t: 0.0, on: true, freq: 190.0, gain: 1.0, phase: 0.0 };
+        if bit(d.snare) || fill {
+            let gain = if fill && !bit(d.snare) { 0.35 + 0.15 * (s - 12) as f32 } else { human };
+            self.snare = Hit { t: 0.0, on: true, freq: 190.0, gain, phase: 0.0 };
         }
         if bit(d.hat) {
-            self.hat = Hit { t: 0.0, on: true, freq: 0.0, gain: if s.is_multiple_of(4) { 1.0 } else { 0.6 }, phase: 0.0 };
+            self.hat = Hit { t: 0.0, on: true, freq: 0.0, gain: accent, phase: 0.0 };
+            self.open_hat = s == 14 && bar % 2 == 1;
         }
         if s.is_multiple_of(4)
             && let Some(k) = self.stinger_queue.take()
         {
-            let r = self.root() + 12;
-            let notes: [i32; 4] = match k {
-                0 => [r, r + 1, r + 6, r + 12],             // hit: a stab
-                1 => [r, r + 4, r + 7, r + 12],             // success: major rising
-                2 => [r + 12, r + 8, r + 3, r - 1],         // fail: falling
-                3 => [r + 7, r + 14, r + 17, r + 21],       // discover: suspended shimmer
-                _ => [r - 12, r - 6, r - 12 + 1, r - 6 + 1], // danger: low tritones
-            };
-            for (i, n) in notes.iter().enumerate() {
-                self.stinger[i] = Hit { t: -(i as f32) * if k == 0 || k == 4 { 0.0 } else { 0.09 }, on: true, freq: midi_hz(*n as f32), gain: 1.0, phase: 0.0 };
-            }
+            self.fire_stinger(k);
+        }
+    }
+
+    fn fire_stinger(&mut self, k: usize) {
+        let r = self.root() + 12;
+        let notes: [i32; 4] = match k {
+            0 => [r, r + 1, r + 6, r + 12],             // hit: a stab
+            1 => [r, r + 4, r + 7, r + 12],             // success: major rising
+            2 => [r + 12, r + 8, r + 3, r - 1],         // fail: falling
+            3 => [r + 7, r + 14, r + 17, r + 21],       // discover: suspended shimmer
+            _ => [r - 12, r - 6, r - 12 + 1, r - 6 + 1], // danger: low tritones
+        };
+        for (i, n) in notes.iter().enumerate() {
+            self.stinger[i] = Hit { t: -(i as f32) * if k == 0 || k == 4 { 0.0 } else { 0.09 }, on: true, freq: midi_hz(*n as f32), gain: 1.0, phase: 0.0 };
         }
     }
 
@@ -332,7 +402,12 @@ impl Music {
         self.gain += (target - self.gain) * (1.0 / (0.6 * sr));
         if !self.on && self.gain < 1e-4 {
             self.gain = 0.0;
-            return (0.0, 0.0);
+            // no score to wait for: a stinger plays at once
+            if let Some(k) = self.stinger_queue.take() {
+                self.fire_stinger(k);
+            }
+            let s = self.stingers() * self.volume;
+            return (s, s);
         }
         // time
         if self.step_pos <= 0.0 {
@@ -352,6 +427,13 @@ impl Music {
         let x = self.intensity_now;
         let ramp = |th: f32| ((x - th) / 0.2).clamp(0.0, 1.0);
         let want = [0.45 + 0.55 * x, ramp(0.2), ramp(0.45), ramp(0.7)];
+        if self.ctl == 0 {
+            self.ctl = 32;
+            self.a_pad = lp_a(500.0 + 1800.0 * d.bright * (0.4 + 0.6 * x), sr);
+            self.a_bass = lp_a(300.0 + 350.0 * d.bright, sr);
+            self.a_arp = lp_a(900.0 + 2800.0 * self.arp_env * d.bright * self.arp_vel, sr);
+        }
+        self.ctl -= 1;
         for i in 0..4 {
             self.layer_gain[i] += (want[i] * d.layers[i] - self.layer_gain[i]) * (1.0 / (0.25 * sr));
         }
@@ -364,20 +446,22 @@ impl Music {
         let pad = if let Some(s) = &self.stems[0] {
             stem_read(s, self.stem_pos, sr)
         } else {
-            let env = (bar_t / (0.12 * sr)).min(1.0) * ((bar_len - bar_t) / (0.08 * sr)).clamp(0.0, 1.0);
+            // the voices lean into each new chord instead of stopping for it
+            let env = 0.45 + 0.55 * (bar_t / (0.30 * sr)).min(1.0) * ((bar_len - bar_t) / (0.20 * sr)).clamp(0.0, 1.0);
             let mut ps = [0.0f32; 2];
             for (k, pair) in self.pad.iter_mut().enumerate() {
                 for (j, o) in pair.iter_mut().enumerate() {
-                    o.phase = (o.phase + o.freq / sr).fract();
-                    let saw = o.phase * 2.0 - 1.0;
-                    ps[j] += saw * if k == 0 { 0.8 } else { 0.5 };
+                    let dt = o.freq / sr;
+                    o.phase = (o.phase + dt).fract();
+                    ps[j] += saw(o.phase, dt) * if k == 0 { 0.8 } else { 0.5 };
                 }
             }
-            let a = 1.0 - (-TAU * (500.0 + 1800.0 * d.bright * (0.4 + 0.6 * x)) / sr).exp();
             for j in 0..2 {
-                self.pad_lp[j] += a * (ps[j] - self.pad_lp[j]);
+                let z = &mut self.pad_lp[j];
+                z[0] += self.a_pad * 1.5f32.min(1.0 / self.a_pad) * (ps[j] - z[0]);
+                z[1] += self.a_pad * 1.5f32.min(1.0 / self.a_pad) * (z[0] - z[1]);
             }
-            (self.pad_lp[0] * env * 0.16, self.pad_lp[1] * env * 0.16)
+            (self.pad_lp[0][1] * env * 0.17, self.pad_lp[1][1] * env * 0.17)
         };
         out[0] += pad.0 * g[0];
         out[1] += pad.1 * g[0];
@@ -388,9 +472,9 @@ impl Music {
         } else {
             self.bass.phase = (self.bass.phase + self.bass.freq / sr).fract();
             self.bass_env *= 1.0 - 1.0 / (0.22 * sr);
-            let raw = (self.bass.phase * TAU).sin() + (self.bass.phase * 2.0 - 1.0) * 0.35;
-            self.bass_lp += (raw - self.bass_lp) * (1.0 - (-TAU * 400.0 / sr).exp());
-            self.bass_lp * self.bass_env.sqrt() * 0.3
+            let raw = sin1(self.bass.phase) + saw(self.bass.phase, self.bass.freq / sr) * 0.4;
+            self.bass_lp += (raw - self.bass_lp) * self.a_bass;
+            self.bass_lp * self.bass_env.sqrt() * self.bass_vel * 0.3
         };
         out[0] += bass * g[1];
         out[1] += bass * g[1];
@@ -405,7 +489,7 @@ impl Music {
                 self.kick.t += 1.0 / sr;
                 let f = 45.0 + 85.0 * (-t / 0.03).exp();
                 self.kick.phase = (self.kick.phase + f / sr).fract();
-                p += (self.kick.phase * TAU).sin() * (-t / 0.18).exp() * 0.55;
+                p += sin1(self.kick.phase) * (-t / 0.18).exp() * 0.5 * self.kick.gain;
                 self.kick.on = t < 0.6;
             }
             let n = self.noise();
@@ -413,55 +497,65 @@ impl Music {
                 let t = self.snare.t;
                 self.snare.t += 1.0 / sr;
                 self.snare.phase = (self.snare.phase + self.snare.freq / sr).fract();
-                // a crude band-pass: high-pass then low-pass of the noise
-                self.snare_bp.0 += (n - self.snare_bp.0) * 0.08;
-                self.snare_bp.1 += ((n - self.snare_bp.0) - self.snare_bp.1) * 0.5;
-                p += (self.snare_bp.1 * 0.8 + (self.snare.phase * TAU).sin() * 0.3) * (-t / 0.09).exp() * 0.35;
+                let body = sin1(self.snare.phase) * 0.35 * (-t / 0.06).exp();
+                p += (self.snare_f.run(n) * 1.5 * (-t / 0.10).exp() + body) * 0.33 * self.snare.gain;
                 self.snare.on = t < 0.4;
             }
             if self.hat.on {
                 let t = self.hat.t;
                 self.hat.t += 1.0 / sr;
                 self.hat_hp += (n - self.hat_hp) * 0.6;
-                p += (n - self.hat_hp) * (-t / 0.025).exp() * 0.12 * self.hat.gain;
-                self.hat.on = t < 0.15;
+                p += (n - self.hat_hp) * (-t / if self.open_hat { 0.11 } else { 0.022 }).exp() * 0.10 * self.hat.gain;
+                self.hat.on = t < if self.open_hat { 0.6 } else { 0.15 };
             }
             p
         };
         out[0] += perc * g[2];
         out[1] += perc * g[2];
 
-        // arpeggio (a little to the right)
+        // arpeggio, with its echo from side to side
         let arp = if let Some(s) = &self.stems[3] {
-            stem_read(s, self.stem_pos, sr).0
+            stem_read(s, self.stem_pos, sr)
         } else {
-            self.arp.phase = (self.arp.phase + self.arp.freq / sr).fract();
+            let dt = self.arp.freq / sr;
+            self.arp.phase = (self.arp.phase + dt).fract();
             self.arp_env *= 1.0 - 1.0 / (0.11 * sr);
-            let sq = if self.arp.phase < 0.5 { 1.0 } else { -1.0 };
-            self.arp_lp += (sq - self.arp_lp) * (1.0 - (-TAU * (900.0 + 2500.0 * self.arp_env * d.bright) / sr).exp());
-            self.arp_lp * self.arp_env * 0.09
+            let half = (self.arp.phase + 0.5).fract();
+            let sq = if self.arp.phase < 0.5 { 1.0 } else { -1.0 } + blep(self.arp.phase, dt) - blep(half, dt);
+            self.arp_lp += (sq - self.arp_lp) * self.a_arp;
+            let y = self.arp_lp * self.arp_env * self.arp_vel * 0.10;
+            let n = self.echo.len();
+            let back = self.echo[(self.echo_i + n - ((sl * 3.0) as usize).clamp(1, n - 1)) % n];
+            self.echo[self.echo_i] = [y * 0.8 + back[1] * 0.42, back[0] * 0.42];
+            self.echo_i = (self.echo_i + 1) % n;
+            (y * (1.0 - self.arp_pan) + back[0] * 0.38, y * (1.0 + self.arp_pan) + back[1] * 0.38)
         };
-        out[0] += arp * g[3] * 0.8;
-        out[1] += arp * g[3] * 1.2;
+        out[0] += arp.0 * g[3];
+        out[1] += arp.1 * g[3];
 
-        // stingers (at full level whatever the intensity)
-        for h in self.stinger.iter_mut() {
-            if !h.on {
-                continue;
-            }
+        self.stem_pos += 1;
+        // stingers are at full level whatever the intensity
+        let st = self.stingers() * self.volume;
+        (out[0] * self.gain + st, out[1] * self.gain + st)
+    }
+
+    #[inline]
+    fn stingers(&mut self) -> f32 {
+        let sr = self.sr;
+        let mut out = 0.0;
+        for h in self.stinger.iter_mut().filter(|h| h.on) {
             let t = h.t;
             h.t += 1.0 / sr;
             if t < 0.0 {
                 continue;
             }
-            h.phase = (h.phase + h.freq / sr).fract();
-            let s = ((h.phase * TAU).sin() + (h.phase * TAU * 2.76).sin() * 0.3 * (-t / 0.2).exp()) * (t / 0.005).min(1.0) * (-t / 0.7).exp() * 0.18;
-            out[0] += s;
-            out[1] += s;
-            h.on = t < 3.0;
+            h.phase += h.freq / sr;
+            // a struck bar: its second mode dies first
+            let s = sin1(h.phase) + sin1(h.phase * 2.0) * 0.18 * (-t / 0.4).exp() + sin1(h.phase * 2.76) * 0.3 * (-t / 0.12).exp();
+            out += s * (t / 0.004).min(1.0) * (-t / 0.7).exp() * 0.18;
+            h.on = t < 5.0;
         }
-        self.stem_pos += 1;
-        (out[0] * self.gain, out[1] * self.gain)
+        out
     }
 }
 
@@ -545,6 +639,36 @@ mod tests {
         }
         assert_eq!(parse_key("F#"), Some(6));
         assert_eq!(parse_key("Bb"), Some(10));
+    }
+
+    #[test]
+    fn audio_music_chords_move_by_steps() {
+        for (i, _) in STATES.iter().enumerate() {
+            let d = state_def(i);
+            let mut now = [0; 4];
+            for bar in 0..16 {
+                let ch = chord(57, d.minor, d.progression[bar % 4]);
+                let next = lead(now, ch, 57);
+                for t in ch {
+                    assert!(next[1..].iter().any(|n| (n - t).rem_euclid(12) == 0), "state {i} bar {bar}: {ch:?} -> {next:?}");
+                }
+                if bar > 0 {
+                    let moved: i32 = (1..4).map(|k| (next[k] - now[k]).abs()).sum();
+                    assert!(moved <= 14, "state {i} bar {bar}: {now:?} -> {next:?}");
+                }
+                now = next;
+            }
+        }
+    }
+
+    #[test]
+    fn audio_music_stinger_plays_without_a_score() {
+        let mut m = Music::new(48_000.0);
+        assert_eq!(rms(&mut m, 0.2), 0.0);
+        m.stinger(1);
+        assert!(rms(&mut m, 0.7) > 0.01);
+        rms(&mut m, 6.0);
+        assert_eq!(rms(&mut m, 0.2), 0.0, "it ends");
     }
 
     #[test]
