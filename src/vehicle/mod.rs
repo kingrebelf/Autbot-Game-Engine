@@ -47,6 +47,8 @@ pub mod sound;
 #[cfg(test)]
 mod testcar;
 #[cfg(test)]
+mod machine_tests;
+#[cfg(test)]
 mod sweep;
 pub mod tuning;
 pub mod vfs;

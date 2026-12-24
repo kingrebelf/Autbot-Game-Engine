@@ -119,16 +119,20 @@ pub struct WheelAid {
     /// torque ESC or TCS ask of this wheel alone, N m
     pub extra: f64,
     /// ABS pressure share (1: all of it)
-    hold: f64,
+    pub hold: f64,
     slip_last: f64,
     pub abs_active: bool,
+    /// ABS: building pressure again; the hold where the wheel last let go; tyre load, smoothed
+    pub building: bool,
+    pub peak: f64,
+    pub load: f64,
     /// brake power now, W (glow, sound)
     pub power: f64,
 }
 
 impl Default for WheelAid {
     fn default() -> Self {
-        WheelAid { pressure: 0.0, temp: AMBIENT_C + 30.0, extra: 0.0, hold: 1.0, slip_last: 0.0, abs_active: false, power: 0.0 }
+        WheelAid { pressure: 0.0, temp: AMBIENT_C + 30.0, extra: 0.0, hold: 1.0, slip_last: 0.0, abs_active: false, building: false, peak: 1.0, load: 2000.0, power: 0.0 }
     }
 }
 
@@ -205,7 +209,7 @@ impl Aids {
             // anti-lock: let pressure go as slip passes the target, hold while the wheel comes back, build again
             let on = if cfg.mod_aids { cfg.abs && w.def.brake.abs.unwrap_or(true) } else { cfg.abs };
             let v = hub_speed(w).abs().max(m.speed.abs() * 0.5);
-            if !on || w.aid.pressure < 0.05 || !moving || w.contacts == 0 {
+            if !on || w.aid.pressure < 0.05 || !moving {
                 w.aid.hold = (w.aid.hold + dt * 10.0).min(1.0);
                 w.aid.abs_active = false;
                 w.aid.slip_last = 0.0;
@@ -216,15 +220,28 @@ impl Aids {
                 w.aid.slip_last = slip;
                 // slip a hundredth of a second from now
                 let ahead = slip + rise.clamp(-20.0, 20.0) * 0.006;
-                let rate = if ahead > target {
+                // the share of the brake the tyre can hold: what the valves work in, however strong the brake is
+                w.aid.load += (w.load - w.aid.load) * (dt * 12.0).min(1.0);
+                let full = w.def.brake_torque.max(1.0) * w.aid.pressure.max(0.05);
+                let unit = (w.aid.load.max(300.0) * w.def.radius / full).clamp(0.02, 1.0);
+                if ahead > target {
+                    if !w.aid.abs_active || w.aid.building {
+                        // remember where it let go
+                        w.aid.peak = w.aid.hold.min(unit * 1.6);
+                        w.aid.hold = w.aid.peak;
+                    }
                     w.aid.abs_active = true;
-                    -(6.0 + 60.0 * (ahead - target))
-                } else if rise < -2.0 && slip > target * 0.6 {
-                    0.0
+                    w.aid.building = false;
+                    w.aid.hold -= unit * (15.0 + 80.0 * (ahead - target).min(0.6)) * dt;
+                } else if rise < -1.0 && slip > target * 0.6 {
+                    // the wheel is coming back: hold
                 } else {
-                    3.0 + 14.0 * (target - ahead)
-                };
-                w.aid.hold = (w.aid.hold + rate * dt).clamp(0.05, 1.0);
+                    // build: quickly to just under where it let go, then feel for the limit
+                    w.aid.building = true;
+                    let rate = if !w.aid.abs_active { 12.0 } else if w.aid.hold < w.aid.peak * 0.88 { unit * 25.0 } else { unit * 1.6 };
+                    w.aid.hold += rate * dt;
+                }
+                w.aid.hold = w.aid.hold.clamp(unit * 0.1, 1.0);
                 if w.aid.hold >= 1.0 {
                     w.aid.abs_active = false;
                 }

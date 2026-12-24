@@ -73,7 +73,7 @@ struct Row {
 }
 
 fn drive(d: &VehicleDef) -> Row {
-    let cfg = PhysicsCfg { steering_assist: false, tcs: true, ..PhysicsCfg::default() };
+    let cfg = PhysicsCfg { steering_assist: false, tcs: true, abs: std::env::var_os("AUTBOT_TEST_NOABS").is_none(), ..PhysicsCfg::default() };
     let mut r = Row { name: d.config.clone(), mass: d.mass(), missing: d.missing.len(), ..Default::default() };
     let mut s = place(d, &cfg);
     let [p, t] = s.drivetrain.peaks();
