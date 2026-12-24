@@ -10,6 +10,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Drivers treat junctions a few metres apart as one, take another way when the road they want stays full, do not
   overtake into a queue, and no longer wait for each other side by side. Slow streets get the cars they can carry
   (at most 22 a kilometre of lane at density 1), and fewer cars drive into a town that is jammed.
+- Near the camera, where cars have bodies: two that met nose to nose in a narrow street no longer stop for each other
+  for good, and a car at the end of its trip no longer halts a metre short with the street waiting behind it.
 
 ### Rocks that stop cars, blasts that do not stutter
 - Rocks, stumps, fallen trunks and logs of the forest are solid in the shape they are drawn: cars hit and climb them,

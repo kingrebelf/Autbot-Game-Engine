@@ -749,6 +749,8 @@ pub const ACCEL: f64 = 2.5;
 pub const BRAKE: f64 = 6.0;
 pub const LAT_ACCEL: f64 = 3.5;
 const GAP: f64 = 2.5;
+/// between two traffic cars: less than any driver leaves
+const LAST_GAP: f64 = 0.8;
 const HEADWAY: f64 = 1.4;
 
 #[allow(clippy::too_many_arguments)]
@@ -771,21 +773,23 @@ pub fn speed_goal(path: Option<&VehPath>, s: f64, target: f64, pos: DVec3, fwd: 
     v = v.min((2.0 * BRAKE * 0.5 * (rem - 1.0).max(0.0)).sqrt());
     let right = fwd.cross(DVec3::Y);
     // Traffic cars keep clear of each other through their drivers, who know the lanes and whose turn it is. Their
-    // bodies look out only for those ahead that go the same way: two that also braked for whatever stands before
-    // the nose would face each other in a narrow street, or in a junction, for good
+    // bodies look out only for the car right ahead that goes the same way, as a last resort: two that also braked
+    // for whatever stands before the nose would face each other in a narrow street, or in a junction, for good
     let traffic = nbs.iter().any(|n| n.id == me && n.traffic);
     for nb in nbs {
-        if nb.id == me || (traffic && nb.traffic && nb.fwd.dot(fwd) < 0.8) {
+        if nb.id == me {
             continue;
         }
         let rel = flat(nb.pos - pos);
         let ahead = rel.dot(fwd);
-        if ahead <= 0.0 || ahead > 80.0 || rel.dot(right).abs() > half_w + 1.2 {
+        let last_resort = traffic && nb.traffic;
+        let (beside, keep) = if last_resort { (half_w, LAST_GAP) } else { (half_w + 1.2, GAP) };
+        if ahead <= 0.0 || ahead > 80.0 || rel.dot(right).abs() > beside || (last_resort && nb.fwd.dot(fwd) < 0.95) {
             continue;
         }
         let gap = ahead - half_len - nb.half_len;
         let theirs = nb.vel.dot(fwd).max(0.0);
-        v = v.min((theirs + (gap - GAP) / HEADWAY).max(0.0));
+        v = v.min((theirs + (gap - keep) / HEADWAY).max(0.0));
     }
     v.max(0.0)
 }

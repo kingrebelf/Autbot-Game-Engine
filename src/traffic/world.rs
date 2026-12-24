@@ -541,6 +541,9 @@ fn sync_external(sim: &mut TrafficSim, net: &RoadNetwork, i: usize, seg: Seg, s:
     }
 }
 
+/// How far a body's path goes on past the end of the trip, m.
+const RUN_OUT: f64 = 3.0;
+
 /// The fleet path for car `i`: its lanes and connectors ahead (to the stop line it has not been granted),
 /// offset sideways while it changes lane, pulls over or swerves.
 fn build_path(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> (Option<VehPath>, Option<PathMap>) {
@@ -560,6 +563,7 @@ fn build_path(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> (Option<VehPath>
     let mut pts: Vec<DVec3> = vec![];
     let mut at: Vec<(Seg, f32)> = vec![];
     let mut open_end = false;
+    let mut dir = c.heading;
     let blend = ((c.lat - c.lat_target).abs() / 1.0 * c.v.max(4.0)).max(1.0);
     for (k, ps) in path.iter().enumerate() {
         let (poly, to) = match ps.seg {
@@ -589,6 +593,7 @@ fn build_path(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> (Option<VehPath>
             }
             let s = ps.from_s + span * j as f32 / n as f32;
             let (q, d) = geom::at(poly, s);
+            dir = d;
             let lat = if k == 0 { c.lat_target + (c.lat - c.lat_target) * (1.0 - (s - ps.from_s) / blend).max(0.0) } else { 0.0 };
             let r = geom::right(d) * lat;
             pts.push(DVec3::new((q.x + r.x) as f64, 0.0, (q.z + r.y) as f64));
@@ -597,6 +602,12 @@ fn build_path(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> (Option<VehPath>
         if open_end {
             break;
         }
+    }
+    if let (false, Some(&q), Some(&(seg, s))) = (open_end, pts.last(), at.last()) {
+        // a body stops a metre before its path ends: without a run-out it never reaches the place where the trip
+        // ends, and stands there with the street behind it
+        pts.push(q + DVec3::new(dir.x as f64, 0.0, dir.y as f64) * RUN_OUT);
+        at.push((seg, s + RUN_OUT as f32));
     }
     if pts.len() < 2 {
         return (None, None);
