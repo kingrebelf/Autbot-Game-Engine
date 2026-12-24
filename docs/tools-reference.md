@@ -2822,11 +2822,11 @@ Returns: `{sessions, focus, vault, looks}`
 
 ### `set_player_character`
 
-Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, aim) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. model "mannequin" (or "") is the built-in body. Saved with scenes. The body is drawn when view is "third" (set_settings {view: "third"}).
+Choose the player's body for third person: a glTF/glb model with a map from animation slots (idle, walk, run, sprint, jump, fall, land, crouch_idle, crouch_walk, swim, swim_idle, aim, roll, walk_back, walk_left, walk_right) to the model's clip names. A missing slot falls back (sprint -> run -> walk, crouch_walk -> walk, fall -> jump -> idle...); clips named like the slot are found by themselves. People made by create_character bring the whole clip library and need no map. model "default" (or "") is the default person (preset marcus), "mannequin" the plain built-in figure. Saved with scenes. The body is drawn when view is "third" (set_settings {view: "third"}).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Path to a .gltf/.glb file, "character:<name>" (a person from create_character, or a preset such as character:ruth), or "mannequin". |
+| `model` | string | no | Path to a .gltf/.glb file, "character:<name>" (a person from create_character, or a preset such as character:ruth), "default" or "mannequin". |
 | `scale` | number | no | Uniform scale of the model (default 1). Range 0.0001 to 1000. |
 | `clips` | object | no | {slot: clip name}, e.g. {"idle": "Survey", "walk": "Walk", "run": "Run"}. "" clears a slot. |
 | `clip_speeds` | object | no | {slot: m/s}: the ground speed at which a slot's clip plays at speed 1 (defaults: walk 1.5, run 4.2, sprint 7, swim 2). Playback follows the ground speed to keep the feet from sliding. |
@@ -2846,7 +2846,7 @@ Returns: `{view, camera, character: {active, visible, grounded, speed, stance, a
 
 ### `create_character`
 
-Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton with idle, walk and run clips; written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.
+Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton. In the engine it has the whole library of about ninety human motions, fitted to its body, age and build (docs/CHARACTER_STUDIO.md, Animation); a copy written with out carries a core set of 26 for other programs. Written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
