@@ -427,6 +427,8 @@ pub struct FrameData<'a> {
     /// Set on the frame the render frame's axes or origin changed (floating origin re-anchor):
     /// (rotation from the new axes to the old ones, camera position last frame in the new frame).
     pub rebase: Option<(Mat4, Vec3)>,
+    /// the render frame has new axes: whatever is stored in them is worked out again
+    pub reanchored: bool,
     /// the selected entities (src/ent_draw.rs): solid ones grouped by mesh, then the dissolving ones grouped by mesh
     pub entities: &'a [EntityDraw],
     /// each entity's bounds, projected size and shadow cascades, parallel to `entities`
@@ -659,8 +661,10 @@ pub struct Renderer {
     vc_frame: u64,
     /// bumped by whatever changes the ground under the nodes (terrain edits): everything is baked again
     vc_gen: std::cell::Cell<u64>,
-    /// what the grass's tufts were last worked out for, and how many frames ago (see the grass prep in `render`)
+    /// what the grass's tufts were last worked out for, the camera's cell then, and which rows were last redone
+    /// (see the grass prep in `render`)
     grass_key: u64,
+    grass_cell: [i32; 2],
     grass_age: u32,
     /// the terrain edits, cirque lakes and volcanoes handed to the shaders, as a sum of hashes
     vc_stamps: std::cell::Cell<u64>,
@@ -932,6 +936,17 @@ pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
 
 /// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
 /// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
+/// `PL.grass_cell.z` for the grass prep (`prep` in grass.wgsl): which cells of the lattice it works out. 0 is all of
+/// them; otherwise the step the camera's cell took since the last frame (those the grid did not cover are due) and
+/// which row in eight is redone.
+fn grass_due(last: Option<[i32; 2]>, cell: [i32; 2], n_side: i32, row: u32) -> i32 {
+    let Some(last) = last else { return 0 };
+    let (dx, dy) = (cell[0] - last[0], cell[1] - last[1]);
+    if dx.abs() >= n_side || dy.abs() >= n_side {
+        return 0;
+    }
+    (dx + 32768) | (dy + 2048) << 16 | ((row & 7) as i32) << 28
+}
 fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
         let mut h: u64 = 0xcbf29ce484222325;
@@ -2032,6 +2047,7 @@ impl Renderer {
             vc_frame: 0,
             vc_gen: std::cell::Cell::new(1),
             grass_key: 0,
+            grass_cell: [0; 2],
             grass_age: 0,
             vc_stamps: std::cell::Cell::new(0),
             tuft_buf,
@@ -3571,35 +3587,29 @@ impl Renderer {
 
         let n_side = ((2.0 * f.grass_radius / 0.42) as u32).min(600);
         let n_tufts = (n_side * n_side).min(self.tuft_cap);
-        // The tufts are worked out again only when the camera has entered another cell of the grass lattice (0.42 m)
-        // or something they read has changed: they are stored against the anchor, not the camera, so a camera that
-        // stands, turns or moves within a cell draws the same tufts. Every eighth frame they are redone regardless (and every frame with `ground_cache` off).
-        let grass_prep = {
+        // The tufts are stored against the anchor, not the camera, and a lattice cell keeps its place in the buffer
+        // for as long as the grid covers it: a frame works out the cells the camera's last step brought in and one
+        // row in eight of the rest. All of them when something they read has changed (and every frame with `ground_cache` off).
+        if n_tufts > 0 && f.planets.len() as u64 == PLANETS_SIZE {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            if f.planets.len() as u64 == PLANETS_SIZE {
-                std::hash::Hash::hash(&Self::bake_state(f.planets), &mut hs);
-                // (the lattice's node without its camera-relative centre, and its origin cell)
-                let at = 8 * 272 + 96 * 64;
-                std::hash::Hash::hash(&f.planets[at + 12..at + 64 + 16], &mut hs);
-            }
-            std::hash::Hash::hash(&(self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
+            std::hash::Hash::hash(&(Self::bake_state(f.planets), self.vc_gen.get(), self.vc_stamps.get(), f.shaped, n_tufts), &mut hs);
             let g = &f.globals;
             for v in g.world.iter().chain(&[g.misc[1], g.style[0]]) {
                 std::hash::Hash::hash(&v.to_bits(), &mut hs);
             }
-            // (the seasons move with the clock every frame, by less than the tufts' own steps of them: in steps of 1/1024)
-            for v in g.season_n.iter().chain(&g.season_s).chain(&g.season_x) {
-                std::hash::Hash::hash(&((v * 1024.0).round() as i32), &mut hs);
-            }
+            // the lattice's node (its `info` and the cell the camera is in) and origin cell, see Engine::build_frame
+            let at = 8 * 272 + 96 * 64;
+            let int = |o: usize| i32::from_le_bytes(f.planets[at + o..at + o + 4].try_into().unwrap());
+            let morph = |o: usize| f32::from_bits(int(o) as u32) as i32;
+            std::hash::Hash::hash(&(int(44), int(76)), &mut hs);
+            let cell = [int(64) + morph(24), int(68) + morph(28)];
             let key = std::hash::Hasher::finish(&hs) | 1;
-            self.grass_age += 1;
-            let run = key != self.grass_key || self.grass_age >= 8 || f.planets.len() as u64 != PLANETS_SIZE || !f.cull.ground_cache;
-            if run {
-                self.grass_key = key;
-                self.grass_age = 0;
-            }
-            run
-        };
+            let held = key == self.grass_key && !f.reanchored && f.cull.ground_cache;
+            self.grass_age = (self.grass_age + 1) % 8;
+            let due = grass_due(held.then_some(self.grass_cell), cell, n_side as i32, self.grass_age);
+            (self.grass_key, self.grass_cell) = (key, cell);
+            q.write_buffer(&self.planets_buf, at as u64 + 72, &due.to_le_bytes());
+        }
         let mut draws = 0u32;
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
@@ -3678,7 +3688,7 @@ impl Renderer {
                 ml.dispatch(&mut cpass, &self.hiz.bg_cull);
             }
             self.perf.gpu_mark_cp(&mut cpass, "grass prep");
-            if n_tufts > 0 && grass_prep {
+            if n_tufts > 0 {
                 cpass.set_pipeline(self.p_grass_prep[f.shaped as usize].get());
                 cpass.set_bind_group(0, &self.bg_shadow, &[]);
                 cpass.set_bind_group(3, &self.bg_grass_w, &[]);
@@ -4554,6 +4564,41 @@ mod scare_tests {
         fill_scare(&mut out, &[], None, cam, 15.0);
         assert!(out[0][3] > 1e5);
         assert_eq!(out[SCARE_POINTS - 1][3], -1.0);
+    }
+}
+
+#[cfg(test)]
+mod grass_tests {
+    /// The arithmetic of `tuft_cell` and `prep` in grass.wgsl, over a walk with steps, jumps and negative cells: every
+    /// slot holds the cell it should on every frame, and only a small part of the grid is worked out in a step.
+    #[test]
+    fn a_step_works_out_the_cells_it_brings_in() {
+        let n = 40i32;
+        let mut held = vec![[i32::MIN; 2]; (n * n) as usize];
+        let (mut last, mut at) = (None, [-7, 3]);
+        for (f, step) in [[0, 0], [1, 0], [0, -1], [3, 2], [-9, 4], [39, 0], [40, 0], [-5000, 9], [0, 0], [1, 1]].into_iter().enumerate() {
+            at = [at[0] + step[0], at[1] + step[1]];
+            let due = super::grass_due(last, at, n, f as u32);
+            last = Some(at);
+            let low = [at[0] - n / 2, at[1] - n / 2];
+            let old = [low[0] - ((due & 0xffff) - 32768), low[1] - (((due >> 16) & 0xfff) - 2048)];
+            let mut work = 0;
+            for ii in 0..n * n {
+                let slot = [ii % n, ii / n];
+                let c = [0, 1].map(|k| low[k] + (slot[k] - low[k]).rem_euclid(n));
+                let kept = due != 0 && (0..2).all(|k| c[k] >= old[k] && c[k] < old[k] + n) && slot[1] & 7 != (due >> 28) & 7;
+                if !kept {
+                    held[ii as usize] = c;
+                    work += 1;
+                }
+                assert_eq!(held[ii as usize], c, "frame {f} slot {ii}");
+            }
+            if step[0].abs() + step[1].abs() <= 1 && f > 0 {
+                assert!(work <= n * n / 8 + n, "frame {f}: {work} cells for one step");
+            }
+        }
+        let src = include_str!("../shaders/grass.wgsl");
+        assert!(src.contains("(due & 0xffff) - 32768, ((due >> 16u) & 0xfff) - 2048") && src.contains("(due >> 28u) & 7"));
     }
 }
 

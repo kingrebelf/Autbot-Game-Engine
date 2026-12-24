@@ -34,6 +34,8 @@ use std::time::Instant;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_GPU_BODIES: usize = 8;
 const GRASS_SPACING: f64 = 0.42;
+/// The grass grid is 600 cells across at most (`grass_side` in grass.wgsl); this is its half width in metres.
+const GRASS_MAX: f32 = 126.0;
 /// How long the air stays wet after rain (s, the time constant of `Engine::rain_after`).
 const RAIN_AFTER_S: f32 = 240.0;
 
@@ -1380,6 +1382,7 @@ impl Engine {
         order.insert(0, fb);
         order.truncate(MAX_GPU_BODIES);
         let mut planets: Vec<u8> = Vec::with_capacity(renderer::PLANETS_SIZE as usize);
+        let part = crate::perf::Stopwatch::new();
         let mut biome_lut = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::LUT_VEC4];
         let mut biome_vary = vec![[0.0f32; 4]; 8 * crate::biomes::LUT_CELLS * crate::biomes::VARY_VEC4];
         let mut layers = vec![procgen::GpuLayer::zeroed(); MAX_GPU_BODIES * procgen::MAX_LAYERS];
@@ -1496,6 +1499,7 @@ impl Engine {
                 (shadow_nodes, shadow_node_first, shadow_node_counts) = Terrain::cull_shadow_casters(&keyed, counts, &main_planes, sun_dir, &splits, intervals, 8192);
             }
         }
+        self.renderer.perf.cpu("bf bodies", part.ms()); // (the parts of "build frame")
         planets.extend_from_slice(bytemuck::cast_slice(&layers));
         // The terrain edits of the bodies drawn, with their hash grid (stamp_grid.rs), go to the GPU only when they
         // change: thousands of them are megabytes.
@@ -1563,6 +1567,7 @@ impl Engine {
         planets.extend_from_slice(bytemuck::cast_slice(&biome_lut));
         planets.extend_from_slice(bytemuck::cast_slice(&shape_lut));
 
+        let part = crate::perf::Stopwatch::new();
         // vegetation tiles: one camera-relative transform per slot
         let mut tile_xf = vec![TileXf::zeroed(); self.forest.total_slots as usize];
         for (slot, geo) in self.forest.tiles() {
@@ -1628,6 +1633,8 @@ impl Engine {
             vec![]
         };
 
+        self.renderer.perf.cpu("bf tiles", part.ms());
+        let part = crate::perf::Stopwatch::new();
         // entities
         let mut ents = vec![];
         let mut lights = vec![];
@@ -1767,6 +1774,8 @@ impl Engine {
             let added = std::mem::replace(&mut ctx.entities, list);
             ctx.entities.extend(added);
         }
+        self.renderer.perf.cpu("bf entities", part.ms());
+        let part = crate::perf::Stopwatch::new();
         // particles live on the body the player is on
         let particles = match frames.iter().find(|f| f.0 == fb) {
             Some(&(_, b2r, center)) if !self.particles.emitters.is_empty() => {
@@ -1897,6 +1906,7 @@ impl Engine {
             let up = crate::forest::Upload { slot: self.forest.extra_slot, instances: Arc::new(self.forest.extra.clone()) };
             self.renderer.upload_tiles(&[up], &[]);
         }
+        self.renderer.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
         // How dark the night is: 0 by day and through civil twilight, 1 once the sun is well under the
         // horizon. Night stays dark instead of being exposed up to look like day.
@@ -1956,7 +1966,7 @@ impl Engine {
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
-            misc: [s.canopy_height, s.grass_distance, s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
+            misc: [s.canopy_height, s.grass_distance.min(GRASS_MAX), s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),
             planet: [planet_c.x as f32, planet_c.y as f32, planet_c.z as f32, radius as f32],
             space: [alt as f32, atmosphere, frames.len() as f32, in_space],
@@ -2018,7 +2028,7 @@ impl Engine {
         self.wx_place = wx_place;
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
         crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
-        let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance } else { 0.0 };
+        let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance.min(GRASS_MAX) } else { 0.0 };
         let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
@@ -2074,6 +2084,7 @@ impl Engine {
             shadow_node_counts,
             shadow_node_first,
             rebase,
+            reanchored,
         }
     }
 
@@ -4399,6 +4410,8 @@ pub struct FrameOwned {
     pub shadow_node_counts: [u32; 4],
     pub shadow_node_first: [u32; 4],
     pub rebase: Option<(Mat4, Vec3)>,
+    /// the render frame has new axes (also when there was none before, which leaves `rebase` empty)
+    pub reanchored: bool,
 }
 
 impl FrameOwned {
@@ -4434,6 +4447,7 @@ impl FrameOwned {
             shadow_node_counts: self.shadow_node_counts,
             shadow_node_first: self.shadow_node_first,
             rebase: self.rebase,
+            reanchored: self.reanchored,
         }
     }
 }
