@@ -65,6 +65,7 @@ impl Ground for EngineGround<'_> {
     }
 }
 
+#[derive(Clone)]
 struct Stored {
     plan: SettlementPlan,
     params: Value,
@@ -199,6 +200,15 @@ pub(super) fn sites_near(p: Vec2, r: f32) -> Vec<(String, super::settlement::Sit
 /// The entities each stored plan spawned.
 pub(super) fn plan_entities() -> Vec<(String, Vec<u32>)> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).map(|(k, s)| (k.clone(), s.entities.clone())).collect()
+}
+
+/// What a plan's entity broke into belongs to the plan too (src/breakables): clearing it takes them away.
+pub fn adopt_entities(of: u32, ids: &[u32]) {
+    for s in PLANS.lock().unwrap().values_mut() {
+        if s.entities.contains(&of) {
+            std::sync::Arc::make_mut(s).entities.extend(ids);
+        }
+    }
 }
 
 /// An interior drawn away from the world (another thread does the planning and the modelling), ready to be put into it.
@@ -556,6 +566,7 @@ pub fn clear_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
 /// Take a built plan out of the world: its entities, clearings and felled trees.
 fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     let n = remove_ids(e, &st.entities);
+    crate::breakables::forget(e, &st.entities);
     e.gc_generated_meshes();
     let before = e.stamps.len();
     // Identical edits can belong to separate plans. Remove only this

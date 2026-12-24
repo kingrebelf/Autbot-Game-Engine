@@ -71,7 +71,7 @@ Choices are saved to `autbot_settings.json` and used at the next start.
 
 | Mode | Enter with | Behaviour |
 | --- | --- | --- |
-| walk | default; `F` again; `walk` | Walk 4 m/s, run 9 m/s, jump. Gravity of the body you are on. You collide with the ground, tree trunks, rocks and entities. In water up to chest height you wade; deeper you float and swim (2.2 m/s, 3.5 with `Shift`), dive with `Ctrl` or by swimming forward while looking down, and under water you swim where you look. |
+| walk | default; `F` again; `walk` | Walk 4 m/s, run 9 m/s, jump. Gravity of the body you are on. You collide with the ground, tree trunks, rocks and entities. In water up to chest height you wade; deeper you float and swim (1.8 m/s, 2.6 with `Shift`), pull yourself up onto low ledges, rafts and boats, dive with `Ctrl` or by swimming forward while looking down, and under water you swim where you look. |
 | fly | `F`; `fly` | No gravity. Base speed 40 m/s, changed with the mouse wheel or `speed N`; 6x with `Shift`. Above 1,500 m the speed grows with height, so space is seconds away. |
 | noclip | `N`; `noclip` | Fly, without collision. |
 | orbit | `orbit` | Free fall on a circular orbit. The movement keys are thrusters. Touching the ground puts you back on foot. |
@@ -202,7 +202,9 @@ See [SCRIPTING.md](SCRIPTING.md) and [SCENES.md](SCENES.md).
 | `help` | List the commands. |
 | `quit` (also `exit`) | Close the engine. |
 | `destroy [static\|light\|survival\|sandbox\|warfare\|arcade]` | What can break in this game ([DESTRUCTION.md](DESTRUCTION.md)). |
-| `swing` (also `chop`) | Swing the axe at the tree in front of you. |
+| `swing` (also `chop`) | Swing the axe at the tree, object or wall in front of you. |
+| `explode [kg] [metres]` | Set off that much TNT where you look. |
+| `smash` | Break what you look at. |
 | `fell` | Fell the tree in front of you at once. |
 
 ## Things worth knowing

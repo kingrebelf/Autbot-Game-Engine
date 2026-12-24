@@ -193,7 +193,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | turn your world into a game you can ship | [docs/GAMES.md](docs/GAMES.md) |
 | understand planets, moons, coordinates and gravity | [docs/UNIVERSE.md](docs/UNIVERSE.md) |
 | understand the clock, gravity, mass, falling, floating and swimming | [docs/PHYSICS.md](docs/PHYSICS.md) |
-| make trees (and later anything) choppable and destructible per game | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
+| make trees, objects and whole buildings breakable per game, with explosions and collapse | [docs/DESTRUCTION.md](docs/DESTRUCTION.md) |
 | drive BeamNG vehicle mods with soft-body damage and handling; crashes between cars; simulation levels | [docs/VEHICLES.md](docs/VEHICLES.md) |
 | tune a vehicle: engine, gears, suspension, tyres, aero, damage zones, paint, lights, seats | [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md) |
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
@@ -511,6 +511,11 @@ lane-level routing with an emergency mode. Move a junction and only its roads, l
 signals and signs, keep junctions clear, stop for pedestrians, park, pull over for ambulances and queue round
 crashes, with five personalities from calm to aggressive.
 
+Tyres know what they stand on: asphalt, gravel, grass, mud, sand, snow and ice each have their own grip, rain makes the
+road slippery, and wheels throw up smoke, spray and dust. Cars, crates, water and trees share one physical world: a car
+scatters cones, is stopped by a concrete block, floats for half a minute in a lake and goes down by the nose, and a tree
+that falls on it dents the roof.
+
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports
 its seats, doors and pedals for characters getting in.
@@ -521,6 +526,19 @@ its seats, doors and pedals for characters getting in.
 
 Details: [docs/VEHICLES.md](docs/VEHICLES.md), [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md),
 [docs/ROADS.md](docs/ROADS.md), [docs/TRAFFIC.md](docs/TRAFFIC.md).
+
+## Destruction
+
+Things break as their material does, by the energy it really takes. Glass shatters, planks splinter, brick and
+concrete fall into chunks, posts shear off. A breached building opens into its walls, floors and roof; a support graph
+decides what still stands, and what does not comes down storey by storey. `explode` sends out a real blast wave that walls
+and hills shield. Each game chooses how much of this it wants (`set_destruction`), and `restore` puts everything back.
+
+![A brick house brought down by a charge inside it: bricks, floor slabs and pieces of roof between its neighbours](docs/images/destruction_house.jpg)
+
+![A Skyline R34 goes through a wooden fence at 77 km/h (left) and a brick wall (right), which takes it down to 47 km/h, breaks its side windows and leaves the bricks beside the hole standing](docs/images/vehicle_breaks.jpg)
+
+Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
 
 ## Console commands
 

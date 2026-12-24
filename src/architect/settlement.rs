@@ -2249,13 +2249,18 @@ pub fn name_sites(p: &mut SettlementPlan, region: &str, year: i32, town: &str, s
     for b in p.buildings.iter_mut().filter(|b| super::civic::has(&b.building)) {
         let at = Place::new(region, year, &p.town).at(&format!("{plan}/{}", b.id));
         // the second school of a town is not called what the first one is
-        for k in 0..12u64 {
+        let mut own = false;
+        for k in 0..24u64 {
             let n = company(&b.building, b.seed.wrapping_add(k * 7919), &at);
-            let new = taken.insert(n.name.clone());
+            own = taken.insert(n.name.clone()) || n.lore;
             b.name = n.name;
-            if new || n.lore {
+            if own {
                 break;
             }
+        }
+        // out of names: a number, as school boards and fire brigades do
+        if !own {
+            b.name = (2..).map(|k| format!("{} No. {k}", b.name)).find(|n| taken.insert(n.clone())).unwrap_or_default();
         }
     }
 }

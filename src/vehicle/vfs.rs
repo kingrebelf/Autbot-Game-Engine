@@ -28,6 +28,8 @@ pub struct Vfs {
     /// Collada file -> the node names in it (a quick text scan, cached): stock meshes live in shared files
     /// such as `common/tires/tires.dae` whose names say nothing about the meshes inside
     dae_names: Mutex<HashMap<String, std::sync::Arc<std::collections::HashSet<String>>>>,
+    /// part name -> the .jbeam file that defines it, over every vehicle; made at the first look-up after a mount
+    part_index: Mutex<Option<HashMap<String, String>>>,
 }
 
 pub fn norm(p: &str) -> String {
@@ -47,7 +49,7 @@ pub fn norm(p: &str) -> String {
 
 impl Default for Vfs {
     fn default() -> Self {
-        Vfs { sources: vec![], index: HashMap::new(), order: vec![], dae_names: Mutex::new(HashMap::new()) }
+        Vfs { sources: vec![], index: HashMap::new(), order: vec![], dae_names: Mutex::new(HashMap::new()), part_index: Mutex::new(None) }
     }
 }
 
@@ -109,6 +111,7 @@ impl Vfs {
             }
             self.sources.push((label, Source::Zip(Mutex::new(z))));
         }
+        *self.part_index.lock().map_err(|_| "index lock poisoned".to_string())? = None;
         let mut added = 0;
         for (virt, stored) in names {
             let k = norm(&virt);
@@ -208,6 +211,25 @@ impl Vfs {
         names
     }
 
+    /// The .jbeam file of any mounted vehicle that defines a part (shared ones in `vehicles/common` first).
+    pub fn part_file(&self, part: &str) -> Option<String> {
+        let mut ix = self.part_index.lock().ok()?;
+        let ix = ix.get_or_insert_with(|| {
+            use rayon::prelude::*;
+            let mut files: Vec<&String> = self.order.iter().filter(|p| p.starts_with("vehicles/") && p.ends_with(".jbeam")).collect();
+            files.sort_by_key(|p| !p.starts_with("vehicles/common/"));
+            let names: Vec<Vec<String>> = files.par_iter().map(|f| self.read(f).map(|b| scan_top_keys(&b)).unwrap_or_default()).collect();
+            let mut m = HashMap::new();
+            for (f, ns) in files.iter().zip(names) {
+                for n in ns {
+                    m.entry(n).or_insert_with(|| f.to_string());
+                }
+            }
+            m
+        });
+        ix.get(part).cloned()
+    }
+
     pub fn source_labels(&self) -> Vec<String> {
         self.sources.iter().map(|s| s.0.clone()).collect()
     }
@@ -243,6 +265,45 @@ pub fn scan_node_names(b: &[u8]) -> std::collections::HashSet<String> {
             out.insert(n);
         }
         i = end;
+    }
+    out
+}
+
+/// The keys of the outermost object of a jbeam text, without parsing the rest.
+pub fn scan_top_keys(b: &[u8]) -> Vec<String> {
+    let mut out = vec![];
+    let (mut i, mut depth) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i += 2 + find(&b[i + 2..], b"*/").map(|e| e + 1).unwrap_or(b.len());
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            b'"' => {
+                let st = i + 1;
+                i = st;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                if depth == 1 && i < b.len() {
+                    let mut j = i + 1;
+                    while b.get(j).is_some_and(|c| c.is_ascii_whitespace()) {
+                        j += 1;
+                    }
+                    if b.get(j) == Some(&b':') {
+                        out.push(String::from_utf8_lossy(&b[st..i]).into_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
     }
     out
 }

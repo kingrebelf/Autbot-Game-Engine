@@ -2607,6 +2607,7 @@ pub fn fallbacks(k: &str) -> &'static [&'static str] {
         "commercial_line" => &["stove"],
         "stage" => &["lectern"],
         "altar" => &["shrine"],
+        "lavatory_bank" => &["vanity_double", "lavatory"],
         "manger" => &["hay_store"],
         _ => &[],
     }

@@ -297,7 +297,7 @@ impl Shape {
             hi = DVec3::splat(1.0);
         }
         let mut wheels = vec![];
-        for w in &def.wheels {
+        for (wi, w) in def.wheels.iter().enumerate() {
             let (a, b) = (local[w.node1], local[w.node2]);
             let nodes: Vec<usize> = w.tire_nodes.iter().chain(w.hub_nodes.iter()).copied().collect();
             let hub = (a + b) * 0.5;
@@ -307,7 +307,15 @@ impl Shape {
                 let d = local[i] - hub;
                 iw += sim.m[i] * (d - axis * d.dot(axis)).length_squared();
             }
-            wheels.push(ShapeWheel { hub, axis, radius: w.radius.max(0.05), nodes, inertia: iw.max(0.8) });
+            // a wheel that stands on the ground is as high as its load leaves it: with the built radius the
+            // suspension would find itself squeezed and throw the car up
+            let mut radius = w.radius.max(0.05);
+            if sim.wheels.get(wi).is_some_and(|x| x.contacts > 0) {
+                let at = com + r * hub;
+                let (gh, gn) = sim.ground.at(at.x, at.z);
+                radius = ((at.y - gh) * gn.normalize().y).clamp(radius * 0.85, radius);
+            }
+            wheels.push(ShapeWheel { hub, axis, radius, nodes, inertia: iw.max(0.8) });
         }
         let com_height = if wheels.is_empty() { -lo.y } else { wheels.iter().map(|w| w.radius - w.hub.y).fold(f64::MIN, f64::max) };
         // extremes of the collision nodes in 26 directions
@@ -362,6 +370,14 @@ pub struct RigidWheel {
     pub angle: f64,
     pub steers: bool,
     pub corner_mass: f64,
+    /// travel from the kept shape's length up to the bump stop, and the longest it extends
+    pub bump: f64,
+    pub droop: f64,
+    /// anti-roll rate against the wheel across the axle (N/m per metre of difference), and that wheel
+    pub roll: f64,
+    pub across: Option<usize>,
+    /// road-wheel angle at full steering left and right, radians
+    pub lock: [f64; 2],
 }
 
 /// One rigid body for a whole car.
@@ -376,8 +392,12 @@ pub struct RigidBody {
 }
 
 const MOUNT: f64 = 0.3;
+/// Until the car's own suspension has been measured (rig.rs), and for cars without one: a family car's.
 const STEER_LOCK: f64 = 0.55;
 const SUSP_HZ: f64 = 1.5;
+
+/// Nodes of a soft tyre that carry its load at a time, about.
+const PATCH: f64 = 5.0;
 
 impl RigidBody {
     pub fn new(shape: &Shape, pos: DVec3, rot: DQuat, v: DVec3, w: DVec3, gravity: f64) -> RigidBody {
@@ -406,10 +426,40 @@ impl RigidBody {
             .map(|(wh, &f)| {
                 let m = f / g;
                 let k = m * ws * ws;
-                RigidWheel { k, c: 2.0 * 0.45 * (k * m).sqrt(), free: MOUNT + f / k, mount: MOUNT, len: MOUNT, angle: 0.0, steers: wh.hub.z < 0.0, corner_mass: m }
+                let steers = wh.hub.z < 0.0;
+                RigidWheel { k, c: 2.0 * 0.45 * (k * m).sqrt(), free: MOUNT + f / k, mount: MOUNT, len: MOUNT, angle: 0.0, steers, corner_mass: m, bump: MOUNT - 0.06, droop: f64::MAX, roll: 0.0, across: None, lock: if steers { [-STEER_LOCK, STEER_LOCK] } else { [0.0; 2] } }
             })
             .collect();
         RigidBody { pos, rot, v, w, wheels }
+    }
+
+    /// Give it the suspension and steering measured on the car itself: springs (with the tyre's own give in
+    /// series), dampers, travel, anti-roll bars and lock.
+    pub fn apply_rig(&mut self, shape: &Shape, rig: &super::rig::Rig, gravity: f64) {
+        if rig.wheels.len() != self.wheels.len() {
+            return;
+        }
+        let g = gravity.max(0.1);
+        for (i, m) in rig.wheels.iter().enumerate() {
+            let across = (0..shape.wheels.len()).filter(|&j| j != i && (shape.wheels[j].hub.z - shape.wheels[i].hub.z).abs() < 0.4 && shape.wheels[j].hub.x * shape.wheels[i].hub.x < 0.0).min_by(|&a, &b| (shape.wheels[a].hub.x + shape.wheels[i].hub.x).abs().total_cmp(&(shape.wheels[b].hub.x + shape.wheels[i].hub.x).abs()));
+            let rw = &mut self.wheels[i];
+            let series = |k: f64| k * m.tyre / (k + m.tyre);
+            let load = rw.corner_mass * g;
+            rw.k = series(m.spring);
+            // a tyre in front of the damper takes part of the motion; never less than a worn damper's share
+            rw.c = (m.damp * (rw.k / m.spring).powi(2)).clamp(0.12 * 2.0 * (rw.k * rw.corner_mass).sqrt(), 1.1 * 2.0 * (rw.k * rw.corner_mass).sqrt());
+            rw.free = rw.mount + load / rw.k;
+            rw.bump = m.bump.min(rw.mount - 0.02);
+            rw.droop = m.droop + load / m.tyre;
+            rw.roll = (series(m.spring + m.roll) - rw.k).max(0.0) * 0.5;
+            rw.across = across;
+            rw.lock = m.steer.map(|a| if a.abs() < 0.01 { 0.0 } else { a.clamp(-1.2, 1.2) });
+        }
+    }
+
+    /// Road-wheel angle of a wheel, radians, positive to the right.
+    fn steer_angle(rw: &RigidWheel, steer: f64) -> f64 {
+        if steer >= 0.0 { rw.lock[1] * steer } else { -rw.lock[0] * steer }
     }
 
     /// From the soft body as it is now: its shape and motion (the wheels' own spin left out of the angular
@@ -469,10 +519,13 @@ impl RigidBody {
         if turn || spin {
             for (wi, wh) in shape.wheels.iter().enumerate() {
                 let (Some(sw), Some(rw)) = (sim.wheels.get(wi), self.wheels.get(wi)) else { continue };
-                let q = if turn { DQuat::from_axis_angle(wh.axis, rw.angle * sw.fwd) } else { DQuat::IDENTITY };
+                // drawn: turned, steered, and up or down where the suspension has it (the nodes the wheel is
+                // made of; its links stay with the body, as a car this far away does not show them)
+                let q = if turn { DQuat::from_rotation_y(-RigidBody::steer_angle(rw, sim.steer_now)) * DQuat::from_axis_angle(wh.axis, rw.angle * sw.fwd) } else { DQuat::IDENTITY };
+                let lift = if turn { DVec3::Y * (rw.mount - rw.len).clamp(-0.25, 0.25) } else { DVec3::ZERO };
                 let om = if spin { r * wh.axis * (sw.omega * sw.fwd) } else { DVec3::ZERO };
                 for &i in &wh.nodes {
-                    let lp = wh.hub + q * (shape.local[i] - wh.hub);
+                    let lp = wh.hub + lift + q * (shape.local[i] - wh.hub);
                     let d = r * lp;
                     sim.x[i] = self.pos + d;
                     sim.v[i] = self.v + self.w.cross(d) + om.cross(r * (lp - wh.hub));
@@ -492,34 +545,50 @@ impl RigidBody {
         let mut f = DVec3::new(0.0, -sim.gravity * shape.mass, 0.0);
         let mut tq = DVec3::ZERO;
         let iinv = r * shape.inertia_inv * r.transpose();
+        // brakes and driving aids, as the soft body has them
+        {
+            let (v, w, pos) = (self.v, self.w, self.pos);
+            let (fw, left) = (-r.col(2), -r.col(0));
+            let m = super::aids::Motion { speed: v.dot(fw), side: v.dot(left), yaw_rate: -w.dot(up) };
+            let (steer, rws) = (sim.steer_now, &self.wheels);
+            let hub = |wl: &super::sim::Wheel| {
+                let Some(i) = shape.wheels.iter().position(|q| q.nodes.first() == wl.def.tire_nodes.first().or(wl.def.hub_nodes.first()) && !q.nodes.is_empty()) else { return v.dot(fw) };
+                let d = RigidBody::steer_angle(&rws[i], steer);
+                (v + w.cross(r * shape.wheels[i].hub)).dot(r * DVec3::new(d.sin(), 0.0, -d.cos()))
+            };
+            if let Some(cut) = sim.aids.step(h, &mut sim.wheels, &sim.drivetrain.applied, steer, cfg, m, hub, cfg.grip * cfg.ground_friction * sim.ground.grip(pos.x, pos.z).peak) {
+                sim.drivetrain.cut = cut;
+            }
+        }
         let torques = sim.drivetrain.torques(&sim.wheels);
         let applied = sim.drivetrain.applied;
         let mu_g = cfg.grip * cfg.ground_friction;
-        let delta = sim.steer_now * STEER_LOCK;
+        // the anti-roll bars work on how far the two sides were in last step
+        let mut roll = [0.0f64; super::driveline::MAX_WHEELS];
+        for (i, rw) in self.wheels.iter().enumerate().take(roll.len()) {
+            if let Some(o) = rw.across.and_then(|j| self.wheels.get(j)) {
+                roll[i] = rw.roll * (o.len - rw.len);
+            }
+        }
         for (wi, wh) in shape.wheels.iter().enumerate() {
             let Some(rw) = self.wheels.get_mut(wi) else { continue };
             let mount = self.pos + r * (wh.hub + DVec3::Y * rw.mount);
-            let (gh, gn) = sim.ground.at(mount.x, mount.z);
+            let (gh, gn) = super::bodies::floor(sim, mount);
             let n = gn.normalize();
             // distance along "down" from the mount to the ground plane
             let cosd = (-down.dot(n)).max(0.2);
             let t = (mount.y - gh) * n.y / cosd;
             let len = t - wh.radius;
             let Some(sw) = sim.wheels.get_mut(wi) else { continue };
-            let bt = {
-                let mut bt = sw.def.brake_torque * applied.brake * (1.0 - sw.abs_cut) + sw.def.parking_torque * applied.handbrake;
-                if bt <= 0.0 && sw.def.parking_torque <= 0.0 && applied.handbrake > 0.0 && sw.def.brake_torque > 0.0 && wi >= 2 {
-                    bt = sw.def.brake_torque * applied.handbrake * 0.6;
-                }
-                bt
-            };
+            let bt = super::aids::brake_torque(&sw.def, &sw.aid, sw.abs_cut, applied.handbrake, !sw.def.front, cfg.brake_fade);
             let drive = if sw.broken_axle { 0.0 } else { torques.get(wi).copied().unwrap_or(0.0) };
             sw.drive = drive;
             sw.brake = bt;
             let iw = wh.inertia;
-            if len >= rw.free {
+            let longest = rw.free.min(rw.mount + rw.droop);
+            if len >= longest {
                 // in the air: the wheel spins freely under drive and brakes
-                rw.len = rw.free;
+                rw.len = longest;
                 let mut om = sw.omega + h * drive / iw;
                 let db = bt * h / iw;
                 om = if om.abs() <= db { 0.0 } else { om - db * om.signum() };
@@ -533,21 +602,28 @@ impl RigidBody {
             let len_c = len.max(0.0);
             let ldot = (len_c - rw.len) / h;
             rw.len = len_c;
-            let mut fs = rw.k * (rw.free - len_c) - rw.c * ldot;
-            if len_c < 0.06 {
-                fs += rw.k * 12.0 * (0.06 - len_c);
+            let mut fs = rw.k * (rw.free - len_c) - rw.c * ldot + roll.get(wi).copied().unwrap_or(0.0);
+            let stop = rw.mount - rw.bump;
+            if len_c < stop {
+                fs += rw.k * 12.0 * (stop - len_c);
             }
             let fz = fs.max(0.0);
             let hub = mount + down * len_c;
             let p = hub + down * wh.radius;
             let vp = self.v + self.w.cross(p - self.pos);
-            let heading = if rw.steers { DVec3::new(delta.sin(), 0.0, -delta.cos()) } else { DVec3::NEG_Z };
+            let delta = RigidBody::steer_angle(rw, sim.steer_now);
+            let heading = if delta != 0.0 { DVec3::new(delta.sin(), 0.0, -delta.cos()) } else { DVec3::NEG_Z };
             let hw = r * heading;
             let fwd = (hw - n * hw.dot(n)).normalize_or(hw);
             let side = fwd.cross(n);
             let vx = vp.dot(fwd);
             let vy = vp.dot(side);
-            let mu = 1.1 * mu_g;
+            let ground = sim.ground.grip(p.x, p.z);
+            // (cars built in have rims only: a good road tyre)
+            let (stat, slid) = sw.def.tire_nodes.first().map_or((1.1, 0.9), |i| (sim.fric[*i], sim.sfric[*i]));
+            // (a soft tyre spreads its load over its nodes: the law counts for one of them)
+            let each = fz / PATCH;
+            let mu = mu_g * sw.law.mu(stat, slid, each, 0.0, ground);
             let rad = wh.radius;
             // longitudinal: slip stiffness solved implicitly with the wheel's spin (steady at any step)
             let kx = 12.0 * fz / vx.abs().max(2.0);
@@ -568,7 +644,9 @@ impl RigidBody {
             let cap = mu * fz;
             let mag = (fx * fx + fy * fy).sqrt();
             if mag > cap && mag > 1e-9 {
-                let s = cap / mag;
+                // past the edge it slides: by how much says how it still holds
+                let slide = ((om * rad - vx).hypot(vy) - mu * vx.abs().max(1.0) / 12.0).max(0.0);
+                let s = mu_g * sw.law.mu(stat, slid, each, slide, ground) * fz / mag;
                 fx *= s;
                 fy *= s;
                 // sliding: the wheel spins up or down by what the ground gives
@@ -579,7 +657,7 @@ impl RigidBody {
                     }
                 }
             }
-            fx -= 0.012 * fz * vx.clamp(-1.0, 1.0);
+            fx -= (0.012 + ground.roll) * fz * vx.clamp(-1.0, 1.0);
             sw.omega = om;
             rw.angle += om * h;
             sw.contacts = 1;
@@ -589,7 +667,7 @@ impl RigidBody {
             f += force;
             tq += (p - self.pos).cross(force);
         }
-        // the body's extremes against the ground, boxes and tree trunks
+        // the body's extremes against the ground
         let w0 = 0.25 / h;
         let contact = |p: DVec3, n: DVec3, depth: f64, mu: f64, f: &mut DVec3, tq: &mut DVec3, v: DVec3, w: DVec3| -> f64 {
             let rr = p - self.pos;
@@ -615,30 +693,7 @@ impl RigidBody {
             let n = gn.normalize();
             let depth = (gh - p.y) * n.y;
             if depth > 0.0 {
-                contact(p, n, depth, 0.6 * cfg.ground_friction, &mut f, &mut tq, v, w);
-            }
-            for bx in &sim.boxes {
-                let d = p - bx.center;
-                let l = DVec3::new(d.dot(bx.axes[0]), d.dot(bx.axes[1]), d.dot(bx.axes[2]));
-                let pen = bx.half - l.abs();
-                if pen.x <= 0.0 || pen.y <= 0.0 || pen.z <= 0.0 {
-                    continue;
-                }
-                let (k, depth) = if pen.x < pen.y && pen.x < pen.z { (0, pen.x) } else if pen.y < pen.z { (1, pen.y) } else { (2, pen.z) };
-                contact(p, bx.axes[k] * l[k].signum(), depth, 0.7, &mut f, &mut tq, v, w);
-            }
-            for (ti, t) in sim.trunks.iter().enumerate() {
-                if p.y < t.base - 0.3 || p.y > t.base + t.height {
-                    continue;
-                }
-                let d = DVec3::new(p.x - t.x, 0.0, p.z - t.z);
-                let l = d.length();
-                if l < t.radius && l > 1e-6 {
-                    let e = contact(p, d / l, t.radius - l, 0.6, &mut f, &mut tq, v, w);
-                    if let Some(hit) = sim.trunk_hits.get_mut(ti) {
-                        *hit += e;
-                    }
-                }
+                contact(p, n, depth, 0.6 * cfg.ground_friction * sim.ground.grip(p.x, p.z).peak.max(0.4), &mut f, &mut tq, v, w);
             }
         }
         // air drag
@@ -654,6 +709,8 @@ impl RigidBody {
         self.pos += self.v * h;
         let dq = DQuat::from_scaled_axis(self.w * h);
         self.rot = (dq * self.rot).normalize();
+        super::water::push_rigid(sim, self, shape, h);
+        super::bodies::touch_rigid(sim, self, shape, h);
     }
 }
 
@@ -670,6 +727,8 @@ pub struct LightState {
     pub steer: f64,
     /// height offset left from the level before, eased away
     pub y_off: f64,
+    /// how far the wheels have rolled, m (for drawing them)
+    pub rolled: f64,
 }
 
 /// Something a car may have to slow down for.
@@ -766,6 +825,9 @@ pub struct LevelState {
     /// physical car that is not such a car (the player's, a parked mod car) or after a collision, never because
     /// it is near the viewer or close behind another traffic car
     pub interact_only: bool,
+    /// the car's measured suspension and steering (rig.rs), once it is known
+    pub rig: Option<std::sync::Arc<super::rig::Rig>>,
+    pub rig_key: String,
 }
 
 impl LevelState {
@@ -787,7 +849,44 @@ impl LevelState {
             cost_ms: 0.0,
             clearance: 0.0,
             interact_only: false,
+            rig: None,
+            rig_key: super::rig::start(def),
         }
+    }
+
+    /// How a wheel is turned (radians about its axle, as the drawing counts), steered (to the right) and lifted
+    /// by its suspension, at the levels where its nodes do not show it.
+    pub fn wheel_pose(&self, sim: &Sim, wi: usize) -> (f64, f64, f64) {
+        let fwd = sim.wheels.get(wi).map(|w| w.fwd).unwrap_or(1.0);
+        match (self.level, &self.rigid) {
+            (Level::Rigid, Some(rb)) => rb.wheels.get(wi).map(|w| (w.angle * fwd % std::f64::consts::TAU, RigidBody::steer_angle(w, sim.steer_now), (w.mount - w.len).clamp(-0.2, 0.2))).unwrap_or_default(),
+            (Level::Light, _) => self.shape.wheels.get(wi).map(|w| (self.light.rolled / w.radius % std::f64::consts::TAU * fwd, if w.hub.z < 0.0 { self.light.steer } else { 0.0 }, 0.0)).unwrap_or_default(),
+            _ => (0.0, 0.0, 0.0),
+        }
+    }
+
+    /// Take the suspension rig's result when it is ready.
+    pub fn take_rig(&mut self, sim: &mut Sim) {
+        if self.rig.is_some() || self.rig_key.is_empty() {
+            return;
+        }
+        let Some(r) = super::rig::get(&self.rig_key) else { return };
+        self.set_rig(sim, r);
+    }
+
+    pub fn set_rig(&mut self, sim: &mut Sim, r: std::sync::Arc<super::rig::Rig>) {
+        if r.lock > 0.1 {
+            sim.aids.lock = r.lock;
+        }
+        if let Some(rb) = self.rigid.as_mut() {
+            rb.apply_rig(&self.shape, &r, sim.gravity);
+        }
+        self.rig = Some(r);
+    }
+
+    /// Road-wheel angle at full lock, radians.
+    pub fn lock(&self) -> f64 {
+        self.rig.as_ref().map(|r| r.lock).filter(|l| *l > 0.1).unwrap_or(STEER_LOCK)
     }
 
     /// Pose for callers: (centre of mass, yaw, forward speed).
@@ -836,6 +935,18 @@ fn write_light(sim: &mut Sim, st: &LevelState, r: DMat3) {
         sim.x[i] = l.pos + d;
         sim.v[i] = fwd * l.speed + wv.cross(d);
     }
+    // the wheels roll, and the front ones steer
+    for (wi, wh) in st.shape.wheels.iter().enumerate() {
+        let Some(sw) = sim.wheels.get_mut(wi) else { continue };
+        sw.omega = l.speed / wh.radius;
+        if wh.nodes.is_empty() {
+            continue;
+        }
+        let q = DQuat::from_rotation_y(if wh.hub.z < 0.0 { -l.steer } else { 0.0 }) * DQuat::from_axis_angle(wh.axis, (l.rolled / wh.radius % std::f64::consts::TAU) * sw.fwd);
+        for &i in &wh.nodes {
+            sim.x[i] = l.pos + r * (wh.hub + q * (st.shape.local[i] - wh.hub));
+        }
+    }
     sim.com = l.pos;
     sim.com_v = fwd * l.speed;
 }
@@ -858,7 +969,11 @@ pub fn transition(sim: &mut Sim, st: &mut LevelState, def: &VehicleDef, to: Leve
                 sim.update_com();
                 st.shape = Shape::from_sim(sim, def);
                 st.clearance = clearance(sim, ground);
-                st.rigid = Some(RigidBody::from_sim(sim, &st.shape));
+                let mut rb = RigidBody::from_sim(sim, &st.shape);
+                if let Some(k) = &st.rig {
+                    rb.apply_rig(&st.shape, k, sim.gravity);
+                }
+                st.rigid = Some(rb);
             }
             (Level::Rigid, Level::Full) => {
                 let rb = st.rigid.take().ok_or("no rigid body")?;
@@ -882,7 +997,7 @@ pub fn transition(sim: &mut Sim, st: &mut LevelState, def: &VehicleDef, to: Leve
                 let fwd = -r.col(2);
                 let yaw = yaw_of(fwd);
                 let gh = ground(rb.pos.x, rb.pos.z);
-                st.light = LightState { pos: rb.pos, yaw, speed: rb.v.dot(fwd), yaw_rate: rb.w.dot(r.col(1)), steer: 0.0, y_off: rb.pos.y - (gh + st.shape.com_height) };
+                st.light = LightState { pos: rb.pos, yaw, speed: rb.v.dot(fwd), yaw_rate: rb.w.dot(r.col(1)), steer: 0.0, y_off: rb.pos.y - (gh + st.shape.com_height), rolled: rb.wheels.first().map(|w| w.angle).unwrap_or(0.0) * st.shape.wheels.first().map(|w| w.radius).unwrap_or(0.3) };
                 if let Some(p) = &st.path {
                     st.progress = p.project(rb.pos, Some(st.progress), 50.0);
                 }
@@ -894,11 +1009,15 @@ pub fn transition(sim: &mut Sim, st: &mut LevelState, def: &VehicleDef, to: Leve
                 let (r, gh) = light_frame(l.pos, l.yaw, &st.shape, ground);
                 let pos = DVec3::new(l.pos.x, gh + st.shape.com_height + l.y_off, l.pos.z);
                 let fwd = -r.col(2);
-                let rb = RigidBody::new(&st.shape, pos, DQuat::from_mat3(&r).normalize(), fwd * l.speed, r.col(1) * l.yaw_rate, sim.gravity);
+                let mut rb = RigidBody::new(&st.shape, pos, DQuat::from_mat3(&r).normalize(), fwd * l.speed, r.col(1) * l.yaw_rate, sim.gravity);
                 for (wi, wh) in st.shape.wheels.iter().enumerate() {
                     if let Some(sw) = sim.wheels.get_mut(wi) {
                         sw.omega = l.speed / wh.radius;
                     }
+                    rb.wheels[wi].angle = l.rolled / wh.radius;
+                }
+                if let Some(k) = &st.rig {
+                    rb.apply_rig(&st.shape, k, sim.gravity);
                 }
                 rb.write_sim(sim, &st.shape, true, false);
                 st.rigid = Some(rb);
@@ -954,7 +1073,10 @@ fn step_light(sim: &mut Sim, st: &mut LevelState, me: u32, dt: f64, nbs: &[Neigh
         Some(p) if p.points.len() >= 2 => pursuit(p, st.progress, l.pos, fwd, wb, (4.0 + 0.6 * l.speed.abs()).clamp(5.0, 25.0)).clamp(-0.6, 0.6),
         _ => 0.0,
     };
-    l.steer = delta;
+    // the hands take time: no jerk of the front wheels as the aim moves on
+    l.steer += (delta - l.steer).clamp(-1.5 * dt, 1.5 * dt);
+    let delta = l.steer;
+    l.rolled += l.speed * dt;
     l.yaw_rate = l.speed / wb * delta.tan();
     let yaw_mid = l.yaw + l.yaw_rate * dt * 0.5;
     l.pos += fwd_of(yaw_mid) * (l.speed * dt);
@@ -991,8 +1113,9 @@ fn autopilot(sim: &mut Sim, st: &mut LevelState, me: u32, nbs: &[Neighbour]) {
     let goal = speed_goal(Some(p), st.progress, st.target_speed, sim.com, f, st.shape.half_len(), st.shape.half_width(), me, nbs);
     let delta = pursuit(p, st.progress, sim.com, f, st.shape.wheelbase, (4.0 + 0.6 * speed.abs()).clamp(5.0, 25.0));
     let err = goal - speed;
+    let lock = st.lock();
     let c = &mut sim.controls;
-    c.steer = (delta / STEER_LOCK).clamp(-1.0, 1.0);
+    c.steer = (delta / lock).clamp(-1.0, 1.0);
     if goal < 0.3 && speed.abs() < 0.5 {
         *c = Controls { steer: c.steer, handbrake: 1.0, ..Default::default() };
     } else {
@@ -1206,6 +1329,8 @@ pub struct Fleet {
     pub timings: Timings,
     /// smoothed per-car ms by level
     pub avg_ms: [f64; 4],
+    /// things that move and may be hit this frame (bodies.rs): set before `step`, pushed by it
+    pub bodies: Vec<crate::coupling::Proxy>,
 }
 
 impl Fleet {
@@ -1287,9 +1412,11 @@ impl Fleet {
             if !c.st.level.physical() {
                 continue;
             }
+            c.st.take_rig(c.sim);
             if c.st.autopilot && !c.driven && c.st.path.is_some() {
                 autopilot(c.sim, c.st, c.id, &nbs);
             }
+            c.sim.soft = c.st.level == Level::Full;
             c.sim.frame_begin(dt, c.cfg.unwrap_or(cfg));
         }
         // islands of physical cars whose boxes (grown by how far they can move this frame) overlap
@@ -1327,6 +1454,23 @@ impl Fleet {
                 }
             }
         }
+        // things that move join the cars that can reach them (two cars at one crate are one island)
+        let mut body_pairs: Vec<super::bodies::BodyPair> = vec![];
+        if !self.bodies.is_empty() {
+            let mut first: Vec<Option<usize>> = vec![None; self.bodies.len()];
+            for (k, &i) in phys.iter().enumerate() {
+                for p in super::bodies::body_pairs(i, cars[i].sim, &self.bodies, dt) {
+                    match first[p.body] {
+                        Some(o) => {
+                            let (ra, rb) = (find(&mut parent, k), find(&mut parent, o));
+                            parent[ra] = rb;
+                        }
+                        None => first[p.body] = Some(k),
+                    }
+                    body_pairs.push(p);
+                }
+            }
+        }
         // closing speeds of the candidate pairs, for the events
         let mut closing: HashMap<(u32, u32), f64> = HashMap::new();
         for &(ia, ib) in &pair_keys {
@@ -1347,6 +1491,29 @@ impl Fleet {
         }
         let n_isl = island_of.len();
         tm.islands = n_isl;
+        // each island takes its bodies and the pairs with them
+        let mut isl_bodies: Vec<Loose> = (0..n_isl).map(|_| Loose::default()).collect();
+        if !body_pairs.is_empty() {
+            let mut place: Vec<usize> = vec![0; cars.len()];
+            let mut count = vec![0; n_isl];
+            for (i, m) in member.iter().enumerate() {
+                if let Some(k) = m {
+                    place[i] = count[*k];
+                    count[*k] += 1;
+                }
+            }
+            let mut moved: Vec<Option<usize>> = vec![None; self.bodies.len()];
+            for mut p in body_pairs {
+                let isl = &mut isl_bodies[member[p.car].unwrap()];
+                let at = *moved[p.body].get_or_insert_with(|| {
+                    isl.bodies.push((p.body, self.bodies[p.body].clone()));
+                    isl.bodies.len() - 1
+                });
+                p.car = place[p.car];
+                p.body = at;
+                isl.pairs.push(p);
+            }
+        }
         let mut buckets: Vec<Vec<&mut CarMut>> = (0..n_isl).map(|_| vec![]).collect();
         let mut rest: Vec<&mut CarMut> = vec![];
         for (i, c) in cars.iter_mut().enumerate() {
@@ -1365,11 +1532,15 @@ impl Fleet {
         let results: Vec<(Vec<((u32, u32), PairState)>, f64)> = buckets
             .par_iter_mut()
             .zip(isl_pairs.into_par_iter())
-            .map(|(bucket, mut pairs)| {
-                let t_col = run_island(bucket, &mut pairs, nsteps, h, cfg, now);
+            .zip(isl_bodies.par_iter_mut())
+            .map(|((bucket, mut pairs), loose)| {
+                let t_col = run_island(bucket, &mut pairs, loose, nsteps, h, cfg, now);
                 (pairs, t_col)
             })
             .collect();
+        for (i, b) in isl_bodies.into_iter().flat_map(|l| l.bodies) {
+            self.bodies[i] = b;
+        }
         // contacts: events for those that began, and the collision hold on both cars
         let mut events = vec![];
         let mut touched: Vec<u32> = vec![];
@@ -1448,8 +1619,27 @@ fn aabb_of(sim: &Sim) -> (DVec3, DVec3) {
     }
 }
 
+/// The things that move in one island: (place in `Fleet::bodies`, the thing), and which car can reach which.
+#[derive(Default)]
+struct Loose {
+    bodies: Vec<(usize, crate::coupling::Proxy)>,
+    pairs: Vec<super::bodies::BodyPair>,
+}
+
+impl Loose {
+    fn step(&mut self, cars: &mut [&mut CarMut], h: f64) {
+        for p in self.pairs.iter_mut() {
+            let c = &mut cars[p.car];
+            super::bodies::touch_body(c.sim, c.st, &mut self.bodies[p.body].1, p, h);
+        }
+        for (_, b) in self.bodies.iter_mut() {
+            b.advance(h);
+        }
+    }
+}
+
 /// Sub-step one island. Returns the ms spent on collisions.
-fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], nsteps: usize, h: f64, cfg: &PhysicsCfg, now: f64) -> f64 {
+fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], loose: &mut Loose, nsteps: usize, h: f64, cfg: &PhysicsCfg, now: f64) -> f64 {
     let t0 = std::time::Instant::now();
     let mut t_col = 0.0;
     for (_, st) in pairs.iter_mut() {
@@ -1457,10 +1647,26 @@ fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], n
     }
     let coupled = cars.len() > 1 && !pairs.is_empty();
     if !coupled {
+        if loose.pairs.is_empty() {
+            for c in cars.iter_mut() {
+                let t = std::time::Instant::now();
+                step_car(c, nsteps, h, cfg, false);
+                c.st.cost_ms = t.elapsed().as_secs_f64() * 1000.0;
+            }
+            return 0.0;
+        }
+        for _ in 0..nsteps {
+            for c in cars.iter_mut() {
+                move_car(c, 1, h, cfg);
+            }
+            loose.step(cars, h);
+        }
         for c in cars.iter_mut() {
-            let t = std::time::Instant::now();
-            step_car(c, nsteps, h, cfg, false);
-            c.st.cost_ms = t.elapsed().as_secs_f64() * 1000.0;
+            finish_car(c);
+        }
+        let per = t0.elapsed().as_secs_f64() * 1000.0 / cars.len() as f64;
+        for c in cars.iter_mut() {
+            c.st.cost_ms = per;
         }
         return 0.0;
     }
@@ -1480,6 +1686,9 @@ fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], n
             let mut ba = body_of(ca.sim, ca.st);
             let mut bb = body_of(cb.sim, cb.st);
             collide::step_pair(&mut ba, ta, &mut bb, tb, st, h, &cfg.levels.contact, sub_time);
+        }
+        if !loose.pairs.is_empty() {
+            loose.step(cars, h);
         }
         t_col += tc.elapsed().as_secs_f64() * 1000.0;
     }
@@ -1503,23 +1712,27 @@ fn body_of<'a>(sim: &'a mut Sim, st: &'a mut LevelState) -> Body<'a> {
     }
 }
 
+/// `n` solver steps of one physical car, without what follows from them (`finish_car`).
+fn move_car(c: &mut CarMut, n: usize, h: f64, cfg: &PhysicsCfg) {
+    let cfg = c.cfg.unwrap_or(cfg);
+    match (c.st.level, c.st.rigid.as_mut()) {
+        (Level::Full, _) => (0..n).for_each(|_| c.sim.step(h, cfg)),
+        (Level::Rigid, Some(rb)) => (0..n).for_each(|_| rb.step(c.sim, &c.st.shape, h, cfg)),
+        _ => {}
+    }
+}
+
 /// `n` solver steps of one physical car. `coupled`: other cars read its nodes every step.
 fn step_car(c: &mut CarMut, n: usize, h: f64, cfg: &PhysicsCfg, coupled: bool) {
-    let cfg = c.cfg.unwrap_or(cfg);
+    move_car(c, n, h, cfg);
     match c.st.level {
         Level::Full => {
-            for _ in 0..n {
-                c.sim.step(h, cfg);
-            }
             if !coupled {
                 c.sim.update_com();
             }
         }
         Level::Rigid => {
             let Some(rb) = c.st.rigid.as_mut() else { return };
-            for _ in 0..n {
-                rb.step(c.sim, &c.st.shape, h, cfg);
-            }
             // nodes follow every step while coupled (the other car tests against them), else once a frame
             rb.write_sim(c.sim, &c.st.shape, !coupled, false);
         }

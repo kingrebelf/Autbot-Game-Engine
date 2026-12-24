@@ -42,28 +42,28 @@ impl Part {
 pub fn load_parts(vfs: &Vfs, dirs: &[String], parts: &mut HashMap<String, Part>, errors: &mut Vec<String>) {
     for d in dirs {
         for f in vfs.list(d) {
-            if !f.ends_with(".jbeam") {
-                continue;
-            }
-            let text = match vfs.read_text(&f) {
-                Ok(t) => t,
-                Err(e) => {
-                    errors.push(e);
-                    continue;
-                }
-            };
-            match jbeam::parse(&text) {
-                Ok(Value::Object(m)) => {
-                    for (k, v) in m {
-                        if v.is_object() && !parts.contains_key(&k) {
-                            parts.insert(k.clone(), Part { name: k, file: f.clone(), v });
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => errors.push(format!("{f}: {e}")),
+            if f.ends_with(".jbeam") {
+                load_file(vfs, &f, parts, errors);
             }
         }
+    }
+}
+
+fn load_file(vfs: &Vfs, f: &str, parts: &mut HashMap<String, Part>, errors: &mut Vec<String>) {
+    let text = match vfs.read_text(f) {
+        Ok(t) => t,
+        Err(e) => return errors.push(e),
+    };
+    match jbeam::parse(&text) {
+        Ok(Value::Object(m)) => {
+            for (k, v) in m {
+                if v.is_object() && !parts.contains_key(&k) {
+                    parts.insert(k.clone(), Part { name: k, file: f.to_string(), v });
+                }
+            }
+        }
+        Ok(_) => {}
+        Err(e) => errors.push(format!("{f}: {e}")),
     }
 }
 
@@ -155,6 +155,10 @@ fn table(rows: &Value, state: &mut Map<String, Value>, out: &mut Vec<Map<String,
                     header = a.iter().map(|x| clean_key(x.as_str().unwrap_or(""))).collect();
                     continue;
                 }
+                // `{"disable": true}` leaves out the rows after it, until it is cleared
+                if state.get("disable").is_some_and(|d| d.as_bool() == Some(true)) {
+                    continue;
+                }
                 let mut row = state.clone();
                 for (k, v) in a.iter().enumerate() {
                     if let Value::Object(o) = v {
@@ -169,9 +173,24 @@ fn table(rows: &Value, state: &mut Map<String, Value>, out: &mut Vec<Map<String,
                         row.insert(h.clone(), v.clone());
                     }
                 }
+                scale_row(&mut row);
                 out.push(row);
             }
             _ => {}
+        }
+    }
+}
+
+/// `scaleBeamSpring`-style options multiply the option they name.
+fn scale_row(row: &mut Map<String, Value>) {
+    if !row.keys().any(|k| k.starts_with("scale") && k.len() > 5) {
+        return;
+    }
+    let scales: Vec<(String, f64)> = row.iter().filter_map(|(k, v)| Some((k.strip_prefix("scale").filter(|x| !x.is_empty())?.to_string(), v.as_f64()?))).collect();
+    for (k, x) in scales {
+        let Some(key) = row.keys().find(|q| q.eq_ignore_ascii_case(&k)).cloned() else { continue };
+        if let Some(v) = row.get(&key).and_then(num).filter(|v| v.abs() < 1.0e30) {
+            row.insert(key, Value::from(v * x));
         }
     }
 }
@@ -208,13 +227,26 @@ fn groups(v: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// Merge `src` into `dst`: objects key by key, anything else replaced.
+/// Merge `src` into `dst`: objects key by key, anything else replaced. A key may carry a modifier that changes
+/// the value an earlier part gave: `$+key` adds, `$*key` multiplies, `$<+key` and `$>+key` put text or rows
+/// before or after it.
 fn merge(dst: &mut Value, src: &Value) {
     match (dst, src) {
         (Value::Object(d), Value::Object(s)) => {
             for (k, v) in s {
+                let (op, key) = ["$+", "$*", "$<+", "$>+"].iter().find_map(|m| k.strip_prefix(m).map(|r| (*m, r))).unwrap_or(("", k.as_str()));
+                if !op.is_empty() {
+                    modify(d, op, key, v);
+                    continue;
+                }
                 match d.get_mut(k) {
                     Some(dv) if dv.is_object() && v.is_object() => merge(dv, v),
+                    _ if v.is_object() => {
+                        // (through merge, so that no modifier key stays in the result)
+                        let mut o = json!({});
+                        merge(&mut o, v);
+                        d.insert(k.clone(), o);
+                    }
                     _ => {
                         d.insert(k.clone(), v.clone());
                     }
@@ -224,6 +256,28 @@ fn merge(dst: &mut Value, src: &Value) {
         (d, s) => *d = s.clone(),
     }
 }
+
+fn modify(d: &mut Map<String, Value>, op: &str, key: &str, v: &Value) {
+    let new = match (d.get(key), op) {
+        (None, "$*") => return,
+        (None, _) => v.clone(),
+        (Some(Value::Array(a)), "$<+" | "$>+" | "$+") => {
+            let add = v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]);
+            Value::Array(if op == "$<+" { add.into_iter().chain(a.iter().cloned()).collect() } else { a.iter().cloned().chain(add).collect() })
+        }
+        (Some(old), _) => match (num(old), num(v)) {
+            (Some(a), Some(b)) => Value::from(if op == "$*" { a * b } else { a + b }),
+            _ => match (old.as_str(), v.as_str()) {
+                (Some(a), Some(b)) => Value::from(if op == "$<+" { format!("{b}{a}") } else { format!("{a}{b}") }),
+                _ => return,
+            },
+        },
+    };
+    d.insert(key.to_string(), new);
+}
+
+/// Table sections this importer reads or can safely leave alone (text, sounds, editor data).
+const READ: &[&str] = &["energyStorage", "slots", "slots2", "variables", "nodes", "beams", "triangles", "quads", "hydros", "torsionbars", "slidenodes", "pressureWheels", "flexbodies", "props", "powertrain", "refNodes", "controller", "camerasInternal", "slotType", "sounds", "couplerNodes"];
 
 const TABLES: &[&str] = &[
     "nodes", "beams", "triangles", "quads", "hydros", "torsionbars", "slidenodes", "pressureWheels", "flexbodies", "props", "powertrain", "refNodes",
@@ -276,7 +330,8 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
 
     // the part tree, depth first in slot order; parts missing from the mod are looked for in other mounted models
     let mut placed: Vec<Placed> = vec![];
-    let mut searched: HashSet<String> = HashSet::new();
+    // other vehicles this one takes parts from: their meshes and materials count too
+    let mut donors: Vec<String> = vec![];
     let mut stack: Vec<(String, String, DVec3, bool, usize)> = vec![(main.clone(), "main".into(), DVec3::ZERO, false, 0)];
     let mut slot_offsets: Vec<(String, Value)> = vec![];
     while let Some((pname, slot, offset, has_off, depth)) = stack.pop() {
@@ -284,30 +339,38 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
             continue;
         }
         if !parts.contains_key(&pname) {
-            // look in the other models that are mounted (a mod reusing another mod's or the game's parts)
-            // (likely owners first: "etk_engine_i6" lives with the etk cars, common parts in "common")
-            let mut models = vfs.models();
-            let pre = pname.split('_').next().unwrap_or("").to_lowercase();
-            models.sort_by_key(|m| (!(m == "common" || (!pre.is_empty() && m.starts_with(&pre))), m.clone()));
-            for m in models {
-                if m != model && searched.insert(m.clone()) {
-                    let mut errs = vec![];
-                    load_parts(vfs, &[format!("vehicles/{m}")], &mut parts, &mut errs);
-                    if parts.contains_key(&pname) {
-                        break;
+            // a part of another mounted vehicle (another mod's, or the game's): the index says which file
+            if let Some(file) = vfs.part_file(&pname) {
+                let mut errs = vec![];
+                load_file(vfs, &file, &mut parts, &mut errs);
+                if let Some(m) = file.strip_prefix("vehicles/").and_then(|r| r.split('/').next()) {
+                    if m != model.to_lowercase() && m != "common" && !donors.iter().any(|x| x == m) {
+                        donors.push(m.to_string());
                     }
                 }
             }
         }
-        let Some(p) = parts.get(&pname) else {
+        let mut pname = pname;
+        if !parts.contains_key(&pname) {
             d.missing.push(format!("{slot}: {pname}"));
-            continue;
-        };
+            // a wheel from the game's shared parts: one of this vehicle's own wheels for the same slot stands in
+            let Some(own) = own_wheel(&parts, slot.split('|').next().unwrap_or(""), &pname) else { continue };
+            d.substitutes.push(format!("wheels: {own} in place of {pname}, which is not in the mod"));
+            pname = own;
+        }
+        let p = &parts[&pname];
         d.parts.push((slot.clone(), pname.clone()));
         placed.push(Placed { part: pname.clone(), slot: slot.clone(), offset, has_offset: has_off });
         let mut children = vec![];
         for (key, allow, def, sopts) in slots_of(&p.v) {
-            let pick = chosen.get(&key).cloned().or_else(|| allow.iter().find_map(|t| chosen.get(t).cloned())).unwrap_or(def.clone());
+            let mut pick = chosen.get(&key).cloned().or_else(|| allow.iter().find_map(|t| chosen.get(t).cloned())).unwrap_or(def.clone());
+            // under a stand-in wheel the tyre slot has another size: the configuration's tyre still says what to fit
+            if key.starts_with("tire_") && !chosen.contains_key(&key) && d.substitutes.iter().any(|x| x.starts_with("wheels: ") && x.contains(&pname)) {
+                let end = &key[..key.len().min(7)];
+                if let Some(t) = chosen.iter().filter(|(k, v)| k.starts_with(end) && !v.is_empty()).map(|(_, v)| v.clone()).min() {
+                    pick = t;
+                }
+            }
             if pick.is_empty() || pick == "none" {
                 continue;
             }
@@ -415,6 +478,21 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
             }
         }
     }
+    // tables that describe devices rather than geometry, as rows: energy stores (fuel tank, nitrous bottle, battery)
+    let mut st = Map::new();
+    let mut stores = vec![];
+    let mut ignored: HashMap<String, usize> = HashMap::new();
+    for (_, v, _) in &resolved {
+        table(&v["energyStorage"], &mut st, &mut stores);
+        for (k, x) in v.as_object().into_iter().flatten() {
+            if x.is_array() && !READ.contains(&k.as_str()) {
+                *ignored.entry(k.clone()).or_default() += 1;
+            }
+        }
+    }
+    d.sections.insert("energyStorage".into(), Value::Array(stores.into_iter().map(Value::Object).collect()));
+    d.ignored = ignored.into_iter().collect();
+    d.ignored.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     d.camera = d.sections.get("cameraChase").cloned().unwrap_or(Value::Null);
     // glow maps (lamp materials and the electrics that light them) and the interior cameras
     for (pname, v, off) in &resolved {
@@ -469,6 +547,7 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
                 sliding_friction: f(&r, "slidingFrictionCoef", fr),
                 collision: b(&r, "collision", true),
                 self_collision: b(&r, "selfCollision", false),
+                static_collision: b(&r, "staticCollision", true),
                 groups: groups(r.get("group")),
                 tire: false,
                 wheel: None,
@@ -674,7 +753,9 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
                 rot: r.get("rot").and_then(vec3).unwrap_or(DVec3::ZERO),
                 scale: r.get("scale").and_then(vec3).unwrap_or(DVec3::ONE),
                 non_flex: groups(r.get("nonFlexMaterials")),
-                deform_group: s(&r, "deformGroup"),
+                deform_group: groups(r.get("deformGroup")).join(","),
+                deform_base: s(&r, "deformMaterialBase"),
+                deform_damaged: s(&r, "deformMaterialDamaged"),
                 part: pname.clone(),
             });
         }
@@ -754,14 +835,19 @@ pub fn assemble(vfs: &Vfs, model: &str, opts: &Options) -> Result<VehicleDef, St
         d.warnings.push(format!("beam refers to missing node {m}"));
     }
     super::repair::run(&mut d);
-    for (_, v, _) in &resolved {
-        let _ = v;
+    // mesh and material files: the model's, then those of the vehicles it borrows parts from, then the game's
+    // shared ones (stock wheels, tyres, brakes, plates); the first definition of a material wins
+    let pick = |m: &str, end: &str| vfs.list(&format!("vehicles/{m}")).into_iter().filter(|f| f.ends_with(end)).collect::<Vec<_>>();
+    d.mesh_files = pick(model, ".dae");
+    d.material_files = pick(model, "materials.json");
+    for m in &donors {
+        d.mesh_files.extend(pick(m, ".dae"));
+        d.material_files.extend(pick(m, "materials.json"));
     }
-    // mesh and material files: every .dae of the model, and the common ones it may use
-    d.mesh_files = vfs.list(&format!("vehicles/{model}")).into_iter().filter(|f| f.ends_with(".dae")).collect();
-    d.material_files = vfs.list(&format!("vehicles/{model}")).into_iter().filter(|f| f.ends_with("materials.json")).collect();
-    // then the game's shared materials (stock wheels, tyres, brakes, plates), which the model's own win over
-    d.material_files.extend(vfs.list("vehicles/common").into_iter().filter(|f| f.ends_with("materials.json")));
+    d.material_files.extend(pick("common", "materials.json"));
+    if !donors.is_empty() {
+        d.substitutes.push(format!("parts taken from other mounted vehicles: {}", donors.join(", ")));
+    }
     Ok(d)
 }
 
@@ -804,12 +890,41 @@ fn beam_from(r: &Map<String, Value>, a: usize, bn: usize) -> BeamDef {
         spring_expansion: f(r, "springExpansion", spring),
         damp_expansion: f(r, "dampExpansion", damp),
         deform_limit: lim("deformLimit"),
-        deform_limit_expansion: lim("deformLimitExpansion"),
+        deform_limit_expansion: if r.get("deformLimitExpansion").and_then(num).is_some() { lim("deformLimitExpansion") } else { lim("deformLimit") },
         break_group: groups(r.get("breakGroup")).join(","),
         break_group_passive: f(r, "breakGroupType", 0.0) >= 1.0,
-        deform_group: s(r, "deformGroup"),
+        deform_group: groups(r.get("deformGroup")).join(","),
+        deform_ratio: f(r, "deformationTriggerRatio", 0.02).max(0.0),
+        damp_cutoff_hz: f(r, "dampCutoffHz", f(r, "beamDampCutoffHz", 0.0)).clamp(0.0, 1.0e6),
+        damp_split_rebound: f(r, "beamDampVelocitySplitRebound", f64::INFINITY),
+        bound_zone: f(r, "boundZone", 1.0).clamp(0.0, 1.0e3),
+        precompression_time: f(r, "beamPrecompressionTime", 0.0).clamp(0.0, 60.0),
+        disable_triangle_breaking: b(r, "disableTriangleBreaking", false),
         name: s(r, "name"),
     }
+}
+
+/// The `18x9` in a part name: rim diameter and width in inches.
+fn rim_size(name: &str) -> Option<(f64, f64)> {
+    name.split('_').find_map(|t| {
+        let (a, b) = t.split_once('x')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    })
+}
+
+/// The vehicle's own wheel part that fits `slot` and comes nearest in size to the missing one.
+fn own_wheel(parts: &HashMap<String, Part>, slot: &str, missing: &str) -> Option<String> {
+    if !slot.contains("wheel") || slot.contains("steer") {
+        return None;
+    }
+    let want = rim_size(missing).unwrap_or((17.0, 8.0));
+    let fits = |p: &&Part| p.slot_types().iter().any(|t| t == slot) && p.v["pressureWheels"].is_array() && p.v["nodes"].is_array();
+    let miss = |p: &Part| {
+        // the size of a wheel stands in its name or in that of its tyre slot
+        let size = rim_size(&p.name).or_else(|| slots_of(&p.v).iter().find_map(|x| rim_size(&x.0))).unwrap_or((17.0, 8.0));
+        (size.0 - want.0).abs() * 2.0 + (size.1 - want.1).abs()
+    };
+    parts.values().filter(fits).min_by(|a, b| miss(a).total_cmp(&miss(b)).then_with(|| a.name.cmp(&b.name))).map(|p| p.name.clone())
 }
 
 /// A tyre size read from the names of missing stock tyre parts ("tire_F_245_35_19_sport"): width (m),
@@ -828,7 +943,11 @@ fn tire_from_parts(missing: &[String]) -> Option<TireHint> {
         }
         let nums: Vec<f64> = part.split('_').filter_map(|x| x.parse::<f64>().ok()).collect();
         let kind = part.rsplit('_').next().unwrap_or("").to_string();
-        if nums.len() >= 3 {
+        if nums.len() >= 3 && nums[0] < 60.0 {
+            // "26.5_8.5_15": overall diameter, width and rim in inches (drag slicks, off-road tyres)
+            let (dia, w, rim) = (nums[0] * 0.0254, nums[1] * 0.0254, nums[2] * 0.0254);
+            sizes.push((slot.split('|').next().unwrap_or("").to_string(), w, ((dia - rim) * 0.5).max(0.03), rim, kind));
+        } else if nums.len() >= 3 {
             let (w, aspect, rim) = (nums[0] / 1000.0, nums[1] / 100.0, nums[2] * 0.0254);
             sizes.push((slot.split('|').next().unwrap_or("").to_string(), w, w * aspect, rim, kind));
         } else if let Some(sz) = part.split('_').find(|x| x.contains('x')) {
@@ -841,4 +960,47 @@ fn tire_from_parts(missing: &[String]) -> Option<TireHint> {
         }
     }
     (!sizes.is_empty()).then_some(TireHint { sizes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_applies_modifiers() {
+        let mut a = json!({"maxRPM": 7000, "sub": {"gain": 2.0}, "path": "b", "rows": [1]});
+        merge(&mut a, &json!({"$+maxRPM": 200, "$*missing": 2, "$<+path": "a", "$>+rows": [2], "sub": {"$*gain": 1.5}, "new": {"$+x": 1}}));
+        assert_eq!(a, json!({"maxRPM": 7200.0, "sub": {"gain": 3.0}, "path": "ab", "rows": [1, 2], "new": {"x": 1}}));
+    }
+
+    #[test]
+    fn rows_scale_and_disable() {
+        let mut st = Map::new();
+        let mut out = vec![];
+        table(&json!([["id1", "id2"], {"beamSpring": 100}, {"scalebeamSpring": 2}, ["a", "b"], {"disable": true}, ["c", "d"], {"disable": ""}, {"scalebeamSpring": ""}, ["e", "f"]]), &mut st, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!((f(&out[0], "beamSpring", 0.0), f(&out[1], "beamSpring", 0.0)), (200.0, 100.0));
+    }
+
+    #[test]
+    fn parts_come_from_other_vehicles_by_index() {
+        let dir = std::env::temp_dir().join(format!("autbot-donor-{}", std::process::id()));
+        let w = |p: &str, t: &str| {
+            let f = dir.join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, t).unwrap();
+        };
+        w("vehicles/mycar/mycar.jbeam", r#"{"mycar": {"slotType": "main", "slots": [["type", "default", "description"], ["gear", "zz_gear", "g"]],
+            "nodes": [["id", "posX", "posY", "posZ"], ["a", 0, 0, 0]]}}"#);
+        w("vehicles/donor/donor_gear.jbeam", "// { a comment\n{\"zz_gear\": {\"slotType\": \"gear\", \"nodes\": [[\"id\", \"posX\", \"posY\", \"posZ\"], [\"z\", 0, 0, 1]]},\n\"other\": {\"zz_not_top\": {}}}");
+        w("vehicles/donor/donor.materials.json", "{}");
+        let mut v = Vfs::default();
+        v.mount(&dir).unwrap();
+        assert_eq!(v.part_file("zz_gear").as_deref(), Some("vehicles/donor/donor_gear.jbeam"));
+        assert!(v.part_file("zz_not_top").is_none() && v.part_file("other").is_some());
+        let d = assemble(&v, "mycar", &Options::default()).unwrap();
+        assert!(d.missing.is_empty() && d.nodes.len() == 2, "{:?}", d.missing);
+        assert!(d.material_files.iter().any(|f| f.contains("donor")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

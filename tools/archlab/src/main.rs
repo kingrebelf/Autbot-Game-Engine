@@ -162,7 +162,7 @@ fn main() {
                     let era = &time.to_string();
                     let prof = profile_from(&json!({if time.is_string() { "era" } else { "year" }: time, "region": a.get("region").cloned().unwrap_or(json!("north_america")), "settlement": "city"})).0;
                     let rs = Library::get().resolve(&prof).unwrap();
-                    let (mut bad, mut notes, mut n, mut t, mut slow, mut rooms) = (vec![], std::collections::BTreeMap::<String, u32>::new(), 0, 0.0, 0.0f32, 0);
+                    let (mut bad, mut notes, mut n, mut t, mut slow, mut rooms, mut wrong) = (vec![], std::collections::BTreeMap::<String, u32>::new(), 0, 0.0, 0.0f32, 0, 0);
                     for seed in 0..seeds { for fixed in [false, true] {
                         let mut inp = Input { building: k.clone(), tier: "middle".into(), seed, ..Default::default() };
                         if fixed {
@@ -175,13 +175,13 @@ fn main() {
                         let p = civic::plan_building(&rs, &inp);
                         let dt = t0.elapsed().as_secs_f32(); t += dt; slow = slow.max(dt); n += 1;
                         match p {
-                            Some(p) => { rooms += p.levels.iter().map(|l| l.rooms.len()).sum::<usize>(); for m in &p.notes { *notes.entry(m.clone()).or_default() += 1; } for w in validate::building(&p, &rs).warnings.iter() { *notes.entry(format!("{}: {}", w.code, w.message.split(" on level").next().unwrap_or(""))).or_default() += 1; } }
+                            Some(p) => { rooms += p.levels.iter().map(|l| l.rooms.len()).sum::<usize>(); for m in &p.notes { *notes.entry(m.clone()).or_default() += 1; } let rep = validate::building(&p, &rs); if !rep.errors.is_empty() { wrong += 1; } for w in rep.errors.iter() { if let Some((q, lv)) = w.room.as_ref().and_then(|id| p.levels.iter().find_map(|l| l.rooms.iter().find(|r| &r.id == id).map(|q| (q, l)))) { let ds: Vec<String> = lv.doors.iter().filter(|d| d.a == q.id || d.b == q.id).map(|d| format!("{:?}{:.1}", d.axis, d.width)).collect(); let miss = w.message.rsplit(" has no ").next().unwrap_or("").to_string(); if std::env::var("ROOMS").is_ok() { eprintln!("{k} {era} {} {:.2}x{:.2} no {miss} doors {ds:?} have {:?}", q.kind, q.r.w(), q.r.d(), lv.items.iter().filter(|i| i.room == q.id && i.kind != "light" && i.item != "light_switch").map(|i| i.item.clone()).collect::<Vec<_>>()); } } *notes.entry(format!("ERROR {}: {}", w.code, w.message.split(" on level").next().unwrap_or(""))).or_default() += 1; } for w in rep.warnings.iter() { *notes.entry(format!("{}: {}", w.code, w.message.split(" on level").next().unwrap_or(""))).or_default() += 1; } }
                             None => bad.push(format!("seed {seed} {:?}x{:?} floors {:?}", inp.width, inp.depth, inp.floors)),
                         }
                     } }
-                    text += &format!("  {era}: {}/{n} planned, {:.0} rooms each, {:.2} s each, {slow:.2} worst\n", n - bad.len(), rooms as f32 / (n - bad.len()).max(1) as f32, t / n as f32);
+                    text += &format!("  {era}: {}/{n} planned, {wrong} with errors, {:.0} rooms each, {:.2} s each, {slow:.2} worst\n", n - bad.len(), rooms as f32 / (n - bad.len()).max(1) as f32, t / n as f32);
                     for b in bad.iter().take(show) { text += &format!("    FAIL {b}\n"); }
-                    let mut v: Vec<_> = notes.into_iter().collect(); v.sort_by_key(|x| std::cmp::Reverse(x.1));
+                    let mut v: Vec<_> = notes.into_iter().collect(); v.sort_by_key(|x| (!x.0.starts_with("ERROR"), std::cmp::Reverse(x.1)));
                     for (m, c) in v.iter().take(show * 2) { text += &format!("    {c} x {m}\n"); }
                 }
                 out.lock().unwrap().insert(k.clone(), text);

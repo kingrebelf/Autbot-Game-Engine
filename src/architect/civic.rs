@@ -334,7 +334,14 @@ fn unit_of(rs: &RuleSet, w: &Want, dept: usize, zone: u8) -> Option<Unit> {
         return Some(Unit { room: String::new(), suite: w.suite.clone(), dept, zone, min_w: s.w[0], len: s.w[1], area: 0.0, min_area: 0.0, d: s.d, light: s.daylight, must: w.must, through: s.through, stalls: None, instead: w.instead.clone() });
     }
     let rt = rs.rooms.get(&w.room)?;
-    Some(Unit { room: w.room.clone(), suite: String::new(), dept, zone, min_w: rt.min_width_m, len: 0.0, area: rt.target_area_m2, min_area: rt.min_area_m2, d: [(rt.min_width_m * 0.9).max(2.0), 99.0], light: rt.daylight, must: w.must, through: false, stalls: None, instead: String::new() })
+    // (rooms here are as deep as their row: long and narrow, a room of a home needs more width for its fittings)
+    let min_w = rt.min_width_m.max(match w.room.as_str() {
+        "wc" => 1.3,
+        "accessible_wc" => 2.35,
+        "laundry" => 2.3,
+        _ => 0.0,
+    });
+    Some(Unit { room: w.room.clone(), suite: String::new(), dept, zone, min_w, len: 0.0, area: rt.target_area_m2, min_area: rt.min_area_m2, d: [(rt.min_width_m * 0.9).max(2.0), 99.0], light: rt.daylight, must: w.must, through: false, stalls: None, instead: String::new() })
 }
 
 /// What a storey is made of before its rooms are placed.
@@ -432,7 +439,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
     if per_floor_wc > ir.separate_washrooms_from_wc {
         let stalls = per_floor_wc.div_ceil(2).min(5);
         for _ in 0..2 {
-            wet.extend(room_unit("washroom", (stalls as f32 * 2.7 + 8.0).max(11.0)).map(|u| Unit { stalls: Some(stalls), min_w: 3.25, must: true, ..u }));
+            wet.extend(room_unit("washroom", (stalls as f32 * 3.4 + 9.5).max(13.5)).map(|u| Unit { stalls: Some(stalls), min_w: 3.6, must: true, ..u }));
         }
         if ir.accessible {
             wet.extend(room_unit("accessible_wc", 0.0).map(|u| Unit { must: true, ..u }));
@@ -544,7 +551,7 @@ fn lay_out(cx: &mut Ctx, br: &Brief, inp: &Input, e: u8, grow: f32, attempt: u32
             for _ in 0..24 {
                 let spare = row.r.w() - row.usual(wi) - wi;
                 let depth = row.depth();
-                let fits = |u: &Unit| !u.through && u.d[0] <= depth + 1e-3 && depth <= u.d[1] * 1.35 && u.usual(depth) <= spare + 0.05 && (!u.light || row.light || second);
+                let fits = |u: &Unit| !u.through && u.d[0] <= depth + 1e-3 && depth <= u.d[1] * 1.35 && u.usual(depth) <= spare && (!u.light || row.light || second);
                 let floor_ok = |u: &Unit| match depts[u.dept].floor.as_str() {
                     "ground" => l == 0,
                     "upper" => l > 0 || floors == 1,
