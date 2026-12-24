@@ -450,14 +450,14 @@ fn fs(i: VOut) -> @location(0) vec4f {
         // Seen from below, ripples bend the edge of the window far more than they bend a reflection.
         let nu = normalize(up + (n - up) * 2.5);
         let dn = dot(v, nu);
-        let cu = abs(dn);
+        let cu = min(abs(dn), 1.0);
         let s2 = (1.0 - cu * cu) * 1.7689;
         var refl_w = 1.0;
         var rim = 0.0;
         var sky = vec3f(0.0);
         if (s2 < 1.0) {
             let ct = sqrt(1.0 - s2);
-            refl_w = 0.02 + 0.98 * pow(1.0 - ct, 5.0);
+            refl_w = 0.02 + 0.98 * pow(max(1.0 - ct, 0.0), 5.0);
             // The whole sky is squeezed into the window: towards its rim the refracted ray runs
             // along the horizon, which is the pale ring around the window.
             let nn = nu * sign(dn);
