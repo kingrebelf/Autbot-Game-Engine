@@ -314,7 +314,7 @@ pub(super) struct Ctx<'a> {
     /// room for a house of an older time, and the rooms of a narrow house one behind the other (5 and 7).
     pub(super) trim: u32,
     /// The footprint is that of a building in a town.
-    fixed: bool,
+    pub(super) fixed: bool,
 }
 
 /// Plan a building. Without width/depth the footprint is sized from the programme.
@@ -1960,7 +1960,9 @@ impl<'a> Ctx<'a> {
         // keep door swings and approaches clear
         let mut keep: Vec<Rect> = vec![];
         for d in doors {
-            let depth = d.width.max(ir.main_path_m).min(r.min_side() * 0.6);
+            // (a wide opening or a gate needs no more room behind it than a door)
+            let wide = !room.zone.is_empty() && (d.open || d.kind == "garage");
+            let depth = d.width.max(ir.main_path_m).min(r.min_side() * 0.6).min(if wide { 1.3 } else { f32::MAX });
             keep.push(door_zone(d, r, depth));
         }
         let mut items: Vec<Item> = vec![];

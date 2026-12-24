@@ -8,14 +8,14 @@
    "lobby_m": [5, 8.5],
    "upper": ["waiting"],
    "ends": [{"suite": "custody", "dept": "Custody", "zone": "secure"}],
-   "filler": ["office", "records_room", "storage"],
+   "filler": ["office", "records_room", "storage", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Front desk", "zone": "public", "floor": "ground", "rooms": [
       {"room": "reception_office", "must": true},
       {"room": "statement_room", "count": [1, 2], "more": 0.4}
     ]},
     {"name": "Custody", "zone": "secure", "floor": "ground", "rooms": [
-      {"room": "police_cell", "count": [2, 3], "more": 0.5},
+      {"room": "police_cell", "count": [2, 3]},
       {"suite": "interview", "count": [1, 2], "must": true, "more": 0.6},
       {"suite": "exhibits", "count": [1, 1], "chance": 0.8}
     ]},
@@ -58,7 +58,7 @@
    "lobby": "civic_lobby",
    "upper": ["day_room"],
    "ends": [{"suite": "engine_house", "dept": "Engine house", "zone": "staff", "must": true, "eras": [5, 7]}, {"suite": "engine_house_horse", "dept": "Engine house", "zone": "staff", "must": true, "eras": [3, 4]}],
-   "filler": ["office", "laundry", "storage"],
+   "filler": ["office", "laundry", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Watch", "zone": "staff", "floor": "ground", "rooms": [
       {"room": "watch_room", "must": true},
@@ -88,11 +88,11 @@
    "lobby_m": [7, 12],
    "upper": ["nurses_base", "waiting"],
    "ends": [{"suite": "ambulance_hall", "dept": "Emergency", "zone": "staff", "eras": [4, 7]}],
-   "filler": ["consulting_room", "office", "storage"],
+   "filler": ["consulting_room", "office", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Emergency", "zone": "public", "floor": "ground", "rooms": [
-      {"suite": "emergency", "must": true, "eras": [5, 7]},
-      {"room": "triage", "count": [1, 2], "more": 0.4},
+      {"suite": "emergency", "must": true, "eras": [5, 7], "instead": "treatment_area"},
+      {"room": "triage", "count": [1, 1]},
       {"room": "minor_ops", "count": [1, 2], "more": 0.4},
       {"room": "ed_waiting", "eras": [3, 4]}
     ]},
@@ -109,13 +109,13 @@
       {"suite": "xray_old", "eras": [4, 4]}
     ]},
     {"name": "Surgery", "zone": "staff", "floor": "upper", "rooms": [
-      {"suite": "theatres", "count": [1, 2], "must": true}
+      {"suite": "theatres", "count": [1, 2], "must": true, "instead": "operating_theatre"}
     ]},
     {"name": "Intensive care", "zone": "staff", "floor": "upper", "rooms": [
       {"room": "icu", "eras": [5, 7]}
     ]},
     {"name": "Wards", "zone": "staff", "floor": "upper", "rooms": [
-      {"suite": "ward_unit", "count": [1, 2]},
+      {"suite": "ward_unit", "count": [1, 2], "instead": "ward_open"},
       {"suite": "private_bath", "count": [4, 8], "more": 3, "eras": [5, 7]},
       {"room": "ward_bay", "count": [2, 4], "must": true, "more": 2},
       {"room": "medicine_room", "count": [1, 2]},
@@ -152,7 +152,7 @@
    "lobby": "clinic_lobby",
    "lobby_m": [4.6, 7.5],
    "upper": ["waiting"],
-   "filler": ["office", "records_room", "storage"],
+   "filler": ["office", "records_room", "storage", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Consulting", "zone": "public", "rooms": [
       {"room": "consulting_room", "count": [2, 3], "must": true, "more": 2},
@@ -178,7 +178,7 @@
    "lobby_m": [5.5, 9],
    "upper": ["locker_alcove"],
    "ends": [{"suite": "gymnasium", "dept": "Sport", "zone": "public", "tall": true, "eras": [4, 7]}],
-   "filler": ["office", "records_room", "storage"],
+   "filler": ["office", "records_room", "storage", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Administration", "zone": "public", "floor": "ground", "rooms": [
       {"room": "reception_office", "must": true},
@@ -220,11 +220,11 @@
    "lobby": "library_lobby",
    "lobby_m": [6, 10],
    "upper": ["periodicals", "waiting"],
-   "filler": ["study_room", "office", "storage"],
+   "filler": ["study_room", "office", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Lending", "zone": "public", "rooms": [
-      {"suite": "lending", "count": [1, 1]},
-      {"room": "lending_hall", "count": [1, 1], "must": true, "more": 1.4},
+      {"suite": "lending", "count": [1, 1], "must": true, "instead": "lending_hall"},
+      {"room": "lending_hall", "count": [0, 1], "more": 1.4},
       {"room": "childrens_library", "must": true, "eras": [4, 7]},
       {"room": "periodicals"},
       {"room": "computer_area", "must": true, "eras": [5, 7]}
@@ -253,10 +253,10 @@
    "lobby": "court_lobby",
    "lobby_m": [7.5, 12],
    "upper": ["waiting"],
-   "filler": ["attorney_room", "office", "storage"],
+   "filler": ["attorney_room", "office", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Courts", "zone": "public", "rooms": [
-      {"suite": "court", "count": [1, 3], "must": true, "more": 0.0},
+      {"suite": "court", "count": [1, 3], "must": true, "instead": "courtroom"},
       {"room": "attorney_room", "count": [2, 4], "more": 1},
       {"room": "witness_room", "count": [1, 2], "more": 0.4}
     ]},
@@ -290,10 +290,10 @@
    "lobby": "townhall_lobby",
    "lobby_m": [6.5, 11],
    "upper": ["waiting"],
-   "filler": ["office", "records_room", "storage"],
+   "filler": ["office", "records_room", "storage", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Council", "zone": "public", "floor": "upper", "rooms": [
-      {"suite": "chamber", "count": [1, 1]},
+      {"suite": "chamber", "count": [1, 1], "must": true, "instead": "council_chamber"},
       {"room": "mayor_office", "must": true},
       {"room": "committee_room", "count": [1, 2], "must": true, "more": 0.6}
     ]},
@@ -320,7 +320,7 @@
    "lobby_m": [6, 11],
    "upper": ["waiting"],
    "ends": [{"suite": "mail_end", "dept": "Sorting", "zone": "staff"}],
-   "filler": ["office", "mail_room", "storage"],
+   "filler": ["office", "mail_room", "storage", "records_room", "locker_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Counters", "zone": "public", "floor": "ground", "rooms": [
       {"room": "reception_office", "must": true},
@@ -346,15 +346,15 @@
    "lobby": "museum_lobby",
    "lobby_m": [9, 16],
    "upper": ["waiting", "cafe"],
-   "filler": ["office", "museum_store", "storage"],
+   "filler": ["office", "museum_store", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Galleries", "zone": "public", "rooms": [
-      {"suite": "gallery_paintings_hall", "count": [0, 1]},
-      {"suite": "gallery_sculpture_hall", "count": [0, 1]},
-      {"suite": "gallery_dinosaurs_hall", "count": [0, 1]},
-      {"suite": "gallery_history_hall", "count": [0, 1]},
-      {"suite": "gallery_nature_hall", "count": [0, 1]},
-      {"suite": "gallery_machines_hall", "count": [0, 1]},
+      {"suite": "gallery_paintings_hall", "count": [0, 1], "instead": "gallery_paintings"},
+      {"suite": "gallery_sculpture_hall", "count": [0, 1], "instead": "gallery_sculpture"},
+      {"suite": "gallery_dinosaurs_hall", "count": [0, 1], "instead": "gallery_dinosaurs"},
+      {"suite": "gallery_history_hall", "count": [0, 1], "instead": "gallery_history"},
+      {"suite": "gallery_nature_hall", "count": [0, 1], "instead": "gallery_nature"},
+      {"suite": "gallery_machines_hall", "count": [0, 1], "instead": "gallery_machines"},
       {"room": "gallery_paintings", "count": [0, 1], "more": 1},
       {"room": "gallery_sculpture", "count": [0, 1], "more": 1},
       {"room": "gallery_dinosaurs", "count": [0, 1], "more": 1},
@@ -388,7 +388,7 @@
    "lobby_m": [6.5, 10],
    "upper": ["control_room"],
    "ends": [{"suite": "cell_block", "dept": "A wing", "zone": "secure", "must": true}, {"suite": "cell_block", "dept": "B wing", "zone": "secure"}],
-   "filler": ["office", "records_room", "storage"],
+   "filler": ["office", "records_room", "storage", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Visits", "zone": "public", "floor": "ground", "rooms": [
       {"room": "visits_hall", "must": true},
@@ -430,10 +430,10 @@
    "lobby_m": [4.5, 7],
    "upper": ["waiting"],
    "ends": [{"suite": "pump_house", "dept": "Pumping", "zone": "staff", "tall": true, "must": true}],
-   "filler": ["office", "maintenance", "storage"],
+   "filler": ["office", "maintenance", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Treatment", "zone": "staff", "floor": "ground", "rooms": [
-      {"suite": "filter_works", "count": [1, 1]},
+      {"suite": "filter_works", "count": [1, 1], "must": true, "instead": "pressure_filters"},
       {"room": "pressure_filters", "more": 0.5, "eras": [5, 7]},
       {"room": "chemical_store", "must": true},
       {"room": "chlorine_room", "eras": [4, 7]},
@@ -465,7 +465,7 @@
    "lobby_m": [4.5, 7],
    "upper": ["waiting"],
    "ends": [{"suite": "screens_end", "dept": "Inlet works", "zone": "staff", "must": true}, {"suite": "pump_house", "dept": "Pumping", "zone": "staff"}],
-   "filler": ["office", "maintenance", "storage"],
+   "filler": ["office", "maintenance", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Treatment", "zone": "staff", "floor": "ground", "rooms": [
       {"room": "sludge_hall", "must": true},
@@ -499,7 +499,7 @@
    "lobby_m": [6, 10],
    "upper": ["waiting"],
    "ends": [{"suite": "turbine_end", "dept": "Turbines", "zone": "staff", "must": true}, {"suite": "boiler_end", "dept": "Boilers", "zone": "staff"}],
-   "filler": ["office", "maintenance", "storage"],
+   "filler": ["office", "maintenance", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Generation", "zone": "staff", "floor": "ground", "rooms": [
       {"room": "works_control", "must": true},
@@ -540,7 +540,7 @@
    "lobby": "stand_lobby",
    "lobby_m": [8, 12],
    "upper": ["cafe", "press_box"],
-   "filler": ["hospitality_box", "office", "storage"],
+   "filler": ["hospitality_box", "office", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Spectators", "zone": "public", "floor": "ground", "rooms": [
       {"room": "gate_hall", "count": [1, 2], "must": true, "more": 0.6},
@@ -588,7 +588,7 @@
    "lobby": "stand_lobby",
    "lobby_m": [8, 12],
    "upper": ["cafe", "press_box"],
-   "filler": ["hospitality_box", "office", "storage"],
+   "filler": ["hospitality_box", "office", "storage", "records_room", "locker_room", "mail_room", "cleaners", "mech_room"],
    "departments": [
     {"name": "Spectators", "zone": "public", "floor": "ground", "rooms": [
       {"room": "gate_hall", "count": [1, 2], "must": true, "more": 0.6},
@@ -630,8 +630,8 @@
   "interview": {"w": [5, 5.6, 6.6], "d": [3, 7], "layouts": [{"cut": {"along": [{"room": "interview_room", "k": 1.4}, {"room": "observation_room", "m": 2.1}]}, "doors": [["interview_room", "corridor", "secure"], ["observation_room", "corridor", "secure"], ["observation_room", "interview_room", "glass"]]}]},
   "exhibits": {"w": [4, 5, 7], "d": [6.4, 11], "layouts": [{"cut": {"deep": [{"room": "evidence_intake", "m": 3}, {"room": "evidence_store", "k": 1}]}, "doors": [["evidence_intake", "corridor", "secure"], ["evidence_store", "evidence_intake", "secure"]]}]},
   "control_suite": {"w": [6, 8, 11], "d": [5, 9], "layouts": [{"cut": {"along": [{"room": "control_room", "k": 1}, {"room": "server_room", "m": 2.6}]}, "doors": [["control_room", "corridor", "secure"], ["server_room", "control_room", "secure"], ["server_room", "control_room", "glass"]]}]},
-  "engine_house": {"w": [11, 16, 40], "d": [9.4, 17], "layouts": [{"cut": {"deep": [{"m": 3.4, "along": [{"room": "turnout_room", "m": 5}, {"room": "breathing_room", "m": 3.4}, {"room": "fire_workshop", "k": 1}, {"room": "hose_room", "m": 3}]}, {"room": "engine_bay", "k": 1}]}, "doors": [["engine_bay", "out", "garage"], ["turnout_room", "corridor", "service"], ["turnout_room", "engine_bay", "service"], ["breathing_room", "engine_bay", "service"], ["fire_workshop", "engine_bay", "service"], ["hose_room", "engine_bay", "service"]]}, {"cut": {"deep": [{"m": 3, "along": [{"room": "turnout_room", "k": 1.2}, {"room": "breathing_room", "k": 1}, {"room": "hose_room", "m": 2.6}]}, {"room": "engine_bay", "k": 1}]}, "doors": [["engine_bay", "out", "garage"], ["turnout_room", "corridor", "service"], ["turnout_room", "engine_bay", "service"], ["breathing_room", "engine_bay", "service"], ["hose_room", "engine_bay", "service"]]}]},
-  "engine_house_horse": {"w": [11, 15, 40], "d": [9.4, 17], "layouts": [{"cut": {"deep": [{"m": 4.2, "along": [{"room": "engine_stable", "k": 1.6}, {"room": "hose_room", "m": 3}, {"room": "fire_workshop", "k": 1}]}, {"room": "engine_bay", "k": 1}]}, "doors": [["engine_bay", "out", "garage"], ["engine_stable", "engine_bay", "service"], ["hose_room", "engine_bay", "service"], ["fire_workshop", "engine_bay", "service"]]}]},
+  "engine_house": {"w": [11, 16, 40], "d": [12.5, 22], "layouts": [{"cut": {"deep": [{"m": 3.4, "along": [{"room": "turnout_room", "m": 5}, {"room": "breathing_room", "m": 3.4}, {"room": "fire_workshop", "k": 1}, {"room": "hose_room", "m": 3}]}, {"room": "engine_bay", "k": 1}]}, "doors": [["engine_bay", "out", "garage"], ["turnout_room", "corridor", "service"], ["turnout_room", "engine_bay", "service"], ["breathing_room", "engine_bay", "service"], ["fire_workshop", "engine_bay", "service"], ["hose_room", "engine_bay", "service"]]}, {"cut": {"deep": [{"m": 3, "along": [{"room": "turnout_room", "k": 1.2}, {"room": "breathing_room", "k": 1}, {"room": "hose_room", "m": 2.6}]}, {"room": "engine_bay", "k": 1}]}, "doors": [["engine_bay", "out", "garage"], ["turnout_room", "corridor", "service"], ["turnout_room", "engine_bay", "service"], ["breathing_room", "engine_bay", "service"], ["hose_room", "engine_bay", "service"]]}]},
+  "engine_house_horse": {"w": [11, 15, 40], "d": [12.5, 22], "layouts": [{"cut": {"deep": [{"m": 4.2, "along": [{"room": "engine_stable", "k": 1.6}, {"room": "hose_room", "m": 3}, {"room": "fire_workshop", "k": 1}]}, {"room": "engine_bay", "k": 1}]}, "doors": [["engine_bay", "out", "garage"], ["engine_stable", "engine_bay", "service"], ["hose_room", "engine_bay", "service"], ["fire_workshop", "engine_bay", "service"]]}]},
   "emergency": {"w": [12, 18, 26], "d": [8.4, 15], "through": true, "layouts": [{"cut": {"along": [{"m": 5.4, "deep": [{"room": "ed_waiting", "k": 1.6}, {"room": "triage", "m": 3.4}]}, {"room": "treatment_area", "k": 1.7}, {"room": "resus", "m": 5.6}]}, "doors": [["ed_waiting", "corridor", "opening"], ["triage", "ed_waiting", "wide"], ["triage", "treatment_area", "wide"], ["treatment_area", "far", "wide"], ["treatment_area", "corridor", "wide"], ["resus", "treatment_area", "wide"], ["resus", "far", "wide"]]}]},
   "theatres": {"w": [13, 17, 28], "d": [8.2, 15], "through": true, "layouts": [{"cut": {"along": [{"m": 3.6, "deep": [{"room": "anaesthetic_room", "k": 1}, {"room": "scrub_room", "m": 2.6}]}, {"room": "operating_theatre", "k": 1.6}, {"k": 1.3, "deep": [{"room": "sterile_store", "m": 3}, {"room": "recovery", "k": 1.6}]}]}, "doors": [["anaesthetic_room", "corridor", "wide"], ["anaesthetic_room", "operating_theatre", "wide"], ["scrub_room", "far", "wide"], ["scrub_room", "operating_theatre", "wide"], ["recovery", "operating_theatre", "wide"], ["recovery", "far", "wide"], ["sterile_store", "corridor", "service"], ["sterile_store", "recovery", "service"]]}]},
   "imaging": {"w": [12, 16, 24], "d": [5, 8.4], "layouts": [{"cut": {"along": [{"room": "xray_room", "k": 1}, {"room": "xray_control", "m": 2}, {"room": "ct_room", "k": 1.1}]}, "doors": [["xray_room", "corridor", "wide"], ["xray_control", "corridor", "interior"], ["xray_control", "xray_room", "glass"], ["xray_control", "ct_room", "glass"], ["ct_room", "corridor", "wide"]]}]},
@@ -639,7 +639,7 @@
   "xray_old": {"w": [6.4, 7, 9], "d": [5, 9], "layouts": [{"cut": {"along": [{"room": "xray_room", "k": 1}, {"room": "xray_control", "m": 2}]}, "doors": [["xray_room", "corridor", "wide"], ["xray_control", "corridor", "interior"], ["xray_control", "xray_room", "glass"]]}]},
   "ward_unit": {"w": [14, 20, 30], "d": [8.4, 16], "through": true, "layouts": [{"cut": {"deep": [{"m": 3.8, "along": [{"room": "nurses_base", "m": 5}, {"room": "medicine_room", "m": 2.8}, {"room": "utility_dirty", "m": 2.8}, {"room": "doctors_room", "k": 1}]}, {"room": "ward_open", "k": 1}]}, "doors": [["nurses_base", "corridor", "opening"], ["medicine_room", "corridor", "secure"], ["utility_dirty", "corridor", "service"], ["doctors_room", "corridor", "interior"], ["ward_open", "nurses_base", "wide"], ["ward_open", "far", "wide"]]}]},
   "private_bath": {"w": [3.6, 4.2, 5.4], "d": [5.6, 8.5], "daylight": true, "layouts": [{"cut": {"deep": [{"m": 2.1, "along": [{"room": "shower_room", "k": 1}, {"room": "entry", "m": 1.45}]}, {"room": "patient_room", "k": 1}]}, "doors": [["entry", "corridor", "wide"], ["patient_room", "entry", "opening"], ["shower_room", "entry", "bathroom"]]}]},
-  "ambulance_hall": {"w": [12, 16, 40], "d": [6.5, 10], "layouts": [{"cut": {"along": [{"room": "ambulance_bay", "m": 7}, {"k": 1, "deep": [{"room": "resus", "k": 1}]}, {"room": "loading_dock", "m": 6}]}, "doors": [["ambulance_bay", "out", "garage"], ["resus", "ambulance_bay", "wide"], ["resus", "corridor", "wide"], ["loading_dock", "out", "garage"], ["loading_dock", "corridor", "service"]]}]},
+  "ambulance_hall": {"w": [23.5, 27, 60], "d": [6.5, 10], "layouts": [{"cut": {"along": [{"room": "ambulance_bay", "m": 7}, {"room": "resus", "m": 6.4}, {"room": "laundry_works", "k": 1}, {"room": "loading_dock", "m": 6}]}, "doors": [["ambulance_bay", "out", "garage"], ["resus", "ambulance_bay", "wide"], ["resus", "corridor", "wide"], ["loading_dock", "out", "garage"], ["loading_dock", "corridor", "service"], ["laundry_works", "loading_dock", "service"]]}]},
   "science": {"w": [12, 14, 18], "d": [6, 10], "daylight": true, "layouts": [{"cut": {"along": [{"room": "science_lab", "k": 1}, {"room": "lab_prep", "m": 2.6}]}, "doors": [["science_lab", "corridor", "wide"], ["lab_prep", "corridor", "secure"], ["lab_prep", "science_lab", "secure"], ["lab_prep", "science_lab", "glass"]]}]},
   "gymnasium": {"w": [17, 24, 44], "d": [10.5, 17], "layouts": [{"cut": {"along": [{"room": "sports_hall", "k": 1}, {"m": 3.6, "deep": [{"room": "changing_room", "k": 1}, {"room": "sports_store", "k": 0.7}, {"room": "changing_room", "k": 1}]}]}, "doors": [["sports_hall", "corridor", "public"], ["sports_hall", "out", "fire_exit"], ["changing_room", "sports_hall", "public"], ["sports_store", "sports_hall", "public"]]}, {"cut": {"deep": [{"m": 3.4, "along": [{"room": "changing_room", "k": 1}, {"room": "sports_store", "m": 3.6}, {"room": "changing_room", "k": 1}]}, {"room": "sports_hall", "k": 1}]}, "doors": [["sports_hall", "out", "fire_exit"], ["changing_room", "sports_hall", "public"], ["sports_store", "sports_hall", "public"], ["changing_room", "corridor", "public"]]}]},
   "dining": {"w": [13, 17, 24], "d": [6, 16], "layouts": [{"cut": {"along": [{"room": "canteen", "k": 1.9}, {"room": "canteen_kitchen", "k": 1}]}, "doors": [["canteen", "corridor", "opening"], ["canteen_kitchen", "corridor", "service"], ["canteen_kitchen", "canteen", "service"]]}]},
@@ -687,7 +687,7 @@
   "detectives": [{"item": "case_board", "x": 0.2, "y": 1.0, "face": "door"}, {"item": "whiteboard", "x": 0.8, "y": 1.0, "face": "door"}, {"item": "water_cooler", "x": 0.95, "y": 0.0, "face": "far"}, {"item": "wall_map", "x": 0.0, "y": 0.5, "face": "right"}],
   "incident_room": [{"item": "case_board", "x": 0.1, "y": 1.0, "face": "door", "n": [3, 1], "step": [2.7, 0.0]}, {"item": "conference_table", "x": 0.5, "y": 0.45, "face": "left", "must": true}, {"item": "wall_screens", "x": 0.0, "y": 0.5, "face": "right", "eras": [5, 7]}, {"item": "wall_map", "x": 1.0, "y": 0.5, "face": "left"}, {"item": "computer_desk", "x": 0.1, "y": 0.0, "face": "far", "n": [2, 1], "step": [1.5, 0.0], "eras": [5, 7]}, {"item": "filing_cabinet", "x": 0.9, "y": 0.0, "face": "far"}],
   "forensic_lab": [{"item": "lab_island", "x": 0.5, "y": 0.5, "face": "left", "from_m2": 24.0}],
-  "engine_bay": [{"item": "fire_engine", "x": 0.12, "y": 0.5, "face": "door", "n": [4, 1], "step": [4.7, 0.0], "must": true, "eras": [5, 7]}, {"item": "steam_engine_fire", "x": 0.15, "y": 0.5, "face": "door", "n": [4, 1], "step": [4.4, 0.0], "must": true, "eras": [3, 4]}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "hose_rack", "x": 0.02, "y": 0.0, "face": "far"}, {"item": "wall_map", "x": 0.6, "y": 1.0, "face": "door"}, {"item": "alarm_panel", "x": 0.9, "y": 0.0, "face": "far"}],
+  "engine_bay": [{"item": "fire_engine", "x": 0.15, "y": 0.12, "face": "door", "n": [4, 2], "step": [4.6, 9.2], "must": true, "eras": [5, 7]}, {"item": "steam_engine_fire", "x": 0.15, "y": 0.15, "face": "door", "n": [4, 2], "step": [4.4, 6.0], "must": true, "eras": [3, 4]}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "hose_rack", "x": 0.02, "y": 0.0, "face": "far"}, {"item": "wall_map", "x": 0.6, "y": 1.0, "face": "door"}, {"item": "alarm_panel", "x": 0.9, "y": 0.0, "face": "far"}],
   "breathing_room": [{"item": "tool_board", "x": 0.0, "y": 0.5, "face": "right"}],
   "fire_workshop": [{"item": "tool_board", "x": 0.5, "y": 1.0, "face": "door"}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}],
   "watch_room": [{"item": "dispatch_console", "x": 0.5, "y": 0.6, "face": "far", "eras": [5, 7], "must": true}, {"item": "bell_stand", "x": 0.5, "y": 1.0, "face": "door", "eras": [3, 4], "must": true}, {"item": "wall_map", "x": 0.0, "y": 0.5, "face": "right"}, {"item": "alarm_panel", "x": 1.0, "y": 0.5, "face": "left"}, {"item": "wall_screens", "x": 0.5, "y": 1.0, "face": "door", "eras": [5, 7]}, {"item": "filing_cabinet", "x": 1.0, "y": 0.05, "face": "left"}],
@@ -744,7 +744,7 @@
   "library_work": [{"item": "book_trolley", "x": 0.0, "y": 0.5, "face": "right"}, {"item": "notice_board", "x": 0.2, "y": 0.0, "face": "far"}],
   "maker_space": [{"item": "art_table", "x": 0.4, "y": 0.5, "face": "left", "n": [2, 1], "step": [3.2, 0.0], "must": true}, {"item": "computer_desk", "x": 0.0, "y": 0.5, "face": "right"}, {"item": "whiteboard", "x": 1.0, "y": 0.5, "face": "left"}, {"item": "tool_board", "x": 0.3, "y": 0.0, "face": "far"}],
   "court_lobby": [{"item": "bag_scanner", "x": 0.15, "y": 0.3, "face": "door", "eras": [5, 7]}, {"item": "metal_detector", "x": 0.75, "y": 0.3, "face": "door", "eras": [5, 7]}, {"item": "public_counter", "x": 0.5, "y": 0.8, "face": "door", "must": true}, {"item": "coat_of_arms", "x": 0.5, "y": 1.0, "face": "door"}, {"item": "flags", "x": 0.97, "y": 1.0, "face": "door"}, {"item": "bust_plinth", "x": 0.03, "y": 1.0, "face": "door"}, {"item": "notice_board", "x": 1.0, "y": 0.7, "face": "left"}, {"item": "departures_screen", "x": 0.0, "y": 0.7, "face": "right", "eras": [5, 7]}, {"item": "bench", "x": 0.0, "y": 0.55, "face": "right"}],
-  "courtroom": [{"item": "public_bench", "x": 0.05, "y": 0.06, "face": "far", "n": [3, 3], "step": [3.6, 1.1]}, {"item": "court_rail", "x": 0.15, "y": 0.36, "face": "door", "n": [2, 1], "step": [5.0, 0.0]}, {"item": "counsel_table", "x": 0.22, "y": 0.52, "face": "far"}, {"item": "counsel_table", "x": 0.78, "y": 0.52, "face": "far"}, {"item": "clerk_table", "x": 0.5, "y": 0.79, "face": "far"}, {"item": "judge_bench", "x": 0.5, "y": 1.0, "face": "door", "must": true}, {"item": "witness_stand", "x": 0.97, "y": 0.86, "face": "door"}, {"item": "jury_box", "x": 0.0, "y": 0.66, "face": "right"}, {"item": "coat_of_arms", "x": 0.5, "y": 1.0, "face": "door"}, {"item": "flags", "x": 0.85, "y": 1.0, "face": "door"}, {"item": "departures_screen", "x": 1.0, "y": 0.5, "face": "left", "eras": [5, 7]}, {"item": "dock", "x": 1.0, "y": 0.52, "face": "left", "chance": 0.6}],
+  "courtroom": [{"item": "public_bench", "x": 0.05, "y": 0.06, "face": "far", "n": [3, 3], "step": [3.6, 1.1]}, {"item": "court_rail", "x": 0.15, "y": 0.36, "face": "door", "n": [2, 1], "step": [5.0, 0.0]}, {"item": "counsel_table", "x": 0.22, "y": 0.52, "face": "far"}, {"item": "counsel_table", "x": 0.78, "y": 0.52, "face": "far"}, {"item": "clerk_table", "x": 0.5, "y": 0.79, "face": "far"}, {"item": "judge_bench", "x": 0.5, "y": 1.0, "face": "door", "must": true}, {"item": "witness_stand", "x": 0.97, "y": 0.86, "face": "door"}, {"item": "jury_box", "x": 0.0, "y": 0.7, "face": "right", "must": true}, {"item": "jury_box", "x": 1.0, "y": 0.6, "face": "left", "alt": true, "must": true}, {"item": "coat_of_arms", "x": 0.5, "y": 1.0, "face": "door"}, {"item": "flags", "x": 0.85, "y": 1.0, "face": "door"}, {"item": "departures_screen", "x": 1.0, "y": 0.5, "face": "left", "eras": [5, 7]}, {"item": "dock", "x": 1.0, "y": 0.52, "face": "left", "chance": 0.6}],
   "jury_room": [{"item": "conference_table", "x": 0.5, "y": 0.5, "face": "left", "n": [1, 2], "step": [0.0, 3.4], "must": true}, {"item": "whiteboard", "x": 0.0, "y": 0.5, "face": "right"}, {"item": "picture", "x": 1.0, "y": 0.5, "face": "left"}],
   "judges_chambers": [{"item": "desk", "x": 0.5, "y": 0.72, "face": "far", "must": true}, {"item": "armchair", "x": 0.15, "y": 0.1, "face": "far"}, {"item": "armchair", "x": 0.85, "y": 0.1, "face": "far"}, {"item": "flags", "x": 0.97, "y": 1.0, "face": "door"}, {"item": "picture", "x": 0.0, "y": 0.4, "face": "right"}, {"item": "rug", "x": 0.5, "y": 0.4, "face": "door"}],
   "court_registry": [{"item": "service_counter", "x": 0.1, "y": 0.25, "face": "door", "n": [3, 1], "step": [2.0, 0.0], "must": true}, {"item": "notice_board", "x": 0.5, "y": 1.0, "face": "door"}],
@@ -770,7 +770,7 @@
   "conservation_lab": [{"item": "art_table", "x": 0.5, "y": 0.5, "face": "left", "n": [2, 1], "step": [3.2, 0.0], "must": true}, {"item": "tool_board", "x": 0.3, "y": 0.0, "face": "far"}],
   "education_room": [{"item": "art_table", "x": 0.3, "y": 0.5, "face": "left", "n": [2, 1], "step": [3.4, 0.0], "must": true}, {"item": "whiteboard", "x": 0.0, "y": 0.5, "face": "right", "eras": [5, 7]}, {"item": "chalkboard", "x": 0.0, "y": 0.5, "face": "right", "eras": [3, 4]}, {"item": "skeleton", "x": 1.0, "y": 1.0, "face": "door"}, {"item": "info_panel", "x": 1.0, "y": 0.4, "face": "left"}],
   "prison_gate": [{"item": "public_counter", "x": 0.5, "y": 0.7, "face": "door", "must": true}, {"item": "metal_detector", "x": 0.8, "y": 0.3, "face": "door", "eras": [5, 7]}, {"item": "bag_scanner", "x": 0.15, "y": 0.3, "face": "door", "eras": [5, 7]}, {"item": "locker_row", "x": 0.0, "y": 0.55, "face": "right"}, {"item": "beam_seats", "x": 1.0, "y": 0.2, "face": "left"}, {"item": "notice_board", "x": 1.0, "y": 0.7, "face": "left"}, {"item": "notice_board", "x": 0.0, "y": 0.1, "face": "right"}, {"item": "coat_of_arms", "x": 0.5, "y": 1.0, "face": "door"}],
-  "cell_hall": [{"item": "fixed_table", "x": 0.5, "y": 0.15, "face": "door", "n": [2, 6], "step": [3.0, 2.8]}, {"item": "desk", "x": 0.5, "y": 0.0, "face": "far"}, {"item": "alarm_panel", "x": 0.2, "y": 0.0, "face": "far"}, {"item": "departures_screen", "x": 0.8, "y": 0.0, "face": "far", "eras": [5, 7]}, {"item": "notice_board", "x": 0.9, "y": 0.0, "face": "far"}],
+  "cell_hall": [{"item": "fixed_table", "x": 0.08, "y": 0.25, "face": "door", "n": [12, 3], "step": [3.0, 2.9]}, {"item": "desk", "x": 0.5, "y": 0.0, "face": "far"}, {"item": "alarm_panel", "x": 0.2, "y": 0.0, "face": "far"}, {"item": "departures_screen", "x": 0.8, "y": 0.0, "face": "far", "eras": [5, 7]}, {"item": "notice_board", "x": 0.9, "y": 0.0, "face": "far"}],
   "prison_cell": [{"item": "bunk_bed", "x": 0.0, "y": 1.0, "face": "right", "must": true}, {"item": "cell_toilet", "x": 1.0, "y": 1.0, "face": "left", "must": true}],
   "visits_hall": [{"item": "visiting_booth", "x": 0.1, "y": 0.7, "face": "door", "n": [5, 1], "step": [3.1, 0.0], "must": true}, {"item": "beam_seats", "x": 0.0, "y": 0.05, "face": "right"}, {"item": "notice_board", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "alarm_panel", "x": 0.95, "y": 0.0, "face": "far"}],
   "prison_workshop": [{"item": "tool_board", "x": 0.5, "y": 1.0, "face": "door"}, {"item": "alarm_panel", "x": 0.1, "y": 0.0, "face": "far"}],
