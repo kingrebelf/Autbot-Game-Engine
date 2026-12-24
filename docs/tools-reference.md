@@ -1354,7 +1354,7 @@ Returns: `{path}`
 
 ### `load_scene`
 
-Load a scene from a .json file, or from an inline scene object.
+Load a scene from a .json file, or from an inline scene object. A scene with a `universe` replaces the whole world: whatever it does not list is gone (settings stay). Without one, only the sections it has are replaced.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
