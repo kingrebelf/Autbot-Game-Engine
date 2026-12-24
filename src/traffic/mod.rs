@@ -1065,7 +1065,10 @@ impl TrafficSim {
             return;
         }
         if c.bus.is_some() {
-            bus::arrive(c, t);
+            // (standing there already: it does not arrive again)
+            if matches!(c.state, CarState::Driving) {
+                bus::arrive(c, t);
+            }
             return;
         }
         if let Dest::Space { space: sp, .. } = c.dest {
