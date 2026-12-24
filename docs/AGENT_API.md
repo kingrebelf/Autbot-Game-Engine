@@ -289,7 +289,10 @@ Guides: [MAPS.md](MAPS.md), [NAVIGATION.md](NAVIGATION.md).
 | [`fell_tree`](tools-reference.md#fell_tree) | Fell the nearest tree now, the way you choose. |
 | [`clear_area`](tools-reference.md#clear_area) | Remove every standing tree in a circle, leaving stumps, logs or nothing. |
 | [`query_damage`](tools-reference.md#query_damage) | Cut, felled, falling, lying and gone trees near a spot. |
-| [`restore`](tools-reference.md#restore) | Undo destruction near a spot or everywhere. |
+| [`restore`](tools-reference.md#restore) | Undo destruction near a spot or everywhere: trees, objects and buildings. |
+| [`hit_entity`](tools-reference.md#hit_entity) | Put joules into an object or a building; it breaks when it has taken enough, and a building comes down when its support goes. |
+| [`explode`](tools-reference.md#explode) | Set off an explosion: breaks, topples and throws what the blast wave reaches. |
+| [`breakable_info`](tools-reference.md#breakable_info) | What an entity is made of, the energy it takes to break and how it comes apart. |
 | [`swing`](tools-reference.md#swing) | The player's axe swing (the left mouse button). |
 
 Guide: [DESTRUCTION.md](DESTRUCTION.md).

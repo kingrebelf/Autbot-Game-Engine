@@ -87,7 +87,7 @@ pub struct PopState {
     last_player: Option<[f32; 2]>,
     mind_clock: Option<f64>,
     /// a stimulus a game raised, waiting for the next tick
-    pending: Vec<mind::Stimulus>,
+    pub(crate) pending: Vec<mind::Stimulus>,
     /// what crowds did (latest first), for population_info and games
     pub reactions: std::collections::VecDeque<Value>,
     /// city events going on now, and the last ones that ended

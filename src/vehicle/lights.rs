@@ -291,6 +291,9 @@ pub struct Lamp {
     pub range: f32,
     /// where it came from: "prop" or "fallback"
     pub source: &'static str,
+    /// its deform group(s), and whether one has fired: it gives no light then
+    pub group: String,
+    pub broken: bool,
 }
 
 fn colour(v: Option<&Value>, def: [f32; 3]) -> [f32; 3] {
@@ -332,6 +335,12 @@ pub fn lamps(d: &VehicleDef) -> Vec<Lamp> {
             brightness,
             range,
             source: "prop",
+            group: match data.get("deformGroup") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","),
+                _ => String::new(),
+            },
+            broken: false,
         });
     }
     // stand-ins at the corners of the body, on the nearest node, for what the props do not give
@@ -372,7 +381,7 @@ pub fn lamps(d: &VehicleDef) -> Vec<Lamp> {
             _ => DVec3::ZERO,
         };
         let (brightness, range) = scale_light(f, 0.7, if f == F_HIGHBEAM { 80.0 } else if f == F_LOWBEAM { 50.0 } else { 8.0 });
-        out.push(Lamp { function: f, node, offset: at - d.nodes[node].pos, dir, spot: if dir == DVec3::ZERO { 0.0 } else if f == F_REVERSE || f == F_BRAKE || f == F_TAIL { 140.0 } else { 70.0 }, color: default_colour(f), brightness, range, source: "fallback" });
+        out.push(Lamp { function: f, node, offset: at - d.nodes[node].pos, dir, spot: if dir == DVec3::ZERO { 0.0 } else if f == F_REVERSE || f == F_BRAKE || f == F_TAIL { 140.0 } else { 70.0 }, color: default_colour(f), brightness, range, source: "fallback", group: String::new(), broken: false });
     }
     out
 }
@@ -403,7 +412,7 @@ fn scale_light(f: u32, bng: f32, range: f32) -> (f32, f32) {
 /// The lamps lit now; a high beam replaces the low beams it would sit on.
 pub fn lit<'a>(lamps: &'a [Lamp], mask: u32) -> impl Iterator<Item = &'a Lamp> + 'a {
     let high = mask & (1 << F_HIGHBEAM) != 0;
-    lamps.iter().filter(move |l| mask & (1 << l.function) != 0 && !(high && l.function == F_LOWBEAM && lamps.iter().any(|x| x.function == F_HIGHBEAM)))
+    lamps.iter().filter(move |l| !l.broken && mask & (1 << l.function) != 0 && !(high && l.function == F_LOWBEAM && lamps.iter().any(|x| x.function == F_HIGHBEAM)))
 }
 
 #[cfg(test)]

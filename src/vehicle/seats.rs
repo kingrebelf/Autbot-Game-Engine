@@ -317,7 +317,7 @@ mod tests {
     use crate::vehicle::def::*;
 
     fn node(p: DVec3, groups: &[&str], tire: bool) -> NodeDef {
-        NodeDef { id: format!("n{:.2}_{:.2}_{:.2}", p.x, p.y, p.z), pos: p, mass: 5.0, friction: 1.0, sliding_friction: 0.8, collision: true, self_collision: false, groups: groups.iter().map(|s| s.to_string()).collect(), tire, wheel: if tire { Some(0) } else { None } }
+        NodeDef { id: format!("n{:.2}_{:.2}_{:.2}", p.x, p.y, p.z), pos: p, mass: 5.0, friction: 1.0, sliding_friction: 0.8, collision: true, self_collision: false, static_collision: true, groups: groups.iter().map(|s| s.to_string()).collect(), tire, wheel: if tire { Some(0) } else { None } }
     }
 
     /// A 4.4 x 1.75 x 1.4 m box car with tyre nodes at the four corners and nothing else.
