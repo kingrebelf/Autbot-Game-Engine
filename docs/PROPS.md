@@ -4,6 +4,10 @@ Towns are dressed with real models: benches, lamps, litter bins and post boxes a
 the grocer's, casks at the pub, pallets and drums behind the factory, barriers and rubble on a building site, cannon at
 a town gate. The models come from a library that another project keeps adding to; the engine uses light copies of them.
 
+![Props in towns of 1955, the Middle Ages and 2024](images/props_towns.jpg)
+
+Above: an American town in 1955; below: a medieval town and a western European one in 2024.
+
 ## How it fits together
 
 | Part | What it does |
