@@ -573,7 +573,8 @@ pub fn face_parts(r: &Resolved, ward: &Wardrobe) -> Vec<Piece> {
     let soft = if r.sex >= 0.5 || r.age < 15.0 || r.age > 60.0 { "|soft" } else { "" };
     let dark = r.hair_color.map(|c| (c * 0.35).min(0.05) + 0.006);
     out.push(make(lash, "lashes", Mat::Lash, Look { tex: format!("{lash}{soft}"), nor: String::new(), tint: dark }));
-    let brows: &[&str] = if r.sex < 0.5 { &["brow1", "brow10", "brow4", "brow8"] } else { &["brow12", "brow9", "brow2", "brow6"] };
+    // (the arched ones look cross on a resting face)
+    let brows: &[&str] = if r.sex < 0.5 { &["brow1", "brow10", "brow12", "brow1"] } else { &["brow12", "brow9", "brow1", "brow6"] };
     // brows are darker than fair hair, and grey later than it
     let c = r.hair_color;
     let l = c.iter().sum::<f32>() / 3.0;

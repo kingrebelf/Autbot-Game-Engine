@@ -622,7 +622,9 @@ pub fn resolve(p: &Value) -> Result<Resolved, String> {
         let names: &[&str] = if melanin > 0.4 { &["black", "dark_brown", "black"] } else { &["dark_brown", "brown", "blonde", "auburn", "brown", "black", "ginger"] };
         named(rng.pick(names))
     };
-    let grey = (((age - 38.0) / 35.0).clamp(0.0, 1.0) + rng.normal(0.1)).clamp(0.0, 1.0);
+    // half grey at about 65, white by 85, and many women under 75 colour it
+    let dyed = sex < 0.5 && age < 75.0 && (seed ^ seed >> 5).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 63 == 1;
+    let grey = (((age - 38.0) / 45.0).clamp(0.0, 1.0).powf(1.3) + rng.normal(0.1)).clamp(0.0, 1.0) * if dyed { 0.15 } else { 1.0 };
     let greyed = |c: [f32; 3]| -> [f32; 3] {
         let g = [0.42, 0.41, 0.40];
         [c[0] + (g[0] - c[0]) * grey, c[1] + (g[1] - c[1]) * grey, c[2] + (g[2] - c[2]) * grey]
