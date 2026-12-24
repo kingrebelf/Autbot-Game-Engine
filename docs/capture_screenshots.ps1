@@ -50,7 +50,7 @@ $outDir = Join-Path $root 'docs\images'
 # hud     draw the HUD
 # set     optional settings applied for this shot only
 $shots = @(
-    @{ name = 'hero';           scene = 'scenes\showcase.json';       cam = @(-3250, -3250, 40, 60, 3);         time = 12.0; set = @{ weather = 'fair' } },
+    @{ name = 'hero';           scene = 'scenes\showcase.json';       cam = @(0, 0, 250, 320, -8);              time = 9.0;  set = @{ weather = 'fair' } },
     @{ name = 'forest_floor';   scene = '';                             cam = @(-150, 120, 1.7, 220, 4);        time = 11.0; set = @{ weather = 'fair' } },
     @{ name = 'golden_hour';    scene = '';                             cam = @(1484, 2825, 2, 245, 8);       time = 17.0 },
     @{ name = 'meadow';         scene = '';                             cam = @(2972, -1355, 2, 180, -5);     time = 10.0 },

@@ -196,7 +196,7 @@ OPTIONS
   shot:   --out <file.png> --cam x,z,height,yaw,pitch --hud
   bench:  --frames <n> --path cruise|fastfly|walk --speed <m/s> --out <file.png> --dump <n>
           --at <lat,lon> (start the path there instead of at the spawn: a fixed view to compare
-           builds with; the reference for scenes/showcase.json is --at 0,0)
+           builds with; the reference for scenes/showcase.json is --at 4.2,-35)
           (--dump saves the last n frames as they were rendered in motion: <file>_000.png ...;
            --path walk with --cam holds that height, yaw and pitch while walking east)
 

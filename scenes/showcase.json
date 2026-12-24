@@ -1,9 +1,9 @@
 {
- "_about": "Showcase world: Terra with every Earth biome in natural-looking regions a few km across (climate.showcase_km), all 27 within about 5 km of the spawn, and one town of each style built near the spawn when the scene loads. Delete the build list for an empty planet.",
+ "_about": "The start world: Terra simulated from its seed (preset simulated: plates, mountains, rain and rivers), with every Earth biome in natural-looking regions a few km across round the start (climate.showcase_km), all 27 within about 7 km, and one town of each style built near the start when the scene loads. Delete the build list for an empty planet.",
  "engine": "autbot",
  "version": "0.1.0",
  "settings": {
-  "seed": 244,
+  "seed": 3,
   "time_of_day": 10.0,
   "cloud_cover": 0.25
  },
@@ -77,13 +77,13 @@
          "semi_major_axis": 15000000000.0
         },
         "parent": "Helion",
-        "preset": "showcase",
+        "preset": "simulated",
         "radius": 320000.0,
         "rotation_period": 85543.66179447024,
-        "seed": 244,
+        "seed": 3,
         "spawn": [
-         -5.221,
-         -142.5125
+         4.1194,
+         -35.1747
         ],
         "spin_phase": 302.6658008469576,
         "surface_gravity": 9.81,
@@ -180,8 +180,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "medieval_village",
-    "x": -450,
-    "z": -900,
+    "x": -1600,
+    "z": -800,
     "find_site": false,
     "seed": 7,
     "build": true,
@@ -199,8 +199,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "industrial_town",
-    "x": 900,
-    "z": 2550,
+    "x": 1900,
+    "z": 1200,
     "find_site": false,
     "seed": 7,
     "build": true,
@@ -217,8 +217,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "roman_town",
-    "x": -4950,
-    "z": -1500,
+    "x": 300,
+    "z": -1600,
     "find_site": false,
     "seed": 7,
     "build": true,
@@ -236,8 +236,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "desert_town",
-    "x": -3150,
-    "z": 2400,
+    "x": -950,
+    "z": -7100,
     "find_site": false,
     "seed": 7,
     "build": true,
@@ -255,8 +255,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "american_suburb",
-    "x": -1650,
-    "z": 1200,
+    "x": -450,
+    "z": 3100,
     "find_site": false,
     "seed": 7,
     "build": true,
@@ -273,8 +273,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "japanese_village",
-    "x": 1500,
-    "z": -1500,
+    "x": -1300,
+    "z": 950,
     "find_site": false,
     "seed": 7,
     "build": true,
@@ -291,8 +291,8 @@
    "method": "plan_settlement",
    "params": {
     "name": "future_city",
-    "x": 2600,
-    "z": 700,
+    "x": 3450,
+    "z": 2050,
     "find_site": false,
     "seed": 7,
     "build": true,
