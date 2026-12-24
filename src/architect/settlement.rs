@@ -2357,7 +2357,9 @@ impl Gen<'_> {
                     if h < me.g.water_level() {
                         continue;
                     }
-                    me.plan.features.push(Feature { kind: kind.into(), pos: [q.x, h, q.y], yaw_deg: deg(geom::seg_angle(n)), size });
+                    // (a lamp's arm is at its +z and reaches over the road; everything else has its back there)
+                    let face = if kind == "street_light" { -n } else { n };
+                    me.plan.features.push(Feature { kind: kind.into(), pos: [q.x, h, q.y], yaw_deg: deg(geom::seg_angle(face)), size });
                 }
             }
         };

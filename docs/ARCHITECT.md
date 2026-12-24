@@ -288,7 +288,9 @@ plan, with procedural materials in the entity shader, no texture files.
   and stalls for market places.
 - **Walls, towers and props**: crenellated town walls, round towers with arrow slits and slate cones, lamp posts
   (lanterns in old eras; modern lamps cast light at night), wells, pumps, hydrants, bus stops, market crosses,
-  fountains, stalls and benches.
+  fountains, stalls and benches. With the prop pack (`assets/props`) benches, lamps and pumps are textured models, and
+  bins, post boxes, shop stands, barrels, pallets, building site gear and more are added by year, region, wealth and
+  what the building beside them is. See [PROPS.md](PROPS.md).
 
 ### Skylines and towers
 

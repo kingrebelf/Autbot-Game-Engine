@@ -877,7 +877,7 @@ pub fn hulls(e: &Entity) -> Option<std::sync::Arc<Vec<Vec<DVec3>>>> {
         let (c, h) = slab_of(e)?;
         return Some(std::sync::Arc::new(vec![Poly::cuboid(h * 0.97).shifted(c).verts]));
     }
-    k.get("x")?;
+    k.get("x").filter(|_| k.get("p").is_none())?;
     static CACHE: std::sync::OnceLock<Hulls> = std::sync::OnceLock::new();
     let key = format!("{}{:?}", e.mesh, e.scale);
     let mut c = CACHE.get_or_init(Default::default).lock().unwrap();

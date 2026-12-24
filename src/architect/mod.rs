@@ -42,6 +42,7 @@ pub mod kit_sites;
 pub mod lettering;
 pub mod lod;
 pub mod names;
+pub mod props;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
