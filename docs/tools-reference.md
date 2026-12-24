@@ -1573,7 +1573,7 @@ Give a town, city or district built by the architect its people: residents with 
 | `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
 | `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
 
-Returns: `{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}`
+Returns: `{residents, places, homes, workplaces, jobs, employed, commuters, students, retired, unemployed, occupations, districts}`
 
 ### `population_info`
 

@@ -566,6 +566,66 @@ mod week {
         assert!(naps * 6 < n, "{naps} of {n} asleep by day");
     }
 
+    /// A town with too few jobs: most of the rest work elsewhere, by bus from the nearest stop or by car, are gone by
+    /// day and back in the evening. Before cars they work the fields.
+    #[test]
+    fn those_without_a_job_in_town_work_elsewhere() {
+        let extra = |kind: &str, door: [f32; 2]| Place { plan: "town".into(), building: usize::MAX - 1, kind: kind.into(), category: "away".into(), door, ..Default::default() };
+        let mut places: Vec<Place> = town().into_iter().filter(|p| p.kind != "office_tower").collect();
+        let town_only = populate(&places, &GenOptions { seed: 11, max: 0, first_id: 1 });
+        let idle = |v: &[Resident]| v.iter().filter(|r| r.occupation == "unemployed").count();
+        let adults = town_only.iter().filter(|r| (18.0..67.0).contains(&r.age)).count();
+        assert!(idle(&town_only) * 2 > adults, "the test town has work after all");
+        places.push(extra(BUS_OUT, [0.0, 60.0]));
+        places.push(extra(ROAD_OUT, [900.0, 0.0]));
+        let mut st = PopState::default();
+        add_population(&mut st, places.clone(), 11, 0, 0.0);
+        assert!(idle(&st.residents) * 8 < adults, "{} of {adults} without work", idle(&st.residents));
+        let going = |st: &PopState, kind: &str| st.residents.iter().filter(|r| r.workplace.is_some_and(|w| st.places[w].kind == kind)).count();
+        assert!(going(&st, BUS_OUT) > 10 && going(&st, ROAD_OUT) > 10);
+        let n = st.residents.len();
+        let (mut waited, mut drove, mut walked) = (0, 0, 0);
+        for k in 1..=3600 {
+            // two days to settle, then Wednesday
+            let now = k as f64 * 0.02;
+            st.live_on(now, [0.0, 0.0], n, 1.0 / 3600.0);
+            if now < 48.0 {
+                continue;
+            }
+            let hour = (now % 24.0) as f32;
+            for r in st.residents.iter().filter(|r| r.workplace.is_some_and(|w| st.places[w].way_out())) {
+                if let Some(t) = &r.trip {
+                    let out = st.places[r.at.unwrap()].kind.as_str();
+                    drove += (out == ROAD_OUT && t.by_car) as usize;
+                    walked += (out == BUS_OUT && !t.by_car) as usize;
+                    assert!(out != ROAD_OUT || t.by_car, "{} walks to the next town", r.name);
+                }
+                waited += (r.trip.is_none() && r.at.is_some_and(|p| st.places[p].kind == BUS_OUT) && street::shows(r, &st.places[r.at.unwrap()], hour, 0.0).is_some()) as usize;
+            }
+            let gone = st.residents.iter().filter(|r| sim::gone_to_work(r, &st.places)).count();
+            if (hour - 11.0).abs() < 0.011 {
+                assert!(gone * 3 > going(&st, BUS_OUT) + going(&st, ROAD_OUT), "{gone} away at 11");
+            }
+            if (hour - 3.0).abs() < 0.011 {
+                assert!(gone * 6 < n, "{gone} of {n} away at 3 in the night");
+            }
+        }
+        assert!(waited > 10 && drove > 10 && walked > 10, "{waited} {drove} {walked}");
+        // the same town in 1250
+        let mut old = places;
+        old.retain(|p| !p.way_out());
+        old.push(Place { centre: [500.0, 0.0], size: [80.0, 80.0], ..extra(FARMLAND, [500.0, -40.0]) });
+        old.iter_mut().for_each(|p| p.year = Some(1250));
+        let folk = populate(&old, &GenOptions { seed: 11, max: 0, first_id: 1 });
+        assert!(folk.iter().all(|r| !r.owns_car) && idle(&folk) * 8 < adults);
+        let phones = |places: &[Place]| folk.iter().filter(|r| street::shows(&Resident { activity: Activity::Eat, ..(*r).clone() }, &places[r.home], 12.0, 0.0) == Some(street::Stance::Phone)).count();
+        let mut today = old.clone();
+        today.iter_mut().for_each(|p| (p.year, p.kind) = (None, "restaurant".into()));
+        old.iter_mut().for_each(|p| p.kind = "restaurant".into());
+        assert!(phones(&today) > 0 && phones(&old) == 0, "nobody phones in 1250");
+        assert!(folk.iter().filter(|r| r.occupation == "farmhand").count() > 10 && folk.iter().any(|r| r.occupation == "weaver"));
+    }
+
     #[test]
     fn an_office_does_not_empty_all_at_once() {
         let mut st = PopState::default();

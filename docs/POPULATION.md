@@ -35,7 +35,12 @@ its `households`, `occupants`, `jobs` (workplace capacity from its use and floor
   office workers, managers and accountants; a mall shop assistants, cashiers and security; a factory, a school, a
   police or fire station, a church, an airport, a construction site, a farm... Every workplace gets its share of
   the workers there are, so the hospital is staffed even when the malls have more jobs than the town has people.
-  About 88% of working-age adults work; children go to the nearest school; over-67s are retired.
+  Children go to the nearest school; over-67s are retired.
+- **Work out of town**: when the town's own buildings have too few jobs, most of the others work elsewhere. They walk to
+  the nearest bus stop and wait for the bus, or drive out by the widest road, are gone for the working day and the ride
+  (`doing: "out of town"`), and come home the same way. `populate_district` counts them as `commuters`. Some parents
+  keep house (`homemaker`), and 3 to 17% of the rest are out of work, more in poor homes. In a plan from before 1920
+  nobody has a car: people work the fields around the village or a trade at home.
 - **Hours**: office hours, school hours, shops on two shifts, bars in the evening, farmers at dawn, builders early,
   nurses, police, firefighters and guards on three shifts round the clock, some working weekends.
 - **Character**: five personality traits (openness, conscientiousness, extraversion, agreeableness, neuroticism),
