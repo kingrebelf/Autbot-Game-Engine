@@ -326,19 +326,19 @@ stuck.
 
 ## Built-in cars
 
-No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van"}` builds a car from a few
+No mod is needed: `vehicle_spawn {model: "procedural", config: "sedan" | "hatch" | "van" | "bus"}` builds a car from a few
 numbers (`src/vehicle/procedural.rs`). The same cars are the traffic.
 
 ![A built-in sedan after a wall at 56 km/h, and one that ran into a parked hatchback](images/vehicles/builtin_crash.jpg)
 
-**They are soft bodies like the mods** (`procedural/frame.rs`, about 360 nodes and 2,200 beams):
+**They are soft bodies like the mods** (`procedural/frame.rs`, about 360 nodes and 2,200 beams; the small bus has some 390):
 
 - A shell of floor, sills, frame rails and waistline that bends easily ahead of the windscreen and behind the cabin and
   holds round the people. At 56 km/h into a wall the nose gets 0.15 to 0.7 m shorter and the cabin under 8 cm.
 - A bonnet on hinges and a latch, bumpers on brackets that fold and tear off (one side can hold while the other lets
   go), an engine block that does not crush, roof and pillars, bulkheads.
 - Double wishbones with springs, two-stage shock absorbers and bump stops, a steering rack, twelve-spoke air-filled
-  tyres, ABS brakes and rear-wheel drive with five gears. The sedan does 0 to 100 km/h in about 12 s.
+  tyres, ABS, traction and stability control (theirs, whatever the settings say) and rear-wheel drive with five gears. The sedan does 0 to 100 km/h in about 12 s.
 
 **What you see** (`procedural/skin.rs`, about 6,000 triangles) is modelled round that frame and bound to its nodes: it
 bends where the metal bends. The windscreen, the side windows and the rear window craze and the lamps of a corner go

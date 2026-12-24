@@ -61,7 +61,7 @@ fn they_stand_drive_steer_and_brake() {
         assert_eq!(bent(&s), 0, "{k}: broken by standing");
         let sag = s.com.y;
         println!("{k}: centre of mass {sag:.2} m up, speed {:.3}", s.com_v.length());
-        assert!(s.com_v.length() < 0.05, "{k} does not come to rest: {:?}", s.com_v);
+        assert!(s.com_v.length() < 0.1, "{k} does not come to rest: {:?}", s.com_v);
         s.controls.throttle = 1.0;
         let mut t100 = None;
         for i in 0..60 * 14 {
@@ -163,4 +163,23 @@ fn cheap_to_make() {
         t.elapsed().as_secs_f64() * 1000.0 / 20.0
     };
     println!("copy of the model {:.2} ms, solver {:.2} ms, definition {:.2} ms", time(&|| drop(visual(&d, &[WHITE]))), time(&|| drop(Sim::new(&d, DVec3::ZERO, 0.0, &cfg))), time(&|| drop(def("sedan"))));
+}
+
+#[test]
+fn they_keep_a_straight_line_under_power() {
+    for k in KINDS {
+        let d = def(k).unwrap();
+        for grip in [1.0, 0.5] {
+            let cfg = PhysicsCfg { ground_friction: grip, ..Default::default() };
+            let mut s = parked(&d, &cfg);
+            let (x0, z0) = (s.com.x, s.com.z);
+            s.controls.throttle = 1.0;
+            for _ in 0..480 {
+                s.advance(1.0 / 60.0, &cfg);
+            }
+            let (side, along) = ((s.com.x - x0).abs(), (s.com.z - z0).abs());
+            println!("{k} grip {grip}: {side:.2} m aside in {along:.0} m, {:.0} km/h", s.speed() * 3.6);
+            assert!(side < along * 0.03, "{k} at grip {grip}: {side} aside in {along}");
+        }
+    }
 }

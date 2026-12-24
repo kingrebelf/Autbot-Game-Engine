@@ -1,5 +1,5 @@
-//! The engine's own cars, so a game does not need a BeamNG mod for every car on the road: a sedan, a hatchback and
-//! a van, made here from a few numbers ([`Spec`]).
+//! The engine's own cars, so a game does not need a BeamNG mod for every car on the road: a sedan, a hatchback,
+//! a van and a small bus, made here from a few numbers ([`Spec`]).
 //!
 //! They are soft bodies like the mods (frame.rs): a cage that crumples at the ends and holds round the people, a
 //! bonnet on hinges and a latch, bumpers that tear off, an engine block, wishbones with springs and shock absorbers,
@@ -24,7 +24,7 @@ pub use frame::LAMPS;
 mod tests;
 
 /// The kinds on offer, for tools and docs.
-pub const KINDS: &[&str] = &["sedan", "hatch", "van"];
+pub const KINDS: &[&str] = &["sedan", "hatch", "van", "bus"];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spec {
@@ -46,6 +46,8 @@ pub fn spec(kind: &str) -> Option<Spec> {
         "sedan" | "" | "car" => Spec { length: 4.5, width: 1.8, body_h: 0.75, cabin_h: 0.5, mass: 1300.0, wheelbase: 2.7, track: 1.55, wheel_r: 0.31, torque: 220.0 },
         "hatch" => Spec { length: 3.9, width: 1.72, body_h: 0.72, cabin_h: 0.55, mass: 1050.0, wheelbase: 2.45, track: 1.48, wheel_r: 0.29, torque: 160.0 },
         "van" => Spec { length: 5.0, width: 1.95, body_h: 1.05, cabin_h: 0.75, mass: 2000.0, wheelbase: 3.1, track: 1.68, wheel_r: 0.33, torque: 320.0 },
+        // (a town's small bus: some twenty seats)
+        "bus" => Spec { length: 7.3, width: 2.1, body_h: 1.05, cabin_h: 1.32, mass: 5200.0, wheelbase: 4.35, track: 1.78, wheel_r: 0.37, torque: 640.0 },
         _ => return None,
     })
 }
@@ -106,6 +108,7 @@ impl Look {
         match kind {
             "hatch" => Look { corner: (14.0, 3.2), nose: belt - 0.2, cowl: -0.76, back: 1.25, tail: 1.8, roof_f: -0.08, roof_r: 1.42, tumble: 0.15, tyre: 0.185, ..l },
             "van" => Look { corner: (16.0, 4.0), nose: belt - 0.3, cowl: -1.62, back: 1.8, tail: 2.32, roof_f: -0.92, roof_r: 2.24, tumble: 0.14, hood_edge: 0.82, tyre: 0.215, ..l },
+            "bus" => Look { corner: (22.0, 5.0), nose: belt - 0.26, cowl: -2.72, back: 2.9, tail: 3.5, roof_f: -1.95, roof_r: 3.44, tumble: 0.13, hood_edge: 0.82, tyre: 0.235, ..l },
             _ => l,
         }
     }
@@ -129,7 +132,7 @@ impl Look {
     }
 }
 
-/// A built-in car of a kind (`sedan`, `hatch`, `van`), in BeamNG's vehicle frame (+X left, +Y back, +Z up, the
+/// A built-in car of a kind (one of [`KINDS`]), in BeamNG's vehicle frame (+X left, +Y back, +Z up, the
 /// ground at z = 0 under the wheels).
 pub fn def(kind: &str) -> Option<VehicleDef> {
     let s = spec(kind)?;

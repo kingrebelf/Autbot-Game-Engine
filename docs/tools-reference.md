@@ -1861,8 +1861,8 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, hatch or van; no mod needed; a soft body like the mods, with crash damage). |
-| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van. |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, hatch, van or bus; no mod needed; a soft body like the mods, with crash damage). |
+| `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch, van or bus. |
 | `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
 | `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
 | `paint` | any | no | '#rrggbb', a colour name, [r, g, b] (0-1, linear) or a list of up to three of those (paints 1-3). Default: the configuration's. |

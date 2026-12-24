@@ -29,6 +29,8 @@ const GLASS: Mat = veh([0.022, 0.027, 0.031], 10);
 const TRIM: Mat = veh([0.02, 0.02, 0.022], 130);
 const GAP: Mat = veh([0.006, 0.006, 0.007], 220);
 const UNDER: Mat = veh([0.018, 0.018, 0.019], 235);
+/// The stripe along a bus.
+const BAND: Mat = veh([0.75, 0.74, 0.7], 60);
 const PLATE: Mat = veh([0.62, 0.62, 0.58], 120);
 const RUBBER: Mat = veh([0.022, 0.022, 0.023], 215);
 const CAST: Mat = veh([0.16, 0.16, 0.165], 140);
@@ -283,6 +285,7 @@ const REAR: (f64, f64, f64) = (0.88, 0.08, 0.9);
 fn windows(kind: &str) -> &'static [(f64, f64)] {
     match kind {
         "van" => &[(0.05, 0.285)],
+        "bus" => &[(0.035, 0.19), (0.205, 0.325), (0.345, 0.5), (0.515, 0.67), (0.685, 0.84), (0.855, 0.97)],
         "hatch" => &[(0.07, 0.46), (0.49, 0.76), (0.79, 0.93)],
         _ => &[(0.07, 0.49), (0.52, 0.9)],
     }
@@ -290,7 +293,8 @@ fn windows(kind: &str) -> &'static [(f64, f64)] {
 
 pub fn near(d: &VehicleDef, l: &Look) -> Visual {
     let kind = d.config.as_str();
-    let van = kind == "van";
+    let bus = kind == "bus";
+    let van = kind == "van" || bus;
     let r = d.wheels[0].radius;
     let cx = l.corner_x();
     let ends = [(-1.0, BUMPER_F, BUMPER_H[0]), (1.0, BUMPER_R, BUMPER_H[1])];
@@ -333,6 +337,7 @@ pub fn near(d: &VehicleDef, l: &Look) -> Visual {
         // panel gaps: doors, and the sill
         let doors: &[f64] = match kind {
             "van" => &[0.06, 0.29, 0.62],
+            "bus" => &[0.05, 0.2, 0.33],
             "hatch" => &[0.08, 0.475, 0.77],
             _ => &[0.08, 0.505, 0.82],
         };
@@ -350,6 +355,14 @@ pub fn near(d: &VehicleDef, l: &Look) -> Visual {
             let y = at(t) - 0.17;
             b.sheet_at(&steps(y, y + 0.13, 2), &[0.76, 0.79], DVec3::X * s, 0.02, if van { TRIM } else { PAINT }, |y, h| l.side(s, y, h, l.floor));
             b.sheet_at(&[y - 0.01, y + 0.14], &[0.735, 0.76], DVec3::X * s, 0.003, GAP, |y, h| l.side(s, y, h, l.floor));
+        }
+        if bus {
+            // the door people get in by, on the kerb's side, and the band along the side
+            if s < 0.0 {
+                b.sheet_at(&steps(at(0.21), at(0.32), 2), &steps(0.2, 0.96, 6), DVec3::X * s, 0.006, GLASS, |y, h| l.side(s, y, h, l.floor));
+                b.sheet_at(&[at(0.265) - 0.012, at(0.265) + 0.012], &steps(0.14, 0.98, 6), DVec3::X * s, 0.012, TRIM, |y, h| l.side(s, y, h, l.floor));
+            }
+            b.sheet_at(&steps(at(0.34), l.axle_r - r - ARCH - 0.02, 5), &steps(0.5, 0.6, 1), DVec3::X * s, 0.004, BAND, |y, h| l.side(s, y, h, l.floor));
         }
         // mirrors
         let (y, z) = (l.cowl + if van { 0.2 } else { 0.24 }, l.belt + 0.09);
@@ -481,7 +494,7 @@ pub fn near(d: &VehicleDef, l: &Look) -> Visual {
     let ws = windows(kind);
     let (w0, w1) = (ws[0].0, ws[ws.len() - 1].1);
     for e in [-1.0, 1.0] {
-        if van && e > 0.0 {
+        if van && !bus && e > 0.0 {
             c.sheet((8, 4), DVec3::Y, PAINT, |u, v| l.screen(e, u * 2.0 - 1.0, v));
         } else {
             let (w, v0, v1) = if e < 0.0 { SCREEN } else { REAR };
@@ -498,7 +511,7 @@ pub fn near(d: &VehicleDef, l: &Look) -> Visual {
         }
         let vs = steps(0.075, 0.92, 4);
         c.sheet_at(&[0.0, 1.0], &vs, DVec3::X * e, 0.0, PAINT, |t, v| l.pane(e, (0.0, false), (w0, false), t, v));
-        c.sheet_at(&steps(0.0, 1.0, if van { 10 } else { 1 }), &vs, DVec3::X * e, 0.0, PAINT, |t, v| l.pane(e, (w1, van), (1.0, false), t, v));
+        c.sheet_at(&steps(0.0, 1.0, if van && !bus { 10 } else { 1 }), &vs, DVec3::X * e, 0.0, PAINT, |t, v| l.pane(e, (w1, van), (1.0, false), t, v));
         c.sheet_at(&steps(0.0, 1.0, 8), &[0.06, 0.5, 0.94], DVec3::X * e, -0.05, GAP, |t, v| l.pane(e, (w0, false), (w1, van), t, v));
     }
     // drip rails and wipers
@@ -523,7 +536,7 @@ pub fn near(d: &VehicleDef, l: &Look) -> Visual {
     g.sheet_at(&steps(-SCREEN.0, SCREEN.0, 14), &steps(SCREEN.1, SCREEN.2, 7), -DVec3::Y, 0.005, GLASS, |u, v| l.screen(-1.0, u, v));
     g.breaks(PANES[0], 0, crazed);
     let from = g.pos.len();
-    if van {
+    if van && !bus {
         for s in [-1.0, 1.0] {
             g.sheet_at(&steps(s * 0.48 - 0.36, s * 0.48 + 0.36, 5), &steps(0.2, 0.85, 4), DVec3::Y, 0.005, GLASS, |u, v| l.screen(1.0, u, v));
         }
@@ -700,7 +713,7 @@ pub fn far(l: &Look, s: &Spec) -> Mesh {
         l.side_sheet(&mut p, k, &ys, &[0.0, 0.62, 1.0], 0.0, PAINT, |y| l.arch(r, y));
         p.sheet_at(&steps(-cx, cx, 4), &[0.0, 0.6, 1.0], DVec3::Y * k, 0.0, PAINT, |x, h| l.face(k, x, h));
         p.sheet((2, 1), DVec3::Y * k, GLASS, |u, v| l.screen(k, u * 2.0 - 1.0, v));
-        if s.body_h > 0.9 {
+        if s.body_h > 0.9 && s.length < 6.0 {
             // a van's side is a wall behind the doors
             p.sheet((1, 1), DVec3::X * k, GLASS, |t, v| l.pane(k, (0.0, false), (0.29, true), t, v));
             p.sheet((2, 1), DVec3::X * k, PAINT, |t, v| l.pane(k, (0.29, true), (1.0, false), t, v));

@@ -402,7 +402,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Simulation levels:** every car is `full` (soft body), `rigid`, `light` (kinematic on a path) or `abstract` (route
   and timing only), chosen by distance and budget with seamless switches that keep dents. `vehicle_levels` shows and
   sets the policy; `set_vehicle_level {id, level|auto, pin?}`; `vehicle_path {id, points, target_speed}` gives a car a
-  route. `vehicle_spawn {model: "procedural", config: "sedan"|"hatch"|"van"}` needs no mod and dents like one
+  route. `vehicle_spawn {model: "procedural", config: "sedan"|"hatch"|"van"|"bus"}` needs no mod and dents like one
   (in traffic only cars in a crash are soft bodies, at most `crash_budget`). Event `vehicle_level`.
 - **Editing and tuning:** `vehicle_tuning {id}` (effective, imported and derived values; read it first), `vehicle_tune
   {id, ...}` (a sparse overlay applied live; `null` clears a field; check `needs_rebuild`), `save_tuning` /

@@ -68,12 +68,14 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     let look = Look::of(kind, s);
     let mut b = Build { d: VehicleDef { model: "procedural".into(), config: kind.to_string(), name: format!("Procedural {kind}"), ..Default::default() }, ix: HashMap::new() };
     let hl = s.length * 0.5;
+    // (a long cabin has more hoops)
+    let bays = |len: f64| (len / 1.15).ceil().max(3.0) as usize;
     let z0 = look.floor;
     let m = s.mass / 1300.0;
     // the shell: rings of nodes across the car, closer together where it crumples
     let (front, rear) = (-hl + 0.26, hl - 0.24);
     let mut ys = vec![];
-    let zones = [(front, look.cowl, 3), (look.cowl, look.back, 3), (look.back, rear, if rear - look.back > 0.5 { 2 } else { 1 })];
+    let zones = [(front, look.cowl, 3), (look.cowl, look.back, bays(look.back - look.cowl)), (look.back, rear, if rear - look.back > 0.5 { 2 } else { 1 })];
     for (a, z, n) in zones {
         for k in 0..n {
             ys.push(a + (z - a) * k as f64 / n as f64);
@@ -81,11 +83,13 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     }
     ys.push(rear);
     let mut rings: Vec<[usize; 9]> = vec![];
+    // (more rings are not more steel)
+    let share = (9.0 / ys.len() as f64).min(1.0);
     for (j, &y) in ys.iter().enumerate() {
         let w = look.half_width(y);
         let zs = look.shoulder(y);
         let zm = z0 + (zs - z0) * 0.52;
-        let mut n = |t: &str, x: f64, z: f64, kg: f64| b.node(format!("s{j}{t}"), SHELL, DVec3::new(x, y, z), kg * m);
+        let mut n = |t: &str, x: f64, z: f64, kg: f64| b.node(format!("s{j}{t}"), SHELL, DVec3::new(x, y, z), kg * m * share);
         rings.push([
             n("fl", w - 0.07, z0 + 0.02, 14.0),
             n("fc", 0.0, z0 + 0.02, 22.0),
@@ -102,7 +106,9 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     let shell: Vec<usize> = rings.iter().flatten().copied().collect();
     // the roof
     let mut roof: Vec<[usize; 3]> = vec![];
-    for (j, y) in [look.roof_f, (look.roof_f + look.roof_r) * 0.5, look.roof_r].into_iter().enumerate() {
+    let hoops = bays(look.roof_r - look.roof_f) - 1;
+    for j in 0..=hoops {
+        let y = look.roof_f + (look.roof_r - look.roof_f) * j as f64 / hoops as f64;
         let x = look.half_width(0.0) - look.tumble - 0.07;
         let mut n = |t: &str, x: f64, dz: f64| b.node(format!("r{j}{t}"), ROOF, DVec3::new(x, y, look.top - dz), 5.0 * m);
         roof.push([n("l", x, 0.045), n("c", 0.0, 0.005), n("r", -x, 0.045)]);
@@ -191,7 +197,7 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
             for c in b.near(a, &on_side, if side == 1 { 4 } else { 3 }) {
                 let g = if side == 1 && j == 0 {
                     PANES[0]
-                } else if side == 1 && j == 2 {
+                } else if side == 1 && j == hoops {
                     PANES[1]
                 } else if side == 0 {
                     PANES[2]
@@ -318,13 +324,13 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         let t = s.track * 0.5;
         let at = |x: f64, dy: f64, z: f64| DVec3::new(side * x, y + dy, z);
         let unsprung = "suspension";
-        let inner = b.node(format!("{name}i"), unsprung, at(t - 0.1, 0.0, r), 4.0 * m);
-        let outer = b.node(format!("{name}o"), unsprung, at(t + 0.1, 0.0, r), 3.0 * m);
+        let inner = b.node(format!("{name}i"), unsprung, at(t - 0.1, 0.0, r), 9.0 * m);
+        let outer = b.node(format!("{name}o"), unsprung, at(t + 0.1, 0.0, r), 8.0 * m);
         let low = b.node(format!("{name}l"), unsprung, at(t - 0.16, 0.0, r - 0.11), 5.0 * m);
         let up = b.node(format!("{name}u"), unsprung, at(t - 0.18, 0.0, r + 0.26), 4.0 * m);
         // (behind the axle, so a rack that moves left turns the wheels right)
-        let arm = b.node(format!("{name}s"), unsprung, at(t - 0.16, 0.15, r), 3.0 * m);
-        let hub = [inner, outer, low, up, arm];
+        let arm = b.node(format!("{name}s"), unsprung, at(t - 0.16, 0.15, r), 5.0 * m);
+        let mut hub = vec![inner, outer, low, up, arm];
         // chassis side: the arms' bushings, the rack and the spring's tower
         let xin = 0.34;
         let c1 = b.node(format!("{name}c1"), FRAME, at(xin, -0.2, r - 0.11), 5.0 * m);
@@ -333,6 +339,9 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         let d2 = b.node(format!("{name}d2"), FRAME, at(xin, 0.18, r + 0.26), 4.0 * m);
         let rack = b.node(format!("{name}k"), FRAME, at(xin, 0.15, r), 4.0 * m);
         let tower = b.node(format!("{name}t"), FRAME, at(t - 0.22, 0.02, r + 0.47), 6.0 * m);
+        // the driven axle has a link ahead of it as well: thrust would turn its wheels in
+        let ahead = (!is_front).then(|| (b.node(format!("{name}a"), unsprung, at(t - 0.16, -0.15, r), 5.0 * m), b.node(format!("{name}n"), FRAME, at(xin, -0.15, r), 4.0 * m)));
+        hub.extend(ahead.map(|a| a.0));
         // nothing of it touches the world by itself but the ends of the arms
         for &i in &hub {
             b.d.nodes[i].collision = false;
@@ -345,6 +354,9 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         for (a, c) in [(low, c1), (low, c2), (up, d1), (up, d2)] {
             b.beam(a, c, link).break_group = format!("wheel_{name}");
         }
+        if let Some((a, n)) = ahead {
+            b.beam(a, n, link).break_group = format!("wheel_{name}");
+        }
         let toe = b.d.beams.len();
         b.beam(arm, rack, link).break_group = format!("wheel_{name}");
         if is_front {
@@ -354,7 +366,8 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
             b.d.hydros.push(HydroDef { beam: toe, factor: side * 0.082 / len, input: "steering".into(), in_rate: 2.0, out_rate: 2.0, in_limit: -1.0, out_limit: 1.0 });
         }
         // the frame round it
-        let frame = [c1, c2, d1, d2, rack, tower];
+        let mut frame = vec![c1, c2, d1, d2, rack, tower];
+        frame.extend(ahead.map(|a| a.1));
         let body: Vec<usize> = shell.iter().copied().filter(|&i| b.d.nodes[i].pos.x * side > -0.1).collect();
         for (i, &a) in frame.iter().enumerate() {
             for &c in &frame[i + 1..] {
@@ -446,14 +459,16 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
     }
     let ring_at = |y: f64| (0..ys.len()).min_by(|&a, &c| (ys[a] - y).abs().total_cmp(&(ys[c] - y).abs())).unwrap();
     let (rc, rb) = (rings[ring_at(look.cowl)], rings[ring_at(look.back)]);
-    let rm = rings[ring_at((look.cowl + look.back) * 0.5)];
     b.quad([rc[5], rc[6], roof[0][2], roof[0][0]], -DVec3::Y);
-    b.quad([rb[5], rb[6], roof[2][2], roof[2][0]], DVec3::Y);
-    for (t, k, out) in [(5, 0, DVec3::X), (6, 2, -DVec3::X)] {
-        b.quad([rc[t], rm[t], roof[1][k], roof[0][k]], out);
-        b.quad([rm[t], rb[t], roof[2][k], roof[1][k]], out);
+    b.quad([rb[5], rb[6], roof[hoops][2], roof[hoops][0]], DVec3::Y);
+    let under = |j: usize| rings[ring_at(look.cowl + (look.back - look.cowl) * j as f64 / hoops as f64)];
+    for j in 0..hoops {
+        let (p, q) = (under(j), under(j + 1));
+        for (t, k, out) in [(5, 0, DVec3::X), (6, 2, -DVec3::X)] {
+            b.quad([p[t], q[t], roof[j + 1][k], roof[j][k]], out);
+        }
     }
     let mid = rings.len() / 2;
-    b.d.ref_nodes = [Some(rings[mid][1]), Some(rings[mid + 1][1]), Some(rings[mid][0]), Some(roof[1][1])];
+    b.d.ref_nodes = [Some(rings[mid][1]), Some(rings[mid + 1][1]), Some(rings[mid][0]), Some(roof[hoops / 2][1])];
     b.d
 }

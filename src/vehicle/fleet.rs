@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 /// What to spawn.
 #[derive(Clone, Debug)]
 pub enum CarKind {
-    /// a built-in car: `sedan`, `hatch` or `van` (Light unless `level` says otherwise)
+    /// a built-in car: `sedan`, `hatch`, `van` or `bus` (Light unless `level` says otherwise)
     Procedural(String),
     /// a BeamNG mod's model and configuration ("" for the default)
     Mod { model: String, config: String },
