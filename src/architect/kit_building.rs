@@ -4481,7 +4481,7 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
     st.frame = Mat::new(M_METAL, [0.25, 0.26, 0.28]);
     st.glass_tint = Vec3::new(0.6, 0.7, 0.75);
     st.lite = true;
-    let hangar = c.is(&["hangar"]);
+    let hangar = c.is(&["hangar", "works_hall"]);
     let roofm = Mat::new(M_METAL, [0.72, 0.74, 0.76]);
     let steel = Mat::new(M_METAL, [0.55, 0.56, 0.58]);
     let f = c.front();
@@ -8801,7 +8801,16 @@ pub fn approach(s: &KitSpec) -> Vec<Tread> {
 }
 
 fn compose(s: &KitSpec) -> Kb {
+    let mut kb = compose_shell(s);
+    super::super::kit_sites::name_sign(&mut kb, s);
+    kb
+}
+
+fn compose_shell(s: &KitSpec) -> Kb {
     let mut kb = Kb::default();
+    if super::super::kit_sites::building(&mut kb, s) {
+        return kb;
+    }
     let k = &mut kb;
     let st = style(s);
     let mut rng = R(s.seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
@@ -8880,8 +8889,10 @@ fn compose(s: &KitSpec) -> Kb {
             "mudbrick_house" => mud_house(k, c, r),
             "insula" => insula(k, c, r),
             "souk_shop" | "taberna" if !asia => stall_shop(k, c, r),
-            "warehouse" | "data_center" => warehouse(k, c, r),
-            "hangar" | "airport_terminal" => hall(k, c, r),
+            // (a transit shed of the days before brick warehouses is built as houses were)
+            "warehouse" | "data_center" | "cargo_terminal" => warehouse(k, c, r),
+            "dock_shed" if c.st.age != Age::Old => warehouse(k, c, r),
+            "hangar" | "airport_terminal" | "ferry_terminal" | "works_hall" => hall(k, c, r),
             "motel" => motel(k, c, r),
             "hotel" => if floors > 12 { tower(k, c, r) } else { flats(k, c, r) },
             "apartment_block" => flats(k, c, r),

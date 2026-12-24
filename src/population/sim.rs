@@ -78,7 +78,7 @@ pub fn hours_until(hour: f32, target: f32) -> f32 {
 pub fn works_today(r: &Resident, day: i64) -> bool {
     match r.occupation.as_str() {
         "student" => weekday(day) < 5,
-        "retired" | "unemployed" | "toddler" => false,
+        "retired" | "unemployed" | "homemaker" | "toddler" => false,
         _ if r.workplace.is_none() => false,
         _ => r.weekend_work && (r.id as i64 + day) % 7 != 0 && (r.id as i64 * 3 + day) % 7 != 1 || !r.weekend_work && weekday(day) < 5,
     }
@@ -239,6 +239,11 @@ fn lead_time(r: &Resident, places: &[Place], here: [f32; 2]) -> f32 {
 
 /// Why someone is out walking for its own sake.
 const STROLL: &str = "out for a walk";
+
+/// Out of town at work: the bus or the car has gone, and they are nowhere near.
+pub fn gone_to_work(r: &Resident, places: &[Place]) -> bool {
+    r.trip.is_none() && r.spot.is_none() && r.at.and_then(|p| places.get(p)).is_some_and(|p| p.way_out())
+}
 
 /// Out on a walk (home is where they belong meanwhile; see `STROLL`)?
 pub fn strolling(r: &Resident) -> bool {
@@ -446,7 +451,8 @@ fn set_off(r: &mut Resident, places: &[Place], now: f64, start: f64, place: usiz
     let from = position(r, places, now);
     let to = places[place].front();
     let dist = d2(from, to).sqrt();
-    let by_car = r.owns_car && dist > 1200.0;
+    let road = |p: usize| places.get(p).is_some_and(|p| p.kind == ROAD_OUT);
+    let by_car = r.owns_car && dist > 1200.0 || road(place) || r.at.is_some_and(road);
     let h = travel_hours(r, dist, by_car) as f64;
     r.trip = Some(Trip { from, to, start, arrive: start + h, by_car, hurry: false });
     r.walk = None;

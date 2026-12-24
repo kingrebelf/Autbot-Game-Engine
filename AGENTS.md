@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 414 tools. They are available three ways, with the same names and
+You control a running game engine through 423 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -297,6 +297,13 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   furnished interiors near doors.
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
+- **Ports, airports, industrial zones:** `plan_site {kind: "airport" | "port" | "industrial", size?, year?, technology?, near?,
+  build: true}` builds one where it belongs (shore, wind, noise, neighbours; `placed.why`), `plan_sites {build: true}` all that
+  a town and its time would have; `plan_city` does it by itself (`sites: false` stops it). `site_info {site, section}` gives
+  runways, stands, berths, loading places, firms, gates; `clear_site {site}` removes one. For games: `flight_procedure
+  {procedure, runway, aircraft, stand}`, `shipping_route {berth, direction}`, `site_jobs`, `site_cargo {site, place, load |
+  unload, pos}`, `site_traffic {on, rate, now}` (events `aircraft_landed`, `ship_arrived`...). Airport terminals and piers have
+  walkable interiors for their year and size. See [docs/SITES.md](docs/SITES.md).
 - **Roads between places:** after planning towns, `plan_highways {build: true}` joins all of them (and ports, works, lone
   points in `places`) by a whole network: main roads, second and winding ways, lanes, gravel tracks, Roman roads or
   motorways with slip roads and bridges, barriers, signs, freight corridors, lanes for traffic. Leave everything out for what

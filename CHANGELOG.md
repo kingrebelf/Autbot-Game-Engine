@@ -22,6 +22,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `plan_building {build: true}` clears trees and grass from the footprint (`clear: false` leaves them).
 - The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
 
+### People who work out of town
+- A town with fewer jobs than people is no longer full of unemployed. Those without a job there leave in the morning by
+  bus, from the nearest stop, or by car, and come home in the evening. In a test town of 5,293 people 236 are without
+  work instead of 2,108, and 1,700 commute. `populate_district` reports `commuters`.
+- In towns from before cars, people work the fields around them or a trade at home, and nobody has a car or a phone.
+
 ### Traffic in old towns keeps moving
 - Small towns with slow narrow streets no longer jam by themselves. In a survey of 48 towns at full density 29 jammed
   within 15 minutes, many of them completely; now 20 of 6,544 cars wait too long somewhere and the rest flows.
@@ -107,6 +113,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
 - Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
   wall, so that a gate looks open from the side too.
+- Side streets that meet a road within 14 m of each other share one junction. In 22 test towns, pairs of junctions closer than
+  9 m fell from 110 to 1; cars used to block each other between them.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
@@ -121,6 +129,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Making a dressed person takes 0.09 to 0.17 s (was 0.34 to 3.9 s), a third of the vertices and a fifth to a third of
   the file size. Skin, hair and cloth pictures are shared between people.
 - Files in `characters/cache/` are made again on first use.
+
+### Ports, airports and industrial zones
+- `plan_site` and `plan_sites` build whole working places in one call, each where it belongs: a port on deep sheltered
+  water with a dredged channel, quays, cranes, yards and ships; an airport along the wind with runways, taxiways, stands,
+  tower, hangars and terminal; industry beside them or at the edge of town, downwind. The period and the technology
+  decide what they are, from a beach landing or a grass field to a container terminal or a spaceport.
+- Airport terminals and piers have full interiors that follow size and year: check-in, security (from 1973), passports,
+  baggage, gates, lounges, shops, escalators, with the names and colours of the airlines that fly there.
+- Data for flying, sailing and hauling games: `flight_procedure` (approach, circuit, hold, departure, taxiing),
+  `shipping_route`, loading places with goods and rates, `site_jobs`, `site_cargo`. Aircraft and ships come and go by
+  themselves (`site_traffic`), with events.
+- `plan_city` and big towns get these places instead of a block of hangars; `sites: false` leaves them out.
+- An entity's `data.solids` lists the boxes that are solid of a big open thing such as a crane.
+- Guide: [docs/SITES.md](docs/SITES.md).
 
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10

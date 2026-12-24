@@ -2,10 +2,12 @@
 # sync.sh <repo-dir> <lab-dir>: copy the planner modules of a checkout into the small lab crate (only changed files)
 R=$1; L=$2; mkdir -p $L/src/architect/highways $L/rules/architect
 put() { cmp -s "$1" "$2" || cp "$1" "$2"; }
-for f in $R/src/architect/*.rs; do b=$(basename $f); case $b in agent.rs|lod.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/$b;; esac; done
+for f in $R/src/architect/*.rs; do b=$(basename $f); case $b in agent.rs|lod.rs|site_tools.rs|site_traffic.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/$b;; esac; done
 for f in $R/src/architect/highways/*.rs; do b=$(basename $f); case $b in agent.rs|globe.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/highways/$b;; esac; done
 sed -e '/pub mod agent;/d' -e '/pub mod globe;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' $R/src/architect/highways/mod.rs > /tmp/h.$$; put /tmp/h.$$ $L/src/architect/highways/mod.rs; rm /tmp/h.$$
-sed -e '/pub mod agent;/d' -e '/pub mod lod;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' -e 's/agent::plans_generation()/0/' $R/src/architect/mod.rs > /tmp/m.$$; put /tmp/m.$$ $L/src/architect/mod.rs; rm /tmp/m.$$
+sed -e '/pub mod agent;/d' -e '/pub mod lod;/d' -e '/mod site_t/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' -e 's/agent::plans_generation()/0/' $R/src/architect/mod.rs > /tmp/m.$$; put /tmp/m.$$ $L/src/architect/mod.rs; rm /tmp/m.$$
+# (the pieces of broken things are the engine's business)
+sed -i 's/return crate::breakables::mesh_from_data(d);/let _ = d;/' $L/src/architect/kit.rs
 for f in $R/rules/architect/*.json; do put $f $L/rules/architect/$(basename $f); done
 put $R/src/noise.rs $L/src/noise.rs
 mkdir -p $L/assets; cp -ru $R/assets/fonts $L/assets/

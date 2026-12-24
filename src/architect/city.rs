@@ -95,7 +95,10 @@ pub fn requests(p: &Value, water_near: bool) -> Result<Vec<DistrictReq>, String>
                 Value::Object(_) => (d.get("kind").and_then(|k| k.as_str()).ok_or("each district needs a kind")?.to_string(), d),
                 _ => return Err("districts: each entry is a kind name or {kind, wealth?, population?, name?}".into()),
             };
-            def_for(&kind, "modern")?;
+            // (a port is not a district: plan_city makes it a site by the shore)
+            if kind != "port" {
+                def_for(&kind, "modern")?;
+            }
             out.push(DistrictReq {
                 kind,
                 name: o.get("name").and_then(|v| v.as_str()).map(String::from),
@@ -119,6 +122,9 @@ pub fn requests(p: &Value, water_near: bool) -> Result<Vec<DistrictReq>, String>
                 out.push(DistrictReq { kind: k.clone(), ..Default::default() });
             }
         }
+        if [" port ", " harbour ", " harbor ", " docks ", " seaport ", " shipyard "].iter().any(|w| t.contains(w)) {
+            out.push(DistrictReq { kind: "port".into(), ..Default::default() });
+        }
         if !out.is_empty() {
             if !out.iter().any(|d| d.kind == "downtown") {
                 out.insert(0, DistrictReq { kind: "downtown".into(), ..Default::default() });
@@ -139,6 +145,7 @@ pub fn requests(p: &Value, water_near: bool) -> Result<Vec<DistrictReq>, String>
     add("industrial", None);
     if water_near {
         add("waterfront", None);
+        add("port", None);
     }
     add("parks", None);
     add("construction", None);

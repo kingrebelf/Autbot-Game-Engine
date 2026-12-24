@@ -196,7 +196,7 @@ impl F {
         self.k.place(&k, at, 0.0);
     }
     /// A monitor on a foot, its screen towards +z.
-    pub(super) fn monitor(&mut self, at: Vec3, w: f32) {
+    pub(super) fn screen_on(&mut self, at: Vec3, w: f32) {
         if self.analog {
             return self.typewriter(at + Vec3::Z * 0.1);
         }
@@ -218,7 +218,7 @@ impl F {
                 return;
             }
             if e >= 5 {
-                f.monitor(v3(0.0, 0.0, -0.14), 0.52);
+                f.screen_on(v3(0.0, 0.0, -0.14), 0.52);
                 f.k.bx([-0.2, 0.0, 0.08], [0.2, 0.018, 0.2], &black());
                 f.k.soft([0.26, 0.0, 0.1], [0.32, 0.03, 0.2], 0.013, &black());
                 return;

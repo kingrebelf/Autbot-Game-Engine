@@ -198,11 +198,47 @@ pub fn places_from_plans(name: Option<&str>) -> Vec<Place> {
             let o = p.outward();
             // (checked against walls and roads once the pavements are known)
             p.front = Some([p.door[0] + o[0] * 1.5, p.door[1] + o[1] * 1.5]);
+            p.year = crate::architect::agent::with_plan(&p.plan, |x| x.year);
             p.mask = p.offer_bits();
             p.open = default_open(&p);
             p
         })
         .collect()
+}
+
+/// Where people of these plans go who have no work in a building: bus stops and the road out of town, the fields.
+fn work_outside(places: &mut Vec<Place>) {
+    let plans: BTreeMap<String, String> = places.iter().map(|p| (p.plan.clone(), p.region.clone())).collect();
+    for (plan, region) in plans {
+        let made = crate::architect::agent::with_plan(&plan, |s| {
+            let mut n = usize::MAX;
+            let mut new = |kind: &str, label: &str, door: [f32; 2]| {
+                // (no building has such a number; it stays the same as long as the plan does)
+                n -= 1;
+                Place { plan: plan.clone(), building: n, kind: kind.into(), category: "away".into(), label: label.into(), region: region.clone(), tier: "middle".into(), door, front: Some(door), year: Some(s.year), ..Default::default() }
+            };
+            let mut out = vec![];
+            for f in s.features.iter().filter(|f| f.kind == "bus_stop").take(40) {
+                out.push(new(BUS_OUT, "Bus stop, out of town", [f.pos[0], f.pos[2]]));
+            }
+            // the widest road's far end
+            let far = |p: &[f32; 3]| genesis::d2([p[0], p[2]], s.centre);
+            let end = |r: &crate::architect::roads::Road| r.points.first().into_iter().chain(r.points.last()).max_by(|a, b| far(a).total_cmp(&far(b))).copied();
+            if let Some(p) = s.roads.iter().filter_map(|r| Some((r.width_m, end(r)?))).max_by(|a, b| a.0.total_cmp(&b.0).then(far(&a.1).total_cmp(&far(&b.1)))) {
+                out.push(new(ROAD_OUT, "Out of town", [p.1[0], p.1[2]]));
+            }
+            for f in s.fields.iter().filter(|f| f.size[0].min(f.size[1]) > 12.0).take(40) {
+                let o = [-f.angle_deg.to_radians().sin(), -f.angle_deg.to_radians().cos()];
+                let door = [f.centre[0] + o[0] * f.size[1] * 0.5, f.centre[1] + o[1] * f.size[1] * 0.5];
+                let mut p = new(FARMLAND, "Fields", door);
+                (p.centre, p.size, p.angle) = (f.centre, f.size, f.angle_deg.to_radians());
+                p.mask = p.offer_bits();
+                out.push(p);
+            }
+            out
+        });
+        places.extend(made.unwrap_or_default());
+    }
 }
 
 /// Add people for these places (keeps residents of other plans).
@@ -827,7 +863,7 @@ fn mind_tick(e: &mut Engine, now: f64) {
         let mut watchers: Vec<(f32, usize, bool)> = vec![];
         for i in 0..st.residents.len() {
             let r = &st.residents[i];
-            if !matches!(r.status, Status::Ok | Status::Injured) {
+            if !matches!(r.status, Status::Ok | Status::Injured) || sim::gone_to_work(r, &places) {
                 continue;
             }
             let pos = match st.where_w.get(&r.id).and_then(|w| st.crowd.get(*w)) {
@@ -1051,6 +1087,7 @@ fn brief(st: &PopState, r: &Resident, now: f64, me: [f32; 2]) -> Value {
             (Some(t), _) if t.hurry => "running",
             (Some(_), _) => "walking",
             (None, Some(s)) if bodies::outside(r, now) => s.stance.name(),
+            _ if sim::gone_to_work(r, &st.places) => "out of town",
             _ => "indoors",
         },
         "mood": r.mood.label(), "place": r.at.map(|p| st.places[p].label.clone()), "travelling": r.trip.is_some(),
@@ -1061,7 +1098,7 @@ fn brief(st: &PopState, r: &Resident, now: f64, me: [f32; 2]) -> Value {
 
 pub fn populate_district(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let name = p.get("plan").or(p.get("city")).or(p.get("name")).and_then(|x| x.as_str());
-    let places = places_from_plans(name);
+    let mut places = places_from_plans(name);
     if places.is_empty() {
         let plans: Vec<String> = crate::architect::agent::stored_buildings(None).into_iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
         return Err(match name {
@@ -1075,6 +1112,7 @@ pub fn populate_district(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let homes = places.iter().filter(|x| x.households > 0).count();
     let work = places.iter().filter(|x| x.jobs > 0).count();
     let jobs: u32 = places.iter().map(|x| x.jobs).sum();
+    work_outside(&mut places);
     let (n, np) = add_population(&mut e.population, places, seed, max, now);
     let st = &e.population;
     let fresh = &st.residents[st.residents.len() - n..];
@@ -1088,6 +1126,7 @@ pub fn populate_district(e: &mut Engine, p: &Value) -> Result<Value, String> {
     Ok(json!({
         "residents": n, "total_residents": st.residents.len(), "places": np, "homes": homes, "workplaces": work, "jobs": jobs,
         "employed": fresh.iter().filter(|r| r.workplace.is_some() && r.occupation != "student").count(),
+        "commuters": fresh.iter().filter(|r| r.workplace.is_some_and(|w| st.places[w].way_out())).count(),
         "students": fresh.iter().filter(|r| r.occupation == "student").count(),
         "retired": fresh.iter().filter(|r| r.occupation == "retired").count(),
         "unemployed": fresh.iter().filter(|r| r.occupation == "unemployed").count(),
@@ -1397,7 +1436,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("plan", "A plan name (plan_settlement) or a city name (plan_city: all its districts). Default: every stored plan."))
             .param(int("seed", "Another set of people for the same buildings (default 7).").min(0.0))
             .param(int("max", "At most this many residents (default: as many as the homes hold).").min(0.0))
-            .returns("{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}")
+            .returns("{residents, places, homes, workplaces, jobs, employed, commuters, students, retired, unemployed, occupations, districts}")
             .run(populate_district),
         Tool::new("population_info", "population", "What the population is doing now: counts by simulation tier (full, near, district, remote), activity, mood and district; average needs, mood and opinion of the player; money; how many residents have entities near the player; the settings.")
             .returns("{residents, tiers, activities, moods, districts, average, money, entities, settings}")

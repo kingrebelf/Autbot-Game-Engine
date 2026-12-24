@@ -382,7 +382,7 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         let beside = |o: &&Occ| {
             let oc = &sim.cars[o.idx];
             // (one that stands behind this car waits for it to go: two that wait for each other wait for good)
-            let waits = oc.v < 0.3 && o.s < c.s;
+            let waits = oc.v < 0.3 && o.s < c.s || oc.leader == Some(c.id);
             o.idx != i && !o.reverse && !waits && o.lat.abs() < c.lat.abs() && (o.s - c.s).abs() < (c.len + oc.len) * 0.5 + 0.6
         };
         if let Some(o) = sim.occ.get(&c.seg).and_then(|l| l.iter().find(beside)) {

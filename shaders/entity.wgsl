@@ -152,14 +152,16 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // Keep clip.w and the interpolated position intact in the camera pass. Moving the vertices
     // along their view rays changes perspective interpolation and makes road grain swim.
     var depth_scale = 1.0;
-    if (is_decal(m)) {
+    // (bit 7 of a glowing part's layer: a light set in the ground, which must stay above the paving round it)
+    let ground_light = m == 65u && ((v.flags >> 20u) & 128u) != 0u;
+    if (is_decal(m) || ground_light) {
         if (P.params.y == 0u) {
             // Reverse-Z bias equivalent to 0.3 m + 0.6% of distance. Cap the near-road
             // bias at a common fraction: a crossing spans several narrower road triangles,
             // and otherwise its distant corners can leave its middle under the asphalt.
             let street = m == M_ASPHALT || m == M_PAVING || m == M_CURB || m == M_MARK || m == M_HIGHWAY;
             let d = max(length(wp), select(1.0, 6.0, street));
-            depth_scale = 1.0 - (0.3 / d + 0.006);
+            depth_scale = 1.0 - (0.3 / d + 0.006) * select(1.0, 1.35, ground_light);
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
         }
@@ -1272,7 +1274,14 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     var cell = vec2f(0.0);
     var f = vec2f(0.0);
     let walk = (layer & 1u) == 1u;
-    if (walk) {
+    let bay = (layer & 2u) == 2u;
+    if (bay) {
+        // aprons and quays: concrete cast in six-metre bays
+        sw = 6.0;
+        sh = 6.0;
+        cell = floor(uv / 6.0);
+        f = fract(uv / 6.0) * 6.0;
+    } else if (walk) {
         // sidewalk: square concrete slabs
         sw = 0.9;
         sh = 0.9;
@@ -1289,11 +1298,11 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
         f = vec2f(fract(cu) * sw, fract(uv.y / sh) * sh);
     }
     let d = min(min(f.x, sw - f.x), min(f.y, sh - f.y));
-    let m = joint(d, 0.006, fw);
+    let m = joint(d, select(0.006, 0.014, bay), fw);
     let near = 1.0 - smoothstep(0.002, 0.009, fw);
     // each slab its own pour or quarry bed: tone, a little hue, and its own age
-    let slab = 1.0 - smoothstep(0.18, 0.7, fw);
-    let r = mix(0.5, h1(cell, 223u), slab);
+    let slab = 1.0 - smoothstep(sw * 0.2, sw * 0.78, fw);
+    let r = mix(0.5, h1(cell, 223u), slab * select(1.0, 0.55, bay));
     let r2 = mix(0.5, h1(cell, 232u), slab);
     var b = base * (0.84 + 0.26 * r) * mix(vec3f(1.0), vec3f(1.04, 1.0, 0.94), r2);
     let n = fbm_aa(uv * 5.0, 4u, 224u, 5.0, fw);

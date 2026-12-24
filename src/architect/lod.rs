@@ -89,7 +89,18 @@ pub fn has_interior(b: &Site) -> bool {
     let open = matches!(b.form.as_str(), "park" | "pitch" | "rail_yard" | "construction_site" | "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell" | "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "stone_circle" | "mound" | "pyramid" | "needle" | "tether");
     let floor_area = b.size[0] * b.size[1] * b.floors.max(1) as f32;
     // a public building of any size has its rooms, a few storeys of them furnished at a time (`STOREYS_AT_ONCE`)
-    !open && (floor_area <= 3000.0 && b.floors <= 6 || super::civic::has(&b.building) && floor_area <= 90_000.0)
+    super::terminal::plans(&b.building) || !open && (floor_area <= 3000.0 && b.floors <= 6 || super::civic::has(&b.building) && floor_area <= 90_000.0)
+}
+
+/// How far a building is from someone for its interior: from its door, but a terminal from its nearest wall (it has
+/// doors all round, and a pier's is at its far end).
+pub fn reach(b: &Site, p: Vec2) -> f32 {
+    if super::terminal::plans(&b.building) {
+        let q = b.obb.to_local(p).abs() - b.obb.half;
+        q.max(Vec2::ZERO).length()
+    } else {
+        Vec2::from(b.door).distance(p)
+    }
 }
 
 struct Block {
@@ -583,7 +594,7 @@ fn update(e: &mut Engine) {
         if !st.shells.contains_key(&k) || !has_interior(&b) {
             continue;
         }
-        cands.push((k.clone(), Vec2::from(b.door).distance(me)));
+        cands.push((k.clone(), reach(&b, me)));
         sites.insert(k, b);
     }
     let want: Vec<(String, usize)> = pick_interiors(&cands, &s);
@@ -632,7 +643,7 @@ fn update(e: &mut Engine) {
         st.interiors.insert(k.clone(), Interior { ids: vec![], rooms: vec![], level, job, shell, shell_open: false, shell_hidden: false, shell_collider: col });
     }
     // at the door already (set down there, or a very quick walker): the rooms cannot wait
-    let at_door = |k: &(String, usize)| sites.get(k).is_some_and(|b| b.obb.grow(0.5).contains(me) || Vec2::from(b.door).distance(me) <= s.enter_m);
+    let at_door = |k: &(String, usize)| sites.get(k).is_some_and(|b| b.obb.grow(0.5).contains(me) || reach(b, me) <= s.enter_m);
     let empty: HashSet<(String, usize)> = st.interiors.iter().filter(|(k, it)| it.ids.is_empty() && it.job.is_some() && at_door(k)).map(|(k, _)| k.clone()).collect();
     if !empty.is_empty() {
         deliver(e, st, |k| empty.contains(k));
@@ -641,13 +652,17 @@ fn update(e: &mut Engine) {
     let mut open_now = 0;
     let mut collider_off: Vec<u32> = vec![];
     let mut collider_on: Vec<u32> = vec![];
+    // someone in a terminal looks along its piers, and out of a pier into the terminal: their shells must not stand in
+    // the way
+    let within: HashSet<String> = st.interiors.iter().filter(|(_, it)| !it.ids.is_empty()).filter_map(|(k, _)| sites.get(k).filter(|b| super::terminal::plans(&b.building) && b.obb.contains(me)).map(|_| k.0.clone())).collect();
     for (k, it) in st.interiors.iter_mut() {
         let Some(site) = sites.get(k) else { continue };
+        let linked = super::terminal::plans(&site.building) && within.contains(&k.0);
         // (a building whose rooms could not be planned stays shut)
-        let inside = !it.ids.is_empty() && (site.obb.grow(0.5).contains(me) || tier_for(Vec2::from(site.door).distance(me), &s) == Tier::Inside);
+        let inside = !it.ids.is_empty() && (site.obb.grow(0.5).contains(me) || tier_for(reach(site, me), &s) == Tier::Inside || linked);
         // (the modelled front stays drawn until the doorway: it is what the player is looking at)
         // (from the street it hides the bare outside of the rooms, also from someone brushing along its wall)
-        let hidden = inside && (site.obb.grow(-0.1).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M);
+        let hidden = inside && (site.obb.grow(-0.1).contains(me) || Vec2::from(site.door).distance(me) < DOORWAY_M || linked);
         if let Some(sh) = it.shell {
             if hidden != it.shell_hidden {
                 it.shell_hidden = hidden;

@@ -107,6 +107,11 @@ pub struct Item {
     pub height: f32,
     pub mount_height: f32,
     pub required: bool,
+    /// The words on it (a sign, a board, an airline's desk) and its house colours.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip)]
+    pub colors: Vec<[f32; 3]>,
     #[serde(skip)]
     pub body: Rect,
     #[serde(skip)]
@@ -392,6 +397,9 @@ pub(super) struct Ctx<'a> {
 
 /// Plan a building. Without width/depth the footprint is sized from the programme.
 pub fn plan_building(rs: &RuleSet, inp: &Input) -> Result<BuildingPlan, String> {
+    if super::terminal::plans(&inp.building) {
+        return super::terminal::plan(rs, inp, &Default::default());
+    }
     let bt = rs.buildings.get(&inp.building).ok_or_else(|| format!("unknown building '{}'{}", inp.building, super::did_you_mean(&inp.building, rs.buildings.keys().map(|s| s.as_str()))))?;
     if let Some(p) = super::civic::plan_building(rs, inp) {
         return Ok(p);
@@ -489,7 +497,7 @@ impl<'a> Ctx<'a> {
         let bedrooms = if trim >= 2 { bedrooms.min(bt.bedrooms[0]).saturating_sub(trim - 2).max(bt.bedrooms[0].min(1)) } else { bedrooms };
         if bt.plan == "none" || bt.program.is_empty() {
             let (w, d) = (inp.width.unwrap_or(20.0), inp.depth.unwrap_or(20.0));
-            return Ok(BuildingPlan { name: String::new(), year: 0, technology: 0.0, building: inp.building.clone(), label: bt.label.clone(), plan: "none".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m, occupants: 0, bedrooms: 0, wcs_required: 0, levels: vec![], stairs: vec![], notes: vec!["A structure without a floor plan (monument, open-air venue or engineering work); its form is drawn from form_params.".into()], is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: is_public(bt) });
+            return Ok(BuildingPlan { name: String::new(), year: rs.year, technology: 0.0, building: inp.building.clone(), label: bt.label.clone(), plan: "none".into(), width: w, depth: d, floors, floor_height_m: fh, exterior_wall_m: ir.exterior_wall_m, interior_wall_m: ir.interior_wall_m, occupants: 0, bedrooms: 0, wcs_required: 0, levels: vec![], stairs: vec![], notes: vec!["A structure without a floor plan (monument, open-air venue or engineering work); its form is drawn from form_params.".into()], is_unit: false, tier: inp.tier.clone(), seed: inp.seed, is_public: is_public(bt) });
         }
         // ---- programme
         let gross_guess: f32 = bt.program.iter().map(|p| room_type(rs, &p.room).target_area_m2 * p.scale * p.count.max(1.0)).sum::<f32>() * 1.3;
@@ -641,7 +649,7 @@ impl<'a> Ctx<'a> {
         let t = ir.exterior_wall_m;
         let wi = ir.interior_wall_m;
         let mut plan = BuildingPlan {
-            name: String::new(), year: 0, technology: 0.0, building: inp.building.clone(),
+            name: String::new(), year: rs.year, technology: 0.0, building: inp.building.clone(),
             label: bt.label.clone(),
             plan: bt.plan.clone(),
             width: r3(w),
@@ -2164,7 +2172,7 @@ impl<'a> Ctx<'a> {
         }
         let _ = trs;
         let hall_d = ir.corridor_width_m.max(1.1).max(room_type(rs, "entry").min_width_m);
-        let mut plan = BuildingPlan { name: String::new(), year: 0, technology: 0.0, building: key.into(), label: bt.label.clone(), plan: "suite".into(), width: r3(w), depth: r3(d), floors: 1, floor_height_m: 2.8, exterior_wall_m: 0.0, interior_wall_m: wi, occupants: (bedrooms as f32 * 1.7).ceil() as u32, bedrooms, wcs_required: 0, levels: vec![Level { index: 0, y: 0.0, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }], stairs: vec![], notes: vec![], is_unit: true, tier: tier.into(), seed: 0, is_public: false };
+        let mut plan = BuildingPlan { name: String::new(), year: rs.year, technology: 0.0, building: key.into(), label: bt.label.clone(), plan: "suite".into(), width: r3(w), depth: r3(d), floors: 1, floor_height_m: 2.8, exterior_wall_m: 0.0, interior_wall_m: wi, occupants: (bedrooms as f32 * 1.7).ceil() as u32, bedrooms, wcs_required: 0, levels: vec![Level { index: 0, y: 0.0, rooms: vec![], doors: vec![], windows: vec![], items: vec![], railings: vec![], voids: vec![], void_r: vec![] }], stairs: vec![], notes: vec![], is_unit: true, tier: tier.into(), seed: 0, is_public: false };
         let back_depth = d - hall_d - wi;
         let mut back: Vec<Req> = reqs.iter().filter(|r| room_type(rs, &r.kind).daylight || reqs.len() > 2).cloned().collect();
         let mut beside: Vec<Req> = reqs.iter().filter(|r| !(room_type(rs, &r.kind).daylight || reqs.len() > 2)).cloned().collect();
@@ -2407,7 +2415,7 @@ impl<'a> Ctx<'a> {
                         let (e, along, facing) = at_perimeter(&walls, s);
                         let p = e.point(along);
                         let body = Rect::new(p.x - 0.06, p.y - 0.06, p.x + 0.06, p.y + 0.06);
-                        items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing, height: lf.size[2], mount_height: lf.mount_height_m, required: false, body, clear: vec![] });
+                        items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing, height: lf.size[2], mount_height: lf.mount_height_m, required: false, body, clear: vec![], text: String::new(), colors: vec![] });
                         lumens += lf.lumens;
                         s += perim / n as f32;
                     }
@@ -2424,7 +2432,7 @@ impl<'a> Ctx<'a> {
                             let z = r.z0 + (j as f32 + 0.5) * r.d() / rows as f32;
                             let h = lf.size[0] * 0.5;
                             let body = Rect::new(x - h, z - h, x + h, z + h);
-                            items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 0.0], height: lf.size[2], mount_height: ir.ceiling_height_m.max(rt.min_ceiling_m) - lf.size[2], required: false, body, clear: vec![] });
+                            items.push(Item { item: lamp.into(), kind: "light".into(), room: room.id.clone(), rect: body.arr(), facing: [0.0, 0.0], height: lf.size[2], mount_height: ir.ceiling_height_m.max(rt.min_ceiling_m) - lf.size[2], required: false, body, clear: vec![], text: String::new(), colors: vec![] });
                             lumens += lf.lumens;
                             k += 1;
                         }
@@ -2442,7 +2450,7 @@ impl<'a> Ctx<'a> {
                 };
                 if r.contains_pt(p) {
                     let body = Rect::new(p.x - 0.04, p.y - 0.04, p.x + 0.04, p.y + 0.04);
-                    items.push(Item { item: "light_switch".into(), kind: "decor".into(), room: room.id.clone(), rect: body.arr(), facing, height: 0.12, mount_height: ir.switch_height_m, required: false, body, clear: vec![] });
+                    items.push(Item { item: "light_switch".into(), kind: "decor".into(), room: room.id.clone(), rect: body.arr(), facing, height: 0.12, mount_height: ir.switch_height_m, required: false, body, clear: vec![], text: String::new(), colors: vec![] });
                 }
             }
         }
@@ -2551,7 +2559,7 @@ impl<'a> Ctx<'a> {
             let ok = grid.walkable(doors, r, r_main, r_acc, placed.iter().filter(|p| p.mount_height == 0.0 && p.kind != "decor").map(|p| access_zone(p)).chain(std::iter::once(clear.first().copied().unwrap_or(body.shrink(-0.3)))).collect());
             if ok {
                 let _ = key;
-                return Some(Item { item: key.to_string(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: 0.0, required, body, clear });
+                return Some(Item { item: key.to_string(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: 0.0, required, body, clear, text: String::new(), colors: vec![] });
             }
             grid.block(&body, false);
         }
@@ -2645,7 +2653,7 @@ impl<'a> Ctx<'a> {
                             if placed.iter().any(|p| p.mount_height == 0.0 && p.height >= 0.05 && (p.body.overlaps(&body) || p.clear.iter().any(|c| c.overlaps(&body)) || clear.iter().any(|c| c.overlaps(&p.body)))) {
                                 continue;
                             }
-                            set.push(Item { item: key.to_string(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: 0.0, required: set.len() < need, body, clear });
+                            set.push(Item { item: key.to_string(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: 0.0, required: set.len() < need, body, clear, text: String::new(), colors: vec![] });
                         }
                     }
                     if set.len() < need.max(2) || set.len() * 10 < best.len() * 11 {
@@ -2698,7 +2706,7 @@ impl<'a> Ctx<'a> {
             if !r.contains(&body) {
                 return None;
             }
-            return Some(Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing: if long_x { [0.0, 1.0] } else { [1.0, 0.0] }, height: fh, mount_height: 0.0, required, body, clear: vec![] });
+            return Some(Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing: if long_x { [0.0, 1.0] } else { [1.0, 0.0] }, height: fh, mount_height: 0.0, required, body, clear: vec![], text: String::new(), colors: vec![] });
         }
         let mut edges = wall_edges(r);
         let n = edges.len();
@@ -2741,7 +2749,7 @@ impl<'a> Ctx<'a> {
                 }
                 let score = hang(key, &body, facing, &e, doors, placed);
                 if best.as_ref().is_none_or(|b| score > b.0 + 1e-3) {
-                    best = Some((score, Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required, body, clear }));
+                    best = Some((score, Item { item: key.into(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required, body, clear, text: String::new(), colors: vec![] }));
                 }
             }
         }

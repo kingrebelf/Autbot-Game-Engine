@@ -32,7 +32,7 @@ dropped and the plan says so in its `notes`.
 | `settlement` | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic | Population and density, road pattern, which civic buildings and landmarks are due |
 | `population` | number | Size, number of wells, schools, stations; landmarks appear above their population threshold |
 | `seed` | number | Another take on the same kind of place. Same seed and knobs give the same place. |
-| `describe` | words | Recognises the knobs above (country names map to regions), plus *river*, *coast*, *hill*, *walled*, *grid*, *organic*, *linear*, *radial*, *car-free* and a population number. Knobs you also pass win. |
+| `describe` | words | Recognises the knobs above (country names map to regions), plus *river*, *coast*, *hill*, *walled*, *grid*, *organic*, *linear*, *radial*, *car-free* and a population number. Knobs you also pass win, also a `year` over a period the words sound like ("industrial city"). |
 | `rules` | object | Deep-merged over the resolved rule set. Any field `describe_rules` shows can be changed. |
 
 Examples of `rules` overrides:
@@ -109,7 +109,7 @@ The generator works in this order, reading every number from the rules:
 6. **Civic buildings and landmarks** placed where their rule says: centre, main street, waterfront, high ground,
    edge, outside. A lighthouse, marina or watermill is left out where there is no water. Each has a population threshold, a chance and a maximum, so a town of 8,000 gets a gas station,
    school, police and fire station, and a city gets a stadium, opera house, hospital, metro stations and an airport
-   (on a flat runway strip of the right length).
+   (a whole one, planned as a site of its own: [SITES.md](SITES.md)).
 7. **Plots** shoulder to shoulder along the streets: medieval burgage strips, Roman insulae, suburban lots. Corner
    plots go to the more important street. If the streets hold too few plots or far too many, the whole place is laid
    out again a little larger or smaller, so a town is as big as its people need.
@@ -335,9 +335,10 @@ alleys between the streets. Fields are tilted to the ground under them.
 | `parks` | parks (lawns, paths, a pond, trees, benches), sports grounds, sometimes a stadium | inner |
 | `construction` | fenced lots with a tower crane, a rising concrete frame in scaffolding and site cabins | inner |
 | `waterfront` | marinas (pontoons and moored boats), boathouses, restaurants, hotels, flats, a lighthouse; placed on the shore | water |
-| `industrial` | warehouses, factories, rail yards with wagons, data centres, gasometers, workers' terraces | outer |
+| `industrial` | an industrial zone of its own: works by period with yards, gates and loading docks ([SITES.md](SITES.md)) | beside the port or airport, or at the edge |
 | `rural` | farms: barns, a windmill, farmhouses and fields | edge |
-| `airport` | terminal, hangars, warehouses and a regional airport with its runway (when a flat strip is found) | edge |
+| `airport` | a whole airport of the size the city needs ([SITES.md](SITES.md)) | a few kilometres out, along the wind |
+| `port` | a port with quays, cranes and yards ([SITES.md](SITES.md)); in a default city when water is near | the best shore |
 
 Each district is planned by the settlement generator with its own rules from `rules/architect/districts.json`: a
 settlement kind, wealth and population, the homes it builds and the workplaces that take a share of its plots (the
@@ -347,7 +348,8 @@ cathedral; there are no airports before the industrial era.
 
 Without `districts` or district words in `describe` you get a full city: downtown, affluent, middle and working
 residential districts, shopping, industrial, parks, construction, rural fringe, an airport (`airport: false` leaves
-it out) and a waterfront when water lies within about 3.5 km. `population` scales the districts' default sizes;
+it out) and a waterfront and a port when water lies within about 3.5 km. `sites: false` keeps to plain districts: an industrial estate
+of warehouses and a small airfield, and no port. `population` scales the districts' default sizes;
 `max_buildings` caps any one district (a bigger one is planned as its core).
 
 Layout: the core district stands on the centre (or the driest spot near it); the others are placed ring by ring
@@ -397,8 +399,8 @@ still do not fit stays shut.
 
 Interiors come from the same floor plans `plan_building` makes (to the era's codes) and are taken away when the
 player walks off (with 20% slack so the edge does not flicker). Parks, pitches, rail yards, construction sites,
-airports and buildings over 3,000 m2 of floor or six storeys get none, public buildings excepted: those have their rooms
-whatever their size (a stadium in its main stand). Above three storeys only the player's own storey and the ones above and
+airports and buildings over 3,000 m2 of floor or six storeys get none, public buildings, airport terminals and piers excepted: those have
+their rooms whatever their size (a stadium in its main stand). Above three storeys only the player's own storey and the ones above and
 below it are furnished. Rooms are planned and modelled on another thread and put into the world some 160 pieces a frame,
 so walking up to a hospital does not stop the game; `city_lod` shows `arriving` meanwhile. Proxies and interiors are runtime
 only (tag `lod_transient`): scenes are saved without them and they are rebuilt when needed. Hidden entities are not

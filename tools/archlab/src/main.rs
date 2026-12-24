@@ -2,7 +2,7 @@
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
 mod architect; mod raster; mod roads;
-use architect::{*, terrain::{Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
+use architect::{*, terrain::{Coast, Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;
 struct Hill { inner: Box<dyn Ground + Sync>, stamps: Vec<engine::StampDef>, grid: HashMap<(i32, i32), Vec<usize>> }
@@ -14,8 +14,12 @@ impl Ground for Hill {
         let h = self.inner.height(x, z); let (mut best, mut bed, mut w) = (f32::MAX, 0.0, 0.0f32); let mut h = h;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         for &i in self.grid.get(&((x / 32.0).floor() as i32, (z / 32.0).floor() as i32)).into_iter().flatten() { let s = &self.stamps[i]; let e = s.road_end.unwrap_or([s.x, s.height, s.z]);
-            let (d, t) = geom::dist_point_seg(Vec2::new(x, z), Vec2::new(s.x, s.z), Vec2::new(e[0], e[2])); let k = ((d - s.radius) / s.falloff.max(0.01)).clamp(0.0, 1.0); let k = 1.0 - k * k * (3.0 - 2.0 * k); let k = if s.road_end.is_some() && s.kind < 3.5 { let a = Vec2::new(e[0] - s.x, e[2] - s.z); let l = a.length().max(1e-3); let u = Vec2::new(x - s.x, z - s.z).dot(a) / l; let o = ((((u - u.clamp(0.0, l)).abs()) - 2.0) / 4.0).clamp(0.0, 1.0); k * (1.0 - o * o * (3.0 - 2.0 * o)) } else { k }; if k <= 0.0 { continue; }
-            if s.kind > 3.5 { if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } let a = Vec2::new(e[0] - s.x, e[2] - s.z); let o = Vec2::new(x - s.x, z - s.z); let k = ((o.length() - s.radius) / s.falloff).clamp(0.0, 1.0); h = mix(h, s.height + (e[1] - s.height) * o.dot(a) / a.length_squared(), 1.0 - k * k * (3.0 - 2.0 * k)); }
+            let (d, t) = geom::dist_point_seg(Vec2::new(x, z), Vec2::new(s.x, s.z), Vec2::new(e[0], e[2])); let k = ((d - s.radius) / s.falloff.max(0.01)).clamp(0.0, 1.0); let k = 1.0 - k * k * (3.0 - 2.0 * k); let k = if s.road_end.is_some() && s.kind < 3.5 { let a = Vec2::new(e[0] - s.x, e[2] - s.z); let l = a.length().max(1e-3); let u = Vec2::new(x - s.x, z - s.z).dot(a) / l; let o = ((((u - u.clamp(0.0, l)).abs()) - 2.0) / 4.0).clamp(0.0, 1.0); k * (1.0 - o * o * (3.0 - 2.0 * o)) } else { k }; if k <= 0.0 && s.kind < 4.5 { continue; }
+            if s.kind > 4.5 {
+                if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; }
+                let a = Vec2::new(s.x, s.z); let d = Vec2::new(e[0], e[2]) - a; let u = (Vec2::new(x, z) - a).dot(d) / d.length_squared(); let t = u.clamp(0.0, 1.0);
+                let side = ((Vec2::new(x, z) - a - d * u).length() - s.radius).max(0.0); let k = (side.hypot((u - t) * d.length()) / s.falloff.max(0.01)).clamp(0.0, 1.0);
+            } else if s.kind > 3.5 { if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } let a = Vec2::new(e[0] - s.x, e[2] - s.z); let o = Vec2::new(x - s.x, z - s.z); let k = ((o.length() - s.radius) / s.falloff).clamp(0.0, 1.0); h = mix(h, s.height + (e[1] - s.height) * o.dot(a) / a.length_squared(), 1.0 - k * k * (3.0 - 2.0 * k)); }
             else if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - if s.kind > 3.0 { let a = Vec2::new(e[0] - s.x, e[2] - s.z).normalize_or(Vec2::X); let o = Vec2::new(x - s.x, z - s.z); (s.kind - 3.25) * o.dot(Vec2::new(-a.y, a.x)).clamp(-s.radius, s.radius) } else { 0.02 * d }; } w = w.max(k); }
             else { if s.kind < 1.5 && w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } if s.kind < 0.5 { h = mix(h, s.height, k); } else if s.kind < 1.5 { h += s.height * k; } } }
         if w > 0.0 { mix(h, bed, w) } else { h }
@@ -61,7 +65,7 @@ impl Lab {
             inner = half; half *= 2.0; step *= 2.0; }
     }
 }
-fn ground(a: &Value) -> Box<dyn Ground + Sync> { let f = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32; match a.get("ground").and_then(|v| v.as_str()).unwrap_or("valley") { "flat" => Box::new(Flat { h: 60.0, water: 40.0 }), "file" => Box::new(Tile::load(a["tile"].as_str().unwrap())), _ => Box::new(Valley { seed: f("gseed", 3.0) as u64, relief: f("relief", 25.0) }) } }
+fn ground(a: &Value) -> Box<dyn Ground + Sync> { let f = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32; match a.get("ground").and_then(|v| v.as_str()).unwrap_or("valley") { "coast" => Box::new(Coast { seed: f("gseed", 3.0) as u64, relief: f("relief", 25.0) }), "flat" => Box::new(Flat { h: 60.0, water: 40.0 }), "file" => Box::new(Tile::load(a["tile"].as_str().unwrap())), _ => Box::new(Valley { seed: f("gseed", 3.0) as u64, relief: f("relief", 25.0) }) } }
 /// Heights copied from the running engine (tools/archlab/tile.py): little-endian f32: x0, z0, step, n, then n x n heights.
 struct Tile { x0: f32, z0: f32, step: f32, n: usize, h: Vec<f32> }
 impl Tile {
@@ -91,6 +95,13 @@ fn shots(lab: &Lab, a: &Value, centre: Vec3, interior: bool) {
         let mut sc = lab.scene(eye, reach); if !interior || a.get("land").is_some() { lab.land(&mut sc, eye, reach * 1.3); }
         render(&sc, &Cam { eye, look, fov: s.get("fov").and_then(|v| v.as_f64()).unwrap_or(60.0) as f32, w, h }, sun, interior, s["out"].as_str().unwrap());
     }
+}
+fn site(a: &Value, g: Box<dyn Ground + Sync>, plan: settlement::SettlementPlan, t0: std::time::Instant) {
+    println!("{}: {} buildings {} roads {} paving {} marks {} lights {} objects in {:?}", plan.label, plan.buildings.len(), plan.roads.len(), plan.paving.len(), plan.marks.len(), plan.dots.len(), plan.objects.len(), t0.elapsed()); println!("{}", plan.stats);
+    for n in &plan.notes { println!("  note: {n}"); } let bad = sites::check(&plan, g.as_ref()); println!("{} problems", bad.len()); for b in bad.iter().take(25) { println!("  {b}"); }
+    if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
+    if a.get("shots").is_some() { let gr = plan.ground(g.as_ref()); let mut st: Vec<_> = plan.discs.iter().map(|d| d.stamp("")).collect(); st.extend(plan.pads.iter().map(|p| p.stamp(""))); st.extend(draw::pad_edits(&plan, "")); st.extend(draw::road_edits(&plan.roads, "", &gr)); drop(gr);
+        let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes, {} triangles in {:?}", r.0.len(), lab.meshes.len(), lab.meshes.values().map(|m| m.triangles()).sum::<usize>(), t0.elapsed()); shots(&lab, a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect(); let a: Value = serde_json::from_str(args.get(2).map(|s| s.as_str()).unwrap_or("{}")).expect("json"); let (prof, _) = profile_from(&a); let rs = Library::get().resolve(&prof).unwrap(); let t0 = std::time::Instant::now();
@@ -202,7 +213,7 @@ fn main() {
                     let (c, r) = ((i % cols) as f32, (rows - 1 - i / cols) as f32); let at = Vec3::new((c - (cols as f32 - 1.0) * 0.5) * 2.3, r * 1.9, -r * 1.9);
                     sc.prim("cube", at + Vec3::new(0.0, -0.05, 0.0), Quat::IDENTITY, Vec3::new(2.24, 0.1, 1.84), Vec3::splat(0.42), 0.0);
                     let size: Vec<f32> = all[k]["size"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
-                    let spec = furniture::FurnSpec { analog: prof.technology < 7.9 && prof.era == "modern", item: k.clone(), size: [size[0], size[2], size[1]], era: prof.era.clone(), tier: "middle".into(), seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1) };
+                    let spec = furniture::FurnSpec { analog: prof.technology < 7.9 && prof.era == "modern", item: k.clone(), size: [size[0], size[2], size[1]], era: prof.era.clone(), tier: "middle".into(), seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1), ..Default::default() };
                     let m = furniture::furniture(&spec); let f = 1.45 / (size[0].hypot(size[1]) * 0.95).max(size[2]);
                     let lo = m.vertices.iter().fold(Vec3::MAX, |q, v| q.min(Vec3::from(v.pos))); let hi = m.vertices.iter().fold(Vec3::MIN, |q, v| q.max(Vec3::from(v.pos)));
                     println!("  {} {k} {size:?} tris {} x {:.2}..{:.2} y {:.2}..{:.2} z {:.2}..{:.2}", i + 1, m.indices.len() / 3, lo.x, hi.x, lo.y, hi.y, lo.z, hi.z);
@@ -265,6 +276,50 @@ fn main() {
             println!("{} triangles", k.m.triangles()); lab.meshes.insert("s".into(), k.m); lab.ents.push(scene::Entity { mesh: "s".into(), position: [0.0, 60.0, 0.0], scale: [1.0; 3], color: [1.0; 3], ..Default::default() });
             shots(&lab, &json!({"w": 1600, "h": 640, "shots": [{"eye": [0.0, 5.0, 24.0], "look": [0.0, 4.9, 0.0], "fov": 24.0, "out": a["out"].as_str().unwrap()}]}), Vec3::ZERO, false);
         }
-        _ => println!("town | city | rooms | building | interior | audit | signs"),
+        // lab kit '{"items":[{"kind":"ship:container","size":[40,60,300],"x":0,"z":0,"yaw":0}],"shots":..}': models of ports, airports and works
+        "kit" => {
+            let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() };
+            for (i, it) in a["items"].as_array().unwrap().iter().enumerate() {
+                let mut s: sitekit::SiteItem = serde_json::from_value(it.clone()).unwrap(); if s.year == 0 { s.year = rs.year; } if s.tech == 0.0 { s.tech = rs.technology; } if s.region.is_empty() { s.region = prof.region.clone(); }
+                let f = |k: &str| it.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32; let (m, c, size) = sitedraw::object_unit(&s); println!("{} {} triangles, {size:.1}, middle {c:.1}", s.kind, m.triangles());
+                let q = Quat::from_rotation_y(f("yaw").to_radians()); let p = Vec3::new(f("x"), 60.0 + f("y"), f("z")) + q * c; lab.meshes.insert(format!("k{i}"), m);
+                lab.ents.push(scene::Entity { mesh: format!("k{i}"), position: p.to_array(), rotation: [f("yaw"), 0.0, 0.0], scale: size.to_array(), color: [1.0; 3], ..Default::default() });
+            }
+            shots(&lab, &a, Vec3::ZERO, false);
+        }
+        // lab airport '{"year":1950,"size":"regional","population":200000,"heading":70,"shots":..,"plan":"out.json"}'
+        "airport" => {
+            let g = ground(&a); let n = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32;
+            let opt = sites::SiteOptions { seed: n("seed", 1.0) as u64, plan: "lab".into(), size: a.get("size").and_then(|v| v.as_str()).unwrap_or("").into(), population: n("population", 200000.0) as u32, town: "Ashford".into(), ..Default::default() };
+            let plan = airport::plan(g.as_ref(), &rs, &opt, Vec2::ZERO, sites::heading_dir(n("heading", 90.0)), 1.0); site(&a, g, plan, t0);
+        }
+        "industry" => {
+            let g = ground(&a); let n = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32; let t = |k: &str| a.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let opt = sites::SiteOptions { seed: n("seed", 1.0) as u64, plan: "lab".into(), size: t("size"), beside: t("beside"), population: n("population", 200000.0) as u32, town: "Ashford".into(), ..Default::default() };
+            let plan = industry::plan(g.as_ref(), &rs, &opt, Vec2::ZERO, sites::heading_dir(n("heading", 90.0)), 1.0); site(&a, g, plan, t0);
+        }
+        "port" => {
+            let g = ground(&a); let n = |k: &str, d: f64| a.get(k).and_then(|v| v.as_f64()).unwrap_or(d) as f32;
+            let town = Vec2::new(n("tx", 1500.0), n("tz", 2200.0));
+            let opt = sites::SiteOptions { seed: n("seed", 1.0) as u64, plan: "lab".into(), size: a.get("size").and_then(|v| v.as_str()).unwrap_or("").into(), population: n("population", 200000.0) as u32, town: "Ashford".into(), town_at: Some(town), ..Default::default() };
+            let sh = harbour::shape(rs.technology, if opt.size.is_empty() { harbour::size_for(rs.technology, opt.population) } else { &opt.size }, &opt.industries);
+            let field = siting::Field::read(g.as_ref(), town, 6000.0, 30.0);
+            let who = siting::Neighbour { at: town.into(), radius: n("tr", 700.0), people: opt.population as f32, kind: siting::TOWN };
+            match siting::port(&field, harbour::needs(&sh), town, &[who], None) {
+                Err(e) => println!("{e}"),
+                Ok(f) => {
+                    println!("found {:?} {:?} side {} score {:.1}: {} in {:?}", f.o, f.dir, f.side, f.score, f.why, t0.elapsed());
+                    let v = Vec2::new(-f.dir.y, f.dir.x) * f.side;
+                    let channel = siting::channel(&field, f.o - v * sh.basin * 0.55, sh.depth).unwrap_or_default();
+                    println!("channel {channel:?}");
+                    let w = harbour::Waters { channel, shelter: n("shelter", 0.3) };
+                    let mut a = a.clone();
+                    // cameras are given in the port's frame: along the quay, height, inland
+                    if let Some(l) = a.get_mut("shots").and_then(|s| s.as_array_mut()) { for s in l { for k in ["eye", "look"] { let p: Vec<f32> = s[k].as_array().unwrap().iter().map(|q| q.as_f64().unwrap() as f32).collect(); let q = f.dir * p[0] + v * p[2]; s[k] = json!([q.x, p[1], q.y]); } } }
+                    let plan = harbour::plan(g.as_ref(), &rs, &opt, &w, f.o, f.dir, f.side); site(&a, g, plan, t0);
+                }
+            }
+        }
+        _ => println!("town | city | rooms | building | interior | audit | signs | kit | airport"),
     }
 }

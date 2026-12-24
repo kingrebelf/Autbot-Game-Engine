@@ -14,14 +14,14 @@ impl F {
             "issue_desk" | "nurse_station" | "booking_desk" => self.island_desk(item),
             "beam_seats" => self.beam_seats(),
             "leaflet_rack" | "newspaper_rack" => self.leaflets(),
-            "ticket_machine" | "self_checkout" | "fingerprint_station" | "scales" => self.kiosk(item),
+            "ticket_machine" | "self_checkout" | "fingerprint_station" | "scales" => self.info_kiosk(item),
             "metal_detector" => self.detector(),
             "bag_scanner" => self.bag_scanner(),
             "turnstiles" => self.turnstiles(),
             "rope_line" => self.ropes(),
             "kiosk_counter" => self.food_kiosk(),
             // staff
-            "vending_machine" => self.vending(),
+            "vending_machine" => self.vendor(),
             "water_cooler" => self.cooler(),
             "photocopier" => self.copier(),
             "server_rack" => self.server(),
@@ -42,7 +42,7 @@ impl F {
             "card_catalogue" | "map_drawers" => self.many_drawers(item == "map_drawers"),
             "parcel_table" => self.parcels(),
             "sorting_machine" => self.sorter(),
-            "conveyor" => self.conveyor(),
+            "conveyor" => self.belt_line(),
             // museum
             "display_case" | "table_case" => self.museum_case(item == "table_case"),
             "medicine_cabinet" | "lab_fridge" | "trophy_case" | "wall_case" => self.glass_cupboard(item),
@@ -234,7 +234,7 @@ impl F {
         }
     }
 
-    fn kiosk(&mut self, item: &str) {
+    fn info_kiosk(&mut self, item: &str) {
         let (w, d, h) = self.half();
         let scales = item == "scales";
         if self.e < 5 {
@@ -308,7 +308,7 @@ impl F {
         }
         self.k.soft([w * 0.55, 0.6, -0.18], [w * 0.55 + 0.42, 0.88, 0.18], 0.05, &plain([0.2, 0.24, 0.34], 0.9));
         self.k.soft([-w * 0.95, 0.6, -0.2], [-w * 0.95 + 0.45, 0.68, 0.2], 0.02, &grey());
-        self.monitor(v3(0.0, h, -0.1), 0.5);
+        self.screen_on(v3(0.0, h, -0.1), 0.5);
         self.k.bx([-0.3, h - 0.45, d], [0.3, h - 0.25, d + 0.004], &paint(BLUE));
     }
 
@@ -391,7 +391,7 @@ impl F {
 
     // -------------------------------------------------------------- staff rooms
 
-    fn vending(&mut self) {
+    fn vendor(&mut self) {
         let (w, d, h) = self.half();
         self.feet(0.1);
         if self.e < 5 {
@@ -918,7 +918,7 @@ impl F {
         }
     }
 
-    fn conveyor(&mut self) {
+    fn belt_line(&mut self) {
         let (w, d, h) = self.half();
         let (m, y) = (paint([0.3, 0.42, 0.5]), h * 0.75);
         let n = (self.w / 0.12) as usize;

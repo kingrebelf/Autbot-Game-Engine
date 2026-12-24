@@ -209,7 +209,7 @@ impl F {
             for i in 0..n {
                 let t = if n == 1 { 0.0 } else { i as f32 / (n - 1) as f32 * 2.0 - 1.0 };
                 let sw = if n == 1 { 0.54 } else { (self.w / n as f32 - 0.05).min(0.58) };
-                let k = self.apart(|f| f.monitor(Vec3::ZERO, sw));
+                let k = self.apart(|f| f.screen_on(Vec3::ZERO, sw));
                 self.k.place(&k, v3(t * (w - sw * 0.52), y, -d + 0.22 + 0.06 * t.abs()), if seats > 1 { 0.0 } else { -t * 0.3 });
             }
         }

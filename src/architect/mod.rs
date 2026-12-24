@@ -12,8 +12,10 @@
 //! same plan on every machine.
 
 pub mod agent;
+pub mod airport;
 pub mod city;
 pub mod civic;
+pub mod craft;
 pub mod doorplates;
 pub mod draw;
 pub mod epoch;
@@ -22,6 +24,7 @@ mod fittings_civic;
 mod fittings_public;
 mod fittings_service;
 mod fittings_works;
+pub mod flight;
 mod fittings_trade;
 pub mod floorplan;
 pub mod furniture;
@@ -33,12 +36,23 @@ pub mod interior;
 mod grounds;
 pub(crate) mod junctions;
 pub mod kit;
+pub mod harbour;
+pub mod industry;
+pub mod kit_sites;
 pub mod lettering;
 pub mod lod;
 pub mod names;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
+pub mod fittings_transport;
+pub mod terminal;
+pub mod site_tools;
+pub mod site_traffic;
+pub mod sitedraw;
+pub mod sitekit;
+pub mod sites;
+pub mod siting;
 pub mod signs;
 mod streets;
 pub mod trades;
@@ -455,7 +469,8 @@ pub fn profile_from(p: &Value) -> (Profile, Value) {
             *slot = v.to_string();
         }
     }
-    let named_era = p.get("era").is_some_and(|v| v.is_string()) || !info["recognised"]["era"].is_null();
+    // (a year given as a knob wins over a period the words name: "an industrial city" in 2015 is not one of 1890)
+    let named_era = p.get("era").is_some_and(|v| v.is_string()) || !info["recognised"]["era"].is_null() && p.get("year").is_none_or(|v| v.is_null());
     epoch::settle(&mut prof, p, named_era);
     if let Some(o) = p.get("rules") {
         if prof.overrides.is_null() {

@@ -9,10 +9,12 @@
 use super::geom;
 use super::settlement::{obb_from, Feature, Gen, Square};
 use glam::Vec2;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const STEP: f32 = 6.0;
+/// Streets that meet a street closer together than this (metres) share one junction.
+const ONE_JUNCTION: f32 = 14.0;
 const CELL: f32 = 24.0;
 
 /// What steers the streets of a place.
@@ -51,6 +53,9 @@ struct Piece {
 #[derive(Default)]
 struct Net {
     cells: HashMap<(i32, i32), Vec<Piece>>,
+    /// where streets meet
+    nodes: Vec<Vec2>,
+    roads: HashSet<usize>,
 }
 
 impl Net {
@@ -59,6 +64,27 @@ impl Net {
         (c.x, c.y)
     }
     fn add(&mut self, road: usize, pts: &[Vec2]) {
+        if !self.roads.insert(road) {
+            return;
+        }
+        let mut met = vec![];
+        for (i, w) in pts.windows(2).enumerate() {
+            for s in self.near(w[0], w[0].distance(w[1])) {
+                if let Some((x, _, _)) = geom::seg_intersect(w[0], w[1], s.a, s.b) {
+                    met.push(x);
+                }
+                for (end, p) in [(i == 0, w[0]), (i + 2 == pts.len(), w[1])] {
+                    if end && geom::dist_point_seg(p, s.a, s.b).0 < 1.0 {
+                        met.push(p);
+                    }
+                }
+            }
+        }
+        for x in met {
+            if !self.nodes.iter().any(|n| n.distance(x) < 1.0) {
+                self.nodes.push(x);
+            }
+        }
         for w in pts.windows(2) {
             self.cells.entry(Self::key((w[0] + w[1]) * 0.5)).or_default().push(Piece { a: w[0], b: w[1], road });
         }
@@ -66,6 +92,12 @@ impl Net {
     fn near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &Piece> {
         let (lo, hi) = (Self::key(p - Vec2::splat(r + 4.0)), Self::key(p + Vec2::splat(r + 4.0)));
         (lo.0..=hi.0).flat_map(move |x| (lo.1..=hi.1).map(move |z| (x, z))).filter_map(|k| self.cells.get(&k)).flatten()
+    }
+    /// The junction that street `road` already has close to `p`. Two junctions a car's length apart are one
+    /// junction in any real town, and drivers block each other between them, so a new street uses the old one.
+    fn junction(&self, p: Vec2, road: usize) -> Option<Vec2> {
+        let on = |n: Vec2| self.near(n, 2.0).any(|s| s.road == road && geom::dist_point_seg(n, s.a, s.b).0 < 1.0);
+        self.nodes.iter().copied().filter(|n| n.distance(p) < ONE_JUNCTION && on(*n)).min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
     }
     /// Distance to the nearest street running roughly along `d`, and how much of the way to it lies ahead.
     fn beside(&self, p: Vec2, d: Vec2, r: f32, skip: usize) -> f32 {
@@ -113,6 +145,16 @@ enum End {
 struct Trace {
     pts: Vec<Vec2>,
     end: End,
+}
+
+/// Where a street under way meets `road` at `x`: at the junction that is there already if it is close, the last
+/// steps (after `joined`) taken back so that it swings over without a kink.
+fn arrive(net: &Net, pts: &mut Vec<Vec2>, joined: usize, x: Vec2, road: usize) -> Vec2 {
+    let Some(n) = net.junction(x, road) else { return x };
+    while pts.len() > joined.max(1) && pts[pts.len() - 1].distance(n) < ONE_JUNCTION * 1.5 {
+        pts.pop();
+    }
+    n
 }
 
 /// Whether two streets meet.
@@ -269,7 +311,8 @@ impl Gen<'_> {
             let ahead = if joined == pts.len() { p + d * 0.6 } else { p };
             if let Some((x, road, dir)) = net.hit(ahead, q, skip) {
                 let square = dir.perp_dot(d).abs();
-                if x.distance(p) > 0.5 {
+                let x = arrive(net, &mut pts, joined, x, road);
+                if x.distance(*pts.last().unwrap()) > 0.5 {
                     pts.push(x);
                 }
                 joined = pts.len();
@@ -292,8 +335,9 @@ impl Gen<'_> {
             };
             if let Some(edge) = stop {
                 // carry on to a street just ahead rather than stop short of it
-                if let Some((x, _, dir)) = net.hit(p, p + d * gap.min(60.0), skip) {
+                if let Some((x, road, dir)) = net.hit(p, p + d * gap.min(60.0), skip) {
                     if dir.perp_dot(d).abs() > 0.6 && self.street_ground(centre, radius, wall, (p + x) * 0.5) {
+                        let x = arrive(net, &mut pts, joined, x, road);
                         pts.push(x);
                         return Trace { pts, end: End::Joined };
                     }
@@ -430,6 +474,7 @@ impl Gen<'_> {
                         } else {
                             (p, n)
                         };
+                        let p = net.junction(p, id).unwrap_or(p);
                         let long = self.lengthwise(&st, centre, p, n);
                         let gap = if long { st.across } else { st.along } * if grid { 0.8 } else if fill { 0.75 } else { 0.62 };
                         let probe = p + n * STEP * 2.0;
@@ -564,6 +609,9 @@ impl Gen<'_> {
                 self.route_road(art, centre, e0, "main_street", false);
                 self.route_road(art, centre, e1, "main_street", true);
             }
+            for r in &self.plan.roads[first..] {
+                net.add(r.id, &r.xz());
+            }
             // the others meet it at the middle of the village
             let mid = self.plan.roads[first..].iter().map(|r| r.xz()).map(|p| {
                 let (d, s) = geom::dist_point_poly(centre, &p);
@@ -571,7 +619,7 @@ impl Gen<'_> {
             }).min_by(|a, b| a.0.total_cmp(&b.0));
             for (k, &(_, e)) in ways.iter().enumerate().skip(1) {
                 if let Some((_, mid)) = mid.filter(|_| k != j) {
-                    self.way_in(mid, e, street);
+                    self.way_in(net, mid, e, street);
                 }
             }
         } else {
@@ -580,7 +628,7 @@ impl Gen<'_> {
             for &(d, e) in &ways {
                 let k = (0..corners.len()).max_by(|&a, &b| (corners[a] - centre).normalize_or_zero().dot(d).total_cmp(&(corners[b] - centre).normalize_or_zero().dot(d)));
                 let to = k.map(|k| corners.swap_remove(k)).unwrap_or(centre);
-                self.way_in(to, e, art);
+                self.way_in(net, to, e, art);
             }
         }
         for r in &self.plan.roads[first..] {
@@ -591,35 +639,40 @@ impl Gen<'_> {
     }
 
     /// Route a road in from `e` to the first street it reaches on the way to the centre.
-    fn way_in(&mut self, to: Vec2, e: Vec2, class: &str) {
+    fn way_in(&mut self, net: &mut Net, to: Vec2, e: Vec2, class: &str) {
         let Some(id) = self.route_road(class, e, to, "exit", true) else { return };
         let i = self.plan.roads.iter().position(|r| r.id == id).unwrap();
         let pts = self.plan.roads[i].xz();
-        let others: Vec<Vec<Vec2>> = self.plan.roads.iter().filter(|r| r.id != id).map(|r| r.xz()).collect();
+        let others: Vec<(usize, Vec<Vec2>)> = self.plan.roads.iter().filter(|r| r.id != id).map(|r| (r.id, r.xz())).collect();
         let mut keep = vec![pts[0]];
         'walk: for w in pts.windows(2) {
-            let mut best: Option<(f32, Vec2)> = None;
-            for o in &others {
+            let mut best: Option<(f32, Vec2, usize)> = None;
+            for (road, o) in &others {
                 for s in o.windows(2) {
                     if let Some((x, t, _)) = geom::seg_intersect(w[0], w[1], s[0], s[1]) {
                         if best.is_none_or(|b| t < b.0) {
-                            best = Some((t, x));
+                            best = Some((t, x, *road));
                         }
                     }
                 }
             }
-            if let Some((_, x)) = best {
+            if let Some((_, x, road)) = best {
+                let x = arrive(net, &mut keep, 1, x, road);
                 keep.push(x);
                 break 'walk;
             }
             keep.push(w[1]);
         }
         if keep.len() == pts.len() {
+            net.add(id, &pts);
             return;
         }
         // it met another road: end there, on the line that road really takes
         match (geom::poly_len(&keep) > 30.0).then(|| self.router().build_line(id, class, &keep, "exit")) {
-            Some(Ok(r)) => self.plan.roads[i] = r,
+            Some(Ok(r)) => {
+                net.add(id, &r.xz());
+                self.plan.roads[i] = r;
+            }
             _ => {
                 self.plan.roads.remove(i);
             }
@@ -645,6 +698,7 @@ impl Gen<'_> {
                 let mut s = across * self.rng.range([0.5, 0.8]);
                 while s < len - 24.0 {
                     let (p, t) = geom::poly_at(&pts, s);
+                    let p = net.junction(p, id).unwrap_or(p);
                     s += 8.0;
                     let n = t.perp() * side;
                     let gap = across * 0.88;

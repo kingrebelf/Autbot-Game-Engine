@@ -1487,7 +1487,7 @@ pub(super) fn arrange(rs: &RuleSet, room: &Room, doors: &[Door], wins: &[Window]
                 let c0 = body.centre();
                 let ahead = by(&p.face, 1.0).centre() - c0;
                 let facing = if ahead.x.abs() > ahead.y.abs() { [ahead.x.signum(), 0.0] } else { [0.0, ahead.y.signum()] };
-                let it = Item { item: p.item.clone(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required: p.must, body, clear };
+                let it = Item { text: String::new(), colors: vec![], item: p.item.clone(), kind: f.kind.clone(), room: room.id.clone(), rect: body.arr(), facing, height: fh, mount_height: f.mount_height_m, required: p.must, body, clear };
                 if hung {
                     let on_door = doors.iter().any(|d| super::floorplan::door_zone(d, r, 0.3).shrink(-0.05).overlaps(&body));
                     let on_glass = wins.iter().any(|w| super::floorplan::window_blocked(w, &body));

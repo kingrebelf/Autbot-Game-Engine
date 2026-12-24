@@ -73,6 +73,25 @@ impl Ground for Valley {
     }
 }
 
+/// A coast for the tests of ports: land to the south, a bay in the shore, the sea deepening to the north.
+pub struct Coast {
+    pub seed: u64,
+    pub relief: f32,
+}
+
+impl Ground for Coast {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let n = |f: f32, s: u64| super::geom::value_noise(x * f, z * f, self.seed ^ s) * 2.0 - 1.0;
+        let bay = 700.0 * (-(x / 900.0).powi(2)).exp();
+        let shore = z - bay + n(1.0 / 700.0, 1) * 160.0 + n(1.0 / 180.0, 2) * 25.0;
+        let rise = if shore > 0.0 { 2.0 + shore * 0.02 + (n(1.0 / 500.0, 3) * 0.5 + 0.5) * self.relief * (shore / 900.0).min(1.0) - 2.0 * (-shore / 30.0).exp() } else { shore * 0.022 };
+        40.0 + rise.max(-60.0)
+    }
+    fn water_level(&self) -> f32 {
+        40.0
+    }
+}
+
 /// Heights sampled once on a regular grid and interpolated.
 pub struct HeightCache {
     pub origin: Vec2,

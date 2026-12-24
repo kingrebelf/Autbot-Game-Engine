@@ -167,6 +167,12 @@ pub struct Street {
 /// Which stance (if any) shows this person in the open at a place while they are there. The same answer for the
 /// whole of a stay (it depends on when it ends), so nobody pops in and out.
 pub fn shows(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
+    let stance = stance_at(r, p, hour, rain)?;
+    // (nobody has a phone in the pocket before the nineties)
+    Some(if stance == Stance::Phone && p.year.is_some_and(|y| y < 1995) { Stance::FoldArms } else { stance })
+}
+
+fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
     if matches!(r.activity, Activity::Sleep | Activity::React) || r.age < 4.0 {
         return None;
     }
@@ -176,6 +182,11 @@ pub fn shows(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
     let light = (6.5..21.5).contains(&hour);
     let dry = 1.0 - (rain * 1.3).min(0.95);
     let child = r.age < 13.0;
+    if p.way_out() {
+        // at the stop until the bus comes
+        let wait = super::sim::hours_until(hour, r.shift[0]);
+        return (p.kind == BUS_OUT && r.activity == Activity::Work && wait < 0.4).then_some(if how < 0.4 { Stance::Phone } else if how < 0.55 { Stance::Talk } else if how < 0.75 { Stance::FoldArms } else { Stance::Stand });
+    }
     if p.outdoor() {
         if matches!(r.activity, Activity::Work) {
             let hands = matches!(r.occupation.as_str(), "groundskeeper" | "farmer" | "farmhand" | "attendant" | "builder");
@@ -262,7 +273,7 @@ impl Street {
         let here = self.stands.values().filter(|s| s.place == Some(pi)).count();
         let out = p.outdoor();
         // (as many as the front has room for without a crowd at the door)
-        let room = if out { 60 } else { ((p.size[0] / 3.5) as usize).clamp(3, 12) };
+        let room = if p.kind == BUS_OUT { 14 } else if out { 60 } else { ((p.size[0] / 3.5) as usize).clamp(3, 12) };
         if here >= room {
             return None;
         }

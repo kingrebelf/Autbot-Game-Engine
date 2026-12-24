@@ -197,6 +197,17 @@ pub struct FurnSpec {
     /// The modern era before computers: typewriters, dials and lamps.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub analog: bool,
+    /// Words on it, its house colours, and the year (0: only the era matters).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[f32; 3]>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub year: i32,
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 pub fn key_of<T: Serialize>(tag: &str, s: &T) -> String {
@@ -297,7 +308,8 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         "console" => f.console(),
         "coat_rack" => f.coats(),
         k => {
-            if !f.trade_fitting(k) && !f.fitting(k) && !f.civic_fitting(k) {
+            // (a terminal's things have a year; some of them, such as conveyors, go by a name that other places use too)
+            if !(s.year != 0 && f.transport(s)) && !f.trade_fitting(k) && !f.fitting(k) && !f.civic_fitting(k) && !f.transport(s) {
                 let (w, h, d) = (f.w * 0.5, f.h, f.d * 0.5);
                 let m = f.c.wood;
                 f.k.soft([-w, 0.0, -d], [w, h, d], 0.02, &m);
