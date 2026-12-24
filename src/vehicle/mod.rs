@@ -15,6 +15,7 @@
 //!   `fleet`: the levels' tools and the Rust API a traffic AI drives; `decks`: the drawn road surfaces cars drive on
 
 pub mod assemble;
+pub mod bodies;
 pub mod collide;
 pub mod dae;
 pub mod dash;
@@ -38,6 +39,7 @@ pub mod sound;
 mod testcar;
 pub mod tuning;
 pub mod vfs;
+pub mod water;
 pub mod wheels;
 pub mod world;
 

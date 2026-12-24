@@ -189,7 +189,8 @@ pub struct MassProps {
 pub fn mass_props(e: &Entity) -> MassProps {
     let shape = shape_of(&e.mesh);
     let s = [e.scale[0] as f64, e.scale[1] as f64, e.scale[2] as f64];
-    let shape_volume = shape.volume(s).max(1e-9);
+    // (a model with a collision shape has that shape's volume, not half of a box's)
+    let shape_volume = crate::solids::mesh_volume(&e.mesh, s).unwrap_or_else(|| shape.volume(s)).max(1e-9);
     let m = material(&e.material).unwrap_or_else(|| material(if e.mesh.starts_with("tree:") { "wood" } else { "stone" }).unwrap());
     let (mass, density) = (e.mass as f64, e.density as f64);
     let (volume, mass, density) = match (mass > 0.0, density > 0.0) {

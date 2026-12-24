@@ -300,6 +300,12 @@ pub struct Sim {
     /// steady forces (N) added to each node every step until changed: aero, boat and aircraft profiles
     /// from the vehicle's tuning (tuning.rs); empty for none
     pub extra_force: Vec<DVec3>,
+    /// what stands in the way (bodies.rs)
+    pub near: super::bodies::Near,
+    /// the water in and around it (water.rs)
+    pub flood: super::water::Flood,
+    /// its nodes move on their own (the full level)
+    pub soft: bool,
 }
 
 fn len_or(v: DVec3) -> (f64, DVec3) {
@@ -505,6 +511,9 @@ impl Sim {
             spawn_local: d.nodes.iter().map(|nd| nd.pos).collect(),
             cfg_damage: cfg.damage,
             cfg_breaking: cfg.breaking,
+            near: Default::default(),
+            flood: Default::default(),
+            soft: true,
             node_wheel: {
                 let mut v = vec![-1; n];
                 for (wi, w) in d.wheels.iter().enumerate() {
@@ -571,6 +580,8 @@ impl Sim {
     /// Once a frame before its steps: drivetrain (pedals, gears, aids), steering, ABS. `advance` calls it; a
     /// caller stepping several vehicles together (levels.rs) calls it and then `step` itself.
     pub fn frame_begin(&mut self, dt: f64, cfg: &PhysicsCfg) {
+        super::water::prepare(self, dt);
+        super::bodies::prepare(self, dt);
         let speed = self.speed();
         self.drivetrain.frame(&self.controls, speed, cfg, &self.wheels, dt);
         self.steering(dt, cfg, speed);
@@ -638,8 +649,29 @@ impl Sim {
             }
             self.x[i] += self.v[i] * h;
         }
+        // water, and what stands in the way (water.rs, bodies.rs)
+        super::water::push(self, h);
+        super::bodies::touch(self, h);
         self.time += h;
         self.steps += 1;
+    }
+
+    /// The wheel a tyre or hub node belongs to, -1 for none.
+    #[inline]
+    pub fn wheel_of(&self, i: usize) -> i32 {
+        self.node_wheel.get(i).copied().unwrap_or(-1)
+    }
+
+    /// A tyre node carries `load` N on something and slides at `slip` m/s.
+    #[inline]
+    pub fn wheel_touch(&mut self, i: usize, load: f64, slip: f64) {
+        let w = self.wheel_of(i);
+        if w >= 0 {
+            let wh = &mut self.wheels[w as usize];
+            wh.contacts += 1;
+            wh.load += load;
+            wh.slip = wh.slip.max(slip);
+        }
     }
 
     fn beams_step(&mut self) {
@@ -991,7 +1023,6 @@ impl Sim {
             w.slip = 0.0;
         }
         let wheel_of = std::mem::take(&mut self.node_wheel);
-        let sea = self.ground.sea;
         for i in 0..n {
             if !self.collide[i] {
                 continue;
@@ -1002,63 +1033,6 @@ impl Sim {
             let depth = (gh - p.y) * nrm.y;
             if depth > 0.0 {
                 self.contact(i, nrm, depth, h, mu_g, &wheel_of);
-            }
-            if let Some(s) = sea {
-                if p.y < s {
-                    // water: lift and a lot of drag
-                    let sub = (s - p.y).min(0.5) / 0.5;
-                    self.v[i].y += self.gravity * 0.55 * sub * h;
-                    self.v[i] *= 1.0 - (1.5 * sub * h).min(0.5);
-                }
-            }
-        }
-        // tree trunks
-        if !self.trunks.is_empty() {
-            if self.trunk_hits.len() != self.trunks.len() {
-                self.trunk_hits = vec![0.0; self.trunks.len()];
-            }
-            for ti in 0..self.trunks.len() {
-                let t = self.trunks[ti];
-                for i in 0..n {
-                    if !self.collide[i] {
-                        continue;
-                    }
-                    let p = self.x[i];
-                    if p.y < t.base - 0.3 || p.y > t.base + t.height {
-                        continue;
-                    }
-                    let d = DVec3::new(p.x - t.x, 0.0, p.z - t.z);
-                    let l = d.length();
-                    if l < t.radius && l > 1e-6 {
-                        let nrm = d / l;
-                        let vin = self.v[i].dot(nrm).min(0.0);
-                        self.trunk_hits[ti] += 0.5 * self.m[i] * vin * vin;
-                        self.contact(i, nrm, t.radius - l, h, 0.6, &wheel_of);
-                    }
-                }
-            }
-        }
-        // static boxes (walls, buildings, props with colliders)
-        for bi in 0..self.boxes.len() {
-            let bx = self.boxes[bi];
-            let reach = bx.half.length();
-            for i in 0..n {
-                if !self.collide[i] {
-                    continue;
-                }
-                let d = self.x[i] - bx.center;
-                if d.length_squared() > reach * reach {
-                    continue;
-                }
-                let l = DVec3::new(d.dot(bx.axes[0]), d.dot(bx.axes[1]), d.dot(bx.axes[2]));
-                let pen = bx.half - l.abs();
-                if pen.x <= 0.0 || pen.y <= 0.0 || pen.z <= 0.0 {
-                    continue;
-                }
-                // out through the nearest face
-                let (k, depth) = if pen.x < pen.y && pen.x < pen.z { (0, pen.x) } else if pen.y < pen.z { (1, pen.y) } else { (2, pen.z) };
-                let nrm = bx.axes[k] * l[k].signum();
-                self.contact(i, nrm, depth, h, 0.7, &wheel_of);
             }
         }
         self.node_wheel = wheel_of;
@@ -1128,6 +1102,7 @@ impl Sim {
             w.broken_axle = false;
         }
         self.damage = Damage::default();
+        self.flood.dry_out();
         self.update_com();
     }
 

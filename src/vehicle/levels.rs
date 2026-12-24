@@ -499,7 +499,7 @@ impl RigidBody {
         for (wi, wh) in shape.wheels.iter().enumerate() {
             let Some(rw) = self.wheels.get_mut(wi) else { continue };
             let mount = self.pos + r * (wh.hub + DVec3::Y * rw.mount);
-            let (gh, gn) = sim.ground.at(mount.x, mount.z);
+            let (gh, gn) = super::bodies::floor(sim, mount);
             let n = gn.normalize();
             // distance along "down" from the mount to the ground plane
             let cosd = (-down.dot(n)).max(0.2);
@@ -589,7 +589,7 @@ impl RigidBody {
             f += force;
             tq += (p - self.pos).cross(force);
         }
-        // the body's extremes against the ground, boxes and tree trunks
+        // the body's extremes against the ground
         let w0 = 0.25 / h;
         let contact = |p: DVec3, n: DVec3, depth: f64, mu: f64, f: &mut DVec3, tq: &mut DVec3, v: DVec3, w: DVec3| -> f64 {
             let rr = p - self.pos;
@@ -617,29 +617,6 @@ impl RigidBody {
             if depth > 0.0 {
                 contact(p, n, depth, 0.6 * cfg.ground_friction, &mut f, &mut tq, v, w);
             }
-            for bx in &sim.boxes {
-                let d = p - bx.center;
-                let l = DVec3::new(d.dot(bx.axes[0]), d.dot(bx.axes[1]), d.dot(bx.axes[2]));
-                let pen = bx.half - l.abs();
-                if pen.x <= 0.0 || pen.y <= 0.0 || pen.z <= 0.0 {
-                    continue;
-                }
-                let (k, depth) = if pen.x < pen.y && pen.x < pen.z { (0, pen.x) } else if pen.y < pen.z { (1, pen.y) } else { (2, pen.z) };
-                contact(p, bx.axes[k] * l[k].signum(), depth, 0.7, &mut f, &mut tq, v, w);
-            }
-            for (ti, t) in sim.trunks.iter().enumerate() {
-                if p.y < t.base - 0.3 || p.y > t.base + t.height {
-                    continue;
-                }
-                let d = DVec3::new(p.x - t.x, 0.0, p.z - t.z);
-                let l = d.length();
-                if l < t.radius && l > 1e-6 {
-                    let e = contact(p, d / l, t.radius - l, 0.6, &mut f, &mut tq, v, w);
-                    if let Some(hit) = sim.trunk_hits.get_mut(ti) {
-                        *hit += e;
-                    }
-                }
-            }
         }
         // air drag
         let sp = self.v.length();
@@ -654,6 +631,8 @@ impl RigidBody {
         self.pos += self.v * h;
         let dq = DQuat::from_scaled_axis(self.w * h);
         self.rot = (dq * self.rot).normalize();
+        super::water::push_rigid(sim, self, shape, h);
+        super::bodies::touch_rigid(sim, self, shape, h);
     }
 }
 
@@ -1206,6 +1185,8 @@ pub struct Fleet {
     pub timings: Timings,
     /// smoothed per-car ms by level
     pub avg_ms: [f64; 4],
+    /// things that move and may be hit this frame (bodies.rs): set before `step`, pushed by it
+    pub bodies: Vec<crate::coupling::Proxy>,
 }
 
 impl Fleet {
@@ -1290,6 +1271,7 @@ impl Fleet {
             if c.st.autopilot && !c.driven && c.st.path.is_some() {
                 autopilot(c.sim, c.st, c.id, &nbs);
             }
+            c.sim.soft = c.st.level == Level::Full;
             c.sim.frame_begin(dt, c.cfg.unwrap_or(cfg));
         }
         // islands of physical cars whose boxes (grown by how far they can move this frame) overlap
@@ -1327,6 +1309,23 @@ impl Fleet {
                 }
             }
         }
+        // things that move join the cars that can reach them (two cars at one crate are one island)
+        let mut body_pairs: Vec<super::bodies::BodyPair> = vec![];
+        if !self.bodies.is_empty() {
+            let mut first: Vec<Option<usize>> = vec![None; self.bodies.len()];
+            for (k, &i) in phys.iter().enumerate() {
+                for p in super::bodies::body_pairs(i, cars[i].sim, &self.bodies, dt) {
+                    match first[p.body] {
+                        Some(o) => {
+                            let (ra, rb) = (find(&mut parent, k), find(&mut parent, o));
+                            parent[ra] = rb;
+                        }
+                        None => first[p.body] = Some(k),
+                    }
+                    body_pairs.push(p);
+                }
+            }
+        }
         // closing speeds of the candidate pairs, for the events
         let mut closing: HashMap<(u32, u32), f64> = HashMap::new();
         for &(ia, ib) in &pair_keys {
@@ -1347,6 +1346,29 @@ impl Fleet {
         }
         let n_isl = island_of.len();
         tm.islands = n_isl;
+        // each island takes its bodies and the pairs with them
+        let mut isl_bodies: Vec<Loose> = (0..n_isl).map(|_| Loose::default()).collect();
+        if !body_pairs.is_empty() {
+            let mut place: Vec<usize> = vec![0; cars.len()];
+            let mut count = vec![0; n_isl];
+            for (i, m) in member.iter().enumerate() {
+                if let Some(k) = m {
+                    place[i] = count[*k];
+                    count[*k] += 1;
+                }
+            }
+            let mut moved: Vec<Option<usize>> = vec![None; self.bodies.len()];
+            for mut p in body_pairs {
+                let isl = &mut isl_bodies[member[p.car].unwrap()];
+                let at = *moved[p.body].get_or_insert_with(|| {
+                    isl.bodies.push((p.body, self.bodies[p.body].clone()));
+                    isl.bodies.len() - 1
+                });
+                p.car = place[p.car];
+                p.body = at;
+                isl.pairs.push(p);
+            }
+        }
         let mut buckets: Vec<Vec<&mut CarMut>> = (0..n_isl).map(|_| vec![]).collect();
         let mut rest: Vec<&mut CarMut> = vec![];
         for (i, c) in cars.iter_mut().enumerate() {
@@ -1365,11 +1387,15 @@ impl Fleet {
         let results: Vec<(Vec<((u32, u32), PairState)>, f64)> = buckets
             .par_iter_mut()
             .zip(isl_pairs.into_par_iter())
-            .map(|(bucket, mut pairs)| {
-                let t_col = run_island(bucket, &mut pairs, nsteps, h, cfg, now);
+            .zip(isl_bodies.par_iter_mut())
+            .map(|((bucket, mut pairs), loose)| {
+                let t_col = run_island(bucket, &mut pairs, loose, nsteps, h, cfg, now);
                 (pairs, t_col)
             })
             .collect();
+        for (i, b) in isl_bodies.into_iter().flat_map(|l| l.bodies) {
+            self.bodies[i] = b;
+        }
         // contacts: events for those that began, and the collision hold on both cars
         let mut events = vec![];
         let mut touched: Vec<u32> = vec![];
@@ -1448,8 +1474,27 @@ fn aabb_of(sim: &Sim) -> (DVec3, DVec3) {
     }
 }
 
+/// The things that move in one island: (place in `Fleet::bodies`, the thing), and which car can reach which.
+#[derive(Default)]
+struct Loose {
+    bodies: Vec<(usize, crate::coupling::Proxy)>,
+    pairs: Vec<super::bodies::BodyPair>,
+}
+
+impl Loose {
+    fn step(&mut self, cars: &mut [&mut CarMut], h: f64) {
+        for p in self.pairs.iter_mut() {
+            let c = &mut cars[p.car];
+            super::bodies::touch_body(c.sim, c.st, &mut self.bodies[p.body].1, p, h);
+        }
+        for (_, b) in self.bodies.iter_mut() {
+            b.advance(h);
+        }
+    }
+}
+
 /// Sub-step one island. Returns the ms spent on collisions.
-fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], nsteps: usize, h: f64, cfg: &PhysicsCfg, now: f64) -> f64 {
+fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], loose: &mut Loose, nsteps: usize, h: f64, cfg: &PhysicsCfg, now: f64) -> f64 {
     let t0 = std::time::Instant::now();
     let mut t_col = 0.0;
     for (_, st) in pairs.iter_mut() {
@@ -1457,10 +1502,26 @@ fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], n
     }
     let coupled = cars.len() > 1 && !pairs.is_empty();
     if !coupled {
+        if loose.pairs.is_empty() {
+            for c in cars.iter_mut() {
+                let t = std::time::Instant::now();
+                step_car(c, nsteps, h, cfg, false);
+                c.st.cost_ms = t.elapsed().as_secs_f64() * 1000.0;
+            }
+            return 0.0;
+        }
+        for _ in 0..nsteps {
+            for c in cars.iter_mut() {
+                move_car(c, 1, h, cfg);
+            }
+            loose.step(cars, h);
+        }
         for c in cars.iter_mut() {
-            let t = std::time::Instant::now();
-            step_car(c, nsteps, h, cfg, false);
-            c.st.cost_ms = t.elapsed().as_secs_f64() * 1000.0;
+            finish_car(c);
+        }
+        let per = t0.elapsed().as_secs_f64() * 1000.0 / cars.len() as f64;
+        for c in cars.iter_mut() {
+            c.st.cost_ms = per;
         }
         return 0.0;
     }
@@ -1480,6 +1541,9 @@ fn run_island(cars: &mut [&mut CarMut], pairs: &mut [((u32, u32), PairState)], n
             let mut ba = body_of(ca.sim, ca.st);
             let mut bb = body_of(cb.sim, cb.st);
             collide::step_pair(&mut ba, ta, &mut bb, tb, st, h, &cfg.levels.contact, sub_time);
+        }
+        if !loose.pairs.is_empty() {
+            loose.step(cars, h);
         }
         t_col += tc.elapsed().as_secs_f64() * 1000.0;
     }
@@ -1503,23 +1567,27 @@ fn body_of<'a>(sim: &'a mut Sim, st: &'a mut LevelState) -> Body<'a> {
     }
 }
 
+/// `n` solver steps of one physical car, without what follows from them (`finish_car`).
+fn move_car(c: &mut CarMut, n: usize, h: f64, cfg: &PhysicsCfg) {
+    let cfg = c.cfg.unwrap_or(cfg);
+    match (c.st.level, c.st.rigid.as_mut()) {
+        (Level::Full, _) => (0..n).for_each(|_| c.sim.step(h, cfg)),
+        (Level::Rigid, Some(rb)) => (0..n).for_each(|_| rb.step(c.sim, &c.st.shape, h, cfg)),
+        _ => {}
+    }
+}
+
 /// `n` solver steps of one physical car. `coupled`: other cars read its nodes every step.
 fn step_car(c: &mut CarMut, n: usize, h: f64, cfg: &PhysicsCfg, coupled: bool) {
-    let cfg = c.cfg.unwrap_or(cfg);
+    move_car(c, n, h, cfg);
     match c.st.level {
         Level::Full => {
-            for _ in 0..n {
-                c.sim.step(h, cfg);
-            }
             if !coupled {
                 c.sim.update_com();
             }
         }
         Level::Rigid => {
             let Some(rb) = c.st.rigid.as_mut() else { return };
-            for _ in 0..n {
-                rb.step(c.sim, &c.st.shape, h, cfg);
-            }
             // nodes follow every step while coupled (the other car tests against them), else once a frame
             rb.write_sim(c.sim, &c.st.shape, !coupled, false);
         }

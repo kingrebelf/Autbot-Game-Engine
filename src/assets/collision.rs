@@ -79,6 +79,8 @@ pub fn generate(path: &Path, kind: &str, o: &Opts, out: Option<PathBuf>) -> Resu
     v["source"] = json!(path.display().to_string());
     let out = out.unwrap_or_else(|| geom::with_suffix(path, "", "collision.json"));
     write_atomic(&out, serde_json::to_string(&v).unwrap_or_default().as_bytes())?;
+    // (physics reads these files: src/solids.rs)
+    crate::solids::forget_files();
     // the reply stays short: counts, not every vertex
     let mut r = json!({"kind": kind, "path": out.display().to_string()});
     match kind {

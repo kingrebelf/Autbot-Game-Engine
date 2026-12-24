@@ -16,6 +16,7 @@
 use crate::forest::Forest;
 use crate::physics;
 use crate::procgen::{BodyData, Stamps};
+use crate::solids::Solid;
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +46,25 @@ pub struct Input {
     pub aim: bool,
 }
 
+/// Something with a shape near the player: an entity, a car. In the body frame, where it is now.
+#[derive(Clone, Debug)]
+pub struct Thing {
+    pub id: u32,
+    pub solid: Solid,
+    /// its velocity at `com`, and its spin
+    pub vel: DVec3,
+    pub spin: DVec3,
+    pub com: DVec3,
+    /// how much of its way a walker who pushes it gives up: 1 = it stands like a wall, 0 = it is brushed aside
+    pub firm: f64,
+}
+
+impl Thing {
+    pub fn vel_at(&self, x: DVec3) -> DVec3 {
+        self.vel + self.spin.cross(x - self.com)
+    }
+}
+
 /// What the player needs to know about the world this frame.
 pub struct Env<'a> {
     pub body: &'a BodyData,
@@ -55,6 +75,10 @@ pub struct Env<'a> {
     pub forest: Option<&'a Forest>,
     /// (centre in the body frame, radius)
     pub colliders: &'a [(DVec3, f32)],
+    /// entities, vehicles and other shapes near the player (stood on, climbed onto, pushed out of, ridden on)
+    pub things: &'a [Thing],
+    /// how fast the water at the player runs (a river), m/s
+    pub current: DVec3,
     /// rock arches near the player (stood on, walked under, pushed out of)
     pub arches: &'a [crate::arches::Arch],
     /// sea stacks near the player
@@ -79,15 +103,21 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     /// A body on its own: no neighbours, no spin, no air.
     pub fn simple(body: &'a BodyData, stamps: &'a Stamps, gm: f64) -> Env<'a> {
-        Env { body, stamps, gm, forest: None, colliders: &[], arches: &[], stacks: &[], blocks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
+        Env { body, stamps, gm, forest: None, colliders: &[], things: &[], current: DVec3::ZERO, arches: &[], stacks: &[], blocks: &[], tide: DVec3::ZERO, spin: DVec3::ZERO, gravity_scale: 1.0, air: 0.0, air_drag: true, time: 0.0, wind: 0.0 }
     }
 }
 
 /// Deeper than this (feet below the surface) the player floats instead of standing: chest height.
 const SWIM_START: f64 = 1.25;
-/// Drag area (Cd * A) of a person in air, falling flat, and in water, m^2.
+/// Drag area (Cd * A) of a person in air, falling flat, m^2.
 const AIR_DRAG_AREA: f64 = 0.45;
+/// In water: stretched out along the way (swimming), and upright or across it.
+const SWIM_DRAG_AREA: f64 = 0.10;
 const WATER_DRAG_AREA: f64 = 0.35;
+/// The highest edge (m above the water, or above the feet) a swimmer can pull up onto.
+const CLIMB_OUT: f64 = 1.1;
+/// The highest step a walker takes without jumping, m.
+const STEP: f64 = 0.45;
 
 fn smooth01(x: f64) -> f64 {
     let t = x.clamp(0.0, 1.0);
@@ -124,6 +154,12 @@ pub struct Player {
     pub swimming: bool,
     /// the eye (the camera) is below the water surface
     pub head_under_water: bool,
+    /// the entity the player stands on, if any
+    pub standing_on: Option<u32>,
+    /// how fast that carries the player (body frame, m/s); `vel` is then relative to it
+    pub carried: DVec3,
+    /// pulling up out of the water onto an edge: seconds left to do it in
+    pub climbing: f64,
     /// metres from the water surface down to the feet (0 when not in water)
     pub water_depth: f32,
     /// metres from the water surface down to the eye: positive when the camera is under water
@@ -155,10 +191,13 @@ impl Player {
             gravity_mult: 2.0,
             mass: 75.0,
             density: 985.0,
-            swim_speed: 2.2,
+            swim_speed: 1.7,
             in_water: false,
             swimming: false,
             head_under_water: false,
+            standing_on: None,
+            carried: DVec3::ZERO,
+            climbing: 0.0,
             water_depth: 0.0,
             eye_depth: -1.0e9,
             free: 0.0,
@@ -256,6 +295,148 @@ impl Player {
         ((sea - alt).max(0.0), sea - alt - self.eye_height as f64)
     }
 
+    /// One step of swimming. The stroke is a push and the water a drag, so a swimmer gathers way, glides on after
+    /// the last stroke, is carried by a current and rises and falls with the waves.
+    ///
+    /// At the surface the swimmer treads water with the eyes above it; crouch, or swimming forward while looking
+    /// down, dives. Under water the movement keys work along the view direction, jump swims up, and letting go lets
+    /// buoyancy bring the swimmer slowly back to the surface. Swimming at an edge (or jumping at one) climbs onto it.
+    fn swim(&mut self, input: &Input, env: &Env, depth: f64, gw: f64, buoy: f64, dt: f64) {
+        let up = self.up;
+        let vert = ((input.jump as i32 - input.crouch as i32) as f64 + input.up as f64).clamp(-1.0, 1.0);
+        let head_under = depth > self.eye_height as f64;
+        let dive = vert < 0.0 || (input.forward > 0.0 && self.pitch < -0.35);
+        let speed = self.swim_speed as f64 * if input.run { 1.45 } else { 1.0 };
+        let fwd = if head_under || dive { self.forward() } else { self.heading };
+        let stroke = (fwd * input.forward as f64 + self.right() * input.right as f64 + up * vert).normalize_or_zero();
+        // how the water itself moves: the current, and up and down with the waves near the surface
+        let wave = {
+            let before = Env { time: env.time - 0.05, ..*env };
+            let (a, b) = (self.water(env).0, self.water(&before).0);
+            ((a - b) / 0.05).clamp(-4.0, 4.0) * (-(depth - self.eye_height as f64).max(0.0) * 0.5).exp()
+        };
+        let water = env.current + up * wave;
+        let mut v = self.vel - water;
+        // stretched out along the stroke the body slips through the water; upright or sideways it does not
+        let m = self.mass as f64;
+        let k_of = |area: f64| 0.5 * physics::WATER_DENSITY * area / m;
+        let ahead = stroke.dot(self.forward()).max(0.0);
+        let area = WATER_DRAG_AREA + (SWIM_DRAG_AREA - WATER_DRAG_AREA) * ahead;
+        // the push that holds the swimming speed against the drag (sideways and backwards it is the slower for it)
+        let own = k_of(area);
+        let pace = speed * (0.6 + 0.4 * ahead);
+        let mut push = stroke * own * pace * pace;
+        // The legs hold the feet at `swim_depth`, a damped spring as strong as a kick; further down only
+        // what is left of gravity and buoyancy is.
+        let swim_depth = self.eye_height as f64 - 0.27;
+        let tread = !dive && vert <= 0.0 && depth < swim_depth + 1.0;
+        if tread {
+            push += up * ((depth - swim_depth) * 10.0 - v.dot(up) * 5.0).clamp(-3.0, 5.0);
+        } else {
+            push += up * (buoy - gw).max(-gw);
+        }
+        v += push * dt;
+        // the drag, implicitly, on the speed along the stroke and across it
+        let (along, across) = (stroke * v.dot(stroke), v - stroke * v.dot(stroke));
+        let s = v.length();
+        v = along / (1.0 + (own * s + 0.3) * dt) + across / (1.0 + (k_of(WATER_DRAG_AREA) * s + 0.6) * dt);
+        self.vel = v + water;
+        // at an edge
+        if (input.forward > 0.0 || vert > 0.0) && !dive && depth < swim_depth + 0.6 && self.edge(env, depth).is_some_and(|e| e.0 > 0.0) {
+            self.climbing = 1.6;
+        }
+    }
+
+    /// The edge in front of a swimmer or climber that can be pulled up onto: how far its top is above the feet, and
+    /// how it moves. It must stand out of the water by no more than an arm reaches, and there must be something to
+    /// climb: a gentle beach is walked up.
+    fn edge(&self, env: &Env, depth: f64) -> Option<(f64, DVec3)> {
+        let up = self.up;
+        let r0 = env.body.radius;
+        let feet = self.pos.length() - r0;
+        let surface = feet + depth;
+        // looked at from above, a little in front of the body
+        let top = surface.max(feet) + CLIMB_OUT;
+        let mut best: Option<(f64, DVec3)> = None;
+        for ahead in [0.55, 0.8] {
+            let q = self.pos + self.heading * (self.radius as f64 + ahead - 0.35);
+            let q = q.normalize() * (r0 + top);
+            for t in env.things {
+                if let Some((d, n)) = t.solid.cast(q, -up, CLIMB_OUT + 0.3) {
+                    let h = top - d;
+                    if n.dot(up) > 0.7 && best.is_none_or(|b| h - feet > b.0) {
+                        best = Some((h - feet, t.vel_at(q)));
+                    }
+                }
+            }
+            let dir = q.normalize();
+            let g = env.body.height_dir(dir, env.stamps) as f64;
+            if g < top && g > surface - 0.1 && best.is_none_or(|b| g - feet > b.0) && (env.body.normal_dir(dir, env.stamps, 0.5).as_dvec3().dot(dir) < 0.7 || self.climbing > 0.0) {
+                best = Some((g - feet, DVec3::ZERO));
+            }
+        }
+        // room to stand there
+        let (rise, _) = best?;
+        let at = self.pos + self.heading * 0.6 + up * (rise + 1.0);
+        let free = env.things.iter().all(|t| t.solid.dist(at).0 > 0.2);
+        (free && feet + rise > surface - 0.4).then_some(best?)
+    }
+
+    /// Out of the shapes near the player: sideways for a walker, any way for a swimmer.
+    fn push_out(&mut self, mut p: DVec3, things: &[Thing], floating: bool) -> DVec3 {
+        let up = self.up;
+        let r = self.radius as f64;
+        let (low, high) = (if floating { r } else { STEP + r }, (self.eye_height as f64 + 0.1 - r).max(STEP + r));
+        let n = ((high - low) / 0.35).ceil().max(1.0) as usize;
+        let mid = p + up * (high * 0.5);
+        for t in things {
+            if t.solid.center.distance_squared(mid) > (t.solid.reach + high + r).powi(2) {
+                continue;
+            }
+            for _ in 0..2 {
+                // the deepest place along the body
+                let mut worst: Option<(f64, DVec3)> = None;
+                for i in 0..=n {
+                    let q = p + up * (low + (high - low) * i as f64 / n as f64);
+                    let (d, nrm) = t.solid.dist(q);
+                    if d < r && worst.is_none_or(|w| r - d > w.0) {
+                        worst = Some((r - d, nrm));
+                    }
+                }
+                let Some((pen, nrm)) = worst else { break };
+                let v = nrm.dot(up);
+                if v < -0.6 {
+                    // under it: the head stops
+                    let rel = (self.vel - t.vel_at(p)).dot(up);
+                    if rel > 0.0 {
+                        self.vel -= up * rel;
+                    }
+                }
+                if floating {
+                    p += nrm * pen;
+                    let into = (self.vel - t.vel_at(p)).dot(nrm);
+                    if into < 0.0 && self.climbing <= 0.0 {
+                        self.vel -= nrm * into;
+                    }
+                    continue;
+                }
+                let side = nrm - up * v;
+                let l = side.length();
+                if l < 0.35 {
+                    if v < -0.6 && !self.on_ground {
+                        p += nrm * pen;
+                    }
+                    break;
+                }
+                p += side / l * (pen / l).min(0.5) * t.firm;
+                if t.firm < 1.0 {
+                    break;
+                }
+            }
+        }
+        p
+    }
+
     fn update_water_state(&mut self, env: &Env) {
         let (depth, eye) = self.water(env);
         self.water_depth = depth as f32;
@@ -281,6 +462,11 @@ impl Player {
         let g = -accel.dot(up);
         let air = if env.air_drag { physics::air_density(env.air, self.pos.length() - r0) } else { 0.0 };
         let air_k = 0.5 * air * AIR_DRAG_AREA / self.mass as f64;
+        if self.mode != Mode::Walk {
+            self.standing_on = None;
+            self.carried = DVec3::ZERO;
+            self.climbing = 0.0;
+        }
         match self.mode {
             Mode::Walk => {
                 let gw = g * self.gravity_mult as f64;
@@ -289,39 +475,37 @@ impl Player {
                 let sub = (depth / (self.eye_height as f64 + 0.1)).clamp(0.0, 1.0);
                 let buoy = gw * physics::WATER_DENSITY / self.density as f64 * sub;
                 let swimming = depth > SWIM_START;
-                if swimming {
-                    // Swimming. At the surface the swimmer treads water with the eyes above it;
-                    // crouch, or swimming forward while looking down, dives. Under water the
-                    // movement keys work along the view direction, jump swims up, and letting go
-                    // lets buoyancy bring the swimmer slowly back to the surface.
-                    let vert = ((input.jump as i32 - input.crouch as i32) as f64 + input.up as f64).clamp(-1.0, 1.0);
-                    let head_under = depth > self.eye_height as f64;
-                    let dive = vert < 0.0 || (input.forward > 0.0 && self.pitch < -0.35);
-                    let speed = self.swim_speed as f64 * if input.run { 1.6 } else { 1.0 };
-                    let fwd = if head_under || dive { self.forward() } else { self.heading };
-                    let mut wish = (fwd * input.forward as f64 + right * input.right as f64 + up * vert).normalize_or_zero() * speed;
-                    let swim_depth = self.eye_height as f64 - 0.27;
-                    let tread = !dive && depth < swim_depth + 1.0 && self.vel.dot(up).abs() < 3.0;
-                    let mut v = self.vel;
-                    if tread {
-                        // hold the feet at swim_depth: the legs do the work gravity and buoyancy leave over
-                        wish += up * (((depth - swim_depth) * 3.0).clamp(-0.8, 1.2) - wish.dot(up));
-                    } else {
-                        v += up * (buoy - gw) * dt;
+                // Wading in a current: it takes the feet away when its push beats what is left of the walker's grip.
+                let drift = {
+                    let flow = env.current - up * env.current.dot(up);
+                    let push = 0.5 * physics::WATER_DENSITY * 0.9 * 0.45 * depth.min(SWIM_START) * flow.length_squared();
+                    let grip = 0.6 * self.mass as f64 * (gw - buoy).max(0.0);
+                    flow * smooth01((push / grip.max(1.0) - 0.4) / 1.6)
+                };
+                // off the thing it stood on (the ground, the water and the air do not move with it)
+                if self.standing_on.is_none() && self.carried != DVec3::ZERO {
+                    self.vel += self.carried;
+                    self.carried = DVec3::ZERO;
+                }
+                if self.climbing > 0.0 {
+                    // out of the water onto an edge: up along it, then over it
+                    self.climbing -= dt;
+                    match self.edge(env, depth) {
+                        Some((rise, moves)) if self.climbing > 0.0 => {
+                            let go = if rise > 0.05 { up * 1.9 + self.heading * 0.2 } else { self.heading * 1.8 + up * 0.3 };
+                            self.vel = go + moves;
+                        }
+                        _ => self.climbing = 0.0,
                     }
-                    if tread || wish.length_squared() > 0.0 {
-                        v += (wish - v) * (4.0 * dt).min(1.0);
-                    }
-                    // water drag on whatever is faster than the stroke (a fall into the water, a current)
-                    let excess = (v.length() - wish.length()).max(0.0);
-                    v /= 1.0 + 0.5 * physics::WATER_DENSITY * WATER_DRAG_AREA / self.mass as f64 * sub * excess * dt;
-                    self.vel = v;
+                    self.on_ground = false;
+                } else if swimming {
+                    self.swim(&input, env, depth, gw, buoy, dt);
                     self.on_ground = false;
                 } else if let Some(m) = self.motor.as_mut() {
                     // third person: the motor decides the walk (camera-relative, with curves) and the jumps
                     let wade = (depth / SWIM_START).min(1.0);
-                    let s = m.step(self.vel, up, self.heading, right, input.forward as f64, input.right as f64, input.sprint || input.run, input.walk, input.jump, self.on_ground, gw - buoy, wade, dt);
-                    self.vel = s.vel;
+                    let s = m.step(self.vel - drift, up, self.heading, right, input.forward as f64, input.right as f64, input.sprint || input.run, input.walk, input.jump, self.on_ground, gw - buoy, wade, dt);
+                    self.vel = s.vel + drift;
                     if s.jumped {
                         self.on_ground = false;
                     }
@@ -331,7 +515,7 @@ impl Player {
                 } else {
                     // wading slows the walk down
                     let speed = if input.run { self.run_speed } else { self.walk_speed } as f64 * (1.0 - 0.55 * (depth / SWIM_START).min(1.0));
-                    let wish = (self.heading * input.forward as f64 + right * input.right as f64).normalize_or_zero() * speed;
+                    let wish = (self.heading * input.forward as f64 + right * input.right as f64).normalize_or_zero() * speed + drift;
                     let accel = if self.on_ground { 14.0 } else { 2.5 };
                     let mut vv = self.vel.dot(up);
                     let horiz = self.vel - up * vv;
@@ -347,7 +531,9 @@ impl Player {
                         self.vel /= 1.0 + air_k * self.vel.length() * dt;
                     }
                 }
-                let mut p = self.pos + self.vel * dt;
+                let from = self.pos;
+                let mut p = self.pos + (self.vel + self.carried) * dt;
+                let sweep = (from - p).dot(up).max(0.0);
                 if let Some(forest) = env.forest {
                     p = forest.collide(p, self.radius, self.eye_height);
                 }
@@ -375,13 +561,26 @@ impl Player {
                 for b in env.blocks {
                     p = b.push(p, self.radius, self.eye_height + 0.1, p.normalize());
                 }
+                p = self.push_out(p, env.things, swimming || self.climbing > 0.0);
                 let pd = p.normalize();
                 let alt = p.length() - r0;
                 let terrain = ground(p);
+                // the top of a thing under the feet (a fast fall looks as far up as it came)
+                let step = if swimming { 0.05 } else { STEP.max(sweep + 0.1) };
+                let under = env
+                    .things
+                    .iter()
+                    .filter_map(|t| {
+                        let (d, n) = t.solid.cast(p + pd * step, -pd, step + 1.0)?;
+                        (n.dot(pd) > 0.6).then_some((alt + step - d, t))
+                    })
+                    .max_by(|a, b| a.0.total_cmp(&b.0));
                 // standing on an arch or a stack: its top is the ground there
                 let rock = env.arches.iter().filter_map(|a| a.floor(p, self.radius)).chain(env.stacks.iter().filter_map(|s| s.floor(p))).chain(env.blocks.iter().filter_map(|b| b.floor(p, pd))).fold(f64::MIN, |m, r| m.max(alt + r as f64));
+                let rock = rock.max(under.map_or(f64::MIN, |u| u.0));
                 let on_rock = rock > terrain;
                 let gh = terrain.max(rock);
+                let under = under.filter(|u| u.0 >= gh).map(|u| u.1);
                 let (min_up, snap) = match &self.motor {
                     Some(m) => (m.tuning.min_normal_up(), m.tuning.snap),
                     None => (0.62, 0.45),
@@ -421,6 +620,21 @@ impl Player {
                     m.landed = (self.on_ground && !was_on_ground).then_some(fall_speed.max(0.0));
                 }
                 self.pos = p;
+                // what it stands on takes it along
+                let old = self.standing_on;
+                self.standing_on = under.filter(|_| self.on_ground).map(|t| t.id);
+                if let Some(t) = under.filter(|_| self.on_ground) {
+                    let v = t.vel_at(p);
+                    if old.is_none() {
+                        self.vel -= v - pd * v.dot(pd);
+                    }
+                    self.carried = v;
+                    let turn = t.spin.dot(pd) * dt;
+                    self.heading = glam::DQuat::from_axis_angle(pd, turn) * self.heading;
+                    self.climbing = 0.0;
+                } else if self.on_ground {
+                    self.climbing = 0.0;
+                }
             }
             Mode::Fly | Mode::Noclip => {
                 // flying speeds up with height so the same controls work from the forest floor to orbit
@@ -1122,5 +1336,194 @@ mod tests {
         assert!(on > -0.05, "stepped onto a 35 cm ledge and crossed its middle: {on}");
         let tall = attempt(0.7, true);
         assert!(tall == f64::MIN, "a 70 cm ledge is not stepped onto: {tall}");
+    }
+
+    // ---------------------------------------------------------- things to stand on, climb onto and swim to
+
+    fn thing(id: u32, mesh: &str, scale: [f32; 3], at: DVec3, vel: DVec3) -> Thing {
+        let up = at.normalize();
+        let ex = up.any_orthonormal_vector();
+        let axes = glam::DMat3::from_cols(ex, up, ex.cross(up));
+        let e = crate::scene::Entity { mesh: mesh.into(), scale, ..Default::default() };
+        Thing { id, solid: Solid::from_entity(&e, at, axes)[0].clone(), vel, spin: DVec3::ZERO, com: at, firm: 1.0 }
+    }
+
+    /// A walker steps onto a low slab, is stopped by a wall, jumps onto a crate, and walks round a post as round.
+    #[test]
+    fn walkers_use_the_real_shapes_of_entities() {
+        let body = terra();
+        let (dir, ex) = level_place(body);
+        let top = |d: DVec3| body.height_dir(d, Stamps::none()) as f64 + R;
+        let g = top(dir);
+        for motor in [false, true] {
+            let walk = |things: &[Thing], start: DVec3, seconds: f64, jump: bool| {
+                let e = Env { things, ..env() };
+                let mut p = player_at(start.normalize(), 0.0);
+                p.pos = start.normalize() * (top(start.normalize()) + 0.02);
+                if motor {
+                    p = with_motor(p);
+                }
+                p.heading = ex;
+                p.reorient();
+                let mut trace = vec![];
+                for _ in 0..(seconds / DT as f64) as usize {
+                    p.update(DT, Input { forward: 1.0, jump, ..Default::default() }, &e);
+                    trace.push(((p.pos - dir * R).dot(ex), p.pos.length() - g));
+                }
+                (p, trace)
+            };
+            let start = dir * g - ex * 6.0;
+            // a slab 30 cm high and 4 m long: over it, on its top
+            let slab = [thing(7, "cube", [4.0, 0.6, 8.0], dir * g, DVec3::ZERO)];
+            // (its long side may lie along the way or across it; both are walked over)
+            let (p, tr) = walk(&slab, start, 4.0, false);
+            let on: Vec<f64> = tr.iter().filter(|t| t.0.abs() < 1.0).map(|t| t.1).collect();
+            assert!(!on.is_empty() && on.iter().all(|h| (h - 0.3).abs() < 0.12), "motor {motor}: over the slab at {on:?}");
+            assert!((p.pos - dir * R).dot(ex) > 4.0, "and on");
+            // a wall 3 m high: not through it, and nobody ends on its top
+            let wall = [thing(8, "cube", [0.4, 6.0, 0.4], dir * g, DVec3::ZERO), thing(9, "cube", [12.0, 6.0, 12.0], dir * g + ex * 7.0, DVec3::ZERO)];
+            let (p, tr) = walk(&wall, start, 4.0, false);
+            let far = tr.iter().map(|t| t.0).fold(f64::MIN, f64::max);
+            assert!(far < 1.2 && p.pos.length() - g < 1.0, "motor {motor}: stopped at the wall, not in it: {far}");
+            // a crate 90 cm high: too high to step on, low enough to jump on
+            let crat = [thing(10, "cube", [3.0, 1.8, 3.0], dir * g, DVec3::ZERO)];
+            let (_, tr) = walk(&crat, start, 3.0, false);
+            assert!(tr.iter().all(|t| t.1 < 0.6), "motor {motor}: not climbed by walking");
+            let (_, tr) = walk(&crat, start, 3.0, true);
+            assert!(tr.iter().any(|t| (t.1 - 0.9).abs() < 0.05), "motor {motor}: jumped onto it");
+        }
+    }
+
+    /// What one stands on carries one along, and jumping off keeps its speed.
+    #[test]
+    fn a_moving_deck_carries_whoever_stands_on_it() {
+        let body = terra();
+        let (dir, ex) = level_place(body);
+        let g = body.height_dir(dir, Stamps::none()) as f64 + R;
+        let v = ex * 3.0;
+        let mut at = dir * (g + 4.0);
+        let mut p = player_at(dir, 0.0);
+        p.pos = at + dir * 0.26;
+        for _ in 0..120 {
+            let deck = [thing(5, "cube", [5.0, 0.5, 5.0], at, v)];
+            p.update(DT, Input::default(), &Env { things: &deck, ..env() });
+            at += v * DT as f64;
+        }
+        assert_eq!(p.standing_on, Some(5));
+        let off = p.pos - at;
+        assert!((off - dir * off.dot(dir)).length() < 0.2 && p.vel.length() < 0.2, "rides along: {} from the middle, {}", (off - dir * off.dot(dir)).length(), p.vel);
+        // up it goes with the deck's speed
+        p.update(DT, Input { jump: true, ..Default::default() }, &Env { things: &[thing(5, "cube", [5.0, 0.5, 5.0], at, v)], ..env() });
+        p.update(DT, Input::default(), &env());
+        p.update(DT, Input::default(), &env());
+        assert!((p.vel.dot(ex) - 3.0).abs() < 0.5 && p.standing_on.is_none(), "keeps the way it had: {}", p.vel.dot(ex));
+    }
+
+    /// Swimming is a push against a drag: way is gathered in about a second, the swimmer glides on after the last
+    /// stroke, sideways is slower, and a current carries everyone.
+    #[test]
+    fn a_swimmer_gathers_way_glides_and_drifts() {
+        let (water, to_land, _) = shore(9.0);
+        let sea = terra().sea_level as f64;
+        let mut p = player_at(water, sea - 1.45);
+        p.heading = -to_land;
+        p.reorient();
+        run(&mut p, Input::default(), 1.0, |_| {});
+        let speed = |p: &Player| (p.vel - p.up * p.vel.dot(p.up)).length();
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, 0.2, |_| {});
+        let early = speed(&p);
+        run(&mut p, Input { forward: 1.0, ..Default::default() }, 3.0, |_| {});
+        let full = speed(&p);
+        assert!(early < 0.5 * full && (full - p.swim_speed as f64).abs() < 0.3, "{early} then {full}");
+        run(&mut p, Input::default(), 0.5, |_| {});
+        let glide = speed(&p);
+        assert!(glide > 0.15 * full && glide < 0.8 * full, "glides on at {glide}");
+        run(&mut p, Input::default(), 3.0, |_| {});
+        run(&mut p, Input { right: 1.0, ..Default::default() }, 3.0, |_| {});
+        assert!(speed(&p) < 0.8 * full, "sideways at {}", speed(&p));
+        let flow = to_land * 1.2;
+        let e = Env { current: flow, ..env() };
+        for _ in 0..300 {
+            p.update(DT, Input::default(), &e);
+        }
+        assert!((p.vel - p.up * p.vel.dot(p.up) - flow).length() < 0.15, "drifts with the river: {}", p.vel);
+    }
+
+    /// In a swell the swimmer goes up and down with the water and the eyes stay above it.
+    #[test]
+    fn a_swimmer_rides_the_waves() {
+        let (water, _, _) = shore(9.0);
+        let sea = terra().sea_level as f64;
+        let mut p = player_at(water, sea - 1.45);
+        let (mut lo, mut hi, mut under, mut worst) = (f64::MAX, f64::MIN, 0, 0.0f32);
+        let mut e = Env { wind: 1.0, ..env() };
+        for i in 0..1800 {
+            e.time = 50.0 + i as f64 * DT as f64;
+            p.update(DT, Input::default(), &e);
+            if i > 200 {
+                lo = lo.min(alt(&p) - sea);
+                hi = hi.max(alt(&p) - sea);
+                under += p.head_under_water as i32;
+                worst = worst.max(p.eye_depth);
+            }
+        }
+        println!("rides waves of {:.2} m, eyes under for {under} of 1600 frames, by {worst:.2} m at most", hi - lo);
+        assert!(hi - lo > 0.2 && under < 80, "{lo} {hi} {under}");
+    }
+
+    /// Out of deep water onto a raft: swim at it and climb; standing there the player is dry.
+    #[test]
+    fn a_swimmer_climbs_onto_a_raft() {
+        let (water, to_land, _) = shore(9.0);
+        let sea = terra().sea_level as f64;
+        for motor in [false, true] {
+            let mut p = player_at(water, sea - 1.45);
+            if motor {
+                p = with_motor(p);
+            }
+            p.heading = to_land;
+            p.reorient();
+            let at = (water * R + to_land * 5.0).normalize() * (R + sea + 0.1);
+            let raft = [thing(3, "cube", [4.0, 0.6, 4.0], at, DVec3::ZERO)];
+            let e = Env { things: &raft, ..env() };
+            let mut up = None;
+            for i in 0..600 {
+                let near = (p.pos - at).dot(to_land) > -0.5;
+                p.update(DT, Input { forward: if near { 0.0 } else { 1.0 }, ..Default::default() }, &e);
+                if p.standing_on == Some(3) && up.is_none() {
+                    up = Some(i as f32 * DT);
+                }
+            }
+            println!("motor {motor}: on the raft after {up:?} s, {:.2} m above the sea", alt(&p) - sea);
+            assert!(up.is_some() && p.standing_on == Some(3) && !p.in_water, "climbed out: {:?}, depth {}", up, p.water_depth);
+            assert!((alt(&p) - sea - 0.4).abs() < 0.05);
+        }
+        // from below it the raft is a lid, not a door
+        let mut p = player_at(water, sea - 5.0);
+        let raft = [thing(3, "cube", [6.0, 0.6, 6.0], water * (R + sea + 0.1), DVec3::ZERO)];
+        for _ in 0..600 {
+            p.update(DT, Input { jump: true, ..Default::default() }, &Env { things: &raft, ..env() });
+            assert!(alt(&p) + p.eye_height as f64 + 0.1 < sea - 0.2 + 0.1, "through the raft: {}", alt(&p) - sea);
+        }
+    }
+
+    /// A river up to the hips takes a walker's feet away when it is fast, and not when it is slow.
+    #[test]
+    fn wading_in_a_current() {
+        let (water, to_land, dist) = shore(6.0);
+        let sea = terra().sea_level as f64;
+        // where it is one metre deep
+        let at = (0..(dist as usize + 60) * 4).map(|i| (water * R + to_land * i as f64 * 0.25).normalize()).find(|d| terra().height_dir(*d, Stamps::none()) as f64 > sea - 0.95).unwrap();
+        let drift = |v: f64| {
+            let side = to_land.cross(at).normalize();
+            let mut p = player_at(at, terra().height_dir(at, Stamps::none()) as f64);
+            for _ in 0..120 {
+                p.update(DT, Input::default(), &Env { current: side * v, ..env() });
+            }
+            (p.pos - at * p.pos.length()).dot(side)
+        };
+        let (slow, fast) = (drift(0.4), drift(2.5));
+        println!("in 2 s a current of 0.4 m/s moves a wader {slow:.2} m, one of 2.5 m/s {fast:.2} m");
+        assert!(slow < 0.1 && fast > 1.5);
     }
 }
