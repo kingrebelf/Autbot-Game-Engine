@@ -2433,7 +2433,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // shaded trunks turn blue
         s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
-        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.16, 1.0, 0.70), vec3f(1.0), height01); }
+        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.18, 1.0, 0.64), vec3f(1.05, 1.0, 0.90), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
         // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)

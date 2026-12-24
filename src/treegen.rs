@@ -2181,14 +2181,18 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 } else if d.lod == 0 && single.is_some() && !small {
                     emit_card_pair(&mut mesh, c, d.card_scale, d.bent && c.base.y < FLAT_CARD_HEIGHT, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 } else if broad {
-                    // (pairs here cost 1.4 ms on the cruise and 2.3 ms on the walk, most of it in the shadow passes)
-                    emit_card(&mut mesh, c, 1.0, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
+                    // (one card here is a plate; two of two thirds the size, turned apart, are a bough. The skipped
+                    // boughs deep in the crown, which nobody sees, pay for most of it)
+                    if ao < 0.34 && i % 2 == 0 {
+                        continue;
+                    }
+                    emit_card_pair(&mut mesh, c, 1.0, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 } else if sp.leaf == LEAF_PINE {
                     // pine: a tuft is needles all round the shoot, so two or three sprays crossed about its axis
                     let planes = if d.lod == 0 { 3 } else { 2 };
                     for k in 0..planes {
                         let a = (k as f32 + 0.35 * (c.tint * 9.1).fract()) * std::f32::consts::PI / planes as f32;
-                        let part = LeafCard { base: c.base, along: c.along, side: (c.side * a.cos() + face * a.sin()).normalize_or_zero(), len: c.len, width: c.width * 0.86, tint: (c.tint + 0.23 * k as f32).fract() };
+                        let part = LeafCard { base: c.base, along: c.along, side: (c.side * a.cos() + face * a.sin()).normalize_or_zero(), len: c.len, width: c.width * 0.66, tint: (c.tint + 0.23 * k as f32).fract() };
                         emit_card(&mut mesh, &part, d.card_scale * if d.lod == 0 { 1.0 } else { 0.9 }, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                     }
                 } else {
@@ -3127,7 +3131,7 @@ pub fn build_archetypes() -> Vec<Archetype> {
                         }
                     }
                     // fuller crowns must not make the mid LOD heavier: keep fewer, larger cards
-                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 3, card_scale: 1.5, ..LOD1 } } else { LOD1 });
+                    let mut l1 = mesh_skeleton(&sp, &g.sk, if sp.leaf == LEAF_SPRUCE || sp.leaf == LEAF_FIR || sp.leaf == LEAF_LARCH { Detail { card_keep: 4, card_scale: 1.5, ..LOD1 } } else if sp.cards >= 8 { Detail { card_keep: 3, card_scale: 1.7, ..LOD1 } } else if sp.form == Form::Whorled { Detail { card_keep: 2, card_scale: 1.3, ..LOD1 } } else { LOD1 });
                     let (lo, hi) = l0.bounds();
                     let mut radius = 0.5f32;
                     let fol = g.sk.foliage();

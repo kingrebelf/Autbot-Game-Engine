@@ -994,7 +994,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     let old = procgen::smoothstep(0.45, 0.95, age) * (1.0 - edge);
                     for w in weights.iter_mut() {
                         let t = shade_tolerance(w.0);
-                        w.1 *= 1.0 + (1.0 - 2.0 * t) * (1.5 * young - 0.75 * old);
+                        w.1 *= 1.0 + (1.0 - 2.0 * t) * (1.1 * young - 0.75 * old);
                     }
                 }
                 let total: f32 = weights.iter().map(|x| x.1).sum();
@@ -1292,7 +1292,7 @@ pub(crate) fn shade_tolerance(arch: u32) -> f32 {
         ARCH_MANGROVE | ARCH_FIG => 0.50,
         ARCH_OAK | ARCH_OAK2 => 0.38,
         ARCH_SNAG | ARCH_SNAG2 => 0.50,
-        ARCH_PINE | ARCH_PINE2 | ARCH_SCOTS_PINE => 0.12,
+        ARCH_PINE | ARCH_PINE2 | ARCH_SCOTS_PINE => 0.25,
         ARCH_WILLOW => 0.15,
         ARCH_BIRCH | ARCH_BIRCH2 | ARCH_LARCH => 0.05,
         _ => 0.0,

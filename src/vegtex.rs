@@ -109,10 +109,10 @@ pub fn is_needle(layer: u32) -> bool {
 /// leaf (blade and petiole) as a fraction of the cluster card.
 pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
     match cluster {
-        LEAF_OAK => Some((LEAF_OAK1, 0.18)),
-        LEAF_BIRCH => Some((LEAF_BIRCH1, 0.17)),
-        LEAF_BEECH => Some((LEAF_BEECH1, 0.22)),
-        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.26)),
+        LEAF_OAK => Some((LEAF_OAK1, 0.145)),
+        LEAF_BIRCH => Some((LEAF_BIRCH1, 0.135)),
+        LEAF_BEECH => Some((LEAF_BEECH1, 0.155)),
+        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.21)),
         LEAF_SHRUB => Some((LEAF_SHRUB1, 0.30)),
         _ => None,
     }
@@ -1857,25 +1857,25 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Oak, col: Vec3::new(0.050, 0.115, 0.026), vein: Vec3::new(0.12, 0.19, 0.06), fold: 0.22, veins: 7.0 },
-                leaf_len: (0.125, 0.170), spacing: 0.042, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.75, twig_col: twig, hue_var: 0.10,
+                leaf_len: (0.088, 0.128), spacing: 0.050, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.85, twig_col: twig, hue_var: 0.10,
             }, 11)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Birch, col: Vec3::new(0.085, 0.165, 0.034), vein: Vec3::new(0.15, 0.22, 0.07), fold: 0.18, veins: 8.0 },
-                leaf_len: (0.11, 0.15), spacing: 0.046, spread: (0.6, 1.3), petiole: 0.04, opposite: false, side_twigs: 0.7, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
+                leaf_len: (0.075, 0.105), spacing: 0.046, spread: (0.6, 1.3), petiole: 0.035, opposite: false, side_twigs: 0.8, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
             }, 12)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 },
-                leaf_len: (0.115, 0.150), spacing: 0.040, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.8, twig_col: twig, hue_var: 0.08,
+                leaf_len: (0.085, 0.115), spacing: 0.044, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.85, twig_col: twig, hue_var: 0.08,
             }, 13)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 },
-                leaf_len: (0.17, 0.215), spacing: 0.09, spread: (0.7, 1.1), petiole: 0.07, opposite: true, side_twigs: 0.5, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
+                leaf_len: (0.120, 0.160), spacing: 0.085, spread: (0.7, 1.1), petiole: 0.055, opposite: true, side_twigs: 0.7, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
             }, 14)
         }),
         Box::new(move || pine_spray(n, 15)),
