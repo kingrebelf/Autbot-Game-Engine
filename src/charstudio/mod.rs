@@ -112,7 +112,8 @@ fn build(input: &Value, out: Option<&str>) -> Result<Made, String> {
         if let Some(dir) = std::path::Path::new(o).parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
-        std::fs::copy(&path, o).map_err(|e| format!("cannot write {o}: {e}"))?;
+        // (the cached file carries no clips, the engine has them; a copy for elsewhere takes a core set along)
+        human::clips::export(&path, o)?;
     }
     let name = if r.name.is_empty() { format!("character_{}", r.seed) } else { key(&r.name) };
     Ok(Made { name, path, hash: r.hash(), input: input.clone(), resolved: r.to_json(), stats, ms: t0.elapsed().as_secs_f32() * 1000.0 })
@@ -398,7 +399,7 @@ fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{int, num, obj, string, Tool};
     vec![
-        Tool::new("create_character", "character", "Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton with idle, walk and run clips; written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.")
+        Tool::new("create_character", "character", "Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton. In the engine it has the whole library of about ninety human motions, fitted to its body, age and build (docs/CHARACTER_STUDIO.md, Animation); a copy written with out carries a core set of 26 for other programs. Written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.")
             .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional."))
             .param(string("preset", "Start from a preset (character_presets), e.g. ruth, marcus; profile fields go over it."))
             .param(int("seed", "Seed for everything the profile leaves out (same seed, same person).").min(0.0))

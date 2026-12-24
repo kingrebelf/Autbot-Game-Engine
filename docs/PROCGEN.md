@@ -861,6 +861,7 @@ positions (see the test in `src/forest.rs`).
 | --- | --- | --- | --- | --- |
 | `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra (the default world adds more sea, see below), and scenes saved without a universe |
 | `showcase` | as `earthlike`, deeper and wider sea, and lakes (blend) | sea at 40 m | yes | Terra in `scenes/showcase.json` |
+| `simulated` | land, rivers, relief and climate from a simulation of plates, rain and erosion, with noise only for what is smaller than a cell ([PLANETS.md](PLANETS.md)) | sea, rivers and lakes from the simulation | yes | Terra in `scenes/genesis.json` |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |
 | `ice` | plates, ridges, cracks, detail | none | no | |

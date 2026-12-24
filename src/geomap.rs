@@ -1,0 +1,620 @@
+//! A simulated planet's map (geology.rs) as the terrain reads it.
+//!
+//! `get` makes the map of a planet, or finds the one made before: in memory, or on disk (`cache/planets/` beside the
+//! executable, one 16-bit PNG a planet). `PlanetMap::at` reads it at a place: the land through a smooth surface
+//! (a quadratic B-spline over nine cells), and the rivers and lakes as shapes of their own, so a river a few metres wide
+//! runs through a map whose cells are half a kilometre.
+//!
+//! The terrain recipe uses it through the layer kinds `earth`, `earth_relief` and `earth_coast` (the same as the Earth map's,
+//! see earth.rs) and two of its own: `geo_river` (op river: carves the rivers and lakes and says where their water
+//! stands) and `geo_open` (a mask: 0 on the floor of a valley and in a lake, 1 away from them, so mountains and hills
+//! leave the rivers' ways open). The shaders hold a twin of `at` (`geo_at` in shaders/planet.wgsl): keep the numbers the same.
+
+use crate::geology::{self, GeoMap, GeoRules, Overview, H, NB, OFFSET, W};
+use crate::procgen::{mix, smoothstep, vnoise3, WPos};
+use glam::{IVec2, Vec2, Vec3};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// a map made by another version of the simulation is made again
+const VERSION: u32 = 3;
+/// cells of the map to a block of the overview the terrain nodes are judged by
+const BLOCK: usize = 8;
+const BW: usize = W / BLOCK;
+const BH: usize = H / BLOCK;
+/// seed of the noises that bend the map's rivers and coasts
+pub const BEND_SEED: u32 = 0x6e0b;
+/// how far from its line a river's valley may reach, in cells
+pub const REACH: f32 = 0.75;
+
+#[derive(Clone, Copy, Default)]
+struct Block {
+    /// widest river, metres
+    width: f32,
+    lake: bool,
+    relief: f32,
+}
+
+pub struct PlanetMap {
+    /// tells maps apart (the renderer keeps one on the GPU)
+    pub id: u64,
+    pub seed: u32,
+    pub radius: f32,
+    pub rules: GeoRules,
+    pub land: Vec<[u16; 4]>,
+    pub water: Vec<[u16; 4]>,
+    pub overview: Overview,
+    blocks: Vec<Block>,
+}
+
+/// What the map says about a place.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GeoAt {
+    /// height above the sea (m), temperature, moisture, relief: as `earth::sample`
+    pub e: [f32; 4],
+    /// 0 on a valley's floor and in a lake, 1 away from them
+    pub open: f32,
+    /// metres to the nearest river's line (MAX: none near), how far its valley may reach, half its width
+    pub d: f32,
+    pub reach: f32,
+    pub hw: f32,
+    /// the river's level above the sea, how much it falls (metres a metre) and which way it runs
+    pub lv: f32,
+    pub fall: f32,
+    pub flow: Vec3,
+    /// how much of a lake is here, 0..1, and its level above the sea
+    pub lake: f32,
+    pub lake_lv: f32,
+}
+
+/// An angle from its tangent `t` (0..1), in cells (512 = 45 degrees). One polynomial on both sides instead of the
+/// GPU's own atan, whose error of a few metres would put the rivers in two places.
+fn angle(t: f32) -> f32 {
+    let s = t * t;
+    (512.0 / 0.785_409_6) * t * (0.999_866 + s * (-0.330_299_5 + s * (0.180_141 + s * (-0.085_133 + s * 0.020_835_1))))
+}
+
+fn octant(a: f32, b: f32) -> (i32, f32) {
+    // (the angle whose tangent is a / b, a and b not negative: whole cells and the rest, so the rest stays exact)
+    if a <= b { (0, angle(a / b.max(1.0e-20))) } else { (1024, -angle(b / a.max(1.0e-20))) }
+}
+
+/// The cell under a direction, and the place in it (0..1, 0..1).
+pub fn cell_of(up: Vec3) -> (IVec2, Vec2) {
+    let r = (up.x * up.x + up.z * up.z).sqrt();
+    let (mut b, mut o) = octant(up.z.abs(), up.x.abs());
+    if up.x < 0.0 {
+        b = 2048 - b;
+        o = -o;
+    }
+    if up.z > 0.0 {
+        b = -b;
+        o = -o;
+    }
+    let (mut c, mut q) = octant(up.y.abs(), r);
+    if up.y > 0.0 {
+        c = -c;
+        q = -q;
+    }
+    let f = Vec2::new(o.floor(), q.floor());
+    (IVec2::new(2048 + b + f.x as i32, 1024 + c + f.y as i32), Vec2::new(o - f.x, q - f.y))
+}
+
+fn weights(f: f32) -> [f32; 3] {
+    let t = f - 0.5;
+    [0.5 * (0.5 - t) * (0.5 - t), 0.75 - t * t, 0.5 * (0.5 + t) * (0.5 + t)]
+}
+
+impl std::fmt::Debug for PlanetMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "PlanetMap({:016x}, seed {})", self.id, self.seed)
+    }
+}
+
+impl PlanetMap {
+    pub fn new(id: u64, seed: u32, radius: f32, rules: GeoRules, m: GeoMap) -> PlanetMap {
+        let mut blocks = vec![Block::default(); BW * BH];
+        for y in 0..H {
+            for x in 0..W {
+                let i = y * W + x;
+                let b = &mut blocks[y / BLOCK * BW + x / BLOCK];
+                b.width = b.width.max(m.water[i][2] as f32 * geology::WIDTH_STEP);
+                b.lake |= m.water[i][3] > 0;
+                b.relief = b.relief.max(m.land[i][3] as f32 / 65535.0);
+            }
+        }
+        PlanetMap { id, seed, radius, rules, land: m.land, water: m.water, overview: m.overview, blocks }
+    }
+
+    fn i(c: IVec2) -> usize {
+        c.y.clamp(0, H as i32 - 1) as usize * W + c.x.rem_euclid(W as i32) as usize
+    }
+
+    /// Metres of a cell north to south.
+    pub fn cell_m(&self) -> f32 {
+        std::f32::consts::PI * self.radius / H as f32
+    }
+
+    /// The map at `p` (a point on the datum sphere, `up` its direction). Without `water` only the land. Twin of `geo_at` in planet.wgsl.
+    pub fn at(&self, p: WPos, up: Vec3, water: bool) -> GeoAt {
+        let (mut c, mut f) = cell_of(up);
+        let my = std::f32::consts::PI * self.radius / 2048.0;
+        let r = (up.x * up.x + up.z * up.z).sqrt().max(0.02);
+        let mx = my * r;
+        let east = Vec3::new(up.z, 0.0, -up.x) / r;
+        let north = Vec3::new(-up.y * up.x / r, r, -up.y * up.z / r);
+        // bends: the ground is stirred by three curls, 4 cells, 1 cell and a quarter of a cell across, so that nothing keeps
+        // the lines of the grid
+        let wn = my.log2().round() as i32;
+        let unit = (wn as f32).exp2();
+        let mut w = Vec2::ZERO;
+        for (n, a) in [(wn + 2, 0.30f32), (wn, 0.085), (wn - 2, 0.020)] {
+            // (the finest only where a river would show it)
+            if n < wn && !water {
+                break;
+            }
+            let v = vnoise3(p, 1, n.max(1) as u32, self.seed ^ BEND_SEED);
+            let g = Vec3::new(v.y, v.z, v.w);
+            w += Vec2::new(g.dot(north), -g.dot(east)) * (a * unit);
+        }
+        f += Vec2::new(w.x / mx, -w.y / my);
+        let fl = f.floor();
+        c += fl.as_ivec2();
+        f -= fl;
+        let (wx, wy) = (weights(f.x), weights(f.y));
+        let mut out = GeoAt { open: 1.0, d: f32::MAX, ..Default::default() };
+        for (j, y) in wy.iter().enumerate() {
+            for (k, x) in wx.iter().enumerate() {
+                let t = self.land[Self::i(c + IVec2::new(k as i32 - 1, j as i32 - 1))];
+                let q = x * y;
+                out.e[0] += q * (t[0] as f32 - OFFSET);
+                for n in 1..4 {
+                    out.e[n] += q * (t[n] as f32 / 65535.0);
+                }
+            }
+        }
+        if !water {
+            return out;
+        }
+        out.reach = REACH * mx.min(my);
+        let mut lk = Vec2::ZERO;
+        // (the rivers near: shares by closeness, so that where two meet the width and the level go over from one to the other)
+        let mut s = 0.0f32;
+        let mut best = f32::MAX;
+        for j in 0..3 {
+            for k in 0..3 {
+                let o = IVec2::new(k - 1, j - 1);
+                let t = self.water[Self::i(c + o)];
+                if t[3] > 0 {
+                    let q = wx[k as usize] * wy[j as usize];
+                    lk += Vec2::new(q, q * (t[3] - 1) as f32 * 0.125);
+                }
+                if t[1] & 8 == 0 {
+                    continue;
+                }
+                let nb = NB[(t[1] & 7) as usize];
+                let o2 = o + IVec2::new(nb.0, nb.1);
+                let t2 = self.water[Self::i(c + o2)];
+                let node = |o: IVec2, way: u16| (o.as_vec2() + Vec2::new(((way >> 4) & 63) as f32, (way >> 10) as f32) / 63.0 - f) * Vec2::new(mx, my);
+                let a = node(o, t[1]);
+                let ab = node(o2, t2[1]) - a;
+                let l2 = ab.dot(ab).max(1.0);
+                let u = (-a.dot(ab) / l2).clamp(0.0, 1.0);
+                let e = a + ab * u;
+                let d2 = e.dot(e);
+                let (l0, l1) = (t[0] as f32 * 0.125, t2[0] as f32 * 0.125);
+                let h0 = t[2] as f32 * 0.03125;
+                let h1 = if t2[1] & 8 != 0 { t2[2] as f32 * 0.03125 } else { h0 };
+                let g = 1.0 / ((d2 + 625.0) * (d2 + 625.0));
+                s += g;
+                out.lv += g * mix(l0, l1, u);
+                out.hw += g * mix(h0, h1, u);
+                if d2 < best {
+                    best = d2;
+                    let l = l2.sqrt();
+                    out.fall = (l0 - l1).max(0.0) / l;
+                    out.flow = (east * ab.x - north * ab.y) / l;
+                }
+            }
+        }
+        if s > 0.0 {
+            out.lv /= s;
+            out.hw = (out.hw / s).min(0.25 * out.reach);
+            out.d = best.sqrt();
+            out.open = smoothstep(1.6 * out.hw + 4.0, out.reach, out.d);
+        }
+        if lk.x > 0.0 {
+            out.lake = lk.x;
+            out.lake_lv = lk.y / lk.x;
+            out.open *= 1.0 - smoothstep(0.0, 0.5, lk.x);
+        }
+        out
+    }
+
+    /// (widest river in metres, a lake, highest relief) within `arc` metres round a direction. Never less than what is there.
+    pub fn around(&self, up: Vec3, arc: f32) -> (f32, bool, f32) {
+        let (c, _) = cell_of(up);
+        let my = self.cell_m();
+        let r = (up.x * up.x + up.z * up.z).sqrt();
+        // (and two cells more: the bends, the spline and a river's own reach)
+        let ry = arc / my + 2.0;
+        let rx = (arc / (my * (r - arc / self.radius).max(0.01)) + 2.0).min(W as f32 / 2.0 - 1.0);
+        let b = |v: i32| v.div_euclid(BLOCK as i32);
+        let mut out = (0.0f32, false, 0.0f32);
+        for y in b(c.y - ry.ceil() as i32).max(0)..=b(c.y + ry.ceil() as i32).min(BH as i32 - 1) {
+            for x in b(c.x - rx.ceil() as i32)..=b(c.x + rx.ceil() as i32) {
+                let k = self.blocks[y as usize * BW + x.rem_euclid(BW as i32) as usize];
+                out = (out.0.max(k.width), out.1 | k.lake, out.2.max(k.relief));
+            }
+        }
+        out
+    }
+
+    /// The texels of the GPU texture (Rgba16Uint, W x 2H): the land, and the water under it.
+    pub fn gpu_texels(&self) -> [&[u8]; 2] {
+        [bytemuck::cast_slice(&self.land), bytemuck::cast_slice(&self.water)]
+    }
+}
+
+/// How much room the small hills have at a height of the map: little by the sea, where a hollow would be under water and
+/// a coast plain is flat. Twin of `geo_low` in planet.wgsl.
+pub fn low(e: f32) -> f32 {
+    mix(0.12, 1.0, smoothstep(0.0, 70.0, e.abs()))
+}
+/// How much wetter the ground is by a river or a lake than its rain alone makes it: woods along the rivers of dry
+/// lands. Twin of `geo_damp` in planet.wgsl.
+pub fn damp(g: &GeoAt, m: f32) -> f32 {
+    m + (0.75 - m).max(0.0) * 0.55 * (1.0 - smoothstep(0.05, 0.45, g.open))
+}
+
+/// How the rivers and lakes cut the ground: from the height `h` (m, `sea` the sea's) to (the share cut, the height left,
+/// the level of the water). `ks` scales every height (the relief knob), `kv` the depth of the cut (valley_depth). Twin of `geo_cut` in planet.wgsl.
+pub fn cut(g: &GeoAt, h: f32, sea: f32, ks: f32, kv: f32) -> (f32, f32, f32) {
+    let mut out = (0.0f32, h, sea);
+    if g.d < g.reach {
+        let lv = sea + g.lv * ks;
+        let depth = (0.2 * g.hw + 0.6).min(6.0);
+        // (the floor of the valley, and its sides: 24 degrees, or as wide as there is room)
+        let fp = 1.6 * g.hw + 4.0;
+        let wall = (30.0 + 2.2 * (h - lv - 1.0).max(0.0)).min(g.reach - fp);
+        let t = kv * (1.0 - smoothstep(fp, fp + wall, g.d)) * (1.0 - g.lake) * smoothstep(-3.0, 0.5, g.e[0]);
+        let bed = 1.0 - smoothstep(0.35 * g.hw, g.hw, g.d);
+        out = (t, mix(h, lv + 1.0 - (1.0 + depth) * bed, t), sea + g.lv * ks * t);
+    }
+    if g.lake > 0.0 {
+        let lv = g.lake_lv * ks;
+        // (the shore stands above the water all round, however the small hills lie)
+        let rim = out.1.max(sea + lv + 1.0 - 30.0 * g.lake);
+        let w = smoothstep(0.0, 0.04, g.lake);
+        out = (out.0.max(smoothstep(0.0, 0.3, g.lake)), mix(out.1, rim, w), out.2.max(sea + lv * smoothstep(0.0, 0.02, g.lake)));
+    }
+    out
+}
+
+// ------------------------------------------------------------------ making and keeping
+
+static MADE: Mutex<Vec<Arc<PlanetMap>>> = Mutex::new(Vec::new());
+/// one planet is made at a time (each takes every core)
+static MAKING: Mutex<()> = Mutex::new(());
+/// what the simulation is doing, for the loading screen
+static DOING: Mutex<Option<(String, f32)>> = Mutex::new(None);
+
+pub fn progress() -> Option<(String, f32)> {
+    DOING.lock().unwrap().clone()
+}
+
+fn key(seed: u32, radius: f64, rules: &GeoRules) -> u64 {
+    let s = format!("{VERSION} {seed} {radius:.3} {}", serde_json::to_string(rules).unwrap_or_default());
+    xxhash_rust::xxh3::xxh3_64(s.as_bytes())
+}
+
+fn dir() -> Option<PathBuf> {
+    Some(crate::texcodec::cache_dir()?.parent()?.join("planets"))
+}
+
+/// The map of a planet: made (about half a minute on eight cores), or as it was made before.
+pub fn get(seed: u32, radius: f64, rules: &GeoRules) -> Arc<PlanetMap> {
+    let id = key(seed, radius, rules);
+    let have = || MADE.lock().unwrap().iter().find(|m| m.id == id).cloned();
+    if let Some(m) = have() {
+        return m;
+    }
+    let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = have() {
+        return m;
+    }
+    let file = dir().map(|d| d.join(format!("{id:016x}.png")));
+    let t0 = std::time::Instant::now();
+    let (map, fresh) = match file.as_deref().and_then(load) {
+        Some(m) => (m, false),
+        None => {
+            let say = |s: &str, k: f32| *DOING.lock().unwrap() = Some((s.to_string(), k));
+            (geology::generate(seed, radius, rules, &say), true)
+        }
+    };
+    *DOING.lock().unwrap() = None;
+    log::info!("planet map {id:016x} (seed {seed}): {} in {:.1} s", if fresh { "simulated" } else { "loaded" }, t0.elapsed().as_secs_f32());
+    let m = Arc::new(PlanetMap::new(id, seed, radius as f32, rules.clone(), map));
+    if let (true, Some(f)) = (fresh, file) {
+        let m = m.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = save(&f, &m) {
+                log::warn!("planet map not kept: {e}");
+            }
+        });
+    }
+    let mut made = MADE.lock().unwrap();
+    // (the ones no planet uses any more go when a fourth comes)
+    if made.len() >= 3 {
+        made.retain(|m| Arc::strong_count(m) > 1);
+    }
+    made.push(m.clone());
+    m
+}
+
+/// Land, water and the overview (plate; uplift and rain as 16-bit steps) one under the other, in one picture.
+fn save(file: &std::path::Path, m: &PlanetMap) -> Result<(), String> {
+    use image::ImageEncoder;
+    let d = file.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    let mut px: Vec<u16> = Vec::with_capacity(W * (2 * H + 128) * 4);
+    for v in [&m.land, &m.water] {
+        px.extend_from_slice(bytemuck::cast_slice(v));
+    }
+    let o = &m.overview;
+    for i in 0..geology::CW * geology::CH {
+        px.extend([o.plate[i] as u16, (o.uplift[i] * 8192.0 + 32768.0).clamp(0.0, 65535.0) as u16, o.rain[i].clamp(0.0, 65535.0) as u16, 0]);
+    }
+    let rows = px.len() / 4 / W;
+    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    let out = std::io::BufWriter::new(std::fs::File::create(&tmp).map_err(|e| e.to_string())?);
+    image::codecs::png::PngEncoder::new_with_quality(out, image::codecs::png::CompressionType::Fast, image::codecs::png::FilterType::Sub)
+        .write_image(bytemuck::cast_slice(&px), W as u32, rows as u32, image::ExtendedColorType::Rgba16)
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, file).map_err(|e| e.to_string())?;
+    // (the twelve newest stay)
+    let mut all: Vec<_> = std::fs::read_dir(d).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "png")).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    all.sort();
+    for (_, p) in all.iter().rev().skip(12) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
+fn load(file: &std::path::Path) -> Option<GeoMap> {
+    let mut r = image::ImageReader::open(file).ok()?;
+    r.set_format(image::ImageFormat::Png);
+    r.no_limits();
+    let im = r.decode().ok()?.into_rgba16();
+    let (n, o) = (W * H, geology::CW * geology::CH);
+    if im.width() as usize != W || im.as_raw().len() != (2 * n + o) * 4 {
+        return None;
+    }
+    let px: &[[u16; 4]] = bytemuck::cast_slice(im.as_raw());
+    let ov = &px[2 * n..];
+    Some(GeoMap {
+        land: px[..n].to_vec(),
+        water: px[n..2 * n].to_vec(),
+        overview: Overview { plate: ov.iter().map(|p| p[0] as u8).collect(), uplift: ov.iter().map(|p| (p[1] as f32 - 32768.0) / 8192.0).collect(), rain: ov.iter().map(|p| p[2] as f32).collect() },
+    })
+}
+
+/// The map a frame's planet is drawn from (one at a time is on the GPU).
+#[derive(Clone)]
+pub enum MapSrc {
+    /// the real Earth's (earth.rs)
+    Earth,
+    Simulated(Arc<PlanetMap>),
+}
+
+impl MapSrc {
+    pub fn id(&self) -> u64 {
+        match self {
+            MapSrc::Earth => 1,
+            MapSrc::Simulated(m) => m.id,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::procgen::{self, hashf3, BodyData};
+    use glam::DVec3;
+
+    fn body() -> &'static BodyData {
+        static B: std::sync::OnceLock<BodyData> = std::sync::OnceLock::new();
+        B.get_or_init(|| {
+            let (t, b) = procgen::preset("simulated", 320_000.0).unwrap();
+            BodyData::compile("t", 320_000.0, 244, &t, &b).unwrap()
+        })
+    }
+
+    fn latlon(x: f64, y: f64) -> DVec3 {
+        crate::universe::dir_from_latlon(90.0 - y * 180.0 / H as f64, x * 360.0 / W as f64 - 180.0)
+    }
+
+    /// The octant arithmetic finds the cell that trigonometry does, all round the globe.
+    #[test]
+    fn cells_are_where_the_angles_say() {
+        for k in 0..20_000 {
+            let (x, y) = (hashf3(k, 1, 0, 3) as f64 * W as f64, (0.02 + 0.96 * hashf3(k, 2, 0, 3) as f64) * H as f64);
+            let (c, f) = cell_of(latlon(x, y).as_vec3());
+            let (gx, gy) = (c.x as f64 + f.x as f64, c.y as f64 + f.y as f64);
+            let dx = (gx - x + W as f64 / 2.0).rem_euclid(W as f64) - W as f64 / 2.0;
+            assert!(dx.abs() < 0.05 && (gy - y).abs() < 0.05, "{x} {y}: {gx} {gy}");
+        }
+    }
+
+    /// Every river of the map runs downhill, without a circle, to the sea, to a lake, or into a bigger river.
+    #[test]
+    fn rivers_run_down_to_the_sea_or_a_lake() {
+        let m = body().geo.as_ref().unwrap();
+        let mut n = 0;
+        for i in 0..W * H {
+            let t = m.water[i];
+            if t[1] & 8 == 0 {
+                continue;
+            }
+            n += 1;
+            let d = NB[(t[1] & 7) as usize];
+            let j = PlanetMap::i(IVec2::new((i % W) as i32 + d.0, (i / W) as i32 + d.1));
+            let u = m.water[j];
+            let sea = (m.land[j][0] as f32) < OFFSET;
+            assert!(sea || u[3] > 0 || u[1] & 8 != 0, "a river ends on dry land at cell {i}");
+            assert!(u[1] & 8 == 0 || u[0] <= t[0], "a river runs uphill at cell {i}: {} to {}", t[0], u[0]);
+        }
+        assert!(n > 50_000, "{n} river cells");
+    }
+
+    /// The ground at a river's line lies under its water, and its water nowhere stands above dry ground beside it.
+    #[test]
+    fn water_lies_in_its_bed() {
+        let b = body();
+        let m = b.geo.as_ref().unwrap();
+        let (mut wet, mut spill, mut n) = (0, 0, 0);
+        for k in 0..400_000 {
+            let i = (hashf3(k, 5, 0, 9) * (W * H) as f32) as usize;
+            if m.water[i][1] & 8 == 0 || m.water[i][2] < 100 {
+                continue;
+            }
+            let w = m.water[i][1];
+            let (x, y) = ((i % W) as f64 + ((w >> 4) & 63) as f64 / 63.0, (i / W) as f64 + (w >> 10) as f64 / 63.0);
+            // (the bends move the line: look for it round the node)
+            let c = latlon(x, y);
+            let (t1, t2) = procgen::tangent_basis(c.as_vec3());
+            let (mut near, mut worst) = ((f32::MAX, 0.0f32, 0.0f32), 0.0f32);
+            for a in -12..=12 {
+                for o in -12..=12 {
+                    let d = (c + (t1.as_dvec3() * a as f64 + t2.as_dvec3() * o as f64) * (14.0 / b.radius)).normalize();
+                    let p = WPos::from_d(d * b.radius);
+                    let g = m.at(p, d.as_vec3(), true);
+                    let (h, r) = b.height_river(p, d.as_vec3(), procgen::Stamps::none());
+                    if g.d < near.0 && g.e[0] > 3.0 && g.lake == 0.0 {
+                        near = (g.d, h, r.wl);
+                    }
+                    // (on the flood plain beside the water)
+                    if g.d > g.hw + 2.0 && g.d < 1.6 * g.hw + 4.0 && g.lake == 0.0 && g.e[0] > 3.0 {
+                        worst = worst.max(r.wl - h);
+                    }
+                }
+            }
+            if near.0 < 3.0 {
+                n += 1;
+                wet += (near.1 < near.2) as u32;
+                spill += (worst > 0.3) as u32;
+            }
+            if n >= 60 {
+                break;
+            }
+        }
+        assert!(n >= 40, "only {n} river places found");
+        assert!(wet as f32 >= 0.95 * n as f32, "{wet} of {n} river lines are under water");
+        assert!(spill as f32 <= 0.05 * n as f32, "{spill} of {n} rivers spill over their banks");
+    }
+
+    /// The shader's ground and water are the CPU's, over the whole layer stack.
+    #[test]
+    fn gpu_ground_matches_the_cpu() {
+        use wgpu::util::DeviceExt;
+        let b = body();
+        let m = b.geo.as_ref().unwrap();
+        let mut pts: Vec<DVec3> = vec![];
+        for k in 0.. {
+            if pts.len() >= 4000 {
+                break;
+            }
+            let (x, y) = (hashf3(k, 1, 0, 7) as f64 * W as f64, (0.03 + 0.94 * hashf3(k, 2, 0, 7) as f64) * H as f64);
+            let i = y as usize * W + x as usize;
+            // (half of them by rivers and lakes)
+            if k % 2 == 0 || m.water[i][1] & 8 != 0 || m.water[i][3] > 0 {
+                pts.push(latlon(x, y));
+            }
+        }
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: None, force_fallback_adapter: false, apply_limit_buckets: false })) else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: None, required_features: wgpu::Features::empty(), required_limits: wgpu::Limits::default(), experimental_features: wgpu::ExperimentalFeatures::disabled(), memory_hints: wgpu::MemoryHints::Performance, trace: wgpu::Trace::Off })).unwrap();
+        let entry = r#"
+struct ParIn { i: vec4i, f: vec4f, up: vec4f };
+@group(1) @binding(0) var<storage, read> par_in: array<ParIn>;
+@group(1) @binding(1) var<storage, read_write> par_out: array<vec4f>;
+@compute @workgroup_size(64) fn parity(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= arrayLength(&par_in)) { return; }
+    let q = par_in[id.x];
+    g_lmin = 0.0;
+    g_octcap = 99u;
+    let s = terrain_layers_raw(0u, WPos(q.i.xyz, q.f.xyz), q.up.xyz);
+    par_out[id.x] = vec4f(s.h, g_wl, g_alp, s.mtn);
+}
+"#;
+        let planet = include_str!("../shaders/planet.wgsl").replace(crate::renderer::GEO_OFF, crate::renderer::GEO_ON);
+        let src = format!("{}\n{planet}\n{}\n{entry}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/lighting.wgsl"));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("geo parity"), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("parity"), compilation_options: Default::default(), cache: None });
+        // the body's part of the planets block that the layers read
+        let mut pl = vec![0u8; crate::renderer::PLANETS_SIZE as usize];
+        let mut put = |at: usize, v: u32| pl[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        put(12, (b.radius as f32).to_bits());
+        put(28, b.sea_level.to_bits());
+        put(44, f32::from_bits(b.seed).to_bits());
+        put(76, 1 | 16 | ((b.crest * 256.0) as u32) << 8);
+        put(92, b.base.to_bits());
+        put(100, b.layers.len() as u32);
+        pl[8 * 272..8 * 272 + b.layers.len() * 64].copy_from_slice(bytemuck::cast_slice(&b.layers));
+        let pb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &pl, usage: wgpu::BufferUsages::UNIFORM });
+        let input: Vec<[f32; 12]> = pts.iter().map(|d| {
+            let (p, u) = (WPos::from_d(*d * b.radius), d.as_vec3());
+            let i = |v: i32| f32::from_bits(v as u32);
+            [i(p.i.x), i(p.i.y), i(p.i.z), 0.0, p.f.x, p.f.y, p.f.z, 0.0, u.x, u.y, u.z, 0.0]
+        }).collect();
+        let ib = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&input), usage: wgpu::BufferUsages::STORAGE });
+        let size = (pts.len() * 16) as u64;
+        let ob = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let read = device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let view = crate::renderer::Renderer::map_texture(&device, &queue, &MapSrc::Simulated(m.clone())).create_view(&Default::default());
+        let g0 = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 9, resource: pb.as_entire_binding() }, wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&view) }] });
+        let g1 = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipe.get_bind_group_layout(1), entries: &[wgpu::BindGroupEntry { binding: 0, resource: ib.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: ob.as_entire_binding() }] });
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipe);
+            pass.set_bind_group(0, &g0, &[]);
+            pass.set_bind_group(1, &g1, &[]);
+            pass.dispatch_workgroups((pts.len() as u32).div_ceil(64), 1, 1);
+        }
+        enc.copy_buffer_to_buffer(&ob, 0, &read, 0, size);
+        queue.submit(Some(enc.finish()));
+        let slice = read.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let out: Vec<[f32; 4]> = bytemuck::cast_slice(&slice.get_mapped_range().expect("map")).to_vec();
+        let mut bad = vec![];
+        for (d, o) in pts.iter().zip(&out) {
+            let (s, r, alp) = b.height_layers_raw(WPos::from_d(*d * b.radius), d.as_vec3(), u32::MAX, None);
+            if (s.h - o[0]).abs() > 0.15 || (r.wl - o[1]).abs() > 0.15 || (alp - o[2]).abs() > 0.01 {
+                bad.push(format!("{:?}: ground {} / {}, water {} / {}, range {alp} / {}", crate::universe::latlon_from_dir(*d), s.h, o[0], r.wl, o[1], o[2]));
+            }
+        }
+        // (a waterfall's edge or a crag's wall may turn a rounding into decimetres)
+        assert!(bad.len() * 200 < pts.len(), "{} of {} places differ (CPU / GPU):\n{}", bad.len(), pts.len(), bad[..bad.len().min(12)].join("\n"));
+    }
+
+    /// The rules do what they say, and the same rules give the same planet.
+    #[test]
+    fn rules_shape_the_planet() {
+        let none = |_: &str, _: f32| {};
+        let share = |m: &GeoMap| m.land.iter().enumerate().map(|(i, t)| if t[0] as f32 > OFFSET { (std::f32::consts::PI * ((i / W) as f32 + 0.5) / H as f32).sin() } else { 0.0 }).sum::<f32>() / (W * H) as f32 * std::f32::consts::FRAC_PI_2;
+        let wet = GeoRules { ocean: 0.8, features: vec![geology::Feature { kind: geology::FeatureKind::Land, path: vec![[0.0, 0.0]], width_km: 60.0, strength: 1.5 }], ..Default::default() };
+        let a = geology::generate(11, 320_000.0, &wet, &none);
+        assert!((0.10..0.34).contains(&share(&a)), "land {}", share(&a));
+        let mid = H / 2 * W + W / 2;
+        assert!(a.land[mid][0] as f32 > OFFSET, "the land asked for at 0, 0 is not there");
+        let b = geology::generate(11, 320_000.0, &wet, &none);
+        assert!(a.land == b.land && a.water == b.water, "the same seed gave another planet");
+        assert!(GeoRules::patched(None, &serde_json::json!({"ocean": 2})).is_err());
+        assert!(GeoRules::patched(None, &serde_json::json!({"oceans": 0.5})).is_err());
+        assert_eq!(GeoRules::patched(Some(&wet), &serde_json::json!({"age": 2})).unwrap(), GeoRules { age: 2.0, ..wet });
+    }
+}

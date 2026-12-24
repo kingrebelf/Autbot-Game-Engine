@@ -30,6 +30,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
 - Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
 
+
+### People move like people
+- Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
+  swimming, jumping, fighting, farm work) in place of the three calculated clips. Each clip is fitted to the person the
+  first time it plays: feet planted at the true ground speed, hands clear of the body, cadence by leg length, and a
+  personal way of moving from age, weight, sex, posture and seed. The library is one 629 KB file (Quaternius, CC0);
+  character files no longer carry clips, and `create_character {out}` writes a core set of 26 into the copy.
+- The player's default body in third person is a generated person (`marcus`), made in the background; `set_player_character
+  {model: "mannequin"}` keeps the plain figure.
+- The default locomotion graph blends six gaits and eight directions with the playback rate taken from the stride, so feet
+  do not slide. It has idle variations, turning on the spot, soft and deep landings, treading water, and an
+  aiming layer that points up, down and sideways. The body leans into starts, stops and turns.
+- The controller builds up a sprint, slows uphill, turns wider at speed and holds the pace down while aiming
+  (`char_aim_speed`).
+- The third-person camera sees walls coming and shortens beforehand, lets thin things pass, leads the way at a sprint
+  (`cam_lead`), rises on the way down a slope, and with a gamepad swings back behind the character (`cam_recenter`).
+  `cam_handheld` adds a hand-held camera's movement (off by default).
+- `list_animations` gives the ground speed of each clip of a generated person.
 ### Agents, games and releases
 - The agent API has its own web server (`src/http.rs`): connections stay open between calls, `localhost` answers at
   once on Windows (IPv6 too), and a stuck or hostile client cannot block the others or use up memory.
@@ -184,7 +202,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - About 0.2 s per person at crowd detail (24k vertices), 0.7 s standard (75k), 1.8 s hero (220k).
   See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md).
 
-
 ### Shadows from local lights
 - Street lights, lamps, lanterns, torches, spots, camp fires and fires now cast shadows (`local_shadows`, on by
   default). Lights have two new fields: `shadows` (on in the presets but `candle` and `neon`; off for vehicle lamps)
@@ -199,6 +216,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   2,132 to 2,276 ms a frame (+7 %); shadow maps 543 to 553 ms with nothing moving (+2 %). Both show the same shadows
   (`night_street_*.jpg`). `get_state` `render.local_shadows` reports the mode, lights with maps and faces drawn.
 - Lights carry one more vec4 on the GPU (64 bytes instead of 48); the lights buffer grows by 64 KB.
+
 ### Ray-traced reflections
 - On GPUs that ray trace, glossy surfaces near the camera mirror the scene along a traced ray: rain-wet streets and
   stone, puddles, glass (car windows, shop windows, bus shelters), car paint and its clear coat, metal, polished floors
@@ -233,6 +251,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Lavapipe, a downtown of 896 buildings from street level: the same picture, frame 1,297 to 1,247 ms, entity draw
   calls 316 to 4, camera triangles 1.86 M to 1.12 M, shadow cascade 0 triangles 957 k to 26 k (GPU 28.5 to 12.7 ms).
 - The depth pyramid for occlusion culling is built before the glass pass instead of after it.
+
 ### Rag dolls, and characters that use the world
 - `ragdoll {id, mode: "full"|"powered"|"off"}` turns any humanoid glTF character, or the player's body (the
   mannequin too), into a rag doll built from its skeleton: twelve capsules with human joint limits (knees and elbows
@@ -377,6 +396,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   queues round them, emergency vehicles that others pull over for, parking, abstract far traffic and real cars
   near the camera, `traffic_violation` events. Tools `traffic_start`, `traffic_stop`, `traffic_state`,
   `set_traffic`, `dispatch_emergency`, `traffic_car`, `traffic_incident`. See docs/TRAFFIC.md.
+
 ### Living population: residents, daily life, reactions and city events
 - `populate_district` gives a town, city or district its people: names by region, ages, homes from the buildings'
   households, jobs from their workplace capacity (every workplace staffed), shift hours, families, friends,
@@ -395,6 +415,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   on-duty police, paramedics and firefighters. `city_events`, `trigger_event`.
 - NPCs step aside early for each other, the player, vehicles and moving objects (predictive avoidance).
 - Guide: docs/POPULATION.md.
+
 ### Autbot Studio fixes from the first real-window test
 - A `validate_world` run by an agent now shows in the Studio's Validation tab, not only the Studio's own button.
 - The inspector's transform fields follow a gizmo drag live.
@@ -415,6 +436,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Building distance tiers (`city_lod`): far blocks are drawn as one merged proxy each, nearby buildings get their
   furnished interiors (at most three at once, by default within 100 m of the door), and the shell opens when you
   walk in.
+
 ### Ray tracing costs less CPU time per frame
 - The plants now have their own top-level acceleration structure, built only when they are laid again (a tile
   within `rt_distance` streams in or out, or the camera has moved 400 m), instead of every frame with the terrain.
@@ -425,6 +447,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   `rt total`, `render finish`, `render submit`. `bench` prints the ray tracing counts.
 - Ray tracing now needs a GPU that binds at least two acceleration structures per shader stage (Vulkan and
   DirectX 12 ray query drivers allow many more).
+
 ### HDR output and cloud shadows
 - **HDR output** (`hdr_output` auto/on/off, `hdr_peak_nits` 1000, `hdr_paper_white` 200): on an HDR display the
   window is presented as scRGB (Rgba16Float, extended linear sRGB) or else HDR10 (Rgb10a2Unorm, BT.2100 PQ), using
@@ -437,6 +460,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   ground, plants, entities and water, from a shadow map baked each frame by marching the sky's own clouds towards
   the sun over 24 km round the camera. The volumetric mist reads it too, so its sun shafts fall through the gaps
   between clouds. `get_state` reports `cloud_shadows`.
+
 ### Skin, hair and layered materials
 - Skin shading (`skin_sss`, on): pre-integrated subsurface scattering from the surface's curvature (red
   terminators and shadow edges on noses, ears and lips), two specular lobes, and light through thin parts read from
@@ -503,6 +527,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `audio_state` reports all of it in numbers (per-bus meters and ducking, placed voices with Doppler, low-pass and
   doors, reverb, dialogue lines, music bar and beat, engines). Console: `music`, `mix`, `shoe`.
 - Figures in `docs/images/audio/`, rendered by `cargo test audio_figures -- --ignored`.
+
 ### Compressed textures and mip streaming
 - Model and vehicle textures stay block-compressed on GPUs with BC formats: BC7 for colour, BC5 for normal maps,
   BC4 for roughness, metal and occlusion, a quarter to an eighth of the memory (an 8K map with its mips: 85 MB
@@ -514,12 +539,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   is short the top levels of textures not seen lately are dropped.
 - Normal maps rebuild z from x and y, so two-channel (BC5) normal maps from DDS files are now right.
 - New settings: `texture_compression` and `texture_streaming` (both on). `get_state` has `render.texture_stream`.
+
 ### Thousands of local lights (clustered lighting)
 - Up to 4096 lamps, street lights, signs, fires and headlights now light a frame, instead of 64. A compute pass
   sorts them into 16 x 9 x 24 clusters of the view each frame, and each pixel shades only the lights of its
   cluster, so a night city with thousands of lights costs little more than a village with dozens.
 - New settings: `max_lights` (set by the presets: low 512, medium 1024, high 2048, ultra and extreme 4096) and
   `clustered_lights` (on; off goes back to the 64 nearest). `list_lights` also reports `max` and `clustered`.
+
 ### Temporal upscaling, DLSS and a denoiser for the ray-traced shadows
 - `render_scale` below 1 now upscales temporally (`upscaler: "taau"`, the default): the TAA history is kept at
   the window's resolution and each frame's jittered samples are resolved into it, with more jitter positions the
@@ -535,6 +562,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   reprojection and neighbourhood clamping, then filtered along surfaces by three edge-aware a-trous passes
   (SVGF-style), so penumbrae under trees are smooth instead of grainy, also without TAA and while moving.
 - `get_state` has `upscaling` (render resolution, the upscaler in effect, DLSS status).
+
 ### Wet streets, puddles and see-through glass
 - Rain now wets the world over time and it dries again: surfaces soak within a minute or two of rain and dry over
   about a quarter of an hour after it stops (faster in sun and wind), puddles fill more slowly and last longer. Porous stone,
@@ -592,6 +620,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Without ray tracing, the shadow cascades are contact-hardening too: soft under a high crown, sharp at a trunk's
   foot.
 - New settings: `raytracing` (on), `rt_distance` (set by the presets), `sun_angle` (0.53°).
+
 ### Terrain edits without the 128 limit
 - Up to 65,536 terrain edits (was 128). Edits are kept in a spatial hash grid (64 m cells, 1024 m cells for big
   ones) on the CPU and the GPU, so a height query only visits the edits that can reach it: a town can use a flatten
@@ -600,6 +629,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   takes milliseconds, and `undo_terrain` works as before.
 - Cirque lakes and volcanoes have their own places in the GPU buffer and are no longer limited by the number of
   edits. See docs/TERRAIN_EDITS.md.
+
 ### World streaming: a world bigger than one frame
 - The surface of every body is cut into cells of about 256 m (`cell_size`). Entities of cells farther than
   `stream_radius` (1.5 km) leave the live world for the world store and come back as the camera nears, so the
@@ -621,6 +651,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   entities are written compactly. Format 1 saves load as before. See docs/WORLD_STREAMING.md.
 - Measured headless with 50,000 cubes spread over 20 km: CPU per frame 1.8 ms instead of 27 ms, flat while the
   camera flies across; saves half the size (16 MB instead of 33 MB).
+
 ### Entities at city scale
 - The renderer no longer draws only the 16,384 nearest entities. It draws those at least 1.5 pixels across
   (`entity_min_pixels`), the largest on screen first when more than `entity_budget` (131,072) are left, so a far
@@ -1170,6 +1201,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   fish hang and dart in clear shallow water near shores.
 - Ducks keep to lakes, rivers and sheltered bays and lagoons, no longer the open sea. Duck hens and deer have
   truer colours.
+
 ### The showcase world looks like Earth from the air
 - The showcase world (`scenes/showcase.json`, every biome near the spawn) keeps its patchwork of all 27 biomes to
   the land round the spawn: within 25 km nothing changes (towns, biomes, plants). Beyond, along a border of lobes
@@ -1255,6 +1287,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `census` returns a `fauna` object with the count of each kind (`butterfly`, `dragonfly`, `ground_bird`, `duck`,
   `heron`, `deer`) next to the plant counts.
 - The unused `outcrop` mesh (`tree:outcrop`) is gone: its archetype slot holds the animals (`tree:fauna`).
+
 ### Broken rock, and canyon country from far off
 - Canyon walls are no longer clean ribbons. Alcoves a hundred metres across move the line of a wall, gullies cut
   back into it, and the lower two fifths of each cliff is a talus slope that reaches out in cones. The beds are
@@ -1336,6 +1369,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Tropical seas
 - On planets with climates, warm seas are clear with turquoise shallows that shade to deep blue, so tropical coasts show from the air and from orbit. Cool seas and the forest-only planet are unchanged.
+
 ### Boulders of the local rock, softer conifers
 - Boulders and loose stones take the colour of the rock they lie on (granite, limestone, sandstone, basalt), on
   every body: pale cream stones under a limestone cliff, dark ones on basalt. They keep the rock's hue in full and
@@ -1345,6 +1379,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Pine tufts are round with an uneven rim instead of square, and needle sprays further than about 10 m end in a
   thinning fringe instead of a hard edge.
 - Bare winter sprays cast the thin shade of twigs where the shadow map is too coarse to hold them.
+
 ### Showcase start world: every biome and a town of each style near the spawn
 - The launchers now start in `scenes/showcase.json`: Terra (seed 244) with all 27 Earth biomes in flowing regions of
   mixed sizes that follow the land, every one within about 5.5 km of the spawn, and seven towns built round the spawn when the scene loads
@@ -1375,6 +1410,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Fixes
 - Water tiles over deep water were dropped at the edge of the view, leaving small triangles of lake bed at the bottom of the screen. The tile bounds now reach the water surface.
+
 ### Season polish: bare woods, mid-distance bare trees, a wider autumn
 - Winter woods seen from far off are grey-brown and let the ground show through, instead of dark maroon: every part
   of a far tree's crown is bare once the fall is over (a share of each impostor used to keep its dead leaves for
@@ -1395,6 +1431,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Grass, ferns, tall grass and flowers: fresh green in spring, drier in autumn, mostly straw and shorter in winter; flowers and some herbs die back for the winter.
 - `season_auto` (console `season auto`) lets the season follow the home planet round its orbit, one cycle a year, midsummer on day 0. It does not touch `snow` or `snow_cover`.
 - Not yet seasonal: the ground under the grass and meadows beyond the grass distance, the far canopy layer beyond the tree distance (both live in the terrain shader), and the season is one for the whole planet (no hemispheres, no climate: a birch in the tropics would still turn).
+
 ### Rivers and wet sand (audit W5)
 - Terra has rivers: meandering channels a few to about 35 m wide with a bed, low banks, a flood plain and a valley, carrying water above sea level that follows the land down to the coast. They are part of the terrain recipe (new layer op `river`, see docs/PROCGEN.md), the same on the CPU and the GPU and fixed by the seed. They end where the mountains begin.
 - River water is drawn with ripples that run downstream. `is_water`, swimming, `terrain_info`, `find_sites`, trees, grass and litter treat river water like any other water.
