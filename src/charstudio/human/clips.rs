@@ -16,7 +16,6 @@
 //! The generated `.glb` files carry no clips. `anim::load` calls `attach`, which lists every clip on the model;
 //! each is baked the first time it plays and then kept (`Lazy`), so a person costs memory only for the clips used.
 
-use super::body::Body;
 use crate::anim::{Model, Trs};
 use crate::ik;
 use glam::{Quat, Vec3};
@@ -25,23 +24,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock};
-
-/// A clip written into a generated file. Files carry none now (see `make`).
-#[derive(Clone, Debug)]
-pub struct Clip {
-    pub name: String,
-    pub times: Vec<f32>,
-    /// (bone, local rotation per key)
-    pub rotations: Vec<(usize, Vec<Quat>)>,
-    /// (bone, local translation per key)
-    pub translations: Vec<(usize, Vec<Vec3>)>,
-}
-
-/// The clips written into a character's file: none. The engine gives a generated person the whole library when it
-/// loads the file (`attach`), and `create_character {out}` writes the `CORE` set into the exported copy (`export`).
-pub fn make(_b: &Body, _posture: f32, _age: f32) -> Vec<Clip> {
-    vec![]
-}
 
 /// The clips an exported file carries: enough to use the person in another program.
 pub const CORE: &[&str] = &[
@@ -709,9 +691,16 @@ pub fn export(from: &str, to: &str) -> Result<(), String> {
         })
         .collect();
     if baked.is_empty() {
-        return std::fs::copy(from, to).map(|_| ()).map_err(|e| format!("cannot write {to}: {e}"));
+        std::fs::copy(from, to).map_err(|e| format!("cannot write {to}: {e}"))?;
+    } else {
+        crate::retarget::write_with_clips(from, std::path::Path::new(to), &baked)?;
     }
-    crate::retarget::write_with_clips(from, std::path::Path::new(to), &baked)
+    // (the shared pictures go into the copy: other programs do not carry them)
+    let bytes = std::fs::read(to).map_err(|e| format!("cannot read {to}: {e}"))?;
+    match super::glb::embed(&bytes) {
+        Some(full) => std::fs::write(to, full).map_err(|e| format!("cannot write {to}: {e}")),
+        None => Ok(()),
+    }
 }
 
 /// Fitted frames before packing: model-space turns per library bone, and the pelvis' place.

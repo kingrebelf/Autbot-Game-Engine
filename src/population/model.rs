@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A building people live, work or spend time in (taken from an architect plan).
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Place {
     /// plan name and building id in it: stable across saves
     pub plan: String,
@@ -27,9 +27,54 @@ pub struct Place {
     /// open hours [from, to) for visitors (shops, bars); [0, 0] = never open to the public
     #[serde(default)]
     pub open: [f32; 2],
+    /// where people stand when they have just come out: open ground in front of the door (None: the door itself)
+    #[serde(default)]
+    pub front: Option<[f32; 2]>,
+    /// the footprint: centre, width and depth, angle in radians (the front is the side the door is on)
+    #[serde(default)]
+    pub centre: [f32; 2],
+    #[serde(default)]
+    pub size: [f32; 2],
+    #[serde(default)]
+    pub angle: f32,
+    /// what it offers, as bits (see `offer_bits`; 0 = not worked out yet)
+    #[serde(skip)]
+    pub mask: u16,
 }
 
+/// Every kind of thing a place can offer, in the order of the bits in `Place::mask`.
+pub const OFFERS: [&str; 12] = ["eat", "bar", "socialise", "cafe", "shopping", "park", "sport", "reading", "culture", "worship", "errand", "outdoor"];
+
 impl Place {
+    /// Out in front of the door, where trips start and end.
+    pub fn front(&self) -> [f32; 2] {
+        self.front.unwrap_or(self.door)
+    }
+
+    /// The way out of the door (unit vector), when the footprint is known.
+    pub fn outward(&self) -> [f32; 2] {
+        let d = [self.door[0] - self.centre[0], self.door[1] - self.centre[1]];
+        let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        if self.size == [0.0; 2] || l < 0.1 { [0.0, 1.0] } else { [-self.angle.sin(), -self.angle.cos()] }
+    }
+
+    /// `offers()` and `outdoor()` as bits (bit 15: worked out).
+    pub fn offer_bits(&self) -> u16 {
+        if self.mask != 0 {
+            return self.mask;
+        }
+        let mut m = 1 << 15;
+        for o in self.offers() {
+            if let Some(i) = OFFERS.iter().position(|x| x == o) {
+                m |= 1 << i;
+            }
+        }
+        if self.outdoor() {
+            m |= 1 << 11;
+        }
+        m
+    }
+
     /// What visitors come here for, if anything.
     pub fn offers(&self) -> &'static [&'static str] {
         let k = self.kind.as_str();
@@ -295,15 +340,21 @@ pub struct Resident {
     /// where they stand when out in the open away from a door (after fleeing or going to watch something)
     #[serde(default)]
     pub spot: Option<[f32; 2]>,
+    /// the walk of the current trip (routed only for people near the player; made again after loading)
+    #[serde(skip)]
+    pub walk: Option<std::sync::Arc<crate::nav::walk::Path>>,
+    /// walking with this resident
+    #[serde(skip)]
+    pub with: Option<u32>,
 }
 
 /// How much detail a resident is simulated in, by distance from the player.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
-    /// near the player: an entity with pathfinding, perception and reactions
+    /// near the player: an entity on the pavements with full steering, perception and reactions
     Full,
-    /// the neighbourhood: an entity walking straight between places, no pathfinding
+    /// the neighbourhood: an entity walking the pavements, with less looking around
     Near,
     /// the same town or city: places and schedules only
     District,

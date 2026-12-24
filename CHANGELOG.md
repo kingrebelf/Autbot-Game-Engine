@@ -12,6 +12,22 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   simulation worked out takes over beyond it. Before, the setting did nothing there.
 - A town's outer fields keep off cliffs and out of streams: they were placed by the heights at the edge of the town's
   own map, so some ran up a rock face.
+- The first flight after an update no longer stops while the pipelines for karst ground are made: they are made at the
+  start with the others (worst frame on a V100: 44.7 s before, 50 ms now).
+
+### People who look like people
+- Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
+  skins (MakeHuman's CC0 data, 27.6 MB, built into the program), in place of blended ellipsoids and painted textures.
+  Profiles, presets, bone names, blend shapes, hair and garment names stay as they were; every person looks different
+  from before.
+- New: `ancestry` in the profile; garments suit, vest, leggings, overalls, cap, hardhat and police_cap; facial
+  differences drawn from the seed.
+- Garments are fitted to the body and layered with a gap, hair lies on collars and stays under hats, tongues follow the
+  jaw, and faces at crowd detail can blink and talk.
+- Nobody goes unclothed at any age: missing clothes are filled in, and every skin has underwear painted in.
+- Making a dressed person takes 0.09 to 0.17 s (was 0.34 to 3.9 s), a third of the vertices and a fifth to a third of
+  the file size. Skin, hair and cloth pictures are shared between people.
+- Files in `characters/cache/` are made again on first use.
 
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
@@ -117,6 +133,21 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
 - Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
 
+### Residents on the street
+- Residents walk on the pavements: a graph of sidewalks, corners and crossings built off the frame from the road
+  network (or from the architect's roads), with routes round buildings. They come out in front of doors instead of on
+  the wall line, wait for the walk signal and for cars, keep right, queue, overtake and walk beside their family.
+- Offices no longer empty as one clump: people leave over some twenty minutes, one after another through the door, at
+  their own pace; many go out for lunch. Family go out together and small children are taken to school.
+- They can be seen doing things: talking in rings with turns to speak, sitting on benches, queueing, window shopping,
+  phoning, eating, working outdoors, playing.
+- The default mesh is `generated`: Character Studio people dressed for their age, job, means and season, made in the
+  background (never a stall, never a cylinder), at most 48 models.
+- Reactions read on screen: a jump, then running along the streets in different directions, crouching, phoning for
+  help, rings of onlookers, a stumble when the player runs into someone.
+- `trigger_event` draws a crowd scaled to who is around, on open ground, in a ring (a performance had none before).
+- NPCs turn smoothly and character models face the way they walk (they walked backwards).
+- The navigation world is no longer copied every frame.
 
 ### People move like people
 - Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,

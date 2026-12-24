@@ -1365,7 +1365,7 @@ Returns: `resident`
 
 ### `set_population`
 
-Simulation detail settings: full_m and max_full (pathfinding, perception), near_m and max_near (simple walkers), remote_m (bulk updates beyond), mesh (cylinder or a .glb character) with walk_clip and idle_clip, enabled.
+Simulation detail settings: full_m and max_full (full steering, perception), near_m and max_near (simpler steering), remote_m (bulk updates beyond), mesh (generated people, cylinder or a .glb character) with walk_clip and idle_clip, enabled.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1375,7 +1375,7 @@ Simulation detail settings: full_m and max_full (pathfinding, perception), near_
 | `max_full` | integer | no | Most residents in the full tier (default 60). Range 0 to 500. |
 | `max_near` | integer | no | Most in the near tier (default 120). Range 0 to 2000. |
 | `remote_m` | number | no | Beyond this residents are updated in bulk (default 4000). Range 100 to 10000000. |
-| `mesh` | string | no | Mesh for resident entities: cylinder (default), a .glb character, or "generated" (Character Studio people, a pool of 48 chosen by sex, age and skin; made on first use, cached in characters/cache/). |
+| `mesh` | string | no | Mesh for resident entities: "generated" (default: Character Studio people dressed for their age, work, means and the season; up to 48 models, made in the background and cached in characters/cache/), "cylinder", or a .glb character. |
 | `walk_clip` | string | no | Walking clip of a glTF character (default walk). |
 | `idle_clip` | string | no | Standing clip (default idle). |
 | `events` | boolean | no | Dynamic city events on or off (default on). |
@@ -2965,7 +2965,7 @@ Make a rigged, animated person from a profile (Character Studio): body, face wit
 | `seed` | integer | no | Seed for everything the profile leaves out (same seed, same person). Minimum 0. |
 | `name` | string | no | Name (also the registry key for character:<name>). |
 | `describe` | string | no | The person in words, e.g. "a tall weathered old man with a grey beard in a jacket". |
-| `detail` | string | no | crowd (about 24k vertices), standard (default, about 75k) or hero (about 220k). One of: crowd, standard, hero. |
+| `detail` | string | no | crowd (about 9k vertices), standard (default, about 20k) or hero (about 50k). One of: crowd, standard, hero. |
 | `out` | string | no | Also copy the .glb to this path. |
 | `spawn` | object | no | Place it in the world: {position: [x, y, z], yaw?, animation? (idle, walk, run; default idle), snap_to_ground? (default true), body?, lat?, lon?}. |
 

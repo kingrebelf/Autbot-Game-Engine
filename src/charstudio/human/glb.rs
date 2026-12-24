@@ -1,13 +1,14 @@
 //! Write a generated character as a glTF binary (.glb): one node per bone, a skin, two skinned meshes (the face
-//! mesh with the blend shapes, and the rest), one material per kind of surface, and the clips.
+//! mesh with the blend shapes, and the rest) and one material per kind of surface.
 //!
 //! Materials are named so the renderer picks the right shading by name (scene.rs `gltf_shading`): `skin` (skin
-//! scattering), `hair`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `cornea`
-//! (see-through). Colours are vertex colours (COLOR_0, linear). Blend shapes are sparse accessors with their
-//! names in `mesh.extras.targetNames`. Helper twist bones carry `extras.twist` {driver, axis, fraction}; the
-//! profile that made the character is in `asset.extras.autbot_character`.
+//! scattering), `hair_cards`, `eyebrow`, `eyelash`, `beard` (hair shading), `cloth_*` (fabric sheen), `cornea`
+//! (see-through). Pictures are named, not held (`human:<name>`, pack.rs): the file is geometry, and a crowd shares
+//! its textures; `embed` writes them in for other programs. Blend shapes are sparse accessors with their names in
+//! `mesh.extras.targetNames`. Helper twist bones carry `extras.twist` {driver, axis, fraction}; the profile that made
+//! the character is in `asset.extras.autbot_character`.
 
-use super::{Character, Mat};
+use super::{Character, Mat, Piece};
 use glam::Vec3;
 use serde_json::{json, Value};
 
@@ -79,67 +80,96 @@ impl Bin {
     }
 }
 
-/// The glTF material for a piece: (name, json).
-/// A material by name (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an explicit
-/// sheen of its own colour, dimmed: the renderer's default for a cloth name with no sheen is a bright one meant for
-/// white base colours, which washes dark vertex-coloured fabric out.
-fn material(m: &Mat, skin_rough: f32, mean: [f32; 3], tex: &dyn Fn(&str) -> Option<usize>, hair_base: usize) -> (String, Value) {
-    let pbr = |rough: f32| json!({"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough});
-    match m {
-        Mat::Skin => {
-            let mut v = json!({"name": "skin", "pbrMetallicRoughness": pbr(skin_rough)});
-            if let (Some(a), Some(n), Some(o)) = (tex("skin_albedo"), tex("skin_normal"), tex("skin_orm")) {
-                // (the ORM map holds the roughness itself: the factor is 1)
-                v["pbrMetallicRoughness"] = json!({"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0,
-                    "baseColorTexture": {"index": a}, "metallicRoughnessTexture": {"index": o}});
-                v["normalTexture"] = json!({"index": n, "scale": 1.0});
-                v["occlusionTexture"] = json!({"index": o, "strength": 1.0});
-            }
-            ("skin".into(), v)
-        }
-        Mat::Eye => {
-            let mut v = json!({"name": "eye", "pbrMetallicRoughness": pbr(0.25)});
-            if let Some(a) = tex("eye_albedo") {
-                v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": a});
-            }
-            ("eye".into(), v)
-        }
-        Mat::Lash => {
-            let mut v = json!({"name": "eyelash", "pbrMetallicRoughness": pbr(0.6)});
-            if let Some(a) = tex("lash_strands") {
-                v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": a});
-                v["alphaMode"] = json!("MASK");
-                v["alphaCutoff"] = json!(0.4);
-                v["doubleSided"] = json!(true);
-            }
-            ("eyelash".into(), v)
-        }
-        Mat::Cornea => ("cornea".into(), json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 0.025], "metallicFactor": 0.0, "roughnessFactor": 0.03}})),
-        Mat::Teeth => ("teeth".into(), json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.35)})),
-        Mat::Hair => ("hair".into(), json!({"name": "hair", "pbrMetallicRoughness": pbr(0.5)})),
-        Mat::Brow => ("eyebrow".into(), json!({"name": "eyebrow", "pbrMetallicRoughness": pbr(0.6)})),
-        Mat::Beard => ("beard".into(), json!({"name": "beard", "pbrMetallicRoughness": pbr(0.6)})),
+/// The glTF material of a piece (the renderer picks its shading from the name: skin, hair, cloth...). Cloth gets an
+/// explicit sheen of its own colour, dimmed: the renderer's default for a cloth name is meant for white base colours.
+fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value {
+    let c = p.tint;
+    let pbr = |r: f32| json!({"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0, "roughnessFactor": r});
+    // (alpha: strands are cut out; the renderer dithers the edge, docs/RENDERING.md)
+    let strands = |n: &str, r: f32, cut: f32| json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true, "pbrMetallicRoughness": pbr(r)});
+    let mut v = match &p.mat {
+        Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough)}),
+        Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3)}),
+        Mat::Cornea => json!({"name": "cornea", "alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [0.0, 0.0, 0.0, 0.01], "metallicFactor": 0.0, "roughnessFactor": 0.03}}),
+        Mat::Teeth => json!({"name": "teeth", "pbrMetallicRoughness": pbr(0.3)}),
+        Mat::Tongue => json!({"name": "tongue", "pbrMetallicRoughness": pbr(0.4)}),
+        Mat::Lash => strands("eyelash", 0.6, 0.35),
+        Mat::Brow => strands("eyebrow", 0.65, 0.3),
+        Mat::Beard => strands(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.6, 0.4),
+        Mat::HairCards => strands("hair_cards", 0.5, 0.4),
         Mat::Cloth(k) => {
-            let n = format!("cloth_{k}");
-            let rough = if k.contains("denim") { 0.9 } else { 0.85 };
-            let sheen = mean.map(|c| (c * 0.6 + 0.015).min(1.0));
-            (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(rough), "extensions": {"KHR_materials_sheen": {"sheenColorFactor": sheen, "sheenRoughnessFactor": 0.6}}}))
+            let m = super::pack::mean_color(&p.tex);
+            let sheen = [0, 1, 2].map(|i| (c[i] * m[i] * 0.35 + 0.01).min(1.0));
+            json!({"name": format!("cloth_{k}"), "pbrMetallicRoughness": pbr(if k == "shoes" { 0.7 } else { 0.9 }), "extensions": {"KHR_materials_sheen": {"sheenColorFactor": sheen, "sheenRoughnessFactor": 0.6}}})
         }
-        // hair cards and stubble: alpha-tested strand textures (the renderer dithers the cut-out, docs/RENDERING.md)
-        Mat::HairCards(t) | Mat::BeardCards(t) | Mat::Stubble(t) => {
-            let (n, rough, cut) = match m {
-                Mat::HairCards(_) => ("hair_cards", 0.45, 0.4),
-                Mat::BeardCards(_) => ("beard_cards", 0.55, 0.4),
-                _ => ("beard_stubble", 0.6, 0.35),
-            };
-            (n.into(), json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true,
-                "pbrMetallicRoughness": {"baseColorTexture": {"index": hair_base + t}, "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": rough}}))
-        }
-        Mat::Leather(k) => {
-            let n = format!("leather_{k}");
-            (n.clone(), json!({"name": n, "pbrMetallicRoughness": pbr(0.42)}))
-        }
+        Mat::Leather(k) => json!({"name": format!("leather_{k}"), "pbrMetallicRoughness": pbr(0.45)}),
+        Mat::Plain(k, r) => json!({"name": k, "pbrMetallicRoughness": pbr(*r)}),
+    };
+    if !p.tex.is_empty() {
+        v["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": tex(&p.tex)});
     }
+    if !p.nor.is_empty() {
+        v["normalTexture"] = json!({"index": tex(&p.nor), "scale": 1.0});
+    }
+    v
+}
+
+/// A one-pixel PNG of a linear colour: what stands in a generated file for a shared picture.
+fn pixel(c: [f32; 3]) -> Vec<u8> {
+    use image::ImageEncoder;
+    let px = c.map(|x| (x.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8);
+    let mut out = vec![];
+    let _ = image::codecs::png::PngEncoder::new(&mut out).write_image(&[px[0], px[1], px[2], 255], 1, 1, image::ExtendedColorType::Rgba8);
+    out
+}
+
+/// A generated file with its shared pictures written into it, so any program can show it.
+pub fn embed(glb: &[u8]) -> Option<Vec<u8>> {
+    let n = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+    let mut doc: Value = serde_json::from_slice(glb.get(20..20 + n)?).ok()?;
+    let mut bin = glb.get(28 + n..)?.to_vec();
+    for im in doc["images"].as_array_mut()? {
+        let Some(name) = im["name"].as_str().and_then(|s| s.strip_prefix(super::pack::PREFIX)).map(str::to_string) else { continue };
+        let Some((bytes, mime)) = super::pack::encoded(&name) else { continue };
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        im["name"] = json!(name);
+        im["mimeType"] = json!(mime);
+        im["_at"] = json!([bin.len(), bytes.len()]);
+        bin.extend(bytes);
+    }
+    let views: Vec<(usize, Value)> = doc["images"].as_array()?.iter().enumerate().filter_map(|(i, im)| im.get("_at").map(|a| (i, a.clone()))).collect();
+    for (i, a) in views {
+        let at = doc["bufferViews"].as_array()?.len();
+        doc["bufferViews"].as_array_mut()?.push(json!({"buffer": 0, "byteOffset": a[0], "byteLength": a[1]}));
+        doc["images"][i]["bufferView"] = json!(at);
+        doc["images"][i].as_object_mut()?.remove("_at");
+    }
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    doc["buffers"][0]["byteLength"] = json!(bin.len());
+    Some(container(&doc, &bin))
+}
+
+fn container(doc: &Value, bin: &[u8]) -> Vec<u8> {
+    let mut js = serde_json::to_vec(doc).unwrap_or_default();
+    while !js.len().is_multiple_of(4) {
+        js.push(b' ');
+    }
+    let total = 12 + 8 + js.len() + 8 + bin.len();
+    let mut o = Vec::with_capacity(total);
+    o.extend_from_slice(b"glTF");
+    o.extend_from_slice(&2u32.to_le_bytes());
+    o.extend_from_slice(&(total as u32).to_le_bytes());
+    o.extend_from_slice(&(js.len() as u32).to_le_bytes());
+    o.extend_from_slice(b"JSON");
+    o.extend_from_slice(&js);
+    o.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    o.extend_from_slice(b"BIN\0");
+    o.extend_from_slice(bin);
+    o
 }
 
 /// The character as .glb bytes.
@@ -170,47 +200,32 @@ pub fn write(c: &Character) -> Vec<u8> {
         let view = bin.view(bytemuck::cast_slice(&ibm), None);
         bin.acc(json!({"bufferView": view, "componentType": 5126, "count": nb, "type": "MAT4"}))
     };
-    // ---- images and textures (baked maps, bake.rs)
-    let mut images: Vec<Value> = vec![];
-    for im in &c.images {
-        let view = bin.view(&im.bytes, None);
-        images.push(json!({"name": im.name, "bufferView": view, "mimeType": im.mime}));
-    }
-    let mut textures: Vec<Value> = (0..images.len()).map(|i| json!({"source": i, "sampler": 0})).collect();
-    // the hair's strand textures (hair.rs) as PNG after them: `Mat::HairCards(t)` is texture `hair_base + t`;
-    // strands clamp (sampler 1), the stubble tiles (sampler 0)
-    let hair_base = images.len();
-    for t in &c.textures {
-        let mut png = vec![];
-        use image::ImageEncoder;
-        if image::codecs::png::PngEncoder::new(&mut png).write_image(&t.rgba, t.w, t.h, image::ExtendedColorType::Rgba8).is_err() {
-            png.clear();
-        }
-        let view = bin.view(&png, None);
-        textures.push(json!({"source": images.len(), "sampler": if t.tile { 0 } else { 1 }}));
-        images.push(json!({"name": t.name, "bufferView": view, "mimeType": "image/png"}));
-    }
-    let tex = |name: &str| c.images.iter().position(|i| i.name == name);
-    let textured = |m: &Mat| match m {
-        Mat::Skin => tex("skin_albedo").is_some(),
-        Mat::Eye => tex("eye_albedo").is_some(),
-        Mat::Lash => tex("lash_strands").is_some(),
-        _ => false,
-    };
-    // ---- materials
+    // ---- materials, and the pictures they name (shared by everyone: one pixel stands in for each, pack.rs)
+    let mut names: Vec<String> = vec![];
     let mut mats: Vec<Value> = vec![];
-    let mut mat_names: Vec<String> = vec![];
-    let mut mat_of = |p: &super::Piece| -> usize {
-        let n = p.col.len().max(1) as f32;
-        let mean = p.col.iter().fold([0.0f32; 3], |a, c| [a[0] + c[0] / n, a[1] + c[1] / n, a[2] + c[2] / n]);
-        let (n, v) = material(&p.mat, c.profile.skin_roughness * 0.5 + 0.3, mean, &tex, hair_base);
-        if let Some(i) = mat_names.iter().position(|x| *x == n) {
-            return i;
-        }
-        mat_names.push(n);
-        mats.push(v);
-        mats.len() - 1
-    };
+    let mat_ids: Vec<usize> = c
+        .pieces
+        .iter()
+        .map(|p| {
+            let v = material(p, c.profile.skin_roughness * 0.4 + 0.32, &mut |n| {
+                names.iter().position(|x| x == n).unwrap_or_else(|| {
+                    names.push(n.to_string());
+                    names.len() - 1
+                })
+            });
+            mats.iter().position(|m| *m == v).unwrap_or_else(|| {
+                mats.push(v);
+                mats.len() - 1
+            })
+        })
+        .collect();
+    let mut images: Vec<Value> = vec![];
+    for n in &names {
+        let c = if n.ends_with("_n") { [0.216, 0.216, 1.0] } else { super::pack::mean_color(n) };
+        let view = bin.view(&pixel(c), None);
+        images.push(json!({"name": format!("{}{n}", super::pack::PREFIX), "bufferView": view, "mimeType": "image/png"}));
+    }
+    let textures: Vec<Value> = (0..images.len()).map(|i| json!({"source": i, "sampler": 0})).collect();
     // ---- meshes
     let morph_names: Vec<String> = c.morphs.iter().map(|m| m.name.clone()).collect();
     let mut meshes: Vec<Value> = vec![];
@@ -223,12 +238,11 @@ pub fn write(c: &Character) -> Vec<u8> {
             let n = p.pos.len();
             let pos: Vec<f32> = p.pos.iter().flat_map(|v| v.to_array()).collect();
             let nrm: Vec<f32> = p.nrm.iter().flat_map(|v| v.normalize_or(Vec3::Y).to_array()).collect();
-            let col: Vec<f32> = p.col.iter().flatten().copied().collect();
             let uv: Vec<f32> = p.uv.iter().flatten().copied().collect();
             let mut joints: Vec<u16> = Vec::with_capacity(n * 4);
             let mut weights: Vec<f32> = Vec::with_capacity(n * 4);
             for i in 0..n {
-                let (j, w) = p.vertex_weights(i).top4();
+                let (j, w) = p.weights[i].top4();
                 joints.extend_from_slice(&j);
                 weights.extend_from_slice(&w);
             }
@@ -245,13 +259,7 @@ pub fn write(c: &Character) -> Vec<u8> {
                 let view = bin.view(bytemuck::cast_slice(&idx), Some(34963));
                 bin.acc(json!({"bufferView": view, "componentType": 5125, "count": idx.len(), "type": "SCALAR"}))
             };
-            let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_of(p)});
-            // (a textured piece's colour is its texture: glTF multiplies COLOR_0 into it, so it is left out; loaders
-            // sample the texture at the vertices for their stand-in)
-            if !textured(&p.mat) {
-                let a_col = bin.floats(&col, n, "VEC4", false);
-                prim["attributes"]["COLOR_0"] = json!(a_col);
-            }
+            let mut prim = json!({"attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv, "JOINTS_0": a_j, "WEIGHTS_0": a_w}, "indices": a_i, "material": mat_ids[pi]});
             // occlusion per vertex (hair cards): the engine's loader takes it as the vertex's ambient occlusion
             if p.occl.len() == n {
                 prim["attributes"]["_OCCLUSION"] = json!(bin.floats(&p.occl, n, "SCALAR", false));
@@ -291,29 +299,8 @@ pub fn write(c: &Character) -> Vec<u8> {
         nodes.push(json!({"name": format!("{}_mesh", m["name"].as_str().unwrap_or("mesh")), "mesh": i, "skin": 0}));
         roots.push(nodes.len() - 1);
     }
-    // ---- clips
-    let mut anims = vec![];
-    for clip in &c.clips {
-        let times = bin.floats(&clip.times, clip.times.len(), "SCALAR", true);
-        let mut samplers = vec![];
-        let mut channels = vec![];
-        for (node, qs) in &clip.rotations {
-            let f: Vec<f32> = qs.iter().flat_map(|q| q.normalize().to_array()).collect();
-            let out = bin.floats(&f, qs.len(), "VEC4", false);
-            channels.push(json!({"sampler": samplers.len(), "target": {"node": node, "path": "rotation"}}));
-            samplers.push(json!({"input": times, "output": out, "interpolation": "LINEAR"}));
-        }
-        for (node, ps) in &clip.translations {
-            let parent = b.bones[*node].parent.map(|p| b.bones[p].pos).unwrap_or(Vec3::ZERO);
-            let f: Vec<f32> = ps.iter().flat_map(|p| (*p - parent).to_array()).collect();
-            let out = bin.floats(&f, ps.len(), "VEC3", false);
-            channels.push(json!({"sampler": samplers.len(), "target": {"node": node, "path": "translation"}}));
-            samplers.push(json!({"input": times, "output": out, "interpolation": "LINEAR"}));
-        }
-        anims.push(json!({"name": clip.name, "samplers": samplers, "channels": channels}));
-    }
     bin.align();
-    let mut doc = json!({
+    let doc = json!({
         "asset": {"version": "2.0", "generator": "Autbot Character Studio", "extras": {"autbot_character": c.profile.to_json(), "generator_version": super::GENERATOR_VERSION}},
         "extensionsUsed": ["KHR_materials_sheen"],
         "scene": 0,
@@ -324,32 +311,11 @@ pub fn write(c: &Character) -> Vec<u8> {
         "materials": mats,
         "images": images,
         "textures": textures,
-        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}, {"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
-        "animations": anims,
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
         "accessors": bin.accessors,
         "bufferViews": bin.views,
         "buffers": [{"byteLength": bin.data.len()}],
     });
     // (no clips of its own: the engine gives it the clip library when it loads it, clips.rs)
-    if c.clips.is_empty()
-        && let Some(d) = doc.as_object_mut()
-    {
-        d.remove("animations");
-    }
-    let mut js = serde_json::to_vec(&doc).unwrap_or_default();
-    while !js.len().is_multiple_of(4) {
-        js.push(b' ');
-    }
-    let total = 12 + 8 + js.len() + 8 + bin.data.len();
-    let mut o = Vec::with_capacity(total);
-    o.extend_from_slice(b"glTF");
-    o.extend_from_slice(&2u32.to_le_bytes());
-    o.extend_from_slice(&(total as u32).to_le_bytes());
-    o.extend_from_slice(&(js.len() as u32).to_le_bytes());
-    o.extend_from_slice(b"JSON");
-    o.extend_from_slice(&js);
-    o.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
-    o.extend_from_slice(b"BIN\0");
-    o.extend_from_slice(&bin.data);
-    o
+    container(&doc, &bin.data)
 }

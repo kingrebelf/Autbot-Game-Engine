@@ -229,35 +229,56 @@ fn lattice(p: WPos, k: i32, n: u32, shift: vec3i) -> Lattice {
     return Lattice(a >> vec3u(n), (vec3f(a & vec3i(mask)) + (fk - fi)) * (1.0 / f32(1u << n)));
 }
 
-// 3D value noise with analytic derivatives: (value in [-1,1], gradient per cell).
-fn vnoise3_raw(p: WPos, k: i32, n: u32, s: u32, shift: vec3i) -> vec4f {
-    let l = lattice(p, k, n, shift);
-    let c = l.c;
-    let f = l.f;
+struct Corners { a: vec4f, b: vec4f };   // v000 v100 v010 v110 | v001 v101 v011 v111
+
+fn hash_fin(h_in: vec4u) -> vec4f {
+    var h = h_in;
+    h ^= h >> vec4u(15u);
+    h *= 0x2c1b3c6du;
+    h ^= h >> vec4u(12u);
+    h *= 0x297a2d39u;
+    h ^= h >> vec4u(15u);
+    return vec4f(h >> vec4u(8u)) * (1.0 / 16777216.0) * 2.0 - 1.0;
+}
+
+// The eight corner values of a lattice cell: the same numbers as hashf3 * 2 - 1 on each corner
+// ((c + 1) * K = c * K + K in wrapping arithmetic, so the multiplies are shared).
+fn noise_corners(c: vec3i, s: u32) -> Corners {
+    let u = bitcast<vec3u>(c);
+    let x0 = u.x * 0x8da6b343u;
+    let x1 = x0 + 0x8da6b343u;
+    let y0 = (u.y * 0xd8163841u) ^ (s * 0x9e3779b1u);
+    let y1 = (u.y * 0xd8163841u + 0xd8163841u) ^ (s * 0x9e3779b1u);
+    let z0 = u.z * 0xcb1ab31fu;
+    let z1 = z0 + 0xcb1ab31fu;
+    let q = vec4u(x0 ^ y0, x1 ^ y0, x0 ^ y1, x1 ^ y1);
+    return Corners(hash_fin(q ^ vec4u(z0)), hash_fin(q ^ vec4u(z1)));
+}
+
+// 3D value noise with analytic derivatives on given corners: (value in [-1,1], gradient per cell).
+fn noise_at(q: Corners, f: vec3f) -> vec4f {
     let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    let v000 = hashf3(c, s) * 2.0 - 1.0;
-    let v100 = hashf3(c + vec3i(1, 0, 0), s) * 2.0 - 1.0;
-    let v010 = hashf3(c + vec3i(0, 1, 0), s) * 2.0 - 1.0;
-    let v110 = hashf3(c + vec3i(1, 1, 0), s) * 2.0 - 1.0;
-    let v001 = hashf3(c + vec3i(0, 0, 1), s) * 2.0 - 1.0;
-    let v101 = hashf3(c + vec3i(1, 0, 1), s) * 2.0 - 1.0;
-    let v011 = hashf3(c + vec3i(0, 1, 1), s) * 2.0 - 1.0;
-    let v111 = hashf3(c + vec3i(1, 1, 1), s) * 2.0 - 1.0;
-    let x00 = v000 + (v100 - v000) * u.x;
-    let x10 = v010 + (v110 - v010) * u.x;
-    let x01 = v001 + (v101 - v001) * u.x;
-    let x11 = v011 + (v111 - v011) * u.x;
+    let x00 = q.a.x + (q.a.y - q.a.x) * u.x;
+    let x10 = q.a.z + (q.a.w - q.a.z) * u.x;
+    let x01 = q.b.x + (q.b.y - q.b.x) * u.x;
+    let x11 = q.b.z + (q.b.w - q.b.z) * u.x;
     let y0 = x00 + (x10 - x00) * u.y;
     let y1 = x01 + (x11 - x01) * u.y;
     let v = y0 + (y1 - y0) * u.z;
-    let ax = (v100 - v000) + ((v110 - v010) - (v100 - v000)) * u.y;
-    let bx = (v101 - v001) + ((v111 - v011) - (v101 - v001)) * u.y;
+    let ax = (q.a.y - q.a.x) + ((q.a.w - q.a.z) - (q.a.y - q.a.x)) * u.y;
+    let bx = (q.b.y - q.b.x) + ((q.b.w - q.b.z) - (q.b.y - q.b.x)) * u.y;
     let dx = du.x * (ax + (bx - ax) * u.z);
     let ay = x10 - x00;
     let dy = du.y * (ay + ((x11 - x01) - ay) * u.z);
     let dz = du.z * (y1 - y0);
     return vec4f(v, dx, dy, dz);
+}
+
+// 3D value noise with analytic derivatives: (value in [-1,1], gradient per cell).
+fn vnoise3_raw(p: WPos, k: i32, n: u32, s: u32, shift: vec3i) -> vec4f {
+    let l = lattice(p, k, n, shift);
+    return noise_at(noise_corners(l.c, s), l.f);
 }
 
 fn vnoise3(p: WPos, k: i32, n: u32, s: u32) -> vec4f {
