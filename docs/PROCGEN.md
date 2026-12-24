@@ -615,10 +615,19 @@ falls far below the mean). The result has no straight lines or repeats: regions 
 different sizes that follow the land, from a few hundred metres to several km. The azonal biomes (shores, marsh,
 lava fields...) keep their own terrain rules. With seed 244 all 27 biomes are within about 5 km of the spawn
 point `SHOWCASE_SPAWN` in `src/biomes.rs` (latitude -5.221, longitude -142.5125); another seed needs its own spawn
-(the ignored test `showcase_spawns` searches for one). `scenes/showcase.json` is the start world built on it.
+(the ignored test `showcase_spawns` searches for one).
+
+**The start world** (`scenes/showcase.json`) puts the showcase on a simulated planet ([PLANETS.md](PLANETS.md)): preset
+`simulated`, seed 3, spawn 4.1194, -35.1747. The land is the planet's own, with its rivers, coast and ranges; the showcase
+climate decides what grows round the start, a little wetter along the rivers, and beyond it the climate the simulation
+worked out from its winds and rain takes over across the same border. The test `start_world_has_everything_near` holds
+all 27 biomes within 8 km, mountains, the sea and a river near, and dry, level ground under each of the seven towns.
+To look for such a place on another planet: `SEED=42 cargo test --release start_places -- --ignored --nocapture`
+lists the best ones (biomes in reach, level ground, coast, river, peaks), and `start_land` writes the land round one
+as numbers for choosing town sites.
 
 **The showcase keeps to the land round the spawn.** A body with a spawn (every body once the engine has picked
-one, and `scenes/showcase.json`) holds the showcase climate only near it: within at least 7 km of the spawn
+one) holds the showcase climate only near it: within at least 7 km of the spawn
 everything is exactly as above. From there the border runs in lobes and bays that follow the showcase's own
 regions (between about 7 and 17 km out), and over the next 12 km the planet's own climate takes over (the
 temperature first, so no ice or snow of a cold showcase region is left in a hot land), so from
@@ -650,7 +659,7 @@ belts are mostly sand seas, beige from orbit, with red rocky desert in parts. Th
 and salt pans only in a few dry basins (the local noise is lowered, `FAR_LOCAL`). A body without a spawn (built
 directly, as in tests) keeps the showcase everywhere.
 
-**The showcase planet's own land** (preset `showcase`, used by `scenes/showcase.json`) is `earthlike` with more
+**A noise planet for the showcase** (preset `showcase`, the start world's until December 2026; `scenes/flora_test.json` uses it) is `earthlike` with more
 sea: the continents come in later and the sea floor lies deeper (`continents` from 0.20 noise units higher, 1,100
 m instead of 520), so about 30% of the planet is land, in a few large continents with shelves round them instead
 of a scatter of islands, and the mountains of the sea bed stay under water. The basins of the land that lie below
@@ -864,7 +873,7 @@ positions (see the test in `src/forest.rs`).
 | Preset | Layers | Water | Vegetation | Used by |
 | --- | --- | --- | --- | --- |
 | `earthlike` | continents, continental, highlands (mask), mountain_mask (mask), mountains, hills, mid, detail, rivers (river), alpine, crags | sea at 40 m | yes | Terra (the default world adds more sea, see below), and scenes saved without a universe |
-| `showcase` | as `earthlike`, deeper and wider sea, and lakes (blend) | sea at 40 m | yes | Terra in `scenes/showcase.json` |
+| `showcase` | as `earthlike`, deeper and wider sea, and lakes (blend) | sea at 40 m | yes | Terra in `scenes/flora_test.json` |
 | `simulated` | land, rivers, relief and climate from a simulation of plates, rain and erosion, with noise only for what is smaller than a cell ([PLANETS.md](PLANETS.md)) | sea, rivers and lakes from the simulation | yes | Terra in `scenes/genesis.json` |
 | `archipelago` | islands (mask), seabed, peaks, hills, detail | sea at 40 m | yes | |
 | `desert` | basins, mesa_mask (mask), mesas, dunes, canyons, detail | none | no | Rust |

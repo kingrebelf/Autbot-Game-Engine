@@ -188,6 +188,29 @@ fn small_modern_town_gets_its_services() {
     }
 }
 
+/// Fields lie beyond the heights a town plans its streets on: they too keep off cliffs and out of water.
+#[test]
+fn fields_keep_off_cliffs_and_water() {
+    struct Ledge;
+    impl Ground for Ledge {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            60.0 + ((z.abs() - 850.0) / 30.0).clamp(0.0, 1.0) * 90.0 - if x > 900.0 { 40.0 } else { 0.0 }
+        }
+        fn water_level(&self) -> f32 {
+            40.0
+        }
+    }
+    let rs = lib().resolve(&profile("medieval", "middle_east", "working", "town")).unwrap();
+    let plan = generate(&Ledge, &rs, &Options { population: Some(2500), seed: 7, ..Default::default() });
+    assert!(plan.fields.len() > 40, "{} fields", plan.fields.len());
+    for f in &plan.fields {
+        for k in 0..=20 {
+            let p = f.obb.to_world(Vec2::new(0.0, (k as f32 / 10.0 - 1.0) * f.obb.half.y));
+            assert!(!(852.0..878.0).contains(&p.y.abs()) && p.x < 902.0, "a field at {p} on the cliff or in the water");
+        }
+    }
+}
+
 #[test]
 fn deterministic() {
     let rs = lib().resolve(&profile("medieval", "western_europe", "middle", "village")).unwrap();
