@@ -19,6 +19,7 @@
 // tools and tests use most of this; some of the public API is for game code that comes later
 #![allow(dead_code)]
 
+pub mod bus;
 pub mod driver;
 pub mod idm;
 pub mod junction;
@@ -65,6 +66,8 @@ pub enum BodyKind {
     Sedan,
     Hatch,
     Van,
+    /// goes round the bus stops (bus.rs)
+    Bus,
 }
 
 impl BodyKind {
@@ -73,6 +76,7 @@ impl BodyKind {
             BodyKind::Sedan => "sedan",
             BodyKind::Hatch => "hatch",
             BodyKind::Van => "van",
+            BodyKind::Bus => "bus",
         }
     }
     /// length, width (m) of the procedural car
@@ -81,6 +85,7 @@ impl BodyKind {
             BodyKind::Sedan => (4.6, 1.8),
             BodyKind::Hatch => (4.0, 1.75),
             BodyKind::Van => (5.2, 2.0),
+            BodyKind::Bus => (7.5, 2.15),
         }
     }
 }
@@ -105,6 +110,8 @@ pub enum CarState {
     Crashed { until: f64 },
     /// an emergency vehicle at its destination
     OnScene { until: f64 },
+    /// a bus with its door open
+    AtStop { until: f64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,6 +185,8 @@ pub struct Car {
     pub personality: Personality,
     pub p: DriverParams,
     pub emergency: bool,
+    /// a bus: the stop it goes to or stands at
+    pub bus: Option<usize>,
     /// uses its indicators (rolled from the personality)
     pub signals: bool,
     /// will run this red light (rolled per junction from the personality's compliance)
@@ -253,7 +262,7 @@ pub struct Car {
 
 impl Car {
     pub fn on_road(&self) -> bool {
-        matches!(self.state, CarState::Driving | CarState::Crashed { .. } | CarState::OnScene { .. }) && !self.remove
+        matches!(self.state, CarState::Driving | CarState::Crashed { .. } | CarState::OnScene { .. } | CarState::AtStop { .. }) && !self.remove
     }
     pub fn dest_lane(&self) -> Option<LaneId> {
         match self.dest {
@@ -296,6 +305,8 @@ pub struct TrafficConfig {
     pub stuck_s: f32,
     /// cars without a body are drawn as simple instanced cars out to this distance from the camera (0: not drawn)
     pub far_draw_radius: f32,
+    /// buses go round the town's bus stops
+    pub buses: bool,
 }
 
 impl Default for TrafficConfig {
@@ -316,6 +327,7 @@ impl Default for TrafficConfig {
             respawn: true,
             stuck_s: 300.0,
             far_draw_radius: 1500.0,
+            buses: true,
         }
     }
 }
@@ -383,6 +395,8 @@ pub struct TrafficSim {
     pub cars: Vec<Car>,
     pub t: f64,
     pub index: NetIndex,
+    /// the bus stops, in the order the buses take them
+    pub stops: Vec<bus::Stop>,
     pub occ: HashMap<Seg, Vec<Occ>>,
     pub obstacles: Vec<Obstacle>,
     pub busy_crossings: HashSet<CrossingId>,
@@ -431,6 +445,7 @@ impl TrafficSim {
             cars: vec![],
             t: 0.0,
             index: NetIndex::default(),
+            stops: vec![],
             occ: HashMap::new(),
             obstacles: vec![],
             busy_crossings: HashSet::new(),
@@ -729,7 +744,16 @@ impl TrafficSim {
         // cars in a lane that does not make their next turn, unable to change lane: plan again
         for i in 0..self.cars.len() {
             let c = &self.cars[i];
-            if !matches!(c.state, CarState::Driving) || c.conn.is_some() || c.plan.is_empty() {
+            if !matches!(c.state, CarState::Driving) || c.conn.is_some() {
+                continue;
+            }
+            if c.plan.is_empty() {
+                // at the end of its last road, its goal on a lane it cannot get to any more: near enough
+                let over = matches!(c.seg, Seg::Lane(l) if net.lane(l).is_some_and(|l| l.length - c.s - c.len * 0.5 < 6.0));
+                if over && c.v < 0.1 && c.wait > 12.0 {
+                    self.cars[i].finished = true;
+                    self.stats.trips_done += 1;
+                }
                 continue;
             }
             let Seg::Lane(l) = c.seg else { continue };
@@ -758,6 +782,7 @@ impl TrafficSim {
         if t - self.last_maintain >= 1.0 {
             self.last_maintain = t;
             spawn::maintain(self, net);
+            bus::maintain(self, net);
         }
         self.sweep(net);
         self.reindex_ids();
@@ -1039,6 +1064,13 @@ impl TrafficSim {
             c.plan.clear();
             return;
         }
+        if c.bus.is_some() {
+            // (standing there already: it does not arrive again)
+            if matches!(c.state, CarState::Driving) {
+                bus::arrive(c, t);
+            }
+            return;
+        }
         if let Dest::Space { space: sp, .. } = c.dest {
             if let Some(space) = net.space(sp) {
                 let mut pts = space.entry.clone();
@@ -1186,6 +1218,16 @@ impl TrafficSim {
             CarState::Crashed { until } | CarState::OnScene { until } if t > until => {
                 self.cars[i].remove = true;
             }
+            // pulls out when nobody is coming from behind
+            CarState::AtStop { until } if t > until => {
+                let c = &self.cars[i];
+                let clear = c.wait > 40.0 || !matches!(c.seg, Seg::Lane(l) if !spawn::merge_free(self, net, l, c.s, c.id));
+                if clear {
+                    let c = &mut self.cars[i];
+                    c.state = CarState::Driving;
+                    c.finished = true;
+                }
+            }
             CarState::Parked { until } if t > until => {
                 spawn::leave_space(self, net, i);
             }
@@ -1247,6 +1289,7 @@ impl TrafficSim {
                     vs += c.v;
                 }
                 CarState::Parked { .. } | CarState::Parking | CarState::Leaving => s.parked += 1,
+                CarState::AtStop { .. } => {}
                 CarState::Crashed { .. } | CarState::OnScene { .. } => s.crashed += 1,
             }
             if c.fleet.is_some() {
@@ -1300,7 +1343,7 @@ impl TrafficSim {
             Seg::Conn(k) => json!({"connector": {"junction": k.junction, "idx": k.idx}, "movement": net.connector(k).map(|x| x.movement)}),
         };
         Some(json!({
-            "id": c.id, "body": c.body.name(), "personality": c.personality.name(), "emergency": c.emergency,
+            "id": c.id, "body": c.body.name(), "personality": c.personality.name(), "emergency": c.emergency, "bus_stop": c.bus,
             "state": state_name(&c.state), "level": c.level, "fleet_vehicle": c.fleet,
             "position": c.pos.map(|p| [r2(p.x), r2(p.y)]), "on": seg, "s": r2(c.s), "lateral": r2(c.lat),
             "speed_ms": r2(c.v), "desired_ms": r2(c.v0), "accel": r2(c.a),
@@ -1327,6 +1370,7 @@ pub fn state_name(s: &CarState) -> &'static str {
         CarState::Leaving => "leaving",
         CarState::Crashed { .. } => "crashed",
         CarState::OnScene { .. } => "on_scene",
+        CarState::AtStop { .. } => "at_stop",
     }
 }
 

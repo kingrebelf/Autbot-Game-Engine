@@ -57,7 +57,7 @@ middle of a junction) until the target is met. When the density drops, cars that
 | Car following | `idm.rs` | Intelligent Driver Model: desired speed, time headway, standstill gap, comfortable acceleration and braking, with an emergency limit of 9 m/s². The leader is searched along the car's path ahead: lane, connector, next lane and the cars merging into the same connector. |
 | Desired speed | `driver.rs` | The lane's limit × the personality's speed factor, lower on bends (2.4 m/s² of sideways acceleration, also for bends inside a lane: `NetIndex::bends`, looked at up to 160 m ahead, so a car brakes before the bend) and before lower limits ahead. |
 | Lane changes | `lanechange.rs` | MOBIL: the change goes ahead if the car gains more than its threshold plus politeness × the loss of the cars behind, and the new follower need not brake harder than a safe limit. The change is biased towards the lane the route needs. A car in the wrong lane for its turn reroutes after 8 s. |
-| Overtaking | `lanechange.rs` | On two-lane roads where the markings allow it, drivers who overtake (normal and aggressive) pass a car going under 85% of their speed in the opposing lane when the oncoming gap allows it and the pass ends at least 25 m before the lane ends. Any driver goes round a stopped wreck this way. |
+| Overtaking | `lanechange.rs` | On two-lane roads where the markings allow it, drivers who overtake (normal and aggressive) pass a car going under 85% of their speed in the opposing lane when the oncoming gap allows it and the pass ends at least 25 m before the lane ends. In streets under 600 m with a limit below 60 km/h nobody passes a car that moves: there is seldom a way back in. Any driver goes round a stopped wreck this way. |
 | Lateral | `mod.rs` | Each car has a lateral offset in its lane and a sideways speed that eases in and out (at most 1.4 m/s² and 0.3 m/s + 22 % of its speed, 1.2 to 1.5 m/s at the top), so a lane change takes 3 to 5 s, a crawling car hardly gets sideways, and the nose points where the car goes. Cars far from the camera are worked out every half second but drawn rolling on between (`drawn_pose`). It pulls to the kerb for emergency vehicles and swerves round obstacles. It will not move sideways into a car alongside. |
 | Courtesy | `junction.rs` | A car that has stood at a line for 25 s is let in by slow traffic: for the last place in an exit lane whoever has waited longest goes first, and a crawling main-road queue leaves the junction open half of the time. |
 | Lights | `world.rs` | Indicators before turns and lane changes (a personality's `indicator_use`), brake lights when slowing, and hazards when crashed, broken down or on scene as an emergency vehicle. Headlights (low beam, with tail lights) when the sun is less than 4 degrees up, in rain (`rain` > 0.35) or fog (`fog_density` > 0.003). The procedural cars have lamp lenses that glow with these; materialized cars within 150 m of the camera also cast real light (two headlight spots, tail, brake and indicator lights, through `lights.rs`'s clustered lights), further ones and far cars only glow. |
@@ -148,6 +148,15 @@ the rigid autopilot then overshot stops and cut corners into the next lane, whic
 camera came from (21 of 554 cars in a short run with 600 cars). Light cars cannot collide, so crashes between
 traffic cars now happen only if someone (the player) is involved.
 
+## Buses
+
+Where a town has bus stops (the planner puts them up in towns from the 20th century on), small buses go round them from
+5:00 to 23:30 (`src/traffic/bus.rs`). A round takes each stop in turn, always the nearest one not yet served; there is
+a bus for about every seven minutes of it, six at most. A bus draws in to the kerb, stands there for 16 seconds and
+pulls out when nobody is coming from behind; cars overtake it where the other lane is free. The commuters who wait at
+the stop ([POPULATION.md](POPULATION.md)) walk to its door and are gone with it. `traffic_state` lists `bus_stops` and
+`buses` (the stop each goes to, and `at_stop` while it stands there). `traffic_start {buses: false}` or `set_traffic {buses: false}` leaves them out.
+
 ## Parking
 
 Trips that end in parking reserve a space (`occupy`) when the trip starts. The car stops alongside the space, drives
@@ -159,18 +168,18 @@ spaces. Traffic marks the spaces it uses with ids that have bit 40 set, so they 
 
 | Distance from the camera | What it is | Cost |
 |---|---|---|
-| within `materialize_radius` (220 m, at most `max_materialized` = 40) | a fleet vehicle at the Light level, given its exact lane path, standing on the drawn road. It goes Rigid only next to the player's car or another non-traffic vehicle. Its pose is read back into the AI every frame. | the fleet's Light or Rigid cost |
+| within `materialize_radius` (220 m, at most `max_materialized` = 40) | a fleet vehicle at the Light level, given its exact lane path, standing on the drawn road. It goes Rigid only next to the player's car or another non-traffic vehicle, and becomes a soft body that dents only in a crash (at most `crash_budget`, 8, at once). Its pose is read back into the AI every frame. | the fleet's Light or Rigid cost |
 | within `coarse_radius` (300 m) | abstract, updated every frame | about 0.4 µs per car |
 | further | abstract, updated every 0.5 s with the same rules | about 0.6 µs per update |
 
 Cars without a body (abstract and parked ones) within `far_draw_radius` (1500 m, 0 turns it off) are drawn as
-simple instanced cars: one shared mesh per kind (`procedural::far_mesh`: body, cabin and lamps, under 100 triangles,
-no wheels), one instance per car at the simulation's own position and heading, on the ground (road decks
+simple instanced cars: one shared mesh per kind (`procedural::far_mesh`: body, cabin, wheels and lamps, about 400 triangles;
+within 45 m the whole model, `procedural::near_mesh`), one instance per car at the simulation's own position and heading, on the ground (road decks
 included, from a 2 m height cache filled as cars reach new cells), in its paint, with headlights at night and brake
 lights and indicators. No physics. So a view from above a busy town looks busy. Cost: in a modern town of 8000 at
 17:00 with about 900 cars, 400 to 860 far cars were drawn (one instanced draw per kind), and `traffic_state` reported
 the CPU side (`ms.far_cars`) at 0.4 to 1 ms a frame on a slow container CPU, up to 2.4 ms in the first frames
-after the camera jumps (ground look-ups for cells not yet cached); the GPU draws them as three instanced draws of under 100 triangles each; `far_draw_radius: 0` turns it off.
+after the camera jumps (ground look-ups for cells not yet cached); the GPU draws them as a few instanced draws; `far_draw_radius: 0` turns it off.
 
 Materialized cars carry the name `traffic:<id>`. Scenes do not save them. A scene saves the traffic settings
 instead (the `traffic` key), and loading it starts the traffic again once the road network is built.

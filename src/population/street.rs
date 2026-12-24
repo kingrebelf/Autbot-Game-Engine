@@ -185,7 +185,9 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
     if p.way_out() {
         // at the stop until the bus comes
         let wait = super::sim::hours_until(hour, r.shift[0]);
-        return (p.kind == BUS_OUT && r.activity == Activity::Work && wait < 0.4).then_some(if how < 0.4 { Stance::Phone } else if how < 0.55 { Stance::Talk } else if how < 0.75 { Stance::FoldArms } else { Stance::Stand });
+        // (one that really comes may be late)
+        let late = 24.0 - wait < BUS_LATE_H && crate::traffic::bus::at(p.front()) != crate::traffic::bus::Service::No;
+        return (p.kind == BUS_OUT && r.activity == Activity::Work && (wait < 0.4 || late)).then_some(if how < 0.4 { Stance::Phone } else if how < 0.55 { Stance::Talk } else if how < 0.75 { Stance::FoldArms } else { Stance::Stand });
     }
     if p.outdoor() {
         if matches!(r.activity, Activity::Work) {
@@ -240,6 +242,9 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
         _ => None,
     }
 }
+
+/// How long someone waits for a bus beyond its time (hours) before they walk off and find another way.
+const BUS_LATE_H: f32 = 0.4;
 
 impl Street {
     /// Forget stands whose owners `keep` says no to, and empty circles.

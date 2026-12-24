@@ -356,6 +356,8 @@ pub struct Sim {
     pub dampers: Vec<super::dampers::Damper>,
     pub aids: super::aids::Aids,
     pub deform: super::deform::Deform,
+    /// what has come off (stray.rs)
+    pub strays: super::stray::Strays,
     /// weight, steady forces and the wind on each node, worked out every few steps
     steady: Vec<DVec3>,
     /// the collision nodes near enough to the ground to reach it before they are looked up again
@@ -557,6 +559,7 @@ impl Sim {
             group_broken: vec![false; ng],
             hydros,
             torsion,
+            strays: Default::default(),
             slides: d.slides.iter().map(|sl| SlideDef { spring: sl.rail.iter().chain([&sl.node]).fold(sl.spring.min(5.0e6), |k, &i| kept(k, kcap[i])), ..sl.clone() }).collect(),
             aero: d.triangles.clone(),
             wheels,
@@ -612,12 +615,25 @@ impl Sim {
     pub fn update_com(&mut self) {
         let mut c = DVec3::ZERO;
         let mut v = DVec3::ZERO;
+        let mut mass = self.mass;
         for i in 0..self.x.len() {
             c += self.x[i] * self.m[i];
             v += self.v[i] * self.m[i];
         }
-        self.com = c / self.mass.max(1e-6);
-        self.com_v = v / self.mass.max(1e-6);
+        for (i, _) in self.strays.off.iter().enumerate().filter(|(_, off)| **off) {
+            c -= self.x[i] * self.m[i];
+            v -= self.v[i] * self.m[i];
+            mass -= self.m[i];
+        }
+        self.com = c / mass.max(1e-6);
+        self.com_v = v / mass.max(1e-6);
+    }
+
+    /// Pairs of nodes held together by something other than a beam: torsion bars, slides.
+    pub(crate) fn other_links(&self) -> Vec<(u32, u32)> {
+        let bars = self.torsion.iter().filter(|t| !t.broken).flat_map(|t| [(t.n[0], t.n[1]), (t.n[1], t.n[2]), (t.n[2], t.n[3])]);
+        let slides = self.slides.iter().flat_map(|s| s.rail.iter().map(|r| (s.node as u32, *r as u32)));
+        bars.chain(slides).collect()
     }
 
     /// The vehicle's axes in the site frame from its reference nodes: (forward, up, left).
@@ -684,6 +700,7 @@ impl Sim {
         let speed = self.speed();
         self.drivetrain.frame(&self.controls, speed, cfg, &self.wheels, dt);
         self.steering(dt, cfg, speed);
+        super::stray::look(self);
         // what bent or broke since the last frame reaches the machinery (deform.rs)
         self.deform.scan(&self.beams, self.damage.broken, &mut self.drivetrain, &mut self.aero, &mut self.news, cfg.engine_damage);
     }
@@ -1189,6 +1206,7 @@ impl Sim {
         }
         self.drivetrain.repair();
         self.deform.reset();
+        self.strays.clear();
         self.damage = Damage::default();
         self.flood.dry_out();
         self.update_com();

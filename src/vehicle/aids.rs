@@ -164,6 +164,8 @@ pub struct Aids {
     pub esc_active: bool,
     pub tcs_active: bool,
     pub yaw_ref: f64,
+    /// the car has stability and traction control of its own (the built-in ones), whatever the settings add
+    pub own: bool,
     tcs_i: f64,
     /// longest and widest distance between wheels, and the steering angle at full lock (learned from the wheels)
     pub wheelbase: f64,
@@ -183,7 +185,7 @@ impl Aids {
     pub fn new(d: &super::def::VehicleDef) -> Aids {
         let y = |w: &WheelDef| (d.nodes[w.node1].pos.y + d.nodes[w.node2].pos.y) * 0.5;
         let (lo, hi) = d.wheels.iter().map(y).fold((f64::MAX, f64::MIN), |a, v| (a.0.min(v), a.1.max(v)));
-        Aids { wheelbase: if hi > lo { hi - lo } else { 0.0 }, lock: 0.6, ..Default::default() }
+        Aids { wheelbase: if hi > lo { hi - lo } else { 0.0 }, lock: 0.6, own: d.model == "procedural", ..Default::default() }
     }
 
     /// One solver step. `hub_speed`: forward speed of each hub along its own rolling direction, m/s.
@@ -253,7 +255,7 @@ impl Aids {
         // stability control: the yaw rate the steering asks for (limited by grip) against the one there is
         self.esc_active = false;
         let mut cut: f64 = 0.0;
-        if cfg.esc && m.speed > 6.0 && wheels.len() >= 4 && self.wheelbase > 0.5 {
+        if (cfg.esc || self.own) && m.speed > 6.0 && wheels.len() >= 4 && self.wheelbase > 0.5 {
             let v = m.speed;
             // an understeer gradient of a tame road car: the characteristic speed is about 25 m/s
             let want = v / self.wheelbase * (steer * self.lock).tan() / (1.0 + (v / 25.0).powi(2));
@@ -287,7 +289,7 @@ impl Aids {
         // traction control: the engine eases off while driven wheels run ahead of the road, and a brake catches
         // the one that spins alone
         self.tcs_active = false;
-        if cfg.tcs && a.throttle > 0.02 {
+        if (cfg.tcs || self.own) && a.throttle > 0.02 {
             let mut worst: f64 = -3.0;
             for w in wheels.iter_mut() {
                 if !w.driven {
@@ -299,7 +301,7 @@ impl Aids {
                 // the launch wants some spin, and tyres pull hardest at about a tenth of slip
                 let allow = 1.1 + v * 0.08;
                 worst = worst.max(s - allow);
-                if s > allow * 3.0 && cfg.esc {
+                if s > allow * 3.0 && (cfg.esc || self.own) {
                     w.aid.extra = w.aid.extra.max(((s - allow * 3.0) * 150.0).min(800.0));
                 }
             }

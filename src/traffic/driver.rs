@@ -323,6 +323,16 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
         d.why = "crashed";
         return d;
     }
+    if matches!(c.state, CarState::AtStop { .. }) {
+        d.a = if v > 0.0 { -2.0 } else { 0.0 };
+        d.why = "at a bus stop";
+        return d;
+    }
+    // a bus draws in to the kerb at its stop, and out again
+    if c.bus.is_some() {
+        let near = matches!((c.seg, c.dest), (Seg::Lane(l), Dest::Lane { lane, s }) if l == lane && (-1.0..28.0).contains(&(s - c.s)));
+        d.lat_target = Some(if near { let k = kerb_offset(sim, net, i); k.signum() * (k.abs() - 1.15).max(0.0) } else { 0.0 });
+    }
     // pull over for an emergency vehicle
     if c.yield_to.is_some() && !c.emergency {
         let kerb = kerb_offset(sim, net, i);

@@ -1,0 +1,185 @@
+use super::super::sim::{Ground, PhysicsCfg, Sim};
+use super::*;
+use glam::DVec3;
+
+/// On flat ground, settled, out of gear with the brakes off.
+fn parked(d: &VehicleDef, cfg: &PhysicsCfg) -> Sim {
+    let mut s = Sim::new(d, DVec3::ZERO, 0.0, cfg);
+    let low = s.x.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+    s.translate(DVec3::new(0.0, 0.02 - low, 0.0));
+    s.ground = Ground::build(0.0, 0.0, 1.0, 300, &|_, _| 0.0);
+    for _ in 0..90 {
+        s.advance(1.0 / 60.0, cfg);
+    }
+    s
+}
+
+#[test]
+fn procedural_cars_build() {
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let s = spec(k).unwrap();
+        println!("{k}: {} nodes, {} beams, {} triangles", d.nodes.len(), d.beams.len(), d.triangles.len());
+        assert!((d.mass() - s.mass).abs() < 1.0, "{k} mass {}", d.mass());
+        assert!(d.nodes.iter().all(|n| n.mass > 0.2), "{k}: a node without mass");
+        assert_eq!(d.wheels.len(), 4);
+        assert!(d.wheels.iter().all(|w| w.has_tire && !w.hub_nodes.is_empty()));
+        assert!(d.triangles.len() < 260, "{k}: {} collision triangles", d.triangles.len());
+        let vis = visual(&d, &[[0.5, 0.1, 0.1, 1.0]]);
+        println!("{k}: {} vertices, {} drawn triangles, {} pieces", vis.mesh.vertices.len(), vis.triangles, vis.chunks.len());
+        // every vertex hangs on nodes near it: a far one flies off when the car bends
+        for c in &vis.chunks {
+            let worst = c.binds.iter().flat_map(|b| b.c.to_vec()).fold(0.0f32, |a, x| a.max(x.abs()));
+            assert!(worst < 6.0, "{k} {}: bound with a coefficient of {worst}", c.name);
+            assert!(c.verts.iter().all(|v| v.pos.iter().all(|x| x.is_finite())), "{k} {}", c.name);
+        }
+        let mean = |i: usize| vis.mesh.vertices.iter().map(move |v| v.pos[i]);
+        let span = |i: usize| mean(i).fold(f32::MIN, f32::max) - mean(i).fold(f32::MAX, f32::min);
+        assert!((span(1) as f64 - s.length).abs() < 0.15, "{k}: {} m long", span(1));
+        // nothing is see-through: the cabin has no interior
+        assert!(!vis.mesh.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a procedural car");
+        let far = far_mesh(k).unwrap();
+        assert!(!far.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a far car");
+        println!("{k}: far {} triangles", far.indices.len() / 3);
+        assert!(far.indices.len() / 3 < 450, "{k}: far car {} triangles", far.indices.len() / 3);
+        // upright in the car frame: the roof is up (+y), the ground at y = 0
+        let top = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        let low = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
+        assert!((top as f64 - (s.wheel_r * 0.75 + s.body_h + s.cabin_h)).abs() < 0.05 && low.abs() < 0.05, "{k}: far car from {low} to {top}");
+        let dt = super::super::drivetrain::Drivetrain::new(&d);
+        assert!(dt.has_engine() && dt.driven[2] && dt.driven[3] && !dt.driven[0]);
+    }
+}
+
+#[test]
+fn they_stand_drive_steer_and_brake() {
+    let cfg = PhysicsCfg::default();
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let mut s = parked(&d, &cfg);
+        let bent = |s: &Sim| s.beams.iter().filter(|b| b.broken).count();
+        assert_eq!(bent(&s), 0, "{k}: broken by standing");
+        let sag = s.com.y;
+        println!("{k}: centre of mass {sag:.2} m up, speed {:.3}", s.com_v.length());
+        assert!(s.com_v.length() < 0.1, "{k} does not come to rest: {:?}", s.com_v);
+        s.controls.throttle = 1.0;
+        let mut t100 = None;
+        for i in 0..60 * 14 {
+            s.advance(1.0 / 60.0, &cfg);
+            if s.speed() > 27.8 && t100.is_none() {
+                t100 = Some(i as f64 / 60.0);
+            }
+        }
+        println!("{k}: 0-100 km/h in {t100:?} s, {:.0} km/h after 14 s", s.speed() * 3.6);
+        assert!(s.speed() > 20.0, "{k}: {} m/s", s.speed());
+        // brake to 15 m/s, then a steady turn
+        s.controls.throttle = 0.0;
+        s.controls.brake = 1.0;
+        let (v0, x0, mut n) = (s.speed(), s.com, 0);
+        while s.speed() > 14.0 && n < 600 {
+            s.advance(1.0 / 60.0, &cfg);
+            n += 1;
+        }
+        let dist = (s.com - x0).length();
+        println!("{k}: braking {:.2} g", (v0 * v0 - s.speed().powi(2)) / (2.0 * dist) / 9.81);
+        s.controls.brake = 0.0;
+        s.controls.throttle = 0.25;
+        s.controls.steer = 0.5;
+        let h0 = s.axes().0;
+        let mut turned = 0.0;
+        let mut last = h0;
+        for _ in 0..180 {
+            s.advance(1.0 / 60.0, &cfg);
+            let h = s.axes().0;
+            turned += last.x * h.z - last.z * h.x;
+            last = h;
+        }
+        println!("{k}: turned {:.0} degrees in 3 s at {:.1} m/s, up {:.2}", turned.to_degrees(), s.speed(), s.axes().1.y);
+        assert!(turned > 0.5, "{k}: steers right by {turned}");
+        assert!(s.axes().1.y > 0.95, "{k} rolled over");
+        assert_eq!(bent(&s), 0, "{k}: broken by driving");
+    }
+}
+
+/// Into a wall (a steep bank) at `kmh`. Returns the car before (nodes in its frame), and after.
+fn into_wall(kind: &str, kmh: f64, cfg: &PhysicsCfg) -> (VehicleDef, Vec<DVec3>, Vec<DVec3>, Sim) {
+    let d = def(kind).unwrap();
+    let mut s = parked(&d, cfg);
+    let frame = |s: &Sim| -> Vec<DVec3> {
+        let (f, u, l) = s.axes();
+        s.x.iter().map(|x| *x - s.x[s.refn[0]]).map(|q| DVec3::new(q.dot(l), -q.dot(f), q.dot(u))).collect()
+    };
+    let before = frame(&s);
+    s.v.iter_mut().for_each(|v| v.z -= kmh / 3.6);
+    let nose = s.x.iter().map(|p| p.z).fold(f64::MAX, f64::min);
+    s.ground = Ground::build(0.0, s.com.z, 0.25, 400, &|_, z| if z < nose - 0.4 { 3.0 } else { 0.0 });
+    for _ in 0..60 {
+        s.advance(1.0 / 60.0, cfg);
+    }
+    let after = frame(&s);
+    (d, before, after, s)
+}
+
+#[test]
+fn a_wall_crumples_the_nose_and_spares_the_cabin() {
+    for k in KINDS {
+        let (d, a, b, s) = into_wall(k, 56.0, &PhysicsCfg::default());
+        let id = |n: &str| d.nodes.iter().position(|x| x.id == n).unwrap();
+        let shorter = |p: &str, q: &str| (a[id(p)] - a[id(q)]).length() - (b[id(p)] - b[id(q)]).length();
+        let (nose, cabin, roof) = (shorter("s0fc", "s3fc"), shorter("s3fc", "s6fc"), shorter("r0l", "s3fl"));
+        println!("{k}: nose {nose:.2} m shorter, cabin {cabin:.3}, roof {roof:.3}, fired {:?}, {} beams broken", s.deform.fired_list(), s.damage.broken);
+        assert!((0.15..0.7).contains(&nose), "{k}: the nose crumples by {nose}");
+        assert!(cabin.abs() < 0.08 && roof.abs() < 0.1, "{k}: the cabin holds: {cabin} {roof}");
+        assert!(s.deform.fired("lamp_FL") && s.deform.fired("lamp_FR"), "{k}: the headlamps are gone");
+        assert!(!s.deform.fired("lamp_RL") && !s.deform.fired("glass_rear"), "{k}: the rear is whole");
+        // and the picture shows it
+        let mut vis = visual(&d, &[WHITE]);
+        assert!(super::super::flex::show_damage(&mut vis, |g| s.deform.fired(g)) >= 2);
+    }
+}
+
+#[test]
+fn a_nudge_leaves_no_mark_and_the_profiles_switch_damage_off() {
+    let (_, _, _, s) = into_wall("sedan", 4.0, &PhysicsCfg::default());
+    assert!(s.deform.fired_list().is_empty() && s.damage.broken == 0, "4 km/h: {:?}", s.deform.fired_list());
+    for p in ["durable", "arcade"] {
+        let cfg = PhysicsCfg::profile(p).unwrap();
+        let (d, a, b, s) = into_wall("sedan", 56.0, &cfg);
+        let id = |n: &str| d.nodes.iter().position(|x| x.id == n).unwrap();
+        let bent = ((a[id("s0fc")] - a[id("s3fc")]).length() - (b[id("s0fc")] - b[id("s3fc")]).length()).abs();
+        assert!(bent < 0.05 && s.damage.broken == 0 && s.deform.fired_list().is_empty(), "{p}: bent by {bent}, {:?}", s.deform.fired_list());
+    }
+}
+
+/// What a car costs to make: one appears in a frame whenever traffic comes near.
+#[test]
+fn cheap_to_make() {
+    let cfg = PhysicsCfg::default();
+    let d = def("sedan").unwrap();
+    let _ = visual(&d, &[WHITE]);
+    let time = |f: &dyn Fn()| {
+        let t = std::time::Instant::now();
+        (0..20).for_each(|_| f());
+        t.elapsed().as_secs_f64() * 1000.0 / 20.0
+    };
+    println!("copy of the model {:.2} ms, solver {:.2} ms, definition {:.2} ms", time(&|| drop(visual(&d, &[WHITE]))), time(&|| drop(Sim::new(&d, DVec3::ZERO, 0.0, &cfg))), time(&|| drop(def("sedan"))));
+}
+
+#[test]
+fn they_keep_a_straight_line_under_power() {
+    for k in KINDS {
+        let d = def(k).unwrap();
+        for grip in [1.0, 0.5] {
+            let cfg = PhysicsCfg { ground_friction: grip, ..Default::default() };
+            let mut s = parked(&d, &cfg);
+            let (x0, z0) = (s.com.x, s.com.z);
+            s.controls.throttle = 1.0;
+            for _ in 0..480 {
+                s.advance(1.0 / 60.0, &cfg);
+            }
+            let (side, along) = ((s.com.x - x0).abs(), (s.com.z - z0).abs());
+            println!("{k} grip {grip}: {side:.2} m aside in {along:.0} m, {:.0} km/h", s.speed() * 3.6);
+            assert!(side < along * 0.03, "{k} at grip {grip}: {side} aside in {along}");
+        }
+    }
+}

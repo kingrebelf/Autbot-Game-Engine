@@ -32,6 +32,10 @@ pub enum What {
     Stone(u32),
 }
 
+/// Loose things lighter than this, kg, give way when something presses them onto the ground, at this push per kg, m/s2.
+const LIGHT: f64 = 12.0;
+const SQUASH: f64 = 40.0;
+
 /// One side of a contact: something with shapes that points are pushed out of.
 #[derive(Clone, Debug)]
 pub struct Proxy {
@@ -308,7 +312,9 @@ impl Proxy {
         if k <= 0.0 {
             return None;
         }
-        let jn = (out - vn) / k;
+        // (a cone or a box under a car is squashed: it cannot carry the car, nor be pressed through the road)
+        let light = self.im * LIGHT > 1.0 && n.y > 0.4;
+        let jn = ((out - vn) / k).min(if light { SQUASH * h / self.im } else { f64::INFINITY });
         let (bulk, im) = side.bulk(x, n);
         side.apply(pt, x, n * jn);
         self.kick(x, n * -jn);

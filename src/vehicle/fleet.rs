@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 /// What to spawn.
 #[derive(Clone, Debug)]
 pub enum CarKind {
-    /// a built-in car: `sedan`, `hatch` or `van` (Rigid and Light levels)
+    /// a built-in car: `sedan`, `hatch`, `van` or `bus` (Light unless `level` says otherwise)
     Procedural(String),
     /// a BeamNG mod's model and configuration ("" for the default)
     Mod { model: String, config: String },
@@ -134,7 +134,7 @@ pub fn set_level(e: &mut Engine, id: u32, level: Option<Level>, pin: bool) -> Re
         return Ok(v.lv.level);
     };
     if l > v.lv.max_level {
-        return Err(format!("vehicle {id} can run at most at level {} (procedural cars have no soft-body tyres)", v.lv.max_level.name()));
+        return Err(format!("vehicle {id} can run at most at level {}", v.lv.max_level.name()));
     }
     let from = v.lv.level;
     super::decks::from_height(v.sim.com.y, || super::levels::transition(&mut v.sim, &mut v.lv, &v.def, l, &ground))?;

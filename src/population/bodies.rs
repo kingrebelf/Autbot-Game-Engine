@@ -11,6 +11,7 @@ use crate::nav::agents::{Agent, Behaviour, State};
 use crate::nav::crowd::{self, Gait, Hold, Mover, Walker};
 use crate::nav::profile::Profile;
 use crate::scene::Entity;
+use crate::traffic::bus::{self, Service};
 use genesis::d2;
 use glam::Vec3;
 use serde_json::json;
@@ -464,6 +465,22 @@ pub fn choose(e: &mut Engine, now: f64) {
         };
         let p = &st.places[pi];
         let stand = st.street.stands.get(&r.id);
+        // at the bus stop: into the bus that stands there, and gone until the evening
+        if p.kind == BUS_OUT {
+            if st.boarded.get(&r.id).is_some_and(|until| *until > now) {
+                continue;
+            }
+            if let (Some(spot), Service::Here(door)) = (r.spot, bus::at(p.front())) {
+                if d2(spot, door.into()) < 15.0 * 15.0 {
+                    st.boarded.insert(r.id, now + 1.0);
+                    let r = &mut st.residents[i];
+                    sim::walk_to(r, &st.places, now, door.into(), false);
+                    r.spot = None;
+                }
+                cands.push((d, st.residents[i].id, i));
+                continue;
+            }
+        }
         if r.spot.is_none() {
             // is there something of what they do here that shows from the street?
             let stay = (r.until * 8.0) as i64;
@@ -493,6 +510,9 @@ pub fn choose(e: &mut Engine, now: f64) {
             }
             cands.push((d, st.residents[i].id, i));
         }
+    }
+    if st.boarded.len() > 512 {
+        st.boarded.retain(|_, until| *until > now);
     }
     if st.no_room.len() > 4096 {
         st.no_room.clear();

@@ -311,6 +311,7 @@ impl RoadNetwork {
                 }
             }
         }
+        self.serve_every_lane(jid, &lanes_of, &mut conns, centre, kind, ring_r);
         for (k, c) in conns.iter_mut().enumerate() {
             c.id = ConnectorId { junction: jid.0, idx: k as u16 };
         }
@@ -472,6 +473,30 @@ impl RoadNetwork {
         if control == Control::Signal {
             let ctl = signals::plan(self, jid, cfg.as_ref());
             self.junctions[jid.0 as usize].as_mut().unwrap().signal = Some(ctl);
+        }
+    }
+
+    /// Turns take the kerb lane or the inner lane, so where no traffic goes straight into a road (a fork, a road that
+    /// widens at the junction, a motorway that starts at its ramps) some of its lanes would have no way in, or no way
+    /// on. Those share the movement of the nearest lane beside them that has one.
+    #[allow(clippy::too_many_arguments)]
+    fn serve_every_lane(&self, jid: JunctionId, lanes_of: &[(Vec<LaneId>, Vec<LaneId>)], conns: &mut Vec<Connector>, centre: Vec3, kind: JunctionKind, ring_r: f32) {
+        for (ins, outs) in lanes_of {
+            for (lanes, entering) in [(ins, false), (outs, true)] {
+                let end = |c: &Connector| if entering { c.to } else { c.from };
+                for (k, &lane) in lanes.iter().enumerate() {
+                    if conns.iter().any(|c| end(c) == lane) {
+                        continue;
+                    }
+                    let beside = |c: &Connector| lanes.iter().position(|&l| l == end(c)).map(|i| i.abs_diff(k));
+                    let model = conns.iter().filter_map(|c| beside(c).map(|d| (d, c.movement != Movement::Straight, c))).min_by_key(|m| (m.0, m.1)).map(|m| (m.2.from, m.2.to, m.2.movement, m.2.grade_separated));
+                    let Some((from, to, mv, separated)) = model else { continue };
+                    let (from, to) = if entering { (from, lane) } else { (lane, to) };
+                    let mut c = self.make_connector(jid, from, to, mv, centre, kind, ring_r);
+                    c.grade_separated = separated;
+                    conns.push(c);
+                }
+            }
         }
     }
 

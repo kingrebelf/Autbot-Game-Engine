@@ -893,6 +893,12 @@ pub fn with_plan<R>(name: &str, f: impl FnOnce(&SettlementPlan) -> R) -> Option<
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(name).map(|st| f(&st.plan))
 }
 
+/// Where the features of a kind stand (`bus_stop`...), in every plan.
+pub fn features_of(kind: &str) -> Vec<[f32; 2]> {
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    plans.values().flat_map(|s| s.plan.features.iter().filter(|f| f.kind == kind).map(|f| [f.pos[0], f.pos[2]])).collect()
+}
+
 /// What building a highway network put in the world.
 #[derive(Default)]
 pub(super) struct Made {

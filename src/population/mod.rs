@@ -112,6 +112,8 @@ pub struct PopState {
     to_spawn: Vec<(u32, Tier)>,
     /// (resident, stay) for which there was no room outside
     no_room: HashMap<u32, i64>,
+    /// got on a bus: not at the stop again before this time
+    boarded: HashMap<u32, f64>,
     /// residents others walk with
     leaders: std::collections::HashSet<u32>,
     seats_at: f64,
@@ -1066,6 +1068,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     st.door_free.clear();
     st.leaders.clear();
     st.no_room.clear();
+    st.boarded.clear();
     st.settle_until = e.time + 4.0;
     Ok(())
 }
