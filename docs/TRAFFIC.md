@@ -150,6 +150,8 @@ traffic cars now happen only if someone (the player) is involved.
 
 ## Buses
 
+![Commuters at a bus stop walk to the door of the town's bus](images/vehicles/bus_stop.jpg)
+
 Where a town has bus stops (the planner puts them up in towns from the 20th century on), small buses go round them from
 5:00 to 23:30 (`src/traffic/bus.rs`). A round takes each stop in turn, always the nearest one not yet served; there is
 a bus for about every seven minutes of it, six at most. A bus draws in to the kerb, stands there for 16 seconds and
