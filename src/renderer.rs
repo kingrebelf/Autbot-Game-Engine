@@ -762,7 +762,7 @@ pub struct Renderer {
     ent_glass: HashMap<(u32, i32), bool>,
     /// how many textured materials there were when `ent_glass` was worked out
     ent_glass_mats: usize,
-    pub ent_meshes: HashMap<String, MeshRange>,
+    pub ent_meshes: rustc_hash::FxHashMap<String, MeshRange>,
     /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame into the entity
     /// mesh arena's vertex buffer (which has STORAGE usage for it)
     pub skin: crate::skin::Skinner,
@@ -1752,7 +1752,7 @@ impl Renderer {
         let bg_particles = one(&particle_buf, &bgl_storage_r);
         // (room for the primitives and a town's building kit before the first growth: 8 MiB of vertices, 4 of indices)
         let mut ent_arena = crate::ent_draw::MeshArena::new(&device, 1 << 18, 1 << 20, rt_usage | wgpu::BufferUsages::STORAGE);
-        let mut ent_meshes = HashMap::new();
+        let mut ent_meshes = rustc_hash::FxHashMap::default();
         for (name, m) in crate::scene::primitive_meshes() {
             if let Some(r) = ent_arena.add(&device, &queue, &m) {
                 ent_meshes.insert(name.to_string(), r);

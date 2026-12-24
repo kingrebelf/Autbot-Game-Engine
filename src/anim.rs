@@ -795,7 +795,7 @@ pub struct Inst {
 #[derive(Default)]
 pub struct Anims {
     pub models: HashMap<String, Result<Arc<Model>, String>>,
-    pub inst: HashMap<u32, Inst>,
+    pub inst: rustc_hash::FxHashMap<u32, Inst>,
     /// GPU vertex ranges of removed entities, kept for the next entity of the same model
     free: HashMap<String, Vec<crate::renderer::MeshRange>>,
     scratch: Vec<Vertex>,

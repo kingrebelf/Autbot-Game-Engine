@@ -312,6 +312,7 @@ dependencies = [
  "rayon",
  "rhai",
  "roxmltree",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "ttf-parser",
