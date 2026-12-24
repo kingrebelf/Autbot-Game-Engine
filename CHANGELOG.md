@@ -16,6 +16,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   before, and the first such picture was taken from behind it instead. The camera in the answer is the one the picture
   was taken with.
 
+### Rocks that stop cars, blasts that do not stutter
+- Rocks, stumps, fallen trunks and logs of the forest are solid in the shape they are drawn: cars hit and climb them,
+  loose things and rubble come to rest on them, falling trees land on them and the player stands on them. Cars used to
+  drive straight through.
+- Big blasts no longer freeze the picture. 100 kg of TNT in a town of 1,265 buildings held one frame for 3.8 s on a 4-core
+  machine; the longest is now 72 ms, and 75 ms for a tonne. Forest and buildings are worked out on other threads while
+  the pressure front is on its way, trees are looked up once per piece of land and not once per brick, and rubble uses
+  a cheaper test against flying through walls.
+- Rooms of buildings near the player are planned on another thread and appear one building at a time: walking into a
+  town centre no longer costs a frame of up to 170 ms.
+- `vehicle_state` has `ground_speed_kmh` and `reversing`. (With automatic gears a brake held at a standstill selects
+  reverse; use the handbrake to park.)
+
 ### The start world, finished off
 - You start in an open glade facing the peaks. A start without a set place now picks the scene's glade or open woodland,
   where it used to pick the thickest wood nearby, often the inside of a bush.
