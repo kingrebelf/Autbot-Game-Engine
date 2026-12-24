@@ -293,7 +293,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         "console" => f.console(),
         "coat_rack" => f.coats(),
         k => {
-            if !f.fitting(k) {
+            if !f.fitting(k) && !f.civic_fitting(k) {
                 let (w, h, d) = (f.w * 0.5, f.h, f.d * 0.5);
                 let m = f.c.wood;
                 f.k.soft([-w, 0.0, -d], [w, h, d], 0.02, &m);
@@ -614,7 +614,7 @@ impl F {
         self.k.soft([-w + 0.15, 0.48, -d + 0.1], [w - 0.15, 0.6, -d + 0.45], 0.05, &linen);
     }
 
-    fn hospital_bed(&mut self) {
+    pub fn hospital_bed(&mut self) {
         if self.e < 5 {
             return self.bed();
         }

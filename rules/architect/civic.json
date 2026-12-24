@@ -563,7 +563,7 @@
       {"room": "commentary_box", "count": [2, 4], "more": 0.6}
     ]},
     {"name": "Hospitality", "zone": "public", "floor": "upper", "rooms": [
-      {"room": "hospitality_box", "count": [4, 8], "must": true, "more": 4},
+      {"room": "hospitality_box", "count": [4, 8], "must": true, "more": 1.5},
       {"room": "canteen_kitchen"}
     ]},
     {"name": "Management", "zone": "staff", "floor": "upper", "rooms": [
@@ -611,7 +611,7 @@
       {"room": "commentary_box", "count": [2, 4], "more": 0.6}
     ]},
     {"name": "Hospitality", "zone": "public", "floor": "upper", "rooms": [
-      {"room": "hospitality_box", "count": [4, 8], "must": true, "more": 4},
+      {"room": "hospitality_box", "count": [4, 8], "must": true, "more": 1.5},
       {"room": "canteen_kitchen"}
     ]},
     {"name": "Management", "zone": "staff", "floor": "upper", "rooms": [
@@ -687,7 +687,7 @@
   "detectives": [{"item": "case_board", "x": 0.2, "y": 1.0, "face": "door"}, {"item": "whiteboard", "x": 0.8, "y": 1.0, "face": "door"}, {"item": "water_cooler", "x": 0.95, "y": 0.0, "face": "far"}, {"item": "wall_map", "x": 0.0, "y": 0.5, "face": "right"}],
   "incident_room": [{"item": "case_board", "x": 0.1, "y": 1.0, "face": "door", "n": [3, 1], "step": [2.7, 0.0]}, {"item": "conference_table", "x": 0.5, "y": 0.45, "face": "left", "must": true}, {"item": "wall_screens", "x": 0.0, "y": 0.5, "face": "right", "eras": [5, 7]}, {"item": "wall_map", "x": 1.0, "y": 0.5, "face": "left"}, {"item": "computer_desk", "x": 0.1, "y": 0.0, "face": "far", "n": [2, 1], "step": [1.5, 0.0], "eras": [5, 7]}, {"item": "filing_cabinet", "x": 0.9, "y": 0.0, "face": "far"}],
   "forensic_lab": [{"item": "lab_island", "x": 0.5, "y": 0.5, "face": "left", "from_m2": 24.0}],
-  "engine_bay": [{"item": "fire_engine", "x": 0.15, "y": 0.12, "face": "door", "n": [4, 2], "step": [4.6, 9.2], "must": true, "eras": [5, 7]}, {"item": "steam_engine_fire", "x": 0.15, "y": 0.15, "face": "door", "n": [4, 2], "step": [4.4, 6.0], "must": true, "eras": [3, 4]}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "hose_rack", "x": 0.02, "y": 0.0, "face": "far"}, {"item": "wall_map", "x": 0.6, "y": 1.0, "face": "door"}, {"item": "alarm_panel", "x": 0.9, "y": 0.0, "face": "far"}],
+  "engine_bay": [{"item": "fire_engine", "x": 0.15, "y": 0.1, "face": "door", "n": [4, 2], "step": [4.6, 9.2], "must": true, "eras": [5, 7]}, {"item": "steam_engine_fire", "x": 0.15, "y": 0.15, "face": "door", "n": [4, 2], "step": [4.4, 6.0], "must": true, "eras": [3, 4]}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "hose_rack", "x": 0.02, "y": 0.0, "face": "far"}, {"item": "wall_map", "x": 0.6, "y": 1.0, "face": "door"}, {"item": "alarm_panel", "x": 0.9, "y": 0.0, "face": "far"}],
   "breathing_room": [{"item": "tool_board", "x": 0.0, "y": 0.5, "face": "right"}],
   "fire_workshop": [{"item": "tool_board", "x": 0.5, "y": 1.0, "face": "door"}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}],
   "watch_room": [{"item": "dispatch_console", "x": 0.5, "y": 0.6, "face": "far", "eras": [5, 7], "must": true}, {"item": "bell_stand", "x": 0.5, "y": 1.0, "face": "door", "eras": [3, 4], "must": true}, {"item": "wall_map", "x": 0.0, "y": 0.5, "face": "right"}, {"item": "alarm_panel", "x": 1.0, "y": 0.5, "face": "left"}, {"item": "wall_screens", "x": 0.5, "y": 1.0, "face": "door", "eras": [5, 7]}, {"item": "filing_cabinet", "x": 1.0, "y": 0.05, "face": "left"}],
@@ -789,8 +789,8 @@
   "screen_house": [{"item": "bar_screen", "x": 0.1, "y": 0.6, "face": "door", "n": [5, 1], "step": [3.6, 0.0], "must": true}, {"item": "conveyor", "x": 0.5, "y": 0.1, "face": "door"}, {"item": "control_panel", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "pipe_wall", "x": 0.2, "y": 1.0, "face": "door", "n": [3, 1], "step": [3.4, 0.0]}, {"item": "linen_cage", "x": 0.95, "y": 0.0, "face": "far"}],
   "blower_hall": [{"item": "air_blower", "x": 0.1, "y": 0.6, "face": "door", "n": [6, 1], "step": [3.2, 0.0], "must": true}, {"item": "pipe_wall", "x": 0.05, "y": 1.0, "face": "door", "n": [5, 1], "step": [3.4, 0.0]}, {"item": "control_panel", "x": 0.1, "y": 0.0, "face": "far", "n": [2, 1], "step": [2.6, 0.0]}, {"item": "extinguisher", "x": 0.8, "y": 0.0, "face": "far"}],
   "sludge_hall": [{"item": "sludge_press", "x": 0.15, "y": 0.55, "face": "door", "n": [4, 1], "step": [3.8, 0.0], "must": true}, {"item": "chemical_tank", "x": 0.0, "y": 0.0, "face": "right"}, {"item": "dosing_skid", "x": 0.5, "y": 0.0, "face": "far"}, {"item": "conveyor", "x": 0.9, "y": 0.15, "face": "door", "chance": 0.0}, {"item": "control_panel", "x": 0.2, "y": 0.0, "face": "far"}, {"item": "pipe_wall", "x": 0.2, "y": 1.0, "face": "door", "n": [3, 1], "step": [3.4, 0.0]}],
-  "turbine_hall": [{"item": "turbine_set", "x": 0.5, "y": 0.5, "face": "left", "n": [1, 3], "step": [0.0, 8.2], "must": true}, {"item": "control_panel", "x": 0.05, "y": 0.0, "face": "far", "n": [3, 1], "step": [2.6, 0.0]}, {"item": "pipe_wall", "x": 0.1, "y": 1.0, "face": "door", "n": [8, 1], "step": [3.6, 0.0]}, {"item": "extinguisher", "x": 0.5, "y": 0.0, "face": "far"}],
-  "boiler_house": [{"item": "boiler", "x": 0.1, "y": 0.6, "face": "door", "n": [4, 1], "step": [9.0, 0.0], "must": true}, {"item": "control_panel", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "pipe_wall", "x": 0.1, "y": 1.0, "face": "door", "n": [6, 1], "step": [3.6, 0.0]}, {"item": "air_blower", "x": 0.9, "y": 0.02, "face": "door", "chance": 0.0}, {"item": "extinguisher", "x": 0.5, "y": 0.0, "face": "far"}],
+  "turbine_hall": [{"item": "turbine_set", "x": 0.5, "y": 0.06, "face": "left", "n": [1, 14], "step": [0.0, 9.0], "must": true}, {"item": "control_panel", "x": 0.05, "y": 0.0, "face": "far", "n": [3, 1], "step": [2.6, 0.0]}, {"item": "pipe_wall", "x": 0.1, "y": 1.0, "face": "door", "n": [8, 1], "step": [3.6, 0.0]}, {"item": "extinguisher", "x": 0.5, "y": 0.0, "face": "far"}],
+  "boiler_house": [{"item": "boiler", "x": 0.5, "y": 0.1, "face": "door", "n": [2, 9], "step": [9.0, 11.0], "must": true}, {"item": "control_panel", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "pipe_wall", "x": 0.1, "y": 1.0, "face": "door", "n": [6, 1], "step": [3.6, 0.0]}, {"item": "air_blower", "x": 0.9, "y": 0.02, "face": "door", "chance": 0.0}, {"item": "extinguisher", "x": 0.5, "y": 0.0, "face": "far"}],
   "switch_room": [{"item": "switchgear", "x": 0.02, "y": 1.0, "face": "door", "n": [8, 1], "step": [3.05, 0.0], "must": true}, {"item": "switchgear", "x": 0.02, "y": 0.0, "face": "far", "n": [3, 1], "step": [3.05, 0.0]}, {"item": "battery_rack", "x": 0.0, "y": 0.5, "face": "right"}, {"item": "alarm_panel", "x": 1.0, "y": 0.3, "face": "left"}, {"item": "info_panel", "x": 1.0, "y": 0.7, "face": "left"}],
   "transformer_room": [{"item": "transformer", "x": 0.1, "y": 0.5, "face": "door", "n": [4, 1], "step": [3.6, 0.0], "must": true}, {"item": "extinguisher", "x": 0.1, "y": 0.0, "face": "far"}, {"item": "info_panel", "x": 0.8, "y": 0.0, "face": "far"}],
   "stand_lobby": [{"item": "issue_desk", "x": 0.5, "y": 0.7, "face": "door", "must": true}, {"item": "trophy_case", "x": 0.0, "y": 0.1, "face": "right", "n": [1, 3], "step": [0.0, 2.0]}, {"item": "trophy_case", "x": 1.0, "y": 0.1, "face": "left", "n": [1, 2], "step": [0.0, 2.0]}, {"item": "flags", "x": 0.95, "y": 1.0, "face": "door"}, {"item": "sofa", "x": 0.85, "y": 0.3, "face": "door", "chance": 0.0}, {"item": "departures_screen", "x": 0.5, "y": 1.0, "face": "door", "eras": [5, 7]}, {"item": "framed_painting", "x": 1.0, "y": 0.7, "face": "left"}],
