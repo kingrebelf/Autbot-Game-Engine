@@ -430,6 +430,8 @@ fn bow_spec(u: f32) -> vec3f {
 fn fs(i: VOut) -> @location(0) vec4f {
     let wp = G.inv_view_proj * vec4f(i.ndc, 1e-6, 1.0);
     let dir = normalize(wp.xyz / wp.w);
+    // (from under water, through so much of it that not even the sun's disc comes through)
+    if (G.misc.w > 0.0 && water_path(dir, 1.0e5) > 200.0) { return vec4f(water_fog(vec3f(0.0), dir * 1.0e5), 1.0); }
     let sp = G.space.w; // 0 on the ground, 1 in space or on an airless body
     // the visible horizon dips below the horizontal with altitude: measure elevation from it
     let rr = G.planet.w / (G.planet.w + max(G.space.x, 0.0));
