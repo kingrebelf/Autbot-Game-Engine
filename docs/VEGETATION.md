@@ -89,7 +89,7 @@ moss, pebbles and turf.
 
 The rules are those of a real wood (`generate_plants` and `Rivals` in `src/forest.rs`):
 
-- **Room.** Every crown needs its place. Two trees may stand no closer than 74 % of the sum of their crown radii, so
+- **Room.** Every crown needs its place. Two trees may stand no closer than 66 % (in the wet tropics, where crowns stand in storeys, 45 %) of the sum of their crown radii, so
   twigs interlock and limbs do not, and no trunk ever stands in another. Of two that are too close the larger wins.
   In dry country the roots compete further out, so savanna trees and desert plants keep a wide distance.
 - **Self-thinning.** Seeds land nearly everywhere under closed canopy, and the contest for room decides who stays. A
