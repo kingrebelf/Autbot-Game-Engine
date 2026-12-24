@@ -640,24 +640,41 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // in the dark the eye loses colour and what is left leans blue
     c = mix(vec3f(l), c, G.post.y * (1.0 - 0.55 * dk));
     c *= mix(vec3f(1.0), vec3f(0.80, 0.92, 1.12), dk);
-    // rain: three layers of thin streaks falling at a slant, nearer ones longer, faster and brighter
+    // rain: drops caught by the shutter as short streaks, in four sheets at their own distances. What stands nearer
+    // than a sheet hides it, the far sheets are fine and dense, and every streak has its own place, length and light.
     let rn = G.style.w * (1.0 - G.space.w);
     if (rn > 0.0 && G.misc.w <= 0.0) {
         var acc = 0.0;
-        for (var layer = 0; layer < 3; layer++) {
+        var scene_d = 1.0e6;
+        if (fd > 0.0) { scene_d = length(rel_at(i.uv, fd)); }
+        // the wind leans them, a little differently as gusts pass
+        let lean = 0.05 + 0.05 * clamp(G.fog.w, 0.0, 4.0) + 0.02 * sin(G.cam_pos.w * 0.7);
+        for (var layer = 0; layer < 4; layer++) {
             let lf = f32(layer);
-            let sc = 34.0 * (1.0 + lf * 0.8);
-            let qx = (i.uv.x * dims.x / dims.y + i.uv.y * 0.10) * sc;
-            let col_id = floor(qx);
-            let h = fract(sin(col_id * 127.1 + lf * 31.7) * 43758.5453);
-            let y = i.uv.y * sc * 0.09 - G.cam_pos.w * (2.6 + 1.2 * h) / (1.0 + 0.35 * lf) + h * 17.0;
-            let h2 = fract(sin((col_id + floor(y) * 57.0) * 91.7 + lf * 13.0) * 43758.5453);
-            let fx = fract(qx) - 0.5 - (h2 - 0.5) * 0.7;
-            let fy = fract(y);
-            let on = step(1.0 - 0.15 - 0.55 * rn, h2);
-            acc += exp(-fx * fx * 1400.0) * smoothstep(0.0, 0.2, fy) * (1.0 - smoothstep(0.55, 0.95, fy)) * on / (1.0 + 0.7 * lf);
+            let dl = 1.6 * exp2(lf * 1.25);                     // metres to the sheet
+            let seen = smoothstep(dl * 0.8, dl * 1.3, scene_d);
+            if (seen <= 0.0) { continue; }
+            // columns a few centimetres apart at the sheet; a drop falls about 8 m/s
+            let cols = 16.0 * exp2(lf * 0.95);
+            let q = vec2f((i.uv.x * dims.x / dims.y + i.uv.y * lean) * cols, i.uv.y);
+            let ci = floor(q.x);
+            let h = fract(sin(ci * 127.1 + lf * 31.7) * 43758.5453);
+            let rows = 1.1 + 0.75 * lf;
+            let y = q.y * rows - G.cam_pos.w * (6.5 + 2.0 * h) * rows / (dl * 1.15) + h * 17.0;
+            let ri = floor(y);
+            let h2 = fract(sin((ci + ri * 57.0) * 91.7 + lf * 13.0) * 43758.5453);
+            let h3 = fract(h2 * 57.31 + 0.17);
+            if (h2 > 0.25 + 0.65 * rn) { continue; }
+            let len = (0.16 + 0.12 * h3) * rows / (dl * 0.62);
+            let fy = (fract(y) - 0.02 - h3 * max(0.96 - len, 0.0)) / len;
+            if (fy <= 0.0 || fy >= 1.0) { continue; }
+            let px_c = cols / dims.y;                           // one pixel, in columns
+            let w = max(0.022 * cols / (dl * 14.0), 0.55 * px_c);
+            let x = (fract(q.x) - 0.5 - (h3 - 0.5) * 0.8) / w;
+            acc += exp(-x * x) * smoothstep(0.0, 0.3, fy) * smoothstep(1.0, 0.6, fy) * seen * (0.4 + 0.6 * h3) * (0.30 - 0.035 * lf);
         }
-        c += vec3f(0.60, 0.64, 0.70) * acc * 0.22 * (0.2 + 0.8 * (1.0 - dk));
+        // a drop bends the bright sky into the eye: it lightens what is dark behind it and hardly shows on the sky
+        c = mix(c, max(c, vec3f(0.62, 0.66, 0.71) * (0.25 + 0.75 * (1.0 - dk))), min(acc, 0.6));
     }
     // snow: soft flakes drifting down and sideways in four layers, the near ones large and few
     let sn = snow_fall() * (1.0 - G.space.w);
