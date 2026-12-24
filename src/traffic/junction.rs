@@ -388,11 +388,11 @@ pub fn people(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], t
                 continue;
             }
             let Some((ahead, lat, lane_w, dir)) = driver::project_ahead(net, path, ob.pos, c) else { continue };
-            // where they will be in 1.5 s (walking into the lane)
-            let side = geom::right(dir);
-            let lat_next = lat + ob.vel.dot(side) * 1.5;
-            let reach = lane_w * 0.5 + c.width * 0.5 * 0.0 + 0.8 + ob.half_width;
-            let inside = lat.abs() < reach || lat_next.abs() < reach * 0.8 || lat.signum() != lat_next.signum();
+            // in the lane, or walking into it within 1.5 s; not who stands at the kerb or walks along the pavement
+            let across = ob.vel.dot(geom::right(dir));
+            let lat_next = lat + across * 1.5;
+            let edge = lane_w * 0.5 + ob.half_width;
+            let inside = lat.abs() < edge || (across.abs() > 0.4 && (lat_next.abs() < edge || lat.signum() != lat_next.signum()));
             if !inside || ahead < 0.0 {
                 continue;
             }

@@ -2248,14 +2248,24 @@ impl Gen<'_> {
             if spacing <= 0.0 {
                 return;
             }
-            let roads: Vec<(Vec<Vec2>, f32)> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.xz(), r.width_m)).collect();
+            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m)).collect();
             let mut flip = 1.0;
-            for (pts, w) in roads {
+            for (id, pts, w) in roads {
                 let len = geom::poly_len(&pts);
                 let mut t = spacing * 0.5;
                 while t < len {
-                    let (p, tan) = geom::poly_at(&pts, t);
+                    let mut at = t;
                     t += spacing;
+                    // a bus needs its length of kerb: not in the mouth of a side street
+                    if kind == "bus_stop" {
+                        let free = |t: f32| {
+                            let p = geom::poly_at(&pts, t).0;
+                            t > 14.0 && t < len - 14.0 && me.plan.roads.iter().filter(|r| r.id != id && r.role != "path").all(|r| geom::dist_point_poly(p, &r.xz()).0 > r.width_m * 0.5 + 13.0)
+                        };
+                        let near = [0.0f32, 8.0, -8.0, 16.0, -16.0, 24.0, -24.0, 32.0, -32.0].into_iter().map(|d| at + d).find(|t| free(*t));
+                        at = near.unwrap_or(at);
+                    }
+                    let (p, tan) = geom::poly_at(&pts, at);
                     if p.distance(centre) > radius * 1.05 {
                         continue;
                     }

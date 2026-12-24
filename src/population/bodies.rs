@@ -471,7 +471,7 @@ pub fn choose(e: &mut Engine, now: f64) {
                 continue;
             }
             if let (Some(spot), Service::Here(door)) = (r.spot, bus::at(p.front())) {
-                if d2(spot, door.into()) < 15.0 * 15.0 {
+                if d2(spot, door.into()) < 22.0 * 22.0 {
                     st.boarded.insert(r.id, now + 1.0);
                     let r = &mut st.residents[i];
                     sim::walk_to(r, &st.places, now, door.into(), false);

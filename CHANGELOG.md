@@ -15,6 +15,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - A car that has lost a bumper or a wheel no longer thinks its middle lies somewhere between itself and the lost piece;
   this also affected mods.
 
+### The morning rush
+- Drivers no longer stop for people who only wait at the kerb or walk past a crossing on the pavement. In a busy town
+  there was always somebody, so cars stood in the junctions and the town came to a halt at 7:30.
+- Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
+  stops clear of side streets, and who waits within 22 m of the door walks to it.
 ### Buses
 - Small buses go round a town's bus stops from 5:00 to 23:30, draw in to the kerb, wait and pull out again. The commuters
   at the stop walk to the door and leave with the bus; before, they vanished when it was due and no bus was seen.

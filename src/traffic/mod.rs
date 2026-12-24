@@ -609,10 +609,15 @@ impl TrafficSim {
                 if len < 0.1 || ob.pos.distance((*a + *b) * 0.5) > len * 0.5 + half + 3.0 {
                     continue;
                 }
-                let d = geom::dist_seg(ob.pos, *a, *b);
-                // on it, or stepping onto it from the kerb
-                let ahead = ob.pos + ob.vel * 1.0;
-                if d < half + 0.6 || geom::dist_seg(ahead, *a, *b) < half + 0.3 && ob.vel.length() > 0.3 {
+                // on it, or stepping onto it from the kerb: not who waits at its end or walks past on the pavement
+                let on = |p: Vec2, inside: f32| {
+                    let along = (*b - *a) / len;
+                    let (s, side) = ((p - *a).dot(along), (p - *a).perp_dot(along).abs());
+                    side < half + 0.3 && s > inside && s < len - inside
+                };
+                let across = ob.vel.dot((*b - *a) / len).abs();
+                let steps = across > 0.4 && across > 0.7 * ob.vel.length() && on(ob.pos + ob.vel * 1.2, 0.3);
+                if on(ob.pos, 0.3) || steps {
                     self.busy_crossings.insert(*id);
                 }
             }
@@ -987,8 +992,10 @@ impl TrafficSim {
                         }
                     }
                     let c = &self.cars[i];
-                    if c.plan.is_empty() && dest_here(net, c, l) && c.s >= c.dest_s() - if matches!(c.dest, Dest::Space { .. }) { 2.5 } else { 0.0 } {
-                        if !matches!(c.dest, Dest::Space { .. }) || c.v < 1.0 {
+                    // (who parks or serves a stop comes to a stand there; others are gone when they pass)
+                    let halts = c.bus.is_some() || matches!(c.dest, Dest::Space { .. });
+                    if c.plan.is_empty() && dest_here(net, c, l) && c.s >= c.dest_s() - if c.bus.is_some() { 1.0 } else if halts { 2.5 } else { 0.0 } {
+                        if !halts || c.v < 1.0 || c.bus.is_some() && c.s > c.dest_s() + 3.0 {
                             self.arrive(net, i);
                         }
                         return;

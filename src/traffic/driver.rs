@@ -492,6 +492,14 @@ pub fn decide(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, t:
             }
         }
     }
+    // a bus brakes for its stop, on this road or the next
+    if let (Some(_), Dest::Lane { lane: dl, s: ds }) = (c.bus, c.dest) {
+        if let Some(ps) = path.iter().rev().find(|ps| ps.seg == Seg::Lane(dl) && ps.from_s <= ds + 1.0) {
+            if c.plan.is_empty() || ps.offset > 0.0 {
+                note(stop_accel(&p, v, (ps.offset + ds - ps.from_s).max(0.0) + 0.5), "stopping at the bus stop", &mut a, &mut d);
+            }
+        }
+    }
     // later junctions on the way: red lights and stop signs
     for ps in path.iter().skip(1) {
         if let Seg::Lane(l) = ps.seg {

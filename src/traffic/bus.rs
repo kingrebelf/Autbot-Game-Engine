@@ -32,7 +32,7 @@ pub fn round(net: &RoadNetwork, places: &[Vec2]) -> Vec<Stop> {
             let (lane, s, d) = net.nearest_lane(pos, None)?;
             let len = net.lane(lane)?.length;
             // (clear of the junctions at both ends, where the road is long enough for that)
-            let s = if len > 40.0 { (s - DOOR).clamp(12.0, len - 16.0) } else { len * 0.5 };
+            let s = if len > 20.0 { (s - DOOR).clamp(5.0, len - 6.0) } else { len * 0.5 };
             (d < 14.0).then_some(Stop { pos, lane, s })
         })
         .collect();
@@ -119,7 +119,7 @@ pub fn maintain(sim: &mut TrafficSim, net: &RoadNetwork) {
     }
 }
 
-/// The bus has come to its stop.
+/// The bus stands at its stop.
 pub fn arrive(c: &mut Car, t: f64) {
     c.state = CarState::AtStop { until: t + DWELL_S };
     c.v = 0.0;

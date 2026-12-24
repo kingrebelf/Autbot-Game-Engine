@@ -114,7 +114,8 @@ camera was last put somewhere by a tool. A camera placed by `screenshot`, `set_c
 even standing in a lane. A car stops for a pedestrian ahead in its lane or about to step
 into it. It swerves round an obstacle that is partly in its lane when the next lane is clear, and otherwise brakes,
 up to emergency braking. Pedestrians walking on a crossing, or a pelican crossing that is red for traffic, close the
-crossing to the connectors and lanes over it.
+crossing to the connectors and lanes over it. Who waits at the kerb, or walks past on the pavement,
+does not count: people wait for a gap there, and cars that waited for them would wait for good.
 
 ## Emergency vehicles
 
