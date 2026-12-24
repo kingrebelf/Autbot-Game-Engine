@@ -2951,7 +2951,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
 fn bed_unseen(i: VOut, dist: f32) -> bool {
     let depth = i.wl - i.height;
     if (G.misc.w > 0.0) { return depth > 0.0 && dist > 130.0; }
-    if (depth < 10.0) { return false; }
+    // (far off the meshes of water and bed are coarse, and along a coast the bed can lie bare between them)
+    if (depth < 10.0 || dist > 8000.0) { return false; }
     let up = normalize(i.up);
     var warm = 0.0;
     if (biome_mode(i.body)) {
