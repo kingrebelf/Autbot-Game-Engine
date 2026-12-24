@@ -423,7 +423,6 @@ fn seats(e: &mut Engine, me: P2) {
 
 /// Pick who gets an entity, give them their walks and stands, and spawn and remove entities to match.
 pub fn choose(e: &mut Engine, now: f64) {
-    Town::refresh(e);
     let Some(net) = e.population.town.net.clone() else { return };
     let me = player_xz(e);
     seats(e, me);

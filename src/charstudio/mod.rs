@@ -207,6 +207,36 @@ fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, r
     }
 }
 
+/// Clothes people choose themselves (in colours of their own), not a uniform.
+fn own_clothes(outfit: u8) -> bool {
+    matches!(OUTFITS[outfit as usize].0, "casual" | "smart" | "office" | "winter")
+}
+
+/// Colours of what people wear to an office or in winter: (garment slot, colour, pattern) by a number of the look, so
+/// a pavement at half past eight is not a parade.
+fn own_colour(garment: &str, n: usize) -> Option<([f32; 3], &'static str)> {
+    const SHIRTS: [([f32; 3], &str); 7] = [
+        ([0.45, 0.58, 0.75], "stripes"),
+        ([0.78, 0.78, 0.76], "plain"),
+        ([0.62, 0.42, 0.44], "plain"),
+        ([0.50, 0.52, 0.55], "check"),
+        ([0.42, 0.52, 0.42], "plain"),
+        ([0.26, 0.05, 0.08], "knit"),
+        ([0.10, 0.14, 0.24], "plain"),
+    ];
+    const LEGS: [([f32; 3], &str); 5] = [([0.09, 0.09, 0.10], "plain"), ([0.035, 0.045, 0.09], "plain"), ([0.33, 0.26, 0.17], "plain"), ([0.10, 0.065, 0.045], "plain"), ([0.16, 0.16, 0.17], "check")];
+    const SUITS: [([f32; 3], &str); 5] = [([0.05, 0.06, 0.09], "plain"), ([0.10, 0.10, 0.11], "plain"), ([0.02, 0.02, 0.022], "plain"), ([0.12, 0.075, 0.045], "check"), ([0.17, 0.18, 0.20], "plain")];
+    const COATS: [([f32; 3], &str); 6] = [([0.07, 0.065, 0.06], "plain"), ([0.30, 0.21, 0.12], "plain"), ([0.04, 0.055, 0.11], "plain"), ([0.22, 0.03, 0.035], "plain"), ([0.15, 0.16, 0.17], "plain"), ([0.08, 0.12, 0.07], "plain")];
+    let of = |l: &[([f32; 3], &'static str)], k: usize| Some(l[k % l.len()]);
+    match garment {
+        "shirt" => of(&SHIRTS, n),
+        "trousers" | "skirt" => of(&LEGS, n / 2 + n % 3),
+        "jacket" => of(&SUITS, n),
+        "coat" => of(&COATS, n),
+        _ => None,
+    }
+}
+
 /// The look of a resident. `working`: dressed for their job (on shift or on the way there or back).
 #[allow(clippy::too_many_arguments)]
 pub fn resident_look(female: bool, age: f32, skin: f32, id: u32, occupation: &str, wealth: &str, working: bool, cold: bool) -> Look {
@@ -217,8 +247,8 @@ pub fn resident_look(female: bool, age: f32, skin: f32, id: u32, occupation: &st
         band: if age < 13.0 { 0 } else if age < 32.0 { 1 } else if age < 60.0 { 2 } else { 3 },
         tone: (skin.clamp(0.0, 0.999) * 6.0) as u8,
         outfit,
-        // everyday clothes come in more kinds than uniforms do
-        variant: ((h >> 8) % if outfit == 0 { 4 } else { 2 }) as u8,
+        // people's own clothes come in more kinds than uniforms do
+        variant: ((h >> 8) % if own_clothes(outfit) { 4 } else { 2 }) as u8,
     }
 }
 
@@ -256,7 +286,19 @@ impl Look {
         });
         let clothes = OUTFITS[self.outfit as usize].1;
         if !clothes.is_empty() {
-            p["clothing"] = json!(clothes.iter().map(|(g, c, pat)| json!({"garment": g, "color": c, "pattern": pat})).collect::<Vec<_>>());
+            let n = self.variant as usize * 5 + self.band as usize * 3 + self.tone as usize * 2 + self.female as usize;
+            let own = own_clothes(self.outfit);
+            let suit = clothes.iter().any(|g| g.0 == "jacket");
+            p["clothing"] = json!(clothes
+                .iter()
+                .map(|(g, c, pat)| {
+                    // (a suit's trousers match its jacket)
+                    let by = if suit && *g == "trousers" { "jacket" } else { g };
+                    let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, pat)) } else { (*c, *pat) };
+                    let g = if self.female && self.variant == 1 && *g == "trousers" && own { "skirt" } else { g };
+                    json!({"garment": g, "color": c, "pattern": pat})
+                })
+                .collect::<Vec<_>>());
         }
         p
     }

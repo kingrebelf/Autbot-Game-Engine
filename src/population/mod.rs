@@ -125,6 +125,7 @@ pub struct PopState {
     door_free: HashMap<usize, f64>,
     gossip_clock: Option<f64>,
     cost: Cost,
+    parts: Parts,
 }
 
 impl PopState {
@@ -280,6 +281,22 @@ const REMOTE_STEP_H: f64 = 0.5;
 #[derive(Default, Clone, Copy)]
 pub struct Cost(f64, u32, f64);
 
+/// The parts of a tick and the longest each took (ms) since population_info was last asked.
+#[derive(Default)]
+struct Parts(Vec<(&'static str, f64)>);
+
+impl Parts {
+    fn note(&mut self, name: &'static str, from: std::time::Instant) -> std::time::Instant {
+        let now = std::time::Instant::now();
+        let ms = (now - from).as_secs_f64() * 1000.0;
+        match self.0.iter_mut().find(|p| p.0 == name) {
+            Some(p) => p.1 = p.1.max(ms),
+            None => self.0.push((name, ms)),
+        }
+        now
+    }
+}
+
 pub fn tick(e: &mut Engine, dt: f32) {
     let t = std::time::Instant::now();
     tick_all(e, dt);
@@ -295,6 +312,7 @@ fn tick_all(e: &mut Engine, dt: f32) {
         }
         return;
     }
+    let t = std::time::Instant::now();
     let now = now_hours(e);
     // the clock jumped (time set by hand, a long skip): put everyone where they would be
     if let Some(c) = e.population.clock
@@ -306,14 +324,18 @@ fn tick_all(e: &mut Engine, dt: f32) {
     }
     e.population.clock = Some(now);
     e.population.recache();
+    let t = e.population.parts.note("clock", t);
     // embodied walkers move every frame; daily life goes on a share of the people at a time, everyone within a
     // quarter of a second, so no frame carries them all
     bodies::spawn_some(e);
+    let t = e.population.parts.note("spawn", t);
     bodies::frame(e, dt);
+    let t = e.population.parts.note("walk", t);
     let me = player_xz(e);
     let rate = (e.clock_rate() / 3600.0) as f64;
     let share = (e.population.residents.len() as f32 * (dt / TICK_S)).ceil() as usize;
     e.population.live_on(now, me, share, rate);
+    let t = e.population.parts.note("live", t);
     e.population.acc += dt;
     if e.population.acc < TICK_S {
         return;
@@ -325,8 +347,13 @@ fn tick_all(e: &mut Engine, dt: f32) {
     if e.population.settings.events {
         events_tick(e, now);
     }
+    let t = e.population.parts.note("events", t);
     mind_tick(e, now);
+    let t = e.population.parts.note("mind", t);
+    town::Town::refresh(e);
+    let t = e.population.parts.note("pavements", t);
     bodies::choose(e, now);
+    e.population.parts.note("choose", t);
 }
 
 impl PopState {
@@ -1092,6 +1119,7 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         }).or_default() += 1;
     }
     let cost = std::mem::take(&mut e.population.cost);
+    let parts = std::mem::take(&mut e.population.parts);
     let st = &e.population;
     let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
     let n = st.residents.len().max(1) as f32;
@@ -1104,7 +1132,7 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "money": money.round(), "entities": st.bodies.len(), "settings": st.settings,
         "outside": st.residents.iter().filter(|r| bodies::outside(r, now)).count(),
         "seen": doing,
-        "cost_ms": {"average": r3(cost.0 / cost.1.max(1) as f64), "worst": r3(cost.2), "frames": cost.1},
+        "cost_ms": {"average": r3(cost.0 / cost.1.max(1) as f64), "worst": r3(cost.2), "frames": cost.1, "worst_of": parts.0.iter().map(|p| (p.0.to_string(), json!(r3(p.1)))).collect::<serde_json::Map<String, Value>>()},
         "bodies": {"ready": st.wardrobe.len(), "most": crate::charstudio::RESIDENT_MODELS, "making": st.wardrobe.busy(), "error": st.wardrobe.error},
         "pavements": st.town.net.as_ref().map(|n| json!({"nodes": n.nodes.len(), "edges": n.edges.len(), "build_ms": st.town.built_ms.round(), "signals": st.town.signals})),
     }))

@@ -492,7 +492,7 @@ fn t_info(e: &mut Engine, p: &Value) -> Result<Value, String> {
             "id": j.id.0, "pos": geom::v3(j.pos), "kind": j.kind, "control": j.control, "control_override": j.control_override,
             "legs": j.legs.iter().map(|l| json!({"road": l.road.0, "name": net.road(l.road).map(|r| r.name.clone()), "rank": l.rank, "major": l.major, "control": l.control, "trim": geom::r2(l.trim), "crossing": l.crossing})).collect::<Vec<_>>(),
             "connectors": j.connectors.iter().map(|c| json!({"idx": c.id.idx, "from": c.from, "to": c.to, "movement": c.movement, "length": geom::r2(c.length), "speed_limit": geom::r2(c.speed_limit), "control": c.control, "priority": c.priority, "conflicts": c.conflicts.len(), "signal": net.signal_state(c.id, t), "grade_separated": c.grade_separated})).collect::<Vec<_>>(),
-            "banned": j.banned, "crossings": j.crossings.iter().map(|x| json!({"idx": x.id.idx, "kind": x.kind, "road": x.road.0, "walk": net.crossing_state(x.id, t)})).collect::<Vec<_>>(),
+            "banned": j.banned, "crossings": j.crossings.iter().map(|x| json!({"idx": x.id.idx, "kind": x.kind, "road": x.road.0, "points": x.points.iter().map(|p| geom::v3(*p)).collect::<Vec<_>>(), "walk": net.crossing_state(x.id, t)})).collect::<Vec<_>>(),
             "signal": j.signal.as_ref().map(|s| s.describe()),
         }));
     }
