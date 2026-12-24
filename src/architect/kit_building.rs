@@ -361,7 +361,12 @@ fn style(s: &KitSpec) -> Style {
     if house && wall == WallKind::Curtain && s.floors <= 3 {
         wall = WallKind::Plaster;
     }
-    let mut wall_mat = wall_material(wall, &s.wall);
+    // sheet metal, panels and poured concrete are modern: before that a shed or a mill was brick
+    let early = !modern && matches!(wall, WallKind::Metal | WallKind::Concrete | WallKind::Curtain);
+    if early {
+        wall = if old { WallKind::Stone } else { WallKind::Brick };
+    }
+    let mut wall_mat = if early && !old { Mat::new(M_BRICK, r.pick(&[[0.56, 0.32, 0.24], [0.62, 0.45, 0.33], [0.48, 0.28, 0.22]])) } else { wall_material(wall, &s.wall) };
     let mut roof_mat = roof_material(&s.roof_mat, &s.roof);
     roof_mat.col = srgb(s.roof_color);
     if pitched(&s.roof) && roof_mat.id == M_ROOFING {
@@ -391,6 +396,7 @@ fn style(s: &KitSpec) -> Style {
         WallKind::Siding | WallKind::Timber if modern => Mat::new(M_CONCRETE, [0.62, 0.61, 0.58]),
         WallKind::Plaster if modern => Mat::new(M_CONCRETE, [0.55, 0.54, 0.52]),
         WallKind::Brick if modern => Mat::new(M_CONCRETE, [0.6, 0.58, 0.55]),
+        WallKind::Brick if old => Mat::new(M_STONE, [0.66, 0.62, 0.54]),
         WallKind::Brick => Mat::new(M_BRICK, [0.42, 0.24, 0.18]),
         WallKind::Mud => Mat::new(M_MUD, [0.62, 0.5, 0.37]),
         WallKind::Stone => Mat::new(M_STONE, [0.62, 0.59, 0.53]),
@@ -472,7 +478,7 @@ fn style(s: &KitSpec) -> Style {
         glass_tint: Vec3::new(0.9, 0.93, 0.92),
         door_drop: s.door_drop.clamp(0.0, 4.0),
         asian,
-        garden: !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
+        garden: matches!(s.form.as_str(), "" | "mansion" | "modern_villa") && !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
         lite: false,
         party: s.party_wall,
     };
@@ -657,6 +663,22 @@ fn frame(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], w: f32, d: [f32; 2], m: &
     bar(k, f, [u[0] + w, u[1] - w], [y[0], y[0] + w], d, m);
 }
 
+/// A frame member: a full bar on small buildings, a flat strip where hundreds of windows share the budget.
+fn rail(k: &mut Kb, lite: bool, f: &Fr, u: [f32; 2], y: [f32; 2], d: [f32; 2], m: &Mat) {
+    if lite {
+        panel(k, f, u, y, d[1], m);
+    } else {
+        bar(k, f, u, y, d, m);
+    }
+}
+
+fn sash_frame(k: &mut Kb, lite: bool, f: &Fr, u: [f32; 2], y: [f32; 2], w: f32, d: [f32; 2], m: &Mat) {
+    rail(k, lite, f, [u[0], u[0] + w], y, d, m);
+    rail(k, lite, f, [u[1] - w, u[1]], y, d, m);
+    rail(k, lite, f, [u[0] + w, u[1] - w], [y[1] - w, y[1]], d, m);
+    rail(k, lite, f, [u[0] + w, u[1] - w], [y[0], y[0] + w], d, m);
+}
+
 /// Door leaves (one or a pair) filling u x y at depth d.
 fn leaves(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], d: f32) {
     let n = if u[1] - u[0] > 1.35 { 2 } else { 1 };
@@ -743,7 +765,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
             if st.sash == Sash::Shoji {
                 panel(k, f, u, y, gd, &Mat::new(M_PLASTER, [0.93, 0.91, 0.85]));
                 bars(k, ((w / 0.3).round() as i32).max(2), ((h / 0.4).round() as i32).max(2), u, y, 0.022, &fm);
-                frame(k, f, u, y, 0.05, [gd, gd + 0.05], &fm);
+                sash_frame(k, st.lite, f, u, y, 0.05, [gd, gd + 0.05], &fm);
             } else if o.kind == K::Strip {
                 let n = (w / 3.0).round().max(1.0) as usize;
                 let pw = w / n as f32;
@@ -751,24 +773,24 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                     let a = o.u0 + i as f32 * pw;
                     glass(k, f, [a, a + pw], y, gd, st.glass_tint, false);
                     if i > 0 {
-                        bar(k, f, [a - 0.035, a + 0.035], y, [gd, gd + 0.09], &fm);
+                        rail(k, st.lite, f, [a - 0.035, a + 0.035], y, [gd, gd + 0.09], &fm);
                     }
                     if !st.lite {
                         panel(k, f, [a + pw * 0.5 - 0.02, a + pw * 0.5 + 0.02], y, gd + 0.02, &fm);
                     }
                 }
-                frame(k, f, u, y, fw, [gd, gd + 0.06], &fm);
+                sash_frame(k, st.lite, f, u, y, fw, [gd, gd + 0.06], &fm);
             } else {
                 glass(k, f, u, y, gd, st.glass_tint, false);
                 if o.arch > 0.0 {
-                    bar(k, f, [o.u0, o.u0 + fw], [o.y0, ys], [gd, gd + 0.06], &fm);
-                    bar(k, f, [o.u1 - fw, o.u1], [o.y0, ys], [gd, gd + 0.06], &fm);
-                    bar(k, f, [o.u0 + fw, o.u1 - fw], [o.y0, o.y0 + fw], [gd, gd + 0.06], &fm);
+                    rail(k, st.lite, f, [o.u0, o.u0 + fw], [o.y0, ys], [gd, gd + 0.06], &fm);
+                    rail(k, st.lite, f, [o.u1 - fw, o.u1], [o.y0, ys], [gd, gd + 0.06], &fm);
+                    rail(k, st.lite, f, [o.u0 + fw, o.u1 - fw], [o.y0, o.y0 + fw], [gd, gd + 0.06], &fm);
                     if st.sash != Sash::Lancet && o.arch > w * 0.3 {
-                        bar(k, f, [o.u0 + fw, o.u1 - fw], [ys - fw * 0.5, ys + fw * 0.5], [gd, gd + 0.05], &fm);
+                        rail(k, st.lite, f, [o.u0 + fw, o.u1 - fw], [ys - fw * 0.5, ys + fw * 0.5], [gd, gd + 0.05], &fm);
                     }
                 } else {
-                    frame(k, f, u, y, fw, [gd, gd + 0.06], &fm);
+                    sash_frame(k, st.lite, f, u, y, fw, [gd, gd + 0.06], &fm);
                 }
                 match st.sash {
                     Sash::Plain => {
@@ -776,16 +798,16 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                             let n = (w / 1.05).round().max(2.0) as usize;
                             for i in 1..n {
                                 let x = o.u0 + w * i as f32 / n as f32;
-                                bar(k, f, [x - 0.03, x + 0.03], [o.y0, ys], [gd, gd + 0.05], &fm);
+                                rail(k, st.lite, f, [x - 0.03, x + 0.03], [o.y0, ys], [gd, gd + 0.05], &fm);
                             }
                         } else if h > 1.7 && o.arch <= 0.0 {
                             let t = o.y1 - 0.45;
-                            bar(k, f, [o.u0, o.u1], [t - 0.025, t + 0.025], [gd, gd + 0.05], &fm);
+                            rail(k, st.lite, f, [o.u0, o.u1], [t - 0.025, t + 0.025], [gd, gd + 0.05], &fm);
                         }
                     }
                     Sash::Sash => {
                         let t = o.y0 + (ys - o.y0) * 0.52;
-                        bar(k, f, [o.u0 + fw, o.u1 - fw], [t - 0.025, t + 0.025], [gd, gd + 0.05], &fm);
+                        rail(k, st.lite, f, [o.u0 + fw, o.u1 - fw], [t - 0.025, t + 0.025], [gd, gd + 0.05], &fm);
                         if w > 0.8 && !st.lite {
                             bars(k, 2, 1, u, [o.y0, ys], 0.03, &fm);
                         }
@@ -795,7 +817,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                         let t = o.y0 + (ys - o.y0) * (rows / 2) as f32 / rows as f32;
                         bars(k, cols, rows, u, [o.y0, ys], 0.028, &fm);
                         if !st.lite {
-                            bar(k, f, [o.u0 + fw, o.u1 - fw], [t - 0.025, t + 0.025], [gd, gd + 0.045], &fm);
+                            rail(k, st.lite, f, [o.u0 + fw, o.u1 - fw], [t - 0.025, t + 0.025], [gd, gd + 0.045], &fm);
                         }
                     }
                     Sash::Lancet => {
@@ -804,13 +826,13 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                         let stone = st.sill;
                         for i in 1..n {
                             let x = o.u0 + w * i as f32 / n as f32;
-                            bar(k, f, [x - 0.05, x + 0.05], [o.y0, ys + o.arch * 0.45], [gd, gd + 0.12], &stone);
+                            rail(k, st.lite, f, [x - 0.05, x + 0.05], [o.y0, ys + o.arch * 0.45], [gd, gd + 0.12], &stone);
                         }
-                        if n > 1 {
+                        if n > 1 && !(st.lite && w < 2.0) {
                             let lw = w / n as f32;
                             for i in 0..n {
                                 let sub = Op { u0: o.u0 + lw * i as f32 + 0.05, u1: o.u0 + lw * (i + 1) as f32 - 0.05, y0: o.y0, y1: ys + lw * 0.55, kind: K::Win, arch: lw * 0.7, pointed: true, hood: 9 };
-                                archivolt(k, &f.shift(0.0, gd), &sub, 0.07, 0.1, &stone, 6);
+                                archivolt(k, &f.shift(0.0, gd), &sub, 0.07, 0.1, &stone, if st.lite { 3 } else { 6 });
                             }
                             let rc = f.at(o.c(), ys + o.arch * 0.52, gd);
                             ring(k, rc, f.t, Vec3::Y, f.n, (w * 0.17).min(o.arch * 0.28), 0.07, 0.1, 10, &stone);
@@ -922,7 +944,7 @@ fn surround(k: &mut Kb, st: &Style, f: &Fr, o: &Op, _rev: f32, seg: usize) {
             let p = |u: f32, y: f32, d: f32| f.at(u, y, d);
             let (a, b, t) = (o.u0, o.u1, o.y1 + 0.26);
             k.quad_uv([p(a, o.y1, 0.02), p(b, o.y1, 0.02), p(b + 0.12, t, 0.02), p(a - 0.12, t, 0.02)], [[a, 0.0], [b, 0.0], [b + 0.12, 0.26], [a - 0.12, 0.26]], f.n, &bm, [1.0; 4]);
-            slab(k, f, [o.c() - 0.08, o.c() + 0.08], [o.y1, t + 0.05], [0.0, 0.05], &sm);
+            slab(k, f, [o.c() - 0.08, o.c() + 0.08], [o.y1, t + 0.05], [0.0, 0.042], &sm);
         }
         Trim::Casing => {
             for a in [[o.u0 - 0.1, o.u0], [o.u1, o.u1 + 0.1]] {
@@ -951,7 +973,7 @@ fn surround(k: &mut Kb, st: &Style, f: &Fr, o: &Op, _rev: f32, seg: usize) {
     if o.hood == 2 {
         tympanum(k, f, [o.u0 - 0.24, o.u1 + 0.24], ty + 0.1, w * 0.26, 0.18, &sm, &sm);
     }
-    if let (Some(sh), K::Win, true) = (st.shutter, o.kind, o.arch <= 0.0 && w < 1.9) {
+    if let (Some(sh), K::Win, true) = (st.shutter, o.kind, o.arch <= 0.0 && w < 1.9 && w * 2.0 + 0.2 < st.bay) {
         for a in [[o.u0 - w * 0.5 - 0.02, o.u0 - 0.02], [o.u1 + 0.02, o.u1 + w * 0.5 + 0.02]] {
             slab(k, f, a, [o.y0, o.y1], [0.0, 0.045], &sh);
         }
@@ -1151,6 +1173,10 @@ fn win_size(st: &Style, fl: u32, floors: u32, fh: f32, bw: f32) -> (f32, f32, f3
             sill = 0.95;
         }
     }
+    if st.cornice >= 1 && fl + 1 == floors {
+        // clear of the cornice
+        h = h.min(fh - sill - 0.72);
+    }
     (w, h, sill)
 }
 
@@ -1274,7 +1300,7 @@ fn face_trim(k: &mut Kb, st: &Style, m: &Mass, f: &Fr, len: f32, i: usize) {
     if st.bands {
         for fl in 1..m.floors {
             let y = m.y0 + fl as f32 * m.fh;
-            slab(k, f, run(0.05), [y - 0.12, y + 0.06], [0.0, 0.05], &st.sill);
+            slab(k, f, run(0.06), [y - 0.12, y + 0.06], [0.0, 0.06], &st.sill);
         }
     }
     if st.cornice >= 1 {
@@ -1302,7 +1328,7 @@ fn face_trim(k: &mut Kb, st: &Style, m: &Mass, f: &Fr, len: f32, i: usize) {
 fn timber_frame(k: &mut Kb, st: &Style, m: &Mass, f: &Fr, len: f32) {
     let oak = if st.asian { st.trim } else { Mat::new(M_WOOD, [0.22, 0.15, 0.1]) };
     let (cs, bw) = bays(len, st.bay, false);
-    let d = [0.0, 0.05];
+    let d = [0.0, 0.056];
     for fl in 0..m.floors {
         let (y0, y1) = (m.y0 + fl as f32 * m.fh, m.y0 + (fl + 1) as f32 * m.fh);
         slab(k, f, [0.0, len], [y0, y0 + 0.2], d, &oak);
@@ -1942,7 +1968,7 @@ fn plinth(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2]) {
     }
     let out = if st.party { 0.03 } else { 0.06 };
     // the floor plate shows at doors and arcades
-    cuboid(k, [x[0] - 0.01, x[1] + 0.01], [foot, 0.05], [z[0] - 0.01, z[1] + 0.01], &st.plinth);
+    cuboid(k, [x[0] - 0.01, x[1] + 0.01], [foot, 0.056], [z[0] - 0.01, z[1] + 0.01], &if st.plinth.id == M_BRICK { Mat::new(M_PAVING, [0.6, 0.57, 0.52]) } else { st.plinth });
     let deep = s.plinth > 1.7 && !matches!(st.wall, WallKind::Metal);
     let low = -0.35;
     for (i, (f, len)) in walls_of(x[0], x[1], z[0], z[1]).into_iter().enumerate() {
@@ -1986,7 +2012,12 @@ fn steps(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, y0: f32, drop: f32) {
     for i in 0..n {
         let top = y0 + 0.02 - i as f32 * drop / n as f32;
         let (a, b) = if i == 0 { (0.0, land) } else { (land + (i - 1) as f32 * tread, land + i as f32 * tread) };
-        slab(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
+        if i == 0 {
+            // whole, as it may stand off a curved foot
+            cuboid_on(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
+        } else {
+            slab(k, f, [u - hw, u + hw], [foot, top], [a, b], &sm);
+        }
     }
     if n > 4 {
         let rm = Mat::new(M_METAL, [0.13, 0.13, 0.14]);
@@ -2044,7 +2075,7 @@ fn garden_level(k: &mut Kb, st: &Style, s: &KitSpec, f0: &Fr) {
         let q = [f.at(u, y0 - 0.4, -0.16), f.at(u, y0 - 0.4, 0.0), f.at(u, -0.16, 0.0), f.at(u, -0.16, -0.16)];
         k.quad_uv(q, [[0.0, 0.0], [0.16, 0.0], [0.16, drop], [0.0, drop]], f.t * sg, &st.wall_mat, [0.8; 4]);
     }
-    slab(k, &f, [-0.04, s.w + 0.04], [-0.16, 0.0], [-0.16, 0.05], &st.sill);
+    slab(k, &f, [-0.04, s.w + 0.04], [-0.16, -0.012], [-0.16, 0.05], &st.sill);
     slab(k, &f, [c - 0.8, c + 0.8], [y0 - 0.4, y0 + 0.02], [0.0, 0.5], &st.sill);
 }
 
@@ -2204,17 +2235,19 @@ fn sign_band(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: [f32; 2], out: f32,
         if n > 6 && i == n / 2 {
             continue;
         }
-        let a = c + (i as f32 - n as f32 * 0.5) * lw;
+        // the reader faces the wall, so the text runs towards -u
+        let a = c - (i as f32 - n as f32 * 0.5) * lw;
         let g = f.shift(0.0, out);
-        // each letter an upright and an arm or two
-        slab(k, &g, [a + lw * 0.12, a + lw * 0.32], [ym - h * 0.5, ym + h * 0.5], [0.0, 0.04], &lm);
+        let mut stroke = |x0: f32, x1: f32, y0: f32, y1: f32, d: f32| slab(k, &g, [a - lw * x1, a - lw * x0], [ym + h * y0, ym + h * y1], [0.0, d], &lm);
+        // each letter an upright and an arm or two, from the head down
+        stroke(0.12, 0.32, -0.5, 0.5, 0.04);
         let arms = 1 + (r.f() * 3.0) as usize;
         for j in 0..arms {
-            let yy = ym - h * 0.5 + h * 0.8 * j as f32 / 2.0;
-            slab(k, &g, [a + lw * 0.32, a + lw * 0.82], [yy, yy + h * 0.2], [0.0, 0.04], &lm);
+            let y = 0.5 - 0.4 * j as f32;
+            stroke(0.32, 0.82, y - 0.2, y, 0.04);
         }
-        if r.chance(0.5) {
-            slab(k, &g, [a + lw * 0.64, a + lw * 0.82], [ym - h * 0.5, ym + h * 0.5], [0.0, 0.038], &lm);
+        if r.chance(0.35) {
+            stroke(0.64, 0.82, -0.5, 0.5, 0.038);
         }
     }
     let _ = st;
@@ -2336,7 +2369,7 @@ fn canopy(k: &mut Kb, f: &Fr, u: [f32; 2], y: f32, deep: f32, th: f32, posts: us
 /// Lift overrun, plant and vents on a flat roof.
 fn roof_plant(k: &mut Kb, st: &Style, x: [f32; 2], z: [f32; 2], y: f32, floors: u32, r: &mut R) {
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
-    if w < 5.0 || d < 5.0 {
+    if w < 5.0 || d < 5.0 || !matches!(st.age, Age::Modern | Age::Future) {
         return;
     }
     let mut zc = z[0] + d * r.range(0.35, 0.6);
@@ -3402,6 +3435,9 @@ fn self_built(k: &mut Kb, c: &Cx, r: &mut R) {
     st.shutter = None;
     st.cornice = 0;
     st.surround = Trim::Sill;
+    if matches!(st.wall, WallKind::HalfTimber | WallKind::Siding | WallKind::Timber) {
+        st.wall = WallKind::Plaster;
+    }
     let shack = c.is(&["informal_shack"]);
     if shack {
         let sheet = |c: [f32; 3]| Mat::new(M_METAL, c).layer(1);
@@ -3448,7 +3484,7 @@ fn self_built(k: &mut Kb, c: &Cx, r: &mut R) {
         }
     }
     let ytop = if top_part {
-        let up = Mass::new([c.x[0], c.x[0] + c.w * 0.6], [c.z[0] + c.d * 0.35, c.z[1]], 1, c.fh, Roof::Flat).up(m.top()).parapet(0.25);
+        let up = Mass::new([c.x[0] + 0.08, c.x[0] + c.w * 0.6], [c.z[0] + c.d * 0.35, c.z[1] - 0.08], 1, c.fh, Roof::Flat).up(m.top()).parapet(0.25);
         let mut us = st.clone();
         us.wall_mat = Mat::new(M_BRICK, [0.62, 0.38, 0.28]);
         mass(k, &us, s, &up, r);
@@ -3514,7 +3550,8 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
     let (floors, fh) = (c.floors, c.fh);
     let top = c.body;
     // the plan steps: a deeper middle and set-back ends on long blocks
-    let rail = if s.region == "mediterranean" { 2 } else if hotel { 0 } else { r.pick(&[0u8, 1, 2]) };
+    let rail = if s.region == "mediterranean" && floors <= 4 { 2 } else if hotel { 0 } else { r.pick(&[0u8, 1, 2]) };
+    let rail = if rail == 2 && floors > 4 { 0 } else { rail };
     let ground = if hotel || r.chance(0.35) { Fa::Shop } else { Fa::Front };
     let mut bs = st.clone();
     bs.wall_mat = if hotel { Mat::new(M_STONE, [0.62, 0.58, 0.52]) } else { st.base_mat };
@@ -3608,13 +3645,13 @@ fn flats(k: &mut Kb, c: &Cx, r: &mut R) {
             }
             // join neighbouring bays into one balcony
             let mut e = j;
-            while !hotel && e + 1 < n && has(e + 1) && core_bay != Some(e + 1) && e - j < 1 {
+            while e + 1 < n && has(e + 1) && core_bay != Some(e + 1) && e - j < if hotel { 5 } else { 1 } {
                 e += 1;
             }
             let (a, b) = (cs[j] - bw * 0.5 + 0.2, cs[e] + bw * 0.5 - 0.2);
             for fl in 1..floors {
                 balcony(k, &st, f, [a, b], fl as f32 * fh, if hotel { 1.0 } else { 1.35 }, rail);
-                if e > j && fl % 2 == 0 {
+                if e == j + 1 && fl % 2 == 0 {
                     // a screen between neighbours
                     let m = (a + b) * 0.5;
                     let y = fl as f32 * fh;
@@ -4789,22 +4826,64 @@ fn civic_modern(k: &mut Kb, c: &Cx, r: &mut R) {
     let small = c.w * c.d < 700.0;
     st.lite = !small;
     let conc = Mat::new(M_CONCRETE, [0.86, 0.85, 0.82]);
-    // a facade of window bands between brick piers, sun shades over the glass
+    // three ways to dress it: window bands with sun shades, tall slots between fins, or plain walls with
+    // a few scattered lights (museums)
+    let dress = if c.is(&["museum"]) { 2 } else if hospital || c.is(&["school", "clinic"]) { s.seed % 2 } else { s.seed / 3 % 3 };
+    let dignified = c.is(&["museum", "library"]);
+    if dignified || s.seed % 3 == 1 {
+        st.accent = Mat::new(M_METAL, r.pick(&[[0.3, 0.31, 0.33], [0.42, 0.34, 0.24], [0.62, 0.63, 0.65]]));
+    }
     let banded = |k: &mut Kb, f: &Fr, len: f32, y0: f32, n: u32, skip: Option<(f32, f32)>| {
         let (cs, bw) = bays(len, if small { 4.2 } else { (len / 8.0).clamp(5.5, 9.0) }, false);
         let mut ops = vec![];
         for fl in 0..n {
-            for u in &cs {
+            for (q, u) in cs.iter().enumerate() {
                 if skip.is_some_and(|(a, b)| u + bw * 0.5 > a && u - bw * 0.5 < b) {
                     continue;
                 }
-                ops.push(Op { hood: 9, ..Op::new(K::Strip, *u, bw - 0.9, y0 + fl as f32 * fh + 0.9, (fh - 1.6).min(2.1)) });
+                let y = y0 + fl as f32 * fh;
+                match dress {
+                    0 => ops.push(Op { hood: 9, ..Op::new(K::Strip, *u, bw - 0.9, y + 0.9, (fh - 1.6).min(2.1)) }),
+                    1 => {
+                        for e in [-0.25f32, 0.25] {
+                            ops.push(Op { hood: 9, ..Op::new(K::Strip, u + e * bw, bw * 0.5 - 0.75, y + 0.35, fh - 0.85) });
+                        }
+                    }
+                    _ => {
+                        if (q * 5 + fl as usize * 3 + s.seed as usize) % 4 == 0 {
+                            let w = if q % 2 == 0 { bw * 0.62 } else { 1.3 };
+                            ops.push(Op { hood: 9, ..Op::new(K::Strip, *u, w, y + 0.5, fh - 1.1) });
+                        }
+                    }
+                }
             }
         }
         if let Some((a, b)) = skip {
             ops.push(Op { hood: 9, ..Op::new(K::Void(0.05), (a + b) * 0.5, b - a, y0, n as f32 * fh - 0.02) });
         }
         wall(k, &st, f, len, y0, y0 + n as f32 * fh, &ops, &st.wall_mat);
+        if dress == 1 {
+            // fins from ground to parapet
+            for u in &cs {
+                for e in [-0.5f32, 0.0] {
+                    let x = u + e * bw;
+                    if x > 0.3 && !skip.is_some_and(|(a, b)| x > a - 0.4 && x < b + 0.4) {
+                        bar(k, f, [x - 0.13, x + 0.13], [y0, y0 + n as f32 * fh], [0.0, 0.32], &conc);
+                    }
+                }
+            }
+            return;
+        }
+        if dress == 2 {
+            // reveals framed in metal, and shadow lines between great panels
+            for o in ops.iter().filter(|o| o.kind == K::Strip) {
+                frame(k, f, [o.u0 - 0.12, o.u1 + 0.12], [o.y0 - 0.12, o.y1 + 0.12], 0.12, [0.0, 0.22], &st.accent);
+            }
+            for fl in 0..n {
+                slab(k, f, [0.0, len], [y0 + (fl + 1) as f32 * fh - 0.1, y0 + (fl + 1) as f32 * fh - 0.04], [0.0, 0.03], &conc);
+            }
+            return;
+        }
         for o in ops.iter().filter(|o| o.kind == K::Strip) {
             slab(k, f, [o.u0 - 0.1, o.u1 + 0.1], [o.y1 + 0.02, o.y1 + 0.12], [0.0, 0.5], &conc);
             slab(k, f, [o.u0 - 0.1, o.u1 + 0.1], [o.y0 - 0.12, o.y0], [0.0, 0.1], &conc);
@@ -5139,17 +5218,18 @@ fn church(k: &mut Kb, c: &Cx, r: &mut R) {
     st.surround = if matches!(st.wall, WallKind::Brick) { Trim::Key } else { Trim::Lintel };
     if st.wall == WallKind::Siding { st.surround = Trim::Casing }
     let cathedral = s.form == "cathedral";
+    st.lite = st.lite || cathedral;
     let (x0, x1, z0, z1) = (c.x[0], c.x[1], c.z[0], c.z[1]);
     let tparam = s.p("tower_height_m", 18.0);
     let tower = tparam > 1.0;
-    let aisles = c.w > 11.0 && !modern;
+    let aisles = c.w > 11.0 && (!modern || cathedral);
     let nw = if aisles { c.w * if cathedral { 0.44 } else { 0.54 } } else { c.w };
     let ts = if cathedral { c.w * 0.27 } else if tower { (nw * 0.62).clamp(3.2, 7.5) } else { 0.0 };
     let h = c.body;
     let ah = h * if cathedral { 0.42 } else { 0.5 };
     let zn = z0 + if cathedral { ts * 0.85 } else if tower { ts * 0.75 } else { 0.0 };
     let chancel = c.d > c.w * 1.6 && !cathedral;
-    let zc = if chancel { z1 - c.d * 0.24 } else { z1 };
+    let zc = if chancel { z1 - c.d * 0.24 } else if cathedral { z1 - nw * 0.48 } else { z1 };
     let mut steep = st.clone();
     if steep.roof_mat.id == M_TILE || steep.roof_mat.id == M_SLATE || steep.roof_mat.id == M_THATCH {
         steep.roof_mat = Mat { layer: 0, ..steep.roof_mat };
@@ -5356,7 +5436,7 @@ fn church(k: &mut Kb, c: &Cx, r: &mut R) {
         let hw = ts * 0.5;
         let th = tparam.clamp(h + rise * 0.5, h * 2.6);
         let spire = if modern { r.chance(0.4) } else { r.chance(0.6) };
-        let body = if spire { (th - ts * 1.7).max(h * 1.1) } else { th };
+        let body = if spire { (th - ts * 1.7).max(h * 0.95 + ts * 1.1) } else { th.max(h + ts * 1.1) };
         let ty = body - ts * 1.1;
         for (q, (g, len)) in walls_of(-hw, hw, zt, zt + ts).iter().enumerate() {
             let mut ops = vec![];
@@ -5505,6 +5585,7 @@ fn mosque(k: &mut Kb, c: &Cx, r: &mut R) {
     st.shutter = None;
     st.arch = 1.2;
     st.pointed = true;
+    st.lite = c.w > 26.0;
     st.surround = Trim::Surround;
     st.sash = Sash::Plain;
     st.quoins = false;
@@ -5530,12 +5611,12 @@ fn mosque(k: &mut Kb, c: &Cx, r: &mut R) {
     mass(k, &hs, s, &hall, r);
     let merlons = |k: &mut Kb, f: &Fr, len: f32, y: f32, step: f32| {
         // stepped cresting along the parapet
-        let n = (len / step).round().clamp(2.0, 60.0) as usize;
+        let n = (len / if big { step * 1.7 } else { step }).round().clamp(2.0, 60.0) as usize;
         let w = len / n as f32;
         for i in 0..n {
             let u = (i as f32 + 0.5) * w;
-            slab(k, f, [u - w * 0.36, u + w * 0.36], [y, y + step * 0.3], [-0.16, 0.0], &st.sill);
-            slab(k, f, [u - w * 0.18, u + w * 0.18], [y + step * 0.3, y + step * 0.62], [-0.16, 0.0], &st.sill);
+            cuboid_on(k, f, [u - w * 0.36, u + w * 0.36], [y, y + step * 0.3], [-0.16, 0.0], &st.sill);
+            cuboid_on(k, f, [u - w * 0.18, u + w * 0.18], [y + step * 0.3, y + step * 0.62], [-0.16, 0.0], &st.sill);
         }
     };
     let front = Fr::new(Vec3::new(x0, 0.0, zh), Vec3::X);
@@ -5572,6 +5653,8 @@ fn mosque(k: &mut Kb, c: &Cx, r: &mut R) {
             let (cs, _) = bays(*len, 7.0, true);
             let ops: Vec<Op> = cs.iter().filter(|u| i != 0 || (**u - len * 0.5).abs() > 5.0).map(|u| Op::new(K::Win, *u, 1.3, ah * 0.35, ah * 0.4).arched(1.2, true)).collect();
             wall(k, &st, f, *len, 0.0, ah, &ops, &st.wall_mat);
+            // its inner face, seen through the arcade
+            panel(k, &Fr { o: f.at(*len, 0.0, -0.5), t: -f.t, n: -f.n }, [0.0, *len], [0.0, ah], 0.0, &st.wall_mat);
             merlons(k, f, *len, ah + 0.25, 1.2);
         }
         for (f, len) in [(Fr::new(Vec3::new(x0 + deep, 0.0, zf + deep), Vec3::Z), zh - zf - deep), (Fr::new(Vec3::new(x1 - deep, 0.0, zh), -Vec3::Z), zh - zf - deep), (Fr::new(Vec3::new(x1, 0.0, zf + deep), -Vec3::X), c.w)] {
@@ -5608,7 +5691,9 @@ fn mosque(k: &mut Kb, c: &Cx, r: &mut R) {
         // the porch roof meets the hall
         for i in [1usize, 3] {
             let (f, _) = walls_of(x0, x1, z0, zh)[i];
-            wall(k, &st, &f, court, 0.0, ah, &[Op { hood: 9, ..Op::new(K::Void(0.4), court * 0.5, court - 0.9, 0.06, ah - 0.9) }.arched(1.1, true)], &st.wall_mat);
+            for f in [f, Fr { o: f.at(court, 0.0, -0.4), t: -f.t, n: -f.n }] {
+                wall(k, &st, &f, court, 0.0, ah, &[Op { hood: 9, ..Op::new(K::Void(0.2), court * 0.5, court - 0.9, 0.06, ah - 0.9) }.arched(1.1, true)], &st.wall_mat);
+            }
         }
     }
     // central dome on a drum, smaller ones at the corners
@@ -6257,18 +6342,23 @@ fn pagoda(k: &mut Kb, c: &Cx, r: &mut R) {
             let mid = if i == 0 && q == 0 { Op::new(K::Door, len * 0.5, len * 0.28, y, wh * 0.82) } else { Op::new(K::Win, len * 0.5, len * 0.26, y + wh * 0.18, wh * 0.6) };
             let mut ws = st.clone();
             ws.surround = Trim::None;
+            if i > 0 {
+                // down behind the ridge of the roof below
+                panel(k, f, [0.0, *len], [y - 0.4, y], 0.0, &wood);
+            }
             wall(k, &ws, f, *len, y, y + wh, &[mid, Op::new(K::Win, len * 0.18, len * 0.16, y + wh * 0.3, wh * 0.42), Op::new(K::Win, len * 0.82, len * 0.16, y + wh * 0.3, wh * 0.42)], &st.wall_mat);
             for u in [0.03, 0.33, 0.67, 0.97] {
                 bar(k, f, [len * u - 0.13, len * u + 0.13], [y, y + wh], [0.0, 0.14], &wood);
             }
-            slab(k, f, [-0.1, len + 0.1], [y + wh - 0.22, y + wh], [0.0, 0.2], &wood);
-            slab(k, f, [-0.25, len + 0.25], [y + wh, y + wh + 0.18], [0.0, 0.45], &wood);
+            let e = if q % 2 == 0 { 1.0 } else { 0.0 };
+            cuboid_on(k, f, [-0.2 * e, len + 0.2 * e], [y + wh - 0.22, y + wh], [0.0, 0.2], &wood);
+            cuboid_on(k, f, [-0.45 * e, len + 0.45 * e], [y + wh, y + wh + 0.18], [0.0, 0.45], &wood);
             if i > 0 {
                 cuboid_on(k, f, [-0.5, len + 0.5], [y + 0.5, y + 0.58], [0.42, 0.5], &wood);
                 let nb = (len / 0.7) as usize;
                 for j in 0..=nb {
                     let u = -0.45 + (len + 0.9) * j as f32 / nb as f32;
-                    bar(k, f, [u - 0.03, u + 0.03], [y - 0.15, y + 0.5], [0.43, 0.49], &wood);
+                    cuboid_on(k, f, [u - 0.03, u + 0.03], [y - 0.15, y + 0.5], [0.43, 0.49], &wood);
                 }
             }
         }
@@ -6411,7 +6501,7 @@ fn shikhara(k: &mut Kb, c: &Cx, r: &mut R) {
     for i in 0..3 {
         let e = i as f32 * 0.4;
         cuboid(k, [-hw + e, hw - e], [if i == 0 { -s.plinth.max(0.3) } else { y - 0.01 }, y + 0.42], [-hd + e + 1.0, hd - e], &st.wall_mat);
-        cuboid(k, [-hw + e - 0.08, hw - e + 0.08], [y + 0.32, y + 0.42], [-hd + e + 0.92, hd - e + 0.08], &st.sill);
+        cuboid(k, [-hw + e - 0.08, hw - e + 0.08], [y + 0.32, y + 0.44], [-hd + e + 0.92, hd - e + 0.08], &st.sill);
         y += 0.42;
     }
     let sh = s.p("spire_height_m", 20.0).min(c.w * 2.2).max(8.0);
@@ -6520,16 +6610,16 @@ fn bowl(k: &mut Kb, c: &Cx, r: &mut R) {
     let field = if ancient { Mat::new(M_DIRT, [0.76, 0.66, 0.48]) } else { Mat::new(M_GRASS, [0.3, 0.5, 0.25]) };
     let conc = if ancient { st.wall_mat } else { Mat::new(M_CONCRETE, [0.66, 0.65, 0.62]) };
     for i in 0..n {
-        k.tri_uv([Vec3::Y * 0.08, pt(i, frac, 0.08), pt(i + 1, frac, 0.08)], [[0.0, 0.0], [pt(i, frac, 0.0).x, pt(i, frac, 0.0).z], [pt(i + 1, frac, 0.0).x, pt(i + 1, frac, 0.0).z]], Vec3::Y, &field);
+        k.tri_uv([Vec3::Y * 0.15, pt(i, frac, 0.15), pt(i + 1, frac, 0.15)], [[0.0, 0.0], [pt(i, frac, 0.0).x, pt(i, frac, 0.0).z], [pt(i + 1, frac, 0.0).x, pt(i + 1, frac, 0.0).z]], Vec3::Y, &field);
     }
     if !ancient && !arena {
         // the pitch markings
         let wm = Mat::new(M_PAINT, [0.92, 0.93, 0.9]);
         let (px, pz) = (a * frac * 0.72, b * frac * 0.78);
         for (x, z) in [([-px, px], [-pz, -pz + 0.25]), ([-px, px], [pz - 0.25, pz]), ([-px, -px + 0.25], [-pz, pz]), ([px - 0.25, px], [-pz, pz]), ([-px, px], [-0.12, 0.12])] {
-            cuboid(k, x, [0.08, 0.1], z, &wm);
+            cuboid(k, x, [0.15, 0.18], z, &wm);
         }
-        ring(k, Vec3::Y * 0.08, Vec3::X, -Vec3::Z, Vec3::Y, px * 0.28, 0.2, 0.02, 24, &wm);
+        ring(k, Vec3::Y * 0.15, Vec3::X, -Vec3::Z, Vec3::Y, px * 0.28, 0.2, 0.03, 24, &wm);
     }
     // terraces: riser and tread per row, seats in colour with gangways
     let rows = ((h / 0.75) as usize).clamp(8, 22);
@@ -6553,6 +6643,26 @@ fn bowl(k: &mut Kb, c: &Cx, r: &mut R) {
             let l = (pt(i, f0, 0.0) - pt(i + 1, f0, 0.0)).length();
             k.quad_uv([pt(i, f0, y0), pt(i + 1, f0, y0), pt(i + 1, f0, y1), pt(i, f0, y1)], [[0.0, y0], [l, y0], [l, y1], [0.0, y1]], nrm(i, -1.0), if q == 0 || aisle { &conc } else { &seat }, [0.8; 4]);
             k.quad_uv([pt(i, f0, y1), pt(i + 1, f0, y1), pt(i + 1, f1, y1), pt(i, f1, y1)], [[0.0, 0.0], [l, 0.0], [l, 0.8], [0.0, 0.8]], Vec3::Y, &conc, [0.95; 4]);
+        }
+    }
+    if half {
+        for i in 0..n {
+            let (a, b) = (skip(i), skip((i + 1) % n));
+            if a == b {
+                continue;
+            }
+            // close the cut end of the seating where the ring stops
+            let j = i + 1;
+            let across = pt(j + 1, 1.0, 0.0) - pt(j, 1.0, 0.0);
+            let out = if b { across } else { -across };
+            for q in 0..rows {
+                let (t0, t1) = (q as f32 / rows as f32, (q + 1) as f32 / rows as f32);
+                let (f0, f1, y1) = (frac + (top_f - frac) * t0, if q + 1 == rows { 1.0 } else { frac + (top_f - frac) * t1 }, rise_of(t1));
+                let v = [pt(j, f0, 0.0), pt(j, f1, 0.0), pt(j, f1, y1), pt(j, f0, y1)];
+                let nn = (v[1] - v[0]).cross(Vec3::Y).normalize_or(Vec3::X);
+                let nn = if nn.dot(out) < 0.0 { -nn } else { nn };
+                k.quad_uv(v, v.map(|p| [p.length(), p.y]), nn, &conc, [0.85; 4]);
+            }
         }
     }
     // outer wall
@@ -6685,11 +6795,11 @@ fn racetrack(k: &mut Kb, c: &Cx, r: &mut R) {
     };
     let tar = Mat::new(M_ROOFING, [0.17, 0.17, 0.18]);
     let green = Mat::new(M_GRASS, [0.3, 0.48, 0.22]);
-    k.rect(Vec3::new(c.x[0], 0.06, c.z[1]), Vec3::X, -Vec3::Z, 0.0, c.w, 0.0, c.d, Vec2::ZERO, &green, [1.0, 1.0]);
+    cuboid(k, c.x, [-s.plinth.max(0.3), 0.05], c.z, &green);
     for i in 0..n {
         let j = i + 1;
         let kerb = Mat::new(M_PAINT, if i % 2 == 0 { [0.75, 0.12, 0.1] } else { [0.93, 0.92, 0.9] });
-        for (o0, o1, y, m) in [(0.0, tw, 0.1, &tar), (-1.0, 0.0, 0.14, &kerb), (tw, tw + 1.0, 0.14, &kerb)] {
+        for (o0, o1, y, m) in [(0.0, tw, 0.16, &tar), (-1.0, 0.0, 0.2, &kerb), (tw, tw + 1.0, 0.2, &kerb)] {
             k.quad_uv([p(i, o0) + Vec3::Y * y, p(j, o0) + Vec3::Y * y, p(j, o1) + Vec3::Y * y, p(i, o1) + Vec3::Y * y], [[0.0, 0.0], [10.0, 0.0], [10.0, o1 - o0], [0.0, o1 - o0]], Vec3::Y, m, [1.0; 4]);
         }
         let (q0, q1) = (p(i, -5.0), p(j, -5.0));
@@ -6910,7 +7020,7 @@ fn tv_tower(k: &mut Kb, c: &Cx, _r: &mut R) {
     lathe(k, Vec3::ZERO, &[(w * 0.46, 0.0), (w * 0.46, 3.2)], n, 0.0, false, false, &g);
     lathe(k, Vec3::ZERO, &[(w * 0.49, 3.2), (w * 0.5, 3.4), (w * 0.5, 4.2), (r0 * 1.4, 7.0)], n, 0.0, false, false, &steel);
     lathe(k, Vec3::ZERO, &[(r0 * 1.5, 4.0), (r0 * 1.02, h * 0.1), (r0 * 0.75, h * 0.25), (r0 * 0.5, py)], n, 0.0, true, false, &conc);
-    let pr = (r0 * 1.9).max(9.0);
+    let pr = (r0 * 1.9).max(9.0).min(w * 0.5 + 1.0);
     let u = pr * 0.24;
     lathe(k, Vec3::ZERO, &[(r0 * 0.55, py - u * 2.6), (pr * 0.72, py - u), (pr * 0.98, py)], n, 0.0, true, false, &steel);
     lathe(k, Vec3::ZERO, &[(pr * 0.98, py), (pr, py + u)], n, 0.0, false, false, &g);
@@ -7183,7 +7293,7 @@ fn transit_canopy(k: &mut Kb, c: &Cx, r: &mut R) {
             for j in 0..n {
                 let (a, b) = (j as f32 * bw, (j + 1) as f32 * bw);
                 let door = i == 0 && (a + b) * 0.5 > len * 0.5 - 2.2 && (a + b) * 0.5 < len * 0.5 + 2.2;
-                glass(k, f, [a, b], [if door { 0.05 } else { 0.5 }, h - 0.3], if door { -0.15 } else { 0.0 }, glassy, true);
+                glass(k, f, [a, b], [if door { 0.05 } else { 0.5 }, h - 0.3], if door { -0.16 } else { -0.012 }, glassy, true);
                 if !door {
                     slab(k, f, [a, b], [0.0, 0.5], [0.0, 0.06], &st.base_mat);
                 }
@@ -7386,7 +7496,7 @@ fn culture(k: &mut Kb, c: &Cx, r: &mut R) {
     // podium with broad steps
     for i in 0..4 {
         let e = i as f32 * 0.7;
-        cuboid(k, [x0 + e, x1 - e], [-s.plinth.max(0.3), 0.05 + i as f32 * 0.0 - (3 - i) as f32 * 0.14], [z0 + e, z1 - e * 0.5], &stone);
+        cuboid(k, [x0 + e, x1 - e], [-s.plinth.max(0.3), 0.08 - (3 - i) as f32 * 0.14], [z0 + e, z1 - e * 0.5], &stone);
     }
     for (i, (f, len)) in m.walls().iter().enumerate() {
         if i == 0 {
@@ -7437,7 +7547,8 @@ fn culture(k: &mut Kb, c: &Cx, r: &mut R) {
             for i in 0..8 {
                 let (q0, q1) = (i as f32 / 8.0, (i + 1) as f32 / 8.0);
                 for sd in [-1.0f32, 1.0] {
-                    let (a, b) = (at(0.86, q0, sd), at(0.86, q1, sd));
+                    let inside = |v: Vec3| Vec3::new(p.x + (v.x - p.x) * 0.95, p.y + (v.y - p.y) * 0.955, v.z);
+                    let (a, b) = (inside(at(0.86, q0, sd)), inside(at(0.86, q1, sd)));
                     let (a0, b0) = (Vec3::new(p.x, a.y, a.z), Vec3::new(p.x, b.y, b.z));
                     let id = k.next_window() as f32;
                     let mut gm = Mat::new(M_GLASS, [1.0; 3]).layer(60);
@@ -7450,11 +7561,11 @@ fn culture(k: &mut Kb, c: &Cx, r: &mut R) {
         };
         let y = foyer + 0.05;
         let big = h * 1.1;
-        for (i, sx) in [-0.24f32, 0.24].into_iter().enumerate() {
+        for (i, sx) in [-0.21f32, 0.23].into_iter().enumerate() {
             let q = if i == 0 { 1.0 } else { 0.82 };
-            let w = c.w * 0.2 * q;
+            let w = c.w * 0.225 * q;
             for (f, hh) in [(0.42, 1.0), (0.62, 0.78), (0.8, 0.52)] {
-                shell(k, Vec3::new(c.w * sx, y, z0 + c.d * f), w * (0.6 + 0.4 * hh), c.d * 0.24 * q, big * hh * q, -1.0);
+                shell(k, Vec3::new(c.w * sx, y, z0 + c.d * f), w * (0.6 + 0.4 * hh), c.d * 0.33 * q, big * hh * q, -1.0);
             }
             shell(k, Vec3::new(c.w * sx, y, z0 + c.d * 0.72), w * 0.8, c.d * 0.2 * q, big * 0.62 * q, 1.0);
         }
@@ -7470,21 +7581,28 @@ fn culture(k: &mut Kb, c: &Cx, r: &mut R) {
         };
         let lip = |i: usize| {
             let t = i as f32 / n as f32 * TAU;
-            h * 0.98 + h * 0.3 * (2.0 * t + s.seed as f32 % 3.0).sin() * 0.5 + h * 0.12 * (3.0 * t).cos()
+            h * 1.02 + h * 0.2 * (2.0 * t + (s.seed % 3) as f32).sin()
         };
-        let mid = Vec3::new(0.0, h * 1.02, (z1 + z0) * 0.5 + 1.5);
+        let mid = Vec3::new(0.0, h * 1.06, (z1 + z0) * 0.5 + 1.5);
         for i in 0..n {
-            let q = [pt(i, 0.9, y0), pt(i + 1, 0.9, y0), pt(i + 1, 1.05, lip(i + 1)), pt(i, 1.05, lip(i))];
+            let q = [pt(i, 0.96, y0), pt(i + 1, 0.96, y0), pt(i + 1, 1.05, lip(i + 1)), pt(i, 1.05, lip(i))];
             let nn = (q[1] - q[0]).cross(q[3] - q[0]).normalize_or(Vec3::X);
             let nn = if nn.dot(q[0] - Vec3::new(mid.x, q[0].y, mid.z)) < 0.0 { -nn } else { nn };
             let l = (q[1] - q[0]).length();
-            // two facets a panel, so the skin catches light like folded sheet
-            let m4 = (q[0] + q[1] + q[2] + q[3]) * 0.25 + nn * 0.5;
-            for j in 0..4 {
-                let (p0, p1) = (q[j], q[(j + 1) % 4]);
-                let g = (p1 - p0).cross(m4 - p0).normalize_or(nn);
-                let g = if g.dot(nn) < 0.0 { -g } else { g };
-                k.tri_uv([p0, p1, m4], [[0.0, 0.0], [l, 0.0], [l * 0.5, l * 0.5]], g, &skin);
+            // folded sheet with seams; two storeys of slot windows on every third panel
+            k.quad_uv(q, [[0.0, 0.0], [l, 0.0], [l, h], [0.0, h]], nn, &skin, [0.75, 0.75, 1.0, 1.0]);
+            k.beam(q[0] + nn * 0.1, q[3] + nn * 0.1, nn, 0.35, 0.3, &skin);
+            if i % 3 != 1 {
+                for v in [0.16f32, 0.42] {
+                    let at = |a: f32, b: f32| {
+                        let (e, g) = (q[0].lerp(q[1], a), q[3].lerp(q[2], a));
+                        e.lerp(g, b) + nn * 0.3
+                    };
+                    let mut gm = Mat::new(M_GLASS, [1.0; 3]).layer((l * 6.0) as u32 % 250);
+                    gm.col = st.glass_tint;
+                    let id = k.next_window() as f32;
+                    k.quad_uv([at(0.2, v), at(0.8, v), at(0.8, v + 0.17), at(0.2, v + 0.17)], [[id, 30.0], [id + 0.98, 30.0], [id + 0.98, 30.98], [id, 30.98]], nn, &gm, [1.0; 4]);
+                }
             }
             let (t0, t1) = (pt(i, 1.05, lip(i)), pt(i + 1, 1.05, lip(i + 1)));
             let nn = (t1 - t0).cross(mid - t0).normalize_or(Vec3::Y);
@@ -7826,7 +7944,7 @@ fn capsule(k: &mut Kb, c: &Cx, r: &mut R) {
         }
     };
     for i in 0..=nr {
-        ribs(k, zf + 0.12 + (z1 - zf - 0.24) * i as f32 / nr as f32);
+        ribs(k, zf + 0.06 + (z1 - zf - 0.12) * i as f32 / nr as f32);
     }
     // round windows on the front end
     let f = Fr::new(Vec3::new(x0, 0.0, zf), Vec3::X);
@@ -7834,17 +7952,15 @@ fn capsule(k: &mut Kb, c: &Cx, r: &mut R) {
     panel(k, &Fr::new(Vec3::new(x1, 0.0, z1), -Vec3::X), [0.0, c.w], [0.0, low], 0.0, &shell);
     for (g, y) in [(f, low + rise * 0.62), (Fr::new(Vec3::new(x1, 0.0, z1), -Vec3::X), low + rise * 0.4)] {
         let p = g.at(c.w * 0.5, y, 0.02);
-        let id = k.next_window() as f32;
-        let _ = id;
         let mut gm = Mat::new(M_GLASS, [1.0; 3]).layer(14);
         gm.col = st.glass_tint;
-        disc(k, p, g.t, Vec3::Y, g.n, rise * 0.2, 16, &gm);
+        disc(k, p + g.n * 0.02, g.t, Vec3::Y, g.n, rise * 0.2, 16, &gm);
         ring(k, p, g.t, Vec3::Y, g.n, rise * 0.25, rise * 0.06, 0.12, 16, &dark);
     }
     // airlock
     let aw = 2.0f32.min(c.w * 0.5);
     let g = Fr::new(Vec3::new(-aw * 0.5, 0.0, z0), Vec3::X);
-    cuboid_on(k, &g, [0.0, aw], [0.0, 2.5], [-1.7, -0.12], &shell);
+    cuboid_on(k, &g, [0.04, aw - 0.04], [0.0, 2.5], [-1.7, -0.12], &shell);
     slab(k, &g, [0.0, aw], [0.0, 2.6], [-0.3, 0.0], &dark);
     leaves(k, &st, &g, [aw * 0.5 - 0.5, aw * 0.5 + 0.5], [0.05, 2.1], 0.03);
     slab(k, &g, [aw * 0.5 - 0.3, aw * 0.5 + 0.3], [2.2, 2.45], [0.0, 0.06], &st.accent);
@@ -7873,7 +7989,7 @@ fn terraced(k: &mut Kb, c: &Cx, r: &mut R) {
     st.surround = Trim::None;
     st.glass_tint = Vec3::new(0.7, 0.78, 0.76);
     let arc = s.form == "arcology";
-    let timber = Mat::new(M_TIMBER, [0.62, 0.47, 0.31]);
+    let timber = if arc { Mat::new(M_METAL, [0.9, 0.91, 0.92]) } else { Mat::new(M_TIMBER, [0.62, 0.47, 0.31]) };
     let green = Mat::new(M_HEDGE, [0.24, 0.42, 0.16]);
     let lawn = Mat::new(M_GREEN, [0.3, 0.46, 0.2]);
     // storeys drawn: an arcology groups its floors into tall decks
@@ -7881,7 +7997,6 @@ fn terraced(k: &mut Kb, c: &Cx, r: &mut R) {
     let fh = c.body / n as f32;
     let taper = if arc { s.p("taper", 0.5) } else { 0.35 };
     let bay = ((c.w + c.d) * n as f32 * 2.0 / 900.0).max(if arc { 6.0 } else { 3.4 });
-    let mut prev = (0.0, 0.0);
     let mut last = (c.x, c.z);
     for i in 0..n {
         // steps of two floors, on alternating sides
@@ -7891,6 +8006,10 @@ fn terraced(k: &mut Kb, c: &Cx, r: &mut R) {
         let z = [c.z[0] + iz * 0.6, c.z[1] - iz * 1.3];
         let y = i as f32 * fh;
         for (fi, (f, len)) in walls_of(x[0], x[1], z[0], z[1]).iter().enumerate() {
+            if arc {
+                arc_face(k, &st, f, *len, y, fh, i == 0 && fi == 0, &timber);
+                continue;
+            }
             if i == 0 && fi == 0 {
                 let u = f.u_of(Vec3::ZERO);
                 wall(k, &st, f, *len, 0.0, fh, &[Op { hood: 9, ..Op::new(K::GlassDoor, u, 3.4, 0.0, 2.6) }, Op { hood: 9, ..Op::new(K::Strip, (u - 2.0) * 0.5, u - 3.0, 0.3, 2.3) }, Op { hood: 9, ..Op::new(K::Strip, u + 2.0 + (len - u - 2.0) * 0.5, len - u - 3.0, 0.3, 2.3) }], &timber);
@@ -7911,7 +8030,7 @@ fn terraced(k: &mut Kb, c: &Cx, r: &mut R) {
             bar(k, f, [len - 0.07, *len], [y, y + fh], [0.0, 0.14], &timber);
         }
         // the deck at the top of this floor: slab edge, planter, lawn on the step
-        let e = 1.2;
+        let e = if arc { 2.5 } else { 1.2 };
         let yt = y + fh;
         cuboid(k, [x[0] - e, x[1] + e], [yt - 0.28, yt], [z[0] - e, z[1] + e], &Mat::new(M_CONCRETE, [0.86, 0.85, 0.82]));
         for (q, (f, len)) in walls_of(x[0] - e, x[1] + e, z[0] - e, z[1] + e).iter().enumerate() {
@@ -7924,13 +8043,20 @@ fn terraced(k: &mut Kb, c: &Cx, r: &mut R) {
                 cuboid_on(k, f, [a, b], [yt - 0.5, yt + r.range(0.5, 1.0)], [-0.5, 0.06], &green);
             }
         }
-        if i > 0 && i % 2 == 0 {
-            let _ = prev;
-        }
-        prev = (ix, iz);
         last = (x, z);
         if i + 1 == n || (i + 1) % 2 == 0 {
             k.rect(Vec3::new(x[0] - e + 0.5, yt + 0.02, z[1] + e - 0.5), Vec3::X, -Vec3::Z, 0.0, x[1] - x[0] + 2.0 * e - 1.0, 0.0, z[1] - z[0] + 2.0 * e - 1.0, Vec2::ZERO, &lawn, [1.0, 1.0]);
+            if arc && i + 1 < n {
+                // groves on the terrace in front of the next setback
+                let m = 14;
+                for q in 0..m {
+                    let u = (q as f32 + r.range(0.2, 0.8)) / m as f32;
+                    for p in [Vec3::new(x[0] + (x[1] - x[0]) * u, 0.0, z[0] + 1.0), Vec3::new(x[1] - 1.0, 0.0, z[0] + (z[1] - z[0]) * u), Vec3::new(x[0] + 1.0, 0.0, z[0] + (z[1] - z[0]) * u)] {
+                        let h = r.range(5.0, 9.0);
+                        lathe(k, p, &[(h * 0.14, yt), (h * 0.34, yt + h * 0.4), (h * 0.26, yt + h * 0.75), (0.0, yt + h)], 6, r.f(), true, false, &green);
+                    }
+                }
+            }
         }
     }
     let y = c.body;
@@ -7939,6 +8065,185 @@ fn terraced(k: &mut Kb, c: &Cx, r: &mut R) {
     } else {
         solar_rows(k, &Mass::new([last.0[0] + 1.0, last.0[1] - 1.0], [last.1[0] + 1.0, last.1[1] - 1.0], 1, 1.0, Roof::None), y);
         roof_plant(k, &Style { wall_mat: timber, ..st.clone() }, last.0, last.1, y + 0.02, 4, r);
+    }
+    entrance(k, &st, s, c.z[0]);
+}
+
+/// One deck of an arcology: glass between white floor plates, broken by tall fins and open winter gardens.
+#[allow(clippy::too_many_arguments)]
+fn arc_face(k: &mut Kb, st: &Style, f: &Fr, len: f32, y: f32, h: f32, door: bool, white: &Mat) {
+    let n = (len / 12.0).round().max(2.0) as usize;
+    let bw = len / n as f32;
+    let plates = (h / 5.0).round().max(1.0) as usize;
+    let mid = n / 2;
+    for j in 0..n {
+        let (a, b) = (j as f32 * bw, (j + 1) as f32 * bw);
+        for p in 0..plates {
+            let (y0, y1) = (y + h * p as f32 / plates as f32, y + h * (p + 1) as f32 / plates as f32);
+            let open = door && p == 0 && j == mid;
+            glass(k, f, [a, b], [y0 + if open { 0.05 } else { 1.0 }, y1], 0.0, st.glass_tint, open);
+            if !open {
+                panel(k, f, [a, b], [y0, y0 + 1.0], 0.0, white);
+            }
+        }
+        bar(k, f, [a, a + 0.8], [y, y + h], [0.0, 1.6], white);
+    }
+    for p in 1..plates {
+        let q = y + h * p as f32 / plates as f32;
+        slab(k, f, [0.0, len], [q - 0.3, q + 0.3], [0.0, 1.2], white);
+    }
+}
+
+/// A yacht club: a glazed gabled clubhouse with a deck and a mast, boat sheds with great doors behind.
+fn marina(k: &mut Kb, c: &Cx, r: &mut R) {
+    let s = c.s;
+    let mut st = c.st.clone();
+    st.wall = WallKind::Siding;
+    st.wall_mat = Mat::tinted(M_SIDING);
+    st.shutter = None;
+    st.chimney = false;
+    st.surround = Trim::Casing;
+    st.trim = Mat::new(M_PAINT, [0.95, 0.95, 0.93]);
+    st.frame = st.trim;
+    st.roof_mat = Mat::new(M_METAL, r.pick(&[[0.28, 0.36, 0.44], [0.5, 0.53, 0.55], [0.24, 0.3, 0.3]])).layer(1);
+    let (x0, x1, z0, z1) = (c.x[0], c.x[1], c.z[0], c.z[1]);
+    let deck = 3.2;
+    let zf = z0 + deck;
+    let zm = z0 + (c.d * 0.42).clamp(9.0, 18.0);
+    let fl = c.floors.max(2);
+    let fh = (c.body / fl as f32).max(3.0);
+    let rise = 3.4f32.min(c.w * 0.12);
+    // the clubhouse: ridge along the shore, a glazed gable to the front
+    let hall = Mass::new(c.x, [zf, zm], fl, fh, Roof::Gable).ridge_x(true).rise(rise).faces([Fa::Front, Fa::Win, Fa::Win, Fa::Win]);
+    mass(k, &st, s, &hall, r);
+    let gw = (c.w * 0.3).clamp(5.0, 10.0);
+    let f = Fr::new(Vec3::new(-gw * 0.5, 0.0, zf - 1.2), Vec3::X);
+    let top = hall.top();
+    curtain(k, &st, &f, gw, 2.7, fl, (top - 2.7) / fl as f32, 1.6, 0.0, &st.trim);
+    wall(k, &st, &f, gw, 0.0, 2.7, &[Op { hood: 9, ..Op::new(K::GlassDoor, gw * 0.5, 2.0, 0.0, 2.4) }, Op { hood: 9, ..Op::new(K::Strip, gw * 0.17, gw * 0.26, 0.5, 1.9) }, Op { hood: 9, ..Op::new(K::Strip, gw * 0.83, gw * 0.26, 0.5, 1.9) }], &st.wall_mat);
+    for (u, sg) in [(0.0, -1.0f32), (gw, 1.0)] {
+        k.quad_uv([f.at(u, 0.0, 0.0), f.at(u, 0.0, -1.2), f.at(u, top, -1.2), f.at(u, top, 0.0)], [[0.0, 0.0], [1.2, 0.0], [1.2, top], [0.0, top]], f.t * sg, &st.wall_mat, [1.0; 4]);
+    }
+    cross_gable(k, &st, [-gw * 0.5, gw * 0.5], zf - 1.2, zf, top, top, rise / (hall.d() * 0.5), rise * 0.92, None);
+    // the deck with its rail, and a veranda roof either side of the gable
+    let wood = Mat::new(M_TIMBER, [0.55, 0.43, 0.3]);
+    k.rect(Vec3::new(x0, 0.07, zf), Vec3::X, -Vec3::Z, 0.0, c.w, 0.0, deck, Vec2::ZERO, &wood, [1.0, 1.0]);
+    let g = Fr::new(Vec3::new(x0, 0.0, z0 + 0.1), Vec3::X);
+    for (a, b) in [(0.1, c.w * 0.5 - gw * 0.5), (c.w * 0.5 + gw * 0.5, c.w - 0.1)] {
+        let n = ((b - a) / 2.4).round().max(1.0) as usize;
+        for i in 0..=n {
+            let u = a + (b - a) * i as f32 / n as f32;
+            cuboid_on(k, &g, [u - 0.06, u + 0.06], [0.05, 2.75], [-0.12, 0.0], &st.trim);
+        }
+        for y in [0.45, 0.75, 1.05] {
+            cuboid_on(k, &g, [a, b], [y, y + 0.05], [-0.08, -0.03], &st.trim);
+        }
+        roof_plane(k, g.at(a - 0.2, 2.72, 0.2), g.at(b, 2.72, 0.2), g.at(b, 3.3f32.min(fh + 0.4), -deck + 0.1), g.at(a - 0.2, 3.3f32.min(fh + 0.4), -deck + 0.1), 0.12, &st.roof_mat, &st.trim, &st.trim);
+    }
+    // boat sheds side by side, ridges running back
+    let n = (c.w / 8.5).round().max(2.0) as usize;
+    let bw = c.w / n as f32;
+    let h = (c.body * 0.72).max(4.4);
+    for i in 0..n {
+        let x = [x0 + i as f32 * bw, x0 + (i + 1) as f32 * bw];
+        let m = Mass::new(x, [zm, z1], 1, h, Roof::Gable).ridge_x(false).rise(bw * 0.2).faces([Fa::Skip, if i + 1 == n { Fa::Win } else { Fa::Skip }, Fa::Skip, if i == 0 { Fa::Win } else { Fa::Skip }]);
+        let mut ss = st.clone();
+        ss.overhang = 0.05;
+        ss.sill_h = h - 1.6;
+        ss.win_h = 0.9;
+        mass(k, &ss, s, &m, r);
+        let b = Fr::new(Vec3::new(x[1], 0.0, z1), -Vec3::X);
+        wall(k, &st, &b, bw, 0.0, h, &[Op::new(K::Roller, bw * 0.5, bw - 2.2, 0.0, h - 0.7)], &st.wall_mat);
+    }
+    // signal mast with a yard and flags
+    let p = Vec3::new(x1 - 1.0, 0.0, z0 + 1.0);
+    lathe(k, p, &[(0.09, 0.0), (0.04, top + rise + 5.0)], 6, 0.0, true, true, &st.trim);
+    let y = top + rise + 2.6;
+    k.beam(p + Vec3::new(-1.8, y, 0.0), p + Vec3::new(1.0, y, 0.0), Vec3::Y, 0.06, 0.06, &st.trim);
+    for (dx, col) in [(-1.5f32, [0.72, 0.12, 0.12]), (-0.8, [0.12, 0.25, 0.55]), (0.6, [0.9, 0.78, 0.2])] {
+        cuboid(k, [p.x + dx - 0.25, p.x + dx + 0.25], [y - 0.75, y - 0.15], [p.z - 0.01, p.z + 0.01], &Mat::new(M_PAINT, col));
+    }
+    entrance(k, &st, s, z0);
+}
+
+/// A Roman tenement: shops in arches at street level, brick-faced flats above with balconies, a tiled roof
+/// round a light well.
+fn insula(k: &mut Kb, c: &Cx, r: &mut R) {
+    let s = c.s;
+    let mut st = c.st.clone();
+    economy(&mut st, 2.0 * (c.w + c.d), c.floors, 130.0);
+    st.arch = 0.0;
+    st.win_w = 0.9;
+    st.win_h = 1.25;
+    st.shutter = Some(Mat::new(M_WOOD, [0.42, 0.28, 0.18]));
+    let (fh, body) = (c.fh, c.body);
+    let mut up = Mass::new(c.x, c.z, c.floors - 1, fh, Roof::None).faces([Fa::Win; 4]).up(fh);
+    up.parapet = 0.0;
+    if c.floors > 1 {
+        mass(k, &st, s, &up, r);
+    }
+    let brick = Mat::new(M_BRICK, [0.7, 0.46, 0.34]);
+    for (i, (f, len)) in walls_of(c.x[0], c.x[1], c.z[0], c.z[1]).iter().enumerate() {
+        let (cs, bw) = bays(*len, 4.0, i == 0);
+        let shops = i % 2 == 0;
+        let mut ops = vec![];
+        for u in &cs {
+            if i == 0 && (u - len * 0.5).abs() < 0.2 {
+                ops.push(Op::new(K::Door, *u, 1.6, 0.0, fh - 0.6).arched(1.0, false));
+            } else if shops {
+                ops.push(Op { hood: 9, ..Op::new(K::Void(0.7), *u, (bw - 1.0).min(3.0), 0.05, fh - 0.55) });
+            } else {
+                ops.push(Op::new(K::Win, *u, 0.7, 1.7, 0.7));
+            }
+        }
+        wall(k, &st, f, *len, 0.0, fh, &ops, &brick);
+        for o in ops.iter().filter(|o| matches!(o.kind, K::Void(_))) {
+            // each shop: a dark interior, a masonry counter, an awning on some
+            let g = f.shift(0.0, -0.7);
+            panel(k, &g, [o.u0, o.u1], [o.y0, o.y1], 0.0, &Mat::new(M_WOOD, [0.15, 0.1, 0.07]));
+            slab(k, &g, [o.u0, o.c() + 0.2], [0.05, 0.95], [0.1, 0.65], &st.sill);
+            if r.chance(0.5) {
+                let a = Mat::new(M_PAINT, r.pick(&[[0.62, 0.25, 0.18], [0.72, 0.58, 0.32], [0.35, 0.42, 0.4]]));
+                awning(k, f, [o.u0 - 0.2, o.u1 + 0.2], fh - 0.45, 1.1, &a, &a);
+            }
+        }
+        slab(k, f, [-0.12, len + 0.12], [fh - 0.14, fh + 0.1], [0.0, 0.14], &st.sill);
+        // timber balconies along part of the first floors
+        if i < 2 && c.floors > 2 {
+            let wood = Mat::new(M_WOOD, [0.36, 0.25, 0.17]);
+            let (a, b) = (len * 0.12, len * r.range(0.45, 0.6));
+            let y = 2.0 * fh;
+            cuboid_on(k, f, [a, b], [y - 0.15, y], [0.0, 1.0], &wood);
+            let n = ((b - a) / 1.4).round() as usize;
+            for j in 0..=n {
+                let u = a + (b - a) * j as f32 / n as f32;
+                bar(k, f, [u - 0.05, u + 0.05], [y, y + 0.95], [0.9, 1.0], &wood);
+                k.beam(f.at(u, y - 0.85, 0.02), f.at(u, y - 0.1, 0.85), f.t, 0.09, 0.09, &wood);
+            }
+            for q in [0.5, 0.92] {
+                cuboid_on(k, f, [a, b], [y + q, y + q + 0.07], [0.92, 0.98], &wood);
+            }
+        }
+    }
+    if c.w > 14.0 && c.d > 14.0 {
+        let wd = (c.w.min(c.d) * 0.32).min(8.0);
+        ring_roof(k, &st, c.x, c.z, wd, body, wd * 0.22, 0.5);
+        // the walls of the light well, and its paved floor
+        let (x, z) = ([c.x[0] + wd, c.x[1] - wd], [c.z[0] + wd, c.z[1] - wd]);
+        for (f, len) in walls_of(x[0], x[1], z[0], z[1]) {
+            let g = Fr { o: f.at(len, 0.0, 0.0), t: -f.t, n: -f.n };
+            let (cs, _) = bays(len, 3.2, false);
+            let mut ops = vec![];
+            for fl in 0..c.floors {
+                for u in &cs {
+                    ops.push(Op { hood: 9, ..Op::new(K::Win, *u, 0.8, fl as f32 * fh + 0.9, 1.2) });
+                }
+            }
+            wall(k, &Style { lite: true, ..st.clone() }, &g, len, 0.0, body, &ops, &st.wall_mat);
+        }
+    } else {
+        let m = c.whole(Roof::Hip).rise(c.rise(c.w.min(c.d)));
+        roof(k, &st, s, &m, r);
     }
     entrance(k, &st, s, c.z[0]);
 }
@@ -8244,6 +8549,7 @@ pub fn building(s: &KitSpec) -> Mesh {
         "lighthouse" => return finish(kb, |k| lighthouse(k, c, r)),
         "windmill" => return finish(kb, |k| windmill(k, c, r)),
         "cylinder_frame" => return finish(kb, |k| gasometer(k, c, r)),
+        "racetrack" => return finish(kb, |k| racetrack(k, c, r)),
         "stone_circle" => return finish(kb, |k| stone_circle(k, c, r)),
         "enclosure" => return finish(kb, |k| enclosure(k, c, r)),
         "temple" => return finish(kb, |k| temple(k, c, r)),
@@ -8284,7 +8590,6 @@ pub fn building(s: &KitSpec) -> Mesh {
         "skyscraper" | "tower_block" | "green_tower" => tower(k, c, r),
         "arcology" | "terraced_green" => terraced(k, c, r),
         "stadium" | "arena" | "bowl" | "half_bowl" => bowl(k, c, r),
-        "racetrack" => racetrack(k, c, r),
         "theatre" => civic_classical(k, c, r),
         "sawtooth" => factory(k, c, r),
         "power_station" => power_station(k, c, r),
@@ -8294,14 +8599,16 @@ pub fn building(s: &KitSpec) -> Mesh {
         "station" => if modern { hall(k, c, r) } else { civic_classical(k, c, r) },
         "modern_villa" => villa_modern(k, c, r),
         "arcade" => market_hall(k, c, r),
+        "marina" => marina(k, c, r),
         _ => match s.building.as_str() {
-            "barn" | "tithe_barn" | "boathouse" | "marina" => barn(k, c, r),
+            "barn" | "tithe_barn" | "boathouse" => barn(k, c, r),
             "smithy" | "latrine_block" => outbuilding(k, c, r),
             "monastery" => quad_college(k, c, r),
             "basilica" => basilica(k, c, r),
             "thermae" | "hammam" => dome_hall(k, c, r),
             "domus" | "villa_rustica" | "courtyard_house" | "caravanserai" | "siheyuan" | "haveli" if w > 7.0 && d > 7.0 => courtyard(k, c, r),
             "mudbrick_house" => mud_house(k, c, r),
+            "insula" => insula(k, c, r),
             "souk_shop" | "taberna" if !asia => stall_shop(k, c, r),
             "warehouse" | "data_center" => warehouse(k, c, r),
             "hangar" | "airport_terminal" => hall(k, c, r),
@@ -8343,5 +8650,168 @@ pub(super) fn crenels(k: &mut Kb, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, m:
             let c = pa + t * ((i as f32 + 0.5) * len / n as f32);
             k.obox(c + Vec3::Y * 0.45, [t, Vec3::Y, t.cross(Vec3::Y)], Vec3::new(0.45, 0.45, 0.45), m);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Forms the canvas draws with its own code (or not as a building at all).
+    const ELSEWHERE: [&str; 13] = ["park", "pitch", "construction_site", "rail_yard", "airfield", "airport", "vertiport", "parking", "fountain", "stepwell", "stone_circle", "mound", "racetrack"];
+
+    /// One spec per building type and style it can plausibly meet.
+    fn specs() -> Vec<(String, KitSpec)> {
+        let j: serde_json::Value = serde_json::from_str(include_str!("../../rules/architect/buildings.json")).unwrap();
+        let eras: serde_json::Value = serde_json::from_str(include_str!("../../rules/architect/eras.json")).unwrap();
+        let styles = [
+            ("medieval", "western_europe", "timber_frame", "clay_tile", "gable"),
+            ("ancient", "mediterranean", "stone_render", "terracotta", "gable"),
+            ("medieval", "middle_east", "mudbrick", "flat", "flat"),
+            ("early_modern", "east_asia", "timber", "clay_tile", "hip"),
+            ("industrial", "north_america", "brick", "slate", "gable"),
+            ("modern", "north_america", "siding", "asphalt_shingle", "gable"),
+            ("modern", "western_europe", "concrete", "membrane", "flat"),
+            ("near_future", "western_europe", "timber_glass", "solar", "shed"),
+        ];
+        let mut out = vec![];
+        for (key, b) in j["buildings"].as_object().unwrap() {
+            let mid = |k: &str, d: f32| b[k].as_array().map_or(d, |a| (a[0].as_f64().unwrap() + a[1].as_f64().unwrap()) as f32 * 0.5);
+            let form = b["form"].as_str().unwrap_or("").to_string();
+            let area = mid("area_m2", 100.0).min(9000.0);
+            let w = (area * mid("aspect", 0.8).clamp(0.05, 1.0)).sqrt();
+            let mut params = vec![];
+            for (k, v) in b["form_params"].as_object().into_iter().flatten() {
+                if let Some(v) = v.as_f64() {
+                    params.push((k.clone(), v as f32));
+                }
+            }
+            // which ages build it: from the lists in eras.json
+            let known: Vec<&str> = eras["eras"].as_object().unwrap().iter().filter(|(_, e)| e.to_string().contains(&format!("\"{key}\""))).map(|(n, _)| n.as_str()).collect();
+            for (i, (era, region, wall, roof_mat, roof)) in styles.iter().enumerate() {
+                if !known.is_empty() && !known.contains(era) {
+                    continue;
+                }
+                let roof = b["roof"].as_str().unwrap_or(roof).to_string();
+                let floors = (mid("floors", 1.0).round() as u32).clamp(1, 24);
+                let s = KitSpec {
+                    form: form.clone(), category: b["category"].as_str().unwrap_or("").into(), building: key.clone(), era: era.to_string(), region: region.to_string(), tier: "middle".into(),
+                    wall: wall.to_string(), roof_mat: roof_mat.to_string(), roof_h: if roof == "flat" { 0.6 } else { w * 0.35 }, roof, w, d: area / w, floors, floor_h: b["floor_height_m"].as_f64().unwrap_or(3.0) as f32,
+                    plinth: [0.4, 1.0, 2.8, 0.5][i % 4], door_drop: [0.2, 0.6, 2.6, 0.3][i % 4], party_wall: i % 3 == 0 && w < 9.0, roof_color: [0.4, 0.3, 0.3], params: params.clone(), seed: 11 + i as u64 * 7, ..Default::default()
+                };
+                out.push((format!("{key}/{era}/{region}/{wall}"), s));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_type_is_bounded_and_repeatable() {
+        let (mut worst, mut bad) = ((0, String::new()), vec![]);
+        for (name, s) in specs() {
+            let m = building(&s);
+            assert!(m.vertices.iter().all(|v| v.pos.iter().chain(&v.uv).all(|x| x.is_finite())), "{name}: not finite");
+            assert_eq!(m.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(), building(&s).vertices.iter().map(|v| v.pos).collect::<Vec<_>>(), "{name}: not repeatable");
+            if ELSEWHERE.contains(&s.form.as_str()) {
+                continue;
+            }
+            let t = m.triangles();
+            let house = s.category == "residential" && s.w * s.d < 220.0 && s.floors < 4;
+            if t < 150 || t > if house { 9_500 } else if s.w * s.d > 2500.0 { 30_000 } else { 23_000 } {
+                bad.push(format!("{name}: {t} triangles"));
+            }
+            if t > worst.0 {
+                worst = (t, name.clone());
+            }
+            // only eaves, steps, awnings and balconies leave the footprint (sails and wheels aside)
+            if s.form != "windmill" {
+                let (lo, hi) = m.bounds();
+                let o = [-s.w * 0.5 - lo.x, hi.x - s.w * 0.5, hi.z - s.d * 0.5, -s.d * 0.5 - lo.z];
+                if o[0] > 2.6 || o[1] > 2.6 || o[2] > 2.6 || o[3] > 7.0 {
+                    bad.push(format!("{name}: overhangs {o:.1?} on {:.0}x{:.0}", s.w, s.d));
+                }
+            }
+        }
+        println!("largest: {} {}", worst.0, worst.1);
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Rays from outside must meet front faces, with no two surfaces fighting for the same place.
+    #[test]
+    fn faces_look_out_and_do_not_fight() {
+        let n: usize = std::env::var("KIT_RAYS").ok().and_then(|v| v.parse().ok()).unwrap_or(9);
+        let check = |i: usize, name: &str, s: &KitSpec| -> Option<String> {
+            if ELSEWHERE.contains(&s.form.as_str()) || (n < 20 && i % 3 != 0) {
+                return None;
+            }
+            let m = building(s);
+            let tris: Vec<([Vec3; 3], Vec3, u32)> = m.indices.chunks(3).map(|t| {
+                let p = [0, 1, 2].map(|j| Vec3::from(m.vertices[t[j] as usize].pos));
+                (p, (p[1] - p[0]).cross(p[2] - p[0]), m.vertices[t[0] as usize].flags)
+            }).collect();
+            let (lo, hi) = m.bounds();
+            let (c, e) = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
+            let (mut hits, mut back, mut fight) = (0usize, 0usize, 0usize);
+            let (mut wb, mut wf) = (Vec3::ZERO, Vec3::ZERO);
+            for dir in [Vec3::new(0.35, -0.3, 1.0), Vec3::new(-1.0, -0.35, 0.3), Vec3::new(0.3, -0.5, -1.0), Vec3::new(1.0, -0.25, -0.2), Vec3::new(0.2, -1.0, 0.15)] {
+                let dir = dir.normalize();
+                let (a, b) = dir.any_orthonormal_pair();
+                for q in 0..n * n {
+                    let (u, v) = (((q % n) as f32 + 0.517) / n as f32 * 2.0 - 1.0, ((q / n) as f32 + 0.483) / n as f32 * 2.0 - 1.0);
+                    // aim through the box so tall towers still get their share
+                    let o = c + (a * u + b * v) * e * 0.72 - dir * e * 3.0;
+                    let mut near: [(f32, usize); 2] = [(f32::MAX, 0); 2];
+                    for (j, (p, nn, _)) in tris.iter().enumerate() {
+                        let det = nn.dot(dir);
+                        if det.abs() < 1e-7 {
+                            continue;
+                        }
+                        let t = nn.dot(p[0] - o) / det;
+                        if t >= near[1].0 {
+                            continue;
+                        }
+                        let x = o + dir * t;
+                        let inside = |sg: f32| (0..3).all(|w| (p[(w + 1) % 3] - p[w]).cross(x - p[w]).dot(*nn) * sg >= 0.0);
+                        if inside(1.0) {
+                            if t < near[0].0 {
+                                near = [(t, j), near[0]];
+                            } else {
+                                near[1] = (t, j);
+                            }
+                        }
+                    }
+                    // below the pavement nobody sees
+                    if near[0].0 == f32::MAX || (o + dir * near[0].0).y < -s.plinth.min(s.door_drop) {
+                        continue;
+                    }
+                    hits += 1;
+                    let (t0, t1) = (&tris[near[0].1], &tris[near[1].1]);
+                    if t0.1.dot(dir) > 0.0 {
+                        back += 1;
+                        wb = o + dir * near[0].0;
+                    }
+                    if near[1].0 - near[0].0 < 0.0015 && t0.2 != t1.2 && t0.1.dot(dir) < 0.0 && t1.1.dot(dir) < 0.0 && t0.1.normalize().dot(t1.1.normalize()) > 0.99 {
+                        fight += 1;
+                        wf = o + dir * near[0].0;
+                        if n > 20 && fight % 8 == 1 {
+                            println!("{name}: at {wf:.2} normal {:.1} materials {} {}", t0.1.normalize(), t0.2 & 255, t1.2 & 255);
+                        }
+                    }
+                }
+            }
+            if back * 100 > hits || fight * 100 > hits {
+                return Some(format!("{name}: {back} back ({wb:.1}), {fight} fighting ({wf:.1}) of {hits}; box {lo:.0} {hi:.0}"));
+            }
+            None
+        };
+        let all = specs();
+        let bad: Vec<String> = std::thread::scope(|sc| {
+            let jobs: Vec<_> = (0..4).map(|q| sc.spawn({
+                let (all, check) = (&all, &check);
+                move || all.iter().enumerate().skip(q).step_by(4).filter_map(|(i, (n, s))| check(i, n, s)).collect::<Vec<_>>()
+            })).collect();
+            jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+        });
+        assert!(bad.is_empty(), "{} specs\n{}", bad.len(), bad.join("\n"));
     }
 }
