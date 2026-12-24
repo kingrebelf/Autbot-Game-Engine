@@ -14,6 +14,7 @@
 pub mod agent;
 pub mod city;
 pub mod draw;
+pub mod epoch;
 mod fittings;
 pub mod floorplan;
 pub mod furniture;
@@ -23,7 +24,9 @@ mod grading;
 pub mod interior;
 pub(crate) mod junctions;
 pub mod kit;
+pub mod lettering;
 pub mod lod;
+pub mod names;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
@@ -56,13 +59,16 @@ pub struct Profile {
     pub region: String,
     pub wealth: String,
     pub settlement: String,
+    /// Calendar year (negative = BCE) and technology level 0 to 10 (`epoch`): what can be built at all.
+    pub year: i32,
+    pub technology: f32,
     /// Deep-merged last: any field of the RuleSet (see describe_rules).
     pub overrides: Value,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Profile { era: "modern".into(), region: "north_america".into(), wealth: "middle".into(), settlement: "town".into(), overrides: Value::Null }
+        Profile { era: "modern".into(), region: "north_america".into(), wealth: "middle".into(), settlement: "town".into(), year: epoch::TODAY, technology: epoch::tech_of(epoch::TODAY), overrides: Value::Null }
     }
 }
 
@@ -229,6 +235,8 @@ impl Library {
         rs.region = p.region.clone();
         rs.wealth = p.wealth.clone();
         rs.settlement = p.settlement.clone();
+        rs.year = p.year;
+        rs.technology = p.technology;
         // substitutions (a region's church is a temple or a mosque)
         let sub = rs.substitute.clone();
         let swap = |b: &str| -> String { sub.get(b).cloned().unwrap_or_else(|| b.to_string()) };
@@ -256,6 +264,9 @@ impl Library {
         }
         rs.civic.retain(|c| known.contains(&c.building));
         rs.landmarks.retain(|c| known.contains(&c.building));
+        // nor anything nobody can build yet
+        rs.civic.retain(|c| epoch::allows(p.technology, &c.building));
+        rs.landmarks.retain(|c| epoch::allows(p.technology, &c.building));
         // wealth mix, shifted by how rich the place is
         if let Some(s) = shift {
             for (t, w) in rs.wealth_mix.iter_mut() {
@@ -360,7 +371,7 @@ impl Library {
                 }
             }
         }
-        let p = Profile { era, region, wealth, settlement, overrides: over.clone() };
+        let p = Profile { era, region, wealth, settlement, overrides: over.clone(), ..Default::default() };
         let found = json!({"era": e_w, "region": r_w, "wealth": w_w, "settlement": s_w, "features": features, "population": pop});
         (p, json!({"recognised": found, "population": pop, "overrides": over}))
     }
@@ -418,13 +429,15 @@ pub fn profile_from(p: &Value) -> (Profile, Value) {
             *slot = v.to_string();
         }
     }
+    let named_era = p.get("era").is_some_and(|v| v.is_string()) || !info["recognised"]["era"].is_null();
+    epoch::settle(&mut prof, p, named_era);
     if let Some(o) = p.get("rules") {
         if prof.overrides.is_null() {
             prof.overrides = json!({});
         }
         merge(&mut prof.overrides, o);
     }
-    info["profile"] = json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": prof.settlement});
+    info["profile"] = json!({"era": prof.era, "region": prof.region, "wealth": prof.wealth, "settlement": prof.settlement, "year": prof.year, "technology": geom::r2(prof.technology)});
     (prof, info)
 }
 

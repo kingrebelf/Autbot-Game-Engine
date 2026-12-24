@@ -152,7 +152,8 @@ pub fn requests(p: &Value, water_near: bool) -> Result<Vec<DistrictReq>, String>
 /// The resolved rules of one district, and its definition.
 pub fn district_rules(base: &Profile, req: &DistrictReq) -> Result<Option<(RuleSet, Value)>, String> {
     let def = def_for(&req.kind, &base.era)?;
-    if def.get("skip").and_then(|v| v.as_bool()).unwrap_or(false) {
+    let too_early = def.get("needs").and_then(|v| v.as_str()).is_some_and(|c| !super::epoch::has(base.technology, c));
+    if too_early || def.get("skip").and_then(|v| v.as_bool()).unwrap_or(false) {
         return Ok(None);
     }
     // a district is as big as asked: the settlement kind's population range does not apply
@@ -166,10 +167,12 @@ pub fn district_rules(base: &Profile, req: &DistrictReq) -> Result<Option<(RuleS
         region: base.region.clone(),
         wealth: req.wealth.clone().or_else(|| def.get("wealth").and_then(|v| v.as_str()).map(String::from)).unwrap_or_else(|| base.wealth.clone()),
         settlement: def.get("settlement").and_then(|v| v.as_str()).unwrap_or("town").to_string(),
+        year: base.year,
+        technology: base.technology,
         overrides: over,
     };
     let mut rs = Library::get().resolve(&prof)?;
-    let known = |rs: &RuleSet, k: &str| rs.buildings.contains_key(k);
+    let known = |rs: &RuleSet, k: &str| rs.buildings.contains_key(k) && super::epoch::allows(rs.technology, k);
     let swap = |rs: &RuleSet, k: &str| rs.substitute.get(k).cloned().unwrap_or_else(|| k.to_string());
     if let Some(h) = def.get("housing").and_then(|v| v.as_object()) {
         let mix: std::collections::BTreeMap<String, f32> = h.iter().map(|(k, w)| (swap(&rs, k), w.as_f64().unwrap_or(0.0) as f32)).filter(|(k, w)| *w > 0.0 && known(&rs, k)).collect();
