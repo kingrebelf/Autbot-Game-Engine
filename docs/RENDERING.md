@@ -617,6 +617,8 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
 
 `src/skyatmo.rs`, `shaders/sky.wgsl`, `cloud_march` in `shaders/lighting.wgsl`
 
+![Before (left) and after (right): noon, golden hour, sunset, overcast](images/rendering/sky_before_after.jpg)
+
 - **Sky lookup:** the air scatters sunlight once in the shader and every further time through two small tables made
   at start-up (Hillaire 2020): how much sunlight reaches any height at any sun angle, and what all the later bounces
   add. Ozone is in it, which is what keeps the zenith blue after sunset. The result is a 256 x 128 texture made every
@@ -777,6 +779,8 @@ not expose. Not done.
 2. **Automatic exposure** (`exposure_speed`, `exposure`): the average brightness of the image is measured and the
    exposure adapts over time, like an eye or a camera: walking from a meadow into dense forest brightens the
    image after a moment. `exposure` multiplies the result.
+   On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
+   (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
 4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
