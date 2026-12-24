@@ -860,7 +860,34 @@ pub fn module_source(src: &str, with_common: bool, rt: bool) -> String {
 
 /// Make a shader module from its full text. With `AUTBOT_DUMP_SHADERS=<folder>` the text is also written there, as
 /// `<label>-<fingerprint>.wgsl`: two runs that made the same modules leave the same files.
+/// With `AUTBOT_SHADER_DIR=<folder>` (for working on shaders) the shared shader files, the sky, the water and the
+/// post-processing are read from that folder in place of the ones built in, so a change shows after a restart
+/// without a compile. Files that build.rs or a module edits heavily (planet.wgsl) are not looked up.
+fn shader_dir_override(mut full: String) -> String {
+    let Ok(dir) = std::env::var("AUTBOT_SHADER_DIR") else { return full };
+    for (name, built_in) in [
+        ("common.wgsl", include_str!("../shaders/common.wgsl")),
+        ("lighting.wgsl", include_str!("../shaders/lighting.wgsl")),
+        ("sky.wgsl", include_str!("../shaders/sky.wgsl")),
+        ("cloud_shadow.wgsl", include_str!("../shaders/cloud_shadow.wgsl")),
+        ("water.wgsl", include_str!("../shaders/water.wgsl")),
+        ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
+        ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
+        ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
+    ] {
+        let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
+        // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
+        let cut = |s: &str| s.split("// RT_STUB_BEGIN").next().unwrap_or("").to_string();
+        let (a, b) = (cut(built_in), cut(&disk));
+        if a != b && full.contains(&a) {
+            full = full.replacen(&a, &b, 1);
+        }
+    }
+    full
+}
+
 fn make_module(device: &wgpu::Device, name: &str, full: String) -> wgpu::ShaderModule {
+    let full = shader_dir_override(full);
     if let Ok(dir) = std::env::var("AUTBOT_DUMP_SHADERS") {
         let mut h: u64 = 0xcbf29ce484222325;
         for b in full.bytes() {
