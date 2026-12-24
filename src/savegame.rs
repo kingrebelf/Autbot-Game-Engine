@@ -30,7 +30,7 @@ pub const SAVE_FORMAT: u64 = 2;
 pub const QUICKSAVE: &str = "quicksave";
 pub const AUTOSAVE: &str = "autosave";
 /// Largest save file `load_game` reads.
-const MAX_SAVE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_SAVE_BYTES: u64 = 1 << 30;
 /// At most this many slots in the saves folder (a runaway script cannot fill a disk).
 pub const MAX_SLOTS: usize = 500;
 
@@ -77,13 +77,13 @@ fn world_settings(settings: &Value) -> Value {
 }
 
 /// Build the save document for the current game.
-pub fn build(e: &Engine, slot: &str, note: &str) -> Value {
-    let mut scene = e.scene_json();
+pub fn build(e: &Engine, slot: &str, note: &str) -> Result<Value, String> {
+    let mut scene = e.scene_json()?;
     if let Some(s) = scene.get("settings").cloned() {
         scene["settings"] = world_settings(&s);
     }
     let player = scene["player"].clone();
-    json!({
+    Ok(json!({
         "autbot_save": SAVE_FORMAT,
         "slot": slot,
         "note": note,
@@ -95,7 +95,7 @@ pub fn build(e: &Engine, slot: &str, note: &str) -> Value {
         "day": scene["day"],
         "time_of_day": e.settings.time_of_day,
         "scene": scene,
-    })
+    }))
 }
 
 /// Bring an older save up to the current format. Returns the save or why it cannot be read.
@@ -119,13 +119,12 @@ pub fn migrate(mut v: Value) -> Result<Value, String> {
 }
 
 fn write_atomic(path: &Path, v: &Value) -> Result<(), String> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
-    }
     let text = crate::world::file_text(v)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    // (never replace a good save with one that could not be loaded again)
+    if text.len() as u64 > MAX_SAVE_BYTES {
+        return Err(format!("not saved: the world takes {} MB and saves are limited to {} MB", text.len() >> 20, MAX_SAVE_BYTES >> 20));
+    }
+    crate::robust::write_atomic(path, text)
 }
 
 fn read_save(path: &Path) -> Result<Value, String> {
@@ -171,7 +170,7 @@ pub fn save(e: &mut Engine, slot: &str, note: &str) -> Result<Value, String> {
     if !path.exists() && list(&e.saves.dir).len() >= MAX_SLOTS {
         return Err(format!("the saves folder already holds {MAX_SLOTS} saves; delete some with delete_save"));
     }
-    let v = build(e, slot, note);
+    let v = build(e, slot, note)?;
     write_atomic(&path, &v)?;
     e.saves.last_slot = Some(slot.to_string());
     if slot == AUTOSAVE {
