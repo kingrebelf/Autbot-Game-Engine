@@ -4,7 +4,7 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 #[derive(Clone, Copy)]
 pub struct Tri { pub p: [Vec3; 3], pub n: [Vec3; 3], pub uv: [[f32; 2]; 3], pub col: [Vec3; 3], pub ao: [f32; 3], pub mat: u32, pub layer: u32, pub emissive: f32 }
 #[derive(Default)]
-pub struct Scene { pub tris: Vec<Tri> }
+pub struct Scene { pub tris: Vec<Tri>, /** lamps: place, colour x brightness, range */ pub lights: Vec<(Vec3, Vec3, f32)> }
 pub fn decal(m: u32) -> bool { matches!(m, 43..=46 | 55..=57 | 64) }
 impl Scene {
     pub fn mesh(&mut self, m: &Mesh, pos: Vec3, rot: Quat, scale: Vec3, tint: Vec3, emissive: f32) {
@@ -77,7 +77,7 @@ pub fn render(sc: &Scene, cam: &Cam, sun: Vec3, interior: bool, out: &str) {
         let c = cam.eye + fwd * r * 0.8; let view = look_at(c + sun * 900.0, c, if sun.y > 0.99 { Vec3::X } else { Vec3::Y });
         let m = ortho(r, 1.0, 1800.0) * view;
         let mut z = vec![1.0f32; sm * sm];
-        for t in sc.tris.iter().filter(|t| t.emissive < 0.5 && t.mat != 200) {
+        for t in sc.tris.iter().filter(|t| t.emissive < 0.5 && t.mat != 200 && !(t.mat == 41 && t.layer == 255)) {
             let q = t.p.map(|p| { let v = m * p.extend(1.0); Vec3::new((v.x * 0.5 + 0.5) * sm as f32, (0.5 - v.y * 0.5) * sm as f32, v.z) });
             tri(&q, sm, 0, sm, |i, z0, _| if z0 < z[i] { z[i] = z0; });
         }
@@ -92,6 +92,8 @@ pub fn render(sc: &Scene, cam: &Cam, sun: Vec3, interior: bool, out: &str) {
             let (y0, y1) = (b * band, ((b + 1) * band).min(hh)); let n = (y1 - y0) * w;
             let mut z = vec![f32::MAX; n]; let mut id = vec![(u32::MAX, [0.0f32; 3]); n];
             for (c, i) in clip {
+                // indoors as the engine draws it: no back faces, clear panes looked through
+                let q = &sc.tris[*i]; if interior && (q.mat == 41 && q.layer == 255 || (q.p[1] - q.p[0]).cross(q.p[2] - q.p[0]).dot(cam.eye - q.p[0]) < 0.0) { continue; }
                 let bias = if decal(sc.tris[*i].mat) { 0.9997 } else { 1.0 };
                 // clip against the near plane
                 let mut poly: Vec<(Vec4, Vec3)> = vec![]; let bc = [Vec3::X, Vec3::Y, Vec3::Z]; let near = 0.05;
@@ -117,9 +119,10 @@ pub fn render(sc: &Scene, cam: &Cam, sun: Vec3, interior: bool, out: &str) {
                 let mut lit = if nn.dot(sun) > 0.0 { 1.0 } else { 0.0 };
                 if lit > 0.0 { for (m, sz, r) in casc { let q = p + gf * (r / sm as f32) * 2.5; let v = *m * q.extend(1.0); let (x, y) = ((v.x * 0.5 + 0.5) * sm as f32, (0.5 - v.y * 0.5) * sm as f32); if x > 2.0 && y > 2.0 && x < sm as f32 - 3.0 && y < sm as f32 - 3.0 { let mut s = 0.0; for a in -1..=1 { for e in -1..=1 { if sz[(y as i32 + a) as usize * sm + (x as i32 + e) as usize] > v.z - 0.00002 * r.min(20.0) / 5.0 { s += 1.0 / 9.0; } } } lit = s; break; } } }
                 let sky = Vec3::new(0.42, 0.52, 0.68) * (0.55 + 0.45 * nn.y) + Vec3::new(0.16, 0.14, 0.10) * (0.5 - 0.5 * nn.y);
-                let amb = if interior { Vec3::new(0.62, 0.59, 0.54) * (0.7 + 0.3 * nn.y + 0.12 * nn.x) } else { sky * 0.62 };
+                let amb = if interior { Vec3::new(0.42, 0.42, 0.41) * (0.7 + 0.3 * nn.y + 0.12 * nn.x) } else { sky * 0.62 };
                 let mut o = c * (amb * ao + Vec3::new(1.0, 0.93, 0.82) * 2.1 * lit * nn.dot(sun).max(0.0));
                 if t.mat == 41 { let r = 2.0 * nn.dot(to) * nn - to; o = Vec3::new(0.03, 0.05, 0.06) + Vec3::new(0.35, 0.48, 0.62) * (0.25 + 0.6 * r.y.max(0.0)) * (0.35 + 0.65 * (1.0 - nn.dot(to)).powi(3)); }
+                if interior { for (l, lc, range) in &sc.lights { let v = *l - p; let d2 = v.length_squared(); if d2 < range * range { let f = (1.0 - (d2 / (range * range)).powi(2)).powi(2) / (d2 + 0.4); o += c * *lc * f * nn.dot(v.normalize()).max(0.0) * ao; } } }
                 if t.emissive > 0.0 { o += c * t.emissive; }
                 let f = 1.0 - (-d / 2500.0).exp(); chunk[j] = o.lerp(Vec3::new(0.62, 0.72, 0.85), if interior { 0.0 } else { f });
             }
