@@ -118,7 +118,18 @@ impl<'a> Painter<'a> {
         true
     }
 
-    fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> {
+    /// A model of `sitekit`, its mesh made if it is new: name, middle over its foot point, and size.
+    pub(super) fn model(&mut self, s: &super::sitekit::SiteItem) -> (String, Vec3, Vec3) {
+        let mut new = None;
+        let out = super::sitedraw::ready(s, |n| self.e.has_mesh(n) || self.made.contains(n), |n, m| new = Some((n, m)));
+        if let Some((n, m)) = new {
+            self.made.insert(n.clone());
+            self.meshes.push((n, m));
+        }
+        out
+    }
+
+    pub(super) fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> {
         self.e.local_frame(origin)
     }
 
@@ -215,7 +226,10 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         draw_feature(&mut pt, f, &footprints);
     }
     super::signs::draw_signs(&mut pt, plan, name);
-    super::yards::draw_yards(&mut pt, plan);
+    if plan.facility.is_none() {
+        super::yards::draw_yards(&mut pt, plan);
+    }
+    super::sitedraw::draw(&mut pt, plan);
     pt.upload();
     if !field_planes {
         for (i, f) in plan.fields.iter().enumerate() {
@@ -274,6 +288,9 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
         seed: b.seed,
         params: b.form_params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
         door_drop: 0.0,
+        sign: b.name.clone(),
+        sign_rgb: if b.name.is_empty() { [0.0; 3] } else { b.sign_rgb },
+        year: if b.name.is_empty() { 0 } else { b.year },
     }
 }
 

@@ -262,6 +262,7 @@ fn shape_collider(e: &Entity, moves: bool) -> ColliderBuilder {
         Shape::Cylinder => ColliderBuilder::cylinder(s[1] * 0.5, s[0].max(s[2]) * 0.5),
         Shape::Cone => ColliderBuilder::cone(s[1] * 0.5, s[0].max(s[2]) * 0.5),
         Shape::Plane => ColliderBuilder::cuboid(s[0] * 0.5, 0.005, s[2] * 0.5),
+        Shape::Box | Shape::Other if let Some(l) = crate::solids::parts(e) && !l.is_empty() => ColliderBuilder::compound(l.into_iter().map(|(c, h)| (rapier3d_f64::math::Pose::from_translation(rv(c)), rapier3d_f64::prelude::SharedShape::cuboid(h.x, h.y, h.z))).collect()),
         Shape::Box | Shape::Other => ColliderBuilder::cuboid(s[0] * 0.5, s[1] * 0.5, s[2] * 0.5),
     }
 }

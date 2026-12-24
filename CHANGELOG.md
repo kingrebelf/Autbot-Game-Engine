@@ -60,6 +60,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   the file size. Skin, hair and cloth pictures are shared between people.
 - Files in `characters/cache/` are made again on first use.
 
+### Ports, airports and industrial zones
+- `plan_site` and `plan_sites` build whole working places in one call, each where it belongs: a port on deep sheltered
+  water with a dredged channel, quays, cranes, yards and ships; an airport along the wind with runways, taxiways, stands,
+  tower, hangars and terminal; industry beside them or at the edge of town, downwind. The period and the technology
+  decide what they are, from a beach landing or a grass field to a container terminal or a spaceport.
+- Airport terminals and piers have full interiors that follow size and year: check-in, security (from 1973), passports,
+  baggage, gates, lounges, shops, escalators, with the names and colours of the airlines that fly there.
+- Data for flying, sailing and hauling games: `flight_procedure` (approach, circuit, hold, departure, taxiing),
+  `shipping_route`, loading places with goods and rates, `site_jobs`, `site_cargo`. Aircraft and ships come and go by
+  themselves (`site_traffic`), with events.
+- `plan_city` and big towns get these places instead of a block of hangars; `sites: false` leaves them out.
+- An entity's `data.solids` lists the boxes that are solid of a big open thing such as a crane.
+- Guide: [docs/SITES.md](docs/SITES.md).
+
 ### Time period, technology and names
 - Two sliders decide what a world can build: `world_year` (from -10000 to 3000) and `technology` (0 stone age to 10
   spaceflight). The year picks the era; technology follows it unless it is set, so a world may be ahead of its time or
