@@ -15,6 +15,7 @@ pub mod agent;
 pub mod city;
 pub mod draw;
 mod fittings;
+mod fittings_trade;
 pub mod floorplan;
 pub mod furniture;
 pub mod geom;
@@ -28,6 +29,7 @@ pub mod roads;
 pub mod rules;
 pub mod settlement;
 mod streets;
+pub mod trades;
 pub mod yards;
 pub mod terrain;
 pub mod validate;
@@ -44,6 +46,7 @@ const ROOMS: &str = include_str!("../../rules/architect/rooms.json");
 const BUILDINGS: &str = include_str!("../../rules/architect/buildings.json");
 const ERAS: &str = include_str!("../../rules/architect/eras.json");
 const REGIONS: &str = include_str!("../../rules/architect/regions.json");
+const TRADES: &str = include_str!("../../rules/architect/trades.json");
 const WEALTH: &str = include_str!("../../rules/architect/wealth.json");
 const SETTLEMENTS: &str = include_str!("../../rules/architect/settlements.json");
 
@@ -142,8 +145,15 @@ impl Library {
         merge(&mut base, &json!({"furniture": rooms["furniture"], "rooms": rooms["rooms"]}));
         merge(&mut base, &json!({"buildings": b["buildings"], "rooms": b["rooms"]}));
         merge(&mut base, &json!({"buildings": b["units"]}));
+        let t = parse("trades.json", &read_override("trades.json", TRADES));
+        merge(&mut base, &json!({"trades": t["trades"]}));
         let take = |name: &str, s: &'static str, key: &str| -> Map<String, Value> { parse(name, &read_override(name, s))[key].as_object().cloned().unwrap_or_default() };
         Library { base, eras: take("eras.json", ERAS, "eras"), regions: take("regions.json", REGIONS, "regions"), wealth: take("wealth.json", WEALTH, "wealth"), settlements: take("settlements.json", SETTLEMENTS, "settlements") }
+    }
+
+    /// What the floor of a shop of this trade is laid with: tiles, boards, stone or "".
+    pub fn trade_floor(&self, trade: &str) -> &str {
+        self.base["trades"][trade]["floor"].as_str().unwrap_or("")
     }
 
     pub fn eras(&self) -> Vec<&str> {
@@ -229,6 +239,7 @@ impl Library {
         rs.region = p.region.clone();
         rs.wealth = p.wealth.clone();
         rs.settlement = p.settlement.clone();
+        trades::settle(&mut rs);
         // substitutions (a region's church is a temple or a mosque)
         let sub = rs.substitute.clone();
         let swap = |b: &str| -> String { sub.get(b).cloned().unwrap_or_else(|| b.to_string()) };

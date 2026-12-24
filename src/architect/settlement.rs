@@ -53,6 +53,8 @@ pub struct Plot {
 pub struct Site {
     pub id: usize,
     pub building: String,
+    /// What the shop in it deals in (trades.json), "" for a building without one.
+    pub trade: String,
     pub label: String,
     pub category: String,
     pub form: String,
@@ -1035,6 +1037,7 @@ impl Gen<'_> {
         Some(Site {
             id: self.next_id(),
             building: key.to_string(),
+            trade: String::new(),
             label: bt.label.clone(),
             category: bt.category.clone(),
             form: bt.form.clone(),
@@ -2080,6 +2083,11 @@ impl Gen<'_> {
     fn stats(&mut self) {
         let mut by_type: BTreeMap<String, u32> = BTreeMap::new();
         let mut by_tier: BTreeMap<String, u32> = BTreeMap::new();
+        super::trades::deal(self.rs, &mut self.plan.buildings);
+        let mut by_trade: BTreeMap<String, u32> = BTreeMap::new();
+        for b in self.plan.buildings.iter().filter(|b| !b.trade.is_empty()) {
+            *by_trade.entry(b.trade.clone()).or_default() += 1;
+        }
         let mut by_feature: BTreeMap<String, u32> = BTreeMap::new();
         for b in &self.plan.buildings {
             *by_type.entry(b.building.clone()).or_default() += 1;
@@ -2103,6 +2111,7 @@ impl Gen<'_> {
             "plots": self.plan.plots.len(),
             "fields": self.plan.fields.len(),
             "by_type": by_type,
+            "shops": by_trade,
             "households_by_tier": by_tier,
             "features": by_feature,
             "landmarks": landmarks,

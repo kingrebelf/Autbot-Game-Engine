@@ -206,7 +206,7 @@ pub(super) fn spawn_interior(e: &mut Engine, plan: &str, b: &super::settlement::
     let params = PLANS.lock().unwrap_or_else(|e| e.into_inner()).get(plan).map(|s| s.params.clone()).ok_or("no such plan")?;
     let (prof, _) = profile_from(&params);
     let rs = Library::get().resolve(&prof)?;
-    let fp = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed })?;
+    let fp = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() })?;
     let left = budget(e, 1500);
     if left < 50 {
         return Err("entity budget full".into());
@@ -412,7 +412,7 @@ pub fn validate_plan(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if let Some(n) = p.get("interiors").and_then(|v| v.as_u64()) {
         let mut res = vec![];
         for b in st.plan.buildings.iter().take(n as usize) {
-            let r = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed });
+            let r = fp_plan(&rs, &Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() });
             res.push(json!({"id": b.id, "building": b.building, "ok": r.is_ok(), "error": r.err()}));
         }
         out["interiors"] = json!(res);
@@ -680,6 +680,10 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let (prof, info) = profile_from(p);
     let rs = Library::get().resolve(&prof)?;
     let building = p.get("building").and_then(|v| v.as_str()).ok_or("building is required (see architect_options buildings_by_category)")?.to_string();
+    let trade = p.get("trade").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if !trade.is_empty() && !rs.trades.contains_key(&trade) {
+        return Err(format!("unknown trade '{trade}' for this era{}. Choose from: {}", super::did_you_mean(&trade, rs.trades.keys().map(|s| s.as_str())), rs.trades.keys().cloned().collect::<Vec<_>>().join(", ")));
+    }
     let inp = Input {
         building,
         width: fnum(p, "width"),
@@ -687,6 +691,7 @@ pub fn plan_building(e: &mut Engine, p: &Value) -> Result<Value, String> {
         floors: p.get("floors").and_then(|v| v.as_u64()).map(|v| v as u32),
         tier: p.get("tier").and_then(|v| v.as_str()).unwrap_or(&prof.wealth).to_string(),
         seed: p.get("seed").and_then(|v| v.as_u64()).unwrap_or(1),
+        trade,
     };
     let plan = fp_plan(&rs, &inp)?;
     let rep = validate::building(&plan, &rs);

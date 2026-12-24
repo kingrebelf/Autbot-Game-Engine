@@ -7,7 +7,7 @@ use super::kit::*;
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
-const CORNERS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+pub(super) const CORNERS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
 
 impl F {
     /// Build one of this file's pieces; false if there is no such thing.
@@ -45,7 +45,7 @@ impl F {
             "sack_pile" => self.sacks(),
             "manger" => self.manger(),
             "hay_store" => self.hay(),
-            "gondola" => self.gondola(),
+            "gondola" | "shelf_island" => self.gondola(),
             "market_stall" => self.stall_market(),
             "pew" => self.pew(),
             "altar" => self.altar(),
@@ -143,7 +143,7 @@ impl F {
     }
 
     /// Scales, a brass cash register or a screen: whatever the age takes money with.
-    fn till(&mut self, at: Vec3) {
+    pub fn till(&mut self, at: Vec3) {
         let (m, dark, iron) = (self.c.metal, self.c.dark, self.c.iron);
         if self.e < 3 {
             self.k.tube(&[at, at + Vec3::Y * 0.36], 0.01, 5, &m);

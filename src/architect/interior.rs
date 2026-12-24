@@ -281,6 +281,9 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
     let cook = matches!(kind, "kitchen" | "kitchen_diner" | "cookhouse" | "commercial_kitchen" | "buttery");
     let work = matches!(kind, "garage" | "warehouse_floor" | "factory_floor" | "plant_room" | "workshop" | "smithy_floor" | "fab_lab" | "greenhouse" | "byre" | "stable" | "granary_floor" | "storage" | "lift");
     let sacred = matches!(kind, "nave" | "sanctuary" | "cella");
+    // a shop has the look of its trade: see `shop_floor`
+    let trade = kind.starts_with("shop_").then_some(kind);
+    let kind = if trade.is_some() { "shop" } else { kind };
     let public = matches!(kind, "sales_floor" | "shop" | "lobby" | "concourse" | "classroom" | "ward" | "exam_room" | "waiting" | "open_office" | "office" | "meeting" | "dining_hall" | "hall_open" | "taproom" | "auditorium");
     let circulation = matches!(kind, "corridor" | "landing" | "entry" | "vestibule" | "stair");
     let sleep = matches!(kind, "bedroom" | "master_bedroom" | "suite" | "guest_room" | "dormitory" | "chamber" | "solar" | "cubiculum");
@@ -425,6 +428,19 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
         f.stripes = None;
         f.accent = None;
         f.skirt = None;
+    }
+    if let Some(t) = trade.filter(|_| e >= 2) {
+        let c = pick(&mut r, &[[0.8, 0.79, 0.75], [0.62, 0.6, 0.56], [0.46, 0.3, 0.24], [0.85, 0.84, 0.82]]);
+        match super::Library::get().trade_floor(&t[5..]) {
+            "boards" if e >= 3 => f.floor = (Floor::Boards, wood(oak), wood(shade(oak, 0.35))),
+            "stone" if e < 5 => f.floor = (Floor::Flags, stone, stone2),
+            "stone" => f.floor = (Floor::Tiles(0.8, true), dressed_stone([0.8, 0.78, 0.73]), dressed_stone([0.5, 0.47, 0.43])),
+            "tiles" if e >= 4 => f.floor = (Floor::Tiles(0.3, r.chance(0.5)), plain(c, 0.35), plain(shade(c, if r.chance(0.5) { 0.35 } else { 0.8 }), 0.45)),
+            _ => {}
+        }
+        if e >= 4 {
+            f.wall = plaster(pick(&mut r, &[[0.9, 0.88, 0.83], [0.78, 0.82, 0.77], [0.86, 0.78, 0.64], [0.66, 0.72, 0.74], [0.82, 0.8, 0.78]]));
+        }
     }
     if kind == "prayer_hall" {
         f.floor = (Floor::Plain, plain([0.42, 0.1, 0.1], 1.0), plain([0.42, 0.1, 0.1], 1.0));
