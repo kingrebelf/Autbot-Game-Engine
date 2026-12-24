@@ -176,7 +176,7 @@ fn spectrogram(c: &mut Canvas, x: i32, y: i32, w: i32, h: i32, sig: &[f32], fmax
     }
     if seconds_axis {
         let secs = sig.len() as f32 / SR;
-        let st = if secs > 8.0 { 2.0 } else if secs > 2.5 { 1.0 } else { 0.25 };
+        let st = if secs > 8.0 { 2.0 } else if secs > 2.0 { 1.0 } else { 0.25 };
         let mut t = 0.0;
         while t <= secs + 1e-3 {
             let px = x as f32 + w as f32 * t / secs;
@@ -423,8 +423,79 @@ fn audio_figures() {
         }
         c.save("footsteps.png");
     }
+    // 7. weather, water and wildlife
+    {
+        let mut c = Canvas::new(1280, 960);
+        c.title("Weather, water and wildlife, synthesised", "Each panel: 10 s, 0 to 10 kHz, 60 dB. Every voice is alone here; in the world they follow the wind, the rain, the hour, the season and the ground.");
+        let q = AmbParams { temp: 24.0, ..unity() };
+        let panels: Vec<(&str, AmbParams)> = vec![
+            ("wind, a strong breeze", AmbParams { wind: 1.0, ..q }),
+            ("wind in the trees", AmbParams { wind: 0.7, forest: 1.0, ..q }),
+            ("light rain on a street", AmbParams { rain: 0.3, hard: 0.8, ..q }),
+            ("rain on leaves", AmbParams { rain: 0.6, forest: 1.0, ..q }),
+            ("rain on the roof, from indoors", AmbParams { rain: 0.8, roof: 1.0, indoors: 1.0, ..q }),
+            ("surf", AmbParams { surf: 1.0, ..q }),
+            ("a stream", AmbParams { stream: 1.0, ..q }),
+            ("birds at dawn", AmbParams { birds: 1.0, forest: 0.6, ..q }),
+            ("crickets at 24 C", AmbParams { insects: 1.0, ..q }),
+            ("cicadas", AmbParams { cicadas: 1.0, ..q }),
+            ("frogs", AmbParams { frogs: 1.0, ..q }),
+            ("a town, far off", AmbParams { town: 1.0, ..q }),
+        ];
+        for (k, (name, a)) in panels.into_iter().enumerate() {
+            let mut m = mixer();
+            m.command(Cmd::Params(a));
+            let mut buf = vec![0.0; 960 * 2];
+            let mut out = vec![];
+            for b in 0..700 {
+                m.render(&mut buf, 2);
+                if b >= 200 {
+                    out.extend(left(&buf));
+                }
+            }
+            let (x, y) = (60 + (k % 3) as i32 * 408, 90 + (k / 3) as i32 * 215);
+            spectrogram(&mut c, x, y, 360, 180, &out, 10_000.0, 60.0, name, true);
+        }
+        c.save("nature.png");
+    }
+    // 8. gameplay sounds
+    {
+        use crate::audio_fx::{Fx, FxSynth, Gun, Mat};
+        let mut c = Canvas::new(1280, 960);
+        c.title("Gameplay sounds, synthesised", "Each panel: 0 to 12 kHz, 60 dB. Impacts ring at the modes of their material; a thunderclap is a kilometres-long channel heard one stretch at a time.");
+        let panels: Vec<(&str, Fx, f32)> = vec![
+            ("pistol", Fx::Gunshot(Gun::Pistol), 1.0),
+            ("sniper rifle", Fx::Gunshot(Gun::Sniper), 1.0),
+            ("suppressed", Fx::Gunshot(Gun::Suppressed), 1.0),
+            ("explosion", Fx::Explosion(1.0), 3.0),
+            ("thunder, 1 km", Fx::Thunder(1000.0), 10.0),
+            ("thunder, 5 km", Fx::Thunder(5000.0), 14.0),
+            ("a hit on metal", Fx::Impact(Mat::Metal, 0.7), 1.0),
+            ("a hit on wood", Fx::Impact(Mat::Wood, 0.7), 1.0),
+            ("a hit on stone", Fx::Impact(Mat::Stone, 0.7), 1.0),
+            ("breaking glass", Fx::GlassBreak(0.8), 1.5),
+            ("a car crash", Fx::CarCrash(0.9), 2.4),
+            ("a door closing", Fx::DoorClose, 0.8),
+            ("a siren", Fx::Siren(0), 6.0),
+            ("a fire", Fx::Fire(0.8), 5.0),
+            ("a cheering crowd", Fx::Crowd(0.9, 1.0), 5.0),
+            ("a tree coming down", Fx::Crash, 3.0),
+        ];
+        for (k, (name, fx, secs)) in panels.into_iter().enumerate() {
+            let mut s = FxSynth::new(fx, secs, 7, SR);
+            let mut out = vec![0.0f32; 1024];
+            while out.len() < (SR * secs) as usize {
+                let mut b = [0.0f32; 64];
+                s.fill(&mut b, SR);
+                out.extend(b);
+            }
+            let (x, y) = (60 + (k % 4) as i32 * 306, 90 + (k / 4) as i32 * 215);
+            spectrogram(&mut c, x, y, 262, 180, &out, 12_000.0, 60.0, name, true);
+        }
+        c.save("effects.png");
+    }
     // a quick check that the files exist
-    for f in ["engine_rpm_sweep.png", "doppler_flyby.png", "reverb_tails.png", "music_intensity.png", "ducking.png", "footsteps.png"] {
+    for f in ["nature.png", "effects.png", "engine_rpm_sweep.png", "doppler_flyby.png", "reverb_tails.png", "music_intensity.png", "ducking.png", "footsteps.png"] {
         let p = format!("{}/docs/images/audio/{f}", env!("CARGO_MANIFEST_DIR"));
         assert!(std::fs::metadata(&p).map(|m| m.len() > 10_000).unwrap_or(false), "{p}");
     }

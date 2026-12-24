@@ -111,7 +111,7 @@ See [docs/ASSETS.md](docs/ASSETS.md).
 | `Space` | jump (flying: go up) |
 | `F` | fly on / off |
 | `F1` or `H` | show the controls again |
-| `Esc` | menu: quality, resolution, fullscreen, time of day, quit |
+| `Esc` | menu: quality, resolution, fullscreen, time of day, HUD and subtitle size, key bindings, rumble, quit |
 | `F2` | save a screenshot to `screenshots/` |
 | `F3` | statistics display (HUD) on / off |
 | `F11` | fullscreen on / off |
@@ -245,7 +245,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 403 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 406 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -662,6 +662,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/editor/         change journal: undo/redo, transactions, rollback, workspaces
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
+    src/bindui.rs       key bindings screen
+    src/game_ui.rs      game UI widgets and tools (src/widgets.rs draws them)
+    src/rumble.rs       controller rumble
     src/studio/         Autbot Studio, the visual editor (egui panels, picking, gizmos)
     src/splash.rs       the "Made with Autbot" splash screen and window icon
     assets/branding/    Autbot logo, splash screen and icons (see BRANDING.md)

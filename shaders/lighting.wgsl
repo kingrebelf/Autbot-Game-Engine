@@ -204,7 +204,7 @@ fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
 fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let up = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL;
-    let leaf = vec3f(0.56, 0.62, 0.40);
+    let leaf = vec3f(0.53, 0.60, 0.46); // (what comes through leaves has lost some of its blue)
     return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
 
@@ -595,7 +595,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky light, canopy-filtered light, and screen-space bounce
     let occ = s_ao * ss.a;
     // sky light that reaches a shaded surface has been filtered by leaves on the way
-    let sky_tint = mix(vec3f(0.90, 1.0, 0.78), vec3f(1.0), sky_vis);
+    let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
     // its hemisphere: less blue sky light, and warm light bounced off the lit ground.
     let down = 0.5 - 0.5 * nu.y;

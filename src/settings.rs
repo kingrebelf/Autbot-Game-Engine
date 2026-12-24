@@ -298,6 +298,12 @@ pub struct Settings {
     pub fov: f32,
     pub vsync: bool,
     pub hud: bool,
+    /// Size of the game's HUD and minimap (1 = as designed).
+    pub hud_scale: f32,
+    /// Size of dialogue and subtitles.
+    pub subtitle_scale: f32,
+    /// Strength of gamepad rumble (0 = off).
+    pub rumble: f32,
     // sound
     pub volume: f32,
     pub volume_ambience: f32,
@@ -306,6 +312,8 @@ pub struct Settings {
     pub volume_ui: f32,
     pub volume_dialogue: f32,
     pub volume_vehicles: f32,
+    /// place sounds for headphones (a head between the ears) instead of loudspeakers
+    pub headphones: bool,
 }
 
 impl Default for Settings {
@@ -461,6 +469,9 @@ impl Default for Settings {
             fov: 70.0,
             vsync: false,
             hud: true,
+            hud_scale: 1.0,
+            subtitle_scale: 1.0,
+            rumble: 1.0,
             volume: 0.8,
             volume_ambience: 1.0,
             volume_effects: 1.0,
@@ -468,6 +479,7 @@ impl Default for Settings {
             volume_ui: 0.6,
             volume_dialogue: 1.0,
             volume_vehicles: 0.9,
+            headphones: false,
         }
     }
 }
@@ -867,6 +879,9 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("fov", 10.0, 150.0, "deg", Scope::Display, "Vertical field of view."),
     SettingInfo { key: "vsync", min: 0.0, max: 1.0, choices: &[], unit: "", scope: Scope::Display, live: false, doc: "Sync to the display refresh rate. Takes effect after a restart." },
     info("hud", 0.0, 1.0, "", Scope::Display, "Show the stats HUD."),
+    info("hud_scale", 0.7, 1.5, "", Scope::Display, "Size of the game's HUD, prompts and minimap (1 = as designed)."),
+    info("subtitle_scale", 0.8, 2.0, "", Scope::Display, "Size of dialogue and subtitles (1 = as designed)."),
+    info("rumble", 0.0, 1.0, "", Scope::Display, "Strength of gamepad rumble. 0 turns it off."),
     info("volume", 0.0, 1.0, "", Scope::Display, "Master volume. 0 is silent."),
     info("volume_ambience", 0.0, 1.0, "", Scope::Display, "Volume of the world's ambience: wind, leaves, water, birds and insects."),
     info("volume_effects", 0.0, 1.0, "", Scope::Display, "Volume of sound effects: footsteps, chopping, falling trees, splashes."),
@@ -874,6 +889,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("volume_ui", 0.0, 1.0, "", Scope::Display, "Volume of interface sounds (saving, menus)."),
     info("volume_dialogue", 0.0, 1.0, "", Scope::Display, "Volume of dialogue: characters speaking, narration."),
     info("volume_vehicles", 0.0, 1.0, "", Scope::Display, "Volume of vehicle engines."),
+    info("headphones", 0.0, 1.0, "", Scope::Display, "Place sounds for headphones: the far ear hears them later and duller, as it does with a head in between. Off is for loudspeakers."),
 ];
 
 pub const PRESETS: &[&str] = &["low", "medium", "high", "ultra", "extreme"];

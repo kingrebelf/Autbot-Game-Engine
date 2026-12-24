@@ -510,7 +510,8 @@ impl AreaXf {
 pub fn render_area(ground: &dyn Ground, nav: &NavWorld, spec: &AreaSpec, st: &Style, ov: &Overlay) -> (Canvas, GeoRef) {
     let xf = AreaXf::new(spec);
     let (w, h) = (spec.width, spec.height);
-    let step = if (w * h) > 350_000 { 2.0 } else { 1.0 };
+    // (the ground is read at half the detail for large maps and for the minimap, whose roads and buildings stay sharp)
+    let step = if (w * h) > 350_000 || (spec.bare && w >= 200) { 2.0 } else { 1.0 };
     let (gw, gh) = ((w as f32 / step).ceil() as usize + 2, (h as f32 / step).ceil() as usize + 2);
     let site = ground.site();
     let samples: Vec<Surface> = (0..gw * gh)
@@ -747,7 +748,7 @@ pub fn render_area(ground: &dyn Ground, nav: &NavWorld, spec: &AreaSpec, st: &St
             put(&mut cv, q[0], q[1], &n, ls * 0.8);
         }
     }
-    draw_overlay(&mut cv, &mut icons, st, ov, &|p| Some(xf.pixel(p)));
+    draw_overlay(&mut cv, &mut icons, st, ov, spec.bare, &|p| Some(xf.pixel(p)));
     if let Some((p, yaw)) = ov.player {
         let q = xf.pixel(p);
         draw_player(&mut cv, st, q, yaw - spec.heading);
@@ -790,7 +791,7 @@ fn draw_player(cv: &mut Canvas, st: &Style, q: [f32; 2], yaw: f32) {
     cv.polygon(&[tip, l, back, rr], st.player.0, 1.0);
 }
 
-fn draw_overlay(cv: &mut Canvas, icons: &mut Icons, st: &Style, ov: &Overlay, to_px: &dyn Fn([f32; 2]) -> Option<[f32; 2]>) {
+fn draw_overlay(cv: &mut Canvas, icons: &mut Icons, st: &Style, ov: &Overlay, bare: bool, to_px: &dyn Fn([f32; 2]) -> Option<[f32; 2]>) {
     for r in &ov.routes {
         let pts: Vec<[f32; 2]> = r.points.iter().filter_map(|p| to_px(*p)).collect();
         let col = r.color.unwrap_or(st.route.0);
@@ -798,7 +799,8 @@ fn draw_overlay(cv: &mut Canvas, icons: &mut Icons, st: &Style, ov: &Overlay, to
             cv.polyline(&pts, st.route_width + 3.0, st.halo.map(|h| h.0).unwrap_or(mix(col, [0.0; 3], 0.5)), 0.9, None, st.wobble, 3);
         }
         cv.polyline(&pts, st.route_width, col, 1.0, st.route_dash, st.wobble, 3);
-        if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
+        // (the minimap draws its own arrow and goal)
+        if let (Some(a), Some(b), false) = (pts.first(), pts.last(), bare) {
             cv.circle(*a, st.route_width * 0.9 + 2.0, st.halo.map(|h| h.0).unwrap_or([1.0; 3]), 1.0);
             cv.circle(*a, st.route_width * 0.9, col, 1.0);
             if st.name == "scroll" || st.name == "sketch" {
@@ -930,7 +932,7 @@ pub fn render_interior(b: &Building, spec: &InteriorSpec, st: &Style, ov: &Overl
     draw_plan(&mut cv, b, spec.floor, &to_px, mpp, st, true);
     pixelate(&mut cv, st);
     let mut icons = Icons { cache: Default::default() };
-    draw_overlay(&mut cv, &mut icons, st, ov, &|p| Some(to_px(p)));
+    draw_overlay(&mut cv, &mut icons, st, ov, false, &|p| Some(to_px(p)));
     scale_bar(&mut cv, st, mpp, "m");
     compass(&mut cv, st, 0.0);
     border(&mut cv, st);
@@ -1119,7 +1121,7 @@ pub fn render_world(ground: &dyn Ground, nav_ll: &[([f64; 2], String)], spec: &W
         })
         .collect();
     let ov2 = Overlay { markers, ..Default::default() };
-    draw_overlay(&mut cv, &mut icons, st, &ov2, &|p| Some(p));
+    draw_overlay(&mut cv, &mut icons, st, &ov2, false, &|p| Some(p));
     if let Some(ll) = ov.player_ll {
         if let Some(q) = project(latlon_dir(ll[0], ll[1])) {
             if st.glow > 0.0 {
