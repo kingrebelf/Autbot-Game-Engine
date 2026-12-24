@@ -380,6 +380,24 @@ mod mind_tests {
         assert!(!left_outside(&late, &places, false), "watching something");
     }
 
+    /// Whoever got on a bus is gone when the way to its door ends; who walked to a place to wait at stands there.
+    #[test]
+    fn who_gets_on_a_bus_is_gone() {
+        use super::super::sim::*;
+        let mut places = town();
+        let n = places.len();
+        places.push(Place { kind: BUS_OUT.into(), door: [50.0, 50.0], front: Some([50.0, 50.0]), ..places[0].clone() });
+        let mut r = someone();
+        (r.at, r.activity) = (Some(n), Activity::Work);
+        walk_to(&mut r, &places, 10.0, [52.0, 50.0], false);
+        finish_trip(&mut r, &places);
+        assert!(r.spot.is_some() && !gone_to_work(&r, &places), "waits");
+        walk_to(&mut r, &places, 10.1, [54.0, 47.0], false);
+        r.spot = None;
+        finish_trip(&mut r, &places);
+        assert!(gone_to_work(&r, &places), "on the bus: {:?}", r.spot);
+    }
+
     #[test]
     fn fleeing_people_run_then_go_home_from_where_they_stopped() {
         use super::super::sim::*;

@@ -1269,6 +1269,7 @@ impl Engine {
         }
         // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
         self.guarded("building tiers", crate::architect::lod::refresh);
+        self.guarded("population", crate::population::arrive);
         self.make_town_meshes();
     }
 

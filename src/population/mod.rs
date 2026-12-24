@@ -126,12 +126,18 @@ pub struct PopState {
     behind: Vec<u32>,
     /// got on a bus: not at the stop again before this time
     boarded: HashMap<u32, f64>,
+    /// how many got on a bus since the population was made or loaded
+    bus_riders: u64,
     /// residents others walk with
     leaders: std::collections::HashSet<u32>,
     seats_at: f64,
     seats_from: Option<P2>,
     /// until this engine time people are put where they belong rather than walking there
     settle_until: f64,
+    /// where the player was when it was last chosen who is seen
+    chosen_at: P2,
+    /// a picture waits for them: no holding back for the sake of the frame
+    at_once: bool,
     /// winter clothes
     cold: bool,
     /// the next resident to step
@@ -1296,6 +1302,7 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     st.leaders.clear();
     st.no_room.clear();
     st.boarded.clear();
+    st.bus_riders = 0;
     st.settle_until = e.time + 4.0;
     Ok(())
 }
@@ -1316,6 +1323,26 @@ pub fn settle(e: &mut Engine, places: Vec<Place>, people: Vec<Resident>, seed: u
     add_people(&mut e.population, places, Some(people), seed, 0, 0, now);
     e.population.move_in(now, player_xz(e));
     e.population.settle_until = e.time + 4.0;
+}
+
+/// The camera was put somewhere else, or the clock, and a picture is about to be taken: the people of the place come at
+/// once instead of over the next seconds.
+pub fn arrive(e: &mut Engine) {
+    let st = &e.population;
+    if st.residents.is_empty() || !st.settings.enabled || e.time >= st.settle_until && genesis::d2(st.chosen_at, player_xz(e)) < 40.0 * 40.0 {
+        return;
+    }
+    let t = std::time::Instant::now();
+    e.population.settle_until = e.time + 4.0;
+    e.population.at_once = true;
+    let mut done = 0;
+    // (their ways are found on another thread: a few rounds until all have one)
+    while done < 6 && t.elapsed().as_secs_f32() < 4.0 {
+        tick_all(e, TICK_S);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        done = if e.population.behind.is_empty() && e.population.to_spawn.is_empty() { done + 1 } else { 0 };
+    }
+    e.population.at_once = false;
 }
 
 pub fn count(e: &Engine) -> usize {
@@ -1479,7 +1506,7 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "average": {"energy": avg(&|r| r.needs.energy), "hunger": avg(&|r| r.needs.hunger), "social": avg(&|r| r.needs.social), "fun": avg(&|r| r.needs.fun), "valence": avg(&|r| r.mood.valence), "opinion_of_player": avg(&|r| r.opinion_of_player)},
         "money": money.round(), "entities": st.bodies.len(), "settings": st.settings,
         "outside": st.residents.iter().filter(|r| bodies::outside(r, now)).count(),
-        "city_life": crate::city_life::state(e), "seen": doing, "figures": st.figures.len(), "near": st.reach.near.len(), "still_behind": st.behind.len() * CHUNK,
+        "city_life": crate::city_life::state(e), "seen": doing, "bus_riders": st.bus_riders, "figures": st.figures.len(), "near": st.reach.near.len(), "still_behind": st.behind.len() * CHUNK,
         "cost_ms": {"average": r3(cost.0 / cost.1.max(1) as f64), "worst": r3(cost.2), "frames": cost.1, "worst_of": parts.0.iter().map(|p| (p.0.to_string(), json!(r3(p.1)))).collect::<serde_json::Map<String, Value>>()},
         "bodies": {"ready": st.wardrobe.len(), "most": crate::charstudio::RESIDENT_MODELS, "making": st.wardrobe.busy(), "error": st.wardrobe.error},
         "pavements": st.town.net.as_ref().map(|n| json!({"nodes": n.nodes.len(), "edges": n.edges.len(), "build_ms": st.town.built_ms.round(), "signals": st.town.signals})),
@@ -1505,7 +1532,7 @@ pub fn query_residents(e: &mut Engine, p: &Value) -> Result<Value, String> {
             && mood.as_ref().is_none_or(|m| r.mood.label() == m)
             && name.as_ref().is_none_or(|n| r.name.to_lowercase().contains(n.as_str()))
             && tier.as_ref().is_none_or(|t| b["tier"] == t.as_str())
-            && near.is_none_or(|c| genesis::d2(sim::position(r, &st.places, now), c) < radius * radius);
+            && near.is_none_or(|c| !sim::gone_to_work(r, &st.places) && genesis::d2(sim::position(r, &st.places, now), c) < radius * radius);
         if ok {
             total += 1;
             if out.len() < limit {

@@ -508,8 +508,11 @@ pub fn finish_trip(r: &mut Resident, places: &[Place]) {
     r.walk = None;
     r.with = None;
     if let Some(t) = r.trip.take() {
-        let door = places.get(r.at.unwrap_or(r.home)).map(|p| p.front()).unwrap_or(t.to);
-        r.spot = if d2(t.to, door) > 1.0 { Some(t.to) } else { None };
+        let place = places.get(r.at.unwrap_or(r.home));
+        let door = place.map(|p| p.front()).unwrap_or(t.to);
+        // (on a bus: gone from where its door was)
+        let left = r.spot.is_none() && place.is_some_and(|p| p.way_out());
+        r.spot = if d2(t.to, door) > 1.0 && !left { Some(t.to) } else { None };
     }
 }
 

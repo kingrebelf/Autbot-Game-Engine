@@ -1072,8 +1072,12 @@ impl TrafficSim {
                     }
                     let c = &self.cars[i];
                     // (who parks or serves a stop comes to a stand there; others are gone when they pass)
+                    if bus::passes_by(net, c) {
+                        self.cars[i].finished = true;
+                        return;
+                    }
                     let halts = c.bus.is_some() || matches!(c.dest, Dest::Space { .. });
-                    if c.plan.is_empty() && dest_here(net, c, l) && c.s >= c.dest_s() - if c.bus.is_some() { 1.0 } else if halts { 2.5 } else { 0.0 } {
+                    if c.plan.is_empty() && dest_here(net, c, l) && bus::wrong_lane(net, c).is_none() && c.s >= c.dest_s() - if c.bus.is_some() { 1.0 } else if halts { 2.5 } else { 0.0 } {
                         if !halts || c.v < 1.0 || c.bus.is_some() && c.s > c.dest_s() + 3.0 {
                             self.arrive(net, i);
                         }
@@ -1143,7 +1147,12 @@ impl TrafficSim {
     /// The car reached the end of its trip.
     fn arrive(&mut self, net: &RoadNetwork, i: usize) {
         let t = self.t;
+        let past = bus::wrong_lane(net, &self.cars[i]).is_some();
         let c = &mut self.cars[i];
+        if past {
+            c.finished = true;
+            return;
+        }
         if c.emergency {
             c.state = CarState::OnScene { until: t + 60.0 };
             c.v = 0.0;

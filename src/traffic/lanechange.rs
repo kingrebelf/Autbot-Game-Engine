@@ -63,8 +63,16 @@ pub fn consider(sim: &TrafficSim, net: &RoadNetwork, i: usize) -> Option<Action>
         return None;
     }
     let lane = net.lane(l)?;
-    let dist_exit = lane.length - c.s;
-    let required = c.plan.front().map(|r| driver::lanes_for(net, l, *r)).unwrap_or_default();
+    let mut dist_exit = lane.length - c.s;
+    let mut required = c.plan.front().map(|r| driver::lanes_for(net, l, *r)).unwrap_or_default();
+    // (a bus has to be in the lane beside its stop, and stays there however long the queue)
+    if c.bus.is_some() && c.plan.is_empty() && c.dest_lane() == Some(l) {
+        return None;
+    }
+    if let Some((kerb, left)) = bus::wrong_lane(net, c) {
+        required = vec![kerb];
+        dist_exit = dist_exit.min(left + 5.0);
+    }
     let mandatory = !required.is_empty() && !required.contains(&l);
     if dist_exit < if mandatory { 4.0 } else { 20.0 } || c.s < 3.0 {
         return None;
