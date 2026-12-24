@@ -350,7 +350,7 @@ impl Port<'_> {
                 let g = s + self.y.rng.range([-0.35, 0.35]) * bl;
                 let o = self.y.put(if auto { "gantry" } else { "rtg" }, (g, t), along, [wide, 21.0, 14.0]);
                 if auto { o.colors = vec![[0.9, 0.92, 0.94]]; }
-                self.y.text((s - bl * 0.5 - 6.0, t), land, 5.0, "white", &format!("{}{}", (b'A' + (r % 26) as u8) as char, c + 1));
+                self.y.text((s - bl * 0.5 - 6.0, t), -land, 5.0, "white", &format!("{}{}", (b'A' + (r % 26) as u8) as char, c + 1));
                 self.y.line((s - bl * 0.5, t + 8.2), (s + bl * 0.5, t + 8.2), 0.15, "yellow");
                 self.y.loading(&format!("{id}-{}{}", (b'A' + (r % 26) as u8) as char, c + 1), "yard", (s, t + 10.0), along, [4.0, 18.0], &n.name, &["containers".into()], &["containers".into()], len * 38.0 / (rows * across) as f32);
             }

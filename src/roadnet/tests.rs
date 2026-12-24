@@ -703,6 +703,44 @@ fn towns_have_no_cut_off_streets() {
     assert!(short.len() <= 2, "{short:#?}");
 }
 
+/// The road of a town's airfield goes from its door to the streets, round the building and the runway, and a stream that
+/// crosses a street on the way does not cut the town in two.
+#[test]
+fn airfields_of_towns_are_on_the_road_network() {
+    use crate::architect::settlement::{generate, Options};
+    use crate::architect::terrain::{Coast, Flat, Ground, Valley};
+    use crate::architect::{geom, Library, Profile as AP};
+    let airstrip = serde_json::json!({"landmarks": [{"building": "airstrip", "min_population": 100, "chance": 1.0, "placement": "outside", "max": 1}]});
+    let mut bad = vec![];
+    for (land, find_site) in [(&Coast { seed: 3, relief: 25.0 } as &dyn Ground, true), (&Valley { seed: 3, relief: 25.0 }, false)] {
+        for (region, seed) in [("western_europe", 6), ("north_america", 3), ("north_america", 8)] {
+            let rs = Library::get().resolve(&AP { region: region.into(), settlement: "suburb".into(), overrides: airstrip.clone(), ..Default::default() }).unwrap();
+            let plan = generate(land, &rs, &Options { population: Some(2500), seed, find_site, ..Default::default() });
+            let at = format!("{region} {seed} find_site {find_site}");
+            bad.extend(cut_off(&plan, &Flat { h: 60.0, water: 40.0 }).0.into_iter().map(|m| format!("{at}: {m}")));
+            let Some(field) = plan.buildings.iter().find(|b| b.building == "airstrip") else {
+                bad.push(format!("{at}: no airstrip: {:?}", plan.notes));
+                continue;
+            };
+            let Some(way) = plan.roads.iter().find(|r| r.role == "airport_access") else {
+                bad.push(format!("{at}: no road to the airstrip"));
+                continue;
+            };
+            let line = way.xz();
+            let gap = geom::dist_point_poly(Vec2::from(field.door), &line).0;
+            if gap > way.width_m * 0.5 + 8.0 {
+                bad.push(format!("{at}: the road stops {gap:.0} m from the door"));
+            }
+            let runway = plan.features.iter().find(|f| f.kind == "runway").unwrap();
+            let strip = geom::Obb { c: Vec2::new(runway.pos[0], runway.pos[2]), half: Vec2::new(runway.size[0], runway.size[2]) * 0.5, angle: runway.yaw_deg.to_radians() };
+            if line.windows(2).any(|w| strip.hits_segment(w[0], w[1], way.width_m * 0.5)) {
+                bad.push(format!("{at}: the road crosses the runway"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 /// The same for the towns of the start world, on its own land.
 #[test]
 fn start_world_towns_have_no_cut_off_streets() {

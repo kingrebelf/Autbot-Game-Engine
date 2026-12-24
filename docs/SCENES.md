@@ -146,7 +146,7 @@ A list of circular stamps on the body the player is on, applied in order.
 | `height` | Flatten: target height. Raise: metres added (negative digs). Clear: unused. |
 | `kind` | `0` flatten, `1` raise, `2` clear vegetation only. |
 
-Up to 65,536 edits: `edit_terrain` refuses more, and loading a longer list keeps the first 65,536 and reports a
+Up to 262,144 edits: `edit_terrain` refuses more, and loading a longer list keeps the first 262,144 and reports a
 warning. Loading indexes the whole list once (10,000 edits load in milliseconds), see [TERRAIN_EDITS.md](TERRAIN_EDITS.md). A flatten stamp stores an absolute height, so it only fits the terrain it
 was made for.
 

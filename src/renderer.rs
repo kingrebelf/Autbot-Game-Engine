@@ -124,8 +124,7 @@ pub struct Globals {
     /// rainbow), y the weather clock (days, wrapped: `weather::clock`), z the angle the fronts have drifted, w 0
     pub sky_fx: [f32; 4],
     /// Weather by place: x 1 when each place has its own weather (`Settings::weather_regional`), 0 when the
-    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`), w a roof over the camera
-    /// 0..1 (`audio_world::roof_over`): it keeps the falling rain and snow off the picture
+    /// settings cover the planet; y the camera's climate moisture, z its coldness (`weather::coldness`)
     pub weather: [f32; 4],
     /// The sea stacks (and the piers of sea arches) nearest the camera, for the surf round them (water.wgsl
     /// stack_surf), two rows each: xyz the foot at the water line relative to the camera in the render frame, w its
@@ -165,6 +164,8 @@ pub struct Globals {
     /// Sunlight or moonlight at the height of the clouds and of the cirrus (rgb, colour times strength).
     pub cloud_sun: [f32; 4],
     pub cirrus_sun: [f32; 4],
+    /// The roofed space round the camera (shelter.rs): no rain or snow is drawn inside it.
+    pub dry: [[f32; 4]; 3],
 }
 
 /// How many sea stacks the water knows about at once.
@@ -2879,6 +2880,12 @@ impl Renderer {
     pub fn flush_gpu(&self) {
         self.queue.submit(std::iter::empty());
         let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    /// Whether the arena holds these meshes as it is, without growing.
+    pub fn has_mesh_room(&self, list: &[(String, Mesh)]) -> bool {
+        let (nv, ni) = list.iter().fold((0u64, 0u64), |a, (_, m)| (a.0 + m.vertices.len() as u64, a.1 + m.indices.len() as u64));
+        self.ent_arena.has_room(nv, ni)
     }
 
     /// Add many meshes (the building kit makes hundreds at once), growing the arena at most once. Names already

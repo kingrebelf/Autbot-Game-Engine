@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Big cities from one call, and dry rooms
+- `plan_city {describe: "a modern coastal city", population: 300000, build: true}` builds its port, airport and industry.
+  The districts used to take every terrain edit of the world for themselves. A world holds 262,144 now (65,536 before),
+  the sites' share is set aside, and a district that does not fit says so in `not_built` instead of stopping the build.
+- The models of a town's far parts stay off the graphics card until the camera comes near, and are made on other cores
+  then. Cities of hundreds of thousands no longer fill it and lose houses.
+- Rain and snow end where the roof over the camera does, worked out from its real shape: halls, porches and caves are
+  dry, and rain is still seen through their doors and windows.
+- Where a city leaves no room for an industrial zone, airport or port of the usual size, the search goes farther out and
+  then for a smaller one; `placed.why` says so.
+- Terminals are glazed and roofed over all their rooms: the lamps of the rooms at the back hung in the open air.
+- An airport's two ways out are joined inside the fence, so cars and lorries reach all of it from either.
+- A town's airfield is always on the road network: its building stands between runway and town with its front to the
+  town, and the road goes round it and the runway. The road used to run through the building, which was then left out.
+- A street that crosses a stream the first survey missed gets its bridge. It used to be left out whole, and the streets
+  beyond it were cut off from the town.
+- The numbers painted on a port's yard read from the land side.
+
 ### The engine's own cars take crash damage
 - The built-in sedan, hatchback and van are real soft bodies now, not stiff boxes: noses and tails crumple, bonnets
   buckle, bumpers tear off, glass crazes and lamps go out. The cabin holds. It needs no mod.
@@ -36,6 +54,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - In short town streets drivers no longer overtake cars that move, only those that stand: they met a queue in the other
   lane and both waited for good. In 48 test towns 13 of 6,547 cars wait too long, before 75 of 6,347.
 - Cones and other light things under a car are squashed. A single cone could jam there and slow it by 6 km/h.
+
 ### Every lane of a road can be used
 - Where a road forks, widens at a junction or begins there, all its lanes now have a way in and a way on. Before, some
   of them stayed empty.

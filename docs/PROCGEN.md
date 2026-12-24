@@ -1037,7 +1037,7 @@ on top of the recipe on both CPU and GPU:
 
 `flatten` levels a disc (to `height`, or to the height at its centre) and clears vegetation; `raise` adds or
 removes height; `clear` only removes vegetation. `undo_terrain` removes the latest edit. A scene can hold up to
-65,536 edits. They are kept in a spatial hash grid (64 m cells for small edits, 1024 m and 16 km cells for big and huge
+262,144 edits. They are kept in a spatial hash grid (64 m cells for small edits, 1024 m and 16 km cells for big and huge
 ones) on both the CPU and the GPU, so a height query only visits the edits that can reach it:
 a city's thousands of plot and road edits cost about what a few cost. Adding edits one at a time (a `batch` of
 thousands of `edit_terrain` calls) is cheap too. See [TERRAIN_EDITS.md](TERRAIN_EDITS.md) and [AGENT_API.md](AGENT_API.md).

@@ -665,7 +665,7 @@ fn terminal_area(y: &mut Yard, sh: &Shape, half: f32, links: &[f32]) {
         let e = extent(sh, 0.0).1[1];
         let class = y.class("freight");
         let sx = s0 + cw * 0.5;
-        y.road(&class, &[(sx, cf + bd + 30.0), (sx, e)], "exit");
+        y.road(&class, &[(sx, cf + bd + 30.0), (sx, e - LINK), (sx, e)], "exit");
         y.gate("cargo", (sx, e), out, "freight", (per_day / 9.0).max(12.0), (per_day / 9.0).max(12.0) * 1.8);
     }
     // ---- hangars and general aviation on the other side
@@ -810,6 +810,9 @@ fn bridge(y: &mut Yard, root: (f32, f32), at: (f32, f32), nose: Vec2, a: [f32; 3
     o.seed = 0;
 }
 
+/// How far inside the edge of the site the road between its two ways out runs (m).
+const LINK: f32 = 20.0;
+
 /// Kerb, car parks, hotel, station and the way in.
 fn landside(y: &mut Yard, sh: &Shape, tw: f32, t0: f32, surface: &str) {
     let f = y.f;
@@ -823,7 +826,11 @@ fn landside(y: &mut Yard, sh: &Shape, tw: f32, t0: f32, surface: &str) {
     // a loop past the doors, one way, round the car parks
     y.pave("forecourt", "stone_paving", [-tw * 0.5, tw * 0.5], [t0, kerb - 6.0], 2);
     y.road(&svc, &[(0.0, loop_t), (-hx, loop_t), (-hx, kerb), (hx, kerb), (hx, loop_t), (0.0, loop_t)], "kerbside");
-    y.road(&main, &[(0.0, loop_t), (0.0, e)], "exit");
+    y.road(&main, &[(0.0, loop_t), (0.0, e - LINK), (0.0, e)], "exit");
+    // a road inside the fence from this way out to the lorries': whichever of them the town's road reaches, both do
+    if let Some(p) = y.fac.gates.iter().find(|g| g.id == "cargo").map(|g| Vec2::new(g.pos[0], g.pos[2])) {
+        y.road(&svc, &[(0.0, e - LINK), (f.local(p).x, e - LINK)], "service");
+    }
     let (px, pt) = (hx - 14.0, [kerb + 14.0, loop_t - 14.0]);
     let garage = sh.piers > 0 && y.has("motorway");
     if garage {
@@ -914,6 +921,42 @@ fn aids(y: &mut Yard, sh: &Shape, half: f32) {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::architect::{epoch, geom, terrain::Flat, Library, Profile};
+
+    /// Whichever way out the town's road comes to, the terminal, the cargo yard and the car parks are all reached.
+    #[test]
+    fn an_airports_ways_out_are_joined() {
+        let g = Flat { h: 75.0, water: 0.0 };
+        for (year, size) in [(2024, "international"), (1998, "regional"), (1998, "international")] {
+            let rs = Library::get().resolve(&Profile { year, technology: epoch::tech_of(year), ..Default::default() }).unwrap();
+            let opt = SiteOptions { size: size.into(), population: 300_000, seed: 3, ..Default::default() };
+            let plan = plan(&g, &rs, &opt, Vec2::ZERO, Vec2::X, 1.0);
+            let ends: Vec<Vec<Vec2>> = plan.roads.iter().filter(|r| ["exit", "kerbside", "service"].contains(&r.role.as_str())).map(|r| r.xz()).collect();
+            let meets = |a: &[Vec2], b: &[Vec2]| [a[0], a[a.len() - 1]].iter().any(|p| b.windows(2).any(|w| geom::dist_point_seg(*p, w[0], w[1]).0 < 1.0));
+            let mut reached = vec![0];
+            let mut k = 0;
+            while k < reached.len() {
+                for j in 0..ends.len() {
+                    if !reached.contains(&j) && (meets(&ends[reached[k]], &ends[j]) || meets(&ends[j], &ends[reached[k]])) {
+                        reached.push(j);
+                    }
+                }
+                k += 1;
+            }
+            assert_eq!(reached.len(), ends.len(), "{size}: a road is on its own");
+            // and the road between them runs clear of the buildings
+            for r in plan.roads.iter().filter(|r| r.role == "service") {
+                for p in geom::resample(&r.xz(), 4.0) {
+                    assert!(plan.buildings.iter().all(|b| !b.obb.grow(r.width_m * 0.5).contains(p)), "{size}: a building stands on the road at {p}");
                 }
             }
         }

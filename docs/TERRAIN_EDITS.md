@@ -17,9 +17,9 @@ its height, and `road_end` ten metres up the slope. They come before the plots a
 
 ## Limits
 
-- Up to **65,536 edits** per scene (`Engine::MAX_TERRAIN_EDITS`). That is a sanity cap, not a budget: a height query
+- Up to **262,144 edits** per scene (`Engine::MAX_TERRAIN_EDITS`). That is a sanity cap, not a budget: a height query
   visits only the edits near the point, so the cost of an edit is paid near it.
-- `edit_terrain` refuses edit number 65,537; `load_scene` keeps the first 65,536 and reports a warning.
+- `edit_terrain` refuses edit number 262,145; `load_scene` keeps the first 262,144 and reports a warning.
 - An edit's radius is up to 5 km (console) and any size from the API.
 
 Until December 2026 the cap was 128: every height query on the CPU and every height sample in the shaders looped
