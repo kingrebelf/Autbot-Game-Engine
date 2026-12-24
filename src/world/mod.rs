@@ -30,6 +30,7 @@
 pub mod catchup;
 pub mod cells;
 pub mod lifecycle;
+pub mod snapshot;
 pub mod store;
 pub mod stream;
 
@@ -789,7 +790,7 @@ pub fn save_json(e: &Engine) -> Value {
 /// 50,000 parts would be twice the size indented, for nobody to read).
 pub fn file_text(v: &Value) -> Result<String, String> {
     let n = v.get("entities").or_else(|| v.get("scene").and_then(|s| s.get("entities"))).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0);
-    if n > 5000 { serde_json::to_string(v) } else { serde_json::to_string_pretty(v) }.map_err(|e| e.to_string())
+    if n > snapshot::PRETTY_ENTITIES { serde_json::to_string(v) } else { serde_json::to_string_pretty(v) }.map_err(|e| e.to_string())
 }
 
 /// Every entity, live and stored, sorted by id. Cells that cannot be read are left out (and logged).
@@ -812,16 +813,28 @@ fn every_entity(e: &Engine) -> (Vec<Entity>, Vec<(CellKey, String)>) {
 /// The entities a scene lists: all of them, as they really are (without the run-time stand-ins, and shown again
 /// where a distance tier hides them), or an error: a save made without a cell would lose it for good.
 pub fn scene_entities(e: &Engine) -> Result<Vec<Entity>, String> {
-    let (mut v, failed) = every_entity(e);
-    if let Some((k, x)) = failed.first() {
-        return Err(format!("not saved: {} part(s) of the world cannot be read back (cell {k}: {x}), and a save without them would lose them", failed.len()));
+    let (stored, failed) = e.world.store.all_entities();
+    if let Some((k, x)) = failed.into_iter().next() {
+        return Err(unreadable((k, x)));
     }
-    v.retain(|x| !x.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG));
+    // (the stored ones were put away as they really are)
+    let mut v = live_scene_entities(e);
+    v.extend(stored);
+    v.sort_by_key(|x| x.id);
+    Ok(v)
+}
+
+fn unreadable((k, why): (CellKey, String)) -> String {
+    format!("not saved: a part of the world cannot be read back (cell {k}: {why}), and a save without it would lose it")
+}
+
+fn live_scene_entities(e: &Engine) -> Vec<Entity> {
+    let mut v: Vec<Entity> = e.scripts.ctx.borrow().entities.iter().filter(|x| !x.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG)).cloned().collect();
     crate::architect::lod::true_look(&mut v);
     for x in v.iter_mut() {
         x.sanitize();
     }
-    Ok(v)
+    v
 }
 
 /// The `world` section of `get_state` and the result of `world_stats`.

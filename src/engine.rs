@@ -2246,6 +2246,8 @@ impl Engine {
     /// Forget a glTF model and load it again from disk (hot reload, sceneedit/). Animated copies follow.
     pub fn reload_mesh(&mut self, name: &str) -> Result<(), String> {
         self.mesh_failures.remove(name);
+        crate::pbr::lib().outdate(name);
+        crate::placement::forget_bounds(name);
         let prefix = format!("{name}#");
         let gone: std::collections::HashSet<String> = self.renderer.ent_meshes.keys().filter(|k| *k == name || k.starts_with(&prefix)).cloned().collect();
         self.anims.forget(name);
@@ -3078,9 +3080,14 @@ impl Engine {
 
     /// The whole world as a scene. Fails when a part of it cannot be read back from the world store's files.
     pub fn scene_json(&self) -> Result<Value, String> {
-        let pj = self.player_json();
         let entities = crate::world::scene_entities(self)?;
-        Ok(json!({
+        Ok(self.scene_with(serde_json::to_value(entities).map_err(|e| e.to_string())?))
+    }
+
+    /// The scene with this for its `entities`.
+    pub(crate) fn scene_with(&self, entities: Value) -> Value {
+        let pj = self.player_json();
+        json!({
             "engine": "autbot",
             "version": VERSION,
             "settings": self.settings,
@@ -3103,7 +3110,7 @@ impl Engine {
             "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
-        }))
+        })
     }
 
     /// Tools a scene's `build` list may call when it loads.
@@ -3397,7 +3404,7 @@ impl Engine {
 
     pub fn save_scene_file(&mut self, path: &str) -> Result<String, String> {
         let pb = crate::agent::check_path(path, Some(&["json"]))?;
-        let text = crate::world::file_text(&self.scene_json()?)?;
+        let text = crate::world::snapshot::Snapshot::take(self, |scene| scene)?.text()?;
         if text.len() as u64 > Self::MAX_SCENE_BYTES {
             return Err(format!("not saved: the scene takes {} MB and scene files are limited to {} MB", text.len() >> 20, Self::MAX_SCENE_BYTES >> 20));
         }

@@ -801,6 +801,24 @@ impl Store {
         (out, failed)
     }
 
+    /// Every stored cell's entities, shared rather than copied (spilled cells are read from disk), and how many they
+    /// are; or the first cell that cannot be read.
+    pub fn parts(&self) -> Result<(Vec<super::snapshot::Part>, usize), (CellKey, String)> {
+        use super::snapshot::Part;
+        let mut out = vec![];
+        let mut n = 0;
+        for (k, c) in self.cells.iter().filter(|(_, c)| !c.live && c.count > 0) {
+            n += c.count as usize;
+            out.push(match &c.data {
+                Data::Empty => continue,
+                Data::Decoded(_, Some(b)) | Data::Ram(b) => Part::Lines(b.clone()),
+                Data::Decoded(v, None) => Part::List(v.clone()),
+                Data::Disk(_) => Part::Lines(Arc::new(read_file(&self.path(*k)).map_err(|e| (*k, e))?)),
+            });
+        }
+        Ok((out, n))
+    }
+
     /// Take every stored entity back out (streaming turned off, or the grid changed): all cells become live, except
     /// ones that cannot be read now, which stay with their files and are tried again.
     pub fn drain_all(&mut self) -> Vec<Entity> {

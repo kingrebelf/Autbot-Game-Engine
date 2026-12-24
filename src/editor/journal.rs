@@ -250,7 +250,8 @@ pub enum Scope {
 
 /// What was captured before a call.
 pub enum Pre {
-    Spawn(HashSet<u32>),
+    /// The highest id there was (new entities get higher ones).
+    Spawn(u32),
     Entity(u32, Option<Box<Entity>>),
     Full { stamps: Vec<Value>, scripts: Vec<(String, String)>, settings: Value, sections: Vec<(&'static str, Value)> },
 }
@@ -370,8 +371,8 @@ impl StampList {
 }
 
 /// Add what happened in the world store to the changes seen in the live list. An entity that only moved between
-/// the two is no change; `known` are ids that were live before (when the live diff does not list their past).
-fn merge_stored<D: Doc + ?Sized>(doc: &D, items: &mut Vec<Item>, mut before: HashMap<u32, Option<Entity>>, known: &HashSet<u32>) {
+/// the two is no change; ids up to `known` were live before (when the live diff does not list their past).
+fn merge_stored<D: Doc + ?Sized>(doc: &D, items: &mut Vec<Item>, mut before: HashMap<u32, Option<Entity>>, known: u32) {
     let mut ask: HashSet<u32> = before.keys().copied().collect();
     ask.extend(items.iter().filter(|i| i.after.is_none()).filter_map(|i| if let Key::Entity(id) = i.key { Some(id) } else { None }));
     let mut now: HashMap<u32, Entity> = doc.stored(&ask).into_iter().map(|e| (e.id, e)).collect();
@@ -392,7 +393,7 @@ fn merge_stored<D: Doc + ?Sized>(doc: &D, items: &mut Vec<Item>, mut before: Has
             _ => true,
         }
     });
-    let mut rest: Vec<(u32, Option<Entity>)> = before.into_iter().filter(|(id, _)| !known.contains(id)).collect();
+    let mut rest: Vec<(u32, Option<Entity>)> = before.into_iter().filter(|(id, _)| *id > known).collect();
     rest.sort_unstable_by_key(|r| r.0);
     for (id, was) in rest {
         let is = now.remove(&id);
@@ -436,11 +437,9 @@ impl Journal {
     pub fn pre<D: Doc + ?Sized>(&mut self, doc: &D, scope: &Scope) -> Pre {
         match scope {
             Scope::Spawn => {
-                let mut ids = HashSet::new();
-                doc.visit_entities(&mut |e| {
-                    ids.insert(e.id);
-                });
-                Pre::Spawn(ids)
+                let mut top = 0;
+                doc.visit_entities(&mut |e| top = top.max(e.id));
+                Pre::Spawn(top)
             }
             Scope::Entity(id) => Pre::Entity(*id, doc.entity(*id).map(Box::new)),
             Scope::Full { sections } => {
@@ -453,15 +452,16 @@ impl Journal {
     /// What changed since `pre`. `stored`: what happened meanwhile to entities the world store keeps, as they were
     /// there before (None: not there); see `Store::track_start`.
     pub fn post<D: Doc + ?Sized>(&mut self, doc: &D, pre: Pre, stored: HashMap<u32, Option<Entity>>) -> Vec<Item> {
-        let known: Option<HashSet<u32>> = match &pre {
-            Pre::Spawn(ids) => Some(ids.clone()),
+        // (ids up to this were there before, and the live differences do not list their past)
+        let known = match &pre {
+            Pre::Spawn(top) => Some(*top),
             Pre::Entity(..) => None,
-            Pre::Full { .. } => Some(HashSet::new()),
+            Pre::Full { .. } => Some(0),
         };
         let mut items = self.post_live(doc, pre);
         if let Some(known) = known
             && !stored.is_empty() {
-                merge_stored(doc, &mut items, stored, &known);
+                merge_stored(doc, &mut items, stored, known);
             }
         items
     }
@@ -469,9 +469,9 @@ impl Journal {
     fn post_live<D: Doc + ?Sized>(&mut self, doc: &D, pre: Pre) -> Vec<Item> {
         let mut items = vec![];
         match pre {
-            Pre::Spawn(ids) => {
+            Pre::Spawn(top) => {
                 doc.visit_entities(&mut |e| {
-                    if !ids.contains(&e.id) {
+                    if e.id > top {
                         items.push(Item { key: Key::Entity(e.id), before: None, after: Some(Payload::Entity(Box::new(e.clone()))) });
                     }
                 });
