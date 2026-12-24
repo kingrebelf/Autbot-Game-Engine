@@ -24,6 +24,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tiny_http = "0.12.0"
 wgpu = "30.0.2"
+pprof = { version = "0.15", default-features = false, features = ["framehop-unwinder"] }
 winit = "0.30.13"
 rapier3d-f64 = "0.36.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

@@ -693,6 +693,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
     }
     e.renderer.perf.reset();
     e.renderer.perf.keep_samples();
+    let prof = std::env::var("PROF").ok().map(|_| pprof::ProfilerGuardBuilder::default().frequency(997).build().unwrap());
     let mut times = vec![];
     let (mut pending_max, mut pending_sum, mut uploads) = (0usize, 0usize, 0u64);
     let mut ground_baked = 0u64;
@@ -734,6 +735,16 @@ fn run_bench(o: Opts) -> Result<(), String> {
         pending_sum += p;
         uploads += e.renderer.stats.tiles_uploaded as u64;
         ground_baked += e.renderer.stats.ground_baked as u64;
+    }
+    if let Some(g) = prof {
+        // folded stacks of the main thread
+        let r = g.report().build().unwrap();
+        let mut out = String::new();
+        for (fr, n) in r.data.iter() {
+            let st: Vec<String> = fr.frames.iter().rev().flat_map(|f| f.iter().rev().map(|s| s.name().replace(';', ","))).collect();
+            out += &format!("{};{} {}\n", fr.thread_name, st.join(";"), n);
+        }
+        std::fs::write(std::env::var("PROF").unwrap(), out).unwrap();
     }
     // --out saves the last frame exactly as it was rendered in motion (throttled shadows,
     // occlusion culling against the previous frame), unlike `shot`, which renders a clean still
