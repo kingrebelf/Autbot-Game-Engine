@@ -873,6 +873,9 @@ impl<P: Send + Sync + 'static> Lazy<P> {
     pub fn get(&self) -> &P {
         self.0 .0.get_or_init(|| (self.0 .1)())
     }
+    fn ready(&self) -> bool {
+        self.0 .0.get().is_some()
+    }
     /// Something that makes the pipeline when called, unless it exists already.
     fn maker(&self) -> Option<Box<dyn Fn() + Send + Sync>> {
         let l = self.clone();
@@ -2801,6 +2804,15 @@ impl Renderer {
         tex.create_view(&Default::default())
     }
 
+    /// The kind of ground pipeline to use for a node of kind `k` (Terrain::variant) from `list` this frame: its own, or
+    /// the full one, which draws every node but the karst ones the same and only costs more, while the lean one is
+    /// still being made in the background. (Making one can take many seconds after an update, and the world would stand still.)
+    fn ground_kind<P: Send + Sync + 'static>(&self, list: &[[Lazy<P>; 2]], k: usize, shaped: bool) -> usize {
+        let sh = shaped as usize;
+        let warming = self.warmed.get() & (1u8 << (sh | 2)) != 0;
+        if warming && (1..=6).contains(&k) && !list[k][sh].ready() && list[0][sh].ready() { 0 } else { k }
+    }
+
     /// Make the lazy pipelines this frame draws with, together on all cores, and the first time a set is used
     /// (with or without the shape field, from the ground cache or not) start making the rest of that set on a
     /// thread of its own, so that a kind of ground met later (a delta, karst) does not stop a frame to compile.
@@ -2825,6 +2837,8 @@ impl Renderer {
         now.push(self.p_grass_prep[sh].maker());
         if vc_on {
             now.push(self.p_terrain_shadow_vc.maker());
+            // (the full ones first of all: they stand in for the others, see `ground_kind`)
+            let (draw, bake) = (draw | 1, bake | 1);
             for k in 0..self.p_vbake.len() {
                 if draw >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_terrain_vc[k][sh].maker());
                 if bake >> k & 1 != 0 { &mut now } else { &mut later }.push(self.p_vbake[k][sh].maker());
@@ -3094,7 +3108,7 @@ impl Renderer {
         // (the karst code is in a pipeline of its own, KARST_CODE, for the nodes karst can reach (bit 30, see
         // Terrain::node_bounds): run kind 7. In the full one it cost about 1 ms even where no karst was drawn.)
         let karst_of = |n: &Node| n.info & 0x4000_0000 != 0;
-        let (terrain_sorted, terrain_runs) = if self.lowpoly {
+        let (terrain_sorted, mut terrain_runs) = if self.lowpoly {
             (f.nodes[..n_nodes].to_vec(), vec![(0, 0, n_nodes as u32)])
         } else if !f.lean_terrain {
             let nodes = &f.nodes[..n_nodes];
@@ -3243,6 +3257,7 @@ impl Renderer {
             self.vc_slots.begin_frame(std::hash::Hasher::finish(&hs) | 1);
             self.vc_frame += 1;
             let frame = self.vc_frame;
+            let bake_kind: [usize; 8] = std::array::from_fn(|k| self.ground_kind(&self.p_vbake, k, f.shaped));
             let mut index = vec![VC_NO_SLOT; MAX_NODES + n_snodes];
             let mut job_nodes: Vec<Node> = vec![];
             let lists: [(&[Node], usize); 2] = [(&nodes_up[..n_nodes], 0), (&snodes_up[..n_snodes], MAX_NODES)];
@@ -3268,7 +3283,7 @@ impl Renderer {
                     if stale {
                         m.0 = n.center_rel;
                         let v = crate::terrain::Terrain::variant(n);
-                        let kind = if v == 0 { if karst_of(n) { 7 } else { 0 } } else { v as u32 };
+                        let kind = bake_kind[if v == 0 { if karst_of(n) { 7 } else { 0 } } else { v }] as u32;
                         vc_kinds |= 1 << kind;
                         // (the node's place in the gully bake, as its vertex shader reads it)
                         let gslot = if at == 0 { vc_gully.0.get(i) } else { vc_gully.1.get(i) }.copied().unwrap_or(GULLY_NO_SLOT);
@@ -3362,6 +3377,11 @@ impl Renderer {
                     self.wc_meta[j[0] as usize].1 = 0;
                 }
                 wc_jobs.clear();
+            }
+        }
+        if vc_on {
+            for r in &mut terrain_runs {
+                r.0 = self.ground_kind(&self.p_terrain_vc, r.0, f.shaped);
             }
         }
         self.warm_pipelines(f.shaped, vc_on, terrain_runs.iter().fold(0, |m, r| m | 1 << r.0), vc_kinds, wc_want, wc_kinds);
