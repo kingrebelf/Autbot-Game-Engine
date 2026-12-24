@@ -1073,7 +1073,7 @@ mod tests {
     fn drain_keeps_visits() {
         let mut s = store("drain");
         s.unload(key(1), (1..=3).map(ent).collect(), NOW);
-        s.add(key(2), ent(10));
+        s.add(key(2), ent(10)).unwrap();
         let all = s.drain_all();
         assert_eq!(all.len(), 4);
         assert_eq!(s.stored_entities(), 0);

@@ -180,9 +180,9 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `select_take`, `dialogue_preview` (timings, pitch, levels), `generate_facial_animation`, `export_dialogue_wav`.
   Changing a line re-times it and moves everything after it. Scripts: `play_cutscene(name)`, `cutscene_playing()`.
   See [docs/CINEMATICS.md](docs/CINEMATICS.md).
-- **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene;
+- **Shipping a game:** `create_game {dir, name}` writes `game.json` and saves the world as the start scene with the files it uses;
   `check_game {dir}` validates it; `package_game {game, out}` makes a folder for players (executable named after the
-  game, launchers, README, licence). `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
+  game, launchers, README, licence); all three list `missing_files`. `autbot --game <dir>` runs a game folder. See [docs/GAMES.md](docs/GAMES.md).
 
 ## Undo, transactions and working beside other agents
 - Every tool call that changes the world is journaled. Pass `_agent: "your-name"` on every call (any tool accepts
