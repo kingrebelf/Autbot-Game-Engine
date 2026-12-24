@@ -50,7 +50,7 @@ pub struct Book {
 }
 
 /// The connectors car `c` goes through after `con` before there is a lane it can stand in.
-fn no_stop<'a>(net: &'a RoadNetwork, c: &'a Car, con: &'a Connector) -> impl Iterator<Item = &'a Connector> {
+pub fn no_stop<'a>(net: &'a RoadNetwork, c: &'a Car, con: &'a Connector) -> impl Iterator<Item = &'a Connector> {
     let mut plan = c.plan.iter().skip(1);
     std::iter::successors(Some(con), move |from| {
         if net.lane(from.to).is_none_or(|to| to.length - from.to_s > c.len + 1.0) {
@@ -114,14 +114,26 @@ impl Book {
                                 if c.wait > e.0 {
                                     *e = (c.wait, k);
                                 }
+                                // (junctions a few metres apart: a place in each of the short lanes between them)
+                                if c.wait > STARVED && sim.t % 60.0 < 25.0 {
+                                    for n in no_stop(net, c, con) {
+                                        let e = b.first_for.entry(n.to).or_insert((0.0, n.id));
+                                        if c.wait > e.0 {
+                                            *e = (c.wait, n.id);
+                                        }
+                                    }
+                                }
                             }
                             if c.wait > PATIENCE && dist < 6.0 && matches!(c.why, "giving way" | "waiting for the junction to clear" | "keeping the junction clear") && net.connector(k).is_some_and(|x| x.conflicts.iter().any(|f| f.yields)) {
                                 let w = b.patient.entry(k).or_default();
                                 *w = w.max(c.wait);
                             }
-                            if c.wait > STARVED && sim.t % 60.0 < 25.0 && dist < 6.0 && con.control == Control::Roundabout && c.why == "waiting for the junction to clear" {
-                                let w = b.starved.entry(k).or_default();
-                                *w = w.max(c.wait);
+                            // (at the roundabout itself, or at a junction so close to it that the way through both must be free)
+                            if c.wait > STARVED && sim.t % 60.0 < 25.0 && dist < 6.0 && c.why == "waiting for the junction to clear" {
+                                for k in std::iter::once(con).chain(no_stop(net, c, con)).filter(|k| k.control == Control::Roundabout) {
+                                    let w = b.starved.entry(k.id).or_default();
+                                    *w = w.max(c.wait);
+                                }
                             }
                             if let (Some(ts), Control::AllWayStop) = (c.stopped_at, con.control) {
                                 b.waiting.entry(k.junction).or_default().push((ts, c.id, i, k));

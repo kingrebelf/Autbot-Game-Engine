@@ -38,12 +38,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   there was always somebody, so cars stood in the junctions and the town came to a halt at 7:30.
 - People who come to a restaurant, a shop or to work go in. Where the step in front of the door had been moved off a wall
   or a road, everybody stayed outside: 159 guests stood before one restaurant and spilled onto the road.
+- Drivers do not overtake a car that has just turned in and is still speeding up, and fall back in time when they do not
+  get past. They stayed beside it to the end of the road, and at a dead end neither could turn again.
+- Junctions a few metres apart: who has waited longest gets the next free place between them.
 - Traffic lights no longer give turning cars a green of their own where they share the lane with everybody else. The
   cycle was 123 s with 44 s of it nearly empty. In two American test towns the mean speed rose from 10 to 13 km/h and
   cars got about 55% more trips done.
 - At a busy roundabout an entry could wait nine minutes for a gap. Whoever has waited longest is now let in after 100 s.
 - The second car in a queue could be given its turn at a junction. The first one then waited for it, and the whole
-  town for both. In a survey of 48 towns 1 of 6,896 cars waits too long.
+  town for both. In 64 runs of modern towns at 7:30, 8 of 12,975 cars wait too long.
 - Cars turning round in a very short dead end no longer block the junction before it for good.
 - Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
   stops clear of side streets, and who waits within 22 m of the door walks to it.

@@ -1159,6 +1159,10 @@ impl TrafficSim {
                     if d < (c.v + vo) * left.min(8.0) + 20.0 {
                         end = true;
                     }
+                    // nor before the road ends: side by side at the end neither of them could turn
+                    if lane.length - c.s < c.v * (left + 2.0) + 40.0 {
+                        end = true;
+                    }
                 }
             }
             _ => end = true,
