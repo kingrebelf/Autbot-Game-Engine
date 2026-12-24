@@ -292,6 +292,10 @@ pub(crate) fn colour_suits(material: &str, c: [f32; 3]) -> bool {
 }
 
 pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
+    // the tall building types fit the size of the place
+    let mut fitted = rs.clone();
+    super::skyline::settle(&mut fitted, opt.population.unwrap_or(rs.population.default));
+    let rs = &fitted;
     let mut rng = Rng::new(opt.seed);
     let pop = opt.population.unwrap_or(rs.population.default).clamp(rs.population.range[0].max(1), rs.population.range[1].max(1));
     let households = (pop as f32 / rs.population.household_size.max(1.0)).ceil().max(1.0) as u32;
@@ -1205,8 +1209,14 @@ impl Gen<'_> {
         if let Some(v) = form_params.get_mut("variants") {
             *v = self.rng.int(0, (*v as i64 - 1).max(0)) as f32;
         }
+        if super::skyline::is_tall(bt) {
+            // a design of its time that the towers round it do not have
+            let others: Vec<(Vec2, usize)> = self.plan.buildings.iter().filter_map(|b| Some((b.obb.c, *b.form_params.get("design")? as usize))).collect();
+            let (built, design) = super::skyline::choose(self.rs, floors, bt.category == "residential", o.c, &others, &mut self.rng);
+            form_params.insert("design".into(), design as f32);
+            form_params.insert("built".into(), built as f32);
+        }
         if bt.form == "skyscraper" {
-            form_params.insert("twist_deg".into(), if self.rng.chance(0.3) { self.rng.range([20.0, 90.0]) } else { 0.0 });
             form_params.insert("taper".into(), self.rng.range([0.0, 0.5]));
             form_params.insert("setbacks".into(), self.rng.int(0, 4) as f32);
             form_params.insert("spire_m".into(), if self.rng.chance(0.4) { self.rng.range([20.0, 120.0]) } else { 0.0 });
@@ -1487,7 +1497,7 @@ impl Gen<'_> {
                 let door = o.to_world(Vec2::new(0.0, -front));
                 let Some((_, dist, q, rw)) = self.nearest_road(door) else { continue };
                 let (fmin, fmax) = (bt.floors[0], bt.floors[1].max(bt.floors[0]));
-                let floors = self.rng.int(fmin as i64, fmax as i64) as u32;
+                let floors = if super::skyline::is_tall(bt) { super::skyline::storeys(self.rs, bt, o.c.distance(centre), radius, landmark, &mut self.rng) } else { self.rng.int(fmin as i64, fmax as i64) as u32 };
                 let Some(site) = self.make_site(key, bt, o, "", None, landmark, floors, if bt.category == "residential" { households_per(bt) } else { 0 }) else { continue };
                 if dist > rw * 0.5 + 30.0 {
                     // a drive to the nearest road
@@ -2194,7 +2204,11 @@ impl Gen<'_> {
             if std::env::var("ARCH_DEBUG").as_deref() == Ok("2") { eprintln!("house_fail {} {}", key, self.blocker(&o, gap, Some(road)).unwrap_or("party")); }
             return None;
         }
-        let floors = (self.rng.int(bt.floors[0] as i64, bt.floors[1].max(bt.floors[0]) as i64) + tr.extra_floors as i64).clamp(1, (bt.floors[1] + 1) as i64) as u32;
+        let floors = if super::skyline::is_tall(bt) {
+            super::skyline::storeys(self.rs, bt, o.c.distance(Vec2::from(self.plan.centre)), self.plan.radius_m, false, &mut self.rng)
+        } else {
+            (self.rng.int(bt.floors[0] as i64, bt.floors[1].max(bt.floors[0]) as i64) + tr.extra_floors as i64).clamp(1, (bt.floors[1] + 1) as i64) as u32
+        };
         let hh = households_per(bt).max(1) * if bt.occupancy == "none" { floors.max(1) / bt.floors[0].max(1) } else { 1 }.max(1);
         let Some(mut site) = self.make_site(key, bt, o, tier, Some(pid), false, floors, hh) else {
             if std::env::var("ARCH_DEBUG").as_deref() == Ok("2") { eprintln!("house_fail {} {}", key, "site"); }

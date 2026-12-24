@@ -506,6 +506,10 @@ fn outer_look(m: &Mesh) -> Look {
     let Some((id, (_, vi))) = best else { return Look::PLAIN };
     let v = &m.vertices[*vi as usize];
     let c = v.color.to_le_bytes();
+    if *id == kit::M_FACADE {
+        // (rubble has no windows)
+        return Look { mat: kit::M_CONCRETE, layer: 0, col: [c[0], c[1], c[2]].map(|x| x as f32 / 255.0), tint: false };
+    }
     Look { mat: *id, layer: (v.flags >> 20) & 255, col: [c[0], c[1], c[2]].map(|x| x as f32 / 255.0), tint: c[3] > 127 }
 }
 

@@ -13,6 +13,11 @@
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+#[path = "kit_towers.rs"]
+mod kit_towers;
+pub use kit_towers::far_tower;
+use kit_towers::tower;
+
 // ------------------------------------------------------------------ frames and primitives
 
 /// A wall's frame: origin at its left foot (y = 0), `t` along it, `n` outwards.
@@ -3843,7 +3848,7 @@ fn curtain(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, floors: u32, fh: f
 }
 
 /// The street floor of offices and towers: glass set back behind columns, a lobby with a canopy.
-fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, col: &Mat, r: &mut R) {
+fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, col: &Mat, posts: Option<(Mat, u32)>) {
     let set = 1.6f32;
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
     let inner = walls_of(x[0] + 0.3, x[1] - 0.3, z[0] + set, z[1] - 0.3);
@@ -3870,13 +3875,26 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     let n = if n % 2 == 0 { n + 1 } else { n };
     for i in 0..=n {
         let u = 0.45 + (w - 0.9) * i as f32 / n as f32;
-        lathe(k, f.at(u, 0.0, -0.45), &[(0.36, 0.0), (0.36, h)], 12, 0.0, true, false, &Mat::new(M_CONCRETE, [0.78, 0.77, 0.74]));
+        let (m, kind) = posts.unwrap_or((Mat::new(M_CONCRETE, [0.78, 0.77, 0.74]), 1));
+        match kind {
+            // square piers of the wall's stone on a plinth, slim steel, splayed legs, or a round column
+            0 => {
+                bar(k, &f, [(u - 0.62).max(0.0), (u + 0.62).min(w)], [0.0, h], [-1.05, 0.02], &m);
+                bar(k, &f, [(u - 0.7).max(0.0), (u + 0.7).min(w)], [0.0, 0.8], [-1.1, 0.06], &m);
+            }
+            2 => bar(k, &f, [(u - 0.2).max(0.0), (u + 0.2).min(w)], [0.0, h], [-0.75, -0.05], &m),
+            3 => {
+                for e in [-1.0f32, 1.0] {
+                    k.beam(f.at(u, 0.0, -0.45), f.at((u + e * 1.5).clamp(0.3, w - 0.3), h, -0.45), f.n, 0.42, 0.42, &m);
+                }
+            }
+            _ => lathe(k, f.at(u, 0.0, -0.45), &[(0.36, 0.0), (0.36, h)], 12, 0.0, true, false, &m),
+        }
     }
     canopy(k, &f, [w * 0.5 - 3.0f32.min(w * 0.3), w * 0.5 + 3.0f32.min(w * 0.3)], (h - 0.7).min(3.4), 1.5, 0.22, 0, &Mat::new(M_METAL, [0.3, 0.31, 0.33]));
     let mut es = st.clone();
     es.party = false;
     entrance(k, &es, s, z[0]);
-    let _ = r;
 }
 
 /// An office block of three to a dozen storeys: ribbon windows, a precast grid, brick piers or curtain walling.
@@ -3897,7 +3915,7 @@ fn offices(k: &mut Kb, c: &Cx, r: &mut R) {
     let set = floors >= 5 && r.chance(0.6);
     let up = floors - 1 - set as u32;
     let h0 = fh;
-    lobby(k, &st, s, c.x, c.z, h0, &st.base_mat.clone(), r);
+    lobby(k, &st, s, c.x, c.z, h0, &st.base_mat.clone(), None);
     let top = h0 + up as f32 * fh;
     let conc = if st.wall == WallKind::Curtain { Mat::new(M_CONCRETE, [0.75, 0.75, 0.73]) } else { st.wall_mat };
     for (f, len) in c.whole(Roof::None).walls() {
@@ -3958,168 +3976,6 @@ fn offices(k: &mut Kb, c: &Cx, r: &mut R) {
         ry += 0.35;
     }
     roof_plant(k, &rs, rx, rz, ry + 0.02, floors, r);
-}
-
-/// Towers: a podium on the street, a shaft with set-backs or cut corners, plant floors and a crown.
-fn tower(k: &mut Kb, c: &Cx, r: &mut R) {
-    let s = c.s;
-    let mut st = c.st.clone();
-    st.lite = true;
-    st.shutter = None;
-    st.frame = Mat::new(M_METAL, [0.25, 0.26, 0.28]);
-    let homes = s.category == "residential";
-    let farm = s.form == "green_tower";
-    let deco = matches!(st.age, Age::Victorian | Age::Classic) || (s.category == "commercial" && c.is(&["skyscraper"]) && s.seed % 5 == 0);
-    st.glass_tint = r.pick(&[Vec3::new(0.5, 0.6, 0.66), Vec3::new(0.62, 0.7, 0.72), Vec3::new(0.45, 0.55, 0.56), Vec3::new(0.66, 0.62, 0.54)]);
-    let (fh, floors) = (c.fh, c.floors);
-    let pod = if floors >= 16 { if c.w > 26.0 { 4 } else { 3 } } else { 2u32 }.min(floors - 1);
-    let stone = Mat::new(M_STONE, [0.72, 0.68, 0.6]);
-    let conc = if homes || deco { if st.wall == WallKind::Curtain { Mat::new(M_CONCRETE, [0.8, 0.79, 0.76]) } else { st.wall_mat } } else { Mat::new(M_CONCRETE, [0.7, 0.7, 0.68]) };
-    lobby(k, &st, s, c.x, c.z, fh, &stone, r);
-    let spand = r.pick(&[Mat::new(M_PAINT, [0.22, 0.28, 0.32]), Mat::new(M_METAL, [0.55, 0.57, 0.6]), Mat::new(M_PAINT, [0.34, 0.4, 0.4])]);
-    // podium above the lobby
-    let mut ps = st.clone();
-    ps.reveal = 0.35;
-    for (f, len) in c.whole(Roof::None).walls() {
-        let (cs, bw) = bays(len, 4.6, false);
-        let mut ops = vec![];
-        for i in 1..pod {
-            for u in &cs {
-                ops.push(Op { hood: 9, ..Op::new(K::Strip, *u, bw - 0.8, i as f32 * fh + 0.7, fh - 1.1) });
-            }
-        }
-        wall(k, &ps, &f, len, fh, pod as f32 * fh, &ops, &stone);
-        slab(k, &f, [-0.05, len + 0.05], [fh - 0.05, fh + 0.35], [0.0, 0.12], &st.sill);
-    }
-    let mut dk = st.clone();
-    dk.wall_mat = stone;
-    if s.era == "near_future" || s.era == "far_future" || homes {
-        dk.roof_mat = Mat::new(M_GREEN, [0.3, 0.45, 0.22]);
-    }
-    roof(k, &dk, s, &Mass::new(c.x, c.z, pod, fh, Roof::Flat).parapet(0.95), r);
-    // shaft: set-backs from the planner's form parameters
-    let left = floors - pod;
-    let steps = if deco { 4 } else if homes || farm { 1 } else { (s.p("setbacks", if floors > 40 { 2.0 } else { 0.0 }) as u32).min(4) + 1 }.min(left.max(1));
-    let taper = s.p("taper", 0.25).clamp(0.05, 0.5);
-    let in0 = if floors >= 14 { 0.08 } else { 0.04 };
-    // glass bays sized so the tallest towers stay within budget
-    let per = 2.0 * (c.w + c.d) * 0.85;
-    let bay = (per * left as f32 * 2.0 / 7500.0).clamp(if homes { 3.4 } else { 3.0 }, 9.0);
-    let slim = if deco { 0.16 } else { taper * 0.5 };
-    let mut y = pod as f32 * fh;
-    let mut done = 0;
-    let (mut lx, mut lz) = (c.x, c.z);
-    for i in 0..steps {
-        // lower tiers are taller
-        let nf = if i + 1 == steps { left - done } else { ((left as f32 * if i == 0 { 0.45 } else { 0.55 / (steps - 1).max(1) as f32 }) as u32).max(1) };
-        done += nf;
-        let k_in = in0 + slim * i as f32 / steps.max(2) as f32;
-        let (hx, hz) = (c.w * (0.5 - k_in), c.d * (0.5 - k_in));
-        lx = [-hx, hx];
-        lz = [-hz, hz];
-        let top = y + nf as f32 * fh;
-        let ws = walls_of(lx[0], lx[1], lz[0], lz[1]);
-        for (fi, (f, len)) in ws.iter().enumerate() {
-            if deco {
-                // masonry piers with recessed window strips
-                let (cs, bw) = bays(*len, bay.max(3.2), false);
-                let mut ops = vec![];
-                for u in &cs {
-                    ops.push(Op { hood: 9, ..Op::new(K::Void(0.3), *u, bw * 0.56, y + 0.6, top - y - 1.6) });
-                }
-                wall(k, &st, f, *len, y, top, &ops, &conc);
-                let g = f.shift(0.0, -0.3);
-                for u in &cs {
-                    let (a, b) = (u - bw * 0.28, u + bw * 0.28);
-                    for fl in 0..nf {
-                        let (p, q) = ((y + fl as f32 * fh + 0.6), (y + (fl + 1) as f32 * fh + 0.6).min(top - 1.0));
-                        if q - p > 1.4 {
-                            panel(k, &g, [a, b], [p, p + 0.95], 0.02, &spand);
-                            glass(k, &g, [a, b], [p + 0.95, q], 0.0, st.glass_tint, false);
-                        } else {
-                            panel(k, &g, [a, b], [p, q], 0.02, &spand);
-                        }
-                    }
-                    bar(k, &g, [u - 0.05, u + 0.05], [y + 0.6, top - 1.0], [0.0, 0.1], &st.frame);
-                }
-                slab(k, f, [-0.1, len + 0.1], [top - 0.5, top], [0.0, 0.18], &st.sill);
-            } else if homes || farm {
-                // slabs run through as balconies, glass between
-                let (cs, bw) = bays(*len, bay, false);
-                let n = cs.len();
-                for fl in 0..nf {
-                    let yy = y + fl as f32 * fh;
-                    panel(k, f, [0.0, *len], [yy, yy + 0.3], 0.0, &conc);
-                    for (j, u) in cs.iter().enumerate() {
-                        let solid = j % 3 == (fi % 2) && n > 3;
-                        if solid {
-                            panel(k, f, [u - bw * 0.5, u + bw * 0.5], [yy + 0.3, yy + fh], 0.0, &conc);
-                        } else {
-                            glass(k, f, [u - bw * 0.5, u + bw * 0.5], [yy + 0.3, yy + fh], 0.0, st.glass_tint, false);
-                        }
-                    }
-                }
-                for j in 0..=n {
-                    let u = if j < n { cs[j] - bw * 0.5 } else { cs[n - 1] + bw * 0.5 };
-                    bar(k, f, [u - 0.06, u + 0.06], [y, top], [0.0, 0.1], &st.frame);
-                }
-                // ends of the wall outside the bays
-                let e = cs[0] - bw * 0.5;
-                panel(k, f, [0.0, e], [y, top], 0.05, &conc);
-                panel(k, f, [len - e, *len], [y, top], 0.05, &conc);
-                let glassy = if farm { Mat::new(M_GREEN, [0.3, 0.5, 0.2]) } else { Mat::new(M_METAL, [0.55, 0.64, 0.66]) };
-                let deep = 1.3;
-                for fl in 0..nf {
-                    let yy = y + fl as f32 * fh;
-                    // balconies in runs, shifted floor by floor on some towers
-                    let sh = if s.seed % 2 == 0 { fl as usize % 2 } else { 0 };
-                    let mut runs = vec![];
-                    if n <= 4 {
-                        runs.push((0.2, len - 0.2));
-                    } else {
-                        let q = n / 2;
-                        runs.push((cs[sh] - bw * 0.5, cs[q - 1] - bw * 0.1));
-                        runs.push((cs[q] + bw * 0.1, cs[n - 1 - sh] + bw * 0.5));
-                    }
-                    for (a, b) in runs {
-                        slab(k, f, [a, b], [yy, yy + 0.2], [0.0, deep], &conc);
-                        let g = f.shift(0.0, deep - 0.06);
-                        // the rail is seen from inside and out
-                        cuboid_on(k, &g, [a, b], [yy + 0.2, yy + 1.15], [-0.02, 0.02], &glassy);
-                        for e in [a, b - 0.04] {
-                            cuboid_on(k, f, [e, e + 0.04], [yy + 0.2, yy + 1.15], [0.0, deep - 0.08], &glassy);
-                        }
-                    }
-                }
-            } else {
-                curtain(k, &st, f, *len, y, nf, fh, bay, if s.seed % 3 == 0 { 0.22 } else { 0.0 }, &spand);
-            }
-            // a plant floor of louvres breaks the shaft
-            if nf > 18 && !homes && !farm {
-                let m = y + (nf / 2) as f32 * fh;
-                slab(k, f, [0.0, *len], [m, m + fh], [0.0, 0.16], &Mat::new(M_METAL, [0.38, 0.4, 0.42]).layer(1));
-            }
-        }
-        y = top;
-        let mut rs = st.clone();
-        rs.wall_mat = if deco || homes { conc } else { Mat::new(M_METAL, [0.5, 0.52, 0.55]) };
-        roof(k, &rs, s, &Mass { y0: y - fh, ..Mass::new(lx, lz, 1, fh, Roof::Flat) }.parapet(1.1), r);
-    }
-    // the crown
-    let (hw, hd) = ((lx[1] - lx[0]) * 0.5, (lz[1] - lz[0]) * 0.5);
-    let screen = Mat::new(M_METAL, [0.6, 0.62, 0.64]).layer(1);
-    let ch = if floors > 30 { fh * 2.0 } else { fh * 1.1 };
-    let q = 0.68;
-    cuboid(k, [-hw * q, hw * q], [y, y + ch], [-hd * q, hd * q], if deco { &conc } else { &screen });
-    cuboid(k, [-hw * 0.4, hw * 0.1], [y + ch, y + ch + 2.0], [-hd * 0.3, hd * 0.2], &Mat::new(M_METAL, [0.66, 0.67, 0.68]));
-    if deco {
-        square(k, Vec3::Y * 0.0, &[(hw.min(hd) * 0.6, y + ch), (hw.min(hd) * 0.42, y + ch + 3.0), (hw.min(hd) * 0.42, y + ch + 5.0), (hw.min(hd) * 0.2, y + ch + 8.0), (0.3, y + ch + 14.0)], true, &Mat::new(M_METAL, [0.42, 0.55, 0.5]));
-    }
-    let sp = s.p("spire_m", 0.0);
-    if sp > 0.0 {
-        let sp = sp.min(c.body * 0.35);
-        lathe(k, Vec3::ZERO, &[(1.1, y + ch), (0.7, y + ch + sp * 0.35), (0.45, y + ch + sp * 0.36), (0.12, y + ch + sp)], 8, 0.0, true, true, &Mat::new(M_METAL, [0.75, 0.76, 0.78]));
-    }
 }
 
 // ---------------------------------------------------------------- shops, sheds and industry
@@ -8809,6 +8665,12 @@ fn compose(s: &KitSpec) -> Kb {
     kb
 }
 
+fn frame_of(s: &KitSpec, st: Style) -> Cx<'_> {
+    let (w, d) = (s.w.max(1.0), s.d.max(1.0));
+    let (fh, floors) = (s.floor_h.max(2.2), s.floors.max(1));
+    Cx { s, st, w, d, x: [-w * 0.5, w * 0.5], z: [-d * 0.5, d * 0.5], fh, floors, body: floors as f32 * fh }
+}
+
 fn compose_shell(s: &KitSpec) -> Kb {
     let mut kb = Kb::default();
     if super::super::kit_sites::building(&mut kb, s) {
@@ -8818,9 +8680,8 @@ fn compose_shell(s: &KitSpec) -> Kb {
     let st = style(s);
     let mut rng = R(s.seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let r = &mut rng;
-    let (w, d) = (s.w.max(1.0), s.d.max(1.0));
-    let (fh, floors) = (s.floor_h.max(2.2), s.floors.max(1));
-    let c = &Cx { s, st, w, d, x: [-w * 0.5, w * 0.5], z: [-d * 0.5, d * 0.5], fh, floors, body: floors as f32 * fh };
+    let c = &frame_of(s, st);
+    let (w, d, floors) = (c.w, c.d, c.floors);
     let form = s.form.as_str();
     let (modern, house) = (matches!(c.st.age, Age::Modern | Age::Future), s.category == "residential");
     let asia = s.region == "east_asia" && !modern;
@@ -8868,7 +8729,7 @@ fn compose_shell(s: &KitSpec) -> Kb {
         "needle" => tv_tower(k, c, r),
         "tether" => tether(k, c, r),
         "tower" | "tower_round" => bell_tower(k, c, r),
-        "skyscraper" | "tower_block" | "green_tower" => tower(k, c, r),
+        "skyscraper" | "tower_block" | "green_tower" => tower(k, c, r, false),
         "arcology" | "terraced_green" => terraced(k, c, r),
         "stadium" | "arena" | "bowl" | "half_bowl" => bowl(k, c, r),
         "theatre" => civic_classical(k, c, r),
@@ -8897,7 +8758,7 @@ fn compose_shell(s: &KitSpec) -> Kb {
             "dock_shed" if c.st.age != Age::Old => warehouse(k, c, r),
             "hangar" | "airport_terminal" | "ferry_terminal" | "works_hall" => hall(k, c, r),
             "motel" => motel(k, c, r),
-            "hotel" => if floors > 12 { tower(k, c, r) } else { flats(k, c, r) },
+            "hotel" => if floors > 12 { tower(k, c, r, false) } else { flats(k, c, r) },
             "apartment_block" => flats(k, c, r),
             "informal_shack" | "self_built_house" => self_built(k, c, r),
             "eco_house" => eco_house(k, c, r),

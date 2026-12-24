@@ -472,7 +472,7 @@ fn redraw_proxy(e: &mut Engine, b: &Block) {
     let name = format!("{}:v{n}", old.split(":v").next().unwrap_or(&old));
     if boxes.is_empty() {
         // the last building of the block gone: a speck in place of an empty mesh
-        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0 });
+        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0, tower: None });
     }
     let mesh = proxy_mesh(origin, &boxes);
     e.add_generated_meshes(&[(name.clone(), mesh)]);
@@ -490,6 +490,18 @@ pub struct ProxyBox {
     /// colour of the roof (sRGB, as the rules give it) and the height of a pitched one, 0 for a flat roof
     pub roof: [f32; 3],
     pub pitch_m: f32,
+    /// a tower's own shape, and how far the middle of its box is over its foot
+    pub tower: Option<(f32, std::sync::Arc<crate::treegen::Mesh>)>,
+}
+
+/// A tower keeps its shape and its windows in the distance: its body (kit_towers.rs) with the middle of the entity's
+/// box over its foot.
+fn far_shape(kit: &Value) -> Option<(f32, std::sync::Arc<crate::treegen::Mesh>)> {
+    if !matches!(kit["form"].as_str(), Some("skyscraper" | "tower_block" | "green_tower" | "hotel")) {
+        return None;
+    }
+    let spec: super::kit::KitSpec = serde_json::from_value(kit.clone()).ok()?;
+    Some((super::kit::building_box(&spec).1, std::sync::Arc::new(super::kit::far_tower(&spec)?)))
 }
 
 impl ProxyBox {
@@ -504,6 +516,7 @@ impl ProxyBox {
             wall: x.color,
             roof: if pitched { roof.unwrap_or([0.35, 0.33, 0.32]) } else { [0.42, 0.41, 0.4] },
             pitch_m: if pitched { k["roof_h"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 },
+            tower: far_shape(k),
         }
     }
 }
@@ -513,6 +526,17 @@ pub fn proxy_mesh(origin: Vec3, boxes: &[ProxyBox]) -> crate::treegen::Mesh {
     let mut kb = super::kit::Kb::default();
     for b in boxes {
         let q = glam::Quat::from_rotation_y(b.yaw_deg.to_radians());
+        if let Some((cy, m)) = &b.tower {
+            let foot = kb.m.vertices.len() as u32;
+            let at = b.centre - origin - Vec3::Y * *cy;
+            kb.m.vertices.extend(m.vertices.iter().map(|v| {
+                let [x, y, z, w] = v.normal.to_le_bytes();
+                let n = q * Vec3::new(x as i8 as f32, y as i8 as f32, z as i8 as f32) / 127.0;
+                crate::treegen::Vertex { pos: (q * Vec3::from(v.pos) + at).to_array(), normal: crate::treegen::pack_snorm(n) | (w as u32) << 24, ..*v }
+            }));
+            kb.m.indices.extend(m.indices.iter().map(|i| i + foot));
+            continue;
+        }
         let ax = [q * Vec3::X, Vec3::Y, q * Vec3::Z];
         // windows, shade and weather darken a wall seen from far off
         let wall = super::kit::Mat { id: super::kit::M_CONCRETE, col: Vec3::from(b.wall) * 0.55, tint: false, layer: 0 };
