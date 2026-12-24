@@ -846,6 +846,8 @@ impl Engine {
         Ok(format!("{}, {}: {:.2}, {:.2}. Built {} entities in {:.1} s", c.name, c.country, c.lat, c.lon, built, t0.elapsed().as_secs_f32()))
     }
 
+    /// Put the player at the start: in the glade a scene cleared at the spawn site, else in dry, level, open woodland
+    /// near it (not in the thick of a wood, where the first view would be the inside of a bush).
     pub fn spawn_player_default(&mut self) {
         let home = self.cosmos.home;
         if self.frame_body != home {
@@ -865,7 +867,12 @@ impl Engine {
             let h = data.height_dir(dir, &self.body_stamps[home]);
             let n = data.normal_dir(dir, &self.body_stamps[home], 1.0);
             let d = data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up));
-            let score = d * 2.0 + n.dot(up) - if h < data.sea_level + 3.0 { 10.0 } else { 0.0 } - r * 0.0005;
+            let dry = h >= data.sea_level + 3.0;
+            if i == 0 && dry && procgen::cleared(WPos::from_d(dir * data.radius), &self.body_stamps[home]) {
+                best.1 = p;
+                break;
+            }
+            let score = -2.0 * (d - 0.3).abs() + n.dot(up) - if dry { 0.0 } else { 10.0 } - r * 0.0005;
             if score > best.0 {
                 best = (score, p);
             }
