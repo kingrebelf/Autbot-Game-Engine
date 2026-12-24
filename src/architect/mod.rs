@@ -13,15 +13,22 @@
 
 pub mod agent;
 pub mod city;
+pub mod draw;
+mod fittings;
 pub mod floorplan;
+pub mod furniture;
 pub mod geom;
+pub mod grade;
 mod grading;
+pub mod interior;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod lod;
 pub mod roads;
 pub mod rules;
 pub mod settlement;
+mod streets;
+pub mod yards;
 pub mod terrain;
 pub mod validate;
 #[cfg(test)]

@@ -2136,6 +2136,7 @@ fn edit_sample(st: StampGpu, p: WPos) -> vec3f {
         let road = bitcast<vec4f>(stamp_buf[stamp_buf[2].y + u32(st.p.w) - 1u]);
         let len2 = max(dot(road.xyz, road.xyz), 1e-6);
         let u = dot(delta, road.xyz) / len2;
+        if (st.p.y > 3.5) { return vec3f(length(delta), st.p.x + u * road.w, 1.0); } // a disc of sloping plane
         let t = clamp(u, 0.0, 1.0);
         let over = abs(u - t) * sqrt(len2);
         return vec3f(length(delta - road.xyz * t), st.p.x + t * road.w, 1.0 - smoothstep(2.0, 6.0, over));
@@ -2158,7 +2159,7 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
         let d = bed_sample.x;
         let t = bed_sample.z * (1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d));
         if (t <= 0.0) { continue; }
-        if (st.p.w > 0.0) {
+        if (st.p.w > 0.0 && st.p.y < 3.5) {
             let score = d / st.cf.w;
             if (score < best) {
                 best = score;
@@ -2167,12 +2168,12 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
             weight = max(weight, t);
             continue;
         }
-        if (st.p.y < 1.5 && weight > 0.0) {
+        if ((st.p.y < 1.5 || st.p.y > 3.5) && weight > 0.0) {
             h = mix(h, bed, weight);
             best = 1e30;
             weight = 0.0;
         }
-        if (st.p.y < 0.5) { h = mix(h, st.p.x, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
+        if (st.p.y < 0.5 || st.p.y > 3.5) { h = mix(h, bed_sample.y, t); } else if (st.p.y < 1.5) { h += st.p.x * t; }
     }
     return mix(h, bed, weight);
 }
@@ -2221,7 +2222,7 @@ fn vegetation_mask(b: u32, p: WPos) -> f32 {
         let k = edit_next(&it);
         if (k == STAMP_NONE) { break; }
         let st = edit_at(k);
-        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5)) { continue; }
+        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || st.p.y > 3.5) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
         let bed_sample = edit_sample(st, p);
         let d = bed_sample.x;

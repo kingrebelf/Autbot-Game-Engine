@@ -37,7 +37,7 @@ light_presets {}
 
 Fields: `color` (#rrggbb), `brightness`, `range` (m), `spot` (full cone angle in degrees, 0 = every way),
 `direction` (spot direction in the entity's own frame, default straight down), `offset` (where the light sits
-in the entity's own frame), `flicker` (0 steady to 1 guttering), `on`, `shadows` (casts shadows), `size` (radius of
+in the entity's own frame), `flicker` (0 steady to 1 guttering), `on`, `dusk` (lit only after dark, as street lamps are), `shadows` (casts shadows), `size` (radius of
 the glowing part in metres, 0 to 2: the larger, the softer its shadows). The entity field is `light`, so scenes and
 saves keep lights.
 
