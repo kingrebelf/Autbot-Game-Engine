@@ -69,8 +69,9 @@ pub struct Walker {
     lane_now: f32,
     leader_s: Option<f32>,
     behind: f32,
-    // getting nowhere
+    // getting nowhere: for how long, and how far along they last made headway
     stuck: f32,
+    mark: f32,
     ghost: f32,
     kerb_t: f32,
     /// the crossing (start) they decided to go over
@@ -104,6 +105,7 @@ impl Walker {
             leader_s: None,
             behind: 0.0,
             stuck: 0.0,
+            mark: 0.0,
             ghost: 0.0,
             kerb_t: 0.0,
             go: -1.0,
@@ -116,6 +118,7 @@ impl Walker {
         self.path = Some(path);
         self.arrived = false;
         self.stuck = 0.0;
+        self.mark = s;
         self.ghost = 0.0;
         self.go = -1.0;
         self.hold = Hold::None;
@@ -449,8 +452,8 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         // company: catch up, or wait a little
         if let Some(l) = q.leader_s {
             speed *= (1.0 + (l - q.s) * 0.5).clamp(0.6, 1.35);
-        } else if q.behind > 0.8 {
-            speed *= (1.0 - (q.behind - 0.8) * 0.3).max(0.55);
+        } else if q.behind > 0.25 {
+            speed *= (1.0 - (q.behind - 0.25) * 0.9).max(0.5);
         }
         speed = speed.min(q.cap);
         // slow down into the end and into tight corners
@@ -470,7 +473,8 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         if q.hold != Hold::Kerb {
             want += right(Vec2::from(path.at(q.s).1)) * q.side * if run { 1.4 } else { 0.7 };
         }
-        if left < 0.35 {
+        // (someone may be standing on the very spot: close by will do)
+        if left < 0.35 || left < 2.5 && q.stuck > 1.2 {
             q.arrived = true;
         }
     } else if q.side.abs() > 0.08 {
@@ -489,7 +493,9 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         let path = q.path.as_ref().unwrap();
         let ends = q.s < 2.2 || path.len() - q.s < 2.8;
         let on: Vec2 = path.at(q.s).0.into();
-        let bad = |x: Vec2| !ends && (st.net.solid(x.into(), 0.2) || st.net.carriageway(x.into()) && !st.net.carriageway(on.into()) && !path.crossings.iter().any(|c| q.s > c.s0 - 1.5 && q.s < c.s1 + 1.5));
+        let crossing = path.crossings.iter().any(|c| q.s > c.s0 - 1.5 && q.s < c.s1 + 1.5);
+        // (a door lies in the wall: near it the line they walk goes through, a step beside it does not)
+        let bad = |x: Vec2| !(ends && x.distance_squared(on) < 0.2) && (st.net.solid(x.into(), 0.2) || !ends && !crossing && st.net.carriageway(x.into()) && !st.net.carriageway(on.into()));
         if bad(np) && !bad(on) {
             // back to the line they were walking
             let back = (on - p).normalize_or_zero() * (nv.length().max(0.5) * dt);
@@ -499,7 +505,10 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
         }
         // getting nowhere for a while: push through (after that they squeeze past one another)
         let wants = q.hold != Hold::Kerb && !q.told;
-        if wants && nv.length() < 0.2 {
+        if q.s > q.mark + 0.15 || q.s < q.mark - 1.0 {
+            q.mark = q.s;
+            q.stuck = 0.0;
+        } else if wants {
             q.stuck += dt;
             if q.stuck > 3.0 {
                 q.ghost = 2.5;
@@ -507,8 +516,6 @@ fn advance(q: &mut Walker, st: &Street, dt: f32) {
                 q.cap = f32::MAX;
                 q.side = 0.0;
             }
-        } else if wants {
-            q.stuck = (q.stuck - dt * 2.0).max(0.0);
         }
         if q.hold == Hold::Kerb {
             q.kerb_t += dt;
@@ -631,7 +638,7 @@ mod tests {
     fn people_wait_for_the_lights_and_for_cars() {
         let net = WalkNet::default();
         let mut path = Path::new(vec![[0.0, 0.0], [30.0, 0.0]]);
-        path.crossings.push(crate::nav::walk::Cross { s0: 10.0, s1: 18.0, id: Some(CrossingId(4)) });
+        path.crossings.push(crate::nav::walk::Cross { s0: 10.0, s1: 18.0, id: Some(CrossingId { owner: 4, idx: 0, mid: false }) });
         let mut w = [Walker::new(1, [0.0, 0.0], 1.57, 1.4)];
         w[0].follow(Arc::new(path.clone()), 0.0);
         let mut h = Hash::default();

@@ -7,7 +7,7 @@
 //!
 //! On top of them, per entity (`apply`): foot planting (each foot of a humanoid is put on the ground below
 //! it, terrain or entity colliders, and turned to the ground's slope; the pelvis drops so the lower foot
-//! reaches; feet lock in place while the clip has them in contact, which stops sliding; everything is
+//! reaches; feet lock in place (at the ball, so the heel can lift) while the clip has them in contact, which stops sliding; everything is
 //! smoothed over time), and reach targets set by tools (`set_ik_target`: a hand, a foot, the head or any
 //! named chain to a point or an entity).
 
@@ -265,7 +265,7 @@ impl Rig {
         Rig { skel, map, rest_world, forward, leg_len, ankle }
     }
 
-    fn leg(&self, side: usize) -> Option<[usize; 3]> {
+    pub fn leg(&self, side: usize) -> Option<[usize; 3]> {
         let s = ["l", "r"][side];
         Some([self.map.get(&format!("upper_leg_{s}"))?, self.map.get(&format!("lower_leg_{s}"))?, self.map.get(&format!("foot_{s}"))?])
     }
@@ -311,6 +311,10 @@ struct Foot {
     normal: Option<Vec3>,
     lock: Option<Vec3>,
     lock_w: f32,
+    /// from where the clip has the ball of the foot to where it is locked: fades out when the foot lifts
+    held: Vec3,
+    /// where the clip had the ball of the foot last frame
+    was: Option<Vec3>,
     contact: bool,
     ground: Option<f32>,
 }
@@ -318,6 +322,7 @@ struct Foot {
 /// IK state of one entity.
 #[derive(Clone, Debug, Default)]
 pub struct EntIk {
+    was: Option<Vec3>,
     pelvis: f32,
     feet: [Foot; 2],
     pub targets: Vec<Target>,
@@ -374,8 +379,19 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
         anim[i] = fw;
         // how high the clip holds the ankle above the character's own floor
         let h = (fw.y - floor) - rig.ankle[i] * s;
+        // the ball of the foot: what stays on the ground while the heel lifts and the ankle goes on over it
+        let toe = rig.map.get(["toes_l", "toes_r"][i]).map(|t| (ent.point(world[t].t), rig.rest_world[t].t.y * s));
         // contact, with hysteresis
-        f.contact = if f.contact { h < 0.08 * leg } else { h < 0.04 * leg };
+        let ball = toe.map_or(fw, |t| t.0);
+        let speed = |now: Vec3, was: Option<Vec3>| was.map_or(0.0, |w| (now - w).with_y(0.0).length() / dt.max(1e-4));
+        // (a foot swinging low over the ground is no contact: it goes much faster than the body)
+        let (v, body) = (speed(ball, f.was), speed(ent.t, st.was));
+        f.was = Some(ball);
+        let swings = v > 0.6 + if f.contact { 1.1 } else { 0.7 } * body;
+        f.contact = !swings && if f.contact { h < 0.08 * leg || (h < 0.25 * leg && toe.is_some_and(|(p, rest)| p.y - floor - rest < 0.015 * leg)) } else { h < 0.04 * leg };
+        // a foot coming down is still on its way for a moment: it is locked once the ball is down
+        let down = toe.is_none_or(|(p, rest)| p.y - floor - rest < 0.02 * leg);
+        let to_ball = toe.map_or(Vec3::ZERO, |(p, _)| (p - fw).with_y(0.0));
         let hit = ground(fw.x, fw.z, fw.y + 0.6 * leg);
         let mut want = Vec3::ZERO;
         let mut normal = up;
@@ -393,19 +409,22 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
         let free = fw + f.offset;
         // lock the foot where it touched down while the clip keeps it in contact
         if f.contact {
-            if f.lock.is_none() {
+            if f.lock.is_none() && down {
                 // on stairs, plant the whole foot on a tread instead of across a nosing
                 let fwd = (ent.r * rig.forward).with_y(0.0).normalize_or(Vec3::Z);
                 let foot = 0.14 * leg;
                 let d = tread_shift(&|o: f32| ground(free.x + fwd.x * o, free.z + fwd.z * o, free.y + 0.6 * leg).map(|g| g.0).unwrap_or(f32::NEG_INFINITY), foot, 0.8 * foot);
-                f.lock = Some(free + fwd * d);
+                f.lock = Some(free + to_ball + fwd * d);
             }
-            if f.lock.is_some_and(|l| (l - free).length() > 0.3 * leg) {
-                f.lock = Some(free);
+            if f.lock.is_some_and(|l| (l - free - to_ball).with_y(0.0).length() > 0.3 * leg) {
+                f.lock = Some(free + to_ball);
                 f.lock_w = 0.0;
             }
-            f.lock_w += (1.0 - f.lock_w) * k_lock;
+            if f.lock.is_some() {
+                f.lock_w += (1.0 - f.lock_w) * k_lock;
+            }
         } else {
+            // (the foot goes with the clip again at once; only what it was off by is made up gradually)
             f.lock_w -= f.lock_w * k_unlock;
             if f.lock_w < 0.01 {
                 f.lock = None;
@@ -413,14 +432,15 @@ pub fn plant_feet(rig: &Rig, st: &mut EntIk, pose: &mut [Trs], world: &mut Vec<X
             }
         }
         // a locked foot keeps its place across, but follows the ground's height
-        let target = match f.lock {
-            Some(l) => free.lerp(Vec3::new(l.x, free.y, l.z), f.lock_w),
-            None => free,
-        };
+        if let (true, Some(l)) = (f.contact, f.lock) {
+            f.held = (l - free - to_ball).with_y(0.0);
+        }
+        let target = free + if f.lock.is_some() { f.held * f.lock_w } else { Vec3::ZERO };
         targets[i] = target;
         tilt_w[i] = 1.0 - (h / (0.12 * leg)).clamp(0.0, 1.0);
         report.push(json!({"contact": f.contact, "locked": f.lock.is_some(), "ground": f.ground, "lift": h, "offset": f.offset.y}));
     }
+    st.was = Some(ent.t);
     // the pelvis comes down so that the lower foot can reach, keeping the clip's knee bend, and further if a
     // leg could not reach its target at all (a locked foot the body has moved away from)
     let mut drop = (0..2).map(|i| (targets[i] - anim[i]).dot(up)).fold(0.0f32, f32::min);

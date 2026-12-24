@@ -430,7 +430,7 @@ pub fn write_with_clips(to: &str, out: &std::path::Path, baked: &[Baked]) -> Res
     if let Some(parent) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder {}: {e}", parent.display()))?;
     }
-    std::fs::write(out, data).map_err(|e| format!("{}: {e}", out.display()))
+    crate::robust::write_atomic(out, data)
 }
 
 // ------------------------------------------------------------------ tools

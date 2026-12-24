@@ -38,7 +38,7 @@ fn mount_loose(d: &mut VehicleDef) {
         let r = find(&mut parent, i);
         mass[r] += d.nodes[i].mass;
     }
-    let main = (0..n).max_by(|&a, &b| mass[a].partial_cmp(&mass[b]).unwrap()).unwrap_or(0);
+    let main = (0..n).max_by(|&a, &b| mass[a].total_cmp(&mass[b])).unwrap_or(0);
     let main = find(&mut parent, main);
     let body: Vec<usize> = (0..n).filter(|&i| find(&mut parent, i) == main).collect();
     let mut pieces: std::collections::HashMap<usize, Vec<usize>> = Default::default();
@@ -57,7 +57,7 @@ fn mount_loose(d: &mut VehicleDef) {
         for &i in nodes.iter().take(24) {
             let p = d.nodes[i].pos;
             let mut near: Vec<(f64, usize)> = body.iter().map(|&j| ((d.nodes[j].pos - p).length_squared(), j)).collect();
-            near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(_, j) in near.iter().take(3) {
                 let mut b = d.beams.first().cloned().unwrap_or_else(|| blank(i, j));
                 b = BeamDef { a: i, b: j, kind: BeamKind::Normal, spring: k, damp: (k * 0.002).max(50.0), deform: f64::MAX, strength: f64::MAX, name: "mount".into(), break_group: String::new(), break_group_passive: false, deform_group: String::new(), ..b };

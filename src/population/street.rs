@@ -426,20 +426,28 @@ pub fn ring(net: &WalkNet, centre: P2, facing: f32, arc: f32, first: f32, n: usi
     out
 }
 
-/// The clip for a way of moving: (candidates, metres per second one cycle of the clip covers at speed 1).
-pub fn move_clips(v: f32, running: bool, r: &Resident) -> (&'static [&'static str], f32) {
-    if running {
-        return if v > 5.0 { (&["sprint", "run", "walk"], 5.8) } else { (&["run", "walk"], 3.4) };
+/// The clip that fits someone moving at `v` m/s, and the ground speed it covers at playback speed 1: the gait whose
+/// own speed is nearest, so it plays close to its natural rate and the feet do not slide. `scale` is the entity's (a
+/// model made larger steps further); `now` is the clip playing, kept while it still fits.
+pub fn move_clip(v: f32, running: bool, now: &str, scale: f32, r: Option<&Resident>, speed: &dyn Fn(&str) -> Option<f32>) -> (&'static str, f32) {
+    // clips of other models do not say how fast they are
+    let own = |n: &'static str| speed(n).map(|s| (n, if s > 0.05 { s } else { match n { "walk" => 1.35, "run" => 3.4, "sprint" => 5.8, _ => 1.3 } } * scale));
+    let rate = |c: &(&'static str, f32)| v / c.1.max(0.05);
+    if !running && let Some(r) = r {
+        let formal = matches!(r.occupation.as_str(), "manager" | "accountant" | "doctor" | "priest" | "pilot") || r.wealth == "elite";
+        // home from the shops with something under the arm
+        let carries = r.activity == Activity::Home && quirk(r.id, (r.until * 8.0) as i64 as u64) < 0.12;
+        let special = if r.mood.fear > 0.75 { None } else if carries { own("walk_carry") } else if formal { own("walk_formal") } else { None };
+        if let Some(c) = special.filter(|c| (0.7..1.35).contains(&rate(c))) {
+            return c;
+        }
     }
-    if r.mood.fear > 0.75 {
-        return (&["walk"], 1.35);
+    let set: &[&'static str] = if running { &["jog", "run", "sprint"] } else { &["walk_slow", "walk", "walk_fast"] };
+    if let Some(c) = set.iter().find(|n| **n == now).and_then(|n| own(n)).filter(|c| (0.78..1.28).contains(&rate(c))) {
+        return c;
     }
-    let formal = matches!(r.occupation.as_str(), "manager" | "accountant" | "doctor" | "priest" | "pilot") || r.wealth == "elite";
-    // home from the shops with something under the arm
-    if r.activity == Activity::Home && quirk(r.id, (r.until * 8.0) as i64 as u64) < 0.12 {
-        return (&["walk_carry", "walk"], 1.2);
-    }
-    if formal { (&["walk_formal", "walk"], 1.3) } else { (&["walk"], 1.35) }
+    let off = |c: &(&'static str, f32)| rate(c).max(0.05).ln().abs();
+    set.iter().filter_map(|n| own(n)).min_by(|a, b| off(a).total_cmp(&off(b))).or_else(|| own("walk")).unwrap_or(("walk", 1.35 * scale))
 }
 
 #[cfg(test)]
@@ -506,5 +514,22 @@ mod tests {
         // someone standing for minutes does more than one thing
         let mine: std::collections::HashSet<&str> = (0..40).map(|t| Stance::Stand.clips(7, t as f64 * 10.0, false)[0]).collect();
         assert!(mine.len() >= 2);
+    }
+
+    #[test]
+    fn gaits_fit_the_speed() {
+        let table = [("walk_slow", 0.85), ("walk", 1.35), ("walk_fast", 1.8), ("walk_formal", 1.3), ("jog", 2.4), ("run", 3.6), ("sprint", 5.9)];
+        let sp = |n: &str| table.iter().find(|t| t.0 == n).map(|t| t.1);
+        let mut now = "";
+        for k in 4..60 {
+            let v = k as f32 * 0.1;
+            let (c, s) = move_clip(v, v > 2.2, now, 1.0, None, &sp);
+            assert!((0.45..1.35).contains(&(v / s)), "{c} at {v}: {}", v / s);
+            assert_eq!(matches!(c, "jog" | "run" | "sprint"), v > 2.2);
+            now = c;
+        }
+        // a smaller person steps quicker, and a model with only a walk still walks
+        assert!(move_clip(1.3, false, "walk", 0.8, None, &sp).1 < 1.3 * 0.9);
+        assert_eq!(move_clip(4.0, true, "", 1.0, None, &|n| (n == "walk").then_some(0.0)).0, "walk");
     }
 }

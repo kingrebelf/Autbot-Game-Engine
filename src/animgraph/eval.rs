@@ -325,7 +325,10 @@ pub fn eval(n: &Node, rt: &mut Rt, cx: &mut Cx, w: f32, sync: Option<f32>, out: 
             rt.fresh = false;
             out.clear();
             out.extend_from_slice(cx.model.rest_pose());
-            cx.model.sample_into(*idx, new, out);
+            // (a clip with no share of the pose only keeps its clock)
+            if w > 0.0 {
+                cx.model.sample_into(*idx, new, out);
+            }
             cx.hits.push(Hit { layer: cx.layer, clip: *idx, weight: w, events: fired });
             motion
         }

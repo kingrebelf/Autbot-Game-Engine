@@ -134,6 +134,12 @@ pub struct Settings {
     pub cam_sprint_fov: f32,
     /// Third person: how long the camera takes to settle (height on steps and landings, shoulder swaps, field of view). 0 = rigid.
     pub cam_smoothing: f32,
+    /// Third person: how far the view leads the character at full sprint.
+    pub cam_lead: f32,
+    /// Third person, gamepad: seconds without touching the look stick before the camera swings behind a moving character (0 = never).
+    pub cam_recenter: f32,
+    /// Third person: how much the camera moves like one held in the hand (0 = steady).
+    pub cam_handheld: f32,
     /// Third person: lowest the camera can look (negative is down).
     pub cam_pitch_min: f32,
     /// Third person: highest the camera can look.
@@ -146,6 +152,8 @@ pub struct Settings {
     pub char_sprint_speed: f32,
     /// Third person: moving crouched.
     pub char_crouch_speed: f32,
+    /// Third person: fastest pace while aiming (0 = no limit).
+    pub char_aim_speed: f32,
     /// Third person: how fast the character speeds up on the ground.
     pub char_accel: f32,
     /// Third person: how fast the character slows down and stops on the ground.
@@ -229,6 +237,8 @@ pub struct Settings {
     pub lod_jitter: f32,
     /// Hi-Z occlusion culling of vegetation against last frame's depth.
     pub occlusion_culling: bool,
+    /// Leave out of the shadow cascades what casts no shadow the camera can see (shadows.rs CasterCull).
+    pub shadow_caster_culling: bool,
     /// Keep each ground patch's vertices between frames instead of working them out again every frame.
     pub ground_cache: bool,
     /// Draw entity meshes through GPU cluster (meshlet) culling (meshlets.rs) instead of one instanced draw per mesh.
@@ -371,12 +381,16 @@ impl Default for Settings {
             cam_aim_fov: 50.0,
             cam_sprint_fov: 6.0,
             cam_smoothing: 0.12,
+            cam_lead: 0.45,
+            cam_recenter: 1.2,
+            cam_handheld: 0.0,
             cam_pitch_min: -70.0,
             cam_pitch_max: 60.0,
             char_walk_speed: 1.7,
             char_run_speed: 4.2,
             char_sprint_speed: 7.0,
             char_crouch_speed: 1.6,
+            char_aim_speed: 2.6,
             char_accel: 18.0,
             char_decel: 22.0,
             char_air_control: 0.25,
@@ -416,6 +430,7 @@ impl Default for Settings {
             shadow_min_texels: 2.0,
             lod_jitter: 0.12,
             occlusion_culling: true,
+            shadow_caster_culling: true,
             ground_cache: true,
             meshlets: false,
             tree_thin_pixels: 4.0,
@@ -769,12 +784,16 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("cam_aim_fov", 10.0, 120.0, "deg", Scope::World, "Third person: vertical field of view while aiming (fov otherwise)."),
     info("cam_sprint_fov", 0.0, 30.0, "deg", Scope::World, "Third person: extra field of view at full sprint (0 = off)."),
     info("cam_smoothing", 0.0, 1.0, "s", Scope::World, "Third person: how long the camera takes to settle (height on steps and landings, shoulder swaps, field of view). 0 = rigid."),
+    info("cam_lead", 0.0, 3.0, "m", Scope::World, "Third person: how far the view leads the character the way it runs, at full sprint (0 = off)."),
+    info("cam_recenter", 0.0, 20.0, "s", Scope::World, "Third person with a gamepad: seconds without touching the look stick before the camera swings round behind a moving character (0 = never; the mouse never does)."),
+    info("cam_handheld", 0.0, 1.0, "x", Scope::World, "Third person: how much the camera moves like one held in the hand (0 = steady, the default)."),
     info("cam_pitch_min", -89.0, 0.0, "deg", Scope::World, "Third person: lowest the camera can look (negative is down)."),
     info("cam_pitch_max", 0.0, 89.0, "deg", Scope::World, "Third person: highest the camera can look."),
     info("char_walk_speed", 0.1, 30.0, "m/s", Scope::World, "Third person: walking pace (the walk action, or a lightly pushed stick)."),
     info("char_run_speed", 0.1, 30.0, "m/s", Scope::World, "Third person: the default pace with the stick pushed fully."),
     info("char_sprint_speed", 0.1, 40.0, "m/s", Scope::World, "Third person: sprint (the sprint or run action)."),
     info("char_crouch_speed", 0.1, 20.0, "m/s", Scope::World, "Third person: moving crouched."),
+    info("char_aim_speed", 0.0, 30.0, "m/s", Scope::World, "Third person: fastest pace while aiming (0 = no limit)."),
     info("char_accel", 0.5, 200.0, "m/s2", Scope::World, "Third person: how fast the character speeds up on the ground."),
     info("char_decel", 0.5, 200.0, "m/s2", Scope::World, "Third person: how fast the character slows down and stops on the ground."),
     info("char_air_control", 0.0, 1.0, "x", Scope::World, "Third person: steering in the air as a fraction of char_accel."),
@@ -816,6 +835,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("shadow_far_lod_bias", 0.25, 16.0, "x", Scope::Quality, "Extra detail reduction for the farthest shadow cascade."),
     info("shadow_min_texels", 0.0, 32.0, "texels", Scope::Quality, "Casters smaller than this in the shadow map are skipped."),
     info("lod_jitter", 0.0, 0.5, "", Scope::Quality, "Random spread of each plant's LOD switch distance."),
+    info("shadow_caster_culling", 0.0, 1.0, "", Scope::Quality, "Leave out of the shadow maps the trees and buildings whose shadow the camera cannot see."),
     info("occlusion_culling", 0.0, 1.0, "", Scope::Quality, "Skip vegetation hidden behind what was drawn last frame."),
     info("meshlets", 0.0, 1.0, "", Scope::Quality, "Draw buildings, props, vehicles and imported models through GPU cluster culling: each mesh is cut into clusters of up to 124 triangles, and a compute pass drops the clusters outside the view, facing away, hidden behind last frame's depth or between pixel centres before anything is drawn. The same picture; off draws each mesh with its own instanced call."),
     info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against, and the grass's tufts until the camera has moved a step (the same picture, far less work). Off works them all out again every frame."),
@@ -1299,9 +1319,7 @@ impl UserConfig {
     /// Write atomically (temp file, then rename) so a crash cannot leave half a file.
     pub fn save(&self, path: &str) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = format!("{path}.tmp");
-        std::fs::write(&tmp, text).map_err(|e| format!("{tmp}: {e}"))?;
-        std::fs::rename(&tmp, path).map_err(|e| format!("{path}: {e}"))
+        crate::robust::write_atomic(std::path::Path::new(path), text)
     }
 }
 

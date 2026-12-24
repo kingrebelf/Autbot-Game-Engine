@@ -142,7 +142,7 @@ pub fn def(kind: &str) -> Option<VehicleDef> {
         for an in [inner, outer] {
             let p = d.nodes[an].pos;
             let mut near: Vec<(f64, usize)> = (0..body_nodes).map(|b| ((d.nodes[b].pos - p).length(), b)).collect();
-            near.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(_, b) in near.iter().take(4) {
                 d.beams.push(beam(an, b, k * 0.5, c * 0.5, f64::MAX, f64::MAX));
             }
@@ -306,7 +306,7 @@ pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
         let v = axis.cross(u);
         let mut cand: Vec<u32> = vec![w.node1 as u32, w.node2 as u32];
         let mut near: Vec<(f64, u32)> = body.iter().map(|&i| ((rest[i as usize] - c).length(), i)).collect();
-        near.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
+        near.sort_by(|x, y| x.0.total_cmp(&y.0));
         cand.extend(near.iter().take(4).map(|x| x.1));
         let (mut verts, mut binds, mut idx) = (vec![], vec![], vec![]);
         let segs = 16;

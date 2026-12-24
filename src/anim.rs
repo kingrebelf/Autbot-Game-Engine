@@ -69,7 +69,11 @@ struct Channel {
 pub struct Clip {
     pub name: String,
     pub duration: f32,
+    /// ground speed (m/s) at which its feet do not slide, played at speed 1; 0 when it stays on the spot or is not known
+    pub speed: f32,
     channels: Vec<Channel>,
+    /// a clip of the human library, fitted to this body when it first plays (charstudio/human/clips.rs)
+    pub lazy: Option<Arc<crate::charstudio::human::clips::Lazy>>,
 }
 
 #[derive(Clone, Debug)]
@@ -203,7 +207,23 @@ impl Clip {
         for (node, v) in translations {
             channels.push(Channel { node, path: Path::T, step: false, times: times.clone(), values: v.iter().map(|p| [p.x, p.y, p.z, 0.0]).collect(), weights: vec![], wbase: 0, wn: 0 });
         }
-        Clip { name, duration, channels }
+        Clip { name, duration, speed: 0.0, channels, lazy: None }
+    }
+
+    /// A clip that is worked out when it first plays.
+    pub fn lazy(name: &str, duration: f32, speed: f32, lazy: Arc<crate::charstudio::human::clips::Lazy>) -> Clip {
+        Clip { name: name.into(), duration, speed, channels: vec![], lazy: Some(lazy) }
+    }
+
+    #[cfg(test)]
+    /// The human library's clip behind this one, if that is what it is.
+    pub fn fitted(&self) -> Option<&Arc<crate::charstudio::human::clips::Lazy>> {
+        self.lazy.as_ref()
+    }
+
+    /// Fraction 0..1 of the clip at `t` seconds.
+    fn fraction(&self, t: f32) -> f32 {
+        t / self.duration.max(1e-6)
     }
 }
 
@@ -225,19 +245,22 @@ impl Model {
     }
 
     pub fn clips_json(&self) -> Value {
-        Value::Array(self.clips.iter().map(|c| json!({"name": c.name, "seconds": c.duration})).collect())
+        Value::Array(self.clips.iter().map(|c| if c.speed > 0.0 { json!({"name": c.name, "seconds": c.duration, "speed": c.speed}) } else { json!({"name": c.name, "seconds": c.duration}) }).collect())
     }
 
     /// Local transforms of every node at time `t` of a clip (None: the rest pose).
     pub fn pose(&self, clip: Option<usize>, t: f32) -> Vec<Trs> {
         let mut p = self.rest_pose.clone();
         if let Some(c) = clip.and_then(|c| self.clips.get(c)) {
+            if let Some(l) = &c.lazy {
+                l.get().sample(c.fraction(t), &mut p);
+            }
             for ch in c.channels.iter().filter(|ch| ch.path != Path::W) {
                 let v = ch.sample(t);
                 let n = &mut p[ch.node];
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
-                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::R => n.r = unit_quat(v),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
                     Path::W => {}
                 }
@@ -384,12 +407,15 @@ impl Model {
     /// does not move keep what `out` held.
     pub fn sample_into(&self, clip: usize, t: f32, out: &mut [Trs]) {
         if let Some(c) = self.clips.get(clip) {
+            if let Some(l) = &c.lazy {
+                l.get().sample(c.fraction(t), out);
+            }
             for ch in &c.channels {
                 let v = ch.sample(t);
                 let Some(n) = out.get_mut(ch.node) else { continue };
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
-                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::R => n.r = unit_quat(v),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
                     // (morph weights are not part of a pose: Anims::morph)
                     Path::W => {}
@@ -401,11 +427,14 @@ impl Model {
     pub fn sample_node(&self, clip: usize, node: usize, t: f32) -> Trs {
         let mut n = self.rest_pose.get(node).copied().unwrap_or(Trs { t: Vec3::ZERO, r: Quat::IDENTITY, s: Vec3::ONE });
         if let Some(c) = self.clips.get(clip) {
+            if c.lazy.is_some() {
+                return self.pose(Some(clip), t).get(node).copied().unwrap_or(n);
+            }
             for ch in c.channels.iter().filter(|ch| ch.node == node) {
                 let v = ch.sample(t);
                 match ch.path {
                     Path::T => n.t = Vec3::new(v[0], v[1], v[2]),
-                    Path::R => n.r = Quat::from_array(v).normalize(),
+                    Path::R => n.r = unit_quat(v),
                     Path::S => n.s = Vec3::new(v[0], v[1], v[2]),
                     // (morph weights are not part of a pose: Anims::morph)
                     Path::W => {}
@@ -416,7 +445,7 @@ impl Model {
     }
     /// Whether any clip moves (translates) this node.
     pub fn translated(&self, node: usize) -> bool {
-        self.clips.iter().any(|c| c.channels.iter().any(|ch| ch.node == node && ch.path == Path::T))
+        self.clips.iter().any(|c| c.lazy.as_ref().is_some_and(|l| l.mover() == node) || c.channels.iter().any(|ch| ch.node == node && ch.path == Path::T))
     }
     /// The node's parent chain in the rest pose, as one matrix (identity for a root node).
     pub fn parent_rest_matrix(&self, node: usize) -> Mat4 {
@@ -439,6 +468,13 @@ pub fn skin_normal(m: &Mat4, n: Vec3) -> Vec3 {
     (cof * n * sign).normalize_or(Vec3::Y)
 }
 
+/// A rotation from a file: exporters write zero quaternions for bones they do not know.
+fn unit_quat(v: [f32; 4]) -> Quat {
+    let q = Quat::from_array(v);
+    let l = q.length_squared();
+    if l.is_finite() && l > 1e-12 { q.normalize() } else { Quat::IDENTITY }
+}
+
 pub fn unpack_snorm(n: u32) -> Vec3 {
     let f = |x: u32| ((x & 0xff) as u8 as i8) as f32 / 127.0;
     Vec3::new(f(n), f(n >> 8), f(n >> 16))
@@ -446,8 +482,12 @@ pub fn unpack_snorm(n: u32) -> Vec3 {
 
 /// Load a glTF/GLB for animation. Errors if it has no clips.
 pub fn load(path: &str) -> anyhow::Result<Model> {
+    crate::robust::guard_result("the animated model loader", || load_inner(path)).map_err(anyhow::Error::msg)
+}
+
+fn load_inner(path: &str) -> anyhow::Result<Model> {
     crate::scene::check_gltf_path(path)?;
-    let (doc, buffers, images) = gltf::import(path)?;
+    let (doc, buffers, images) = crate::robust::import_gltf(path).map_err(anyhow::Error::msg)?;
     let nodes: Vec<gltf::Node> = doc.nodes().collect();
     let mut parents = vec![None; nodes.len()];
     for n in &nodes {
@@ -475,7 +515,7 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
         .iter()
         .map(|n| {
             let (t, r, s) = n.transform().decomposed();
-            Trs { t: Vec3::from(t), r: Quat::from_array(r).normalize(), s: Vec3::from(s) }
+            Trs { t: Vec3::from(t), r: unit_quat(r), s: Vec3::from(s) }
         })
         .collect();
 
@@ -483,7 +523,8 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
     let mut prims: Vec<PrimRange> = vec![];
     let mut influences = vec![];
     // morph targets: each mesh's take a run of the model's weights
-    let names_in_file = target_names(path);
+    let file = gltf_json(path).unwrap_or(Value::Null);
+    let names_in_file = target_names(&file);
     let mut mesh_targets: HashMap<usize, (usize, usize)> = HashMap::new();
     let mut morph_names: Vec<String> = vec![];
     let mut morph_default: Vec<f32> = vec![];
@@ -647,7 +688,7 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
             channels.push(Channel { node: ch.target().node().index(), path, step: interp == gltf::animation::Interpolation::Step, times, values, weights: vec![], wbase: 0, wn: 0 });
         }
         let name = a.name().map(|s| s.to_string()).filter(|s| !s.is_empty()).unwrap_or(format!("clip{ai}"));
-        clips.push(Clip { name, duration, channels });
+        clips.push(Clip { name, duration, speed: 0.0, channels, lazy: None });
     }
     // (a morph can reach further than the rest pose)
     let mut far = vec![0.0f32; rest.vertices.len()];
@@ -657,8 +698,14 @@ pub fn load(path: &str) -> anyhow::Result<Model> {
     let reach = rest.vertices.iter().zip(&far).map(|(v, f)| Vec3::from(v.pos).length() + f).fold(0.0, f32::max);
     let morph_ofs = morph_offsets(&mut morphs, rest.vertices.len());
     let names: Vec<String> = nodes.iter().map(|n| n.name().unwrap_or("").to_string()).collect();
-    let twists = node_twists(path, &names);
-    Ok(Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs, names, twists, prims })
+    let twists = node_twists(&file, &names);
+    let mut model = Model { rest, influences, bones, parents, order, rest_pose, clips, reach, morph_names, morph_default, morphs, morph_ofs, names, twists, prims };
+    // a person of the Character Studio moves with the shared clip library
+    let profile = &file["asset"]["extras"]["autbot_character"];
+    if profile.is_object() {
+        crate::charstudio::human::clips::attach(&mut model, profile);
+    }
+    Ok(model)
 }
 
 /// Sort morphs by vertex and give each vertex's first (n + 1 offsets).
@@ -675,8 +722,7 @@ fn morph_offsets(morphs: &mut [Morph], n: usize) -> Vec<u32> {
 }
 
 /// Twist helper bones declared in node extras (`{"twist": {"driver": "<node name>", "axis": [x, y, z], "fraction": f}}`).
-fn node_twists(path: &str, names: &[String]) -> Vec<Twist> {
-    let Some(v) = gltf_json(path) else { return vec![] };
+fn node_twists(v: &Value, names: &[String]) -> Vec<Twist> {
     let mut out = vec![];
     for (i, n) in v["nodes"].as_array().into_iter().flatten().enumerate() {
         let t = &n["extras"]["twist"];
@@ -708,15 +754,7 @@ fn gltf_json(path: &str) -> Option<Value> {
 
 /// Morph target names by mesh index (`mesh.extras.targetNames`, the usual place exporters put them), read from the
 /// file's JSON (the .gltf itself, or a .glb's JSON chunk).
-fn target_names(path: &str) -> HashMap<usize, Vec<String>> {
-    let Ok(bytes) = std::fs::read(path) else { return HashMap::new() };
-    let json: &[u8] = if bytes.starts_with(b"glTF") && bytes.len() >= 20 {
-        let len = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
-        bytes.get(20..20 + len).unwrap_or(&[])
-    } else {
-        &bytes
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(json) else { return HashMap::new() };
+fn target_names(v: &Value) -> HashMap<usize, Vec<String>> {
     let mut out = HashMap::new();
     for (i, m) in v["meshes"].as_array().into_iter().flatten().enumerate() {
         if let Some(names) = m["extras"]["targetNames"].as_array() {
@@ -848,8 +886,11 @@ impl Anims {
         if want != i.clip {
             i.rested = false;
             i.from = Some((i.clip, i.time, 1.0));
+            // from one gait to another the legs carry on where they were in the stride
+            let gait = |c: Option<usize>| c.and_then(|c| model.clips.get(c)).filter(|c| c.speed > 0.0);
+            let phase = gait(i.clip).zip(gait(want)).map(|(a, b)| i.time / a.duration.max(1e-3) * b.duration);
             i.clip = want;
-            i.time = 0.0;
+            i.time = phase.unwrap_or(0.0);
             i.finished = false;
         }
         if let Some(f) = &mut i.from {
@@ -1123,6 +1164,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         let Some(mut pose) = e.anims.pose(id, &model) else { continue };
         // 3. post-processing: inverse kinematics (ik.rs) on the decided pose
         let ik_dt = e.anims.inst.get_mut(&id).map(|i| std::mem::take(&mut i.ik_dt)).unwrap_or(dt);
+        // the player's own body: leaning, landing, aiming, looking (character/body.rs)
+        crate::character::body::apply(e, id, &model, &mut pose);
         // contextual interactions (interact/): sitting, carrying, stepping over... before IK, reaches after it
         crate::interact::pose_pre(e, id, &model, &mut pose);
         crate::ik::apply(e, id, &model, &mut pose, ik_dt);

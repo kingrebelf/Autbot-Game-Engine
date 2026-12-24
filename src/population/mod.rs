@@ -122,6 +122,7 @@ pub struct PopState {
     /// per place, when the door is free for the next one out
     door_free: HashMap<usize, f64>,
     gossip_clock: Option<f64>,
+    cost: Cost,
 }
 
 impl PopState {
@@ -273,7 +274,19 @@ const TICK_S: f32 = 0.25;
 /// remote residents are stepped this often (game hours)
 const REMOTE_STEP_H: f64 = 0.5;
 
+/// What the tick costs: (sum of ms, frames, worst ms) since population_info was last asked.
+#[derive(Default, Clone, Copy)]
+pub struct Cost(f64, u32, f64);
+
 pub fn tick(e: &mut Engine, dt: f32) {
+    let t = std::time::Instant::now();
+    tick_all(e, dt);
+    let ms = t.elapsed().as_secs_f64() * 1000.0;
+    let c = &mut e.population.cost;
+    *c = Cost(c.0 + ms, c.1 + 1, c.2.max(ms));
+}
+
+fn tick_all(e: &mut Engine, dt: f32) {
     if e.population.residents.is_empty() || !e.population.settings.enabled {
         if !e.population.bodies.is_empty() {
             bodies::despawn_all(e);
@@ -1075,6 +1088,9 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
             _ => "standing",
         }).or_default() += 1;
     }
+    let cost = std::mem::take(&mut e.population.cost);
+    let st = &e.population;
+    let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
     let n = st.residents.len().max(1) as f32;
     let avg = |f: &dyn Fn(&Resident) -> f32| (st.residents.iter().map(f).sum::<f32>() / n * 100.0).round() / 100.0;
     Ok(json!({
@@ -1085,6 +1101,7 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "money": money.round(), "entities": st.bodies.len(), "settings": st.settings,
         "outside": st.residents.iter().filter(|r| bodies::outside(r, now)).count(),
         "seen": doing,
+        "cost_ms": {"average": r3(cost.0 / cost.1.max(1) as f64), "worst": r3(cost.2), "frames": cost.1},
         "bodies": {"ready": st.wardrobe.len(), "most": crate::charstudio::RESIDENT_MODELS, "making": st.wardrobe.busy(), "error": st.wardrobe.error},
         "pavements": st.town.net.as_ref().map(|n| json!({"nodes": n.nodes.len(), "edges": n.edges.len(), "build_ms": st.town.built_ms.round(), "signals": st.town.signals})),
     }))

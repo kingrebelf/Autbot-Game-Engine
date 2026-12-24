@@ -252,8 +252,8 @@ fn ground_at(e: &Engine, a: Actor, p: Vec3) -> f32 {
 /// Height of a character's hips above its feet, metres.
 fn hip_height(e: &mut Engine, a: Actor) -> f32 {
     let mesh_scale = match a {
-        Actor::Player if e.character.cfg.model.is_empty() => return 0.95 * e.character.cfg.scale,
-        Actor::Player => Some((e.character.cfg.model.clone(), e.character.cfg.scale)),
+        Actor::Player if e.character.body_model().is_empty() => return 0.95 * e.character.cfg.scale,
+        Actor::Player => Some((e.character.body_model().to_string(), e.character.cfg.scale)),
         Actor::Ent(id) => entity(e, id).map(|x| (x.mesh.clone(), (x.scale[0] + x.scale[1] + x.scale[2]) / 3.0)),
     };
     let Some((mesh, s)) = mesh_scale else { return 0.95 };
@@ -1193,7 +1193,7 @@ fn conversations(e: &mut Engine, layers: &mut HashMap<u32, Layer>) {
         return;
     }
     let fb = e.frame_body;
-    let player = actor_xf(e, Actor::Player).map(|x| x.0).filter(|_| e.settings.view != "first" || !e.character.cfg.model.is_empty());
+    let player = actor_xf(e, Actor::Player).map(|x| x.0).filter(|_| e.settings.view != "first" || !e.character.body_model().is_empty());
     let pk = crate::ragdoll::player_key(e);
     // characters who can look: (layer key, head position)
     let mut people: Vec<(u32, Value, Vec3)> = vec![];

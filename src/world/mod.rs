@@ -30,6 +30,7 @@
 pub mod catchup;
 pub mod cells;
 pub mod lifecycle;
+pub mod snapshot;
 pub mod store;
 pub mod stream;
 
@@ -79,6 +80,9 @@ pub struct World {
     /// The live lifecycle pass: when it last ran (simulated days) and a real-time throttle.
     pub lc_last: f64,
     lc_timer: f64,
+    /// Store errors already told in the console, and the seconds until the next may be.
+    told: u64,
+    told_timer: f64,
 }
 
 #[derive(Default, Clone, serde::Serialize)]
@@ -101,7 +105,9 @@ impl Default for World {
 impl World {
     pub fn new() -> World {
         // one folder per running engine, so two engines on one machine never share cell files
-        let dir = std::path::PathBuf::from("cache").join("world").join(format!("w{}", std::process::id()));
+        let root = std::path::PathBuf::from("cache").join("world");
+        let dir = root.join(format!("w{}", std::process::id()));
+        clean_old_folders(&root);
         World {
             store: Store::new(dir),
             grids: vec![],
@@ -125,11 +131,59 @@ impl World {
             catch_up: catchup::builtin_hooks(),
             lc_last: f64::NAN,
             lc_timer: 0.0,
+            told: 0,
+            told_timer: 0.0,
         }
     }
 }
 
+/// Delete the cell folders of engines that stopped without tidying up (a crash, a killed process).
+fn clean_old_folders(root: &std::path::Path) {
+    let me = std::process::id();
+    let old: Vec<(u32, std::path::PathBuf)> = std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|d| Some((d.file_name().to_str()?.strip_prefix('w')?.parse().ok()?, d.path())))
+        .collect();
+    if old.is_empty() {
+        return;
+    }
+    let clean = move || {
+        for (pid, dir) in old {
+            // (a folder with this very number was left by an earlier process: nothing has been written yet)
+            if pid == me || process_gone(pid) {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    };
+    // asking for processes takes a moment on Windows
+    let _ = std::thread::Builder::new().name("world-cleanup".into()).spawn(clean).map(|t| if cfg!(test) { let _ = t.join(); });
+}
+
+/// Is there surely no process with this id any more? (When the system cannot say: no.)
+fn process_gone(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]).creation_flags(NO_WINDOW).output();
+        out.is_ok_and(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+    }
+    #[cfg(not(windows))]
+    {
+        let out = std::process::Command::new("ps").args(["-p", &pid.to_string()]).output();
+        out.is_ok_and(|o| o.status.code() == Some(1))
+    }
+}
+
 /// May this entity be unloaded with its cell? (See the policy at the top of this file.)
+/// The ids something in this list has for its parent: a parent stays live while its children do.
+fn parents_of(ents: &[Entity]) -> HashSet<u32> {
+    ents.iter().map(|x| x.parent).filter(|p| *p != 0).collect()
+}
+
 pub fn streamable(e: &Entity, npc: bool, asleep: bool) -> bool {
     // NPCs; run-time stand-ins that their owners spawn and remove by distance themselves (the population's resident
     // bodies, the architect's block proxies and opened interiors: tag `lod_transient`, never saved); and children of
@@ -248,7 +302,8 @@ fn rebuild_grids(e: &mut Engine) {
     }
     if !e.world.grids.is_empty() {
         bring_all_back(e);
-        e.world.store.cells.clear();
+        // (a cell that could not be read stays, with its file)
+        e.world.store.cells.retain(|_, c| !c.live);
     }
     e.world.sig = sig;
     e.world.grids = e.cosmos.bodies.iter().enumerate().map(|(i, b)| CellGrid::new(i as u16, b.def.radius, e.settings.cell_size as f64)).collect();
@@ -277,6 +332,7 @@ fn base_radius(e: &Engine, cell: f64) -> f64 {
 /// Streaming work of one frame. Called at the start of `Engine::update`, also while paused.
 pub fn tick(e: &mut Engine, dt: f32) {
     let t0 = std::time::Instant::now();
+    tell_errors(e, dt);
     // lifecycles of live entities move on whether or not anything streams
     catchup::tick_live(e, dt);
     if !e.settings.world_streaming {
@@ -416,6 +472,19 @@ pub fn tick(e: &mut Engine, dt: f32) {
     st.tick_ms_max = if e.world.frame % 600 == 0 { ms } else { st.tick_ms_max.max(ms) };
 }
 
+/// Say in the console that cell files cannot be read or written: once, and again after a minute if it goes on.
+fn tell_errors(e: &mut Engine, dt: f32) {
+    let w = &mut e.world;
+    w.told_timer = (w.told_timer - dt as f64).max(0.0);
+    if w.store.error_count == w.told || w.told_timer > 0.0 {
+        return;
+    }
+    (w.told, w.told_timer) = (w.store.error_count, 60.0);
+    if let Some(last) = w.store.errors.last().cloned() {
+        e.console.print(format!("world streaming: {last} (nothing is lost while the engine runs; see world_stats)"));
+    }
+}
+
 /// Look at live entities `start..start + len` and move those whose cell is far to the store.
 /// Returns how many left the live list.
 fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
@@ -434,6 +503,7 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
         if start >= end {
             return 0;
         }
+        let parents = parents_of(&c.entities);
         // interiors seen live widen their cell's box (the decision below reads the box as it was: a part not
         // yet in it is judged by its own distance)
         for ent in c.entities[start..end].iter().filter(|x| !x.interior.is_empty()) {
@@ -451,7 +521,7 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
                     .par_iter()
                     .with_min_len(512)
                     .map(|ent| {
-                        if !streamable(ent, agents.contains_key(&ent.id), asleep.contains(&ent.id)) {
+                        if !streamable(ent, agents.contains_key(&ent.id), asleep.contains(&ent.id)) || parents.contains(&ent.id) {
                             return None;
                         }
                         let b = if ent.body.is_empty() { cosmos.home } else { cosmos.find(&ent.body).unwrap_or(cosmos.home) };
@@ -471,18 +541,24 @@ fn scan(e: &mut Engine, start: usize, len: usize) -> usize {
         }
     }
     let mut n = 0;
-    for (k, ents) in out {
+    let mut kept = vec![];
+    for (k, mut ents) in out {
+        // (what the architect's distance tiers hid only for now is put away as it really is)
+        crate::architect::lod::true_look(&mut ents);
         n += ents.len();
         e.world.stats.entities_unloaded += ents.len() as u64;
         if e.world.store.is_live(k) {
             e.world.stats.cells_unloaded += 1;
-            e.world.store.unload(k, ents, t);
+            kept.extend(e.world.store.unload(k, ents, t));
         } else {
             for ent in ents {
-                e.world.store.add(k, ent);
+                kept.extend(e.world.store.add(k, ent).err());
             }
         }
     }
+    // (a cell whose file is out of order takes nothing: these stay live)
+    n -= kept.len();
+    e.scripts.ctx.borrow_mut().entities.extend(kept);
     n
 }
 
@@ -524,7 +600,9 @@ pub fn place(e: &mut Engine, ent: Entity) {
             if k.layer != 0 {
                 grow_box(&mut e.world.interior_bounds, k, &ent);
             }
-            e.world.store.add(k, ent);
+            if let Err(ent) = e.world.store.add(k, ent) {
+                e.scripts.ctx.borrow_mut().entities.push(ent);
+            }
             return;
         }
     e.scripts.ctx.borrow_mut().entities.push(ent);
@@ -543,6 +621,11 @@ pub fn take(e: &mut Engine, id: u32) -> Option<Entity> {
 
 /// Delete unloaded entities by id; returns how many were found.
 pub fn remove_ids(e: &mut Engine, ids: &HashSet<u32>) -> usize {
+    remove_ids_if(e, ids, |_| true)
+}
+
+/// Delete the unloaded entities with these ids for which `pred` holds (ids from a list that may be out of date).
+pub fn remove_ids_if(e: &mut Engine, ids: &HashSet<u32>, pred: impl Fn(&Entity) -> bool) -> usize {
     let mut by_cell: HashMap<CellKey, HashSet<u32>> = HashMap::new();
     for id in ids {
         if let Some(k) = e.world.store.cell_of(*id) {
@@ -553,10 +636,32 @@ pub fn remove_ids(e: &mut Engine, ids: &HashSet<u32>) -> usize {
     for (k, set) in by_cell {
         n += e.world.store.edit(k, |v| {
             let before = v.len();
-            v.retain(|x| !set.contains(&x.id));
+            v.retain(|x| !set.contains(&x.id) || !pred(x));
             before - v.len()
         })
         .unwrap_or(0);
+    }
+    n
+}
+
+/// Delete the live and unloaded entities for which `pred` holds. `needle` is a text every one of them has in its
+/// JSON (a tag, say): cells without it are not decoded.
+pub fn remove_where(e: &mut Engine, needle: &str, pred: impl Fn(&Entity) -> bool) -> usize {
+    let mut n = {
+        let mut c = e.scripts.ctx.borrow_mut();
+        let before = c.entities.len();
+        c.entities.retain(|x| !pred(x));
+        before - c.entities.len()
+    };
+    for k in e.world.store.cells_with(needle) {
+        if e.world.store.read(k).is_ok_and(|v| v.iter().any(&pred)) {
+            n += e.world.store.edit(k, |v| {
+                let before = v.len();
+                v.retain(|x| !pred(x));
+                before - v.len()
+            })
+            .unwrap_or(0);
+        }
     }
     n
 }
@@ -579,7 +684,7 @@ pub fn edit_stored(e: &mut Engine, ids: &HashSet<u32>, mut f: impl FnMut(&mut En
         let (sites, cosmos) = (e.sites.clone(), &e.cosmos);
         let home = cosmos.home;
         let names: HashMap<String, usize> = cosmos.bodies.iter().enumerate().map(|(i, b)| (b.def.name.clone(), i)).collect();
-        e.world.store.edit(k, |v| {
+        let done = e.world.store.edit(k, |v| {
             let mut i = 0;
             while i < v.len() {
                 if set.contains(&v[i].id) && err.is_none() {
@@ -598,7 +703,14 @@ pub fn edit_stored(e: &mut Engine, ids: &HashSet<u32>, mut f: impl FnMut(&mut En
                 }
                 i += 1;
             }
-        })?;
+        });
+        // (whatever went wrong, what has already left its cell is placed below)
+        if let Err(x) = done {
+            err = Some(x);
+        }
+        if err.is_some() {
+            break;
+        }
     }
     for ent in moved {
         place(e, ent);
@@ -678,14 +790,50 @@ pub fn save_json(e: &Engine) -> Value {
 /// 50,000 parts would be twice the size indented, for nobody to read).
 pub fn file_text(v: &Value) -> Result<String, String> {
     let n = v.get("entities").or_else(|| v.get("scene").and_then(|s| s.get("entities"))).and_then(|a| a.as_array()).map(|a| a.len()).unwrap_or(0);
-    if n > 5000 { serde_json::to_string(v) } else { serde_json::to_string_pretty(v) }.map_err(|e| e.to_string())
+    if n > snapshot::PRETTY_ENTITIES { serde_json::to_string(v) } else { serde_json::to_string_pretty(v) }.map_err(|e| e.to_string())
 }
 
-/// Every entity, live and stored, sorted by id (what a scene lists).
+/// Every entity, live and stored, sorted by id. Cells that cannot be read are left out (and logged).
 pub fn all_entities(e: &Engine) -> Vec<Entity> {
+    let (v, failed) = every_entity(e);
+    for (k, x) in failed {
+        log::error!("world store: cell {k}: {x}");
+    }
+    v
+}
+
+fn every_entity(e: &Engine) -> (Vec<Entity>, Vec<(CellKey, String)>) {
     let mut v = e.scripts.ctx.borrow().entities.clone();
-    v.extend(e.world.store.all_entities());
+    let (stored, failed) = e.world.store.all_entities();
+    v.extend(stored);
     v.sort_by_key(|x| x.id);
+    (v, failed)
+}
+
+/// The entities a scene lists: all of them, as they really are (without the run-time stand-ins, and shown again
+/// where a distance tier hides them), or an error: a save made without a cell would lose it for good.
+pub fn scene_entities(e: &Engine) -> Result<Vec<Entity>, String> {
+    let (stored, failed) = e.world.store.all_entities();
+    if let Some((k, x)) = failed.into_iter().next() {
+        return Err(unreadable((k, x)));
+    }
+    // (the stored ones were put away as they really are)
+    let mut v = live_scene_entities(e);
+    v.extend(stored);
+    v.sort_by_key(|x| x.id);
+    Ok(v)
+}
+
+fn unreadable((k, why): (CellKey, String)) -> String {
+    format!("not saved: a part of the world cannot be read back (cell {k}: {why}), and a save without it would lose it")
+}
+
+fn live_scene_entities(e: &Engine) -> Vec<Entity> {
+    let mut v: Vec<Entity> = e.scripts.ctx.borrow().entities.iter().filter(|x| !x.tags.iter().any(|t| t == "lod_transient" || t == crate::character::BODY_TAG)).cloned().collect();
+    crate::architect::lod::true_look(&mut v);
+    for x in v.iter_mut() {
+        x.sanitize();
+    }
     v
 }
 
@@ -858,6 +1006,31 @@ mod tests {
     }
 
     #[test]
+    fn folders_of_dead_engines_are_removed() {
+        let root = std::env::temp_dir().join(format!("autbot-world-clean-{}", std::process::id()));
+        // (no system hands out process ids this high)
+        let (dead, alive, other) = (root.join("w4000000000"), root.join("w1"), root.join("keep"));
+        for d in [&dead, &alive, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        clean_old_folders(&root);
+        assert!(other.exists(), "only the engine's own folders are touched");
+        if cfg!(unix) {
+            assert!(alive.exists(), "process 1 always runs");
+        }
+        if process_gone(4_000_000_000) {
+            assert!(!dead.exists());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_parent_stays_with_its_children() {
+        let v = [Entity { id: 1, ..Default::default() }, Entity { id: 2, parent: 1, ..Default::default() }, Entity { id: 3, ..Default::default() }];
+        assert_eq!(parents_of(&v), HashSet::from([1]));
+    }
+
+    #[test]
     fn entities_far_away_land_in_far_cells() {
         // an entity's cell comes from its site position, through the site's map onto the sphere
         let site = crate::universe::Site::new(0, 320_000.0, 10.0, 20.0);
@@ -888,7 +1061,7 @@ mod tests {
         assert_ne!(kc.to_string(), kw.to_string());
         // the field is left out of saves unless set, and survives a store round trip
         assert!(serde_json::to_value(&wall).unwrap().get("interior").is_none());
-        assert_eq!(store::decode(&store::encode(std::slice::from_ref(&chair))).unwrap()[0].interior, "inn");
+        assert_eq!(store::decode(&store::encode(std::slice::from_ref(&chair))).0[0].interior, "inn");
     }
 
     #[test]

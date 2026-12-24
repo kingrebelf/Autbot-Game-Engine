@@ -120,6 +120,10 @@ impl Default for Material {
 
 /// Load any supported mesh file (glTF, GLB, OBJ) as one merged geometry.
 pub fn load(path: &Path) -> Result<Geometry, String> {
+    crate::robust::guard_result("the mesh loader", || load_inner(path))
+}
+
+fn load_inner(path: &Path) -> Result<Geometry, String> {
     let ext = ext_of(path);
     let mut g = match ext.as_str() {
         "gltf" | "glb" => load_gltf(path)?,
@@ -141,7 +145,7 @@ pub fn ext_of(path: &Path) -> String {
 }
 
 fn load_gltf(path: &Path) -> Result<Geometry, String> {
-    let (doc, buffers, images) = gltf::import(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let (doc, buffers, images) = crate::robust::import_gltf(path)?;
     let mut g = Geometry::default();
     let mut roots: Vec<gltf::Node> = doc.default_scene().or_else(|| doc.scenes().next()).map(|s| s.nodes().collect()).unwrap_or_default();
     if roots.is_empty() {
@@ -540,7 +544,7 @@ pub fn write_glb(path: &Path, meshes: &[OutMesh], extras: Option<Value>) -> Resu
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p).map_err(|e| format!("cannot create {}: {e}", p.display()))?;
     }
-    std::fs::write(path, build_glb(meshes, extras)).map_err(|e| format!("cannot write {}: {e}", path.display()))
+    crate::robust::write_atomic(path, build_glb(meshes, extras))
 }
 
 /// Pack a glTF JSON document and binary buffer into GLB bytes.
@@ -668,9 +672,9 @@ pub fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len()
-            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            && let (Some(h), Some(l)) = ((b[i + 1] as char).to_digit(16), (b[i + 2] as char).to_digit(16))
         {
-            out.push(v);
+            out.push((h * 16 + l) as u8);
             i += 3;
             continue;
         }

@@ -547,7 +547,7 @@ impl WalkNet {
         let c = cell(q);
         let mut best: HashMap<u32, (f32, Vec2, f32)> = HashMap::new();
         let rings = (reach / CELL).ceil() as i32;
-        let mut look = |e: u32, k: u32| {
+        let look = |best: &mut HashMap<u32, (f32, Vec2, f32)>, e: u32, k: u32| {
             let ed = &self.edges[e as usize];
             let (x, y) = (v(ed.pts[k as usize]), v(ed.pts[k as usize + 1]));
             let l2 = (y - x).length_squared().max(1e-9);
@@ -566,7 +566,7 @@ impl WalkNet {
                         && let Some(l) = self.segs.get(&(c.0 + x, c.1 + z))
                     {
                         for (e, k) in l {
-                            look(*e, *k);
+                            look(&mut best, *e, *k);
                         }
                     }
                 }

@@ -20,6 +20,52 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - NPCs turn smoothly and character models face the way they walk (they walked backwards).
 - The navigation world is no longer copied every frame.
 
+### People move like people
+- Generated people have a library of 94 human motions (walks, runs, strafes, turns, idles, talking, phoning, sitting,
+  swimming, jumping, fighting, farm work) in place of the three calculated clips. Each clip is fitted to the person the
+  first time it plays: feet planted at the true ground speed, hands clear of the body, cadence by leg length, and a
+  personal way of moving from age, weight, sex, posture and seed. The library is one 629 KB file (Quaternius, CC0);
+  character files no longer carry clips, and `create_character {out}` writes a core set of 26 into the copy.
+- The player's default body in third person is a generated person (`marcus`), made in the background; `set_player_character
+  {model: "mannequin"}` keeps the plain figure.
+- The default locomotion graph blends six gaits and eight directions with the playback rate taken from the stride, so feet
+  do not slide. It has idle variations, turning on the spot, soft and deep landings, treading water, and an
+  aiming layer that points up, down and sideways. The body leans into starts, stops and turns.
+- The controller builds up a sprint, slows uphill, turns wider at speed and holds the pace down while aiming
+  (`char_aim_speed`).
+- The third-person camera sees walls coming and shortens beforehand, lets thin things pass, leads the way at a sprint
+  (`cam_lead`), rises on the way down a slope, and with a gamepad swings back behind the character (`cam_recenter`).
+  `cam_handheld` adds a hand-held camera's movement (off by default).
+- `list_animations` gives the ground speed of each clip of a generated person.
+
+### Undo, saves and streaming keep every object
+- Undo and redo cover entities that are unloaded, far from the camera: a town built 7 km away can be undone, and
+  undoing never leaves a second copy when an entity streamed out after the change. Undoing a 40,000-part town takes
+  a fraction of a second instead of growing with the square of its size.
+- Parents no longer stream away from their children (which then lost their link).
+- A cell file that cannot be read or written costs nothing: the cell is kept and tried again, and a save is refused
+  rather than written without it.
+- Loading a scene no longer mixes up entities of the old world with new ones that have the same id (residents, the
+  player's body, buildings hidden by the distance tiers). Buildings hidden at the moment of saving come back visible.
+- `road_network_build` and `remove_road` also remove road pieces that are unloaded.
+- Scene and save files may be up to 1 GB (was 256 MB), and one that is too large to load is not written.
+- Folders left in `cache/world` after a crash are removed.
+
+### The engine survives bad files, bad numbers and its own mistakes
+- An internal error in one part of the engine (traffic, vehicles, scripts, population, audio and some fifteen more) or
+  in one tool call no longer ends the game. It is caught, written to `autbot_faults.log`, listed in `get_state.faults`,
+  and the world is saved once to the slot `recovered`. A part that keeps failing is switched off, the rest goes on.
+- Damaged or hostile files are errors with a reason, not crashes: glTF with loops, wrong index types or network paths,
+  BeamNG mods nested thousands deep or with symbolic links, Collada with NaN, sound with absurd sample rates.
+- Scripts are held to a time limit as well as an operation limit, cannot flood the engine with requests, and setters
+  ignore NaN and infinity.
+- Loose objects rest on static entities near them, placed where they are drawn: `snap_to_ground` heights are resolved.
+  Before, a static table on a hill did not hold what was dropped on it.
+- NPC routes are planned in the background while the game runs, and routes over 100 km are refused at once.
+- Settings, scenes, builds and other files are written whole or not at all, also when the power goes.
+- Graphics devices with small buffer limits (old GPUs, software renderers) start with shorter plant lists instead of
+  stopping at start-up.
+
 ### Character Studio: close-up fixes (neck glow, hair, shoulders)
 - Skin no longer glows red-orange in shade. The neck under the hair, the throat under the chin and the chest under
   an open cardigan lit up orange, triangle by triangle. Three terms of the skin shading did it: the reddened shadow

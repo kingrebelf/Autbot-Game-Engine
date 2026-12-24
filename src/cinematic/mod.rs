@@ -130,7 +130,7 @@ impl Cinematic {
             std::fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
         }
         let text = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
-        std::fs::write(&p, text).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+        crate::robust::write_atomic(&p, text)?;
         self.sequences.insert(s.name.clone(), s);
         Ok(())
     }
@@ -203,7 +203,7 @@ impl Cinematic {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&p, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+        crate::robust::write_atomic(&p, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?)?;
         self.voices.insert(v.name.clone(), v);
         Ok(())
     }

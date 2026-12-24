@@ -1,7 +1,7 @@
 //! The residents the player can see: who gets an entity, how it walks (nav/crowd.rs), what it is seen doing
 //! (street.rs) and which clip that is.
 
-use super::street::{self, move_clips, shows, yaw_to, Seat, Stance, Stand};
+use super::street::{self, move_clip, shows, yaw_to, Seat, Stance, Stand};
 use super::town::{self, Town};
 use super::{genesis, now_hours, player_xz, sim, PopState};
 use super::model::*;
@@ -42,6 +42,8 @@ pub struct Body {
     ground: (P2, f32),
     y: f32,
     clip: &'static str,
+    /// ground speed of that clip at playback speed 1, 0 when it stays on the spot
+    stride: f32,
     next_clip: f64,
     /// give the new clip a phase of its own
     phase: bool,
@@ -55,11 +57,16 @@ pub struct Body {
     sits: bool,
 }
 
+const RUNS: [&str; 3] = ["jog", "run", "sprint"];
+
 fn find(ents: &[Entity], slot: &mut usize, id: u32) -> bool {
     if ents.get(*slot).is_some_and(|x| x.id == id) {
         return true;
     }
-    match ents.iter().position(|x| x.id == id) {
+    // entities removed before it shift it back a little; new ones are at the end
+    let hi = slot.saturating_add(1).min(ents.len());
+    let lo = hi.saturating_sub(400);
+    match ents[lo..hi].iter().rposition(|x| x.id == id).map(|k| lo + k).or_else(|| ents.iter().rposition(|x| x.id == id)) {
         Some(i) => {
             *slot = i;
             true
@@ -204,8 +211,8 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                 phases.push((b.entity, sim::quirk(*id, 21)));
             }
             let ducks = b.startle.is_some_and(|s| t >= s.0 && s.3);
-            let moving_clip = b.clip.starts_with("walk") || b.clip == "run" || b.clip == "sprint";
-            if b.glb && (t >= b.next_clip || (gait == Gait::Stand) == moving_clip || ducks) {
+            let was_moving = b.stride > 0.0;
+            if b.glb && (t >= b.next_clip || (gait == Gait::Stand) == was_moving || ducks) {
                 b.next_clip = t + 0.2 + 0.1 * sim::quirk(*id, 22) as f64;
                 let model = e.anims.models.get(&x.mesh).and_then(|m| m.as_ref().ok());
                 let name = |n: &'static str| -> &str {
@@ -226,20 +233,20 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                 let once = b.once.filter(|o| t < o.1);
                 let mut speed = 1.0;
                 b.sits = false;
+                b.stride = 0.0;
                 let clip = if let Some((l, _)) = once {
                     pick(l)
                 } else if ducks {
                     pick(&["crouch_idle", "idle"])
                 } else if gait != Gait::Stand {
                     // (run at 2.2 m/s and up, walk again below 1.9)
-                    let running = v > if b.clip == "run" || b.clip == "sprint" { 1.9 } else { 2.3 };
+                    let running = v > if RUNS.contains(&b.clip) { 1.9 } else { 2.3 };
                     let r = st.cache.index.get(id).and_then(|i| st.residents.get(*i));
-                    let (l, stride) = match r {
-                        Some(r) => move_clips(v, running, r),
-                        None => (&["walk"][..], 1.35),
-                    };
-                    speed = (v / (stride * (b.height / 1.72).max(0.4))).clamp(0.55, 1.7);
-                    pick(l)
+                    let own = |n: &str| model.and_then(|m| m.clip(match n { "walk" => &st.settings.walk_clip, n => n }).map(|c| m.clips[c].speed));
+                    let (c, stride) = move_clip(v, running, b.clip, x.scale[1], r, &own);
+                    b.stride = stride;
+                    speed = (v / stride).clamp(0.3, 1.7);
+                    c
                 } else if let Some(s) = at_stand {
                     let speaks = s.circle != 0 && st.street.speaker(s.circle, t, |m| m == *id || st.street.stands.get(&m).is_some_and(|o| bodies_near(people, st, m, o))) == Some(*id);
                     let l = s.stance.clips(*id, t, speaks);
@@ -255,13 +262,17 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                 let play = name(clip);
                 if x.animation != play {
                     x.animation = play.to_string();
-                    b.phase = once.is_none() && !ducks;
+                    // (from one gait to another the legs carry on where they were: anim.rs)
+                    b.phase = once.is_none() && !ducks && !(was_moving && b.stride > 0.0);
                 }
                 b.clip = clip;
                 x.animation_once = once.is_some();
                 if (x.animation_speed - speed).abs() > 0.04 {
                     x.animation_speed = speed;
                 }
+            } else if b.glb && b.stride > 0.0 {
+                // the feet follow the ground speed all the time
+                x.animation_speed = (q.speed_now() / b.stride).clamp(0.3, 1.7);
             } else if !b.glb {
                 b.sits = at_stand.is_some_and(|s| s.stance == Stance::Sit);
             }
@@ -728,7 +739,7 @@ fn spawn(e: &mut Engine, id: u32, i: usize, tier: Tier, cold: bool) -> bool {
     let w = st.crowd.len();
     st.crowd.push(q);
     st.where_w.insert(id, w);
-    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), exact, ground: (p, y), y, clip: "", next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
+    st.bodies.insert(id, Body { entity, tier, w, slot: usize::MAX, foot, height: h, glb, look: generated.then_some(look), exact, ground: (p, y), y, clip: "", stride: 0.0, next_clip: 0.0, phase: true, startle: None, once: None, lent: false, head: None, sits: false });
     true
 }
 

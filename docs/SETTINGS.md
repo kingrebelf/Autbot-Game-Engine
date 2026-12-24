@@ -108,6 +108,9 @@ Saved in scenes, so a game decides its camera and how its player moves. Details 
 | `cam_aim_shoulder` | 0.75 m | 0 to 3 | Third person: side offset while aiming. |
 | `cam_aim_fov` | 50° | 10 to 120 | Third person: field of view while aiming. |
 | `cam_sprint_fov` | 6° | 0 to 30 | Third person: extra field of view at full sprint. |
+| `cam_lead` | 0.45 m | 0 to 3 | Third person: how far the view leads the character at full sprint. 0 = off. |
+| `cam_recenter` | 1.2 s | 0 to 20 | Third person with a gamepad: time without touching the look stick before the camera swings behind a moving character. 0 = never. |
+| `cam_handheld` | 0 | 0 to 1 | Third person: movement of a hand-held camera. |
 | `cam_smoothing` | 0.12 s | 0 to 1 | Third person: how long the camera takes to settle. 0 = rigid. |
 | `cam_pitch_min` / `cam_pitch_max` | -70° / 60° | -89 to 0 / 0 to 89 | Third person: look limits. |
 | `cam_collision` | on | | Third person: pull the camera in when terrain, trunks, rocks or entities block the view of the character. |
@@ -115,6 +118,7 @@ Saved in scenes, so a game decides its camera and how its player moves. Details 
 | `char_run_speed` | 4.2 m/s | 0.1 to 30 | Third person: default pace. |
 | `char_sprint_speed` | 7 m/s | 0.1 to 40 | Third person: sprint (`Shift`). |
 | `char_crouch_speed` | 1.6 m/s | 0.1 to 20 | Third person: crouched. |
+| `char_aim_speed` | 2.6 m/s | 0 to 30 | Third person: fastest pace while aiming. 0 = no limit. |
 | `char_accel` / `char_decel` | 18 / 22 m/s² | 0.5 to 200 | Third person: speeding up and slowing down on the ground. |
 | `char_air_control` | 0.25 | 0 to 1 | Third person: steering in the air, as a fraction of `char_accel`. |
 | `char_jump_speed` | 5.6 m/s | 0 to 30 | Third person: upward speed of a jump. |
@@ -192,6 +196,7 @@ These trade image quality against speed. Presets set them; the player's choice i
 | `sky_occlusion` | 1 | 0 to 1 | Soft ambient shade under trees from a top-down map of the canopy. 0 turns the map off. |
 | `bounce` | 1 | 0 to 4 | Screen-space bounce light strength. |
 | `taa` | true | | Temporal anti-aliasing. |
+| `shadow_caster_culling` | true | | Leave out of the shadow maps the trees and buildings whose shadow the camera cannot see. |
 | `occlusion_culling` | true | | Skip vegetation, and clusters of buildings and props, hidden behind what was drawn last frame. |
 | `meshlets` | false | true / false | Draw buildings, props, vehicles and imported models through GPU cluster culling: each mesh is cut into clusters of up to 124 triangles, and a compute pass keeps only those in view, facing the camera, not hidden and not too small, for the camera and shadow cascades 0 to 2, in a few indirect draws. The same picture; off (the default) draws each mesh with its own instanced call. Off by default: on an RTX 4090 at street level in a city the cluster draw cost 0.2 ms more GPU time than it saved (8.1 vs 7.6 ms frame), though it cuts draw calls and triangles. See [RENDERING.md](RENDERING.md#entity-clusters-meshlets). |
 | `ground_cache` | true | | Keep each ground patch's vertices between frames and refresh only those the camera has moved against, the bed under the water likewise, and the grass's tufts until the camera has moved a step. The same picture for far less work; off works them all out again every frame. |

@@ -465,12 +465,13 @@ mod week {
         let mut st = PopState::default();
         add_population(&mut st, town(), 11, 0, 0.0);
         let n = st.residents.len();
-        let step = 0.1;
+        // (a walk across this town takes two or three minutes: coarser steps would never see anyone on the way)
+        let step = 0.02;
         // (hour of the week, share asleep, at work or school, away from home, on the way)
         let mut log: Vec<[f32; 5]> = vec![];
         let mut last_out: Vec<f64> = vec![0.0; n];
         let mut slept = vec![0.0f32; n];
-        for k in 1..=(9 * 240) {
+        for k in 1..=(9 * 1200) {
             let now = k as f64 * step;
             st.live_on(now, [0.0, 0.0], n, 1.0 / 3600.0);
             if now < 48.0 {
