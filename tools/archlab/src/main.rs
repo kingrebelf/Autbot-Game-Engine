@@ -1,7 +1,7 @@
 #![allow(dead_code, unused)]
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
-mod architect; mod raster;
+mod architect; mod raster; mod roads;
 use architect::{*, terrain::{Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;
@@ -14,9 +14,9 @@ impl Ground for Hill {
         let h = self.inner.height(x, z); let (mut best, mut bed, mut w) = (f32::MAX, 0.0, 0.0f32); let mut h = h;
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         for &i in self.grid.get(&((x / 32.0).floor() as i32, (z / 32.0).floor() as i32)).into_iter().flatten() { let s = &self.stamps[i]; let e = s.road_end.unwrap_or([s.x, s.height, s.z]);
-            let (d, t) = geom::dist_point_seg(Vec2::new(x, z), Vec2::new(s.x, s.z), Vec2::new(e[0], e[2])); let k = ((d - s.radius) / s.falloff.max(0.01)).clamp(0.0, 1.0); let k = 1.0 - k * k * (3.0 - 2.0 * k); if k <= 0.0 { continue; }
+            let (d, t) = geom::dist_point_seg(Vec2::new(x, z), Vec2::new(s.x, s.z), Vec2::new(e[0], e[2])); let k = ((d - s.radius) / s.falloff.max(0.01)).clamp(0.0, 1.0); let k = 1.0 - k * k * (3.0 - 2.0 * k); let k = if s.road_end.is_some() && s.kind < 3.5 { let a = Vec2::new(e[0] - s.x, e[2] - s.z); let l = a.length().max(1e-3); let u = Vec2::new(x - s.x, z - s.z).dot(a) / l; let o = ((((u - u.clamp(0.0, l)).abs()) - 2.0) / 4.0).clamp(0.0, 1.0); k * (1.0 - o * o * (3.0 - 2.0 * o)) } else { k }; if k <= 0.0 { continue; }
             if s.kind > 3.5 { if w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } let a = Vec2::new(e[0] - s.x, e[2] - s.z); let o = Vec2::new(x - s.x, z - s.z); let k = ((o.length() - s.radius) / s.falloff).clamp(0.0, 1.0); h = mix(h, s.height + (e[1] - s.height) * o.dot(a) / a.length_squared(), 1.0 - k * k * (3.0 - 2.0 * k)); }
-            else if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - 0.02 * d; } w = w.max(k); }
+            else if s.road_end.is_some() { let sc = d / s.radius; if sc < best { best = sc; bed = s.height + (e[1] - s.height) * t - if s.kind > 3.0 { let a = Vec2::new(e[0] - s.x, e[2] - s.z).normalize_or(Vec2::X); let o = Vec2::new(x - s.x, z - s.z); (s.kind - 3.25) * o.dot(Vec2::new(-a.y, a.x)).clamp(-s.radius, s.radius) } else { 0.02 * d }; } w = w.max(k); }
             else { if s.kind < 1.5 && w > 0.0 { h = mix(h, bed, w); best = f32::MAX; w = 0.0; } if s.kind < 0.5 { h = mix(h, s.height, k); } else if s.kind < 1.5 { h += s.height * k; } } }
         if w > 0.0 { mix(h, bed, w) } else { h }
     }
@@ -105,6 +105,8 @@ fn main() {
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(p, serde_json::to_string(&plan).unwrap()).unwrap(); }
             if a.get("shots").is_some() { let mut st: Vec<_> = plan.discs.iter().map(|d| d.stamp("")).collect(); st.extend(draw::pad_edits(&plan, "")); st.extend(draw::road_edits(&plan.roads, "", &graded)); let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes {:?}", r.0.len(), lab.meshes.len(), t0.elapsed()); shots(&lab, &a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
         }
+        // lab highways '{"era":..,"places":[{"name":"a","p":[x,z],"radius_m":300,"population":2000}],"km":8,"map":"a.png","out":"net.json"}': a road network and its map
+        "highways" => roads::run(&a, &prof, t0),
         // lab rooms '{"era":..,"plans":"plan.json"}': plans the inside of every building of a saved town in its footprint
         "rooms" => {
             let v: Value = serde_json::from_str(&std::fs::read_to_string(a["plans"].as_str().unwrap()).unwrap()).unwrap();

@@ -689,6 +689,17 @@ pub fn make_map(e: &mut Engine, p: &Value) -> Result<Value, String> {
             ov.markers.push(maps::Marker { lat: Some(c.lat), lon: Some(c.lon), label: c.name.to_string(), icon: "dot".into(), size: 9.0, ..Default::default() });
         }
     }
+    // and the planned cities and roads of any other (architect/highways/globe.rs)
+    if matches!(kind, "world" | "globe" | "planet")
+        && p.get("cities").and_then(|x| x.as_bool()).unwrap_or(true)
+        && let Some(plan) = crate::architect::highways::globe::world_of(&e.cosmos.bodies[e.frame_body].def.name)
+    {
+        for (i, c) in plan.cities.iter().enumerate() {
+            let label = if i < 40 { c.name.clone() } else { String::new() };
+            ov.markers.push(maps::Marker { lat: Some(c.lat), lon: Some(c.lon), label, icon: "dot".into(), size: if i < 8 { 9.0 } else { 6.0 }, ..Default::default() });
+        }
+        ov.lines = plan.roads.iter().map(|r| (r.line.clone(), if r.ferry { 0 } else if r.vehicles_per_day > 15_000.0 { 2 } else { 1 })).collect();
+    }
     if show_player {
         ov.player = Some(([pl[0], pl[2]], yaw));
         let (lat, lon) = crate::universe::latlon_from_dir(e.player.pos);

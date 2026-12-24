@@ -197,6 +197,7 @@ and `--no-api`. Details: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 | drive BeamNG vehicle mods with soft-body damage and handling; crashes between cars; simulation levels | [docs/VEHICLES.md](docs/VEHICLES.md) |
 | tune a vehicle: engine, gears, suspension, tyres, aero, damage zones, paint, lights, seats | [docs/VEHICLE_EDITOR.md](docs/VEHICLE_EDITOR.md) |
 | turn a town's roads into lanes, junctions, signals, crossings, parking and ramps | [docs/ROADS.md](docs/ROADS.md) |
+| join towns and cities by highways, winding roads, gravel tracks or Roman roads, on a map or a whole planet | [docs/HIGHWAYS.md](docs/HIGHWAYS.md) |
 | fill the roads with traffic that obeys the rules | [docs/TRAFFIC.md](docs/TRAFFIC.md) |
 | make your own planet or change the terrain | [docs/PROCGEN.md](docs/PROCGEN.md) |
 | make a planet by plates, rain and rivers, and find places on it | [docs/PLANETS.md](docs/PLANETS.md) |
@@ -245,7 +246,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 410 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 414 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -514,6 +515,16 @@ Tyres know what they stand on: asphalt, gravel, grass, mud, sand, snow and ice e
 road slippery, and wheels throw up smoke, spray and dust. Cars, crates, water and trees share one physical world: a car
 scatters cones, is stopped by a concrete block, floats for half a minute in a lake and goes down by the nose, and a tree
 that falls on it dents the roof.
+
+`plan_highways {build: true}` joins every town, port and lone place by a whole road network in seconds: motorways with
+slip roads, main and secondary roads, winding roads with hairpins for racing, lanes, gravel tracks or paved Roman roads,
+as the period, region, traffic and land call for. Bends are banked and open gradually, bridges cross rivers and other
+roads, barriers and signs stand where they are needed, and surfaces age. `plan_world` lays out the cities and main roads
+of a whole planet, and `build_world_area` builds the part round you. Guide: [docs/HIGHWAYS.md](docs/HIGHWAYS.md).
+
+| | |
+| --- | --- |
+| ![A motorway between a wood and a marsh, planned by plan_highways](docs/images/highways/motorway_air.jpg) | ![Cities and main roads planned for a whole planet by plan_world](docs/images/highways/planet_map.jpg) |
 
 Every vehicle can be tuned live through the agent API (engine curve, gears, suspension on the mod's own beams,
 tyres, brakes, aero, ballast, damage zones, paint), has working lights and indicators, moving gauges, and reports

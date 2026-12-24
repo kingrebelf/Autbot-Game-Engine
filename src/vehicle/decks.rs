@@ -7,10 +7,12 @@
 //! ground the vehicles see (`world::site_ground`) is the higher of the terrain and the drawn road.
 //!
 //! The grid is rebuilt when the architect's plans change (a settlement built or cleared) or a scene is loaded.
-//! A place where two roads cross at different heights (an overpass) keeps the upper one.
+//! The bridges of highways (`data.kit.h`) are a layer of their own, so that a car goes under an overpass as well as
+//! over it: who asks says from what height (`from_height`), and a deck well over that is not ground.
 
 use super::grip::Under;
 use glam::{DVec3, Vec2};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -25,11 +27,47 @@ pub fn scene_loaded() {
     SCENE_EPOCH.fetch_add(1, Ordering::Relaxed);
 }
 
+thread_local! {
+    static FROM: Cell<f64> = const { Cell::new(f64::INFINITY) };
+}
+/// A deck up to this far above the height asked from is still stood on.
+const UP: f64 = 1.3;
+
+/// Run `f` with the ground seen from height `y` (site frame): bridges over that height are not in the way.
+pub fn from_height<R>(y: f64, f: impl FnOnce() -> R) -> R {
+    let old = FROM.with(|c| c.replace(y));
+    let r = f();
+    FROM.with(|c| c.set(old));
+    r
+}
+
+pub fn asked_from() -> f64 {
+    FROM.with(|c| c.get())
+}
+
+type Tiles<T> = HashMap<(i32, i32), Box<[T]>>;
+
+/// Road surfaces, none over another.
+#[derive(Default)]
+struct Layer {
+    h: Tiles<f32>,
+    /// what the road is made of there (`grip::Under`)
+    made: Tiles<u8>,
+}
+
+fn cell(tiles: &Tiles<f32>, i: i64, j: i64) -> f32 {
+    let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
+    match tiles.get(&(ti, tj)) {
+        Some(t) => t[(j.rem_euclid(TILE as i64) as usize) * TILE + i.rem_euclid(TILE as i64) as usize],
+        None => f32::NAN,
+    }
+}
+
 #[derive(Default)]
 pub struct Decks {
-    tiles: HashMap<(i32, i32), Box<[f32]>>,
-    /// what the road is made of there (`grip::Under`)
-    made: HashMap<(i32, i32), Box<[u8]>>,
+    /// roads on the ground, and the decks of highway bridges
+    tiles: Layer,
+    over: Layer,
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
@@ -38,17 +76,10 @@ pub struct Decks {
 }
 
 impl Decks {
-    fn cell(&self, i: i64, j: i64) -> f32 {
+    fn put(&mut self, over: bool, i: i64, j: i64, h: f32, under: Under) {
         let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
-        match self.tiles.get(&(ti, tj)) {
-            Some(t) => t[(j.rem_euclid(TILE as i64) as usize) * TILE + i.rem_euclid(TILE as i64) as usize],
-            None => f32::NAN,
-        }
-    }
-
-    fn put(&mut self, i: i64, j: i64, h: f32, under: Under) {
-        let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
-        let t = self.tiles.entry((ti, tj)).or_insert_with(|| vec![f32::NAN; TILE * TILE].into_boxed_slice());
+        let l = if over { &mut self.over } else { &mut self.tiles };
+        let t = l.h.entry((ti, tj)).or_insert_with(|| vec![f32::NAN; TILE * TILE].into_boxed_slice());
         let k = (j.rem_euclid(TILE as i64) as usize) * TILE + i.rem_euclid(TILE as i64) as usize;
         if t[k].is_nan() {
             self.cells += 1;
@@ -56,27 +87,42 @@ impl Decks {
             return;
         }
         t[k] = h;
-        self.made.entry((ti, tj)).or_insert_with(|| vec![0; TILE * TILE].into_boxed_slice())[k] = under as u8;
+        l.made.entry((ti, tj)).or_insert_with(|| vec![0; TILE * TILE].into_boxed_slice())[k] = under as u8;
     }
 
     /// What the drawn road at (x, z) is made of (where `height` finds one).
     pub fn under(&self, x: f64, z: f64) -> Under {
+        let low = Self::sample(&self.tiles.h, x, z);
+        let l = if self.bridge(x, z).is_some_and(|b| low.is_none_or(|a| b >= a)) { &self.over } else { &self.tiles };
         let (i, j) = ((x / CELL).floor() as i64, (z / CELL).floor() as i64);
         // (a point at the edge may lie in a cell whose centre is off the road: ask its neighbours)
         let (di, dj) = (if (x / CELL).fract().rem_euclid(1.0) < 0.5 { -1 } else { 1 }, if (z / CELL).fract().rem_euclid(1.0) < 0.5 { -1 } else { 1 });
-        let (i, j) = [(i, j), (i + di, j), (i, j + dj), (i + di, j + dj)].into_iter().find(|c| !self.cell(c.0, c.1).is_nan()).unwrap_or((i, j));
+        let (i, j) = [(i, j), (i + di, j), (i, j + dj), (i + di, j + dj)].into_iter().find(|c| !cell(&l.h, c.0, c.1).is_nan()).unwrap_or((i, j));
         let n = TILE as i64;
-        self.made.get(&(i.div_euclid(n) as i32, j.div_euclid(n) as i32)).map_or(Under::Asphalt, |t| Under::of_index(t[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize]))
+        l.made.get(&(i.div_euclid(n) as i32, j.div_euclid(n) as i32)).map_or(Under::Asphalt, |t| Under::of_index(t[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize]))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.tiles.is_empty()
+        self.tiles.h.is_empty() && self.over.h.is_empty()
     }
 
     /// Height of the drawn road at (x, z) in the site frame, if a road is drawn there: bilinear between the cell
     /// centres that hold one.
     pub fn height(&self, x: f64, z: f64) -> Option<f64> {
-        if self.tiles.is_empty() {
+        let low = Self::sample(&self.tiles.h, x, z);
+        match (low, self.bridge(x, z)) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The deck of a highway bridge there, unless it is overhead (`from_height`).
+    pub fn bridge(&self, x: f64, z: f64) -> Option<f64> {
+        Self::sample(&self.over.h, x, z).filter(|h| *h <= asked_from() + UP)
+    }
+
+    fn sample(tiles: &Tiles<f32>, x: f64, z: f64) -> Option<f64> {
+        if tiles.is_empty() {
             return None;
         }
         let fx = x / CELL - 0.5;
@@ -86,7 +132,7 @@ impl Decks {
         let mut sum = 0.0;
         let mut wsum = 0.0;
         for (di, dj, w) in [(0, 0, (1.0 - tx) * (1.0 - tz)), (1, 0, tx * (1.0 - tz)), (0, 1, (1.0 - tx) * tz), (1, 1, tx * tz)] {
-            let h = self.cell(i + di, j + dj);
+            let h = cell(tiles, i + di, j + dj);
             if !h.is_nan() && w > 1e-6 {
                 sum += h as f64 * w;
                 wsum += w;
@@ -99,6 +145,10 @@ impl Decks {
     /// Rasterise one triangle of a road surface (site frame): every cell whose centre lies in it gets the
     /// triangle's height there (the highest when several cover it).
     pub fn add_triangle(&mut self, a: DVec3, b: DVec3, c: DVec3, under: Under) {
+        self.triangle(false, a, b, c, under);
+    }
+
+    fn triangle(&mut self, over: bool, a: DVec3, b: DVec3, c: DVec3, under: Under) {
         let (lo_x, hi_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
         let (lo_z, hi_z) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
         if hi_x - lo_x > 400.0 || hi_z - lo_z > 400.0 {
@@ -124,7 +174,7 @@ impl Decks {
                     continue;
                 }
                 let h = a.y as f32 * w0 + b.y as f32 * w1 + c.y as f32 * w2;
-                self.put(i, j, h, under);
+                self.put(over, i, j, h, under);
             }
         }
     }
@@ -146,6 +196,20 @@ impl Decks {
         }
         self.roads += 1;
     }
+}
+
+/// Rasterise a piece of highway (`data.kit.h`).
+fn add_highway(d: &mut Decks, r: &crate::architect::highways::draw::Ribbon, to_site: &dyn Fn(DVec3) -> DVec3) {
+    let rows: Vec<[DVec3; 3]> = r.deck_rows().iter().map(|r| r.map(|p| to_site(p.as_dvec3()))).collect();
+    let made = Under::of_road(&r.surface);
+    for (i, w) in rows.windows(2).enumerate() {
+        let over = r.on_bridge(i);
+        for j in 0..2 {
+            d.triangle(over, w[0][j], w[0][j + 1], w[1][j + 1], made);
+            d.triangle(over, w[0][j], w[1][j + 1], w[1][j], made);
+        }
+    }
+    d.roads += 1;
 }
 
 /// Rows of a road kit entity in the site frame: (rows, offsets, half width). `to_site` turns a point of the
@@ -191,14 +255,19 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
     let bname = e.cosmos.bodies[fb].def.name.clone();
     for en in crate::world::all_entities(e) {
         let on_body = if en.body.is_empty() { home } else { en.body == bname };
-        if !on_body || en.data.get("kit").and_then(|k| k.get("r")).is_none() {
+        let Some(kit) = en.data.get("kit").filter(|k| k.get("r").is_some() || k.get("h").is_some()) else { continue };
+        if !on_body {
             continue;
         }
         let o = DVec3::new(en.position[0] as f64, en.position[1] as f64, en.position[2] as f64);
         let ob = site.to_body(o);
         let (ex, eu, ez) = site.axes_at(ob);
         let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
-        if let Some((rows, offsets, hw)) = kit_rows(&en.data, &to_site) {
+        if let Some(h) = kit.get("h") {
+            if let Ok(r) = <crate::architect::highways::draw::Ribbon as serde::Deserialize>::deserialize(h) {
+                add_highway(&mut d, &r, &to_site);
+            }
+        } else if let Some((rows, offsets, hw)) = kit_rows(&en.data, &to_site) {
             let made = en.data["kit"]["r"].get("surface").and_then(|s| s.as_str()).unwrap_or("asphalt");
             d.add_rows(&rows, &offsets, hw, Under::of_road(made));
         }
@@ -213,6 +282,27 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_car_goes_under_an_overpass_and_over_it() {
+        use crate::architect::highways::draw::{Ribbon, ROW};
+        let row = |s: f32, y: f32| {
+            let mut r = [0.0f32; ROW];
+            (r[0], r[1], r[2], r[3]) = (s, s, y, -4.0);
+            (r[4], r[5], r[6]) = (s, y, 0.0);
+            (r[7], r[8], r[9]) = (s, y, 4.0);
+            r
+        };
+        // 100 m along x, a bridge from 40 to 60, 6 m up
+        let r = Ribbon { rows: (0..=10).map(|i| row(i as f32 * 10.0, 6.0)).collect(), bridges: vec![[40.0, 60.0]], ..Default::default() };
+        let mut d = Decks::default();
+        add_highway(&mut d, &r, &|p| p);
+        assert_eq!(d.height(50.0, 0.5).map(|h| h.round()), Some(6.0), "nobody in particular asks: the top");
+        assert_eq!(from_height(6.5, || d.height(50.0, 0.5)).map(|h| h.round()), Some(6.0), "a car on the bridge");
+        assert_eq!(from_height(0.5, || d.height(50.0, 0.5)), None, "a car on the road below");
+        assert!(from_height(0.5, || d.height(20.0, 0.5)).is_some(), "the bank is no bridge");
+        assert_eq!(asked_from(), f64::INFINITY);
+    }
 
     #[test]
     fn deck_heights_from_road_rows() {

@@ -383,11 +383,14 @@ pub fn plan(net: &RoadNetwork, jid: JunctionId, cfg: Option<&SignalConfig>) -> S
     let all_walks: Vec<u16> = j.legs.iter().filter_map(|l| l.crossing.map(|c| c.idx)).collect();
     let mut phases: Vec<Phase> = vec![];
     let mv = |c: u16| j.connectors[c as usize].movement;
-    let split = groups.len() > 2;
+    let lanes_in = |k: usize| net.road(j.legs[k].road).map(|r| if j.legs[k].at_b { r.profile.lanes_fwd } else { r.profile.lanes_back }).unwrap_or(1);
+    // Out of town a car that waits to turn across the traffic holds up everybody behind it on a one-lane approach: each
+    // approach gets its own green there.
+    let held_up = all_walks.is_empty() && groups.iter().any(|g| g.len() == 2 && g.iter().any(|&k| lanes_in(k) <= 1 && by_leg[k].iter().any(|&c| mv(c) == far)));
+    let split = groups.len() > 2 || held_up;
     let ped_only = cfg.pedestrian_phase.unwrap_or(split && !all_walks.is_empty());
     if !split {
         for g in &groups {
-            let lanes_in = |k: usize| net.road(j.legs[k].road).map(|r| if j.legs[k].at_b { r.profile.lanes_fwd } else { r.profile.lanes_back }).unwrap_or(1);
             let pair = g.len() == 2;
             let has_far = g.iter().any(|&k| by_leg[k].iter().any(|&c| mv(c) == far || mv(c) == Movement::UTurn));
             let prot = cfg.protected_turns.unwrap_or(pair && has_far && g.iter().any(|&k| lanes_in(k) >= 2 || j.legs[k].rank >= 4));
