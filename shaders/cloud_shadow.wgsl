@@ -41,6 +41,6 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     }
     // the sky's own extinction (cloud_march_near's sigma); light scattered forward through thin cloud keeps a
     // little of the sun in the deepest shadow
-    let t = 0.08 + 0.92 * exp(-od * 0.007);
+    let t = 0.08 + 0.92 * exp(-od * CLOUD_EXT * 0.35);
     textureStore(cs_out, gid.xy, vec4f(t, od, 0.0, 1.0));
 }

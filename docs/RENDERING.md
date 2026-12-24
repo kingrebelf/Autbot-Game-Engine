@@ -615,19 +615,29 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
 
 ## Sky, sun, stars and clouds
 
-`shaders/sky.wgsl`
+`src/skyatmo.rs`, `shaders/sky.wgsl`, `cloud_march` in `shaders/lighting.wgsl`
 
-- **Sky lookup:** single scattering in the atmosphere (Rayleigh and Mie) is integrated every frame into a small
-  256 x 128 texture. The sky dome, the fog colour and the ambient light all read from it, so they always agree
-  with the time of day.
+![Before (left) and after (right): noon, golden hour, sunset, overcast](images/rendering/sky_before_after.jpg)
+
+- **Sky lookup:** the air scatters sunlight once in the shader and every further time through two small tables made
+  at start-up (Hillaire 2020): how much sunlight reaches any height at any sun angle, and what all the later bounces
+  add. Ozone is in it, which is what keeps the zenith blue after sunset. The result is a 256 x 128 texture made every
+  frame. The sun that lights the ground is coloured by the same air, so sky and sunlight agree at every hour.
+- **Sky with its clouds:** a second 256 x 128 map holds the sky as it looks with the clouds in it, a sixteenth of it
+  renewed each frame. Reflections in water, puddles and glossy surfaces read it.
+- **Sky light:** that map is summed over every direction into a 32 x 16 map of the light a surface receives by the way
+  it faces. All ambient light is one read of it: under a grey sky it is grey and even, at sunset the side towards the
+  glow is warm and the other blue. The light probes' escaping rays read the sky with its clouds too.
 - **Sun:** its direction comes from the positions and rotations of the bodies, so day and night depend on where
   you are on which planet. Its colour reddens near the horizon.
 - **Atmosphere strength** is a property of each body (`atmosphere`, 0 to 1): Selene has none and a black sky.
 - **Stars** are fixed to the star system and appear when the sky is dark.
 - **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
-- **Clouds:** one cumulus layer (1.9 to 3.5 km up), marched along each view ray and lit by a short march towards
-  the sun. Seen from the ground, flown through and looked down on. They cast shadows on everything below them
-  ([Cloud shadows](#cloud-shadows-and-light-shafts)).
+- **Clouds:** a cumulus layer (1.9 to 4.3 km up), marched along each view ray through a tiling 3D noise (Perlin-Worley,
+  128^3, plus a 64^3 detail noise for the edges). The noise is ranked, so `cloud_cover` is the share of sky covered. Light
+  is five steps towards the sun with three orders of scattering, which gives bright edges, dark bases and a silver
+  lining. High thin cirrus lies at 9 km. Clouds are seen from the ground, flown through and looked down on, and cast
+  shadows on everything below them ([Cloud shadows](#cloud-shadows-and-light-shafts)).
 
 From orbit the same shaders draw the atmosphere as a thin shell around the planet.
 
@@ -640,8 +650,8 @@ of 24 x 24 km centred on the camera, laid on the plane across the local up, `clo
 side (512 by default: 47 m a texel). For each texel it takes the point in the middle of the cloud layer above it and
 marches the ray to the sun through that point from the base of the layer to its top (10 steps, no more than 12 km
 of a low sun's long path), summing `cloud_shape`, the same density function the sky marches, so the shadows belong
-to the clouds you see and move with them. It stores the sunlight that gets through: `0.08 + 0.92 exp(-0.007 *
-depth)` (the sky's own extinction; the floor is the forward-scattered light of thin cloud).
+to the clouds you see and move with them. It stores the sunlight that gets through: `0.08 + 0.92 exp(-0.0105 *
+depth)` (a third of the sky's own extinction, since cloud scatters most light onwards; the floor is the forward-scattered light of thin cloud).
 
 A point below the clouds finds its texel by following its own ray to the sun up to the middle of the layer, so one
 map serves the valley floor, a tree top and a hill alike, and shadows fall where the sun puts them (long and
@@ -769,6 +779,8 @@ not expose. Not done.
 2. **Automatic exposure** (`exposure_speed`, `exposure`): the average brightness of the image is measured and the
    exposure adapts over time, like an eye or a camera: walking from a meadow into dense forest brightens the
    image after a moment. `exposure` multiplies the result.
+   On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
+   (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
 4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
@@ -857,8 +869,11 @@ peak.
   `src/groundtex.rs`). `AUTBOT_DUMP_GROUND=<dir> cargo test --release dump_ground -- --ignored` writes each
   layer's height map for a look without a GPU.
 - **Water** (`shaders/water.wgsl`): the sea-level sphere, drawn with the terrain's patches wherever the ground
-  dips below it. Depth sets colour and opacity; the surface reflects the sky lookup and the sun. It does not
-  reflect terrain or trees and does not flow.
+  dips below it. Depth sets colour and opacity. Small waves come from a looping tile of a real wind-sea spectrum
+  (`src/waves.rs`: 24 m, 128 x 128 texels, 48 moments of a 12 s loop), laid over the swell at several sizes. Waves
+  too small to see at a distance are not lost: their steepness widens the sun's glitter path and softens the mirror,
+  as on a real sea. It reflects the sky with its clouds and the scene on screen, and light shines green through the crests. Rivers have their
+  own ripples along the flow.
 - **Vegetation** (`shaders/veg.wgsl`): see [VEGETATION.md](VEGETATION.md).
 - **Grass** (`shaders/grass.wgsl`): no stored data; blades are generated around the camera each frame.
 - **Entities** (`shaders/entity.wgsl`): primitives, `tree:` meshes and glTF models with a colour and an emissive

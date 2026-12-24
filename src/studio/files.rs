@@ -27,12 +27,13 @@ pub fn dirty(e: &Engine) -> bool {
     saved == u64::MAX || now > saved
 }
 
-/// The scene as the game has it: with the Studio open the player stands where they were, not at the editor camera.
-pub fn scene_json(e: &mut Engine) -> Value {
-    let Some(game) = e.studio.saved.clone().filter(|_| e.studio.open) else { return e.scene_json() };
+/// Run `f` with the world as the game has it: with the Studio open the player stands where they were, not at the
+/// editor camera.
+pub fn as_game<T>(e: &mut Engine, f: impl FnOnce(&mut Engine) -> T) -> T {
+    let Some(game) = e.studio.saved.clone().filter(|_| e.studio.open) else { return f(e) };
     let cam = Saved::of(e);
     game.restore(e);
-    let v = e.scene_json();
+    let v = f(e);
     cam.restore(e);
     v
 }
@@ -154,10 +155,13 @@ pub fn recover(e: &mut Engine) {
         return;
     }
     e.studio.autosave_seq = seq;
-    let v = scene_json(e);
+    let shot = match as_game(e, |e| crate::world::snapshot::Snapshot::take(e, |scene| scene)) {
+        Ok(s) => s,
+        Err(er) => return log::warn!("studio recovery copy: {er}"),
+    };
     // writing a big world takes a while: not on the frame's time
     std::thread::spawn(move || {
-        let r = crate::world::file_text(&v).and_then(|t| crate::robust::write_atomic(std::path::Path::new(RECOVERY), t));
+        let r = shot.text().and_then(|t| crate::robust::write_atomic(std::path::Path::new(RECOVERY), t));
         if let Err(er) = r {
             log::warn!("studio recovery copy: {er}");
         }

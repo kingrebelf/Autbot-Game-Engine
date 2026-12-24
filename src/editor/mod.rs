@@ -156,11 +156,10 @@ fn nested(e: &mut Engine, params: &Value, f: impl FnOnce(&mut Engine, &Value) ->
 /// Capture, run, diff, check region claims, record.
 fn journaled(e: &mut Engine, name: &str, params: &Value, scope: Scope, m: Meta, f: impl FnOnce(&mut Engine, &Value) -> Result<Value, String>) -> Result<Value, String> {
     let pre = with_journal(e, |j, e| j.pre(e, &scope));
-    e.world.store.log = Some(Default::default());
+    e.world.store.track_start();
     let r = nested(e, params, f);
-    let log = e.world.store.log.take().unwrap_or_default();
-    let mut items = with_journal(e, |j, e| j.post(e, pre));
-    Journal::add_stored(&mut items, log);
+    let stored = e.world.store.track_take();
+    let items = with_journal(e, |j, e| j.post(e, pre, stored));
     if items.is_empty() {
         return r;
     }
@@ -243,23 +242,20 @@ impl Doc for Engine {
         }
     }
     fn entity(&self, id: u32) -> Option<Entity> {
-        self.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).cloned().or_else(|| crate::world::get(self, id))
+        let live = self.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).cloned();
+        live.or_else(|| crate::world::get(self, id))
+    }
+    fn stored(&self, ids: &HashSet<u32>) -> Vec<Entity> {
+        self.world.store.get_many(ids)
     }
     fn put_entities(&mut self, es: Vec<Entity>) {
-        // those that are not live go back to the world store or, where the camera is, into the live world
-        let live: HashSet<u32> = self.scripts.ctx.borrow().entities.iter().map(|x| x.id).collect();
-        let (es, away): (Vec<Entity>, Vec<Entity>) = es.into_iter().partition(|x| live.contains(&x.id) || !crate::world::would_store(self, x));
-        crate::world::remove_ids(self, &es.iter().chain(&away).map(|x| x.id).filter(|id| !live.contains(id)).collect());
-        for x in away {
-            self.script_inited.remove(&format!("entity:{}", x.id));
-            {
-                let mut c = self.scripts.ctx.borrow_mut();
-                c.next_id = c.next_id.max(x.id);
-            }
-            crate::world::place(self, x);
-        }
+        let ids: HashSet<u32> = es.iter().map(|x| x.id).collect();
+        // (the ones kept in the world store come out of it, and go back to it below when they are far away)
+        crate::world::remove_ids(self, &ids);
+        let parents: HashSet<u32> = es.iter().map(|x| x.parent).filter(|p| *p != 0).collect();
+        let mut place = vec![];
         let mut c = self.scripts.ctx.borrow_mut();
-        let mut index: std::collections::HashMap<u32, usize> = c.entities.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
+        let index: std::collections::HashMap<u32, usize> = c.entities.iter().enumerate().map(|(i, x)| (x.id, i)).collect();
         for x in es {
             let id = x.id;
             self.rigid.remove(&id);
@@ -273,10 +269,17 @@ impl Doc for Engine {
                 None => {
                     self.script_inited.remove(&format!("entity:{id}"));
                     c.next_id = c.next_id.max(id);
-                    index.insert(id, c.entities.len());
-                    c.entities.push(x);
+                    if parents.contains(&id) {
+                        c.entities.push(x);
+                    } else {
+                        place.push(x);
+                    }
                 }
             }
+        }
+        drop(c);
+        for x in place {
+            crate::world::place(self, x);
         }
     }
     fn remove_entities(&mut self, ids: &HashSet<u32>) {
@@ -619,12 +622,11 @@ fn rollback(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let m = Meta { author: if m.author.is_empty() { "agent".into() } else { m.author }, workspace: m.workspace };
     let (seqs, conflicts, items) = with_journal(e, |j, e| -> Result<_, String> {
         let pre = j.pre(e, &Scope::Full { sections });
-        e.world.store.log = Some(Default::default());
-        let done = j.revert(e, &sel, force, partial);
-        let log = e.world.store.log.take().unwrap_or_default();
-        let (seqs, conflicts) = done?;
-        let mut items = j.post(e, pre);
-        Journal::add_stored(&mut items, log);
+        e.world.store.track_start();
+        let r = j.revert(e, &sel, force, partial);
+        let stored = e.world.store.track_take();
+        let (seqs, conflicts) = r?;
+        let items = j.post(e, pre, stored);
         Ok((seqs, conflicts, items))
     })?;
     if seqs.is_empty() {

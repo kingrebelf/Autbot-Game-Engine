@@ -125,7 +125,7 @@ pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 6] {
 }
 
 /// IEEE half from f32 (uvs of leaf cards, 0..1).
-fn f16_bits(x: f32) -> u32 {
+pub fn f16_bits(x: f32) -> u32 {
     let b = x.to_bits();
     let sign = (b >> 16) & 0x8000;
     let e = ((b >> 23) & 0xff) as i32 - 127 + 15;

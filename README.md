@@ -360,6 +360,19 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 
 ![Native (left), half resolution with TAAU (middle) and half resolution stretched (right)](docs/images/rendering/taau_crop.jpg)
 
+- **Sky, clouds and water.** The sky is worked out from the air itself, with every order of scattering and ozone, so
+  noon, golden hour, dusk and moonlight each get their real colours. Volumetric clouds have cauliflower tops, dark
+  flat bases and bright rims, and hold the last light after sunset. All shade and every reflection takes its light from
+  that sky, clouds included. Lakes and seas carry a real wind-sea spectrum: glitter towards the sun, clouds in the
+  mirror, light through the crests. Details: [docs/RENDERING.md](docs/RENDERING.md#sky-sun-stars-and-clouds).
+
+![The same places before (left) and after (right): noon, golden hour, sunset, overcast](docs/images/rendering/sky_before_after.jpg)
+
+| | |
+|---|---|
+| ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
+| ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
+
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
   on, the picture goes out as scRGB or HDR10, with highlights up to the display's peak brightness and the
