@@ -10,7 +10,7 @@ struct CullParams {
                                // z extra tile radius (thinned instances grow), w largest view distance of any archetype
     // shadow casters (shadows.rs CasterCull), by cascade
     sun: vec4f,                // xyz towards the sun, w bit c set: cascade c leaves out casters whose shadow is not seen
-    reach: array<vec4f, 4>,    // x lowest ground (camera-relative), y longest sweep, z sine of the turn, w metres of movement allowed for
+    reach: array<vec4f, 4>,    // x lowest ground (camera-relative), y how far off its shadows are looked up, z sine of the turn, w metres of movement allowed for
     inner: array<vec4f, 4>,    // x radius inside which smaller cascades are read, y lowest ground in there
 };
 
@@ -62,15 +62,21 @@ fn shadow_matters(v: u32, c: vec3f, r: f32) -> bool {
     let k = v - 1u;
     if ((u32(C.sun.w) & (1u << k)) == 0u) { return true; }
     let q = C.reach[k];
-    let b = c - C.sun.xyz * clamp((c.y + r - q.x) / C.sun.y, 0.0, q.y);
-    let la = length(c) * q.z;
+    // the part of the sweep that is near enough for the cascade to be read there
+    let along = dot(c, C.sun.xyz);
+    let t0 = max(along - q.y - r, 0.0);
+    let t1 = min(max((c.y + r - q.x) / C.sun.y, 0.0), along + q.y + r);
+    if (t1 < t0) { return false; }
+    let a = c - C.sun.xyz * t0;
+    let b = c - C.sun.xyz * t1;
+    let la = length(a) * q.z;
     let lb = length(b) * q.z;
     for (var i = 0u; i < 5u; i++) {
         let pl = C.planes[i];
-        if (max(dot(pl.xyz, c) + la, dot(pl.xyz, b) + lb) + pl.w < -(r + q.w)) { return false; }
+        if (max(dot(pl.xyz, a) + la, dot(pl.xyz, b) + lb) + pl.w < -(r + q.w)) { return false; }
     }
     let n = C.inner[k];
-    let e = c - C.sun.xyz * clamp((c.y + r - n.y) / C.sun.y, 0.0, q.y);
+    let e = c - C.sun.xyz * max((c.y + r - n.y) / C.sun.y, 0.0);
     return !(max(length(c), length(e)) + r < n.x);
 }
 
