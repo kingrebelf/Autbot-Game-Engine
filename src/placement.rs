@@ -475,7 +475,7 @@ fn load_rules() -> (RuleSet, Option<String>) {
 }
 
 pub fn rules() -> RuleSet {
-    rules_cell().lock().unwrap().clone()
+    rules_cell().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 // ------------------------------------------------------------------ entity bounds
@@ -504,7 +504,7 @@ pub fn local_box(e: &Engine, ent: &Entity) -> LocalBox {
     if let Some(b) = primitive_box(&ent.mesh) {
         return b;
     }
-    if let Some(b) = bounds_cache().lock().unwrap().get(&ent.mesh) {
+    if let Some(b) = bounds_cache().lock().unwrap_or_else(|e| e.into_inner()).get(&ent.mesh) {
         return *b;
     }
     let found = if let Some((verts, idx)) = e.renderer.entity_mesh_data(&ent.mesh) {
@@ -519,7 +519,7 @@ pub fn local_box(e: &Engine, ent: &Entity) -> LocalBox {
         None
     };
     let b = found.unwrap_or(LocalBox::UNIT);
-    bounds_cache().lock().unwrap().insert(ent.mesh.clone(), b);
+    bounds_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(ent.mesh.clone(), b);
     b
 }
 
@@ -1475,7 +1475,7 @@ pub fn placement_rules(_e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut note = None;
     if p.get("reload").and_then(|v| v.as_bool()) == Some(true) {
         let (rs, n) = load_rules();
-        *rules_cell().lock().unwrap() = rs;
+        *rules_cell().lock().unwrap_or_else(|e| e.into_inner()) = rs;
         note = n;
     }
     let mut changed = vec![];
@@ -1485,7 +1485,7 @@ pub fn placement_rules(_e: &mut Engine, p: &Value) -> Result<Value, String> {
             Value::Object(_) => vec![serde_json::from_value(v.clone()).map_err(|e| format!("set: {e}"))?],
             _ => return Err("set must be a rule object or a list of them".into()),
         };
-        changed = rules_cell().lock().unwrap().merge(list)?;
+        changed = rules_cell().lock().unwrap_or_else(|e| e.into_inner()).merge(list)?;
     }
     let rs = rules();
     let list: Vec<Value> = match p.get("name").and_then(|v| v.as_str()) {

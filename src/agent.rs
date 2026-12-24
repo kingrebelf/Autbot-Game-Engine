@@ -109,7 +109,7 @@ pub fn check_path(path: &str, write_exts: Option<&[&str]>) -> Result<PathBuf, St
     if t.contains('\0') {
         return Err("path contains a NUL character".into());
     }
-    if t.starts_with("\\\\") || t.starts_with("//") {
+    if crate::robust::is_network_path(t) {
         return Err(format!("network paths are not allowed: {t}"));
     }
     let pb = PathBuf::from(t);

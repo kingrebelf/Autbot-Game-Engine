@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 /// Parse relaxed JSON (jbeam, pc, materials). Errors say where (line and column).
 pub fn parse(text: &str) -> Result<Value, String> {
-    let mut p = P { s: text.as_bytes(), i: 0 };
+    let mut p = P { s: text.as_bytes(), i: 0, depth: 0 };
     // a byte order mark is not content
     if p.s.starts_with(&[0xEF, 0xBB, 0xBF]) {
         p.i = 3;
@@ -22,9 +22,13 @@ pub fn parse(text: &str) -> Result<Value, String> {
     Ok(v)
 }
 
+/// How deep values and expressions may nest (real mods stay under 20): the readers call themselves.
+const MAX_DEPTH: u32 = 128;
+
 struct P<'a> {
     s: &'a [u8],
     i: usize,
+    depth: u32,
 }
 
 impl P<'_> {
@@ -65,6 +69,16 @@ impl P<'_> {
     }
 
     fn value(&mut self) -> Result<Value, String> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.err("nested too deeply"));
+        }
+        self.depth += 1;
+        let v = self.value_inner();
+        self.depth -= 1;
+        v
+    }
+
+    fn value_inner(&mut self) -> Result<Value, String> {
         match self.peek() {
             None => Err(self.err("unexpected end of file")),
             Some(b'{') => self.object(),
@@ -345,7 +359,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
 /// `pow`, `exp`, `log`, `sign`, `lerp`. Missing variables are `nil` (so `$x == nil` tests for them).
 pub fn eval(src: &str, vars: &Vars) -> Result<f64, String> {
     let toks = lex(src)?;
-    let mut e = Ev { t: &toks, i: 0, vars, src };
+    let mut e = Ev { t: &toks, i: 0, vars, src, depth: 0 };
     let v = e.ternary()?;
     if e.i < toks.len() {
         return Err(format!("could not read all of expression '{src}'"));
@@ -358,6 +372,7 @@ struct Ev<'a> {
     i: usize,
     vars: &'a Vars,
     src: &'a str,
+    depth: u32,
 }
 
 type R = Result<Option<f64>, String>;
@@ -385,8 +400,13 @@ impl Ev<'_> {
                 return Err(format!("expected ':' in '{}'", self.src));
             }
             self.i += 1;
-            let b = self.ternary()?;
-            return Ok(if truthy(c) { a } else { b });
+            if self.depth >= MAX_DEPTH {
+                return Err("expression has too many choices".into());
+            }
+            self.depth += 1;
+            let b = self.ternary();
+            self.depth -= 1;
+            return Ok(if truthy(c) { a } else { b? });
         }
         Ok(c)
     }
@@ -487,6 +507,17 @@ impl Ev<'_> {
     }
 
     fn unary(&mut self) -> R {
+        // (every way an expression nests comes through here)
+        if self.depth >= MAX_DEPTH {
+            return Err(format!("expression '{}' is nested too deeply", self.src.chars().take(60).collect::<String>()));
+        }
+        self.depth += 1;
+        let v = self.unary_inner();
+        self.depth -= 1;
+        v
+    }
+
+    fn unary_inner(&mut self) -> R {
         if self.next_is("-") {
             self.i += 1;
             return Ok(self.unary()?.map(|x| -x));
@@ -617,6 +648,15 @@ mod tests {
         assert_eq!(num(&v["d"]), Some(0.5));
         assert_eq!(num(&v["e"]), Some(2.0));
         assert_eq!(num(&v["a2"]), Some(2.0));
+    }
+
+    #[test]
+    fn endless_nesting_is_an_error_not_a_crash() {
+        assert!(parse(&"[".repeat(200_000)).is_err());
+        assert!(parse(&"{\"a\":".repeat(100_000)).is_err());
+        assert!(eval(&"(".repeat(200_000), &Vars::new()).is_err());
+        assert!(eval(&format!("{}1", "-".repeat(200_000)), &Vars::new()).is_err());
+        assert!(eval(&format!("{}1", "1 ? 1 : ".repeat(100_000)), &Vars::new()).is_err());
     }
 
     #[test]

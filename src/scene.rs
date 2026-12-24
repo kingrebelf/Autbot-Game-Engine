@@ -583,8 +583,12 @@ pub fn check_gltf_path(path: &str) -> anyhow::Result<()> {
 /// Load a glTF/GLB file into a single mesh (all primitives merged, node transforms
 /// applied through the hierarchy, base colours baked into vertices).
 pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
+    crate::robust::guard_result("the model loader", || load_gltf_inner(path)).map_err(anyhow::Error::msg)
+}
+
+fn load_gltf_inner(path: &str) -> anyhow::Result<Mesh> {
     check_gltf_path(path)?;
-    let (doc, buffers, images) = gltf::import(path)?;
+    let (doc, buffers, images) = crate::robust::import_gltf(path).map_err(anyhow::Error::msg)?;
     let mut mesh = Mesh::default();
     let mut skipped = 0;
     // every scene's roots; a file without scenes falls back to nodes that nobody parents
@@ -603,6 +607,16 @@ pub fn load_gltf(path: &str) -> anyhow::Result<Mesh> {
 }
 
 impl Entity {
+    /// Keep a transform written by a script finite and in range: a NaN would reach the physics, and a scene file
+    /// holds it as `null`, which no loader accepts.
+    pub fn sanitize_transform(&mut self) {
+        for (v, default, limit) in [(&mut self.position, 0.0, 1.0e7), (&mut self.rotation, 0.0, 1.0e6), (&mut self.scale, 1.0, 1.0e5), (&mut self.color, 0.8, 1000.0), (&mut self.velocity, 0.0, 1.0e5)] {
+            for x in v.iter_mut() {
+                *x = if x.is_finite() { x.clamp(-limit, limit) } else { default };
+            }
+        }
+    }
+
     /// Make an entity from outside (API, scene file) safe to simulate and draw:
     /// no NaN or infinity, sane sizes, bounded text.
     pub fn sanitize(&mut self) {

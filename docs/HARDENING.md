@@ -97,3 +97,19 @@ HTTP and over MCP stdio (about 190 calls per transport, 0 failures).
   `cargo test --release` on a machine with one.
 - `agent.rs` uses `Engine::ground`, `noise::terrain_*` and `player.pos` as a flat-world `Vec3`.
   The helpers are grouped at the top of the file so the planet work has one place to adapt.
+
+# Second review (2026-12-24): what lies under the features
+
+The whole engine was read again for ways to stop it, lose data or stall a frame. The first part of the fixes:
+
+| Problem | Fix |
+|---|---|
+| A panic anywhere in a frame ended the program and lost the session. | `src/robust.rs`: some twenty parts of `Engine::update` and every tool handler run behind a guard. Faults are counted per part, logged to `autbot_faults.log`, shown in `get_state.faults`; the world is saved once to the slot `recovered`; a part that fails five times is off until the next load. |
+| The glTF library panics or recurses without end on damaged files (cycles, float indices, images without a type), and buffers could name network paths. | One entry, `robust::import_gltf`: node depth and visits are bounded, URIs checked, non-finite floats cleaned, panics turned into errors. Used by scenes, animation, cloth and the asset library. |
+| BeamNG mods: endless recursion in jbeam values and expressions, archives and folders without limits, symbolic links followed. | Depth, file count and size limits; links are not followed. |
+| `partial_cmp().unwrap()` in a dozen sorts panicked on the first NaN, and one poisoned lock took down every later user. | `total_cmp`, and locks that go on after a panic. |
+| Scripts could write NaN into transforms, run for seconds within the operation limit, and queue requests without bound. | Setters ignore non-finite numbers, a time limit, capped queues. |
+| Long routes stalled the frame and reserved memory by the area between the end points. | 100 km limit, planning on worker threads while the game runs, failed NPC plans back off. |
+| Static colliders for loose objects were placed at the stored `position[1]`, which for `snap_to_ground` is a height above the ground. | The drawn position is used, and only entities near a loose body are sent to the solver. |
+| Files were written in place (a crash or full disk left half a file). | `robust::write_atomic`: a temporary file, synced, then renamed. |
+| The plant lists needed a 392 MB storage binding; devices with less stopped at start. | The lists shrink to what the device allows. |

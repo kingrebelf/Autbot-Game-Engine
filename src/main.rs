@@ -87,6 +87,7 @@ mod game_ui;
 mod gameplay;
 mod gameplay_api;
 mod rigid;
+mod robust;
 mod anim;
 mod ragdoll;
 mod interact;
@@ -1517,7 +1518,9 @@ impl App {
             st.engine.player.turn(yaw, pitch);
         }
         st.studio_frame();
+        st.engine.nav.live = true;
         st.engine.update(dt);
+        st.engine.nav.live = false;
         if let Some(load) = st.loading.as_mut() {
             // nobody sees the world yet: stream it in faster than during play
             st.engine.stream(256);
@@ -1790,6 +1793,17 @@ fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let msg = info.to_string();
+        if robust::guarded() {
+            // caught at a boundary (a tool, an importer, a part of the frame): noted, and the engine goes on
+            use std::io::Write;
+            if std::fs::metadata("autbot_faults.log").map_or(0, |m| m.len()) < 1 << 20
+                && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("autbot_faults.log")
+            {
+                let _ = writeln!(f, "Autbot Engine {} recovered from: {msg}\n{}\n", engine::VERSION, std::backtrace::Backtrace::force_capture());
+            }
+            log::error!("recovered from: {msg}");
+            return;
+        }
         let text = format!("Autbot Engine {} stopped unexpectedly.\n\n{msg}\n\ncommand line: {}\n", engine::VERSION, std::env::args().collect::<Vec<_>>().join(" "));
         let _ = std::fs::write("autbot_crash.log", &text);
         eprintln!("\nAutbot Engine stopped unexpectedly. Details were written to autbot_crash.log.");

@@ -129,7 +129,7 @@ fn faces(v: usize, a: f32, y: f32) -> (usize, f32) {
     // (the joint blocks are one to four beds tall, each its own)
     let b = bed(v, y).0;
     let g = ((b as f32 + 3.0 * rnd(seed, 3)) / (1.0 + 3.0 * rnd(seed + (b.div_euclid(4) as u32 & 255), 4))).floor() as i32 as u32;
-    let turn = (rnd(seed + g, 7) - 0.5) * 0.30;
+    let turn = (rnd(seed.wrapping_add(g), 7) - 0.5) * 0.30;
     let (mut best, mut at) = (f32::MAX, 0usize);
     // (the faces meet in rounded arrises: a soft minimum over them)
     let k = 0.025;
@@ -140,9 +140,9 @@ fn faces(v: usize, a: f32, y: f32) -> (usize, f32) {
         let c = (a - th).cos();
         if c > 0.05 {
             // (not every face moves with the block: some joints run on through it)
-            let moves = rnd(seed + g * 17, 60 + i as u32) < 0.6;
+            let moves = rnd(seed.wrapping_add(g.wrapping_mul(17)), 60 + i as u32) < 0.6;
             let gg = if moves { g } else { g / 3 };
-            let d = 0.9 * (1.0 + 0.12 * (rnd(seed + gg * 31, 40 + i as u32) - 0.5)) / c;
+            let d = 0.9 * (1.0 + 0.12 * (rnd(seed.wrapping_add(gg.wrapping_mul(31)), 40 + i as u32) - 0.5)) / c;
             ds[i] = d;
             if d < best {
                 best = d;

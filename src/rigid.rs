@@ -81,7 +81,7 @@ struct Slot {
     body: RigidBodyHandle,
     collider: ColliderHandle,
     /// what the collider was built from: rebuild when it changes
-    sig: String,
+    sig: u64,
     /// what we last wrote to the entity: anything else came from outside (a tool or a script)
     pos: [f32; 3],
     rot: [f32; 3],
@@ -95,7 +95,7 @@ struct Slot {
 pub struct Sim {
     world: PhysicsWorld,
     slots: HashMap<u32, Slot>,
-    statics: HashMap<u32, (ColliderHandle, String)>,
+    statics: HashMap<u32, (ColliderHandle, u64)>,
     tiles: HashMap<(i64, i64), (ColliderHandle, usize, f64)>,
     trunks: HashMap<(i64, i64), (ColliderHandle, f64)>,
     player: Option<(RigidBodyHandle, ColliderHandle)>,
@@ -138,8 +138,19 @@ pub fn ray_down(e: &Entity, pos: DVec3, x: f64, z: f64, top: f64, depth: f64) ->
     Some((top - hit.time_of_impact, gv(hit.normal).normalize_or(DVec3::Y)))
 }
 
-fn signature(e: &Entity) -> String {
-    format!("{}|{:?}|{}|{}|{}|{:?}|{:?}|{}", e.mesh, e.scale, e.material, e.density, e.mass, e.restitution, e.friction, e.upright)
+/// What a body was built from, as a hash (made for every body every step).
+fn signature(e: &Entity) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&e.mesh, e.scale.map(f32::to_bits), &e.material, e.density.to_bits(), e.mass.to_bits(), e.restitution.map(f32::to_bits), e.friction.map(f32::to_bits), e.upright).hash(&mut h);
+    h.finish()
+}
+
+fn static_signature(e: &Entity, p: DVec3) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&e.mesh, p.to_array().map(f64::to_bits), e.rotation.map(f32::to_bits), e.scale.map(f32::to_bits)).hash(&mut h);
+    h.finish()
 }
 
 fn euler(q: DQuat) -> [f32; 3] {
@@ -192,14 +203,16 @@ impl Sim {
     }
 
     /// Bring the simulation in line with the entities: new dynamic ones, removed ones, and ones moved
-    /// or pushed from outside since the last step. `statics` are entities with colliders that do not move.
-    pub fn sync(&mut self, dynamic: &[&Entity], statics: &[&Entity]) {
+    /// or pushed from outside since the last step. `statics` are entities with colliders that do not move,
+    /// with where their centres are (an entity snapped to the ground keeps only its height above it).
+    pub fn sync(&mut self, dynamic: &[&Entity], statics: &[(&Entity, DVec3)]) {
         for s in self.slots.values_mut() {
             s.seen = false;
         }
         for e in dynamic {
             let sig = signature(e);
-            if self.slots.get(&e.id).is_some_and(|s| s.sig != sig) {
+            // (rapier switches a body off for good when it meets a NaN: build it again)
+            if self.slots.get(&e.id).is_some_and(|s| s.sig != sig || !self.world.bodies[s.body].is_enabled()) {
                 let s = self.slots.remove(&e.id).unwrap();
                 self.world.remove_body(s.body);
             }
@@ -232,16 +245,16 @@ impl Sim {
         }
         // static colliders
         let mut keep = HashSet::new();
-        for e in statics {
+        for (e, p) in statics {
             keep.insert(e.id);
-            let sig = format!("{}|{:?}|{:?}|{:?}", e.mesh, e.position, e.rotation, e.scale);
+            let sig = static_signature(e, *p);
             if self.statics.get(&e.id).is_some_and(|(_, s)| *s == sig) {
                 continue;
             }
             if let Some((h, _)) = self.statics.remove(&e.id) {
                 self.world.remove_collider(h);
             }
-            let mut c = shape_collider(e).translation(rv(DVec3::new(e.position[0] as f64, e.position[1] as f64, e.position[2] as f64))).build();
+            let mut c = shape_collider(e).translation(rv(*p)).build();
             c.set_rotation(rq(quat(e.rotation)));
             let h = self.world.insert_collider(c, None);
             self.statics.insert(e.id, (h, sig));
@@ -320,11 +333,16 @@ impl Sim {
     }
 
     fn ensure_ground(&mut self, env: &Env, lo: DVec3, hi: DVec3) {
-        let (i0, i1) = ((lo.x / TILE).floor() as i64, (hi.x / TILE).floor() as i64);
-        let (j0, j1) = ((lo.z / TILE).floor() as i64, (hi.z / TILE).floor() as i64);
-        if (i1 - i0) > 8 || (j1 - j0) > 8 {
+        if !(lo.is_finite() && hi.is_finite()) || lo.abs().max(hi.abs()).max_element() > 1.0e8 {
             return;
         }
+        // (something huge, or very fast, stands on the 9 x 9 tiles around its middle rather than on nothing)
+        let span = |a: f64, b: f64| {
+            let (a, b) = ((a / TILE).floor() as i64, (b / TILE).floor() as i64);
+            if b - a > 8 { ((a + b) / 2 - 4, (a + b) / 2 + 4) } else { (a, b) }
+        };
+        let (i0, i1) = span(lo.x, hi.x);
+        let (j0, j1) = span(lo.z, hi.z);
         for i in i0..=i1 {
             for j in j0..=j1 {
                 if let Some(t) = self.tiles.get_mut(&(i, j)) {
@@ -521,6 +539,34 @@ mod tests {
         assert!((e[0].position[1] - 10.5).abs() < 0.05, "rests on the ground: {:?}", e[0].position);
         assert!(o[&1].contact.on_ground);
         assert!(e[0].velocity.iter().all(|v| v.abs() < 0.05), "{:?}", e[0].velocity);
+    }
+
+    #[test]
+    fn boxes_rest_on_static_entities_where_these_really_stand() {
+        let flat = |_: f64, _: f64| 0.0;
+        let env = env(&flat, None);
+        let mut sim = Sim::default();
+        // a table whose entity says y = 1 above the ground; the caller resolved that to y = 3
+        let table = Entity { dynamic: false, scale: [4.0, 1.0, 4.0], snap_to_ground: true, ..ent(9, "cube", "wood", [0.0, 1.0, 0.0]) };
+        let mut b = ent(1, "cube", "wood", [0.0, 6.0, 0.0]);
+        for _ in 0..240 {
+            sim.sync(&[&b], &[(&table, DVec3::new(0.0, 3.0, 0.0))]);
+            sim.step(&env, &mut [&mut b], 1.0 / 60.0);
+        }
+        assert!((b.position[1] - 4.0).abs() < 0.1, "on the table: {:?}", b.position);
+    }
+
+    #[test]
+    fn a_body_that_met_a_nan_is_built_again() {
+        let flat = |_: f64, _: f64| 0.0;
+        let env = env(&flat, None);
+        let mut sim = Sim::default();
+        let mut e = [ent(1, "cube", "wood", [0.0, 5.0, 0.0])];
+        run(&mut sim, &env, &mut e, 0.1);
+        e[0].velocity = [f32::NAN, 0.0, 0.0];
+        e[0].sanitize_transform();
+        run(&mut sim, &env, &mut e, 3.0);
+        assert!((e[0].position[1] - 0.5).abs() < 0.05, "{:?}", e[0].position);
     }
 
     #[test]
