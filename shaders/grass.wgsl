@@ -376,7 +376,8 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     var w = width * (1.0 - t * t * 0.85) * (0.80 + 0.45 * t);
     var th = t;
     if (culm) {
-        w = width;
+        // (a stalk never gets thinner than about a pixel, or its seed head would hang in the air)
+        w = max(width, length(vec3f(root.x, h, root.y) - G.cam_pos.xyz) * 0.00050);
         if (nv == 21u) {
             if (k < 12u) {
                 t = t * (0.76 / 0.58);
@@ -400,7 +401,10 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     let gust = wind_gust(p, time);
     let wind = ((sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.5 + sin(time * 3.1 + p.x * 0.9 + f32(blade)) * 0.2) * (0.35 + 0.65 * gust) + 0.1 + 1.0 * gust) * G.fog.w;
     let bend = dir * lean * t * t + vec2f(1.0, 0.35) * wind * 0.22 * t * t;
-    let off = perp * s * w + bend * height;
+    // (a blade is flat, a stem and its seed head are round: they show the same width from every side)
+    let to = root - G.cam_pos.xz;
+    let across = select(perp, vec2f(-to.y, to.x) / max(length(to), 0.01), culm);
+    let off = across * s * w + bend * height;
     let rise = height * (t - 0.38 * lean * t * t * t);
     // (the root goes with the slope of the ground under the tuft)
     let gd = root - p;
@@ -408,7 +412,7 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     let rel = wp - G.cam_pos.xyz;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
-    o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(perp.x, 0.0, perp.y) * s * 0.55);
+    o.normal = normalize(n + vec3f(dir.x, 0.0, dir.y) * (0.25 + lean * t) + vec3f(across.x, 0.0, across.y) * s * 0.55);
     // blades pressed over by a gust turn their paler, shinier face to the sky: the silver wave that crosses a meadow
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
     // the seeds ripen from green to straw
@@ -605,7 +609,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.f0 = 0.025;
     s.wrap = 0.5;
     s.ao = 0.42 + 0.58 * smoothstep(0.0, 0.8, tt);            // roots sit in the thatch
-    s.trans = alb * vec3f(1.0, 1.02, 0.50) * 0.52 * tt * select(1.0, 0.5, i.card != 0u);
+    s.trans = alb * vec3f(1.0, 1.02, 0.50) * 0.52 * tt * select(1.0, 0.5, i.card != 0u && i.form > 0.0);
     var col = lit(s, i.rel, i.clip.xy);
     return vec4f(apply_fog(col, i.rel), 1.0);
 }

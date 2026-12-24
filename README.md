@@ -288,6 +288,8 @@ Two things set it apart:
 
 ![Elk, deer, gazelles, wildebeest, bison, caribou, mountain goats and a zebra, all sculpted in code](docs/images/wildlife_kinds.jpg)
 
+![Grass in clumps with seed heads: a prairie hollow, a hill with gazelles, a meadow and dry savanna](docs/images/grass.jpg)
+
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
 
