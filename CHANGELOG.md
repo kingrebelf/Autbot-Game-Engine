@@ -4,6 +4,23 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cities come alive by themselves
+- When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
+  get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
+  off, and what is made or stopped by hand stays that way. Before, a city of 300,000 stood empty until someone knew the
+  three tools to call.
+- Crowds: up to 400 residents near the player have a body (180 before), and up to 3,000 more within 700 m are drawn as
+  simple walking figures, so a long street or a view from a roof is as full as it should be.
+- A downtown with more jobs than people fills with commuters and visitors, who come by train, bus and car in the morning
+  and leave in the evening.
+- Traffic in a big city is kept round the camera, as dense as the streets there ask for, up to three times as much
+  downtown as in an ordinary quarter, instead of 1,000 cars spread over 600 km of lanes. `traffic_start` has `window`,
+  and `max_cars` is 2,000 by default (1,000 before).
+- The daily life of 128,000 people costs @LIFE@ a frame on average instead of 13 to 17, and people catch up with a clock
+  that was moved within a second.
+- A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
+  player changed about people.
+
 ### Loading a scene leaves nothing behind
 - A city built with `plan_city` stayed in the world when the start scene was loaded again, with its roads, terrain edits,
   residents and traffic. A scene with a `universe` now replaces the whole world; what it does not list is gone.

@@ -360,7 +360,11 @@ pub struct NetIndex {
     pub spaces_on: HashMap<LaneId, Vec<(SpaceId, f32)>>,
     /// the middle of the window
     pub window: Option<Vec2>,
+    /// the lanes nearest the camera: they have all the cars they ask for when there are not enough for the whole window
+    near: HashSet<LaneId>,
 }
+/// How far `NetIndex::near` reaches, m.
+const NEAR_M: f32 = 450.0;
 
 /// Lanes longer than this together, m, are a big network: traffic follows the camera there.
 pub const BIG_NETWORK_M: f32 = 120_000.0;
@@ -435,7 +439,7 @@ pub struct TrafficSim {
     /// lanes and parking spaces the window has just reached, to be filled (nearest last)
     to_fill: Vec<LaneId>,
     to_park: Vec<SpaceId>,
-    /// the share of the cars asked for that `max_cars` leaves
+    /// the share of the cars asked for that `max_cars` leaves (further off than `NetIndex::near`)
     share: f32,
     /// cars a step may not exceed (deadlock recovery in the engine: remove cars stuck twice as long)
     pub recover: bool,
@@ -577,6 +581,7 @@ impl TrafficSim {
         lanes.sort_by(|a, b| b.0.total_cmp(&a.0));
         ix.lanes = lanes.iter().map(|(_, l, len, _)| (*l, *len)).collect();
         ix.lane_weight_total = ix.lanes.iter().map(|x| x.1).sum();
+        ix.near = lanes.iter().filter(|x| x.0 < NEAR_M).map(|x| x.1).collect();
         ix.spaces = ix.all_spaces.iter().filter(|(_, p)| p.distance(f) <= r).map(|x| x.0).collect();
         // what was waiting and is still inside, then the new
         let inside: HashSet<LaneId> = ix.lanes.iter().map(|x| x.0).collect();

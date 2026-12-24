@@ -951,3 +951,74 @@ fn buses_go_round_the_stops() {
     }
     assert!(sim.cars.is_empty());
 }
+
+/// A city of straight streets every 200 m, `half` of them to each side of the middle.
+fn big_grid(half: i32) -> RoadNetwork {
+    let r = half as f32 * 200.0;
+    let mut roads = vec![];
+    for k in -half..=half {
+        let c = k as f32 * 200.0;
+        let class = if k % 3 == 0 { "main" } else { "street" };
+        roads.push(road(&[(c, -r - 60.0), (c, r + 60.0)], class));
+        roads.push(road(&[(-r - 60.0, c), (r + 60.0, c)], class));
+    }
+    build(&roads)
+}
+
+/// In a big city the traffic is round the camera, as dense as the streets ask for, and goes with it.
+#[test]
+fn traffic_follows_the_camera_through_a_big_city() {
+    let mut net = big_grid(12);
+    assert!(net.stats().lane_km > BIG_NETWORK_M / 1000.0);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(17.0), seed: 3, ..Default::default() });
+    sim.focus = Some(Vec2::new(-1000.0, 0.0));
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.windowed());
+    let around = |sim: &TrafficSim, p: Vec2, r: f32| sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.pos.is_some_and(|q| q.distance(p) < r)).count();
+    for _ in 0..50 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net);
+    let here = around(&sim, Vec2::new(-1000.0, 0.0), 1400.0);
+    assert!(here as f32 > want * 0.8, "{here} of {want}");
+    assert_eq!(around(&sim, Vec2::new(2000.0, 0.0), 1000.0), 0);
+    // off to the other end: the streets there fill within a few seconds, the old ones are left
+    sim.focus = Some(Vec2::new(1000.0, 200.0));
+    for _ in 0..100 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net).min(sim.cfg.max_cars as f32);
+    let there = around(&sim, Vec2::new(1000.0, 200.0), 1400.0);
+    assert!(there as f32 > want * 0.8, "{there} of {want}");
+    assert_eq!(around(&sim, Vec2::new(-2000.0, 0.0), 1000.0), 0);
+    assert!(sim.cars.len() <= sim.cfg.max_cars * 2);
+}
+
+/// Cars that go where the traffic divides instead of by the best way keep moving and keep apart.
+#[test]
+fn a_big_city_keeps_moving() {
+    let mut net = big_grid(8);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(8.0), seed: 5, ..Default::default() });
+    sim.focus = Some(Vec2::ZERO);
+    spawn::fill(&mut sim, &mut net);
+    let (mut speed, mut n) = (0.0, 0);
+    let mut hits = 0;
+    for step in 0..1800 {
+        sim.step(&mut net, 0.1);
+        if step % 100 == 99 {
+            hits += overlaps(&sim).len();
+        }
+        if step >= 900 {
+            let v: Vec<f32> = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).map(|c| c.v).collect();
+            speed += v.iter().sum::<f32>() / v.len().max(1) as f32;
+            n += 1;
+        }
+    }
+    let kmh = speed / n as f32 * 3.6;
+    let stuck = sim.cars.iter().filter(|c| c.stuck > 120.0).count();
+    println!("{} cars, {kmh:.1} km/h, {stuck} stuck, {} trips, {:.2} ms a step", sim.cars.len(), sim.stats.trips_done, sim.stats.ms_step);
+    assert!(sim.cars.len() > 400 && kmh > 8.0, "{} cars at {kmh:.1} km/h", sim.cars.len());
+    assert!(stuck * 50 < sim.cars.len(), "{stuck} of {} stuck", sim.cars.len());
+    assert!(sim.stats.trips_done > 100);
+    assert!(hits <= 2, "{hits} overlaps");
+}

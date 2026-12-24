@@ -355,6 +355,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
 
 ## Population (residents of towns and cities)
+- **Built towns and cities come alive by themselves**: residents, lanes and lights, traffic, a second or two after the last
+  building stands or a scene with it is loaded. Setting `city_life: false` turns that off; what you make or stop by hand
+  (the tools below, `road_network_build`, `traffic_start`, `traffic_stop`, `clear_population`) is left as you put it.
+  `population_info.city_life` says what it is doing.
 - `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
   friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
   days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.

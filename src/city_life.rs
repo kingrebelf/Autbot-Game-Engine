@@ -43,8 +43,10 @@ pub struct CityLife {
     job: Option<Job>,
     /// whose people were made here
     pub groups: Vec<Group>,
-    /// the roads as the network was made from (None: not made here)
+    /// the towns' roads as the network was made from (None: not made here)
     roads: Option<u64>,
+    /// plans that stood when somebody made the network by hand: whether it has their streets was up to them
+    left_out: BTreeSet<String>,
     /// someone sent the people away, stopped the traffic: not brought back until other plans come
     pub no_people: BTreeSet<String>,
     pub no_traffic: bool,
@@ -64,11 +66,18 @@ struct Town {
     like: u64,
 }
 
-/// The built towns and cities, and a number that changes with their roads (0: no roads for cars).
-fn towns() -> (Vec<Town>, u64) {
+/// The plans with streets for cars, and a number that changes with them.
+#[derive(Default)]
+struct Streets {
+    of: BTreeSet<String>,
+    like: u64,
+}
+
+/// The built towns and cities, and their streets.
+fn towns() -> (Vec<Town>, Streets) {
     plans::with_plans(|list, cities| {
         let mut out: Vec<Town> = vec![];
-        let mut roads = 0;
+        let mut roads = Streets::default();
         for (name, plan, _) in list.iter().filter(|x| x.2) {
             let mut like = mix(plan.buildings.len() as u64, plan.seed);
             for x in [plan.centre[0], plan.centre[1], plan.radius_m, plan.population as f32] {
@@ -76,7 +85,8 @@ fn towns() -> (Vec<Town>, u64) {
             }
             let motor = plan.roads.iter().any(|r| r.points.len() > 1) && year_of(plan) >= CARS_FROM;
             if motor {
-                roads = mix(mix(roads, like), plan.roads.len() as u64);
+                roads.of.insert(name.to_string());
+                roads.like = mix(mix(roads.like, like), plan.roads.len() as u64);
             }
             let homes = plan.buildings.iter().map(|b| b.households).sum::<u32>();
             let city = cities.iter().find(|c| c.1.contains(name)).map_or_else(|| name.to_string(), |c| c.0.clone());
@@ -101,6 +111,7 @@ fn year_of(plan: &crate::architect::settlement::SettlementPlan) -> i32 {
 /// The road network was built by hand: it is theirs.
 pub fn roads_by_hand(e: &mut Engine) {
     e.city_life.roads = None;
+    e.city_life.left_out = towns().1.of;
 }
 
 /// The people of a town (all when None) were sent away by hand.
@@ -152,7 +163,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
         }
         let (towns, roads) = towns();
         leave_gone(e, &towns);
-        streets(e, roads);
+        streets(e, &roads);
         next_people(e, &towns);
         return;
     }
@@ -212,13 +223,38 @@ fn next_people(e: &mut Engine, towns: &[Town]) {
 }
 
 /// Lanes, lights and crossings for the streets, and cars on them.
-fn streets(e: &mut Engine, roads: u64) {
-    let there = crate::roadnet::tools::with_network(e, |_| ()).is_some();
-    if roads != 0 && e.city_life.roads != Some(roads) && (!there || e.city_life.roads.is_some()) {
+fn streets(e: &mut Engine, roads: &Streets) {
+    if roads.of.is_empty() {
+        return;
+    }
+    // whose streets the network has, and whether it has any that no plan drew
+    let net = crate::roadnet::tools::with_network(e, |net| {
+        let mut has: BTreeSet<String> = BTreeSet::new();
+        let mut own = false;
+        for r in net.roads_iter() {
+            match r.source.split_once(':') {
+                Some(("architect", x)) => {
+                    let plan = x.split('#').next().unwrap_or(x);
+                    if !has.contains(plan) {
+                        has.insert(plan.to_string());
+                    }
+                }
+                _ => own = true,
+            }
+        }
+        (has, own)
+    });
+    let l = &e.city_life;
+    let wanted = match &net {
+        None => true,
+        Some((_, true)) => false,
+        Some((has, false)) => l.roads.is_some_and(|r| r != roads.like) || l.roads.is_none() && roads.of.iter().any(|p| !has.contains(p) && !l.left_out.contains(p)),
+    };
+    if wanted {
         match crate::roadnet::tools::build_all(e) {
             Ok(v) => {
-                log::info!("streets for the traffic: {v}");
-                e.city_life.roads = Some(roads);
+                log::info!("streets for the traffic: {} lanes, {}", v["stats"]["lanes"], v["ms"]);
+                e.city_life.roads = Some(roads.like);
             }
             Err(er) => {
                 log::warn!("no road network for the towns: {er}");
@@ -226,8 +262,7 @@ fn streets(e: &mut Engine, roads: u64) {
             }
         }
     }
-    let there = there || e.city_life.roads.is_some();
-    if there && roads != 0 && !e.city_life.no_traffic && !crate::traffic::world::running(e) && !crate::traffic::world::waiting(e) {
+    if !e.city_life.no_traffic && !crate::traffic::world::running(e) && !crate::traffic::world::waiting(e) {
         if let Err(er) = crate::traffic::world::start(e, Default::default()) {
             log::warn!("no traffic for the towns: {er}");
         }

@@ -111,6 +111,8 @@ pub struct PopState {
     /// residents someone else moves this frame
     lent: Vec<u32>,
     cands: Vec<(f32, u32, usize)>,
+    /// `cands` are new: bodies for them are due
+    chosen: bool,
     /// those in the open further off or beyond the number of bodies, drawn as simple figures (figures.rs)
     pub figures: Vec<u32>,
     heights: figures::Heights,
@@ -387,7 +389,7 @@ const REMOTE_STEP_H: f64 = 0.5;
 /// How many of the people far away are looked at in a second.
 const LOOKED_AT: f32 = 100_000.0;
 /// People a thread catches up with at a time.
-const CHUNK: usize = 128;
+const CHUNK: usize = 32;
 
 /// What the tick costs: (sum of ms, frames, worst ms) since population_info was last asked.
 #[derive(Default, Clone, Copy)]
@@ -438,6 +440,9 @@ fn tick_all(e: &mut Engine, dt: f32) {
     e.population.clock = Some(now);
     e.population.recache();
     let t = e.population.parts.note("clock", t);
+    if std::mem::take(&mut e.population.chosen) {
+        bodies::embody(e, now);
+    }
     // embodied walkers move every frame; daily life goes on a share of the people at a time, everyone within a
     // quarter of a second, so no frame carries them all
     bodies::spawn_some(e);
@@ -1470,7 +1475,7 @@ pub fn population_info(e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "average": {"energy": avg(&|r| r.needs.energy), "hunger": avg(&|r| r.needs.hunger), "social": avg(&|r| r.needs.social), "fun": avg(&|r| r.needs.fun), "valence": avg(&|r| r.mood.valence), "opinion_of_player": avg(&|r| r.opinion_of_player)},
         "money": money.round(), "entities": st.bodies.len(), "settings": st.settings,
         "outside": st.residents.iter().filter(|r| bodies::outside(r, now)).count(),
-        "seen": doing, "figures": st.figures.len(), "near": st.reach.near.len(), "still_behind": st.behind.len() * CHUNK,
+        "city_life": crate::city_life::state(e), "seen": doing, "figures": st.figures.len(), "near": st.reach.near.len(), "still_behind": st.behind.len() * CHUNK,
         "cost_ms": {"average": r3(cost.0 / cost.1.max(1) as f64), "worst": r3(cost.2), "frames": cost.1, "worst_of": parts.0.iter().map(|p| (p.0.to_string(), json!(r3(p.1)))).collect::<serde_json::Map<String, Value>>()},
         "bodies": {"ready": st.wardrobe.len(), "most": crate::charstudio::RESIDENT_MODELS, "making": st.wardrobe.busy(), "error": st.wardrobe.error},
         "pavements": st.town.net.as_ref().map(|n| json!({"nodes": n.nodes.len(), "edges": n.edges.len(), "build_ms": st.town.built_ms.round(), "signals": st.town.signals})),
@@ -1556,6 +1561,7 @@ pub fn set_population(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut ns: PopSettings = serde_json::from_value(s).map_err(|er| er.to_string())?;
     ns.full_m = ns.full_m.clamp(5.0, 2000.0);
     ns.near_m = ns.near_m.clamp(ns.full_m, 5000.0);
+    ns.far_m = ns.far_m.clamp(0.0, 3000.0);
     ns.max_full = ns.max_full.min(500);
     ns.max_near = ns.max_near.min(2000);
     let changed_mesh = ns.mesh != e.population.settings.mesh;
@@ -1750,8 +1756,9 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(boolean("enabled", "Simulate at all."))
             .param(num("full_m", "Full tier radius in metres (default 140).").range(5.0, 2000.0))
             .param(num("near_m", "Near tier radius (default 450).").range(5.0, 5000.0))
-            .param(int("max_full", "Most residents in the full tier (default 60).").range(0.0, 500.0))
-            .param(int("max_near", "Most in the near tier (default 120).").range(0.0, 2000.0))
+            .param(int("max_full", "Most residents in the full tier (default 100).").range(0.0, 500.0))
+            .param(int("max_near", "Most in the near tier (default 300).").range(0.0, 2000.0))
+            .param(num("far_m", "People out of doors beyond the number of bodies are drawn as simple figures out to here (default 700, 0: not drawn).").range(0.0, 3000.0))
             .param(num("remote_m", "Beyond this residents are updated in bulk (default 4000).").range(100.0, 1e7))
             .param(string("mesh", "Mesh for resident entities: \"generated\" (default: Character Studio people dressed for their age, work, means and the season; up to 48 models, made in the background and cached in characters/cache/), \"cylinder\", or a .glb character."))
             .param(string("walk_clip", "Walking clip of a glTF character (default walk)."))

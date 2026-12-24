@@ -15,6 +15,7 @@ use crate::traffic::bus::{self, Service};
 use genesis::d2;
 use glam::Vec3;
 use serde_json::json;
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -22,6 +23,8 @@ type P2 = [f32; 2];
 
 /// New routes planned per population tick (each a fraction of a millisecond at most).
 const ROUTES_PER_TICK: usize = 10;
+/// People looked at in a tick because they have no route yet.
+const ASKS_PER_TICK: usize = 400;
 /// Closer than this, people come out of a door rather than being there already.
 const SEEN_M: f32 = 70.0;
 
@@ -439,7 +442,6 @@ pub fn choose(e: &mut Engine, now: f64) {
     seats(e, me);
     let hour = e.settings.time_of_day;
     let rain = sim::rain();
-    let cold = e.population.cold;
     let settle = e.time < e.population.settle_until;
     let st = &mut e.population;
     let near2 = st.settings.near_m * st.settings.near_m;
@@ -550,9 +552,15 @@ pub fn choose(e: &mut Engine, now: f64) {
     cands.sort_by(|a, b| a.0.total_cmp(&b.0));
     // routes for those on their way
     st.town.collect();
+    let mut asks = 0;
     for &(d, id, i) in &cands {
         let r = &st.residents[i];
         let Some(t) = r.trip.as_ref().filter(|t| t.start <= now && r.walk.is_none() && !t.by_car) else { continue };
+        // (the nearest first, the others with the next ticks)
+        asks += 1;
+        if asks > ASKS_PER_TICK {
+            break;
+        }
         // close by and not far: at once, else on another thread while they are on their way
         let at_once = fresh < ROUTES_PER_TICK && d < 120.0 * 120.0 && d2(t.from, t.to) < 700.0 * 700.0;
         // where they are going to be seen, if they are: straight there
@@ -596,8 +604,21 @@ pub fn choose(e: &mut Engine, now: f64) {
         r.walk = Some(path);
     }
     st.town.send();
-    let part = st.parts.note("choose: routes", part);
-    // the bodies wanted
+    st.parts.note("choose: routes", part);
+    st.cands = cands;
+    st.chosen = true;
+}
+
+/// The other half, a frame later: who of those chosen has a body, and which.
+pub fn embody(e: &mut Engine, now: f64) {
+    let me = player_xz(e);
+    let part = std::time::Instant::now();
+    let st = &mut e.population;
+    let near2 = st.settings.near_m * st.settings.near_m;
+    let cold = st.cold;
+    let mut cands = std::mem::take(&mut st.cands);
+    // (someone may have cleared a town since)
+    cands.retain(|c| st.residents.get(c.2).is_some_and(|r| r.id == c.1));
     let (max_full, max_near, full2) = (st.settings.max_full, st.settings.max_near, st.settings.full_m.powi(2));
     let mut want: BTreeMap<u32, (Tier, usize)> = BTreeMap::new();
     let (mut nf, mut nn) = (0, 0);

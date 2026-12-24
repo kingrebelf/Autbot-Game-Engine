@@ -753,3 +753,75 @@ mod week {
         println!("{n} residents, {} places: {:.4} ms a frame, worst {worst:.3} ms", st.places.len(), t.elapsed().as_secs_f64() * 1000.0 / frames as f64);
     }
 }
+
+/// A big downtown: `n` blocks of flats and as many offices and cafes, a station.
+fn metropolis(n: usize) -> Vec<Place> {
+    let mut v = vec![];
+    for i in 0..n {
+        let (x, z) = ((i % 40) as f32 * 45.0, (i / 40) as f32 * 45.0);
+        v.push(place(v.len(), "apartment_block", "residential", [x, z], 8, 0));
+        v.push(place(v.len(), "office_block", "commercial", [x + 12.0, z], 0, 40));
+        if i % 4 == 0 {
+            v.push(place(v.len(), "cafe", "commercial", [x + 25.0, z], 0, 4));
+        }
+        if i % 25 == 0 {
+            v.push(place(v.len(), "city_park", "leisure", [x + 30.0, z + 20.0], 0, 1));
+        }
+    }
+    v.push(place(v.len(), "metro_station", "transport", [400.0, 200.0], 0, 10));
+    work_outside(&mut v);
+    v
+}
+
+#[test]
+fn people_come_in_from_elsewhere_to_empty_desks() {
+    let places = metropolis(700);
+    let people = populate(&places, &GenOptions { seed: 3, max: 0, first_id: 1, incomers: 3000 });
+    let theirs: Vec<&Resident> = people.iter().filter(|r| places[r.home].way_out()).collect();
+    // (a few offices are too far from the only station)
+    assert!(theirs.len() > 2400, "{}", theirs.len());
+    // nearly all of them to work here, by day, some to look round; nobody comes as a child on their own
+    let workers = theirs.iter().filter(|r| r.workplace.is_some_and(|w| !places[w].way_out())).count();
+    assert!(workers * 10 > theirs.len() * 7, "{workers} of {}", theirs.len());
+    assert!(theirs.iter().all(|r| r.age >= 16.0));
+    let mut ids: Vec<u32> = people.iter().map(|r| r.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), people.len());
+}
+
+/// After a jump of the clock everyone in a big city is caught up with, and at noon the streets near the player are full.
+#[test]
+fn a_big_city_catches_up_with_the_clock() {
+    let places = metropolis(1200);
+    let mut st = PopState::default();
+    let start = 24.0 * 3.0 + 3.0;
+    add_people(&mut st, places, None, 5, 0, 4000, start);
+    let me = [600.0, 400.0];
+    st.move_in(start, me);
+    let noon = start + 9.5;
+    st.put_in_line(me);
+    while !st.behind.is_empty() {
+        st.catch_up(noon, 1.0 / 3600.0);
+    }
+    assert!(st.last.iter().all(|t| (*t - noon).abs() < 1e-6));
+    st.live_on(noon + 0.001, me, st.residents.len(), 1.0 / 3600.0);
+    let near = st.reach.near.iter().filter(|i| bodies::outside(&st.residents[**i as usize], noon)).count();
+    let at_work = st.residents.iter().filter(|r| r.activity == Activity::Work).count();
+    println!("{} people, {near} out near the player, {at_work} at work", st.residents.len());
+    assert!(near > 200, "{near}");
+    assert!(at_work * 5 > st.residents.len(), "{at_work}");
+    // who is near is known without looking at everyone
+    assert!(st.reach.near.len() < st.residents.len());
+    assert!(st.reach.near.iter().all(|i| st.reach.is_near[*i as usize]));
+}
+
+/// The people of a big city are not written into a save; what the player did to them is, and it finds them again.
+#[test]
+fn the_same_places_and_seed_make_the_same_people() {
+    let places = metropolis(300);
+    let make = || populate(&places, &GenOptions { seed: 7, max: 0, first_id: 1, incomers: 500 });
+    let (a, b) = (make(), make());
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().zip(&b).all(|(x, y)| x.id == y.id && x.name == y.name && x.home == y.home && x.workplace == y.workplace && x.shift == y.shift));
+}

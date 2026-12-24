@@ -269,15 +269,24 @@ fn crowd(q: f32, v: f32) -> f32 {
 }
 const MOST_PER_M: f32 = 0.022;
 
-/// Cars the density profiles ask for in the area now (vehicles per hour per lane / speed = cars per metre).
+/// Cars a lane asks for now (vehicles per hour per lane / speed = cars per metre).
+fn asked(sim: &TrafficSim, net: &RoadNetwork, l: LaneId) -> f32 {
+    net.lane(l).map_or(0.0, |x| crowd(net.density_on(RoadId(l.road), sim.hour), x.speed_limit) * x.length) * sim.cfg.density
+}
+
+/// Cars the density profiles ask for in the area now.
 pub fn target_count(sim: &TrafficSim, net: &RoadNetwork) -> f32 {
-    let hour = sim.hour;
-    let mut n = 0.0;
-    for (l, len) in &sim.index.lanes {
-        let Some(lane) = net.lane(*l) else { continue };
-        n += crowd(net.density_on(RoadId(l.road), hour), lane.speed_limit) * len;
-    }
-    n * sim.cfg.density
+    sim.index.lanes.iter().map(|(l, _)| asked(sim, net, *l)).sum()
+}
+
+/// How many cars there are to be, `max_cars` at most. What that leaves out is left out away from the camera first
+/// (`TrafficSim::share`).
+fn wanted(sim: &mut TrafficSim, net: &RoadNetwork) -> f32 {
+    let all = target_count(sim, net);
+    let near: f32 = sim.index.near.iter().map(|l| asked(sim, net, *l)).sum();
+    let most = sim.cfg.max_cars as f32;
+    sim.share = if all <= most { 1.0 } else { ((most - near) / (all - near).max(1.0)).clamp(0.0, 1.0) };
+    all.min(most)
 }
 
 /// Put a car on a lane at s with a trip. None when no trip could be found.
@@ -378,8 +387,7 @@ pub fn fill_new(sim: &mut TrafficSim, net: &mut RoadNetwork) {
         if sim.cars.len() >= sim.cfg.max_cars * 2 || sim.occ.get(&Seg::Lane(l)).is_some_and(|v| !v.is_empty()) {
             continue;
         }
-        let Some((len, lim)) = net.lane(l).map(|x| (x.length, x.speed_limit)) else { continue };
-        let want = crowd(net.density_on(RoadId(l.road), sim.hour), lim) * len * sim.cfg.density * sim.share;
+        let want = asked(sim, net, l) * if sim.index.near.contains(&l) { 1.0 } else { sim.share };
         fill_lane(sim, net, l, want);
     }
     for _ in 0..FILL_LANES * 2 {
@@ -394,17 +402,17 @@ pub fn fill_new(sim: &mut TrafficSim, net: &mut RoadNetwork) {
 pub fn fill(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     sim.ensure_index(net);
     sim.build_occ(net);
-    let target = target_count(sim, net).min(sim.cfg.max_cars as f32);
-    let total: f32 = sim.index.lanes.iter().map(|(l, len)| net.lane(*l).map(|x| crowd(net.density_on(RoadId(l.road), sim.hour), x.speed_limit) * len).unwrap_or(0.0)).sum();
+    let target = wanted(sim, net);
+    let part = |sim: &TrafficSim, l: LaneId| if sim.index.near.contains(&l) { 1.0 } else { sim.share };
+    let total: f32 = sim.index.lanes.iter().map(|(l, _)| asked(sim, net, *l) * part(sim, *l)).sum();
     let lanes = sim.index.lanes.clone();
     if total > 0.0 {
         // each lane gets its share, spread evenly along it (with jitter) at least 12 m apart; what a lane cannot
         // hold (a short lane, a failed placement) carries over to the next lanes, so the network starts with the
         // asked-for number of cars, not a fraction of it (random places dropped when too close lost over half)
         let mut carry = 0.0f32;
-        for (l, len) in lanes {
-            let Some(lane) = net.lane(l) else { continue };
-            let w = crowd(net.density_on(RoadId(l.road), sim.hour), lane.speed_limit) * len;
+        for (l, _) in lanes {
+            let w = asked(sim, net, l) * part(sim, l);
             let want = w / total * target + carry;
             let placed = fill_lane(sim, net, l, want);
             carry = (want - placed as f32).clamp(-1.0, 8.0);
@@ -431,9 +439,7 @@ pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
     // (fewer drive into a town that is jammed)
     let (all, held) = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).fold((0, 0), |(a, h), c| (a + 1, h + (c.stuck > 20.0) as u32));
     let jam = held as f32 / all.max(1) as f32;
-    let asked = target_count(sim, net);
-    sim.share = (sim.cfg.max_cars as f32 / asked.max(1.0)).min(1.0);
-    let target = asked.min(sim.cfg.max_cars as f32) * (1.0 - (jam - 0.1) * 2.0).clamp(0.3, 1.0);
+    let target = wanted(sim, net) * (1.0 - (jam - 0.1) * 2.0).clamp(0.3, 1.0);
     sim.stats.target = target;
     if let Some((c, r)) = sim.cfg.area {
         let c = Vec2::from(c);
@@ -463,6 +469,10 @@ pub fn maintain(sim: &mut TrafficSim, net: &mut RoadNetwork) {
             }
             for _ in 0..5 {
                 let Some((l, len)) = pick_lane(sim) else { break };
+                // (in a big city by how busy the street is, not only by its length)
+                if sim.windowed() && sim.rand() * MOST_PER_M * len * sim.cfg.density.max(0.01) > asked(sim, net, l) {
+                    continue;
+                }
                 let s = 3.0 + sim.rand() * (len - 6.0).max(0.0);
                 if !lane_free(sim, l, s - 20.0, s + 20.0) || !merge_free(sim, net, l, s, 0) {
                     continue;
