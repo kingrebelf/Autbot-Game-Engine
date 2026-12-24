@@ -18,6 +18,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   a main stand to walk into.
 - Big public buildings can be entered in towns. Interiors are now worked out on another thread and arrive a little at a time;
   walking up to a house used to stop the game for the time it took to plan it.
+- Rain and snow stop at the roof: none falls indoors, and the walls and floors of rooms are neither streaked nor wet.
+- The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
 
 ### The player's body far from the start
 - In third person the player's body went missing more than about 1.5 km from the world's origin when it had to be made
