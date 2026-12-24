@@ -313,7 +313,7 @@ pub fn write(c: &Character) -> Vec<u8> {
         anims.push(json!({"name": clip.name, "samplers": samplers, "channels": channels}));
     }
     bin.align();
-    let doc = json!({
+    let mut doc = json!({
         "asset": {"version": "2.0", "generator": "Autbot Character Studio", "extras": {"autbot_character": c.profile.to_json(), "generator_version": super::GENERATOR_VERSION}},
         "extensionsUsed": ["KHR_materials_sheen"],
         "scene": 0,
@@ -330,6 +330,12 @@ pub fn write(c: &Character) -> Vec<u8> {
         "bufferViews": bin.views,
         "buffers": [{"byteLength": bin.data.len()}],
     });
+    // (no clips of its own: the engine gives it the clip library when it loads it, clips.rs)
+    if c.clips.is_empty()
+        && let Some(d) = doc.as_object_mut()
+    {
+        d.remove("animations");
+    }
     let mut js = serde_json::to_vec(&doc).unwrap_or_default();
     while !js.len().is_multiple_of(4) {
         js.push(b' ');

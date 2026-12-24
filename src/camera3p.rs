@@ -7,6 +7,10 @@
 //! at 30 or 240 frames a second and never overshoots. The horizontal position follows the character exactly
 //! (no lag, so no jitter at speed); only its height is smoothed, which hides steps and the bob of landing.
 //!
+//! So that it does not jump about: feelers to both sides of the boom see a wall coming and shorten the boom before
+//! it hits; something thin (a trunk, a post) passing between for a moment does not pull the camera in; at a sprint the
+//! view leads the character the way it runs; on the way down a slope it rises, to see over the ground behind.
+//!
 //! The world is reached only through two closures (`blocked`, `clamp`), so the maths is tested here without a
 //! planet. `character::tick` gives them the terrain, the water surface, trunks, rocks and entities.
 
@@ -67,11 +71,15 @@ pub struct Params {
     pub collision: bool,
     /// radius the camera keeps from what it collides with, metres
     pub radius: f64,
+    /// how far the view leads the character at full sprint, metres
+    pub lead: f64,
+    /// 0..1: how much the camera moves like one held in the hand
+    pub handheld: f64,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Params { distance: 3.4, height: 0.95, shoulder: 0.55, aim_distance: 1.9, aim_shoulder: 0.75, fov: 70.0, aim_fov: 50.0, sprint_fov: 6.0, smooth: 0.12, collision: true, radius: 0.22 }
+        Params { distance: 3.4, height: 0.95, shoulder: 0.55, aim_distance: 1.9, aim_shoulder: 0.75, fov: 70.0, aim_fov: 50.0, sprint_fov: 6.0, smooth: 0.12, collision: true, radius: 0.22, lead: 0.45, handheld: 0.0 }
     }
 }
 
@@ -92,6 +100,10 @@ pub struct Target {
     pub sprint: f64,
     /// +1 right shoulder, -1 left
     pub side: f64,
+    /// horizontal velocity, m/s
+    pub vel: DVec3,
+    /// rise over run of the ground along the way it goes (+ uphill)
+    pub grade: f64,
 }
 
 /// The rig's state between frames and its result.
@@ -105,6 +117,22 @@ pub struct Rig {
     /// altitude of the feet as the camera follows it (smoothed)
     pub alt: Spring,
     last_feet: Option<DVec3>,
+    /// what the feelers beside the boom found (fraction of the boom that is free): 15 and 35 degrees left, right
+    feelers: [f64; 4],
+    /// the feeler to look with next, and frames since the last reset
+    turn: usize,
+    /// boom length the feelers ask for (a fraction)
+    near: Spring,
+    last_heading: Option<DVec3>,
+    /// how fast the camera turns about up, rad/s (+ to the left)
+    spin: Spring,
+    /// seconds something thin has been in the way
+    hidden: f64,
+    /// how far the pivot leads the character: to the right, ahead (metres)
+    lead: [Spring; 2],
+    lift: Spring,
+    /// clock of the hand's movement, seconds
+    clock: f64,
     /// result: where the camera is and where it looks, and its field of view (degrees)
     pub eye: DVec3,
     pub look: DVec3,
@@ -139,6 +167,22 @@ pub fn clearance_min(from: DVec3, dir: DVec3, max: f64, radius: f64, min: f64, b
     max
 }
 
+/// Is what blocks the boom thin (less than `max` metres along it), with free air from there on to the camera?
+fn thin(from: DVec3, dir: DVec3, len: f64, radius: f64, max: f64, blocked: &dyn Fn(DVec3) -> bool) -> bool {
+    let n = ((len / STEP).ceil() as usize).clamp(1, 200);
+    let hit = |i: usize| blocked(from + dir * (len * i as f64 / n as f64 + radius));
+    let Some(a) = (1..=n).find(|&i| hit(i)) else { return true };
+    let Some(b) = (a + 1..=n).find(|&i| !hit(i)) else { return false };
+    let step = len / n as f64;
+    // (the camera itself needs a little room behind it)
+    (b - a) as f64 * step <= max && (n - b) as f64 * step >= 0.4 && (b..=n).all(|i| !hit(i)) && !blocked(from + dir * (len + radius + 0.2))
+}
+
+/// Seconds a thin thing may hide the character before the camera comes in front of it.
+const HIDDEN: f64 = 0.35;
+/// The feelers beside the boom: angle (radians) and how much of what they find counts.
+const FEELERS: [(f64, f64); 4] = [(0.26, 0.6), (-0.26, 0.6), (0.6, 0.3), (-0.6, 0.3)];
+
 impl Rig {
     /// Forget the past: the next update puts the camera where it belongs at once (after a teleport, leaving a
     /// vehicle, switching from first person).
@@ -165,6 +209,13 @@ impl Rig {
             self.fov.snap(want_fov);
             self.alt.snap(feet_alt);
             self.dist.snap(want_dist);
+            self.feelers = [1.0; 4];
+            self.near.snap(1.0);
+            self.spin.snap(0.0);
+            self.last_heading = None;
+            self.hidden = 0.0;
+            self.lead = Default::default();
+            self.lift.snap(0.0);
         } else {
             self.aim.step(aim_t, 0.07, dt);
             self.shoulder.step(want_sh, p.smooth * 1.5, dt);
@@ -174,17 +225,54 @@ impl Rig {
             self.alt.x = self.alt.x.clamp(feet_alt - 0.5, feet_alt + 0.5);
         }
         let feet = t.feet + up * (self.alt.x - feet_alt);
-        let pivot = feet + up * (t.eye_height * p.height);
         let heading = (t.heading - up * t.heading.dot(up)).normalize_or(up.any_orthonormal_vector());
         let right = heading.cross(up);
+        let free_view = 1.0 - self.aim.x.clamp(0.0, 1.0);
+        // sprinting: the view leads the way (most of it sideways; straight ahead the character draws off a little)
+        let way = t.vel.normalize_or_zero() * (p.lead * t.sprint.clamp(0.0, 1.0) * free_view);
+        self.lead[0].step(way.dot(right), 0.5, dt);
+        self.lead[1].step(way.dot(heading) * -0.6, 0.5, dt);
+        // downhill the ground behind is higher than the character: look over it
+        let down = (-t.grade * t.vel.dot(heading).signum()).clamp(0.0, 0.8);
+        self.lift.step(if t.vel.length_squared() > 0.25 { down * 0.5 } else { self.lift.x } * free_view, 0.6, dt);
+        let pivot = feet + up * (t.eye_height * p.height + self.lift.x);
         let fwd = heading * t.pitch.cos() + up * t.pitch.sin();
         // the shoulder offset is a short boom of its own: a wall beside the head shortens it
-        let sh = self.shoulder.x;
+        let sh = self.shoulder.x + self.lead[0].x;
         let sh_dir = if sh >= 0.0 { right } else { -right };
         let sh_len = if p.collision && sh.abs() > 1e-3 { clearance_min(pivot, sh_dir, sh.abs(), p.radius, 0.0, blocked) } else { sh.abs() };
         let base = pivot + sh_dir * sh_len;
-        let free = if p.collision { clearance(base, -fwd, want_dist, p.radius, blocked) } else { want_dist };
+        let want_dist = want_dist - self.lead[1].x;
+        let mut free = if p.collision { clearance(base, -fwd, want_dist, p.radius, blocked) } else { want_dist };
         self.blocked = free < want_dist - 1e-6;
+        // something thin going by between the camera and the character: wait for it to pass
+        if self.blocked && self.valid && !teleported && self.hidden < HIDDEN && self.dist.x > free && thin(base, -fwd, self.dist.x, p.radius, 0.75, blocked) {
+            self.hidden += dt;
+            free = self.dist.x;
+        } else if !self.blocked {
+            self.hidden = 0.0;
+        } else {
+            self.hidden = HIDDEN;
+        }
+        // the feelers, one a frame: a boom about to swing or run into a wall shortens beforehand
+        let spin = self.last_heading.map_or(0.0, |l| l.cross(heading).dot(up).clamp(-1.0, 1.0).asin() / dt.max(1e-4));
+        self.last_heading = Some(heading);
+        self.spin.step(spin.clamp(-8.0, 8.0), 0.08, dt);
+        if p.collision {
+            let i = self.turn % 4;
+            let (angle, _) = FEELERS[i];
+            let dir = glam::DQuat::from_axis_angle(up, angle) * -fwd;
+            self.feelers[i] = if self.blocked { 1.0 } else { clearance_min(base, dir, want_dist, p.radius, 0.0, blocked) / want_dist.max(1e-6) };
+            self.turn += 1;
+            let mut near: f64 = 1.0;
+            for (f, (angle, w)) in self.feelers.iter().zip(FEELERS) {
+                // (turning that way within a quarter of a second counts fully, turning away hardly)
+                let toward = (self.spin.x * 0.25 / angle).clamp(-1.0, 1.0);
+                near = near.min(1.0 - (1.0 - f) * (w * 0.5 * (1.0 + toward) + toward.max(0.0) * 0.4).min(1.0));
+            }
+            self.near.step(near.max(0.45), 0.3, dt);
+            free = free.min(want_dist * self.near.x.clamp(0.0, 1.0)).max(MIN_DIST.min(free));
+        }
         if free < self.dist.x {
             // pull in at once (never show the inside of a trunk), then ease back out
             self.dist.snap(free);
@@ -196,6 +284,12 @@ impl Rig {
         self.eye = eye;
         // look along the camera's own direction (the crosshair is what the camera's centre sees)
         self.look = fwd;
+        if p.handheld > 0.0 {
+            self.clock += dt;
+            let w = |f: f64, o: f64| (self.clock * f + o).sin() * 0.6 + (self.clock * f * 2.3 + o * 1.7).sin() * 0.4;
+            let a = 0.012 * p.handheld * (1.0 - 0.8 * self.aim.x.clamp(0.0, 1.0)) * (1.0 + t.sprint);
+            self.look = (fwd + right * (w(0.9, 0.0) * a) + right.cross(fwd) * (w(1.3, 2.0) * a * 0.7)).normalize();
+        }
         self.fov_deg = self.fov.x as f32;
         self.valid = true;
     }
@@ -261,7 +355,7 @@ mod tests {
     }
 
     fn target() -> Target {
-        Target { feet: DVec3::new(0.0, 1000.0, 0.0), up: DVec3::Y, heading: -DVec3::Z, pitch: 0.0, eye_height: 1.72, aim: false, sprint: 0.0, side: 1.0 }
+        Target { feet: DVec3::new(0.0, 1000.0, 0.0), up: DVec3::Y, heading: -DVec3::Z, pitch: 0.0, eye_height: 1.72, aim: false, sprint: 0.0, side: 1.0, vel: DVec3::ZERO, grade: 0.0 }
     }
 
     #[test]
@@ -304,6 +398,84 @@ mod tests {
             prev = r.dist.x;
         }
         assert!((r.dist.x - p.distance).abs() < 0.01, "recovered: {}", r.dist.x);
+    }
+
+    /// Turning towards a wall beside the boom: the boom has shortened before it gets there, so nothing jumps.
+    #[test]
+    fn feelers_see_a_wall_coming() {
+        let p = Params::default();
+        let dt = 1.0 / 60.0;
+        // a wall 2 m to the west of the character; the camera swings from the south round to the west
+        let wall = |q: DVec3| q.x < -2.0;
+        let worst = |feel: bool| {
+            let mut r = Rig::default();
+            let mut t = target();
+            let mut worst: f64 = 0.0;
+            for i in 0..90 {
+                t.heading = glam::DQuat::from_rotation_y(-1.5 * i as f64 * dt) * -DVec3::Z;
+                if !feel {
+                    r.feelers = [1.0; 4];
+                }
+                let before = r.dist.x;
+                r.update(&t, &p, dt, &wall, &|x| x);
+                if !feel {
+                    r.near.snap(1.0);
+                }
+                assert!(!wall(r.eye), "never inside the wall");
+                if i > 0 {
+                    worst = worst.max(before - r.dist.x);
+                }
+            }
+            worst
+        };
+        let (with, without) = (worst(true), worst(false));
+        assert!(with < 0.16, "the boom moves at most {with} m in a frame ({without} without feelers)");
+    }
+
+    /// A trunk passing between the camera and a running character does not pull the camera in; one that stays does.
+    #[test]
+    fn a_trunk_going_by_is_let_pass() {
+        let p = Params::default();
+        let dt = 1.0 / 60.0;
+        let run = |speed: f64| {
+            let mut r = Rig::default();
+            let mut t = target();
+            let mut least: f64 = 9.0;
+            for i in 0..120 {
+                t.feet.x = -1.0 + speed * i as f64 * dt;
+                t.vel = DVec3::X * speed;
+                let trunk = |q: DVec3| DVec3::new(q.x - 0.55, 0.0, q.z - 1.6).length() < 0.25;
+                r.update(&t, &p, dt, &trunk, &|x| x);
+                least = least.min(r.dist.x);
+            }
+            least
+        };
+        assert!(run(5.0) > p.distance * 0.65, "a trunk going by: {}", run(5.0));
+        assert!(run(1.0) < 1.6, "a trunk that stays: {}", run(1.0));
+    }
+
+    #[test]
+    fn sprinting_leads_and_hands_shake_a_little() {
+        let p = Params { handheld: 1.0, ..Params::default() };
+        let mut r = Rig::default();
+        let mut t = Target { sprint: 1.0, vel: DVec3::X * 7.0, ..target() };
+        let mut most: f64 = 0.0;
+        for i in 0..240 {
+            t.feet = DVec3::new(7.0 * i as f64 / 60.0, 1000.0, 0.0);
+            r.update(&t, &p, 1.0 / 60.0, &|_| false, &|x| x);
+            most = most.max(r.look.angle_between(-DVec3::Z));
+        }
+        // running to the right: the camera is further to the right than its shoulder
+        assert!((r.eye.x - t.feet.x - p.shoulder - p.lead).abs() < 0.02, "{:?}", r.eye - t.feet);
+        assert!(most > 0.004 && most < 0.05, "{most}");
+        // still, and downhill the pivot is higher
+        t.vel = -DVec3::Z * 4.0;
+        t.grade = -0.4;
+        t.sprint = 0.0;
+        for _ in 0..240 {
+            r.update(&t, &p, 1.0 / 60.0, &|_| false, &|x| x);
+        }
+        assert!((r.eye.y - 1000.0 - 1.72 * p.height - 0.2).abs() < 0.02, "{:?}", r.eye);
     }
 
     #[test]

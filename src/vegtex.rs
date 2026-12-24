@@ -109,10 +109,10 @@ pub fn is_needle(layer: u32) -> bool {
 /// leaf (blade and petiole) as a fraction of the cluster card.
 pub fn single_leaf_of(cluster: u32) -> Option<(u32, f32)> {
     match cluster {
-        LEAF_OAK => Some((LEAF_OAK1, 0.18)),
-        LEAF_BIRCH => Some((LEAF_BIRCH1, 0.17)),
-        LEAF_BEECH => Some((LEAF_BEECH1, 0.22)),
-        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.26)),
+        LEAF_OAK => Some((LEAF_OAK1, 0.145)),
+        LEAF_BIRCH => Some((LEAF_BIRCH1, 0.135)),
+        LEAF_BEECH => Some((LEAF_BEECH1, 0.155)),
+        LEAF_MAPLE => Some((LEAF_MAPLE1, 0.21)),
         LEAF_SHRUB => Some((LEAF_SHRUB1, 0.30)),
         _ => None,
     }
@@ -499,7 +499,7 @@ fn birch_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
 
 fn beech_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let mott = pfbm(u, v, 3, 3, 4, 51);
-    let mut c = Vec3::new(0.165, 0.160, 0.148) * (0.82 + 0.34 * mott);
+    let mut c = Vec3::new(0.172, 0.158, 0.136) * (0.82 + 0.34 * mott);
     // Elephant skin: the bark is a thin skin that wrinkles across the stem as it thickens. Fine
     // creases everywhere, deeper ones gathered in bands, none of them running far.
     let gather = smoothstep(-0.25, 0.35, pfbm(u, v, 3, 5, 3, 150));
@@ -640,8 +640,8 @@ fn baobab_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let crease = 1.0 - smoothstep(0.0, 0.10, pfbm(u, v, 3, 40, 2, 307).abs());
     let h = (0.62 + fold * 0.26 + fold2 * 0.08 + dimple * 0.05 + fine * 0.02 - pit * 0.30 + rimp * 0.08 - crease * 0.05).clamp(0.0, 1.0);
     let mott = pfbm(u, v, 4, 4, 4, 308) * 0.5 + 0.5;
-    let mut c = mix3(Vec3::new(0.230, 0.200, 0.185), Vec3::new(0.300, 0.265, 0.250), mott);
-    c = mix3(c, Vec3::new(0.26, 0.21, 0.17), smoothstep(0.5, 0.85, pfbm(u, v, 6, 5, 3, 309) * 0.5 + 0.5) * 0.35);
+    let mut c = mix3(Vec3::new(0.158, 0.134, 0.116), Vec3::new(0.222, 0.192, 0.168), mott);
+    c = mix3(c, Vec3::new(0.19, 0.14, 0.105), smoothstep(0.5, 0.85, pfbm(u, v, 6, 5, 3, 309) * 0.5 + 0.5) * 0.35);
     c *= (0.93 + 0.10 * fine + 0.06 * fold) * (1.0 - pit * 0.35) * (1.0 - crease * 0.08);
     (c, h, 0.62 + 0.2 * pit)
 }
@@ -659,7 +659,7 @@ fn kapok_texel(u: f32, v: f32) -> (Vec3, f32, f32) {
     let crease = 1.0 - smoothstep(0.0, 0.08, pfbm(u, v, 3, 30, 2, 326).abs());
     let h = (0.22 + swell * 0.07 + fine * 0.02 + streak * 0.02 - crease * 0.04 + 0.16 * boss + 0.56 * cone.powf(1.6)).clamp(0.0, 1.0);
     let mott = pfbm(u, v, 4, 4, 4, 327) * 0.5 + 0.5;
-    let mut c = mix3(Vec3::new(0.185, 0.190, 0.160), Vec3::new(0.255, 0.250, 0.225), mott) * (0.92 + 0.10 * fine + 0.08 * streak);
+    let mut c = mix3(Vec3::new(0.142, 0.143, 0.112), Vec3::new(0.205, 0.196, 0.166), mott) * (0.92 + 0.10 * fine + 0.08 * streak);
     c = mix3(c, Vec3::new(0.150, 0.120, 0.095), boss * 0.7);
     c = mix3(c, Vec3::new(0.085, 0.065, 0.050), smoothstep(0.6, 0.95, cone));
     (c, h, 0.66 + 0.2 * boss)
@@ -1629,7 +1629,7 @@ fn larch_spray(n: usize, seed: u64) -> Layer {
                 if tip.x < 0.006 || tip.x > 0.994 || tip.y < 0.004 || tip.y > 0.996 {
                     continue;
                 }
-                let c = Vec3::new(0.040, 0.092, 0.024).lerp(Vec3::new(0.078, 0.140, 0.034), r0 * 0.6 + 0.4 * rng.next()) * if coat == 0 { 0.6 } else { 1.0 };
+                let c = Vec3::new(0.036, 0.074, 0.027).lerp(Vec3::new(0.060, 0.104, 0.036), r0 * 0.6 + 0.4 * rng.next()) * if coat == 0 { 0.6 } else { 1.0 };
                 cv.seg(*s * nf, tip * nf, nf * 0.0026, nf * 0.0012, c * 0.9, c * 1.2, 0.6, 0.0);
             }
         }
@@ -1857,25 +1857,25 @@ pub fn build_leaves(n: usize) -> Vec<Layer> {
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Oak, col: Vec3::new(0.050, 0.115, 0.026), vein: Vec3::new(0.12, 0.19, 0.06), fold: 0.22, veins: 7.0 },
-                leaf_len: (0.125, 0.170), spacing: 0.042, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.75, twig_col: twig, hue_var: 0.10,
+                leaf_len: (0.088, 0.128), spacing: 0.050, spread: (0.55, 1.15), petiole: 0.012, opposite: false, side_twigs: 0.85, twig_col: twig, hue_var: 0.10,
             }, 11)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Birch, col: Vec3::new(0.085, 0.165, 0.034), vein: Vec3::new(0.15, 0.22, 0.07), fold: 0.18, veins: 8.0 },
-                leaf_len: (0.11, 0.15), spacing: 0.046, spread: (0.6, 1.3), petiole: 0.04, opposite: false, side_twigs: 0.7, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
+                leaf_len: (0.075, 0.105), spacing: 0.046, spread: (0.6, 1.3), petiole: 0.035, opposite: false, side_twigs: 0.8, twig_col: Vec3::new(0.10, 0.07, 0.055), hue_var: 0.12,
             }, 12)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Beech, col: Vec3::new(0.058, 0.135, 0.030), vein: Vec3::new(0.12, 0.20, 0.06), fold: 0.2, veins: 9.0 },
-                leaf_len: (0.115, 0.150), spacing: 0.040, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.8, twig_col: twig, hue_var: 0.08,
+                leaf_len: (0.085, 0.115), spacing: 0.044, spread: (0.7, 1.0), petiole: 0.012, opposite: false, side_twigs: 0.85, twig_col: twig, hue_var: 0.08,
             }, 13)
         }),
         Box::new(move || {
             twig_cluster(n, TwigCfg {
                 style: LeafStyle { kind: LeafKind::Maple, col: Vec3::new(0.066, 0.135, 0.028), vein: Vec3::new(0.14, 0.20, 0.06), fold: 0.12, veins: 0.0 },
-                leaf_len: (0.17, 0.215), spacing: 0.09, spread: (0.7, 1.1), petiole: 0.07, opposite: true, side_twigs: 0.5, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
+                leaf_len: (0.120, 0.160), spacing: 0.085, spread: (0.7, 1.1), petiole: 0.055, opposite: true, side_twigs: 0.7, twig_col: Vec3::new(0.14, 0.08, 0.06), hue_var: 0.10,
             }, 14)
         }),
         Box::new(move || pine_spray(n, 15)),
