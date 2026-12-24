@@ -716,6 +716,7 @@ fn run_bench(o: Opts) -> Result<(), String> {
             pitch = -28.0;
         }
         e.place_camera(x, z, height, yaw, pitch);
+        e.renderer.perf.tag = i as u32;
         let f0 = Instant::now();
         e.update(1.0 / 60.0);
         e.render_to(&view, w, h);
@@ -743,6 +744,9 @@ fn run_bench(o: Opts) -> Result<(), String> {
         println!("saved {}", o.out);
     }
     check_device()?;
+    let mut slowest: Vec<usize> = (0..times.len()).collect();
+    slowest.sort_by(|&a, &b| times[b].total_cmp(&times[a]));
+    let slowest: Vec<(usize, f32)> = slowest.into_iter().take(8).map(|i| (i, times[i])).collect();
     times.sort_by(|a, b| a.total_cmp(b));
     let avg = times.iter().sum::<f32>() / times.len() as f32;
     let p99 = times[((times.len() as f32 * 0.99) as usize).clamp(1, times.len()) - 1];
@@ -807,6 +811,11 @@ fn run_bench(o: Opts) -> Result<(), String> {
     for (name, list) in [("gpu", gpu), ("cpu", cpu)] {
         let cells: Vec<String> = list.iter().map(|(k, a, m)| format!("{k} {a:.3} (max {m:.2})")).collect();
         println!("  {name} ms: {}", cells.join(" | "));
+    }
+    // where the stutter comes from: what the slowest frames spent more on than a usual one
+    for (i, ms) in slowest {
+        let parts: Vec<String> = e.renderer.perf.slow_parts(i as u32).iter().filter(|p| p.1 - p.2 > 1.0).take(6).map(|(k, a, m)| format!("{k} {a:.1} (usually {m:.1})")).collect();
+        println!("  slow frame {i}: {ms:.1} ms: {}", parts.join(" | "));
     }
     Ok(())
 }
