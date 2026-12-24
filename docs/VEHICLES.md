@@ -191,7 +191,7 @@ tyres (aquaplaning). `ground_friction` and `grip` multiply all of it. `vehicle_s
 wheel is on.
 
 Wheels show it (`spray.rs`): smoke from rubber sliding on tarmac, spray on a wet road, dust, sand, snow and mud
-on open ground, more with speed and slip.
+on open ground, and the water itself in a ford, a flooded street or a marsh, more with speed, slip and depth.
 
 ### Things and water
 

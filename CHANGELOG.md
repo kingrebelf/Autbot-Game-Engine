@@ -207,7 +207,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   sand, snow, ice and rock, dry and wet; rain makes roads slippery and standing water lifts fast tyres. Loose ground
   holds wheels back. The tyre's own law follows BeamNG's coefficients (Stribeck curve, load sensitivity, tread). Before,
   every surface was dry asphalt. `vehicle_state.wheels[].surface` names it.
-- Wheels throw up smoke, spray, dust, sand, snow and mud.
+- Wheels throw up smoke, spray, dust, sand, snow and mud, and water in fords, floods and marshes.
+- Splashes, sparks and other particles that stop at the ground stay where they start: they jumped up by the height of
+  the land above zero, so on most land nobody saw them.
 - The soft body costs half of what it did (a full Skyline R34: 2.76 to 1.34 ms a frame on a slow cloud processor): beams are worked out four at a time (AVX2 and FMA where the processor has them).
 - Cars and falling trees break fences, posts, windows and walls (see below) and lose only the energy that took.
 ### Destruction, phases 2 to 4: objects, buildings and explosions

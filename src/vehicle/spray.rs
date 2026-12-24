@@ -1,5 +1,5 @@
 //! What wheels throw up: smoke from a tyre that slides on tarmac, spray on a wet road, dust, gravel dust, sand,
-//! snow and mud on open ground. It says what the tyres are doing at a glance: a burnout, a locked wheel, a
+//! snow and mud on open ground, water in a ford or a marsh. It says what the tyres are doing at a glance: a burnout, a locked wheel, a
 //! drift. How much depends on how fast the wheel slides or rolls, on what (grip.rs) and how wet it is.
 //!
 //! Every car has one emitter per kind, standing where it began, and wheels add particles to it.
@@ -24,6 +24,8 @@ pub enum Kind {
     Sand,
     Snow,
     Mud,
+    /// the water itself, off a wheel that runs in it
+    Wash,
 }
 
 struct Plume {
@@ -46,7 +48,8 @@ impl Kind {
             Kind::Dust => ("dust", json!({"burst": 0, "duration": 0.0, "life": [1.6, 4.0], "speed": [0.2, 1.1], "spread": 75.0, "radius": 0.2, "gravity": -0.004, "drag": 1.1, "size": [0.4, 3.4], "color": ["#a08c6c80", "#b4a48800"], "max": 800})),
             Kind::Sand => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.9, 2.4], "speed": [0.4, 1.8], "spread": 60.0, "radius": 0.18, "gravity": 0.12, "drag": 1.3, "size": [0.3, 2.2], "color": ["#c9ae7ca0", "#d2bc9200"], "max": 700})),
             Kind::Snow => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.7, 2.0], "speed": [0.4, 2.0], "spread": 60.0, "radius": 0.18, "gravity": 0.15, "drag": 1.4, "size": [0.25, 1.7], "color": ["#eef4faa8", "#f4f8fc00"], "max": 700})),
-            Kind::Mud => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.5, 1.1], "speed": [0.5, 2.5], "spread": 40.0, "radius": 0.12, "gravity": 1.0, "drag": 0.2, "size": [0.07, 0.05], "color": ["#4a3826f0", "#4a382680"], "max": 400})),
+            Kind::Mud => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.5, 1.1], "speed": [0.5, 2.5], "spread": 40.0, "radius": 0.12, "gravity": 1.0, "drag": 0.2, "size": [0.09, 0.06], "color": ["#4a3826f0", "#4a382680"], "bounce": -1.0, "max": 500})),
+            Kind::Wash => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.45, 1.0], "speed": [0.6, 2.8], "spread": 45.0, "radius": 0.15, "gravity": 0.8, "drag": 0.9, "size": [0.10, 0.55], "color": ["#d3dfe4a0", "#dfe8ec00"], "bounce": -1.0, "max": 900})),
         }
     }
 }
@@ -61,7 +64,7 @@ pub fn thrown(under: Under, wet: f64, speed: f64, slip: f64) -> Option<(Kind, f6
         Under::Asphalt | Under::Concrete | Under::Cobbles | Under::Rock => (Kind::Spray, wet * (roll * 3.2 + slide * 4.0)),
         Under::Gravel | Under::Dirt if wet < 0.5 => (Kind::Dust, dry * (roll * 1.7 + slide * 6.0)),
         Under::Gravel => (Kind::Spray, wet * (roll * 1.5 + slide * 3.0)),
-        Under::Dirt | Under::Mud => (Kind::Mud, roll * 1.5 + slide * 7.0),
+        Under::Dirt | Under::Mud => (Kind::Mud, roll * 3.0 + slide * 7.0),
         // turf holds its soil until a wheel tears it
         Under::Grass | Under::Leaves if wet < 0.4 => (Kind::Dust, (slip - 3.0).max(0.0) * 3.0),
         Under::Grass | Under::Leaves => (Kind::Mud, (slip - 2.5).max(0.0) * 4.0),
@@ -70,6 +73,12 @@ pub fn thrown(under: Under, wet: f64, speed: f64, slip: f64) -> Option<(Kind, f6
         Under::Ice => (Kind::Snow, slide * 1.0),
     };
     (rate > 0.5).then_some((kind, rate.min(110.0)))
+}
+
+/// The water a wheel throws aside that runs `depth` metres deep in it, particles a second: a wet film is `thrown`'s
+/// business, a hub-deep wheel throws no more than one half as deep.
+pub fn wash(depth: f64, speed: f64, slip: f64) -> f64 {
+    if depth <= 0.0 { 0.0 } else { ((depth / 0.12).min(1.0) * ((speed - 1.5).max(0.0) * 9.0 + (slip - 1.5).max(0.0) * 4.0)).min(140.0) }
 }
 
 /// Every frame, after the cars have moved.
@@ -97,7 +106,6 @@ pub fn tick(e: &mut Engine, dt: f64) {
             } else {
                 (Under::Asphalt, 0.0)
             };
-            let Some((kind, rate)) = thrown(under, wet, speed, slip) else { continue };
             let hub = (s.x[w.def.node1] + s.x[w.def.node2]) * 0.5;
             let foot = hub - up * (w.def.radius * 0.92);
             // thrown off the tread backwards by a wheel that spins, dragged along behind one that is locked
@@ -105,7 +113,22 @@ pub fn tick(e: &mut Engine, dt: f64) {
             let along = if physical { fwd * (-spin * 0.3).clamp(-9.0, 9.0) } else { DVec3::ZERO };
             let vel = s.com_v * 0.22 + along + DVec3::Y * (0.3 + 0.04 * (speed + slip).min(25.0));
             // fewer for cars farther off
-            out.push(((v.id, kind), foot, vel.as_vec3(), rate * (1.0 - d / REACH * 0.7)));
+            let far = 1.0 - d / REACH * 0.7;
+            let surface = s.flood.water.map(|w| w.at.y).or(s.ground.sea).unwrap_or(f64::MIN);
+            // (marsh mud lies in a few centimetres of water that is only drawn)
+            let deep = (surface - foot.y).max(if under == Under::Mud { 0.04 } else { 0.0 });
+            let washed = if physical { wash(deep, speed, slip) } else { 0.0 };
+            if washed > 0.5 {
+                let away = (foot - s.com).normalize_or_zero();
+                let side = DVec3::new(away.x, 0.0, away.z) * (speed * 0.12).min(3.0);
+                out.push(((v.id, Kind::Wash), foot, (vel + side).as_vec3(), washed * far));
+            }
+            // (under water there is no dust and no smoke)
+            if surface - foot.y < 0.05
+                && let Some((kind, rate)) = thrown(under, wet, speed, slip)
+            {
+                out.push(((v.id, kind), foot, vel.as_vec3(), rate * far));
+            }
         }
     }
     let mut sprays = std::mem::take(&mut e.vehicles.sprays);
@@ -155,6 +178,9 @@ mod tests {
         assert_eq!(kind(Under::Dirt, 1.0, 20.0, 0.5), Some(Kind::Mud));
         assert_eq!(kind(Under::Snow, 0.0, 15.0, 0.5), Some(Kind::Snow));
         assert_eq!(kind(Under::Sand, 0.0, 1.0, 0.0), None);
+        // a ford splashes with speed and depth, and only when there is water
+        assert_eq!(wash(-0.1, 20.0, 0.0), 0.0);
+        assert!(wash(0.1, 12.0, 0.0) > wash(0.1, 5.0, 0.0) && wash(0.1, 12.0, 0.0) > wash(0.03, 12.0, 0.0));
         // more slip, more smoke, up to a limit
         let r = |s| thrown(Under::Asphalt, 0.0, 10.0, s).unwrap().1;
         assert!(r(10.0) > r(5.0) && r(500.0) <= 110.0);
