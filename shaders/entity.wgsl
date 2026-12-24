@@ -517,6 +517,12 @@ fn wood(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     return mt(b, g * 0.002, 0.8);
 }
 
+/// 0 by day, 1 when street lamps and rooms are lit. (The moon stands in for the sun at night, so this asks how dark
+/// the night is and not how strong the sun's light is.)
+fn after_dark() -> f32 {
+    return smoothstep(0.02, 0.35, G.style.y);
+}
+
 fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     var b = base * (0.97 + 0.05 * fbm_aa(uv * 8.0, 3u, 91u, 8.0, fw));
     var h = 0.0;
@@ -529,6 +535,10 @@ fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     }
     var o = mt(b, h, 0.45);
     o.ao = ao;
+    if ((layer & 8u) == 8u) {
+        // the glass of a lamp: alight after dark
+        o.emit = base * after_dark() * 9.0;
+    }
     return o;
 }
 
@@ -1099,8 +1109,10 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     }
     if ((layer & 2u) == 2u) {
         // the verge: dirt giving way to grass
-        let g = smoothstep(-0.2, 0.5, n + fine * 0.3);
-        b = mix(b, vec3f(0.16, 0.2, 0.08) * (0.9 + 0.3 * fine), g * 0.7);
+        // (a bank below a town pavement is kept grass)
+        let kept = (layer & 4u) == 4u;
+        let g = max(smoothstep(-0.2, 0.5, n + fine * 0.3), select(0.0, 1.2, kept));
+        b = mix(b, select(vec3f(0.16, 0.2, 0.08), vec3f(0.09, 0.15, 0.04) * (1.0 + 0.35 * n), kept) * (0.9 + 0.3 * fine), g * 0.7);
     } else {
         // ruts where wheels run
         let rut = 1.0 - smoothstep(0.2, 0.45, abs(abs(uv.y) - 0.8));
@@ -1287,7 +1299,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
     let amb = sky_ambient(n) * 0.35 * (1.0 - smoothstep(0.0, rdp, p.z) * 0.7);
     var inner = c * amb * lightk;
-    let night = 1.0 - smoothstep(0.0, 0.25, day);
+    let night = max(1.0 - smoothstep(0.0, 0.25, day), after_dark());
     let lit_room = select(step(0.55, r0), 1.0, shop);
     let lamp = vec3f(1.0, 0.72, 0.42) * select(1.4, 2.5, shop) * lit_room * select(night, 0.15 + night, shop);
     inner += c * lamp * (0.6 + 0.4 * smoothstep(rh, 0.0, p.y));

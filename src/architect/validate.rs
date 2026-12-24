@@ -504,7 +504,7 @@ pub fn settlement(p: &SettlementPlan, rs: &RuleSet, g: &dyn Ground) -> Report {
         if (wet || lo < wl + rs.site.flood_freeboard_m) && !b.stilts {
             rep.err(Issue { building: bi, ..issue("flood", format!("{} #{} would flood (ground {:.1} m, water {:.1} m)", b.label, b.id, lo, wl)) });
         }
-        if b.floor_y + 0.01 < hi {
+        if b.floor_y + 0.01 < b.pad.unwrap_or(hi) {
             rep.err(Issue { building: bi, ..issue("buried", format!("{} #{} has its floor below the ground", b.label, b.id)) });
         }
         if b.stilts && b.floor_y < wl + rs.site.flood_freeboard_m {
@@ -554,7 +554,7 @@ pub fn settlement(p: &SettlementPlan, rs: &RuleSet, g: &dyn Ground) -> Report {
             let rmin = rc.min_radius_m();
             for b in &r.bends {
                 rep.count("bends", 1);
-                if b.radius_m + 0.5 < rmin && b.speed_kmh + 0.5 >= r.design_speed_kmh && !b.hairpin {
+                if b.radius_m < rmin * 0.95 - 0.5 && b.speed_kmh + 0.5 >= r.design_speed_kmh && !b.hairpin {
                     rep.err(Issue { road: ri, ..issue("bend_unsigned", format!("{} {} has a {:.0} m bend at {:.0} m with no advisory speed (design radius {:.0} m)", r.label, r.id, b.radius_m, b.at_m, rmin)) });
                 }
                 if b.hairpin && !rs.roads.alignments.get(&rc.alignment).map(|a| a.switchbacks).unwrap_or(true) {

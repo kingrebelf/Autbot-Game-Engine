@@ -186,6 +186,75 @@ fn bake_irr(@builtin(global_invocation_id) gid: vec3u) {
     textureStore(lut_out, gid.xy, vec4f(sum * k + ground * (below * k), 1.0));
 }
 
+// ---------------------------------------------------------------- the marched clouds at half size
+// (src/sky_clouds.rs) One ray per 2x2 block of pixels, through another corner of the block each frame. Blocks hidden
+// behind last frame's depth are not marched and hold alpha -1: a sky pixel beside one marches its own ray.
+
+struct HalfHiz {
+    prev_view_proj: mat4x4f,  // last frame's view-projection, relative to last frame's camera
+    delta: vec4f,             // w 1 = the pyramid is usable
+    size: vec4f,              // base width, height, mip count, near plane
+    proj: vec4f,
+};
+@group(2) @binding(0) var half_hiz: texture_2d<f32>;
+@group(2) @binding(1) var<uniform> HH: HalfHiz;
+@group(2) @binding(2) var half_clouds: texture_2d<f32>;
+
+// The pixel of its 2x2 block (0 or 1 each way) whose ray a half-size pixel marches this frame.
+fn half_corner() -> vec2f {
+    let f = u32(G.cam_delta.w) % 4u;
+    return vec2f(f32((f ^ (f >> 1u)) & 1u), f32(f & 1u));
+}
+
+// Whether what lies at infinity along `dir` was well inside something solid last frame.
+fn sky_hidden(dir: vec3f) -> bool {
+    if (HH.delta.w < 0.5) { return false; }
+    let c = HH.prev_view_proj * vec4f(dir, 0.0);
+    if (c.w <= 1e-4) { return false; }
+    let uv = c.xy / c.w * vec2f(0.5, -0.5) + 0.5;
+    if (any(uv <= vec2f(0.0)) || any(uv >= vec2f(1.0))) { return false; }
+    // (the depth is 0 where there is only sky, and the pyramid keeps the farthest of each block)
+    let hi = vec2i(HH.size.xy) - 1;
+    let p = vec2i(uv * HH.size.xy);
+    var d = textureLoad(half_hiz, p, 0).x;
+    d = min(d, textureLoad(half_hiz, clamp(p + vec2i(-1, -1), vec2i(0), hi), 0).x);
+    d = min(d, textureLoad(half_hiz, clamp(p + vec2i(1, -1), vec2i(0), hi), 0).x);
+    d = min(d, textureLoad(half_hiz, clamp(p + vec2i(-1, 1), vec2i(0), hi), 0).x);
+    d = min(d, textureLoad(half_hiz, clamp(p + vec2i(1, 1), vec2i(0), hi), 0).x);
+    return d > 0.0;
+}
+
+@compute @workgroup_size(8, 8)
+fn clouds_half(@builtin(global_invocation_id) gid: vec3u) {
+    let dims = textureDimensions(lut_out);
+    if (gid.x >= dims.x || gid.y >= dims.y) { return; }
+    let px = vec2f(gid.xy) * 2.0 + half_corner() + 0.5;
+    let ndc = px / G.screen.xy * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
+    let wp = G.inv_view_proj * vec4f(ndc, 1e-6, 1.0);
+    let dir = normalize(wp.xyz / wp.w);
+    if (sky_hidden(dir)) {
+        textureStore(lut_out, gid.xy, vec4f(0.0, 0.0, 0.0, -1.0));
+        return;
+    }
+    let cq = vec2f(gid.xy) + 0.5 + 5.588238 * (G.cam_delta.w % 64.0);
+    let jit = fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y));
+    textureStore(lut_out, gid.xy, cloud_march_near(dir, 1.0e9, jit));
+}
+
+// The marched clouds at the pixel `frag` (its centre), between the four rays round it; alpha -1 where one is missing.
+fn clouds_from_half(frag: vec2f) -> vec4f {
+    let hi = vec2i(textureDimensions(half_clouds)) - 1;
+    let h = (frag - 0.5 - half_corner()) * 0.5;
+    let b = vec2i(floor(h));
+    let w = h - floor(h);
+    let c00 = textureLoad(half_clouds, clamp(b, vec2i(0), hi), 0);
+    let c10 = textureLoad(half_clouds, clamp(b + vec2i(1, 0), vec2i(0), hi), 0);
+    let c01 = textureLoad(half_clouds, clamp(b + vec2i(0, 1), vec2i(0), hi), 0);
+    let c11 = textureLoad(half_clouds, clamp(b + vec2i(1, 1), vec2i(0), hi), 0);
+    if (min(min(c00.a, c10.a), min(c01.a, c11.a)) < 0.0) { return vec4f(0.0, 0.0, 0.0, -1.0); }
+    return mix(mix(c00, c10, w.x), mix(c01, c11, w.x), w.y);
+}
+
 // ---------------------------------------------------------------- sky dome
 
 struct VOut {
@@ -420,7 +489,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let cq = i.clip.xy + 5.588238 * (G.cam_delta.w % 64.0);
     let jit = fract(52.9829189 * fract(0.06711056 * cq.x + 0.00583715 * cq.y));
     if (aur_v > 0.0) { col += aurora(dir, 1.0e9, jit) * aur_v * AUR_SKY; }
-    let cl = cloud_march(dir, 1.0e9, jit);
+    var marched = clouds_from_half(i.clip.xy);
+    if (marched.a < 0.0) { marched = cloud_march_near(dir, 1.0e9, jit); }
+    let cl = cloud_layers(marched, dir, 1.0e9);
     col = col * cl.a + cl.rgb;
     // Rainbow: rain in the air, falling or just fallen (the air stays wet some minutes: G.sky_fx.x), with the sun
     // out behind you and under about 42 degrees. The primary bow is a 42 degree circle around the point opposite
