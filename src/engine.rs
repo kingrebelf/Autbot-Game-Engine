@@ -186,6 +186,7 @@ pub struct Engine {
     pub population: crate::population::PopState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
+    pub breakables: crate::breakables::Breakables,
     /// Save slots, play time and autosave (see savegame.rs).
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
@@ -377,6 +378,7 @@ impl Engine {
             nav: Default::default(),
             population: Default::default(),
             destroy: Default::default(),
+            breakables: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
             gameplay: Default::default(),
