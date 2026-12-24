@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Loading a scene leaves nothing behind
+- A city built with `plan_city` stayed in the world when the start scene was loaded again, with its roads, terrain edits,
+  residents and traffic. A scene with a `universe` now replaces the whole world; what it does not list is gone.
+  Scenes without one still change only the parts they have.
+- Scenes and save games keep the plans of towns, cities, highways and sites. A city in a loaded game has its interiors again
+  after a restart, and can be looked up, extended and cleared. Older saves still load with their cities.
+
 ### Big cities from one call, and dry rooms
 - `plan_city {describe: "a modern coastal city", population: 300000, build: true}` builds its port, airport and industry.
   The districts used to take every terrain edit of the world for themselves. A world holds 262,144 now (65,536 before),

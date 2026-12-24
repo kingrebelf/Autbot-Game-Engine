@@ -13,6 +13,7 @@ use super::{epoch, names, profile_from, validate, Library};
 use crate::engine::Engine;
 use crate::scene::Entity;
 use glam::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -65,7 +66,8 @@ impl Ground for EngineGround<'_> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Stored {
     plan: SettlementPlan,
     params: Value,
@@ -86,9 +88,55 @@ static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// Cities: name -> the plan names of its districts (and arterials) and its summary.
 static CITIES: Mutex<BTreeMap<String, Arc<CityRecord>>> = Mutex::new(BTreeMap::new());
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct CityRecord {
     plans: Vec<String>,
     summary: Value,
+}
+
+// ------------------------------------------------------------------ saved scenes
+
+/// Every plan and city, for a scene: with them a loaded town keeps its interiors, its signs and its residents' homes,
+/// and can still be cleared or built on.
+pub fn save(_e: &Engine) -> Value {
+    let mut plans = serde_json::Map::new();
+    for (k, s) in PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        match super::in_full(&**s) {
+            Ok(v) => drop(plans.insert(k.clone(), v)),
+            Err(x) => log::error!("save: plan '{k}' cannot be written: {x}"),
+        }
+    }
+    let cities: serde_json::Map<String, Value> = CITIES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, c)| (k.clone(), json!({"plans": c.plans, "summary": c.summary}))).collect();
+    if plans.is_empty() && cities.is_empty() {
+        return Value::Null;
+    }
+    json!({"plans": plans, "cities": cities})
+}
+
+/// The plans of a scene that replaces the entities (Null: it has none). Those of the world before are forgotten: what
+/// they built went with it, and the ids they hold are other things now.
+pub fn load(_e: &mut Engine, v: &Value) -> Result<(), String> {
+    let mut bad = vec![];
+    let list = |k: &str| v.get(k).and_then(|m| m.as_object()).into_iter().flatten();
+    let mut plans: BTreeMap<String, Arc<Stored>> = BTreeMap::new();
+    for (k, s) in list("plans") {
+        match Stored::deserialize(s) {
+            Ok(s) => drop(plans.insert(k.clone(), Arc::new(s))),
+            Err(x) => bad.push(format!("plan '{k}': {x}")),
+        }
+    }
+    let mut cities: BTreeMap<String, Arc<CityRecord>> = BTreeMap::new();
+    for (k, c) in list("cities") {
+        match CityRecord::deserialize(c) {
+            Ok(c) => drop(cities.insert(k.clone(), Arc::new(c))),
+            Err(x) => bad.push(format!("city '{k}': {x}")),
+        }
+    }
+    *PLANS.lock().unwrap_or_else(|e| e.into_inner()) = plans;
+    *CITIES.lock().unwrap_or_else(|e| e.into_inner()) = cities;
+    bump();
+    if bad.is_empty() { Ok(()) } else { Err(bad.join("; ")) }
 }
 
 // ------------------------------------------------------------------ undo
@@ -365,12 +413,6 @@ pub(super) fn keep_plan(e: &mut Engine, name: &str, plan: SettlementPlan, params
 /// The sites that stand in the world: name, facility and terrain edits.
 pub(super) fn built_sites() -> Vec<(String, super::sites::Facility, Vec<crate::engine::StampDef>)> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| !s.entities.is_empty()).filter_map(|(n, s)| Some((n.clone(), s.plan.facility.clone()?, s.stamps.clone()))).collect()
-}
-
-/// Forget the sites of the world that a scene replaces (what they built went with it).
-pub(super) fn drop_sites() {
-    PLANS.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, s| s.plan.facility.is_none());
-    bump();
 }
 
 /// Remove terrain edits that belong to no stored plan.

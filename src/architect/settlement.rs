@@ -17,21 +17,23 @@ use super::rules::{BuildingType, RuleSet};
 use super::terrain::{Ground, HeightCache};
 use super::validate;
 use glam::Vec2;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Square {
     pub kind: String,
     pub centre: [f32; 2],
     pub size: [f32; 2],
     pub angle_deg: f32,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub obb: Obb,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Plot {
     pub id: usize,
     pub road: usize,
@@ -43,13 +45,14 @@ pub struct Plot {
     pub size: [f32; 2],
     pub angle_deg: f32,
     pub used: bool,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub obb: Obb,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub score: BTreeMap<String, f32>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Site {
     pub id: usize,
     pub building: String,
@@ -57,10 +60,10 @@ pub struct Site {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// The year it is set in (the typeface of its sign).
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub year: i32,
     /// Colour of the letters.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub sign_rgb: [f32; 3],
     /// What the shop in it deals in (trades.json), "" for a building without one.
     pub trade: String,
@@ -105,13 +108,14 @@ pub struct Site {
     /// with the rules' `jobs` table.
     pub jobs: u32,
     /// The ground that goes with it: its plot, or the plots it was joined from. None for a building set on open ground.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub lot: Option<Obb>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub obb: Obb,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Feature {
     pub kind: String,
     pub pos: [f32; 3],
@@ -119,7 +123,8 @@ pub struct Feature {
     pub size: [f32; 3],
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Wall {
     pub kind: String,
     pub points: Vec<[f32; 2]>,
@@ -131,23 +136,25 @@ pub struct Wall {
     pub clear_zone_m: f32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Field {
     pub kind: String,
     pub centre: [f32; 2],
     pub size: [f32; 2],
     pub angle_deg: f32,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub obb: Obb,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SettlementPlan {
     /// The town's name, on the signs of its public buildings.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub town: String,
     /// How the land is shaped before anything else is built (`grade`).
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "crate::architect::brief")]
     pub discs: Vec<super::grade::Disc>,
     pub rules: String,
     pub label: String,
