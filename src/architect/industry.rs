@@ -121,10 +121,14 @@ pub struct Shape {
     pub spines: Vec<f32>,
 }
 
+pub fn size_for(people: u32) -> &'static str {
+    match people { 0..=20_000 => "small", 20_001..=400_000 => "medium", _ => "large" }
+}
+
 pub fn shape(tech: f32, opt: &SiteOptions) -> Shape {
     let size = match opt.size.as_str() {
         s if SIZES.contains(&s) => s,
-        _ => match opt.population { 0..=20_000 => "small", 20_001..=400_000 => "medium", _ => "large" },
+        _ => size_for(opt.population),
     };
     let n = match size { "small" => 5, "medium" => 11, _ => 20 };
     let works = choose(tech, opt, n);

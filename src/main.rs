@@ -50,6 +50,7 @@ mod scene;
 mod sceneedit;
 mod script;
 mod settings;
+mod shelter;
 mod solids;
 mod stones;
 mod splash;
@@ -59,6 +60,7 @@ mod terrain;
 #[cfg(test)]
 mod tests_noise;
 mod tools;
+mod townmesh;
 mod treegen;
 mod ui;
 mod vegtex;

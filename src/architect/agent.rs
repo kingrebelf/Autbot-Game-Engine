@@ -261,7 +261,7 @@ impl Drawn {
             }
             slice.push(x);
         }
-        Canvas::add_meshes(e, &need);
+        e.add_town_meshes(&need);
         for mut x in slice {
             let lamp = x.light.is_some();
             x.hidden |= hidden && !lamp;
@@ -292,8 +292,8 @@ impl Canvas for Drawn {
     fn has_mesh(&self, name: &str) -> bool {
         self.meshes.contains_key(name)
     }
-    fn add_meshes(&mut self, meshes: &[(String, crate::treegen::Mesh)]) {
-        self.meshes.extend(meshes.iter().cloned());
+    fn add_meshes(&mut self, meshes: Vec<(String, crate::treegen::Mesh)>) {
+        self.meshes.extend(meshes);
     }
     fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> {
         Box::new(move |p| p - origin)
@@ -352,7 +352,7 @@ pub(super) fn keep_plan(e: &mut Engine, name: &str, plan: SettlementPlan, params
     forget_plan(e, name);
     let (mut ids, mut stamps, mut trees, mut out) = (vec![], vec![], vec![], Value::Null);
     if build {
-        (stamps, trees) = prepare_ground(e, &plan, clear)?;
+        (stamps, trees) = prepare_ground(e, &plan, clear, 0)?;
         let (built, skipped) = build_settlement(e, &plan, name, max, false);
         ids = built;
         out = json!({"entities": ids.len(), "skipped": skipped, "tag": format!("settlement:{name}"), "terrain_edits": stamps.len(), "trees_removed": trees.len()});
@@ -573,7 +573,7 @@ pub fn plan_settlement(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let (mut stamps, mut trees) = (vec![], vec![]);
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let budget = p.get("max_entities").and_then(|v| v.as_u64()).map(|v| v as usize).unwrap_or(ENTITY_LIMIT);
-        (stamps, trees) = prepare_ground(e, &plan, p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true))?;
+        (stamps, trees) = prepare_ground(e, &plan, p.get("clear_vegetation").and_then(|v| v.as_bool()).unwrap_or(true), 0)?;
         let planes = p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false);
         let (built, skipped) = build_settlement(e, &plan, &name, budget, planes);
         ids = built;
@@ -731,41 +731,39 @@ fn unbuild(e: &mut Engine, st: &Stored) -> (usize, usize, usize) {
     (n, c, t)
 }
 
-/// Terrain edits kept free for the player and other tools. (Since the spatial edit grid the cap is 65,536 and no
-/// longer rations towns; this only matters for a world filled near that cap.)
+/// Terrain edits kept free for the player and other tools. (Since the spatial edit grid the cap no longer rations
+/// towns; this only matters for a world filled near that cap.)
 const STAMP_RESERVE: usize = 32;
+/// Terrain edits a city's districts leave for each of its sites (port, airport, industry and the roads to them),
+/// which are built last.
+const SITE_STAMPS: usize = 4000;
 /// Most terrain edits one settlement spends on clearing its fields. Not a shortage any more: big field clearings
 /// cost every query near them, and fields beyond the biggest ten lose their trees one by one just as well, so
 /// towns are built as they always were.
 const FIELD_STAMPS: usize = 10;
 
 /// Make room for a settlement: one vegetation clearing over the built-up area, clearings over
-/// groups of fields, and trees taken out along roads and on outlying sites.
-fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool) -> Result<(Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>), String> {
-    let mut edits = road_edits(&plan.roads, &body_name(e), &plan.ground(&EngineGround(e)));
-    if edits.len() + e.stamps.len() > Engine::MAX_TERRAIN_EDITS {
-        return Err(format!("grading needs {} terrain edits, only {} available", edits.len(), Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len())));
-    }
-    let mut circles = vec![];
-    if clear_veg {
-        let room = Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE);
-        circles = clearings(e, plan, &mut edits, room);
-    }
+/// groups of fields, and trees taken out along roads and on outlying sites. `keep` terrain edits are left for what
+/// comes after. Nothing is changed when there are too few.
+fn prepare_ground(e: &mut Engine, plan: &SettlementPlan, clear_veg: bool, keep: usize) -> Result<(Vec<crate::engine::StampDef>, Vec<crate::destruction::ChangeKey>), String> {
+    let body = body_name(e);
+    let mut edits = road_edits(&plan.roads, &body, &plan.ground(&EngineGround(e)));
     // the land is shaped under everything already built, but over what a person raised or lowered there by hand
-    let discs: Vec<_> = plan.discs.iter().map(|d| d.stamp(&body_name(e))).collect();
-    if discs.len() + edits.len() + e.stamps.len() + STAMP_RESERVE > Engine::MAX_TERRAIN_EDITS {
-        return Err(format!("grading the land needs {} terrain edits, more than are left of {}", discs.len(), Engine::MAX_TERRAIN_EDITS));
-    }
     // (a site's level pads lie on the graded land in the order they were planned)
-    let discs: Vec<_> = discs.into_iter().chain(plan.pads.iter().map(|p| p.stamp(&body_name(e)))).collect();
+    let discs: Vec<_> = plan.discs.iter().map(|d| d.stamp(&body)).chain(plan.pads.iter().map(|p| p.stamp(&body))).collect();
+    let mut pads = airfield_edits(plan, &body, &Graded::new(&EngineGround(e), &plan.discs));
+    pads.extend(pad_edits(plan, &body));
+    let left = Engine::MAX_TERRAIN_EDITS.saturating_sub(e.stamps.len() + STAMP_RESERVE + keep);
+    let need = edits.len() + discs.len() + pads.len();
+    if need > left {
+        return Err(format!("the ground needs {need} terrain edits (roads {}, land {}, plots {}), only {left} of {} are left", edits.len(), discs.len(), pads.len(), Engine::MAX_TERRAIN_EDITS));
+    }
+    let circles = if clear_veg { clearings(e, plan, &mut edits, left - need) } else { vec![] };
     if !discs.is_empty() {
         let at = e.stamps.iter().position(|s| s.road_end.is_some() || s.kind < 0.5).unwrap_or(e.stamps.len());
         e.stamps.splice(at..at, discs.iter().cloned());
     }
     // building pads go in under every road, those of a city's other districts too
-    let mut pads = airfield_edits(plan, &body_name(e), &Graded::new(&EngineGround(e), &plan.discs));
-    pads.extend(pad_edits(plan, &body_name(e)));
-    pads.truncate(Engine::MAX_TERRAIN_EDITS.saturating_sub(edits.len() + e.stamps.len() + STAMP_RESERVE));
     if !edits.is_empty() || !pads.is_empty() || !discs.is_empty() {
         let at = e.stamps.iter().position(|s| s.road_end.is_some() && s.kind < 3.5).unwrap_or(e.stamps.len());
         e.stamps.splice(at..at, pads.iter().cloned());
@@ -999,8 +997,13 @@ impl Canvas for Engine {
     fn has_mesh(&self, name: &str) -> bool {
         self.renderer.ent_meshes.contains_key(name)
     }
-    fn add_meshes(&mut self, meshes: &[(String, crate::treegen::Mesh)]) {
-        self.add_generated_meshes(meshes);
+    fn in_view(&self, at: Vec3) -> bool {
+        // (a cell or two more than is live)
+        let r = self.world.effective_radius.max(self.settings.stream_radius as f64) + 600.0;
+        !self.settings.world_streaming || self.player_local().distance(at.as_dvec3()) < r
+    }
+    fn add_meshes(&mut self, meshes: Vec<(String, crate::treegen::Mesh)>) {
+        self.add_meshes_in_use(meshes);
     }
     fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync> {
         let site = self.sites[self.frame_body];
@@ -1187,7 +1190,7 @@ pub fn plan_road(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if p.get("build").and_then(|v| v.as_bool()).unwrap_or(false) {
         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("road").to_string();
         let plan = SettlementPlan { roads: vec![road], year: rs.year, stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
-        let (stamps, trees) = prepare_ground(e, &plan, true)?;
+        let (stamps, trees) = prepare_ground(e, &plan, true, 0)?;
         let (ids, skipped) = build_settlement(e, &plan, &name, p.get("max_entities").and_then(|v| v.as_u64()).unwrap_or(2000) as usize, p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
         let mut plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
         let mut key = name.clone();
@@ -1397,16 +1400,18 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if let Some(d) = plan.districts.first_mut() {
         d.plan.discs = std::mem::take(&mut plan.discs);
     }
+    // (the sites come last, where the finished city leaves them room: their share is set aside before)
+    let keep = SITE_STAMPS * sites.len();
     let mut art_ids = vec![];
     let mut art_trees = vec![];
     let mut art_stamps = vec![];
     if build && !art_plan.roads.is_empty() {
-        (art_stamps, art_trees) = prepare_ground(e, &art_plan, clear_veg)?;
+        (art_stamps, art_trees) = prepare_ground(e, &art_plan, clear_veg, keep)?;
         art_ids = build_settlement(e, &art_plan, &art_key, total_budget / 8, false).0;
         entities_total += art_ids.len();
     }
     let n_buildings: usize = plan.districts.iter().map(|d| d.plan.buildings.len() + d.plan.features.len() + 1).sum::<usize>().max(1);
-    let left_after_roads = total_budget.saturating_sub(entities_total);
+    let left_after_roads = (total_budget - total_budget / 16 * sites.len()).saturating_sub(entities_total);
     let mut summaries = vec![];
     for d in &plan.districts {
         let key = city::district_key(&name, &d.name);
@@ -1416,15 +1421,21 @@ pub fn plan_city(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let (mut stamps, mut trees) = (vec![], vec![]);
         let mut sum = city::district_summary(d);
         if build {
-            (stamps, trees) = prepare_ground(e, &d.plan, clear_veg)?;
-            let share = (d.plan.buildings.len() + d.plan.features.len() + 1) as f32 / n_buildings as f32;
-            let (b, skipped) = build_settlement(e, &d.plan, &key, ((left_after_roads as f32 * share) as usize).max(50), p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
-            sum["entities"] = json!(b.len());
-            if !skipped.is_empty() {
-                sum["skipped"] = json!(skipped);
+            // (one district too many does not take the rest of the city with it)
+            match prepare_ground(e, &d.plan, clear_veg, keep) {
+                Err(why) => sum["not_built"] = json!(why),
+                Ok(done) => {
+                    (stamps, trees) = done;
+                    let share = (d.plan.buildings.len() + d.plan.features.len() + 1) as f32 / n_buildings as f32;
+                    let (b, skipped) = build_settlement(e, &d.plan, &key, ((left_after_roads as f32 * share) as usize).max(50), p.get("field_planes").and_then(|v| v.as_bool()).unwrap_or(false));
+                    sum["entities"] = json!(b.len());
+                    if !skipped.is_empty() {
+                        sum["skipped"] = json!(skipped);
+                    }
+                    entities_total += b.len();
+                    ids = b;
+                }
             }
-            entities_total += b.len();
-            ids = b;
         }
         sum["plan"] = json!(key);
         built.push(json!({"district": d.name, "entities": ids.len()}));

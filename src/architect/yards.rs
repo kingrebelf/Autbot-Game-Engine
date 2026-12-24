@@ -187,19 +187,19 @@ impl Yards<'_, '_> {
         let step = if surface.starts_with("crop:") { 3.0 } else { 1.5 };
         let n = (l / step).ceil().max(1.0) as usize;
         let m = (w / step).ceil().max(1.0) as usize;
-        let rows = (0..=n)
-            .map(|i| {
-                (0..=m)
-                    .map(|j| {
-                        let p = a + d * (l * i as f32 / n as f32) + s * (w * (j as f32 / m as f32 - 0.5));
-                        // over the bumps between the points
-                        let e = step * 0.35;
-                        let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| self.y(p + *o)).fold(f32::MIN, f32::max);
-                        Vec3::new(p.x, g + lift, p.y)
-                    })
-                    .collect()
-            })
-            .collect();
+        // (a big town's yards are millions of heights: on all cores)
+        let rows = {
+            use rayon::prelude::*;
+            let ground = self.pt.e.ground_fn();
+            let at = |i: usize, j: usize| {
+                let p = a + d * (l * i as f32 / n as f32) + s * (w * (j as f32 / m as f32 - 0.5));
+                // over the bumps between the points
+                let e = step * 0.35;
+                let g = [Vec2::ZERO, d * e, -d * e, s * e, -s * e].iter().map(|o| ground(p.x + o.x, p.y + o.y)).fold(f32::MIN, f32::max);
+                Vec3::new(p.x, g + lift, p.y)
+            };
+            (0..=n).into_par_iter().map(|i| (0..=m).map(|j| at(i, j)).collect()).collect()
+        };
         self.patch((a + b) * 0.5).0.push((surface.into(), rows));
     }
 

@@ -27,7 +27,12 @@ pub trait Canvas {
     }
     fn spawn(&mut self, e: Entity) -> u32;
     fn has_mesh(&self, name: &str) -> bool;
-    fn add_meshes(&mut self, meshes: &[(String, Mesh)]);
+    /// Whether something placed here is seen now. The meshes of what stands far off are not made until it is
+    /// (townmesh.rs, from the recipe in the entity's data): in a big city that is nearly all of them.
+    fn in_view(&self, _at: Vec3) -> bool {
+        true
+    }
+    fn add_meshes(&mut self, meshes: Vec<(String, Mesh)>);
     /// Exact local coordinates of site points in the frame of an entity standing at `origin`: the site
     /// frame curves with the planet, an entity's frame is flat, so long meshes (roads) need this.
     fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3 + Send + Sync>;
@@ -72,7 +77,7 @@ impl<'a> Painter<'a> {
     /// Hand the meshes made so far to the canvas, all together.
     fn upload(&mut self) {
         let meshes = std::mem::take(&mut self.meshes);
-        self.e.add_meshes(&meshes);
+        self.e.add_meshes(meshes);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -98,18 +103,19 @@ impl<'a> Painter<'a> {
     /// Make (once) and place a kit mesh. `pos` is the entity position, `scale` its size.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn put_kit(&mut self, what: &str, name: String, make: impl FnOnce() -> Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], collider: bool, data: Value) -> bool {
-        self.make_mesh(&name, make) && self.put(what, &name, pos, rot, scale, color, 0.0, collider, data)
+        self.make_mesh(what, &name, pos, make) && self.put(what, &name, pos, rot, scale, color, 0.0, collider, data)
     }
 
     /// `put_kit` in the mesh's own colours, glowing by `emissive`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn put_lit(&mut self, what: &str, name: String, make: impl FnOnce() -> Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, emissive: f32, collider: bool, data: Value) -> bool {
-        self.make_mesh(&name, make) && self.put(what, &name, pos, rot, scale, [1.0; 3], emissive, collider, data)
+        self.make_mesh(what, &name, pos, make) && self.put(what, &name, pos, rot, scale, [1.0; 3], emissive, collider, data)
     }
 
     /// Make a kit mesh the first time it is used; false if it is empty. (Out of budget: `put` counts it skipped.)
-    fn make_mesh(&mut self, name: &str, make: impl FnOnce() -> Mesh) -> bool {
-        if self.left > 0 && !self.e.has_mesh(name) && !self.made.contains(name) {
+    fn make_mesh(&mut self, what: &str, name: &str, at: Vec3, make: impl FnOnce() -> Mesh) -> bool {
+        // (streets are seen from afar: `put`)
+        if self.left > 0 && (what == "road" || self.e.in_view(at)) && !self.e.has_mesh(name) && !self.made.contains(name) {
             let m = make();
             if m.indices.is_empty() {
                 return false;

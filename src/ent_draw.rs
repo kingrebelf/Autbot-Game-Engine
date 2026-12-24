@@ -339,6 +339,11 @@ impl MeshArena {
         new
     }
 
+    /// Room for `nv` vertices and `ni` indices behind what is there, without growing.
+    pub fn has_room(&self, nv: u64, ni: u64) -> bool {
+        (self.v.cap() - self.v.top()) as u64 >= nv && (self.i.cap() - self.i.top()) as u64 >= ni
+    }
+
     /// Make room for `nv` vertices and `ni` indices more (one growth for a whole batch). False when the GPU's
     /// largest buffer would not hold them.
     pub fn reserve(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, nv: u32, ni: u32) -> bool {

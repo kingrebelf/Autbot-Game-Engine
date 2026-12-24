@@ -4577,14 +4577,17 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
     sign_band(k, &st, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
     let zs = z0 + front_d;
     if c.is(&["airport_terminal"]) || s.category != "transport" {
-        // a gate pier with a lower roof and a glazed side
-        let ph = h * 0.7;
-        let px = [x0 + c.w * 0.12, x1 - c.w * 0.12];
+        // the gates behind it under a lower roof, glazed all round. (A terminal's rooms fill its whole footprint to the
+        // full height, src/architect/terminal.rs: a shell smaller than they are lets their lamps show in the sky)
+        let whole = c.is(&["airport_terminal"]);
+        let ph = if whole { h } else { h * 0.7 };
+        let px = if whole { [x0 + 0.5, x1 - 0.5] } else { [x0 + c.w * 0.12, x1 - c.w * 0.12] };
+        let fl = if whole { c.floors.max(1) } else { 2 };
         for (i, (g, len)) in walls_of(px[0], px[1], zs, z1).iter().enumerate() {
             if i == 0 {
                 continue;
             }
-            curtain(k, &st, g, *len, 0.0, 2, ph * 0.5, 4.0, 0.0, &Mat::new(M_METAL, [0.6, 0.62, 0.64]));
+            curtain(k, &st, g, *len, 0.0, fl, ph / fl as f32, 4.0, 0.0, &Mat::new(M_METAL, [0.6, 0.62, 0.64]));
         }
         vault(k, px, [zs, z1], ph, 2.2, 0.6, 10, &roofm, &steel, Some(&steel), None);
         return entrance(k, &st, s, z0);

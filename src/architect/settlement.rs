@@ -453,12 +453,28 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         b.ground_min = b.ground_min.min(lo);
     }
     // repair: anything the validator rejects on the true ground is removed (never shipped broken)
-    for _ in 0..4 {
+    let mut rebuilt: Vec<usize> = vec![];
+    for _ in 0..5 {
         let report = validate::settlement(&gn.plan, rs, ground);
         let bad: Vec<usize> = report.errors.iter().filter_map(|e| e.building).collect();
-        let bad_roads: Vec<usize> = report.errors.iter().filter_map(|e| e.road).collect();
-        if bad.is_empty() && bad_roads.is_empty() {
+        let mut bad_roads: Vec<usize> = report.errors.iter().filter_map(|e| e.road).collect();
+        // a road the coarse heights hid a stream from gets its bridge: without it the streets beyond are cut off
+        let router = Router { g: ground, rs, seed: opt.seed };
+        bad_roads.retain(|id| {
+            if rebuilt.contains(id) {
+                return true;
+            }
+            rebuilt.push(*id);
+            let Some(r) = gn.plan.roads.iter_mut().find(|r| r.id == *id) else { return true };
+            let Ok(new) = router.build_line(*id, &r.class.clone(), &r.xz(), &r.role.clone()) else { return true };
+            *r = new;
+            false
+        });
+        if report.errors.is_empty() {
             break;
+        }
+        if bad.is_empty() && bad_roads.is_empty() {
+            continue; // (rebuilt roads are looked at again)
         }
         if std::env::var_os("ARCH_DEBUG").is_some() {
             report.errors.iter().for_each(|e| eprintln!("repair: {}", e.message));
@@ -467,6 +483,9 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         gn.plan.buildings.retain(|b| !bad.contains(&b.id));
         gn.plan.roads.retain(|r| !bad_roads.contains(&r.id));
         if !bad_roads.is_empty() {
+            if gn.plan.pattern != "cluster" {
+                gn.one_network(centre);
+            }
             // nobody lives where the way in is gone
             let lines: Vec<Vec<Vec2>> = gn.plan.roads.iter().map(|r| r.xz()).collect();
             gn.plan.buildings.retain(|b| b.category != "residential" || lines.iter().any(|p| geom::dist_point_poly(b.obb.c, p).0 < 60.0 + b.obb.half.length()));
@@ -777,6 +796,26 @@ impl Gen<'_> {
             }
             Err(_) => None,
         }
+    }
+
+    /// A road that leaves some places alone, its own building and the runways for an airport, and uses the streets
+    /// there are. It sets out along `from`.
+    fn route_round(&mut self, class: &str, from: [Vec2; 2], to: Vec2, role: &str, keep_off: &[Obb]) -> Option<usize> {
+        let hw = self.rs.roads.classes.get(class).map_or(6.0, |c| c.width_m * 0.5);
+        let mut field = CostField { avoid: self.plan.squares.iter().map(|s| (Vec2::from(s.centre), s.size[0].max(s.size[1]) * 0.5)).collect(), reuse: self.plan.roads.iter().map(|r| r.xz()).collect() };
+        for o in keep_off {
+            // a row of circles along the longer side
+            let (long, short) = (o.half.x.max(o.half.y), o.half.x.min(o.half.y));
+            let n = ((long / short.max(1.0)).ceil() as i32).max(1);
+            for k in 0..n {
+                let t = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * long;
+                let at = if o.half.x >= o.half.y { Vec2::new(t, 0.0) } else { Vec2::new(0.0, t) };
+                field.avoid.push((o.to_world(at), short + hw));
+            }
+        }
+        let mut raw = self.router().route(class, from[1], to, &field)?;
+        raw.insert(0, from[0]);
+        self.add_road(class, &raw, role)
     }
 
     pub(super) fn route_road(&mut self, class: &str, a: Vec2, b: Vec2, role: &str, reuse: bool) -> Option<usize> {
@@ -1553,6 +1592,7 @@ impl Gen<'_> {
     fn place_airfield(&mut self, key: &str, bt: &BuildingType, centre: Vec2, radius: f32, len: f32) -> bool {
         let width = bt.form_params.get("runway_width_m").copied().unwrap_or(30.0);
         let gmax = self.rs.services.runway_max_grade_pct.max(0.5) / 100.0;
+        let mut routes = 0;
         let wl = self.g.water_level();
         for k in 0..240 {
             let a = k as f32 * 2.399_963;
@@ -1589,7 +1629,9 @@ impl Gen<'_> {
                 if (h1 - h0).abs() / len > gmax || !self.free(&rw, 5.0, None) || rw.contains(centre) {
                     continue;
                 }
+                // the buildings stand between the runway and the town
                 let side = Vec2::new(-dir.y, dir.x);
+                let side = if side.dot(centre - c) < 0.0 { -side } else { side };
                 // no stream through the runway, the apron or the ground between them
                 let mut strips = vec![(c, len + 60.0, -width * 0.5 - 10.0, width * 0.5 + 10.0), (c, len * 0.4, width * 0.5 + 10.0, width * 0.5 + 125.0)];
                 if bt.form_params.get("runways").copied().unwrap_or(1.0) >= 2.0 {
@@ -1609,22 +1651,37 @@ impl Gen<'_> {
                 if wet {
                     continue;
                 }
-                // terminal beside the runway's middle
+                // terminal beside the runway's middle, its front to the town side
                 let (tw, td) = self.footprint(bt, 1.0);
                 let tc = c + side * (width * 0.5 + 40.0 + 90.0 + td * 0.5);
-                let to = obb_from(tc, tw, td, geom::seg_angle(side));
+                let to = obb_from(tc, tw, td, geom::seg_angle(-side));
                 if !self.free(&to, 10.0, None) {
                     continue;
                 }
                 let floors = bt.floors[0];
                 let Some(site) = self.make_site(key, bt, to, "", None, true, floors, 0) else { continue };
-                // access road to town
-                let door = to.to_world(Vec2::new(0.0, -to.half.y));
-                let Some((_, _, q, _)) = self.nearest_road(door) else { continue };
+                // the way to town leaves from in front of the door and goes round the building and the runways
                 let main = self.rs.roads.arterial_class.clone();
-                let n_roads = self.plan.roads.len();
-                let start = door + (door - tc).normalize_or_zero() * 4.0;
-                if self.route_road(&main, start, q, "airport_access", true).is_none() && self.plan.roads.len() == n_roads {
+                let hw = self.rs.roads.classes.get(&main).map_or(6.0, |c| c.width_m * 0.5);
+                let start = to.to_world(Vec2::new(0.0, -to.half.y - hw - 3.0));
+                let forecourt = to.to_world(Vec2::new(0.0, -to.half.y - hw - 28.0));
+                let Some((_, _, q, _)) = self.nearest_road(forecourt) else { continue };
+                let mut keep_off = vec![rw, to.grow(1.0)];
+                if bt.form_params.get("runways").copied().unwrap_or(1.0) >= 2.0 {
+                    keep_off.push(Obb { c: c - side * (width + 300.0), ..rw });
+                }
+                routes += 1;
+                if routes > 12 {
+                    self.plan.notes.push(format!("No way to town from the {} without crossing its runway.", bt.label.to_lowercase()));
+                    return false;
+                }
+                let Some(id) = self.route_round(&main, [start, forecourt], q, "airport_access", &keep_off) else { continue };
+                let way = self.plan.roads.iter().find(|r| r.id == id).unwrap();
+                let (line, hw) = (way.xz(), way.width_m * 0.5);
+                let clear = !line.windows(2).any(|w| keep_off.iter().any(|o| o.hits_segment(w[0], w[1], hw)));
+                let joined = self.plan.roads.iter().any(|r| r.id != id && geom::dist_point_poly(line[line.len() - 1], &r.xz()).0 < 2.0);
+                if !clear || !joined {
+                    self.plan.roads.retain(|r| r.id != id);
                     continue;
                 }
                 let runway_y = (h0 + h1) * 0.5;
