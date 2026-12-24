@@ -115,7 +115,7 @@ impl RoadNetwork {
         // mid-block crossings on long town streets
         let mut crossings = vec![];
         let sp = self.config.midblock_spacing_m;
-        if sp > 10.0 && self.config.signals && p.vehicles && p.sidewalk_w > 0.2 && (2..=3).contains(&p.rank) {
+        if sp > 10.0 && self.config.signals && r.since(SIGNALS_FROM) && p.vehicles && p.sidewalk_w > 0.2 && (2..=3).contains(&p.rank) {
             let run = len - ta - tb;
             let k = (run / sp).floor() as usize;
             if run > sp * 1.5 && k >= 1 {

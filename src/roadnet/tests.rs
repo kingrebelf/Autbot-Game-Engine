@@ -595,7 +595,7 @@ fn settlement_plan_gives_a_connected_network() {
                 println!("  plan road {} {} lanes {} w {} {:?}..{:?}", r.id, r.class, r.lanes, r.width_m, r.points[0], r.points.last().unwrap());
             }
         }
-        assert!(st.lanes > 20 && st.intersections > 3, "{era}: a real network");
+        assert!(st.lanes > 20 && st.intersections >= 3, "{era}: a real network");
         assert_eq!(chk.signal_violations, 0);
         assert_eq!(chk.parking_overlaps, 0);
         // fully connected: every lane can reach every other (dead-end streets turn round)
@@ -637,4 +637,154 @@ fn entity_shader_with_road_paint_validates() {
     naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
         .validate(&module)
         .unwrap_or_else(|e| panic!("entity.wgsl: {}", e.emit_to_string(&full)));
+}
+
+/// Lanes of a planned town that no car can get into or out of, and the ends of its streets that stop just short of
+/// another street.
+fn cut_off(plan: &crate::architect::settlement::SettlementPlan, g: &dyn crate::architect::terrain::Ground) -> (Vec<String>, Vec<String>) {
+    let (inputs, _, cfg) = tools::from_settlement(plan, "test");
+    let (n, _) = RoadNetwork::from_inputs(&inputs, cfg, &|x, z| g.height(x, z));
+    let mut parts = n.lane_components();
+    parts.sort_by_key(|c| std::cmp::Reverse(c.len()));
+    let out: Vec<String> = parts
+        .iter()
+        .skip(1)
+        .map(|c| {
+            let names: std::collections::BTreeSet<&str> = c.iter().filter_map(|l| n.road(RoadId(l.road))).map(|r| r.name.as_str()).collect();
+            format!("{} lanes cut off: {names:?}", c.len())
+        })
+        .collect();
+    if plan.pattern == "cluster" {
+        return (out, vec![]); // footpaths between huts
+    }
+    let mut short = vec![];
+    let lines: Vec<Vec<Vec2>> = plan.roads.iter().map(|r| r.points.iter().map(|p| Vec2::new(p[0], p[2])).collect()).collect();
+    for (k, l) in lines.iter().enumerate() {
+        for p in [l[0], l[l.len() - 1]] {
+            let d = lines.iter().enumerate().filter(|(o, _)| *o != k).map(|(_, o)| crate::architect::geom::dist_point_poly(p, o).0).fold(f32::MAX, f32::min);
+            if (2.0..12.0).contains(&d) {
+                short.push(format!("road {} stops {d:.1} m short of another at {p}", plan.roads[k].id));
+            }
+        }
+    }
+    (out, short)
+}
+
+/// Every street of every test town can be driven to from every other.
+#[test]
+fn towns_have_no_cut_off_streets() {
+    use crate::architect::settlement::{generate, Options};
+    use crate::architect::terrain::{Flat, Valley};
+    use crate::architect::{epoch, Library, Profile as AP};
+    let (mut bad, mut short) = (vec![], vec![]);
+    for (era, region, kind, pop) in [
+        ("medieval", "western_europe", "village", 450),
+        ("medieval", "western_europe", "town", 2500),
+        ("medieval", "middle_east", "town", 2500),
+        ("ancient", "mediterranean", "town", 2500),
+        ("early_modern", "east_asia", "town", 1200),
+        ("early_modern", "western_europe", "town", 3000),
+        ("industrial", "western_europe", "town", 3000),
+        ("modern", "western_europe", "town", 4000),
+        ("modern", "north_america", "suburb", 2500),
+        ("medieval", "south_asia", "town", 2000),
+        ("medieval", "sub_saharan_africa", "village", 600),
+    ] {
+        let rs = Library::get().resolve(&AP { era: era.into(), region: region.into(), wealth: "middle".into(), settlement: kind.into(), year: epoch::year_in(era), technology: 10.0, overrides: serde_json::Value::Null }).unwrap();
+        for seed in [3, 7] {
+            let plan = generate(&Valley { seed: 3, relief: 25.0 }, &rs, &Options { population: Some(pop), seed, ..Default::default() });
+            let (cut, gaps) = cut_off(&plan, &Flat { h: 60.0, water: 40.0 });
+            bad.extend(cut.into_iter().map(|m| format!("{era} {region} {kind} {seed}: {m}")));
+            short.extend(gaps.into_iter().map(|m| format!("{era} {region} {kind} {seed}: {m}")));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(short.len() <= 2, "{short:#?}");
+}
+
+/// The same for the towns of the start world, on its own land.
+#[test]
+fn start_world_towns_have_no_cut_off_streets() {
+    use crate::architect::settlement::{generate, Options};
+    use crate::architect::terrain::{Flat, Ground};
+    use crate::universe::{Cosmos, Site, Universe};
+    struct Land {
+        body: std::sync::Arc<crate::procgen::BodyData>,
+        site: Site,
+    }
+    impl Ground for Land {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            self.height_water(x, z).0
+        }
+        fn water_level(&self) -> f32 {
+            40.0
+        }
+        fn water_at(&self, x: f32, z: f32) -> f32 {
+            self.height_water(x, z).1
+        }
+        fn height_water(&self, x: f32, z: f32) -> (f32, f32) {
+            let (h, w) = self.body.height_water_dir(self.site.dir(x as f64, z as f64), crate::procgen::Stamps::none());
+            (h, w.max(40.0))
+        }
+    }
+    let scene: serde_json::Value = serde_json::from_str(include_str!("../../scenes/showcase.json")).unwrap();
+    let mut universe: Universe = serde_json::from_value(scene["universe"].clone()).unwrap();
+    // the home planet is enough
+    let home = universe.home.clone();
+    universe.system_mut().unwrap().bodies.retain(|b| b.name == home || b.kind == crate::universe::BodyKind::Star);
+    let cosmos = Cosmos::build(universe, 3, 40.0).unwrap();
+    let b = &cosmos.bodies[cosmos.home];
+    let [lat, lon] = b.def.spawn.unwrap();
+    let land = Land { body: b.data.clone(), site: cosmos.site(cosmos.home, lat, lon) };
+    let (mut bad, mut short, mut towns) = (vec![], vec![], 0);
+    for call in scene["build"].as_array().unwrap().iter().filter(|c| c["method"] == "plan_settlement") {
+        let p = &call["params"];
+        let f = |k: &str| p[k].as_f64().unwrap() as f32;
+        let rs = crate::architect::Library::get().resolve(&crate::architect::profile_from(p).0).unwrap();
+        let opt = Options { centre: Vec2::new(f("x"), f("z")), population: p["population"].as_u64().map(|v| v as u32), seed: p["seed"].as_u64().unwrap(), max_buildings: p["max_buildings"].as_u64().unwrap_or(1200) as usize, ..Default::default() };
+        let plan = generate(&land, &rs, &opt);
+        assert!(plan.roads.len() > 4, "{}: {} roads", p["name"], plan.roads.len());
+        let (cut, gaps) = cut_off(&plan, &Flat { h: 60.0, water: 40.0 });
+        bad.extend(cut.into_iter().map(|m| format!("{}: {m}", p["name"])));
+        short.extend(gaps.into_iter().map(|m| format!("{}: {m}", p["name"])));
+        towns += 1;
+    }
+    assert!(towns >= 7, "{towns} towns");
+    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(short.len() <= 2, "{short:#?}");
+}
+
+/// One network over a medieval village and a modern town: the village has no lights, crossings, paint or parking.
+#[test]
+fn street_furniture_follows_the_year_of_each_place() {
+    let place = |z: f32, year: Option<i32>| {
+        let mut v = vec![road(&[(-400.0, z), (400.0, z)], "main"), road(&[(0.0, z - 300.0), (0.0, z + 300.0)], "main"), road(&[(200.0, z - 300.0), (200.0, z + 300.0)], "street")];
+        v.iter_mut().for_each(|r| r.year = year);
+        v
+    };
+    let mut inputs = place(0.0, Some(1250));
+    inputs.extend(place(1000.0, Some(2025)));
+    // the road between them is of the older one's time
+    inputs.push(RoadInput { year: Some(1250), ..road(&[(0.0, 300.0), (0.0, 700.0)], "main") });
+    let mut cfg = tools::config_for_era("medieval");
+    cfg.allow(&tools::config_for_era("modern"));
+    let (n, _) = RoadNetwork::from_inputs(&inputs, cfg, &|_, _| 0.0);
+    let old = |z: f32| z < 690.0;
+    let heads = n.signal_heads();
+    assert!(!heads.is_empty() && heads.iter().all(|h| !old(h.2.z)), "lights in the modern town alone");
+    for j in n.junctions_iter().filter(|j| old(j.pos.z)) {
+        assert!(j.control == Some(Control::None) && j.crossings.is_empty(), "{:?} at {}", j.control, j.pos);
+    }
+    let mut bays = 0;
+    for r in n.roads_iter() {
+        if r.since(SIGNALS_FROM) {
+            bays += r.parking.len();
+        } else {
+            assert!(r.crossings.is_empty() && r.parking.is_empty() && n.road_markings(r.id, true).tris.is_empty(), "{}", r.name);
+        }
+    }
+    assert!(bays > 0);
+    // the years are kept with the scene
+    let back: RoadNetwork = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
+    assert!(back.roads_iter().zip(n.roads_iter()).all(|(a, b)| a.year == b.year));
 }

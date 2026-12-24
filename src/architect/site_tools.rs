@@ -369,7 +369,7 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
         Err(x) => json!({"note": x}),
         Ok(r) => {
             let (len, steep) = (r.length_m, r.steepest_pct);
-            let plan = SettlementPlan { roads: vec![r], centre: from.into(), label: format!("Road to {}", f.name.name), stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
+            let plan = SettlementPlan { roads: vec![r], year: rs.year, centre: from.into(), label: format!("Road to {}", f.name.name), stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
             match agent::keep_plan(e, &format!("freight:{name}:1"), plan, json!({"site": name}), true, true, 4000) {
                 Ok(b) => json!({"plan": format!("freight:{name}:1"), "to": whose, "length_m": len.round(), "steepest_pct": steep, "class": g.road_class, "entities": b["entities"]}),
                 Err(x) => json!({"note": x}),

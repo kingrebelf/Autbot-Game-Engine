@@ -229,6 +229,8 @@ pub struct RoadInput {
     pub bridges: Vec<[f32; 2]>,
     pub tunnels: Vec<[f32; 2]>,
     pub source: String,
+    /// the year of the place it belongs to: no signals, crossings, paint or parking before their time (None = today)
+    pub year: Option<i32>,
 }
 
 impl RoadInput {
@@ -352,7 +354,8 @@ pub fn from_architect(r: &crate::architect::roads::Road, plan: &str) -> RoadInpu
     RoadInput {
         points: r.points.iter().map(|p| p.to_vec()).collect(),
         class: Some(class.into()),
-        lanes: Some(r.lanes),
+        // (one lane for both directions, or a street that ends would let nobody out)
+        lanes: Some(if r.lanes == 1 { 0 } else { r.lanes }),
         width: Some(r.width_m),
         speed_kmh: Some(((r.design_speed_kmh / 10.0).floor() * 10.0).max(10.0)),
         sidewalk_m: Some(r.sidewalk_m),

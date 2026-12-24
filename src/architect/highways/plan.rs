@@ -6,6 +6,7 @@ use super::align::{self, End, Hold, ProfileRules};
 use super::graph::{self, Exit, Link, Place};
 use super::route::{route, Obstacles, Tiles};
 use super::{Kind, Rules};
+use crate::architect::epoch;
 use crate::architect::geom::{self, Rng};
 use crate::architect::terrain::Ground;
 use glam::{Vec2, Vec3};
@@ -198,6 +199,18 @@ pub struct Network {
 }
 
 impl Network {
+    /// The era a road's signs and poles are of: that of the older of the two places it joins (a lane that joins none
+    /// goes by the nearest place), never later than the network's own.
+    pub fn period<'a>(&'a self, w: &Way, era: &'a str) -> &'a str {
+        let mut near: Vec<&Place> = self.places.iter().filter(|p| w.between.contains(&p.name)).collect();
+        if near.is_empty() && !w.points.is_empty() {
+            let m = w.at(w.length_m * 0.5).0;
+            let gap = |p: &Place| p.p().distance(m) - p.radius_m;
+            near.extend(self.places.iter().min_by(|a, b| gap(a).total_cmp(&gap(b))));
+        }
+        near.iter().map(|p| p.era.as_str()).filter(|e| !e.is_empty()).chain([era]).min_by_key(|e| epoch::year_in(e)).unwrap_or(era)
+    }
+
     pub fn km(&self) -> f32 {
         self.ways.iter().map(|w| w.length_m).sum::<f32>() / 1000.0
     }

@@ -70,7 +70,7 @@ fn colours(n: &Name, year: i32, seed: u64) -> ([f32; 3], [f32; 3]) {
         match year {
             // painted on the plaster in red ochre or black
             ..=900 => return ([0.86, 0.8, 0.68], if r.f() < 0.7 { [0.5, 0.13, 0.08] } else { dark }),
-            901..=1700 => return ([[0.3, 0.2, 0.13], [0.36, 0.13, 0.1], [0.15, 0.24, 0.19], [0.17, 0.2, 0.3]][r.int(0, 3) as usize], if r.f() < 0.5 { gold } else { cream }),
+            901..=1700 => return ([[0.3, 0.2, 0.13], [0.36, 0.13, 0.1], [0.15, 0.24, 0.19], [0.44, 0.31, 0.14]][r.int(0, 3) as usize], if r.f() < 0.5 { gold } else { cream }),
             _ => {}
         }
     }

@@ -148,6 +148,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
 - Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
   wall, so that a gate looks open from the side too.
+- Two side streets that start at one point of a main road both join it in the lane network, and one-lane streets are open both ways:
+  cars could not leave some streets of near-future cities.
+- A street that ended up to 20 m short of another now runs on to it or stops well before it, so no road looks as if it missed.
+- Street furniture follows the year of each place, also where one road network joins towns of different times: traffic lights, stop
+  lines, crossings, paint and kerb parking start in the 1920s. A medieval village joined to a modern town by `plan_highways` used
+  to get the town's traffic lights. The roads to an old village have timber signs and no speed limits or power poles.
+- Old timber, clay and rubble houses are never blue or green, and medieval hanging signs are in earth colours.
+- No lanes, arrows or zebra stripes run across a town green: streets that go round a square are not carried on to its middle.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

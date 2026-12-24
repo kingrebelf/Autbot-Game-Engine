@@ -46,6 +46,8 @@ impl RoadNetwork {
         let Some(j) = self.junction(jid) else { return };
         let control_override = j.control_override;
         let mut legs = legs;
+        // the older place rules where roads of two times meet
+        let signs = self.config.signals && veh.iter().all(|&k| self.road(legs[k].road).is_none_or(|r| r.since(SIGNALS_FROM)));
         // ---- kind and control
         let ranks: Vec<u8> = veh.iter().map(|&k| legs[k].rank).collect();
         let kind = if n == 1 {
@@ -54,7 +56,7 @@ impl RoadNetwork {
             JunctionKind::Continuation
         } else if veh.len() >= 3 && ranks.iter().any(|&r| r >= 4) && ranks.iter().any(|&r| r < 4) {
             JunctionKind::Interchange
-        } else if control_override == Some(Control::Roundabout) || (veh.len() >= 5 && self.config.signals && control_override.is_none()) {
+        } else if control_override == Some(Control::Roundabout) || (veh.len() >= 5 && signs && control_override.is_none()) {
             JunctionKind::Roundabout
         } else {
             JunctionKind::Intersection
@@ -89,7 +91,7 @@ impl RoadNetwork {
             (JunctionKind::Roundabout, _) => Control::Roundabout,
             (JunctionKind::Interchange, _) => Control::Yield,
             (_, Some(c)) => c,
-            _ if !self.config.signals => Control::None,
+            _ if !signs => Control::None,
             _ => match max_minor {
                 None => Control::None,
                 Some(mn) if max_major >= 3 && mn >= 3 => Control::Signal,
@@ -141,7 +143,7 @@ impl RoadNetwork {
             }
             let cap = leni * 0.45;
             let edge = d.min(35.0).min(cap);
-            let crossing = kind != JunctionKind::Continuation && kind != JunctionKind::DeadEnd && kind != JunctionKind::Interchange && walk_i && info.iter().enumerate().filter(|(k, _)| *k != i).any(|(_, x)| x.2) && self.config.signals;
+            let crossing = kind != JunctionKind::Continuation && kind != JunctionKind::DeadEnd && kind != JunctionKind::Interchange && walk_i && info.iter().enumerate().filter(|(k, _)| *k != i).any(|(_, x)| x.2) && signs;
             let lane_change = n == 2 && (info[0].4 != info[1 - i.min(1)].4);
             let extra = if crossing { 4.0 } else if n == 2 { if lane_change { 3.0 } else { 1.0 } } else if n == 1 { 0.0 } else { 0.5 };
             legs[i].edge = edge;
