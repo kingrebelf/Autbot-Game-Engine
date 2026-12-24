@@ -2433,7 +2433,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // shaded trunks turn blue
         s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
-        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.18, 1.0, 0.64), vec3f(1.05, 1.0, 0.90), height01); }
+        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.10, 1.0, 0.78), vec3f(1.04, 1.0, 0.92), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
         // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
         // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
