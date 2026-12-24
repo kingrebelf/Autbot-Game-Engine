@@ -121,8 +121,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
 - Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
   wall, so that a gate looks open from the side too.
-- Side streets that meet a road within 14 m of each other share one junction. In 22 test towns, pairs of junctions closer than
-  9 m fell from 110 to 1; cars used to block each other between them.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
