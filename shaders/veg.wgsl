@@ -134,6 +134,7 @@ const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it fu
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
 const NEEDLE_FRINGE: vec2f = vec2f(0.20, 0.60); // needle sprays far off: alpha where the fringe starts, and where it is solid
+const LEAF_FRINGE: vec2f = vec2f(0.18, 0.78); // the same for sprays of broad leaves
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
 const SHED_GONE: f32 = 0.25; // share of the bare spray cards that are not drawn at all (the rest show their twigs)
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
@@ -1656,7 +1657,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // now and then a crown is dead or dying: grey-brown among the green, seen from afar
         // (the same at every distance and in every LOD: a tree must not change as one flies past it)
         if (arch.bound.z >= 3.0 && rand_u(sid * 19u + 2u) > 0.988) {
-            tint = vec3f(1.55, 0.76, 1.75);
+            tint = vec3f(1.85, 0.80, 1.15); // (times the leaf's green: a dry straw brown)
         }
     }
     // Dry country (savanna, dry forest, shrubland, desert): crowns are olive and yellowed, each tree
@@ -2433,8 +2434,15 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
         s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
-        // trunks stand under the canopy
+        // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
+        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.10, 1.0, 0.78), vec3f(1.04, 1.0, 0.92), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
+        // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
+        // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
+        let mb = i.mat & 0xffu;
+        if (mb == MAT_BARK || mb == MAT_TRIPLANAR) {
+            s.sky_vis = min(s.sky_vis, mix(0.12, 1.0, sky_visibility(i.rel + m.normal * 0.8, s.up, i.clip.xy, s.sky_vis)));
+        }
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
         // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
         if ((i.mat & 0xffu) == MAT_CAP && ((i.mat >> 8u) & 0xffu) < 2u) { s.sky_vis = 0.4; }
@@ -2486,6 +2494,15 @@ fn veg_alpha(i: VOut) -> f32 {
             let far = smoothstep(9.0, 30.0, length(i.rel));
             if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
                 a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
+            }
+        }
+        if (layer <= 3 || layer == 6) {
+            // Broadleaf sprays further off: single leaves are finer than a few pixels, and the hard cut-out fills the
+            // gaps between them until a spray is one leaf half a metre across. As for the needles, the rim of the
+            // spray is drawn as the scatter of leaves it is, and its middle as full as the texture is.
+            let far = smoothstep(11.0, 34.0, length(i.rel));
+            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
+                a = select(-1.0, 1.0, smoothstep(LEAF_FRINGE.x, LEAF_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
             }
         }
         if (i.sea.w > 0.5) {

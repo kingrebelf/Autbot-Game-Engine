@@ -4,6 +4,37 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Forests that follow the rules of a real wood
+- Trees compete for room. No trunk stands in another and crowns no longer grow through each other: of two trees that
+  are too close the larger stays, and the other dies or, if its kind bears shade (beech, fir, spruce, maple), waits as a
+  small tree under the canopy. Stands thin out by themselves as their trees grow.
+- Woods have an age structure: thickets, mature stands and old growth, with gaps where a giant fell and birch, pine,
+  seedlings, bushes and herbs crowd in. Light-loving kinds come first at edges and in gaps; shade-bearers rule the interior.
+- Slopes facing the pole are cooler and moister than those facing the equator and carry other trees. Willows and birches line
+  temperate rivers. Below the tree line trees are low and stand in clumps. Shrubs grow in clumps, seedlings near
+  their parents, bilberry under northern conifers.
+- Oaks and birches in the closed wood have a long bole and a narrow crown (`oak2`, `birch2`); the spreading forms stand at
+  the edge and in the open.
+- Fuller, finer conifers: firs, larches and pines no longer grow in storeys with daylight between them. Broadleaf
+  crowns further than about 20 m end in leaves instead of half-metre plates. Trunks under the canopy are no longer blue,
+  baobab and kapok bark no longer white, dying trees brown instead of purple, larches a duller green.
+- Because the layout changed, trees stand elsewhere than before; hand-placed things in old scenes may now meet a tree.
+
+### Sky, clouds, light and water
+- **Sky.** The air scatters light any number of times (Hillaire 2020) with ozone in it, so noon is a real blue, the
+  horizon pales, and dusk goes through orange and deep blue instead of flat red and sudden black. The moon lights
+  the air as the sun does. Sunlight on the ground is coloured by the same air.
+- **Clouds.** Volumetric cumulus from tiling 3D noise: cauliflower tops, flat dark bases, bright rims, frayed edges,
+  thin cirrus above. `cloud_cover` is now the share of the sky that is covered. They are lit by the sun at their own
+  height, so they hold its last light after it has left the ground.
+- **Sky light.** Shade, reflections, mist and the light probes take their light from the sky as it looks, clouds
+  included: even and grey under overcast, warm on one side and blue on the other at sunset.
+- **Water.** Small waves from a looping wind-sea spectrum. The sun's glitter widens with the waves too small to see,
+  far water is no longer a mirror, it reflects the clouds, and light shines green through the crests.
+- **Rain** is short streaks at several distances, hidden by what stands in front, instead of long lines on the screen.
+- **Exposure** adapts by area as the eye does, so land under a bright sky is not black.
+- `AUTBOT_SHADER_DIR=<folder>` reads the main shaders from disk, for working on them without a rebuild.
+
 ### Undo, saves and streaming keep every object
 - Undo and redo cover entities that are unloaded, far from the camera: a town built 7 km away can be undone, and
   undoing never leaves a second copy when an entity streamed out after the change. Undoing a 40,000-part town takes
