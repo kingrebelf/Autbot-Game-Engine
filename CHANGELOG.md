@@ -13,6 +13,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   loaded on a side thread when first seen. They are not in the repository: `tools/props/build_pack.py` makes
   `assets/props` from the library, and without it towns look as before. Games take the props they use along.
   See docs/PROPS.md.
+- The arms of modern street lamps reach over the road. They pointed at the front gardens.
 
 ### Big cities run faster
 - Downtown in a city of 300,000 a frame takes 25 ms instead of 48 on the test server (Tesla V100, 1080p), and seen

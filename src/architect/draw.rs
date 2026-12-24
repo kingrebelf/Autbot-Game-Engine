@@ -308,7 +308,7 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
 
 /// `kit_spec` with how far the ground in front of the door lies below the floor (stairs lead down to it), to 0.1 m so
 /// that similar houses share meshes.
-fn seated_spec(e: &mut dyn Canvas, b: &super::settlement::Site) -> super::kit::KitSpec {
+pub(super) fn seated_spec(e: &mut dyn Canvas, b: &super::settlement::Site) -> super::kit::KitSpec {
     seated_on(b, &|x, z| e.ground(x, z))
 }
 

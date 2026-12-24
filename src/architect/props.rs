@@ -321,6 +321,14 @@ impl<'a> Dresser<'a, '_, '_> {
         let own = Some(id);
         // (paving and garden paths lie a little over the ground)
         let lift = 0.05;
+        // the steps and the terrace before the door
+        let mut steps = 1.2f32;
+        if matches!(r.spot.as_str(), "front" | "row" | "forecourt") {
+            for t in kit::approach(&super::draw::seated_spec(self.pt.e, b)) {
+                self.place.take(Obb { c: o.to_world(Vec2::new(t.centre.x, t.centre.z)), half: Vec2::new(t.half.x, t.half.z), angle: o.angle });
+                steps = steps.max(-hz - (t.centre.z - t.half.z));
+            }
+        }
         match r.spot.as_str() {
             "front" => {
                 let side = if d.chance(0.5) { 1.0 } else { -1.0 };
@@ -395,7 +403,7 @@ impl<'a> Dresser<'a, '_, '_> {
                     if x.abs() < 0.75 || x.abs() > hx {
                         continue;
                     }
-                    self.put(first, o.to_world(Vec2::new(x, -hz - 1.5)), yaw, own, lift);
+                    self.put(first, o.to_world(Vec2::new(x, -hz - steps - 0.4)), yaw, own, lift);
                 }
             }
             "site" => {
