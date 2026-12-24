@@ -14,6 +14,8 @@ pub struct Stop {
 
 /// How long a bus stands at a stop, s.
 const DWELL_S: f64 = 16.0;
+/// How much longer it waits for people on their way to its door.
+const HOLD_S: f64 = 20.0;
 /// How far the door is ahead of the bus's middle.
 const DOOR: f32 = 1.1;
 /// Seconds from one stop to the next, all in (measured in the morning rush), and the time wanted between buses: how many
@@ -166,21 +168,53 @@ pub enum Service {
 
 type Board = Vec<(Vec2, Service)>;
 static BOARD: Mutex<Board> = Mutex::new(vec![]);
+/// The stops where a bus stands.
+static STANDING: Mutex<Vec<Vec2>> = Mutex::new(vec![]);
 
 /// Tell the people at the stops what comes (`sim` None: traffic has stopped).
 pub fn announce(sim: Option<&TrafficSim>, left_hand: bool) {
     let mut board = BOARD.lock().unwrap_or_else(|p| p.into_inner());
     board.clear();
+    let mut standing = STANDING.lock().unwrap_or_else(|p| p.into_inner());
+    standing.clear();
     let Some(sim) = sim.filter(|s| running(s)) else { return };
     board.extend(sim.stops.iter().map(|s| (s.pos, Service::Coming)));
     for c in &sim.cars {
         let (Some(k), CarState::AtStop { until }, Some(p)) = (c.bus, c.state, c.pos) else { continue };
-        // (who is not at the door by now waits for the next one)
+        standing.extend(sim.stops.get(k).map(|s| s.pos));
+        // (who is not on the way to the door by now waits for the next one)
         if let Some(b) = board.get_mut(k).filter(|_| until > sim.t + 1.0) {
             let side = Vec2::new(-c.heading.y, c.heading.x) * if left_hand { -1.0 } else { 1.0 };
             b.1 = Service::Here(p + c.heading * DOOR + side * (c.width * 0.5 + 0.35));
         }
     }
+}
+
+/// The stops where people walk to a bus's door now.
+static BOARDING: Mutex<Vec<Vec2>> = Mutex::new(vec![]);
+
+/// The population says at which stops people are getting on.
+pub fn boarding(stops: Vec<Vec2>) {
+    *BOARDING.lock().unwrap_or_else(|p| p.into_inner()) = stops;
+}
+
+/// Does the bus stand on for people who are getting on? (Its doors have shut for everyone else.)
+pub fn holds(sim: &TrafficSim, c: &Car) -> bool {
+    let (Some(stop), CarState::AtStop { until }) = (c.bus.and_then(|k| sim.stops.get(k)), c.state) else { return false };
+    sim.t < until + HOLD_S && BOARDING.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|p| p.distance_squared(stop.pos) < 1.0)
+}
+
+/// How long a bus has stood at its stop, s.
+pub fn stood_s(sim: &TrafficSim, c: &Car) -> Option<f64> {
+    match c.state {
+        CarState::AtStop { until } => Some(sim.t - until + DWELL_S),
+        _ => None,
+    }
+}
+
+/// Is a bus still at the stop at `p`, for those on their way to its door?
+pub fn stands(p: [f32; 2]) -> bool {
+    STANDING.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|b| b.distance_squared(Vec2::from(p)) < 1.0)
 }
 
 /// What comes to the stop at `p`.
