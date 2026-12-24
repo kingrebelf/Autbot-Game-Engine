@@ -537,15 +537,8 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
     let arches = e.arches.near(pl.pos, near + 30.0);
     let stacks = e.arches.near_stacks(pl.pos, near + 30.0);
     let blocks = e.arches.near_blocks(pl.pos, near + 30.0);
-    let solids: Vec<crate::solids::Solid> = {
-        let c = e.scripts.ctx.borrow();
-        c.entities
-            .iter()
-            .filter(|x| x.collider && !x.tags.iter().any(|t| t == BODY_TAG) && e.body_or_home(&x.body) == fb)
-            .filter(|x| e.entity_body_pos(x, fb).distance(pl.pos) < near + Vec3::from(x.scale).abs().element_sum() as f64)
-            .map(|x| e.solid(x, fb))
-            .collect()
-    };
+    // (cars pass: a camera that jumps at every one of them is worse)
+    let solids: Vec<crate::solids::Solid> = crate::worldphys::things_within(e, near).into_iter().filter(|t| t.id < crate::worldphys::VEHICLE_ID).map(|t| t.solid).collect();
     let forest = &e.forest;
     let ground = |q: DVec3| data.height_dir(q.normalize_or_zero(), &stamps) as f64;
     let blocked = |q: DVec3| -> bool {
@@ -554,7 +547,7 @@ fn update_camera(e: &mut Engine, dt: f32, input: &crate::player::Input, speed: f
             return true;
         }
         let qu = q.normalize_or_zero();
-        if solids.iter().any(|s| s.contains(q, 0.1)) {
+        if solids.iter().any(|s| s.center.distance_squared(q) < (s.reach + 0.1).powi(2) && s.dist(q).0 < 0.1) {
             return true;
         }
         if arches.iter().any(|a| a.push(q, 0.1, 0.1).0.distance_squared(q) > 1e-8) {

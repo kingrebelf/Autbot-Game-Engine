@@ -9,6 +9,7 @@
 //! The grid is rebuilt when the architect's plans change (a settlement built or cleared) or a scene is loaded.
 //! A place where two roads cross at different heights (an overpass) keeps the upper one.
 
+use super::grip::Under;
 use glam::{DVec3, Vec2};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,6 +28,8 @@ pub fn scene_loaded() {
 #[derive(Default)]
 pub struct Decks {
     tiles: HashMap<(i32, i32), Box<[f32]>>,
+    /// what the road is made of there (`grip::Under`)
+    made: HashMap<(i32, i32), Box<[u8]>>,
     /// what it was built from: (body, architect plans generation, scene epoch)
     pub key: (usize, u64, u64),
     pub roads: usize,
@@ -43,16 +46,27 @@ impl Decks {
         }
     }
 
-    fn put(&mut self, i: i64, j: i64, h: f32) {
+    fn put(&mut self, i: i64, j: i64, h: f32, under: Under) {
         let (ti, tj) = (i.div_euclid(TILE as i64) as i32, j.div_euclid(TILE as i64) as i32);
         let t = self.tiles.entry((ti, tj)).or_insert_with(|| vec![f32::NAN; TILE * TILE].into_boxed_slice());
         let k = (j.rem_euclid(TILE as i64) as usize) * TILE + i.rem_euclid(TILE as i64) as usize;
         if t[k].is_nan() {
             self.cells += 1;
-            t[k] = h;
-        } else if h > t[k] {
-            t[k] = h;
+        } else if h <= t[k] {
+            return;
         }
+        t[k] = h;
+        self.made.entry((ti, tj)).or_insert_with(|| vec![0; TILE * TILE].into_boxed_slice())[k] = under as u8;
+    }
+
+    /// What the drawn road at (x, z) is made of (where `height` finds one).
+    pub fn under(&self, x: f64, z: f64) -> Under {
+        let (i, j) = ((x / CELL).floor() as i64, (z / CELL).floor() as i64);
+        // (a point at the edge may lie in a cell whose centre is off the road: ask its neighbours)
+        let (di, dj) = (if (x / CELL).fract().rem_euclid(1.0) < 0.5 { -1 } else { 1 }, if (z / CELL).fract().rem_euclid(1.0) < 0.5 { -1 } else { 1 });
+        let (i, j) = [(i, j), (i + di, j), (i, j + dj), (i + di, j + dj)].into_iter().find(|c| !self.cell(c.0, c.1).is_nan()).unwrap_or((i, j));
+        let n = TILE as i64;
+        self.made.get(&(i.div_euclid(n) as i32, j.div_euclid(n) as i32)).map_or(Under::Asphalt, |t| Under::of_index(t[(j.rem_euclid(n) * n + i.rem_euclid(n)) as usize]))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -84,7 +98,7 @@ impl Decks {
 
     /// Rasterise one triangle of a road surface (site frame): every cell whose centre lies in it gets the
     /// triangle's height there (the highest when several cover it).
-    pub fn add_triangle(&mut self, a: DVec3, b: DVec3, c: DVec3) {
+    pub fn add_triangle(&mut self, a: DVec3, b: DVec3, c: DVec3, under: Under) {
         let (lo_x, hi_x) = (a.x.min(b.x).min(c.x), a.x.max(b.x).max(c.x));
         let (lo_z, hi_z) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
         if hi_x - lo_x > 400.0 || hi_z - lo_z > 400.0 {
@@ -110,7 +124,7 @@ impl Decks {
                     continue;
                 }
                 let h = a.y as f32 * w0 + b.y as f32 * w1 + c.y as f32 * w2;
-                self.put(i, j, h);
+                self.put(i, j, h, under);
             }
         }
     }
@@ -118,7 +132,7 @@ impl Decks {
     /// Rasterise a road kit's rows (`rows[i][j]`, the points across the road at offset `offsets[j]`, already in the
     /// site frame). Only the carriageway and sidewalks are taken (|offset| up to the half width + 0.3 m): the verges
     /// and banks beyond are not driven on.
-    pub fn add_rows(&mut self, rows: &[Vec<DVec3>], offsets: &[f32], half_width: f32) {
+    pub fn add_rows(&mut self, rows: &[Vec<DVec3>], offsets: &[f32], half_width: f32, under: Under) {
         let keep: Vec<bool> = offsets.windows(2).map(|w| (w[0] + w[1]).abs() * 0.5 <= half_width + 0.3).collect();
         for r in rows.windows(2) {
             let (ra, rb) = (&r[0], &r[1]);
@@ -126,8 +140,8 @@ impl Decks {
                 if !k || j + 1 >= ra.len() || j + 1 >= rb.len() {
                     continue;
                 }
-                self.add_triangle(ra[j], ra[j + 1], rb[j + 1]);
-                self.add_triangle(ra[j], rb[j + 1], rb[j]);
+                self.add_triangle(ra[j], ra[j + 1], rb[j + 1], under);
+                self.add_triangle(ra[j], rb[j + 1], rb[j], under);
             }
         }
         self.roads += 1;
@@ -185,7 +199,8 @@ pub fn build(e: &crate::engine::Engine) -> Decks {
         let (ex, eu, ez) = site.axes_at(ob);
         let to_site = |v: DVec3| site.to_local(ob + ex * v.x + eu * v.y + ez * v.z);
         if let Some((rows, offsets, hw)) = kit_rows(&en.data, &to_site) {
-            d.add_rows(&rows, &offsets, hw);
+            let made = en.data["kit"]["r"].get("surface").and_then(|s| s.as_str()).unwrap_or("asphalt");
+            d.add_rows(&rows, &offsets, hw, Under::of_road(made));
         }
     }
     d.build_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -211,12 +226,12 @@ mod tests {
                 offsets.iter().map(|&o| DVec3::new(x, if o.abs() > 5.0 { 0.0 } else { y }, o as f64)).collect()
             })
             .collect();
-        d.add_rows(&rows, &offsets, 5.0);
+        d.add_rows(&rows, &offsets, 5.0, Under::Cobbles);
         let h = d.height(20.3, 1.7).unwrap();
         assert!((h - (2.0 + 20.3 / 40.0)).abs() < 0.03, "on the road: {h}");
         assert!(d.height(20.0, 4.6).is_some(), "near the edge");
         assert!(d.height(20.0, 7.0).is_none(), "the bank is not taken");
         assert!(d.height(60.0, 0.0).is_none(), "off the road");
-        assert_eq!(d.roads, 1);
+        assert_eq!((d.roads, d.under(20.3, 1.7), d.under(20.0, 4.6)), (1, Under::Cobbles, Under::Cobbles));
     }
 }

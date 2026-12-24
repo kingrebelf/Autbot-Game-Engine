@@ -54,6 +54,7 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         a: 0.0,
         v0: 10.0,
         lat: 0.0,
+        vlat: 0.0,
         lat_target: 0.0,
         plan: VecDeque::new(),
         conn: None,

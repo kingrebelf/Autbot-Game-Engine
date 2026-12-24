@@ -1085,6 +1085,10 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
 /// Rebuild a kit mesh from an entity's `data` (`data.kit.b` a building, `data.kit.r` a road).
 pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     let k = d.get("kit")?;
+    // pieces and parts of broken things (src/breakables)
+    if k.get("s").is_some() || k.get("c").is_some() || k.get("cut").is_some() || k.get("blown").is_some() {
+        return crate::breakables::mesh_from_data(d);
+    }
     if let Some(b) = k.get("b") {
         return serde_json::from_value::<KitSpec>(b.clone()).ok().map(|s| building_unit(&s));
     }
