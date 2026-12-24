@@ -1032,6 +1032,10 @@ pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
         // road markings (src/roadnet/draw.rs)
         return serde_json::from_value::<crate::roadnet::draw::MarkSpec>(m.clone()).ok().map(|s| crate::roadnet::draw::mark_mesh(&s));
     }
+    if let Some(i) = k.get("i") {
+        // interiors and furniture (interior.rs)
+        return super::interior::from_recipe(i);
+    }
     if let Some(r) = k.get("r") {
         let region = k.get("region").and_then(|v| v.as_str()).unwrap_or("");
         return serde_json::from_value::<RoadSpec>(r.clone()).ok().map(|s| road(&s, region));

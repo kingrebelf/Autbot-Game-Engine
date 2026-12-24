@@ -28,7 +28,7 @@ pub trait Canvas {
 
 // ------------------------------------------------------------------ drawing
 
-struct Painter<'a> {
+pub(super) struct Painter<'a> {
     e: &'a mut dyn Canvas,
     tags: Vec<String>,
     body: String,
@@ -39,14 +39,14 @@ struct Painter<'a> {
     meshes: Vec<(String, Mesh)>,
     made: std::collections::HashSet<String>,
     /// a light for the next entity put
-    light: Option<EntityLight>,
-    region: String,
-    era: String,
+    pub(super) light: Option<EntityLight>,
+    pub(super) region: String,
+    pub(super) era: String,
     /// Non-empty: parts drawn are this building's interior (world streaming keeps them in the interior layer,
     /// live only near the building) unless `shell` is set.
     interior: String,
     /// Drawing the outside of the building (exterior walls, their windows, the roof): seen from afar, so not interior.
-    shell: bool,
+    pub(super) shell: bool,
 }
 
 impl<'a> Painter<'a> {
@@ -61,7 +61,7 @@ impl<'a> Painter<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, data: Value) -> bool {
+    pub(super) fn put(&mut self, what: &str, mesh: &str, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], emissive: f32, collider: bool, data: Value) -> bool {
         let light = self.light.take();
         if self.left == 0 {
             *self.skipped.entry(what.into()).or_default() += 1;
@@ -81,19 +81,26 @@ impl<'a> Painter<'a> {
     /// Make (once) and place a kit mesh. `pos` is the entity position, `scale` its size.
     #[allow(clippy::too_many_arguments)]
     fn put_kit(&mut self, what: &str, name: String, make: impl FnOnce() -> Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, color: [f32; 3], collider: bool, data: Value) -> bool {
-        if self.left == 0 {
-            *self.skipped.entry(what.into()).or_default() += 1;
-            return false;
-        }
-        if !self.e.has_mesh(&name) && !self.made.contains(&name) {
+        self.make_mesh(&name, make) && self.put(what, &name, pos, rot, scale, color, 0.0, collider, data)
+    }
+
+    /// `put_kit` in the mesh's own colours, glowing by `emissive`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn put_lit(&mut self, what: &str, name: String, make: impl FnOnce() -> Mesh, pos: Vec3, rot: [f32; 3], scale: Vec3, emissive: f32, collider: bool, data: Value) -> bool {
+        self.make_mesh(&name, make) && self.put(what, &name, pos, rot, scale, [1.0; 3], emissive, collider, data)
+    }
+
+    /// Make a kit mesh the first time it is used; false if it is empty. (Out of budget: `put` counts it skipped.)
+    fn make_mesh(&mut self, name: &str, make: impl FnOnce() -> Mesh) -> bool {
+        if self.left > 0 && !self.e.has_mesh(name) && !self.made.contains(name) {
             let m = make();
             if m.indices.is_empty() {
                 return false;
             }
-            self.made.insert(name.clone());
-            self.meshes.push((name.clone(), m));
+            self.made.insert(name.into());
+            self.meshes.push((name.into(), m));
         }
-        self.put(what, &name, pos, rot, scale, color, 0.0, collider, data)
+        true
     }
 
     fn local_frame(&self, origin: Vec3) -> Box<dyn Fn(Vec3) -> Vec3> {
@@ -101,7 +108,7 @@ impl<'a> Painter<'a> {
     }
 
     /// A box from a to b (centreline), width w and thickness t, its top following the line.
-    fn beam(&mut self, what: &str, a: Vec3, b: Vec3, w: f32, t: f32, color: [f32; 3], collider: bool) {
+    pub(super) fn beam(&mut self, what: &str, a: Vec3, b: Vec3, w: f32, t: f32, color: [f32; 3], collider: bool) {
         let d = b - a;
         let flat = Vec2::new(d.x, d.z);
         let len = flat.length();
@@ -1169,161 +1176,6 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
     }
 }
 
-fn draw_interior(pt: &mut Painter, p: &BuildingPlan, o: Obb, floor: f32, roof: bool) {
-    // building-local (x across 0..w, z 0..d from the front) to world
-    let w2 = |x: f32, z: f32| o.to_world(Vec2::new(x - p.width * 0.5, z - p.depth * 0.5));
-    let yaw = o.angle.to_degrees();
-    let put_box = |pt: &mut Painter, what: &str, r: [f32; 4], y0: f32, y1: f32, col: [f32; 3], emissive: f32, collider: bool| {
-        let c = w2((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5);
-        pt.put(what, "cube", Vec3::new(c.x, (y0 + y1) * 0.5, c.y), [yaw, 0.0, 0.0], Vec3::new((r[2] - r[0]).max(0.02), (y1 - y0).max(0.02), (r[3] - r[1]).max(0.02)), col, emissive, collider, Value::Null);
-    };
-    let wall_h = p.floor_height_m - SLAB;
-    const SLAB: f32 = super::floorplan::SLAB_M;
-    for (li, l) in p.levels.iter().enumerate() {
-        let y = floor + l.y;
-        // slab under each room (voids left open)
-        for r in &l.rooms {
-            if r.kind == "stair" && li > 0 {
-                continue;
-            }
-            let col = if r.outdoor { [0.55, 0.5, 0.42] } else { [0.72, 0.66, 0.58] };
-            put_box(pt, "floor", r.rect, y - SLAB, y, col, 0.0, true);
-        }
-        // walls: every room edge, minus door openings
-        let t = p.interior_wall_m.max(0.08);
-        let mut segs: Vec<(geom::Axis, f32, f32, f32, bool)> = vec![]; // axis, at, lo, hi, exterior
-        for r in &l.rooms {
-            if r.outdoor {
-                continue;
-            }
-            let [x0, z0, x1, z1] = r.rect;
-            segs.push((geom::Axis::X, z0, x0, x1, z0 <= p.exterior_wall_m + 0.05));
-            segs.push((geom::Axis::X, z1, x0, x1, z1 >= p.depth - p.exterior_wall_m - 0.05));
-            segs.push((geom::Axis::Z, x0, z0, z1, x0 <= p.exterior_wall_m + 0.05));
-            segs.push((geom::Axis::Z, x1, z0, z1, x1 >= p.width - p.exterior_wall_m - 0.05));
-        }
-        let open_rooms: Vec<&str> = l.rooms.iter().filter(|r| r.open || r.kind == "stair").map(|r| r.id.as_str()).collect();
-        for (axis, at, lo, hi, ext) in segs {
-            pt.shell = ext;
-            // gaps: doors on this line, windows (drawn as glass)
-            let mut cuts: Vec<(f32, f32, bool)> = vec![];
-            for d in &l.doors {
-                if d.axis == axis && (d.at - at).abs() < p.exterior_wall_m.max(t) + 0.3 {
-                    cuts.push((d.centre - d.width * 0.5, d.centre + d.width * 0.5, d.open && (open_rooms.contains(&d.a.as_str()) && open_rooms.contains(&d.b.as_str()))));
-                }
-            }
-            for wnd in &l.windows {
-                if wnd.axis == axis && (wnd.at - at).abs() < p.exterior_wall_m.max(t) + 0.3 {
-                    let (a, b) = (wnd.centre - wnd.width * 0.5, wnd.centre + wnd.width * 0.5);
-                    let r = match axis {
-                        geom::Axis::X => [a, at - 0.03, b, at + 0.03],
-                        geom::Axis::Z => [at - 0.03, a, at + 0.03, b],
-                    };
-                    put_box(pt, "window", r, y + wnd.sill, y + wnd.head, [0.55, 0.7, 0.85], 0.2, false);
-                    cuts.push((a, b, false));
-                }
-            }
-            cuts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-            let thick = if ext { p.exterior_wall_m.max(0.15) } else { t };
-            let col = if ext { [0.82, 0.78, 0.7] } else { [0.9, 0.88, 0.84] };
-            let mut s = lo;
-            let draw = |pt: &mut Painter, a: f32, b: f32, y0: f32, y1: f32| {
-                if b - a < 0.05 {
-                    return;
-                }
-                let r = match axis {
-                    geom::Axis::X => [a, at - thick * 0.5, b, at + thick * 0.5],
-                    geom::Axis::Z => [at - thick * 0.5, a, at + thick * 0.5, b],
-                };
-                put_box(pt, "wall", r, y0, y1, col, 0.0, true);
-            };
-            for (a, b, _) in &cuts {
-                let (a, b) = (a.max(lo), b.min(hi));
-                if b <= s {
-                    continue;
-                }
-                draw(pt, s, a, y, y + wall_h);
-                // over the door / around the window
-                let is_window = l.windows.iter().any(|wd| wd.axis == axis && ((wd.centre - wd.width * 0.5) - a).abs() < 0.01);
-                if is_window {
-                    let wnd = l.windows.iter().find(|wd| wd.axis == axis && ((wd.centre - wd.width * 0.5) - a).abs() < 0.01).unwrap();
-                    draw(pt, a, b, y, y + wnd.sill);
-                    draw(pt, a, b, y + wnd.head, y + wall_h);
-                } else {
-                    draw(pt, a, b, y + 2.1, y + wall_h);
-                }
-                s = b;
-            }
-            draw(pt, s, hi, y, y + wall_h);
-        }
-        pt.shell = false;
-        // furniture and lights
-        for it in &l.items {
-            let col = pt_colour(&it.kind);
-            if it.kind == "light" {
-                let yy = y + if it.mount_height > 0.0 { it.mount_height } else { wall_h - 0.05 };
-                put_box(pt, "light", it.rect, yy - 0.06, yy, [1.0, 0.95, 0.85], 4.0, false);
-            } else if it.mount_height > 0.0 {
-                put_box(pt, "furniture", it.rect, y + it.mount_height, y + it.mount_height + it.height.max(0.05), col, 0.0, false);
-            } else {
-                put_box(pt, "furniture", it.rect, y, y + it.height.max(0.05), col, 0.0, true);
-            }
-        }
-        for r in &l.railings {
-            let a = w2(r.from[0], r.from[2]);
-            let b = w2(r.to[0], r.to[2]);
-            pt.beam("railing", Vec3::new(a.x, floor + r.from[1], a.y), Vec3::new(b.x, floor + r.to[1], b.y), 0.05, 0.05, [0.3, 0.25, 0.2], false);
-        }
-    }
-    // stairs: one box per tread, landings, railings
-    for s in &p.stairs {
-        for fl in &s.flights {
-            let n = fl.risers.max(1);
-            let [x0, z0, x1, z1] = fl.rect;
-            let run_z = fl.dir[1].abs() > 0.5;
-            for i in 0..n {
-                let t0 = i as f32 / n as f32;
-                let t1 = (i + 1) as f32 / n as f32;
-                let r = if run_z {
-                    if fl.dir[1] > 0.0 { [x0, z0 + (z1 - z0) * t0, x1, z0 + (z1 - z0) * t1] } else { [x0, z1 - (z1 - z0) * t1, x1, z1 - (z1 - z0) * t0] }
-                } else if fl.dir[0] > 0.0 {
-                    [x0 + (x1 - x0) * t0, z0, x0 + (x1 - x0) * t1, z1]
-                } else {
-                    [x1 - (x1 - x0) * t1, z0, x1 - (x1 - x0) * t0, z1]
-                };
-                let top = floor + fl.y0 + (fl.y1 - fl.y0) * (i + 1) as f32 / n as f32;
-                put_box(pt, "stair", r, top - 0.2, top, [0.6, 0.5, 0.4], 0.0, true);
-            }
-        }
-        for l in &s.landings {
-            put_box(pt, "stair", l.rect, floor + l.y - 0.2, floor + l.y, [0.6, 0.5, 0.4], 0.0, true);
-        }
-        for r in &s.railings {
-            let a = w2(r.from[0], r.from[2]);
-            let b = w2(r.to[0], r.to[2]);
-            pt.beam("railing", Vec3::new(a.x, floor + r.from[1], a.y), Vec3::new(b.x, floor + r.to[1], b.y), 0.06, 0.06, [0.3, 0.25, 0.2], false);
-        }
-    }
-    if roof {
-        pt.shell = true;
-        let top = floor + p.floors as f32 * p.floor_height_m;
-        put_box(pt, "roof", [0.0, 0.0, p.width, p.depth], top - SLAB, top, [0.45, 0.35, 0.3], 0.0, true);
-    }
-}
-
-fn pt_colour(kind: &str) -> [f32; 3] {
-    match kind {
-        "fixture" => [0.95, 0.95, 0.97],
-        "appliance" => [0.8, 0.8, 0.82],
-        "hearth" => [0.4, 0.3, 0.25],
-        "decor" => [0.7, 0.3, 0.3],
-        "bed" => [0.75, 0.7, 0.85],
-        "seat" | "seating" => [0.5, 0.35, 0.25],
-        "storage" => [0.55, 0.4, 0.28],
-        _ => [0.6, 0.45, 0.3],
-    }
-}
-
 #[cfg(test)]
 mod road_tests {
     use super::*;
@@ -1469,7 +1321,7 @@ mod road_tests {
 pub fn draw_building(e: &mut dyn Canvas, p: &BuildingPlan, o: Obb, floor: f32, roof: bool, tags: Vec<String>, body: String, left: usize, region: String, era: String, interior: String) -> (Vec<u32>, BTreeMap<String, u32>) {
     let mut pt = Painter::new(e, tags, body, left, region, era);
     pt.interior = interior;
-    draw_interior(&mut pt, p, o, floor, roof);
+    super::interior::draw(&mut pt, p, o, floor, roof);
     pt.upload();
     (pt.ids, pt.skipped)
 }

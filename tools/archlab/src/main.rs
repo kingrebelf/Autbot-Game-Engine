@@ -37,6 +37,7 @@ impl Lab {
         for e in &self.ents {
             let (p, sc, c) = (Vec3::from(e.position), Vec3::from(e.scale), Vec3::from(e.color));
             let long = e.tags.iter().any(|t| t == "road"); if !long && p.distance(eye) > reach + sc.max_element() { continue; }
+            if let Some(l) = &e.light { let h = |i: usize| (u8::from_str_radix(&l.color[i..i + 2], 16).unwrap_or(255) as f32 / 255.0).powf(2.2); s.lights.push((p + Vec3::from(l.offset), Vec3::new(h(1), h(3), h(5)) * l.brightness, l.range)); }
             let q = Quat::from_euler(EulerRot::YXZ, e.rotation[0].to_radians(), e.rotation[1].to_radians(), e.rotation[2].to_radians());
             if let Some(m) = self.meshes.get(&e.mesh) { s.mesh(m, p, q, sc, c, e.emissive); }
             else if e.mesh.starts_with("tree:") { let k = sc.x; let g = Vec3::new(0.05, 0.11, 0.03); let con = matches!(&e.mesh[5..], "pine" | "spruce" | "fir"); s.prim("cylinder", p + Vec3::Y * 2.0 * k, q, Vec3::new(0.35, 4.0, 0.35) * k, Vec3::new(0.1, 0.07, 0.05), 0.0); if con { s.prim("cone", p + Vec3::Y * 8.0 * k, q, Vec3::new(5.0, 13.0, 5.0) * k, g, 0.0); } else { for (o, r) in [(Vec3::new(0.0, 7.0, 0.0), 6.5), (Vec3::new(1.8, 5.6, 0.8), 4.5), (Vec3::new(-1.6, 5.9, -1.2), 4.6), (Vec3::new(0.3, 5.5, 1.9), 4.2)] { s.prim("sphere", p + q * o * k, q, Vec3::splat(r) * k, g, 0.0); } } }
@@ -95,6 +96,25 @@ fn main() {
             println!("{} x {} m, {} levels", p.width, p.depth, p.levels.len()); for l in &p.levels { for r in &l.rooms { println!("  y{:.1} {} {} {:?}", l.y, r.id, r.kind, r.rect); } } if let Some(f) = a.get("plan").and_then(|v| v.as_str()) { std::fs::write(f, serde_json::to_string(&p).unwrap()).unwrap(); }
             let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let o = geom::Obb { c: Vec2::new(p.width * 0.5, p.depth * 0.5), half: Vec2::new(p.width, p.depth) * 0.5, angle: 0.0 }; let r = draw::draw_building(&mut lab, &p, o, 60.3, a.get("roof").and_then(|v| v.as_bool()).unwrap_or(false), vec![], String::new(), 100000, prof.region.clone(), prof.era.clone(), String::new()); println!("{} entities {} meshes", r.0.len(), lab.meshes.len()); shots(&lab, &a, Vec3::new(0.0, 60.3, 0.0), true);
         }
-        _ => println!("town | building | interior"),
+        // lab audit '{"seeds":2}': plan every building of every era, say which cannot be planned and how many entities the rest draw
+        "audit" => {
+            let seeds = a.get("seeds").and_then(|v| v.as_u64()).unwrap_or(1); let (draw_too, verbose, a) = (a.get("draw").is_some(), a.get("v").is_some(), &a);
+            std::thread::scope(|sc| for era in ["prehistoric", "ancient", "medieval", "early_modern", "industrial", "modern", "near_future", "far_future"].into_iter().filter(|e| a.get("era").is_none_or(|x| x == e)) { sc.spawn(move || {
+                let (mut ok, mut most, mut sum, mut out) = (0, (0, String::new()), 0, String::new()); let t0 = std::time::Instant::now();
+                for (wealth, settlement) in [("middle", "city"), ("poor", "village")] {
+                    let (prof, _) = profile_from(&json!({"era": era, "region": "western_europe", "wealth": wealth, "settlement": settlement})); let rs = Library::get().resolve(&prof).unwrap();
+                    let mut used: Vec<String> = rs.housing.values().flat_map(|m| m.keys().cloned()).chain(rs.civic.iter().map(|c| c.building.clone())).chain(rs.landmarks.iter().map(|c| c.building.clone())).collect(); used.sort(); used.dedup();
+                    for k in &used { for seed in 1..=seeds { if verbose { eprintln!("{k} {wealth}"); } let t = std::time::Instant::now();
+                        match floorplan::plan_building(&rs, &Input { building: k.clone(), tier: wealth.into(), seed, ..Default::default() }) {
+                            Ok(p) => { ok += 1; if draw_too { let mut lab = Lab { g: Hill::new(ground(&json!({"ground": "flat"})), vec![]), ents: vec![], meshes: HashMap::new() }; let o = geom::Obb { c: Vec2::ZERO, half: Vec2::new(p.width, p.depth) * 0.5, angle: 0.0 }; let n = draw::draw_building(&mut lab, &p, o, 60.3, true, vec![], String::new(), 100000, prof.region.clone(), era.into(), String::new()).0.len(); sum += n; if n > most.0 { most = (n, k.clone()); } } }
+                            Err(e) => out += &format!("  {k} {wealth} {seed}: {e}\n"),
+                        }
+                        if t.elapsed().as_secs_f32() > 1.5 { eprintln!("  {k} {seed}: took {:?}", t.elapsed()); }
+                    } }
+                }
+                println!("{era}: {ok} planned in {:.1?}, {sum} entities, most {most:?}\n{out}", t0.elapsed());
+            }); });
+        }
+        _ => println!("town | building | interior | audit"),
     }
 }

@@ -14,9 +14,12 @@
 pub mod agent;
 pub mod city;
 pub mod draw;
+mod fittings;
 pub mod floorplan;
+pub mod furniture;
 pub mod geom;
 mod grading;
+pub mod interior;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod lod;
