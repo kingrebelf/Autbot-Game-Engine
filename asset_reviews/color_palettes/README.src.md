@@ -44,14 +44,23 @@ In Blender (5.1 or newer) `tools/blender_palette.py` does it by name: `paint(obj
 changes the colors. The toon material's light direction is `LIGHT` in that file, not the scene's lamps; its shadow only sees the
 object itself (untick Only Local on the Raycast node for shadows from other objects).
 
-@@AUTBOT@@
+## In Autbot (tested with the engine build of 23 December 2026)
+
+- The GLBs load as they are, and swapping themes works. No color bleeding seen, also from 60 m away.
+- Tinting an entity: its `color` takes **linear** RGB. Use the `linear` values from the swatch `.json`; hex or rgb values come out pale.
+- Colors look more saturated in the engine's daylight than in the Blender previews (grass and red roofs most).
+- The engine's own `toon` picture style adds ink lines but also boosts saturation, so the toon palettes turn neon in it.
+  Use the default style for them, or try a lowpoly palette (same layout) with the toon style.
+- The glow row stays visible at night but is weak, washes out towards white and lights nothing around it. Add a light with
+  `spawn_light`, or use a separate glow piece as described in the Emissive, Glow Material Presets item.
 
 ## Limits
 
 - Snow and plaster are close to each other in several themes, on purpose; do not rely on that pair to tell things apart.
 - Night and moonlit are darkened palettes for a painted night look. Under real night lighting use the day palette instead.
 - Red against green and similar pairs were not checked for color-blind players.
-@@LIMITS@@
+- Winter ground reads as light grey in Autbot, not bright white; use the snow row, steps 5 to 7, where it must be white.
+- Not tested in Unity, Unreal or Godot. Swatch files were checked by reading them back, not by opening them in Adobe or other apps.
 
 ## Rebuild or add a theme
 

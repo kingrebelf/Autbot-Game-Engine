@@ -28,6 +28,7 @@ class Kit:
     def add(self, bm, ramp, step=4, vary=0, m=Matrix(), smooth=True, bevel=0.03):
         """One closed part, painted ramp/step; lowpoly varies the step per face by up to `vary`."""
         bm.transform(m)
+        bm.normal_update()  # recalc_face_normals reads the old normals; without this some parts end up inside-out
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         if self.style != "lowpoly" and bevel:
             sharp = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0) > 0.7]

@@ -58,6 +58,37 @@ def glb(path):
     return json.loads(b[20:20 + n]), b[28 + n:]
 
 
+def accessor(g, bin_, i, dtype, n):
+    a = g["accessors"][i]
+    v = g["bufferViews"][a["bufferView"]]
+    return np.frombuffer(bin_, dtype, a["count"] * n, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, n)
+
+
+def inside_out(g, bin_):
+    """(inside-out parts, parts): a part is a connected piece; its signed volume must be positive."""
+    pr = g["meshes"][0]["primitives"][0]
+    pos = accessor(g, bin_, pr["attributes"]["POSITION"], "<f4", 3).astype(float)
+    wide = g["accessors"][pr["indices"]]["componentType"] == 5125
+    tri = accessor(g, bin_, pr["indices"], "<u4" if wide else "<u2", 1).reshape(-1, 3).astype(int)
+    _, weld = np.unique(np.round(pos, 5), axis=0, return_inverse=True)
+    t = weld.reshape(-1)[tri]
+    label = np.arange(t.max() + 1)
+    while True:
+        low, new = label[t].min(1), label.copy()
+        for k in range(3):
+            np.minimum.at(new, t[:, k], low)
+        new = new[new]
+        if (new == label).all():
+            break
+        label = new
+    part = np.unique(label[t[:, 0]], return_inverse=True)[1].reshape(-1)
+    n = part.max() + 1
+    mid = np.stack([np.bincount(part, pos[tri].mean(1)[:, k], n) for k in range(3)], 1) / np.bincount(part, minlength=n)[:, None]
+    p = pos[tri] - mid[part][:, None]
+    vol = np.bincount(part, np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])), n)
+    return int((vol <= 0).sum()), n
+
+
 for style, themes in THEMES.items():
     uv_sets = []
     for theme in themes:
@@ -106,6 +137,8 @@ for style, themes in THEMES.items():
             uv = np.frombuffer(bin_, "<f4", a["count"] * 2, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, 2)
             check(abs((uv * 16) % 1 - 0.5).max() < 1e-3, f"{p.name} UVs off the swatch centres")
             uv_sets.append(uv)
+            bad, parts = inside_out(g, bin_)
+            check(bad == 0, f"{p.name}: {bad} of {parts} parts inside-out")
         else:
             check(False, f"missing {p.name}")
     check(all((u == uv_sets[0]).all() for u in uv_sets), f"{style} UVs differ between themes")

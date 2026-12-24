@@ -1,0 +1,97 @@
+{
+ "name": "Color palettes: toon",
+ "id": "ColorPalettes_toon",
+ "catalog_item": "12 Materials & shared resources (build alongside assets)/Color Palette Files for Lowpoly, Toon, Toy",
+ "queue": 245,
+ "style": "toon",
+ "version": "1.0",
+ "date": "2026-12-23",
+ "status": "BUILT",
+ "type": "color palette",
+ "themes": [
+  "day",
+  "sunset",
+  "moonlit",
+  "candy",
+  "spooky"
+ ],
+ "default_theme": "day",
+ "layout": {
+  "sheet_px": 256,
+  "cell_px": 16,
+  "columns": 16,
+  "rows": 16,
+  "ramps": [
+   "grass",
+   "leaf",
+   "pine",
+   "moss",
+   "dirt",
+   "sand",
+   "rock_warm",
+   "rock_cool",
+   "water",
+   "snow",
+   "wood_light",
+   "wood_mid",
+   "wood_dark",
+   "plaster",
+   "brick",
+   "concrete",
+   "red",
+   "orange",
+   "yellow",
+   "lime",
+   "green",
+   "teal",
+   "sky",
+   "blue",
+   "purple",
+   "pink",
+   "leather",
+   "grey",
+   "steel",
+   "gold",
+   "copper",
+   "glow"
+  ],
+  "steps": [
+   "ink",
+   "deep",
+   "shade",
+   "dim",
+   "base",
+   "light",
+   "bright",
+   "pale"
+  ],
+  "glow_row": [
+   "red",
+   "orange",
+   "yellow",
+   "green",
+   "cyan",
+   "blue",
+   "violet",
+   "white"
+  ],
+  "shared_by_all_styles": true
+ },
+ "demo": {
+  "triangles": 16196,
+  "materials": 1,
+  "size_m": [
+   7.6,
+   7.6,
+   4.5
+  ]
+ },
+ "readme": "../README.md",
+ "not_tested": [
+  "Unity",
+  "Unreal",
+  "Godot",
+  "opening the swatch files in Adobe, Krita or Aseprite",
+  "color blindness"
+ ]
+}
