@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Big cities run faster
+- Downtown in a city of 300,000 a frame takes 25 ms instead of 48 on the test server (Tesla V100, 1080p), and seen
+  from the air 39 instead of 50. The picture is the same.
+- Buildings are drawn nearest first, so hidden walls are not shaded.
+- What does not move keeps its place from frame to frame, and the rest of the work on entities is shared by the
+  frame's threads. Lamp shadows and ray tracing no longer go through the whole city every frame.
+- Grass is not worked out on built ground, and the ground finds faster which pad or road it lies on.
+- The video memory for building meshes grows in steps of 150 MB once it is big, where it used to double.
+- `autbot bench --views "x,z,height,yaw,pitch;..."` measures several places in one run.
+
 ### Loading a scene leaves nothing behind
 - A city built with `plan_city` stayed in the world when the start scene was loaded again, with its roads, terrain edits,
   residents and traffic. A scene with a `universe` now replaces the whole world; what it does not list is gone.

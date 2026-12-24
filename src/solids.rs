@@ -440,6 +440,20 @@ struct Key {
     version: u64,
 }
 
+impl Key {
+    fn of(e: &Entity, ground_version: u64) -> Key {
+        Key {
+            pos: e.position,
+            rot: e.rotation,
+            scale: e.scale,
+            mesh: (e.mesh.as_ptr() as usize, e.mesh.len()),
+            body: (e.body.as_ptr() as usize, e.body.len()),
+            flags: e.collider as u8 | (e.dynamic as u8) << 1 | (e.snap_to_ground as u8) << 2,
+            version: if e.snap_to_ground { ground_version.wrapping_mul(31).wrapping_add(generation()) } else { generation() },
+        }
+    }
+}
+
 /// One entity the index knows.
 #[derive(Clone)]
 pub struct Entry {
@@ -457,7 +471,6 @@ pub struct Entry {
     pub lo: DVec3,
     pub hi: DVec3,
     key: Key,
-    epoch: u32,
     cells: Option<[i32; 4]>,
     used: bool,
 }
@@ -465,6 +478,8 @@ pub struct Entry {
 #[derive(Default)]
 pub struct Index {
     entries: Vec<Entry>,
+    /// for each entry the pass over the list that last saw it
+    epochs: Vec<u32>,
     free: Vec<u32>,
     by_id: HashMap<u32, u32>,
     /// for each place in the entity list, the entry of the entity last seen there
@@ -495,13 +510,31 @@ impl Index {
             self.look(i, &list[i], body_of, ground, ground_version);
         }
         let quota = if grown.len() == n { 0 } else { SLICE.max(n / 16).min(n) };
-        for _ in 0..quota {
+        let mut left = quota;
+        while left > 0 {
             if self.cursor >= n {
                 self.end_pass(false);
             }
-            let i = self.cursor;
-            self.look(i, &list[i], body_of, ground, ground_version);
-            self.cursor += 1;
+            let part = self.cursor..(self.cursor + left).min(n);
+            self.cursor = part.end;
+            left -= part.len();
+            // Nearly all of them are as they were. Finding that out reads each entity and its entry, a thousand of
+            // which is as much work as waking the other threads.
+            let changed: Vec<usize> = if part.len() > 1024 {
+                use rayon::prelude::*;
+                let this = &*self;
+                crate::engine::frame_pool().install(|| part.clone().into_par_iter().with_min_len(512).filter(|&i| !this.same(i, &list[i], ground_version)).collect())
+            } else {
+                part.clone().filter(|&i| !self.same(i, &list[i], ground_version)).collect()
+            };
+            let mut next = changed.iter().copied().peekable();
+            for i in part {
+                if next.next_if_eq(&i).is_some() {
+                    self.look(i, &list[i], body_of, ground, ground_version);
+                } else {
+                    self.epochs[self.hint[i] as usize] = self.epoch;
+                }
+            }
         }
         if self.cursor >= n {
             self.end_pass(quota == n);
@@ -514,7 +547,7 @@ impl Index {
         self.cursor = 0;
         let misses = if whole { 1 } else { 2 };
         for k in 0..self.entries.len() {
-            if self.entries[k].used && self.epoch.wrapping_sub(self.entries[k].epoch) >= misses {
+            if self.entries[k].used && self.epoch.wrapping_sub(self.epochs[k]) >= misses {
                 self.drop_entry(k as u32);
             }
         }
@@ -559,23 +592,20 @@ impl Index {
         self.free.push(k);
     }
 
+    /// Whether entity `i` of the list is as `look` last left it.
+    fn same(&self, i: usize, e: &Entity, ground_version: u64) -> bool {
+        self.entries.get(self.hint[i] as usize).is_some_and(|x| x.id == e.id && x.used && x.at == i && x.key == Key::of(e, ground_version))
+    }
+
     fn look(&mut self, i: usize, e: &Entity, body_of: &dyn Fn(&str) -> usize, ground: &dyn Fn(usize, f64, f64) -> f64, ground_version: u64) {
         let mut k = self.hint[i];
         if self.entries.get(k as usize).is_none_or(|x| x.id != e.id || !x.used) {
             k = self.by_id.get(&e.id).copied().unwrap_or(u32::MAX);
         }
-        let key = Key {
-            pos: e.position,
-            rot: e.rotation,
-            scale: e.scale,
-            mesh: (e.mesh.as_ptr() as usize, e.mesh.len()),
-            body: (e.body.as_ptr() as usize, e.body.len()),
-            flags: e.collider as u8 | (e.dynamic as u8) << 1 | (e.snap_to_ground as u8) << 2,
-            version: if e.snap_to_ground { ground_version.wrapping_mul(31).wrapping_add(generation()) } else { generation() },
-        };
+        let key = Key::of(e, ground_version);
         if let Some(x) = self.entries.get_mut(k as usize) {
             x.at = i;
-            x.epoch = self.epoch;
+            self.epochs[k as usize] = self.epoch;
             self.hint[i] = k;
             // (a dynamic entity moves all the time and its shape is not kept here)
             let same = if e.dynamic { x.key.flags == key.flags && x.key.body == key.body } else { x.key == key };
@@ -584,14 +614,16 @@ impl Index {
             }
             self.unlist(k);
         } else {
-            let blank = Entry { id: e.id, at: i, body: 0, dynamic: false, solid: false, rev: 0, solids: Arc::new(vec![]), lo: DVec3::ZERO, hi: DVec3::ZERO, key, epoch: self.epoch, cells: None, used: true };
+            let blank = Entry { id: e.id, at: i, body: 0, dynamic: false, solid: false, rev: 0, solids: Arc::new(vec![]), lo: DVec3::ZERO, hi: DVec3::ZERO, key, cells: None, used: true };
             k = match self.free.pop() {
                 Some(k) => {
                     self.entries[k as usize] = blank;
+                    self.epochs[k as usize] = self.epoch;
                     k
                 }
                 None => {
                     self.entries.push(blank);
+                    self.epochs.push(self.epoch);
                     self.entries.len() as u32 - 1
                 }
             };
