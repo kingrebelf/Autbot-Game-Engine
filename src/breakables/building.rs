@@ -23,6 +23,9 @@ pub struct Cut {
     pub size: Vec3,
     pub mat: &'static BreakMat,
     pub hollow: f64,
+    /// the wall in it, middle and half size from the middle of its box, when the box holds much more than a wall
+    /// (a bay with a porch or a balcony)
+    pub slab: Option<[f32; 6]>,
     /// how thick it is where it breaks, m
     pub thick: f64,
     /// kg
@@ -100,6 +103,8 @@ struct Build {
     m: Mesh,
     /// area of its outer faces
     area: f32,
+    /// box round the wall itself, without sills, canopies and returns
+    wall: Option<(Vec3, Vec3)>,
 }
 
 impl Build {
@@ -224,6 +229,11 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
                             e.0 = e.0.min(v.p);
                             e.1 = e.1.max(v.p);
                         }
+                        for v in &poly {
+                            let (p, q) = (v.p, v.p - n * t);
+                            let w = b.wall.get_or_insert((p, p));
+                            *w = (w.0.min(p).min(q), w.1.max(p).max(q));
+                        }
                         // the inner face, and the thickness where the part was cut from its neighbours
                         let back: Vec<Vec3> = poly.iter().map(|v| v.p - n * t).collect();
                         let base = b.m.vertices.len() as u32;
@@ -307,6 +317,9 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
             b.m.vertices.extend(me.m.vertices);
             b.m.indices.extend(me.m.indices.iter().map(|i| i + base));
             b.area += me.area;
+            if let (Some(w), Some(v)) = (&mut b.wall, me.wall) {
+                *w = (w.0.min(v.0), w.1.max(v.1));
+            }
         }
     }
     parts
@@ -339,7 +352,11 @@ pub fn cut(s: &KitSpec) -> Vec<Cut> {
                 PartKind::Foundation => 1.0,
                 _ => 0.2,
             };
-            Cut { thick: deep, kind, mesh: b.m, centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
+            let slab = b.wall.filter(|_| k.0 == WALL).and_then(|(l, h)| {
+                let (c, h) = ((l + h) * 0.5 - centre, (h - l) * 0.5);
+                (h.element_product() * 8.0 < size.element_product() * 0.7).then_some([c.x, c.y, c.z, h.x, h.y, h.z].map(|x| (x * 1000.0).round() / 1000.0))
+            });
+            Cut { slab, thick: deep, kind, mesh: b.m, centre, size, mat: m, hollow: h, mass: mass.max(1.0) }
         })
         .collect()
 }

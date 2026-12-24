@@ -410,7 +410,11 @@ fn bodies(e: &Engine, ent: &Entity, spec: &BreakSpec) -> Vec<Body> {
     }
     if let Some(m) = ent.data.get("kit").and_then(|_| kit::from_data(&ent.data)) {
         if matches!(spec.part, Some(PartKind::Wall | PartKind::Floor | PartKind::Column)) {
-            return vec![Body { poly: Poly::cuboid(half), look: outer_look(&m) }];
+            let poly = match slab_of(ent) {
+                Some((c, h)) => Poly::cuboid(h).shifted(c),
+                None => Poly::cuboid(half),
+            };
+            return vec![Body { poly, look: outer_look(&m) }];
         }
         return fracture::bodies_of_mesh(&m, half * 2.0, 40, u32::MAX);
     }
@@ -432,6 +436,12 @@ fn bodies(e: &Engine, ent: &Entity, spec: &BreakSpec) -> Vec<Body> {
         _ if hollow => panels(false),
         _ => one(Poly::cuboid(half)),
     }
+}
+
+/// The wall inside a part whose box holds more than that (`Cut::slab`), middle and half size.
+fn slab_of(e: &Entity) -> Option<(DVec3, DVec3)> {
+    let b: [f64; 6] = serde_json::from_value(e.data.get("break_box")?.clone()).ok()?;
+    Some((DVec3::new(b[0], b[1], b[2]), DVec3::new(b[3], b[4], b[5]).max(DVec3::splat(0.02))))
 }
 
 /// The wall material a kit mesh shows most of (by area).
@@ -593,8 +603,18 @@ fn shatter(e: &mut Engine, ent: &Entity, spec: &BreakSpec, at: DVec3, power: f64
     // (what the blow had to spare over the break throws the pieces apart)
     let burst = match spec.mat.behaviour {
         material::Behaviour::Shatter => 1.6,
+        material::Behaviour::Chunk => 1.3,
         _ => 0.6,
     } * power.min(8.0).sqrt();
+    // a slab bursts out of its plane, the way it was pushed: its pieces would only jam each other sideways
+    let half = size_of(&ent) * 0.5;
+    let thin = (0..3).min_by(|a, b| half[*a].total_cmp(&half[*b])).unwrap();
+    let normal = [DVec3::X, DVec3::Y, DVec3::Z][thin];
+    let out_of = (half[thin] < half.max_element() * 0.3).then(|| {
+        let d = (rot * normal).dot(impulse);
+        // (no push to go by: away from the side that was struck)
+        rot * normal * if d.abs() > 1.0 { d.signum() } else if hit[thin] > 0.0 { -1.0 } else { 1.0 }
+    });
     let mut rng = Rng(seed ^ 0x5eed);
     let now = e.time;
     let age = ent.data.get("debris").and_then(Value::as_u64).unwrap_or(0) + 1;
@@ -613,7 +633,10 @@ fn shatter(e: &mut Engine, ent: &Entity, spec: &BreakSpec, at: DVec3, power: f64
         if !e.renderer.ent_meshes.contains_key(&name) && !meshes.iter().any(|x| x.0 == name) {
             meshes.push((name.clone(), f.mesh()));
         }
-        let away = (rot * (*c - hit)).normalize_or(DVec3::Y);
+        let mut away = (rot * (*c - hit)).normalize_or(DVec3::Y);
+        if let Some(n) = out_of {
+            away = (n * (0.6 + 1.4 * w) + away * 0.3).normalize_or(n);
+        }
         let dv = (impulse * *w / share).clamp_length_max(40.0);
         let jitter = DVec3::new(rng.range(-1., 1.), rng.range(0., 1.), rng.range(-1., 1.));
         let v = v0 + dv + (away + jitter * 0.4) * burst * rng.range(0.4, 1.0);
@@ -798,7 +821,12 @@ pub fn hulls(e: &Entity) -> Option<std::sync::Arc<Vec<Vec<DVec3>>>> {
     }
     let k = e.data.get("kit")?;
     if let Some(s) = k.get("s") {
-        return serde_json::from_value::<Frag>(s.clone()).ok().map(|f| std::sync::Arc::new(vec![f.points()]));
+        // (a little smaller than drawn: pieces cut from one body fit together too well to come apart)
+        return serde_json::from_value::<Frag>(s.clone()).ok().map(|f| std::sync::Arc::new(vec![f.points().into_iter().map(|p| p * 0.97).collect()]));
+    }
+    if k.get("c").is_some() {
+        let (c, h) = slab_of(e)?;
+        return Some(std::sync::Arc::new(vec![Poly::cuboid(h * 0.97).shifted(c).verts]));
     }
     k.get("x")?;
     static CACHE: std::sync::OnceLock<Hulls> = std::sync::OnceLock::new();
@@ -848,10 +876,15 @@ pub(crate) fn open_shell(e: &mut Engine, ent: &Entity, cause: &str) -> Vec<u32> 
             }
             let mut tags = tags.clone();
             tags.push(c.kind.name().into());
+            let mut data = json!({"part_of": ent.id, "part": c.kind.name(), "break_mat": c.mat.name, "break_hollow": c.hollow, "break_thick": c.thick, "site": site});
+            if let Some(b) = c.slab {
+                data["break_box"] = json!(b);
+            }
             let mut kit = json!({"c": {"n": i, "s": spec}});
             if blown {
                 kit["blown"] = json!(true);
             }
+            data["kit"] = kit;
             Entity {
                 name: format!("{}_{}_{i}", ent.name, c.kind.name()),
                 mesh: name,
@@ -860,7 +893,7 @@ pub(crate) fn open_shell(e: &mut Engine, ent: &Entity, cause: &str) -> Vec<u32> 
                 scale: c.size.to_array(),
                 color: ent.color,
                 tags,
-                data: json!({"part_of": ent.id, "part": c.kind.name(), "break_mat": c.mat.name, "break_hollow": c.hollow, "break_thick": c.thick, "site": site, "kit": kit}),
+                data,
                 collider: ent.collider,
                 body: ent.body.clone(),
                 material: phys_material(c.mat.name).into(),
@@ -876,7 +909,10 @@ pub(crate) fn open_shell(e: &mut Engine, ent: &Entity, cause: &str) -> Vec<u32> 
     remove(e, &[ent.id]);
     crate::architect::lod::building_opened(e, ent.id, &ids);
     crate::architect::agent::adopt_entities(ent.id, &ids);
-    ensure_group(e, &format!("shell:{}", ent.id));
+    // (opened before and put back by an undo: its parts are new ones)
+    let key = format!("shell:{}", ent.id);
+    e.breakables.groups.remove(&key);
+    ensure_group(e, &key);
     let t = e.time;
     e.agent.emit(t, "building_damaged", json!({"id": ent.id, "name": ent.name, "building": ent.data.get("building"), "position": round2(at), "parts": ids.len(), "cause": cause}));
     ids
@@ -1188,6 +1224,7 @@ fn debris_tick(e: &mut Engine, dt: f64) {
             let moving = e.scripts.ctx.borrow().entities.iter().any(|x| ids.contains(&x.id) && x.velocity.iter().map(|v| v * v).sum::<f32>() > 0.04 && !asleep.contains(&x.id));
             if moving {
                 e.breakables.rest = 0.0;
+                lift(e, &ids);
             }
             if !live.is_empty() && e.breakables.rest > 4.0 {
                 let set: HashSet<u32> = live.into_iter().collect();
@@ -1199,6 +1236,31 @@ fn debris_tick(e: &mut Engine, dt: f64) {
                 e.breakables.frozen = true;
                 e.breakables.falling.clear();
             }
+        }
+    }
+}
+
+/// Pieces that were squeezed through the ground (it is a skin, there is nothing under it) lie on top of it again.
+fn lift(e: &mut Engine, ids: &HashSet<u32>) {
+    let low: Vec<(u32, f32)> = {
+        let c = e.scripts.ctx.borrow();
+        c.entities
+            .iter()
+            .filter(|x| x.dynamic && ids.contains(&x.id))
+            .filter_map(|x| {
+                let g = e.ground_on(e.body_or_home(&x.body), x.position[0] as f64, x.position[2] as f64);
+                let half = size_of(x).max_element() as f32 * 0.5;
+                (x.position[1] + half < g - 0.5).then_some((x.id, g + size_of(x).min_element() as f32 * 0.5 + 0.02))
+            })
+            .collect()
+    };
+    if low.is_empty() {
+        return;
+    }
+    for x in e.scripts.ctx.borrow_mut().entities.iter_mut() {
+        if let Some((_, y)) = low.iter().find(|l| l.0 == x.id) {
+            x.position[1] = *y;
+            x.velocity = [0.0; 3];
         }
     }
 }
@@ -1286,11 +1348,17 @@ pub fn tick(e: &mut Engine, dt: f32) {
 /// The first solid entity in front of the player's eye within `reach` metres: (distance, id, point, direction),
 /// site frame.
 pub fn aim(e: &Engine, reach: f64) -> Option<(f64, u32, DVec3, DVec3)> {
+    aim_below(e, reach, 0.0)
+}
+
+/// `aim` with the line of sight tipped `down` radians towards the ground.
+fn aim_below(e: &Engine, reach: f64, down: f64) -> Option<(f64, u32, DVec3, DVec3)> {
     let site = e.site();
     let eye = site.to_local(e.player.eye());
     let (ex, up, ez) = site.axes_at(e.player.pos);
     let f = e.player.forward();
     let dir = DVec3::new(f.dot(ex), f.dot(up), f.dot(ez)).normalize_or(DVec3::NEG_Z);
+    let dir = tip(dir, down);
     let fb = e.frame_body;
     let me = crate::ragdoll::player_key(e);
     let c = e.scripts.ctx.borrow();
@@ -1301,6 +1369,17 @@ pub fn aim(e: &Engine, reach: f64) -> Option<(f64, u32, DVec3, DVec3)> {
             continue;
         }
         if x.tags.iter().any(|t| t == crate::character::BODY_TAG) || !x.collider && material::derive(x).is_none() {
+            continue;
+        }
+        // a fence stands on a line round a whole field: its box says nothing about where it is
+        if let Some(f) = x.data.get("kit").and_then(|k| k.get("f")) {
+            let q = x.rotation_quat().as_dquat().inverse();
+            let base = DVec3::new(x.position[0] as f64, x.position[1] as f64, x.position[2] as f64);
+            if let Some(t) = fence_hit(f, q * (eye - base), q * dir * reach)
+                && best.as_ref().is_none_or(|b| t * reach < b.0)
+            {
+                best = Some((t * reach, x.id, eye + dir * (t * reach), dir));
+            }
             continue;
         }
         let mut b = block_of(x, centre(e, x));
@@ -1316,9 +1395,39 @@ pub fn aim(e: &Engine, reach: f64) -> Option<(f64, u32, DVec3, DVec3)> {
     best
 }
 
-/// The player's axe on the entity in front of them. None: nothing breakable within `reach`.
+/// Tip a direction `down` radians towards the ground, not past straight down.
+fn tip(d: DVec3, down: f64) -> DVec3 {
+    let h = DVec3::new(d.x, 0.0, d.z).normalize_or_zero();
+    if down == 0.0 || h == DVec3::ZERO {
+        return d;
+    }
+    let a = (d.y.clamp(-1.0, 1.0).asin() - down).max(-1.5);
+    h * a.cos() + DVec3::Y * a.sin()
+}
+
+/// Where a line from `a` along `d` (the fence's own frame) meets a fence through posts `f.posts`: the share of `d`.
+fn fence_hit(f: &Value, a: DVec3, d: DVec3) -> Option<f64> {
+    /// a fence is about this tall
+    const TALL: f64 = 1.5;
+    let post = |p: &Value| Some(DVec3::new(p.get(0)?.as_f64()?, p.get(1)?.as_f64()?, p.get(2)?.as_f64()?));
+    let posts: Vec<DVec3> = f.get("posts")?.as_array()?.iter().filter_map(post).collect();
+    let cross = |a: DVec3, b: DVec3| a.x * b.z - a.z * b.x;
+    posts.windows(2).filter_map(|w| {
+        let s = w[1] - w[0];
+        let k = cross(d, s);
+        if k.abs() < 1e-9 {
+            return None;
+        }
+        let (t, u) = (cross(w[0] - a, s) / k, cross(w[0] - a, d) / k);
+        let up = a.y + d.y * t - (w[0].y + s.y * u);
+        ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && (-0.2..=TALL).contains(&up)).then_some(t)
+    }).min_by(f64::total_cmp)
+}
+
+/// The player's axe on the entity in front of them. None: nothing breakable within `reach`. An axe comes down in an
+/// arc, so a crate below the line of sight is struck too.
 pub fn swing(e: &mut Engine, reach: f64) -> Option<String> {
-    let (_, id, p, dir) = aim(e, reach)?;
+    let (_, id, p, dir) = [0.0, 0.3, 0.6, 0.9].into_iter().find_map(|a| aim_below(e, reach, a))?;
     let ent = live(e, id)?;
     let spec = material::derive(&ent).filter(|s| allowed(e, s))?;
     let energy = e.destroy.cfg.swing_energy as f64;

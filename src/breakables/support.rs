@@ -274,7 +274,11 @@ pub fn failing(g: &Graph, gone: &dyn Fn(usize) -> bool, limits: &HashMap<u32, Li
         if gone(i) {
             continue;
         }
-        let l = limits.get(&g.parts[i].id).copied().unwrap_or(Limit { reach: FREE * 10.0, over: f64::INFINITY, load: f64::INFINITY });
+        let l = limits.get(&g.parts[i].id).copied().unwrap_or_else(|| {
+            // (a part that came after the building was first looked at: what its material does)
+            let p = &g.parts[i];
+            Limit { reach: p.span, over: p.span * 0.35, load: f64::INFINITY }
+        });
         match b.reach {
             None if l.reach > FREE && !ruin => {}
             None => loose.push(i),

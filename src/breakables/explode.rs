@@ -13,6 +13,8 @@ use std::collections::HashSet;
 /// Most things looked at, and most broken or thrown, in one frame.
 const LOOK: usize = 500;
 const WORK: usize = 40;
+/// Milliseconds of a frame a blast may take before it leaves the rest to the next.
+const FRAME_MS: f32 = 3.0;
 /// Shells whose windows are redrawn as broken in one frame (each is a mesh).
 const PANES: usize = 4;
 const MAX_REACH: f64 = 600.0;
@@ -193,6 +195,9 @@ pub fn tick(e: &mut Engine, dt: f64) {
     let mut list = std::mem::take(&mut e.breakables.blasts);
     let mut work = WORK;
     let mut looks = LOOK;
+    // (the rest waits for the next frame: a blast that is a frame late looks the same, a hitch does not)
+    let t0 = std::time::Instant::now();
+    let slow = || t0.elapsed().as_secs_f32() * 1000.0 > FRAME_MS;
     for b in &mut list {
         // the front slows as it spreads; a frame is long, so it is walked in steps
         let mut left = dt;
@@ -201,7 +206,7 @@ pub fn tick(e: &mut Engine, dt: f64) {
             b.r += blast::front_speed(blast::overpressure(b.w, b.r.max(0.3), b.p0), b.p0) * h;
             left -= h;
         }
-        while work > 0 && looks > 0 && b.next < b.targets.len() && b.targets[b.next].0 <= b.r {
+        while work > 0 && looks > 0 && !slow() && b.next < b.targets.len() && b.targets[b.next].0 <= b.r {
             looks -= 1;
             let (d, t) = std::mem::replace(&mut b.targets[b.next], (0.0, Target::Entity(0)));
             b.next += 1;
@@ -216,7 +221,11 @@ pub fn tick(e: &mut Engine, dt: f64) {
             };
             work -= did as usize;
         }
-        for id in b.panes.drain(..b.panes.len().min(PANES)) {
+        for _ in 0..PANES {
+            if slow() {
+                break;
+            }
+            let Some(id) = b.panes.pop() else { break };
             blow_windows(e, id);
         }
     }
@@ -322,6 +331,19 @@ fn blow_windows(e: &mut Engine, id: u32) {
     e.agent.emit(t, "windows_broken", json!({"id": id, "name": x.name, "position": super::round2(at), "cause": "blast"}));
 }
 
+/// Give the nodes of a soft body the speed `dv` on the whole, away from `at` (`r` metres from its middle): each
+/// takes the wave at its own distance, so the near side is thrown harder, which turns it and dents it.
+pub fn throw_nodes(x: &[DVec3], v: &mut [DVec3], m: &[f64], inv_m: &[f64], at: DVec3, r: f64, dv: f64) {
+    let w: Vec<f64> = x.iter().map(|x| (r / x.distance(at).max(0.4)).clamp(0.2, 4.0).powi(2)).collect();
+    let (sum, mass) = w.iter().zip(m).fold((0.0, 0.0), |(s, t), (w, m)| (s + w * m, t + m));
+    for i in 0..x.len() {
+        // (a fixed node has no inverse mass)
+        if inv_m[i] > 0.0 {
+            v[i] += (x[i] - at).normalize_or(DVec3::Y) * (dv * mass * w[i] / sum.max(1e-6)).min(60.0);
+        }
+    }
+}
+
 fn vehicle(e: &mut Engine, b: &Blast, id: u32) -> bool {
     use crate::vehicle::levels::Level;
     let Some(v) = e.vehicles.get(id) else { return false };
@@ -342,16 +364,7 @@ fn vehicle(e: &mut Engine, b: &Blast, id: u32) -> bool {
     let dir = (com - b.at).normalize_or(DVec3::Y);
     match v.lv.level {
         Level::Full => {
-            // each node takes the wave at its own distance: the near side is thrown harder, which turns and dents
-            let near: Vec<f64> = v.sim.x.iter().map(|x| x.distance(b.at).max(0.4)).collect();
-            let w: Vec<f64> = near.iter().map(|d| (r / d).clamp(0.2, 4.0).powi(2)).collect();
-            let sum: f64 = w.iter().zip(&v.sim.m).map(|(w, m)| w * m).sum::<f64>().max(1e-6);
-            for i in 0..v.sim.x.len() {
-                if v.sim.inv_m[i] > 0.0 {
-                    let d = (v.sim.x[i] - b.at).normalize_or(dir);
-                    v.sim.v[i] += d * (dv * mass * w[i] / sum).min(60.0);
-                }
-            }
+            throw_nodes(&v.sim.x, &mut v.sim.v, &v.sim.m, &v.sim.inv_m, b.at, r, dv);
         }
         _ => {
             if let Some(rb) = v.lv.rigid.as_mut() {

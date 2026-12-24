@@ -26,6 +26,9 @@ fn energies_to_break_are_plausible() {
     let l = need(json!({"mesh": "cylinder", "name": "lamp_post", "scale": [0.14, 6.0, 0.14]}));
     assert_eq!(l.on_break, OnBreak::Topple);
     assert!((1000.0..10_000.0).contains(&l.energy), "{}", l.energy);
+    // the kit's street light is a post with an arm: its box is not what has to be sheared
+    let k = need(json!({"mesh": "arch:x1", "tags": ["architect", "street_light"], "scale": [2.4, 7.0, 0.5], "data": {"kit": {"x": {}}}}));
+    assert!((1000.0..8000.0).contains(&k.energy) && (60.0..400.0).contains(&k.mass), "{} J, {} kg", k.energy, k.mass);
     // a car at 50 km/h (1,300 kg: 125 kJ) breaches a brick wall and not a metre of concrete
     let b = need(json!({"mesh": "cube", "material": "brick", "scale": [6.0, 2.5, 0.22]}));
     assert!((1000.0..20_000.0).contains(&b.energy), "{}", b.energy);
@@ -141,6 +144,32 @@ fn a_long_wall_is_breached_not_flattened() {
 }
 
 #[test]
+fn the_boundary_of_a_field_breaks_and_the_field_does_not() {
+    let f = |kind: &str| ent(json!({"mesh": "arch:f1", "tags": ["architect", "settlement:x", "fence"], "data": {"kind": "field_boundary", "boundary": kind, "kit": {"f": {"kind": kind, "posts": [[0, 0, 0], [3, 0, 0]], "seed": 1}}}}));
+    assert_eq!(material::derive(&f("rail")).unwrap().mat.name, "wood");
+    assert_eq!(material::derive(&f("stone")).unwrap().mat.name, "stone");
+    assert!(material::derive(&f("hedge")).is_none());
+    assert!(material::derive(&ent(json!({"mesh": "arch:p1", "tags": ["architect", "field"], "data": {"kind": "field", "kit": {"r": {}}}}))).is_none());
+}
+
+#[test]
+fn a_line_of_sight_meets_a_fence_where_it_stands_not_at_its_box() {
+    let f = json!({"posts": [[0.0, 0.0, 0.0], [10.0, 1.0, 0.0], [10.0, 1.0, 10.0]]});
+    // from inside the field's corner, looking level at 1.2 m over the ground of the slope
+    let hit = |a: [f64; 3], d: [f64; 3]| fence_hit(&f, DVec3::from(a), DVec3::from(d));
+    let t = hit([5.0, 1.7, 2.0], [0.0, 0.0, -4.0]).unwrap();
+    assert!((t - 0.5).abs() < 1e-9, "{t}");
+    // over the top of it, away from it, and too far
+    assert!(hit([5.0, 2.6, 2.0], [0.0, 0.0, -4.0]).is_none());
+    assert!(hit([5.0, 1.7, 2.0], [0.0, 0.0, 4.0]).is_none());
+    assert!(hit([5.0, 1.7, 2.0], [0.0, 0.0, -1.0]).is_none());
+    // an axe comes down: the tipped line reaches what stands below a level gaze
+    let d = tip(DVec3::NEG_Z, 0.6);
+    assert!(d.y < -0.5 && (d.length() - 1.0).abs() < 1e-9);
+    assert!(tip(DVec3::new(0.0, -0.9, -0.43).normalize(), 0.9).y > -1.0);
+}
+
+#[test]
 fn a_fence_loses_whole_rails_where_it_is_struck() {
     let spec = kit::FenceSpec { kind: "rail".into(), posts: (0..8).map(|i| [i as f32 * 3.0, 0.0, 0.0]).collect(), seed: 3 };
     let d = json!({"kit": {"f": spec}});
@@ -234,6 +263,11 @@ fn a_part_keeps_what_the_mesh_had() {
         hi = hi.max(c.centre + c.size * 0.5);
         let m = c.unit_mesh();
         assert!(!m.indices.is_empty() && m.vertices.iter().all(|v| v.pos.iter().all(|x| x.is_finite() && x.abs() < 0.51)));
+    }
+    // walls are walls, not blocks: what a wall part breaks into weighs about what the part does
+    for c in cuts.iter().filter(|c| c.kind == PartKind::Wall) {
+        let v = c.slab.map(|s| s[3] * s[4] * s[5] * 8.0).unwrap_or(c.size.element_product()) as f64 * c.mat.density;
+        assert!(v < c.mass * 3.5 && v > c.mass * 0.5, "{} kg in a slab of {v}", c.mass);
     }
     let (a, b) = whole.bounds();
     assert!((lo - a).abs().max_element() < 0.05 && (hi - b).abs().max_element() < 0.05, "{lo} {hi} {a} {b}");
@@ -337,4 +371,26 @@ fn time_to_open_a_building() {
         }
         println!("a wall into 14 pieces with their meshes: {:?}", t.elapsed() / 10);
     }
+}
+
+#[test]
+fn parts_nobody_measured_still_need_support() {
+    let g = graph_of(&house(2));
+    let low: HashSet<u32> = g.parts.iter().filter(|p| p.kind == PartKind::Wall && p.lo.y < 1.0).map(|p| p.id).collect();
+    let f = support::failing(&g, &|i| low.contains(&(i as u32)), &HashMap::new());
+    assert!(f.loose.len() > 3, "{}", f.loose.len());
+}
+
+#[test]
+fn a_blast_throws_a_soft_body_near_side_first() {
+    // a row of nodes 4 m long, the charge 3 m from its near end
+    let x: Vec<DVec3> = (0..9).map(|i| DVec3::new(3.0 + i as f64 * 0.5, 0.0, 0.0)).collect();
+    let mut v = vec![DVec3::ZERO; 9];
+    let mut inv = vec![0.1; 9];
+    inv[8] = 0.0;
+    explode::throw_nodes(&x, &mut v, &[10.0; 9], &inv, DVec3::ZERO, 5.0, 4.0);
+    assert!(v[..8].windows(2).all(|w| w[0].x > w[1].x && w[1].x > 0.0));
+    assert_eq!(v[8], DVec3::ZERO);
+    let p: f64 = v.iter().map(|v| v.x * 10.0).sum();
+    assert!((p / 90.0 - 4.0).abs() < 0.4, "{p}");
 }

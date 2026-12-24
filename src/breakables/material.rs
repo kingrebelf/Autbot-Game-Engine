@@ -314,7 +314,9 @@ pub fn derive(e: &Entity) -> Option<BreakSpec> {
     let has = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
     if !explicit && part.is_none() {
         // (a model that plays clips is a character or a machine, not a pot)
-        if has(NEVER) || !e.animation.is_empty() || !e.anim_graph.is_null() || e.foot_ik {
+        // (the rails round a field are named after the field, which is ground)
+        let fence = kit.is_some_and(|k| k.get("f").is_some());
+        if has(NEVER) && !fence || !e.animation.is_empty() || !e.anim_graph.is_null() || e.foot_ik {
             return None;
         }
         if kit.is_some_and(|k| ["r", "g", "m"].iter().any(|x| k.get(x).is_some())) {
@@ -425,9 +427,14 @@ pub fn derive(e: &Entity) -> Option<BreakSpec> {
         let a = sorted(size)[0];
         cut = DVec3::from_array([size.x, size.y, size.z].map(|d| if d == a { a.min(0.006) } else { d }));
     }
+    // a lamp post is a tube, however far its arm reaches out of it
+    let tube = (hollow > 0.0 && m.behaviour == Behaviour::Topple && size.y > 2.0 && !shell && part.is_none()).then(|| sorted(size)[0].min(size.y * 0.028));
+    if let Some(d) = tube {
+        cut = DVec3::new(d, size.y, d);
+    }
     let energy = get("energy").and_then(Value::as_f64).filter(|x| *x > 0.0).unwrap_or_else(|| (m.toughness * section(cut, hollow, round, m.behaviour == Behaviour::Topple)).max(1.0));
     // (a building is mostly rooms: about 250 kg for every cubic metre of it)
-    let mass = if shell { 250.0 * (e.scale[0] * e.scale[1] * e.scale[2]).abs() as f64 } else if e.mass > 0.0 || e.density > 0.0 || (!e.material.is_empty() && hollow == 0.0) { mass_props(e).mass } else { m.density * matter(e, hollow) * if m.name == "glass" && hollow == 0.0 { cut.x * cut.y * cut.z / (size.x * size.y * size.z).max(1e-9) } else { 1.0 } };
+    let mass = if shell { 250.0 * (e.scale[0] * e.scale[1] * e.scale[2]).abs() as f64 } else if e.mass > 0.0 || e.density > 0.0 || (!e.material.is_empty() && hollow == 0.0) { mass_props(e).mass } else if let Some(d) = tube { m.density * hollow * 4.0 * d * size.y * 1.3 } else { m.density * matter(e, hollow) * if m.name == "glass" && hollow == 0.0 { cut.x * cut.y * cut.z / (size.x * size.y * size.z).max(1e-9) } else { 1.0 } };
     Some(BreakSpec { mat: m, energy, pieces: get("pieces").and_then(Value::as_u64).unwrap_or(0).min(64) as usize, on_break, hollow, part, shell, mass: mass.max(0.01) })
 }
 
