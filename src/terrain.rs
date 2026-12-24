@@ -231,7 +231,7 @@ const AHEAD_TAKE: usize = 800;
 
 /// The threads of the walk ahead: not the frame's (they would hold it up), nor the pool that makes plants and towns
 /// (the walk would wait behind hundreds of tiles).
-pub(crate) fn ahead_pool() -> &'static rayon::ThreadPool {
+fn ahead_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
