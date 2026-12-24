@@ -194,6 +194,17 @@ pub struct FurnSpec {
     pub era: String,
     pub tier: String,
     pub seed: u64,
+    /// Words on it, its house colours, and the year (0: only the era matters).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<[f32; 3]>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub year: i32,
+}
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
 }
 
 pub fn key_of<T: Serialize>(tag: &str, s: &T) -> String {
@@ -293,7 +304,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         "console" => f.console(),
         "coat_rack" => f.coats(),
         k => {
-            if !f.trade_fitting(k) && !f.fitting(k) {
+            if !f.transport(s) && !f.trade_fitting(k) && !f.fitting(k) {
                 let (w, h, d) = (f.w * 0.5, f.h, f.d * 0.5);
                 let m = f.c.wood;
                 f.k.soft([-w, 0.0, -d], [w, h, d], 0.02, &m);

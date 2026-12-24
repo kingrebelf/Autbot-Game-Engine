@@ -1003,11 +1003,12 @@ fn build() -> Vec<Tool> {
             .param(string("name", "Name to keep the plan under (default 'settlement'). Planning again with the same name replaces it."))
             .param(boolean("build", "Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields)."))
             .param(boolean("clear_vegetation", "When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back."))
+            .param(boolean("sites", "Give a town that is big enough its airport, see plan_site (default true)."))
             .param(boolean("field_planes", "When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground)."))
             .param(boolean("nav", "Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place."))
             .param(int("max_entities", "Most entities to spawn when building (default: up to the world's limit of 262144).").range(1.0, 262144.0))
             .param(string("detail", "summary (default) or full (the whole plan: every road point, plot and building).").choices(&["summary", "full"]))
-            .returns("{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}")
+            .returns("{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, airport?, built?}")
             .run(ar::plan_settlement),
         Tool::new("plan_building", "architect", "Plan one building's interior to the era's codes: rooms sized by use, corridors, doors sized by kind, stairs with landings, handrails and guards, windows by glazing ratio, washrooms by fixture ratio, lights by lux, furniture with clearances so every door and item can be reached. Optionally build it as walls, floors, stairs and furniture.")
             .params(place_params())
@@ -1126,13 +1127,14 @@ fn build() -> Vec<Tool> {
             .run(ar::clear_settlement),
         Tool::new("plan_city", "architect", "Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.")
             .params(place_params())
-            .param(arr("districts", "[{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near)."))
+            .param(arr("districts", "[{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport, port. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront and a port only when water is near)."))
             .param(num("x", "Centre X (default: the player)."))
             .param(num("z", "Centre Z (default: the player)."))
             .param(int("population", "Total people; scales the districts' default sizes (districts given a population keep it).").range(1.0, 5.0e7))
             .param(int("seed", "Variation seed (default 1). Same seed and knobs give the same city.").min(0.0))
             .param(int("max_buildings", "Most buildings in any one district (default 1500); a bigger district is planned as its core.").range(10.0, 20000.0))
             .param(boolean("airport", "Include an airport in the default set (default true; never before the industrial era)."))
+            .param(boolean("sites", "Give the city a real airport, port and industrial zone, each planned as a site of its own where it belongs, see plan_site (default true). False: plain districts."))
             .param(boolean("essentials_only", "Leave out street furniture (fields stay on the rural fringe)."))
             .param(string("name", "Name to keep the city under (default 'city'). Planning again with the same name replaces it."))
             .param(boolean("build", "Spawn it in the world."))
@@ -1140,7 +1142,7 @@ fn build() -> Vec<Tool> {
             .param(boolean("field_planes", "When building: draw fields as flat coloured planes."))
             .param(boolean("nav", "Also pass every road, building and place to navigation (district names are always sent when building)."))
             .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
-            .returns("{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}")
+            .returns("{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?}")
             .run(ar::plan_city),
         Tool::new("clear_city", "architect", "Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.")
             .param(string("name", "City name (default 'city')."))
@@ -1169,6 +1171,7 @@ fn build() -> Vec<Tool> {
             .returns("{identical, entities: {added, removed, changed}, settings, terrain_edits, scripts, player}")
             .run(a::scene_diff),
     ];
+    v.extend(crate::architect::site_tools::tools(place_params()));
     v.extend(crate::navmap_api::tools());
     v.extend(crate::population::tools());
     v.extend(crate::destruction::tools());

@@ -37,6 +37,9 @@ pub struct Place {
     pub size: [f32; 2],
     #[serde(default)]
     pub angle: f32,
+    /// the year the plan was made for (None: today)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
     /// what it offers, as bits (see `offer_bits`; 0 = not worked out yet)
     #[serde(skip)]
     pub mask: u16,
@@ -45,7 +48,18 @@ pub struct Place {
 /// Every kind of thing a place can offer, in the order of the bits in `Place::mask`.
 pub const OFFERS: [&str; 12] = ["eat", "bar", "socialise", "cafe", "shopping", "park", "sport", "reading", "culture", "worship", "errand", "outdoor"];
 
+/// Kinds of places that are not buildings (genesis.rs hands them out as workplaces, mod.rs makes them): the stop where
+/// the bus to work leaves, the road out of town, and the fields.
+pub const BUS_OUT: &str = "bus_out";
+pub const ROAD_OUT: &str = "road_out";
+pub const FARMLAND: &str = "farmland";
+
 impl Place {
+    /// Whoever is here has left town: gone by bus or by car.
+    pub fn way_out(&self) -> bool {
+        self.kind == BUS_OUT || self.kind == ROAD_OUT
+    }
+
     /// Out in front of the door, where trips start and end.
     pub fn front(&self) -> [f32; 2] {
         self.front.unwrap_or(self.door)
@@ -107,7 +121,7 @@ impl Place {
     /// People spend time here in the open air (and so can be seen there), not indoors.
     pub fn outdoor(&self) -> bool {
         let k = self.kind.as_str();
-        ["park", "plaza", "square", "garden", "sports", "pitch", "market", "stadium"].iter().any(|s| k.contains(s))
+        ["park", "plaza", "square", "garden", "sports", "pitch", "market", "stadium", FARMLAND].iter().any(|s| k.contains(s))
     }
 
     pub fn is_open(&self, hour: f32) -> bool {

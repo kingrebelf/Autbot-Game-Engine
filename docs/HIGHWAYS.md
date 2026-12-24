@@ -104,7 +104,9 @@ already stands is kept and joined. Areas are built when asked for, not by themse
 
 A port, airport or works that is planned as a site gives its trucks a day and its gates. Its trucks go mostly to the
 biggest place within reach. A road with 400 trucks a day or more climbs at most 5 % and has no hairpins; from 3,000 a
-day it has two lanes each way, all the way to the gate. Plain roads that a site laid for itself are replaced.
+day it has two lanes each way, all the way to the gate. Plain roads that a site laid for itself are replaced. Where the
+network leads from a site to no town (the land is too steep for that kind of road), the site gets a plain road of its
+own back, at most 8 % steep; the answer lists it under `own_roads`.
 
 ## Beside the road
 

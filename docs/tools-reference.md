@@ -931,12 +931,13 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | `name` | string | no | Name to keep the plan under (default 'settlement'). Planning again with the same name replaces it. |
 | `build` | boolean | no | Spawn it in the world as simple shapes (roads, buildings with roofs, walls, wells, lights, fields). |
 | `clear_vegetation` | boolean | no | When building: clear the forest from the built-up area and the fields, and fell the trees along roads and on outlying sites (default true). clear_settlement puts them back. |
+| `sites` | boolean | no | Give a town that is big enough its airport, see plan_site (default true). |
 | `field_planes` | boolean | no | When building: also lay each field as a flat coloured plane, a diagram look (default false: fields are left as open cleared ground). |
 | `nav` | boolean | no | Also return the plan in the navigation format (roads, buildings with doors, places) and pass it to nav_add when the engine has it, so NPCs can route through the place. |
 | `max_entities` | integer | no | Most entities to spawn when building (default: up to the world's limit of 262144). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (the whole plan: every road point, plot and building). One of: summary, full. |
 
-Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, built?}`
+Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, civic_and_landmarks, roads, features, notes, validation, airport?, built?}`
 
 ### `plan_building`
 
@@ -1141,13 +1142,14 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
 | `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
-| `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront only when water is near). |
+| `districts` | array | no | [{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport, port. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront and a port only when water is near). |
 | `x` | number | no | Centre X (default: the player). |
 | `z` | number | no | Centre Z (default: the player). |
 | `population` | integer | no | Total people; scales the districts' default sizes (districts given a population keep it). Range 1 to 50000000. |
 | `seed` | integer | no | Variation seed (default 1). Same seed and knobs give the same city. Minimum 0. |
 | `max_buildings` | integer | no | Most buildings in any one district (default 1500); a bigger district is planned as its core. Range 10 to 20000. |
 | `airport` | boolean | no | Include an airport in the default set (default true; never before the industrial era). |
+| `sites` | boolean | no | Give the city a real airport, port and industrial zone, each planned as a site of its own where it belongs, see plan_site (default true). False: plain districts. |
 | `essentials_only` | boolean | no | Leave out street furniture (fields stay on the rural fringe). |
 | `name` | string | no | Name to keep the city under (default 'city'). Planning again with the same name replaces it. |
 | `build` | boolean | no | Spawn it in the world. |
@@ -1156,7 +1158,7 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | `nav` | boolean | no | Also pass every road, building and place to navigation (district names are always sent when building). |
 | `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
 
-Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, notes, built?}`
+Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?}`
 
 ### `clear_city`
 
@@ -1182,6 +1184,156 @@ Building distance tiers for every built settlement and city. Beyond cluster_m ea
 | `enabled` | boolean | no | Turn the tiers off (everything drawn as built, no interiors) or on. |
 
 Returns: `{settings, changed, loaded: {blocks_by_tier, clustered_blocks, proxies, interiors, shells_open, entities}}`
+
+### `plan_site`
+
+Plan a port, an airport or an industrial zone and optionally build it, with everything it needs to work: level ground, runways with numbers, lights and approach aids, taxiways, stands, terminals, tower and hangars; or a dredged basin, quays, cranes, ships, container yards and a buoyed channel; or works with yards, docks, chimneys and tanks. What it is follows the year and technology: a beach with canoes, a Roman mole, steam-age piers or a container terminal from the same call. It is put where it belongs: an airport on flat ground along the wind, clear of houses under its approach; a port on sheltered deep water; industry beside the port or the airport, else down wind of the town. Names of the site, its airlines, shipping lines and firms are made up unless the lore tool sets them ('<site>/<id>').
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `kind` | string | yes | airport, port or industrial. |
+| `size` | string | no | airport: field, airstrip, regional, international, spaceport. port: landing, harbour, port, major. industrial: small, medium, large. Default: what the population and the time would have. |
+| `population` | integer | no | People it serves (default: the town's). Range 1 to 50000000. |
+| `town` | string | no | The planned settlement or city it belongs to (default: the nearest one). |
+| `town_name` | string | no | What the town is called on signs (default: its plan name if it has one of its own, else made up). |
+| `near` | array | no | [x, z] to search round (default: the town, else the player). |
+| `x` | number | no | Exact place: middle of the first runway or of the zone. A port still moves to the shore nearest to it. |
+| `z` | number | no | Exact place, Z. |
+| `heading` | number | no | Compass direction of the runway, quay or zone road in degrees (default: the best one). Range 0 to 360. |
+| `search_km` | number | no | How far to look for a site. Range 1 to 30. |
+| `distance_km` | number | no | Airports: distance wanted from the town centre. Range 0 to 30. |
+| `wind_from` | number | no | Compass direction the wind usually blows from (default 250). Range 0 to 360. |
+| `terminals` | array | no | Ports: the waterfront wanted, of tanker, bulk, shipyard, container, general, ro_ro, fishing, ferry, passenger (default: what its size and time would have). |
+| `works` | array | no | Industrial zones: the works wanted, e.g. refinery, steelworks, vehicle_plant, freight, brewery (default: what the time and the neighbour suggest). |
+| `beside` | string | no | Industrial zones: port, airport or town (default: the port, else the airport, if one is near). |
+| `connect` | boolean | no | When building: also lay a road from its gate to the nearest town road (default true). |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `name` | string | no | Name to keep it under (default: its kind). The same name again replaces it. |
+| `build` | boolean | no | Build it in the world. |
+| `clear_vegetation` | boolean | no | When building: fell the trees along its roads (default true). |
+| `max_entities` | integer | no | Most entities to spawn when building. Range 1 to 262144. |
+| `detail` | string | no | summary (default) or full (the whole plan). One of: summary, full. |
+
+Returns: `{name, kind, size, title, placed: {x, z, heading, why}, runways | berths | firms, gates, freight_t_per_day, trucks_per_day, notes, issues, built?, road_to_town?}`
+
+### `plan_sites`
+
+Plan (and build) all the sites a town of its size and time has, each where it belongs: a port if there is water, an airport once people fly, and industry beside them. Takes the parameters of plan_site.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kinds` | array | no | Which of airport, port, industrial (default: all that the time knows). |
+| `town` | string | no | The planned settlement or city (default: the nearest one). |
+| `town_name` | string | no | What the town is called on signs. |
+| `near` | array | no | [x, z] to search round (default: the town, else the player). |
+| `population` | integer | no | People they serve. Range 1 to 50000000. |
+| `year` | number | no | Calendar year. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 to 10 (default: usual for the year). Range 0 to 10. |
+| `region` | string | no | Region of the rules, e.g. western_europe. |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `name` | string | no | Put before the kind in each site's name. |
+| `build` | boolean | no | Build them in the world. |
+| `connect` | boolean | no | Lay roads to the town (default true). |
+
+Returns: `{sites: [as plan_site], left_out: [{kind, why}]}`
+
+### `site_info`
+
+The ports, airports and industrial zones there are, or one of them with a section of its working data: runways, taxiways, stands, berths, channel, loading, firms, gates, keep_clear, operators, or all.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `site` | string | no | Its name or title (default: a list of all). |
+| `section` | string | no | One section of its data in full. |
+
+Returns: `{sites} | the site with the section`
+
+### `clear_site`
+
+Take a port, airport or industrial zone out of the world, with its level ground and the road that was laid to it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `site` | string | yes | Its name. |
+
+Returns: `{cleared, road_cleared}`
+
+### `flight_procedure`
+
+The path an aircraft flies or taxis at an airport, as points with speeds: approach (three-degree slope to the touchdown point and the braking), departure, circuit (upwind, crosswind, downwind, base, final), hold, taxi_in and taxi_out (with the pushback). For autopilots, traffic, markers in the sky and landing guidance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `site` | string | no | The airport (default: the nearest). |
+| `procedure` | string | no | Default circuit. One of: approach, departure, circuit, hold, taxi_in, taxi_out. |
+| `runway` | string | no | Runway end by its number, e.g. 27L (default: into the wind). |
+| `aircraft` | string | no | biplane, light, trimotor, airliner2, airliner4, turboprop, narrow, wide, freighter, helicopter, evtol, spaceplane. |
+| `stand` | string | no | For taxi_in and taxi_out: the stand (default: the first). |
+| `distance_m` | number | no | How far out an approach begins or a departure ends (default 9000). Range 500 to 40000. |
+| `wind_from` | number | no | Compass direction the wind blows from (default 250). Range 0 to 360. |
+
+Returns: `{site, runway, heading_deg, handling, seconds, points: [{pos, speed, phase}]}`
+
+### `shipping_route`
+
+The way of a ship between the open sea and a berth: the buoyed channel, the turning basin and alongside, with speeds, depth and the anchorage.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `site` | string | no | The port (default: the nearest). |
+| `berth` | string | no | Berth id or kind (default: the first). |
+| `direction` | string | no | in (default) or out. One of: in, out. |
+
+Returns: `{site, berth, channel_depth_m, turning_circle, anchorage, minutes, points}`
+
+### `site_jobs`
+
+Transport jobs between the loading places of all sites and the town: what is made in one place and needed in another, with pay, distance and loading time. New ones each hour.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `site` | string | no | Only jobs that start here. |
+| `vehicle` | string | no | any (default), lorry, ship or aircraft. One of: any, lorry, ship, aircraft. |
+| `count` | integer | no | How many (default 6). Range 1 to 60. |
+| `seed` | integer | no | Fix the choice. Minimum 0. |
+
+Returns: `{jobs: [{id, vehicle, goods, tonnes, from, to, distance_m, pay, load_seconds}]}`
+
+### `site_cargo`
+
+Load or unload at a loading place of a site: checks that the vehicle stands in its zone (pass pos), moves the goods and says how long it takes. Stocks are saved with the scene. Event site_cargo.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `site` | string | yes | The site. |
+| `place` | string | yes | The loading place (site_info section loading). |
+| `pos` | array | no | [x, z] of the vehicle; outside the zone nothing is moved. |
+| `load` | number | no | Tonnes to take from it. Minimum 0. |
+| `unload` | number | no | Tonnes to put down. Minimum 0. |
+
+Returns: `{ok, loaded_t, unloaded_t, stock_t, seconds}`
+
+### `site_traffic`
+
+Aircraft and ships that come and go at the airports and ports near the player: they fly the approach, land, taxi to a free stand, turn round, are pushed back and leave; ships use the channel and lie at their berths. On by default. Events aircraft_landed, aircraft_departed, ship_arrived, ship_departed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `on` | boolean | no | Switch it on or off. |
+| `rate` | number | no | How busy: 1 is usual, 0 stops new movements. Range 0 to 10. |
+| `wind_from` | number | no | Compass direction the wind blows from: aircraft land into it. Range 0 to 360. |
+| `now` | string | no | Start one movement at once where one is possible. One of: arrival, departure. |
+| `site` | string | no | The site for `now` (default: the nearest). |
+
+Returns: `{on, rate, wind_from, moving: [{site, id, what, phase, speed_ms, height_m, operator}], waiting}`
 
 ## scenes
 
@@ -1421,7 +1573,7 @@ Give a town, city or district built by the architect its people: residents with 
 | `seed` | integer | no | Another set of people for the same buildings (default 7). Minimum 0. |
 | `max` | integer | no | At most this many residents (default: as many as the homes hold). Minimum 0. |
 
-Returns: `{residents, places, homes, workplaces, jobs, employed, students, retired, unemployed, occupations, districts}`
+Returns: `{residents, places, homes, workplaces, jobs, employed, commuters, students, retired, unemployed, occupations, districts}`
 
 ### `population_info`
 
@@ -1709,7 +1861,7 @@ Spawn a BeamNG vehicle from a mounted mod, assembled from its parts and configur
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in traffic car (no mod needed; Rigid and Light levels only). |
+| `model` | string | no | Model folder name (e.g. r34kovl); a part of the name is enough. 'procedural' spawns a built-in car (config sedan, hatch or van; no mod needed; a soft body like the mods, with crash damage). |
 | `config` | string | no | Configuration (.pc) name; a part is enough. Default: the model's default. For model 'procedural': sedan, hatch or van. |
 | `position` | [number, number] | no | [x, z] in the site frame (height comes from the ground). |
 | `yaw` | number | no | Heading in degrees (0 north, 90 east). Range -720 to 720. |
