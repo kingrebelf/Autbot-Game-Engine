@@ -22,6 +22,15 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `plan_building {build: true}` clears trees and grass from the footprint (`clear: false` leaves them).
 - The car park of a stadium or shopping centre ends at the streets and gardens round it instead of running under them.
 
+### Traffic in old towns keeps moving
+- Small towns with slow narrow streets no longer jam by themselves. In a survey of 48 towns at full density 29 jammed
+  within 15 minutes, many of them completely; now 20 of 6,544 cars wait too long somewhere and the rest flows.
+- Drivers treat junctions a few metres apart as one, take another way when the road they want stays full, do not
+  overtake into a queue, and no longer wait for each other side by side. Slow streets get the cars they can carry
+  (at most 22 a kilometre of lane at density 1), and fewer cars drive into a town that is jammed.
+- Near the camera, where cars have bodies: two that met nose to nose in a narrow street no longer stop for each other
+  for good, and a car at the end of its trip no longer halts a metre short with the street waiting behind it.
+
 ### Streets with people all over them
 - Residents go out for a walk now and then, more in the morning and the evening and less in the rain, so quiet streets
   have people on them too.
@@ -93,6 +102,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
+  stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
+  (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
+- Medieval houses have leaded windows between oak mullions and stone chimneys without clay pots. Gate leaves stand a little off the
+  wall, so that a gate looks open from the side too.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

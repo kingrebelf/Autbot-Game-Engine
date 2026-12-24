@@ -236,6 +236,17 @@ pub(super) struct Gen<'a> {
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
 }
 
+/// Can a wall of this material have this colour? Brick is red, stone and plaster are not, bare timber is not white.
+pub(crate) fn colour_suits(material: &str, c: [f32; 3]) -> bool {
+    let brick_red = c[0] > c[1] * 1.4 && c[0] > c[2] * 1.4 && c[0] < 0.79;
+    match material {
+        "brick" => brick_red,
+        "grey_brick" => c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]) < 0.1,
+        "timber" | "log" => !brick_red && c[0] < 0.7,
+        _ => !brick_red,
+    }
+}
+
 pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
     let mut rng = Rng::new(opt.seed);
     let pop = opt.population.unwrap_or(rs.population.default).clamp(rs.population.range[0].max(1), rs.population.range[1].max(1));
@@ -1095,6 +1106,15 @@ impl Gen<'_> {
         } else {
             bt.wall_material.clone()
         };
+        if (bt.category == "residential" || bt.category == "commercial") && !colour_suits(&wall_material, color) {
+            // no brick-red stone and no white timber: another of the place's colours, by where the
+            // building stands, so that the plan's random numbers stay as they were
+            let tier = self.rs.tiers.get(tier).map(|t| t.palette.as_slice()).unwrap_or_default();
+            let fit: Vec<[f32; 3]> = self.rs.materials.wall_colors.iter().chain(tier).copied().filter(|c| colour_suits(&wall_material, *c)).collect();
+            if !fit.is_empty() {
+                color = fit[(o.c.x * 7.3 + o.c.y * 3.1).abs() as usize % fit.len()];
+            }
+        }
         let roofs = &self.rs.materials.roofs;
         let roof_material = if roof == "thatch" { "thatch".to_string() } else if roofs.is_empty() { String::new() } else { roofs[self.rng.int(0, roofs.len() as i64 - 1) as usize].clone() };
         let mut form_params = bt.form_params.clone();
