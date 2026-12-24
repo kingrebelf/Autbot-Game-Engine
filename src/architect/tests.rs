@@ -540,10 +540,56 @@ fn the_buildings_of_a_town_have_an_inside() {
     let (mut n, mut fails) = (0, vec![]);
     for b in plan.buildings.iter().step_by(4) {
         n += 1;
-        let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed };
+        let inp = Input { building: b.building.clone(), width: Some(b.size[0]), depth: Some(b.size[1]), floors: Some(b.floors), tier: b.tier.clone(), seed: b.seed, trade: b.trade.clone() };
         if let Err(e) = plan_building(&rs, &inp) {
             fails.push(e);
         }
     }
     assert!(n > 40 && fails.len() * 10 <= n, "{} of {n} have no rooms: {}", fails.len(), fails.join("; "));
+}
+
+/// A Roman street of shops: a town house on every plot has rooms, and neighbours deal in different things.
+#[test]
+fn shops_have_trades_of_their_time() {
+    let l = lib();
+    for era in ["ancient", "medieval", "industrial", "modern", "far_future"] {
+        let rs = l.resolve(&profile(era, "western_europe", "middle", "town")).unwrap();
+        assert!(rs.trades.len() >= 4, "{era} has {} trades", rs.trades.len());
+        for (k, t) in &rs.trades {
+            let room = &rs.rooms[&trades::room_kind(k)];
+            assert!(!room.furniture.is_empty(), "{k} has no furniture in {era}");
+            for f in &t.furniture {
+                for item in f.any.iter().chain((!f.item.is_empty()).then_some(&f.item)) {
+                    assert!(rs.furniture.contains_key(item), "{k} asks for {item}, which there is none of");
+                }
+            }
+        }
+    }
+    assert!(!l.resolve(&profile("ancient", "mediterranean", "middle", "town")).unwrap().trades.contains_key("electronics"));
+    let rs = l.resolve(&profile("modern", "western_europe", "middle", "town")).unwrap();
+    for (trade, want) in [("bookshop", "bookshelf"), ("bakery", "bread_rack"), ("barber", "barber_station")] {
+        let p = plan_building(&rs, &Input { building: "shop_house".into(), width: Some(9.0), depth: Some(12.0), floors: Some(2), tier: "middle".into(), seed: 3, trade: trade.into() }).unwrap();
+        let shop = p.levels[0].rooms.iter().find(|r| r.kind == trades::room_kind(trade)).unwrap_or_else(|| panic!("no {trade}"));
+        assert!(shop.r.w() > 8.0, "the {trade} does not fill the front");
+        assert!(p.levels[0].items.iter().any(|i| i.room == shop.id && i.item == want), "a {trade} without {want}");
+        assert!(p.levels[0].doors.iter().any(|d| d.b == "outside" && d.a == shop.id));
+    }
+}
+
+/// A wide hotel or office has its corridor along it, so no room is a tunnel, and the way in is in the middle of the front.
+#[test]
+fn wide_buildings_have_rooms_of_a_sensible_depth() {
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "city")).unwrap();
+    for (building, room) in [("hotel", "hotel_room"), ("office_block", "open_office"), ("motel", "hotel_room")] {
+        for seed in 1..4 {
+            let p = plan_building(&rs, &Input { building: building.into(), tier: "middle".into(), seed, ..Default::default() }).unwrap();
+            let rooms: Vec<_> = p.levels.iter().flat_map(|l| &l.rooms).filter(|r| r.kind == room).collect();
+            assert!(rooms.len() > 2, "{building} {seed}: {} of {room}", rooms.len());
+            if p.width > p.depth * 1.1 {
+                assert!(rooms.iter().all(|r| r.r.d() < p.depth * 0.5), "{building} {seed}: a room runs through the house");
+                let door = p.levels[0].doors.iter().find(|d| d.b == "outside" && d.axis == geom::Axis::X && d.at == 0.0).unwrap();
+                assert!((door.centre - p.width * 0.5).abs() < 0.1, "{building} {seed}: the front door is off the middle");
+            }
+        }
+    }
 }

@@ -896,7 +896,7 @@ Returns: `{kind, year, region, rules_of, names: [{name, trade, code, colors, lor
 
 ### `lore`
 
-The world's own names. Whatever is in the lore book wins over made-up names, on every sign, desk, ship and aircraft planned from then on, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: "Skylark Air", code: "SK", colors: ["#12315c", "#ffffff", "#d8412f"]}, "Meridian"]}. sites: the name of one building or site by its id, e.g. {"Dorn/s12": "The Gilded Eel"}. words: words to build names from, e.g. {family: ["Holt", "Varga"], place: ["Dunmere"], coined: ["Zentra"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.
+The world's own names. Whatever is in the lore book wins over made-up names, on every desk, ship and aircraft planned from then on and on the signs of towns that stand already, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: "Skylark Air", code: "SK", colors: ["#12315c", "#ffffff", "#d8412f"]}, "Meridian"]}. sites: the name of one building or site by its id, <plan>/<building id> as in get_plan, e.g. {"Dorn/12": "The Gilded Eel"}. words: words to build names from, e.g. {family: ["Holt", "Varga"], place: ["Dunmere"], coined: ["Zentra"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -905,7 +905,7 @@ The world's own names. Whatever is in the lore book wins over made-up names, on 
 | `words` | object | no | {family \| given \| place \| coined \| geo \| adj \| beast \| thing: [words]} |
 | `clear` | boolean | no | Empty the book first. |
 
-Returns: `{lore}`
+Returns: `{lore, signs_changed: towns whose signs were hung anew}`
 
 ### `plan_settlement`
 
@@ -957,6 +957,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `depth` | number | no | Footprint depth in metres. Range 2 to 500. |
 | `floors` | integer | no | Storeys (default from the building type). Range 1 to 200. |
 | `tier` | string | no | Wealth tier of the household: poor, working, middle, affluent, elite (default: the wealth knob). |
+| `trade` | string | no | What the shop on the ground floor deals in, such as bakery, bookshop, barber or cookshop (default: picked by era, wealth and seed; a wrong name lists the trades of the era). |
 | `seed` | integer | no | Variation seed (default 1). Minimum 0. |
 | `build` | boolean | no | Draw it in the world (no roof unless roof is true, so you can look in). |
 | `x` | number | no | Centre X when building (default: in front of the player). |
