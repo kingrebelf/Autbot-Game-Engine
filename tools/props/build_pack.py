@@ -102,7 +102,8 @@ class Pack:
 
     def picture(self, js, body, tex, kind, metal=None):
         """A texture shrunk and stored again; the same picture is stored once. `metal`: the texture that says where
-        there is bare metal, which the entry's `metal` darkens (new iron in the library is nearly white)."""
+        there is bare metal, which the entry's `metal` darkens (new iron in the library is nearly white,
+        and the engine lets every full metal shine alike, so `material` lowers the metalness too)."""
         raw = self.raw(js, body, tex)
         key = hashlib.sha1(raw).hexdigest() + kind
         if key not in self.pictures:
@@ -132,7 +133,7 @@ class Pack:
         src = js["materials"][i] if i is not None else {}
         glass = is_glass(src)
         p = src.get("pbrMetallicRoughness", {})
-        out = {"name": "prop%d" % len(self.materials), "pbrMetallicRoughness": {"metallicFactor": p.get("metallicFactor", 1.0), "roughnessFactor": p.get("roughnessFactor", 1.0)}}
+        out = {"name": "prop%d" % len(self.materials), "pbrMetallicRoughness": {"metallicFactor": p.get("metallicFactor", 1.0) * self.item.get("metal", 1.0), "roughnessFactor": p.get("roughnessFactor", 1.0)}}
         q = out["pbrMetallicRoughness"]
         color = list(p.get("baseColorFactor", [1, 1, 1, 1]))
         mode = src.get("alphaMode", "OPAQUE")

@@ -61,11 +61,10 @@
     {"id": "flagpole", "kind": "flagpole", "years": [1890, 2080], "file": "Prop Library/04.08 Ambient motion props (bring scenes to life)/Flag, Banner/modern/glb/clean/flagpole_clean_LOD1.glb", "pivot": "origin", "solids": [[0, 3.0, 0, 0.35, 3.0, 0.35]]},
     {"id": "street_banners", "kind": "street_banner", "years": [1985, 2080], "file": "Prop Library/04.08 Ambient motion props (bring scenes to life)/Flag, Banner/modern/glb/clean/street_banners_clean_LOD1.glb", "solids": [[0, 2.0, 0, 0.2, 2.0, 0.2]]},
     {"id": "air_search_radar", "kind": "radar", "years": [1955, 2080], "file": "Prop Library/04.08 Ambient motion props (bring scenes to life)/Rotating Radar Dish/modern/glb/clean/air_search_radar_clean_LOD1.glb"},
-    {"id": "field_cannon", "kind": "cannon", "years": [1550, 1880], "metal": 0.4, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Cannon/modern/glb/clean/field_cannon_clean_LOD1.glb", "turn": 90},
-    {"id": "field_cannon_monument", "kind": "monument_cannon", "years": [1866, 2080], "regions": ["north_america", "western_europe"], "metal": 0.4, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Cannon/modern/glb/clean/field_cannon_clean_LOD1.glb", "turn": 90, "same_as": "field_cannon"},
-    {"id": "ballista", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.45, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/ballista_clean_LOD1.glb", "turn": 90},
-    {"id": "catapult", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.45, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/catapult_clean_LOD1.glb", "turn": 90},
-    {"id": "tavern_keg", "kind": "barrel", "years": [1870, 2080], "file": "Prop Library/03.01 Containers & storage/Wooden Keg, Cask on Stand/modern/keg_on_stand/KegOnStand_worn_LOD2.glb", "turn": 180},
+    {"id": "field_cannon", "kind": "cannon", "years": [1550, 1880], "metal": 0.3, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Cannon/modern/glb/clean/field_cannon_clean_LOD1.glb", "turn": 90},
+    {"id": "field_cannon_monument", "kind": "monument_cannon", "years": [1866, 2080], "regions": ["north_america", "western_europe"], "metal": 0.3, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Cannon/modern/glb/clean/field_cannon_clean_LOD1.glb", "turn": 90, "same_as": "field_cannon"},
+    {"id": "ballista", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.3, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/ballista_clean_LOD1.glb", "turn": 90},
+    {"id": "catapult", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.3, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/catapult_clean_LOD1.glb", "turn": 90},
     {"id": "tanning_rack", "kind": "tanning_rack", "years": [-3000, 1880], "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Sawmill, Tanning Rack, Loom/modern/glb/clean/tanning_rack_clean_LOD1.glb", "keep_glass": true}
   ],
   "rules": [
@@ -88,7 +87,6 @@
     {"kind": "penny_scale", "spot": "front", "trades": ["pharmacy", "apothecary"], "chance": 0.6},
     {"kind": "soda_machine", "spot": "front", "trades": ["grocer", "repair_shop", "hardware", "takeaway", "laundrette"], "buildings": ["gas_station", "motel"], "chance": 0.45},
     {"kind": "cask", "spot": "front", "trades": ["tavern", "wine_shop"], "buildings": ["pub", "inn"], "chance": 0.6},
-    {"kind": "barrel", "spot": "front", "trades": ["tavern"], "buildings": ["inn"], "chance": 0.6, "count": [1, 2]},
     {"kind": "tanning_rack", "spot": "yard", "trades": ["shoemaker"], "chance": 0.7},
     {"kind": "shoe_shine", "spot": "front", "buildings": ["railway_station", "hotel", "metro_station"], "chance": 0.8},
     {"kind": "baggage_cart", "spot": "front", "buildings": ["railway_station"], "chance": 1.0, "count": [1, 2]},
