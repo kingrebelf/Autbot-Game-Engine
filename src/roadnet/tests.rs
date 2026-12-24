@@ -595,7 +595,8 @@ fn settlement_plan_gives_a_connected_network() {
                 println!("  plan road {} {} lanes {} w {} {:?}..{:?}", r.id, r.class, r.lanes, r.width_m, r.points[0], r.points.last().unwrap());
             }
         }
-        assert!(st.lanes > 20 && st.intersections >= 3, "{era}: a real network");
+        // (the village: four streets round the market and three roads in)
+        assert!(st.lanes >= 14 && st.intersections >= 3, "{era}: a real network");
         assert_eq!(chk.signal_violations, 0);
         assert_eq!(chk.parking_overlaps, 0);
         // fully connected: every lane can reach every other (dead-end streets turn round)
