@@ -65,8 +65,7 @@
     {"id": "field_cannon_monument", "kind": "monument_cannon", "years": [1866, 2080], "regions": ["north_america", "western_europe"], "metal": 0.4, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Cannon/modern/glb/clean/field_cannon_clean_LOD1.glb", "turn": 90, "same_as": "field_cannon"},
     {"id": "ballista", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.45, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/ballista_clean_LOD1.glb", "turn": 90},
     {"id": "catapult", "kind": "siege_engine", "years": [-300, 1350], "regions": ["mediterranean", "western_europe", "middle_east"], "metal": 0.45, "file": "Prop Library/04.04 Defensive - weapon emplacements (no operator)/Ballista, Catapult, Trebuchet/modern/glb/clean/catapult_clean_LOD1.glb", "turn": 90},
-    {"id": "smith_anvil", "kind": "anvil", "years": [500, 1930], "metal": 0.35, "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Forge + Anvil + Quench Barrel/modern/glb/clean/anvil_clean_LOD1.glb"},
-    {"id": "water_barrel", "kind": "barrel", "years": [200, 1930], "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Forge + Anvil + Quench Barrel/modern/glb/clean/barrel_clean_LOD1.glb"},
+    {"id": "tavern_keg", "kind": "barrel", "years": [1870, 2080], "file": "Prop Library/03.01 Containers & storage/Wooden Keg, Cask on Stand/modern/keg_on_stand/KegOnStand_worn_LOD1.glb", "turn": 180},
     {"id": "tanning_rack", "kind": "tanning_rack", "years": [-3000, 1880], "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Sawmill, Tanning Rack, Loom/modern/glb/clean/tanning_rack_clean_LOD1.glb", "keep_glass": true}
   ],
   "rules": [
@@ -89,14 +88,12 @@
     {"kind": "penny_scale", "spot": "front", "trades": ["pharmacy", "apothecary"], "chance": 0.6},
     {"kind": "soda_machine", "spot": "front", "trades": ["grocer", "repair_shop", "hardware", "takeaway", "laundrette"], "buildings": ["gas_station", "motel"], "chance": 0.45},
     {"kind": "cask", "spot": "front", "trades": ["tavern", "wine_shop"], "buildings": ["pub", "inn"], "chance": 0.6},
-    {"kind": "barrel", "spot": "front", "trades": ["tavern", "cookshop"], "buildings": ["inn", "smithy"], "chance": 0.6, "count": [1, 2]},
-    {"kind": "anvil", "spot": "front", "buildings": ["smithy"], "trades": ["ironmonger"], "chance": 0.9},
+    {"kind": "barrel", "spot": "front", "trades": ["tavern"], "buildings": ["inn"], "chance": 0.6, "count": [1, 2]},
     {"kind": "tanning_rack", "spot": "yard", "trades": ["shoemaker"], "chance": 0.7},
     {"kind": "shoe_shine", "spot": "front", "buildings": ["railway_station", "hotel", "metro_station"], "chance": 0.8},
     {"kind": "baggage_cart", "spot": "front", "buildings": ["railway_station"], "chance": 1.0, "count": [1, 2]},
     {"kind": "bicycle", "spot": "front", "categories": ["residential", "commercial"], "buildings": ["school", "library", "university"], "max_floors": 5, "chance": 0.08},
     {"kind": "trash_can", "spot": "side", "categories": ["residential"], "max_floors": 4, "from_year": 1910, "chance": 0.35, "count": [1, 2]},
-    {"kind": "barrel", "spot": "side", "categories": ["residential", "agricultural"], "max_floors": 3, "to_year": 1900, "chance": 0.22},
     {"kind": "street_trash", "spot": "side", "categories": ["residential", "commercial"], "wealth": ["poor", "working"], "chance": 0.15},
     {"kind": "flagpole", "spot": "forecourt", "buildings": ["town_hall", "courthouse", "school", "police_station", "fire_station", "post_office", "university", "hospital", "prison", "harbour_office"], "chance": 0.85},
     {"kind": "monument_cannon", "spot": "forecourt", "buildings": ["town_hall", "courthouse", "museum"], "chance": 0.5},
@@ -131,7 +128,6 @@
     {"kind": "flower_cart", "spot": "square", "chance": 0.7},
     {"kind": "fruit_stand", "spot": "square", "chance": 0.5, "count": [1, 2]},
     {"kind": "shoe_shine", "spot": "square", "chance": 0.4},
-    {"kind": "barrel", "spot": "square", "to_year": 1880, "chance": 0.9, "count": [2, 5]},
 
     {"kind": "cannon", "spot": "gate", "chance": 1.0, "count": [2, 2]},
     {"kind": "siege_engine", "spot": "gate", "chance": 0.35}

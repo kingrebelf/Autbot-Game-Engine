@@ -5,7 +5,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ## Unreleased
 
 ### Real props in towns
-- Towns are dressed with 61 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
+- Towns are dressed with 60 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
   stands before the shops that sell such things, casks at the pub, pallets, drums and reels behind the works, barriers
   and rubble on building sites, cannon and siege engines where a medieval town has them. Each has its years and regions,
   so no parking meter stands in 1700 and no U.S. mail box in France.
