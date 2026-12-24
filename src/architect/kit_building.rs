@@ -218,6 +218,8 @@ enum Sash {
     Sash,
     /// small panes in glazing bars
     Small,
+    /// little panes in lead between oak mullions
+    Leaded,
     /// paper screens on a fine lattice
     Shoji,
     /// leaded church light with a stone mullion
@@ -381,7 +383,8 @@ fn style(s: &KitSpec) -> Style {
         Age::Victorian => r.pick(&[[0.12, 0.2, 0.16], white, white, [0.88, 0.85, 0.78]]),
         _ => r.pick(&[white, [0.88, 0.85, 0.78], white]),
     };
-    let oak = [0.33, 0.24, 0.16];
+    // old oak weathers to a greyish brown
+    let oak = if s.era == "medieval" { [0.35, 0.3, 0.24] } else { [0.33, 0.24, 0.16] };
     let frame = if old { Mat::new(M_WOOD, oak) } else { Mat::new(M_PAINT, trim_col) };
     let door_col = r.pick(&[[0.35, 0.2, 0.12], [0.1, 0.18, 0.3], [0.45, 0.08, 0.08], [0.12, 0.25, 0.15], [0.2, 0.2, 0.22], [0.5, 0.35, 0.2]]);
     let door = Mat::new(M_DOOR, if old { [0.36, 0.25, 0.15] } else { door_col });
@@ -409,7 +412,8 @@ fn style(s: &KitSpec) -> Style {
         || (region == "north_america" && matches!(wall, WallKind::Siding | WallKind::Brick) && house && s.floors <= 3 && r.chance(0.45))
         || (hot && r.chance(0.6))
     {
-        Some(Mat::new(M_PAINT, r.pick(&[[0.15, 0.32, 0.22], [0.2, 0.32, 0.45], [0.42, 0.3, 0.2], [0.1, 0.12, 0.14], [0.6, 0.62, 0.55]])).layer(1))
+        let paint = Mat::new(M_PAINT, r.pick(&[[0.15, 0.32, 0.22], [0.2, 0.32, 0.45], [0.42, 0.3, 0.2], [0.1, 0.12, 0.14], [0.6, 0.62, 0.55]])).layer(1);
+        Some(if s.era == "medieval" { Mat::new(M_WOOD, oak) } else { paint })
     } else {
         None
     };
@@ -452,7 +456,7 @@ fn style(s: &KitSpec) -> Style {
             WallKind::Concrete => 0.2,
             _ => 0.1,
         },
-        sash: if modern || hot { Sash::Plain } else if matches!(age, Age::Victorian) { Sash::Sash } else { Sash::Small },
+        sash: if modern || hot { Sash::Plain } else if matches!(age, Age::Victorian) { Sash::Sash } else if s.era == "medieval" { Sash::Leaded } else { Sash::Small },
         surround: match wall {
             WallKind::Brick if !modern => if r.chance(0.5) { Trim::Key } else { Trim::Lintel },
             WallKind::Stone if !modern => Trim::Lintel,
@@ -836,6 +840,16 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                         bars(k, cols, rows, u, [o.y0, ys], 0.028, &fm);
                         if !st.lite {
                             rail(k, st.lite, f, [o.u0 + fw, o.u1 - fw], [t - 0.025, t + 0.025], [gd, gd + 0.045], &fm);
+                        }
+                    }
+                    Sash::Leaded => {
+                        let lead = Mat::new(M_METAL, [0.22, 0.22, 0.23]);
+                        let (cols, rows) = if st.lite { (2, 3) } else { (((w / 0.17).round() as i32).clamp(3, 9), (((ys - o.y0) / 0.21).round() as i32).clamp(3, 9)) };
+                        bars(k, cols, rows, u, [o.y0, ys], 0.014, &lead);
+                        let n = (w / 0.55).round().max(2.0) as usize;
+                        for i in 1..n {
+                            let x = o.u0 + w * i as f32 / n as f32;
+                            rail(k, st.lite, f, [x - 0.04, x + 0.04], [o.y0, ys], [gd, gd + 0.08], &fm);
                         }
                     }
                     Sash::Lancet => {
@@ -2168,9 +2182,11 @@ fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail:
 /// A stack through the roof: shaft, oversailing courses, cap and pots.
 #[allow(clippy::too_many_arguments)]
 fn chimney(k: &mut Kb, st: &Style, x: f32, z: f32, y0: f32, y1: f32, w: f32, d: f32, pots: usize) {
+    // clay pots came with coal: before that a stack of rough stone is open at the top
+    let pots = if st.age == Age::Old { 0 } else { pots };
     let cm = match st.wall {
         WallKind::Stone | WallKind::Rubble => Mat::new(M_STONE, [0.6, 0.58, 0.54]),
-        WallKind::HalfTimber if st.age == Age::Old => Mat::new(M_RUBBLE, [0.58, 0.54, 0.48]),
+        _ if st.age == Age::Old && st.wall != WallKind::Brick => Mat::new(M_RUBBLE, [0.58, 0.54, 0.48]),
         WallKind::Brick => Mat { tint: true, col: Vec3::ONE, ..st.wall_mat },
         _ => Mat::new(M_BRICK, [0.5, 0.3, 0.24]),
     };
@@ -4431,7 +4447,7 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
     st.frame = Mat::new(M_METAL, [0.25, 0.26, 0.28]);
     st.glass_tint = Vec3::new(0.6, 0.7, 0.75);
     st.lite = true;
-    let hangar = c.is(&["hangar"]);
+    let hangar = c.is(&["hangar", "works_hall"]);
     let roofm = Mat::new(M_METAL, [0.72, 0.74, 0.76]);
     let steel = Mat::new(M_METAL, [0.55, 0.56, 0.58]);
     let f = c.front();
@@ -7045,10 +7061,16 @@ fn gatehouse(k: &mut Kb, c: &Cx, r: &mut R) {
         for s in [-1.0f32, 1.0] {
             let x = |a: f32, b: f32| if s < 0.0 { [-b, -a] } else { [a, b] };
             cuboid(k, x(gw * 0.5, gw * 0.5 + 0.3), [-0.3, gh], [z0, z1], &st.wall_mat);
-            let leaf = Mat::new(M_WOOD, [0.3, 0.2, 0.12]);
-            cuboid(k, x(gw * 0.5 - 0.1, gw * 0.5 - 0.02), [0.05, gh * 0.72], [z0 + 1.3, z0 + 1.3 + gw * 0.48], &leaf);
-            for y in [0.12, 0.38, 0.62] {
-                cuboid(k, x(gw * 0.5 - 0.115, gw * 0.5 - 0.1), [gh * y, gh * y + 0.09], [z0 + 1.35, z0 + 1.2 + gw * 0.46], &Mat::new(M_METAL, [0.12, 0.12, 0.12]));
+            // the leaf stands a little off the wall, so that from the side it reads as a gate swung open
+            let (leaf, iron) = (Mat::new(M_TIMBER, [0.42, 0.36, 0.28]), Mat::new(M_PAINT, [0.09, 0.09, 0.1]));
+            let (len, a) = ((gw * 0.46).min((z1 - z0) - 1.5), 0.3f32);
+            // u runs from the hinge into the passage, n towards its middle
+            let hinge = Fr::new(Vec3::new(s * (gw * 0.5 - 0.06), 0.0, z0 + 0.9), Vec3::new(-s * a.sin(), 0.0, a.cos()));
+            let hinge = if hinge.n.x * s > 0.0 { Fr { n: -hinge.n, ..hinge } } else { hinge };
+            let top = gh * 0.72;
+            cuboid_on(k, &hinge, [0.0, len], [0.05, top], [-0.05, 0.05], &leaf);
+            for y in [0.14, 0.5, 0.86] {
+                cuboid_on(k, &hinge, [0.0, len * 0.92], [top * y - 0.05, top * y + 0.05], [-0.065, 0.065], &iron);
             }
         }
         cuboid(k, [-gw * 0.5 - 0.3, gw * 0.5 + 0.3], [gh, gh + 0.25], [z0, z1], &Mat::new(M_WOOD, [0.32, 0.22, 0.14]));
@@ -8633,7 +8655,16 @@ pub fn approach(s: &KitSpec) -> Vec<Tread> {
 }
 
 fn compose(s: &KitSpec) -> Kb {
+    let mut kb = compose_shell(s);
+    super::super::kit_sites::name_sign(&mut kb, s);
+    kb
+}
+
+fn compose_shell(s: &KitSpec) -> Kb {
     let mut kb = Kb::default();
+    if super::super::kit_sites::building(&mut kb, s) {
+        return kb;
+    }
     let k = &mut kb;
     let st = style(s);
     let mut rng = R(s.seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
@@ -8711,8 +8742,10 @@ fn compose(s: &KitSpec) -> Kb {
             "mudbrick_house" => mud_house(k, c, r),
             "insula" => insula(k, c, r),
             "souk_shop" | "taberna" if !asia => stall_shop(k, c, r),
-            "warehouse" | "data_center" => warehouse(k, c, r),
-            "hangar" | "airport_terminal" => hall(k, c, r),
+            // (a transit shed of the days before brick warehouses is built as houses were)
+            "warehouse" | "data_center" | "cargo_terminal" => warehouse(k, c, r),
+            "dock_shed" if c.st.age != Age::Old => warehouse(k, c, r),
+            "hangar" | "airport_terminal" | "ferry_terminal" | "works_hall" => hall(k, c, r),
             "motel" => motel(k, c, r),
             "hotel" => if floors > 12 { tower(k, c, r) } else { flats(k, c, r) },
             "apartment_block" => flats(k, c, r),

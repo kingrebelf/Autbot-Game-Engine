@@ -96,6 +96,14 @@ pub struct Site {
     /// with the rules' `jobs` table.
     pub jobs: u32,
     /// The ground that goes with it: its plot, or the plots it was joined from. None for a building set on open ground.
+    /// The name on its sign ("" = none given; shops make up their own).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Colour of the letters and the year of the place, for a building with a name.
+    #[serde(skip)]
+    pub sign_rgb: [f32; 3],
+    #[serde(skip)]
+    pub year: i32,
     #[serde(skip)]
     pub lot: Option<Obb>,
     #[serde(skip)]
@@ -156,6 +164,37 @@ pub struct SettlementPlan {
     pub fields: Vec<Field>,
     pub notes: Vec<String>,
     pub stats: Value,
+    // ports, airports and industrial zones (`sites`)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pads: Vec<super::sites::Pad>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paving: Vec<super::sites::Paving>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<super::sites::Mark>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dots: Vec<super::sites::Dot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fences: Vec<super::sites::FenceRun>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<super::sites::Object>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facility: Option<super::sites::Facility>,
+}
+
+impl SettlementPlan {
+    /// A plan with nothing in it.
+    pub fn empty() -> SettlementPlan {
+        SettlementPlan {
+            discs: vec![], rules: String::new(), label: String::new(), year: 0, seed: 0, centre: [0.0; 2], radius_m: 0.0, population: 0, households: 0, housed_households: 0,
+            pattern: String::new(), squares: vec![], roads: vec![], walls: vec![], plots: vec![], buildings: vec![], features: vec![], fields: vec![], notes: vec![],
+            stats: Value::Null, pads: vec![], paving: vec![], marks: vec![], dots: vec![], fences: vec![], objects: vec![], facility: None,
+        }
+    }
+
+    /// The land as this plan shapes it: its grading, then its level pads.
+    pub fn ground<'a>(&'a self, land: &'a dyn Ground) -> super::sites::Shaped<'a> {
+        super::sites::Shaped::new(land, &self.discs, &self.pads)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +262,17 @@ pub(super) struct Gen<'a> {
     pub(super) plan: SettlementPlan,
     wall_poly: Vec<Vec2>,
     water_dist: Option<(Vec2, f32, usize, Vec<f32>)>,
+}
+
+/// Can a wall of this material have this colour? Brick is red, stone and plaster are not, bare timber is not white.
+pub(crate) fn colour_suits(material: &str, c: [f32; 3]) -> bool {
+    let brick_red = c[0] > c[1] * 1.4 && c[0] > c[2] * 1.4 && c[0] < 0.79;
+    match material {
+        "brick" => brick_red,
+        "grey_brick" => c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]) < 0.1,
+        "timber" | "log" => !brick_red && c[0] < 0.7,
+        _ => !brick_red,
+    }
 }
 
 pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPlan {
@@ -311,6 +361,7 @@ pub fn generate(land: &dyn Ground, rs: &RuleSet, opt: &Options) -> SettlementPla
         notes,
         stats: json!({}),
         discs: discs.clone(),
+        ..SettlementPlan::empty()
     };
     let mut gn = Gen { g: &cache, rs, rng: rng.derive(7), plan, wall_poly: vec![], water_dist: None };
     gn.water_field(centre, half);
@@ -1030,6 +1081,15 @@ impl Gen<'_> {
         } else {
             bt.wall_material.clone()
         };
+        if (bt.category == "residential" || bt.category == "commercial") && !colour_suits(&wall_material, color) {
+            // no brick-red stone and no white timber: another of the place's colours, by where the
+            // building stands, so that the plan's random numbers stay as they were
+            let tier = self.rs.tiers.get(tier).map(|t| t.palette.as_slice()).unwrap_or_default();
+            let fit: Vec<[f32; 3]> = self.rs.materials.wall_colors.iter().chain(tier).copied().filter(|c| colour_suits(&wall_material, *c)).collect();
+            if !fit.is_empty() {
+                color = fit[(o.c.x * 7.3 + o.c.y * 3.1).abs() as usize % fit.len()];
+            }
+        }
         let roofs = &self.rs.materials.roofs;
         let roof_material = if roof == "thatch" { "thatch".to_string() } else if roofs.is_empty() { String::new() } else { roofs[self.rng.int(0, roofs.len() as i64 - 1) as usize].clone() };
         let mut form_params = bt.form_params.clone();
@@ -1079,6 +1139,9 @@ impl Gen<'_> {
             district: String::new(),
             jobs: self.rs.jobs.estimate(key, &bt.category, &bt.occupancy, o.area() * floors.max(1) as f32),
             lot: None,
+            name: String::new(),
+            sign_rgb: [0.0; 3],
+            year: 0,
             obb: o,
         })
     }

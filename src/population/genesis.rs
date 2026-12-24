@@ -166,10 +166,81 @@ pub fn wage(occupation: &str) -> f32 {
         "manager" | "accountant" => 40.0,
         "office worker" | "police officer" | "firefighter" | "teacher" | "nurse" | "administrator" | "foreman" => 28.0,
         "mechanic" | "builder" | "driver" | "transport worker" | "airport worker" | "clerk" | "dispatcher" | "priest" | "coach" => 22.0,
-        "student" | "child" | "retired" | "unemployed" => 0.0,
+        "student" | "child" | "retired" | "unemployed" | "homemaker" => 0.0,
         _ => 16.0,
     }
 }
+
+/// What people do who work in the next town or the city, with shares that add up to 1. (Nobody the town itself would
+/// call in an emergency.)
+const ELSEWHERE: [(&str, f32); 12] = [
+    ("office worker", 0.28), ("factory worker", 0.12), ("warehouse worker", 0.1), ("shop assistant", 0.1), ("builder", 0.09), ("manager", 0.08),
+    ("accountant", 0.06), ("mechanic", 0.05), ("teacher", 0.04), ("clerk", 0.04), ("cook", 0.03), ("janitor", 0.01),
+];
+/// Trades worked at home, before there were factories to go to.
+const AT_HOME: [&str; 6] = ["weaver", "carpenter", "tailor", "servant", "potter", "labourer"];
+
+/// Work for those the town's own buildings have none for. Few adults do nothing: today they drive or take the bus
+/// to a job elsewhere, before cars they worked the land or a trade at home; some keep house. Returns who goes by car.
+fn work_elsewhere(places: &[Place], people: &mut [Resident], idle: &[usize], seed: u64) -> Vec<usize> {
+    let ways = |kind: &str| -> Vec<usize> { places.iter().enumerate().filter(|(_, p)| p.kind == kind).map(|(i, _)| i).collect() };
+    let (stops, roads, fields) = (ways(BUS_OUT), ways(ROAD_OUT), ways(FARMLAND));
+    let mut by_car = vec![];
+    if stops.is_empty() && roads.is_empty() && fields.is_empty() {
+        return by_car;
+    }
+    let mut small_children: std::collections::HashSet<u64> = people.iter().filter(|r| r.age < 12.0).map(|r| r.household).collect();
+    let mut rng = Rng::new(Rng::mix(seed, 0xc0_44));
+    let nearest = |l: &[usize], from: [f32; 2]| l.iter().copied().min_by(|a, b| d2(places[*a].door, from).total_cmp(&d2(places[*b].door, from)));
+    for &i in idle {
+        let r = &mut people[i];
+        let home = &places[r.home];
+        let tier = tier_factor(&r.wealth);
+        // (one of the parents, now and then)
+        if small_children.contains(&r.household) && rng.chance(0.25) {
+            small_children.remove(&r.household);
+            r.occupation = "homemaker".into();
+            continue;
+        }
+        if rng.chance((0.07 / tier).clamp(0.03, 0.17)) {
+            continue; // out of work
+        }
+        if home.year.is_some_and(|y| y < CARS_FROM) {
+            match nearest(&fields, home.door).filter(|_| rng.chance(0.6)) {
+                Some(f) => {
+                    (r.workplace, r.occupation) = (Some(f), if rng.chance(0.7) { "farmhand".into() } else { "farmer".into() });
+                    (r.shift, r.weekend_work) = shift_for(&r.occupation, 0);
+                }
+                None => {
+                    (r.workplace, r.occupation) = (Some(r.home), rng.pick(&AT_HOME).to_string());
+                    (r.shift, r.weekend_work) = ([7.0, 17.0], false);
+                }
+            }
+            continue;
+        }
+        let stop = nearest(&stops, home.door).filter(|s| d2(places[*s].door, home.door) < 1000.0 * 1000.0);
+        let drives = stop.is_none() || !roads.is_empty() && rng.chance((0.3 + 0.35 * tier).min(0.85));
+        let Some(way) = (if drives { nearest(&roads, home.door).or(stop) } else { stop }) else { continue };
+        let mut at = rng.f();
+        let occ = ELSEWHERE.iter().find(|(_, s)| { at -= s; at < 0.0 }).unwrap_or(&ELSEWHERE[0]).0;
+        let (s, we) = shift_for(occ, rng.below(3) as u32);
+        // the hours they are gone: work and the way there and back. Buses leave on the ten minutes; not every firm
+        // starts at the same time
+        let ride = if drives { rng.range(0.2, 0.75) } else { (2 + rng.below(5)) as f32 / 6.0 };
+        let early = (rng.below(5) as f32 - 2.0) * 0.25;
+        r.workplace = Some(way);
+        r.occupation = occ.into();
+        r.shift = [(s[0] + early - ride).rem_euclid(24.0), (s[1] + early + ride).rem_euclid(24.0)];
+        r.weekend_work = we;
+        if drives {
+            by_car.push(i);
+        }
+    }
+    by_car
+}
+
+/// The year from which ordinary people have cars.
+const CARS_FROM: i32 = 1920;
 
 // ------------------------------------------------------------------ generation
 
@@ -332,6 +403,8 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
         r.shift = sh;
         r.weekend_work = we;
     }
+    let idle: Vec<usize> = workers.iter().copied().filter(|w| people[*w].workplace.is_none()).collect();
+    let drivers = work_elsewhere(places, &mut people, &idle, opt.seed);
     // students go to the nearest school if there is one
     let schools: Vec<usize> = places.iter().enumerate().filter(|(_, p)| p.kind.contains("school") || p.kind.contains("academy")).map(|(i, _)| i).collect();
     for r in people.iter_mut().filter(|r| r.occupation == "student") {
@@ -343,7 +416,7 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
     for r in people.iter_mut() {
         let tier = tier_factor(&r.wealth);
         r.money = (wage(&r.occupation).max(8.0) * rng.range(20.0, 160.0) * tier).round();
-        r.owns_car = r.age >= 18.0 && rng.chance(0.25 + 0.5 * tier.min(1.5) / 1.5);
+        r.owns_car = r.age >= 18.0 && rng.chance(0.25 + 0.5 * tier.min(1.5) / 1.5) && places[r.home].year.is_none_or(|y| y >= CARS_FROM);
         let mut likes: Vec<String> = vec![];
         let pers = r.personality;
         for (thing, w) in [
@@ -360,6 +433,9 @@ pub fn populate(places: &[Place], opt: &GenOptions) -> Vec<Resident> {
             }
         }
         r.likes = likes;
+    }
+    for i in drivers {
+        people[i].owns_car = true;
     }
     // 4. coworkers, neighbours and friends
     let mut by_work: BTreeMap<usize, Vec<usize>> = BTreeMap::new();

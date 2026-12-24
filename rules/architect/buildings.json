@@ -1510,9 +1510,9 @@
    "roof": "gable",
    "wall_material": "timber",
    "color": [
-    0.55,
-    0.42,
-    0.3
+    0.5,
+    0.43,
+    0.35
    ],
    "roof_color": [
     0.6,
@@ -5627,6 +5627,278 @@
    ],
    "description": "A downtown glass tower of offices."
   },
+  "control_tower": {
+   "label": "Control tower",
+   "category": "transport",
+   "plan": "single",
+   "form": "control_tower",
+   "area_m2": [
+    40,
+    140
+   ],
+   "aspect": [
+    1.0,
+    1.0
+   ],
+   "floors": [
+    4,
+    14
+   ],
+   "floor_height_m": 4.0,
+   "occupancy": "business",
+   "m2_per_occupant": 25,
+   "roof": "flat",
+   "wall_material": "concrete",
+   "color": [
+    0.8,
+    0.8,
+    0.78
+   ],
+   "program": [
+    {
+     "room": "office"
+    }
+   ],
+   "description": "The tower of an airport: a shaft with a glass cab on top."
+  },
+  "airport_pier": {
+   "label": "Airport pier",
+   "category": "transport",
+   "plan": "hall",
+   "form": "pier",
+   "area_m2": [
+    1500,
+    9000
+   ],
+   "aspect": [
+    0.1,
+    0.4
+   ],
+   "floors": [
+    2,
+    2
+   ],
+   "floor_height_m": 5.2,
+   "occupancy": "assembly",
+   "m2_per_occupant": 3,
+   "roof": "flat",
+   "wall_material": "glass",
+   "color": [
+    0.84,
+    0.87,
+    0.9
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 4
+    },
+    {
+     "room": "waiting",
+     "count": 2
+    }
+   ],
+   "description": "A wing with gates on both sides, on the apron."
+  },
+  "cargo_terminal": {
+   "label": "Cargo terminal",
+   "category": "transport",
+   "plan": "corridor",
+   "area_m2": [
+    1500,
+    9000
+   ],
+   "aspect": [
+    1.2,
+    3.0
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 10.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 40,
+   "roof": "flat",
+   "wall_material": "metal",
+   "color": [
+    0.72,
+    0.74,
+    0.76
+   ],
+   "program": [
+    {
+     "room": "warehouse_floor",
+     "scale": 3
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ],
+   "description": "Sheds between the freighters and the lorries."
+  },
+  "dock_shed": {
+   "label": "Transit shed",
+   "category": "industrial",
+   "plan": "corridor",
+   "area_m2": [
+    400,
+    5000
+   ],
+   "aspect": [
+    1.5,
+    5.0
+   ],
+   "floors": [
+    1,
+    3
+   ],
+   "floor_height_m": 5.0,
+   "occupancy": "storage",
+   "m2_per_occupant": 50,
+   "roof": "gable",
+   "color": [
+    0.5,
+    0.32,
+    0.25
+   ],
+   "program": [
+    {
+     "room": "warehouse_floor",
+     "scale": 3
+    },
+    {
+     "room": "office"
+    }
+   ],
+   "description": "A shed along the quay where goods wait for a ship, a train or a cart."
+  },
+  "harbour_office": {
+   "label": "Harbour office",
+   "category": "civic",
+   "plan": "corridor",
+   "form": "harbour_office",
+   "area_m2": [
+    90,
+    400
+   ],
+   "aspect": [
+    1.0,
+    1.8
+   ],
+   "floors": [
+    2,
+    3
+   ],
+   "floor_height_m": 3.6,
+   "occupancy": "business",
+   "m2_per_occupant": 12,
+   "roof": "flat",
+   "color": [
+    0.7,
+    0.66,
+    0.58
+   ],
+   "program": [
+    {
+     "room": "lobby",
+     "floor": "ground"
+    },
+    {
+     "room": "office",
+     "count": 4
+    },
+    {
+     "room": "meeting"
+    }
+   ],
+   "description": "The harbour master, the pilots and the customs, under a lookout and a signal mast."
+  },
+  "ferry_terminal": {
+   "label": "Ferry terminal",
+   "category": "transport",
+   "plan": "corridor",
+   "area_m2": [
+    800,
+    6000
+   ],
+   "aspect": [
+    1.5,
+    3.5
+   ],
+   "floors": [
+    1,
+    2
+   ],
+   "floor_height_m": 5.5,
+   "occupancy": "assembly",
+   "m2_per_occupant": 2,
+   "roof": "flat",
+   "wall_material": "glass",
+   "color": [
+    0.84,
+    0.87,
+    0.9
+   ],
+   "program": [
+    {
+     "room": "concourse",
+     "scale": 3
+    },
+    {
+     "room": "waiting",
+     "count": 2
+    },
+    {
+     "room": "shop",
+     "count": 2
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ],
+   "description": "Tickets, passports and a waiting hall beside the ships."
+  },
+  "works_hall": {
+   "label": "Works hall",
+   "category": "industrial",
+   "plan": "hall",
+   "area_m2": [
+    800,
+    9000
+   ],
+   "aspect": [
+    0.4,
+    1.6
+   ],
+   "floors": [
+    1,
+    1
+   ],
+   "floor_height_m": 14.0,
+   "occupancy": "factory",
+   "m2_per_occupant": 35,
+   "roof": "curved",
+   "wall_material": "metal",
+   "color": [
+    0.6,
+    0.64,
+    0.68
+   ],
+   "program": [
+    {
+     "room": "factory_floor",
+     "scale": 4
+    },
+    {
+     "room": "office",
+     "count": 2
+    }
+   ],
+   "description": "A tall hall for heavy work: hull sections, steel, engines."
+  },
   "hangar": {
    "label": "Aircraft hangar",
    "category": "transport",
@@ -5684,7 +5956,7 @@
     2,
     3
    ],
-   "floor_height_m": 6.0,
+   "floor_height_m": 5.2,
    "occupancy": "assembly",
    "m2_per_occupant": 2,
    "roof": "flat",

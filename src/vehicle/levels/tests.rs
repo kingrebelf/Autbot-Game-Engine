@@ -337,6 +337,28 @@ fn light_cars_keep_their_distance() {
     assert!((cars[1].st.light.speed - 6.0).abs() < 0.5);
 }
 
+/// Two traffic cars that meet in a street as narrow as an old town has: each body once stopped for the other's nose
+/// and both stood there for good.
+#[test]
+fn traffic_cars_pass_each_other_in_a_narrow_street() {
+    let cfg = PhysicsCfg::default();
+    let mut cars = vec![car(1, "sedan", 0.0, 0.0, 90.0, &cfg), car(2, "sedan", 60.0, 2.0, -90.0, &cfg)];
+    for (c, (from, to, z)) in cars.iter_mut().zip([(0.0, 200.0, 0.0), (60.0, -140.0, 2.0)]) {
+        let def = c.def.clone();
+        c.st.set_path(Some(VehPath::new(vec![DVec3::new(from, 0.0, z), DVec3::new(to, 0.0, z)], vec![], false)), &c.sim);
+        c.st.target_speed = 3.0;
+        c.st.interact_only = true;
+        transition(&mut c.sim, &mut c.st, &def, Level::Light, &flat).unwrap();
+    }
+    let mut fleet = Fleet::default();
+    for k in 0..(20 * 60) {
+        let mut m = muts(&mut cars);
+        fleet.step(&mut m, 1.0 / 60.0, &cfg, &flat, k as f64 / 60.0);
+    }
+    let (a, b) = (cars[0].st.light.pos.x, cars[1].st.light.pos.x);
+    assert!(a > 50.0 && b < 10.0, "both drove on past each other: {a:.1} and {b:.1} m");
+}
+
 fn pc(id: u32, d: f64, level: Level) -> PolicyCar {
     PolicyCar { id, pos: DVec3::new(d, 0.0, 0.0), vel: DVec3::ZERO, yaw: 0.0, half_len: 2.2, half_w: 0.9, level, max_level: Level::Full, pinned: None, has_path: false, controlled: false, last_contact: f64::NEG_INFINITY, since: -100.0, interact_only: false }
 }

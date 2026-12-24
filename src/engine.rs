@@ -1123,6 +1123,7 @@ impl Engine {
         }
         // NPCs walk their routes; the minimap follows the player
         let t = crate::perf::Stopwatch::new();
+        self.guarded("site traffic", |e| crate::architect::site_traffic::tick(e, dt));
         self.guarded("population", |e| crate::population::tick(e, dt));
         self.guarded("npcs and maps", |e| crate::navmap_api::tick(e, dt));
         self.renderer.perf.cpu("sim npcs", t.ms());
@@ -3268,6 +3269,7 @@ impl Engine {
             "roads": crate::roadnet::tools::save(self),
             "world_plan": crate::architect::highways::globe::save(),
             "lore": crate::architect::names::lore(),
+            "sites": crate::architect::site_tools::save(self),
             "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
@@ -3275,7 +3277,7 @@ impl Engine {
     }
 
     /// Tools a scene's `build` list may call when it loads.
-    pub const SCENE_BUILD_TOOLS: [&'static str; 10] = ["plan_settlement", "plan_building", "plan_road", "plan_highways", "plan_world", "build_world_area", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
+    pub const SCENE_BUILD_TOOLS: [&'static str; 13] = ["plan_settlement", "plan_city", "plan_site", "plan_sites", "plan_building", "plan_road", "plan_highways", "plan_world", "build_world_area", "nav_add", "spawn_npc", "edit_terrain", "road_network_build"];
 
     /// Run up to `n` of the scene's pending `build` calls; returns their errors.
     pub fn run_pending_builds(&mut self, n: usize) -> Vec<String> {
@@ -3491,6 +3493,12 @@ impl Engine {
         crate::architect::highways::globe::load(self, v.get("world_plan").unwrap_or(&Value::Null));
         if let Some(d) = v.get("lore") {
             crate::architect::names::set_lore(d);
+        }
+        // (a scene that says nothing of sites but brings its own entities has none)
+        if v.get("sites").is_some() || v.get("entities").is_some() {
+            if let Err(e) = crate::architect::site_tools::load(self, v.get("sites").unwrap_or(&Value::Null)) {
+                warnings.push(e);
+            }
         }
         if let Some(d) = v.get("roads") {
             if let Err(e) = crate::roadnet::tools::load(self, d) {

@@ -161,6 +161,9 @@ mod tests {
         let f = |v: Value| profile_from(&v).0;
         let p = f(json!({}));
         assert_eq!((p.era.as_str(), p.year), ("modern", TODAY));
+        // a year given wins over the period that the words sound like
+        let p = f(json!({"describe": "a coastal industrial city", "year": 2015}));
+        assert_eq!((p.era.as_str(), p.year), ("modern", 2015));
         assert!(has(p.technology, "container") && !has(p.technology, "vertiport"));
         let p = f(json!({"describe": "a fishing village in medieval Japan"}));
         assert_eq!(p.era, "medieval");

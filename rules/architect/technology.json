@@ -28,14 +28,16 @@
   "jet": {"from": 7.1, "label": "jet airliners"},
   "container": {"from": 7.3, "label": "container shipping"},
   "jet_bridge": {"from": 7.3, "label": "terminals with jet bridges"},
+  "airport_security": {"from": 7.45, "label": "security checks at airports"},
   "computing": {"from": 7.9, "label": "data centres"},
+  "self_check_in": {"from": 8.2, "label": "self check-in"},
   "wind_power": {"from": 8.0, "label": "wind and solar parks"},
   "autonomous": {"from": 9.0, "label": "driverless vehicles and terminals"},
   "vertiport": {"from": 9.0, "label": "electric air taxis"},
   "spaceport": {"from": 9.6, "label": "commercial spaceports"}
  },
  "needs": {
-  "airstrip": "airfield", "regional_airport": "paved_runway", "international_airport": "jet", "hangar": "airfield", "airport_terminal": "paved_runway",
+  "airstrip": "airfield", "regional_airport": "paved_runway", "international_airport": "jet", "hangar": "airfield", "control_tower": "instrument_landing", "airport_pier": "jet", "cargo_terminal": "motorway", "works_hall": "steel", "airport_terminal": "airfield",
   "rail_yard": "rail", "gasometer": "steam", "factory": "steam", "data_center": "computing", "gas_station": "motor_road", "parking_garage": "motor_road",
   "drone_port": "vertiport", "power_station": "electricity", "tether_anchor": "spaceport", "fusion_plant": "autonomous", "watermill": "watermill"
  }

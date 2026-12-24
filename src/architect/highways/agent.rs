@@ -13,7 +13,7 @@ use crate::procgen::Stamps;
 use crate::roadnet::class::RoadInput;
 use glam::Vec2;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The name a network is kept under when none is given.
@@ -82,7 +82,7 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
             if plans.iter().any(|o| !std::ptr::eq(*o, *p) && q.distance(Vec2::from(o.centre)) < o.radius_m) {
                 continue;
             }
-            exits.push(Exit { p: q.into(), dir: (q - at(j)).normalize_or(Vec2::X).into(), y: Some(r.points[i][1]), width_m: r.width_m, freight: stat(p, "freight_per_day") / ends.len() as f32 });
+            exits.push(Exit { p: q.into(), dir: (q - at(j)).normalize_or(Vec2::X).into(), y: Some(r.points[i][1]), width_m: r.width_m, freight: stat(p, "trucks_per_day") / ends.len() as f32 });
         }
     }
     if exits.is_empty() {
@@ -99,7 +99,7 @@ fn place_of(name: &str, plans: &[&SettlementPlan]) -> Place {
         region: of(&|b| b.region.clone(), "region"),
         wealth: String::new(),
         exits,
-        freight: plans.iter().map(|p| stat(p, "freight_per_day")).sum(),
+        freight: plans.iter().map(|p| stat(p, "trucks_per_day")).sum(),
         keep_clear,
     }
 }
@@ -114,7 +114,8 @@ pub(super) fn known_places() -> (Vec<Place>, Vec<Disc>) {
             if k.starts_with(STOPGAP) || !site && p.buildings.is_empty() {
                 continue;
             }
-            let g = cities.iter().find(|(_, list)| list.contains(k)).map(|(c, _)| c.clone()).unwrap_or_else(|| k.to_string());
+            // (a port or airport is a place of its own, also where a city planned it: its lorries need a road to its gate)
+            let g = cities.iter().find(|(_, list)| !site && list.contains(k)).map(|(c, _)| c.clone()).unwrap_or_else(|| k.to_string());
             groups.entry(g).or_default().push(p);
             if !built {
                 discs.extend(p.discs.iter().cloned());
@@ -148,6 +149,28 @@ fn places(p: &Value) -> Result<(Vec<Place>, Vec<Disc>), String> {
         out.push(q);
     }
     Ok((out, discs))
+}
+
+/// The places that the roads of a network join to this one, itself included.
+fn together(net: &Network, name: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::from([name.to_string()]);
+    loop {
+        let n = found.len();
+        for w in net.ways.iter().filter(|w| w.between.iter().all(|b| !b.is_empty())) {
+            if w.between.iter().any(|b| found.contains(b)) {
+                found.extend(w.between.iter().cloned());
+            }
+        }
+        if found.len() == n {
+            return found;
+        }
+    }
+}
+
+/// Those of the sites from which a network leads to no town, only to other sites or nowhere.
+fn without_town(net: &Network, sites: &[String]) -> Vec<String> {
+    let site = |n: &String| crate::architect::site_tools::is_site(n);
+    sites.iter().filter(|s| together(net, s).iter().all(site)).cloned().collect()
 }
 
 /// The era and region most of the people live in, where the caller names none.
@@ -223,9 +246,12 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
     // (the old network's cuttings and banks are not the land)
     store::forget(e, &name);
     let build = p.get("build").and_then(|v| v.as_bool()).unwrap_or(false);
+    // sites whose own road to town makes way for the network
+    let mut had_road: Vec<String> = vec![];
     if build {
         for k in store::plan_names().into_iter().filter(|k| k.starts_with(STOPGAP)) {
             store::forget(e, &k);
+            had_road.extend(k[STOPGAP.len()..].rsplit_once(':').map(|(site, _)| site.to_string()));
         }
     }
     let net = {
@@ -233,6 +259,9 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
         plan(&Graded::new(&land, &discs), places, &r, &o, &prof.region)
     };
     if net.ways.is_empty() {
+        for site in &had_road {
+            crate::architect::site_tools::join_town(e, site);
+        }
         return Err(format!("no road could be laid: {}", net.notes.join("; ")));
     }
     let mut out = json!({"name": name, "interpreted": info, "network": net.summary(&r)});
@@ -256,6 +285,20 @@ pub fn plan_highways(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let (ids, skipped) = draw::draw_network(e, &net, &r, &prof.era, &prof.region, &name, body, left, o.seed);
         out["built"] = json!({"entities": ids.len(), "skipped": skipped, "terrain_edits": edits.len(), "tag": format!("highways:{name}"), "build_ms": t1.elapsed().as_millis() as u64, "note": "Pieces are ordinary entities tagged 'architect' and 'highways:<name>'. clear_settlement with this name takes the whole network out again."});
         made = store::Made { entities: ids, stamps: edits };
+        // where the land was too steep for a highway, the site gets its own humbler road back
+        let mut own = vec![];
+        let mut cut_off = without_town(&net, &had_road);
+        while let Some(site) = cut_off.first().cloned() {
+            let Some(v) = crate::architect::site_tools::join_town(e, &site) else { break };
+            let done = v.get("plan").is_some();
+            own.push(json!({"site": site, "road": v}));
+            // one road serves all the sites that the network joins to this one
+            let with = together(&net, &site);
+            cut_off.retain(|s| *s != site && !(done && with.contains(s)));
+        }
+        if !own.is_empty() {
+            out["own_roads"] = json!(own);
+        }
     }
     let joined: Vec<String> = net.places.iter().map(|p| p.name.clone()).collect();
     store::keep_network(&name, SettlementPlan { label: "Highways".into(), seed: o.seed, stats: json!({"era": prof.era, "region": prof.region, "highways": joined}), ..store::empty_plan() }, p.clone(), made, Arc::new(net));

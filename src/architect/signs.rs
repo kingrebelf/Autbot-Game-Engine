@@ -371,7 +371,8 @@ pub fn names_of(plan: &SettlementPlan, name: &str) -> BTreeMap<usize, Name> {
     let town = town_of(plan, name);
     let mut out = BTreeMap::new();
     let mut used = std::collections::HashSet::new();
-    for b in &plan.buildings {
+    // (a port, airport or works has named its firms itself, in letters as large as their walls)
+    for b in plan.buildings.iter().filter(|_| plan.facility.is_none()) {
         let Some((kind, _)) = kind_of(b) else { continue };
         let at = Place::new(&b.region, plan.year, &town).at(&format!("{name}/{}", b.id));
         // two shops of a town do not share a name (unless the lore book says so)
