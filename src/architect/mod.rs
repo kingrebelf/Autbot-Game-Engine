@@ -13,6 +13,7 @@
 
 pub mod agent;
 pub mod city;
+pub mod draw;
 pub mod floorplan;
 pub mod geom;
 mod grading;
