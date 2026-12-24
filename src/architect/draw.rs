@@ -20,6 +20,11 @@ pub trait Canvas {
     /// `ground` as a function that several threads can call at once.
     fn ground_fn(&self) -> Box<dyn Fn(f32, f32) -> f32 + Sync + '_>;
     fn water_level(&self) -> f32;
+    /// Level of the water over the ground here, if there is any.
+    fn water_here(&self, x: f32, z: f32) -> Option<f32> {
+        let l = self.water_level();
+        (self.ground(x, z) < l).then_some(l)
+    }
     fn spawn(&mut self, e: Entity) -> u32;
     fn has_mesh(&self, name: &str) -> bool;
     fn add_meshes(&mut self, meshes: &[(String, Mesh)]);
@@ -54,6 +59,12 @@ pub(super) struct Painter<'a> {
 impl<'a> Painter<'a> {
     pub fn new(e: &'a mut dyn Canvas, tags: Vec<String>, body: String, left: usize, region: String, era: String) -> Self {
         Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, region, era, interior: String::new(), shell: false }
+    }
+
+    /// Everything drawn: the entities, and what there was no room for.
+    pub(super) fn finish(mut self) -> (Vec<u32>, BTreeMap<String, u32>) {
+        self.upload();
+        (self.ids, self.skipped)
     }
 
     /// Hand the meshes made so far to the canvas, all together.
@@ -995,7 +1006,7 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road) {
                 spans.push(cur);
             }
             for (edges, ground) in spans {
-                let spec = kit::BridgeSpec { kind: if old { "stone".into() } else { "concrete".into() }, edges, ground, seed: r.id as u64 };
+                let spec = kit::BridgeSpec { kind: if old { "stone".into() } else { "concrete".into() }, edges, ground, seed: r.id as u64, ..Default::default() };
                 let name = format!("arch:g{:x}", fxhash(&serde_json::to_string(&spec).unwrap_or_default()));
                 let data = json!({"road": r.label, "kind": "bridge", "kit": {"g": spec}});
                 let sp = spec.clone();

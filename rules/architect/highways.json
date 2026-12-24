@@ -1,0 +1,55 @@
+{
+ "_about": "Roads between places: what kinds there are, which era builds which, and how the network is put together. src/architect/highways/ reads it; docs/HIGHWAYS.md explains it. A file of the same name in rules/architect next to the executable replaces it.",
+ "kinds": {
+  "motorway": {"label": "Motorway", "net": "motorway", "rank": 6, "lanes": 4, "lane_m": 3.65, "shoulder_m": 2.8, "median_m": 4.0, "speed_kmh": 120, "grade_pct": 5, "separated": true, "surface": {"asphalt": 3, "concrete": 1}, "smooth_m": 160, "grade_cost": 5, "turn_cost": 60, "wander": 0.12, "wander_m": 2600, "water_cost": 5, "fill_m": 9, "cut_m": 22, "barrier": "w_beam", "median_barrier": "concrete"},
+  "expressway": {"label": "Dual carriageway", "net": "highway", "rank": 5, "lanes": 4, "lane_m": 3.5, "shoulder_m": 1.8, "median_m": 2.4, "speed_kmh": 100, "grade_pct": 6, "separated": true, "surface": {"asphalt": 4, "concrete": 1}, "smooth_m": 110, "grade_cost": 6, "turn_cost": 40, "wander": 0.2, "wander_m": 1700, "water_cost": 6, "fill_m": 8, "cut_m": 18, "barrier": "w_beam", "median_barrier": "w_beam"},
+  "truck_road": {"label": "Dual carriageway", "net": "highway", "rank": 4, "lanes": 4, "lane_m": 3.6, "shoulder_m": 1.2, "median_m": 2.4, "speed_kmh": 70, "grade_pct": 5, "surface": {"asphalt": 3, "concrete": 2}, "smooth_m": 90, "grade_cost": 12, "turn_cost": 20, "wander": 0.2, "wander_m": 900, "water_cost": 8, "fill_m": 6, "cut_m": 14, "barrier": "w_beam"},
+    "highway": {"label": "Highway", "net": "main", "rank": 4, "lanes": 2, "lane_m": 3.6, "shoulder_m": 1.6, "speed_kmh": 85, "grade_pct": 7, "surface": {"asphalt": 6, "concrete": 1}, "smooth_m": 60, "grade_cost": 8, "turn_cost": 14, "wander": 0.3, "wander_m": 900, "water_cost": 8, "fill_m": 6, "cut_m": 14, "barrier": "w_beam"},
+  "secondary": {"label": "Secondary highway", "net": "main", "rank": 3, "lanes": 2, "lane_m": 3.3, "shoulder_m": 0.8, "speed_kmh": 65, "grade_pct": 8, "surface": {"asphalt": 1}, "smooth_m": 30, "grade_cost": 11, "turn_cost": 6, "wander": 0.5, "wander_m": 520, "water_cost": 12, "fill_m": 5, "cut_m": 9, "barrier": "w_beam"},
+  "scenic": {"label": "Winding road", "net": "main", "rank": 3, "lanes": 2, "lane_m": 3.2, "shoulder_m": 0.5, "speed_kmh": 50, "grade_pct": 9, "hairpin_m": 15, "surface": {"asphalt": 1}, "smooth_m": 12, "grade_cost": 16, "turn_cost": 1.4, "wander": 1.0, "wander_m": 260, "water_cost": 20, "contour": 0.5, "fill_m": 4, "cut_m": 7, "barrier": "w_beam"},
+  "county": {"label": "Section-line road", "net": "road", "rank": 2, "lanes": 2, "lane_m": 3.3, "shoulder_m": 0.8, "speed_kmh": 80, "grade_pct": 9, "surface": {"asphalt": 2, "gravel": 3}, "smooth_m": 25, "straight": true, "grade_cost": 1, "turn_cost": 60, "water_cost": 14, "fill_m": 5, "cut_m": 6, "barrier": "w_beam"},
+  "byroad": {"label": "Country lane", "net": "lane", "rank": 1, "lanes": 0, "width_m": 5.0, "speed_kmh": 40, "grade_pct": 11, "hairpin_m": 11, "surface": {"asphalt": 1}, "smooth_m": 8, "grade_cost": 14, "turn_cost": 0.9, "wander": 0.9, "wander_m": 190, "water_cost": 40, "contour": 0.5, "fill_m": 2.5, "cut_m": 4, "barrier": "timber"},
+  "gravel": {"label": "Gravel road", "net": "lane", "rank": 1, "lanes": 0, "width_m": 5.6, "speed_kmh": 45, "grade_pct": 11, "hairpin_m": 12, "surface": {"gravel": 1}, "smooth_m": 10, "grade_cost": 12, "turn_cost": 1.2, "wander": 0.8, "wander_m": 260, "water_cost": 40, "contour": 0.4, "fill_m": 2.5, "cut_m": 4, "barrier": "timber"},
+  "dirt": {"label": "Dirt road", "net": "track", "rank": 0, "lanes": 0, "width_m": 3.4, "speed_kmh": 25, "grade_pct": 14, "hairpin_m": 8, "surface": {"dirt": 1}, "smooth_m": 0, "grade_cost": 9, "turn_cost": 0.5, "wander": 1.0, "wander_m": 130, "water_cost": 60, "contour": 0.4, "fill_m": 1.5, "cut_m": 2.5, "barrier": "none"},
+  "via": {"label": "Roman road", "net": "road", "rank": 4, "lanes": 0, "width_m": 6.0, "speed_kmh": 30, "grade_pct": 11, "surface": {"stone_paving": 1}, "smooth_m": 20, "straight": true, "grade_cost": 5, "turn_cost": 30, "water_cost": 14, "fill_m": 4, "cut_m": 5, "barrier": "none"},
+  "via_gravel": {"label": "Roman gravel road", "net": "lane", "rank": 2, "lanes": 0, "width_m": 4.4, "speed_kmh": 25, "grade_pct": 13, "surface": {"gravel": 1}, "smooth_m": 12, "straight": true, "grade_cost": 6, "turn_cost": 18, "water_cost": 18, "fill_m": 3, "cut_m": 3, "barrier": "none"},
+  "kings_road": {"label": "High road", "net": "road", "rank": 3, "lanes": 0, "width_m": 6.5, "speed_kmh": 25, "grade_pct": 12, "hairpin_m": 10, "surface": {"gravel": 2, "cobbles": 1}, "smooth_m": 12, "grade_cost": 10, "turn_cost": 1.6, "wander": 0.7, "wander_m": 320, "water_cost": 30, "contour": 0.2, "fill_m": 2, "cut_m": 3, "barrier": "none"},
+  "cart_road": {"label": "Cart road", "net": "track", "rank": 1, "lanes": 0, "width_m": 4.0, "speed_kmh": 20, "grade_pct": 13, "hairpin_m": 8, "surface": {"dirt": 1}, "smooth_m": 4, "grade_cost": 9, "turn_cost": 0.6, "wander": 1.0, "wander_m": 170, "water_cost": 50, "contour": 0.4, "fill_m": 1.5, "cut_m": 2.5, "barrier": "none"},
+  "drove": {"label": "Packhorse way", "net": "track", "rank": 0, "lanes": 0, "width_m": 2.8, "speed_kmh": 15, "grade_pct": 18, "hairpin_m": 6, "surface": {"dirt": 1}, "smooth_m": 0, "grade_cost": 6, "turn_cost": 0.4, "wander": 1.0, "wander_m": 110, "water_cost": 60, "fill_m": 1, "cut_m": 2, "barrier": "none"},
+  "chaussee": {"label": "Chaussee", "net": "road", "rank": 4, "lanes": 0, "width_m": 8.0, "speed_kmh": 40, "grade_pct": 8, "surface": {"cobbles": 1}, "smooth_m": 35, "straight": true, "grade_cost": 7, "turn_cost": 14, "water_cost": 16, "fill_m": 4, "cut_m": 5, "barrier": "stones"},
+  "turnpike": {"label": "Turnpike", "net": "road", "rank": 3, "lanes": 0, "width_m": 7.0, "speed_kmh": 35, "grade_pct": 9, "hairpin_m": 13, "surface": {"gravel": 1}, "smooth_m": 20, "grade_cost": 12, "turn_cost": 2.6, "wander": 0.5, "wander_m": 420, "water_cost": 24, "contour": 0.2, "fill_m": 3, "cut_m": 4, "barrier": "stones"},
+  "setts_road": {"label": "Setted main road", "net": "road", "rank": 4, "lanes": 0, "width_m": 8.0, "speed_kmh": 45, "grade_pct": 8, "surface": {"setts": 1}, "smooth_m": 35, "grade_cost": 10, "turn_cost": 6, "wander": 0.3, "wander_m": 700, "water_cost": 14, "fill_m": 5, "cut_m": 7, "barrier": "stone_wall"},
+  "guideway": {"label": "Guideway", "net": "motorway", "rank": 6, "lanes": 4, "lane_m": 3.5, "shoulder_m": 1.2, "median_m": 1.6, "speed_kmh": 160, "grade_pct": 6, "separated": true, "surface": {"composite": 1}, "smooth_m": 260, "grade_cost": 4, "turn_cost": 60, "wander": 0.15, "wander_m": 3000, "water_cost": 2, "fill_m": 4, "cut_m": 12, "barrier": "glass", "median_barrier": "concrete"},
+  "transit_way": {"label": "Transit way", "net": "main", "rank": 4, "lanes": 2, "lane_m": 3.5, "shoulder_m": 1.0, "speed_kmh": 90, "grade_pct": 7, "surface": {"composite": 1}, "smooth_m": 70, "grade_cost": 7, "turn_cost": 12, "wander": 0.4, "wander_m": 900, "water_cost": 6, "fill_m": 5, "cut_m": 10, "barrier": "glass"},
+  "ramp": {"label": "Slip road", "net": "street", "rank": 5, "lanes": 1, "lane_m": 4.0, "shoulder_m": 0.9, "speed_kmh": 50, "grade_pct": 9, "surface": {"asphalt": 1}, "smooth_m": 10, "grade_cost": 8, "turn_cost": 4, "water_cost": 10, "fill_m": 9, "cut_m": 14, "barrier": "w_beam"}
+ },
+ "eras": {
+  "prehistoric": {"ladder": [[0, "drove"]], "alternates": 0.1, "other_ways": {"drove": 1}, "web": "drove"},
+  "ancient": {"ladder": [[2500, "via"], [500, "via_gravel"], [0, "cart_road"]], "alternates": 0.6, "other_ways": {"cart_road": 2, "via_gravel": 1}, "web": "cart_road"},
+  "medieval": {"ladder": [[2500, "kings_road"], [250, "cart_road"], [0, "drove"]], "alternates": 0.7, "other_ways": {"cart_road": 2, "drove": 2}, "web": "drove"},
+  "early_modern": {"ladder": [[4000, "chaussee"], [1200, "kings_road"], [0, "cart_road"]], "alternates": 0.7, "other_ways": {"kings_road": 1, "cart_road": 2}, "web": "cart_road"},
+  "industrial": {"ladder": [[6000, "setts_road"], [1500, "turnpike"], [250, "gravel"], [0, "dirt"]], "alternates": 0.8, "other_ways": {"turnpike": 2, "gravel": 2}, "web": "dirt"},
+  "modern": {"ladder": [[22000, "motorway"], [12000, "expressway"], [3500, "highway"], [800, "secondary"], [250, "byroad"], [0, "gravel"]], "alternates": 1.0, "other_ways": {"scenic": 4, "secondary": 3, "byroad": 1, "gravel": 1}, "web": "byroad"},
+  "near_future": {"ladder": [[14000, "motorway"], [7000, "expressway"], [2500, "highway"], [600, "secondary"], [0, "byroad"]], "alternates": 1.0, "other_ways": {"scenic": 4, "secondary": 2, "gravel": 1}, "web": "byroad"},
+  "far_future": {"ladder": [[5000, "guideway"], [0, "transit_way"]], "alternates": 0.7, "other_ways": {"scenic": 3, "transit_way": 1}, "web": "gravel"}
+ },
+ "regions": {
+  "north_america": {"grid": 1.0, "grid_m": 1609, "web": 0.35, "eras": {"modern": {"web": "gravel"}, "industrial": {"web": "dirt"}}},
+  "latin_america": {"grid": 0.25, "grid_m": 2000, "web": 0.5, "eras": {"modern": {"web": "dirt"}}},
+  "western_europe": {"web": 1.0, "hedges": true},
+  "mediterranean": {"web": 0.8, "kinds": {"scenic": {"barrier": "stone_wall"}, "secondary": {"barrier": "stone_wall"}, "byroad": {"barrier": "stones"}}},
+  "middle_east": {"web": 0.3, "eras": {"modern": {"web": "dirt"}}},
+  "east_asia": {"web": 0.8, "kinds": {"scenic": {"grade_pct": 10, "hairpin_m": 14}, "byroad": {"width_m": 4.2, "barrier": "w_beam"}}},
+  "south_asia": {"web": 0.8, "eras": {"modern": {"web": "dirt"}}},
+  "sub_saharan_africa": {"web": 0.6, "eras": {"modern": {"web": "dirt"}}, "kinds": {"secondary": {"surface": {"asphalt": 1, "gravel": 2}}}}
+ },
+ "wealth": {
+  "poor": {"condition": [0.55, 0.95], "barriers": 0.3},
+  "working": {"condition": [0.35, 0.75], "barriers": 0.75},
+  "middle": {"condition": [0.12, 0.55], "barriers": 1.0},
+  "affluent": {"condition": [0.02, 0.3], "barriers": 1.0},
+  "elite": {"condition": [0.0, 0.15], "barriers": 1.0}
+ },
+ "traffic": {"per_person": 9.0, "exponent": 0.62, "half_km": 18.0, "min": 40},
+ "network": {"beta": 1.0, "nearest": 1, "max_detour": 1.35, "interchange_m": 1800, "merge_m": 45, "web_m": 1700}
+}
