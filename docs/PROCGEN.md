@@ -843,7 +843,9 @@ doing (`Doing`, filled by `gz_moving`): walk, trot (or pace) and gallop with the
 each kind, grazing, looking round, creeping, lying up and, for gazelles, stotting. A foot on the ground stays where
 it was set down: the phase of the stride comes from the distance walked, not from the clock, and the leg is solved
 from the hip to that foot (two-bone IK). The slope of the ground under the animal rides in spare low bits of its
-position (`fauna::sloped`), so feet, belly and path follow the hillside.
+position (`fauna::sloped`), so feet, belly and path follow the hillside. An animal that runs from the player or from a
+hunt goes by a map of the ground round the camera instead (240 m across, a height every 1.25 m, `herd_ground` in
+grass.wgsl, made anew as the camera moves), so it treads the humps and hollows it crosses.
 
 **Rest.** Herds lie up and get up together in bouts of about seven minutes (`gz_rest`): most at midday and in the
 night, few at dawn and dusk, when they feed. A startled herd is on its feet before it runs. Young have larger heads
