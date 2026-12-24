@@ -770,7 +770,7 @@
     "International Airport",
     "Airfield"
    ],
-   "ring": "edge",
+   "needs": "airfield", "ring": "edge",
    "optional": true,
    "settlement": "town",
    "wealth": "middle",

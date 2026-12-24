@@ -390,6 +390,16 @@ impl Emitter {
         self.parts.push(P { pos, vel: v, age: 0.0, life: l.max(0.01), rot, spin: sp });
     }
 
+    /// Add one particle at `at` (from the emitter), moving at `vel` besides what the style gives it.
+    pub fn throw(&mut self, at: Vec3, vel: Vec3) {
+        if (self.parts.len() as u32) < self.style.max {
+            self.spawn(at);
+            if let Some(p) = self.parts.last_mut() {
+                p.vel += vel;
+            }
+        }
+    }
+
     /// Advance by dt. `origin` is where it emits now; `g` the gravity in m/s^2.
     fn step(&mut self, origin: Vec3, g: f32, dt: f32) {
         if self.running {
@@ -414,7 +424,8 @@ impl Emitter {
         let acc = Vec3::new(0.0, -g * st.gravity, 0.0);
         let drift = Vec3::from(st.drift);
         let k = (-st.drag * dt).exp();
-        let floor = self.ground;
+        // (particles live around the emitter, the ground's height is the site's)
+        let floor = self.ground.map(|g| g - self.position[1] as f32);
         for p in self.parts.iter_mut() {
             p.age += dt;
             // drag pulls the velocity towards the drift
@@ -787,6 +798,9 @@ mod tests {
         let place = |pos: [f64; 3]| Some((DVec3::new(0.0, pos[1] - 12.0, -20.0), DMat3::IDENTITY));
         let v = draw(&mut p, &place);
         assert!(!v.is_empty());
+        // it stays about the emitter however high the land lies (it once came down on a floor as high as the land)
+        let highest = v.iter().map(|q| q.pos[1]).fold(f32::MIN, f32::max);
+        assert!(highest < 1.0, "{highest}");
         for w in v.windows(2) {
             assert!(Vec3::from(w[0].pos).length() >= Vec3::from(w[1].pos).length() - 1e-4);
         }

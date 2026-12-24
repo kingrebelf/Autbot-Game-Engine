@@ -872,7 +872,7 @@ pub fn script_requests(e: &mut Engine) {
 }
 
 /// Run a gameplay operation, mission call or variable change from a tool or a script.
-fn run_op(e: &mut Engine, op: &str, p: &Value) -> Result<Value, String> {
+pub(crate) fn run_op(e: &mut Engine, op: &str, p: &Value) -> Result<Value, String> {
     let f = frame(e);
     run_op_in(e, &f, op, p)
 }

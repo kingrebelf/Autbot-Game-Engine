@@ -4,7 +4,7 @@ This file is the short briefing. `CLAUDE.md` is an identical copy. The guide wit
 [docs/AGENT_API.md](docs/AGENT_API.md); every tool with its parameters is in
 [docs/tools-reference.md](docs/tools-reference.md), which is generated from the engine.
 
-You control a running game engine through 407 tools. They are available three ways, with the same names and
+You control a running game engine through 410 tools. They are available three ways, with the same names and
 parameters: as MCP tools (`autbot mcp`), over HTTP (`POST http://127.0.0.1:7777/rpc` with
 `{"method": ..., "params": {...}}`), and from a shell (`autbot call <tool> '{...}'`). A person may be playing
 in the same engine while you work: you share one world and one camera.
@@ -51,7 +51,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Matter:** every entity has a mass (material density times volume; `material` is a name from
   `list_materials`, or pass `density` or `mass`). `get_entity` returns `physics` with mass and weight. With
   `dynamic: true` it is a rigid body (rapier): it falls, tumbles, rolls, stacks, knocks other things over, hits
-  tree trunks and static entities, is pushed by the player, is slowed by air and floats or sinks in water
+  tree trunks, vehicles (both ways) and static entities, is pushed by the player, is slowed by air, floats or sinks in
+  water as its hull lies and drifts with rivers
   (`upright: true` stops it tipping over; hard hits raise `entity_hit`); `velocity` sets its speed and
   `apply_impulse {id, impulse}` pushes it. Static entities (the default) are not simulated.
 - **Many at once:** `batch {calls: [{method, params}, ...]}` runs up to 5000 calls in one frame. `scatter` places
@@ -271,6 +272,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 ## Towns, buildings and roads by rule (architect)
 - `architect_options` lists every knob: eras (prehistoric to far future), regions, wealth levels, settlement kinds,
   road alignments and building types. `describe_rules` shows the resolved rules for a place, section by section.
+- **When:** `year` and `technology` (0 to 10) in any planning tool, or the world's own sliders `world_year` and
+  `technology` (`technology {year: 1890, set: true}`); `technology {year}` lists what a period can build.
+- **Names:** `make_names {kind: "airline", count, year, region}` makes names up; `lore {kinds, sites, words}` sets your own,
+  which win on every sign and are saved with the scene.
 - `plan_settlement {describe: "a poor riverside fishing village in medieval Japan", build: true}` plans and builds a
   whole place: site, roads over the land, walls, civic buildings and landmarks sized to the population, homes by wealth,
   wells, lights, bus stops, fields. Knobs (`era`, `region`, `wealth`, `settlement`, `population`, `seed`) win over the
@@ -343,14 +348,20 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   `crowd_reaction`, `witness_report`, `emergency_response`, `city_event_started`, `city_event_ended`.
 - Details: [docs/POPULATION.md](docs/POPULATION.md).
 
-## Destruction (trees you can chop)
+## Destruction (trees, objects, buildings, explosions)
 - What can break depends on the game: `set_destruction {profile}` with `static`, `light` (the default),
   `survival`, `sandbox`, `warfare` or `arcade`, plus any field (`effort`, `regrow_days`, `causes`...).
-  `describe_destruction` lists them and the wood model. Phase 1 covers trees.
+  `describe_destruction` lists them, the wood model and the materials.
 - `damage {x, z, energy, cause}` puts joules into the nearest tree's cut (obeys the profile); `fell_tree {x, z,
   direction}` drops one now; `clear_area {x, z, radius, leave: stumps|logs|nothing}` logs in bulk; `query_damage`,
   `restore {all}`. The player chops with the left mouse button (tool `swing`). Felled trees leave stumps and logs
   that stay after you leave the area and are saved with scenes. Events `tree_felled`, `tree_landed`, `tree_limbed`.
+- **Objects and buildings break too** (src/breakables): `hit_entity {id, energy, point, impulse}` puts joules into a
+  crate, window, fence, lamp post or building; `explode {position, energy_kg_tnt}` sets off a blast (Hopkinson-Cranz,
+  shielded by walls and hills); `breakable_info {id}` says what a thing takes. Materials decide how it breaks, a
+  building opens into wall bays, floors and roof on the first breach and comes down when its support goes; override
+  with `data.breakable`. In code everything goes through `breakables::hit_entity`. Events `entity_broken`,
+  `building_damaged`, `collapse_started`; `restore` puts things back.
 - Details: [docs/DESTRUCTION.md](docs/DESTRUCTION.md).
 
 ## Vehicles (BeamNG mods, soft-body physics)
@@ -359,10 +370,16 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   position?, yaw?, paint?}` builds one from its jbeam parts, `.pc` configuration, Collada meshes and materials.
 - Vehicles are soft bodies like BeamNG's (nodes and beams at 2000 Hz): panels dent, parts snap off, tyres burst.
   `set_vehicle_physics {profile}` picks `softbody` (default), `durable` (no damage), `arcade` or `off`, plus any field
-  (`damage_scale`, `grip`, `abs`, `tcs`, `auto_gearbox`...). The profile is saved with scenes.
+  (`damage_scale`, `grip`, `abs`, `tcs`, `esc`, `brake_fade`, `engine_damage`, `fuel_use`, `auto_gearbox`...). The
+  profile is saved with scenes. Turbo lag, heat, stalling and crash damage to radiator, turbo and shafts are
+  simulated; `vehicle_state.powertrain` reports them, `vehicle_control {ignition, nitrous, range}` works them.
 - Drive as an agent with `vehicle_control {id, throttle, brake, steer, handbrake, gear}` and `step`; read
   `vehicle_state` (speed, gear, wheels, damage). `vehicle_drive` seats the player (V gets in and out, R repairs);
   `vehicle_reset`, `vehicle_remove`, `vehicle_info`. Events `vehicle_damage`, `vehicle_part_broken`.
+- Tyres grip by what they stand on (asphalt, gravel, grass, mud, sand, snow, ice) and how wet it is;
+  `vehicle_state.wheels[].surface` names it.
+- Cars also push, and are stopped by, dynamic and static entities, falling trees and logs; in deep water they float
+  for half a minute, flood, stall and sink (`vehicle_state.water`).
 - **Cars crash into each other** (node against triangle every solver step, both cars dent, event `vehicle_collision`).
 - **Simulation levels:** every car is `full` (soft body), `rigid`, `light` (kinematic on a path) or `abstract` (route
   and timing only), chosen by distance and budget with seamless switches that keep dents. `vehicle_levels` shows and
@@ -431,6 +448,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
     set_anim_param(id,name,value) anim_trigger(id,name) get_anim_param(id,name) anim_state(id) anim_events(id) anim_root_motion(id)
     ragdoll(id,mode) interact(actor,target)
     damage_tree(x,z,joules) fell_tree(x,z,yaw) clear_trees(x,z,radius) destruction_profile()
+    hit_entity(id,joules) explode(x,y,z,kg)
     game(op,#{...}) game_var(name) set_game_var(name,value) game_flag(name) money() add_money(n) wanted_level()
     item_count(item) give_item(item,n) take_item(item,n) report_crime(crime) mission_start(id) mission_state(id)
     mission_choose(index) player_level() player_health()

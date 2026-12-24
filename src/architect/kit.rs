@@ -47,6 +47,9 @@ pub const M_GRASS: u32 = 56; // verge
 pub const M_CROP: u32 = 57; // field rows; layer = crop kind
 pub const M_HEDGE: u32 = 58; // clipped hedge, leafy
 
+/// Signs, screens and lamps that shine by themselves. Layer: brightness (0 to 63), +64 = only after dark.
+pub const M_GLOW: u32 = 65;
+
 /// Materials that lie on the ground: the vertex shader biases their depth so they
 /// win the depth test against the terrain under them at every distance.
 pub fn is_decal(m: u32) -> bool {
@@ -1082,6 +1085,10 @@ pub fn bridge(s: &BridgeSpec) -> Mesh {
 /// Rebuild a kit mesh from an entity's `data` (`data.kit.b` a building, `data.kit.r` a road).
 pub fn from_data(d: &serde_json::Value) -> Option<Mesh> {
     let k = d.get("kit")?;
+    // pieces and parts of broken things (src/breakables)
+    if k.get("s").is_some() || k.get("c").is_some() || k.get("cut").is_some() || k.get("blown").is_some() {
+        return crate::breakables::mesh_from_data(d);
+    }
     if let Some(b) = k.get("b") {
         return serde_json::from_value::<KitSpec>(b.clone()).ok().map(|s| building_unit(&s));
     }

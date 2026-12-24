@@ -37,6 +37,10 @@ pub struct Settings {
     pub lod1: f32,
     pub lod2: f32,
     pub canopy_height: f32,
+    /// The world's time period: calendar year (negative = BCE) and technology level 0..10, -1 = usual for the year
+    /// (`architect::epoch`).
+    pub world_year: f32,
+    pub technology: f32,
     // lighting
     pub time_of_day: f32,
     pub time_scale: f32,
@@ -338,6 +342,8 @@ impl Default for Settings {
             lod1: 170.0,
             lod2: 600.0,
             canopy_height: 1.0,
+            world_year: 2025.0,
+            technology: -1.0,
             time_of_day: 9.5,
             time_scale: 1.0,
             day_length_minutes: 0.0,
@@ -748,6 +754,8 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("lod1", 1.0, 5000.0, "m", Scope::Quality, "Distance up to which trees use the reduced mesh."),
     info("lod2", 1.0, 20_000.0, "m", Scope::Quality, "Distance up to which trees use the simplified mesh; impostor cards beyond."),
     info("canopy_height", 0.0, 5.0, "x", Scope::World, "Height multiplier for the far canopy layer."),
+    info("world_year", -10000.0, 3000.0, "", Scope::World, "The world's time period as a calendar year (negative = BCE, default 2025). Towns, roads, ports, airports and industry planned from now on belong to it, unless a call names its own era or year. What already stands does not change. See the technology tool."),
+    info("technology", -1.0, 10.0, "", Scope::World, "The world's technology level: 0 stone age, 2 paved roads, 4 ocean sailing, 5 railways, 6 airfields and motor roads, 7 jets and motorways, 7.3 container ports, 9 driverless freight, 10 spaceflight. It decides what can be built at all. -1 (default) follows world_year; set it to make a world ahead of or behind its time."),
     info("time_of_day", 0.0, 24.0, "h", Scope::World, "Hour of the day at the home planet's spawn site, 0-24: reads the simulation clock, and setting it moves the clock within the current day. Values outside wrap around."),
     info("time_scale", -100_000.0, 100_000.0, "x", Scope::World, "Speed of the simulation clock (spin and orbits of every body). 1 = running, 0 freezes the sky, 60 = sixty times faster."),
     info("day_length_minutes", 0.0, 100_000.0, "min", Scope::World, "Real minutes that one day on the home planet takes at time_scale 1, for example 20. 0 = real time: as long as the planet really takes to turn (24 hours on Terra)."),

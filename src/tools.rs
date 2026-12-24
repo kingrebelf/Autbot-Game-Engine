@@ -406,6 +406,8 @@ fn place_params() -> Vec<Param> {
     vec![
         string("describe", "The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win."),
         string("era", "prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future."),
+        num("year", "Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given.").range(-10000.0, 3000.0),
+        num("technology", "Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool.").range(0.0, 10.0),
         string("region", "western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america."),
         string("wealth", "poor, working, middle, affluent, elite."),
         string("settlement", "farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic."),
@@ -829,7 +831,7 @@ fn build() -> Vec<Tool> {
             .param(string("contains", "Only lines containing this text (case-insensitive)."))
             .returns("{lines: [{seq, text}], next_seq}")
             .run(a::console_log),
-        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.")
+        Tool::new("poll_events", "logs and events", "Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, player_hit (a falling tree), entity_hit, entity_splash, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_damaged, entity_broken (id, name, material, how, position, cause, pieces, mass, part, building), building_damaged (a building opened into parts), windows_broken, collapse_started, collapse_finished, explosion, vehicle_blasted, blast_felt, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.")
             .param(int("since", "Only events with seq >= this (default: everything still kept).").min(0.0))
             .param(arr("types", "Only these event types."))
             .param(num("timeout", "Seconds to wait for an event if there is none yet (default 0).").range(0.0, 120.0))
@@ -967,6 +969,28 @@ fn build() -> Vec<Tool> {
             .param(string("section", "One section in full, for example interior, roads, buildings, rooms, furniture, civic, landmarks, housing, tiers."))
             .returns("{interpreted, rules}")
             .run(ar::describe_rules),
+        Tool::new("technology", "architect", "What a time period can build: give a year, an era or a technology level (0 stone age to 10 spaceflight) and get the other two, what exists by then (paved roads, sailing ships, railways, airfields, container ports, vertiports...) and what does not yet. Without parameters: the world's own period. With set: true it moves the world's sliders (settings world_year and technology), which every planning tool follows when a call names no period of its own.")
+            .param(num("year", "Calendar year, negative = BCE.").range(-10000.0, 3000.0))
+            .param(string("era", "prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future."))
+            .param(num("technology", "Technology level; with a year or era it makes a world ahead of or behind its time.").range(0.0, 10.0))
+            .param(boolean("set", "Make this the world's period."))
+            .returns("{year, era, technology, usual_for_year, age, can_build: [{id, label, technology, usual_from_year}], not_yet, world}")
+            .run(ar::technology),
+        Tool::new("make_names", "architect", "Made-up names that fit a time and a place: airlines, shipping lines, factories, shops of every trade, pubs, hotels, banks, ships, towns, newspapers, product brands. Each comes with its trade, a short code and three colours, and the same seed always gives the same name. Signs in the world use the same names; change them with the lore tool. Without kind: the list of kinds (any other word works too).")
+            .params(place_params())
+            .param(string("kind", "What is named: airline, shipping_line, steelworks, bakery, pub, hotel, ship, town..."))
+            .param(int("count", "How many different ones (default 5).").range(1.0, 200.0))
+            .param(int("seed", "Variation seed (default 1).").min(0.0))
+            .param(string("town", "The town they belong to (some names use it)."))
+            .returns("{kind, year, region, rules_of, names: [{name, trade, code, colors, lore}]}")
+            .run(ar::make_names),
+        Tool::new("lore", "architect", "The world's own names. Whatever is in the lore book wins over made-up names, on every sign, desk, ship and aircraft planned from then on, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: \"Skylark Air\", code: \"SK\", colors: [\"#12315c\", \"#ffffff\", \"#d8412f\"]}, \"Meridian\"]}. sites: the name of one building or site by its id, e.g. {\"Dorn/s12\": \"The Gilded Eel\"}. words: words to build names from, e.g. {family: [\"Holt\", \"Varga\"], place: [\"Dunmere\"], coined: [\"Zentra\"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.")
+            .param(obj("kinds", "{<kind>: [name or {name, trade?, code?, colors?: [main, second, accent]}]}"))
+            .param(obj("sites", "{<site or building id>: name or {name, ...}}"))
+            .param(obj("words", "{family | given | place | coined | geo | adj | beast | thing: [words]}"))
+            .param(boolean("clear", "Empty the book first."))
+            .returns("{lore}")
+            .run(ar::lore),
         Tool::new("plan_settlement", "architect", "Plan a whole place by rule and optionally build it: site, roads over the land, squares, walls and gates, civic buildings and landmarks sized to the population, plots, homes by wealth tier, wells, lights, bus stops, hydrants, fields. Describe it in words and/or set the knobs. Every plan is validated; anything that breaks a rule is dropped before you see it. Kept by name for validate_plan, get_plan and clear_settlement.")
             .params(place_params())
             .param(num("x", "Centre X (default: the player)."))
@@ -1080,6 +1104,7 @@ fn build() -> Vec<Tool> {
     v.extend(crate::navmap_api::tools());
     v.extend(crate::population::tools());
     v.extend(crate::destruction::tools());
+    v.extend(crate::breakables::tools());
     v.extend(crate::vehicle::world::tools());
     v.extend(crate::roadnet::tools::tools());
     v.extend(crate::traffic::tools::tools());

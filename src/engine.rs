@@ -74,7 +74,8 @@ impl Console {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StampDef {
-    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4).
+    /// Other end [x,y,z] of a graded road segment (kind 3), or a point up the slope of a disc of sloping ground (kind 4),
+    /// or the far end of the axis of a rectangular pad (kinds 5 and 6, `procgen::Stamp`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub road_end: Option<[f32; 3]>,
     pub x: f32,
@@ -148,7 +149,9 @@ pub struct Engine {
     /// Sleep state and sub-millimetre positions of dynamic entities (see `step_entities`).
     pub(crate) rigid: HashMap<u32, RigidState>,
     /// One rigid-body simulation per body that has dynamic entities.
-    sims: HashMap<usize, crate::rigid::Sim>,
+    pub(crate) sims: HashMap<usize, crate::rigid::Sim>,
+    /// What can be hit: static colliders by place, and the list of dynamic entities (solids.rs).
+    pub(crate) solids: crate::solids::Index,
     pub archetypes: Vec<Archetype>,
     pub forest: Forest,
     /// sandstone arches in canyon country round the camera (AUDIT W11)
@@ -192,6 +195,7 @@ pub struct Engine {
     pub population: crate::population::PopState,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
+    pub breakables: crate::breakables::Breakables,
     /// Save slots, play time and autosave (see savegame.rs).
     pub saves: crate::savegame::SaveState,
     /// Text, panels, bars and toasts a game shows on screen.
@@ -238,10 +242,10 @@ pub struct Engine {
 
 #[derive(Default, Clone)]
 pub(crate) struct RigidState {
-    pos: [f32; 3],
-    still: f64,
-    asleep: bool,
-    contact: crate::physics::Contact,
+    pub(crate) pos: [f32; 3],
+    pub(crate) still: f64,
+    pub(crate) asleep: bool,
+    pub(crate) contact: crate::physics::Contact,
 }
 
 /// Compile a universe and choose a site for every body.
@@ -412,6 +416,7 @@ impl Engine {
             tod_synced: f32::NAN,
             rigid: HashMap::new(),
             sims: HashMap::new(),
+            solids: Default::default(),
             archetypes,
             forest,
             arches: Default::default(),
@@ -440,6 +445,7 @@ impl Engine {
             nav: Default::default(),
             population: Default::default(),
             destroy: Default::default(),
+            breakables: Default::default(),
             saves: Default::default(),
             game_ui: Default::default(),
             rumble: Default::default(),
@@ -974,18 +980,17 @@ impl Engine {
 
         // player
         let tc = crate::perf::Stopwatch::new();
-        let solids: Vec<crate::solids::Solid> = {
-            let c = self.scripts.ctx.borrow();
-            let here = self.player_local().as_vec3();
-            // (only those within reach: working out where every collider of a city stands took most of this)
-            let near = |e: &Entity| {
-                let r = 4.0 + Vec3::from(e.scale).abs().element_sum();
-                e.collider && (e.position[0] - here.x).abs() < r && (e.position[2] - here.z).abs() < r
-            };
-            let mut v: Vec<_> = c.entities.iter().filter(|e| near(e) && self.body_or_home(&e.body) == fb).map(|e| self.solid(e, fb)).collect();
-            // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
-            v.extend(self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).map(|(c, r)| crate::solids::Solid::ball(c, r as f64)));
-            v
+        crate::worldphys::refresh_index(self);
+        let things = crate::worldphys::things_near(self);
+        // (ground agent: and the rock of the cave mouths, which nobody walks into yet)
+        let colliders: Vec<(DVec3, f32)> = self.arches.near_caves(self.player.pos, 60.0).iter().map(|c| c.collider()).collect();
+        let current = if self.player.water_depth > 0.2 {
+            let (site, p) = (self.sites[fb], self.player.pos);
+            let l = site.to_local(p);
+            let (ex, eu, ez) = site.axes_at(p);
+            DMat3::from_cols(ex, eu, ez) * crate::worldphys::current(&data, &stamps, &site, l.x, l.z)
+        } else {
+            DVec3::ZERO
         };
         self.renderer.perf.cpu("sim colliders", tc.ms());
         let input = if self.console.open || self.cinematic.takes_input() { Input::default() } else { self.input };
@@ -1003,7 +1008,9 @@ impl Engine {
             stamps: &stamps,
             gm: universe::G_CONST * self.cosmos.bodies[fb].mass,
             forest: Some(&self.forest),
-            solids: &solids,
+            colliders: &colliders,
+            things: &things,
+            current,
             arches: &arches,
             stacks: &stacks,
             blocks: &blocks,
@@ -1021,7 +1028,7 @@ impl Engine {
             self.player.update(dt, input, &env);
         }
         self.renderer.perf.cpu("sim player", t.ms());
-        self.guarded("rigid bodies", |e| e.step_entities(dt as f64));
+        self.guarded("rigid bodies", |e| crate::worldphys::step_entities(e, dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
         self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
         self.guarded("road network", |e| crate::roadnet::tools::step(e));
@@ -1080,6 +1087,7 @@ impl Engine {
         // felled trees fall and lie; stumps rot, trees grow back
         let t = crate::perf::Stopwatch::new();
         self.guarded("destruction", |e| crate::destruction::tick(e, dt));
+        self.guarded("breakables", |e| crate::breakables::tick(e, dt));
         self.renderer.perf.cpu("sim destruction", t.ms());
         // play time and autosave
         self.guarded("autosave", |e| crate::savegame::tick(e, dt));
@@ -1127,131 +1135,6 @@ impl Engine {
         self.renderer.perf.cpu("stream", t.ms());
         // events, deferred API replies (wait, poll_events), recorder
         crate::agent::tick(self, dt);
-    }
-
-    /// One physics step for every entity with `dynamic: true` (see rigid.rs): one rapier simulation
-    /// per body, in its site frame, with our gravity, buoyancy and drag. Dynamic entities tumble and
-    /// hit each other, static entities with colliders, tree trunks near them, the player and the ground.
-    fn step_entities(&mut self, dt: f64) {
-        if dt <= 0.0 {
-            return;
-        }
-        let mut sims = std::mem::take(&mut self.sims);
-        let mut states = std::mem::take(&mut self.rigid);
-        let tree_version = self.destroy.changes.len() + self.destroy.fallers.len();
-        let fb = self.frame_body;
-        let mut hits = vec![];
-        {
-            let mut c = self.scripts.ctx.borrow_mut();
-            // snap new dynamic entities onto the ground: from now on their height is their own
-            for e in c.entities.iter_mut().filter(|e| e.dynamic && e.snap_to_ground) {
-                let b = self.body_or_home(&e.body);
-                e.position[1] += self.ground_on(b, e.position[0] as f64, e.position[2] as f64);
-                e.snap_to_ground = false;
-            }
-            let mut on: HashMap<usize, Vec<usize>> = HashMap::new();
-            for (i, e) in c.entities.iter().enumerate().filter(|(_, e)| e.dynamic) {
-                let b = self.body_or_home(&e.body);
-                if self.cosmos.bodies[b].def.kind != BodyKind::Star {
-                    on.entry(b).or_default().push(i);
-                }
-            }
-            sims.retain(|b, _| on.contains_key(b));
-            let live: std::collections::HashSet<u32> = on.values().flatten().map(|&i| c.entities[i].id).collect();
-            states.retain(|id, _| live.contains(id));
-            for (b, idx) in on {
-                let rt = &self.cosmos.bodies[b];
-                let (site, data, stamps) = (self.sites[b], rt.data.clone(), self.body_stamps[b].clone());
-                let sim = sims.entry(b).or_default();
-                {
-                    let dynamic: Vec<&Entity> = idx.iter().map(|&i| &c.entities[i]).collect();
-                    // the static ones near a dynamic one: its cell of 32 m or one beside it
-                    let cell = |x: f32| (x / 32.0).floor() as i64;
-                    let mut near: std::collections::HashSet<(i64, i64)> = Default::default();
-                    for e in &dynamic {
-                        let r = (e.scale[0].abs().max(e.scale[2].abs()) / 32.0).ceil().min(4.0) as i64;
-                        for i in -r..=r {
-                            for j in -r..=r {
-                                near.insert((cell(e.position[0]) + i, cell(e.position[2]) + j));
-                            }
-                        }
-                    }
-                    let statics: Vec<(&Entity, DVec3)> = c
-                        .entities
-                        .iter()
-                        .filter(|e| {
-                            if e.dynamic || !e.collider || self.body_or_home(&e.body) != b || e.mesh.starts_with("tree:") {
-                                return false;
-                            }
-                            let r = e.scale.iter().fold(0.0f32, |m, s| m.max(s.abs())) * 0.87;
-                            let (i0, i1, j0, j1) = (cell(e.position[0] - r), cell(e.position[0] + r), cell(e.position[2] - r), cell(e.position[2] + r));
-                            // (a wide one, a floor or a deck, is asked once per cell it covers, a huge one is kept)
-                            i1 - i0 > 16 || j1 - j0 > 16 || (i0..=i1).any(|i| (j0..=j1).any(|j| near.contains(&(i, j))))
-                        })
-                        .take(8192)
-                        .map(|e| (e, if e.snap_to_ground { site.to_local(self.entity_body_pos(e, b)) } else { DVec3::new(e.position[0] as f64, e.position[1] as f64, e.position[2] as f64) }))
-                        .collect();
-                    sim.sync(&dynamic, &statics);
-                }
-                if b == fb {
-                    let feet = site.to_local(self.player.pos);
-                    sim.set_player(Some(feet), self.player.eye_height as f64 + 0.1);
-                    // tree trunks near bodies that move
-                    if sim.tree_version != tree_version {
-                        sim.clear_trunks();
-                        sim.tree_version = tree_version;
-                    }
-                    for (_, p, size) in sim.awake_near(2.0) {
-                        let found = crate::destruction::find_trees(self, site.to_body(p), size.min(64.0) + 6.0, 24);
-                        let trunks: Vec<crate::rigid::Trunk> = found
-                            .iter()
-                            .map(|f| {
-                                let l = site.to_local(f.pos);
-                                crate::rigid::Trunk { base: l, radius: f.trunk_r as f64, height: f.height as f64 }
-                            })
-                            .collect();
-                        sim.add_trunks(&trunks);
-                    }
-                } else {
-                    sim.set_player(None, 0.0);
-                }
-                let ground = |x: f64, z: f64| data.height_dir(site.dir(x, z), &stamps) as f64;
-                let (now, wind) = (self.time, self.settings.wind);
-                let swell = |x: f64, z: f64, depth: f64| {
-                    let dir = site.dir(x, z);
-                    crate::swell::offset(dir * data.radius, depth as f32, 0.0, now, wind) as f64
-                };
-                let env = crate::rigid::Env {
-                    ground: &ground,
-                    swell: &swell,
-                    sea_level: data.has_water.then_some(data.sea_level as f64),
-                    gm: universe::G_CONST * rt.mass * self.settings.gravity_scale as f64,
-                    radius: rt.def.radius,
-                    air: crate::physics::AIR_DENSITY * rt.def.atmosphere.clamp(0.0, 1.0) as f64,
-                    drag: self.settings.air_drag,
-                    terrain_version: Arc::as_ptr(&stamps) as usize,
-                };
-                let mut refs: Vec<&mut Entity> = c.entities.iter_mut().filter(|e| e.dynamic && self.body_or_home(&e.body) == b).collect();
-                let out = sim.step(&env, &mut refs, dt);
-                for e in refs.iter() {
-                    let Some(o) = out.get(&e.id) else { continue };
-                    let st = states.entry(e.id).or_default();
-                    st.contact = o.contact;
-                    st.asleep = o.asleep;
-                    st.pos = e.position;
-                    // a sudden change of speed is a hit (not the first frame, when it is still settling)
-                    if o.impact > 3.0 && st.still > 0.0 && b == fb {
-                        hits.push(json!({"id": e.id, "speed": o.impact, "position": e.position}));
-                    }
-                    st.still += dt;
-                }
-            }
-        }
-        for h in hits {
-            self.agent.emit(self.time, "entity_hit", h);
-        }
-        self.sims = sims;
-        self.rigid = states;
     }
 
     /// Mass, weight and what the physics is doing with an entity, for `get_entity` and scripts.
@@ -1334,11 +1217,9 @@ impl Engine {
         Self::body_pos(&self.sites, &self.cosmos, &self.body_stamps, &self.snap_pos, e, b)
     }
 
-    /// The solid an entity makes for walkers and the camera, in the frame of body `b`.
-    pub(crate) fn solid(&self, e: &Entity, b: usize) -> crate::solids::Solid {
-        let p = self.entity_body_pos(e, b);
-        let (ex, up, ez) = self.sites[b].axes_at(p);
-        crate::solids::Solid::of(e, p, DMat3::from_cols(ex, up, ez))
+    /// Push a dynamic entity with an impulse (N s) at a point (site frame). False: the physics does not have it yet.
+    pub(crate) fn kick_body(&mut self, id: u32, j: DVec3, at: DVec3) -> bool {
+        self.sims.values_mut().any(|s| s.push(id, j, at))
     }
 
     /// Forget a dynamic entity's resting state so the physics picks up a position written directly (Studio).
@@ -3166,6 +3047,7 @@ impl Engine {
             }
             "minimap" | "map" | "npc" => crate::navmap_api::console(self, &cmd, args),
             "destroy" | "destruction" | "swing" | "chop" | "fell" => crate::destruction::console(self, &cmd, args),
+            "explode" | "smash" => crate::breakables::console(self, &cmd, args),
             "shoulder" | "character" => crate::character::console(self, &cmd, args),
             "vehicles" | "cars" | "car" | "spawncar" | "drive" | "vehicle" | "exitcar" | "carreset" | "resetcar" | "carphysics" => crate::vehicle::world::console(self, &cmd, args),
             "world" => crate::world::console(self, args),
@@ -3248,9 +3130,11 @@ impl Engine {
             "nav": crate::navmap_api::save(self),
             "population": crate::population::save(self),
             "destruction": crate::destruction::save(self),
+            "breakables": crate::breakables::save(self),
             "vehicles": crate::vehicle::world::save(self),
             "gameplay": crate::gameplay_api::save(self),
             "roads": crate::roadnet::tools::save(self),
+            "lore": crate::architect::names::lore(),
             "traffic": crate::traffic::world::save(self),
             "acoustics": crate::audio::save(self),
             "cinematics": crate::cinematic::save_scene(self),
@@ -3456,6 +3340,9 @@ impl Engine {
                 warnings.push(e);
             }
         }
+        if let Err(e) = crate::breakables::load(self, v.get("breakables")) {
+            warnings.push(e);
+        }
         if let Some(d) = v.get("vehicles") {
             if let Err(e) = crate::vehicle::world::load(self, d) {
                 warnings.push(e);
@@ -3465,6 +3352,9 @@ impl Engine {
             if let Err(e) = crate::gameplay_api::load(self, d) {
                 warnings.push(e);
             }
+        }
+        if let Some(d) = v.get("lore") {
+            crate::architect::names::set_lore(d);
         }
         if let Some(d) = v.get("roads") {
             if let Err(e) = crate::roadnet::tools::load(self, d) {
@@ -3761,6 +3651,18 @@ impl Engine {
                 })
                 .collect(),
         )
+    }
+
+    /// Biome, slope (degrees) and forest density at a place: the part of `terrain_info` that is cheap to ask often.
+    pub fn ground_cover(&self, b: usize, dir: DVec3) -> (&'static str, f64, f64) {
+        let (d, st, up) = (&self.cosmos.bodies[b].data, &self.body_stamps[b], dir.as_vec3());
+        let (h, wl) = d.height_water_dir(dir, st);
+        let n = d.normal_dir(dir, st, 1.0);
+        let slope = 1.0 - n.dot(up);
+        let wp = WPos::from_d(dir * d.radius);
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
+        (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
     }
 
     fn terrain_info(&self, b: usize, dir: DVec3) -> Value {
@@ -4779,6 +4681,7 @@ bindings | bind <action> <key:..|mouse:..|pad:..> ... | unbind <action> | resetb
 prompts auto|keyboard|xbox|playstation|nintendo | pads | padtest   button prompt style, connected gamepads, print every gamepad button and stick
 minimap [on|off|in|out|zoom <m>|rotate|round|style <name>]   the minimap (M toggles it)
 destroy [static|light|survival|sandbox|warfare|arcade]  what can break (shows the profile without a name)
+explode [kg] [metres]  set off that much TNT where you look; smash  break what you look at
 swing                         swing the axe at the tree in front (left mouse button); a lying tree is cut into logs
 fell                          fell the tree in front of you at once, away from you
 map [area|world|system|galaxy] [style] [size_m]   save a map image (styles: modern dark satellite topo scroll blueprint hologram pixel minimal sketch)
@@ -4802,7 +4705,7 @@ is_water(x,z), scatter(mesh,count,x,z,radius,seed)->[ids] (on dry ground, random
 NPCs: npc_goto(id,x,z), npc_goto_place(id,name) (a place, building, \"Inn/kitchen\" or \"player\"), npc_wander(id,radius),
 npc_follow(id,target_id,distance) (-1 = the player), npc_patrol(id,[[x,z],...] or [names]), npc_stop(id), npc_state(id)->state,
 find_path(x0,z0,x1,z1)->[[x,y,z],...] (a walker's route through roads, doors and terrain; [] if there is no way).
-Destruction: damage_tree(x,z,joules) (into the cut of the nearest tree; it falls when the cut is through), fell_tree(x,z,yaw),
+Destruction: hit_entity(id,joules) (breaks objects and building parts), explode(x,y,z,kg), damage_tree(x,z,joules) (into the cut of the nearest tree; it falls when the cut is through), fell_tree(x,z,yaw),
 clear_trees(x,z,radius) (leaves stumps), destruction_profile()->name. Events tree_damaged, tree_felled, tree_landed, tree_limbed.
 Positions are in the local site frame of the body the player is on (x east, z south, y above the datum).
 Example (bobbing, spinning cube): fn update(dt) { let p = get_pos(ID); set_pos(ID, p[0], terrain_height(p[0],p[2]) + 1.5 + sin(time()*2.0)*0.3, p[2]); let r = get_rot(ID); set_rot(ID, r[0] + dt*90.0, 0.0, 0.0); }";

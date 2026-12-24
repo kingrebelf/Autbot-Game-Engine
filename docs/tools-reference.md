@@ -577,7 +577,7 @@ Returns: `{lines: [{seq, text}], next_seq}`
 
 ### `poll_events`
 
-Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.
+Events since a sequence number: entity_spawned, entity_deleted, console, script_error, settings_changed, terrain_edited, scene_loaded, screenshot, mode_changed, landed, player_hit (a falling tree), entity_hit, entity_splash, entered_water, left_water, submerged, surfaced (the head going under and coming up), tree_damaged, tree_felled, tree_landed, tree_limbed, tree_regrown, area_cleared, destruction_changed, entity_damaged, entity_broken (id, name, material, how, position, cause, pieces, mass, part, building), building_damaged (a building opened into parts), windows_broken, collapse_started, collapse_finished, explosion, vehicle_blasted, blast_felt, entity_hit (a dynamic entity hit something at more than 3 m/s: id, speed, position), animation_finished (a clip played once reached its end: id, clip), particles_finished (a burst or stopped emitter is gone: id), changed (the change journal moved: seq, tool, action edit|undo|redo|rollback|abort, author, workspace), lifecycle_changed (id, from, to, at_day), cell_caught_up (a cell came back and its lifecycles caught up: cell, elapsed_days, changed, removed, transitions), time_skipped. With timeout, waits until an event arrives.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -850,6 +850,8 @@ The resolved rule set for a place (era + region + wealth + settlement + your ove
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -857,6 +859,53 @@ The resolved rule set for a place (era + region + wealth + settlement + your ove
 | `section` | string | no | One section in full, for example interior, roads, buildings, rooms, furniture, civic, landmarks, housing, tiers. |
 
 Returns: `{interpreted, rules}`
+
+### `technology`
+
+What a time period can build: give a year, an era or a technology level (0 stone age to 10 spaceflight) and get the other two, what exists by then (paved roads, sailing ships, railways, airfields, container ports, vertiports...) and what does not yet. Without parameters: the world's own period. With set: true it moves the world's sliders (settings world_year and technology), which every planning tool follows when a call names no period of its own.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `year` | number | no | Calendar year, negative = BCE. Range -10000 to 3000. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `technology` | number | no | Technology level; with a year or era it makes a world ahead of or behind its time. Range 0 to 10. |
+| `set` | boolean | no | Make this the world's period. |
+
+Returns: `{year, era, technology, usual_for_year, age, can_build: [{id, label, technology, usual_from_year}], not_yet, world}`
+
+### `make_names`
+
+Made-up names that fit a time and a place: airlines, shipping lines, factories, shops of every trade, pubs, hotels, banks, ships, towns, newspapers, product brands. Each comes with its trade, a short code and three colours, and the same seed always gives the same name. Signs in the world use the same names; change them with the lore tool. Without kind: the list of kinds (any other word works too).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
+| `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
+| `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
+| `wealth` | string | no | poor, working, middle, affluent, elite. |
+| `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
+| `rules` | object | no | Overrides deep-merged over the resolved rules (any field of describe_rules), e.g. {"roads": {"pattern": "grid"}}. |
+| `kind` | string | no | What is named: airline, shipping_line, steelworks, bakery, pub, hotel, ship, town... |
+| `count` | integer | no | How many different ones (default 5). Range 1 to 200. |
+| `seed` | integer | no | Variation seed (default 1). Minimum 0. |
+| `town` | string | no | The town they belong to (some names use it). |
+
+Returns: `{kind, year, region, rules_of, names: [{name, trade, code, colors, lore}]}`
+
+### `lore`
+
+The world's own names. Whatever is in the lore book wins over made-up names, on every sign, desk, ship and aircraft planned from then on, and it is saved with the scene. kinds: names for a kind of company, e.g. {airline: [{name: "Skylark Air", code: "SK", colors: ["#12315c", "#ffffff", "#d8412f"]}, "Meridian"]}. sites: the name of one building or site by its id, e.g. {"Dorn/s12": "The Gilded Eel"}. words: words to build names from, e.g. {family: ["Holt", "Varga"], place: ["Dunmere"], coined: ["Zentra"]}. Entries are merged; null removes one; clear empties the book. Without parameters: the book as it is.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kinds` | object | no | {<kind>: [name or {name, trade?, code?, colors?: [main, second, accent]}]} |
+| `sites` | object | no | {<site or building id>: name or {name, ...}} |
+| `words` | object | no | {family \| given \| place \| coined \| geo \| adj \| beast \| thing: [words]} |
+| `clear` | boolean | no | Empty the book first. |
+
+Returns: `{lore}`
 
 ### `plan_settlement`
 
@@ -866,6 +915,8 @@ Plan a whole place by rule and optionally build it: site, roads over the land, s
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -895,6 +946,8 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -926,6 +979,8 @@ Route one road over the land by the era and region's rules: straight Roman roads
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -982,6 +1037,8 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | --- | --- | --- | --- |
 | `describe` | string | no | The place in words, e.g. 'a poor riverside fishing village in medieval Japan' or 'rich modern American suburb of 20000'. Knobs you also pass win. |
 | `era` | string | no | prehistoric, ancient, medieval, early_modern, industrial, modern, near_future, far_future. |
+| `year` | number | no | Calendar year, negative = BCE (default: the setting world_year). Picks the era when none is given. Range -10000 to 3000. |
+| `technology` | number | no | Technology level, 0 stone age to 10 spaceflight: decides what can be built at all (rail from 5, airfields from 6, containers from 7.3). Default: usual for the year. See the technology tool. Range 0 to 10. |
 | `region` | string | no | western_europe, mediterranean, middle_east, east_asia, south_asia, sub_saharan_africa, north_america, latin_america. |
 | `wealth` | string | no | poor, working, middle, affluent, elite. |
 | `settlement` | string | no | farmstead, hamlet, village, town, city, metropolis, suburb, informal_settlement, fortress, monastic. |
@@ -1384,27 +1441,32 @@ Returns: `{removed, residents}`
 
 ### `set_destruction`
 
-Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. Phase 1 covers trees: chopping, felling, stumps, logs, rot and regrowth.
+Choose what can break in this game: a destruction profile (static, light, survival, sandbox, warfare, arcade) and/or override any of its fields. Light is the default. It covers trees (chopping, felling, stumps, logs, rot and regrowth), objects (crates, windows, fences, lamp posts, signs, anything of a known material) and buildings (walls, floors and roofs that come down when their support goes).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `profile` | string | no | static, light, survival, sandbox, warfare or arcade. One of: static, light, survival, sandbox, warfare, arcade. |
 | `trees` | boolean | no | Trees can be damaged and felled. |
-| `causes` | array | no | What may damage trees: tool, melee, projectile, blast, vehicle, fire, script. |
+| `props` | boolean | no | Objects can be broken: crates, windows, fences, street furniture. |
+| `buildings` | boolean | no | Buildings can be broken and collapse. |
+| `causes` | array | no | What may break things: tool, melee, projectile, blast, vehicle, fire, script. |
 | `effort` | number | no | Multiplier on the real energy it takes to cut through a trunk: 1 = realistic, 0.1 = ten times easier, 0 = one hit. Range 0 to 100. |
+| `prop_effort` | number | no | Multiplier on the real energy it takes to break an object (0 = any touch). Range 0 to 100. |
+| `building_effort` | number | no | Multiplier on the real energy it takes to break a part of a building. Range 0 to 100. |
+| `debris_max` | integer | no | Most pieces of broken things lying about at once; the oldest sink away past it (0 = only dust). Range 0 to 1000. |
 | `size_exponent` | number | no | How effort grows with trunk size: 2 = with the cut area (realistic), 1 = with the diameter, 0.5 = gently, 0 = every tree the same. Range 0 to 3. |
 | `swing_energy` | number | no | Joules one swing of the player's axe puts into a cut (a strong swing is about 120). Range 0 to 10000000. |
 | `swing_reach` | number | no | Metres the player can reach with a swing. Range 0.5 to 20. |
-| `debris_seconds` | number | no | Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once). Range 0 to 1000000. |
+| `debris_seconds` | number | no | Seconds a felled tree lies whole before it is cut into logs (0 = until its slot is needed; 32 can lie whole at once), and pieces of broken things lie about (0 = until there are more than debris_max). Range 0 to 1000000. |
 | `logs` | boolean | no | Felled trees leave logs. |
 | `stump_days` | number | no | Game days until stumps and logs rot away (0 = never). Range 0 to 100000. |
 | `regrow_days` | number | no | Game days until a felled or cleared tree has grown back (0 = never). Range 0 to 100000. |
 
-Returns: `{profile, trees, causes, effort, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}`
+Returns: `{profile, trees, props, buildings, causes, effort, prop_effort, building_effort, debris_max, size_exponent, swing_energy, swing_reach, debris_seconds, logs, stump_days, regrow_days, about}`
 
 ### `describe_destruction`
 
-The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, and how many trees are damaged, felled, gone, falling or lying.
+The active destruction profile, every profile with its settings, the causes of damage, the wood toughness model with each species' hardness, the materials things break by, how many trees are damaged, felled, gone, falling or lying, and what is broken, collapsing and lying about.
 
 No parameters.
 
@@ -1453,7 +1515,7 @@ Returns: `{trees, leave, center, radius}`
 
 ### `query_damage`
 
-Trees that have been cut, felled or cleared near a spot on the body the player is on: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump.
+What has been damaged near a spot on the body the player is on. Trees: species, position, state (damaged, falling, lying, felled, gone), how far the cut is, logs and stump. Things: objects and building parts that are damaged (0-1), broken, fallen, opened (a building cut into parts), cut (a fence with a gap) or have their windows out.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1461,11 +1523,11 @@ Trees that have been cut, felled or cleared near a spot on the body the player i
 | `z` | number | no | Site-frame Z of the centre. |
 | `radius` | number | no | Metres (default 100). Range 0.1 to 1000000. |
 
-Returns: `{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}]}`
+Returns: `{count, total_on_all_bodies, trees: [{species, position, state, cut, logs, stump, cause}], things: [{id, name, state, position, damage | cause}]}`
 
 ### `restore`
 
-Undo destruction: trees near a spot (or everywhere with all) stand again as generated.
+Undo destruction: trees near a spot (or everywhere with all) stand again as generated, broken objects and buildings are whole again, and their pieces are gone.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1474,15 +1536,54 @@ Undo destruction: trees near a spot (or everywhere with all) stand again as gene
 | `radius` | number | no | Metres (default 50). Range 0.1 to 10000000. |
 | `all` | boolean | no | Every record on every body. |
 
-Returns: `{restored, remaining}`
+Returns: `{restored, remaining, things, things_remaining}`
 
 ### `swing`
 
-The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs.
+The player swings their axe at what is in front of them (the left mouse button): a standing tree takes swing_energy into its cut, a tree lying whole is cut into logs, a breakable object or part of a building is damaged by it.
 
 No parameters.
 
 Returns: `{result}`
+
+### `hit_entity`
+
+Strike an entity with some energy: a crate, window, fence, lamp post, or a part of a building. Damage adds up; when it reaches what the thing takes (its material's toughness times the section to be cut, times the profile's effort) it breaks: glass shatters, wood splinters, concrete and brick fall into chunks, metal posts shear off and topple. Striking a building opens it into walls, floors and roof, and what is left without support comes down. Obeys the destruction profile.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Entity id. Minimum 0. |
+| `energy` | number | no | Joules (default: one axe swing). A kick is about 150, a car at 50 km/h 100,000. Range 0 to 1000000000000. |
+| `point` | array | no | Where it is struck, [x, y, z] (default: its middle). Walls are breached there. |
+| `impulse` | array | no | The push the pieces take, N s [x, y, z] (default: none). |
+| `cause` | string | no | tool, melee, projectile, blast, vehicle, fire or script (default script). One of: tool, melee, projectile, blast, vehicle, fire, script. |
+| `break` | boolean | no | Break it whatever it takes. |
+
+Returns: `{id, broken, material, energy_to_break, damage (0-1), fragments}`
+
+### `explode`
+
+Set off an explosion. The blast wave follows Hopkinson-Cranz scaling (overpressure and impulse by distance and charge), spreads at its own speed, is weakened behind walls and hills, pushes loose things, cars and people, fells trees, breaks windows far out and walls close in. 0.2 kg is a hand grenade, 1 a rocket, 10 a car bomb's core, 100 brings down a house. Obeys the destruction profile (cause blast).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | array | yes | Centre of the charge, [x, y, z] in the site frame. |
+| `energy_kg_tnt` | number | no | Charge in kilograms of TNT (default 1). Range 0.0001 to 1000000. |
+| `energy_j` | number | no | Or its energy in joules (4.184e6 per kg of TNT). Range 1 to 4184000000000. |
+| `radius` | number | no | Leave out everything beyond this many metres (default: where windows stay whole, at most 600). Range 0.1 to 2000. |
+| `effects` | boolean | no | Fireball, smoke, light and sound (default true). |
+
+Returns: `{kg_tnt, reach_m, targets, overpressure_kpa: {at_5m, at_10m, at_25m, at_50m, at_100m}, radii_m: {windows, brick_walls, lethal}}`
+
+### `breakable_info`
+
+How an entity breaks: material, the energy it takes in this game's destruction profile, how it comes apart, its mass and the damage it has. Reads data.breakable and what is worked out from its material, size, mesh, tags and name.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | integer | yes | Entity id. Minimum 0. |
+
+Returns: `{id, breakable, material, how, energy_to_break, energy_real, mass, damage, part?, building?}`
 
 ## vehicles
 
@@ -1553,6 +1654,9 @@ Drive a vehicle as an agent: pedals, steering and gear. Values stay until change
 | `handbrake` | number | no | 0-1. Range 0 to 1. |
 | `clutch` | number | no | 0-1 (1 = pedal down); 0 lets the automatic clutch work. Range 0 to 1. |
 | `gear` | any | no | -1 / 'R' reverse, 0 / 'N' neutral, 1.. a gear (manual from then on), 'auto' automatic. |
+| `ignition` | boolean | no | false switches the engine off; true starts it (the starter runs for a second). |
+| `nitrous` | boolean | no | Arm the nitrous (if fitted): it sprays at full throttle. |
+| `range` | string | no | Range box: high or low. One of: high, low. |
 | `headlights` | any | no | off, parking, low, high, or true/false (see vehicle_lights). |
 | `high_beam` | boolean | no | High beam on or off. |
 | `indicator` | any | no | left, right or off. |
@@ -1604,9 +1708,15 @@ Choose how vehicles behave in this game: profile softbody (BeamNG-like: dents, b
 | `grip` | number | no | Multiplies tyre friction. Range 0.1 to 5. |
 | `abs` | boolean | no | Anti-lock brakes. |
 | `tcs` | boolean | no | Traction control. |
+| `esc` | boolean | no | Stability control: brakes single wheels to hold the yaw rate the steering asks for. |
+| `mod_aids` | boolean | no | Anti-lock only on wheels the mod gives it to (enableABS); false: abs counts for every wheel. |
+| `brake_fade` | boolean | no | Brakes heat up and fade, where the mod has brake thermals. |
+| `engine_damage` | boolean | no | Engine, turbo, radiator and shafts can be damaged by over-revving, too much torque, heat and crashes. |
+| `engine_stall` | boolean | no | An engine dragged below its idle stalls. |
+| `fuel_use` | boolean | no | Fuel is burnt and runs out. |
 | `auto_gearbox` | boolean | no | Automatic gear changes. |
 | `steering_assist` | boolean | no | Less steering lock and slower steering at speed (as BeamNG does for keyboards). |
-| `ground_friction` | number | no | Friction of the ground (asphalt 1, dirt 0.7, snow 0.3, ice 0.1). Range 0.01 to 3. |
+| `ground_friction` | number | no | Multiplies the grip of every surface (asphalt, gravel, grass, snow, wet roads... each have their own; 1 = realistic). Range 0.01 to 3. |
 | `aero` | number | no | Multiplies air drag and lift. Range 0 to 10. |
 | `rate` | number | no | Simulation steps per second (2000 like BeamNG). Range 500 to 8000. |
 
@@ -1623,7 +1733,7 @@ Tune a spawned vehicle while it runs: engine (torque curve or scale, idle, redli
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | integer | no | Vehicle id (default: the one driven, or the only one). |
-| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
+| `engine` | object | no | {torque_curve: [[rpm, Nm]...], torque_scale, boost_psi, idle_rpm, redline_rpm, rev_limiter_rpm, inertia, tcs} |
 | `gearbox` | object | no | {ratios: [first, second...], reverse, final_drive, shift_up_rpm, shift_down_rpm, mode: auto\|manual} |
 | `suspension` | object | no | {front: {spring_rate N/m, bump_damping, rebound_damping N s/m, ride_height m (+up), anti_roll}, rear: {...}} |
 | `tyres` | object | no | {compound: stock\|street\|sport\|slick\|offroad\|snow, grip (multiplier), pressure_front_psi, pressure_rear_psi} |
