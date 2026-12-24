@@ -9,7 +9,9 @@ use glam::{Mat4, Vec3, Vec4};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
-pub const MAX_ARCH: usize = 64; // must match cull.wgsl
+pub const MAX_ARCH: usize = 80; // must match cull.wgsl (64 archetypes, then the large animals' lists: beasts.rs)
+/// The first of the large animals' lists, one to a kind (ARCH_BEAST in common.wgsl).
+const ARCH_BEAST: usize = 64;
 pub const NUM_VIEWS: usize = 5;
 pub const NUM_SLOTS: usize = NUM_VIEWS * MAX_ARCH * 4;
 pub const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -45,7 +47,7 @@ const GULLY_NO_SLOT: u32 = u32::MAX;
 const GULLY_MAX_CELL: f32 = 70.0;
 const MAX_GLYPHS: usize = 16384;
 /// side of the minimap texture: the most cells a minimap can have
-pub const MINIMAP_TEX: u32 = 192;
+pub const MINIMAP_TEX: u32 = 384;
 const SKY_W: u32 = 256;
 const SKY_H: u32 = 128;
 const PASS_STRIDE: u64 = 256;
@@ -975,6 +977,8 @@ fn shader_dir_override(mut full: String) -> String {
         ("postfx.wgsl", include_str!("../shaders/postfx.wgsl")),
         ("rt.wgsl", include_str!("../shaders/rt.wgsl")),
         ("terrain.wgsl", include_str!("../shaders/terrain.wgsl")),
+        ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
+        ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
@@ -1430,12 +1434,31 @@ impl Renderer {
             }
             lp_ranges.push(ranges);
         }
+        // the large animals come after them, each kind under a list of its own (the low-poly style draws the same meshes)
+        for list in [&mut lod_ranges, &mut lp_ranges] {
+            list.resize(ARCH_BEAST, vec![]);
+        }
+        lod_cutout.resize(ARCH_BEAST, vec![]);
+        for lods in crate::beasts::all() {
+            let mut ranges = vec![];
+            for m in &lods {
+                ranges.push(MeshRange { first_index: all.indices.len() as u32, index_count: m.indices.len() as u32, base_vertex: all.vertices.len() as i32, radius: 0.0 });
+                all.vertices.extend_from_slice(&m.vertices);
+                all.indices.extend_from_slice(&m.indices);
+            }
+            lod_cutout.push(vec![false; lods.len()]);
+            lp_ranges.push(ranges.clone());
+            lod_ranges.push(ranges);
+        }
         let lod_cutout_lp: Vec<Vec<bool>> = lod_cutout.iter().map(|c| vec![false; c.len()]).collect();
         let arch_dist: Vec<f32> = archs.iter().map(|a| if a.class == crate::treegen::Class::Tree { 0.0 } else { a.draw_dist }).collect();
         log::info!("vegetation meshes: {} vertices, {} triangles", all.vertices.len(), all.indices.len() / 3);
         let veg_vbuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg vb"), contents: bytemuck::cast_slice(&all.vertices), usage: wgpu::BufferUsages::VERTEX | rt_usage });
         let veg_ibuf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("veg ib"), contents: bytemuck::cast_slice(&all.indices), usage: wgpu::BufferUsages::INDEX });
-        let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        let arch_buf = buf(&device, "arch", (MAX_ARCH * std::mem::size_of::<ArchGpu>() + crate::beasts::KINDS * crate::beasts::RIG_VEC4 * 16) as u64, wgpu::BufferUsages::STORAGE | copy_dst);
+        // (the large animals' rigs ride behind the archetypes: BZ_RIG in veg.wgsl)
+        let rigs: Vec<[f32; 4]> = (0..crate::beasts::KINDS).flat_map(crate::beasts::rig).collect();
+        queue.write_buffer(&arch_buf, (MAX_ARCH * std::mem::size_of::<ArchGpu>()) as u64, bytemuck::cast_slice(&rigs));
 
         // slot capacities
         let mut slots = vec![[0u32; 2]; NUM_SLOTS];
@@ -1448,6 +1471,16 @@ impl Renderer {
             // pays off for the camera (less overdraw / aliasing); shadows skip it and the
             // culling pass falls through to the next coarser LOD.
             let dominated = |a: usize, l: usize| l > 0 && l + 1 < archs[a].lods.len() && archs[a].lods[l].triangles() >= archs[a].lods[l - 1].triangles();
+            if a >= ARCH_BEAST {
+                // (the nearest level carries the fur and casts its shadow from the next)
+                return match (a - ARCH_BEAST < crate::beasts::KINDS, v, l) {
+                    (false, _, _) | (_, 1.., 0) => 0,
+                    (_, _, 0) => 256,
+                    (_, _, 1) => 1_024,
+                    (_, _, 2) => 3_000,
+                    _ => 8_000,
+                };
+            }
             match (v, is_tree, l) {
                 _ if a >= archs.len() || l >= archs[a].lods.len() => 0,
                 _ if v > 0 && !archs[a].casts_shadow => 0,

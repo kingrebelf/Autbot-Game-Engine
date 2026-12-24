@@ -616,7 +616,7 @@ fn player_prompt(e: &mut Engine, pressed: bool, input: &crate::player::Input) {
     let focus = if can { find_focus(e) } else { None };
     match &focus {
         Some((_, _, prompt)) => {
-            let q = json!({"kind": "text", "anchor": "bottom", "offset": [0.0, -200.0], "background": "#000000a0", "layer": 50, "text": prompt});
+            let q = json!({"kind": "prompt", "anchor": "bottom", "offset": [0.0, -200.0], "layer": 50, "text": prompt, "fade_in": 0.12});
             let r = if e.interact.prompt_up { e.game_ui.update(PROMPT_ID, &json!({"text": prompt})) } else { e.game_ui.show(PROMPT_ID, &q) };
             e.interact.prompt_up = r.is_ok();
         }
@@ -690,6 +690,7 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
         let lb = crate::placement::local_box(e, &x);
         (lb.max.x - lb.min.x) * x.scale[0].abs()
     };
+    let before = entity(e, id).map_or(0.0, |x| door_open(&x));
     let mut c = e.scripts.ctx.borrow_mut();
     let Some(x) = c.entities.iter_mut().find(|x| x.id == id) else { return };
     if !x.data.is_object() {
@@ -716,6 +717,20 @@ fn set_door(e: &mut Engine, id: u32, open: f32, sign: f32) {
     let was = x.data["door"].get("collider").and_then(Value::as_bool).unwrap_or(true);
     // an open door no longer blocks the doorway (the player's colliders are round)
     x.collider = was && open < 0.3;
+    drop(c);
+    // it leaves its frame, or falls shut
+    let open = r2(open);
+    let what = if before <= 0.0 && open > 0.0 {
+        "door_opened"
+    } else if before > 0.0 && open <= 0.0 {
+        "door_closed"
+    } else {
+        return;
+    };
+    let now = e.time;
+    let up = if entity(e, id).is_some_and(|x| x.snap_to_ground) { e.ground(closed[0], closed[2]) } else { 0.0 };
+    let at = [closed[0], p.y + up, closed[2]];
+    e.agent.emit(now, what, json!({"id": id, "position": at}));
 }
 
 /// One session's frame. Ok(true): finished.

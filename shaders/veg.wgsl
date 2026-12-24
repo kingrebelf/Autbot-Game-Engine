@@ -133,7 +133,9 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
+const NEEDLE_SUB: f32 = 2.7;
 const NEEDLE_FRINGE: vec2f = vec2f(0.20, 0.60); // needle sprays far off: alpha where the fringe starts, and where it is solid
+const LEAF_FRINGE: vec2f = vec2f(0.18, 0.78); // the same for sprays of broad leaves
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
 const SHED_GONE: f32 = 0.25; // share of the bare spray cards that are not drawn at all (the rest show their twigs)
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
@@ -199,294 +201,6 @@ fn fa_flee(ipos: vec3f, cam: vec3f, s: u32) -> vec2f {
         acc += dk * (w2 * w2) * (w2 * w2);
     }
     return normalize(acc + aw * 1e-3);
-}
-// A bison's shag: how far a vertex of the forehand stands out along its normal (each by its own amount, so the
-// outline is ragged rather than smooth). q: the vertex on the rig.
-// A point of a bison's head in the head's own frame (fauna.rs, bison): down the face from the poll, and out of the
-// forehead (negative: the throat side).
-fn gz_bison_head(q: vec3f) -> vec2f {
-    let d = q - vec3f(0.0, 0.98, 1.0);
-    return vec2f(dot(d, vec3f(0.0, -0.933, 0.359)), dot(d, vec3f(0.0, 0.359, 0.933)));
-}
-fn gz_bison_wool(q: vec3f, part: u32) -> f32 {
-    let h = rand_u(u32(i32(floor(q.x * 300.0)) + 4096) * 73u + u32(i32(floor(q.y * 300.0)) + 4096) * 151u + u32(i32(floor(q.z * 300.0)) + 4096) * 997u + part * 7919u);
-    var amt = 0.0;
-    // (on the trunk only the hump and the top of the shoulders are shaggy: lower down the coat lies flat, or the
-    // shadowed side shows the lifts as facets)
-    if (part == 12u) { amt = mix(0.012, 0.085, smoothstep(-0.25, 0.15, q.z)) * mix(0.25, 1.0, smoothstep(0.78, 1.05, q.y)) * mix(1.0, 0.25, smoothstep(0.78, 0.90, q.z)); }
-    else if (part == 3u) { amt = 0.012 * smoothstep(0.76, 0.66, q.y); }
-    else if (part == 11u) { amt = 0.08; }
-    // (the neck: shaggy behind, but its open end, buried in the back of the head, must not stand out round it)
-    else if (part == 1u) { amt = 0.02 + 0.08 * smoothstep(0.92, 0.74, q.z); }
-    // (the head: a shaggy mop over the poll and the forehead that runs on into the wool of the hump; the face smooth)
-    else if (part == 2u) { let ht = gz_bison_head(q).x; amt = 0.045 * smoothstep(0.0, 0.08, ht) * smoothstep(0.28, 0.14, ht) * smoothstep(-0.04, 0.05, gz_bison_head(q).y); }
-    else if (part == 4u || part == 5u) { amt = 0.055 * smoothstep(0.36, 0.46, q.y); }
-    else if (part == 6u || part == 7u) { amt = 0.012 * smoothstep(0.40, 0.6, q.y); }
-    return amt * (h * h * 1.3 - 0.15);
-}
-// A horn of the bison build moved onto another path: the point's place along the bison's horn (its control points,
-// near enough to the spline it was built on) and its offset from that line, carried to the same place on the new
-// path (x on the animal's right; k thickens the horn, more at the root by kr)
-fn gz_horn(q: vec3f, n0: vec3f, n1: vec3f, n2: vec3f, n3: vec3f, n4: vec3f, k: f32, kr: f32) -> vec3f {
-    let sx = select(-1.0, 1.0, q.x >= 0.0);
-    let v = vec3f(abs(q.x), q.y, q.z);
-    var b = array<vec3f, 5>(vec3f(0.12, 0.925, 1.02), vec3f(0.19, 0.935, 1.02), vec3f(0.235, 0.975, 1.03), vec3f(0.25, 1.04, 1.045), vec3f(0.23, 1.10, 1.065));
-    var n = array<vec3f, 5>(n0, n1, n2, n3, n4);
-    var best = 1e9;
-    var at = 0.0;
-    var off = vec3f(0.0);
-    for (var i = 0; i < 4; i++) {
-        let e = b[i + 1] - b[i];
-        let t = clamp(dot(v - b[i], e) / dot(e, e), 0.0, 1.0);
-        let c = b[i] + e * t;
-        let dd = length(v - c);
-        if (dd < best) { best = dd; at = f32(i) + t; off = v - c; }
-    }
-    let i = min(u32(at), 3u);
-    let c = mix(n[i], n[i + 1u], at - f32(i));
-    let r = c + off * k * (1.0 + kr * (1.0 - at / 4.0));
-    return vec3f(r.x * sx, r.y, r.z);
-}
-// The deer rig drawn as another animal (q: a point of the rig at scale 1, part: which moving part; 1 for the neck
-// and the pivots of the head). Three builds (fauna.rs: the deer's, the bison's, the hunter's), each stretched into
-// the kinds drawn with it. kind: 0 deer, 1 antelope, 2 bison, 3 elk, 4 small deer, 5 zebra, 6 wildebeest, 7 wild
-// ass, 8 musk-ox, 9 caribou, 10 mountain goat, 11 wolf, 12 big cat.
-fn gz_rig(kind: u32) -> u32 {
-    if (kind == 2u || kind == 6u || kind == 8u) { return 2u; }
-    if (kind >= 11u) { return 3u; }
-    return 1u;
-}
-// How much a point of the deer's neck is on its crest (0..1): where a horse's mane stands
-fn gz_mane(q: vec3f) -> f32 {
-    let a = vec3f(0.0, 0.86, 0.34);
-    let e = vec3f(0.0, 0.397, 0.335);
-    let t = clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
-    let d = q - (a + e * t);
-    return smoothstep(0.55, 0.9, dot(d, vec3f(0.0, 0.645, -0.764)) / max(length(d), 1e-4)) * smoothstep(0.0, 0.15, t) * smoothstep(1.05, 0.8, t);
-}
-// (a point drawn toward a line through a and b, or pushed from it: k < 1 thinner, > 1 thicker)
-fn gz_about(q: vec3f, a: vec3f, b: vec3f, k: f32) -> vec3f {
-    let c = a + (b - a) * clamp(dot(q - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
-    return c + (q - c) * k;
-}
-// (a point of a head scaled about its origin o: along its axis ax by ka, across it by kc)
-fn gz_head(q: vec3f, o: vec3f, ax: vec3f, ka: f32, kc: f32) -> vec3f {
-    let d = q - o;
-    let al = dot(d, ax);
-    return o + ax * al * ka + (d - ax * al) * kc;
-}
-// (legs: shortened below the body by k, everything above lowered to meet them; lo: where the body starts)
-fn gz_legs(y: f32, lo: f32, k: f32) -> f32 {
-    return select(y - lo * (1.0 - k), y * k, y < lo);
-}
-fn gz_shape(q: vec3f, kind: u32, part: u32) -> vec3f {
-    var r = q;
-    let leg = part >= 4u && part <= 7u;
-    let rig = gz_rig(kind);
-    if (rig == 1u) {
-        let lz = select(0.36, -0.40, part >= 6u);
-        let lx = sign(q.x) * 0.10;
-        if (kind == 1u) {
-            if (leg) {
-                r.x = lx + (q.x - lx) * 0.72;
-                r.z = lz + (q.z - lz) * 0.8;
-            } else if (part == 0u || part == 3u) {
-                r.y = 0.85 + (q.y - 0.85) * 0.88;
-            } else if (part == 1u) {
-                // (a slender neck: drawn in toward its own line)
-                r = gz_about(q, vec3f(0.0, 0.86, 0.34), vec3f(0.0, 1.257, 0.675), 0.78);
-            } else if (part == 2u && q.z > 0.76) {
-                // (the long fine muzzle)
-                r.z = 0.76 + (q.z - 0.76) * 1.15;
-                r.y = r.y - (q.z - 0.76) * 0.06;
-            }
-            // (and the head, horns and all, a size larger than a deer's for the body)
-            if (part == 2u || part == 10u) { r = vec3f(0.0, 1.29, 0.66) + (r - vec3f(0.0, 1.29, 0.66)) * 1.1; }
-            r.x *= 0.82;
-            r.y = select(r.y + 0.03, r.y * 1.066, r.y < 0.45);
-        } else if (kind == 5u || kind == 7u) {
-            // the horse build: a round deep barrel, sturdy straight legs, a thick arched neck, a long deep head, a long tail
-            if (leg) { r.x = lx + (q.x - lx) * 1.35; r.z = lz + (q.z - lz) * 1.2; }
-            else if (part == 0u) { r.x *= 1.25; r.y = select(r.y, 0.85 + (q.y - 0.85) * 1.3, q.y < 0.85); }
-            else if (part == 1u) {
-                r = gz_about(q, vec3f(0.0, 0.86, 0.34), vec3f(0.0, 1.257, 0.675), 1.32);
-                r.y += 0.04 * smoothstep(0.95, 1.2, q.y);
-                // (the upright mane: the crest of the neck drawn up into a ridge)
-                r += vec3f(0.0, 0.645, -0.764) * gz_mane(q) * 0.075;
-            } else if (part == 2u) {
-                // an equine head: long and deep, flat in the cheek, the muzzle blunt instead of a deer's point
-                let o = vec3f(0.0, 1.305, 0.63);
-                let ax = vec3f(0.0, -0.293, 0.956);
-                let up = vec3f(0.0, 0.956, 0.293);
-                let d = q - o;
-                let al = dot(d, ax);
-                let blunt = 1.0 + 0.8 * smoothstep(0.10, 0.24, al);
-                r = o + ax * al * 1.7 + up * dot(d, up) * 1.5 * blunt + vec3f(d.x * 1.05 * blunt, 0.0, 0.0);
-                // (the ears: long and upright on an ass, shorter on a zebra)
-                if (q.y > 1.33) { r.y += (q.y - 1.33) * select(0.3, 1.0, kind == 7u); }
-            }
-            else if (part == 3u) { r = vec3f(0.0, 0.95, -0.56) + (q - vec3f(0.0, 0.95, -0.56)) * vec3f(1.6, 3.2, 1.3); }
-        } else if (kind == 3u || kind == 9u) {
-            // elk and caribou: big deer, broad in the barrel, the elk's neck thick with its mane; wide antlers
-            if (part == 0u) { r.x *= 1.12; }
-            if (part == 1u) { r = gz_about(q, vec3f(0.0, 0.86, 0.34), vec3f(0.0, 1.257, 0.675), select(1.12, 1.2, kind == 3u)); }
-            if (part == 2u && kind == 9u) { r = gz_head(q, vec3f(0.0, 1.305, 0.63), vec3f(0.0, -0.293, 0.956), 1.08, 1.12); }
-            if (leg && kind == 9u) { r.x = lx + (q.x - lx) * 1.2; }
-            if (kind == 9u) { r.y = gz_legs(r.y, 0.45, 0.92); }
-            if (part == 8u) {
-                // (the antler grows about its root on the skull)
-                let root = vec3f(sign(q.x) * 0.035, 1.345, 0.685);
-                r = root + (q - root) * select(vec3f(1.7, 1.55, 1.5), vec3f(1.35, 1.5, 1.7), kind == 9u);
-            }
-        } else if (kind == 4u) {
-            // small deer of the forest: low in the leg, rounded, the head a size larger, spike antlers
-            r.y = gz_legs(q.y, 0.47, 0.78);
-            if (part == 2u) { r = vec3f(0.0, 1.305, 0.63) + (q - vec3f(0.0, 1.305, 0.63)) * 1.12; r.y -= 0.103; }
-            if (part == 8u) { let root = vec3f(sign(q.x) * 0.035, 1.345, 0.685); r = root + (q - root) * vec3f(0.35, 0.5, 0.35); r.y -= 0.103; }
-            if (part == 0u) { r.x *= 1.08; }
-        } else if (kind == 10u) {
-            // mountain goat: stocky and short in the leg, a deep chest, a thick neck, short horns, a beard
-            if (part == 0u) { r.x *= 1.28; r.y = select(r.y, 0.85 + (q.y - 0.85) * 1.15, q.y < 0.85); }
-            if (leg) { r.x = lx + (q.x - lx) * 1.3; }
-            if (part == 1u) { r = gz_about(q, vec3f(0.0, 0.86, 0.34), vec3f(0.0, 1.257, 0.675), 1.25); }
-            if (part == 10u) { let root = vec3f(sign(q.x) * 0.026, 1.335, 0.715); r = root + (q - root) * vec3f(0.5, 0.55, 0.75); }
-            if (part == 2u) { r = gz_head(q, vec3f(0.0, 1.305, 0.63), vec3f(0.0, -0.293, 0.956), 1.08, 1.1); }
-            r.y = gz_legs(r.y, 0.47, 0.80);
-        }
-    } else if (rig == 2u) {
-        if (kind == 2u && part == 2u) {
-            // (a bison's face is short for its great head: the muzzle tucked in under the mop)
-            let o = vec3f(0.0, 0.98, 1.0);
-            let ax = vec3f(0.0, -0.933, 0.359);
-            let d = q - o;
-            let al = dot(d, ax);
-            r = o + ax * select(al, 0.26 + (al - 0.26) * 0.72, al > 0.26) + (d - ax * al);
-        }
-        if (kind == 2u && part == 11u) { r = vec3f(0.0, 0.50, 1.05) + (q - vec3f(0.0, 0.50, 1.05)) * vec3f(1.25, 1.35, 1.2); }
-        if (kind == 6u) {
-            // wildebeest: the bison's build drawn slim, the hump let down, on long thin legs; a long narrow face, and
-            // horns like a cow's: out to the sides, down, then up and in
-            if (part == 12u) {
-                // (deep in the chest and high at the withers, the back sloping down to slim, light hindquarters)
-                if (q.y > 1.12) { r.y = 1.12 + (q.y - 1.12) * 0.62; }
-                // (kept round at the very rump: the hindquarters lower and lighter, not drawn out to a point)
-                let rear = smoothstep(0.15, -0.55, q.z) * (1.0 - 0.6 * smoothstep(-0.7, -0.95, q.z));
-                r.y -= 0.08 * rear * smoothstep(0.75, 1.15, q.y);
-                r.y += 0.05 * rear * smoothstep(0.85, 0.6, q.y);
-                r.y -= 0.06 * smoothstep(-0.1, 0.4, q.z) * smoothstep(0.85, 0.55, q.y);
-                r.x *= 1.0 - 0.12 * rear;
-                // (the mane runs on over the withers)
-                r.y += 0.03 * smoothstep(0.06, 0.0, abs(q.x)) * smoothstep(1.2, 1.3, q.y) * smoothstep(0.3, 0.6, q.z);
-            }
-            if (part == 1u) {
-                // (the mane: black, upright, along the crest of the neck)
-                let a = vec3f(0.0, 0.93, 0.60);
-                let e = vec3f(0.0, -0.06, 0.35);
-                let c = a + e * clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
-                let dd = q - c;
-                r += vec3f(0.0, 0.045, -0.01) * smoothstep(0.75, 0.97, dd.y / max(length(dd), 1e-4));
-            }
-            // (the beard hangs from the throat, under the long face)
-            if (part == 11u) { r = vec3f(0.0, 0.62, 0.86) + (q - vec3f(0.0, 0.47, 1.05)) * vec3f(0.8, 1.0, 1.7); }
-            if (leg) {
-                let lx = sign(q.x) * select(0.17, 0.15, part >= 6u);
-                let lz = select(0.52, -0.62, part >= 6u);
-                r.x = lx + (q.x - lx) * 0.5;
-                r.z = lz + (q.z - lz) * 0.62;
-            }
-            if (part == 2u) {
-                let o = vec3f(0.0, 0.98, 1.0);
-                let ax = vec3f(0.0, -0.933, 0.359);
-                let d = q - o;
-                let al = dot(d, ax);
-                r = o + ax * (al * select(1.0, 1.15, al > 0.0)) + (d - ax * al) * vec3f(0.8 + 0.25 * smoothstep(0.3, 0.55, al), 0.95, 0.95);
-            }
-            if (part == 9u) { r = gz_horn(q, vec3f(0.10, 0.93, 1.02), vec3f(0.21, 0.90, 1.02), vec3f(0.29, 0.93, 1.03), vec3f(0.31, 1.01, 1.04), vec3f(0.26, 1.07, 1.03), 0.8, 0.3); }
-            r.x *= 0.74;
-            r.y = select(r.y + 0.14, r.y * 1.3, r.y < 0.47);
-        } else if (kind == 8u) {
-            // musk-ox: low and broad, the shoulders humped, a long shaggy skirt hanging to the knees; the horns meet
-            // in a broad pale boss on the forehead, sweep down along the cheeks and hook out and up at the tips
-            if (part == 12u && q.y > 1.1) { r.y = 1.1 + (q.y - 1.1) * 0.8; }
-            if (part == 9u) { r = gz_horn(q, vec3f(0.03, 0.985, 1.035), vec3f(0.14, 0.965, 1.05), vec3f(0.215, 0.86, 1.08), vec3f(0.235, 0.76, 1.12), vec3f(0.29, 0.79, 1.20), 1.0, 1.6); }
-            r.y = gz_legs(r.y, 0.48, 0.72);
-            if (part == 12u && r.y < 0.62) { r.y = 0.62 - (0.62 - r.y) * 1.65; r.x *= 1.0 + 0.6 * (0.62 - r.y); }
-        }
-    } else {
-        if (kind == 12u) {
-            // big cat: long, low and heavy: a deep chest tucked up at the loin, a thick neck, a broad round head with
-            // a short broad muzzle and small round ears, heavy forelegs on big paws, a long thin tail
-            let fore = part == 4u || part == 5u;
-            if (leg) {
-                let lx = sign(q.x) * select(0.09, 0.085, fore);
-                let lz = select(-0.40, 0.33, fore);
-                let k = select(1.6, 1.8, fore) * (1.0 + 0.35 * smoothstep(0.12, 0.0, q.y));
-                r.x = lx + (q.x - lx) * k;
-                r.z = lz * 1.15 + (q.z - lz) * select(1.25, 1.5, fore);
-            } else if (part == 0u) {
-                r.z *= 1.15;
-                // (round in section, not boxy: fullest at mid height; the chest filled out in front into the neck)
-                r.x *= 1.3 * (1.0 - 0.18 * smoothstep(0.66, 0.82, q.y)) * (1.0 + 0.55 * smoothstep(0.36, 0.56, q.z) * smoothstep(0.5, 0.7, q.y));
-                if (q.y < 0.62) { r.y -= (0.62 - q.y) * 0.55 * smoothstep(-0.15, 0.2, q.z); }
-                // (the shoulder blades stand a little above the back)
-                r.y += 0.035 * smoothstep(0.12, 0.40, q.z) * smoothstep(0.70, 0.80, q.y);
-            } else if (part == 1u) {
-                // (the neck thick where it leaves the shoulders and slimming to the head, lofting smoothly into both)
-                let a = vec3f(0.0, 0.74, 0.40);
-                let e = vec3f(0.0, 0.248, 0.186);
-                let tt = clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
-                r = gz_about(q, a, a + e, mix(1.4, 1.1, smoothstep(0.0, 1.0, tt)));
-                // (carried forward and low, the head no higher than the shoulders: not reared up like a horse's)
-                r = gz_cat_neck(r, a);
-                r.z += 0.06;
-            } else if (part == 2u) {
-                let o = vec3f(0.0, 0.93, 0.55);
-                let ax = vec3f(0.0, -0.24, 0.97);
-                let d = q - o;
-                let al = dot(d, ax);
-                // (the muzzle cut short and kept broad)
-                let m = smoothstep(0.09, 0.14, al);
-                let al2 = select(al, 0.11 + (al - 0.11) * 0.4, al > 0.11);
-                r = o + ax * al2 * 0.95 + (d - ax * al) * vec3f(1.35, 1.2, 1.2) * (1.0 + 0.5 * m);
-                // (the skull round, not a box: drawn towards a ball behind the muzzle)
-                let sc = o + ax * 0.055 + vec3f(0.0, 0.012, 0.0);
-                let dv = r - sc;
-                r = sc + dv / max(length(dv), 1e-4) * mix(length(dv), 0.102, 0.6 * smoothstep(0.15, 0.07, al));
-                // (the ears: small and round, set wide)
-                if (q.y > 0.985) { let e = vec3f(sign(q.x) * 0.075, 0.985, 0.57); r = e + vec3f(sign(q.x) * 0.02, -0.01, 0.0) + (r - e) * vec3f(0.55, 0.42, 0.55); }
-                r = gz_cat_neck(r, vec3f(0.0, 0.74, 0.40));
-                r.z += 0.06;
-            } else if (part == 3u) {
-                // (the tail: thin, as long again, hanging and then lifting at the tip)
-                let a = vec3f(0.0, 0.73, -0.53);
-                let e = vec3f(0.0, -0.42, -0.28);
-                let t = clamp(dot(q - a, e) / dot(e, e), 0.0, 1.0);
-                let c = a + e * t;
-                r = a + e * t * 1.55 + (q - c) * 0.38 + vec3f(0.0, 0.12 * t * t * t, -0.06 * t * t * t);
-            }
-            r.y = gz_legs(r.y, 0.42, 0.86);
-        }
-    }
-    return r;
-}
-// The normal `n` of the mesh at `q` carried through gz_shape (`c` = gz_shape(q)): the inverse transpose of its
-// Jacobian, from forward differences, times n.
-fn gz_shape_normal(q: vec3f, n: vec3f, c: vec3f, kind: u32, part: u32) -> vec3f {
-    let e = 0.004;
-    let jx = gz_shape(q + vec3f(e, 0.0, 0.0), kind, part) - c;
-    let jy = gz_shape(q + vec3f(0.0, e, 0.0), kind, part) - c;
-    let jz = gz_shape(q + vec3f(0.0, 0.0, e), kind, part) - c;
-    let m = cross(jy, jz) * n.x + cross(jz, jx) * n.y + cross(jx, jy) * n.z;
-    let det = dot(jx, cross(jy, jz));
-    if (dot(m, m) < 1e-20 || abs(det) < 1e-14) { return n; }
-    return normalize(m * sign(det));
-}
-// A big cat's neck and head pitched forward and down about the root of the neck (a, rest pose).
-fn gz_cat_neck(p: vec3f, a: vec3f) -> vec3f {
-    let d = p - a;
-    let c = 0.966;
-    let s = 0.259;
-    return a + vec3f(d.x, d.y * c - d.z * s, d.y * s + d.z * c);
 }
 // How wary each kind is of the player: (starts to flee, fully fled, metres it runs)
 fn gz_wary(kind: u32) -> vec3f {
@@ -693,7 +407,7 @@ fn fa_pt(sid: u32, k: u32) -> vec3f {
 
 // lp: the vertex at the animal's size, before it is turned. ang: the instance's heading. d: metres to the camera.
 // sun_h: sine of the sun's height here. maxd: the archetype's draw distance. fade 0 = not drawn.
-fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, fl: vec4f, wnd: vec4f, gp: vec2f, fv: vec4f, pl: vec4f) -> FaunaPose {
+fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u32, ipos: vec3f, sid: u32, scale: f32, ang: f32, d: f32, sun_h: f32, maxd: f32, cam: vec3f, wnd: vec4f, gp: vec2f, pl: vec4f) -> FaunaPose {
     var o: FaunaPose;
     o.p = lp; o.n = nn; o.color = col; o.fade = 0.0; o.glow = 0.0; o.pat = vec3f(0.0);
     let sp = code >> 5u;
@@ -993,361 +707,6 @@ fn fauna_pose(lp: vec3f, nn: vec3f, col: vec3f, uv: vec2f, code: u32, packed: u3
         }
         // a third are egrets
         if (tinted && rand_u(sid * 89u + 5u) < 0.35) { c = mix(col, vec3f(0.88, 0.88, 0.85), 0.9); }
-    } else {
-        // the large animals, all on the deer rig, drawn with one of three builds (gz_rig): grazers graze with the
-        // head down for a while, then look up; every so often they take a few slow steps to fresh grass; the tail
-        // flicks. Hunters stand and look about, and stalk and chase the herd they lie up by (gz_hunt).
-        let kind = (packed >> 15u) & 15u;
-        let rig = gz_rig(kind);
-        let bison = rig == 2u;
-        let hunter = rig == 3u;
-        let q0 = lp / scale;
-        // what only some wear: antlers on four stags in ten (most caribou, of either sex), horns on the bison build,
-        // most gazelles and every mountain goat, a beard on the bison build
-        let horned = rand_u(sid * 97u + 1u);
-        let antlered = (kind == 0u && horned < 0.4) || ((kind == 3u || kind == 4u) && horned < 0.5) || (kind == 9u && horned < 0.85);
-        // Spring: some herds have young at heel (fauna.rs `young` puts each at an adult's side and marks it in its
-        // position's y). It comes in with the births in spring, small, and grows through the summer and the autumn;
-        // from late winter until the next spring's births it is not about
-        let young = !hunter && (bitcast<u32>(ipos.y) & 1u) == 1u;
-        if (young) {
-            here = smoothstep(0.15, 0.45, sw) * (1.0 - smoothstep(3.45, 3.85, sw));
-            ys = mix(0.45, 0.9, smoothstep(0.3, 3.2, sw));
-        }
-        // the dry season of the tropics: the savanna's herds draw in to the water. Herds away from it leave, those
-        // by it stay, and more come in to it (fauna.rs marks which a herd is in its position's z: 0 away, 1 by the
-        // water, 2 come in for the dry season only)
-        if (kind == 1u || kind == 5u || kind == 6u) {
-            let wf = bitcast<u32>(ipos.z) & 3u;
-            if (wf == 0u) { here *= 1.0 - 0.75 * dry; } else if (wf == 2u) { here *= dry; }
-        }
-        if ((part == 8u && (!antlered || young)) || ((part == 9u || part == 11u) && !bison) || (part == 10u && (!((kind == 1u && horned < 0.85) || kind == 10u) || young))) { return o; }
-        // (whose build a piece is rides in the pivot's height: + 10 the deer's, + 20 the bison's, + 30 the hunter's)
-        let km = floor(uv.x / 10.0);
-        let uvp = vec2f(uv.x - km * 10.0, uv.y);
-        if (km != f32(rig)) { return o; }
-        p = gz_shape(q0, kind, part) * scale;
-        // (a big cat is the hunters' mesh drawn much broader and rounder: its normals bent the same way, or the light
-        // falls on it as on the slim wolf's and every face of the mesh shows)
-        if (kind == 12u && !(part == 2u && q0.y > 0.97)) { n = gz_shape_normal(q0, nn, p / scale, kind, part); }
-        if (bison) {
-            var wool = gz_bison_wool(q0, part) * select(1.0, select(2.0, 0.0, kind == 6u), kind != 2u);
-            if (kind == 8u && (part == 12u || part == 1u)) {
-                // (a musk-ox is shaggy all over, the guard hair longest in the skirt)
-                let h = rand_u(u32(i32(floor(q0.x * 300.0)) + 4096) * 73u + u32(i32(floor(q0.y * 300.0)) + 4096) * 151u + u32(i32(floor(q0.z * 300.0)) + 4096) * 997u + 31u);
-                wool = 0.015 + (0.035 + 0.05 * smoothstep(0.8, 0.55, q0.y)) * (h * h * 1.3 - 0.1);
-            }
-            p += nn * wool * scale;
-        }
-        if (kind == 10u && (part == 0u || part == 1u || (part >= 4u && q0.y > 0.35))) {
-            // (a mountain goat's shaggy white coat: long under the belly, in the pantaloons and the beard)
-            let h = rand_u(u32(i32(floor(q0.x * 300.0)) + 4096) * 73u + u32(i32(floor(q0.y * 300.0)) + 4096) * 151u + u32(i32(floor(q0.z * 300.0)) + 4096) * 997u);
-            p += nn * scale * (0.012 + 0.03 * smoothstep(0.8, 0.62, q0.y)) * (h * 1.2 + 0.2);
-        }
-        // (the winter coat of the deer, elk, caribou, bison, musk-oxen and wolves of cold country: thicker, and
-        // greyer and paler below)
-        let wcoat = winter * cold * select(0.0, 1.0, kind == 0u || kind == 2u || kind == 3u || kind == 8u || kind == 9u || kind == 11u);
-        if (wcoat > 0.0 && (part == 0u || part == 1u || part == 12u)) { p += nn * scale * 0.03 * wcoat * smoothstep(0.3, 0.6, q0.y); }
-        var graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
-        if (bison) { graze = max(graze, 0.35); }
-        if (hunter) { graze = 0.0; }
-        // the walk: a new spot a metre or two off every 15 to 30 s, reached in a few unhurried steps
-        let wq = t / (15.0 + 15.0 * r2) + ph;
-        let wk = u32(floor(wq));
-        let wf = fract(wq);
-        let wa = fa_pt(sid, wk).xz * 1.6;
-        let wb = fa_pt(sid, wk + 1u).xz * 1.6;
-        let wc = fa_pt(sid, wk + 2u).xz * 1.6;
-        let wm = smoothstep(0.0, 0.24, wf);
-        off = vec3f(mix(wa.x, wb.x, wm), 0.0, mix(wa.y, wb.y, wm));
-        var walk = smoothstep(0.0, 0.03, wf) * (1.0 - smoothstep(0.20, 0.25, wf));
-        a = fa_head(mix(normalize(wb - wa + vec2f(1e-4, 0.0)), normalize(wc - wb + vec2f(1e-4, 0.0)), smoothstep(0.80, 1.0, wf)));
-        // the player: heads come up and turn to watch; nearer, the animal is startled. It freezes for a moment with its
-        // head up, wheels round and runs (a deer with its white tail raised), gathering speed over a few strides,
-        // slows and stops a fair way off; antelope keep a wider distance in the open; bison only trot off a little;
-        // hunters keep well clear. How far it has got, how fast it is going and which way it faces come from
-        // fl/fv (fauna_vs gz_flight: worked out from where the player has walked and when), so the flight runs at
-        // the animal's own pace however fast the player comes on. It stays off while the player is about, then
-        // turns and comes back at a walk.
-        let aw = fa_away(ipos, cam);
-        let wr = gz_wary(kind);
-        var al = max(smoothstep(wr.x + 18.0, wr.x + 4.0, d), fl.w);
-        let spd = abs(fv.w);
-        let out = clamp(fv.z / wr.z, 0.0, 1.0);
-        var fled = fl.z;
-        var run = smoothstep(0.3, 0.6, spd / gz_speed(kind).y) * smoothstep(1.5, 3.0, spd);
-        var face = fl.xy;
-        var flee = fv.xy * fv.z;
-        walk = max(walk * (1.0 - fled), smoothstep(0.1, 0.5, spd) * (1.0 - run));
-        let jit = (r2 - 0.5) * 0.7;
-        var hunting = 0.0;
-        var feed = 0.0;
-        var lie = 0.0;
-        // (the herd's straggler, which a chase that ends in a kill runs down: fauna.rs prey marks it in its position)
-        let prey = !hunter && (bitcast<u32>(ipos.x) & 1u) == 1u;
-        let hb = (packed >> 19u) & 127u;
-        if (hb != 0u) {
-            // a hunt: the hunters creep up and (if it comes to it) dash in; their herd looks up, then bolts away from
-            // them, and drifts back once they have gone back to where they lie up
-            let hu = gz_hunt(hb, t);
-            let kl = gz_kill(hb, t, hu.y);
-            let ho = gz_hunt_off(hb);
-            let hd = normalize(ho);
-            let dt_u = 0.25 / hu.z;
-            var hm = vec2f(0.0);
-            var hv = 0.0;
-            if (hunter) {
-                let s0 = gz_stalk(hu.x, hu.y, kl.x);
-                hm = -ho * s0;
-                off.y += gz_rise(packed) * s0;
-                hv = length(ho) * (s0 - gz_stalk(hu.x - dt_u, hu.y, kl.x)) / 0.25;
-                // (creeping, the body low and the head forward; facing the herd at rest; crouched over a kill)
-                feed = gz_feed(hu.x, kl.x);
-                hunting = max(smoothstep(0.2, 0.25, hu.x) * (1.0 - smoothstep(0.58, 0.6, hu.x)), feed);
-                face = mix(face, select(hd, -hd, hv >= 0.0), step(0.02, abs(hv)) * (1.0 - fled));
-                if (abs(hv) < 0.02) { a = mix(a, fa_head(-hd), 0.8 * (1.0 - fled)); }
-            } else if (prey && kl.x > 0.5) {
-                // the straggler, run down: it bolts the way the herd does but the hunters reach it a little past the
-                // herd's middle, where it goes down and lies until they leave, then fades (and is back in the herd,
-                // fading in, as the next cycle starts)
-                let fr = 0.3 * length(ho);
-                let v0 = smoothstep(0.598, 0.645, hu.x);
-                hm = -hd * fr * v0;
-                off.y += gz_rise(packed) * (fr / 45.0) * v0;
-                hv = fr * (v0 - smoothstep(0.598, 0.645, hu.x - dt_u)) / 0.25;
-                al = max(al, smoothstep(0.50, 0.58, hu.x));
-                face = mix(face, -hd, step(0.02, abs(hv)) * (1.0 - fled));
-                lie = smoothstep(0.638, 0.668, hu.x);
-                gone = max(gone, smoothstep(0.86, 0.90, hu.x));
-            } else {
-                let hj = fa_rot2(-hd, jit * 0.8);
-                let b0 = gz_bolt(hu.x, hu.y, kl.x);
-                hm = hj * 45.0 * b0;
-                off.y += gz_rise(packed) * b0;
-                hv = 45.0 * (b0 - gz_bolt(hu.x - dt_u, hu.y, kl.x)) / 0.25;
-                al = max(al, smoothstep(0.50, 0.58, hu.x) * (1.0 - smoothstep(mix(0.78, 0.92, kl.x), mix(0.86, 0.98, kl.x), hu.x)));
-                face = mix(face, select(-hj, hj, hv >= 0.0), step(0.02, abs(hv)) * (1.0 - fled));
-            }
-            off += vec3f(hm.x, 0.0, hm.y);
-            let hr = smoothstep(2.0, 3.5, abs(hv));
-            run = max(run, hr);
-            walk = max(walk, smoothstep(0.1, 0.4, abs(hv)) * (1.0 - hr));
-            fled = max(fled, step(0.1, abs(hv)));
-        }
-        // (deer, small deer and hunters slip out of sight into cover; the herds of the open stay in view)
-        if (kind == 0u || kind == 3u || kind == 4u || hunter) { gone = max(gone, smoothstep(0.7, 1.0, out)); }
-        if (prey && hb != 0u) {
-            let hu0 = gz_hunt(hb, t);
-            gone = max(gone, gz_kill(hb, t, hu0.y).y * (1.0 - smoothstep(0.0, 0.04, hu0.x)));
-        }
-        // (off where it ran to, once over its fright, it puts its head down again)
-        let settled = step(0.999, out) * (1.0 - smoothstep(0.0, 0.3, spd)) * (1.0 - fl.w);
-        graze *= 1.0 - max(al, fled * (1.0 - settled));
-        a = fa_head(normalize(mix(fa_dir(a), face, fled) + face * 1e-3));
-        off += vec3f(flee.x, 0.0, flee.y);
-        // the gaits: a walk (each leg in turn) and a bound (forelegs together, hind legs together, the body rocking)
-        let gp = t * select(select(2.1, 1.5, bison), 2.4, hunter) + ph;
-        let wp = t * select(0.95, 1.2, hunter) + ph;
-        let step_ = walk * (1.0 - run);
-        off.y += select(select(0.30, 0.10, bison), 0.12, hunter) * scale * run * abs(sin(gp * 3.14159));
-        // (a hunter on the stalk goes low)
-        off.y -= 0.10 * scale * hunting;
-        var look = wrap_pi(fa_head(-aw) - a);
-        look = clamp(look, -1.3, 1.3) * al * (1.0 - run);
-        if (part == 1u || part == 2u || (part >= 8u && part <= 11u)) {
-            if (part != 1u) {
-                // the head hinges at the poll, so the muzzle points at the grass and not back between the legs
-                var poll = gz_shape(vec3f(0.0, 1.26, 0.69), kind, 1u);
-                if (bison) { poll = gz_shape(vec3f(0.0, 0.90, 1.00), kind, 1u); }
-                if (hunter) { poll = gz_shape(vec3f(0.0, 0.93, 0.56), kind, 1u); }
-                poll *= scale;
-                // (a bison carries its great head with the face near upright)
-                let pd = select(-1.30 * graze, -0.6 * graze - select(0.0, 0.22, kind == 2u), bison);
-                p = fa_rx(p - poll, pd) + poll;
-                n = fa_rx(n, pd);
-            }
-            let piv = gz_shape(vec3f(0.0, uvp.x, uvp.y), kind, 1u) * scale;
-            let turn = (1.0 - graze) * 0.6 * sin(t * 0.23 + ph * 3.0) * (1.0 - al) + look;
-            var down = 2.25 * graze + (1.0 - graze) * 0.10 * sin(t * 0.4 + ph) * (1.0 - al) - 0.25 * run - 0.3 * step_ * (1.0 - graze);
-            // (a deer carries its neck leaning forward, the head out in front of the chest, not stacked over it)
-            if (rig == 1u && kind != 1u && kind != 5u && kind != 7u) { down += (0.30 + 0.2 * step_) * (1.0 - graze); }
-            // (a bison carries its head low already: it only has to drop it to the grass, or lift it a little)
-            if (bison) { down = 0.9 * graze + (1.0 - graze) * (0.06 * sin(t * 0.4 + ph) * (1.0 - al) - 0.18 * al) - 0.15 * run; }
-            // (a hunter carries its head level, lower on the stalk)
-            if (hunter) { down = 0.10 * sin(t * 0.3 + ph) * (1.0 - al) + 0.35 * hunting + 0.1 * run + 0.55 * feed; }
-            // (a big cat walks with its head low, nodding at each step)
-            if (kind == 12u) { down += step_ * (0.10 + 0.07 * sin(wp * 12.566371)); }
-            // (a deer's neck bends rather than hinges: its foot, deep in the shoulders, keeps the chest's line and the
-            // turn grows up the neck, so the foot never swings out of the chest in a hard edge; grazing it swings
-            // down whole. The bison's short neck hinges.)
-            var bend = 1.0;
-            if (part == 1u && rig == 1u) { bend = smoothstep(0.04, 0.42, dot(q0 - vec3f(0.0, 0.86, 0.34), vec3f(0.0, 0.764, 0.645))); }
-            let dn_a = down * mix(bend, 1.0, graze);
-            let tn_a = turn * bend;
-            p = fa_ry(fa_rx(p - piv, dn_a), tn_a) + piv;
-            n = fa_ry(fa_rx(n, dn_a), tn_a);
-        } else if (part == 3u) {
-            let piv = gz_shape(vec3f(0.0, uvp.x, uvp.y), kind, 3u) * scale;
-            let fk = sin(t * 8.0 + ph) * smoothstep(0.6, 0.9, sin(t * 0.6 + ph * 2.0)) * (1.0 - al) * select(1.0, 0.25, hunter);
-            p.x += (piv.y - p.y) * 0.8 * fk;
-            // (raised when alarmed: the white flag of a deer; a hunter's tail streams out behind at a run)
-            var flag = select(-1.9 * max(run, 0.5 * al), 0.0, bison || kind == 5u || kind == 7u);
-            if (hunter) { flag = -1.0 * run - 0.3 * hunting; }
-            p = fa_rx(p - piv, flag) + piv;
-            n = fa_rx(n, flag);
-        } else if (part >= 4u && part <= 7u) {
-            let hind = part >= 6u;
-            let right = (part & 1u) == 1u;
-            let bound = sin((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853);
-            // (walk: left hind, left fore, right hind, right fore, a quarter apart)
-            let walk_ph = select(0.25, 0.0, hind) + select(0.0, 0.5, right);
-            // (a big cat walks loose and long-striding, the paws lifted high)
-            let cat_w = select(1.0, 1.35, kind == 12u);
-            let sw = run * select(0.75, 0.45, bison) * bound + step_ * 0.32 * cat_w * sin((wp + walk_ph) * 6.2831853);
-            // the knee (fore) or hock (hind) folds as the leg comes forward: the hoof back and up, or forward
-            let fold = run * max(0.0, cos((gp + select(0.0, 0.5, hind) + select(0.0, 0.09, right)) * 6.2831853)) + step_ * 0.6 * cat_w * cat_w * max(0.0, cos((wp + walk_ph) * 6.2831853)) + 0.35 * hunting;
-            var kn = select(vec2f(0.38, 0.0), vec2f(0.44, -0.10), hind);
-            var lz = select(0.36, -0.40, hind);
-            if (bison) { kn = select(vec2f(0.34, 0.0), vec2f(0.36, -0.10), hind); lz = select(0.52, -0.62, hind); }
-            if (hunter) { kn = select(vec2f(0.30, 0.0), vec2f(0.27, -0.08), hind); lz = select(0.33, -0.40, hind); }
-            let kz = lz + kn.y;
-            let kp = gz_shape(vec3f(q0.x, kn.x, kz), kind, part) * scale;
-            let kw = smoothstep(kn.x + 0.03, kn.x - 0.03, q0.y);
-            let ka = select(1.1, -0.9, hind) * fold * kw;
-            p = fa_rx(p - kp, ka) + kp;
-            n = fa_rx(n, ka);
-            let piv = gz_shape(vec3f(0.0, uvp.x, uvp.y), kind, part) * scale;
-            p = fa_rx(p - piv, sw) + piv;
-            n = fa_rx(n, sw);
-        }
-        // (a big cat's spine flexes as it walks: shoulders and hips swing to opposite sides)
-        if (kind == 12u) {
-            let fx = 0.07 * step_ * sin(wp * 6.2831853) * clamp(q0.z * 2.2, -1.0, 1.0);
-            p = fa_ry(p, fx);
-            n = fa_ry(n, fx);
-        }
-        // the body rocks over the bound
-        let rock = select(0.14, 0.05, bison) * run * sin(gp * 6.2831853);
-        let hip = vec3f(0.0, select(0.8, 0.6, hunter), 0.0) * scale;
-        p = fa_rx(p - hip, rock) + hip;
-        n = fa_rx(n, rock);
-        if (lie > 0.0) {
-            // (the prey, down: rolled onto its side, the legs out)
-            let hc = vec3f(0.0, 0.75 * scale, 0.0);
-            p = fa_rz(p - hc, 1.45 * lie) + hc - vec3f(0.0, 0.55 * scale * lie, 0.0);
-            n = fa_rz(n, 1.45 * lie);
-        }
-        if (tinted) {
-            // the coat (the mesh colour is the pattern: r pale underside, g white, b dark)
-            var coat = vec3f(0.31, 0.22, 0.155);
-            var pale = vec3f(0.58, 0.52, 0.44);
-            var white = vec3f(0.84, 0.82, 0.78);
-            var dark = vec3f(0.09, 0.07, 0.06);
-            // (patterns too fine for the mesh are drawn per pixel, and fade out with distance before they shimmer)
-            let pf = 1.0 - smoothstep(22.0, 45.0, d);
-            if (kind == 1u) {
-                // gazelle: a sandy fawn back, a white belly and the dark band along the flank between them
-                coat = vec3f(0.50, 0.38, 0.26);
-                pale = vec3f(0.87, 0.85, 0.81);
-                c = mix(coat, pale, smoothstep(0.40, 0.55, col.r));
-                if (part == 0u) { o.pat = vec3f(0.0, smoothstep(-0.5, -0.35, q0.z) * (1.0 - smoothstep(0.42, 0.55, q0.z)), 1.0); }
-                c = mix(mix(c, white, col.g), dark, col.b);
-            } else if (bison) {
-                if (kind == 2u) {
-                    // bison: brown hindquarters, the woolly forehand, neck, chaps and head near black, a warmer crest
-                    // of wool along the hump
-                    c = mix(vec3f(0.24, 0.165, 0.105), vec3f(0.125, 0.09, 0.065), smoothstep(-0.35, 0.10, q0.z));
-                    c = mix(c, vec3f(0.22, 0.15, 0.09), smoothstep(1.22, 1.38, q0.y) * select(0.0, 1.0, part == 12u));
-                    if (part == 1u || part == 4u || part == 5u || part == 11u) { c = vec3f(0.16, 0.115, 0.08); }
-                    if (part == 6u || part == 7u) { c = vec3f(0.17, 0.12, 0.08); }
-                    // (the head a dark brown, not black: its eyes, nostrils and horn roots have to show against it)
-                    if (part == 2u) { c = vec3f(0.19, 0.135, 0.095); }
-                } else if (kind == 6u) {
-                    // wildebeest: slate grey, darker over the forehand where its faint bands are, the face, mane,
-                    // beard, tail and legs near black
-                    c = mix(vec3f(0.36, 0.35, 0.33), vec3f(0.25, 0.24, 0.23), smoothstep(-0.3, 0.3, q0.z));
-                    if (part == 1u || part == 2u || part == 11u || part == 3u) { c = vec3f(0.09, 0.085, 0.08); }
-                    if (part >= 4u && part <= 7u) { c = mix(c, vec3f(0.12, 0.11, 0.10), smoothstep(0.55, 0.35, q0.y)); }
-                    // (the bands, drawn per pixel: dark enough to read at 30 m, kept a little further than finer coats)
-                    if (part == 12u) { o.pat = vec3f(12.0 + 0.9 * (1.0 - smoothstep(32.0, 65.0, d)), 0.40, 3.0); }
-                    if (part == 12u) { c = mix(c, vec3f(0.09, 0.085, 0.08), smoothstep(1.22, 1.3, q0.y) * smoothstep(0.3, 0.6, q0.z) * smoothstep(0.08, 0.02, abs(q0.x))); }
-                } else {
-                    // musk-ox: dark brown wool to the knees, browner at the ends of the skirt, a pale saddle, pale socks,
-                    // the pale boss of the horns
-                    c = mix(vec3f(0.11, 0.08, 0.055), vec3f(0.22, 0.15, 0.09), smoothstep(0.75, 0.5, q0.y) * select(0.0, 1.0, part == 12u));
-                    if (part == 12u) { c = mix(c, vec3f(0.42, 0.35, 0.26), smoothstep(1.02, 1.12, q0.y) * smoothstep(-0.55, -0.25, q0.z) * smoothstep(0.35, 0.05, q0.z)); }
-                    if (part >= 4u && part <= 7u) { c = mix(c, vec3f(0.62, 0.57, 0.48), smoothstep(0.22, 0.12, q0.y)); }
-                }
-                // the tail darkens into its tuft
-                if (part == 3u) { c = mix(c, vec3f(0.07, 0.05, 0.038), smoothstep(0.82, 0.70, q0.y)); }
-                // (the wool, drawn per pixel: long and curly over the forehand, short on the hindquarters)
-                if (kind != 6u) {
-                    var wl = select(0.35, 1.0, part == 1u || part == 2u || part == 3u || part == 11u || ((part == 4u || part == 5u) && q0.y > 0.40));
-                    if (part == 12u) { wl = select(mix(0.3, 1.0, smoothstep(-0.3, 0.1, q0.z)), 1.0, kind == 8u); }
-                    if (part != 9u) { o.pat = vec3f(0.0, wl * (1.0 - col.b), 2.0); }
-                }
-                // (the muzzle: black, bare and wet)
-                c = mix(c, vec3f(0.06, 0.055, 0.05), col.b);
-            } else if (hunter) {
-                if (kind == 11u) {
-                    // wolf: grizzled grey-brown, pale below and on the legs, a darker saddle, the tail's dark tip
-                    coat = vec3f(0.40, 0.37, 0.33);
-                    pale = vec3f(0.76, 0.72, 0.64);
-                    dark = vec3f(0.13, 0.12, 0.11);
-                } else {
-                    // big cat: tawny, pale beneath, the tail's tuft and the backs of the ears dark
-                    coat = vec3f(0.58, 0.45, 0.29);
-                    pale = vec3f(0.84, 0.78, 0.65);
-                    dark = vec3f(0.10, 0.07, 0.05);
-                }
-                // (a big cat's face and legs are tawny like the rest: only the belly, the throat and the chin are pale)
-                let pc = select(col.r, col.r * select(0.35, 0.5, part == 1u), kind == 12u && part != 0u);
-                c = mix(mix(mix(coat, pale, pc), white, col.g), dark, col.b);
-            } else {
-                if (kind == 3u) { coat = vec3f(0.38, 0.25, 0.15); pale = vec3f(0.30, 0.22, 0.15); white = vec3f(0.74, 0.64, 0.48); }
-                if (kind == 4u) { coat = vec3f(0.44, 0.25, 0.13); pale = vec3f(0.60, 0.46, 0.34); white = vec3f(0.62, 0.52, 0.42); }
-                if (kind == 5u) { coat = vec3f(0.86, 0.85, 0.80); pale = coat; white = coat; dark = vec3f(0.05, 0.045, 0.04); }
-                if (kind == 7u) { coat = vec3f(0.33, 0.30, 0.26); pale = vec3f(0.74, 0.71, 0.65); white = pale; dark = vec3f(0.14, 0.12, 0.10); }
-                if (kind == 9u) { coat = vec3f(0.38, 0.33, 0.27); pale = vec3f(0.80, 0.77, 0.70); dark = vec3f(0.17, 0.13, 0.10); }
-                if (kind == 10u) { coat = vec3f(0.90, 0.88, 0.82); pale = coat; white = coat; dark = vec3f(0.10, 0.09, 0.08); }
-                // (the pale underside of a wild ass or a caribou is sharp-edged: only where the mesh is palest)
-                let pr = select(col.r, smoothstep(0.45, 0.6, col.r), kind == 7u || kind == 9u);
-                c = mix(mix(mix(coat, pale, pr), white, col.g), dark, col.b);
-                // (the elk's dark neck and mane; the caribou's pale neck and its dark legs)
-                if (kind == 3u && (part == 1u || part == 2u)) { c = mix(c, vec3f(0.17, 0.12, 0.085), 0.8 * (1.0 - col.b)); }
-                if (kind == 9u && part == 1u) { c = pale; }
-                if (kind == 9u && part >= 4u && part <= 7u) { c = mix(c, dark, smoothstep(0.6, 0.4, q0.y)); }
-                // (the wild ass's dark line down the back)
-                if (kind == 7u && part == 0u) { c = mix(c, vec3f(0.15, 0.12, 0.10), smoothstep(0.05, 0.025, abs(q0.x)) * smoothstep(0.95, 1.02, q0.y)); }
-                // (its mane dark, the muzzle and the eye pale)
-                if (kind == 7u && part == 1u) { c = mix(c, vec3f(0.15, 0.12, 0.10), smoothstep(0.2, 0.6, gz_mane(q0))); }
-                if (kind == 7u && part == 2u) { c = mix(c, pale, smoothstep(0.17, 0.23, dot(q0 - vec3f(0.0, 1.305, 0.63), vec3f(0.0, -0.293, 0.956))) * (1.0 - col.b)); }
-                // (a zebra's stripes, a mountain goat's long hair: per pixel)
-                if (kind == 5u && part != 8u && part != 10u) { o.pat = vec3f(f32(part) + 0.9 * pf, 1.0, 3.0); }
-            }
-            if (part < 8u || part == 12u) {
-                let g = dot(c, vec3f(0.3, 0.5, 0.2));
-                c = mix(c, vec3f(g) * vec3f(1.30, 1.27, 1.20) + 0.04, 0.45 * wcoat);
-            }
-            if (part == 8u) {
-                // antler: brown bone, paler to the tips (a caribou's pale all over)
-                c = mix(vec3f(0.33, 0.27, 0.20), vec3f(0.80, 0.75, 0.66), smoothstep(1.50, 1.70, q0.y));
-                if (kind == 9u) { c = mix(vec3f(0.55, 0.50, 0.42), vec3f(0.82, 0.78, 0.70), smoothstep(1.45, 1.65, q0.y)); }
-            } else if (part == 9u) {
-                // a horn of the bison build: grey-brown and rough at the root, black and smooth to the tip
-                c = mix(vec3f(0.25, 0.225, 0.19), vec3f(0.035, 0.032, 0.03), smoothstep(0.03, 0.15, length(vec2f(abs(q0.x) - 0.12, q0.y - 0.925))));
-                if (kind == 8u) { c = mix(vec3f(0.55, 0.50, 0.42), vec3f(0.12, 0.10, 0.08), smoothstep(0.08, 0.2, length(vec2f(abs(q0.x) - 0.12, q0.y - 0.925)))); }
-            } else if (part == 10u) {
-                // a gazelle's horn: dark, the rings (col.r) catching the light, the tip smooth (a goat's black)
-                c = vec3f(0.10, 0.085, 0.065) * (0.75 + 0.6 * col.r);
-                if (kind == 10u) { c = vec3f(0.05, 0.045, 0.04); }
-            }
-            // the face (eyes, nostrils, a gazelle's markings) is finer than the head's facets: drawn per pixel from the
-            // point on the head at rest (pat.z: 10 gazelle, 20 bison, 30 deer; pat.y how much of the markings show)
-            if (part == 2u && kind == 1u) { o.pat = vec3f(0.0, pf, 10.0); }
-            else if (part == 2u && kind == 2u) { o.pat = vec3f(0.0, 1.0, 20.0); }
-            else if (part == 2u && rig == 1u && kind != 5u) { o.pat = vec3f(0.0, 1.0, 30.0); }
-        }
     }
     o.p = fa_ry(p, a) * ys + off;
     o.n = fa_ry(n, a);
@@ -1385,11 +744,6 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
         gp = G.cam_pos.xz + (trot * (ipos - cam_l)).xz;
         wnd = vec4f(normalize(transpose(trot) * vec3f(0.9439, 0.0, 0.3304)), wind_gust(gp, G.cam_pos.w));
     }
-    // (a large animal's flight from the player: gz_flight)
-    var fp: FlightPose;
-    fp.face = vec4f(0.0);
-    fp.run = vec4f(0.0);
-    if (((packed >> 12u) & 7u) == 6u) { fp = gz_flight(ipos, cam_l, trot, (packed >> 15u) & 15u, sid); }
     // the season of the animal's own place, as the plants round it have it (veg vs: AX): x its phase (0 spring ..
     // 3 winter), y the winter's snow lying there, z the tropical dry season there, w how cold the place is (0 warm
     // .. 1 the cold of boreal country and colder); the camera's where the tile has no climate
@@ -1399,7 +753,7 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
         season_set(ax.c.w, tp);
         pl = vec4f(g_sea.x, winter_snow(g_sea_winter, tp, ax.c.z - 1.0), g_sea_dry * tropical_dry_share(ax.c.z - 1.0), 1.0 - smoothstep(0.30, 0.45, tp));
     }
-    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, fp.face, wnd, gp, fp.run, pl);
+    let f = fauna_pose(v.pos * scale, v.normal.xyz, v.color.rgb, v.uv, (v.flags >> 20u) & 0xffu, packed, ipos, sid, scale, ang, d, sun_h, arch.lod_d.w, cam_l, wnd, gp, pl);
     if (f.fade <= 0.0) { return o; }
     let rel = trot * (ipos + f.p - cam_l);
     o.clip = P.view_proj * vec4f(rel, 1.0);
@@ -1425,6 +779,656 @@ fn fauna_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3
         if (((v.flags >> 16u) & 0xfu) == 0u) { o.dither.x = select(x, -1.0, x <= 0.0); } else { o.dither.y = select(x, 2.0, x >= 1.0); }
     }
     return o;
+}
+
+// ---- the large animals (beasts.rs): a skeleton posed afresh for every vertex -------------------------------------
+const MAT_BEAST: u32 = 8u;
+const BZ_RIG: u32 = 80u;       // where the rigs start in `archs` (renderer.rs MAX_ARCH), six entries to a kind
+const BZ_HAIR: u32 = 0u;
+const BZ_HORN: u32 = 1u;
+const BZ_HOOF: u32 = 2u;
+const BZ_EYE: u32 = 3u;
+const BZ_NOSE: u32 = 4u;
+const BZ_ANTLER: u32 = 5u;
+const BZ_EAR: u32 = 6u;
+fn bz_j(kind: u32, i: u32) -> vec4f {
+    let e = BZ_RIG + kind * 6u + (i >> 2u);
+    switch (i & 3u) {
+        case 0u: { return archs[e].lod_d; }
+        case 1u: { return archs[e].bound; }
+        case 2u: { return archs[e].thin; }
+        default: { return archs[e].season; }
+    }
+}
+// <beasts> (the test bench in beasts.rs poses the skeleton with this section alone)
+// What an animal is doing, all in its own frame at instance scale 1 (metres; z ahead, x to its left).
+struct Doing {
+    kind: u32,
+    dist: f32,    // how far it has come along its way (m): the phase of its legs, so a foot on the ground stays there
+    speed: f32,   // m/s
+    graze: f32,   // 0..1 head down in the grass
+    alarm: f32,   // 0..1 head up, ears forward
+    look: f32,    // the way the head turns (radians)
+    creep: f32,   // 0..1 low on a stalk
+    lie: f32,     // 0..1 lying with its legs under it
+    stot: f32,    // 0..1 bounding on stiff legs
+    slope: vec2f, // how much the ground rises to the left, and ahead
+    t: f32,
+    ph: f32,      // its own phase (radians)
+};
+struct Limb { r: mat3x3f, o: vec3f, t: vec3f };
+fn bz_rx(a: f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
+fn bz_ry(a: f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c); }
+fn bz_at(l: Limb, p: vec3f) -> vec3f { return l.r * (p - l.o) + l.t; }
+// (in the plane of a leg: y, z) v turned by the turn cs (cosine, sine), and the turn that takes direction a to b
+fn bz_turn(v: vec2f, cs: vec2f) -> vec2f { return vec2f(v.x * cs.x - v.y * cs.y, v.x * cs.y + v.y * cs.x); }
+fn bz_between(a: vec2f, b: vec2f) -> vec2f {
+    let k = 1.0 / max(length(a) * length(b), 1e-6);
+    return vec2f(dot(a, b), a.x * b.y - a.y * b.x) * k;
+}
+// One foot in a gait: x how far ahead of where it stands at rest, y how high (0..1 of the gait's lift), z how far it
+// is rolled over its toe. ph: its phase, 0 as it comes down; duty: the share of the stride it stays down.
+fn bz_step(ph: f32, duty: f32, stride: f32) -> vec3f {
+    let half = 0.5 * stride * duty;
+    if (ph < duty) {
+        let u = ph / duty;
+        return vec3f(half * (1.0 - 2.0 * u), 0.0, 0.55 * smoothstep(0.72, 1.0, u));
+    }
+    let u = (ph - duty) / (1.0 - duty);
+    // (it leaves the ground and comes back to it moving with the ground: a cubic through both)
+    let v = -2.0 * half * (1.0 - duty) / duty;
+    let u2 = u * u;
+    let u3 = u2 * u;
+    let z = -half * (2.0 * u3 - 3.0 * u2 + 1.0) + half * (3.0 * u2 - 2.0 * u3) + v * 0.6 * (2.0 * u3 - 3.0 * u2 + u);
+    return vec3f(z, sin(3.14159265 * u) * (1.15 - 0.3 * u), 0.55 * (1.0 - u) + 0.75 * sin(3.14159265 * u));
+}
+struct Gaits { walk: f32, trot: f32, run: f32 };
+fn bz_gaits(d: Doing, e2: vec4f) -> Gaits {
+    let moving = smoothstep(0.02, 0.25, d.speed);
+    let tr = smoothstep(e2.y * 0.85, e2.y * 1.25, d.speed);
+    let ga = smoothstep(e2.z * 0.85, e2.z * 1.25, d.speed);
+    return Gaits(moving * (1.0 - tr), tr * (1.0 - ga), ga);
+}
+// The place, the turn and the pivot of bone `b`.
+fn bz_bone(b: u32, d: Doing) -> Limb {
+    let k = d.kind;
+    let e0 = bz_j(k, 19u);
+    let e1 = bz_j(k, 20u);
+    let e2 = bz_j(k, 21u);
+    let e3 = bz_j(k, 22u);
+    let H = e2.x;
+    let g = bz_gaits(d, e2);
+    let up = 1.0 - d.lie;
+    let TAU = 6.2831853;
+    let xw = d.dist / e0.x;
+    let xt = d.dist / e0.y;
+    let xg = d.dist / e0.z;
+    // the trunk: two bobs to a stride of the walk and the trot, one to the gallop's, which also rocks and bends it
+    var heave = -0.010 * H * g.walk * (1.0 - cos(2.0 * TAU * (xw - 0.20))) - H * g.trot * (0.030 + 0.022 * cos(2.0 * TAU * (xt - 0.21)));
+    heave += H * g.run * (-0.055 + 0.050 * cos(TAU * (xg - 0.88)));
+    var pitch = 0.012 * g.walk * sin(2.0 * TAU * xw) + 0.085 * g.run * cos(TAU * (xg - 0.60)) * (1.0 - d.stot);
+    let flex = e3.y * g.run * cos(TAU * (xg - 0.95)) * (1.0 - d.stot);
+    heave = mix(heave, -0.03 * H + 0.42 * H * bz_hop(xg), d.stot * g.run);
+    heave -= 0.13 * H * d.creep * up;
+    // (it lies down rump last, as grazers do, and gets up rump first)
+    let down = e1.w * d.lie;
+    heave -= down;
+    pitch += 0.30 * sin(3.14159265 * d.lie) * (1.0 - e2.w) - atan(d.slope.y) * 0.85;
+    pitch += e1.z / (0.45 * H) * d.graze * up;
+    let sp = bz_j(k, 0u).xyz;
+    let trunk_t = sp + vec3f(0.0, heave, 0.0);
+    var chest = Limb(bz_rx(pitch + flex), sp, trunk_t);
+    let pelvis = Limb(bz_rx(pitch - flex), sp, trunk_t);
+    if (b == 0u) { return pelvis; }
+    if (b == 1u) { return chest; }
+    if (b >= 10u) {
+        // a leg: the foot is put where the gait has it, and the joints follow
+        let leg = (b - 10u) / 4u;       // left fore, right fore, left hind, right hind
+        let hind = leg >= 2u;
+        let right = (leg & 1u) == 1u;
+        let sx = select(1.0, -1.0, right);
+        let j0 = select(8u, 13u, hind);
+        let m = vec3f(sx, 1.0, 1.0);
+        let r0 = bz_j(k, j0).xyz * m;
+        let r1 = bz_j(k, j0 + 1u).xyz * m;
+        let r2 = bz_j(k, j0 + 2u).xyz * m;
+        let r3 = bz_j(k, j0 + 3u).xyz * m;
+        let r4 = bz_j(k, j0 + 4u).xyz * m;
+        // when each foot comes down: a walk left hind, left fore, right hind, right fore; a trot in crossed pairs;
+        // a gallop hind and hind, then fore and fore
+        let ow = select(0.25, 0.0, hind) + select(0.0, 0.5, right);
+        let ot = select(0.0, 0.5, hind != right);
+        let og = select(0.42, 0.0, hind) + select(0.0, 0.11, right);
+        let sw = bz_step(fract(xw - ow), 0.64, e0.x);
+        let st = bz_step(fract(xt - ot), 0.42, e0.y);
+        var sg = bz_step(fract(xg - og), select(0.20, 0.22, hind), e0.z);
+        let sb = bz_step(fract(xg), 0.24, e0.z * 0.55);
+        sg = mix(sg, vec3f(sb.x, 0.0, 0.3 * sb.y), d.stot);
+        let lift = H * (g.walk * 0.075 * sw.y + g.trot * 0.15 * st.y + g.run * select(0.24, 0.27, hind) * sg.y);
+        var fz = g.walk * sw.x + g.trot * st.x + g.run * sg.x;
+        var toe = g.walk * sw.z + g.trot * st.z + g.run * sg.z;
+        let air = d.stot * g.run * 0.40 * H * bz_hop(xg);
+        // (a grazer standing sets one forefoot ahead of the other to reach the grass)
+        fz += select(select(0.10, -0.07, right), 0.0, hind) * H * d.graze * up * (1.0 - g.walk);
+        let P0 = bz_at(select_limb(chest, pelvis, hind), r0);
+        var tgt = vec2f(lift + air + dot(d.slope, vec2f(r4.x, r4.z + fz)), r4.z + fz);
+        toe = toe * up;
+        var F = tgt - bz_turn(r4.yz - r3.yz, vec2f(cos(toe), sin(toe)));
+        if (d.lie > 0.0) {
+            // folded under it: forelegs bent double at the knee (a hunter's stretched out in front), hind legs drawn
+            // up beside the belly
+            var lf = vec2f(0.055, r1.z / H + 0.03 + select(0.03, -0.02, right));
+            if (e2.w > 0.5) { lf = vec2f(0.045, r1.z / H + 0.40); }
+            var ta = select(1.75, -0.75, e2.w > 0.5);
+            if (hind) { lf = vec2f(0.050, r1.z / H + 0.04); ta = -0.85; }
+            F = mix(F, lf * H, d.lie);
+            toe = ta * d.lie;
+        }
+        // the shoulder and the hip swing with the foot
+        let w = bz_between(r3.yz - r0.yz, F - P0.yz);
+        let ua = atan2(w.y, w.x) * select(0.42, 0.50, hind);
+        let uc = vec2f(cos(ua), sin(ua));
+        let P1 = P0.yz + bz_turn(r1.yz - r0.yz, uc);
+        // two bones between the elbow (stifle) and the fetlock: the knee bends ahead, the hock behind
+        let l1 = length(r2.yz - r1.yz);
+        let l2 = length(r3.yz - r2.yz);
+        let dv = F - P1;
+        let dl0 = max(length(dv), 1e-4);
+        let dl = clamp(dl0, abs(l1 - l2) + 0.02 * H, (l1 + l2) * 0.9996);
+        let dir = dv / dl0;
+        F = P1 + dir * dl;
+        let aa = (l1 * l1 - l2 * l2 + dl * dl) / (2.0 * dl);
+        let hh = sqrt(max(l1 * l1 - aa * aa, 0.0)) * select(1.0, -1.0, hind);
+        let P2 = P1 + dir * aa + vec2f(dir.y, -dir.x) * hh;
+        let part = (b - 10u) & 3u;
+        var cs = uc;
+        var o = r0;
+        var t = P0.yz;
+        if (part == 1u) { cs = bz_between(r2.yz - r1.yz, P2 - P1); o = r1; t = P1; }
+        if (part == 2u) { cs = bz_between(r3.yz - r2.yz, F - P2); o = r2; t = P2; }
+        if (part == 3u) { cs = vec2f(cos(toe), sin(toe)); o = r3; t = F; }
+        // (lying, the legs are pressed in under the belly)
+        return Limb(mat3x3f(1.0, 0.0, 0.0, 0.0, cs.x, cs.y, 0.0, -cs.y, cs.x), o, vec3f(o.x + select(0.0, 0.05 * H * sx, hind) * d.lie, t));
+    }
+    if (b == 6u || b == 7u) {
+        // the tail: hangs, swishes at flies, and stands up in alarm (streams out behind a hunter)
+        let hunter = e2.w > 0.5;
+        let fly = smoothstep(0.55, 0.9, sin(d.t * 0.6 + d.ph * 2.0)) * (1.0 - d.alarm);
+        let sw = sin(d.t * 6.0 + d.ph) * 0.55 * fly * select(1.0, 0.4, hunter) + 0.10 * sin(d.t * 0.9 + d.ph * 3.0) + 0.12 * g.walk * sin(TAU * xw);
+        let raise = select(1.55 * max(g.run, 0.55 * d.alarm * step(0.4, fract(d.ph * 3.7))), 0.75 * g.run + 0.35 * g.trot - 0.2 * d.creep, hunter) * select(1.0, 0.45, H > 1.05 && !hunter) + 0.55 * d.lie;
+        let r = pelvis.r * bz_ry(sw) * bz_rx(raise);
+        let j = bz_j(k, 5u).xyz;
+        let base = bz_at(pelvis, j);
+        if (b == 6u) { return Limb(r, j, base); }
+        let j2 = bz_j(k, 6u).xyz;
+        return Limb(r * bz_ry(sw * 1.3 * cos(d.t * 6.0 + d.ph - 0.9)) * bz_rx(0.25 * raise), j2, base + r * (j2 - j));
+    }
+    // the neck in two and the head: the neck nods with the walk, drops to graze and reaches out in a run; the head
+    // keeps its own level through all of it
+    let graze = d.graze;
+    let idle = (1.0 - graze) * (1.0 - d.alarm) * (1.0 - g.run);
+    let bob = g.walk * 0.055 * sin(2.0 * TAU * xw + 0.8) + 0.05 * g.run * sin(TAU * xg);
+    var neck = e1.x * graze + (1.0 - graze) * (e3.x * g.run + 0.45 * e3.x * g.trot + 0.10 * g.walk + bob - 0.12 * d.alarm * (1.0 - g.run)) + idle * 0.08 * sin(d.t * 0.4 + d.ph);
+    neck += 0.30 * d.creep * (1.0 - graze) + 0.10 * d.lie * (1.0 - d.alarm);
+    let crop = graze * 0.05 * sin(d.t * 2.1 + d.ph * 5.0);
+    let look = d.look * (1.0 - 0.6 * graze) + graze * 0.22 * sin(d.t * 0.31 + d.ph * 3.0);
+    let j1 = bz_j(k, 1u).xyz;
+    let m1 = chest.r * bz_ry(look * 0.35) * bz_rx(neck * 0.62);
+    let n1 = bz_at(chest, j1);
+    if (b == 2u) { return Limb(m1, j1, n1); }
+    let j2 = bz_j(k, 2u).xyz;
+    let n2 = n1 + m1 * (j2 - j1);
+    let m2 = chest.r * bz_ry(look * 0.70) * bz_rx(neck);
+    if (b == 3u) { return Limb(m2, j2, n2); }
+    let jp = bz_j(k, 3u).xyz;
+    let ph = n2 + m2 * (jp - j2);
+    let face = e1.y * graze + crop + (1.0 - graze) * (0.35 * neck - 0.06 * d.alarm) + idle * 0.05 * sin(d.t * 0.53 + d.ph * 2.0);
+    let mh = bz_ry(look) * bz_rx(face);
+    if (b == 4u) { return Limb(mh, jp, ph); }
+    if (b == 5u) {
+        // chewing: the cud when it rests, the grass between bites
+        let jj = bz_j(k, 4u).xyz;
+        let chew = (1.0 - d.alarm) * (1.0 - e2.w) * smoothstep(-0.2, 0.3, sin(d.t * 0.21 + d.ph)) * (0.5 + 0.5 * sin(d.t * 8.5 + d.ph));
+        let pant = e2.w * g.run * 0.14;
+        return Limb(mh * bz_rx(0.07 * chew + pant), jj, ph + mh * (jj - jp));
+    }
+    // ears: forward in alarm, laid back at a run, flicked one at a time
+    let sx = select(1.0, -1.0, b == 9u);
+    let je = bz_j(k, 7u).xyz * vec3f(sx, 1.0, 1.0);
+    let q = d.t * 0.8 + d.ph * 4.0 + sx * 1.7;
+    let flick = smoothstep(0.93, 1.0, sin(q)) * sin(d.t * 21.0) * (1.0 - g.run);
+    let back = -0.75 * g.run - 0.35 * d.creep + 0.16 * d.alarm * (1.0 - g.run);
+    let turn = sx * (0.35 * sin(d.t * 0.7 + d.ph * 2.0 + sx) * (1.0 - d.alarm) - 0.35 * d.alarm);
+    return Limb(mh * bz_ry(turn + 0.5 * flick) * bz_rx(back + 0.25 * flick), je, ph + mh * (je - jp));
+}
+// how high a stotting animal hangs, 0..1, over a stride of its bounds
+fn bz_hop(x: f32) -> f32 {
+    let u = clamp((fract(x) - 0.24) / 0.76, 0.0, 1.0);
+    return 4.0 * u * (1.0 - u);
+}
+fn select_limb(a: Limb, b: Limb, second: bool) -> Limb { if (second) { return b; } return a; }
+struct Skinned { p: vec3f, n: vec3f };
+// A vertex at rest (p, n) moved with its two bones (packed by beasts.rs pack_bones).
+fn bz_skin(p: vec3f, n: vec3f, bones: u32, d: Doing) -> Skinned {
+    let a = bones & 31u;
+    let b = (bones >> 5u) & 31u;
+    let w = f32((bones >> 10u) & 255u) / 255.0;
+    let la = bz_bone(a, d);
+    var o: Skinned;
+    o.p = bz_at(la, p);
+    o.n = la.r * n;
+    if (b != a && w > 0.0) {
+        let lb = bz_bone(b, d);
+        o.p = mix(o.p, bz_at(lb, p), w);
+        o.n = normalize(mix(o.n, lb.r * n, w));
+    }
+    return o;
+}
+// </beasts>
+
+// What a large animal is doing and where, worked out afresh from the clock and its own seed (tile frame).
+struct Moving { off: vec3f, a: f32, size: f32, here: f32, gone: f32, dead: f32, d: Doing };
+// The rests of the herds: each lies up for a while and gets up to feed, together, most in the middle of the day and
+// at night, fewest at dawn and dusk. x how far the rest has gone (0..1, below 0: not one), y its number.
+const BZ_BOUT: f32 = 420.0;
+fn gz_rest(ipos: vec3f, t: f32, sun_h: f32) -> vec2f {
+    let hc = u32(i32(floor(ipos.x / 64.0)) + 4096) * 71u + u32(i32(floor(ipos.z / 64.0)) + 4096) * 6151u;
+    let q = t / BZ_BOUT + rand_u(hc);
+    let k = u32(i32(floor(q)) & 0xffff);
+    let still = max(smoothstep(0.45, 0.75, sun_h), smoothstep(-0.10, -0.25, sun_h));
+    if (rand_u(hc * 7u + k * 977u) > mix(0.12, 0.62, still)) { return vec2f(-1.0, 0.0); }
+    return vec2f(fract(q), f32(k & 255u));
+}
+// where an animal feeds at the k-th step of its wandering: a spot a metre or two off, or, while its herd rests, one
+// place of its own
+fn gz_spot(sid: u32, k: u32, tk: f32, ipos: vec3f, sun_h: f32) -> vec2f {
+    let r = gz_rest(ipos, tk, sun_h);
+    if (r.x >= 0.0) { return fa_pt(sid, 9000u + u32(r.y)).xz * 1.6; }
+    return fa_pt(sid, k).xz * 1.6;
+}
+fn gz_way(a: vec2f, b: vec2f, alt: vec2f) -> vec2f {
+    let e = b - a;
+    let l = length(e);
+    return select(alt, e / max(l, 1e-4), l > 0.02);
+}
+fn gz_moving(ipos: vec3f, packed: u32, sid: u32, scale: f32, d: f32, cam: vec3f, fp: FlightPose, pl: vec4f, sun_h: f32) -> Moving {
+    var o: Moving;
+    let kind = (packed >> 15u) & 15u;
+    let hunter = kind >= 11u;
+    let fl = fp.face;
+    let fv = fp.run;
+    let t = G.cam_pos.w;
+    let r1 = rand_u(sid * 61u + 7u);
+    let r2 = rand_u(sid * 67u + 3u);
+    let ph = r1 * 6.2831853;
+    let sw = pl.x;
+    let dry = smoothstep(0.1, 0.7, pl.z);
+    o.here = 1.0;
+    o.size = scale;
+    // Spring: some herds have young at heel (fauna.rs `young` puts each at an adult's side and marks it in its
+    // position's y). It comes in with the births in spring, small, and grows through the summer and the autumn;
+    // from late winter until the next spring's births it is not about
+    if (!hunter && (bitcast<u32>(ipos.y) & 1u) == 1u) {
+        o.here = smoothstep(0.15, 0.45, sw) * (1.0 - smoothstep(3.45, 3.85, sw));
+        o.size *= mix(0.45, 0.9, smoothstep(0.3, 3.2, sw));
+    }
+    // the dry season of the tropics: the savanna's herds draw in to the water. Herds away from it leave, those
+    // by it stay, and more come in to it (fauna.rs marks which a herd is in its position's z: 0 away, 1 by the
+    // water, 2 come in for the dry season only)
+    if (kind == 1u || kind == 5u || kind == 6u) {
+        let wf = bitcast<u32>(ipos.z) & 3u;
+        if (wf == 0u) { o.here *= 1.0 - 0.75 * dry; } else if (wf == 2u) { o.here *= dry; }
+    }
+    // how the ground lies under it (fauna.rs `sloped`: rise to a metre along the tile's x and z)
+    let slope = (vec2f(f32((bitcast<u32>(ipos.x) >> 1u) & 63u), f32((bitcast<u32>(ipos.z) >> 2u) & 63u)) - 32.0) * 0.02;
+    let hb = (packed >> 19u) & 127u;
+    // it wanders as it feeds: a new spot a metre or two off every 15 to 30 s, reached in a few unhurried steps
+    let P = 15.0 + 15.0 * r2;
+    let wq = t / P + ph;
+    let wi = floor(wq);
+    let wk = u32(wi);
+    let wf = fract(wq);
+    let t0 = (wi - ph) * P;
+    var wa = vec2f(0.0);
+    var wb = vec2f(0.0);
+    var wc = vec2f(0.0);
+    if (!hunter) {
+        wa = gz_spot(sid, wk, t0, ipos, sun_h);
+        wb = gz_spot(sid, wk + 1u, t0 + P, ipos, sun_h);
+        wc = gz_spot(sid, wk + 2u, t0 + 2.0 * P, ipos, sun_h);
+    }
+    let own = fa_dir(ph * 3.0);
+    let u = clamp(wf / 0.24, 0.0, 1.0);
+    let wl = length(wb - wa);
+    let wm = u * u * (3.0 - 2.0 * u);
+    var off = mix(wa, wb, wm);
+    var dist = wl * wm;
+    var speed = wl * 6.0 * u * (1.0 - u) / (0.24 * P);
+    let da = gz_way(wa, wb, own);
+    o.a = fa_head(mix(da, gz_way(wb, wc, da) + vec2f(1e-4, 0.0), smoothstep(0.80, 1.0, wf)));
+    // grazing, then a look round; lying up with its herd, chewing the cud
+    var graze = smoothstep(-0.15, 0.15, sin(t * 0.09 + ph) + (r2 - 0.5) * 1.2);
+    if (kind == 2u || kind == 6u || kind == 8u) { graze = max(graze, step(0.3, r1)); }
+    var lie = 0.0;
+    let rs = gz_rest(ipos, t, sun_h);
+    if (!hunter && rs.x >= 0.0 && rand_u(sid * 37u + u32(rs.y)) < 0.8) {
+        let ts = rs.x * BZ_BOUT - 12.0 * r2;
+        lie = smoothstep(62.0, 65.5, ts) * (1.0 - smoothstep(-50.0, -46.0, ts - BZ_BOUT));
+    }
+    // the player: heads come up and turn to watch; nearer, the animal is startled. It freezes for a moment with its
+    // head up, wheels round and runs (a deer with its white tail raised), gathering speed over a few strides,
+    // slows and stops a fair way off; antelope keep a wider distance in the open; bison only trot off a little;
+    // hunters keep well clear. How far it has got, how fast it is going and which way it faces come from
+    // gz_flight (worked out from where the player has walked and when), so the flight runs at the animal's own pace
+    // however fast the player comes on. It stays off while the player is about, then turns and comes back at a walk.
+    let aw = fa_away(ipos, cam);
+    let wr = gz_wary(kind);
+    var al = max(smoothstep(wr.x + 18.0, wr.x + 4.0, d), fl.w);
+    var fled = fl.z;
+    var face = fl.xy;
+    var hunting = 0.0;
+    var feed = 0.0;
+    var rise = 0.0;
+    var hm = vec2f(0.0);
+    let prey = !hunter && (bitcast<u32>(ipos.x) & 1u) == 1u;
+    if (hb != 0u) {
+        // a hunt: the hunters creep up and (if it comes to it) dash in; their herd looks up, then bolts away from
+        // them, and drifts back once they have gone back to where they lie up
+        let hu = gz_hunt(hb, t);
+        let kl = gz_kill(hb, t, hu.y);
+        let ho = gz_hunt_off(hb);
+        let hd = normalize(ho);
+        let dt_u = 0.25 / hu.z;
+        var hv = 0.0;
+        var hs = 0.0;
+        if (hunter) {
+            let s0 = gz_stalk(hu.x, hu.y, kl.x);
+            hm = -ho * s0;
+            hs = length(ho) * s0;
+            rise = gz_rise(packed) * s0;
+            hv = (hs - length(ho) * gz_stalk(hu.x - dt_u, hu.y, kl.x)) / 0.25;
+            // (creeping, the body low and the head forward; facing the herd at rest; crouched over a kill; lying up
+            // in the shade until the next)
+            feed = gz_feed(hu.x, kl.x);
+            hunting = max(smoothstep(0.2, 0.25, hu.x) * (1.0 - smoothstep(0.58, 0.6, hu.x)), 0.5 * feed);
+            face = mix(face, select(hd, -hd, hv >= 0.0), step(0.02, abs(hv)) * (1.0 - fled));
+            if (abs(hv) < 0.02) { o.a = fa_head(fa_rot2(-hd, (r1 - 0.5) * 1.6)); }
+            lie = smoothstep(0.012, 0.032, hu.x) * (1.0 - smoothstep(0.17, 0.185, hu.x)) * step(0.2, r2);
+        } else if (prey && kl.x > 0.5) {
+            // the straggler, run down: it bolts the way the herd does but the hunters reach it a little past the
+            // herd's middle, where it goes down and lies until they leave, then fades (and is back in the herd,
+            // fading in, as the next cycle starts)
+            let fr = 0.3 * length(ho);
+            let v0 = smoothstep(0.598, 0.645, hu.x);
+            hm = -hd * fr * v0;
+            hs = fr * v0;
+            rise = gz_rise(packed) * (fr / 45.0) * v0;
+            hv = fr * (v0 - smoothstep(0.598, 0.645, hu.x - dt_u)) / 0.25;
+            al = max(al, smoothstep(0.50, 0.58, hu.x));
+            face = mix(face, -hd, step(0.02, abs(hv)) * (1.0 - fled));
+            o.dead = smoothstep(0.638, 0.668, hu.x);
+            o.gone = max(o.gone, smoothstep(0.86, 0.90, hu.x));
+        } else {
+            let hj = fa_rot2(-hd, (r2 - 0.5) * 0.56);
+            let b0 = gz_bolt(hu.x, hu.y, kl.x);
+            hm = hj * 45.0 * b0;
+            hs = 45.0 * b0;
+            rise = gz_rise(packed) * b0;
+            hv = 45.0 * (b0 - gz_bolt(hu.x - dt_u, hu.y, kl.x)) / 0.25;
+            al = max(al, smoothstep(0.50, 0.58, hu.x) * (1.0 - smoothstep(mix(0.78, 0.92, kl.x), mix(0.86, 0.98, kl.x), hu.x)));
+            face = mix(face, select(-hj, hj, hv >= 0.0), step(0.02, abs(hv)) * (1.0 - fled));
+        }
+        if (prey) { o.gone = max(o.gone, kl.y * (1.0 - smoothstep(0.0, 0.04, hu.x))); }
+        if (abs(hv) > 0.04) {
+            speed = abs(hv);
+            dist = select(-hs, hs, hv >= 0.0);
+            fled = max(fled, step(0.1, abs(hv)));
+        }
+    }
+    let out = clamp(fv.z / wr.z, 0.0, 1.0);
+    if (abs(fv.w) > 0.04) {
+        speed = abs(fv.w);
+        dist = select(-fv.z, fv.z, fv.w >= 0.0);
+    } else {
+        // (startled it stands stock still)
+        speed *= 1.0 - max(fled, fl.w);
+    }
+    // (deer, small deer and hunters slip out of sight into cover; the herds of the open stay in view)
+    if (kind == 0u || kind == 3u || kind == 4u || hunter) { o.gone = max(o.gone, smoothstep(0.7, 1.0, out)); }
+    // (off where it ran to, once over its fright, it puts its head down again)
+    let settled = step(0.999, out) * (1.0 - smoothstep(0.0, 0.3, abs(fv.w))) * (1.0 - fl.w);
+    lie *= 1.0 - max(al, fled);
+    graze *= (1.0 - max(al, fled * (1.0 - settled))) * (1.0 - lie);
+    if (hunter) { graze = feed * (0.75 + 0.25 * sin(t * 1.3 + ph)); }
+    o.a = fa_head(normalize(mix(fa_dir(o.a), face, fled) + face * 1e-3));
+    let flat = off * (1.0 - fled) + fv.xy * fv.z;
+    // (over the slope it stands on; that levels off with distance, as hills do)
+    o.off = vec3f(flat.x + hm.x, rise + dot(slope, flat) / (1.0 + length(flat) / 40.0), flat.y + hm.y);
+    var look = clamp(wrap_pi(fa_head(-aw) - o.a), -1.3, 1.3) * al * (1.0 - smoothstep(1.0, 3.0, speed));
+    look += (1.0 - al) * 0.6 * sin(t * 0.23 + ph * 3.0) * smoothstep(-0.2, 0.4, sin(t * 0.11 + ph * 5.0));
+    let k = o.size;
+    o.d.kind = kind;
+    o.d.dist = dist / k;
+    o.d.speed = speed;
+    o.d.graze = graze;
+    o.d.alarm = al * (1.0 - o.dead);
+    o.d.look = look * (1.0 - o.dead);
+    o.d.creep = hunting;
+    o.d.lie = lie;
+    // (gazelles stot: about half, for the first seconds of a flight)
+    o.d.stot = select(0.0, smoothstep(0.02, 0.10, out) * (1.0 - smoothstep(0.55, 0.75, out)), kind == 1u && r1 > 0.5 && fv.w > 0.0);
+    let h2 = fa_dir(o.a);
+    o.d.slope = vec2f(dot(slope, vec2f(h2.y, -h2.x)), dot(slope, h2)) * (1.0 - fled * 0.5);
+    o.d.t = t;
+    o.d.ph = ph;
+    return o;
+}
+
+// (vertices of `beasts.rs`; bits: pack_bones, pack_hair)
+fn beast_vs(v: VIn, ipos: vec3f, packed: u32, sid: u32, arch: Arch, trot: mat3x3f, cam_l: vec3f, d: f32, scale: f32, is_shadow: bool, ax: TileAux) -> VOut {
+    var o: VOut;
+    o.clip = vec4f(0.0, 0.0, 2.0, 1.0); // (nothing, unless it is seen)
+    o.rel = vec3f(0.0);
+    o.normal = vec3f(0.0, 1.0, 0.0);
+    o.color = vec3f(0.0);
+    o.uv = vec2f(0.0);
+    o.mat = MAT_BEAST | (64u << 8u);
+    o.ao = f32((v.flags >> 8u) & 0xffu) / 255.0;
+    o.fade = 1.0;
+    o.seed = sid;
+    o.opos = v.pos;
+    o.onormal = v.normal.xyz;
+    o.dither = vec2f(-1.0, 2.0);
+    o.basis = vec3f(1.0, 0.0, 0.0);
+    o.imp = vec4f(0.0);
+    o.imp_r = vec2f(0.0, -1.0);
+    o.sea = vec4f(0.0);
+    let bits = u32(v.uv.y + 0.5);
+    let region = bits & 7u;
+    let part = (bits >> 3u) & 7u;
+    let fur0 = f32((bits >> 6u) & 255u) / 255.0;
+    let shell = f32(bits >> 14u) / 7.0;
+    let kind = (packed >> 15u) & 15u;
+    // the fur's shells stand out only close by, and cast no shadow of their own
+    let ds = veg_lod_ds(length(ipos - cam_l + vec3f(0.0, arch.bound.x * scale, 0.0)), scale, sid, arch.thin.zw);
+    let near = 1.0 - smoothstep(BZ_FUR * 0.65, BZ_FUR, ds);
+    if (shell > 0.0 && (is_shadow || near <= 0.0 || G.style.x > 0.5)) { return o; }
+    let young = kind < 11u && (bitcast<u32>(ipos.y) & 1u) == 1u;
+    // the season of the animal's own place, as in fauna_vs
+    var pl = vec4f(G.season.x, G.season_c.y, G.season_c.x, 1.0 - smoothstep(0.30, 0.45, G.season_c.w));
+    if (ax.c.z > 0.0) {
+        let tp = ax.c.x + ax.c.y * ipos.y;
+        season_set(ax.c.w, tp);
+        pl = vec4f(g_sea.x, winter_snow(g_sea_winter, tp, ax.c.z - 1.0), g_sea_dry * tropical_dry_share(ax.c.z - 1.0), 1.0 - smoothstep(0.30, 0.45, tp));
+    }
+    let sw = pl.x;
+    // who wears antlers and horns: four stags in ten, most caribou of either sex; every bison, gnu and goat; most
+    // gazelles. Deer cast theirs in late winter and grow them again from spring to the end of summer.
+    var p = v.pos;
+    let poll = bz_j(kind, 3u).xyz;
+    let horned = rand_u(sid * 97u + 1u);
+    if (region == BZ_ANTLER) {
+        let share = select(select(0.45, 0.4, kind == 0u), 0.85, kind == 9u);
+        if (young || horned > share || sw > 3.3 || sw < 0.25) { return o; }
+        p = poll + (p - poll) * mix(0.35, 1.0, smoothstep(0.25, 1.35, sw));
+    }
+    if (region == BZ_HORN) {
+        if (kind == 1u && horned > 0.85) { return o; }
+        if (young) { p = poll + (p - poll) * 0.62; }
+    }
+    let sun_h = dot(G.sun_true.xyz, trot[1]);
+    let fp = gz_flight(ipos, cam_l, trot, kind, sid);
+    let mv = gz_moving(ipos, packed, sid, scale, d, cam_l, fp, pl, sun_h);
+    let far = arch.lod_d.w;
+    let fade = clamp((mv.here * 1.2 - rand_u(sid * 71u + 9u)) * 6.0, 0.0, 1.0) * (1.0 - smoothstep(far * 0.8, far, d)) * (1.0 - mv.gone);
+    if (fade <= 0.0) { return o; }
+    // (the winter coat of cold country: longer, greyer and paler)
+    let winter = smoothstep(2.3, 2.7, sw) * (1.0 - smoothstep(3.6, 3.95, sw));
+    let wcoat = winter * pl.w * select(0.0, 1.0, kind == 0u || kind == 2u || kind == 3u || kind == 8u || kind == 9u || kind == 10u || kind == 11u);
+    let bones = u32(v.uv.x + 0.5);
+    // the young have big heads for their size
+    if (young) {
+        let hs = select(0.0, 1.0 - f32((bones >> 10u) & 255u) / 255.0, bz_headed(bones & 31u)) + select(0.0, f32((bones >> 10u) & 255u) / 255.0, bz_headed((bones >> 5u) & 31u));
+        p = poll + (p - poll) * (1.0 + 0.16 * hs);
+    }
+    // hair: laid back along the body, its outer end drooping
+    let len = fur0 * 0.128 * (1.0 + 0.5 * wcoat);
+    let nn = v.normal.xyz;
+    if (shell > 0.0) {
+        let lay = vec3f(0.0, -0.75, -0.65);
+        let comb = normalize(lay - nn * dot(lay, nn) + vec3f(1e-4, 0.0, 0.0));
+        p += (nn * shell * mix(0.62, 0.35, smoothstep(0.02, 0.07, len)) + comb * shell * shell * 0.75) * len * near;
+    } else if (len > 0.012) {
+        // (farther off the coat's own thickness is in the mesh)
+        p += nn * len * 0.32 * (1.0 - near);
+    }
+    // (its shadow is cast by a coarser level: a little slimmer than the one drawn, or it would blotch its own coat)
+    if (is_shadow) { p -= nn * select(0.022, 0.006, (bones & 31u) >= 10u || region != BZ_HAIR); }
+    // it breathes
+    let ba = bones & 31u;
+    if (ba <= 1u) { p += nn * vec3f(1.0, 0.4, 0.0) * 0.0035 * sin(mv.d.t * mix(1.5, 5.0, max(mv.d.alarm, smoothstep(2.0, 5.0, mv.d.speed))) + mv.d.ph); }
+    let sk = bz_skin(p, nn, bones, mv.d);
+    var q = sk.p;
+    var n = sk.n;
+    if (mv.dead > 0.0) {
+        // (the prey, down: rolled onto its side, the legs out)
+        let H = bz_j(kind, 21u).x;
+        let hc = vec3f(0.0, 0.68 * H, 0.0);
+        q = fa_rz(q - hc, 1.45 * mv.dead) + hc - vec3f(0.0, 0.53 * H * mv.dead, 0.0);
+        n = fa_rz(n, 1.45 * mv.dead);
+    }
+    let lp = fa_ry(q, mv.a) * mv.size + mv.off;
+    let rel = trot * (ipos + lp - cam_l);
+    o.clip = P.view_proj * vec4f(rel, 1.0);
+    o.rel = rel;
+    o.normal = trot * fa_ry(n, mv.a);
+    o.fade = fade;
+    // every one a little lighter or darker, greyer or redder than its neighbour
+    let tone = 0.86 + 0.26 * rand_u(sid * 3u + 1u);
+    if (kind == 5u && region != BZ_EYE) {
+        // a zebra: how much coat, and the phase of its stripes (beasts.rs coat)
+        o.color = vec3f(v.color.r, (floor(v.color.g * 255.0 + 0.5) * 256.0 + floor(v.color.b * 255.0 + 0.5)) / 65535.0 * 60.0 - 30.0, tone);
+    } else {
+        var c = v.color.rgb;
+        if (region == BZ_HAIR || region == BZ_EAR) {
+            let g = dot(c, vec3f(0.3, 0.5, 0.2));
+            c = mix(c, vec3f(g) * vec3f(1.30, 1.27, 1.20) + 0.04, 0.45 * wcoat);
+            c = mix(c, vec3f(g) * vec3f(1.12, 1.0, 0.92), (rand_u(sid * 5u + 2u) - 0.35) * 0.35);
+        }
+        o.color = pow(max(c, vec3f(0.0)), vec3f(2.2)) * tone;
+    }
+    o.uv = vec2f(shell, fur0);
+    o.imp = vec4f(f32(region), f32(part), f32(kind), near * step(0.0045, len));
+    if (is_shadow) { o.opos = trot * lp; }
+    if (!is_shadow) {
+        // each level cross-fades into the next, as those of plants do (the culler draws both inside the band)
+        let l = (v.flags >> 16u) & 0xfu;
+        if (l < 3u) { let x = smoothstep(BZ_LOD[l] * LOD_BAND, BZ_LOD[l], ds); o.dither.x = select(x, -1.0, x <= 0.0); }
+        if (l > 0u) { let x = smoothstep(BZ_LOD[l - 1u] * LOD_BAND, BZ_LOD[l - 1u], ds); o.dither.y = select(x, 2.0, x >= 1.0); }
+    }
+    return o;
+}
+fn bz_headed(b: u32) -> bool { return b == 4u || b == 5u || b == 8u || b == 9u; }
+
+// The hairs of a shell, on the skin at rest: x the height of the hair that grows here (0..1), y its own tone. The
+// strands are longer than they are wide, along the way the coat lies.
+fn bz_strand(q: vec3f, n: vec3f, k: f32) -> vec2f {
+    let a = abs(n);
+    var c = vec2f(q.x, q.z * 0.40);
+    if (a.x >= a.y && a.x >= a.z) { c = vec2f(q.y * 0.62 - q.z * 0.45, (q.z + q.y) * 0.36); }
+    else if (a.z > a.y) { c = vec2f(q.x, q.y * 0.40); }
+    c *= k;
+    let g = floor(c);
+    let f = fract(c) - 0.5;
+    let h = hashf(i32(g.x), i32(g.y), 41u);
+    let j = hashf(i32(g.x), i32(g.y), 43u) * 0.4 - 0.2;
+    // (thinning from root to tip)
+    let r = length(vec2f(f.x + j, f.y * 0.7));
+    return vec2f((0.35 + 0.65 * h) * (1.0 - smoothstep(0.12, 0.62, r) * 0.75), hashf(i32(g.x), i32(g.y), 47u));
+}
+
+// The coat, the horn, the hoof, the wet nose and the eye of a large animal.
+fn beast_material(i: VOut, m: ptr<function, VegMaterial>) {
+    let region = u32(i.imp.x + 0.5);
+    let kind = u32(i.imp.z + 0.5);
+    let dist = length(i.rel);
+    let view = -i.rel / max(dist, 1e-3);
+    let q = i.opos;
+    let fine = 1.0 - smoothstep(4.0, 14.0, dist);
+    if (region == BZ_EYE) {
+        // iris and pupil by the angle from the eye's axis (uv.y, half turns); the wet ball mirrors the sky
+        let th = i.uv.y * 3.14159265;
+        let hunter = kind >= 11u;
+        let pupil = smoothstep(select(0.52, 0.27, hunter), select(0.40, 0.21, hunter), th);
+        var c = mix((*m).albedo, vec3f(0.006), pupil);
+        c = mix(c, vec3f(0.010, 0.007, 0.005), smoothstep(select(0.75, 0.66, hunter), select(0.90, 0.78, hunter), th));
+        (*m).albedo = c;
+        (*m).roughness = 0.07;
+        (*m).ao = 1.0;
+        return;
+    }
+    if (kind == 5u) {
+        // a zebra's stripes: their edges as sharp as a pixel, and the grey they average to beyond that
+        let w = max(fwidth(i.color.g), 1e-4);
+        let st = smoothstep(-0.10 - w, 0.10 + w, sin(i.color.g * 6.2831853) * 0.35 + 0.02 + (1.0 - i.color.r) * 0.9);
+        let mean = mix(st, 0.52, smoothstep(0.30, 0.75, w));
+        let coat = smoothstep(0.32, 0.45, i.color.r);
+        (*m).albedo = mix(vec3f(0.012, 0.010, 0.009), mix(vec3f(0.016, 0.013, 0.011), vec3f(0.70, 0.66, 0.58), mean), coat) * i.color.b;
+    }
+    if (region == BZ_HOOF || region == BZ_HORN || region == BZ_ANTLER) {
+        let g = vnoise_d(vec2f(q.x + q.z, q.y * 0.25) * 260.0, 31u);
+        let b = vnoise_d(q.xy * 45.0 + q.zz * 31.0, 32u);
+        (*m).albedo *= 1.0 + fine * 0.35 * g.x + 0.25 * b.x;
+        (*m).normal = normalize((*m).normal + fine * 0.10 * vec3f(g.y, 0.0, g.y));
+        (*m).roughness = select(0.42, 0.62, region == BZ_ANTLER);
+        return;
+    }
+    if (region == BZ_NOSE) {
+        let g = vnoise_d(q.xy * 420.0 + q.zz * 300.0, 33u);
+        (*m).normal = normalize((*m).normal + fine * 0.22 * g.yzy);
+        (*m).roughness = 0.26;
+        return;
+    }
+    // hair. Close by each strand is there, dark at the root and catching the light at its end; farther off the
+    // same coat is a grain that follows the lie of the hair, then only its tone
+    let near = i.imp.w;
+    let len = i.uv.y;
+    let g1 = vnoise_d(vec2f(q.y * 0.8 - q.z * 0.5, q.z + q.y) * vec2f(190.0, 42.0) + q.xx * 120.0, 34u);
+    let g2 = vnoise_d(vec2f(q.y - q.z * 0.4, q.z + q.x) * vec2f(38.0, 17.0), 35u);
+    let clump = smoothstep(0.10, 0.45, len);
+    let mid = 1.0 - smoothstep(18.0, 60.0, dist);
+    (*m).albedo *= 1.0 + fine * 0.22 * g1.x + mid * mix(0.10, 0.34, clump) * g2.x;
+    (*m).normal = normalize((*m).normal + mid * mix(0.05, 0.22, clump) * vec3f(g2.z, g2.y, g2.z) + fine * 0.10 * vec3f(g1.y, g1.y, g1.z));
+    if (near > 0.0) {
+        let s = bz_strand(q, i.onormal, mix(430.0, 260.0, clump));
+        let h = i.uv.x;
+        (*m).albedo *= mix(1.0, mix(0.42, 1.22, smoothstep(0.0, 0.85, h)) * (0.78 + 0.44 * s.y), near);
+        (*m).ao = mix((*m).ao, (*m).ao * mix(0.55, 1.0, h), near);
+    }
+    // the light that comes round through the ends of the hair
+    let rim = pow(1.0 - clamp(dot((*m).normal, view), 0.0, 1.0), 3.0);
+    (*m).albedo *= 1.0 + 0.55 * rim * (0.4 + clump);
+    (*m).roughness = mix(0.62, 0.86, clump);
 }
 
 // The rock a loose stone is a piece of: 0 granite, 1 limestone, 2 sandstone, 3 basalt, drawn by the stone's own seed
@@ -1534,6 +1538,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     let lod = (v.flags >> 16u) & 0xfu;
     var layer = (v.flags >> 20u) & 0xffu;
     let is_shadow = P.params.y == 1u;
+    if (mat == MAT_BEAST) { return beast_vs(v, inst.pos, inst.packed, sid, arch, trot, cam_l, d, base_scale, is_shadow, tile_aux[id / TILE_CAP]); }
     if (mat == MAT_FAUNA) { return fauna_vs(v, inst.pos, inst.packed, sid, arch, trot, cam_l, d, base_scale, ang, is_shadow, tile_aux[id / TILE_CAP]); }
     // No two trees have the same build: each is a little broader or slimmer, taller or squatter than its
     // archetype, and the small ones (young, suppressed or grown in the open at a wood's edge) are stockier,
@@ -1654,7 +1659,7 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         // now and then a crown is dead or dying: grey-brown among the green, seen from afar
         // (the same at every distance and in every LOD: a tree must not change as one flies past it)
         if (arch.bound.z >= 3.0 && rand_u(sid * 19u + 2u) > 0.988) {
-            tint = vec3f(1.55, 0.76, 1.75);
+            tint = vec3f(1.85, 0.80, 1.15); // (times the leaf's green: a dry straw brown)
         }
     }
     // Dry country (savanna, dry forest, shrubland, desert): crowns are olive and yellowed, each tree
@@ -1982,6 +1987,9 @@ fn imp_uv(frame: f32, uv: vec2f) -> vec2f {
 }
 
 // needle foliage (the list of vegtex.rs, is_needle): pine, spruce, spruce shoot, fir, larch
+// How much sun a stem gets inside its own crown, by how little sky it sees: past the reach of fine shadows a trunk
+// shone through the boughs from top to foot.
+fn crown_gloom(ao: f32) -> f32 { return mix(0.12, 1.0, smoothstep(0.40, 0.85, ao)); }
 fn is_needle(layer: i32) -> bool {
     return layer == 4 || layer == 5 || (layer >= 18 && layer <= 20);
 }
@@ -2230,6 +2238,8 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         m.translucency = b.z;
         m.foliage = smoothstep(0.05, 0.4, b.z);
         m.ao = b.w * mix(0.55, 1.0, pit);
+        // (the stem inside a crown stands in the shade of the boughs round it, which the card cannot cast)
+        m.sun = mix(crown_gloom(b.w), 1.0, m.foliage);
         m.roughness = 0.6;
         // Towards the draw limit the trees hand over to the canopy layer of the terrain (terrain.wgsl), which
         // is one lit surface with crowns drawn on it. Over the last third of the way a tree takes on that
@@ -2413,6 +2423,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.rough = m.roughness;
     s.ao = mix(0.35, 1.0, m.ao);
     s.sun_occ = m.sun;
+    if ((i.mat & 0xffu) == MAT_BARK) { s.sun_occ *= mix(1.0, crown_gloom(i.ao), smoothstep(25.0, 70.0, length(i.rel))); }
     // (snow on leaves and needles by the one rule for every distance: tree_snow in lighting.wgsl)
     s.foliage = m.foliage;
     if (foliage) {
@@ -2431,8 +2442,15 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
         s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
-        // trunks stand under the canopy
+        // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
+        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.10, 1.0, 0.78), vec3f(1.04, 1.0, 0.92), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
+        // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
+        // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
+        let mb = i.mat & 0xffu;
+        if (mb == MAT_BARK || mb == MAT_TRIPLANAR) {
+            s.sky_vis = min(s.sky_vis, mix(0.12, 1.0, sky_visibility(i.rel + m.normal * 0.8, s.up, i.clip.xy, s.sky_vis)));
+        }
         // (ground agent) litter, cones and mushrooms lie on the floor under whatever stands above them
         // (not the solids of the low-poly art style, layers 2 and 3: those are whole trees and stones)
         if ((i.mat & 0xffu) == MAT_CAP && ((i.mat >> 8u) & 0xffu) < 2u) { s.sky_vis = 0.4; }
@@ -2440,7 +2458,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // begins (light wrapped past that edge is cut off by the shadow map in a hard line, and a round neck reads
         // as two flat planes); instead the hair takes in more of the sky and of the light bounced off the ground,
         // so a dark animal's shadowed side is a deep, rounded brown, not a black cut-out
-        if ((i.mat & 0xffu) == MAT_FAUNA) {
+        if ((i.mat & 0xffu) == MAT_FAUNA || (i.mat & 0xffu) == MAT_BEAST) {
             s.ao = s.ao * 1.45;
             // a falling leaf lets the sun through; a mote scatters it forward and is barely there in the shade
             if (i.imp.w > 45.0) { s.trans = alb * 5.0; s.ao = 0.15; } else if (i.imp.w > 35.0) { s.trans = alb * 0.7; }
@@ -2463,7 +2481,11 @@ fn veg_alpha(i: VOut) -> f32 {
     let mat = i.mat & 0xffu;
     let layer = i32((i.mat >> 8u) & 0xffu);
     var a = 1.0;
-    if (mat == MAT_LEAF) {
+    if (mat == MAT_BEAST && i.uv.x > 0.0) {
+        // a shell of fur: where a hair is as tall as this
+        let s = bz_strand(i.opos, i.onormal, mix(430.0, 260.0, smoothstep(0.10, 0.45, i.uv.y)));
+        a = 0.5 + (s.x - i.uv.x) * 4.0 - (1.0 - i.imp.w);
+    } else if (mat == MAT_LEAF) {
         let needle = is_needle(layer);
         let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         // (the single-leaf layers are drawn only near by, and their small mips have lost the leaf: a shed leaf
@@ -2479,7 +2501,20 @@ fn veg_alpha(i: VOut) -> f32 {
             // a thinning brush of needles: dense at the shoot, a haze at the tips.
             let far = smoothstep(9.0, 30.0, length(i.rel));
             if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
-                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
+                // (and the spray itself is made of smaller sprays: without them its few branchlets merge into one lobed
+                // leaf half a metre across, a maple's on a spruce)
+                let sub = textureSampleGrad(leaf_a, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).a;
+                let fill = smoothstep(0.10, 0.36, sub);
+                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta + (fill - 0.72) * 0.55) > ign(i.clip.xy + vec2f(23.0, 41.0)));
+            }
+        }
+        if (layer <= 3 || layer == 6) {
+            // Broadleaf sprays further off: single leaves are finer than a few pixels, and the hard cut-out fills the
+            // gaps between them until a spray is one leaf half a metre across. As for the needles, the rim of the
+            // spray is drawn as the scatter of leaves it is, and its middle as full as the texture is.
+            let far = smoothstep(11.0, 34.0, length(i.rel));
+            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
+                a = select(-1.0, 1.0, smoothstep(LEAF_FRINGE.x, LEAF_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
             }
         }
         if (i.sea.w > 0.5) {
@@ -2536,125 +2571,7 @@ fn veg_grad(i: VOut) -> VegGrad { return VegGrad(dpdx(i.rel), dpdy(i.rel), dpdx(
 fn veg_shaded(i: VOut, front: bool, g: VegGrad) -> vec3f {
     var m = veg_material(i, front, g.p1, g.p2, g.uv1, g.uv2, g.o1, g.o2);
     let fauna = (i.mat & 0xffu) == MAT_FAUNA;
-    if (fauna && i.imp.w > 5.0 && i.imp.w < 35.0) {
-        // a grazer's face (the point on its head at rest, and whose head it is)
-        let hk = round(i.imp.w / 10.0);
-        let q = i.opos;
-        let ax = abs(q.x);
-        if (hk == 2.0) {
-            // bison, in its head's own frame (t down the face from the poll, u out of the forehead; fauna.rs)
-            let h = gz_bison_head(q);
-            let wq = i.opos * 32.0;
-            let wa = vnoise_d(wq.zy, 11u);
-            let wb = vnoise_d(wq.xz + vec2f(7.3, 1.9), 12u);
-            // long curly wool over the poll and the broad forehead, short on the face, none on the muzzle
-            let wl = mix(0.30, 1.0, smoothstep(0.34, 0.16, h.x)) * smoothstep(0.50, 0.44, h.x);
-            // (the mop darker and deeper than the face, in curls)
-            let mop = smoothstep(0.30, 0.14, h.x) * smoothstep(-0.03, 0.05, h.y);
-            m.albedo *= mix(1.0, 0.62, mop) * (1.0 + wl * (0.9 * (wa.x + wb.x) * 0.5 - 0.18));
-            m.normal = normalize(m.normal + wl * 0.22 * vec3f(wb.y, wa.z + wb.z, wa.y));
-            // the eye: in a darker socket under a paler brow of short hair, with a wet glint high in it
-            let sd = step(ax, 0.09) * 9.0;
-            let de = length(h - vec2f(0.205, 0.030)) + sd;
-            m.albedo *= 1.0 - 0.55 * smoothstep(0.040, 0.020, de);
-            let brow = smoothstep(0.016, 0.0, abs(length(h - vec2f(0.212, 0.012)) - 0.040)) * step(0.040, h.y) * step(de, 0.06);
-            m.albedo = mix(m.albedo, vec3f(0.075, 0.052, 0.034), brow * 0.8);
-            let eye = smoothstep(0.019, 0.015, de);
-            m.albedo = mix(m.albedo, vec3f(0.004, 0.003, 0.002), eye);
-            let gl = length(h - vec2f(0.199, 0.037)) + sd;
-            m.albedo = mix(m.albedo, vec3f(0.16, 0.155, 0.15), smoothstep(0.0055, 0.0035, gl));
-            // nostrils: two commas on the front of the muzzle
-            let dn = length(vec2f((ax - 0.036) / 0.012, (h.x - 0.548) / 0.016)) + step(h.y, 0.0) * 9.0;
-            let nos = smoothstep(1.0, 0.7, dn);
-            m.albedo = mix(m.albedo, vec3f(0.0015), nos);
-            m.roughness = mix(m.roughness, 0.18, max(eye, 0.55 * smoothstep(0.44, 0.50, h.x)));
-        } else {
-            // deer and gazelle, in the head's own frame (t down the face from the back of the skull, u out of the
-            // forehead, metres; fauna.rs)
-            let d0 = q - vec3f(0.0, 1.305, 0.63);
-            let h = vec2f(dot(d0, vec3f(0.0, -0.293, 0.956)), dot(d0, vec3f(0.0, 0.956, 0.293)));
-            let wdt = mix(0.060, 0.030, smoothstep(0.10, 0.24, h.x));
-            let side = smoothstep(0.50, 0.75, ax / wdt);
-            let ear = smoothstep(1.325, 1.345, q.y) * smoothstep(0.045, 0.06, ax);
-            let de = length(h - vec2f(0.131, 0.036)) + step(ax, 0.030) * 9.0;
-            var c = pow(i.color, vec3f(1.0 / 2.2));
-            if (hk == 1.0) {
-                let c_in = c;
-                // Thomson's gazelle: a rufous blaze down the face, a thin pale ring round the eye and the white stripe
-                // from it to the muzzle over the dark one below, a white chin, the dark nose
-                let sa = vec2f(0.148, 0.026);
-                let sb = vec2f(0.292, -0.018);
-                let ts = clamp(dot(h - sa, sb - sa) / dot(sb - sa, sb - sa), 0.0, 1.0);
-                let ds = length(h - mix(sa, sb, ts));
-                let hw = h - vec2f(0.0, 0.013);
-                let tw = clamp(dot(hw - sa, sb - sa) / dot(sb - sa, sb - sa), 0.0, 1.0);
-                let dw = length(hw - mix(sa, sb, tw));
-                c = mix(c, vec3f(0.42, 0.26, 0.15), smoothstep(0.024, 0.014, ax) * smoothstep(0.015, 0.035, h.y) * smoothstep(0.04, 0.08, h.x) * (1.0 - ear));
-                c = mix(c, vec3f(0.84, 0.81, 0.75), smoothstep(-0.036, -0.044, h.y) * smoothstep(0.16, 0.20, h.x));
-                c = mix(c, vec3f(0.82, 0.79, 0.72), side * smoothstep(0.0055, 0.0040, dw) * (1.0 - ear));
-                c = mix(c, vec3f(0.14, 0.08, 0.045), side * smoothstep(0.0085, 0.0060, ds) * (1.0 - ear));
-                c = mix(c, mix(c, vec3f(0.82, 0.79, 0.72), 0.65), smoothstep(0.0125, 0.0108, de));
-                // ears: fawn, dark at the tip
-                c = mix(c, mix(vec3f(0.50, 0.38, 0.26), vec3f(0.30, 0.22, 0.15), smoothstep(1.40, 1.44, q.y)), ear);
-                // (fading with distance before they turn into a sharp toy-like mask)
-                c = mix(c_in, c, 0.35 + 0.65 * i.imp.z);
-            } else {
-                // deer: the pale band behind the dark nose, a little pale round the eye, the ears' dark rims
-                c = mix(c, vec3f(0.62, 0.57, 0.50), smoothstep(0.255, 0.265, h.x) * smoothstep(0.292, 0.282, h.x));
-                c = mix(c, mix(c, vec3f(0.55, 0.47, 0.38), 0.6), smoothstep(0.0135, 0.0115, de));
-                c = mix(c, vec3f(0.18, 0.13, 0.10), ear * smoothstep(1.40, 1.44, q.y));
-            }
-            let nose = smoothstep(0.296, 0.304, h.x) * smoothstep(-0.014, -0.004, h.y) * (1.0 - ear);
-            c = mix(c, vec3f(0.05, 0.04, 0.035), nose);
-            let eye = smoothstep(0.0090, 0.0075, de);
-            c = mix(c, vec3f(0.03, 0.022, 0.016), eye);
-            m.albedo = pow(c, vec3f(2.2));
-            m.roughness = mix(m.roughness, 0.15, max(eye, nose * 0.6));
-        }
-    } else if (fauna && i.imp.w > 2.5 && i.imp.w < 3.5) {
-        // a zebra's stripes (and the faint bands on a wildebeest's forehand): across the body and up the neck, rings
-        // on the legs, bending over the haunch, each a little wavy; on the rig at rest (fauna.rs), and fading to the
-        // grey they average to before they are finer than a pixel (imp.y: the part, its fraction / 0.9 how sharp
-        // they still are; imp.z: how strong)
-        let q = i.opos;
-        let pt = u32(floor(i.imp.y + 0.01));
-        let sharp = clamp(fract(i.imp.y + 0.01) / 0.9, 0.0, 1.0);
-        var u = q.z * 9.0 + q.y * 1.2;
-        if (pt == 0u && q.z < -0.28) { u = -0.28 * 9.0 + length(vec2f(q.z + 0.28, q.y - 0.55)) * -11.0; }
-        if (pt == 1u) { u = dot(q, vec3f(0.0, 0.764, 0.645)) * 13.0; }
-        if (pt == 2u) { u = dot(q, vec3f(0.0, -0.293, 0.956)) * 20.0; }
-        if (pt >= 4u && pt <= 7u) { u = q.y * 15.0; }
-        if (pt == 12u) { u = q.z * 7.0; }
-        u += 0.35 * vnoise_d(q.xz * 6.0 + q.yy * 3.0, 21u).x;
-        let sw = 0.10 + 0.25 * smoothstep(12.0, 40.0, length(i.rel));
-        let st = smoothstep(-sw, sw, sin(u * 6.2831853));
-        if (i.imp.z > 0.99) {
-            m.albedo *= mix(1.0, mix(0.53, mix(1.0, 0.055, st), sharp), i.imp.z);
-        } else {
-            // (a wildebeest's bands: soft-edged, darker than the coat, strongest over the forehand and fading on the flank)
-            let fore = smoothstep(-0.7, 0.1, q.z);
-            let band = smoothstep(-0.6, 0.6, sin(u * 6.2831853));
-            m.albedo *= 1.0 - i.imp.z * mix(0.45, band, sharp) * fore;
-        }
-    } else if (fauna && i.imp.w > 1.5 && i.imp.w < 35.0) {
-        // a bison's wool: clumps a few centimetres across (on the animal's own frame), dark between them
-        let q = i.opos * 32.0;
-        let a = vnoise_d(q.zy, 11u);
-        let b = vnoise_d(q.xz + vec2f(7.3, 1.9), 12u);
-        let c = vnoise_d(q.xy * 1.7 + vec2f(3.1, 5.7), 13u);
-        let w = (a.x + b.x + c.x * 0.6) * 0.45;
-        m.albedo *= 1.0 + i.imp.z * (0.55 * w - 0.12) + (1.0 - i.imp.z) * 0.12 * w;
-        m.normal = normalize(m.normal + i.imp.z * 0.10 * vec3f(b.y + c.y, a.z + b.z, a.y + c.z));
-    } else if (fauna && i.imp.w > 0.5 && i.imp.w < 35.0) {
-        // a gazelle's flank: white below, the dark band above it, the fawn back above that
-        // (its edges soften with distance, and the band greys, before they read as painted on)
-        let y = i.opos.y;
-        let dd = length(i.rel);
-        let e = 0.004 + 0.0011 * max(dd - 8.0, 0.0);
-        let k = 1.0 - 0.55 * smoothstep(20.0, 45.0, dd);
-        m.albedo = mix(m.albedo, vec3f(0.70, 0.67, 0.61), smoothstep(0.704 + e, 0.704 - e, y));
-        m.albedo = mix(m.albedo, mix(m.albedo, vec3f(0.035, 0.02, 0.011), k), i.imp.z * smoothstep(0.707 - e, 0.707 + e, y) * (1.0 - smoothstep(0.772 - e, 0.772 + e, y)));
-    }
+    if ((i.mat & 0xffu) == MAT_BEAST) { beast_material(i, &m); }
     // an animal's own light (a firefly): added to what it reflects
     let glow = select(0.0, i.imp.x, fauna);
     return shade(m, i) + i.color * glow;

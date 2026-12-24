@@ -14,6 +14,7 @@ struct World {
     scripts: Vec<(String, String)>,
     settings: Map<String, Value>,
     universe: Value,
+    plans: Map<String, Value>,
     next_id: u32,
     /// Entities the world store would hold.
     far: Vec<Entity>,
@@ -90,11 +91,19 @@ impl Doc for World {
         Ok(())
     }
     fn section(&self, name: &str) -> Value {
-        if name == "universe" { self.universe.clone() } else { Value::Null }
+        match name {
+            "universe" => self.universe.clone(),
+            "plans" => Value::Object(self.plans.clone()),
+            _ => Value::Null,
+        }
     }
     fn set_section(&mut self, name: &str, v: &Value) -> Result<(), String> {
         if name == "universe" {
             self.universe = v.clone();
+        } else if v.is_null() {
+            self.plans.remove(name);
+        } else {
+            self.plans.insert(name.into(), v.clone());
         }
         Ok(())
     }
@@ -434,7 +443,8 @@ fn mutating_flags_follow_the_registry() {
     assert_eq!(s("spawn_entity", json!({"mesh": "cube"})), Scope::Spawn);
     assert_eq!(s("update_entity", json!({"id": 4})), Scope::Entity(4));
     assert_eq!(s("set_terrain", json!({})), Scope::Full { sections: vec!["universe"] });
-    assert_eq!(s("batch", json!({})), Scope::Full { sections: vec!["universe", "destruction"] });
+    assert_eq!(s("batch", json!({})), Scope::Full { sections: vec!["universe", "destruction", "plans"] });
+    assert_eq!(s("plan_settlement", json!({})), Scope::Full { sections: vec!["plans"] });
     assert_eq!(s("edit_terrain", json!({})), Scope::Full { sections: vec![] });
 }
 
@@ -535,4 +545,29 @@ fn undoing_a_town_is_quick() {
     Journal::apply(&mut d, &refs, true).unwrap();
     assert_eq!((d.1, d.0.stamps.len()), (n as usize, 0));
     assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+}
+
+/// Town plans are journaled one by one: undo brings a cleared plan back, and one author's town never stands in the
+/// way of taking back another's.
+#[test]
+fn town_plans_come_and_go_with_undo() {
+    let (mut j, mut w) = (Journal::default(), World::new());
+    let scope = || Scope::Full { sections: vec!["plans"] };
+    edit(&mut j, &mut w, "alice", "", scope(), |w| {
+        w.plans.insert("plan:a".into(), json!(1));
+    })
+    .unwrap();
+    edit(&mut j, &mut w, "bob", "", scope(), |w| {
+        w.plans.insert("plan:b".into(), json!(2));
+    })
+    .unwrap();
+    // (alice's is not the newest step, and bob's does not conflict with it)
+    j.undo(&mut w, 1, Some("alice"), false).unwrap();
+    assert_eq!(w.plans.keys().collect::<Vec<_>>(), ["plan:b"]);
+    edit(&mut j, &mut w, "bob", "", scope(), |w| {
+        w.plans.remove("plan:b");
+    })
+    .unwrap();
+    j.undo(&mut w, 1, Some("bob"), false).unwrap();
+    assert_eq!(w.plans.get("plan:b"), Some(&json!(2)));
 }

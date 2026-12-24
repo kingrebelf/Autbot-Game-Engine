@@ -204,7 +204,7 @@ fn env_brdf(f0: f32, rough: f32, nov: f32) -> f32 {
 fn canopy_light(sky_vis: f32) -> vec3f {
     let sun = G.sun_color.rgb * G.sun_dir.w * max(G.sun_dir.y, 0.0);
     let up = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL;
-    let leaf = vec3f(0.56, 0.62, 0.40);
+    let leaf = vec3f(0.53, 0.60, 0.46); // (what comes through leaves has lost some of its blue)
     return (1.0 - sky_vis) * leaf * (sun * 0.24 + up * 0.5);
 }
 
@@ -595,7 +595,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // sky light, canopy-filtered light, and screen-space bounce
     let occ = s_ao * ss.a;
     // sky light that reaches a shaded surface has been filtered by leaves on the way
-    let sky_tint = mix(vec3f(0.90, 1.0, 0.78), vec3f(1.0), sky_vis);
+    let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
     // its hemisphere: less blue sky light, and warm light bounced off the lit ground.
     let down = 0.5 - 0.5 * nu.y;
@@ -1242,16 +1242,21 @@ fn cirrus(dir: vec3f) -> vec4f {
     if (see <= 0.0) { return none; }
     let tm = G.cam_pos.w;
     let p = wpos_add(wpos_from_rel(0u, dir * t), vec3f(tm * 24.0, 0.0, tm * 9.0));
-    // drawn out along the wind: the place squeezed along one direction (the tiles stay whole)
-    let w = vec3f(0.80, 0.0, 0.60);
-    let pw = vec3f(p.i & vec3i(262143)) + p.f;
-    let bend = textureSampleLevel(cloud_noise, noise_sampler, pw * (1.0 / 65536.0), 0.0);
-    let s = pw - w * (dot(pw, w) * 0.86) + vec3f(bend.g, bend.b, bend.r) * 3500.0;
-    let a0 = textureSampleLevel(cloud_noise, noise_sampler, s * (1.0 / 24576.0), 0.0);
-    let a1 = textureSampleLevel(cloud_noise, noise_sampler, s * (1.0 / 6144.0), 0.0);
+    // Drawn out along the wind. The noise's axes are whole waves of the 262 km the position wraps at, so there is
+    // no seam where it wraps: x runs along the streaks (long), z across them (short).
+    let pw = (vec3f(p.i & vec3i(262143)) + p.f) * (1.0 / 262144.0);
+    let bend = textureSampleLevel(cloud_noise, noise_sampler, pw * 4.0, 0.0);
+    let al = 2.0 * pw.x + pw.z;
+    let ac = 2.0 * pw.z - pw.x;
+    let q0 = vec3f(al, 5.0 * pw.y, 5.0 * ac) + (bend.gbr - 0.5) * vec3f(0.30, 0.0, 0.22);
+    let a0 = textureSampleLevel(cloud_noise, noise_sampler, q0, 0.0);
+    let a1 = textureSampleLevel(cloud_noise, noise_sampler, q0 * vec3f(3.0, 4.0, 4.0), 0.0);
+    // the fibres the streaks are combed into
+    let a2 = textureSampleLevel(cloud_noise, noise_sampler, q0 * vec3f(4.0, 24.0, 24.0), 0.0);
     let cover = 0.30 + 0.35 * smoothstep(0.05, 0.5, G.style.z);
     var d = smoothstep(1.0 - cover, 1.35 - cover * 0.5, bend.r * 0.45 + a0.r * 0.55);
-    d *= 0.35 + 0.65 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
+    d *= 0.30 + 0.70 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
+    d *= 0.55 + 0.75 * a2.r;
     let op = (1.0 - exp(-d * 0.75)) * see;
     if (op < 0.002) { return none; }
     let mu = dot(dir, G.sun_dir.xyz);

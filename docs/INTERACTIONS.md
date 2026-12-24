@@ -101,6 +101,8 @@ an interaction holds the body (sitting, getting in); carrying only slows it down
 
 Scripts: `interact(actor, target)` (actor `-1` is the player; target `-1` ends the actor's interaction).
 
+Doors raise `door_opened {id, position}` and `door_closed {id, position}` (and are heard).
+
 Events: `interaction_started {actor, target, point, kind}` and `interaction_finished {actor, target, point, kind,
 result, seconds}` (`result` is `done`, or why it stopped: `knocked down`, `could not find a way there`...); a
 step-over or vault raises them too with `kind: "step_over"|"vault"`.

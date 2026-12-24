@@ -1137,7 +1137,7 @@ The in-game minimap (the player toggles it with M): on/off, style, zoom, heading
 | `rotate` | boolean | no | Heading up instead of north up. |
 | `round` | boolean | no | Round (default) or square. |
 | `corner` | string | no | Where on screen. One of: top-right, top-left, bottom-right, bottom-left. |
-| `cells` | integer | no | Detail: pixels across the map image, smoothed on screen (16-192, default 160). Range 16 to 192. |
+| `cells` | integer | no | Detail: pixels across the map image, smoothed on screen (16-384, default 288). Range 16 to 384. |
 | `labels` | boolean | no | Name districts, hospitals, schools, police, shops, stations and other buildings, and places; houses when zoomed in (default true). |
 
 Returns: `the minimap settings`
@@ -2191,15 +2191,30 @@ Add a game action (for example 'interact' on key:e and pad:west). Scripts read i
 
 Returns: `{action, bindings, warnings}`
 
+### `rumble`
+
+Shake the player's gamepad for a moment. The engine does this by itself for hard landings, hits, crashes, shots and explosions; use it for a game's own moments. Scaled by the player's rumble setting; does nothing without a pad that can rumble. Script: rumble(strength, seconds).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `low` | number | no | Strength of the heavy, slow motor, 0..1 (default 0.5). Range 0 to 1. |
+| `high` | number | no | Strength of the light, fast motor, 0..1 (default: the same as low). Range 0 to 1. |
+| `seconds` | number | no | How long (default 0.25; 0 stops everything). Range 0 to 10. |
+
+Returns: `{supported}: whether a connected pad can rumble`
+
 ## audio
 
 ### `play_sound`
 
-Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak, crash, splash, tone) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.
+Play a sound: a procedural one (footstep by surface and shoe, gunshot by weapon, explosion, thunder, impact by material, glass_break, car_crash, doors, siren, horn, alarm, crowd, applause, fire, interface sounds, tone...) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, the time sound needs to arrive, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `sound` | string | yes | footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file. |
+| `sound` | string | yes | footstep, tone, a path to a .wav file, or an effect: thud, chop, creak, crash (a tree), splash, gunshot, gun_empty, gun_reload, explosion, thunder, impact, glass_break, car_crash, door_open, door_close, door_metal, car_door, punch, whoosh, firework, siren, siren_yelp, siren_two_tone, horn, alarm, crowd, cheer, applause, fire, ui_click, ui_hover, ui_back, ui_open, ui_confirm, ui_error, ui_notify, pickup, cash. |
+| `weapon` | string | no | For gunshot: pistol (default), smg, rifle, shotgun, sniper or suppressed. One of: pistol, smg, rifle, shotgun, sniper, suppressed. |
+| `material` | string | no | For impact: what is hit. metal, panel (hollow sheet metal), wood, stone (default), glass, plastic, soil or flesh. One of: metal, panel, wood, stone, glass, plastic, soil, flesh. |
+| `size` | number | no | How big or hard: impact, glass_break, car_crash, splash, crowd 0..1; fire 0..1.5; explosion 0.2..4 (1 = a grenade); thunder: metres to the strike. Range 0 to 20000. |
 | `position` | [number, number, number] | no | Site-frame [x, y, z] the sound comes from. Default: at the player (not placed). |
 | `entity` | integer | no | Entity that carries the sound (it follows the entity; a footstep uses the entity's data.shoe). Minimum 0. |
 | `volume` | number | no | Loudness, 0..4 (1 = normal). Range 0 to 4. |
@@ -2209,21 +2224,21 @@ Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak,
 | `surface` | string | no | For footstep: the ground. Default: the ground under the player. One of: grass, dirt, gravel, rock, concrete, asphalt, tile, wood, metal, carpet, sand, snow, mud, water, leaves. |
 | `shoe` | string | no | For footstep: barefoot, sneaker, boot, heel or dress_shoe. Default: the entity's data.shoe, else the player's shoe. One of: barefoot, sneaker, boot, heel, dress_shoe. |
 | `loop` | boolean | no | Keep playing until stopped (stop_sounds {id}); a looping sound on an entity stops when the entity goes. |
-| `min_distance` | number | no | Full volume up to this distance, metres (default 4; footsteps 1.5). Range 0.1 to 1000. |
-| `max_distance` | number | no | Silent beyond this distance, metres (default 400; footsteps 50). Range 0.2 to 20000. |
+| `min_distance` | number | no | Full volume up to this distance, metres. Default: as far as the real thing stays loud (effects 2..30, footsteps 1.5). Range 0.1 to 1000. |
+| `max_distance` | number | no | Silent beyond this distance, metres. Default: how far the real thing carries (a shot 2500, a door 90, footsteps 50). Range 0.2 to 20000. |
 | `rolloff` | number | no | How fast it fades past min_distance: 1 = inverse distance, higher is faster. Range 0 to 10. |
 | `freq` | number | no | For tone and thud: frequency in Hz. Range 20 to 12000. |
-| `seconds` | number | no | For tone: length. Range 0.02 to 10. |
+| `seconds` | number | no | For tone: length (up to 10). For siren, horn, alarm, crowd, cheer, applause and fire: stop after this long (default: goes on until stop_sounds). Range 0.02 to 3600. |
 
 Returns: `{playing, id, gain, pan, lowpass?, rate?}`
 
 ### `audio_state`
 
-What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.
+What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the ambience (wind, rain, wildlife, how sheltered the listener is), what the limiter takes off and the mixer's share of real time, the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.
 
 No parameters.
 
-Returns: `{output, device, sample_rate, volume, master, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}`
+Returns: `{output, device, sample_rate, volume, master, limiter_db, mixer_load, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}`
 
 ### `record_audio`
 
@@ -2265,7 +2280,7 @@ Sounds timed to an animation: markers at clip times (foot contacts, a sword swin
 | --- | --- | --- | --- |
 | `id` | integer | no | Entity whose clip carries the markers. Minimum 0. |
 | `clip` | string | no | Clip name: the markers apply to every entity playing it (unless the entity has its own). |
-| `markers` | array | yes | [{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is footstep, thud, chop, creak, crash, splash, tone or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe. |
+| `markers` | array | yes | [{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is any name play_sound knows (footstep, whoosh, punch, door_open, impact...) or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe. |
 
 Returns: `{id, clip, markers}`
 
@@ -2457,17 +2472,28 @@ Put a widget on screen (or replace one): text, a panel or a bar, anchored to a c
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | Your name for it (letters, digits, '_', '-', '.'). |
-| `kind` | string | no | text (default), panel or bar. One of: text, panel, bar. |
+| `kind` | string | no | text (default), panel, bar, icon, prompt (a button prompt or short message on a plate; value/max = how far a hold is), dialogue (title = speaker, text, items = choices, value/max = time left to choose), tracker (title = mission, text = objective, items = goals, timer), stars (value of max lit), counter (a number that rolls and shows what changed; text = what stands before it, such as $), ammo (title = weapon, value = rounds loaded, max = a full clip, text = reserve), notice (a line in the feed at the left edge), banner (a big headline), marker (a picture on a place in the world, with its distance). One of: text, panel, bar, icon, prompt, dialogue, tracker, stars, counter, ammo, notice, banner, marker. |
 | `anchor` | string | no | Where it sits: top_left (default), top, top_right, left, center, right, bottom_left, bottom, bottom_right. One of: top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right. |
 | `offset` | [number, number] | no | Pixels from the anchor at 1080p (scaled with the window); +x right, +y down. Default [20, 20]. |
 | `size` | [number, number] | no | Width and height of a panel or bar at 1080p. Text sizes itself. |
 | `text` | string | no | Text (several lines with \n). On a bar it is the label. |
+| `title` | string | no | The line above the text: speaker, mission, headline or weapon, by kind. |
+| `icon` | string | no | A picture: ui_icons in docs/GAME_UI.md lists them (star, heart, shield, bolt, bullet, waypoint, flag, bag, chat, person, car, lock, clock, check, warning...). For icon, marker and notice, and beside a bar. |
+| `items` | array | no | Rows of a tracker: [{text, done, optional, count, of, distance}], or choices of a dialogue: [{text, action}] (action = the input action that picks it). |
 | `color` | string | no | Text colour, or a bar's fill: #rgb, #rrggbb or #rrggbbaa. |
 | `background` | string | no | Box colour behind it (#rrggbbaa for see-through); empty = none. |
 | `scale` | number | no | Text size, 0.25..8 (1 = the HUD's). Range 0.25 to 8. |
-| `value` | number | no | Bar: current value. |
-| `max` | number | no | Bar: full value (default 1). |
+| `width` | number | no | Wrap lines longer than this many pixels at 1080p (0 = the window's width; text never runs off screen). Range 0 to 8000. |
+| `align` | string | no | How several lines sit: left (default), center or right. One of: left, center, right. |
+| `value` | number | no | Current value (bar, stars, counter, ammo, prompt, dialogue). |
+| `max` | number | no | Full value (default 1). |
+| `timer` | number | no | Tracker: seconds shown as a clock; red under ten. |
+| `flash` | boolean | no | Blink: stars while the police search, a bar that is low, a weapon being reloaded. |
+| `position` | array | no | Marker: [x, y, z] in the site frame. Off screen it waits at the edge with an arrow; it shows on the minimap too. |
+| `snap_to_ground` | boolean | no | Marker: position[1] is the height above the ground. |
+| `route` | boolean | no | Marker: draw the way there on the minimap. |
 | `visible` | boolean | no | Shown (default true). |
+| `fade_in` | number | no | Seconds over which it appears. Range 0 to 10. |
 | `seconds` | number | no | Disappear after this many seconds (0 = stay). Range 0 to 86400. |
 | `layer` | integer | no | Draw order; higher is on top. Range -1000 to 1000. |
 
@@ -2480,17 +2506,28 @@ Change some fields of a widget, for example {id: "health", value: 55} or {id: "q
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | The widget. |
-| `kind` | string | no | text (default), panel or bar. One of: text, panel, bar. |
+| `kind` | string | no | text (default), panel, bar, icon, prompt (a button prompt or short message on a plate; value/max = how far a hold is), dialogue (title = speaker, text, items = choices, value/max = time left to choose), tracker (title = mission, text = objective, items = goals, timer), stars (value of max lit), counter (a number that rolls and shows what changed; text = what stands before it, such as $), ammo (title = weapon, value = rounds loaded, max = a full clip, text = reserve), notice (a line in the feed at the left edge), banner (a big headline), marker (a picture on a place in the world, with its distance). One of: text, panel, bar, icon, prompt, dialogue, tracker, stars, counter, ammo, notice, banner, marker. |
 | `anchor` | string | no | Where it sits: top_left (default), top, top_right, left, center, right, bottom_left, bottom, bottom_right. One of: top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right. |
 | `offset` | [number, number] | no | Pixels from the anchor at 1080p (scaled with the window); +x right, +y down. Default [20, 20]. |
 | `size` | [number, number] | no | Width and height of a panel or bar at 1080p. Text sizes itself. |
 | `text` | string | no | Text (several lines with \n). On a bar it is the label. |
+| `title` | string | no | The line above the text: speaker, mission, headline or weapon, by kind. |
+| `icon` | string | no | A picture: ui_icons in docs/GAME_UI.md lists them (star, heart, shield, bolt, bullet, waypoint, flag, bag, chat, person, car, lock, clock, check, warning...). For icon, marker and notice, and beside a bar. |
+| `items` | array | no | Rows of a tracker: [{text, done, optional, count, of, distance}], or choices of a dialogue: [{text, action}] (action = the input action that picks it). |
 | `color` | string | no | Text colour, or a bar's fill: #rgb, #rrggbb or #rrggbbaa. |
 | `background` | string | no | Box colour behind it (#rrggbbaa for see-through); empty = none. |
 | `scale` | number | no | Text size, 0.25..8 (1 = the HUD's). Range 0.25 to 8. |
-| `value` | number | no | Bar: current value. |
-| `max` | number | no | Bar: full value (default 1). |
+| `width` | number | no | Wrap lines longer than this many pixels at 1080p (0 = the window's width; text never runs off screen). Range 0 to 8000. |
+| `align` | string | no | How several lines sit: left (default), center or right. One of: left, center, right. |
+| `value` | number | no | Current value (bar, stars, counter, ammo, prompt, dialogue). |
+| `max` | number | no | Full value (default 1). |
+| `timer` | number | no | Tracker: seconds shown as a clock; red under ten. |
+| `flash` | boolean | no | Blink: stars while the police search, a bar that is low, a weapon being reloaded. |
+| `position` | array | no | Marker: [x, y, z] in the site frame. Off screen it waits at the edge with an arrow; it shows on the minimap too. |
+| `snap_to_ground` | boolean | no | Marker: position[1] is the height above the ground. |
+| `route` | boolean | no | Marker: draw the way there on the minimap. |
 | `visible` | boolean | no | Shown (default true). |
+| `fade_in` | number | no | Seconds over which it appears. Range 0 to 10. |
 | `seconds` | number | no | Disappear after this many seconds (0 = stay). Range 0 to 86400. |
 | `layer` | integer | no | Draw order; higher is on top. Range -1000 to 1000. |
 
@@ -2519,13 +2556,27 @@ Show a short message at the bottom of the screen that goes away by itself; sever
 
 Returns: `{id}`
 
+### `ui_notify`
+
+Add a notice to the feed at the left edge of the screen: a picture, a headline and a line of text, gone after a few seconds. For things the player got or should know: an item, a message, a level.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `title` | string | yes | The headline. |
+| `text` | string | no | A line under it. |
+| `icon` | string | no | Picture (default warning): bag, chat, up, star, check, flag, lock, clock, person, car... |
+| `color` | string | no | Colour of the picture: #rgb or #rrggbb. |
+| `seconds` | number | no | How long (default 5). Range 0.5 to 600. |
+
+Returns: `{id}`
+
 ### `ui_list`
 
 Every widget on screen with all its fields.
 
 No parameters.
 
-Returns: `{id: {kind, anchor, offset, size, text, color, background, scale, value, max, visible, seconds, layer}}`
+Returns: `{id: {kind, anchor, offset, size, text, title, icon, items, color, background, scale, width, align, value, max, timer, flash, position, snap_to_ground, route, visible, fade_in, seconds, layer}}`
 
 ## animation
 
@@ -3049,7 +3100,7 @@ Every loaded mission with its state (available, locked, active, done, failed), t
 
 No parameters.
 
-Returns: `{missions: [{id, title, category, state, outcome, nodes}], active, journal}`
+Returns: `{missions: [{id, title, description, category, giver, state, outcome, nodes, start_at (where its marker is, or null), can_retry}], active, focus, journal, load_errors}`
 
 ### `get_mission`
 
@@ -3128,13 +3179,13 @@ Returns: `{}`
 
 ### `mission_state`
 
-What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far.
+What the player sees of a mission: title, current node and type, objective with goals, progress, marker positions and distance, time left, the dialogue line and choices; plus the run's path and choices so far, or why it failed. Every goal has kind, met, progress (0..1), and position and distance when it is somewhere in the world.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | no | The mission (default: the followed one). |
 
-Returns: `{hud, run}`
+Returns: `{id, state, hud: {title, objective, goals: [{text, kind, met, optional, progress, position?, distance?, radius?, count?, of?, seconds_left?}], marker?, distance?, progress, time_left?, time_total?, speaker?, line?, choices?}, run, outcome, failure}`
 
 ### `mission_graph`
 
@@ -3167,6 +3218,14 @@ The whole game state: variables, money, missions and journal, inventory, propert
 No parameters.
 
 Returns: `{vars, money, missions, inventory, properties, progression, reputation, law, stealth, combat, interactions, phone, activities}`
+
+### `gameplay_ids`
+
+Everything a mission or definition can name, with display names: items, shops, weapons, factions, reputation axes, crimes, properties, contacts, activities, interactions, missions, skills, variables, speakers, moods and voices in use, cutscenes, the tags of the entities near the player with where they are, and the player's position. The mission editor fills its lists from it.
+
+No parameters.
+
+Returns: `{items: [{id, name}], shops, weapons, factions, axes, crimes, properties, contacts, activities, interactions, missions, skills, vars, speakers, moods, voices, cutscenes, actors: [{tag, name, count, position}], player: [x, y, z]}`
 
 ### `gameplay_var`
 
@@ -3227,7 +3286,7 @@ What the player carries, its weight against the limit, equipped items and the co
 
 No parameters.
 
-Returns: `{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}}`
+Returns: `{items: [{id, name, count, category, illegal}], weight, max_weight, slots_used, max_slots, equipped: {slot: item}, containers: {id: count}, waiting: {item: count}}`
 
 ### `inventory_add`
 
@@ -3826,7 +3885,7 @@ Returns: `{wanted}`
 
 ### `wanted_bribe`
 
-Pay off the police to drop one star. Returns the cost (bribe cost per star x current stars); the caller takes the money.
+Pay off the police to drop one star. Costs the bribe cost per star x current stars, taken from the player's money; refused when they cannot pay.
 
 No parameters.
 
@@ -4714,9 +4773,11 @@ Open or close Autbot Studio, the visual editor in the game window (F1), and set 
 | `top_view` | boolean | no | Show the second, top-down view. |
 | `physics_preview` | boolean | no | Run the rigid bodies; turning it off puts them back where they were. |
 | `panels` | object | no | Panels to show or hide: {hierarchy, inspector, bottom} booleans. |
+| `open_scene` | string | no | Open this scene file in the editor and remember it as the one Save writes to. Unsaved changes are lost. |
+| `save_scene` | string | no | Save the scene to this file ("" = the one it came from). The game's own player position is saved, not the editor camera. |
 | `camera_speed` | number | no | Editor camera fly speed, m/s. Range 1 to 2000. |
 
-Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, scene, unsaved_changes, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
 
 ### `studio_state`
 
@@ -4724,7 +4785,30 @@ What Autbot Studio shows: whether it is open (and in a window), play-in-editor, 
 
 No parameters.
 
-Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+Returns: `{open, play, window, selection, gizmo, space, snap, grid, colliders, bounds, top_view, panels, brush, scene, unsaved_changes, physics_preview, paused, camera: {position, yaw, pitch, fov, speed}, toasts, undo}`
+
+### `studio_ui`
+
+Use the Studio's own panels without a window or a mouse: click by label, type, press keys, then get a picture of the editor or the list of what is on screen. For seeing what a person sees and for testing the editor; to edit the world, call the tools themselves. Opens the Studio if it is closed. Its panels are separate from those in the person's window, the world and the selection are the same.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `click` | any | no | Click this: a label as shown ("Create", "Town or village") or [x, y] in the picture. |
+| `hover` | any | no | Move the pointer here without clicking: a label or [x, y]. |
+| `nth` | integer | no | Which one, when several have the label (from 0). Minimum 0. |
+| `button` | string | no | Mouse button (default left). One of: left, right. |
+| `double` | boolean | no | Double-click. |
+| `drag_to` | array | no | Hold the button and drag to [x, y]. |
+| `with` | string | no | Hold these while clicking: ctrl, shift or ctrl+shift. |
+| `wheel` | number | no | Turn the wheel by this many points (up is positive). Range -10000 to 10000. |
+| `text` | string | no | Then type this into the field that has the keyboard. |
+| `key` | string | no | Then press this key: "ctrl+k", "enter", "f", "escape". |
+| `size` | array | no | Window size [width, height] (default [1600, 900], kept between calls). |
+| `picture` | string | no | Save a picture of the editor here (.png or .jpg). |
+| `world` | boolean | no | false leaves the world out of the picture, which is much faster. |
+| `widgets` | boolean | no | Also list what is on screen: [{label, kind, at}]. |
+
+Returns: `{picture?, widgets?, toasts, selection}`
 
 ## cinematics
 
@@ -4783,7 +4867,7 @@ Returns: `{name, timed_lines, issues}`
 
 ### `cutscene_add_track`
 
-Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).
+Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}, handheld?: 0..1}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -4904,7 +4988,7 @@ Returns: `{ok, errors, warnings, issues: [{level, track, message}]}`
 
 ### `create_cutscene`
 
-Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand, each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.
+Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand (eyes on the upper third, room in front of the face, one side of the line between two people, in front of walls), each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

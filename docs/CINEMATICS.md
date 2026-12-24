@@ -36,7 +36,15 @@ From a shot list in one call:
       {framing: "two_shot", subject: "Ruth", other: "June", transition: "dissolve"}]}
 
 Each shot gets a camera placed from where the characters stand, a cut, and its line, timed by the voice
-director; the shot lasts as long as the line needs.
+director; the shot lasts as long as the line needs. The framing keeps a camera operator's habits:
+
+- the distance follows from the lens and how much of the subject the framing shows (a close-up is the head and
+  shoulders, a medium shot from the waist up, a wide shot the whole figure), at any height of character;
+- eyes sit on the upper third with a little headroom, and there is more room in front of a face than behind it;
+- faces are seen three quarters on, clear of whoever stands opposite;
+- every shot of two people stays on one side of the line between them, so they keep facing each other across cuts;
+- a wall or the ground in the way brings the camera in front of it, on a wider lens;
+- shots push in slowly and most are held in the hand a little (see `handheld`).
 
 ## The sequence format
 
@@ -58,15 +66,19 @@ given in any order; they are kept sorted.
      "keys": [{"t": 0, "position": [3, 1.6, 1.35], "look_at": [0, 1.45, 0],
                "focal_mm": 50, "sensor_mm": 36, "aperture": 2.8, "focus_distance": 0, "roll": 0}],
      "follow": {"entity": "June", "offset": [0, 0, 0]},          // optional: positions are offsets from June
-     "look_at_entity": {"entity": "Ruth", "offset": [0, 0.7, 0]}} // optional: aim at Ruth's head
+     "look_at_entity": {"entity": "Ruth", "offset": [0, 0.7, 0]}, // optional: aim at Ruth's head
+     "handheld": 0.3}                                             // optional: 0 = locked off
 
 - Aim with `look_at` (a point), or with `yaw` / `pitch` (degrees; yaw 0 faces north, 90 east). `roll` turns
   the picture (degrees, clockwise).
 - `ease` joins keys: `catmull_rom` (the default: a smooth spline through every key, with velocities matched
-  across keys), `ease_in_out`, `linear`, or `step`. A key's own `ease` overrides it for the segment after it.
+  across keys), `ease_in_out`, `linear`, or `step`. A key's own `ease` overrides it for the segment after it. Two
+  equal keys hold the camera still between them, and a spline next to an eased or linear segment meets its speed.
+- `handheld` adds an operator's sway, small corrections and tremor: 0.3 is a steady operator, 1 is running. It is
+  the same on every playback, and gentler on long lenses.
 - The lens: horizontal field of view = 2·atan(sensor / 2·focal), so 50 mm on a 36 mm sensor is 39.6°; the
   renderer's vertical field of view follows from the window's aspect. `aperture` (f-stop) and
-  `focus_distance` (metres, 0 = the distance to what the camera looks at) give the depth of field, reported as
+  `focus_distance` (metres, 0 = the distance to what the camera looks at, followed as either moves) give the depth of field, reported as
   near and far limits in `cutscene_state` (circle of confusion 0.03 mm).
 - The cut track: `{"t": 4.5, "camera": "on_ruth", "transition": "cut" | "dissolve" | "fade_to_black" | "whip",
   "duration": 0.8}`. A cut at exactly `t` is in force at `t`. A fade to black is centred on the cut (dark at the
@@ -197,9 +209,11 @@ warm, worried, amused, whisper, composed. Each sets pitch, range, tempo, loudnes
 There is no text-to-speech engine in this build, so lines are spoken by a **procedural formant voice**: a
 placeholder that sounds speech-like (not like a person) and follows the timeline exactly. A glottal pulse with
 jitter and shimmer (more with age and rasp), aspiration noise (breathiness) and period-to-period rasp goes through
-formant resonators that glide between each phoneme's targets (scaled for the vocal tract of the profile);
-fricatives are noise bands, plosives a closure, a burst and aspiration; breaths and laughs are shaped noise and
-pulses. Mono, 48 kHz, exactly `duration` long.
+six formant resonators and a nasal branch that glide between each phoneme's targets (scaled for the vocal tract of
+the profile). Consonants bend the vowels beside them towards where the tongue is; short, unstressed vowels fall
+short of their targets; /p t k/ breathe out before a vowel; the voice creaks at the end of a phrase; a whisper has
+no voice in it at all. Fricatives are noise bands, plosives a closure, a burst and aspiration; breaths and laughs
+are shaped noise and pulses. Mono, 48 kHz, exactly `duration` long.
 
 ![The waveform of a synthesised line, its pitch targets, and the pitch measured back from the audio](images/cinematic/waveform_pitch.png)
 

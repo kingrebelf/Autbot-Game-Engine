@@ -693,6 +693,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
     let layer_z = key.layer as i32;
     // Large props (boulders, deadwood, stumps) on and around this tile, and the ground they occupy.
     let big: Vec<BigProp> = if key.layer >= 1 { big_props_near(face, (u_lo, v_lo), (u_lo + s, v_lo + s), body, stamps) } else { vec![] };
+    // Who else wants to grow around here (see `Rivals`): only the tree layer competes for room.
+    let mut rivals: Option<Rivals> = None;
     let keep_clear: Vec<(DVec3, DVec3, f32)> = big.iter().flat_map(|b| b.keep_clear.iter().copied()).collect();
     for j in 0..cells as i32 {
         for i in 0..cells as i32 {
@@ -842,7 +844,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_LEAFLITTER, fl * broad * 0.62 * cw("leaflitter").min(1.6), 0.8, 1.3, -0.1),
                     (ARCH_CONES, fl * conif * 0.16 * cw("cones"), 0.8, 1.2, 0.0),
                     (ARCH_TWIGS, fl * 0.05 * cw("twigs") + if bio_on { open * scrub * 0.03 * cw("twigs") } else { 0.0 }, 0.3, 0.6, 0.1),
-                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * damp * 0.03 + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
+                    (ARCH_MOSSPAD, if barren { 0.0 } else { ((forest * (damp * 0.03 + conif * 0.02) + riparian * 0.02 * cover + rim * 0.10) * cw("mosspad").min(3.0) + if bio_on { open * cover * 0.035 * (cw("mosspad") - 1.0).max(0.0) } else { 0.0 }) * rests * damp_air * (1.0 - pools) }, 0.7, 1.6, 0.05),
                     (ARCH_PEBBLES, (0.012 + 0.10 * talus * no_sand + 0.06 * rocky + riparian * 0.08 + if bio_on { 0.03 * cw("pebbles") * (0.3 + stones) } else { 0.0 }) * rests * va.rocks, 0.6, 1.8, 0.0),
                     (ARCH_MUSHROOM, fl * moist * 0.012 * cw("mushroom"), 0.7, 1.4, 0.15),
                     (ARCH_TURF, (fo * (0.50 + 0.30 * grass_patch) + fl * edge * 0.10 + rim * 0.22) * green, 0.7, 1.4, 0.15),
@@ -865,18 +867,40 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 continue;
             }
             if key.layer == 0 {
-                // Stand density: open mature stands (trees ~8 m apart) to young thickets (~4.5 m).
+                // ---- what kind of stand this is (docs/VEGETATION.md, "How a forest is laid out")
+                // Where a slope faces: towards the pole it is cooler and moister, towards the equator warm and dry.
+                let cool = pole_facing(up, nrm);
+                let moist = (moist + 0.22 * cool).clamp(0.0, 1.0);
+                let conif = if conif > 0.02 { (conif + 0.18 * cool).clamp(0.0, 1.0) } else { conif };
+                let temp = clim.as_ref().map(|(_, cp)| cp.temp);
+                // the belt along a bank, where willows and birches stand with their feet wet (not in the tropics or the high north)
+                let mild = temp.map(|t| procgen::smoothstep(0.18, 0.26, t) * (1.0 - procgen::smoothstep(0.60, 0.70, t))).unwrap_or(1.0);
+                let bank = if body.has_water && river.d < 1.0e6 { (1.0 - procgen::smoothstep(12.0, 34.0, river.d)) * (1.0 - procgen::smoothstep(wlv + 3.0, wlv + 9.0, h)) } else { 0.0 };
+                let rip = bank * mild * (1.0 - procgen::smoothstep(0.3, 0.6, arid));
+                // the last trees below the tree line: low, crooked, huddled in clumps with open ground between
+                let krumm = procgen::smoothstep(0.15, 0.85, (ch - body.biome.treeline[0]) / (body.biome.treeline[1] - body.biome.treeline[0]).max(1.0));
+                // How far the patch has grown: stands share an age (about 150 m across), and in them old trees have
+                // fallen here and there and left gaps of 15 to 40 m where everything starts again.
+                let gap = gap_at(body, p);
+                let stand_age = procgen::smoothstep(0.22, 0.66, f2(7, 10, 2, 0xc3));
+                let age = (stand_age * (1.0 - 0.25 * thick) * (1.0 - 0.35 * edge) * (1.0 - 0.9 * gap)).clamp(0.0, 1.0);
+                // Seeds land nearly everywhere the woods are closed; room and light decide who stays (`Rivals`).
                 let tree_density = fl.map(|f| f.tree_density).unwrap_or(1.0);
-                let stand = dens * (0.26 + 0.6 * thick) * (1.0 - 0.35 * edge) * stand_k * tree_density;
+                let sown = dens * (0.30 + 0.55 * thick) * (1.0 - 0.25 * edge) * stand_k * tree_density;
+                let mut stand = (sown * (1.0 + 1.6 * procgen::smoothstep(0.08, 0.40, sown))).min(0.96);
+                if krumm > 0.0 {
+                    stand *= 1.0 + krumm * (2.4 * procgen::smoothstep(0.50, 0.66, f2(3, 5, 1, 0xc9)) - 0.6);
+                }
                 // lone trees, cacti and dwarf shrubs of the open biomes: evenly scattered, woods or not
                 let lw = |name: &str| match (&clim, &zw) {
                     (Some((c, _)), Some((z, w))) => c.lone_weight(*z, w, name) + if va.open > 0.0 { va.open * crate::biomes::Climate::lone_share(*z, name) } else { 0.0 },
                     _ => 0.0,
                 };
-                let lone = tree_density * open * (1.0 - procgen::smoothstep(body.biome.treeline[0], body.biome.treeline[1], ch)) * (1.0 - bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0)).clamp(0.0, 1.0);
+                let lone = tree_density * (open + 0.30 * rip * cover) * (1.0 - procgen::smoothstep(body.biome.treeline[0], body.biome.treeline[1], ch)) * (1.0 - bsamp.as_ref().map(|b| b.snow).unwrap_or(0.0)).clamp(0.0, 1.0);
                 // nothing roots on faces steeper than about 45 degrees
                 let roots = 1.0 - procgen::smoothstep(0.22, 0.30, slope);
-                if r1 > stand.max(lone) * roots {
+                let sprout = stand.max(lone) * roots;
+                if r1 > sprout {
                     continue;
                 }
                 // a plant that stands outside the woods is one the biome lists: no strays, no boreal takeover
@@ -962,21 +986,69 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                         }
                     }
                 }
+                // the bank belongs to willow and birch
+                if rip > 0.0 {
+                    let here: f32 = weights.iter().map(|x| x.1).sum::<f32>().max(0.3);
+                    for w in weights.iter_mut() {
+                        w.1 *= if w.0 == ARCH_BIRCH { 1.0 } else { 1.0 - 0.75 * rip };
+                    }
+                    let (willow, birch) = (fl.map(|f| f.sp("willow")).unwrap_or(1.0), fl.map(|f| f.sp("birch")).unwrap_or(1.0));
+                    if clim.is_some() {
+                        weights.push((ARCH_WILLOW, here * 1.3 * rip * willow));
+                    }
+                    weights.push((ARCH_BIRCH, here * if clim.is_some() { 0.4 } else { 1.2 } * rip * birch));
+                }
+                // succession: trees that need light come first into gaps, edges and young woods, trees that bear
+                // shade take over the interior as it ages
+                if !is_lone {
+                    let young = gap.max(edge * 0.8).max(1.0 - age * 1.6).clamp(0.0, 1.0);
+                    let old = procgen::smoothstep(0.45, 0.95, age) * (1.0 - edge);
+                    for w in weights.iter_mut() {
+                        let t = shade_tolerance(w.0);
+                        w.1 *= 1.0 + (1.0 - 2.0 * t) * (0.75 * young - 0.75 * old);
+                    }
+                }
                 let total: f32 = weights.iter().map(|x| x.1).sum();
                 if total <= 1e-5 {
                     continue; // nothing on the biome's list grows here
                 }
-                let mut pick = r2 * total;
-                let mut arch = ARCH_OAK;
-                for (a, wgt) in weights {
-                    if pick < wgt {
-                        arch = a;
-                        break;
+                let species_of = |r: f32| {
+                    let mut pick = r * total;
+                    for (a, wgt) in &weights {
+                        if pick < *wgt {
+                            return *a;
+                        }
+                        pick -= wgt;
                     }
-                    pick -= wgt;
+                    ARCH_OAK
+                };
+                let mut arch = species_of(r2);
+                // Size: the age of the patch, and within it a few giants and many that lag behind.
+                let ind = rnd(0x56);
+                let size_of = |ind: f32| {
+                    let s = 0.40 + 0.56 * age + (0.16 + 0.18 * age) * (ind - 0.5) + if ind > 0.94 { 0.30 * age } else { 0.0 };
+                    (s * (1.0 - 0.55 * krumm)).clamp(0.30, 1.5)
+                };
+                let mut scale = size_of(ind);
+                // Room to grow: crowns meet but do not stand in each other. The larger neighbour wins; the loser dies
+                // or, if its kind bears shade, waits as a small tree under the canopy. This is what thins a stand
+                // out as it ages. (in dry country the roots compete, far beyond the crowns)
+                // (and in the wet tropics the crowns stand above each other in storeys)
+                let storeys = temp.map(|t| procgen::smoothstep(0.62, 0.74, t)).unwrap_or(0.0) * procgen::smoothstep(0.45, 0.7, moist) * (1.0 - arid);
+                let reach = CROWN_ROOM * (1.0 - 0.32 * storeys) * (1.0 + 0.9 * arid) / tree_density.max(1.0).sqrt();
+                let rv = rivals.get_or_insert_with(|| Rivals::new(face, (u_lo, v_lo), s, cells, (gx0, gy0), seed, radius, keep));
+                let room = rv.room(i, j, sprout, &|c: &Rival| crown_radius(species_of(c.r2)) * size_of(c.ind) * reach);
+                if let Some(d) = room {
+                    let under = shade_tolerance(arch) * (1.0 - gap) * (1.0 - krumm) * if is_lone { 0.0 } else { 0.62 };
+                    if d < 1.7 + 2.0 * trunk_radius(arch) || rnd(0x59) > under {
+                        continue;
+                    }
+                    scale = (0.30 + 0.16 * rnd(0x5a)).min(scale);
                 }
-                // second growth form of the common species
-                if rnd(0x58) < 0.45 {
+                // second growth form of the common species: a tree among others grows a long bole and a narrow crown,
+                // one at the edge or in the open spreads
+                let crowded = if is_lone { 0.06 } else { 0.85 * (1.0 - 0.75 * edge) };
+                if rnd(0x58) < crowded {
                     arch = match arch {
                         ARCH_OAK => ARCH_OAK2,
                         ARCH_BIRCH => ARCH_BIRCH2,
@@ -985,19 +1057,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                         a => a,
                     };
                 }
-                // Age structure: stands share an age, thickets and edges are younger, a few veterans.
-                let stand_age = f2(7, 10, 2, 0xc3);
-                let ind = rnd(0x56);
-                let mut scale = 0.62 + 0.38 * stand_age + 0.30 * (ind - 0.5) - 0.20 * thick - 0.15 * edge;
-                if ind > 0.94 {
-                    scale += 0.28; // veteran
-                }
-                if ind < 0.10 {
-                    scale *= 0.62; // suppressed understorey tree
-                }
-                let mut scale = scale.clamp(0.38, 1.5);
                 if va.size != 1.0 {
-                    scale = (scale * va.size).clamp(0.38, 1.9); // thickets of young trees, old growth of big ones
+                    scale = (scale * va.size).clamp(0.30, 1.9); // thickets of young trees, old growth of big ones
                 }
                 if let Some(f) = fl {
                     if f.size_variance != 1.0 {
@@ -1044,6 +1105,12 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                 let fern_patch = clump(3, 6, 0xe1, 0.42, 0.62);
                 let flower_patch = clump(15, 8, 0xe2, 0.56, 0.7);
                 let grass_patch = clump(17, 9, 0xe3, 0.4, 0.65);
+                // light reaches the floor in the gaps of the canopy (`gap_at`): seedlings, brambles and herbs crowd in;
+                // shrubs spread from the root, so they stand in clumps of a few metres
+                let gap_light = if forest > 0.0 { gap_at(body, p) * forest } else { 0.0 };
+                // conifer woods of the north and the mountains stand in a knee-high carpet of bilberry (the mat of a dwarf shrub)
+                let bilberry = if slope > 0.30 || barren { 0.0 } else { forest * conif * procgen::smoothstep(0.6, 1.8, cw("mosspad")) * (0.05 + 0.42 * clump(5, 6, 0xe5, 0.44, 0.60)) };
+                let thicket = 0.15 + 2.6 * clump(3, 5, 0xe4, 0.50, 0.68);
                 // nothing but stones on ground steeper than about 45 degrees, on barren worlds or far above the tree line
                 let steep = slope > 0.30 || barren || rnd(0x5b) > cover.max(dens);
                 // (archetype, probability, sink into the ground, min scale, max scale)
@@ -1053,19 +1120,19 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // (biomes: stones lie thicker where the biome is stony, and in the dry they carry no moss;
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
                     (if arid > 0.4 { ARCH_DRYSTONE } else if frost { ARCH_FROSTBLOCK } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
-                    (ARCH_FERN, if steep { 0.0 } else { (forest * (0.03 + 0.42 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
-                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.22 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * cw("bush") }, 0.05, 0.6, 1.4),
-                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.02 + 0.05 * thick) + edge * 0.05) * cw("sapling") }, 0.0, 0.5, 1.4),
+                    (ARCH_FERN, if steep { 0.0 } else { (forest * (0.06 + 0.46 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
+                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
+                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.03 + 0.05 * thick) + edge * 0.06 + gap_light * 0.16) * cw("sapling") }, 0.0, 0.5, 1.4),
                     (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 * cw("twigs") }, 0.0, 0.7, 1.6),
-                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.10 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
+                    (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + gap_light * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
                     (ARCH_MUSHROOM, if steep { 0.0 } else { forest * moist * 0.03 * cw("mushroom") }, 0.0, 0.7, 1.6),
-                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) }, 0.0, 0.7, 1.5),
+                    (ARCH_TALLGRASS, if steep { 0.0 } else { ((1.0 - forest) * (0.08 + 0.34 * grass_patch) + riparian * 0.25 + edge * 0.2 + gap_light * 0.12) * green * cw("tallgrass").min(2.5) * (1.0 - 0.7 * pools) + reed * (0.35 + 0.5 * grass_patch) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER2, if steep { 0.0 } else { (1.0 - forest) * flower_patch * 0.22 * cw("flower2") }, 0.0, 0.8, 1.4),
                     // (biomes) the low shrubs of heath, bog and tundra grow as ground cover, in drifts
                     (ARCH_HEATHER, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.10 + 0.32 * grass_patch) * cw("heather").min(2.0) * (1.0 - pools) }, 0.0, 0.8, 1.6),
                     (ARCH_DWARF_BIRCH, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * fern_patch) * cw("dwarf_birch").min(3.0) }, 0.0, 0.9, 1.9),
-                    (ARCH_DWARF_WILLOW, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * flower_patch) * cw("dwarf_willow").min(3.0) }, 0.0, 0.9, 2.0),
+                    (ARCH_DWARF_WILLOW, if steep || body.climate.is_none() { 0.0 } else { (1.0 - forest) * (0.03 + 0.12 * flower_patch) * cw("dwarf_willow").min(3.0) + bilberry }, 0.0, 0.9, 2.0),
                     // (biomes) dry shrubland and stony desert: sagebrush in loose drifts, bunch grass between; they do not
                     // need turf under them, so the grass cover of the place does not thin them
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
@@ -1142,7 +1209,12 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                             ARCH_FERN | ARCH_BUSH | ARCH_SAPLING | ARCH_TALLGRASS | ARCH_SAGEBRUSH => 0.35 * scale,
                             _ => 0.15,
                         };
-                        if gap >= pad {
+                        // nothing woody grows through a trunk, and seedlings come up around the trees that shed the seed
+                        let rooted = gap >= pad && (forest < 0.1 || arch != ARCH_BUSH && arch != ARCH_SAPLING || {
+                            let near = nearest_tree_spot(face, dir, radius, body.seed, dens * 0.6);
+                            near > 0.9 + 0.5 * scale && (arch != ARCH_SAPLING || near < 6.5 || gap_light > 0.4 || rnd(0x5d) < 0.35)
+                        });
+                        if rooted {
                             out.push(Instance::tilted(local(sink * scale), arch, rot, scale, tilt_n));
                         }
                         break;
@@ -1210,6 +1282,156 @@ fn clear_gap(p: DVec3, caps: &[(DVec3, DVec3, f32)]) -> f32 {
 /// Groves and gaps: a field of about +-1 with features 50 to 100 m across (see `generate_tile`).
 fn grain_at(body: &BodyData, p: WPos) -> f32 {
     procgen::fbm3(p, 5, 9, 2, body.seed ^ 0x6e41)
+}
+
+/// 1 in a gap that a fallen giant left in the woods, 15 to 40 m across, 0 under closed canopy (a tenth of the area).
+fn gap_at(body: &BodyData, p: WPos) -> f32 {
+    procgen::smoothstep(0.62, 0.70, procgen::fbm3(p, 3, 7, 2, body.seed ^ 0xc7) * 0.5 + 0.5)
+}
+
+/// How much a slope faces the nearer pole: 1 the shady side, -1 the sunny side, 0 on flat ground and at the equator.
+fn pole_facing(up: Vec3, nrm: Vec3) -> f32 {
+    let pole = Vec3::Y * up.y.signum();
+    let t = (pole - up * pole.dot(up)).normalize_or_zero();
+    (nrm.dot(t) * 3.0).clamp(-1.0, 1.0) * procgen::smoothstep(0.08, 0.40, up.y.abs())
+}
+
+/// How well a kind of tree lives in the shade of others: 1 beech and fir, 0 birch, larch and everything of open country.
+pub(crate) fn shade_tolerance(arch: u32) -> f32 {
+    match arch {
+        ARCH_BEECH | ARCH_FIR | ARCH_TREE_FERN | ARCH_BANANA => 0.95,
+        ARCH_SPRUCE | ARCH_SPRUCE2 => 0.80,
+        ARCH_MAPLE | ARCH_MAHOGANY | ARCH_BAMBOO => 0.70,
+        ARCH_MANGROVE | ARCH_FIG => 0.50,
+        ARCH_OAK | ARCH_OAK2 => 0.38,
+        ARCH_SNAG | ARCH_SNAG2 => 0.50,
+        ARCH_PINE | ARCH_PINE2 | ARCH_SCOTS_PINE => 0.25,
+        ARCH_WILLOW => 0.15,
+        ARCH_BIRCH | ARCH_BIRCH2 | ARCH_LARCH => 0.05,
+        _ => 0.0,
+    }
+}
+
+/// Crown radius of a full-size tree in metres, where its outer twigs are (the 90th percentile of the leaves;
+/// the test `crown_radii_match_the_meshes` holds it to the models).
+pub(crate) fn crown_radius(arch: u32) -> f32 {
+    CROWN_RADII.iter().find(|x| x.0 == arch).map(|x| x.1).unwrap_or(1.0)
+}
+
+fn trunk_radius(arch: u32) -> f32 {
+    if crown_radius(arch) > 6.5 { 0.8 } else { 0.35 }
+}
+
+/// (measured on the models)
+const CROWN_RADII: &[(u32, f32)] = &[
+    (ARCH_OAK, 8.0), (ARCH_OAK2, 6.1), (ARCH_BIRCH, 5.0), (ARCH_BIRCH2, 3.4), (ARCH_BEECH, 7.0),
+    (ARCH_MAPLE, 6.2), (ARCH_PINE, 4.6), (ARCH_PINE2, 6.2), (ARCH_SPRUCE, 4.0), (ARCH_SPRUCE2, 2.4),
+    (ARCH_SNAG, 3.4), (ARCH_FIR, 3.7), (ARCH_LARCH, 4.3), (ARCH_SCOTS_PINE, 4.8), (ARCH_COCONUT_PALM, 5.4),
+    (ARCH_DATE_PALM, 2.5), (ARCH_FAN_PALM, 2.2), (ARCH_TREE_FERN, 2.0), (ARCH_SAGUARO, 1.0), (ARCH_PRICKLY_PEAR, 1.0),
+    (ARCH_ACACIA, 4.2), (ARCH_BAOBAB, 7.6), (ARCH_KAPOK, 11.7), (ARCH_MANGROVE, 2.9), (ARCH_BAMBOO, 2.5),
+    (ARCH_SNAG2, 3.2), (ARCH_WILLOW, 5.1), (ARCH_JOSHUA_TREE, 2.5), (ARCH_YUCCA, 0.5), (ARCH_MAHOGANY, 10.0),
+    (ARCH_FIG, 11.0), (ARCH_BANANA, 1.6),
+];
+
+/// How close two crowns may stand, as a share of the sum of their radii: twigs interlock, limbs do not.
+const CROWN_ROOM: f32 = 0.66;
+
+/// A place where a tree of the lattice might stand: position in lattice cells from the tile's corner, and its luck.
+struct Rival {
+    x: f32,
+    y: f32,
+    r1: f32,
+    r2: f32,
+    ind: f32,
+}
+
+/// The candidates of the tree lattice on and around a tile, known from their hashes alone, and the contest between
+/// them for room. A candidate judges its neighbours by the conditions of its own spot (they change over tens of
+/// metres, the contest reaches 13 m), so no terrain is evaluated for them and tiles agree across their seams.
+struct Rivals {
+    n: i32,
+    cand: Vec<Rival>,
+    // squared length of a step in lattice cells: xx, 2 xy, yy (metres)
+    metric: [f32; 3],
+}
+
+impl Rivals {
+    /// cells looked at around a candidate, and how many rounds of "is my rival itself beaten" are played out
+    const REACH: i32 = 3;
+    const ROUNDS: i32 = 2;
+    const MARGIN: i32 = Self::REACH * (Self::ROUNDS + 1);
+
+    #[allow(clippy::too_many_arguments)]
+    fn new(face: usize, lo: (f64, f64), s: f64, cells: u32, g0: (i32, i32), seed: u32, radius: f64, keep: f32) -> Rivals {
+        let n = cells as i32 + 2 * Self::MARGIN;
+        let mut cand = Vec::with_capacity((n * n) as usize);
+        for j in 0..n {
+            for i in 0..n {
+                let (ci, cj) = (i - Self::MARGIN, j - Self::MARGIN);
+                let (gx, gy) = (g0.0 + ci, g0.1 + cj);
+                let rnd = |k: u32| (procgen::hash3(gx, gy, 0, seed ^ k) >> 8) as f32 * (1.0 / 16_777_216.0);
+                let h0 = procgen::hash3(gx, gy, 0, seed);
+                let r1 = if rnd(0x57) > keep { 2.0 } else { rnd(0x51) };
+                cand.push(Rival { x: ci as f32 + (h0 & 0xffff) as f32 / 65535.0, y: cj as f32 + (h0 >> 16) as f32 / 65535.0, r1, r2: rnd(0x52), ind: rnd(0x56) });
+            }
+        }
+        let (uc, vc) = (lo.0 + s * 0.5, lo.1 + s * 0.5);
+        let c = s / cells as f64;
+        let p0 = cube_dir(face, uc, vc);
+        let (a, b) = ((cube_dir(face, uc + c, vc) - p0) * radius, (cube_dir(face, uc, vc + c) - p0) * radius);
+        Rivals { n, cand, metric: [a.dot(a) as f32, 2.0 * a.dot(b) as f32, b.dot(b) as f32] }
+    }
+
+    /// None if the candidate of cell (i, j) has room for its crown; otherwise how far off the nearest trunk of the
+    /// trees that shade it out stands (metres). `sprout`: the chance here that a cell holds a tree at all.
+    fn room(&self, i: i32, j: i32, sprout: f32, crown: &dyn Fn(&Rival) -> f32) -> Option<f32> {
+        // (the verdicts of this contest, so that no rival is judged twice: 0 not yet, 1 stands, 2 beaten)
+        let mut seen = [0u8; 400];
+        self.beaten(i + Self::MARGIN, j + Self::MARGIN, (i, j), sprout, crown, Self::ROUNDS, &mut seen, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn beaten(&self, i: i32, j: i32, home: (i32, i32), sprout: f32, crown: &dyn Fn(&Rival) -> f32, rounds: i32, seen: &mut [u8; 400], all: bool) -> Option<f32> {
+        let me = &self.cand[(j * self.n + i) as usize];
+        let ra = crown(me);
+        let mut near: Option<f32> = None;
+        for y in (j - Self::REACH).max(0)..=(j + Self::REACH).min(self.n - 1) {
+            for x in (i - Self::REACH).max(0)..=(i + Self::REACH).min(self.n - 1) {
+                let c = &self.cand[(y * self.n + x) as usize];
+                // (the chance of a tree changes from cell to cell, so one that is just not sown by the chance here may
+                // well stand by the chance there)
+                if c.r1 > sprout * 1.4 + 0.05 || c.ind <= me.ind {
+                    continue;
+                }
+                let (dx, dy) = (c.x - me.x, c.y - me.y);
+                let d2 = self.metric[0] * dx * dx + self.metric[1] * dx * dy + self.metric[2] * dy * dy;
+                if near.is_some_and(|n| n * n <= d2) {
+                    continue;
+                }
+                // (within an arm's length of a larger tree nothing grows, whatever becomes of that tree)
+                if d2 < 1.45 * 1.45 {
+                    near = Some(d2.sqrt());
+                    continue;
+                }
+                let need = ra + crown(c);
+                if c.r1 > sprout || d2 >= need * need {
+                    continue;
+                }
+                let k = ((y - home.1) * 20 + (x - home.0)) as usize; // (home is the corner of a 19-cell window)
+                if seen[k] == 0 {
+                    let out = rounds > 0 && self.beaten(x, y, home, sprout, crown, rounds - 1, seen, false).is_some();
+                    seen[k] = if out { 2 } else { 1 };
+                }
+                if seen[k] == 1 {
+                    near = Some(d2.sqrt());
+                    if !all {
+                        return near;
+                    }
+                }
+            }
+        }
+        near
+    }
 }
 
 /// How far the ground lies under the mean of the ground 40 m around it, in metres: positive in hollows and
@@ -1548,6 +1770,30 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
 /// candidate, not necessarily a tree, so keeping clear of all of them is
 /// slightly conservative but needs no terrain evaluation.
 fn tree_candidates(face: usize, dir: DVec3, radius: f64, body_seed: u32, geo: &TileGeo) -> Vec<Vec2> {
+    let inv = geo.frame.transpose();
+    let mut out = Vec::with_capacity(49);
+    tree_spots(face, dir, radius, body_seed, 3, |_, _, d| {
+        let l = inv * (d * radius - geo.origin);
+        out.push(Vec2::new(l.x as f32, l.z as f32));
+    });
+    out
+}
+
+/// Distance in metres from `dir` to the nearest place where a tree probably stands, given the chance `sprout` that a
+/// cell of the tree lattice holds one. Knows nothing of the trees that lost the contest for room, so it errs on the safe side.
+fn nearest_tree_spot(face: usize, dir: DVec3, radius: f64, body_seed: u32, sprout: f32) -> f32 {
+    let mut near = f64::MAX;
+    let seed = body_seed ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
+    tree_spots(face, dir, radius, body_seed, 2, |gx, gy, d| {
+        if (procgen::hash3(gx, gy, 0, seed ^ 0x51) >> 8) as f32 * (1.0 / 16_777_216.0) < sprout {
+            near = near.min((d - dir).length_squared());
+        }
+    });
+    (near.sqrt() * radius) as f32
+}
+
+/// Calls `f` with the cell and the direction of every point of the tree lattice within `reach` cells of `dir`.
+fn tree_spots(face: usize, dir: DVec3, radius: f64, body_seed: u32, reach: i64, mut f: impl FnMut(i32, i32, DVec3)) {
     let depth = (face_arc(radius) / TREE_TILE).log2().ceil().clamp(0.0, 30.0) as u32;
     let tile_arc = face_arc(radius) / (1u64 << depth) as f64;
     let cells = ((tile_arc / TREE_CELL).round() as u32).clamp(1, 32);
@@ -1557,7 +1803,7 @@ fn tree_candidates(face: usize, dir: DVec3, radius: f64, body_seed: u32, geo: &T
     let (fc, fu, fv) = FACES[face];
     let k = dir.dot(fc);
     if k <= 1e-6 {
-        return vec![];
+        return;
     }
     let (a, b) = (dir.dot(fu) / k, dir.dot(fv) / k);
     let (u, v) = (a.atan() / std::f64::consts::FRAC_PI_4, b.atan() / std::f64::consts::FRAC_PI_4);
@@ -1565,10 +1811,8 @@ fn tree_candidates(face: usize, dir: DVec3, radius: f64, body_seed: u32, geo: &T
     let (u, v) = if (cube_dir(face, u, v) - dir).length() < 1e-6 { (u, v) } else { (a, b) };
     let seed = body_seed ^ (face as u32 + 1).wrapping_mul(0x85eb_ca6b);
     let (cx, cy) = (((u + 1.0) / cell_uv).floor() as i64, ((v + 1.0) / cell_uv).floor() as i64);
-    let inv = geo.frame.transpose();
-    let mut out = Vec::with_capacity(49);
-    for dy in -3..=3i64 {
-        for dx in -3..=3i64 {
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
             let (gx, gy) = (cx + dx, cy + dy);
             if gx < 0 || gy < 0 || gx as f64 >= n || gy as f64 >= n {
                 continue;
@@ -1576,12 +1820,9 @@ fn tree_candidates(face: usize, dir: DVec3, radius: f64, body_seed: u32, geo: &T
             let h0 = procgen::hash3(gx as i32, gy as i32, 0, seed);
             let jx = (h0 & 0xffff) as f64 / 65535.0;
             let jy = (h0 >> 16) as f64 / 65535.0;
-            let d = cube_dir(face, -1.0 + (gx as f64 + jx) * cell_uv, -1.0 + (gy as f64 + jy) * cell_uv);
-            let l = inv * (d * radius - geo.origin);
-            out.push(Vec2::new(l.x as f32, l.z as f32));
+            f(gx as i32, gy as i32, cube_dir(face, -1.0 + (gx as f64 + jx) * cell_uv, -1.0 + (gy as f64 + jy) * cell_uv));
         }
     }
-    out
 }
 
 /// Rest a long prop on the ground. The prop lies along `axis` (unit, tile xz)
@@ -1656,6 +1897,146 @@ mod site_tests {
     }
 
     use super::*;
+
+    /// The table the layout spaces trees by holds for the models it is about.
+    #[test]
+    fn crown_radii_match_the_meshes() {
+        let mut wrong = vec![];
+        for (k, a) in crate::treegen::build_archetypes().iter().enumerate().filter(|(_, a)| a.species.form.is_tree()) {
+            let mut r: Vec<f32> = a.lods[0].vertices.iter().filter(|v| v.pos[1] > a.species.height * 0.12).map(|v| Vec2::new(v.pos[0], v.pos[2]).length()).collect();
+            if r.is_empty() {
+                continue;
+            }
+            r.sort_by(f32::total_cmp);
+            let (m, t) = (r[r.len() * 9 / 10], crown_radius(k as u32));
+            println!("    (ARCH_{}, {m:.1}), // {t:.1}, h {:.1}", a.species.name.to_uppercase(), a.species.height);
+            if (m - t).abs() > 0.25 * m + 0.3 {
+                wrong.push(a.species.name);
+            }
+        }
+        assert!(wrong.is_empty(), "crown radii out of date: {wrong:?}");
+    }
+
+    /// Every tree of a 2x2 block of tiles: position in metres in the frame of the first, archetype, scale.
+    fn block(body: &crate::procgen::BodyData, face: u8, x: u32, y: u32) -> Vec<(Vec2, u32, f32)> {
+        let (depth, cells) = lattice_of(body.radius, TREE_TILE, TREE_CELL);
+        let home = tile_geo(face as usize, depth, x, y, body.radius);
+        let inv = home.frame.transpose();
+        let mut out = vec![];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let key = TileKey { layer: 0, face, x: x + dx, y: y + dy };
+            let geo = tile_geo(face as usize, depth, key.x, key.y, body.radius);
+            for i in generate_tile(key, depth, cells, body, crate::procgen::Stamps::none()) {
+                if i.arch() != ARCH_FAUNA {
+                    let l = inv * (geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3() - home.origin);
+                    out.push((Vec2::new(l.x as f32, l.z as f32), i.arch(), i.scale()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Room to grow: no trunk stands in another, not at the seams of the tiles either, and the crowns of the canopy
+    /// hardly ever reach into each other; and a stand thins out as its trees grow.
+    #[test]
+    fn trees_keep_their_distance() {
+        use crate::biomes::BiomeSel;
+        let (t, bi) = crate::procgen::preset("earthlike", 320_000.0).unwrap();
+        let plain = crate::procgen::BodyData::compile("t", 320_000.0, 1337, &t, &bi).unwrap();
+        let world = plain.clone().with_biomes(&BiomeSel::Name("all".into()), &Default::default(), 20.8).unwrap();
+        for (name, body) in [("plain", &plain), ("biomes", &world)] {
+            let n = 1u32 << lattice_of(body.radius, TREE_TILE, TREE_CELL).0;
+            let (mut trees, mut pairs, mut tight, mut nearest) = (0usize, 0usize, 0usize, f32::MAX);
+            let mut covers: Vec<f32> = vec![];
+            let mut stands: Vec<(f32, f32)> = vec![]; // (stems in 2x2 tiles, mean crown area)
+            for face in 0..6u8 {
+                for k in 0..20u32 {
+                    let v = block(body, face, (n / 2 + k * 131) % (n - 1), (n / 5 + k * 57) % (n - 1));
+                    trees += v.len();
+                    for (a, p) in v.iter().enumerate() {
+                        for q in &v[a + 1..] {
+                            let d = (p.0 - q.0).length();
+                            nearest = nearest.min(d);
+                            if p.2 > 0.5 && q.2 > 0.5 {
+                                let need = CROWN_ROOM * (crown_radius(p.1) * p.2 + crown_radius(q.1) * q.2);
+                                pairs += (d < need) as usize;
+                                tight += (d < need * 0.6) as usize;
+                            }
+                        }
+                    }
+                    let canopy: Vec<f32> = v.iter().filter(|p| p.2 > 0.3).map(|p| (crown_radius(p.1) * p.2).powi(2) * std::f32::consts::PI).collect();
+                    let cover = canopy.iter().sum::<f32>() / (4.0 * (TREE_TILE * TREE_TILE) as f32);
+                    covers.push(cover);
+                    if cover > 0.5 {
+                        stands.push((v.len() as f32, canopy.iter().sum::<f32>() / canopy.len() as f32));
+                    }
+                }
+            }
+            println!("{name}: {trees} trees, nearest {nearest:.2} m, pairs under the spacing {pairs}, under 60 % of it {tight}; closed stands {}", stands.len());
+            covers.sort_by(f32::total_cmp);
+            println!("  crown area over ground, tenths of the places: {:?}", (0..=10).map(|k| covers[k * (covers.len() - 1) / 10]).collect::<Vec<_>>());
+            assert!(trees > 2000);
+            assert!(nearest > 1.2, "{name}: two trunks {nearest} m apart");
+            assert!((tight as f32) < trees as f32 * 0.03, "{name}: {tight} crowns stand in each other");
+            stands.sort_by(|a, b| a.1.total_cmp(&b.1));
+            if stands.len() >= 9 {
+                let third = stands.len() / 3;
+                let mean = |v: &[(f32, f32)]| v.iter().map(|x| x.0).sum::<f32>() / v.len() as f32;
+                let (young, old) = (mean(&stands[..third]), mean(&stands[stands.len() - third..]));
+                println!("  stems per 2x2 tiles: {young:.0} in the stands of the smallest trees, {old:.0} in those of the largest");
+                assert!(old < young, "stands do not thin out as they grow");
+            }
+        }
+    }
+
+    /// The shady side of a hill is the one that faces the nearer pole, in both hemispheres.
+    #[test]
+    fn slopes_face_the_right_way() {
+        for lat in [45.0f32, -45.0] {
+            let up = Vec3::new(lat.to_radians().cos(), lat.to_radians().sin(), 0.0);
+            let north = (Vec3::Y - up * up.y).normalize();
+            let to_pole = (up + north * 0.3 * lat.signum()).normalize();
+            let to_equator = (up - north * 0.3 * lat.signum()).normalize();
+            assert!(pole_facing(up, to_pole) > 0.7 && pole_facing(up, to_equator) < -0.7 && pole_facing(up, up).abs() < 1e-3);
+        }
+        assert_eq!(pole_facing(Vec3::X, Vec3::new(1.0, 0.3, 0.0).normalize()), 0.0);
+        assert!(shade_tolerance(ARCH_BEECH) > shade_tolerance(ARCH_OAK) && shade_tolerance(ARCH_OAK) > shade_tolerance(ARCH_BIRCH));
+    }
+
+    /// Time to generate a tile of each layer, and how much of the ground the crowns cover (run alone, --release).
+    #[test]
+    #[ignore]
+    fn tile_time() {
+        let (t, bi) = crate::procgen::preset("earthlike", 320_000.0).unwrap();
+        let plain = crate::procgen::BodyData::compile("t", 320_000.0, 1337, &t, &bi).unwrap();
+        let world = plain.clone().with_biomes(&crate::biomes::BiomeSel::Name("all".into()), &Default::default(), 20.8).unwrap();
+        for (name, body) in [("plain", &plain), ("biomes", &world)] {
+            for (layer, tile, cell) in [(0u8, TREE_TILE, TREE_CELL), (1, GROUND_TILE, GROUND_CELL)] {
+                let (depth, cells) = lattice_of(body.radius, tile, cell);
+                let n = 1u32 << depth;
+                let keys: Vec<TileKey> = (0..6u8).flat_map(|face| (0..60u32).map(move |k| TileKey { layer, face, x: (n / 2 + k * 131) % n, y: (n / 5 + k * 57) % n })).collect();
+                let mut best = f64::MAX;
+                let mut hist = [0usize; 64];
+                let (mut count, mut full) = (0, 0);
+                for round in 0..5 {
+                    let t0 = std::time::Instant::now();
+                    for k in &keys {
+                        let v = generate_tile(*k, depth, cells, body, crate::procgen::Stamps::none());
+                        if round == 0 {
+                            count += v.len();
+                            full += (v.len() > 150) as usize;
+                            v.iter().for_each(|i| hist[i.arch() as usize] += 1);
+                        }
+                    }
+                    best = best.min(t0.elapsed().as_secs_f64());
+                }
+                println!("{name} layer {layer}: {:.3} ms a tile, {count} plants in {} tiles ({full} with more than 150)", best * 1000.0 / keys.len() as f64, keys.len());
+                if layer == 0 {
+                    println!("   {}", hist.iter().enumerate().filter(|x| *x.1 > 0 && !tree_name(x.0 as u32).is_empty()).map(|(a, c)| format!("{} {c}", tree_name(a as u32))).collect::<Vec<_>>().join(", "));
+                }
+            }
+        }
+    }
 
     /// Flora dials: none (or all at 1) changes nothing; jurassic doubles the trees; a per-biome override stays in its biome.
     #[test]
@@ -1937,7 +2318,7 @@ mod site_tests {
                         if per[sp].0 == 1 {
                             per[sp].1 = Vec3::from(inst.pos);
                             // (hunters: the hunt they are on, to time a picture of it: veg.wgsl gz_hunt)
-                            if crate::fauna::build_of(sp as u32) == 3 {
+                            if matches!(sp as u32, crate::fauna::WOLF | crate::fauna::BIG_CAT) {
                                 let p = geo.origin + geo.frame * per[sp].1.as_dvec3();
                                 let rel = p - d0 * body.radius;
                                 println!("hunt {sp} at {},{} bits {}", (x0 + rel.dot(east)) as i32, (z0 + rel.dot(south)) as i32, (inst.packed >> 19) & 127);

@@ -96,9 +96,11 @@ pub fn doppler(l: &Listener, pos: DVec3, vel: DVec3) -> f32 {
     (((c + vl) / (c + vs)) as f32).clamp(0.5, 2.0)
 }
 
-/// High frequencies are lost in air: the low-pass cutoff (Hz) after `d` metres.
+/// High frequencies are lost in air: the low-pass cutoff (Hz) after `d` metres. Fits the absorption of
+/// ISO 9613-1 at 20 C and 50% humidity (4 kHz loses about 3 dB per 100 m, 1 kHz 0.5): the corner is
+/// near 13 kHz after 15 m, 4.4 kHz after 100 m, 1.1 kHz after 500 m and 370 Hz after 1.5 km.
 pub fn air_lowpass(d: f32) -> f32 {
-    (20_000.0 / (1.0 + d / 150.0)).max(1_500.0)
+    (20_000.0 / (1.0 + d / 28.0)).max(250.0)
 }
 
 /// A box that blocks sound (a wall, a building, a rock): centre, half sizes and rotation.

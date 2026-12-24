@@ -209,7 +209,7 @@ pub fn tools() -> Vec<Tool> {
                 let issues = validate_in(e, e.cinematic.sequences.get(&name).unwrap());
                 Ok(json!({"name": name, "timed_lines": untimed, "issues": issues}))
             }),
-        Tool::new("cutscene_add_track", "cinematics", "Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).")
+        Tool::new("cutscene_add_track", "cinematics", "Add a track: a camera {name, ease?, follow?: {entity, offset}, look_at_entity?: {entity, offset}, handheld?: 0..1}, an actor {entity, speaker?, spawn?}, or a light {entity}. The cut, dialogue, environment, music, sfx, event and marker tracks always exist (add keys to them directly).")
             .param(string("name", "Cutscene name.").req())
             .param(string("kind", "camera, actor or light.").choices(&["camera", "actor", "light"]).req())
             .param(obj("track", "The track's fields (see the description).").req())
@@ -520,7 +520,7 @@ pub fn tools() -> Vec<Tool> {
                 let errors = issues.iter().filter(|i| i.level == "error").count();
                 Ok(json!({"ok": errors == 0, "errors": errors, "warnings": issues.len() - errors, "issues": issues, "timed": fixed}))
             }),
-        Tool::new("create_cutscene", "cinematics", "Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand, each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.")
+        Tool::new("create_cutscene", "cinematics", "Build a cutscene from a shot list. Each shot: {framing: establishing|wide|medium|close_up|over_shoulder|two_shot|tracking, subject: entity id or name, other?: entity (who the subject faces; over_shoulder looks over other's shoulder at subject), line?: {speaker, text, emotion?, intensity?, voice?}, duration?, transition?: cut|dissolve|fade_to_black|whip, focal_mm?}. Cameras are placed from where the characters stand (eyes on the upper third, room in front of the face, one side of the line between two people, in front of walls), each shot lasts as long as its line needs, dialogue is timed and lip-synced, letterbox 2.39.")
             .param(string("name", "Cutscene name (default 'shots')."))
             .param(arr("shots", "The shots (see the description).").req())
             .returns("{name, duration, shots, dialogue, issues}")
@@ -540,7 +540,9 @@ pub fn tools() -> Vec<Tool> {
                 let locate = |r: &EntityRef| entity_place(e, r).map(|p| (p.1, p.2, p.3));
                 let ground = |x: f32, z: f32| e.ground(x, z);
                 let len = |l: &DialogueLine| lens.get(&format!("{}\u{1}{}", l.speaker, l.text)).copied().unwrap_or(2.0);
-                let s = super::shots::build(&name, &shots, &locate, &ground, &len)?;
+                let cast: Vec<u32> = shots.iter().flat_map(|s| [&s.subject, &s.other]).flatten().filter_map(|r| entity_place(e, r).map(|p| p.0)).collect();
+                let sight = |a: [f32; 3], b: [f32; 3]| crate::agent::sight(e, a.into(), b.into(), &cast);
+                let s = super::shots::build(&name, &shots, &locate, &ground, &len, &sight)?;
                 e.cinematic.put(s)?;
                 let ids: Vec<String> = e.cinematic.get(&name)?.dialogue.iter().map(|l| l.id.clone()).collect();
                 for id in &ids {

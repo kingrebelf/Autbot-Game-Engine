@@ -473,7 +473,7 @@ impl Progression {
             return Err("amount must be a number".into());
         }
         let v = self.stats.entry(s.to_string()).or_insert(0.0);
-        *v += amount;
+        *v = super::finite(*v + amount);
         Ok(*v)
     }
 

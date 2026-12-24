@@ -5,45 +5,77 @@ Autbot Studio is the visual editor built into the engine window. Press **F1** wh
 you edit the real world in real time, with its lighting, weather and streaming. F1 again (or **Close**) goes back
 to playing, and the camera returns to where the player was.
 
-![Autbot Studio, real screenshot: a table selected, the move gizmo, scene tree, inspector, top view and assets](images/studio_real_select.jpg)
+![Autbot Studio: the scene tree on the left, a selected crate with its move arrows, the inspector on the right](images/studio.jpg)
 
-![The Validation tab after "Validate around camera": one floating cube](images/studio_real_validation.jpg)
-
-![Dragging the move gizmo along X: the arrow turns yellow and the child cup follows the table](images/studio_real_gizmo_drag.jpg)
-
-*Real captures of the engine window at 1920x1080 on an RTX 4090 (Windows 11, Vulkan), main at 3acd6ec, 40-45 fps
-with the Studio open. The older preview picture rendered by `preview_studio` (see below), with sample data in the
-panels, is still at [images/studio.png](images/studio.png).*
-
-### Smoke test of this build (2026-12-20)
-
-Run over the agent API (`POST /rpc`) against the window above:
-
-| Check | Result |
+| | |
 | --- | --- |
-| `describe_engine` | 229 tools in 31 categories |
-| `place_on_surface` a cup `on` the table | rests on the table top, 9 of 9 contact points |
-| `validate_world` | floating cube flagged (`floating`, 1.59-2.68 m); the table was also flagged `tilted` and `unsupported` while it stood on a 25 degree slope, and passed once the ground was flattened |
-| `undo` / `redo` | the last spawn removed and restored (3 -> 2 -> 3 entities); a gizmo drag undone back to its start |
-| `set_parent` + `hierarchy` | cup under table; the cup follows when the table is dragged |
-| Studio from the API | `studio {open, select, frame}`, `top_view`, `bounds` all applied |
-| Mouse | Validation tab, "Validate around camera" and the X arrow drag work with a real mouse |
+| ![Create: a town or village as a short form, and the Missions tab](images/studio_create.jpg) | ![Find anything: type a few letters, press Enter](images/studio_find.jpg) |
+| ![New scene: empty world, flat ground, or one of the scenes that come with the engine](images/studio_new.jpg) | ![Any engine tool as a form, made from its own description](images/studio_tool.jpg) |
+
+*Drawn by the Studio's own code with sample data (`preview_studio`, see below) over a picture made by the engine.
+Captures from a real window: [selecting](images/studio_real_select.jpg), [validation](images/studio_real_validation.jpg),
+[dragging](images/studio_real_gizmo_drag.jpg), from before the panels were redone in December 2026.*
 
 **Every edit the Studio makes is an agent tool call.** Moving an entity, renaming it, painting terrain, dropping a
 model: each goes through the same tool registry (`src/tools.rs`) by name, exactly as an AI agent would call it. So
 edits are journaled for undo the same way, agents and people can work on one world at the same time, and anything
 you can do in the Studio an agent can do too. The Studio also shows what agents do, as they do it.
 
+## Making something in five minutes
+
+1. **File, New scene** (Ctrl+N). Pick **Flat ground**.
+2. Left panel, **Create**, **Town or village**. Say what you want in your own words ("a small walled medieval village
+   in Germany"), press **Place in the view** and click where it should stand. A moment later it is there.
+3. Not quite right? **Another version** makes a different one in the same place. **Remove** takes it away.
+4. Select a building with the mouse, move it with the arrows, change it in the **Inspector**.
+5. **Play here** drops you into it on foot. Esc comes back.
+6. Ctrl+S saves it.
+
+Everything can be undone, a whole town in one step.
+
 ## Layout
 
 | Area | What it holds |
 | --- | --- |
-| Toolbar (top) | Undo, Redo, gizmo tool (Move, Rotate, Scale), World/Local axes, Snap, overlays (Grid, Colliders, Bounds, Top view), Pause sim, Physics preview, **Play**, Close |
-| Scene (left) | The entities as a tree (children under their parent), a search box (name, mesh, tag or `#id`), quick spawn buttons, duplicate, delete, unparent. Drag a row onto another to make it the parent. Right-click a row: rename, frame, duplicate, delete, unparent. Double-click frames it. |
-| Inspector (right) | Every field of the selected entity: name, mesh, position, rotation, scale, snap to ground, colour, emissive, animation clip, collider, dynamic, upright, material, mass, density, light (colour, brightness, range, spot cone, flicker, on), tags, data (JSON) and the Rhai script, linted as you type (`lint_script`). A field is applied when you let go of it (end of drag, Enter, or clicking elsewhere). |
-| World (right, second tab) | Time of day, time rate, clouds, rain, snow, fog and wind sliders (`set_settings`); the terrain brush; snapping steps; camera speed; and which of the engine tools the Studio builds on are present in this build. |
-| Bottom tabs | **Assets** (primitives, trees and models: drag one into the view), **Console** (the engine console and its log), **History** (the change journal), **Validation** (`validate_world` issues; click one to go there). |
-| View | The engine's picture with selection boxes, labels, the gizmo, the grid and optional collider and bounding boxes, plus the **top view** in the corner. |
+| Toolbar (top) | The File, Edit and View menus, Save, Undo, Redo, gizmo tool (Move, Rotate, Scale), World/Local axes, Snap, Grid, hold the world still, physics preview, **Play here**, the scene's name with a dot while it has unsaved changes, **Find anything**, Close |
+| **Scene** (left) | The entities as a tree (children under their parent), a search box (name, mesh, tag or `#id`), Add, Duplicate, Delete. Drag a row onto another to make it the parent. Right-click a row for more. Double-click frames it. |
+| **Create** (left, second tab) | The procedural tools as short forms: see below. |
+| **Inspector** (right) | Every field of the selected entity: name, mesh, position, rotation, scale, colour, animation clip, physics, material, mass, light, tags, data (JSON) and the Rhai script, checked as you type. With several selected, a change goes to all of them and a move shifts them together. |
+| **World** (right, second tab) | Time and weather, the terrain brush, snapping steps, camera speed. |
+| **Settings** (right, third tab) | Every engine setting with a search box, sorted into what is saved with the scene and what belongs to this computer, and the quality presets. |
+| Bottom tabs | **Assets** (drag one into the view), **Missions** (play one, check it for mistakes, or have the engine try every path, and the graph editor), **Console**, **History** (the change journal), **Validation** (problems found in the world; click one to go there). |
+| View | The engine's picture with selection boxes, labels, the gizmo, a grid that follows the land, optional collider and bounding boxes, and the **top view** in the corner. |
+
+The side and bottom panels can be dragged wider or narrower, and hidden from the View menu.
+
+## Create
+
+**Create** lists what the engine can make by rule: *Places* (town or village, city, building with rooms, road), *Life*
+(residents, lanes and signals, traffic, a person, wanderers, a vehicle), *Nature* (scatter, fire, smoke and magic,
+lights) and *World* (new landscape, reshape the land). Each opens a short form with the few choices that matter; a
+choice left at **By the rules** is made by the engine to suit the place and time. **Make it** runs it at once. For
+things that stand somewhere, **Place in the view** lets you click the spot (the ring shows how much land it needs), or
+the start and the end of a road.
+
+After a town or city, **Another version** plans it again with the next variation on the same spot. What stands is
+listed under **In this world**, with **Go to** and **Remove**.
+
+## Find anything
+
+**Ctrl+K** opens one search box for everything: commands, things to create, objects in the scene, scenes, settings and
+all the engine's tools. Type a few letters, use the arrow keys, press Enter. A tool that has no button of its own opens
+as a form made from its description, so everything an agent can do can also be done by hand.
+
+## Files
+
+| | |
+| --- | --- |
+| New (Ctrl+N) | an empty world, flat ground, or a copy of a scene that comes with the engine |
+| Open (Ctrl+O) | scenes in `scenes/`, or type a path |
+| Save (Ctrl+S), Save as (Ctrl+Shift+S) | plain JSON. The player is saved where they stood, not at the editor camera |
+
+Closing the window, opening another scene or starting a new one asks first when there are unsaved changes. While you
+work a copy is kept in `saves/studio_recovery.json`; after a crash the Open dialog offers it.
 
 ## Camera and selection
 
@@ -83,7 +115,11 @@ several entities selected, the move applies to all; rotation and scale apply to 
 | Ctrl+Z | undo |
 | Ctrl+Y, Ctrl+Shift+Z | redo |
 | Ctrl+D | duplicate the selection |
+| Ctrl+C, Ctrl+V | copy, and paste at the mouse |
 | Ctrl+A | select everything near the camera |
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | new, open, save, save as |
+| Ctrl+K | find anything |
+| End | set the selection down on the ground |
 | Delete | delete the selection (children go with their parent) |
 | G | grid on / off |
 
@@ -91,19 +127,18 @@ Shortcuts are ignored while you type in a text field.
 
 ## Play in the editor
 
-**Play** hides the panels and hands control to the player, standing on the ground under the editor camera, with
+**Play here** hides the panels and hands control to the player, standing on the ground under the editor camera, with
 the simulation running. Esc (or F1) comes back to the editor camera, with the simulation paused again if it was.
 
-**Pause sim** pauses or resumes the whole simulation (scripts, physics, the clock) with `set_paused`.
+The pause button holds or releases the whole simulation (scripts, physics, the clock) with `set_paused`.
 **Physics preview** runs the rigid bodies (dynamic entities) and, when you turn it off, puts every one of them
 back where it was, so you can try a stack of crates and undo the experiment.
 
 ## Terrain brush
 
 In the World tab pick **raise**, **lower**, **flatten** or **clear** (vegetation), a radius and a height, then click
-or drag in the view. Each click is one `edit_terrain` call at the point under the mouse (`raycast`); a drag adds one
-edit each half radius. The engine keeps at most 128 terrain edits (the tab shows how many are used); **Undo last
-terrain edit** calls `undo_terrain`.
+or drag in the view. A ring lying on the land shows what it will touch. Each click is one `edit_terrain` call, a drag
+adds one each half radius, and a whole stroke is one undo step. Esc puts the brush away.
 
 ## Assets
 
@@ -121,18 +156,23 @@ fly there, wheel to zoom. It is drawn from the entity boxes, not rendered by the
 
 ## Agents and the Studio
 
-Two tools let agents drive and read the editor:
+Three tools let agents drive and read the editor:
 
 - `studio {open?, play?, select?, frame?, gizmo?, space?, snap?, snap_move?, snap_angle?, grid?, colliders?, bounds?,
-  top_view?, physics_preview?, panels?, camera_speed?}` opens or closes it and changes what it shows.
+  top_view?, physics_preview?, panels?, camera_speed?, open_scene?, save_scene?}` opens or closes it, changes what it shows,
+  and opens and saves scene files.
 - `studio_state` reports whether it is open (and in a window), play-in-editor, the selection, gizmo and snap
-  settings, panels, overlays and the editor camera.
+  settings, panels, overlays, the scene file, unsaved changes and the editor camera.
+- `studio_ui {click?, text?, key?, drag_to?, wheel?, picture?, widgets?}` uses the panels themselves without a window or a
+  mouse: `click` takes a label as shown ("Create", "Town or village") or `[x, y]`. `picture` saves what a person would
+  see (`world: false` leaves the world out, which is much faster), `widgets` lists what is on screen.
 
 Examples:
 
     autbot call studio "{\"open\": true, \"select\": [12], \"frame\": true}"
     autbot call studio "{\"gizmo\": \"rotate\", \"colliders\": true}"
     autbot call studio_state
+    autbot call studio_ui "{\"click\": \"Create\", \"picture\": \"studio.png\"}"
 
 The Studio state lives in the engine, so the tools work in a headless engine too (`window: false`); the panels show
 only in a game window. The Studio refreshes its scene tree several times a second and reads the selected entity
@@ -164,7 +204,13 @@ Always used: `get_entity`, `update_entity`, `spawn_entity`, `delete_entities`, `
 - `src/studio/math.rs`: the camera's rays and projection, ray-box picking, box select, gizmo drags, snapping.
 - `src/studio/tree.rs`: the scene tree (folding, search, loop-safe), cycle checks for re-parenting.
 - `src/studio/inspector.rs`: entity JSON to editable fields and back to `update_entity` / `set_light` parameters.
-- `src/studio/gui.rs`: the panels and overlays, a pure function of a `View` that returns `Action`s.
+- `src/studio/gui.rs`: the view, tree, inspector and overlays, a pure function of a `View` that returns `Action`s.
+- `src/studio/panels.rs`: the menus, Create, missions, settings, dialogs and Find anything.
+- `src/studio/recipes.rs`: what Create offers, as data. Add an entry here to give a tool a place in it.
+- `src/studio/forms.rs`: a form for any tool, from its parameter list.
+- `src/studio/files.rs`: new, open, save, unsaved changes and the recovery copy.
+- `src/studio/chrome.rs`: colours, fonts, icons and the small widgets everything else is made of.
+- `src/studio/remote.rs`: the panels without a window (`studio_ui`).
 - `src/studio/host.rs`: [egui](https://github.com/emilk/egui) on the window (`egui-winit` in, `egui-wgpu` out).
 - `src/studio/mod.rs`: the state on the engine, the `studio` tools, gathering the `View`, carrying out `Action`s.
 
@@ -172,12 +218,12 @@ The panels use egui 0.38 (pure Rust, builds on Windows, Linux and macOS, made fo
 are the Studio's own (`transform-gizmo-egui` needs an older egui). Overlays are drawn in 2D over the frame, so
 boxes and the grid show through objects in front of them.
 
-To render the preview picture (`images/studio.png`) again (Linux, software Vulkan):
+To draw the preview pictures again (Linux, software Vulkan), with sample data in the panels:
 
-    VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json AUTBOT_STUDIO_PREVIEW=docs/images/studio.png \
+    VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json AUTBOT_STUDIO_PREVIEW=/tmp/studio.png \
       cargo test --release --bin autbot preview_studio -- --ignored
 
-`AUTBOT_STUDIO_BG` picks the background picture (default `docs/images/village.jpg`).
+`AUTBOT_STUDIO_BG` picks the background picture.
 
 ## Limits and follow-ups
 
@@ -186,6 +232,4 @@ To render the preview picture (`images/studio.png`) again (Linux, software Vulka
 - Overlays are not depth tested.
 - Entities on other bodies than the one in view are listed but not drawn or pickable.
 - glTF models not yet loaded by the renderer are boxed as 1 m cubes until they are.
-- Fixed after the 2026-12-20 real-window test: a `validate_world` run by an agent now fills the Validation tab
-  too; toasts say "1 issue"; the inspector follows a gizmo drag live; the stats HUD (F3) is hidden while the
-  Studio is open (the toolbar shows FPS) and comes back in play-in-editor.
+- The tree lists what is loaded; objects unloaded far from the camera appear as you get near them.

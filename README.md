@@ -6,12 +6,12 @@ The world is a small star system: a forested planet 640 km across with mountains
 moon and a desert planet. You can walk through the forest, fly up until the horizon curves, orbit, and land on
 the moon. Nothing is stored on disk: terrain, trees and whole planets are generated from a seed while you move.
 
-![A river valley on the home planet](docs/images/hero.jpg)
+![Autumn woods under fair-weather clouds](docs/images/hero.jpg)
 
 | | |
 | --- | --- |
-| ![On the forest floor at noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
-| ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet and its moon from space](docs/images/globe.jpg) |
+| ![On the forest floor before noon](docs/images/forest_floor.jpg) | ![A meadow late in the afternoon](docs/images/golden_hour.jpg) |
+| ![The home planet from 60 km up](docs/images/low_orbit.jpg) | ![The home planet from space](docs/images/globe.jpg) |
 
 Every picture in this repository was rendered by the engine itself and can be regenerated with one command
 (`docs\capture_screenshots.ps1`). The engine is written from scratch in Rust on [wgpu](https://wgpu.rs); it is
@@ -19,21 +19,21 @@ version 0.1.0 and runs on Windows, Linux and macOS (DirectX 12 or Vulkan on Wind
 
 ## Autbot Studio: the editor inside the game
 
-Press **F1** (or run `autbot studio`) and the game window becomes a visual editor over the live world: a scene tree,
-an inspector for every entity field, move/rotate/scale gizmos with snapping, click and box selection, an asset
-browser you drag models from, a terrain brush, time and weather sliders, undo history, the world validator,
-play-in-editor and a top-down second view. Every edit is an ordinary agent tool call, so people and AI agents edit
-the same world the same way, at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
+Press **F1** (or run `autbot studio`) and the game window becomes a visual editor over the live world. **Create** makes
+towns from a sentence, cities, roads, buildings with rooms, people, traffic, landscapes and lights: fill in a short form,
+click where it goes, ask for another version until you like it. **Ctrl+K** finds any command, object, scene, setting or
+engine tool. There is a scene tree, an inspector that edits many things at once, move, rotate and scale gizmos, a
+terrain brush that lies on the land, an asset browser, missions, the world validator, and New, Open and Save with a
+recovery copy. Undo takes back anything, a whole town in one step. Every edit is an ordinary agent tool call, so people and
+AI agents edit the same world at the same time. See [docs/STUDIO.md](docs/STUDIO.md).
 
-![Autbot Studio, real screenshot: a table selected with the move gizmo, the scene tree, the inspector, the top view and the asset browser](docs/images/studio_real_select.jpg)
+![Autbot Studio: the scene tree on the left, a selected crate with its move arrows, the inspector on the right](docs/images/studio.jpg)
 
-| The Validation tab flags the floating cube | Dragging the move gizmo (the cup is a child and follows) |
+| Create a town, and the Missions tab | Find anything (Ctrl+K) |
 | --- | --- |
-| ![Validation tab: "floater (3) floats 2.68 m above the terrain"](docs/images/studio_real_validation.jpg) | ![The table mid-drag along X with its gizmo arrow highlighted](docs/images/studio_real_gizmo_drag.jpg) |
+| ![The Create form for a town or village](docs/images/studio_create.jpg) | ![Typing "town" lists things to create, scenes, settings and tools](docs/images/studio_find.jpg) |
 
-*Real captures of the engine window (1920x1080, RTX 4090, Windows 11, main at 3acd6ec): 40-45 fps with the Studio
-open on the default planet, High preset. The world was built over the agent API: a table, a cup placed on it with
-`place_on_surface`, a cube left floating 2 m up, `clear_area` and `edit_terrain flatten` to level the spot.*
+*Drawn by the Studio's own code with sample data, over a picture made by the engine.*
 
 ### Undo, transactions and workspaces for many agents
 
@@ -111,7 +111,7 @@ See [docs/ASSETS.md](docs/ASSETS.md).
 | `Space` | jump (flying: go up) |
 | `F` | fly on / off |
 | `F1` or `H` | show the controls again |
-| `Esc` | menu: quality, resolution, fullscreen, time of day, quit |
+| `Esc` | menu: quality, resolution, fullscreen, time of day, HUD and subtitle size, key bindings, rumble, quit |
 | `F2` | save a screenshot to `screenshots/` |
 | `F3` | statistics display (HUD) on / off |
 | `F11` | fullscreen on / off |
@@ -245,7 +245,7 @@ Two things set it apart:
 - **The world is a function, not a file.** A planet is a short recipe of noise layers. Height, rivers, forest
   density and the position of every tree are computed from the seed by the same code on the CPU and the GPU.
   A scene file only stores what was changed.
-- **Agents are first-class users.** Everything a player or developer can do is also available through 403 tools,
+- **Agents are first-class users.** Everything a player or developer can do is also available through 407 tools,
   over a local JSON-RPC API and as MCP tools: look (screenshots), move, query the terrain, edit it, define
   planets, place objects, attach scripts, build and test missions, run play-tests, save and load scenes.
 - **Games are data.** Missions are JSON graphs (objectives, dialogue with choices, branches, checkpoints, failure,
@@ -263,9 +263,10 @@ Two things set it apart:
 | --- | --- |
 | Universe | Star, planets and moons on Kepler orbits, in 64-bit coordinates. The player lives in the frame of the body whose gravity dominates; everything sent to the GPU is relative to the camera, so there is no jitter at any distance. |
 | Terrain | Each body is a cube-sphere with a CDLOD quadtree per face. Heights come from a layered noise recipe evaluated in the vertex shader and, identically, on the CPU for physics and queries. |
-| Vegetation | 24 kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| Vegetation | Some sixty kinds of plants, rocks and deadwood with generated meshes and textures, streamed in tiles around the camera: about 1.2 million instances in memory on the default preset. |
+| Forests | Laid out by ecological rules: trees compete for room by crown size and shade tolerance, stands have thickets, old growth and gaps with pioneers in them, slopes facing the pole carry other trees than slopes facing the equator, willows line rivers, seedlings grow near their parents ([docs/VEGETATION.md](docs/VEGETATION.md)). |
 | Cities and people | The architect plans cities of districts (downtown, neighbourhoods by wealth, shopping, industry, waterfront, parks, construction, farms, airport) by rule, with block proxies far away and furnished interiors near doors. Residents get homes, jobs, families, friends, personalities, needs and memories, choose what to do by utility, are simulated in four levels of detail, see and hear what happens, react, gossip about the player, and the city makes its own events ([docs/POPULATION.md](docs/POPULATION.md)). |
-| Wildlife | Insects, fish, birds, waterfowl, deer, herds of every biome and the wolves and big cats that hunt them, placed by rule and animated in the vertex shader with nothing simulated. Large animals notice you, freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
+| Wildlife | Insects, fish, birds, waterfowl, and thirteen kinds of large animals sculpted in code from their real skeletons (deer, elk, caribou, gazelles, zebras, wildebeest, wild asses, bison, musk-oxen, mountain goats, wolves, lionesses): fur in strands close by, walk, trot and gallop with the footfalls of each kind and feet that stay where they are set, posed in the vertex shader with nothing simulated on the CPU. Herds feed at dawn and dusk and lie up at midday; wolves and big cats hunt them; startled animals freeze, wheel and run at their own pace, wait while you are about and drift back ([docs/PROCGEN.md](docs/PROCGEN.md#animals)). |
 | GPU-driven drawing | Compute passes cull tiles, then instances, against the camera, four shadow cascades and last frame's depth pyramid (Hi-Z), pick a level of detail and fill indirect draw calls. |
 | Level of detail | Full mesh, reduced mesh, then impostors baked at start-up, cross-faded by dithering; beyond the tree distance, a canopy layer in the terrain shader carries the forest to the horizon. |
 | Lighting | Physically based shading with textured materials, ray-traced sun shadows with a denoiser (soft cascaded shadows without ray tracing), ray-traced light-probe global illumination, up to 4,096 clustered local lights, a top-down sky-occlusion map for shade under trees, screen-space ambient occlusion and bounce light, volumetric mist with sun shafts, wet surfaces and reflecting puddles, see-through glass with refraction. |
@@ -277,15 +278,16 @@ Two things set it apart:
 | Build checks | `capture_build` records fixed camera views and frame times per build; `compare_builds` reports SSIM, RMSE, diff heatmaps and slowdowns. |
 | Asset library | An index of your own asset folders and network shares, searched by meaning offline, with duplicate finding and one-call import (units, up axis, LODs by meshoptimizer, collision hulls, thumbnails, licence records). |
 | World streaming | The surface is cut into 256 m cells; entities of far cells are unloaded into a world store (RAM, then disk) and come back as the camera nears, with a look-ahead along its velocity. 50,000 entities over 20 km cost 1.8 ms of CPU a frame instead of 27 ms. Saves keep every entity. See [docs/WORLD_STREAMING.md](docs/WORLD_STREAMING.md). |
-
 | Sound | Everything synthesised on its own real-time thread (optional `.wav` on top): wind, leaves, water, birds; footsteps for 15 surfaces and 5 shoes; vehicle engines from rpm and load (inline-4 to V12, electric); adaptive music in layers and states that change on the bar line. 3D voices with distance, equal-power pan, Doppler, air absorption, occlusion by terrain and walls, doors between rooms; a reverb that follows the space you are in; six buses with sidechain ducking under dialogue. Checkable without ears through `audio_state`. |
-
-![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
-
-![An antelope herd startled by the player: it freezes, wheels, runs and stops to look back](docs/images/wildlife_flight.jpg)
 | Third person | First or third person (`Tab`). In third person a spring-arm camera behind the shoulder (critically damped, pulls in when trunks, rocks or the ground get in the way, aim mode) and a character controller with walk, run, sprint, crouch, coyote-time jumps, slope limits and ground snapping; the body is a procedural mannequin or a game's own glTF model with a clip map. See [docs/CHARACTER.md](docs/CHARACTER.md). |
 | Character Studio | People from a JSON profile or a sentence ("Ruth, 72, warm, weathered"): sex, age (2 to 100), ancestry, height, weight, muscle, posture, 8 body and 14 face sliders, with seeded facial differences so no two seeds look alike. Bodies and faces come from measured shapes, skin from eighteen photographed skins tinted by a melanin and haemoglobin model, all CC0 and built in. Eyes behind corneas, lashes, brows, teeth and tongue, 28 face blend shapes (blinks, brows, smile, jaw, the visemes lip-sync uses), 10 hair styles, beards and stubble, and 19 fitted, layered garments, on a UE-style skeleton with twist bones. A dressed person takes about a tenth of a second to make, 1.4 MB for a crowd and 3 MB up close. Same seed, same person; residents wear them. `create_character`. See [docs/CHARACTER_STUDIO.md](docs/CHARACTER_STUDIO.md). |
 | Cloth and hair | Skirts, coats, hems and long hair are simulated (XPBD on a coarse proxy, pinned to the skin, capsule collisions from the skeleton, wind, inertia, teleport resets) and added in the GPU skinning pass; level of detail by distance and a particle budget. Hair is cut-out strand sheets that lie on collars and stay under hats. `cloth_state`, `set_cloth`. See [docs/CLOTH_AND_HAIR.md](docs/CLOTH_AND_HAIR.md). |
+
+![Engine sound synthesised from rpm: a V8 against an inline-4](docs/images/audio/engine_rpm_sweep.png)
+
+![Elk, deer, gazelles, wildebeest, bison, caribou, mountain goats and a zebra, all sculpted in code](docs/images/wildlife_kinds.jpg)
+
+![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
@@ -392,6 +394,7 @@ without a restart; [docs/RENDERING.md](docs/RENDERING.md) explains how each part
 |---|---|
 | ![Evening on the coast, just before the sun is gone](docs/images/rendering/coast_evening.jpg) | ![Open water in a breeze](docs/images/rendering/open_sea.jpg) |
 | ![A lake shore at midday](docs/images/rendering/shore.jpg) | ![Above the clouds](docs/images/rendering/above_the_clouds.jpg) |
+| ![Tundra under snow in the morning](docs/images/rendering/snow.jpg) | |
 
 - **Cloud shadows and HDR.** The clouds cast shadows that drift over the hills, the trees and the water, and
   the mist's sun shafts come through the gaps between them (`cloud_shadows`). On an HDR monitor with Windows HDR
@@ -660,6 +663,9 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/editor/         change journal: undo/redo, transactions, rollback, workspaces
     src/api.rs, mcp.rs  local HTTP JSON-RPC server, MCP stdio server
     src/ui.rs           controls screen and Esc menu
+    src/bindui.rs       key bindings screen
+    src/game_ui.rs      game UI widgets and tools (src/widgets.rs draws them)
+    src/rumble.rs       controller rumble
     src/studio/         Autbot Studio, the visual editor (egui panels, picking, gizmos)
     src/splash.rs       the "Made with Autbot" splash screen and window icon
     assets/branding/    Autbot logo, splash screen and icons (see BRANDING.md)

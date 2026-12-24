@@ -20,9 +20,10 @@
 //! `play_dialogue`, `dialogue_playing`, `dialogue_status`, `stop_dialogue`,
 //! `set_engine_sound`, `stop_engine_sound`.
 
-use crate::audio_dsp::{self as dsp, AmbParams, Cmd, DialogueTag, Event, Meters, MixParams, MusicCmd, Play, Policy, Sound, Spatial, NBUS};
-use crate::audio_engine_synth::Profile;
+use crate::audio_dsp::{self as dsp, AmbParams, Cmd, DialogueTag, Event, Meters, MixParams, MusicCmd, Play, Policy, Sound, Spatial, Voice, NBUS};
+use crate::audio_engine_synth::{Profile, Road};
 use crate::audio_foley::{Shoe, Surface, SHOES, SURFACES};
+use crate::audio_fx::{self as fx, Fx, Gun, Mat, GUNS, MATS};
 use crate::audio_music::{self as music, Stem};
 use crate::audio_reverb::{self, ReverbParams};
 use crate::audio_spatial::{self as sp, Falloff, Listener, Obstacle, Zone};
@@ -32,7 +33,7 @@ use glam::{DQuat, DVec3};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 /// Where a placed sound is.
@@ -41,6 +42,8 @@ enum Anchor {
     Fixed(DVec3),
     Entity(u32),
     Vehicle(u32),
+    /// where it is now; its speed comes from how far it moves
+    Moving(DVec3),
 }
 
 /// A placed voice the engine keeps up to date.
@@ -120,6 +123,13 @@ pub struct AudioState {
     tx: Option<Sender<Cmd>>,
     cap_rx: Option<Receiver<Vec<f32>>>,
     ev_rx: Option<Receiver<Event>>,
+    /// finished voices, to be dropped here and not on the audio thread
+    trash_rx: Option<Receiver<Box<Voice>>>,
+    seed: AtomicU32,
+    /// what the world around makes sounds with (audio_world.rs)
+    heard: audio_world::Heard,
+    foot: bool,
+    headphones_sent: bool,
     pub meters: Arc<Meters>,
     stop: Arc<AtomicBool>,
     pub device: String,
@@ -181,6 +191,11 @@ impl Default for AudioState {
             tx: None,
             cap_rx: None,
             ev_rx: None,
+            trash_rx: None,
+            seed: AtomicU32::new(0x1a2b_3c4d),
+            heard: Default::default(),
+            foot: false,
+            headphones_sent: false,
             meters: Arc::new(Meters::default()),
             stop: Arc::new(AtomicBool::new(false)),
             device: "off".into(),
@@ -247,14 +262,15 @@ impl AudioState {
             return;
         }
         let (tx, rx) = crossbeam_channel::bounded::<Cmd>(4096);
-        let (cap_tx, cap_rx) = crossbeam_channel::unbounded::<Vec<f32>>();
+        let (cap_tx, cap_rx) = crossbeam_channel::bounded::<Vec<f32>>(4);
         let (ev_tx, ev_rx) = crossbeam_channel::bounded::<Event>(1024);
+        let (trash_tx, trash_rx) = crossbeam_channel::bounded::<Box<Voice>>(1024);
         let (info_tx, info_rx) = crossbeam_channel::bounded::<(String, u32, &'static str)>(1);
         let meters = self.meters.clone();
         let stop = self.stop.clone();
         let spawned = std::thread::Builder::new().name("audio".into()).spawn(move || {
             if device {
-                match open_device(rx.clone(), cap_tx.clone(), ev_tx.clone(), meters.clone()) {
+                match open_device(rx.clone(), cap_tx.clone(), ev_tx.clone(), trash_tx.clone(), meters.clone()) {
                     Ok((stream, name, sr)) => {
                         let _ = info_tx.send((name, sr, "device"));
                         while !stop.load(Ordering::SeqCst) {
@@ -267,7 +283,7 @@ impl AudioState {
                 }
             }
             let _ = info_tx.send(("none".into(), NULL_RATE, "null"));
-            run_null(rx, cap_tx, ev_tx, meters, stop);
+            run_null(rx, cap_tx, new_mixer(NULL_RATE as f32, meters, ev_tx, trash_tx), stop);
         });
         if spawned.is_err() {
             return;
@@ -280,10 +296,19 @@ impl AudioState {
         self.tx = Some(tx);
         self.cap_rx = Some(cap_rx);
         self.ev_rx = Some(ev_rx);
+        self.trash_rx = Some(trash_rx);
     }
 
     fn send(&self, c: Cmd) {
         if let Some(tx) = &self.tx {
+            // voices are built here, so that the audio thread does not allocate
+            let c = match c {
+                Cmd::Play(p) => {
+                    let seed = self.seed.fetch_add(0x9e37_79b9, Ordering::Relaxed);
+                    Cmd::Start(Voice::boxed(p, seed, self.sample_rate.max(8000) as f32))
+                }
+                c => c,
+            };
             let _ = tx.try_send(c);
         }
     }
@@ -295,13 +320,14 @@ impl AudioState {
     }
 }
 
-fn new_mixer(sr: f32, meters: Arc<Meters>, ev_tx: Sender<Event>) -> dsp::Mixer {
+fn new_mixer(sr: f32, meters: Arc<Meters>, ev_tx: Sender<Event>, trash: Sender<Box<Voice>>) -> dsp::Mixer {
     let mut m = dsp::Mixer::new(sr, meters);
     m.set_events(ev_tx);
+    m.set_trash(trash);
     m
 }
 
-fn open_device(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, ev_tx: Sender<Event>, meters: Arc<Meters>) -> Result<(cpal::Stream, String, u32), String> {
+fn open_device(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, ev_tx: Sender<Event>, trash: Sender<Box<Voice>>, meters: Arc<Meters>) -> Result<(cpal::Stream, String, u32), String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let host = cpal::default_host();
     let dev = host.default_output_device().ok_or("no default output device")?;
@@ -311,7 +337,7 @@ fn open_device(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, ev_tx: Sender<Event>
     let config: cpal::StreamConfig = sup.into();
     let sr = config.sample_rate;
     let channels = config.channels as usize;
-    let mixer = new_mixer(sr as f32, meters, ev_tx);
+    let mixer = new_mixer(sr as f32, meters, ev_tx, trash);
     let stream = match fmt {
         cpal::SampleFormat::F32 => build::<f32>(&dev, &config, channels, mixer, rx, cap_tx),
         cpal::SampleFormat::I16 => build::<i16>(&dev, &config, channels, mixer, rx, cap_tx),
@@ -328,7 +354,7 @@ where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
     use cpal::traits::DeviceTrait;
-    let mut scratch: Vec<f32> = Vec::new();
+    let mut scratch: Vec<f32> = Vec::with_capacity(8192 * channels.max(2));
     dev.build_output_stream(
         *config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
@@ -341,7 +367,7 @@ where
                 *o = T::from_sample(*s);
             }
             if let Some(c) = mixer.captured.take() {
-                let _ = cap_tx.send(c);
+                let _ = cap_tx.try_send(c);
             }
         },
         |e| log::warn!("audio stream: {e}"),
@@ -351,8 +377,7 @@ where
 }
 
 /// No device: render in real time, keep the meters and recordings working.
-fn run_null(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, ev_tx: Sender<Event>, meters: Arc<Meters>, stop: Arc<AtomicBool>) {
-    let mut mixer = new_mixer(NULL_RATE as f32, meters, ev_tx);
+fn run_null(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, mut mixer: dsp::Mixer, stop: Arc<AtomicBool>) {
     let block = 960; // 20 ms
     let mut buf = vec![0.0f32; block * 2];
     let start = std::time::Instant::now();
@@ -364,7 +389,7 @@ fn run_null(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, ev_tx: Sender<Event>, m
         mixer.render(&mut buf, 2);
         rendered += block as u64;
         if let Some(c) = mixer.captured.take() {
-            let _ = cap_tx.send(c);
+            let _ = cap_tx.try_send(c);
         }
         let due = std::time::Duration::from_secs_f64(rendered as f64 / NULL_RATE as f64);
         if let Some(wait) = due.checked_sub(start.elapsed()) {
@@ -374,6 +399,25 @@ fn run_null(rx: Receiver<Cmd>, cap_tx: Sender<Vec<f32>>, ev_tx: Sender<Event>, m
 }
 
 // ------------------------------------------------------------------ the world, heard
+
+#[path = "audio_world.rs"]
+mod audio_world;
+pub use audio_world::menu as menu_tick;
+
+/// The surface at a point: a road's asphalt, else the ground by biome, slope and season.
+fn changed_surface(e: &Engine, p: DVec3) -> Surface {
+    if on_road(e, p) {
+        return Surface::Asphalt;
+    }
+    let q = e.query_point(p.x as f32, p.z as f32);
+    surface_for(q["biome"].as_str().unwrap_or(""), q["slope_deg"].as_f64().unwrap_or(0.0) as f32, q["forest_density"].as_f64().unwrap_or(0.0) as f32, e.settings.season, e.settings.snow_cover)
+}
+
+/// On a street of the road network (cleared of snow by its traffic)?
+fn on_road(e: &Engine, p: DVec3) -> bool {
+    let v = glam::Vec2::new(p.x as f32, p.z as f32);
+    crate::roadnet::tools::with_network(e, |net| net.nearest_lane(v, None).is_some_and(|(_, _, d)| d.abs() < 2.6)).unwrap_or(false)
+}
 
 fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
     let b = biome.to_ascii_lowercase();
@@ -445,6 +489,7 @@ fn effect(sound: Sound, gain: f32, pan: f32, name: &str) -> Cmd {
 fn anchor_state(e: &Engine, a: Anchor) -> Option<(DVec3, Option<DVec3>)> {
     match a {
         Anchor::Fixed(p) => Some((p, Some(DVec3::ZERO))),
+        Anchor::Moving(p) => Some((p, None)),
         Anchor::Entity(id) => {
             let c = e.scripts.ctx.borrow();
             let ent = c.entities.iter().find(|x| x.id == id)?;
@@ -578,6 +623,9 @@ fn update_emitters(e: &mut Engine, dt: f32) {
 
 /// Voice events from the mixer: dialogue lines starting and ending, voices finishing.
 fn drain_events(e: &mut Engine) {
+    if let Some(rx) = &e.audio.trash_rx {
+        rx.try_iter().for_each(drop);
+    }
     let Some(rx) = e.audio.ev_rx.clone() else { return };
     let now = e.time;
     for ev in rx.try_iter() {
@@ -613,34 +661,20 @@ pub fn tick(e: &mut Engine, dt: f32) {
     if e.audio.env_timer <= 0.0 {
         e.audio.env_timer = 0.4;
         sample_surroundings(e);
+        audio_world::surroundings(e);
     }
     update_emitters(e, dt);
 
-    let (air, sun) = {
-        let c = e.scripts.ctx.borrow();
-        (c.phys.air, c.phys.sun_elevation as f32)
-    };
-    let has_air = air > 1e-6;
-    let me = e.player_local();
-    let ground = e.query_point(me.x as f32, me.z as f32)["height"].as_f64().unwrap_or(me.y) as f32;
-    let above = (me.y as f32 - ground).max(0.0);
-    let height_fade = (1.0 - above / 300.0).clamp(0.0, 1.0);
-    let day = ((sun + 4.0) / 12.0).clamp(0.0, 1.0);
-    let dawn_chorus = 1.0 + 0.8 * (-(sun - 6.0).powi(2) / 40.0).exp();
+    audio_world::tick(e, dt);
     let s = &e.settings;
-    let warm = e.audio.surface != Surface::Snow;
-    let under = e.player.head_under_water;
     let mv = e.audio.mix.volume;
     let vols = [s.volume_ambience, s.volume_effects, s.volume_music, s.volume_ui, s.volume_dialogue, s.volume_vehicles];
-    let params = AmbParams {
-        wind: if has_air { (s.wind * (0.6 + above / 400.0).min(2.0)).min(2.0) } else { 0.0 },
-        forest: e.audio.forest * height_fade,
-        water: if has_air { e.audio.water.max(e.player.in_water as i32 as f32 * 0.8) * height_fade } else { 0.0 },
-        birds: if has_air && !under { (e.audio.forest * 0.8 + 0.1) * day * dawn_chorus * height_fade } else { 0.0 },
-        insects: if has_air && warm && !under { (1.0 - day) * (e.audio.forest * 0.7 + 0.3) * height_fade } else { 0.0 },
-        underwater: under,
-        bus_gain: std::array::from_fn(|b| (vols[b] * s.volume * mv[b]).clamp(0.0, 2.0)),
-    };
+    let params = audio_world::ambience(e, std::array::from_fn(|b| (vols[b] * s.volume * mv[b]).clamp(0.0, 2.0)));
+    let headphones = s.headphones;
+    if headphones != e.audio.headphones_sent {
+        e.audio.headphones_sent = headphones;
+        e.audio.send(Cmd::Headphones(headphones));
+    }
     if params != e.audio.last_params {
         e.audio.last_params = params;
         e.audio.send(Cmd::Params(params));
@@ -667,7 +701,8 @@ pub fn tick(e: &mut Engine, dt: f32) {
             e.audio.stride = 0.0;
             let surface = if p.in_water { Surface::Water } else { e.audio.surface_override.unwrap_or(e.audio.surface) };
             let gain = (0.25 + horiz / 12.0).min(0.6) * if horiz > 4.5 { 1.2 } else { 1.0 };
-            let side = if (e.time * 1.7).fract() < 0.5 { -0.12 } else { 0.12 };
+            e.audio.foot = !e.audio.foot;
+            let side = if e.audio.foot { -0.1 } else { 0.1 };
             let name = format!("footstep:{}:{}", surface.name(), e.audio.player_shoe.name());
             cmds.push(effect(Sound::Footstep { surface, shoe: e.audio.player_shoe }, gain, side, &name));
         }
@@ -676,7 +711,9 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     if walking && p.on_ground && !e.audio.was_on_ground && e.audio.prev_vy < -3.5 {
         let hit = ((-e.audio.prev_vy - 3.5) / 10.0).clamp(0.0, 1.0);
-        cmds.push(effect(Sound::Thud { freq: 75.0 }, 0.25 + 0.6 * hit, 0.0, "land"));
+        cmds.push(effect(Fx::Thud(75.0).into(), 0.25 + 0.6 * hit, 0.0, "land"));
+        let surface = if p.in_water { Surface::Water } else { e.audio.surface_override.unwrap_or(e.audio.surface) };
+        cmds.push(effect(Sound::Footstep { surface, shoe: e.audio.player_shoe }, 0.4 + 0.5 * hit, 0.0, "land"));
     }
     if p.swimming && horiz > 0.5 {
         e.audio.swim_timer -= dt;
@@ -696,38 +733,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
     let since = e.audio.last_seq;
     e.audio.last_seq = e.agent.next_seq();
     for (kind, data) in e.agent.events_from(since) {
-        let at = |d: &Value| -> Option<[f64; 3]> {
-            let a = d["position"].as_array()?;
-            Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?])
-        };
-        let pos = at(&data);
-        let fire = |e: &mut Engine, sound: Sound, gain: f32, name: &str| match pos {
-            Some(p) => {
-                let mut play = Play::new(sound, 1.0, 0.0, dsp::BUS_EFFECTS, name);
-                play.pitch = 0.94 + 0.12 * ((p[0] * 0.37 + p[2] * 0.11).sin() as f32 * 0.5 + 0.5);
-                place(e, play, Anchor::Fixed(DVec3::from_array(p)), Falloff::EFFECT, gain);
-            }
-            None => e.audio.send(effect(sound, gain, 0.0, name)),
-        };
-        match kind.as_str() {
-            "tree_damaged" => fire(e, Sound::Chop, 0.9, "chop"),
-            "tree_felled" => {
-                fire(e, Sound::Chop, 0.9, "chop");
-                fire(e, Sound::Creak, 0.7, "creak");
-            }
-            "tree_landed" => {
-                let speed = data["crown_speed"].as_f64().unwrap_or(10.0) as f32;
-                fire(e, Sound::Crash, (0.4 + speed / 30.0).min(1.0), "crash");
-            }
-            "entity_hit" => {
-                let speed = data["speed"].as_f64().unwrap_or(4.0) as f32;
-                fire(e, Sound::Thud { freq: 70.0 + speed * 6.0 }, (speed / 15.0).clamp(0.1, 0.9), "thud");
-            }
-            "tree_limbed" => fire(e, Sound::Chop, 0.7, "chop"),
-            "entered_water" | "submerged" => e.audio.send(effect(Sound::Splash, 0.6, 0.0, "splash")),
-            "game_saved" => e.audio.send(Cmd::Play(Play::new(Sound::Tone { freq: 880.0, seconds: 0.25 }, 0.4, 0.0, dsp::BUS_UI, "saved"))),
-            _ => {}
-        }
+        audio_world::event(e, &kind, &data);
     }
     // sounds scripts asked for
     let reqs = std::mem::take(&mut e.scripts.ctx.borrow_mut().sound_requests);
@@ -775,7 +781,7 @@ fn sample_surroundings(e: &mut Engine) {
     e.audio.water = wet as f32 / 5.0;
     let slope = here["slope_deg"].as_f64().unwrap_or(0.0) as f32;
     let local_forest = here["forest_density"].as_f64().unwrap_or(0.0) as f32;
-    e.audio.surface = surface_for(&e.audio.biome, slope, local_forest, e.settings.season, e.settings.snow_cover);
+    e.audio.surface = if on_road(e, me) { Surface::Asphalt } else { surface_for(&e.audio.biome, slope, local_forest, e.settings.season, e.settings.snow_cover) };
     // standing on an entity (a floor, a deck, a bridge)?
     e.audio.standing_on = None;
     let ground = here["height"].as_f64().unwrap_or(me.y);
@@ -877,8 +883,7 @@ fn anim_sounds(e: &mut Engine) {
             let ent = c.entities.iter().find(|x| x.id == id)?;
             let p = entity_pos(e, ent)?;
             drop(c);
-            let q = e.query_point(p.x as f32, p.z as f32);
-            Some(surface_for(q["biome"].as_str().unwrap_or(""), q["slope_deg"].as_f64().unwrap_or(0.0) as f32, q["forest_density"].as_f64().unwrap_or(0.0) as f32, e.settings.season, e.settings.snow_cover))
+            Some(changed_surface(e, p))
         });
         let mut p = json!({"sound": m.sound, "entity": id, "volume": m.volume});
         if let Some(s) = surface {
@@ -925,18 +930,22 @@ fn start_engine_voice(e: &mut Engine, profile: Profile, rpm: f32, load: f32, anc
 fn vehicle_engines(e: &mut Engine) {
     let lis = e.audio.listener.pos;
     let now = e.time;
-    let list: Vec<(u32, String, f32, f32, i32, DVec3)> = e
+    let wet = e.settings.rain.max(e.rain_after).clamp(0.0, 1.0);
+    let list: Vec<(u32, String, f32, f32, i32, DVec3, Road)> = e
         .vehicles
         .list
         .iter()
         .filter(|v| v.body == e.frame_body)
         .map(|v| {
             let a = &v.sim.drivetrain.applied;
-            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.throttle as f32, a.gear, v.sim.com)
+            let down = v.sim.wheels.iter().filter(|w| w.contacts > 0);
+            let slip = down.clone().map(|w| w.slip.abs()).fold(0.0, f64::max) as f32;
+            let road = Road { speed: if down.count() > 0 { v.sim.com_v.length() as f32 } else { 0.0 }, slip, hard: e.audio.heard.ground.get(&v.id).copied().unwrap_or(1.0), wet };
+            (v.id, format!("{} {}", v.model, v.name), a.rpm as f32, a.throttle as f32, a.gear, v.sim.com, road)
         })
         .collect();
     let mut keep = vec![];
-    for (id, name, rpm, thr, gear, pos) in list {
+    for (id, name, rpm, thr, gear, pos, road) in list {
         if (pos - lis).length() > Falloff::ENGINE.max as f64 + 20.0 {
             continue;
         }
@@ -962,6 +971,7 @@ fn vehicle_engines(e: &mut Engine) {
         v.fed = now;
         let h = v.handle;
         e.audio.send(Cmd::Engine { id: h, rpm, load: thr, shift });
+        e.audio.send(Cmd::Road(h, road));
     }
     let gone: Vec<u32> = e.audio.vehicle_voices.keys().filter(|k| !keep.contains(k)).copied().collect();
     for id in gone {
@@ -1262,6 +1272,37 @@ fn entity_exists(e: &Engine, id: u32) -> bool {
     e.scripts.ctx.borrow().entities.iter().any(|x| x.id == id)
 }
 
+/// An effect by its name, with what shapes it (weapon, material, size).
+fn named_fx(name: &str, p: &Value) -> Result<Fx, String> {
+    let one_of = |k: &str, list: &[&str]| format!("unknown {k}: use one of {}", list.join(", "));
+    let size = p["size"].as_f64().map(|x| x as f32);
+    Ok(match name {
+        "gunshot" => match p["weapon"].as_str() {
+            Some(w) => Fx::Gunshot(Gun::parse(w).ok_or_else(|| one_of("weapon", GUNS))?),
+            None => Fx::Gunshot(Gun::Pistol),
+        },
+        "impact" => {
+            let m = match p["material"].as_str() {
+                Some(m) => Mat::parse(m).ok_or_else(|| one_of("material", MATS))?,
+                None => Mat::Stone,
+            };
+            Fx::Impact(m, size.unwrap_or(0.6).clamp(0.02, 1.0))
+        }
+        "explosion" => Fx::Explosion(size.unwrap_or(1.0).clamp(0.2, 4.0)),
+        "thunder" => Fx::Thunder(size.unwrap_or(1500.0).clamp(80.0, 20_000.0)),
+        "glass_break" => Fx::GlassBreak(size.unwrap_or(0.7).clamp(0.1, 1.0)),
+        "car_crash" => Fx::CarCrash(size.unwrap_or(0.7).clamp(0.05, 1.0)),
+        "fire" => Fx::Fire(size.unwrap_or(0.6).clamp(0.05, 1.5)),
+        "crowd" => Fx::Crowd(size.unwrap_or(0.6).clamp(0.0, 1.0), 0.2),
+        "thud" => Fx::Thud(p["freq"].as_f64().unwrap_or(80.0) as f32),
+        "chop" => Fx::Chop,
+        "creak" => Fx::Creak,
+        "crash" => Fx::Crash,
+        "splash" => Fx::Splash(size.unwrap_or(0.6).clamp(0.1, 1.0)),
+        n => fx::named(n).ok_or_else(|| format!("unknown sound '{n}': use one of {} or a .wav file path", dsp::procedural().join(", ")))?,
+    })
+}
+
 fn play_sound(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if e.audio.tx.is_none() {
         return Err(sound_off());
@@ -1285,17 +1326,12 @@ fn play_sound(e: &mut Engine, p: &Value) -> Result<Value, String> {
     };
     let sound = match name {
         "footstep" => Sound::Footstep { surface, shoe },
-        "thud" => Sound::Thud { freq: p["freq"].as_f64().unwrap_or(80.0) as f32 },
-        "chop" => Sound::Chop,
-        "creak" => Sound::Creak,
-        "crash" => Sound::Crash,
-        "splash" => Sound::Splash,
         "tone" => Sound::Tone { freq: p["freq"].as_f64().unwrap_or(660.0) as f32, seconds: p["seconds"].as_f64().unwrap_or(0.4).clamp(0.02, 10.0) as f32 },
         path if path.to_ascii_lowercase().ends_with(".wav") => {
             let (data, channels, rate) = load_wav(e, path)?;
             Sound::Sample { data, channels, rate }
         }
-        other => return Err(format!("unknown sound '{other}': use one of {} or a .wav file path", dsp::PROCEDURAL.join(", "))),
+        other => Sound::Fx { fx: named_fx(other, p)?, seconds: p["seconds"].as_f64().unwrap_or(0.0).clamp(0.0, 3600.0) as f32 },
     };
     let label = if name == "footstep" { format!("footstep:{}:{}", surface.name(), shoe.name()) } else { name.to_string() };
     let bus_name = p["bus"].as_str().unwrap_or("effects");
@@ -1304,7 +1340,21 @@ fn play_sound(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut play = Play::new(sound, volume, p["pan"].as_f64().unwrap_or(0.0) as f32, bus, &label);
     play.pitch = p["pitch"].as_f64().unwrap_or(1.0) as f32;
     play.looping = p["loop"].as_bool().unwrap_or(false);
-    let base = if name == "footstep" { Falloff::FOOTSTEP } else { Falloff::EFFECT };
+    if let (Some(at), Sound::Fx { fx, .. }) = (v3(p, "position")?, &play.sound)
+        && entity.is_none()
+        && !fx.is_loop()
+    {
+        play.delay = ((at - e.audio.listener.pos).length() / sp::SPEED_OF_SOUND) as f32;
+    }
+    let base = match &play.sound {
+        Sound::Footstep { .. } => Falloff::FOOTSTEP,
+        Sound::Fx { fx, .. } => {
+            // as far as the real thing carries
+            let (min, max) = fx.reach();
+            Falloff { min, max, rolloff: 1.0 }
+        }
+        _ => Falloff::EFFECT,
+    };
     let falloff = Falloff::from_json(p, base);
     let anchor = match (entity, v3(p, "position")?) {
         (Some(id), _) => Some(Anchor::Entity(id)),
@@ -1377,7 +1427,7 @@ pub fn state(e: &Engine) -> Value {
     let s = &e.settings;
     let (peak, rms) = m.read(dsp::METER_MASTER);
     let a = e.audio.last_params;
-    let playing = m.playing.lock().map(|l| l.clone()).unwrap_or_default();
+    let playing: Vec<String> = m.playing.lock().map(|l| l.iter().map(|n| n.as_str().to_string()).collect()).unwrap_or_default();
     let l = e.audio.listener;
     let mut placed: Vec<(f64, Value)> = e
         .audio
@@ -1405,7 +1455,8 @@ pub fn state(e: &Engine) -> Value {
         "output": e.audio.output, "device": e.audio.device, "sample_rate": e.audio.sample_rate,
         "volume": s.volume, "master": {"peak": r3(peak), "rms": (rms * 10000.0).round() / 10000.0},
         "buses": mix["buses"], "voices": m.voices.load(Ordering::Relaxed), "playing": playing,
-        "ambience": {"wind": a.wind, "forest": a.forest, "water": a.water, "birds": a.birds, "insects": a.insects, "underwater": a.underwater},
+        "limiter_db": r3(dsp::load(&m.limit_db)), "mixer_load": r3(dsp::load(&m.cpu)),
+        "ambience": {"wind": a.wind, "forest": a.forest, "water": a.water, "surf": r3(a.surf), "stream": r3(a.stream), "rain": a.rain, "snow": a.snow, "roof": r3(a.roof), "indoors": r3(a.indoors), "birds": a.birds, "gulls": r3(a.gulls), "insects": a.insects, "cicadas": r3(a.cicadas), "frogs": r3(a.frogs), "town": r3(a.town), "temperature": r3(a.temp), "underwater": a.underwater},
         "listener": {"biome": e.audio.biome, "surface": e.audio.surface_override.unwrap_or(e.audio.surface).name(), "shoe": e.audio.player_shoe.name(), "standing_on": e.audio.standing_on,
                      "zone": zone.map(|z| z.name.clone()), "outdoor": e.audio.outdoor, "speed": (l.vel.length() * 10.0).round() / 10.0},
         "reverb": {"preset": zone.map(|z| z.preset.clone()).unwrap_or_else(|| e.audio.outdoor.to_string()), "decay": r3(rv[0]), "size": r3(rv[1]), "damping": r3(rv[2]), "wet": r3(rv[3]), "predelay": r3(rv[4])},
@@ -1573,8 +1624,8 @@ fn set_anim_sounds(e: &mut Engine, p: &Value) -> Result<Value, String> {
     for (i, m) in p["markers"].as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().enumerate() {
         let time = m["time"].as_f64().ok_or(format!("markers[{i}].time required (seconds into the clip)"))? as f32;
         let sound = m["sound"].as_str().ok_or(format!("markers[{i}].sound required"))?.to_string();
-        if !dsp::PROCEDURAL.contains(&sound.as_str()) && !sound.to_ascii_lowercase().ends_with(".wav") {
-            return Err(format!("markers[{i}]: unknown sound '{sound}': use one of {} or a .wav file", dsp::PROCEDURAL.join(", ")));
+        if !dsp::procedural().contains(&sound.as_str()) && !sound.to_ascii_lowercase().ends_with(".wav") {
+            return Err(format!("markers[{i}]: unknown sound '{sound}': use one of {} or a .wav file", dsp::procedural().join(", ")));
         }
         let surface = match m["surface"].as_str() {
             Some(s) => Some(Surface::parse(s).ok_or(format!("markers[{i}]: unknown surface '{s}'"))?),
@@ -1695,8 +1746,11 @@ pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
 pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{arr, boolean, int, num, obj, string, vec3, Tool};
     vec![
-        Tool::new("play_sound", "audio", "Play a sound: a procedural one (footstep by surface and shoe, thud, chop, creak, crash, splash, tone) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.")
-            .param(string("sound", "footstep, thud, chop, creak, crash, splash, tone, or a path to a .wav file.").req())
+        Tool::new("play_sound", "audio", "Play a sound: a procedural one (footstep by surface and shoe, gunshot by weapon, explosion, thunder, impact by material, glass_break, car_crash, doors, siren, horn, alarm, crowd, applause, fire, interface sounds, tone...) or a .wav file. With position or entity it is a 3D voice that follows its place every frame: distance, the time sound needs to arrive, pan, Doppler, air absorption, occlusion by terrain and walls, doors between acoustic zones.")
+            .param(string("sound", "footstep, tone, a path to a .wav file, or an effect: thud, chop, creak, crash (a tree), splash, gunshot, gun_empty, gun_reload, explosion, thunder, impact, glass_break, car_crash, door_open, door_close, door_metal, car_door, punch, whoosh, firework, siren, siren_yelp, siren_two_tone, horn, alarm, crowd, cheer, applause, fire, ui_click, ui_hover, ui_back, ui_open, ui_confirm, ui_error, ui_notify, pickup, cash.").req())
+            .param(string("weapon", "For gunshot: pistol (default), smg, rifle, shotgun, sniper or suppressed.").choices(GUNS))
+            .param(string("material", "For impact: what is hit. metal, panel (hollow sheet metal), wood, stone (default), glass, plastic, soil or flesh.").choices(MATS))
+            .param(num("size", "How big or hard: impact, glass_break, car_crash, splash, crowd 0..1; fire 0..1.5; explosion 0.2..4 (1 = a grenade); thunder: metres to the strike.").range(0.0, 20_000.0))
             .param(vec3("position", "Site-frame [x, y, z] the sound comes from. Default: at the player (not placed)."))
             .param(int("entity", "Entity that carries the sound (it follows the entity; a footstep uses the entity's data.shoe).").min(0.0))
             .param(num("volume", "Loudness, 0..4 (1 = normal).").range(0.0, 4.0))
@@ -1706,15 +1760,15 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(string("surface", "For footstep: the ground. Default: the ground under the player.").choices(SURFACES))
             .param(string("shoe", "For footstep: barefoot, sneaker, boot, heel or dress_shoe. Default: the entity's data.shoe, else the player's shoe.").choices(SHOES))
             .param(boolean("loop", "Keep playing until stopped (stop_sounds {id}); a looping sound on an entity stops when the entity goes."))
-            .param(num("min_distance", "Full volume up to this distance, metres (default 4; footsteps 1.5).").range(0.1, 1000.0))
-            .param(num("max_distance", "Silent beyond this distance, metres (default 400; footsteps 50).").range(0.2, 20_000.0))
+            .param(num("min_distance", "Full volume up to this distance, metres. Default: as far as the real thing stays loud (effects 2..30, footsteps 1.5).").range(0.1, 1000.0))
+            .param(num("max_distance", "Silent beyond this distance, metres. Default: how far the real thing carries (a shot 2500, a door 90, footsteps 50).").range(0.2, 20_000.0))
             .param(num("rolloff", "How fast it fades past min_distance: 1 = inverse distance, higher is faster.").range(0.0, 10.0))
             .param(num("freq", "For tone and thud: frequency in Hz.").range(20.0, 12_000.0))
-            .param(num("seconds", "For tone: length.").range(0.02, 10.0))
+            .param(num("seconds", "For tone: length (up to 10). For siren, horn, alarm, crowd, cheer, applause and fire: stop after this long (default: goes on until stop_sounds).").range(0.02, 3600.0))
             .returns("{playing, id, gain, pan, lowpass?, rate?}")
             .run(play_sound),
-        Tool::new("audio_state", "audio", "What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.")
-            .returns("{output, device, sample_rate, volume, master, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}")
+        Tool::new("audio_state", "audio", "What is being heard: output device, level meters (peak and RMS) per bus, the reverb return and the mix, ducking, sounds playing and placed voices (distance, gain, pan, Doppler, low-pass, occlusion, doors), the ambience (wind, rain, wildlife, how sheltered the listener is), what the limiter takes off and the mixer's share of real time, the listener's surface, shoe, acoustic zone and reverb, dialogue lines, music (state, bar, beat, layers) and engines. Use it to check sound without listening.")
+            .returns("{output, device, sample_rate, volume, master, limiter_db, mixer_load, buses, voices, playing, ambience, listener, reverb, placed, dialogue, music, engines}")
             .run(|e, _| Ok(state(e))),
         Tool::new("record_audio", "audio", "Record the final mix for some seconds (real time) to a 16-bit stereo .wav file. The event audio_recorded {path, seconds, peak, rms} says when it is written.")
             .param(string("path", "File ending in .wav.").req())
@@ -1729,7 +1783,8 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                     return Err("a recording is already running".into());
                 }
                 let secs = p["seconds"].as_f64().unwrap_or(1.0) as f32;
-                e.audio.send(Cmd::Capture((secs * e.audio.sample_rate.max(1) as f32) as usize));
+                let frames = (secs * e.audio.sample_rate.max(1) as f32) as usize;
+                e.audio.send(Cmd::Capture(Vec::with_capacity(frames * 2 + 256), frames));
                 e.audio.pending_capture = Some((path.clone(), secs));
                 Ok(json!({"recording": path.display().to_string(), "seconds": secs}))
             }),
@@ -1745,6 +1800,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
                     None => {
                         e.audio.send(Cmd::StopAll);
                         e.audio.emitters.clear();
+                        e.audio.heard.clear();
                         e.audio.vehicle_voices.clear();
                         e.audio.api_engines.clear();
                         e.audio.test_engine = None;
@@ -1768,7 +1824,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
         Tool::new("set_anim_sounds", "audio", "Sounds timed to an animation: markers at clip times (foot contacts, a sword swing, a door latch). When the playing clip passes a marker the sound plays at the entity. For one entity (id) or every entity playing a clip (clip). An empty list removes them.")
             .param(int("id", "Entity whose clip carries the markers.").min(0.0))
             .param(string("clip", "Clip name: the markers apply to every entity playing it (unless the entity has its own)."))
-            .param(arr("markers", "[{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is footstep, thud, chop, creak, crash, splash, tone or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe.").req())
+            .param(arr("markers", "[{time, sound, surface?, shoe?, volume?}]: seconds into the clip; sound is any name play_sound knows (footstep, whoosh, punch, door_open, impact...) or a .wav. A footstep's surface defaults to the ground under the entity and its shoe to data.shoe.").req())
             .returns("{id, clip, markers}")
             .run(set_anim_sounds),
         Tool::new("define_acoustic_zone", "audio", "Define (or replace) an acoustic zone: a box or sphere with its own reverb (a preset or params) and doors (portals). Inside it the reverb crossfades to the zone's; sounds from other zones are heard through the nearest open portal, and muffled through closed ones. Zones are saved with scenes.")
