@@ -1357,6 +1357,16 @@ impl Engine {
         let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
+        let by_sun = sun_dir.dot(sun_r) >= 0.9;
+        let high_sun = |h: f64| {
+            let c = if by_sun {
+                Vec3::ONE.lerp(crate::skyatmo::sun_transmittance((alt + 1.0).max(h), sin_el as f64), atmosphere) * 3.0
+            } else {
+                sun_col * sun_int * 0.6
+            };
+            [c.x, c.y, c.z, 0.0]
+        };
         let sd = s.shadow_distance;
         let splits = [0.1, sd * 0.035, sd * 0.11, sd * 0.32, sd];
         // camera position relative to the anchor point (y = height above the datum)
@@ -1986,6 +1996,8 @@ impl Engine {
                 // (no water lies on an airless body; the renderer turns glass off where it has no pass for it)
                 [w.surface * atmosphere.min(1.0), if s.puddles { w.puddles * atmosphere.min(1.0) } else { 0.0 }, s.rain * atmosphere, if s.glass_refraction { 1.0 } else { 0.0 }]
             },
+            cloud_sun: high_sun(3000.0),
+            cirrus_sun: high_sun(9000.0),
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
             shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
             // (the renderer chooses rays or maps, see local_shadows.rs)

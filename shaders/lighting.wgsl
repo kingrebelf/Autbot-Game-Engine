@@ -891,7 +891,7 @@ const CLOUD_BASE: f32 = 1900.0;
 const CLOUD_TOP: f32 = 4300.0;
 const CLOUD_FAR: f32 = 70000.0;
 // How bright the clouds' undersides glow after sunset and before sunrise (see cloud_march_near).
-const DUSK_GLOW: f32 = 0.3;
+const DUSK_GLOW: f32 = 0.12;
 
 // Density at `h` (0 base .. 1 top) of the way up the layer: flat bases, tops that thin into
 // rounded towers. The wind carries the big shapes along while they slowly turn into other shapes
@@ -1032,6 +1032,9 @@ const CLOUD_EXT: f32 = 0.030;
 // billow noise (skyatmo.rs cloud_noise: a threshold of 1 - c leaves a share c of the sky clouded), so the cover asked
 // for is the cover drawn: masses gathered in groups, flat at the base, rising where they are thickest into rounded
 // tops. `fine`: their edges frayed by the detail noise; `near` 0..1: the small puffs seen from close by.
+// `blur` (mip levels): the shapes softened, for the light's long strides through them.
+var<private> g_cl_blur: f32 = 0.0;
+var<private> g_cl_pix: f32 = 0.0; // the pixel's size at the sample (m)
 fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tm = G.cam_pos.w;
     let foot = smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(0.92, 1.0, h));
@@ -1045,7 +1048,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     var c = g_cover * 0.95 - g_cloud_lo * 0.6 + (group.r - 0.5) * 0.55 * (1.0 - solid);
     c = clamp(mix(c, 1.12, solid), 0.0, 1.12) * clear;
     if (c <= 0.01) { return 0.0; }
-    let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pb, 13u), 0.0);
+    let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pb, 13u), g_cl_blur);
     // thin cover makes low heaps, thick cover towers; a closed sky is a sheet with a lumpy underside
     let tall = mix(smoothstep(0.15, 0.75, c), 0.45, solid);
     let rise = pow(h, 1.4) * mix(1.15, 0.42, tall);
@@ -1053,19 +1056,23 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     if (v <= 0.0) { return 0.0; }
     if (fine) {
         let pd = wpos_add(p, vec3f(tm * 11.0, tm * 2.6, tm * 4.5));
-        let e = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pd, 10u), 0.0);
+        let e = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pd, 10u), log2(max(g_cl_pix / 16.0, 1.0)));
         // wisps at the ragged base, billows above it
         var fr = mix(e.r, 1.0 - e.r, smoothstep(0.05, 0.25, h));
+        fr = (fr - 0.5) * 1.9 + 0.55;
         if (near > 0.0) {
-            let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 7u), 0.0);
-            fr += (0.5 - e2.r) * 0.35 * near;
+            let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 7u), log2(max(g_cl_pix / 2.0, 1.0)));
+            fr += (0.5 - e2.r) * 0.9 * near;
         }
-        v -= fr * 0.20 * (1.0 - smoothstep(0.10, 0.45, v));
+        v -= max(fr, 0.0) * 0.24 * (1.0 - smoothstep(0.12, 0.50, v));
     } else {
         v -= 0.10 * (1.0 - smoothstep(0.10, 0.45, v));
     }
     // (denser towards the top, as the droplets grow on the way up)
-    return clamp(v * 7.0, 0.0, 1.0) * foot * (0.55 + 0.45 * h);
+    var dn = clamp(v * 7.0 / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * (0.55 + 0.45 * h);
+    // a closed sheet is not of one thickness: it lets more light through here than there
+    if (solid > 0.0) { dn *= mix(1.0, 0.12 + 1.5 * smoothstep(0.15, 0.85, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
+    return dn;
 }
 
 fn cloud_far_root(b: f32, q: f32, d: f32) -> f32 {
@@ -1247,14 +1254,10 @@ fn cirrus(dir: vec3f) -> vec4f {
     d *= 0.35 + 0.65 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
     let op = (1.0 - exp(-d * 0.75)) * see;
     if (op < 0.002) { return none; }
-    let mu = dot(dir, G.sun_true.xyz);
-    let lup = dot(G.sun_true.xyz, up);
-    // (up there the sun rises earlier and sets later, and reddens less)
-    let day = smoothstep(-0.13, 0.02, lup);
-    let tint = mix(vec3f(1.0, 0.42, 0.24), mix(vec3f(1.0, 0.80, 0.62), vec3f(1.0), smoothstep(0.05, 0.30, lup)), smoothstep(-0.10, 0.06, lup));
+    let mu = dot(dir, G.sun_dir.xyz);
     let g = 0.72;
     let ph = 0.55 + 0.45 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5);
-    let lum = G.sun_true.w * day * tint * 0.30 * min(ph, 5.0) + sky_radiance(vec3f(0.0, 1.0, 0.0)) * 0.8;
+    let lum = G.cirrus_sun.rgb * 0.30 * min(ph, 5.0) + sky_radiance(vec3f(0.0, 1.0, 0.0)) * 0.8;
     return vec4f(lum * op, 1.0 - op);
 }
 
@@ -1305,8 +1308,8 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
     let thick = CLOUD_TOP - CLOUD_BASE;
     let lup = dot(L, up);
     let mu = dot(dir, L);
-    // (the sun as it shines above the clouds: under a closed sky G.sun_dir.w is what is left beneath them)
-    let sun = G.sun_color.rgb * max(G.sun_dir.w, select(0.0, G.sun_true.w * smoothstep(-0.02, 0.10, lup), dot(L, G.sun_true.xyz) > 0.9));
+    // (under a closed sky sun and blue sky have mixed to white by the time they are through)
+    let sun = mix(G.cloud_sun.rgb, vec3f(0.94, 0.99, 1.06) * dot(G.cloud_sun.rgb, vec3f(0.2126, 0.7152, 0.0722)), 0.8 * smoothstep(0.60, 0.95, g_cover));
     let zen = sky_radiance(vec3f(0.0, 1.0, 0.0));
     let sky_l = 0.5 * (zen + sky_radiance(normalize(vec3f(dir.x, 0.35, dir.z))));
     // Light scattered more than once in the cloud: each order is weaker, reaches deeper and has forgotten more of
@@ -1359,21 +1362,24 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
             continue;
         }
         t += ds;
-        let d = cloud_shape(p, f, true, 1.0 - smoothstep(900.0, 3000.0, ts));
+        g_cl_pix = ts * 0.0012;
+        let d = cloud_shape(p, f, true, 1.0 - smoothstep(4000.0, 10000.0, ts));
         if (d <= 0.002) { clear_n++; continue; }
         clear_n = 0;
         // the cloud between here and the sun: taps ever further apart, the first with the frayed edges
         var od = 0.0;
         var ls = 0.0;
-        var ld = 45.0;
+        var ld = 34.0 + 22.0 * fract(jitter * 7.13 + f32(k) * 0.618);
         for (var j = 0; j < 5; j++) {
+            g_cl_blur = f32(max(j - 1, 0)) * 0.8;
             let lt = ls + ld * 0.5;
             let hq = f + lup * lt / thick;
             if (hq >= 1.0 || hq <= 0.0) { break; }
-            od += cloud_shape(wpos_add(p, Lb * lt), hq, j == 0, 0.0) * ld;
+            od += cloud_shape(wpos_add(p, Lb * lt), hq, j < 2, 0.0) * ld;
             ls += ld;
             ld *= 2.1;
         }
+        g_cl_blur = 0.0;
         od *= CLOUD_EXT;
         var lum = vec3f(0.0);
         var a_k = 1.0;
@@ -1383,6 +1389,8 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
             a_k *= 0.62;
             b_k *= 0.28;
         }
+        // what has bounced about so often that it only seeps down (diffusion: thick cloud still lets a share through)
+        lum += sun * (max(lup, 0.04) * 0.40 / (1.0 + 0.18 * od));
         // sky light: all of it at the tops, a part filtered down through the cloud at the base; and the lit ground
         lum += sky_l * (0.30 + 0.75 * f);
         lum += (sun * max(lup, 0.0) * 0.14 + zen * 0.12) * (1.0 - f);

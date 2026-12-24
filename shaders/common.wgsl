@@ -82,6 +82,10 @@ struct Globals {
     // above which surfaces keep the sky alone (rt_reflection_roughness), z how far from the camera surfaces trace
     // them (m, rt_reflection_distance), w 1 = the plants show in them (rt_reflection_plants)
     rtr: vec4f,
+    // sunlight (or moonlight) at the height of the clouds, colour times strength, with none of it lost to the clouds:
+    // up there the sun sets later and reddens less than on the ground; and the same at the height of the cirrus
+    cloud_sun: vec4f,
+    cirrus_sun: vec4f,
 };
 
 // (renderer.rs SCARE_POINTS)

@@ -153,6 +153,9 @@ pub struct Globals {
     /// (`rt_reflection_roughness`), z the distance (m, `rt_reflection_distance`), w 1 = plants in them
     /// (`rt_reflection_plants`).
     pub rtr: [f32; 4],
+    /// Sunlight or moonlight at the height of the clouds and of the cirrus (rgb, colour times strength).
+    pub cloud_sun: [f32; 4],
+    pub cirrus_sun: [f32; 4],
 }
 
 /// How many sea stacks the water knows about at once.

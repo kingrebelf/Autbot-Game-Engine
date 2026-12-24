@@ -75,7 +75,14 @@ pub fn transmittance(h: f64, mu: f64) -> DVec3 {
 
 /// The sun's colour for the engine: `transmittance` for a sun `sin_el` above the horizontal seen from `alt` metres.
 pub fn sun_transmittance(alt: f64, sin_el: f64) -> Vec3 {
-    transmittance(alt.clamp(0.0, R_ATMO - R_GROUND - 1.0), sin_el.clamp(-1.0, 1.0)).as_vec3()
+    screen_colour(transmittance(alt.clamp(0.0, R_ATMO - R_GROUND - 1.0), sin_el.clamp(-1.0, 1.0)).as_vec3())
+}
+
+/// Three wavelengths stand for the whole spectrum in `transmittance`. After a long way through the air that makes the
+/// sun a pure red no eye ever sees, since each colour of a screen covers a broad band of wavelengths: green takes in
+/// some of the light that goes with red, blue some of both. White stays white.
+fn screen_colour(t: Vec3) -> Vec3 {
+    Vec3::new(t.x * 0.96 + t.y * 0.04, t.x * 0.17 + t.y * 0.83, t.x * 0.05 + t.y * 0.17 + t.z * 0.78)
 }
 
 /// (height, cosine) of a texel of the transmittance table (Bruneton's mapping; sky.wgsl `trans_uv` goes the other way).
@@ -513,7 +520,7 @@ mod tests {
         let noon = sun_transmittance(0.0, 1.0);
         assert!(noon.x > 0.90 && noon.z > 0.70 && noon.x > noon.y && noon.y > noon.z, "{noon}");
         let low = sun_transmittance(0.0, 0.02);
-        assert!(low.x > 2.0 * low.y && low.y > 4.0 * low.z, "{low}");
+        assert!(low.x > 1.6 * low.y && low.y > 1.8 * low.z, "{low}");
         // higher up there is less air in the way
         assert!(sun_transmittance(4000.0, 0.02).x > low.x);
     }

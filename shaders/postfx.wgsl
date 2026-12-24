@@ -66,7 +66,7 @@ fn crep_rays(uv: vec2f, clip: vec2f, d0: f32) -> vec3f {
     let up = normalize(-G.planet.xyz);
     let st = normalize(G.sun_true.xyz);
     let el = dot(up, st);
-    let low = smoothstep(-0.04, 0.03, el) * (1.0 - smoothstep(0.20, 0.40, el));
+    let low = smoothstep(-0.01, 0.04, el) * (1.0 - smoothstep(0.20, 0.40, el));
     let cv = G.style.z;
     let gaps = (0.35 + 0.65 * smoothstep(0.12, 0.35, cv)) * (1.0 - smoothstep(0.82, 0.97, cv));
     var gate = low * gaps * (1.0 - G.space.w) * min(G.sun_dir.w * 4.0, 1.0);
@@ -99,7 +99,7 @@ fn crep_rays(uv: vec2f, clip: vec2f, d0: f32) -> vec3f {
     // shafts need air in front: less of them over near ground
     var air = 1.0;
     if (d0 > 0.0) { air = 0.3 + 0.7 * smoothstep(40.0, 2500.0, length(rel_at(uv, d0))); }
-    return acc * (gate * air * 0.10);
+    return acc * (gate * air * 0.055);
 }
 
 @fragment
@@ -121,6 +121,7 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let phase = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * mu, 1.5)) * 0.8 + 0.2 / (4.0 * PI);
     let sun = G.sun_color.rgb * G.sun_dir.w * PI;
     let amb = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * 0.45;
+    let sun_path = 45.0 / max(dot(local_up(vec3f(0.0)), L), 0.05);
     var trans = 1.0;
     var scat = vec3f(0.0);
     // steps grow with distance so the near field is well sampled
@@ -135,7 +136,8 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
         let sigma = mist_density(p.y + G.cam_pos.y);
         if (sigma <= 1e-7) { continue; }
         // (the clouds' shadows too: shafts fall through the gaps between them)
-        let vis = shadow_tap(p, t) * cloud_shadow_map_at(p);
+        // and the mist between here and the sun, a long way through when it is low
+        let vis = shadow_tap(p, t) * cloud_shadow_map_at(p) * exp(-sigma * sun_path);
         let step_t = exp(-sigma * ds);
         let light = sun * phase * vis + amb;
         scat += trans * (1.0 - step_t) * light;
@@ -494,6 +496,9 @@ fn agx(c: vec3f) -> vec3f {
     return pow(clamp(v, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
 }
 
+// how far each part of the picture gets its own exposure (0 none .. 1 all flat)
+const LOCAL_EXPOSURE: f32 = 0.28;
+
 fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
@@ -567,7 +572,7 @@ fn bayer4(p: vec2i) -> f32 {
 
 @fragment
 fn fs_final(i: VOut) -> @location(0) vec4f {
-    let e = exposure_scale();
+    let e0 = exposure_scale();
     let dims = vec2f(textureDimensions(t_a));
     let px = 1.0 / dims;
     let style = i32(G.style.x + 0.5);
@@ -585,6 +590,11 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     let bloom = textureSampleLevel(t_b, s_clamp, uv, 0.0).rgb;
     let k = G.light2.x;
     let centre = mix(textureSampleLevel(t_a, s_clamp, uv, 0.0).rgb, bloom, k);
+    // Local exposure: the eye settles on each part of a scene. Where the surroundings (the wide blur of the bloom) are
+    // darker than the picture's mean they are opened up a little, brighter ones held back.
+    let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), LOCAL_EXPOSURE * (1.0 - G.space.w)), 0.6, 1.9);
+    let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
     // contrast-adaptive sharpen in display space
@@ -634,7 +644,7 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = l0 + (c - l0) * (1.0 + 0.22 * day * (1.0 - sat));
         let sh = pow(1.0 - l0, 3.0);
         let hi = l0 * l0 * l0;
-        c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.016, 0.006, -0.014)), vec3f(0.0), vec3f(1.0));
+        c = clamp(c + day * (sh * vec3f(-0.012, 0.0, 0.018) + hi * vec3f(0.008, 0.003, -0.006)), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
     // in the dark the eye loses colour and what is left leans blue

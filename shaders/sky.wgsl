@@ -17,6 +17,9 @@ const H_R: f32 = 8000.0;
 const H_M: f32 = 1200.0;
 // Ozone absorbs orange and green light high up: it keeps the sky overhead blue when the sun is low.
 const BETA_O: vec3f = vec3f(0.650e-6, 1.881e-6, 0.085e-6);
+// how much brighter twilight is held per degree the sun is down (e-folds), and the moonlit sky against the moonlit land
+const TWILIGHT: f32 = 0.55;
+const MOON_SKY: f32 = 0.45;
 const ENV_SLICES: u32 = 8u;
 fn ozone(h: f32) -> f32 { return max(1.0 - abs(h - 25000.0) / 15000.0, 0.0); }
 
@@ -41,8 +44,8 @@ fn trans_uv(h: f32, mu: f32) -> vec2f {
     return (clamp(vec2f(x, rho / hh), vec2f(0.0), vec2f(1.0)) * (dims - 1.0) + 0.5) / dims;
 }
 
-// Light from the clear sky along `dir` for a sun of G.sun_true.w (irradiance / PI, as everywhere).
-fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
+// Light from the clear sky along `dir` for a sun or moon of strength `lum` (irradiance / PI, as everywhere).
+fn scatter(dir: vec3f, sun: vec3f, lum: f32) -> vec3f {
     // the table is baked for the lower atmosphere; the sky pass fades it out towards space
     let o = vec3f(0.0, R_GROUND + 300.0 + clamp(G.space.x, 0.0, 9000.0), 0.0);
     var t_end = ray_sphere(o, dir, R_ATMO).y;
@@ -82,7 +85,7 @@ fn scatter(dir: vec3f, sun: vec3f) -> vec3f {
         sum += trans * src * (1.0 - st) / ext;
         trans *= st;
     }
-    return sum * (PI * G.sun_true.w);
+    return sum * (PI * lum);
 }
 
 // The direction of a texel of the look-up (common.wgsl dir_to_lut_uv the other way round).
@@ -108,7 +111,17 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     // there it holds a plain daytime sky, and each surface dims it by its own sun height (sky_day).
     let st = G.sun_true.xyz;
     let sb = normalize(mix(st, normalize(vec3f(st.x, 0.75, st.z)), G.space.w));
-    var c = scatter(normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z)), sb);
+    let dh = normalize(vec3f(dir.x, max(dir.y, 0.003), dir.z));
+    var c = scatter(dh, sb, G.sun_true.w);
+    // Twilight fades by a factor of a million between sunset and full night, and the eye follows it down. The moon
+    // here is far brighter against the sun than the real one, so the dusk is held up to stay above it for as long as
+    // it does outdoors: deep blue overhead, the glow low where the sun went.
+    let down = degrees(asin(clamp(-sb.y, 0.0, 1.0)));
+    c *= exp(min(down, 14.0) * TWILIGHT);
+    // the moon lights the air as the sun does
+    if (dot(G.sun_dir.xyz, st) < 0.9 && G.space.w < 1.0) {
+        c += scatter(dh, G.sun_dir.xyz, G.sun_dir.w * MOON_SKY) * (1.0 - G.space.w);
+    }
     // overcast: the air under the clouds gets its light through them, grey and dimmer
     let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);
