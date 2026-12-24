@@ -15,6 +15,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   See docs/PROPS.md.
 - The arms of modern street lamps reach over the road. They pointed at the front gardens.
 
+### Buses stop at the kerb, and people get on
+- On roads with two lanes each way a bus often stood in the inner lane, one lane away from its passengers. It now moves
+  to the kerb lane first, waiting for a gap if it must.
+- People who are nearly at the stop when the bus comes run for it. They used to watch it leave.
+- Rounds follow the way a bus really drives, and long ones get more buses, so waits at a stop are shorter.
+- `population_info` counts `bus_riders`. `query_residents {near}` no longer lists people at a bus stop who left town
+  from it.
+
 ### Big cities run faster
 - Downtown in a city of 300,000 a frame takes 25 ms instead of 48 on the test server (Tesla V100, 1080p), and seen
   from the air 39 instead of 50. The picture is the same.

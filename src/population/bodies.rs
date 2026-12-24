@@ -426,6 +426,16 @@ fn seats(e: &mut Engine, me: P2) {
     e.population.street.seats = out;
 }
 
+/// The door of a bus that stands at the stop someone is walking to, when they are close enough to get there in time.
+pub(super) fn catches_bus(r: &Resident, places: &[Place], now: f64, pos: P2) -> Option<P2> {
+    let on_foot = r.trip.as_ref().is_some_and(|t| !t.by_car && t.start <= now);
+    let stop = r.at.and_then(|p| places.get(p)).filter(|p| p.kind == BUS_OUT && on_foot && r.activity == Activity::Work)?;
+    match bus::at(stop.front()) {
+        Service::Here(door) if d2(pos, door.into()) < 25.0 * 25.0 => Some(door.into()),
+        _ => None,
+    }
+}
+
 /// Pick who gets an entity, give them their walks and stands, and spawn and remove entities to match.
 pub fn choose(e: &mut Engine, now: f64) {
     let Some(net) = e.population.town.net.clone() else { return };
@@ -459,6 +469,16 @@ pub fn choose(e: &mut Engine, now: f64) {
         }
         let (Some(pi), None) = (r.at, &r.trip) else {
             if outside(r, now) {
+                // nearly at the stop, and the bus is there: run for it
+                if let Some(door) = catches_bus(r, &st.places, now, sim::position(r, &st.places, now)).filter(|_| st.boarded.get(&r.id).is_none_or(|until| *until <= now)) {
+                    st.boarded.insert(r.id, now + 1.0);
+                    st.bus_riders += 1;
+                    let r = &mut st.residents[i];
+                    sim::walk_to(r, &st.places, now, door, true);
+                    r.spot = None;
+                    cands.push((d, r.id, i));
+                    continue;
+                }
                 cands.push((d, r.id, i));
             }
             continue;
@@ -473,6 +493,7 @@ pub fn choose(e: &mut Engine, now: f64) {
             if let (Some(spot), Service::Here(door)) = (r.spot, bus::at(p.front())) {
                 if d2(spot, door.into()) < 22.0 * 22.0 {
                     st.boarded.insert(r.id, now + 1.0);
+                    st.bus_riders += 1;
                     let r = &mut st.residents[i];
                     sim::walk_to(r, &st.places, now, door.into(), false);
                     r.spot = None;
