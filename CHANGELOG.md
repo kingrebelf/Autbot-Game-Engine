@@ -10,6 +10,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Its seven towns have new places that suit them, chosen with the new town planner on the real land.
 - `climate.showcase_km` works on simulated planets: the many-biome region lies round the spawn, and the climate the
   simulation worked out takes over beyond it. Before, the setting did nothing there.
+- A town's outer fields keep off cliffs and out of streams: they were placed by the heights at the edge of the town's
+  own map, so some ran up a rock face.
 
 ### Towns, cities and interiors that follow how real ones are built
 - Streets are laid out anew: surveyed grids with blocks turned to the slope, market towns grown along their old
