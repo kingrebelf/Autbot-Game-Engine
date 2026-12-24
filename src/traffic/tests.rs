@@ -414,6 +414,7 @@ fn modern_towns_keep_moving_in_the_morning() {
         println!("{region} {seed}: {cars} cars, {junctions} junctions, dead {dead}, {:.1} km/h, {trips} trips", v * 3.6);
         assert!(dead as usize <= 2 + cars / 50, "{region} {seed}: {dead} of {cars} cars stand still:\n    {text}");
         assert!(v * 3.6 > 7.0, "{region} {seed}: {:.1} km/h", v * 3.6);
+        assert!(region != "north_america" || v * 3.6 > 11.0, "{region} {seed}: the lights hold everybody up: {:.1} km/h", v * 3.6);
     });
 }
 

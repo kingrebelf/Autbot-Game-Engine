@@ -387,13 +387,20 @@ pub fn plan(net: &RoadNetwork, jid: JunctionId, cfg: Option<&SignalConfig>) -> S
     // Out of town a car that waits to turn across the traffic holds up everybody behind it on a one-lane approach: each
     // approach gets its own green there.
     let held_up = all_walks.is_empty() && groups.iter().any(|g| g.len() == 2 && g.iter().any(|&k| lanes_in(k) <= 1 && by_leg[k].iter().any(|&c| mv(c) == far)));
+    // a green of their own only helps cars that turn across the traffic where they have a lane of their own: from a
+    // shared lane the car at its head goes straight on more often than not, and everybody waits for an empty junction
+    let has_turn_lane = |k: usize| {
+        let across = |c: &u16| mv(*c) == far || mv(*c) == Movement::UTurn;
+        let from = |c: &u16| j.connectors[*c as usize].from;
+        by_leg[k].iter().filter(|c| across(c)).all(|c| by_leg[k].iter().filter(|d| from(d) == from(c)).all(across))
+    };
     let split = groups.len() > 2 || held_up;
     let ped_only = cfg.pedestrian_phase.unwrap_or(split && !all_walks.is_empty());
     if !split {
         for g in &groups {
             let pair = g.len() == 2;
             let has_far = g.iter().any(|&k| by_leg[k].iter().any(|&c| mv(c) == far || mv(c) == Movement::UTurn));
-            let prot = cfg.protected_turns.unwrap_or(pair && has_far && g.iter().any(|&k| lanes_in(k) >= 2 || j.legs[k].rank >= 4));
+            let prot = cfg.protected_turns.unwrap_or(pair && has_far && g.iter().any(|&k| lanes_in(k) >= 2 || j.legs[k].rank >= 4) && g.iter().all(|&k| has_turn_lane(k)));
             let names: Vec<String> = g.iter().map(|&k| net.road(j.legs[k].road).map(|r| r.name.clone()).unwrap_or_default()).collect();
             let label = names.join(" / ");
             if prot && pair && has_far {
@@ -480,12 +487,15 @@ pub fn plan(net: &RoadNetwork, jid: JunctionId, cfg: Option<&SignalConfig>) -> S
     let mut ys = vec![];
     for ph in phases.iter_mut() {
         let mut flow = 0.0f32;
+        let turns = ph.name.ends_with(": turns");
         for &(c, prot) in &ph.movements {
             if !prot {
                 continue;
             }
             let from = j.connectors[c as usize].from;
-            flow = flow.max(net.density_on(RoadId(from.road), hour));
+            // (few of a road's cars turn)
+            let share = if turns { 0.25 } else { 1.0 };
+            flow = flow.max(net.density_on(RoadId(from.road), hour) * share);
         }
         if ph.movements.is_empty() {
             flow = 150.0;

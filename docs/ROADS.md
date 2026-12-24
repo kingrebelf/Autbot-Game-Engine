@@ -136,7 +136,7 @@ connectors are flagged `grade_separated`: the ramps are logical, there is no fly
 Every signalled junction gets a plan:
 
 - Opposite approaches pair into an axis. Each axis gets a leading protected-turn phase when its approaches have two or
-  more lanes or are highways, then a through phase in which turns across traffic are permissive (they go when there is
+  more lanes or are highways and the cars that turn have a lane of their own, then a through phase in which turns across traffic are permissive (they go when there is
   a gap) and people walk across the other axis.
 - Junctions whose approaches don't pair (a 5-way, a skewed T) get split phasing, one approach at a time, plus an
   exclusive pedestrian phase.

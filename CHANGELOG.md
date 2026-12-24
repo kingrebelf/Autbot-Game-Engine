@@ -18,6 +18,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### The morning rush
 - Drivers no longer stop for people who only wait at the kerb or walk past a crossing on the pavement. In a busy town
   there was always somebody, so cars stood in the junctions and the town came to a halt at 7:30.
+- Traffic lights no longer give turning cars a green of their own where they share the lane with everybody else. The
+  cycle was 123 s with 44 s of it nearly empty. In two American test towns the mean speed rose from 10 to 13 km/h and
+  cars got about 55% more trips done.
+- At a busy roundabout an entry could wait nine minutes for a gap. Whoever has waited longest is now let in after 100 s.
+- Cars turning round in a very short dead end no longer block the junction before it for good.
 - Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
   stops clear of side streets, and who waits within 22 m of the door walks to it.
 ### Buses

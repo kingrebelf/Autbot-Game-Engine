@@ -38,6 +38,8 @@ pub struct Book {
     pub emergency: HashMap<u32, Vec<ConnectorId>>,
     /// cars that have stood at a give-way line for a long time: their connector and how long, s
     pub patient: HashMap<ConnectorId, f32>,
+    /// roundabout entries where somebody finds no gap for far too long, and for how long: the others hold back
+    pub starved: HashMap<ConnectorId, f32>,
     /// the car that has waited longest at a line for room in a lane: how long, s, and from which connector
     pub first_for: HashMap<LaneId, (f32, ConnectorId)>,
     /// where cars want to go that stand between two junctions with their tail still in the first one
@@ -67,6 +69,8 @@ fn tail_out(c: &Car) -> bool {
 
 /// How long a car waits at a line before others in slow traffic let it in, s.
 const PATIENCE: f32 = 25.0;
+/// ... and before the others at a roundabout hold back for it, s
+const STARVED: f32 = 100.0;
 /// Why a car waits when the lane it wants to enter is full.
 pub const FULL: &str = "keeping the junction clear";
 const COURTESY: &str = "letting a waiting car in";
@@ -113,6 +117,10 @@ impl Book {
                             }
                             if c.wait > PATIENCE && dist < 6.0 && matches!(c.why, "giving way" | "waiting for the junction to clear" | "keeping the junction clear") && net.connector(k).is_some_and(|x| x.conflicts.iter().any(|f| f.yields)) {
                                 let w = b.patient.entry(k).or_default();
+                                *w = w.max(c.wait);
+                            }
+                            if c.wait > STARVED && dist < 6.0 && con.control == Control::Roundabout && c.why == "waiting for the junction to clear" {
+                                let w = b.starved.entry(k).or_default();
                                 *w = w.max(c.wait);
                             }
                             if let (Some(ts), Control::AllWayStop) = (c.stopped_at, con.control) {
@@ -163,7 +171,9 @@ pub fn room_after(sim: &TrafficSim, net: &RoadNetwork, book: &Book, i: usize, co
     let Some(to) = net.lane(con.to) else { return (f32::MAX, 0.0) };
     let len = sim.cars[i].len;
     let last = sim.occ.get(&Seg::Lane(con.to)).and_then(|l| l.iter().find(|o| o.s >= con.to_s - 1.0 && o.idx != i));
-    let back = last.map_or(to.length + 50.0, |o| o.s - sim.cars[o.idx].len * 0.5);
+    // (an empty lane empties on; not a dead end, where cars turn round and wait to come back)
+    let on = if to.successors.iter().all(|k| net.connector(*k).is_some_and(|k| k.movement == Movement::UTurn)) { 0.0 } else { 50.0 };
+    let back = last.map_or(to.length + on, |o| o.s - sim.cars[o.idx].len * 0.5);
     let coming: f32 = to.predecessors.iter().filter_map(|p| book.users.get(p)).flatten().filter(|u| u.car != i).map(|u| sim.cars[u.car].len + 2.0).sum();
     (back - con.to_s - coming, (len + 2.0).min((to.length - con.to_s - 0.5).max(0.5)))
 }
@@ -259,6 +269,10 @@ pub fn approach(sim: &TrafficSim, net: &RoadNetwork, book: &mut Book, i: usize, 
     // who stands between two junctions goes first: its tail blocks the one behind
     let tail = tail_out(c);
     if st == SignalState::Off && !c.emergency && !tail && dist > 0.5 && c.wait < 60.0 && !book.tails.is_empty() && con.conflicts.iter().any(|cf| book.tails.contains_key(&cf.other)) {
+        return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
+    }
+    // a roundabout is never quite empty when the other entries are busy: who has waited longest goes next
+    if con.control == Control::Roundabout && !c.emergency && !tail && dist > 0.5 && con.conflicts.iter().any(|cf| book.starved.get(&cf.other).is_some_and(|w| *w > c.wait)) {
         return Approach { stop: true, why: COURTESY, at_line, ..Default::default() };
     }
     // in a slow queue on the main road, let in whoever has been waiting at the side for long: half of the time, so
