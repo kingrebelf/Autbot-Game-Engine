@@ -540,6 +540,7 @@ full of them stays cheap, and one setting turns damage off for a game that does 
 of their year: upright saloons and delivery vans in 1930, round cars and buses in the 1950s and 60s, today's after that.
 
 ![Built-in vehicles: SUV, estate, pickup, van, town bus, a saloon of the 1950s and one of 1930](docs/images/vehicles/kinds.jpg)
+![Two towns with the vehicles of their year: buses, saloons and a delivery van of 1930 above, a saloon and a bus of 1958 below](docs/images/vehicles/old_streets.jpg)
 ![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
 ![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
