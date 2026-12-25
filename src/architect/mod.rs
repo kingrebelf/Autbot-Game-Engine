@@ -35,6 +35,7 @@ mod grading;
 pub mod highways;
 pub mod interior;
 mod grounds;
+mod hydrant;
 pub(crate) mod junctions;
 pub mod kit;
 pub mod harbour;
