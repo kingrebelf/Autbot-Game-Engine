@@ -71,6 +71,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
 
 ### Crowds and traffic cost less
+- About a second after a city had loaded, one frame took 70 to 100 ms: the memory that loading had used went back to the
+  system all at once, while the frame waited. A thread of its own does that now.
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
   looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
