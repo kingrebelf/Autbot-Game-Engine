@@ -529,6 +529,9 @@ crash the nose folds up and its paint cracks to bare steel, the windscreen craze
 coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
 full of them stays cheap, and one setting turns damage off for a game that does not want it.
 
+![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
+![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
+
 ![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
 
 `road_network_build {settlement}` turns a town's roads into a lane-level network: lanes by direction, junctions

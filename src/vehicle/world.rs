@@ -336,6 +336,15 @@ pub fn refresh_decks(e: &mut Engine) {
     }
 }
 
+/// How much higher a car set on the ground has to go to stand on what lies there: a slab, a ramp's foot, a deck of
+/// planks (a thing with a collider whose top is no more than a step up; it would start inside of it).
+fn on_top(e: &Engine, fb: usize, sim: &Sim) -> f64 {
+    const STEP: f64 = 0.6;
+    let things = super::bodies::scenery(e, fb, sim, 0.0);
+    let over = |at: DVec3, foot: f64| things.iter().filter(|t| matches!(t.what, crate::coupling::What::Entity(_))).flat_map(|t| &t.solids).filter_map(|s| s.top_at(at.x, at.z, foot + STEP)).filter(|(y, n)| n.y > 0.5 && *y < foot + STEP - 0.01).map(|(y, _)| y - foot).fold(0.0, f64::max);
+    sim.wheels.iter().filter_map(|w| Some((*sim.x.get(w.def.node1)?, w.def.radius))).map(|(hub, r)| over(hub, hub.y - r)).fold(0.0, f64::max)
+}
+
 pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     e.vehicles.scan();
     refresh_decks(e);
@@ -420,9 +429,11 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let ground = site_ground(e, fb);
     let gap = sim.x.iter().map(|q| q.y - ground(q.x, q.z)).fold(f64::MAX, f64::min);
     sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
+    let up = on_top(e, fb, &sim);
+    sim.translate(DVec3::new(0.0, up, 0.0));
     // parked: handbrake on until someone drives it
     sim.controls.handbrake = 1.0;
-    let spawn_at = DVec3::new(x, 0.05 - gap, z);
+    let spawn_at = DVec3::new(x, 0.05 - gap + up, z);
     let id = e.vehicles.next_id;
     e.vehicles.next_id += 1;
     let mesh_name = format!("vehicle:{id}");

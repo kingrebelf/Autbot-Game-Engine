@@ -205,6 +205,9 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
             // A road's verge runs down under the ground beside it. Close by, where the ground's mesh is exact, it must not
             // show through: the buried part lies in shadow and drew a black line along the road.
             if (m == M_DIRT && ((v.flags >> 20u) & 2u) != 0u) { bias *= mix(0.06, 1.0, smoothstep(30.0, 110.0, d)); }
+            // A street lies a hand above the ground cut for it: close by, where the ground's mesh is exact, it needs hardly
+            // any help, and brought forward by the whole 0.3 m it hid the feet of tyres and people standing on it.
+            if (street || m == M_COBBLE || ground_light) { bias *= mix(0.15, 1.0, smoothstep(25.0, 90.0, d)); }
             depth_scale = 1.0 - bias;
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;

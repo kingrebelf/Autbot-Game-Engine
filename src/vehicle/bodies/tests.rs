@@ -382,3 +382,46 @@ fn a_boulder_of_the_forest_stops_a_car() {
         assert!(w.hits.is_empty(), "nobody is told of a hit entity");
     }
 }
+
+/// Whatever holds a car up, at every level, its tyres' feet are on it and not in it: hubs a radius above, less the
+/// centimetre or two the load presses out of a tyre.
+#[test]
+fn wheels_stand_on_what_carries_them() {
+    let mut bad = vec![];
+    for kind in ["sedan", "van", "bus"] {
+        for slab in [false, true] {
+            for (from, to) in [(Level::Full, Level::Full), (Level::Full, Level::Rigid), (Level::Rigid, Level::Rigid), (Level::Rigid, Level::Full), (Level::Light, Level::Light), (Level::Light, Level::Full)] {
+                if slab && (from == Level::Light || to == Level::Light) {
+                    continue;
+                }
+                let mut w = World::new(true);
+                w.car(kind, 0.0, 0.0, 0.0, from);
+                let top = if slab { 0.2 } else { 0.0 };
+                if slab {
+                    let c = &mut w.cars[0];
+                    c.sim.translate(DVec3::Y * (top + 0.05));
+                    if let Some(rb) = &mut c.st.rigid {
+                        rb.pos.y += top + 0.05;
+                    }
+                    w.wall("cube", [70.0, 0.3, 70.0], [0.0, 0.05, 0.0]);
+                }
+                let high = |w: &World| -> Vec<f64> {
+                    let c = &w.cars[0];
+                    c.def.wheels.iter().map(|d| ((procedural::models::wheel(&c.sim, d).unwrap().1.y - d.radius - top) * 1000.0).round()).collect()
+                };
+                let start = high(&w);
+                w.run(0.1);
+                let soon = high(&w);
+                let c = &mut w.cars[0];
+                transition(&mut c.sim, &mut c.st, &c.def, to, &|_, _| 0.0).unwrap();
+                w.run(2.5);
+                let end = high(&w);
+                println!("{kind} slab {slab} {from:?} -> {to:?}: at first {start:?}, soon {soon:?}, then {end:?} mm");
+                if end.iter().any(|h| !(-20.0..12.0).contains(h)) {
+                    bad.push(format!("{kind} slab {slab} {from:?} -> {to:?}: {end:?} mm"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "wheels off their ground: {bad:#?}");
+}
