@@ -565,11 +565,13 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing:
     let bias = 0.02 + eye * 0.0012;
     let o = rel + n * bias;
     let stop = max(housing, radius * 1.5);
-    let wide = radius / max(dist, 1e-4);
+    // (a fire is wider than its flames: the embers, and the bricks it lights)
+    let disc = radius * select(1.0, 1.5, radius > 0.3);
+    let wide = disc / max(dist, 1e-4);
     let mask = select(RT_MASK_ALL, RT_MASK_TERRAIN | RT_MASK_ENTITY, rm_n > 0u);
     if (wide < 0.03 || eye > 20.0) {
         let a = fract(ign(frag + vec2f(31.0, 7.0)) + 0.618034 * (G.cam_delta.w % 32.0)) * 6.2831853;
-        let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt(r1) * radius) - o;
+        let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt(r1) * disc) - o;
         let len = length(seg);
         if (len - stop <= bias) { return 1.0; }
         return select(1.0, 0.0, rt_occluded(o, seg / len, bias * 0.5, len - stop, mask));
@@ -583,7 +585,7 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing:
         let second = f32(k / 3u);
         let turn = f32(k % 3u);
         let a = (r1 + turn / 3.0 + second / 6.0) * 6.2831853;
-        let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt((turn * 2.0 + 1.0 - second + r2) / 6.0) * radius) - o;
+        let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt((turn * 2.0 + 1.0 - second + r2) / 6.0) * disc) - o;
         let len = length(seg);
         // (the plants with the first ray alone: leaves are grainy as they are, and their test is the dear one)
         if (len - stop <= bias || !rt_occluded(o, seg / len, bias * 0.5, len - stop, select(RT_MASK_TERRAIN | RT_MASK_ENTITY, mask, k == 0u))) { seen += 1.0; }
