@@ -2507,6 +2507,11 @@ in `Cargo.toml` is still 0.1.0.
 ### No more freezes with ray tracing in a busy city
 - With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
   again, which stopped the picture for most of a second. Only what came or went is prepared now.
+- **Drawing has a thread of its own.** In the game window the renderer turns a finished frame into GPU commands and
+  shows it while the main thread already moves the world for the next frame. `autbot bench --live` times frames as they
+  are in play (`docs/PERFORMANCE.md`).
+- With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
+  the rays at once: they are taken in over several frames, the largest on screen first.
 
 ### Known problems
 

@@ -14,6 +14,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A model's bind-space vertex as the skinning shader reads it (32 bytes).
 #[repr(C)]
@@ -111,6 +112,51 @@ struct ModelSlot {
 const WG: u32 = 64;
 /// Workgroups per row of a dispatch (rows are added past this).
 const WG_X: u32 = 32_768;
+
+/// The engine's side of the skinner. The skinner is part of the renderer, which may be drawing the last frame while
+/// the world moves on (render_ahead.rs): what the new poses change in it is noted here and done when the next frame
+/// is made, and what the animation wants to know of it is kept here as it was then.
+#[derive(Default)]
+pub struct Desk {
+    later: Vec<Box<dyn FnOnce(&mut Skinner) + Send>>,
+    /// the entities it skins
+    pub ids: std::collections::HashSet<u32>,
+    /// `Skinner::seen`
+    pub seen: Arc<HashMap<i32, (bool, f32)>>,
+    /// `Renderer::gpu_skinning_ok`; None before the first look
+    pub ok: Option<bool>,
+}
+
+impl Desk {
+    /// Do this to the skinner when the next frame is made, in the order asked for.
+    pub fn later(&mut self, f: impl FnOnce(&mut Skinner) + Send + 'static) {
+        self.later.push(Box::new(f));
+    }
+
+    pub fn unregister(&mut self, id: u32) {
+        if self.ids.remove(&id) {
+            self.later(move |s| s.unregister(id));
+        }
+    }
+
+    /// Whether something waits to be done: then no frame was made since it was noted.
+    pub fn waiting(&self) -> bool {
+        !self.later.is_empty()
+    }
+
+    /// Do what waits, now.
+    pub fn catch_up(&mut self, s: &mut Skinner) {
+        for f in self.later.drain(..) {
+            f(s);
+        }
+    }
+
+    /// Look at the skinner again.
+    pub fn look(&mut self, r: &crate::renderer::Renderer) {
+        self.seen = Arc::new(r.skin.seen.clone());
+        self.ok = Some(r.gpu_skinning_ok());
+    }
+}
 
 pub struct Skinner {
     pipeline: wgpu::ComputePipeline,
