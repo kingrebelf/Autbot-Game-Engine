@@ -405,7 +405,8 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fin
                 let d = (q - at).dot(*n);
                 let beside = (q - at - *n * d).length();
                 if beside < 0.022 && d < 0.03 {
-                    room[i] = room[i].min(beside * 0.35);
+                    // (pressed 9 mm under, it is still under after 6)
+                    room[i] = room[i].min(0.006 + beside * 0.35);
                 }
                 let want = if w.min_element() > 0.001 { -0.009 } else { -0.009 + beside * 0.35 };
                 if beside < 0.022 && d > want && d < 0.03 {
