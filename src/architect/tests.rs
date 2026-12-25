@@ -1023,6 +1023,15 @@ fn walls_belong_to_their_time() {
 /// Whoever comes in at the street door finds somebody to ask, however small the hall is, and somewhere to sit.
 /// Wall cupboards hang over the worktops of a modern kitchen, clear of the cooker's hood and of windows.
 #[test]
+fn wall_cupboards_light_the_worktop() {
+    use super::furniture::{lamps_on, FurnSpec};
+    let spec = |era: &str, analog| FurnSpec { item: "wall_cabinets".into(), size: [1.5, 0.7, 0.34], era: era.into(), tier: "middle".into(), seed: 3, analog, ..Default::default() };
+    let on = lamps_on(&spec("modern", false));
+    assert!(on.len() == 1 && on[0].0.y < 0.0 && on[0].1 > 0.0, "{on:?}");
+    assert!(lamps_on(&spec("modern", true)).is_empty());
+}
+
+#[test]
 fn kitchens_have_wall_cupboards() {
     let rs = lib().resolve(&profile("modern", "western_europe", "middle", "town")).unwrap();
     let (mut kitchens, mut with) = (0, 0);

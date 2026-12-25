@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Kitchens lit over the worktop
+- Wall cupboards have a strip light under them that lights the worktop and the tiles, and their handles sit at the bottom of the doors.
+- The gaps between cupboard doors and drawers show from across a room.
+
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
