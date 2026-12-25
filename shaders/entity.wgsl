@@ -819,7 +819,8 @@ fn concrete(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let c = floor(uv / s);
     let f = uv - c * s;
     let r = h1(c, 114u);
-    let t = surf(S_CONCRETE, uv + vec2f(r * 6.0, h1(c, 115u) * 6.0));
+    var t = surf(S_CONCRETE, uv + vec2f(r * 6.0, h1(c, 115u) * 6.0));
+    t.c = sat(t.c, 0.35);
     let e = edge_of(f, s);
     let seam = (1.0 - covers(e.x, 0.003, fw)) * min(0.006 / max(fw, 0.006), 1.0);
     let hp = abs(abs(f - s * 0.5) - vec2f(0.6, 0.3));
