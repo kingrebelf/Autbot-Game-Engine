@@ -135,11 +135,11 @@ def one(e, book, v, now, path, w, h):
             for i in range(40):
                 e.call("step", {"seconds": 1.5})
                 p = e.call("population_info", {})
-                t = e.call("traffic_state", {}).get("cars", {})
-                seen.append((p.get("entities") or 0) + ((t.get("total") or 0) if isinstance(t, dict) else 0))
+                cars = e.call("traffic_state", {}).get("counts", {}).get("total") or 0
+                seen.append((p.get("entities") or 0) + cars)
                 if i >= 14 and not p.get("bodies", {}).get("making") and seen[-1] <= seen[-4] * 1.03:
                     break
-            crowd = {"steps": len(seen), "entities": p.get("entities"), "cars": t.get("total") if isinstance(t, dict) else t}
+            crowd = {"steps": len(seen), "entities": p.get("entities"), "cars": cars}
             shot((320, 180), warm, 20)
             e.call("step", {"seconds": 1})
             e.call("set_settings", {"time_scale": 0})
