@@ -3242,6 +3242,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         }
         case 19u: { m.rough = 0.4; }
         case 20u: { m.rough = 0.35; o.coat = vec2f(1.0, 0.04); }
+        case 24u: { m.alb = base * 0.28; m.rough = 0.7; film *= 0.5; } // a gap between panels, from some way off
         case 21u: { // crazed glass
             m.alb = vec3f(0.42, 0.46, 0.45);
             m.rough = 0.35;

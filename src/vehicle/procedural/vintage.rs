@@ -219,7 +219,7 @@ impl Car {
             self.cut(&mut b, (self.s_at(last) - 0.03, self.len), (0.0, top), g, STEEL, 0.0, PAINT, |a| (last - a.p.y).max(-self.from_arch(&a)));
             self.cut(&mut b, (0.0, self.s_at(last)), (0.0, 0.05), g, RAW, 0.0, PAINT, |a| -self.from_arch(&a));
             // dark behind the joints
-            self.cut(&mut b, (0.0, self.len), (0.0, top), (0.12, 0.1), RAW, -0.022, GAP, |a| -self.from_arch(&a) - 0.01);
+            self.cut(&mut b, (0.0, self.len), (0.0, top), (0.12, 0.1), RAW, -0.022, if self.near() { GAP } else { SHUT }, |a| -self.from_arch(&a) - 0.01);
         }
         // the scuttle between bonnet and windscreen
         let (us, ts) = (grid(COWL, SCREEN + 0.012, self.step(0.07)), self.arc());

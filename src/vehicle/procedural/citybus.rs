@@ -296,7 +296,7 @@ impl Bus {
             self.cut(&mut b, (self.s_at(-3.4), self.s_at(3.05)), (1.02, 1.13), 0.04, RAW, 0.002, super::coach::BAND, |a| holes(&a).max(both(1.045 - a.p.z, a.p.z - 1.105, 0.0)));
         }
         // dark behind every gap
-        self.cut(&mut b, (0.0, len), (z0, 2.5), 0.12, RAW, -0.022, GAP, |a| (0.01 - self.from_arch(a.p.y, a.p.z)).max(-self.band(kerb, &a) - 0.02).max(-self.door(kerb, &a) - 0.02).max(-self.headlamp(&a) - 0.02).max(-self.taillamp(&a) - 0.02));
+        self.cut(&mut b, (0.0, len), (z0, 2.5), 0.12, RAW, -0.022, if self.near() { GAP } else { SHUT }, |a| (0.01 - self.from_arch(a.p.y, a.p.z)).max(-self.band(kerb, &a) - 0.02).max(-self.door(kerb, &a) - 0.02).max(-self.headlamp(&a) - 0.02).max(-self.taillamp(&a) - 0.02));
         // black round the panes; the doors stand back a little in their frames
         let glass = |a: &At| self.windscreen(a).min(self.rear_window(a)).min(self.side_panes(kerb, a));
         if fine {

@@ -645,8 +645,9 @@ impl Coach {
         self.top_skin(&mut b, (0.0, l.hw * l.hood_edge), (l.cowl - 0.35, l.cowl + 0.3), 0.04, RAW, -0.02, PLASTIC, |a| (self.hood_end(a.p.x) - 0.03 - a.p.y).max(self.base.dist(DVec2::new(a.p.x, a.p.y)) * -1.0 - 0.03).max(a.p.x - self.hood_w(l.cowl) - 0.01));
         // dark behind every gap
         let shadow = Edge { gap: 0.0, roll: 0.0, depth: 0.0 };
-        // (from afar: the paint behind it, so a panel cut coarsely shows no hole)
-        let (behind, m) = if self.coarse < 3.0 { (-0.03, GAP) } else { (-0.014, PAINT) };
+        // (some way off a gap is narrower than a pixel, and black would break up into dots; from afar it is the paint
+        // itself, so a panel cut coarsely shows no hole)
+        let (behind, m) = if self.coarse < 1.5 { (-0.03, GAP) } else if self.coarse < 3.0 { (-0.03, SHUT) } else { (-0.014, PAINT) };
         // (what lies behind a bumper goes with it, so that a torn one bares the panel, the beam and the radiator)
         let nose = |a: &At| both(a.u - 0.98 * l.hw / 0.9, a.p.z - self.chin(a.u) + 0.035, 0.0);
         let tail = |a: &At| both(len - a.u - 1.0 * l.hw / 0.9, a.p.z - self.rear_joint(len - a.u) + 0.035, 0.0);

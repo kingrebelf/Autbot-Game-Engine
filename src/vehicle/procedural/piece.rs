@@ -35,6 +35,8 @@ pub mod finish {
     pub const RADIATOR: u32 = 22;
     /// paint on plastic: a bumper cracks and tears to its black plastic, not to steel
     pub const BUMPER: u32 = 23;
+    /// what one sees of the gaps between panels from some way off: the paint, darkened
+    pub const SHUT: u32 = 24;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +67,7 @@ pub const CAST: Mat = car([0.2, 0.2, 0.21], finish::DISC);
 pub const DISC: Mat = car([0.34, 0.33, 0.32], finish::DISC);
 pub const UNDER: Mat = car([0.014, 0.014, 0.014], finish::UNDER);
 pub const GAP: Mat = car([0.004, 0.004, 0.004], finish::GAP);
+pub const SHUT: Mat = Mat { layer: finish::SHUT, ..PAINT };
 pub const REFLECTOR: Mat = car([0.75, 0.76, 0.78], finish::REFLECTOR);
 pub const BOWL: Mat = car([0.03, 0.031, 0.034], finish::GLOSS);
 pub const PLATE: Mat = car([0.72, 0.72, 0.69], finish::PLATE);
