@@ -208,6 +208,7 @@ fn fbm_aa(p_in: vec2f, octaves: u32, s: u32, scale: f32, fw: f32) -> f32 {
     var f = scale;
     for (var o = 0u; o < octaves; o++) {
         let fade = 1.0 - smoothstep(0.25, 0.5, fw * f);
+        if (fade <= 0.0) { break; } // (the next ones are finer still)
         a += b * vnoise_d(p, s + o).x * fade;
         b *= 0.5;
         f *= 2.0;
