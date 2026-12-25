@@ -9,7 +9,7 @@ use super::roads::Road;
 use super::settlement::SettlementPlan;
 use glam::Vec2;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Clash {
@@ -75,6 +75,20 @@ impl Index {
         out.dedup();
         out
     }
+}
+
+/// The roads near `p`: how far off, the end point of their nearest piece, and whether `p` lies past the end of the
+/// road, on from it, not beside it.
+fn nearest(lines: &[Line], index: &Index, p: Vec2) -> BTreeMap<usize, (f32, usize, bool)> {
+    let mut out: BTreeMap<usize, (f32, usize, bool)> = BTreeMap::new();
+    for &(j, m) in index.at(p) {
+        let o = &lines[j].pts;
+        let (d, t) = geom::dist_point_seg(p, o[m - 1], o[m]);
+        if out.get(&j).is_none_or(|b| d < b.0) {
+            out.insert(j, (d, m, t <= 0.0 && m == 1 || t >= 1.0 && m + 1 == o.len()));
+        }
+    }
+    out
 }
 
 /// The clashes among finished plans (name, plan), each reported once. How the ways of one highway network join is the
@@ -161,31 +175,20 @@ pub fn find(plans: &[(&str, &SettlementPlan)]) -> Vec<Clash> {
                     continue;
                 }
                 let q = p + out * side * (half - 0.3);
-                let mut seen = vec![];
-                for &(j, m) in index.at(q) {
+                for (j, (d, m, past)) in nearest(&lines, &index, q) {
                     let o = &lines[j];
                     // inside the lanes of the other, not just on its pavement
                     let lanes = o.road.width_m * 0.5 - o.road.drawn_sidewalk() - 0.6;
-                    let (d, t) = geom::dist_point_seg(q, o.pts[m - 1], o.pts[m]);
-                    let inside = d < lanes && (t > 0.0 || m > 1) && (t < 1.0 || m + 1 < o.pts.len());
-                    if apart(j) && !seen.contains(&j) && inside && level(j, m) {
-                        seen.push(j);
+                    if apart(j) && !past && d < lanes && level(j, m) {
                         kerb.entry(j).or_insert((0.0, q)).0 += 1.0;
                     }
                 }
             }
             // another road under this one, going the same way
-            let mut seen = vec![];
-            for &(j, m) in index.at(p) {
+            for (j, (d, m, past)) in nearest(&lines, &index, p) {
                 let o = &lines[j];
-                // (beside it, not on from its end)
-                let (d, t) = geom::dist_point_seg(p, o.pts[m - 1], o.pts[m]);
-                if t <= 0.0 && m == 1 || t >= 1.0 && m + 1 == o.pts.len() {
-                    continue;
-                }
                 let same = (o.pts[m] - o.pts[m - 1]).normalize_or_zero().dot(dir).abs() > 0.94;
-                if j < k && apart(j) && !seen.contains(&j) && same && d < (o.road.width_m + r.width_m) * 0.5 - 1.0 && level(j, m) {
-                    seen.push(j);
+                if j < k && apart(j) && !past && same && d < (o.road.width_m + r.width_m) * 0.5 - 1.0 && level(j, m) {
                     along.entry(j).or_insert((0.0, p)).0 += 1.0;
                 }
             }
