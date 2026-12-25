@@ -2901,17 +2901,20 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (w <= 0.0) { continue; }
             let c = strewn(wp, select(3u, 5u, k == 1), 0x724u + u32(k));
             let v = rot * c.xyz;
-            // (flattened to the ground, or most would lie above or below it)
-            let vn = dot(v, geo_n);
-            let v1 = v - geo_n * (vn * 0.6);
-            let r = (0.10 + 0.24 * fract(c.w * 7.0)) * thick + 0.001;
-            let on = w * (1.0 - smoothstep(r * 0.75, r * 1.15, length(v1)));
-            // the shadow: the same ball seen from the sun, a little down-light
-            let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.7, r * 1.5, length(v1 - sd * (1.1 * r)))) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
-            let shrub = step(bs.e.w * 0.5 + 0.35 * rock_w, fract(c.w * 3.0) * 0.9);
-            let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.035, 0.045, 0.020), bs.a.rgb * 0.25, 0.3), shrub) * (0.75 + 0.5 * c.w);
-            m.albedo = mix(m.albedo, tone, on * 0.9) * (1.0 - 0.6 * shade);
-            n = normalize(mix(n, normalize(geo_n * (r * 0.8) - (v - geo_n * vn)), on * 0.85));
+            let r = (0.07 + 0.15 * fract(c.w * 7.0)) * thick + 0.001;
+            // a ball resting on the ground, as the line of sight passes it: it stands up at a low angle too
+            let q = v - geo_n * dot(v, geo_n) + geo_n * (r * 0.6);
+            let ray = i.rel / dist;
+            let miss = q - ray * dot(q, ray);
+            let on = w * (1.0 - smoothstep(r * 0.75, r * 1.1, length(miss))) * step(dot(q, ray), r);
+            // its shadow lies on the ground, longer when the sun is low
+            let sq = q - G.sun_dir.xyz * dot(q, G.sun_dir.xyz);
+            let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.7, r * 1.3, length(sq))) * step(0.0, dot(q, G.sun_dir.xyz)) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
+            let shrub = step(0.25 + 0.45 * rock_w, fract(c.w * 3.0));
+            let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.030, 0.040, 0.018), bs.a.rgb * 0.2, 0.3), shrub) * (0.75 + 0.5 * c.w);
+            let ball = normalize(-miss - ray * sqrt(max(r * r - dot(miss, miss), 0.0)) + geo_n * (0.2 * r));
+            m.albedo = mix(m.albedo, tone, on * 0.95) * (1.0 - 0.65 * shade);
+            n = normalize(mix(n, ball, on * 0.8));
         }
     }
     // gullies and ribs of far hillsides: lit and shaded walls, a darker bed
