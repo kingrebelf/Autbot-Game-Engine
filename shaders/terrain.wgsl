@@ -1407,6 +1407,14 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
     return t;
 }
 
+// How much of a face the projection along x lays, against the one along z. (To the fourth power: evenly shared, the one
+// that looks along the face still drew its streaks over a good part of it.)
+fn side_share(n: vec3f) -> f32 {
+    let a = n.x * n.x * n.x * n.x;
+    let b = n.z * n.z * n.z * n.z;
+    return (a + 1e-6) / (a + b + 2e-6);
+}
+
 // A ground layer on a steep face: projected from the two sides instead of from
 // above, so the texture does not stretch down cliffs. `p`, `dx`, `dy` are the
 // position and its screen derivatives in far-tile units. The texture's v axis
@@ -1417,7 +1425,7 @@ fn ground_steep(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: v
 // ox, oz: relief offsets of the two side projections (see ground_trace), in the units of p.
 fn ground_steep_o(layer: i32, top: GroundTex, p: vec3f, dx: vec3f, dy: vec3f, n: vec3f, near_w: f32, steep: f32, soft: f32, ox: vec2f, oz: vec2f) -> GroundTex {
     if (steep <= 0.0) { return top; }
-    let wx = n.x * n.x / (n.x * n.x + n.z * n.z + 1e-5);
+    let wx = side_share(n);
     var side: GroundTex;
     if (wx > 0.02) {
         side = ground_layer(layer, p.zy + ox, dx.zy, dy.zy, near_w, soft);
@@ -1705,7 +1713,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var tri = cross(d3x, d3y);
         tri /= max(length(tri), 1e-20);
         if (dot(tri, geo_n) < 0.0) { tri = -tri; }
-        lay_n = normalize(mix(geo_n, tri, smoothstep(0.02, 0.10, 1.0 - dot(tri, geo_n)) * (1.0 - smoothstep(200.0, 400.0, dist))));
+        lay_n = normalize(mix(geo_n, tri, smoothstep(0.01, 0.06, 1.0 - dot(tri, geo_n)) * (1.0 - smoothstep(200.0, 400.0, dist))));
     }
     let lay_slope = max(slope, 1.0 - dot(lay_n, up));
     let steep = smoothstep(0.22, 0.40, lay_slope);
@@ -2136,7 +2144,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var st_lit = 1.0;
         var st_occ = 1.0;
         var st_soil = 0.0;
-        var st_side = smoothstep(0.05, 0.16, lay_slope);   // 1: rock laid from the side, 0: from above
+        var st_side = smoothstep(0.14, 0.34, lay_slope);   // 1: rock laid from the side, 0: from above
         {
             let dipn = vnoise3(wp, 1, 6u, 45u);
             var yb = h + dipn.x * 6.0;
@@ -2202,7 +2210,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let depth = ground_relief(rk_l) * relief_near * smoothstep(0.5, 0.85, rock_w);
             if (depth > 0.001) {
                 rk_on = clamp(depth / 0.002, 0.0, 1.0);
-                let wx = lay_n.x * lay_n.x / (lay_n.x * lay_n.x + lay_n.z * lay_n.z + 1e-5);
+                let wx = side_share(lay_n);
                 let w_t = 1.0 - st_side;
                 let w_x = st_side * wx;
                 let w_z = st_side * (1.0 - wx);
@@ -2419,7 +2427,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         wet_band = wb * sqrt(wb);
         // (turf and litter soak it up and show little of it; sand, shingle, soil and rock show it all)
         let bare_g = clamp(sand_w + peb_w + soil_w + bare_w + rock_w, 0.0, 1.0);
-        m.albedo *= 1.0 - (0.14 + 0.28 * bare_g) * wet_band;
+        // (evenly dark up to an edge a hand wide, as sand is up to the last wave's reach: fading out all the way up, the
+        // strip could not be seen at noon)
+        let damp = smoothstep(0.06, 0.34, wb);
+        m.albedo = pow(max(m.albedo, vec3f(0.0)), vec3f(1.0 + 0.10 * bare_g * damp)) * (1.0 - (0.14 + 0.34 * bare_g) * damp);
     }
     // the litter of a wet forest is dark rotting leaves: sun flecks on it must not read as snow or sand
     if (bio) { m.albedo *= 1.0 - 0.8 * bs.d.w * forest; }
@@ -2553,7 +2564,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let w_temp = place_temp(bio, i.clim.x, sin_lat);
     g_place_snow = winter_snow(g_sea_winter, w_temp, select(1.0, i.clim.y, bio)) * (1.0 - pool_w) * select(0.0, 1.0, (flags & 2u) != 0u) * (1.0 - vsf.y) * (1.0 - 0.85 * i.de.x);
     // (a delta's wet mud flats and reed beds hold little snow, of either kind: tide and river water thaw them)
-    let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.20, 0.62, slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x);
+    let snow_raw = (1.0 - vsf.y) * max(smoothstep(sl.x, sl.y, hc + var1 * 120.0 + snow_far + g_sea_winter * winter_line(w_temp) * select(0.0, 800.0, (flags & 2u) != 0u)), smoothstep(0.0, 0.04, bs.d.z) * smoothstep(-0.12, 0.12, bs.d.z * 1.3 - 0.15 - (1.0 - (var1 * 0.6 + var2 * 0.4)))) * (1.0 - smoothstep(0.18, 0.50, lay_slope + (var2 - 0.5) * 0.16 + i.mesa.y * 0.10 * (0.5 + patch_n))) * (1.0 - pool_w) * (1.0 - 0.85 * i.de.x);
     // On rough ground snow is not a coat of paint: it stays where the surface faces the sky and in the hollows of the
     // rock and between the stones, at every scale the ground is drawn at, and slides off what juts out. Bare rock and
     // white meet along ledges and cracks, streaked on a steep face, closed on a gentle one.
@@ -2561,7 +2572,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (snow_raw > 0.0 && snow_raw < 1.0) {
         let rough_g = max(rock_w, peb_w);
         let ledge = dot(normalize(geo_n + g.w * 1.4) - geo_n, up);
-        let sm = snow_raw * 1.5 - 0.25 + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv;
+        // (the wind strips it and heaps it: its edge frays into tongues and islands from tens of metres down to a stride,
+        // as far as each size can still be seen. With the slow noise alone every field ended in one clean curve.)
+        let fray = vnoise3(wp, 1, 5u, 0x51eu).x * (1.0 - smoothstep(4000.0, 9000.0, dist)) + 0.7 * vnoise3(wp, 1, 3u, 0x51fu).x * (1.0 - smoothstep(900.0, 2200.0, dist)) + 0.5 * vnoise3(wp, 1, 1u, 0x520u).x * (1.0 - smoothstep(180.0, 500.0, dist));
+        let sm = snow_raw * 1.5 - 0.25 + 0.38 * fray + rough_g * (ledge * 1.5 * smoothstep(0.02, 0.25, slope) + (0.5 - g.a.a) * 0.8) - 0.25 * gul_w * gv;
         snow_amt = mix(snow_raw, smoothstep(0.30, 0.70, sm), 0.35 + 0.65 * rough_g) * smoothstep(0.0, 0.08, snow_raw);
     }
     var snow_n = vec3f(0.0);
