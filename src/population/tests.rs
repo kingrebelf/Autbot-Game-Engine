@@ -1004,3 +1004,17 @@ fn a_jump_of_the_camera_finds_who_is_near_at_once() {
         assert_eq!(near, want);
     }
 }
+
+/// Someone asked what shows of them before their day was caught up is asked again afterwards.
+#[test]
+fn catching_up_after_a_jump_asks_everyone_again() {
+    let mut st = PopState::default();
+    add_population(&mut st, metropolis(40), 5, 2000, 0.0);
+    st.live_on(8.0, [0.0, 0.0], st.residents.len(), 1.0 / 3600.0);
+    st.move_in(12.8, [0.0, 0.0]);
+    st.reach.quiet.fill(1e9);
+    while !st.behind.is_empty() {
+        st.catch_up(12.8, 1.0 / 3600.0);
+    }
+    assert!(st.reach.quiet.iter().all(|q| *q == 0.0));
+}

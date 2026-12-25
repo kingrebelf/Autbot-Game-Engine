@@ -753,6 +753,12 @@ impl PopState {
                 })
                 .collect()
         });
+        // (whoever was asked what shows of them before their day was caught up is somewhere else now: ask again)
+        for k in now_ {
+            let from = k as usize * CHUNK;
+            let to = (from + CHUNK).min(self.reach.quiet.len());
+            self.reach.quiet[from.min(to)..to].fill(0.0);
+        }
         for i in gone.into_iter().flatten() {
             self.off_they_go(i, now, rate);
         }
