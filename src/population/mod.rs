@@ -173,6 +173,8 @@ struct Reach {
     quiet: Vec<f64>,
     place_near: Vec<bool>,
     at: P2,
+    /// the clock has jumped: once all have been lived up to now, who is near is looked up for everyone
+    stale: bool,
     cursor: usize,
     round: usize,
     look: bodies::LookOut,
@@ -299,7 +301,7 @@ pub fn places_from_plans(name: Option<&str>) -> Vec<Place> {
         .collect()
 }
 
-/// Where people of these plans go who have no work in a building: bus stops and the road out of town, the fields.
+/// Where people of these plans go besides the buildings: bus stops and the road out of town, the fields, the squares.
 fn work_outside(places: &mut Vec<Place>) {
     let station = |k: &str| k.contains("metro") || k.contains("station") && ["train", "rail", "bus", "tram"].iter().any(|w| k.contains(w));
     let trains: Vec<Place> = places
@@ -348,10 +350,47 @@ fn work_outside(places: &mut Vec<Place>) {
                 p.mask = p.offer_bits();
                 out.push(p);
             }
+            for q in s.squares.iter().filter(|q| q.size[0].min(q.size[1]) > 8.0).take(80) {
+                let way = |p: [f32; 2]| s.roads.iter().map(|r| r.points.windows(2).map(|w| to_line(p, [w[0][0], w[0][2]], [w[1][0], w[1][2]])).fold(f32::MAX, f32::min) - r.width_m * 0.5).fold(f32::MAX, f32::min);
+                let mut p = new(&square_kind(&q.kind), if q.kind.contains("park") || q.kind == "green" { "Small park" } else { "Square" }, q.centre);
+                (p.centre, p.size, p.angle, p.door) = square_from(q.centre, q.size, q.angle_deg.to_radians(), way);
+                p.front = Some(p.door);
+                p.mask = p.offer_bits();
+                p.open = default_open(&p);
+                out.push(p);
+            }
             out
         });
         places.extend(made.unwrap_or_default());
     }
+}
+
+/// The kind of place a plan's square is (one that `Place::outdoor` knows).
+fn square_kind(kind: &str) -> String {
+    match kind {
+        k if ["park", "plaza", "square"].iter().any(|s| k.contains(s)) => k.into(),
+        "green" => "park_green".into(),
+        k => format!("{k}_square"),
+    }
+}
+
+/// How far a point is from the line between two others.
+fn to_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (p, a, b) = (glam::Vec2::from(p), glam::Vec2::from(a), glam::Vec2::from(b));
+    let d = b - a;
+    p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0))
+}
+
+/// Centre, size, angle and way in of a square, turned so that the way in (the middle of its -z side, as a building's
+/// door) is the side with the shortest way to a street.
+fn square_from(centre: [f32; 2], size: [f32; 2], angle: f32, way: impl Fn([f32; 2]) -> f32) -> ([f32; 2], [f32; 2], f32, [f32; 2]) {
+    let side = |k: usize| {
+        let a = angle + k as f32 * std::f32::consts::FRAC_PI_2;
+        let size = if k % 2 == 0 { size } else { [size[1], size[0]] };
+        let l = size[1] * 0.5 - 1.0;
+        (centre, size, a, [centre[0] - a.sin() * l, centre[1] - a.cos() * l])
+    };
+    (0..4).map(side).min_by(|a, b| way(a.3).total_cmp(&way(b.3))).unwrap()
 }
 
 /// How many come in from outside: some of those the plans count as the city's people and have no home for.
@@ -657,6 +696,23 @@ impl PopState {
         let mut l: Vec<(f32, u32)> = self.residents.chunks(CHUNK).enumerate().map(|(k, c)| (far(c), k as u32)).collect();
         l.sort_by(|a, b| b.0.total_cmp(&a.0));
         self.behind = l.into_iter().map(|x| x.1).collect();
+        self.reach.stale = true;
+    }
+
+    /// Who is near, for everyone at once, when the camera or the clock has jumped: a share a frame takes seconds to
+    /// come round to the last of a big city, and the street fills that much later.
+    fn look_anew(&mut self, now: f64, me: P2) {
+        use rayon::prelude::*;
+        let st = &*self;
+        let is_near: Vec<bool> = crate::engine::frame_pool().install(|| st.residents.par_iter().with_min_len(4096).map(|r| st.in_reach(r, now, me)).collect());
+        for (i, near) in is_near.iter().enumerate() {
+            if *near != self.reach.is_near[i] {
+                self.reach.quiet[i] = 0.0;
+            }
+        }
+        self.reach.near = (0..is_near.len()).filter(|i| is_near[*i]).map(|i| i as u32).collect();
+        self.reach.is_near = is_near;
+        self.reach.stale = false;
     }
 
     /// Live the next few chunks of `behind` up to now, on all the frame's threads.
@@ -722,10 +778,14 @@ impl PopState {
         }
         self.fit();
         self.recache();
-        if genesis::d2(self.reach.at, me) > 20.0 * 20.0 || self.reach.place_near.len() != self.places.len() {
+        let moved = genesis::d2(self.reach.at, me);
+        if moved > 20.0 * 20.0 || self.reach.place_near.len() != self.places.len() {
             let r2 = (self.settings.far_m.max(self.settings.near_m) + 30.0).powi(2);
             self.reach.at = me;
             self.reach.place_near = self.places.iter().map(|p| genesis::d2(p.front(), me) < r2).collect();
+        }
+        if moved > 150.0 * 150.0 || self.reach.stale && self.behind.is_empty() {
+            self.look_anew(now, me);
         }
         for _ in 0..share.min(n) {
             self.cursor = if self.cursor + 1 >= n { 0 } else { self.cursor + 1 };

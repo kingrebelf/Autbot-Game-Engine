@@ -205,7 +205,7 @@ fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: 
         for i in &a.offers[k] {
             let p = &places[*i as usize];
             let d = d2(p.door, from);
-            if d < max_m * max_m && d < best[7].0 && p.is_open(hour) && p.is_open(later) {
+            if d < max_m * max_m && d < best[7].0 && d < p.draws_from() && p.is_open(hour) && p.is_open(later) {
                 best[7] = (d, *i as usize);
                 best.sort_by(|a, b| a.0.total_cmp(&b.0));
             }
@@ -217,7 +217,7 @@ fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: 
     let mut best = [(f32::MAX, 0usize); 3];
     for (i, p) in places.iter().enumerate() {
         let d = d2(p.door, from);
-        if d < max_m * max_m && d < best[2].0 && p.is_open(hour) && p.is_open(later) && p.offer_bits() & bit != 0 {
+        if d < max_m * max_m && d < best[2].0 && d < p.draws_from() && p.is_open(hour) && p.is_open(later) && p.offer_bits() & bit != 0 {
             best[2] = (d, i);
             best.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
@@ -283,18 +283,20 @@ fn walk_chance(r: &Resident, hour: f32) -> f32 {
         return 0.3;
     }
     let likes = r.likes.iter().any(|l| l == "park" || l == "sport");
-    let c = 0.08 + 0.07 * r.personality.openness + if likes { 0.05 } else { 0.0 } + if r.occupation == "retired" { 0.05 } else { 0.0 };
+    // straight from work: past the shops rather than straight home
+    let after_work = if matches!(r.activity, Activity::Work) && hour > 14.5 { 0.2 } else { 0.0 };
+    let c = after_work + 0.08 + 0.07 * r.personality.openness + if likes { 0.05 } else { 0.0 } + if r.occupation == "retired" { 0.05 } else { 0.0 };
     c * if (7.0..9.5).contains(&hour) || (11.5..14.0).contains(&hour) || (16.5..20.0).contains(&hour) { 1.35 } else if hour > 20.0 { 0.4 } else { 1.0 } * (1.0 - rain() * 1.2).max(0.05)
 }
 
-/// Where a walk leads next: someone's front a few streets off, rather along shops and cafes than past closed doors.
+/// Where a walk leads next: someone's front a few streets off, rather along shops, cafes and squares than past closed doors.
 fn stroll_to(r: &Resident, places: &[Place], from: [f32; 2], rng: &mut Rng) -> Option<[f32; 2]> {
     let known = places.get(r.at.unwrap_or(r.home)).and_then(|p| p.around.as_ref()).filter(|a| !a.fronts.is_empty());
     let any = |rng: &mut Rng| match known {
         Some(a) => a.fronts[rng.below(a.fronts.len())] as usize,
         None => rng.below(places.len()),
     };
-    let lively = |p: &Place| p.offer_bits() & offer("shopping") != 0 || p.offer_bits() & offer("cafe") != 0;
+    let lively = |p: &Place| p.offer_bits() & (offer("shopping") | offer("park")) != 0 || p.offer_bits() & offer("cafe") != 0;
     let mut first = None;
     let mut seen = 0;
     for _ in 0..40 {
@@ -361,7 +363,11 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                     let around = [here[0] + turn.cos() * off, here[1] + turn.sin() * off];
                     let place = if out { find_place(r, places, around, "eat", hour, rng, 500.0).or_else(|| find_place(r, places, here, "eat", hour, rng, 700.0)) } else { None };
                     options.push((9.5, Activity::Eat, place.unwrap_or(w), if place.is_some() && takes_away(r, day) { 0.1 } else { 0.45 + quirk(r.id, 3) * 0.3 }, "lunch".into()));
-                } else if (0.0..1.2).contains(&(hour - l)) && r.activity == Activity::Eat && r.at != Some(w) {
+                } else if (0.0..1.2).contains(&(hour - l)) && r.activity == Activity::Eat && r.at.is_some_and(|a| a != w && !places[a].outdoor()) {
+                    // lunch in hand: to a square nearby if there is one
+                    if takes_away(r, day) && rng.chance(0.6 * (1.0 - rain() * 1.4).max(0.0)) && let Some(sq) = find_place(r, places, here, "park", hour, rng, 380.0) {
+                        options.push((9.45, Activity::Eat, sq, rng.range(0.2, 0.4), "lunch in the open".into()));
+                    }
                     // a turn round the block before going back in, above all with lunch in hand
                     if rng.chance(if takes_away(r, day) { 0.85 } else { 0.5 } * (1.0 - rain() * 1.2).max(0.05)) {
                         options.push((9.4, Activity::Leisure, w, 0.1, STROLL.into()));
