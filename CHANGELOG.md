@@ -2714,6 +2714,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - People stand in more ways: a hand on the hip, hands clasped in front or held behind the back (`idle_hip`,
   `idle_clasp`, `idle_back`).
 - Men's shoulders are as wide as real men's, not swimmers', and heads fit their bodies.
+- A knee no longer slips out between the threads of a skirt in a walk, shirts stay under jackets however an arm is held,
+  and no two arms hang alike whatever is worn.
 
 ## 0.1.0
 

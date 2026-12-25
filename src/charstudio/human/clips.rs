@@ -604,6 +604,25 @@ impl Person {
                 toe = toe.max(p.z - rest[ix.ball[0]].z);
             }
         }
+        // (a figure in a crowd has few corners: the middles of its triangles' edges too, or a fold or two decide)
+        let held = |i: usize| {
+            let (bones, w) = m.influence(i);
+            let k = (0..4).max_by(|a, b| w[*a].total_cmp(&w[*b])).unwrap_or(0);
+            m.bone_nodes().get(bones[k] as usize).is_some_and(|x| trunk.contains(&of_node[x.0]))
+        };
+        for t in m.rest.indices.chunks_exact(3) {
+            for e in 0..3 {
+                let (a, b) = (t[e] as usize, t[(e + 1) % 3] as usize);
+                if held(a) && held(b) {
+                    let p = (Vec3::from(m.rest.vertices[a].pos) + Vec3::from(m.rest.vertices[b].pos)) * 0.5;
+                    if p.y >= 0.0 && p.y < top {
+                        let s = (p.y / slice_h) as usize;
+                        xs[s].push(p.x.abs());
+                        zs[s].push(p.z);
+                    }
+                }
+            }
+        }
         let part = |v: &mut Vec<f32>, q: f32| {
             v.sort_by(f32::total_cmp);
             if v.is_empty() { 0.0 } else { v[((v.len() - 1) as f32 * q) as usize] }
@@ -612,7 +631,7 @@ impl Person {
         let mut slices = [Slice { half_x: 0.14 * k, z0: -0.1 * k, z1: 0.1 * k }; SLICES];
         for s in 0..SLICES {
             if xs[s].len() > 8 {
-                slices[s] = Slice { half_x: part(&mut xs[s], 0.97), z0: part(&mut zs[s], 0.03), z1: part(&mut zs[s], 0.97) };
+                slices[s] = Slice { half_x: part(&mut xs[s], 0.94), z0: part(&mut zs[s], 0.03), z1: part(&mut zs[s], 0.97) };
             } else if s > 0 {
                 slices[s] = slices[s - 1];
             }
@@ -884,12 +903,17 @@ struct Hang {
 impl Hang {
     /// The arm of a person who stands, left (0) or right.
     fn of(st: &Style, side: usize) -> Hang {
-        // (no two arms hang alike)
-        let q = st.quirk[side] * if side == 0 { 1.0 } else { -1.0 };
-        let r = st.quirk[2 + side];
+        let q = [st.quirk[0], -st.quirk[1]];
+        let elbow = |side: usize| 15.0 + 5.0 * st.quirk[2 + side] - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child;
+        // (no two arms hang alike: one hand at least some two centimetres ahead of the other, the one over the leg that
+        // rests when neither is; a bent elbow brings the hand forward by about half as much as the whole arm would)
+        let hand = |side: usize| 3.0 * q[side] + 0.45 * elbow(side);
+        let gap = hand(0) - hand(1);
+        let more = if gap.abs() < 2.0 { (if gap.abs() < 0.2 { -st.leg() } else { gap.signum() }) * (2.0 - gap.abs()) * 0.5 } else { 0.0 };
+        let (q, r) = (q[side], st.quirk[2 + side]);
         Hang {
-            ahead: (-3.0 + 3.0 * q + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
-            elbow: (15.0 + 5.0 * r - 3.0 * st.female + 8.0 * st.elder + 3.0 * st.heavy - 3.0 * st.child).to_radians(),
+            ahead: (-3.0 + 3.0 * q + if side == 0 { more } else { -more } + 2.5 * st.elder - 2.0 * st.heavy).to_radians(),
+            elbow: elbow(side).to_radians(),
             out: (6.0 - 1.5 * st.female + 5.0 * st.heavy + 1.5 * r).to_radians(),
             turned: (17.0 + 8.0 * q + 9.0 * st.heavy).to_radians(),
             curl: (1.05 + 0.22 * r + 0.15 * st.elder - 0.1 * st.female).max(0.6),

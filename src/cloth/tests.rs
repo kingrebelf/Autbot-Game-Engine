@@ -386,6 +386,5 @@ fn a_walking_leg_stays_inside_a_simulated_skirt() {
             }
         }
     }
-    println!("the legs come {:.1} mm out", worst * 1000.0);
     assert!(worst < 0.012, "a leg is {:.0} mm out through the front of the skirt", worst * 1000.0);
 }

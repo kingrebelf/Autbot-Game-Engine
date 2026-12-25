@@ -515,6 +515,32 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
             out
         })
         .collect();
+    // how far from the bone of capsule `k` cloth at `p` is held: its radius, and the leg's own outline where it has one
+    let reach = |k: usize, p: Vec3, dist: f32, c: Vec3| -> f32 {
+        let (ca, cb, r) = caps[k];
+        if let Some((x, y, most, o)) = legs[k]
+            && dist < most + prm.thickness
+        {
+            let (d, ab) = (p - c, cb - ca);
+            let t = (p - ca).dot(ab) / ab.length_squared().max(1e-9);
+            // (beyond its ends the round capsule holds)
+            if (0.0..=1.0).contains(&t) {
+                return r.max(o.at(t, d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness);
+            }
+        }
+        r
+    };
+    // the threads that may lie across a leg: a knee fits between two particles, so their middles are held off it too
+    let across: Vec<(u32, u32, u16)> = m
+        .edges
+        .iter()
+        .filter(|&&(i, j, _)| inv[i as usize] + inv[j as usize] > 0.0 && !m.parts[m.part_of[i as usize] as usize].hair)
+        .flat_map(|&(i, j, _)| {
+            let (a, b) = (&near[i as usize], &near[j as usize]);
+            let leg = |k: &u16| legs.get(*k as usize).is_some_and(|l| l.is_some());
+            a.iter().copied().filter(leg).chain(b.iter().copied().filter(move |k| leg(k) && !a.contains(k))).map(move |k| (i, j, k))
+        })
+        .collect();
     for s in 0..subs {
         let a = (s + 1) as f32 / subs as f32;
         for i in 0..n {
@@ -597,18 +623,7 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                 for &k in &near[i] {
                     let Some(&(ca, cb, r)) = caps.get(k as usize) else { break };
                     let (dist, c) = seg_dist(st.x[i], ca, cb);
-                    let mut r = r;
-                    if let Some((x, y, most, o)) = legs.get(k as usize).copied().flatten()
-                        && !m.parts[m.part_of[i] as usize].hair
-                        && dist < most + prm.thickness
-                    {
-                        let (d, ab) = (st.x[i] - c, cb - ca);
-                        let t = (st.x[i] - ca).dot(ab) / ab.length_squared().max(1e-9);
-                        // (beyond its ends the round capsule holds)
-                        if (0.0..=1.0).contains(&t) {
-                            r = r.max(o.at(t, d.dot(y).atan2(d.dot(x))) - SKIN_IN + prm.thickness);
-                        }
-                    }
+                    let r = if m.parts[m.part_of[i] as usize].hair { r } else { reach(k as usize, st.x[i], dist, c) };
                     if dist < r {
                         let dir = if dist > 1e-7 { (st.x[i] - c) / dist } else { (tg - c).normalize_or(Vec3::Y) };
                         st.x[i] = c + dir * r;
@@ -625,6 +640,19 @@ pub fn step(m: &ClothModel, st: &mut State, pal: &[Mat4], prm: &Params, dt: f32)
                         st.x[i].y = y;
                     }
                 }
+            }
+        }
+        for &(i, j, k) in &across {
+            let (i, j) = (i as usize, j as usize);
+            let mid = (st.x[i] + st.x[j]) * 0.5;
+            let (ca, cb, _) = caps[k as usize];
+            let (dist, c) = seg_dist(mid, ca, cb);
+            let r = reach(k as usize, mid, dist, c);
+            if dist < r && dist > 1e-7 {
+                // (one that is held fast leaves the way to the other)
+                let out = (mid - c) * ((r - dist) / dist * 2.0 / (inv[i] + inv[j]));
+                st.x[i] += out * inv[i];
+                st.x[j] += out * inv[j];
             }
         }
         for i in 0..n {

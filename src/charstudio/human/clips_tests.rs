@@ -270,7 +270,6 @@ fn people_stand_and_walk_upright() {
             let out = a.x * if s == 0 { 1.0 } else { -1.0 };
             assert!(a.y < -0.9 && out.abs() < 0.3 && a.z.abs() < 0.35, "{who}: arm {s} hangs {a}");
         }
-        println!("{who}: arms {} {}", arms[0], arms[1]);
         assert!((arms[0].z - arms[1].z).abs() > 1e-3, "{who}: both arms alike");
         // the fingers are neither flat nor a fist
         let curl = |s: usize| {
