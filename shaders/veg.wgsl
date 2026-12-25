@@ -2530,7 +2530,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     s.albedo = alb;
     s.n = m.normal;
     s.rough = m.roughness;
-    s.ao = mix(0.35, 1.0, m.ao);
+    // (light goes from leaf to leaf until it finds a way out: the shade in a crown is green, never black)
+    s.ao = mix(select(0.35, 0.52, foliage), 1.0, m.ao);
     s.sun_occ = m.sun;
     if ((i.mat & 0xffu) == MAT_BARK) { s.sun_occ *= mix(1.0, crown_gloom(i.ao), smoothstep(25.0, 70.0, length(i.rel))); }
     // (snow on leaves and needles by the one rule for every distance: tree_snow in lighting.wgsl)
@@ -2551,10 +2552,10 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
         let glow = 0.85 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
-        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency);
+        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency) * 1.3;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
-        s.sky_vis = mix(mix(mix(0.24, 0.42, blend), 1.0, height01 * height01), 1.0, m.canopy);
+        s.sky_vis = mix(mix(mix(0.42, 0.60, blend), 1.0, height01 * height01), 1.0, m.canopy);
     } else {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue

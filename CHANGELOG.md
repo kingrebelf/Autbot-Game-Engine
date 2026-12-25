@@ -4,6 +4,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+
 ### Woods with a floor, and animals that have lived
 - Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
   dry forest used to be a field with a few trees on it.

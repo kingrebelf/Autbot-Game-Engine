@@ -2102,7 +2102,8 @@ pub use crate::stamp_grid::Stamps;
 /// kind 0 = flatten to `height`, 1 = raise/lower by `height`, 2 = clear vegetation only, 3 to 3.5 = a road bed
 /// (3 = crowned; 3.25 + its cross slope where it is banked, the right-hand side low when positive),
 /// 4 = a disc of sloping plane, 5 = a rectangular pad from `center` to the far end of `road`, `radius` to each side,
-/// level across and even along (no plants on it), 6 = the same with its grass and flowers left (trees too).
+/// level across and even along (no plants on it), 6 = the same with its grass and flowers left (trees too),
+/// `CROP` and up = a field: a rectangle laid out like a pad that leaves the ground as it is and bears a crop.
 #[derive(Clone, Copy, Debug)]
 pub struct Stamp {
     /// Body-fixed chord and rise to the other end of a graded road.
@@ -2172,7 +2173,7 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
     for st in stamps.near(p) {
         let (d, height, end) = st.sample(p);
         let t = end * (1.0 - smoothstep(st.radius, st.radius + st.falloff.max(0.01), d));
-        if t <= 0.0 {
+        if t <= 0.0 || st.kind > 6.5 {
             continue;
         }
         if st.road.is_some() && st.kind < 3.5 {
@@ -2201,6 +2202,10 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
 /// The kind of a "glade" edit: the trees are gone, the wild meadow stays, and the woods come back over a ragged edge.
 pub const GLADE: f32 = 2.75;
 
+/// The kind of the first crop's edit: a field is `CROP` + its crop (0 ripe grain, 1 young grain, 2 vegetables,
+/// 3 ploughed, 4 pasture, 5 rice, 6 vines, 7 stubble). grass.wgsl grows the plants (crop_ground in planet.wgsl).
+pub const CROP: f32 = 7.0;
+
 /// How far a place is from the middle of the glade it lies in or beside: 0 there, 1 at the foot of the first trees,
 /// up to 1.6 (None: no glade near). The edge wanders in and out by a third of the glade's radius. (The edit's `falloff`
 /// is at least 0.65 of its radius, engine.rs, so that `Stamps::near` finds it as far out as it is felt.)
@@ -2217,7 +2222,7 @@ pub fn glade(p: WPos, stamps: &Stamps) -> Option<f32> {
 
 /// True inside flatten/clear edits (no vegetation there).
 pub fn cleared(p: WPos, stamps: &Stamps) -> bool {
-    stamps.near(p).any(|s| !s.is_glade() && (s.kind < 3.5 && (s.kind >= 1.5 || s.kind < 0.5) || (s.kind > 4.5 && s.kind < 5.5)) && s.sample(p).0 < s.radius + if s.kind > 4.5 { 0.01 } else if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
+    stamps.near(p).any(|s| !s.is_glade() && (s.kind < 3.5 && (s.kind >= 1.5 || s.kind < 0.5) || (s.kind > 4.5 && s.kind < 5.5) || s.kind > 6.5) && s.sample(p).0 < s.radius + if s.kind > 4.5 { 0.01 } else if s.kind >= 1.5 { 0.0 } else { s.falloff * 0.5 })
 }
 
 // ------------------------------------------------------------------ presets
