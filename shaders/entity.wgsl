@@ -3830,12 +3830,12 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.08 + 0.24 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let blood = (z.z * (0.07 + 0.19 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
-    dye += spots * (0.75 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.55, 0.95, 1.2);
+    dye += spots * (0.48 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.75, 0.95, 1.1);
     var a = (*s).albedo * exp(-dye * near);
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));

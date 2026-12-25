@@ -111,7 +111,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let face = (root.n + bend * 0.8).normalize_or(root.n);
         let w = (if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
         let pick = (u[3] * 40.0) as usize;
-        let tile = if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
+        let tile = if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
         let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.62, 0.75 + 0.25 * u[0]] }, round: 0.25 };
         let mut ws = W::default();

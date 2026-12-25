@@ -306,6 +306,8 @@ pub fn skin_traits(r: &profile::Resolved) -> serde_json::Value {
     let grown = rig::sstep(15.0, 21.0, r.age) * rig::sstep(0.55, 0.9, r.sex);
     let beard = match r.facial_hair.as_str() {
         "none" => 0.30 + 0.5 * rng.f(),
+        // (under a beard the skin lies in its shade altogether)
+        "beard" | "goatee" => 1.4,
         _ => 0.7,
     } * dark * grown;
     let old = rig::sstep(28.0, 80.0, r.age);
