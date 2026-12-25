@@ -2832,6 +2832,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   temples. Brows are closer and more even.
 - Short hair away from the sun is one head of hair: the contact shade no longer draws a dark rim round every lock.
 
+### People who stand in their own ways, and clothes with something on them
+- Everybody stands differently: weight on one leg, turned a little, a hand or both in the pockets of a coat or trousers, on
+  the hip, clasped in front or behind the back. Who does what is drawn from their seed, age and clothes.
+- New patterns: `print` (words, numbers and pictures on a chest), `chest_band`, `contrast_sleeves`, `colour_block`,
+  `side_stripes`, `tipped`, `marl`, `camo` and `quilted` jackets. T-shirts, hoodies, jackets, sweaters, polos, joggers and
+  shorts of the last decades come in them by themselves.
+- Seams, stitching and hems show from a few metres away.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
