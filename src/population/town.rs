@@ -29,6 +29,8 @@ pub struct Town {
     job: Option<Receiver<Built>>,
     checked: f64,
     by_front: HashMap<(i32, i32), usize>,
+    /// the front steps have moved from these: people on their way hear of it, up to this one so far
+    moved: Option<(Vec<P2>, usize)>,
     routes: HashMap<[i32; 4], Arc<Path>>,
     /// routes to be worked out on another thread, and those being worked out
     asked: Vec<Ask>,
@@ -38,6 +40,33 @@ pub struct Town {
     pub built_ms: f32,
     /// the crossings belong to the engine's road network (so its signals apply)
     pub signals: bool,
+}
+
+/// How many people hear in a frame that the front steps have moved: going through all of a big city at once held up
+/// a frame by 15 to 30 ms.
+pub const TOLD: usize = 32_768;
+
+/// The next `most` people hear that the front steps have moved, and look for their way again.
+pub fn tell(st: &mut super::PopState, most: usize) {
+    use rayon::prelude::*;
+    let Some((old, from)) = st.town.moved.take() else { return };
+    // (a town that went away took its places out of the list: the numbers mean others now)
+    if st.places.len() < old.len() {
+        return;
+    }
+    let to = from.saturating_add(most).min(st.residents.len());
+    if from < to {
+        let (some, places) = (&mut st.residents[from..to], &st.places);
+        crate::engine::frame_pool().install(|| {
+            some.par_iter_mut().with_min_len(2048).for_each(|r| {
+                super::sim::door_moved(r, &old, places);
+                r.walk = None;
+            })
+        });
+    }
+    if to < st.residents.len() {
+        st.town.moved = Some((old, to));
+    }
 }
 
 /// A route to work out: its key, its ends, and the doors at them.
@@ -103,16 +132,9 @@ impl Town {
                             p.front = Some(*f);
                             (p.centre, p.size, p.angle, p.mask) = *s;
                         }
-                        {
-                            use rayon::prelude::*;
-                            let (residents, places) = (&mut st.residents, &st.places);
-                            crate::engine::frame_pool().install(|| {
-                                residents.par_iter_mut().with_min_len(4096).for_each(|r| {
-                                    super::sim::door_moved(r, &old, places);
-                                    r.walk = None;
-                                })
-                            });
-                        }
+                        // (the steps moved again before all had heard of it: those few now)
+                        tell(st, usize::MAX);
+                        st.town.moved = Some((old, 0));
                         st.town.by_front = b.by_front;
                         let was = (st.town.net.replace(Arc::new(b.net)), std::mem::take(&mut st.town.routes));
                         // (tens of thousands of pieces to give back)
@@ -291,5 +313,44 @@ pub fn signal(n: Option<&RoadNetwork>, own: bool, id: CrossingId, t: f64) -> cra
     match n {
         Some(n) if own => n.crossing_state(id, t),
         _ => crate::roadnet::signals::WalkState::Uncontrolled,
+    }
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+    use crate::population::model::{Activity, Trip};
+
+    #[test]
+    fn people_hear_a_few_at_a_time_that_the_steps_moved() {
+        let mut st = super::super::PopState::default();
+        let place = |x: f32| Place { plan: "t".into(), door: [x, 0.0], front: Some([x, 2.0]), ..Default::default() };
+        st.places = (0..4).map(|k| place(k as f32 * 20.0)).collect();
+        st.places[0].households = 6;
+        let one = super::super::genesis::populate(&st.places, &super::super::genesis::GenOptions { seed: 4, max: 1, first_id: 1, incomers: 0 }).remove(0);
+        for id in 0..10u32 {
+            let at = id as usize % 4;
+            // (the last one has already left for where the step is now)
+            let to = if id == 9 { [at as f32 * 20.0, 5.0] } else { st.places[at].front() };
+            let trip = Trip { from: [0.0, 9.0], to, start: 1.0, arrive: 2.0, by_car: false, hurry: false };
+            st.residents.push(super::super::model::Resident { id, at: Some(at), activity: Activity::Eat, trip: Some(trip), ..one.clone() });
+        }
+        let old: Vec<P2> = st.places.iter().map(|p| p.front()).collect();
+        for p in st.places.iter_mut() {
+            p.front = Some([p.door[0], 5.0]);
+        }
+        st.town.moved = Some((old, 0));
+        let right = |st: &super::super::PopState| st.residents.iter().filter(|r| r.trip.as_ref().is_some_and(|t| t.to[1] == 5.0)).count();
+        tell(&mut st, 4);
+        assert_eq!(right(&st), 5, "four, and the one who knew");
+        assert!(st.town.moved.is_some());
+        tell(&mut st, 4);
+        tell(&mut st, 4);
+        assert_eq!(right(&st), 10);
+        assert!(st.town.moved.is_none(), "all have heard");
+        // a town went away meanwhile: nobody is sent to a door that is another's now
+        st.town.moved = Some((vec![[0.0, 5.0]; 9], 0));
+        tell(&mut st, 100);
+        assert!(st.town.moved.is_none() && right(&st) == 10);
     }
 }
