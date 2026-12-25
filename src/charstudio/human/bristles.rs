@@ -16,8 +16,8 @@ use glam::Vec3;
 const MOUTH: f32 = 6.690;
 
 /// How much beard grows at a place of the neutral face, 0..1, by style (a line from the sideburn down the cheek to the
-/// mouth's corner, free of the lips, ending above the throat).
-fn field(q: Vec3, style: &str, my: f32) -> f32 {
+/// mouth's corner, free of the lips, ending above the throat), and how much of that is the moustache over the lip.
+fn field(q: Vec3, style: &str, my: f32) -> (f32, f32) {
     let x = q.x.abs();
     let off = sstep(1.0, 1.35, (x / 0.27).hypot((q.y - my) / 0.085));
     let front = sstep(0.35, 0.7, q.z);
@@ -30,11 +30,12 @@ fn field(q: Vec3, style: &str, my: f32) -> f32 {
     let corner = sstep(0.0, 0.05, 0.075 - (x - 0.31).abs()) * sstep(-0.12, -0.03, q.y - my) * sstep(0.0, 0.06, my + 0.08 - q.y) * front * 0.9;
     let mou = lip.max(corner);
     let chin = sstep(0.0, 0.1, 0.27 - x) * sstep(0.0, 0.05, my - 0.075 - q.y) * sstep(6.06, 6.24, q.y) * off * front;
-    match style {
+    let all = match style {
         "moustache" => mou,
         "goatee" => chin.max(mou * 0.95),
         _ => beard.max(mou),
-    }
+    };
+    (all, lip)
 }
 
 /// A beard, a moustache or stubble.
@@ -51,7 +52,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     // how long it is worn (mm at the chin), how curly
     let (n, long) = match style {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
-        "moustache" => (330, 8.0 + 6.0 * g.f()),
+        "moustache" => (90, 8.0 + 6.0 * g.f()),
         "goatee" => (840, 8.0 + 12.0 * g.f()),
         // (a crowd's beard has as few as ever)
         "beard" => (if r.detail == "crowd" { 2100 } else { 1800 }, 11.0 + 22.0 * g.f().powf(1.4)),
@@ -71,12 +72,17 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     sink.p.tint = ink;
     let reach = |q: Vec3| q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86;
     // (the inside of the mouth has skin too)
-    let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { 0.0 } else { field(q, style, my) };
-    let whole = matches!(style, "beard" | "goatee") && count > 0.5;
+    let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { (0.0, 0.0) } else { field(q, style, my) };
+    let whole = !stubble && count > 0.5;
     if whole {
-        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &grow);
+        shade(&mut sink, ward, k, my, tag(0.42, grey, 0.5), &|q| grow(q).0);
     }
-    for (i, root) in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow).into_iter().enumerate() {
+    let mut all = roots(ward, (n as f32 * count) as usize, &mut g, reach, |q| grow(q).0 * if stubble || q.z < 1.0 { 1.0 } else { 1.0 - grow(q).1 });
+    if !stubble {
+        // (the lip is a hundredth of a beard's skin and gets its own share: spread over all of it, a moustache is a few hairs)
+        all.extend(roots(ward, (if style == "moustache" { 430.0 } else { 330.0 } * count) as usize, &mut g, reach, |q| grow(q).1));
+    }
+    for (i, root) in all.into_iter().enumerate() {
         // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
         let q = root.q;
         let x = q.x.abs();
@@ -86,7 +92,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
         let flow = if lip { Vec3::new(q.x.signum() * (0.35 + x * 2.6), -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
-        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12));
+        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12)) * if lip { 1.4 } else { 1.0 };
         let along = flow.normalize() + bend;
         let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::NEG_Y);
         // short on the cheeks, longest at the chin
@@ -94,7 +100,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let mm = if stubble {
             long * (0.8 + 0.5 * u[0])
         } else if lip {
-            (long * 0.55).clamp(5.0, 10.0) * (0.7 + 0.5 * u[0])
+            (long * 0.6).clamp(6.5, 10.5) * (0.7 + 0.5 * u[0])
         } else {
             (5.0 + (long - 5.0) * (0.28 + 0.72 * at_chin)) * (0.65 + 0.6 * u[0])
         };
@@ -139,7 +145,7 @@ fn shade(sink: &mut Sink, ward: &Wardrobe, k: f32, my: f32, tg: [f32; 2], grow: 
                 let i = i as usize;
                 let q = p.base[i];
                 // (a moustache is thinner: hairs over skin, or it is a smudge under the nose)
-                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { 0.45 } else { 1.0 };
+                let cover = 0.86 * much[i].powf(1.3) * if q.y > my && q.x.abs() < 0.40 { 0.60 } else { 1.0 };
                 let u = 0.5 + 0.4 * (i as f32 * 2.4).sin();
                 sink.p.pos.push(ward.body.v[i] + ward.nrm[i] * (0.0002 + 0.0004 * much[i]) * k);
                 sink.p.nrm.push(ward.nrm[i]);
