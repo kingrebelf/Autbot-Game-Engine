@@ -717,7 +717,7 @@ impl Engine {
             let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
             end.delta(center).extend(y - st.height).to_array()
         });
-        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: if (st.kind - procgen::GLADE).abs() < 0.1 { st.falloff.max(st.radius * 0.65) } else { st.falloff } })
     }
 
     /// Drop what was worked out from the old ground.
@@ -930,7 +930,8 @@ impl Engine {
             let n = data.normal_dir(dir, &self.body_stamps[home], 1.0);
             let d = data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up));
             let dry = h >= data.sea_level + 3.0;
-            if i == 0 && dry && procgen::cleared(WPos::from_d(dir * data.radius), &self.body_stamps[home]) {
+            let here = WPos::from_d(dir * data.radius);
+            if i == 0 && dry && (procgen::cleared(here, &self.body_stamps[home]) || procgen::glade(here, &self.body_stamps[home]).is_some_and(|t| t < 1.0)) {
                 best.1 = p;
                 break;
             }
@@ -1516,7 +1517,7 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.97 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         // the lit town round the camera, for the colour of its night
         let city_light = if night > 0.0 || dark > 0.0 {
@@ -4045,7 +4046,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
         (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
     }
@@ -4059,7 +4060,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         // (on a volcano: which, how far out on it, and its summit; see procgen::Volcano)
@@ -4304,7 +4305,8 @@ impl Engine {
                     "flatten" => 0.0,
                     "raise" => 1.0,
                     "clear" => 2.0,
-                    k => return Err(format!("unknown kind {k} (flatten|raise|clear)")),
+                    "glade" => procgen::GLADE,
+                    k => return Err(format!("unknown kind {k} (flatten|raise|clear|glade)")),
                 };
                 let b = self.api_body(p)?;
                 let (x, z) = if let (Some(lat), Some(lon)) = (num("lat"), num("lon")) {
@@ -4572,6 +4574,9 @@ impl Engine {
                     if k != "preset" && k != "physics" && k != "weather" {
                         next.set_checked(k, v.clone())?;
                     }
+                }
+                if let Some(on) = p.get("city_life") {
+                    self.city_life.off = *on == json!(false) || *on == json!(0);
                 }
                 self.settings = next;
                 self.apply_settings_change(&old);

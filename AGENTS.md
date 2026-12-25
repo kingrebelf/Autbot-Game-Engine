@@ -40,7 +40,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 
 ## Building things
 - **Terrain edits:** `edit_terrain {kind: "flatten", x, z, radius, height?, falloff?}` flattens and clears
-  vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only.
+  vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only, `glade` makes a wild clearing with a ragged edge of bushes and young trees.
   `undo_terrain` removes the most recent edit. Up to 262,144 edits: queries only visit the edits near
   a point, so a town can use one per plot and a string of them along each road.
 - **Entities:** `spawn_entity {mesh, position, rotation, scale, color, emissive, snap_to_ground, script, tags, data, name, collider}`.

@@ -306,6 +306,11 @@ Two things set it apart:
 
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
+Most leaves, needles, ferns, flowers and barks are photographs of the real thing (CC0 scans, [sources](assets/scans/SOURCES.json)),
+used leaf by leaf from arm's length to the horizon:
+
+![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 

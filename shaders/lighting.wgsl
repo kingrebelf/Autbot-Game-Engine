@@ -589,7 +589,10 @@ const LS_NEAR: f32 = 0.15;
 
 fn local_shadow(li: LocalLight, i: u32, rel: vec3f, n: vec3f, frag: vec2f) -> f32 {
     if (G.lshadow.x < 1.5) {
-        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
+        // (a street lamp's head is long and hangs on an arm: with less room than this it stood in its own light and the
+        // street under it was black)
+        let housing = select(0.15, 1.2, li.color.w > -1.5 && li.color.w < 0.5 && li.pos_range.w > 18.0);
+        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, housing, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
         return select(1.0, v, v >= 0.0);
     }
     if (li.shadow.x < 0.0) { return 1.0; }
@@ -942,7 +945,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
-    var refl_w = env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
+    // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
+    var refl_w = env_brdf(s.f0, rough, mix(nov, max(nov, 0.45), s.foliage)) * (1.0 - rough * 0.6);
     if (hair) {
         // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
         // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
@@ -1325,7 +1329,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let clear = smoothstep(0.03, 0.22, g_cover);
     let solid = smoothstep(0.60, 0.95, g_cover);
     var c = g_cover * mix(0.80, 0.95, solid) - g_cloud_lo * 0.6 + (group.r - 0.5) * 0.55 * (1.0 - solid);
-    c = clamp(mix(c, 1.12, solid), 0.0, 1.12) * clear;
+    c = clamp(mix(c, 1.28, solid), 0.0, 1.28) * clear;
     if (c <= 0.01) { return 0.0; }
     let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pb, 13u), g_cl_blur);
     // thin cover makes low heaps, thick cover towers; a closed sky is a sheet with a lumpy underside
@@ -1345,13 +1349,15 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
         // and tatters a few hundred metres long where the cloud ends low down: a gap in a deck has a torn edge
         let m = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pb, 12u), max(log2(max(g_cl_pix / 64.0, 1.0)), g_cl_blur * 0.5));
         let ragged = 1.0 - smoothstep(0.15, 0.55, h);
-        v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v));
+        v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v)) * (1.0 - 0.85 * solid);
         lowest = smoothstep(0.0, 0.10, h - 0.07 * m.a * (1.0 - solid));
         if (near > 0.0) {
             let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 9u), log2(max(g_cl_pix / 8.0, 1.0)));
             // (billows upon billows, 130 down to 30 m across: the strides follow nothing finer)
             fr += (0.62 - e2.r) * 1.15 * near * smoothstep(0.03, 0.26, h);
         }
+        // (a closed sheet has no torn holes)
+        fr *= 1.0 - 0.75 * solid;
         g_cl_crease = clamp(fr, 0.0, 1.2) * (1.0 - smoothstep(0.10, 0.45, v));
         v -= max(fr, 0.0) * 0.26 * (1.0 - smoothstep(0.14, 0.60, v));
         if (v <= 0.0) { return 0.0; }
@@ -1363,7 +1369,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let water = mix(0.22 + 0.78 * smoothstep(0.0, 0.40, h), 0.55 + 0.45 * h, solid);
     var dn = clamp(v * mix(4.0, 15.0, smoothstep(0.07, 0.38, h) * (1.0 - 0.6 * solid)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
     // a closed sheet is not of one thickness: it lets more light through here than there
-    if (solid > 0.0) { dn *= mix(1.0, 0.12 + 1.5 * smoothstep(0.15, 0.85, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
+    if (solid > 0.0) { dn *= mix(1.0, 0.40 + 0.85 * smoothstep(0.10, 0.90, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
     return dn;
 }
 
@@ -1547,16 +1553,16 @@ fn cirrus(dir: vec3f) -> vec4f {
     let bend = textureSampleLevel(cloud_noise, noise_sampler, pw * 4.0, 0.0);
     let al = 2.0 * pw.x + pw.z;
     let ac = 2.0 * pw.z - pw.x;
-    let q0 = vec3f(al, 5.0 * pw.y, 5.0 * ac) + (bend.gbr - 0.5) * vec3f(0.30, 0.0, 0.22);
+    let q0 = vec3f(al, 3.0 * pw.y, 3.0 * ac) + (bend.gbr - 0.5) * vec3f(0.34, 0.0, 0.42);
     let a0 = textureSampleLevel(cloud_noise, noise_sampler, q0, 0.0);
-    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 4.0, 4.0)), 0.0);
+    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 5.0, 5.0) + vec3f(0.0, 0.0, (a0.b - 0.5) * 0.30)), 0.0);
     // the fibres the streaks are combed into
-    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a0.g - 0.5) * 0.35)), 0.0);
+    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a1.g - 0.5) * 0.55 + (a0.g - 0.5) * 0.35)), 0.0);
     let cover = 0.30 + 0.35 * smoothstep(0.05, 0.5, G.style.z);
     var d = smoothstep(1.0 - cover, 1.35 - cover * 0.5, bend.r * 0.45 + a0.r * 0.55);
     d *= 0.30 + 0.70 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
-    d *= 0.70 + 0.45 * a2.r;
-    let op = (1.0 - exp(-d * 0.75)) * see;
+    d *= 0.84 + 0.24 * a2.r;
+    let op = (1.0 - exp(-d * 0.62)) * see;
     if (op < 0.002) { return none; }
     let mu = dot(dir, G.sun_dir.xyz);
     let g = 0.72;
@@ -1819,7 +1825,7 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
-fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 { return -1.0; }
+fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, housing: f32, frag: vec2f) -> f32 { return -1.0; }
 fn rt_refl_weight(rough: f32, dist: f32) -> f32 { return 0.0; }
 fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f { return reflect(-v, n); }
 fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f { return vec4f(0.0); }

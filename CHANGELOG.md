@@ -9,6 +9,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
   floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
 
+### Crowds and traffic cost less
+- People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
+  more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
+  looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
+  are as busy as before.
+- What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
+  into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
+  instead of growing in the middle of a walk.
+- Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
+  another scene is loaded.
+
 ### Old streets closer to the real thing
 - Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
   whatever the other roofs of the street are.
@@ -31,6 +43,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Foam on the waves breaks into a net with crisp edges.
 - Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
 
+### Ground under things, grey skies, lamps
+- Cars, people and boxes stand in a dark line of shade where they meet the ground, also on a grey day.
+- An overcast sky is an even, softly lumpy sheet without torn dark holes, and lets less hard sunlight through. High thin
+  cloud is wispy instead of combed.
+- With ray tracing on, street lamps light the street at night (each stood in the shadow of its own housing).
+- Shallow water is green-grey instead of turquoise, and shore foam fades with distance.
+
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
@@ -45,6 +64,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   Shops show shelves and bottles, jars and boxes with labels.
 - Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
   plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
+
+### A real fire hydrant
+- The hydrants of city streets are cast iron now: bolted flanges, a domed bonnet, hose and pumper nozzles with chained
+  caps, and paint that has faded and chipped. Three differently worn ones.
 
 ### Towns keep to their time
 - No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
@@ -475,6 +498,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   no longer orange. Other dry grassland gets tussocks in its bare patches too.
 - Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
   bush in twenty was faded or missing at any distance.
+
+### Trees from photographs
+- Bark, leaves, needles, ferns and meadow flowers are made from photographs of the real thing (public domain scans)
+  instead of being drawn by formula.
+- Crowns of broadleaf trees carry about twice as many leaves, at their true size, in ragged bough ends: from 20 m a tree is
+  thousands of leaves in clumps with darkness between them. It used to be a few hundred plates.
+- Light falls on leaves as on thin sheets: sunlit outside, dark inside the crown, glowing yellow-green against the sun.
+  Greens are olive, yellowish and bluish, as leaves are, and differ from bough to bough.
+- Birch bark is white in the shade too. It was greenish.
+- Distant trees keep the lace of their leaves and no longer turn into round, solid shapes.
+
+### Hedges, planted trees and a wild start glade
+- Hedges are no longer green boxes: they swell and sink as clipped shrubs do, have rounded shoulders, small leaves lying
+  over each other, and single leaves standing out of them where the shears passed over.
+- No two planted trees in a town are alike any more: they differ in height, width, growth form and lean, and one in twelve was planted
+  lately and still leans on its two stakes. On paved squares they stand in kerbed pits, on lawns and beside walks in rings of mulch.
+- `edit_terrain {kind: "glade"}` makes a wild clearing in the woods: meadow with flowers, taller grass towards the edge,
+  then brambles, bushes and young trees in front of the first trunks, along a line that wanders. The start world opens in one.
 
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness

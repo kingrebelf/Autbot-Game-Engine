@@ -547,9 +547,9 @@ fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f {
 // Shadows of local lights (lighting.wgsl local_shadow, src/local_shadows.rs): whether light at `lp` (camera-relative,
 // its glowing part `radius` metres across) reaches the point `rel` with normal `n_in`: 1 or 0, or -1 where the GPU does
 // not trace this frame. One ray to a random point of the light's disc as seen from the point, so the penumbra is as
-// wide as the light makes it; TAA averages the rays over frames. The ray stops short of the light (by 0.15 m, more for a
-// large one), so the bulb, lamp head or lantern the light sits in does not shadow it.
-fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 {
+// wide as the light makes it; TAA averages the rays over frames. The ray stops short of the light (by `housing` metres,
+// more for a large one), so the bulb, lamp head or lantern the light sits in does not shadow it.
+fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing: f32, frag: vec2f) -> f32 {
     if (G.lshadow.x < 0.5 || G.lshadow.x > 1.5) { return -1.0; }
     let to = lp - rel;
     let dist = length(to);
@@ -565,7 +565,7 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, frag: ve
     let o = rel + n * bias;
     let seg = tgt - o;
     let len = length(seg);
-    let tmax = len - max(0.15, radius * 1.5);
+    let tmax = len - max(housing, radius * 1.5);
     if (tmax <= bias) { return 1.0; }
     if (rt_occluded(o, seg / len, bias * 0.5, tmax, RT_MASK_ALL)) { return 0.0; }
     return 1.0;

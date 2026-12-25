@@ -2986,6 +2986,23 @@ impl Renderer {
         let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
+    /// Room for the bodies of a crowd to come, `vertices` of them: made in one go when people move in. Growing under way
+    /// (a buffer of hundreds of MB and its copy in memory) stops a frame for 30 to 40 ms.
+    pub fn make_room_for_bodies(&mut self, vertices: usize) {
+        let (nv, ni) = (vertices.min(1 << 23) as u32, vertices.min(1 << 23) as u32 * 4);
+        // (not past what may be bound for skinning on the GPU)
+        let size = (self.ent_arena.vertices_in_use() + nv as u64) * std::mem::size_of::<crate::treegen::Vertex>() as u64;
+        if size + (160 << 20) > self.device.limits().max_storage_buffer_binding_size as u64 {
+            return;
+        }
+        let grows = self.ent_arena.grows;
+        self.ent_arena.reserve(&self.device, &self.queue, nv, ni);
+        self.ent_arena.reserve_copies(nv as usize, ni as usize);
+        if self.ent_arena.grows != grows {
+            self.arena_moved();
+        }
+    }
+
     /// Whether the arena holds these meshes as it is, without growing.
     pub fn has_mesh_room(&self, list: &[(String, Mesh)]) -> bool {
         let (nv, ni) = list.iter().fold((0u64, 0u64), |a, (_, m)| (a.0 + m.vertices.len() as u64, a.1 + m.indices.len() as u64));
