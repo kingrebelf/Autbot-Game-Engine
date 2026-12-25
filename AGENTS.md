@@ -346,6 +346,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - **Builds:** `capture_build {label}` saves views and frame times in `builds/<label>/`; capture the next one with
   `views_from` and run `compare_builds {a, b}` for SSIM, RMSE, heatmaps and slowdowns; `list_builds`.
   See [docs/PLACEMENT.md](docs/PLACEMENT.md) and [docs/BUILDS.md](docs/BUILDS.md).
+- **Realism:** `python3 tools/realism/judge.py shoot <autbot> <folder>` takes 47 fixed views to hold against photographs
+  after a visual change. See [docs/REALISM.md](docs/REALISM.md).
 
 ## Maps and NPCs
 - **Maps:** `make_map {kind, style}` draws an area map (`size` metres across, centred on the player or `center`),

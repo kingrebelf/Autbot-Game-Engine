@@ -69,7 +69,7 @@ pub fn near(e: &Engine, x: &crate::scene::Entity) -> Option<Near> {
     if !e.settings.character_life || reach <= 0.0 {
         return None;
     }
-    let seen = e.anims.inst.get(&x.id).and_then(|i| e.renderer.skin.seen.get(&i.range.base_vertex));
+    let seen = e.anims.inst.get(&x.id).and_then(|i| e.skin.seen.get(&i.range.base_vertex));
     if let Some(&(inside, dist)) = seen
         && (dist > reach || !inside && dist > ALWAYS)
     {
