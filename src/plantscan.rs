@@ -206,6 +206,8 @@ impl Leaves {
     /// The factor that brings the photographs to the mean colour `want`: their lamp is not the engine's sun. A quarter
     /// of the photographs' own hue is kept.
     pub fn grade(&self, want: Vec3) -> Vec3 {
+        // (the drawn leaves' greens were purer than any leaf's: a real one throws back half as much red as green)
+        let want = if want.y > want.x && want.x > want.z { want * Vec3::new(1.14, 0.94, 1.25) } else { want };
         let lum = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722)).max(1e-4);
         let even = Vec3::splat(lum(want) / lum(self.mean));
         let full = want / self.mean.max(Vec3::splat(1e-4));

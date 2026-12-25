@@ -407,7 +407,7 @@ pub fn species_catalog() -> Vec<Species> {
         limbs: 96, limb_angle: 0.0, limb_len: 0.24, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
-    vec![
+    let mut all = vec![
         oak.clone(),
         // the same oak grown among others: a long clean bole and a narrow crown at the top of it (forest.rs plants
         // this form in the woods and the spreading one at their edge and in the open)
@@ -533,7 +533,12 @@ pub fn species_catalog() -> Vec<Species> {
         // dry shrubland: a grey-green, twiggy sagebrush and the bunch grass between
         Species { height: 0.95, trunk_radius: 0.012, bark: SURF_DEAD, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.20, limbs: 10, branch_n: 4, cards: 4, spread: 1.5, tint: [0.84, 0.92, 0.88], seed: 5926, moss: 0.0, ..b("sagebrush", Bush) },
         Species { height: 0.50, leaf: LEAF_GRASS, limbs: 7, card: 0.55, tint: [1.35, 1.12, 0.62], seed: 6027, ..b("bunchgrass", Card) },
-    ]
+    ];
+    // the trees' spray cards show a whole bough end with leaves at their true size (vegtex.rs BOUGH)
+    for sp in all.iter_mut().filter(|sp| sp.form == Broadleaf && sp.leaf <= LEAF_MAPLE) {
+        sp.card /= BOUGH;
+    }
+    all
 }
 
 // ------------------------------------------------------------------ skeleton
@@ -1444,8 +1449,8 @@ impl Occ {
             let p = c.base + c.along * c.len * 0.5;
             let g = ((p - lo) / cell).floor();
             let (x, y, z) = ((g.x as usize).min(dims[0] - 1), (g.y as usize).min(dims[1] - 1), (g.z as usize).min(dims[2] - 1));
-            // card area projected onto an average cell face (random orientation ~ 0.5)
-            d[x + dims[0] * (y + dims[1] * z)] += c.len * c.width * 0.5 * 0.5 / (cell.x * cell.z);
+            // leaf area projected onto an average cell face (random orientation ~ 0.5, two fifths of a card are leaves)
+            d[x + dims[0] * (y + dims[1] * z)] += c.len * c.width * 0.5 * 0.4 / (cell.x * cell.z);
         }
         Occ { lo, cell, dims, d }
     }
@@ -1495,7 +1500,7 @@ const NEAR_TRUNK_TOP: f32 = 4.0;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 13.0;
-const NEAR_LEAF_SPRAYS: usize = 800;
+const NEAR_LEAF_SPRAYS: usize = 640;
 /// The lowest of those, the ones a face can come right up to, have leaves folded along the midrib (four
 /// triangles); the rest get one bent quad per leaf, which is what pays for the larger number of boughs.
 const NEAR_LEAF_FOLDED: usize = 110;
@@ -2159,7 +2164,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // Each of these boughs exists twice: as single leaves on their twig for a tree one stands
                 // next to, and as the card for the same tree seen from further off.
                 let v0 = mesh.vertices.len();
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 22, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 36, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {
@@ -2171,7 +2176,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.35, 6, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { 1.35 / BOUGH } else { 1.35 }, 6, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
