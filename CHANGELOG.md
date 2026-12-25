@@ -104,6 +104,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
   glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
 - Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
+- Tail lamps, indicators and bumper reflectors have depth: a faceted bowl and its bulbs seen through the lens.
+- In a city, paint and glass mirror houses as tall as the ones round them, with rows of windows, and at night their lit
+  windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
