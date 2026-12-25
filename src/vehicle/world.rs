@@ -67,13 +67,15 @@ pub struct Vehicles {
     pub decks: Arc<super::decks::Decks>,
     /// what crashes left on the road
     pub left: std::collections::VecDeque<debris::Heap>,
+    /// the next frame is a picture: bent cars get their own meshes in it, however many there are
+    pub picture: bool,
     /// smoke, dust and spray from the wheels
     pub sprays: super::spray::Sprays,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default(), left: Default::default() }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default(), left: Default::default(), picture: false }
     }
 }
 
@@ -735,8 +737,9 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
 
 // ------------------------------------------------------------------ drawing
 
-/// Give a built-in car a mesh of its own once it is bent (and a coarser or finer one as the viewer moves).
-fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, dent: f32, dist: f32) {
+/// Give a built-in car a mesh of its own once it is bent (and a coarser or finer one as the viewer moves). `sent`: how
+/// many of these have gone to the graphics card this frame; one is enough, unless the frame is a picture (`now`).
+fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, dent: f32, dist: f32, sent: &mut usize, now: bool) {
     let flat = v.sim.wheels.iter().any(|w| w.punctured);
     let glass = v.sim.deform.version != 0 && !v.sim.deform.fired_list().is_empty();
     if v.range.is_none() && !flat && !glass && !models::shows(&v.sim, dent) {
@@ -746,9 +749,13 @@ fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, dent: f32, dist:
     if v.range.is_some() && want == v.own {
         return;
     }
-    let Some(model) = models::soft(&v.config, want) else { return };
+    if *sent > 0 && !now {
+        return;
+    }
+    let Some(copy) = models::copy(&v.config, want, now) else { return };
+    *sent += 1;
     drop_own_mesh(r, v);
-    v.vis = models::painted(&model, [1.0; 4]);
+    v.vis = copy;
     v.range = Some(r.add_entity_mesh(&v.mesh_name, &v.vis.mesh));
     v.own = want;
     let s = &v.sim;
@@ -802,11 +809,7 @@ pub fn finish_models(e: &mut Engine) {
     }
     models::finish(&mut e.renderer, &kinds);
     drivers::finish(&mut e.renderer);
-    for v in e.vehicles.list.iter().filter(|v| v.range.is_none() && v.fit.as_ref().is_some_and(|f| models::shows(&v.sim, f.pose(&v.sim).dent))) {
-        for lod in 0..2 {
-            models::soft_now(&v.config, lod);
-        }
-    }
+    e.vehicles.picture = true;
 }
 
 /// Rewrite the parts that moved and add a draw for every vehicle on the body in view.
@@ -818,6 +821,11 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
     let people = drivers::People::now(&mut e.renderer);
+    let mut sent = 0;
+    let now = std::mem::take(&mut e.vehicles.picture);
+    e.perf.cpu("cars: models", t0.ms());
+    let t1 = crate::perf::Stopwatch::new();
+    let mut own_ms = 0.0;
     let mut fallen = vec![];
     for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let (f, o) = car_frame(&v.sim);
@@ -842,7 +850,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let place = |m: DMat3, p: DVec3| Mat4::from_translation((to_view * (p - o)).as_vec3() + rel) * Mat4::from_mat3((to_view * m).as_mat3());
         let pose = v.fit.as_ref().map(|fit| fit.pose(&v.sim));
         if let Some(q) = &pose {
-            own_mesh(&mut e.renderer, v, q.dent, rel.length());
+            let t = crate::perf::Stopwatch::new();
+            own_mesh(&mut e.renderer, v, q.dent, rel.length(), &mut sent, now);
+            own_ms += t.ms();
             if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
                 ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
             }
@@ -878,6 +888,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             }
         }
     }
+    e.perf.cpu("cars: list", t1.ms() - own_ms);
+    e.perf.cpu("cars: bent ones", own_ms);
+    let t1 = crate::perf::Stopwatch::new();
     // the shapes of the cars with a mesh of their own, on the frame's own threads (never rayon's shared ones, see
     // `frame_pool`)
     type Shown = (Vec<(u32, Vec<crate::treegen::Vertex>)>, Option<EntityDraw>);
@@ -924,6 +937,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             ents.push(d);
         }
     }
+    e.perf.cpu("cars: shapes", t1.ms());
     e.vehicles.list = list;
     draw_left(e, b2r, center, fallen, ents);
     e.perf.cpu("bf cars", t0.ms());

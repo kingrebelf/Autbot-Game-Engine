@@ -305,6 +305,14 @@ pub struct MeshArena {
     pub clusters: crate::meshlets::ClusterArena,
 }
 
+/// A mesh on its way into the arena: where it goes and how much of it is there.
+pub struct Unfinished {
+    base: u32,
+    first: u32,
+    vertices: usize,
+    indices: usize,
+}
+
 impl MeshArena {
     /// `usage`: extra buffer usage (BLAS_INPUT for ray tracing).
     pub fn new(device: &wgpu::Device, vertices: u32, indices: u32, usage: wgpu::BufferUsages) -> Self {
@@ -395,6 +403,12 @@ impl MeshArena {
     /// Put a mesh in the arena and write it (only it) to the GPU. None for an empty mesh or when the GPU's
     /// largest buffer is full.
     pub fn add(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) -> Option<MeshRange> {
+        let mut p = self.begin(device, queue, mesh)?;
+        self.go_on(queue, &mut p, mesh, usize::MAX)
+    }
+
+    /// Room for a mesh that is written in pieces (`go_on`).
+    pub fn begin(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) -> Option<Unfinished> {
         let (nv, ni) = (mesh.vertices.len() as u32, mesh.indices.len() as u32);
         if nv == 0 || ni == 0 {
             return None;
@@ -418,16 +432,35 @@ impl MeshArena {
                 }
             },
         };
-        self.write_vertices(queue, base, &mesh.vertices);
-        queue.write_buffer(&self.ibuf, first as u64 * 4, bytemuck::cast_slice(&mesh.indices));
-        let (a, b) = (first as usize, (first + ni) as usize);
-        if self.cpu_indices.len() < b {
-            self.cpu_indices.resize(b, 0);
+        Some(Unfinished { base, first, vertices: 0, indices: 0 })
+    }
+
+    /// Write the next `bytes` or so of a mesh; its range once all of it is there.
+    pub fn go_on(&mut self, queue: &wgpu::Queue, p: &mut Unfinished, mesh: &Mesh, bytes: usize) -> Option<MeshRange> {
+        let (nv, ni) = (mesh.vertices.len(), mesh.indices.len());
+        let to = nv.min(p.vertices.saturating_add((bytes / VERT_BYTES as usize).max(1)));
+        if to > p.vertices {
+            self.write_vertices(queue, p.base + p.vertices as u32, &mesh.vertices[p.vertices..to]);
         }
-        self.cpu_indices[a..b].copy_from_slice(&mesh.indices);
-        self.owned.insert(first, (base, nv));
-        self.clusters.waiting.insert(first, [ni, base, nv]);
-        Some(MeshRange { first_index: first, index_count: ni, base_vertex: base as i32, radius: bound_radius(mesh) })
+        let left = bytes.saturating_sub((to - p.vertices) * VERT_BYTES as usize);
+        p.vertices = to;
+        let to = ni.min(p.indices.saturating_add(left / 4));
+        if to > p.indices {
+            let piece = &mesh.indices[p.indices..to];
+            let (a, b) = (p.first as usize + p.indices, p.first as usize + to);
+            queue.write_buffer(&self.ibuf, a as u64 * 4, bytemuck::cast_slice(piece));
+            if self.cpu_indices.len() < b {
+                self.cpu_indices.resize(b, 0);
+            }
+            self.cpu_indices[a..b].copy_from_slice(piece);
+            p.indices = to;
+        }
+        if p.vertices < nv || p.indices < ni {
+            return None;
+        }
+        self.owned.insert(p.first, (p.base, nv as u32));
+        self.clusters.waiting.insert(p.first, [ni as u32, p.base, nv as u32]);
+        Some(MeshRange { first_index: p.first, index_count: ni as u32, base_vertex: p.base as i32, radius: bound_radius(mesh) })
     }
 
     /// Cut the meshes added since the last call into clusters (meshlets.rs), on all cores.
@@ -486,6 +519,43 @@ mod tests {
     fn sel(min_pixels: f32, budget: usize) -> Select {
         // 1000 px per radian: a 1 m sphere (radius 0.5) at 100 m is 10 px across
         Select { mpp: 0.001, min_pixels, budget, shadow_texel: [0.1, 0.4, 1.6, 6.4], shadow_min_texels: [2.0; 4], shadow_min_pixels: 3.0 }
+    }
+
+    /// A mesh that arrives in pieces is the same as one that is added whole, also when the arena grows on the way.
+    #[test]
+    fn a_mesh_arrives_in_pieces() {
+        let _gpu = crate::robust::gpu_test();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("a_mesh_arrives_in_pieces: no GPU adapter here, skipped");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
+        let grid = |n: u32| Mesh {
+            vertices: (0..n).map(|i| Vertex { pos: [i as f32, 0.0, 1.0], normal: i, color: n, uv: [0.0; 2], flags: i }).collect(),
+            indices: (0..n * 3).map(|i| i % n).collect(),
+        };
+        let mut a = MeshArena::new(&device, 1024, 4096, wgpu::BufferUsages::empty());
+        let big = grid(3000);
+        let mut p = a.begin(&device, &queue, &big).unwrap();
+        let (mut calls, mut other) = (0, None);
+        let r = loop {
+            calls += 1;
+            if let Some(r) = a.go_on(&queue, &mut p, &big, 10_000) {
+                break r;
+            }
+            if calls == 5 {
+                other = a.add(&device, &queue, &grid(5000));
+            }
+            assert!(calls < 100);
+        };
+        assert!((14..=16).contains(&calls), "144 KB in pieces of 10 KB: {calls} calls");
+        for (r, m) in [(r, &big), (other.unwrap(), &grid(5000))] {
+            let (v, i) = a.mesh(r).unwrap();
+            assert_eq!(bytemuck::cast_slice::<_, u8>(v), bytemuck::cast_slice::<_, u8>(&m.vertices));
+            assert_eq!(i, &m.indices[..]);
+        }
+        assert_eq!(a.clusters.waiting.len(), 2, "clusters are cut from whole meshes only");
     }
 
     #[test]

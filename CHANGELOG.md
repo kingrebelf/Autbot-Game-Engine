@@ -14,6 +14,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
+- Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
+  distance they melt away. Drops on paint and glass show from further off.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
 ### River banks and boulders up close
@@ -36,6 +38,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The cars of today have a lower nose with a clear bonnet edge and a crisp pressed line along the side.
 - Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
 - Number plates and tyres are lettered in a real plate font.
+
+### No hitch when a new car comes into view
+- Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
+  frame any more, bent cars included.
 
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
@@ -2532,6 +2538,8 @@ in `Cargo.toml` is still 0.1.0.
   are in play (`docs/PERFORMANCE.md`).
 - With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
   the rays at once: they are taken in over several frames, the largest on screen first.
+- Moving cars and people are sharp in screenshots. A picture is smoothed by drawing its moment 24 times, and each time the
+  smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
 
 ### Known problems
 
