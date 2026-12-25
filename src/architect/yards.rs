@@ -568,7 +568,18 @@ impl Yards<'_, '_> {
                             .collect()
                     };
                     let rows = (i..=end).filter_map(|j| Some(row((slabs[j]?, inner(j))))).collect();
-                    self.patch(mid).0.push((surface.into(), rows));
+                    // its two ends, over the lawn beside it
+                    let ends: Vec<Vec<Vec3>> = [(i, -1.0f32), (end, 1.0)]
+                        .into_iter()
+                        .filter_map(|(at, side)| {
+                            let (from, to) = (slabs[at]?, inner(at));
+                            let along = (b - a).normalize_or_zero() * side * 0.06;
+                            (from.distance(to) > 0.5).then(|| row((from, to)).into_iter().map(|p| p + Vec3::new(along.x, 0.0, along.y)).collect())
+                        })
+                        .collect();
+                    let patch = self.patch(mid);
+                    patch.0.push((surface.into(), rows));
+                    patch.1.extend(ends.into_iter().map(|posts| ("edging".into(), posts, i as u64)));
                 } else {
                     let posts = (i..=end).map(inner).collect();
                     self.patch(mid).1.push(("edging".into(), posts, i as u64));
@@ -628,6 +639,12 @@ impl Yards<'_, '_> {
 fn posts(a: Vec2, b: Vec2, y: &dyn Fn(Vec2) -> f32) -> Vec<Vec3> {
     let n = (a.distance(b) / 2.4).round().max(1.0) as usize;
     (0..=n).map(|i| a.lerp(b, i as f32 / n as f32)).map(|p| Vec3::new(p.x, y(p), p.y)).collect()
+}
+
+/// How far a door must be from the street for a way to be laid to it. A step or two of bare earth is the verge itself:
+/// a sheet of it there would lie on the bank of the road like a plate.
+fn trodden(way: &str) -> f32 {
+    if way == "dirt" { 2.6 } else { 1.0 }
 }
 
 /// A small stream of dice that depends only on the building.
@@ -749,7 +766,7 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
     }
     let drive = way.map(|d| d.x);
     let near_drive = |x: f32, m: f32| drive.is_some_and(|d| x > d[0] - m && x < d[1] + m);
-    if gap > 1.0 && !near_drive(bc.x, 0.3) {
+    if gap > trodden(h.path) && !near_drive(bc.x, 0.3) {
         ys.area(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], [street, front - 0.05], 0.06);
         ys.lip(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], front, 0.06);
     }
@@ -875,8 +892,10 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         }
     }
     let way = if h.old { h.path } else { "stone_paving" };
-    ys.area(way, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
-    ys.lip(way, &lot, [bc.x - w, bc.x + w], front, 0.07);
+    if front - street > trodden(way) {
+        ys.area(way, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
+        ys.lip(way, &lot, [bc.x - w, bc.x + w], front, 0.07);
+    }
     // cars drive in over the pavement
     if let Some(d) = drive {
         ys.drive(&lot, d);

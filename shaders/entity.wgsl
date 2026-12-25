@@ -2190,13 +2190,14 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt 
     return o;
 }
 
-// Layer: 1 a town's pavement of cast squares, 2 aprons and quays, 1 + 4 small blocks, 1 + 8 flags in broken courses, 0 old
-// flagstones.
+// Layer: 1 a town's pavement of cast squares, 2 aprons and quays, 1 + 4 small blocks, 1 + 8 flags in broken courses, 16
+// more: those of a square, with bands of dark granite, 0 old flagstones.
 fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let walk = (layer & 1u) == 1u;
     let bay = (layer & 2u) == 2u;
     let block = walk && (layer & 4u) != 0u;
     let flags = walk && (layer & 8u) != 0u;
+    let place = flags && (layer & 16u) != 0u;
     let poured = walk && !block && !flags;
     var size = vec2f(0.9, 0.6);
     var cell = vec2f(0.0);
@@ -2223,7 +2224,7 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         // sawn flags across the walk, every other course moved on by half
         size = vec2f(0.60, 0.75);
         let row = floor(uv.x / size.x);
-        let v = uv.y / size.y + 0.5 * abs(row % 2.0);
+        let v = uv.y / size.y + select(0.5 * abs(row % 2.0), 0.0, place);
         cell = vec2f(row, floor(v));
         f = vec2f(fract(uv.x / size.x), fract(v)) * size;
     } else {
@@ -2248,12 +2249,18 @@ fn paving(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let anew = select(0.0, slab, poured && r2 > 0.93);
     var b = base * mix(1.0, 0.86 + 0.28 * r, select(select(0.75, 0.4, bay), 1.0, block)) * mix(vec3f(1.0), vec3f(1.05, 1.0, 0.93), r2);
     b *= 1.0 + 0.16 * anew;
+    if (place) {
+        // stone from several beds, laid as it came, and a grid of darker bands, one slab wide
+        b *= 0.80 + 0.40 * r;
+        let band = max(line_aa((fract(uv.x / 4.8) - 0.0625) * 4.8, 0.6, fw), line_aa((fract(uv.y / 6.0) - 0.0625) * 6.0, 0.75, fw));
+        b *= mix(1.0, 0.56, band);
+    }
     // years of rain, soles and dust, read in the world: it runs on over the joints
     let n = fbm_aa(uv * 5.0, 4u, 224u, 5.0, fw);
     let broad = fbm_aa(wq * 0.33, 4u, 233u, 0.33, fw);
     b *= (1.0 + 0.10 * n) * (0.93 + 0.17 * broad * (1.0 - anew));
     let blot = smoothstep(0.30, 0.75, broad + 0.35 * n) * (1.0 - anew);
-    b *= mix(vec3f(1.0), vec3f(0.74, 0.72, 0.68), blot);
+    b *= mix(vec3f(1.0), select(vec3f(0.74, 0.72, 0.68), vec3f(0.64, 0.62, 0.58), place), blot);
     var h = m * 0.004 + n * 0.0012;
     var rough = mix(0.95, 0.84, m) - 0.05 * blot;
     // frost and roots leave no two slabs quite level
