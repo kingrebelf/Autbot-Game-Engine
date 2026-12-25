@@ -8,6 +8,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+- Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
+- Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
+
+### River banks and boulders up close
+- Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
+- Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.
 
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
@@ -2503,6 +2509,11 @@ in `Cargo.toml` is still 0.1.0.
 ### No more freezes with ray tracing in a busy city
 - With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
   again, which stopped the picture for most of a second. Only what came or went is prepared now.
+- **Drawing has a thread of its own.** In the game window the renderer turns a finished frame into GPU commands and
+  shows it while the main thread already moves the world for the next frame. `autbot bench --live` times frames as they
+  are in play (`docs/PERFORMANCE.md`).
+- With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
+  the rays at once: they are taken in over several frames, the largest on screen first.
 
 ### Known problems
 
