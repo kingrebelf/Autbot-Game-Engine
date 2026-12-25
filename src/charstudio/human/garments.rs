@@ -721,7 +721,7 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     out.retain(|p| !p.tris.is_empty());
     let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
     for p in out.iter_mut().filter(|p| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
-        bare.clear(p, &ward.covered);
+        bare.clear(p, &ward.covered, fine.small);
     }
     out
 }
