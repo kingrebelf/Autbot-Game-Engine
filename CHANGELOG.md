@@ -355,6 +355,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The main street of a residential district has two lanes, 13 m with its pavements, not four lanes past the garden gates.
 - Lamps, hydrants and bus stops no longer stand in a street that crosses theirs (one in twenty did): they move along the
   kerb until they are clear of every road.
+- Hydrants stand on the pavement, just behind the kerb. They stood behind it, on lawns and against fronts.
 - Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people

@@ -548,13 +548,22 @@ fn nothing_stands_in_a_street() {
         let plan = generate(&Flat { h: 60.0, water: 40.0 }, &lib().resolve(&profile("modern", "north_america", wealth, kind)).unwrap(), &Options { population: Some(4000), seed, ..Default::default() });
         let kerb: Vec<_> = plan.features.iter().filter(|f| matches!(f.kind.as_str(), "street_light" | "hydrant" | "bus_stop")).collect();
         assert!(kerb.len() > 60, "{} lamps, hydrants and stops", kerb.len());
+        let mut on_pavement = 0;
         for f in kerb {
             let p = Vec2::new(f.pos[0], f.pos[2]);
             for r in &plan.roads {
                 let d = geom::dist_point_poly(p, &r.xz()).0;
+                if f.kind == "hydrant" && r.drawn_sidewalk() > 0.0 && d < r.width_m * 0.5 {
+                    // on its own street's pavement, not over the kerb
+                    assert!(d > r.width_m * 0.5 - r.drawn_sidewalk() + 0.2, "hydrant at {p}: {d} m from the middle of road {}", r.id);
+                    on_pavement += 1;
+                    continue;
+                }
                 assert!(d > r.width_m * 0.5, "{} at {p} stands in road {} ({}), {d} m from its middle", f.kind, r.id, r.role);
             }
         }
+        let hydrants = plan.features.iter().filter(|f| f.kind == "hydrant").count();
+        assert!(hydrants > 5 && on_pavement == hydrants, "{on_pavement} of {hydrants} hydrants stand on a pavement");
     }
 }
 

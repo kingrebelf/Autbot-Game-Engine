@@ -766,6 +766,9 @@ impl PlotIndex {
     }
 }
 
+/// How far behind the kerb the middle of a hydrant stands.
+const HYDRANT_KERB_M: f32 = 0.45;
+
 impl Gen<'_> {
     fn next_id(&self) -> usize {
         self.plan.buildings.iter().map(|b| b.id + 1).max().unwrap_or(0)
@@ -2376,7 +2379,7 @@ impl Gen<'_> {
             if spacing <= 0.0 {
                 return;
             }
-            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m)).collect();
+            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m, r.drawn_sidewalk())).collect();
             // every road with the box round it: nothing stands in the lanes or on the pavement of another street
             let all: Vec<(usize, Vec<Vec2>, f32, Vec2, Vec2)> = me
                 .plan
@@ -2389,14 +2392,18 @@ impl Gen<'_> {
                     (r.id, l, reach, lo - reach, hi + reach)
                 })
                 .collect();
-            let clear = |id: usize, q: Vec2| all.iter().all(|(k, l, reach, lo, hi)| *k == id || q.cmplt(*lo).any() || q.cmpgt(*hi).any() || geom::dist_point_poly(q, l).0 > *reach);
+            // (a hydrant on the pavement stays out of the rounded corner as well)
+            let round = if kind == "hydrant" { 3.0 } else { 0.0 };
+            let clear = |id: usize, q: Vec2| all.iter().all(|(k, l, reach, lo, hi)| *k == id || q.cmplt(*lo - round).any() || q.cmpgt(*hi + round).any() || geom::dist_point_poly(q, l).0 > *reach + round);
             let mut flip = 1.0;
-            for (id, pts, w) in roads {
+            for (id, pts, w, walk) in roads {
                 let len = geom::poly_len(&pts);
+                // hydrants stand on the pavement, just behind the kerb; the rest at its back
+                let off = if kind == "hydrant" && walk > 0.0 { w * 0.5 - walk + HYDRANT_KERB_M.min(walk * 0.5) } else { w * 0.5 + 0.6 };
                 let place = |t: f32, flip: f32| {
                     let (p, tan) = geom::poly_at(&pts, t);
                     let n = Vec2::new(-tan.y, tan.x) * flip;
-                    (p, n, p + n * (w * 0.5 + 0.6))
+                    (p, n, p + n * off)
                 };
                 let mut t = spacing * 0.5;
                 while t < len {
