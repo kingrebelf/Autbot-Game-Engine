@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Cities: less work per frame
+- A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
+  for them, and a screenshot or a measurement makes them first.
+- What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
+- Stone and glass of far towers cost less to draw. The picture is the same.
+- `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
+  a run was disturbed by other programs.
+
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
   get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
@@ -286,6 +294,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   (`rules_in` in `rules/architect/districts.json` holds the rules of a district in one era.)
 - Highways and their slip roads take down a house or a car park they come to stand on, the freight road of a port or works
   leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
+- Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
+  over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
 - Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
