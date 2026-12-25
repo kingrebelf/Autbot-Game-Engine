@@ -235,6 +235,16 @@ pub fn district_radius(rs: &RuleSet, def: &Value, pop: u32) -> f32 {
     out.min(4000.0)
 }
 
+/// The same for a district of which at most `max_buildings` are planned.
+fn ground_for(rs: &RuleSet, def: &Value, pop: u32, max_buildings: usize) -> f32 {
+    let all = district_radius(rs, def, pop);
+    if rs.landmarks.iter().any(|l| rs.buildings.get(&l.building).is_some_and(|b| b.form_params.contains_key("runway_m"))) {
+        return all;
+    }
+    let least = def.get("min_radius_m").and_then(|v| v.as_f64()).unwrap_or(150.0) as f32;
+    all.min((super::settlement::core_radius(rs, pop, max_buildings) * 1.3).max(least))
+}
+
 /// Where a district wants to be, inner first.
 pub fn ring_rank(ring: &str) -> u32 {
     match ring {
@@ -288,8 +298,8 @@ fn relief(g: &dyn Ground, c: Vec2, r: f32) -> f32 {
 pub const DISTRICT_GAP_M: f32 = 40.0;
 
 /// Place discs of the given radii round `centre` without overlap: (ring, radius, needs water). Returns the centres
-/// in the input order. Deterministic for a seed.
-pub fn layout(g: &dyn Ground, centre: Vec2, items: &[(String, f32, bool)], seed: u64) -> Vec<Vec2> {
+/// in the input order. All keep off the ground that is `taken`. Deterministic for a seed.
+pub fn layout(g: &dyn Ground, centre: Vec2, items: &[(String, f32, bool)], taken: &[(Vec2, f32)], seed: u64) -> Vec<Vec2> {
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by_key(|&i| ring_rank(&items[i].0));
     let mut rng = Rng::new(seed ^ 0xC17E);
@@ -300,13 +310,14 @@ pub fn layout(g: &dyn Ground, centre: Vec2, items: &[(String, f32, bool)], seed:
         if n == 0 {
             // the first (the core, when there is one) stands on the centre, or the driest spot near it
             let mut best = (f32::MAX, centre);
-            for k in 0..9 {
+            for k in 0..17 {
                 let q = if k == 0 { centre } else {
                     let a = k as f32 / 8.0 * std::f32::consts::TAU;
-                    centre + Vec2::new(a.cos(), a.sin()) * r * 0.6
+                    centre + Vec2::new(a.cos(), a.sin()) * r * if k > 8 { 0.3 } else { 0.6 }
                 };
                 let (w, _) = water_share(g, q, r);
-                let s = w * 10.0 + q.distance(centre) / r.max(1.0) * 0.5;
+                let on: f32 = taken.iter().map(|(c, t)| ((t + r - c.distance(q)) / t.max(1.0)).clamp(0.0, 1.0)).sum();
+                let s = w * 10.0 + on * 4.0 + q.distance(centre) / r.max(1.0) * 0.5;
                 if s < best.0 {
                     best = (s, q);
                 }
@@ -322,7 +333,7 @@ pub fn layout(g: &dyn Ground, centre: Vec2, items: &[(String, f32, bool)], seed:
             _ => r,
         };
         let a0 = rng.f() * std::f32::consts::TAU;
-        let free = |q: Vec2| placed.iter().all(|(c, pr)| c.distance(q) >= pr + r + DISTRICT_GAP_M);
+        let free = |q: Vec2| placed.iter().chain(taken).all(|(c, pr)| c.distance(q) >= pr + r + DISTRICT_GAP_M);
         let mut fallback: Option<(f32, Vec2)> = None;
         let mut chosen = None;
         let mut d = d0;
@@ -379,6 +390,43 @@ pub struct CityOptions {
     /// Most buildings in any one district (bigger districts are planned as their core).
     pub max_buildings: usize,
     pub essentials_only: bool,
+    /// Older places the city grows round: centre and radius.
+    pub taken: Vec<(Vec2, f32)>,
+    /// Older towns whose streets the arterials lead on to.
+    pub older: Vec<Older>,
+}
+
+/// A town that was there before the city.
+#[derive(Clone, Debug)]
+pub struct Older {
+    pub name: String,
+    pub centre: Vec2,
+    pub radius: f32,
+    pub plan: std::sync::Arc<SettlementPlan>,
+}
+
+/// Farthest an older town may lie from a district and still be a part of the city.
+pub const QUARTER_GAP_M: f32 = 400.0;
+
+/// How far a place reaches with its last house, field and road.
+pub fn whole_radius(plan: &SettlementPlan) -> f32 {
+    let c = Vec2::from(plan.centre);
+    let roads = plan.roads.iter().flat_map(|r| r.points.iter().map(move |p| Vec2::new(p[0], p[2]).distance(c) + r.width_m * 0.5));
+    let rest = plan.buildings.iter().map(|b| b.obb).chain(plan.fields.iter().map(|f| f.obb)).map(|o| o.c.distance(c) + o.half.length());
+    roads.chain(rest).fold(plan.radius_m, f32::max)
+}
+
+/// Where the heart of a city would stand, and how much ground it takes: what is there has to make way.
+pub fn heart(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &CityOptions) -> Result<Option<(Vec2, f32)>, String> {
+    let mut items = vec![];
+    for r in reqs {
+        if let Some((rs, def)) = district_rules(base, r)? {
+            let rad = ground_for(&rs, &def, district_population(r, &def, opt.population_scale), opt.max_buildings);
+            items.push((def["ring"].as_str().unwrap_or("inner").to_string(), rad, false));
+        }
+    }
+    let first = items.iter().enumerate().min_by_key(|(_, i)| ring_rank(&i.0)).map(|(k, _)| k);
+    Ok(first.map(|k| (layout(g, opt.centre, &items[k..=k], &opt.taken, opt.seed)[0], items[k].1)))
 }
 
 /// Plan a whole city on the ground.
@@ -390,7 +438,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
         match district_rules(base, r)? {
             Some((rs, def)) => {
                 let pop = district_population(r, &def, opt.population_scale);
-                let rad = district_radius(&rs, &def, pop);
+                let rad = ground_for(&rs, &def, pop, opt.max_buildings);
                 prepared.push((r.clone(), rs, def, pop, rad));
             }
             None => notes.push(format!("No {} district in the {} era.", r.kind, base.era)),
@@ -404,7 +452,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     }
     let item = |d: &Value, r: f32| (d["ring"].as_str().unwrap_or("inner").to_string(), r, d.get("needs_water").and_then(|v| v.as_bool()).unwrap_or(false));
     let items: Vec<(String, f32, bool)> = prepared.iter().map(|(_, _, d, _, r)| item(d, *r)).collect();
-    let mut centres = layout(g, opt.centre, &items, opt.seed);
+    let mut centres = layout(g, opt.centre, &items, &opt.taken, opt.seed);
     // names: the kind's list in turn, never twice
     let mut used: Vec<String> = vec![];
     let mut named = vec![];
@@ -421,7 +469,7 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
         let areas: Vec<(Vec2, f32)> = centres.iter().zip(radii).map(|(c, r)| (*c, r + 30.0)).collect();
         grade::plan(g, &areas, grade::limit("grid"), grade::most("grid"))
     };
-    let plan_all = |centres: &[Vec2], g: &dyn Ground| -> Vec<SettlementPlan> {
+    let plan_all = |centres: &[Vec2], radii: &[f32], g: &dyn Ground| -> Vec<SettlementPlan> {
         let one = |i: usize| {
             let (req, rs, _, pop, _) = &prepared[i];
             generate(g, rs, &Options {
@@ -433,6 +481,8 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
                 essentials_only: opt.essentials_only && req.kind != "rural",
                 graded: true,
                 district: named[i].clone(),
+                // half the gap between two districts is each one's own
+                taken: opt.taken.iter().map(|(c, r)| (*c, r + 10.0)).chain((0..prepared.len()).filter(|k| *k != i).map(|k| (centres[k], radii[k] + DISTRICT_GAP_M * 0.4))).collect(),
             })
         };
         (0..prepared.len()).map(one).collect()
@@ -441,15 +491,19 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     // sizes, so its districts stand against each other instead of lying apart like villages.
     let mut radii: Vec<f32> = prepared.iter().map(|p| p.4).collect();
     let mut shaped = shape(&centres, &radii);
-    let mut plans = plan_all(&centres, &Graded::new(g, shaped.as_ref().map_or(&[], |s| &s.discs)));
+    let mut plans = plan_all(&centres, &radii, &Graded::new(g, shaped.as_ref().map_or(&[], |s| &s.discs)));
     if prepared.len() > 1 {
         for (i, plan) in plans.iter().enumerate() {
-            radii[i] = built_radius(plan, centres[i]).clamp(60.0, radii[i].max(60.0));
+            // (one that found no land here says nothing about its size)
+            let settled = plan.housed_households * 3 > plan.households || plan.buildings.len() > 60;
+            if settled {
+                radii[i] = built_radius(plan, centres[i]).clamp(60.0, radii[i].max(60.0));
+            }
         }
         let items: Vec<(String, f32, bool)> = prepared.iter().zip(&radii).map(|(p, r)| item(&p.2, *r)).collect();
-        centres = layout(g, opt.centre, &items, opt.seed);
+        centres = layout(g, opt.centre, &items, &opt.taken, opt.seed);
         shaped = shape(&centres, &radii);
-        plans = plan_all(&centres, &Graded::new(g, shaped.as_ref().map_or(&[], |s| &s.discs)));
+        plans = plan_all(&centres, &radii, &Graded::new(g, shaped.as_ref().map_or(&[], |s| &s.discs)));
     }
     let discs = shaped.as_ref().map(|s| s.discs.clone()).unwrap_or_default();
     if let Some(s) = shaped {
@@ -466,29 +520,33 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
     // arterials: each district to the nearest one placed before it, and to its other neighbours, so the main roads
     // form loops and no district hangs on one road; highways when far
     let mut arterials: Vec<Road> = vec![];
-    if districts.len() > 1 {
+    // (centre, radius, plan, name) of the districts and of the older towns among them
+    let mut nodes: Vec<(Vec2, f32, &SettlementPlan, &str)> = districts.iter().map(|d| (Vec2::from(d.centre), d.radius_m, &d.plan, d.name.as_str())).collect();
+    let near: Vec<&Older> = opt.older.iter().filter(|o| nodes.iter().any(|n| n.0.distance(o.centre) - n.1 - o.radius < QUARTER_GAP_M)).collect();
+    nodes.extend(near.iter().map(|o| (o.centre, o.radius, &*o.plan, o.name.as_str())));
+    if nodes.len() > 1 {
         let city_prof = Profile { settlement: "city".into(), overrides: base.overrides.clone(), ..base.clone() };
         let rs = Library::get().resolve(&city_prof)?;
         let c = opt.centre;
-        let half = districts.iter().map(|d| Vec2::from(d.centre).distance(c) + d.radius_m).fold(0.0f32, f32::max) + 300.0;
+        let half = nodes.iter().map(|d| d.0.distance(c) + d.1).fold(0.0f32, f32::max) + 300.0;
         let cache = HeightCache::new(g, c, half, (half / 600.0).clamp(2.0, 20.0));
         let router = Router { g: &cache, rs: &rs, seed: opt.seed };
-        let mut order: Vec<usize> = (0..districts.len()).collect();
-        order.sort_by(|&a, &b| Vec2::from(districts[a].centre).distance(c).partial_cmp(&Vec2::from(districts[b].centre).distance(c)).unwrap());
-        let at = |i: usize| Vec2::from(districts[i].centre);
+        let mut order: Vec<usize> = (0..nodes.len()).collect();
+        order.sort_by(|&a, &b| nodes[a].0.distance(c).total_cmp(&nodes[b].0.distance(c)));
+        let at = |i: usize| nodes[i].0;
         let mut links: Vec<(usize, usize)> = vec![];
         for k in 1..order.len() {
             let i = order[k];
             let a = at(i);
-            let j = order[..k].iter().copied().min_by(|&x, &y| Vec2::from(districts[x].centre).distance(a).partial_cmp(&Vec2::from(districts[y].centre).distance(a)).unwrap()).unwrap();
+            let j = order[..k].iter().copied().min_by(|&x, &y| (at(x).distance(a) - nodes[x].1).total_cmp(&(at(y).distance(a) - nodes[y].1))).unwrap();
             links.push((i, j));
         }
-        for i in 0..districts.len() {
+        for i in 0..nodes.len() {
             for j in 0..i {
                 let (a, b) = (at(i), at(j));
-                let gap = a.distance(b) - districts[i].radius_m - districts[j].radius_m;
+                let gap = a.distance(b) - nodes[i].1 - nodes[j].1;
                 // neighbours: nothing else stands between them (the circle over the line from one to the other is empty)
-                let clear = (0..districts.len()).all(|k| k == i || k == j || at(k).distance((a + b) * 0.5) >= a.distance(b) * 0.5);
+                let clear = (0..nodes.len()).all(|k| k == i || k == j || at(k).distance((a + b) * 0.5) >= a.distance(b) * 0.5);
                 if gap < 500.0 && clear && !links.contains(&(i, j)) && !links.contains(&(j, i)) {
                     links.push((i, j));
                 }
@@ -498,16 +556,46 @@ pub fn plan_city(g: &dyn Ground, base: &Profile, reqs: &[DistrictReq], opt: &Cit
             let (a, b) = (at(i), at(j));
             // from the way out of one district to the way into the other, so the road runs on from their own main
             // streets and goes round their houses
-            let (pa, pb) = (gate(&districts[i].plan, b), gate(&districts[j].plan, a));
+            let (pa, pb) = (gate(nodes[i].2, b), gate(nodes[j].2, a));
             let class = if pa.distance(pb) > 2500.0 && rs.roads.classes.contains_key("highway") { "highway".to_string() } else { rs.roads.arterial_class.clone() };
-            let field = CostField { avoid: built_up(&districts, pa, pb), ..Default::default() };
-            match router.road(arterials.len(), &class, pa, pb, &field, "arterial") {
-                Ok(r) => arterials.push(r),
-                Err(e) => notes.push(format!("No arterial from {} to {}: {e}", districts[i].name, districts[j].name)),
+            // round the districts and older places in between, not through them
+            let mut avoid = built_up(&nodes, pa, pb);
+            for (k, &(c, r, ..)) in nodes.iter().enumerate() {
+                let own = [(i, pa), (j, pb)].iter().filter(|(q, _)| *q == k).map(|(_, p)| c.distance(*p) - 12.0).fold(r, f32::min);
+                avoid.push((c, own.max(0.0)));
+            }
+            avoid.extend(opt.taken.iter().filter(|(c, _)| nodes.iter().all(|n| n.0.distance(*c) > 1.0)).copied());
+            let field = CostField { avoid, ..Default::default() };
+            let line = match router.road(0, &class, pa, pb, &field, "arterial") {
+                Ok(r) => r.xz(),
+                Err(e) => {
+                    notes.push(format!("No arterial from {} to {}: {e}", nodes[i].3, nodes[j].3));
+                    continue;
+                }
+            };
+            // where there is a road along the way already, that road is the way
+            let there: Vec<(Vec<Vec2>, f32)> = arterials.iter().chain(nodes.iter().flat_map(|n| &n.2.roads)).filter(|r| r.class != "path").map(|r| (r.xz(), r.width_m)).collect();
+            let width = rs.roads.classes.get(&class).map_or(12.0, |c| c.total_width());
+            for part in new_ground(&line, width, &there) {
+                if let Ok(r) = router.build_line(arterials.len(), &class, &part, "arterial") {
+                    arterials.push(r);
+                }
             }
         }
     }
-    super::junctions::reach_roads(&mut arterials, &[], g);
+    // streets and arterials that stop just short of each other's middle go on to it, across the districts too
+    let own = arterials.len();
+    let counts: Vec<usize> = districts.iter().map(|d| d.plan.roads.len()).collect();
+    let houses: Vec<super::settlement::Site> = districts.iter().flat_map(|d| d.plan.buildings.iter().cloned()).collect();
+    let mut all = arterials;
+    districts.iter_mut().for_each(|d| all.append(&mut d.plan.roads));
+    super::junctions::reach_roads(&mut all, &houses, g);
+    let mut rest = all.split_off(own);
+    let mut arterials = all;
+    for (d, n) in districts.iter_mut().zip(counts) {
+        let next = rest.split_off(n);
+        d.plan.roads = std::mem::replace(&mut rest, next);
+    }
     let mut roads: Vec<_> = arterials.iter_mut().chain(districts.iter_mut().flat_map(|d| &mut d.plan.roads)).collect();
     super::grading::join(&mut roads);
     // the land follows the finished streets, and the houses the land
@@ -549,10 +637,106 @@ fn gate(plan: &SettlementPlan, to: Vec2) -> Vec2 {
         .unwrap_or(c)
 }
 
+/// The parts of a line that lie on ground of their own: what runs along on a road that is there already is left out, and
+/// the rest is led on to that road's middle.
+fn new_ground(line: &[Vec2], width: f32, there: &[(Vec<Vec2>, f32)]) -> Vec<Vec<Vec2>> {
+    const STEP: f32 = 4.0;
+    let pts = geom::resample(line, STEP);
+    let n = pts.len();
+    if n < 2 {
+        return vec![];
+    }
+    let (lo, hi) = pts.iter().fold((pts[0], pts[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+    let near: Vec<&(Vec<Vec2>, f32)> = there.iter().filter(|(p, _)| p.iter().any(|q| q.cmpgt(lo - 60.0).all() && q.cmplt(hi + 60.0).all())).collect();
+    // the road under each point that goes its way
+    let on: Vec<Option<Vec2>> = (0..n)
+        .map(|i| {
+            let dir = (pts[(i + 1).min(n - 1)] - pts[i.saturating_sub(1)]).normalize_or_zero();
+            near.iter().find_map(|(p, w)| {
+                let (d, s) = geom::dist_point_poly(pts[i], p);
+                let (q, t) = geom::poly_at(p, s);
+                (d < (w + width) * 0.5 + 3.0 && t.dot(dir).abs() > 0.8).then_some(q)
+            })
+        })
+        .collect();
+    let mut out: Vec<Vec<Vec2>> = vec![];
+    let mut i = 0;
+    while i < n {
+        if on[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < n && on[i].is_none() {
+            i += 1;
+        }
+        let mut part = pts[from..i].to_vec();
+        if from > 0 {
+            part.insert(0, on[from - 1].unwrap());
+        }
+        if i < n {
+            part.push(on[i].unwrap());
+        }
+        for _ in 0..2 {
+            unhook(&mut part);
+            square_up(&mut part, &near);
+            part.reverse();
+        }
+        // (a short piece that leaves a road only to come back to it is no road)
+        if geom::poly_len(&part) > if from > 0 && i < n { 60.0 } else { 20.0 } {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// A line that goes past its end and turns back to it goes straight there instead.
+fn unhook(part: &mut Vec<Vec2>) {
+    let Some(&end) = part.last() else { return };
+    let mut left = 0.0;
+    let mut cut = None;
+    for i in (1..part.len()).rev() {
+        left += part[i].distance(part[i - 1]);
+        let d = part[i - 1].distance(end);
+        if left > 120.0 {
+            break;
+        }
+        if d < 30.0 && left > d * 1.8 + 8.0 {
+            cut = Some(i);
+        }
+    }
+    if let Some(i) = cut {
+        part.truncate(i);
+        part.push(end);
+    }
+}
+
+/// A line that ends in the middle of a road meets it where it first comes onto it, not after a stretch along it.
+fn square_up(part: &mut Vec<Vec2>, near: &[&(Vec<Vec2>, f32)]) {
+    let n = part.len();
+    let Some(&end) = part.last() else { return };
+    let mut first = n;
+    for (p, w) in near {
+        if geom::dist_point_poly(end, p).0 < 1.0 {
+            let k = part.iter().rposition(|q| geom::dist_point_poly(*q, p).0 > w * 0.5 + 2.0).map_or(0, |k| k + 1);
+            if k > 0 && k < first && geom::poly_len(&part[k..]) > w * 0.5 + 6.0 {
+                first = k;
+                let from = part[k - 1];
+                let dir = (part[k] - from).normalize_or_zero();
+                let ahead = p.windows(2).filter_map(|s| geom::seg_intersect(from, from + dir * (w * 1.2 + 8.0), s[0], s[1])).map(|(q, ..)| q).min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
+                let at = ahead.unwrap_or_else(|| geom::poly_at(p, geom::dist_point_poly(from, p).1).0);
+                part.truncate(k);
+                part.push(at);
+                return;
+            }
+        }
+    }
+}
+
 /// The buildings and squares a road between `a` and `b` keeps off.
-fn built_up(districts: &[District], a: Vec2, b: Vec2) -> Vec<(Vec2, f32)> {
+fn built_up(nodes: &[(Vec2, f32, &SettlementPlan, &str)], a: Vec2, b: Vec2) -> Vec<(Vec2, f32)> {
     let clear = |c: Vec2, r: f32| c.distance(a) > r && c.distance(b) > r;
-    let boxes = districts.iter().flat_map(|d| d.plan.buildings.iter().map(|b| (b.obb.c, b.obb.half.length() + 8.0)).chain(d.plan.squares.iter().map(|s| (Vec2::from(s.centre), Vec2::from(s.size).length() * 0.5 + 8.0))));
+    let boxes = nodes.iter().flat_map(|d| d.2.buildings.iter().map(|b| (b.obb.c, b.obb.half.length() + 8.0)).chain(d.2.squares.iter().map(|s| (Vec2::from(s.centre), Vec2::from(s.size).length() * 0.5 + 8.0))));
     boxes.filter(|(c, r)| clear(*c, *r)).collect()
 }
 
@@ -571,6 +755,13 @@ pub fn resolve_conflicts(districts: &mut [District], arterials: &[Road], notes: 
         let earlier: Vec<Obb> = kept_obbs.iter().flatten().copied().collect();
         districts[i].plan.buildings.retain(|b| !hits(&b.obb, &others) && !hits(&b.obb, &art) && !earlier.iter().any(|o| o.grow(1.0).overlaps(&b.obb)));
         districts[i].plan.fields.retain(|f| !hits(&f.obb, &others) && !hits(&f.obb, &art) && !earlier.iter().any(|o| o.grow(2.0).overlaps(&f.obb)));
+        // a car park goes whole, with its way in; so do pocket plazas and parks
+        let ground = |f: &super::settlement::Feature| super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
+        let clash = |o: &Obb| hits(o, &others) || hits(o, &art) || earlier.iter().any(|e| e.overlaps(o));
+        districts[i].plan.squares.retain(|s| !s.kind.starts_with("pocket") || !clash(&s.obb));
+        districts[i].plan.features.retain(|f| f.kind != "parking" || !clash(&ground(f)));
+        let lots: Vec<Obb> = districts[i].plan.features.iter().filter(|f| f.kind == "parking").map(ground).collect();
+        districts[i].plan.features.retain(|f| f.kind != "drive" || lots.iter().any(|o| o.overlaps(&ground(f))) && !hits(&ground(f), &others));
         let dropped = before - districts[i].plan.buildings.len();
         let dropped_f = fields_before - districts[i].plan.fields.len();
         if dropped + dropped_f > 0 {
@@ -600,4 +791,33 @@ pub fn district_summary(d: &District) -> Value {
         "roads": p.roads.len(), "features": p.features.len(), "fields": p.fields.len(),
         "buildings_by_type": by_type,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_road_ends_where_it_meets_another() {
+        // past the end and back: straight there
+        let mut l: Vec<Vec2> = [(0.0, 0.0), (0.0, 100.0), (0.0, 120.0), (6.0, 128.0), (12.0, 120.0), (12.0, 100.0)].map(Vec2::from).to_vec();
+        unhook(&mut l);
+        assert!(geom::poly_len(&l) < 115.0, "{l:?}");
+        assert_eq!(l.last(), Some(&Vec2::new(12.0, 100.0)));
+        // along the last metres of a street to its middle: onto it at once
+        let street = (vec![Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)], 12.0);
+        let mut l: Vec<Vec2> = (0..=20).map(|i| Vec2::new(i as f32 * 4.0, 40.0 - i as f32 * 2.0)).chain([Vec2::new(120.0, 0.0)]).collect();
+        square_up(&mut l, &[&street]);
+        assert!(l.last().unwrap().y.abs() < 0.01 && geom::poly_len(&l) < 95.0, "{l:?}");
+    }
+
+    #[test]
+    fn an_arterial_leaves_out_what_is_there_already() {
+        let street = (vec![Vec2::new(100.0, 0.0), Vec2::new(300.0, 0.0)], 12.0);
+        let line = [Vec2::new(0.0, 0.0), Vec2::new(400.0, 0.0)];
+        let parts = new_ground(&line, 20.0, std::slice::from_ref(&street));
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        let len: f32 = parts.iter().map(|p| geom::poly_len(p)).sum();
+        assert!((150.0..240.0).contains(&len), "{len}");
+    }
 }

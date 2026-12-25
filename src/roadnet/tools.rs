@@ -100,7 +100,7 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
     // streets that stop at the edge of a square (a market place) run on across it: they meet in its middle
     for sq in &plan.squares {
         // (round a green or a square with streets on its sides they go round)
-        if sq.kind == "yard" || plan.roads.iter().any(|r| r.role == "square") {
+        if sq.kind == "yard" || sq.kind.starts_with("pocket") || plan.roads.iter().any(|r| r.role == "square") {
             continue;
         }
         let c = Vec2::from(sq.centre);

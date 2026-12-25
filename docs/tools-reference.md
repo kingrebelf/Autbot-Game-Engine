@@ -1140,7 +1140,7 @@ Returns: `{name, removed_entities}`
 
 ### `plan_city`
 
-Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.
+Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all. A town that stands where the heart of the city goes makes way for it (undo brings it back); older towns further out stay and become quarters joined to its main roads. 'clashes' lists any building or kerb left on a road.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1168,9 +1168,10 @@ Plan a city of interconnected districts, each with its own identity, and optiona
 | `clear_vegetation` | boolean | no | When building: clear the forest from the districts and fell trees along the roads (default true). |
 | `field_planes` | boolean | no | When building: draw fields as flat coloured planes. |
 | `nav` | boolean | no | Also pass every road, building and place to navigation (district names are always sent when building). |
+| `lanes` | boolean | no | When building: also lay the lane network over the city (lanes, signals, crossings, streets on the minimap; default true). Where a highway network was near, it is laid again round the city and brings the lanes. |
 | `max_entities` | integer | no | Most entities to spawn when building (the engine draws the nearest 16384). Range 1 to 16384. |
 
-Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?}`
+Returns: `{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?, roads?, clashes?}`
 
 ### `clear_city`
 

@@ -104,7 +104,7 @@ fn site(a: &Value, g: Box<dyn Ground + Sync>, plan: settlement::SettlementPlan, 
         let mut lab = Lab { g: Hill::new(g, st), ents: vec![], meshes: HashMap::new() }; let r = draw::draw_settlement(&mut lab, &plan, "lab", String::new(), 100000, false); println!("{} entities, {} meshes, {} triangles in {:?}", r.0.len(), lab.meshes.len(), lab.meshes.values().map(|m| m.triangles()).sum::<usize>(), t0.elapsed()); shots(&lab, a, Vec3::new(plan.centre[0], 0.0, plan.centre[1]), false); }
 }
 fn main() {
-    let args: Vec<String> = std::env::args().collect(); let a: Value = serde_json::from_str(args.get(2).map(|s| s.as_str()).unwrap_or("{}")).expect("json"); let (prof, _) = profile_from(&a); let rs = Library::get().resolve(&prof).unwrap(); let t0 = std::time::Instant::now();
+    let args: Vec<String> = std::env::args().collect(); let mut a: Value = serde_json::from_str(args.get(2).map(|s| s.as_str()).unwrap_or("{}")).expect("json"); let (prof, _) = profile_from(&a); let rs = Library::get().resolve(&prof).unwrap(); let t0 = std::time::Instant::now();
     match args[1].as_str() {
         // lab town '{"era":..,"settlement":..,"population":..,"seed":..,"plan":"out.json","shots":[{"eye":[x,h,z],"look":[x,h,z],"out":"a.png"}]}'
         "town" => {
@@ -138,13 +138,20 @@ fn main() {
         // lab city '{"era":..,"population_scale":1,"seed":..,"districts":[{"kind":"downtown"}],"plan":"out.json"}': a city of districts, all in one plan file
         "city" => {
             let g = ground(&a);
-            let reqs = city::requests(&a, false).unwrap();
-            let opt = city::CityOptions { centre: Vec2::ZERO, seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1), population_scale: a.get("population_scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32, max_buildings: 1500, essentials_only: true };
+            // (as plan_city does it: the port, the airport and the industry are sites, made elsewhere)
+            let mut reqs = city::requests(&a, a.get("coast").and_then(|v| v.as_bool()).unwrap_or(false)).unwrap(); reqs.retain(|r| !["port", "airport", "industrial"].contains(&r.kind.as_str()));
+            if let Some(total) = a.get("population").and_then(|v| v.as_f64()) { let all: u32 = reqs.iter().map(|r| city::district_population(r, &city::def_for(&r.kind, &prof.era).unwrap(), 1.0)).sum(); a["population_scale"] = json!((total / all as f64).clamp(0.05, 50.0)); }
+            let centre = a.get("centre").map(|v| Vec2::new(v[0].as_f64().unwrap() as f32, v[1].as_f64().unwrap() as f32)).unwrap_or(Vec2::ZERO);
+            let opt = city::CityOptions { centre, seed: a.get("seed").and_then(|v| v.as_u64()).unwrap_or(1), population_scale: a.get("population_scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32, max_buildings: 1500, essentials_only: true, taken: a.get("taken").and_then(|v| v.as_array()).into_iter().flatten().map(|t| (Vec2::new(t[0].as_f64().unwrap() as f32, t[1].as_f64().unwrap() as f32), t[2].as_f64().unwrap() as f32)).collect(), older: vec![] };
             let c = city::plan_city(g.as_ref(), &prof, &reqs, &opt).unwrap();
             println!("{} in {:?}", c.label, t0.elapsed());
             for d in &c.districts { println!("  {} ({}): {} buildings, {} roads, housed {}/{}, radius {}", d.name, d.kind, d.plan.buildings.len(), d.plan.roads.len(), d.plan.housed_households, d.plan.households, d.radius_m); }
             for n in &c.notes { println!("  note: {n}"); }
             println!("{} arterials", c.arterials.len());
+            // what stands or runs where it must not
+            let art = settlement::SettlementPlan { roads: c.arterials.clone(), ..settlement::SettlementPlan::empty() }; let mut all: Vec<(&str, &settlement::SettlementPlan)> = c.districts.iter().map(|d| (d.name.as_str(), &d.plan)).collect(); all.push(("arterials", &art));
+            let bad = clash::find(&all); let mut by: std::collections::BTreeMap<&str, (u32, f32)> = Default::default(); for b in &bad { let e = by.entry(b.kind).or_default(); e.0 += 1; e.1 += b.length_m; } println!("clashes {by:?}"); for b in bad.iter().take(a.get("show").and_then(|v| v.as_u64()).unwrap_or(15) as usize) { println!("  {} {:.0?} {:.0} m: {}", b.kind, b.pos, b.length_m, b.what); }
+            let inputs: Vec<_> = all.iter().flat_map(|(n, p)| p.roads.iter().map(move |r| roadnet::class::from_architect(r, n))).collect(); let net = roadnet::RoadNetwork::from_inputs(&inputs, Default::default(), &|x, z| g.height(x, z)).0; let mut parts = net.lane_components(); parts.sort_by_key(|c| std::cmp::Reverse(c.len())); println!("lanes {} cut off {}", parts.iter().map(|c| c.len()).sum::<usize>(), parts.iter().skip(1).map(|c| c.len()).sum::<usize>());
             if let Some(p) = a.get("plan").and_then(|v| v.as_str()) {
                 let mut all = c.districts[0].plan.clone();
                 all.roads.extend(c.arterials.clone());
