@@ -28,6 +28,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stone and glass of far towers cost less to draw. The picture is the same.
 - Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
   when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
+  is busy.
 - The minimap finds the people around you in one look through the city's entities, not one look for each of them.
 - No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when

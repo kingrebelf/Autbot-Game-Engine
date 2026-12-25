@@ -337,7 +337,7 @@ pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).start_handler(|_| crate::robust::step_back()).build().expect("side thread pool")
     })
 }
 
@@ -433,7 +433,10 @@ impl Engine {
             // ready long before the first flight reaches an arch)
             static START: std::sync::Once = std::sync::Once::new();
             START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| {
+                    crate::robust::step_back();
+                    drop(rock_meshes())
+                });
             });
         }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
