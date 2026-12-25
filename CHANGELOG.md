@@ -548,6 +548,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Where a road ends on another place's road (an avenue on an old town's street, an airport's road at its gate) one of the
   two comes level with the other, by a ramp done before its next junction, and the ground is graded with it. Steps up to
   15 m and thin dark gaps across the asphalt are gone. A finished highway stays as it is and the street comes to it.
+- `plan_building` levels the ground under the building, cut and fill, with banks around. On a slope the hill came up
+  through the ground floor.
 - `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America

@@ -945,7 +945,7 @@ Returns: `{name, label, rules, centre, radius_m, population, buildings_by_type, 
 
 ### `plan_building`
 
-Plan one building's interior to the era's codes: rooms sized by use, corridors, doors sized by kind, stairs with landings, handrails and guards, windows by glazing ratio, washrooms by fixture ratio, lights by lux, furniture with clearances so every door and item can be reached. Optionally build it as walls, floors, stairs and furniture.
+Plan one building's interior to the era's codes: rooms sized by use, corridors, doors sized by kind, stairs with landings, handrails and guards, windows by glazing ratio, washrooms by fixture ratio, lights by lux, furniture with clearances so every door and item can be reached. Optionally build it as walls, floors, stairs and furniture on levelled ground.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -974,7 +974,7 @@ Plan one building's interior to the era's codes: rooms sized by use, corridors, 
 | `name` | string | no | Tag suffix for the spawned entities (default 'building'). |
 | `title` | string | no | Public buildings (police_station, hospital, school, library, courthouse, prison, water_treatment, stadium...): the name on the signs, for example 'Holt Memorial Library'. Default: made up to fit the period and region, or taken from the lore book (kinds.<building>, sites.<name>). |
 | `town` | string | no | Town the made-up name belongs to. |
-| `clear` | boolean | no | With build: clear trees and grass from the footprint. Default true. |
+| `clear` | boolean | no | With build: level the ground under the building and clear it of plants. Default true; false leaves the land as it is and sets the floor above its highest point. |
 | `stream_interior` | boolean | no | With build: the rooms, inner walls, furniture, lights and stairs get interior = name, so world streaming keeps them live only within interior_radius (80 m) of the building; the exterior walls and roof stream with the surface. Default true. |
 | `max_entities` | integer | no | Most entities to spawn (default 3000). Range 1 to 262144. |
 | `detail` | string | no | summary (default) or full (every room, door, window, stair flight, railing and item). One of: summary, full. |

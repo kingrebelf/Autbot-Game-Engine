@@ -621,6 +621,31 @@ fn ends_of_two_plans_come_level() {
     }
 }
 
+/// The land never comes through the floor of a building put on a slope with a knoll between the corners.
+#[test]
+fn a_lone_building_stands_on_level_ground() {
+    struct Knoll;
+    impl Ground for Knoll {
+        fn height(&self, x: f32, z: f32) -> f32 {
+            100.0 + x * 0.2 + 4.0 * (-(Vec2::new(x - 12.0, z - 9.0).length_squared()) / 40.0).exp()
+        }
+        fn water_level(&self) -> f32 {
+            40.0
+        }
+    }
+    let o = geom::Obb { c: Vec2::new(5.0, 3.0), half: Vec2::new(32.0, 20.0), angle: 0.6 };
+    let (pad, top) = draw::building_pad(&Knoll, &o);
+    assert!(top > 104.0, "{top}: the knoll is seen");
+    assert!(pad.ya < top - 2.0 && pad.ya > 98.0);
+    let land = sites::Shaped::new(&Knoll, &[], std::slice::from_ref(&pad));
+    for i in -20..=20 {
+        for j in -20..=20 {
+            let p = o.to_world(o.half * Vec2::new(i as f32, j as f32) / 20.0);
+            assert!((land.height(p.x, p.y) - pad.ya).abs() < 0.01, "{p}: {}", land.height(p.x, p.y));
+        }
+    }
+}
+
 /// Somewhere to draw that only remembers what was put there.
 struct Bed(Vec<crate::scene::Entity>);
 
