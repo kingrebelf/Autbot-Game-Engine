@@ -1710,14 +1710,60 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
     }
 }
 
-fn hedge(uv: vec2f, base: vec3f, fw: f32) -> Mt {
-    let n = fbm_aa(uv * 6.0, 4u, 271u, 6.0, fw);
+// A clipped hedge: small leaves lying over each other in every direction, dark between them, the outer growth paler.
+// Layer 1: one leaf standing out of it (kit.rs Kb::hedge; uv.x is its tone, uv.y runs from stalk to tip).
+fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
+    if (layer == 1u) {
+        var one = mt(base * vec3f(1.15, 1.12, 0.9) * (0.65 + 0.7 * uv.x) * (0.8 + 0.3 * uv.y), 0.0, 0.55);
+        one.ao = 0.9;
+        return one;
+    }
     let big = fbm_aa(uv * 0.8, 3u, 272u, 0.8, fw);
-    let leaf = smoothstep(-0.3, 0.5, n);
-    var b = base * (0.6 + 0.6 * leaf) * (0.9 + 0.2 * big);
-    b = mix(b, b * vec3f(1.2, 1.1, 0.7), smoothstep(0.4, 0.8, big) * 0.4);
-    var o = mt(b, n * 0.06 + big * 0.08, 0.85);
-    o.ao = 0.55 + 0.45 * leaf;
+    let mid = fbm_aa(uv * 5.0, 3u, 271u, 5.0, fw);
+    // how it looks from further off: clumps, their hollows in shade
+    let clump = smoothstep(-0.45, 0.45, mid);
+    var tone = 0.52 + 0.62 * clump;
+    var ao = 0.5 + 0.5 * clump;
+    var h = mid * 0.03 + big * 0.05;
+    // (the single leaves, too small to tell apart, are still a grain)
+    let grain = fbm_aa(uv * 23.0, 2u, 276u, 23.0, fw);
+    tone *= 1.0 + 0.9 * grain + 0.7 * fbm_aa(uv * 11.0, 1u, 278u, 11.0, fw);
+    ao *= 1.0 - 0.5 * clamp(-grain * 2.0, 0.0, 1.0);
+    h += grain * 0.008;
+    let near = 1.0 - smoothstep(0.009, 0.024, fw);
+    if (near > 0.0) {
+        let p = uv / 0.030;
+        let c0 = floor(p);
+        var top = -1.0;
+        // (between them the next layer of leaves, in the shade of these)
+        var lt = 0.16 + 0.26 * smoothstep(0.35, 0.65, vn(uv * vec2f(47.0, 61.0), 277u) * 0.5 + 0.5);
+        var lh = -0.012;
+        for (var k = 0; k < 9; k++) {
+            let c = c0 + vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+            let r1 = h1(c, 273u);
+            let r2 = h1(c, 274u);
+            let r3 = h1(c, 275u);
+            let a = r3 * 6.2831853;
+            var q = p - c - 0.5 - (vec2f(r1, r2) - 0.5) * 0.8;
+            q = vec2f(q.x * cos(a) + q.y * sin(a), q.y * cos(a) - q.x * sin(a));
+            // an oval leaf 4 cm long with a point, folded along its rib
+            let w = 0.40 * (1.0 - q.x * q.x / 0.62) * (1.0 - 0.25 * q.x);
+            let order = fract(r1 * 7.0 + r2 * 3.0);
+            if (abs(q.y) < w && order > top) {
+                top = order;
+                let rim = 1.0 - abs(q.y) / max(w, 0.01);
+                lt = (0.55 + 0.75 * order) * (0.82 + 0.36 * r2) * (0.90 + 0.16 * smoothstep(0.0, 0.12, abs(q.y)));
+                lh = order * 0.012 + abs(q.y) * 0.004 + q.x * (r1 - 0.5) * 0.012 + 0.002 * min(rim * 4.0, 1.0);
+            }
+        }
+        tone = mix(tone, lt * (0.72 + 0.4 * clump), near);
+        ao = mix(ao, clamp(0.25 + 0.9 * top, 0.15, 1.0), near);
+        h += lh * near;
+    }
+    var b = base * tone * (0.9 + 0.25 * big);
+    b = mix(b, b * vec3f(1.25, 1.12, 0.75), smoothstep(0.2, 0.7, big + 0.3 * mid) * 0.5);
+    var o = mt(b, h, mix(0.85, 0.62, near));
+    o.ao = ao;
     return o;
 }
 
@@ -1805,11 +1851,22 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
     return vec3f(cover, c.y, cover * clamp(1.0 - c.x / r, 0.0, 1.0));
 }
 
-// Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn.
+// Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass)
         return lawn_mat(uv, vec3f(0.062, 0.104, 0.040), fw, wq);
+    }
+    if ((layer & 8u) == 8u) {
+        // bark mulch: chips lying every way, dark between them
+        let m = fbm_aa(uv * 0.7, 5u, 211u, 0.7, fw);
+        let q = uv + 0.02 * vec2f(sin(uv.y * 31.0), sin(uv.x * 27.0));
+        let c1 = vn(vec2f(q.x * 0.8 + q.y * 0.6, q.y * 0.8 - q.x * 0.6) * vec2f(26.0, 78.0), 215u);
+        let c2 = vn(vec2f(q.x * 0.4 - q.y * 0.9, q.y * 0.4 + q.x * 0.9) * vec2f(24.0, 71.0), 216u);
+        let top = max(c1, c2);
+        let show = 1.0 - smoothstep(0.006, 0.03, fw);
+        let b = base * (0.85 + 0.2 * m) * mix(1.0, mix(0.35, 1.45, smoothstep(-0.25, 0.6, top)), show) * (1.0 + 0.25 * m);
+        return mt(b, top * 0.012 * show + m * 0.02, 0.95);
     }
     let gravel = (layer & 1u) == 1u;
     let n = fbm_aa(wq * 0.7, 5u, 211u, 0.7, fw);
@@ -2796,7 +2853,7 @@ fn shade(i: VOut) -> vec4f {
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
         case 57u: { m = crop(uv, fw, layer, base); }
-        case 58u: { m = hedge(uv, base, fw); }
+        case 58u: { m = hedge(uv, base, fw, layer); }
         // vehicles (src/vehicle/materials.rs): the colour comes sampled from the mod's textures; the layer byte is roughness
         case 59u: {
             let r = f32(layer) / 255.0;

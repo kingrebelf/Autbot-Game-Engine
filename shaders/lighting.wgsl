@@ -701,7 +701,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
-    var refl_w = env_brdf(s.f0, rough, nov) * (1.0 - rough * 0.6);
+    // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
+    var refl_w = env_brdf(s.f0, rough, mix(nov, max(nov, 0.45), s.foliage)) * (1.0 - rough * 0.6);
     if (hair) {
         // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
         // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
