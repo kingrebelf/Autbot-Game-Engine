@@ -743,7 +743,7 @@ var<private> g_place_snow: f32 = -1.0;
 
 /// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
-const NIGHT_TOWN: vec3f = vec3f(0.230, 0.180, 0.135);
+const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
@@ -826,7 +826,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let lying = max(snow_lying(), select(G.season_c.y, g_place_snow, g_place_snow >= 0.0));
     // (ground and foliage share the sky and amount factors; tree_snow is the foliage rule written out)
     let n_up = dot(n, s.up);
-    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, s.sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
+    // (sky_vis, the map of the canopy, not the material's own guess: a clearing in a dense wood is white, the ferns under
+    // the trees round it are not)
+    let snowy = (1.0 - g_indoors) * smoothstep(0.15, 0.6, sky_vis) * min(lying * 1.6, 1.0) * mix(smoothstep(0.80 - 0.45 * lying, 0.98 - 0.30 * lying, n_up), clamp(0.35 + 0.75 * n_up, 0.0, 1.0) * 0.85, s.foliage);
     albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snowy);
     let rough = mix(mix(s.rough, min(s.rough, mix(0.07, 0.3, porous)), film * 0.85), 0.8, snowy);
     let nov = max(dot(n, v), 1e-3);
@@ -1629,11 +1631,11 @@ fn cirrus(dir: vec3f) -> vec4f {
     let bend = textureSampleLevel(cloud_noise, noise_sampler, pw * 4.0, 0.0);
     let al = 2.0 * pw.x + pw.z;
     let ac = 2.0 * pw.z - pw.x;
-    let q0 = vec3f(al, 3.0 * pw.y, 3.0 * ac) + (bend.gbr - 0.5) * vec3f(0.34, 0.0, 0.42);
+    let q0 = vec3f(al, 5.0 * pw.y, 5.0 * ac) + (bend.gbr - 0.5) * vec3f(0.30, 0.0, 0.16);
     let a0 = textureSampleLevel(cloud_noise, noise_sampler, q0, 0.0);
-    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 5.0, 5.0) + vec3f(0.0, 0.0, (a0.b - 0.5) * 0.30)), 0.0);
+    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 5.0, 5.0) + vec3f(0.0, 0.0, (a0.b - 0.5) * 0.08)), 0.0);
     // the fibres the streaks are combed into
-    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a1.g - 0.5) * 0.55 + (a0.g - 0.5) * 0.35)), 0.0);
+    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a1.g - 0.5) * 0.12 + (a0.g - 0.5) * 0.25)), 0.0);
     let cover = 0.30 + 0.35 * smoothstep(0.05, 0.5, G.style.z);
     var d = smoothstep(1.0 - cover, 1.35 - cover * 0.5, bend.r * 0.45 + a0.r * 0.55);
     d *= 0.30 + 0.70 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
@@ -1788,6 +1790,8 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         }
         // what has bounced about so often that it only seeps down (diffusion: thick cloud still lets a share through)
         lum += sun * (max(lup, 0.04) * 0.40 / (1.0 + 0.18 * od));
+        // over a town at night the street lamps light the clouds from below, a dull orange, brighter than the sky behind
+        lum += vec3f(0.080, 0.053, 0.034) * (G.swell2.z * G.style.y * (1.0 - 0.65 * f) * (0.55 + 0.45 * open_l) * (0.6 + 0.6 * exp(-max(c, 0.0) * 3.0)));
         // sky light: all of it at the tops, a part filtered down through the cloud at the base; and the lit ground
         lum += sky_l * (0.30 + 0.75 * f);
         // (between two billows less of everything comes in)

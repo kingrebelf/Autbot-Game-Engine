@@ -815,7 +815,7 @@ fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
-    let key = mix(0.33, mix(0.15, 0.21, G.swell2.z), G.style.y);
+    let key = mix(0.33, mix(0.15, 0.24, G.swell2.z), G.style.y);
     // Snow and bright cloud are white, not the middle grey a meter takes them for: a scene brighter than the season's
     // ordinary ground can be keeps part of it.
     let ground = 0.52 * (1.0 - 0.5 * smoothstep(0.8, 1.0, G.style.z));

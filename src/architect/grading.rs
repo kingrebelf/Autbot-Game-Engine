@@ -116,14 +116,18 @@ impl Line {
                 if len - s < 0.2 {
                     mouth.hi = mouth.hi.max(len + 1.0);
                 }
-                // Level both stations bracketing each return, even at a skew crossing.
-                let (lo, hi) = mouth.extent();
-                let a = self.s.partition_point(|&d| d < lo).saturating_sub(1);
-                let b = self.s.partition_point(|&d| d < hi).min(self.s.len() - 1);
-                self.distance[a..=b].fill(0.0);
-                self.mouths.push(mouth);
+                self.open(mouth);
             }
         }
+    }
+
+    // Level both stations bracketing each return, even at a skew crossing.
+    fn open(&mut self, mouth: Mouth) {
+        let (lo, hi) = mouth.extent();
+        let a = self.s.partition_point(|&d| d < lo).saturating_sub(1);
+        let b = self.s.partition_point(|&d| d < hi).min(self.s.len() - 1);
+        self.distance[a.min(b)..=b].fill(0.0);
+        self.mouths.push(mouth);
     }
 
     fn mark(&mut self, at: f32, half: f32) {
@@ -198,7 +202,52 @@ fn crossings(roads: &[&mut Road], lines: &mut [Line]) -> Vec<(usize, usize)> {
             cells.entry((mid.x, mid.y)).or_default().push((k, i));
         }
     }
+    carry(roads, lines);
     links
+}
+
+// A street is often cut into several roads that go on from each other. A crossing close to such a cut opens the kerb of
+// the next piece as well, or a few metres of it would stand in the junction.
+fn carry(roads: &[&mut Road], lines: &mut [Line]) {
+    let key = |p: Vec2| (p / 2.0).round().as_ivec2();
+    let mut ends: HashMap<glam::IVec2, Vec<(usize, bool)>> = HashMap::new();
+    for (k, l) in lines.iter().enumerate() {
+        for last in [false, true] {
+            ends.entry(key(if last { l.pts[l.pts.len() - 1] } else { l.pts[0] })).or_default().push((k, last));
+        }
+    }
+    // where a road stops and which way it was going there
+    let tip = |l: &Line, last: bool| {
+        let n = l.pts.len();
+        let (p, q) = if last { (l.pts[n - 1], l.pts[n - 2]) } else { (l.pts[0], l.pts[1]) };
+        (p, (p - q).normalize_or_zero())
+    };
+    let mut more: Vec<(usize, Mouth)> = vec![];
+    for (k, l) in lines.iter().enumerate() {
+        let len = l.s[l.s.len() - 1];
+        for last in [false, true] {
+            let (p, dir) = tip(l, last);
+            // (the mouths that reach past this end, measured from it outwards)
+            let past = l.mouths.iter().map(|m| if last { m.moved(-len) } else { m.turned(0.0) }).filter(|m| m.extent().1 > 0.1);
+            for m in past {
+                for &(o, at_end) in ends.get(&key(p)).into_iter().flatten() {
+                    let (q, back) = tip(&lines[o], at_end);
+                    if o == k || q.distance(p) > 0.1 || back.dot(dir) > -0.94 || (roads[o].width_m - roads[k].width_m).abs() > 0.5 {
+                        continue;
+                    }
+                    let to = lines[o].s[lines[o].s.len() - 1];
+                    let m = if at_end { m.turned(to) } else { m };
+                    let there = |x: &Mouth| x.side == m.side && x.lo <= m.lo.max(0.0) + 0.5 && x.hi >= m.hi.min(to) - 0.5;
+                    if !lines[o].mouths.iter().chain(more.iter().filter(|x| x.0 == o).map(|x| &x.1)).any(there) {
+                        more.push((o, m));
+                    }
+                }
+            }
+        }
+    }
+    for (o, m) in more {
+        lines[o].open(m);
+    }
 }
 
 fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32)> {
