@@ -65,6 +65,11 @@ var<private> air_wet: f32;      // the fine spray under falling rain and between
 var<private> air_cam: vec3f;    // the camera's place on the tiling noise (512 m)
 var<private> air_up: vec3f;     // up, and the wind's drift, in the body's frame
 
+// By day in fair weather there is nothing but an even thin mist: a few comparisons say so, and the rest is skipped.
+fn air_plain() -> bool {
+    return G.light.z < 0.003 && G.style.y <= 0.02 && G.style.w <= 0.0 && snow_fall() <= 0.0 && G.fog.x <= FOG_CLEAR
+        && G.swell2.y < 1.4 && G.sun_true.y > 0.30;
+}
 fn air_amounts() {
     let a0 = max(G.space.x - G.world.y, 0.0);
     air_fog = G.fog.x * G.space.y * exp(-a0 * G.fog.y);
@@ -234,12 +239,52 @@ fn crep_rays(uv: vec2f, clip: vec2f, d0: f32) -> vec3f {
     return acc * (gate * air * 0.035);
 }
 
+// The march through a thin even mist, which only shows the sun's shafts.
+fn thin_mist(i: VOut, d: f32) -> vec4f {
+    let far = rel_at(i.uv, d);
+    let len = length(far);
+    let dir = far / max(len, 1e-4);
+    let max_d = G.cascade_splits.w * 0.95;
+    let end = select(min(len, max_d), max_d, d <= 0.0);
+    const STEPS: i32 = 24;
+    let noise = ign(i.clip.xy);
+    let L = G.sun_dir.xyz;
+    let sun = G.sun_color.rgb * (G.sun_dir.w * PI * (hg(dot(dir, L), 0.55) * 0.8 + 0.2 / (4.0 * PI)));
+    let amb = sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * 0.45;
+    let sun_path = 45.0 / max(dot(local_up(vec3f(0.0)), L), 0.05);
+    var trans = 1.0;
+    var scat = vec3f(0.0);
+    var t0 = min(roof_ends(dir), end);
+    let start = t0;
+    for (var s = 0; s < STEPS; s++) {
+        let f1 = f32(s + 1) / f32(STEPS);
+        let t1 = start + (end - start) * f1 * f1;
+        let ds = t1 - t0;
+        let t = t0 + ds * noise;
+        t0 = t1;
+        let p = dir * t;
+        let sigma = G.light.z * exp(-clamp(p.y + G.cam_pos.y - G.light3.x, -30.0, 400.0) / 45.0);
+        if (sigma <= 1e-7) { continue; }
+        // (the clouds' shadows too: shafts fall through the gaps between them)
+        let vis = shadow_tap(p, t) * cloud_shadow_map_at(p) * exp(-sigma * sun_path);
+        let step_t = exp(-sigma * ds);
+        scat += (sun * vis + amb) * (trans * (1.0 - step_t));
+        trans *= step_t;
+    }
+    return vec4f(scat, trans);
+}
+
 @fragment
 fn fs_vol(i: VOut) -> @location(0) vec4f {
     let d = depth_at(vec2i(i.clip.xy) * 2);
     let rays = crep_rays(i.uv, i.clip.xy, d);
     // no air mist when the eye is under water
     if (G.misc.w > 0.0 || G.space.w > 0.99) { return vec4f(rays, 1.0); }
+    if (air_plain()) {
+        if (G.light.z <= 0.0) { return vec4f(rays, 1.0); }
+        let v = thin_mist(i, d);
+        return vec4f(v.rgb + rays, v.a);
+    }
     air_amounts();
     let lamps = air_lamps();
     let solid = air_mist + air_bank + air_low + air_dust;
@@ -258,7 +303,8 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     // (under a roof the air is a room's)
     let start = min(roof_ends(dir), end);
     // (the way into a fog is short)
-    let steps = select(24, 18, air_bank > 0.0);
+    let night = G.style.y > 0.5;
+    let steps = select(24, select(18, 14, night), air_bank > 0.0);
     let noise = ign(i.clip.xy);
     let L = G.sun_dir.xyz;
     let mu = dot(dir, L);
@@ -292,7 +338,7 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
         // (a thin mist is even: nobody would see its banks)
         var n = 0.42;
         if (uneven) {
-            let near = select(0.0, 1.0 - smoothstep(40.0, 110.0, t), patchy);
+            let near = select(0.0, 1.0 - smoothstep(40.0, 110.0, t), patchy && !night);
             n = air_bank_at(dir_b * t, max(log2(ds * 0.25), 0.0), near);
         }
         // the mist is never even: it is gathered in the thick of the banks
@@ -334,8 +380,12 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
 // depths agree this is a smooth blur of three samples each way, which also takes the grain of the march out.
 @fragment
 fn fs_vol_apply(i: VOut) -> @location(0) vec4f {
-    air_amounts();
-    if (!air_patchy() && air_mist < 0.003 && !air_lamps()) {
+    var plain = air_plain();
+    if (!plain) {
+        air_amounts();
+        plain = !air_patchy() && air_mist < 0.003 && !air_lamps();
+    }
+    if (plain) {
         // (so little light in clear air that no edge shows it)
         let px = 1.0 / vec2f(textureDimensions(t_a));
         var v = textureSampleLevel(t_a, s_clamp, i.uv + px * vec2f(0.5, 0.5), 0.0);
