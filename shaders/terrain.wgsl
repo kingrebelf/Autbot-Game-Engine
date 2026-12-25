@@ -2893,7 +2893,6 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
     // (nothing to look for where none grow)
     if (dot_w * thick > 0.0) {
-        let sd = G.sun_dir.xyz - geo_n * dot(G.sun_dir.xyz, geo_n);
         // (what stands up is not drawn out as the ground is at a low angle: a pixel seen square on)
         let fpd = dist * G.screen.w;
         // (8 m apart, and from further off clumps and outcrops 32 m apart)
