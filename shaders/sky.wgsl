@@ -417,7 +417,7 @@ fn lightning_sky(dir: vec3f, clear: f32) -> vec3f {
         let pw = wpos_from_rel(0u, dir * reach);
         let a = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(wpos_add(pw, vec3f(seed * 37.0, 0.0, seed * 11.0)), 13u), 0.0);
         let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pw, 11u), 1.0);
-        let thin = 1.0 - a.r * 0.75 - (b.g - 0.4) * 0.35;
+        let thin = 1.0 - a.r * 0.62 - b.r * 0.32 - (b.g - 0.4) * 0.08;
         // where in the cloud it burns: a few places along its way, not one round lamp
         let c1 = foot + (vec2f(bolt_hash(3.0, seed), bolt_hash(4.0, seed)) - 0.5) * 3600.0;
         let c2 = foot + (vec2f(bolt_hash(5.0, seed), bolt_hash(6.0, seed)) - 0.5) * 6000.0;
