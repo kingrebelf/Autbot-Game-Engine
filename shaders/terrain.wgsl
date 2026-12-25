@@ -1857,10 +1857,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Rills and ribs down the steep ground of the middle distance: 64 m and 16 m apart, strong on one hillside and faint on
     // the next, none on a sheer wall; the finer ones turned into the
     // beds of the wider. Water, stones and snow go down the beds, bedrock stands out on the ribs.
-    let rill_w = smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(10.0, 24.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(0.30, 0.50, slope)) * (0.2 + 0.8 * smoothstep(-0.2, 0.4, moist_n)) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world);
+    // (what would hardly show is not worked out at all)
+    let rill_w = max(1.1 * smoothstep(60.0, 220.0, dist) * (1.0 - smoothstep(10.0, 24.0, fpx)) * smoothstep(0.05, 0.16, slope) * (1.0 - smoothstep(0.30, 0.50, slope)) * (0.2 + 0.8 * smoothstep(-0.2, 0.4, moist_n)) * (1.0 - forest) * (1.0 - 0.8 * i.mesa.z) * (1.0 - 0.85 * bs.b.w) * (1.0 - tended.y) * select(0.0, 1.0, wet_world) - 0.1, 0.0);
     var bed = 0.0;                   // 1 in the bed of a rill, about -0.4 on the rib
     var rill_g = vec3f(0.0);
-    if (rill_w > 0.01) {
+    if (rill_w > 0.0) {
         let bn = transpose(rot) * geo_n;
         let bu = abs(transpose(rot) * up);
         var ax = 2u;
@@ -1873,7 +1874,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let r1 = rill(wp, a, c, 6u, d1, 1.3 * (var1 - 0.5) + 0.8 * (patch_n - 0.5), 0x711u);
         bed = 0.8 - 1.2 * r1.x;
         var g2 = d1 * (0.32 * r1.y);
-        let fine = 1.0 - smoothstep(3.0, 7.0, fpx);
+        let fine = (1.0 - smoothstep(3.0, 7.0, fpx)) * smoothstep(0.1, 0.3, rill_w);
         if (fine > 0.0) {
             // (down the wall of the wider bed as well)
             let gd = normalize(gg - g2 * 0.8);
@@ -2810,8 +2811,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (strata_w > 0.0) { n = normalize(mix(geo_n, strata_n, strata_w * (1.0 - snow_amt))); }
     // Ledges of bedded rock seen from afar: hard beds stand out and soft ones are eaten back, some 25 m and 8 m high and
     // no two alike, coming and going along the face. They catch the light on top and keep a dark line below.
-    let shelf_w = smoothstep(90.0, 300.0, dist) * rock_w * rk_bed * (1.0 - snow_amt) * (1.0 - ice_w) * smoothstep(0.06, 0.20, slope) * (1.0 - vsf.x);
-    if (shelf_w > 0.01) {
+    let shelf_w = max(1.1 * smoothstep(90.0, 300.0, dist) * rock_w * rk_bed * (1.0 - snow_amt) * (1.0 - ice_w) * smoothstep(0.06, 0.20, slope) * (1.0 - vsf.x) - 0.1, 0.0);
+    if (shelf_w > 0.0) {
         let along = vec2f(1.7 * moist_n, 3.0 * var1);
         let s1 = vnoise_d(vec2f(bed_y * (1.0 / 13.0) + 1.2 * moist_n, along.x + 0.5 * along.y), 0x721u) * (1.0 - smoothstep(5.0, 12.0, bed_px));
         let s2 = vnoise_d(vec2f(bed_y * (1.0 / 4.5), along.x + along.y), 0x722u) * (1.0 - smoothstep(1.6, 4.0, bed_px));
@@ -2822,7 +2823,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     n = normalize(n + g.w * (1.15 * (1.0 - snow_amt)) + snow_n * snow_amt);
     n = normalize(n + rot * joint_g * (1.0 - snow_amt));
-    if (rill_w > 0.01) {
+    if (rill_w > 0.0) {
         n = normalize(n - rot * rill_g * (1.0 - 0.6 * max(snow_amt, ice_w)));
         m.ao *= 1.0 - 0.2 * max(bed, 0.0);
     }
