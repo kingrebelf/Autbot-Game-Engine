@@ -75,10 +75,11 @@ fn lamps(p: vec3f, v: vec3f, white: f32) -> vec3f {
         let x = d2 / (range * range);
         let win = 1.0 - x * x;
         var att = win * win / (d2 + 0.25);
-        att *= lamp_cone(li, -l);
+        // (a headlamp's peak is some hundred times a street lamp's: a drop crosses the beam in a blink)
+        att *= lamp_cone(li, -l) * select(1.0, 0.15, li.color.w > -1.5 && li.dir_inner.w > 1.5);
         let on = max(dot(v, l), 0.0);
         let on2 = on * on;
-        sum += li.color.rgb * (att * mix(0.6 + 14.0 * on2 * on2 * on2, 2.2, white));
+        sum += li.color.rgb * (att * mix(0.6 + 8.0 * on2 * on2 * on2, 2.2, white));
     }
     return sum;
 }
