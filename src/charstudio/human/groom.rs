@@ -808,14 +808,19 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         "afro" => afro(&h, &mut sink, &mut rng, &d, &ink, r.hair_style != "afro"),
         "ponytail" | "bun" => {
             locks(&h, &mut sink, &mut rng, &d, &ink);
-            wisps(&h, &mut sink, &mut rng, &d, &ink);
+            wisps(&h, &mut sink, &mut rng, &d, &ink, 260.0);
             tail(&h, &mut sink, &mut rng, &d, &ink);
         }
         "short" if h.man => {
             cropped(&h, &mut sink, &mut rng, &d, &ink, 390);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
-        _ => locks(&h, &mut sink, &mut rng, &d, &ink),
+        _ => {
+            locks(&h, &mut sink, &mut rng, &d, &ink);
+            if d.n > 0.5 && matches!(style, "long" | "bob") {
+                wisps(&h, &mut sink, &mut rng, &d, &ink, 150.0);
+            }
+        }
     }
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
@@ -972,8 +977,8 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             shard: 1.0,
             wide: [w, w, w * 0.9],
             tile: if coil { strands::coarse() } else { strands::crop((u2 * 3.0) as usize + (r.grow < 0.7) as usize) },
-            tag: tag(0.42 + 0.22 * u, ink.share(r.q, u2), u),
-            occl: [0.6, 0.95],
+            tag: tag(if fade { 0.30 } else { 0.42 } + 0.20 * u, ink.share(r.q, u2), u),
+            occl: if fade { [0.5, 0.85] } else { [0.6, 0.95] },
             round: 0.15,
         };
         let (refs, w, head) = (r.refs, r.w, sink.head);
@@ -982,12 +987,12 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
 }
 
 /// The short fine hairs of the hairline, where hair is drawn back from it.
-fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
+fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32) {
     let edge = |q: Vec3| {
         let g = scalp(q, h.me.back, h.me.line);
         if g > 0.75 { 0.0 } else { g }
     };
-    for r in roots(h.ward, (260.0 * d.n) as usize, rng, |q| q.y > 6.5, edge) {
+    for r in roots(h.ward, (n * d.n) as usize, rng, |q| q.y > 6.5, edge) {
         let u = [rng.f(), rng.f(), rng.f()];
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
         let c = Comb { len: (0.010 + 0.018 * u[0] * u[0]) * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };

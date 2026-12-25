@@ -256,14 +256,14 @@ pub fn atlas() -> image::RgbaImage {
     }
     scatter(&mut s, 8 * COL, 0, 2 * q, 81, 1500, 0.10, [0.9, 1.7], |v| v);
     for y in 0..2 * q {
-        // (solid from three quarters on: nothing shines through the hair of the crown)
-        let k = ((y as f32 / (2.0 * q as f32) - 0.55) / 0.2).clamp(0.0, 1.0);
+        // (solid from seven eighths on: nothing shines through the hair of the crown)
+        let k = ((y as f32 / (2.0 * q as f32) - 0.68) / 0.2).clamp(0.0, 1.0);
         for x in 8 * COL + 1..9 * COL - 1 {
             let p = &mut s.px[y * W + x];
             let a = (1.0 - p[3]) * k;
             // (no depth: that marks what is no strand but the shade between them, and takes grey as a mixture. The
             // scalp's triangles each lie on the tile their own way: strong strands here would show every one of them)
-            let calm = 0.32 * p[3] + (p[0] - 0.32 * p[3]) * (0.45 - 0.3 * k);
+            let calm = 0.32 * p[3] + (p[0] - 0.32 * p[3]) * (0.7 - 0.55 * k);
             *p = [calm + 0.30 * a, p[1] + 0.5 * a, 0.0, p[3] + a];
         }
     }
