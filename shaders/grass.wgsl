@@ -56,17 +56,25 @@ const LEAF_FORM: f32 = 1000.0; // VOut.form of a broad leaf
 struct Crop { h: f32, dh: f32, w: f32, lean: f32, spread: f32, low: vec3f, top: vec3f };
 fn crop_look(c: i32) -> Crop {
     switch c {
-        case 0: { return Crop(0.74, 0.16, 0.0017, 0.10, 0.23, vec3f(0.200, 0.155, 0.078), vec3f(0.350, 0.262, 0.130)); }
+        case 0: { return Crop(0.72, 0.24, 0.0017, 0.16, 0.23, vec3f(0.105, 0.080, 0.040), vec3f(0.355, 0.262, 0.128)); }
         case 1: { return Crop(0.20, 0.13, 0.0036, 0.55, 0.10, vec3f(0.050, 0.085, 0.024), vec3f(0.092, 0.150, 0.040)); }
         case 2: { return Crop(0.26, 0.13, 0.0560, 0.95, 0.03, vec3f(0.046, 0.078, 0.032), vec3f(0.066, 0.112, 0.046)); }
         case 5: { return Crop(0.46, 0.20, 0.0042, 0.50, 0.05, vec3f(0.050, 0.082, 0.022), vec3f(0.115, 0.165, 0.042)); }
         default: { return Crop(0.13, 0.07, 0.0021, 0.12, 0.23, vec3f(0.230, 0.180, 0.095), vec3f(0.335, 0.270, 0.150)); }
     }
 }
+// How tall a crop stands at a place, about 1: richer and poorer soil a few strides across, and hollows where wind and rain
+// have pressed it down (x: height, y: how far it is laid, 0 to 1). A field all of one height is a cut block.
+fn crop_stand(crop: i32, p: vec2f) -> vec2f {
+    let a = vnoise_d(p * 0.085, 63u).x;
+    let b = vnoise_d(p * 0.31 + 7.7, 64u).x;
+    let laid = select(0.0, smoothstep(0.42, 0.72, vnoise_d(p * vec2f(0.055, 0.085) + 31.0, 65u).x + 0.22 * b), crop == 0);
+    return vec2f((1.0 + 0.15 * a + 0.10 * b) * (1.0 - 0.42 * laid), laid);
+}
 // Its colour at height t: no two plants alike, and broad drifts over the field.
 fn crop_color(k: Crop, p: vec2f, s: u32, t: f32) -> vec3f {
     let drift = vnoise_d(p * 0.06, 61u).x;
-    return mix(k.low, k.top, smoothstep(0.05, 0.85, t)) * (0.80 + 0.36 * rand_u(s + 41u) + 0.10 * drift) * mix(vec3f(1.05, 0.99, 0.90), vec3f(0.93, 1.02, 1.02), rand_u(s + 43u));
+    return mix(k.low, k.top, smoothstep(0.05, 0.85, t)) * (0.74 + 0.44 * rand_u(s + 41u) + 0.20 * drift) * mix(vec3f(1.0), vec3f(0.86, 1.02, 0.84), smoothstep(0.1, 0.8, -drift)) * mix(vec3f(1.05, 0.99, 0.90), vec3f(0.93, 1.02, 1.02), rand_u(s + 43u));
 }
 
 @group(2) @binding(0) var<storage, read> tufts: array<Tuft>;
@@ -191,7 +199,10 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let f = crop_ground(0u, wp);
         crop = f.crop;
         if (crop >= 0) {
-            if (rand_u(h0 + 31u) > smoothstep(0.3, 2.6, f.edge) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
+            if (rand_u(h0 + 31u) > smoothstep(0.0, 1.3, f.edge + 0.55 * vnoise_d(vec2f(ci & vec2i(0xffff)) * f32(mul) * 0.12, 66u).x) || (mul > 1 && (crop == 1 || crop == 2 || crop == 7))) { return out; }
+            // the sprayer's wheels keep two tracks open, every 12 m (as entity.wgsl crop_rows paints them)
+            let tl = fract(f.across / 12.0) * 12.0;
+            if (crop <= 1 && min(abs(tl - 5.0), abs(tl - 6.9)) < 0.24) { return out; }
             off += f.to_row;
             wp = wpos_add(wp, f.to_row);
             flat += rot * f.to_row;
@@ -450,8 +461,9 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     if (crop >= 0) {
         let k = crop_look(crop);
         root = p + vec2f(cos(ang), sin(ang)) * k.spread * sqrt(rand_u(bseed + 1u));
-        height = (k.h + k.dh * r2 + 0.06 * (patch_n - 0.5) * k.h) * mix(0.8, 1.0, keep);
-        lean = k.lean * (0.5 + r3);
+        let st = crop_stand(crop, p);
+        height = (k.h + k.dh * (r2 - 0.35)) * st.x * mix(0.8, 1.0, keep);
+        lean = k.lean * (0.5 + r3) + 0.9 * st.y;
         width = k.w * (0.8 + 0.5 * rand_u(bseed + 4u)) * (1.0 + (1.0 - keep) * 2.0);
         // (never thinner than about half a pixel)
         width = max(width, length(vec3f(root.x, h, root.y) - G.cam_pos.xyz) * 0.00050);
@@ -477,8 +489,11 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     var th = t;
     if (culm) {
         // (where the seed head begins and its half-width: an ear of grain is a hand's breadth, short and dense)
-        let ear = select(0.70, 0.86, crop == 0);
-        let ear_w = select((0.0040 + 0.0065 * cb.hue) * min(tb.tall + 0.3, 1.4), 0.0052 + 0.0022 * r3, crop == 0) * (1.0 + (1.0 - keep) * 2.0);
+        // (a wild grass's is a finger long and no wider than a pencil unless it is a loose panicle)
+        let loose = f32(h0 & 3u) / 3.0;
+        let ear = select(0.90 - 0.12 * cb.hue - 0.06 * loose, 0.86, crop == 0);
+        let far_w = 1.0 + (1.0 - keep) * 2.0;
+        let ear_w = select(mix(0.0021, 0.0068, loose) * (0.8 + 0.4 * r3) * min(tb.tall + 0.3, 1.2), 0.0052 + 0.0022 * r3, crop == 0) * far_w;
         // (a stalk never gets thinner than about a pixel, or its seed head would hang in the air)
         w = max(width, length(vec3f(root.x, h, root.y) - G.cam_pos.xyz) * 0.00050);
         if (nv == 33u) {
@@ -564,7 +579,7 @@ fn vs_far(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> 
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * 0.9;
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     var height = 0.60 * (0.45 + 0.75 * tb.amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w * (0.45 + 0.9 * rand_u(cseed + 3u)) * up;
-    if (crop >= 0) { let k = crop_look(crop); height = (k.h + k.dh * rand_u(cseed + 3u)) * up; }
+    if (crop >= 0) { let k = crop_look(crop); height = (k.h + k.dh * (rand_u(cseed + 3u) - 0.35)) * crop_stand(crop, p).x * up; }
     let time = G.cam_pos.w;
     let gust = wind_gust(p, time);
     let q = d + perp * s * (0.55 + 0.65 * rand_u(cseed + 6u)) + vec2f(1.0, 0.35) * (0.1 + gust) * G.fog.w * 0.2 * height * t;
@@ -627,7 +642,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     if (crop >= 0) {
         if (crop == 2) { return o; }
         let k = crop_look(crop);
-        ch = k.h * select(0.55 + 0.35 * rand_u(cseed + 3u), 1.0 + 0.5 * rand_u(cseed + 3u), crop == 7) * fade;
+        ch = k.h * select(0.55 + 0.35 * rand_u(cseed + 3u), 1.0 + 0.5 * rand_u(cseed + 3u), crop == 7) * crop_stand(crop, p).x * fade;
     }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
     // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
@@ -701,18 +716,19 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 let r = rand_u(i.card + u32(max(n, 0.0)) * 2246822519u + select(0u, 77u, i.side > 0.0));
                 let c = vec2f(shape * mix(0.34, 0.56, loose * r), n + 0.95 + 0.3 * r);
                 let d = vec2f(x, k) - c;
+                if (r < 0.42 * loose) { continue; } // (a panicle has gaps between its spikelets)
                 let out = mix(0.22, 0.42, r);
                 let al = (d.y + d.x * out) / 1.05;
                 let ac = (d.x - d.y * out) / (shape * mix(0.42, 0.30, loose));
                 if (al * al + ac * ac * (1.25 + 0.75 * al) < 1.0) {
                     hit = true;
-                    tone = (0.72 + 0.34 * r) * (1.0 - 0.35 * ac * ac) * (0.88 + 0.22 * al);
+                    tone = (0.66 + 0.46 * r) * (1.0 - 0.45 * ac * ac) * (0.84 + 0.30 * al) * (1.0 - 0.22 * i.side);
                     break;
                 }
             }
             if (!hit) { discard; }
             alb *= mix(0.9, tone, fine);
-        } else if (x > shape * 0.8) { discard; }
+        } else if (x > shape * mix(0.8, 0.5, loose)) { discard; }
         tt = 1.0;
     } else if (i.form >= LEAF_FORM) {
         // a broad leaf: a pale midrib, side veins with the blade bulging between them, a wavy edge, holes of slugs

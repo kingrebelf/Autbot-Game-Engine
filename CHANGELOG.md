@@ -2571,6 +2571,13 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
   tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
 
+### Trees and wheat further off
+- Trees seen from afar have broken outlines with sky between their sprays, and dark gaps between the boughs. They were
+  soft round lumps.
+- Wheat stands uneven in height and colour, laid flat here and there, with tractor lanes, and grass grows up to its edge.
+- Seed heads of wild grass are slim panicles instead of flat brown strips. Saplings carry leaves of different sizes at
+  uneven steps.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
