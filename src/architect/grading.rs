@@ -265,68 +265,120 @@ fn end_hit(l: &Line, i: usize, a: Vec2, b: Vec2, width: f32) -> Option<(f32, f32
 /// Bring the start of a road to the level `y` of what it leaves from. Where the land lies lower or higher it climbs or
 /// falls to its own line as steeply as such a road may, on a bank or in a cutting.
 pub(super) fn start_level(r: &mut Road, y: f32) {
-    let s = stations(&r.xz());
-    let Some(first) = r.points.first().map(|p| p[1]) else { return };
-    if (y - first).abs() < 0.02 {
-        return;
-    }
-    let grade = (r.max_grade_pct * 0.0085).clamp(0.03, 0.1);
-    let was: Vec<f32> = r.points.iter().map(|p| p[1]).collect();
-    let line: Vec<f32> = was.iter().zip(&s).map(|(&h, &d)| h.clamp(y - grade * d, y + grade * d)).collect();
-    // take the edge off where the two lines meet
-    let len = s[s.len() - 1];
-    for (i, p) in r.points.iter_mut().enumerate() {
-        let reach = 24.0f32.min(s[i]).min(len - s[i]);
-        let (lo, hi) = (s.partition_point(|&d| d < s[i] - reach - 0.01), s.partition_point(|&d| d <= s[i] + reach + 0.01));
-        // (only by what the ramp changes: the rest of the road is smooth as it is)
-        let off = |j: usize| line[j] - was[j];
-        let mean = (lo..hi).map(off).sum::<f32>() / (hi - lo).max(1) as f32;
-        p[1] = was[i] + mean;
-    }
-    r.measure(false).expect("a ramp permits additional earthwork");
+    end_level(r, false, y, f32::MAX);
 }
 
-/// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the last metres
-/// of a road that ends on another plan's. `plan` says whose road each is; true for the roads that have changed.
+/// `start_level` for either end. The ramp is done within `room` metres, steeper than usual if it has to be; false if
+/// that is too steep for any road.
+fn end_level(r: &mut Road, last: bool, y: f32, room: f32) -> bool {
+    let mut s = stations(&r.xz());
+    let n = s.len();
+    if n < 2 {
+        return false;
+    }
+    let len = s[n - 1];
+    if last {
+        s.iter_mut().for_each(|d| *d = len - *d);
+    }
+    let was: Vec<f32> = r.points.iter().map(|p| p[1]).collect();
+    let end = if last { n - 1 } else { 0 };
+    if (y - was[end]).abs() < 0.02 {
+        return true;
+    }
+    let room = room.min(len);
+    let mut grade = (r.max_grade_pct * 0.0085).clamp(0.03, 0.1);
+    let line = loop {
+        let line: Vec<f32> = was.iter().zip(&s).map(|(&h, &d)| h.clamp(y - grade * d, y + grade * d)).collect();
+        if line.iter().zip(&was).zip(&s).all(|((l, w), &d)| d < room - 0.5 || (l - w).abs() < 0.02) {
+            break line;
+        }
+        grade *= 1.15;
+        if grade > 0.16 {
+            return false;
+        }
+    };
+    // take the edge off where the two lines meet (only by what the ramp changes: the rest is smooth as it is)
+    for i in 0..n {
+        let reach = 24.0f32.min(s[i]).min((room - s[i]).max(0.0));
+        let near = |j: &usize| (s[*j] - s[i]).abs() <= reach + 0.01;
+        let (lo, hi) = ((0..=i).rev().take_while(near).last().unwrap_or(i), (i..n).take_while(near).last().unwrap_or(i));
+        r.points[i][1] = was[i] + (lo..=hi).map(|j| line[j] - was[j]).sum::<f32>() / (hi - lo + 1) as f32;
+    }
+    r.measure(false).expect("a ramp permits additional earthwork");
+    true
+}
+
+/// Where a road that ends on another plan's road meets it: come level with it. One of two roads that end on each other
+/// gives way, the longer one, and never a highway (`plan` MAX: those are drawn already) nor a road whose own plan has
+/// more roads at that end. True for the roads that have changed.
+fn level_ends(roads: &mut [&mut Road], plan: &[usize], links: &[(usize, usize)]) -> Vec<bool> {
+    let lines: Vec<(Vec<Vec2>, Vec<f32>)> = roads.iter().map(|r| r.xz()).map(|p| { let s = stations(&p); (p, s) }).collect();
+    let mut changed = vec![false; roads.len()];
+    // what each road touches, and where along it
+    let mut touch: Vec<Vec<(usize, f32)>> = vec![vec![]; roads.len()];
+    let mut offsets = vec![0];
+    lines.iter().for_each(|l| offsets.push(offsets[offsets.len() - 1] + l.0.len()));
+    for &(a, b) in links {
+        let place = |i: usize| { let k = offsets.partition_point(|&o| o <= i) - 1; (k, lines[k].1[i - offsets[k]]) };
+        let ((k, s), (o, t)) = (place(a), place(b));
+        touch[k].push((o, s));
+        touch[o].push((k, t));
+    }
+    let tip = |k: usize, last: bool| if last { lines[k].0[lines[k].0.len() - 1] } else { lines[k].0[0] };
+    let len = |k: usize| lines[k].1[lines[k].1.len() - 1];
+    // a road that may move this end: long enough, and alone in its plan there
+    let free = |k: usize, last: bool| {
+        plan[k] != usize::MAX && len(k) >= 30.0 && !touch[k].iter().any(|&(o, _)| plan[o] == plan[k] && geom::dist_point_poly(tip(k, last), &lines[o].0).0 < 0.6)
+    };
+    for k in 0..roads.len() {
+        for last in [false, true] {
+            if !free(k, last) {
+                continue;
+            }
+            let p = tip(k, last);
+            let from_end = |s: f32| if last { len(k) - s } else { s };
+            // the road it ends on: the one through this very point, else one whose lanes it reaches
+            let mut near: Vec<(f32, f32, usize)> = touch[k].iter().filter(|t| plan[t.0] != plan[k] && from_end(t.1) < roads[t.0].width_m + 8.0).map(|&(o, _)| {
+                let (d, s) = geom::dist_point_poly(p, &lines[o].0);
+                (d, s, o)
+            }).collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+            let Some(&(d, s, o)) = near.first().filter(|n| n.0 <= roads[n.2].width_m * 0.5) else { continue };
+            let i = lines[o].1.partition_point(|&x| x < s).clamp(1, lines[o].1.len() - 1);
+            let (s0, s1) = (lines[o].1[i - 1], lines[o].1[i]);
+            let t = ((s - s0) / (s1 - s0).max(1e-4)).clamp(0.0, 1.0);
+            let y = roads[o].points[i - 1][1] * (1.0 - t) + roads[o].points[i][1] * t;
+            let dy = (y - roads[k].points[if last { lines[k].0.len() - 1 } else { 0 }][1]).abs();
+            // (an end short of the other road's middle may lie under or over it)
+            if dy < 0.03 || d > 0.6 && dy > 3.5 {
+                continue;
+            }
+            // of two ends that meet, the longer road gives way
+            if let Some(end) = [false, true].into_iter().find(|&e| tip(o, e).distance(p) < 0.6) && free(o, end) && (len(o), o) > (len(k), k) {
+                continue;
+            }
+            // up to the next junction
+            let room = touch[k].iter().map(|t| (from_end(t.1), t.0)).filter(|t| t.0 > 25.0).map(|t| t.0 - roads[t.1].width_m * 0.5 - 6.0).fold(f32::MAX, f32::min);
+            changed[k] |= end_level(roads[k], last, y, room);
+        }
+    }
+    changed
+}
+
+/// Open the kerbs where roads of finished plans meet each other. The plans keep their heights, but for the end
+/// of a road that comes to another plan's (`level_ends`). `plan` says whose road each is; true for the roads that have changed.
 pub(super) fn seams(roads: &mut [&mut Road], plan: &[usize]) -> Vec<bool> {
-    const EASE_M: f32 = 30.0;
-    let mut offsets = vec![];
     let mut at = 0;
     let mut lines: Vec<_> = roads
         .iter()
         .map(|r| {
             let pts = r.xz();
-            offsets.push(at);
             at += pts.len();
             Line { offset: at - pts.len(), s: stations(&pts), distance: vec![f32::INFINITY; pts.len()], mouths: vec![], pts }
         })
         .collect();
     let links = crossings(roads, &mut lines);
-    let mut changed = vec![false; roads.len()];
-    let place = |i: usize| {
-        let k = offsets.partition_point(|&o| o <= i) - 1;
-        (k, i - offsets[k])
-    };
-    for (a, b) in links {
-        let ((k, i), (o, j)) = (place(a), place(b));
-        if plan[k] == plan[o] {
-            continue;
-        }
-        for (k, i, o, j) in [(k, i, o, j), (o, j, k, i)] {
-            let n = roads[k].points.len();
-            let (s, total) = (&lines[k].s, lines[k].s[n - 1]);
-            let dy = roads[o].points[j][1] - roads[k].points[i][1];
-            if i != 0 && i + 1 != n || total < EASE_M || !(0.03..3.5).contains(&dy.abs()) {
-                continue;
-            }
-            for (p, s) in roads[k].points.iter_mut().zip(s) {
-                let t = (1.0 - (s - if i == 0 { 0.0 } else { total }).abs() / EASE_M).max(0.0);
-                p[1] += dy * t * t * (3.0 - 2.0 * t);
-            }
-            changed[k] = true;
-            break;
-        }
-    }
+    let mut changed = level_ends(roads, plan, &links);
     for (k, (r, l)) in roads.iter_mut().zip(lines).enumerate() {
         if l.mouths.len() > r.mouths.len() {
             r.mouths = l.mouths;
