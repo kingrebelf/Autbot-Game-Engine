@@ -2257,7 +2257,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             m.albedo = mix(m.albedo, vec3f(sl), 0.70) * vec3f(1.62, 1.70, 1.52);
         }
         // the inside of a crown is dark: leaves there see little sky and less sun
-        m.albedo *= mix(0.55, 1.0, smoothstep(0.20, 0.80, i.ao));
+        m.albedo *= mix(select(0.55, 0.70, layer < 4), 1.0, smoothstep(0.20, 0.80, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = is_needle(layer);
@@ -2589,7 +2589,9 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // its shaded side is dim and green, not black)
         let blend = smoothstep(3.0, 20.0, length(i.rel));
         s.wrap = mix(0.12, 0.35, blend) * (1.0 - m.canopy);
-        s.leak = mix(0.10, 0.34, blend) * (1.0 - m.canopy);
+        // (broad leaves hand the light on far more than needles do: at noon the shaded half of a maple is a full mid green)
+        let broad = f32(((i.mat >> 8u) & 0xffu) < 4u && (i.mat & 0xffu) == MAT_LEAF);
+        s.leak = mix(0.10, mix(0.34, 0.44, broad), blend) * (1.0 - m.canopy);
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
@@ -2599,11 +2601,11 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (beyond the reach of the shadow map nothing says which side of a crown the rest of it shades: what glows is its rim,
         // a third of it, or a far slope against the sun is strewn with bright blots)
         let unshaded = smoothstep(0.4 * G.cascade_splits.w, G.cascade_splits.w, length(i.rel));
-        let thin = mix(0.22, 1.0, smoothstep(0.45, 0.95, height01)) * mix(1.0, 0.33, unshaded);
+        let thin = mix(mix(0.22, 0.42, broad), 1.0, smoothstep(0.45, 0.95, height01)) * mix(1.0, 0.33, unshaded);
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.12 + 0.88 * m.translucency) * 1.7 * thin;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
-        s.sky_vis = mix(mix(mix(0.42, 0.60, blend), 1.0, height01 * height01), 1.0, m.canopy);
+        s.sky_vis = mix(mix(mix(0.42, mix(0.60, 0.76, broad), blend), 1.0, height01 * height01), 1.0, m.canopy);
     } else {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
@@ -2749,7 +2751,8 @@ fn veg_alpha(i: VOut) -> f32 {
         let flat_on = mix(1.0, smoothstep(thin.x, thin.y, edge), smoothstep(4.0, 9.0, length(i.rel)));
         if (lod > 1.6) {
             var cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
-            if (layer < 4) { cover *= mix(1.0, spray_lace(i), clamp(lod - 1.6, 0.0, 1.0)); }
+            // (its own gaps between the leaves show the sky as long as a leaf is a pixel or two wide; past that the lace)
+            if (layer < 4) { cover *= mix(1.0, spray_lace(i), smoothstep(3.6, 4.8, lod)); }
             a = select(-1.0, 1.0, cover > ign(i.clip.xy + vec2f(23.0, 41.0)));
         }
         if (i.sea.w > 0.5) {

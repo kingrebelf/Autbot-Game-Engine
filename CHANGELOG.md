@@ -31,6 +31,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Mountain walls, ledges and rills
+- Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
+- From a distance, bedded rock shows ledges of uneven height that catch the light and keep a dark line below.
+- Slopes have winding rills and ribs that run downhill, with scree in the beds.
+
 ### Hearths that burn
 - The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
 - The soft shadows of a fire cost less than half as many rays with ray tracing on.
@@ -104,6 +109,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
   glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
 - Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
+- Tail lamps, indicators and bumper reflectors have depth: a faceted bowl and its bulbs seen through the lens.
+- In a city, paint and glass mirror houses as tall as the ones round them, with rows of windows, and at night their lit
+  windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -394,6 +402,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Asphalt close to the camera is a fine grain, no longer like loose gravel.
 - The paving of small city squares runs on to the pavement or ends in a granite edging instead of a grass bank, with
   clipped hedges along two sides and the tree pits lying on it, not under it.
+- City squares have bands of dark granite between their flagstones and an edging at every open side; short ways of bare
+  earth no longer stick out of the bank of old lanes.
+- Asphalt shows its single stones within a few metres of the eye. Setts are split granite with chipped edges, pits and
+  crystals, and no bright green line runs behind the pavements of old towns.
 - Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
@@ -652,6 +664,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Two roads that go on from each other in a bend share one cross-section and their kerbs and lines run on: a black
   wedge stayed open between them, and a slight bend took kerbs and paint away for a hundred metres.
 - Every gate of a port, airport or industrial estate gets a road (`road_to_town.other_gates`), not only the busiest one.
+- Towers and shops without a plot of their own are paved from their walls to the pavements of the streets along them.
+  A strip of grass lay before the shop windows, and people stood on it.
 - `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
@@ -2744,11 +2758,26 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Men's shoulders are as wide as real men's, not swimmers', and heads fit their bodies.
 - A knee no longer slips out between the threads of a skirt in a walk, shirts stay under jackets however an arm is held,
   and no two arms hang alike whatever is worn.
+- Hair, brows, lashes and stubble (and thin leaves) are soft in still pictures, where they were cut out in dots: a still
+  now averages all of its frames alike, and so do the first frames after a jump of the camera.
+- Skin has an uneven film instead of a waxy shine, cropped hair carries no band of light and thins out at the hairline,
+  and the two halves of a face differ by a millimetre or two.
 
 ### Entrance halls behind the glass
 - The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
   floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
 - No strip of soil sticks out like a shelf round the foot of towers any more.
+- Trees close by: a bough of oak, birch, beech or maple is painted as single leaves on twigs with the sky between them, not as a closed disc, and the shaded half of a crown passes on more light. Grain laid by the wind lies one way instead of crossing like hatching.
+
+### Real shops behind the shop windows
+- All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
+  another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
+- Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
+  machine, cakes under glass and price boards.
+
+### Truer mirror images in office glass
+- The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
+  before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
 
 ## 0.1.0
 

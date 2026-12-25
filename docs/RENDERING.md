@@ -325,11 +325,14 @@ and take the grain from a texture array.
 - **Weather** (`weather`): soot, runs, damp and moss, stronger on some buildings than on others (`g_age`, from the
   colour). A strip of wall under a sill has the tag `SILL_STAIN` (`src/architect/kit_building.rs`) and gets streaks.
 - **The street in office glass** (`facing_houses`): coated glass (offices, by the tint of their panes, and the drawn towers)
-  reflects about a fifth of what falls on it. Where no ray finds the real surroundings it mirrors a made-up row of houses
+  reflects a tenth to a fifth of what falls on it. Where no ray finds the real surroundings it mirrors a made-up row of houses
   24 m away with a taller one behind it, lit by the real sun and sky; above their roofs, the sky. The rooms behind are
   offices (`office_room`).
 - Glass marked `show: 5` (`Kb::show`) looks into an entrance hall (`hall_room`): one room behind all the panes of a front,
   with lifts, a desk, columns, seats and plants on planes at set depths. A pane lower than 1.6 m is the light over the doors.
+- **Shops** (`shop_room`): the panes a shop has side by side carry which pane of how many they are (`Kb::shop_pane`), so all
+  look into one room. It goes from the glass inwards and stops at the first thing met; `shelf_goods` and `clothes_rail`
+  draw stock on any plane. `Kb::show` says what is sold, `LETS` (signs.rs) who may rent it.
 - **Rooms** (`glass_room`): the ray goes on behind the pane into a box with furniture, cloth and goods; the sun is cast
   through the opening on its floor and walls. No geometry is drawn for it.
 - Try a change without compiling: `AUTBOT_SHADER_DIR=<folder>`. Pictures of fronts in several towns:
