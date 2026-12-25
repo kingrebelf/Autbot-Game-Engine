@@ -224,7 +224,7 @@ impl Coach {
         // two creases along the bonnet
         let xc = mix(0.36, 0.56, ((y + l.hl) / (l.cowl + l.hl)).clamp(0.0, 1.0)) * l.hw / 0.9;
         let d = (x.abs() - xc) / 0.05;
-        z += ahead * if self.modern() { 0.011 } else { 0.007 } * (-(d * d + 0.02).sqrt() * if x.abs() > xc { 0.6 } else { 1.6 }).exp();
+        z += ahead * if self.modern() { 0.011 } else { 0.007 } * (-((d * d + 0.02).sqrt() - 0.02f64.sqrt()) * if x.abs() > xc { 0.6 } else { 1.6 }).exp();
         // the bonnet stays high and turns down at the grille
         let nose = ((l.cowl - y) / (l.cowl + l.hl)).clamp(0.0, 1.0);
         if self.classic() {
@@ -311,8 +311,8 @@ impl Coach {
             let rise = Self::rise(p.y);
             let d = (h - rise) / 0.05;
             let fade = smooth(-l.hl + 0.25, -l.hl + 0.9, p.y) * (1.0 - smooth(l.hl - 0.6, l.hl - 0.15, p.y));
-            // (rounded over 3 mm; the metal over it falls in quickly, that under it is drawn in slowly)
-            puff += if self.classic() { 0.0 } else { 0.015 } * (-(d * d + 0.008).sqrt() * if d > 0.0 { 0.95 } else { 0.34 }).exp() * ks * fade;
+            // (0 at the crest itself, so that both sides meet there; rounded over 3 mm; the metal over it falls in quickly, that under it is drawn in slowly)
+            puff += if self.classic() { 0.0 } else { 0.0138 } * (-((d * d + 0.008).sqrt() - 0.008f64.sqrt()) * if d > 0.0 { 0.95 } else { 0.34 }).exp() * ks * fade;
             let dd = (h - 0.22) / 0.09;
             puff -= 0.012 * (-dd * dd).exp() * smooth(0.12, 0.5, self.from_arch(p.y, z)) * ks;
         } else if ks > 0.5 {

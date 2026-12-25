@@ -779,10 +779,12 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
     let noh = max(dot(n, h), 0.0);
     if (coat > 0.0) {
         let rc = clamp(coat_rough, 0.03, 1.0);
-        let a = max(rc * rc, 0.0009);
+        // (the sun is a disc half a degree wide: a coat smoother than that shows the disc, not a point too small for
+        // any pixel)
+        let a = max(rc * rc, 0.0055);
         if (ndl > 0.0) {
             let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(0.04, max(dot(v, h), 0.0));
-            col += sun_in * PI * min(spec, 16.0) * ndl * coat;
+            col += sun_in * PI * min(spec, 60.0) * ndl * coat;
         }
         col += env * occ * env_brdf(0.04, rc, nov) * coat;
     }

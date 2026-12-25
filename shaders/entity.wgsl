@@ -3802,8 +3802,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var add = vec3f(0.0);
     if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
     if (mid == 60u) {
-        // car glass: laminated or toughened, 4-5 mm, faintly green
-        tint = vec3f(0.86, 0.92, 0.89);
+        // car glass: laminated or toughened, 4-5 mm, greenish against the heat: some 77% of the light gets through
+        tint = vec3f(0.71, 0.80, 0.755);
         thick = 0.0045;
         if (layer == 9u) {
             // a laminated windscreen after a knock: it holds, crazed white (src/vehicle/procedural/skin.rs CRAZED)
