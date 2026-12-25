@@ -303,6 +303,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   lines of the road.
 - One set of lines on a car park, where the cars stand: two or three were painted over each other.
 - Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- The paving of small city squares runs on to the pavement or ends in a granite edging instead of a grass bank, with
+  clipped hedges along two sides and the tree pits lying on it, not under it.
 - Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own

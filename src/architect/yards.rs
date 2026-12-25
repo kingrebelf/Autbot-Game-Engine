@@ -465,13 +465,13 @@ impl Yards<'_, '_> {
 
     /// What a planted tree stands in: a kerbed pit in paving ("tree_pit") or a ring of bark mulch in grass ("mulch"),
     /// with the two stakes a young tree is tied to when it is one.
-    fn tree_foot(&mut self, kind: &str, p: Vec2) {
+    fn tree_foot(&mut self, kind: &str, p: Vec2, on: Option<&Sheet>) {
         if self.only.is_some() {
             return;
         }
         let kind = if super::draw::young(p) { format!("{kind}_staked") } else { kind.to_string() };
         let rim = (0..8).map(|k| p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 0.75);
-        let posts = std::iter::once(p).chain(rim).map(|q| Vec3::new(q.x, self.y(q), q.y)).collect();
+        let posts = std::iter::once(p).chain(rim).map(|q| Vec3::new(q.x, on.map_or_else(|| self.y(q), |s| s.at(q)), q.y)).collect();
         self.patch(p).1.push((kind, posts, (p.x * 8.0) as i64 as u64 ^ ((p.y * 8.0) as i64 as u64) << 20));
     }
 
@@ -523,15 +523,65 @@ impl Yards<'_, '_> {
         self.patch(lot.to_world(Vec2::new((x[0] + x[1]) * 0.5, z0))).0.push((surface.into(), rows));
     }
 
+    /// The edge of a paved square: carried on to the pavement where a street runs along it, else a granite edging.
+    fn border(&mut self, surface: &str, o: &Obb, sheet: &Sheet) {
+        let (hx, hz) = (o.half.x, o.half.y);
+        let corners = [Vec2::new(-hx, -hz), Vec2::new(hx, -hz), Vec2::new(hx, hz), Vec2::new(-hx, hz)];
+        for k in 0..4 {
+            let (a, b) = (o.to_world(corners[k]), o.to_world(corners[(k + 1) % 4]));
+            let mut out = (b - a).normalize_or_zero().perp();
+            if out.dot(a - o.c) < 0.0 {
+                out = -out;
+            }
+            let n = (a.distance(b) / 1.5).ceil().max(1.0) as usize;
+            let inner = |i: usize| {
+                let p = a.lerp(b, i as f32 / n as f32) - out * 0.05;
+                Vec3::new(p.x, sheet.at(p) + 0.012, p.y)
+            };
+            // where the slabs begin, straight out
+            let slabs: Vec<Option<Vec3>> = (0..=n)
+                .map(|i| {
+                    let p = inner(i);
+                    (0..14).map(|t| p.xz() + out * (t as f32 * 0.25)).find(|q| self.slab_at(*q).is_some()).and_then(|q| {
+                        let q = q + out * 0.3;
+                        let y = self.slab_at(q).or_else(|| self.slab_at(q - out * 0.3))?;
+                        ((y - p.y).abs() < 0.6).then(|| Vec3::new(q.x, y + 0.006, q.y))
+                    })
+                })
+                .collect();
+            let mut i = 0;
+            while i < n {
+                let joined = |i: usize| slabs[i].is_some() && slabs[i + 1].is_some();
+                let end = (i..n).find(|j| joined(*j) != joined(i)).unwrap_or(n);
+                let mid = (inner(i).xz() + inner(end).xz()) * 0.5;
+                if joined(i) {
+                    let rows = (i..=end).filter_map(|j| Some(vec![inner(j), slabs[j]?])).collect();
+                    self.patch(mid).0.push((surface.into(), rows));
+                } else {
+                    let posts = (i..=end).map(inner).collect();
+                    self.patch(mid).1.push(("edging".into(), posts, i as u64));
+                }
+                i = end;
+            }
+        }
+    }
+
     fn fence(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64) {
         let l = a.distance(b);
         if kind.is_empty() || l < 0.8 {
             return;
         }
         self.fences.push((a, b));
-        let n = (l / 2.4).round().max(1.0) as usize;
-        let posts = (0..=n).map(|i| a.lerp(b, i as f32 / n as f32)).map(|p| Vec3::new(p.x, self.y(p), p.y)).collect();
+        let posts = posts(a, b, &|p| self.y(p));
         self.patch((a + b) * 0.5).1.push((kind.into(), posts, seed));
+    }
+
+    /// The same at a height of its own.
+    fn run(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64, y: &dyn Fn(Vec2) -> f32) {
+        if a.distance(b) > 0.8 {
+            self.fences.push((a, b));
+            self.patch((a + b) * 0.5).1.push((kind.into(), posts(a, b, y), seed));
+        }
     }
 
     fn finish(self) {
@@ -561,6 +611,11 @@ impl Yards<'_, '_> {
             pt.put_tree(kind, Vec3::new(p.x, y - 0.03, p.y), size, json!({"feature": "garden_tree"}));
         }
     }
+}
+
+fn posts(a: Vec2, b: Vec2, y: &dyn Fn(Vec2) -> f32) -> Vec<Vec3> {
+    let n = (a.distance(b) / 2.4).round().max(1.0) as usize;
+    (0..=n).map(|i| a.lerp(b, i as f32 / n as f32)).map(|p| Vec3::new(p.x, y(p), p.y)).collect()
 }
 
 /// A small stream of dice that depends only on the building.
@@ -661,7 +716,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
 
     ys.plants.retain(|p| clear(p.0, 0.4));
     for s in &plan.squares {
-        square(&mut ys, &h, s, &mut Dice(plan.seed ^ 0x77));
+        square(&mut ys, &h, s, super::draw::square_surface(plan), &mut Dice(plan.seed ^ 0x77));
     }
     let trees = ys.plants.iter().map(|p| p.0).collect();
     let fences = std::mem::take(&mut ys.fences);
@@ -893,7 +948,7 @@ fn approach(ys: &mut Yards, h: &Habit, b: &Site, roads: &[(Vec<Vec2>, f32)], r: 
             for side in [1.0f32, -1.0] {
                 let p = end + d * s + d.perp() * side * (width * 0.5 + 2.4);
                 ys.plants.push(Plant(p, h.trees[0], 0.42 + r.f() * 0.12));
-                ys.tree_foot("mulch", p);
+                ys.tree_foot("mulch", p, None);
             }
             s += 7.5;
         }
@@ -902,7 +957,7 @@ fn approach(ys: &mut Yards, h: &Habit, b: &Site, roads: &[(Vec<Vec2>, f32)], r: 
 
 /// What stands on a square: a park with paths, lawns and trees in towns with cars, trees round the edge of a
 /// paved place elsewhere. Market squares stay open for the market.
-fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
+fn square(ys: &mut Yards, h: &Habit, s: &Square, surface: &str, r: &mut Dice) {
     let o = s.obb;
     let (hx, hz) = (o.half.x, o.half.y);
     if hx.min(hz) < 6.0 || !s.kind.starts_with("pocket") && hx.min(hz) < 9.0 || !matches!(s.kind.as_str(), "plaza" | "green" | "pocket_plaza" | "pocket_park") {
@@ -939,6 +994,20 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
             bench(ys, o.to_world(Vec2::new(sx * core * 0.6, sz * (core - 0.9))), az * -sz);
         }
     }
+    // paving (draw.rs lays it) that the edges, the trees and what is planted between them have to follow
+    let sheet = (!lawn).then(|| Sheet::new(&super::draw::sheet_rows(&*ys.pt.e.ground_fn(), Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, 1.5, 2.0)));
+    if let Some(sheet) = &sheet {
+        ys.border(surface, &o, sheet);
+        if h.cars {
+            // clipped hedges in long beds on two sides, with room to walk in at the corners and the middle
+            for z in [-1.0f32, 1.0] {
+                for x in [-1.0f32, 1.0] {
+                    let at = |u: f32| o.to_world(Vec2::new(x * u, z * (hz - 1.2)));
+                    ys.run("low_hedge", at(3.0), at(hx - 2.5), 7, &|p| sheet.at(p));
+                }
+            }
+        }
+    }
     let step = if lawn { 10.0 } else { 8.5 };
     let inset = if lawn { 5.0 } else { 3.0 };
     let (w, d) = (hx - inset, hz - inset);
@@ -954,7 +1023,7 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
             }
             let p = o.to_world(p);
             ys.plants.push(Plant(p, h.trees[0], 0.48 + r.f() * 0.14));
-            ys.tree_foot(if lawn { "mulch" } else { "tree_pit" }, p);
+            ys.tree_foot(if lawn { "mulch" } else { "tree_pit" }, p, sheet.as_ref());
         }
     }
     if lawn {
