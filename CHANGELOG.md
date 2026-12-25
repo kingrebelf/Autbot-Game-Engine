@@ -68,6 +68,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
   floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
 
+### Kitchens and bakeries
+- A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
+- Breads, rolls and cakes differ in size, shape and browning, loaves are slashed, croissants are curled.
+- No shop door opens through a cafe chair any more, and painted door frames no longer show streaks.
+
 ### Streets closer to what one sees in a city
 - Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
   most vans are white. One in eleven is a van, where it was one in five.
