@@ -41,6 +41,8 @@ pub struct Chunk {
     pub rig: Option<Rig>,
     /// how the parts of it that belong to a deform group look once that has fired
     pub damage: Vec<DamageLook>,
+    /// the built-in cars' panels bend smoothly instead of hanging on `binds` (bend.rs)
+    pub bend: Option<std::sync::Arc<super::bend::Bend>>,
 }
 
 /// Vertices that change when a deform group fires (`deformMaterialBase` -> `deformMaterialDamaged`): a side
@@ -159,6 +161,13 @@ pub struct Visual {
     pub triangles: usize,
     /// flexbodies whose vertices did not sit among their nodes as BeamNG reads them (see [`place_flexbody`])
     pub placement: Vec<Placement>,
+}
+
+impl Visual {
+    /// Nothing to draw.
+    pub fn none() -> Visual {
+        Visual { mesh: Mesh { vertices: vec![], indices: vec![] }, chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: 0, triangles: 0, placement: vec![] }
+    }
 }
 
 /// A flexbody that did not fit its nodes as read: how far off it was, and what was done about it.
@@ -703,7 +712,7 @@ fn push_chunk(vis: &mut Visual, name: String, verts: Vec<Vertex>, binds: Vec<Bin
     nodes.sort_unstable();
     nodes.dedup();
     let last = vec![Vec3::splat(f32::MAX); nodes.len()];
-    vis.chunks.push(Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None, damage: vec![] });
+    vis.chunks.push(Chunk { name, first, binds, verts, nodes, last, dirty: true, rig: None, damage: vec![], bend: None });
 }
 
 /// A tyre of the wheel's size, bound to its tyre and hub nodes, so it squashes, rolls and goes flat.
@@ -837,6 +846,10 @@ pub fn update_of(vis: &mut Visual, local: &[Vec3], eps: f32, of: impl Fn(&str) -
             ch.last[k] = local[n as usize];
         }
         ch.dirty = false;
+        if let Some(b) = &ch.bend {
+            out.push((ch.first, gone(&ch.damage, b.vertices(local, &ch.verts))));
+            continue;
+        }
         let verts: Vec<Vertex> = ch
             .binds
             .par_iter()

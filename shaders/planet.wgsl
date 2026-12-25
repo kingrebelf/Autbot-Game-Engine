@@ -2192,7 +2192,7 @@ fn stamp_height(b: u32, p: WPos, h_in: f32) -> f32 {
         let k = edit_next(&it);
         if (k == STAMP_NONE) { break; }
         let st = edit_at(k);
-        if (st.ci.w != i32(b)) { continue; }
+        if (st.ci.w != i32(b) || st.p.y > 6.5) { continue; }
         let bed_sample = edit_sample(st, p);
         let d = bed_sample.x;
         let t = bed_sample.z * (1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 0.01), d));
@@ -2266,7 +2266,7 @@ fn vegetation_run(b: u32, p: WPos, run: vec2u, m0: f32) -> f32 {
     for (var n = run.x; n < run.y; n++) {
         if (m <= 0.0) { break; }
         let st = edit_at(stamp_word(n));
-        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.5 && st.p.y < 4.5) || st.p.y > 5.5) { continue; }
+        if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.5 && st.p.y < 4.5) || (st.p.y > 5.5 && st.p.y < 6.5)) { continue; }
         let extra = select(st.p.z * 0.5, 0.0, st.p.y >= 1.5);
         let d = edit_sample(st, p).x;
         m = min(m, smoothstep(st.cf.w + extra * 0.6, st.cf.w + extra + 2.0, d));
@@ -2296,6 +2296,50 @@ fn mown_run(b: u32, p: WPos, run: vec2u, w0: f32) -> f32 {
         w = max(w, 1.0 - smoothstep(st.cf.w, st.cf.w + max(st.p.z, 1.0), d));
     }
     return w;
+}
+
+// The field at p (edits of kind 7 + crop, procgen.rs CROP). crop < 0: none. to_row: from p to the nearest plant's place in
+// the drill rows of that crop, along the ground (body axes, metres); edge: metres to the field's nearest side.
+struct CropAt { crop: i32, edge: f32, to_row: vec3f };
+fn crop_ground(b: u32, p: WPos) -> CropAt {
+    let it = edit_iter(b, p);
+    var o = CropAt(-1, 0.0, vec3f(0.0));
+    o = crop_run(b, p, it.r0, o);
+    o = crop_run(b, p, it.r1, o);
+    o = crop_run(b, p, it.r2, o);
+    return crop_run(b, p, it.r3, o);
+}
+fn crop_run(b: u32, p: WPos, run: vec2u, o0: CropAt) -> CropAt {
+    if (o0.crop >= 0) { return o0; }
+    for (var n = run.x; n < run.y; n++) {
+        let st = edit_at(stamp_word(n));
+        if (st.ci.w != i32(b) || st.p.y < 6.5 || st.p.w <= 0.0) { continue; }
+        let delta = vec3f(p.i - st.ci.xyz) + (p.f - st.cf.xyz);
+        let axis = bitcast<vec4f>(stamp_buf[stamp_buf[2].y + u32(st.p.w) - 1u]).xyz;
+        let len = max(length(axis), 1e-3);
+        let dir = axis / len;
+        let side = normalize(cross(normalize(vec3f(st.ci.xyz)), dir));
+        let u = dot(delta, dir);
+        let v = dot(delta, side);
+        let edge = min(min(u, len - u), st.cf.w - abs(v));
+        if (edge <= 0.0) { continue; }
+        let crop = i32(st.p.y - 7.0 + 0.5);
+        // (the rows entity.wgsl crop_rows paints on the soil: how far apart along and across them, and where they start)
+        var step = vec2f(0.0);
+        var start = vec2f(0.0);
+        switch crop {
+            case 1: { step = vec2f(0.0, 0.17); start = vec2f(0.0, 0.5); }
+            case 2: { step = vec2f(0.4, 0.75); start = vec2f(0.5, 0.5); }
+            case 5: { step = vec2f(0.3, 0.3); }
+            case 7: { step = vec2f(0.0, 0.17); }
+            default: {}
+        }
+        var q = vec2f(u, v);
+        if (step.x > 0.0) { q.x = (round(u / step.x - start.x) + start.x) * step.x; }
+        if (step.y > 0.0) { q.y = (round(v / step.y - start.y) + start.y) * step.y; }
+        return CropAt(crop, edge, dir * (q.x - u) + side * (q.y - v));
+    }
+    return o0;
 }
 
 // How far the ground at p was cleared, levelled or paved by a terrain edit, 0..1 (towns, their fields, roads, glades):

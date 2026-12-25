@@ -400,16 +400,26 @@ fn default_colour(f: u32) -> [f32; 3] {
     }
 }
 
+/// The headlamp patterns of shaders/lighting.wgsl (`headlamp`).
+pub fn beam(f: u32) -> Option<f32> {
+    match f {
+        F_LOWBEAM => Some(2.0),
+        F_HIGHBEAM => Some(3.0),
+        F_FOG => Some(4.0),
+        _ => None,
+    }
+}
+
 /// BeamNG's light brightness and range to the engine's (src/lights.rs: brightness 1 = the noon sun at 1 m).
 fn scale_light(f: u32, bng: f32, range: f32) -> (f32, f32) {
     match f {
         F_LOWBEAM => (30.0 * bng / 0.7, range.clamp(20.0, 60.0)),
         F_HIGHBEAM => (55.0 * bng / 0.8, range.clamp(40.0, 100.0)),
         F_FOG => (10.0, range.clamp(10.0, 30.0)),
-        F_BRAKE => (0.9, 7.0),
-        F_TAIL => (0.25, 4.0),
-        F_REVERSE => (2.5, 10.0),
-        F_SIGNAL_L | F_SIGNAL_R => (0.6, 5.0),
+        F_BRAKE => (0.35, 7.0),
+        F_TAIL => (0.05, 4.0),
+        F_REVERSE => (1.0, 10.0),
+        F_SIGNAL_L | F_SIGNAL_R => (0.4, 5.0),
         _ => (0.4, 4.0),
     }
 }
