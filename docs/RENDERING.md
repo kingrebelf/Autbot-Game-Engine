@@ -714,7 +714,7 @@ nothing is drawn.
 
 - **Boxes.** Drops and flakes fill three boxes of 10, 30 and 90 m that wrap round the camera, so each keeps its place in
   the world while you move through it. What stands in front of them hides them (the scene's depth). At most 44,000
-  drops and 60,000 flakes, fewer the lighter it falls.
+  drops and 100,000 flakes, fewer the lighter it falls.
 - **Rain.** Drops of 1 to 3.4 mm fall at 6 to 9 m/s and lean with the wind and its gusts. A streak is as long as the drop
   moves past the eye while a shutter of 1/60 s is open, so from a moving car they come at the windscreen. A
   streak is never thinner than a pixel; it gets fainter instead. A drop shows what it bends into the eye, mostly sky:

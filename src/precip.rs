@@ -6,7 +6,7 @@
 use crate::renderer::Globals;
 use glam::{DVec3, Vec3};
 
-/// Everything repeats after this many metres: a whole number of times each box (10, 30 and 90 m) and the splashes'
+/// Everything repeats after this many metres: a whole number of times each box (8, 10, 16, 30, 60 and 90 m) and the splashes'
 /// cells (0.24 m).
 const WRAP: f64 = 1440.0;
 /// Speeds are sixteenths of the fastest, so a fall wrapped at sixteen times `WRAP` fits every box at every speed.
@@ -16,9 +16,9 @@ const WRAP_CLOCK: f64 = 8.0 * std::f64::consts::PI;
 /// m/s of the fastest drop and flake (precip.wgsl).
 const DROP_V: f64 = 9.0;
 const FLAKE_V: f64 = 1.6;
-/// Most drops and flakes: a quarter each in the near and the far box, half in the middle one.
+/// Most drops and flakes: a quarter in each of four boxes (precip.wgsl box_of, snow_box_of).
 const DROPS: f32 = 44_000.0;
-const FLAKES: f32 = 60_000.0;
+const FLAKES: f32 = 100_000.0;
 /// Cells of splashes round the camera, a side (precip.wgsl CELLS).
 const CELLS: u32 = 84;
 /// Sides of a curtain's tube (precip.wgsl VEIL_SIDES).
@@ -99,7 +99,7 @@ impl State {
         };
         let c = Counts {
             rain: (DROPS * rain.powf(0.8)) as u32,
-            snow: (FLAKES * snow) as u32,
+            snow: (FLAKES * snow.powf(0.7)) as u32,
             splashes: if rain > 0.0 { CELLS * CELLS } else { 0 },
             veils: if rain > 0.2 || snow > 0.1 { 3 } else { 0 },
         };
@@ -222,11 +222,11 @@ mod tests {
     /// The wrapped sums fit the shader's boxes, cells and speeds, and a change of wind moves nothing by a jump.
     #[test]
     fn sums_wrap_without_a_jump() {
-        for b in [10.0, 30.0, 90.0, 0.24] {
+        for b in [8.0, 10.0, 16.0, 30.0, 60.0, 90.0, 0.24] {
             assert!((WRAP / b - (WRAP / b).round()).abs() < 1e-9, "{b}");
         }
         for k in 8..=16 {
-            for b in [10.0, 30.0, 90.0, 2.5] {
+            for b in [8.0, 10.0, 16.0, 30.0, 60.0, 90.0, 2.5] {
                 let n = WRAP_FALL * k as f64 / 16.0 / b;
                 assert!((n - n.round()).abs() < 1e-9, "{k} {b}");
             }

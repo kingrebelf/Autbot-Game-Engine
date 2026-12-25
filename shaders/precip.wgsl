@@ -118,6 +118,12 @@ fn box_of(i: u32) -> f32 {
     return sizes[i & 3u];
 }
 
+// (flakes stay finer to the eye, so theirs are closer)
+fn snow_box_of(i: u32) -> f32 {
+    var sizes = array<f32, 4>(8.0, 16.0, 30.0, 60.0);
+    return sizes[i & 3u];
+}
+
 // Where thing `i` of a box of `b` metres is, from the camera, `fallen` metres after the start: the box begins a little under the
 // ground the camera stands over.
 fn in_box(i: u32, b: f32, fallen: f32, shift: vec3f) -> vec3f {
@@ -183,7 +189,7 @@ fn fs_rain(i: VOut) -> @location(0) vec4f {
 
 @vertex
 fn vs_snow(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut {
-    let b = box_of(ii);
+    let b = snow_box_of(ii);
     let h = rand_u(ii * 7u + 4u);
     let k = 8.0 + floor(h * 8.99);
     // each flake rides its own small eddies
@@ -332,7 +338,7 @@ fn fs_splash(i: VOut) -> @location(0) vec4f {
             let w = i.uv - foot;
             let h = clamp(dot(w, jet) / max(dot(jet, jet), 1e-4), 0.0, 1.0);
             let off = length(w - jet * h) / (wide * (1.0 - 0.5 * h));
-            a += 0.6 * slim * grow * exp(-off * off) * (1.0 - 0.7 * h);
+            a += 0.48 * slim * grow * exp(-off * off) * (1.0 - 0.7 * h);
         }
     }
     // and the droplets it throws
@@ -426,11 +432,12 @@ fn fs_veil(i: VeilOut) -> @location(0) vec4f {
             let id = vec2i(floor(vec2f(q.x - cols * floor(q.x / cols), q.y)));
             let h = hashf(id.x, id.y, 81u + u32(k) + u32(n) * 7u);
             let h2 = hashf(id.x, id.y, 91u + u32(k));
-            let e = (fract(q) - 0.25 - 0.5 * vec2f(h, h2)) * cw / max(px * 0.8, 0.02);
+            let e = (fract(q) - 0.12 - 0.76 * vec2f(h, hashf(id.x, id.y, 97u))) * cw / max(px * 0.8, 0.02);
             th += exp(-dot(e, e)) * step(h2, 0.45);
         }
-        let low = smoothstep(0.9, 0.2, i.rel.y / r);
-        a = snow * (0.30 * th * low * (0.3 + 0.7 * sheet) + 0.02 + (0.05 + 0.24 * snow) * sheet);
+        let low = smoothstep(0.55, 0.1, i.rel.y / r);
+        let thick = snow * snow;    // (a blizzard hides the end of the street)
+        a = snow * (0.26 * th * low * (0.3 + 0.7 * sheet) + 0.02 + 0.12 * thick + (0.05 + 0.34 * thick) * sheet);
         col *= 1.3;
     }
     a = clamp(a * ends, 0.0, 0.8);
