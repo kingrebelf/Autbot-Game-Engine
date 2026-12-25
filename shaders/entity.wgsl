@@ -2890,8 +2890,8 @@ fn rain_beads(e: Ent, rel: vec3f, n: vec3f, fwm: f32) -> Beads {
         if (a.x > a.z) { q = l.zy; T = az; } else { q = l.xy; T = ax; }
         B = ay;
     }
-    let small = 1.0 - smoothstep(0.0011, 0.0032, fwm);
-    let large = 1.0 - smoothstep(0.0028, 0.0085, fwm);
+    let small = 1.0 - smoothstep(0.0006, 0.0016, fwm);
+    let large = 1.0 - smoothstep(0.0018, 0.0060, fwm);
     let steep = 1.0 - smoothstep(0.45, 0.85, up);
     var g = vec3f(0.0);
     if (steep > 0.02 && a.y < 0.62) {
