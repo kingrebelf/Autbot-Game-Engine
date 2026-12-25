@@ -209,7 +209,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let mut l = front * (1.0 - t) + nape * t;
     // round behind the ear
     if q.z < 0.62 {
-        l = l.max(7.46 - 0.95 * sstep(0.36, -0.12, q.z));
+        l = l.max(7.46 - 0.95 * sstep(0.36, -0.12, q.z) - 1.2 * sstep(0.66, 0.36, x));
     }
     if x > 0.55 && q.z > 0.50 && q.z < 0.80 {
         l = l.min(7.18 + 0.6 * sstep(0.70, 0.80, q.z));
@@ -279,7 +279,8 @@ pub(super) fn roots(ward: &Wardrobe, n: usize, rng: &mut Rng, reach: impl Fn(Vec
                 miss += 1;
                 continue;
             };
-            let d = out.iter().map(|o| (o.q - c.q).length_squared()).fold(f32::MAX, f32::min);
+            // (closer together where much grows: spread by distance alone, a hairline would be as dense as the crown)
+            let d = out.iter().map(|o| (o.q - c.q).length_squared()).fold(f32::MAX, f32::min) * (0.06 + c.grow * c.grow);
             if best.as_ref().is_none_or(|b| d > b.0) {
                 best = Some((d, c));
             }
@@ -793,7 +794,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
             tail(&h, &mut sink, &mut rng, &d, &ink);
         }
         "short" if h.man => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 700);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 520);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         _ => locks(&h, &mut sink, &mut rng, &d, &ink),

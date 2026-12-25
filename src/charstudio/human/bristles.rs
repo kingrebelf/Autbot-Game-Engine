@@ -52,7 +52,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
         "moustache" => (330, 8.0 + 6.0 * g.f()),
         "goatee" => (620, 11.0 + 14.0 * g.f()),
-        "beard" => (1500, 11.0 + 22.0 * g.f().powf(1.4)),
+        "beard" => (1900, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;
@@ -106,7 +106,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
             line.push(root.p + along * (s * (1.0 - 0.25 * t)) + out + fall + sway);
         }
         let face = (root.n + bend * 0.8).normalize_or(root.n);
-        let w = (if stubble { 0.0088 } else { 0.0062 + 0.0030 * u[2] }) * k * wide;
+        let w = (if stubble { 0.0088 } else { 0.0055 + 0.0026 * u[2] }) * k * wide;
         let pick = (u[3] * 40.0) as usize;
         let tile = if stubble { strands::stubble(pick) } else if pick % 3 == 0 { strands::crop(pick) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
