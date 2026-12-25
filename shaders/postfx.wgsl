@@ -182,7 +182,8 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
             sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
         }
         let c = sum / f32(looks) * arc / h;
-        if (c * max(li.color.r, max(li.color.g, li.color.b)) < 1e-4) { continue; }
+        // (by day it takes more to be seen)
+        if (c * max(li.color.r, max(li.color.g, li.color.b)) < mix(6e-3, 1e-4, smoothstep(0.0, 0.3, G.style.y))) { continue; }
         let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
         var lit = lamp_shadow(li, to, length(to));
         if (looks > 1) {
@@ -305,7 +306,9 @@ fn fs_vol(i: VOut) -> @location(0) vec4f {
     let start = min(roof_ends(dir), end);
     // (the way into a fog is short)
     let night = G.style.y > 0.5;
-    let steps = select(24, select(18, 14, night), air_bank > 0.0);
+    // (rain by day: no sun to throw shafts, and the light of lamps is worked out along each step, not sampled)
+    let grey = air_wet > 0.0 && !patchy && G.style.y < 0.5;
+    let steps = select(select(24, 12, grey), select(18, 14, night), air_bank > 0.0);
     let noise = ign(i.clip.xy);
     let L = G.sun_dir.xyz;
     let mu = dot(dir, L);

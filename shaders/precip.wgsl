@@ -305,7 +305,7 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let right = normalize(cross(v, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-4, 0.0, 0.0));
     let h2 = rand_u(s2 + 4u);
     // (most are a few millimetres of spatter; one in many throws up a real crown)
-    let size = 0.008 + 0.026 * h2 * h2 * h2;
+    let size = 0.010 + 0.028 * h2 * h2 * h2;
     let q = vec2f(quad(vi).x * 1.2, quad(vi).y * 1.7 - 0.1);
     var o: VOut;
     let w = p * (1.0 - min(0.04 / d, 0.2)) + (right * q.x + up * q.y) * size;
@@ -314,7 +314,7 @@ fn vs_splash(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -
     let px = G.screen.w * d / size;
     let fade = (1.0 - smoothstep(0.55, 1.0, far / (CELL * half))) * exp(-G.fog.x * d);
     let h6 = rand_u(s2 + 6u);
-    o.col = vec4f(drop_light(p, v) * 0.85, (0.12 + 0.50 * h6 * h6) * fade);
+    o.col = vec4f(drop_light(p, v) * 0.85, (0.22 + 0.50 * h6 * h6) * fade);
     o.k = vec4f(f, rand_u(s2 + 5u) * 6.28, px, clamp(-v.y, 0.0, 1.0));
     return o;
 }
