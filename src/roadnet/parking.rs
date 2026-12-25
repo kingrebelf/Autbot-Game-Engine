@@ -136,6 +136,7 @@ impl RoadNetwork {
         let ok = self.lots.get(id as usize).map(|l| l.is_some()).unwrap_or(false);
         if ok {
             self.lots[id as usize] = None;
+            self.touched();
             self.occupancy.retain(|k, _| !(k.lot && k.owner == id));
         }
         ok
@@ -143,6 +144,7 @@ impl RoadNetwork {
 
     /// Lay out a lot's bays and aisles and join it to the nearest lane.
     pub fn build_lot(&mut self, id: u32) {
+        self.touched();
         let Some(Some(lot)) = self.lots.get(id as usize) else { return };
         let ax = axis(lot.yaw_deg);
         let ac = right(ax);

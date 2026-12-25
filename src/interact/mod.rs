@@ -178,7 +178,7 @@ fn layer_key(e: &Engine, a: Actor) -> u32 {
 }
 
 fn entity(e: &Engine, id: u32) -> Option<crate::scene::Entity> {
-    e.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).cloned()
+    e.scripts.ctx.borrow().entity(id).cloned()
 }
 
 fn body_of(e: &Engine, ent: &crate::scene::Entity) -> usize {

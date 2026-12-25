@@ -212,8 +212,8 @@ fn own_clothes(outfit: u8) -> bool {
 
 /// Wool and linen dyed with plants, by a number of the look: (kirtle, tunic or coat; trousers).
 fn plant_dyed(garment: &str, n: usize) -> Option<[f32; 3]> {
-    const TOPS: [[f32; 3]; 7] = [[0.50, 0.44, 0.34], [0.30, 0.21, 0.12], [0.24, 0.07, 0.05], [0.10, 0.15, 0.24], [0.17, 0.19, 0.09], [0.38, 0.27, 0.10], [0.22, 0.20, 0.18]];
-    const LEGS: [[f32; 3]; 4] = [[0.12, 0.085, 0.055], [0.17, 0.15, 0.13], [0.08, 0.06, 0.045], [0.22, 0.17, 0.11]];
+    const TOPS: [[f32; 3]; 7] = [[0.40, 0.36, 0.29], [0.17, 0.125, 0.085], [0.13, 0.062, 0.05], [0.085, 0.10, 0.125], [0.105, 0.11, 0.075], [0.21, 0.165, 0.095], [0.15, 0.14, 0.13]];
+    const LEGS: [[f32; 3]; 4] = [[0.075, 0.06, 0.045], [0.12, 0.11, 0.10], [0.05, 0.042, 0.035], [0.14, 0.115, 0.085]];
     match garment {
         "shirt" | "dress" => Some(TOPS[n % TOPS.len()]),
         "coat" => Some(TOPS[(n + 3) % TOPS.len()]),
@@ -343,7 +343,15 @@ impl Look {
 }
 
 /// A body file made or loaded away from the frame.
-type Tailored = (Look, Result<(String, std::sync::Arc<crate::anim::Model>), String>);
+type Tailored = (Look, Result<Sewn, String>);
+
+/// A body with all that the frame needs of it.
+struct Sewn {
+    path: String,
+    model: std::sync::Arc<crate::anim::Model>,
+    skin: crate::skin::Source,
+    cloth: Option<std::sync::Arc<crate::cloth::sim::ClothModel>>,
+}
 
 /// The bodies of the residents near the player: made one after another on the character generator's threads (and
 /// read back there, so the frame that first shows one only uploads it), never while a frame waits.
@@ -405,9 +413,11 @@ impl Wardrobe {
     pub fn tick(&mut self, wanted: impl Iterator<Item = Look>, anims: &mut crate::anim::Anims) {
         for (look, rx) in std::mem::take(&mut self.jobs) {
             match rx.try_recv() {
-                Ok((l, Ok((path, model)))) => {
-                    anims.models.entry(path.clone()).or_insert(Ok(model));
-                    self.ready.push((l, path));
+                Ok((l, Ok(m))) => {
+                    anims.cloth.models.entry(m.path.clone()).or_insert(m.cloth);
+                    anims.sources.insert(m.path.clone(), m.skin);
+                    anims.models.entry(m.path.clone()).or_insert(Ok(m.model));
+                    self.ready.push((l, m.path));
                 }
                 Ok((l, Err(e))) => {
                     self.error = Some(e);
@@ -439,7 +449,8 @@ impl Wardrobe {
                 let r = std::panic::catch_unwind(|| {
                     let m = build(&l.profile(), None)?;
                     let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
-                    Ok((m.path, std::sync::Arc::new(model)))
+                    let cloth = crate::cloth::build(&m.path, &model, &Value::Null, &mut vec![]);
+                    Ok(Sewn { skin: model.gpu_source(), model: std::sync::Arc::new(model), cloth, path: m.path })
                 })
                 .unwrap_or_else(|_| Err("making a resident's body failed".into()));
                 let _ = tx.send((l, r));
