@@ -70,7 +70,7 @@
     {"id": "frame_loom", "kind": "loom", "years": [-1000, 1880], "file": "Prop Library/06.02 Crafting stations (survival-RPG)/Sawmill, Tanning Rack, Loom/modern/glb/clean/frame_loom_clean_LOD1.glb"},
     {"id": "spinning_wheel", "kind": "spinning_wheel", "years": [1300, 1890], "file": "Prop Library/04.03 Industrial machines/Printing Press, Loom, Spinning Wheel/modern/glb/clean/wheel_clean_LOD1.glb"},
     {"id": "zinc_bucket", "kind": "bucket", "years": [1850, 2080], "file": "Prop Library/03.01 Containers & storage/Basket, Bucket, Pail/modern/Bucket_modern_clean_LOD1.glb", "tris": 4000},
-    {"id": "poster_wall", "kind": "poster_wall", "years": [1975, 2080], "file": "Prop Library/03.06 Signage & information/Notice Board, Poster Wall/modern/glb/poster_wall_clean_LOD1.glb", "turn": 180},
+    {"id": "poster_wall", "kind": "poster_wall", "years": [1975, 2080], "file": "Prop Library/03.06 Signage & information/Notice Board, Poster Wall/modern/glb/poster_wall_clean_LOD1.glb", "skin": "Prop Library/03.06 Signage & information/Notice Board, Poster Wall/modern/glb/poster_wall_clean_LOD0.glb", "turn": 180},
     {"id": "garden_table", "kind": "garden_table", "years": [1995, 2080], "file": "Prop Library/03.03 Furniture/Table/modern/Table_modern_clean_LOD1.glb", "tris": 4000},
     {"id": "newsstand_50s", "kind": "newsstand", "years": [1920, 1975], "regions": ["north_america"], "file": "1950s Props/Shop and Counter/Newsstand/newsstand.glb", "turn": 180, "tris": 14000},
     {"id": "peanut_cart", "kind": "peanut_cart", "years": [1895, 1965], "regions": ["north_america"], "file": "1950s Props/Shop and Counter/Peanut Cart/extra_peanut_cart.glb", "turn": 180},
@@ -189,6 +189,9 @@
     {"kind": "work_table", "spot": "yard", "buildings": ["smithy"], "trades": ["ironmonger"], "chance": 0.7},
     {"kind": "quern", "spot": "yard", "categories": ["residential"], "max_floors": 2, "wealth": ["poor", "working", "middle"], "chance": 0.12},
     {"kind": "firewood", "spot": "side", "categories": ["residential"], "max_floors": 3, "to_year": 1920, "chance": 0.25, "count": [1, 2]},
+    {"kind": "firewood", "spot": "yard", "buildings": ["cottage", "burgage_house", "peasant_longhouse", "minka", "roundhouse", "log_cabin"], "to_year": 1920, "chance": 0.35, "count": [1, 3]},
+    {"kind": "baskets", "spot": "yard", "buildings": ["cottage", "burgage_house", "peasant_longhouse", "roundhouse"], "to_year": 1850, "chance": 0.15},
+    {"kind": "barrels", "spot": "yard", "buildings": ["burgage_house", "inn", "manor_house"], "to_year": 1850, "chance": 0.2},
     {"kind": "tanning_rack", "spot": "yard", "buildings": ["peasant_longhouse", "roundhouse"], "chance": 0.12},
 
     {"kind": "produce", "spot": "stall", "squares": ["market_square", "forum"], "chance": 0.9, "count": [1, 3]},

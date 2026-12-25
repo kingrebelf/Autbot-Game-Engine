@@ -54,6 +54,7 @@ Add an entry to `props`:
 - `pivot: "origin"` keeps the model's own middle (a lamp post with an arm) instead of the middle of its box.
 - `solids`: boxes one bumps into, `[x, y, z, half x, half y, half z]` in metres from its foot; `[]` for none.
 - `light`: where the lamp hangs. `glow`: how much of its own glow it keeps by day.
+- `skin`: another file of the library to take the textures from, for a light model that lost its own.
 - `metal`: how much of its colour and shine bare metal keeps (0.3 makes old iron of new steel).
 - `tris`: most triangles close by (10,000 if not given). Take the library's LOD1, or LOD2 for small things.
 

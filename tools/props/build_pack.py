@@ -131,6 +131,11 @@ class Pack:
 
     def material(self, js, body, i):
         src = js["materials"][i] if i is not None else {}
+        if "skin" in self.item:  # (some light models of the library lost their textures: take them from the full one)
+            js, body = read_glb(os.path.join(self.library, self.item["skin"]))
+            src = next(m for m in js["materials"] if m.get("name") == src.get("name"))
+        elif src.get("pbrMetallicRoughness", {}).get("baseColorFactor", [])[:3] == [0.800000011920929] * 3 and "baseColorTexture" not in src["pbrMetallicRoughness"]:
+            raise ValueError("the model has no textures (name one that has them as `skin`)")
         glass = is_glass(src)
         p = src.get("pbrMetallicRoughness", {})
         out = {"name": "prop%d" % len(self.materials), "pbrMetallicRoughness": {"metallicFactor": p.get("metallicFactor", 1.0) * self.item.get("metal", 1.0), "roughnessFactor": p.get("roughnessFactor", 1.0)}}
