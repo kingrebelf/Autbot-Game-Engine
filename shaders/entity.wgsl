@@ -1920,8 +1920,8 @@ fn shade(i: VOut) -> vec4f {
         case 45u: { g_film = 0.7; }
         default: {}
     }
-    let dhx = dpdx(m.h);
-    let dhy = dpdy(m.h);
+    let dhx = dpdx(m.h) + dot(g_room_tilt, dux);
+    let dhy = dpdy(m.h) + dot(g_room_tilt, duy);
     // Puddles in the low spots of level roads, cobbles, paving and dirt while the puddles are full (G.wet.y)
     var pw = 0.0;
     let dist = length(i.rel);
