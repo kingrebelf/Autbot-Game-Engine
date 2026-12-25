@@ -823,7 +823,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let people = drivers::People::now(&mut e.renderer);
     let mut sent = 0;
     let now = std::mem::take(&mut e.vehicles.picture);
-    e.renderer.perf.cpu("cars: models", t0.ms());
+    e.perf.cpu("cars: models", t0.ms());
     let t1 = crate::perf::Stopwatch::new();
     let mut own_ms = 0.0;
     let mut fallen = vec![];
@@ -888,8 +888,8 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             }
         }
     }
-    e.renderer.perf.cpu("cars: list", t1.ms() - own_ms);
-    e.renderer.perf.cpu("cars: bent ones", own_ms);
+    e.perf.cpu("cars: list", t1.ms() - own_ms);
+    e.perf.cpu("cars: bent ones", own_ms);
     let t1 = crate::perf::Stopwatch::new();
     // the shapes of the cars with a mesh of their own, on the frame's own threads (never rayon's shared ones, see
     // `frame_pool`)
@@ -937,7 +937,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             ents.push(d);
         }
     }
-    e.renderer.perf.cpu("cars: shapes", t1.ms());
+    e.perf.cpu("cars: shapes", t1.ms());
     e.vehicles.list = list;
     draw_left(e, b2r, center, fallen, ents);
     e.perf.cpu("bf cars", t0.ms());
