@@ -921,10 +921,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let shown: Vec<Option<Shown>> = if list.iter().all(|v| v.range.is_none()) {
         vec![]
     } else {
-        crate::engine::frame_pool().install(|| {
-            use rayon::prelude::*;
-            list.par_iter_mut().map(one).collect()
-        })
+        crate::together::chunks_mut(&mut list, 4, |_, l| l.iter_mut().map(one).collect::<Vec<_>>()).into_iter().flatten().collect()
     };
     for (v, shown) in list.iter().zip(shown) {
         let (Some(range), Some((changed, draw))) = (v.range, shown) else { continue };

@@ -28,6 +28,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Hearths that burn
+- The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
+- The soft shadows of a fire cost less than half as many rays with ray tracing on.
+
+### Smoked chimney hoods, whiter ceilings, fuller kitchens
+- The hood over an old hearth is plaster or stone, blackened by smoke over the mouth, with straight clean edges. It was one flat tan slab.
+- White ceilings are lit more by the floor, so they read as white.
+- Large kitchens have shelves, a side table, pictures and plants along their bare walls.
+
+### Kitchens lit over the worktop
+- Wall cupboards have a strip light under them that lights the worktop and the tiles, and their handles sit at the bottom of the doors.
+- The gaps between cupboard doors and drawers show from across a room.
+
 ### Shadows of buildings far off
 - Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
   squares and towers further down the avenue stood in flat light on cards without ray tracing.
@@ -2631,6 +2644,8 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- The main thread no longer sleeps while its helpers work: it takes pieces of the work itself (`src/together.rs`). In a
+  big city it had spent over 40% of its time waiting for threads to wake up, most of all when other programs were busy.
 
 ### Known problems
 
@@ -2719,6 +2734,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   instead of stopping at a line.
 - Aprons lie over the skirt and move with it; long skirts swing with a smooth outline. Hoods and jacket collars are
   round and lie flat.
+
+### Entrance halls behind the glass
+- The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
+  floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
+- No strip of soil sticks out like a shelf round the foot of towers any more.
 
 ## 0.1.0
 
