@@ -1141,7 +1141,7 @@ fn tick_agents(e: &mut Engine, dt: f32) {
             if e.nav.live && let Ok(to) = &to {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (g, w, profile, to) = (probe(e), w.clone(), a.profile.clone(), to.clone());
-                rayon::spawn(move || {
+                crate::engine::side_pool().spawn(move || {
                     let r = crate::robust::guard_result("the route planner", || Planner { ground: &g, world: &w, profile: &profile, cell: None }.plan(&from, &to));
                     let _ = tx.send(r);
                 });

@@ -789,6 +789,7 @@ pub fn update(vis: &mut Visual, local: &[Vec3], eps: f32) -> Vec<(u32, Vec<Verte
 }
 
 /// The same for the chunks whose names `of` accepts.
+/// (Shares a large chunk out among the threads of the pool it is called on.)
 pub fn update_of(vis: &mut Visual, local: &[Vec3], eps: f32, of: impl Fn(&str) -> bool) -> Vec<(u32, Vec<Vertex>)> {
     let mut out = vec![];
     for ch in vis.chunks.iter_mut().filter(|c| of(&c.name)) {
@@ -809,8 +810,8 @@ pub fn update_of(vis: &mut Visual, local: &[Vec3], eps: f32, of: impl Fn(&str) -
                 ch.dirty = false;
                 let verts: Vec<Vertex> = ch
                     .binds
-                    .par_iter()
-                    .zip(ch.verts.par_iter())
+                    .iter()
+                    .zip(&ch.verts)
                     .map(|(b, v0)| {
                         let p0 = local[b.n[0] as usize];
                         let (e1, e2, e3) = frame_f(p0, local[b.n[1] as usize], local[b.n[2] as usize]);
@@ -839,6 +840,7 @@ pub fn update_of(vis: &mut Visual, local: &[Vec3], eps: f32, of: impl Fn(&str) -
         let verts: Vec<Vertex> = ch
             .binds
             .par_iter()
+            .with_min_len(1024)
             .zip(ch.verts.par_iter())
             .map(|(b, v0)| {
                 let p0 = local[b.n[0] as usize];

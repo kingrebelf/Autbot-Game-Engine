@@ -328,6 +328,11 @@ pub struct EntityDraw {
     pub gpu: EntGpu,
 }
 
+/// The textured material of a vertex with id `M_PBR`: its layer byte and the nibble at bit 16.
+fn pbr_index(flags: u32) -> usize {
+    (((flags >> 20) & 255) | (((flags >> 16) & 15) << 8)) as usize
+}
+
 /// Whether a vertex belongs to see-through glass (entity.wgsl `clear_glass` and `pbr_blend`): car glass, the
 /// building kit's glass with no room behind it, and textured materials with glTF alphaMode BLEND. `mats`: the
 /// textured materials (pbr.rs).
@@ -338,11 +343,29 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
         60 => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
-            let mi = (layer | ((flags >> 16) & 15) << 8) as usize;
-            mats.get(mi).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
+            mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
         }
         _ => false,
     }
+}
+
+/// Whether a mesh holds see-through glass; None when it names a textured material that is not in `mats` yet.
+pub fn mesh_has_glass(verts: &[Vertex], idx: &[u32], mats: &[crate::pbr::GpuMaterial]) -> Option<bool> {
+    let (mut last, mut open) = (None, false);
+    for i in idx {
+        let Some(v) = verts.get(*i as usize) else { continue };
+        // (neighbours are nearly always of one material: its id, layer and the rest of the index)
+        let f = v.flags & 0x0fff_00ff;
+        if last == Some(f) {
+            continue;
+        }
+        last = Some(f);
+        if clear_glass_vertex(v.flags, mats) {
+            return Some(true);
+        }
+        open |= f & 255 == crate::pbr::M_PBR && pbr_index(v.flags) >= mats.len();
+    }
+    (!open).then_some(false)
 }
 
 /// The order the plants' lists are drawn in and where each pass's run of draw arguments lies (cull.wgsl `finalize` lays
@@ -584,6 +607,7 @@ pub struct Renderer {
     sky_age: u32,
     bg_skybake: wgpu::BindGroup,
     skyatmo: crate::skyatmo::SkyAtmo,
+    walls: crate::vegtex_gpu::Walls,
     /// the marched clouds at half size, read by the sky dome (sky_clouds.rs)
     sky_clouds: crate::sky_clouds::SkyClouds,
     bg_sky_out: wgpu::BindGroup,
@@ -759,8 +783,9 @@ pub struct Renderer {
     ent_pbr: HashMap<(u32, i32), (Vec<u32>, f32)>,
     /// Whether each entity mesh (by first index and base vertex) holds see-through glass (`clear_glass_vertex`).
     /// Dropped with `ent_pbr` when a range is freed, and cleared when the textured materials change.
-    ent_glass: HashMap<(u32, i32), bool>,
-    /// how many textured materials there were when `ent_glass` was worked out
+    /// None: it names a textured material that is not registered yet.
+    ent_glass: HashMap<(u32, i32), Option<bool>>,
+    /// how many textured materials there were when the open answers of `ent_glass` were worked out
     ent_glass_mats: usize,
     pub ent_meshes: rustc_hash::FxHashMap<String, MeshRange>,
     /// GPU skinning of animated entities (src/skin.rs), dispatched at the start of each frame into the entity
@@ -1388,6 +1413,8 @@ impl Renderer {
         ];
         // the clouds' noise and the finished sky (skyatmo.rs, 24 to 28)
         globals_entries.extend(crate::skyatmo::layout_entries(ALL));
+        // what buildings are made of (surftex.rs, 30 to 32)
+        globals_entries.extend(crate::vegtex_gpu::Walls::layout_entries());
         if rt_on {
             globals_entries.extend(crate::raytrace::layout_entries());
         }
@@ -1435,7 +1462,7 @@ impl Renderer {
             (p, bg)
         };
         // --- procedural vegetation + ground textures (generated on the CPU, see vegtex.rs)
-        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view) = crate::vegtex_gpu::build(&device, &queue, archs);
+        let (bgl_vegtex, bg_vegtex, bgl_groundtex, bg_groundtex, leaf_view, walls) = crate::vegtex_gpu::build(&device, &queue, archs);
         // ray tracing (raytrace.rs): the acceleration structures are bound with the globals
         let rt_usage = if rt_on { wgpu::BufferUsages::BLAS_INPUT } else { wgpu::BufferUsages::empty() };
         let rt = rt_on.then(|| crate::raytrace::Rt::new(&device, archs, crate::terrain::GRID * crate::terrain::GRID * 6));
@@ -1458,7 +1485,7 @@ impl Renderer {
         }
         let vis_main = denoise.as_ref().map_or(&rt_vis_dummy, |d| d.output());
         let make_gvc = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView, cl: &wgpu::TextureView| {
-            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), rt.as_ref().map(|r| (r, &leaf_view, vis)))
+            Self::make_globals_bg(&device, if tlas { &bgl_globals } else { &bgl_globals_lite }, tlas, &globals_buf, &stamps_buf, shadow, &shadow_sampler, sky, &lin_sampler, fb, occ, &planets_buf, &lights_buf, &vary_buf, &earth_view, cl, &dummy_depth_view, &skyatmo.views, !tlas && std::ptr::eq(cl, &cloud_white), &walls, rt.as_ref().map(|r| (r, &leaf_view, vis)))
         };
         let make_gv = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView, vis: &wgpu::TextureView| make_gvc(tlas, shadow, sky, fb, occ, vis, cloud.view());
         let make_g = |tlas: bool, shadow: &wgpu::TextureView, sky: &wgpu::TextureView, fb: (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView), occ: &wgpu::TextureView| make_gv(tlas, shadow, sky, fb, occ, &rt_vis_dummy);
@@ -2137,6 +2164,7 @@ impl Renderer {
             sky_age: 0,
             bg_skybake,
             skyatmo,
+            walls,
             sky_clouds,
             bg_sky_out,
             bg_pass,
@@ -2424,6 +2452,7 @@ impl Renderer {
         // (`sky_baking`: the passes that make the sky's two maps, see SkyViews::entries)
         sky_views: &crate::skyatmo::SkyViews,
         sky_baking: bool,
+        walls: &crate::vegtex_gpu::Walls,
         rt: Option<(&crate::raytrace::Rt, &wgpu::TextureView, &wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
@@ -2445,6 +2474,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 23, resource: wgpu::BindingResource::TextureView(local_shadows) },
         ];
         entries.extend(sky_views.entries(sky_baking));
+        entries.extend(walls.entries());
         if let Some((rt, leaf, vis)) = rt {
             if tlas {
                 entries.push(wgpu::BindGroupEntry { binding: 14, resource: rt.tlas.as_binding() });
@@ -2590,7 +2620,7 @@ impl Renderer {
         // (local lights' shadow maps, local_shadows.rs: a stand-in until they are first needed, and in the shadow
         // passes, which draw them)
         let ls = self.lshadow_tex.as_ref().map_or(&self.dummy_depth_view, |t| &t.1);
-        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
+        let gl = |tlas: bool, shadow, sky, fb, occ, vis, cloud, local| Self::make_globals_bg(&self.device, if tlas { &self.bgl_globals } else { &self.bgl_globals_lite }, tlas, &self.globals_buf, &self.stamps_buf, shadow, &self.shadow_sampler, sky, &self.lin_sampler, fb, occ, &self.planets_buf, &self.lights_buf, &self.vary_buf, &self.earth_view, cloud, local, &self.skyatmo.views, !tlas && std::ptr::eq(cloud, &self.cloud_white), &self.walls, self.rt.as_ref().map(|r| (r, &self.rt_leaf_view, vis)));
         let gc = |tlas: bool, shadow, sky, fb, occ, vis, cloud| gl(tlas, shadow, sky, fb, occ, vis, cloud, ls);
         let g = |tlas, shadow, sky, fb, occ, vis| gc(tlas, shadow, sky, fb, occ, vis, self.cloud.view());
         let main = |fb| g(true, &self.shadow_array_view, &self.sky_view, fb, &self.sky_map_view, vis_main);
@@ -3736,24 +3766,27 @@ impl Renderer {
         // scene. Without any in view there is no pass, and the opaque pass draws nothing as glass either way.
         let mut glass_seen: Vec<bool> = vec![];
         if f.globals.wet[3] > 0.5 && n_ents > 0 {
-            // (whether a textured material blends can change as materials are registered: work the answers out
-            // again when the number of materials changes)
+            // (A registered material never changes and a mesh comes after its own, so an answer holds as long as the
+            // mesh does; only a mesh that names a material not known yet is looked at again when more are.)
             let n_mats = crate::pbr::lib().materials().len();
             if n_mats != self.ent_glass_mats {
-                self.ent_glass.clear();
+                self.ent_glass.retain(|_, a| a.is_some());
                 self.ent_glass_mats = n_mats;
             }
+            let mut mats = vec![];
             let (arena, cache) = (&self.ent_arena, &mut self.ent_glass);
             glass_seen = f.entities[..n_ents]
                 .iter()
                 .zip(&ents_seen[0])
                 .map(|(e, &seen)| {
                     let m = e.mesh;
-                    seen && *cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
-                        let mats = crate::pbr::lib().materials().to_vec();
+                    seen && cache.entry((m.first_index, m.base_vertex)).or_insert_with(|| {
+                        if mats.is_empty() {
+                            mats = crate::pbr::lib().materials().to_vec();
+                        }
                         let (verts, idx) = arena.mesh(m).unwrap_or((&[], &[]));
-                        idx.iter().any(|i| verts.get(*i as usize).is_some_and(|v| clear_glass_vertex(v.flags, &mats)))
-                    })
+                        mesh_has_glass(verts, idx, &mats)
+                    }).unwrap_or(false)
                 })
                 .collect();
         }
