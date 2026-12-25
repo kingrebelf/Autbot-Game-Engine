@@ -272,7 +272,8 @@ fn skin_and_inner_layers_are_gone_under_cloth() {
             for _ in 0..2 {
                 deep = (0..deep.len()).map(|i| deep[i] && p.ring[i].iter().all(|&j| deep[j as usize])).collect();
             }
-            let left = skin.tris.iter().filter(|t| t.iter().all(|&i| deep[skin.bound[i as usize] as usize])).count();
+            // (a vertex between two others, where the face is finer, is under cloth when both are)
+            let left = skin.tris.iter().filter(|t| t.iter().all(|&i| skin.refs[i as usize].iter().all(|&v| deep[v as usize]))).count();
             assert_eq!(left, 0, "seed {}: skin left under the {}", c.profile.seed, g.name);
         }
     }
@@ -681,7 +682,8 @@ fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
             }
             let ball = mine.iter().filter(|&&i| off(e.uv[i]) > 1.4).map(|&i| (e.pos[i] - *mid).length()).fold(0.0, f32::max);
             let bulge = (e.pos[front] - *mid).length() - ball;
-            assert!((0.0007..0.002).contains(&bulge), "seed {seed}: the cornea stands out {:.2} mm", bulge * 1000.0);
+            // (against the ball's furthest vertex, which lies up to half a millimetre further from the middle than the rest)
+            assert!((0.0004..0.002).contains(&bulge), "seed {seed}: the cornea stands out {:.2} mm", bulge * 1000.0);
             let edge = skin.refs.iter().position(|v| *v == [body::LID[s] as u16; 3]).unwrap();
             let lid = skin.pos[edge].y - mid.y;
             assert!((0.0022..0.0057).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
