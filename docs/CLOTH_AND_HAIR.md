@@ -98,9 +98,10 @@ distance from the bone, so it lies inside the body and cloth at rest is never pu
 outside. A broad phase once a frame picks the capsules within reach of each particle. Also the floor, and when the
 character sits (`interact`'s sit layer) a seat under the thighs, so a skirt or coat lies on the chair.
 
-**Into the render mesh.** Every simulated render vertex takes the offset (simulated minus target) of the three
-nearest particles among its own cluster's and its neighbours', weighted by inverse squared distance (8-bit weights);
-normals likewise. The GPU skinning shader adds these after the bones (`shaders/skin.wgsl`, the `cloth` buffer), so
+**Into the render mesh.** Every simulated vertex of cloth takes the offsets (simulated minus target) of the corners of
+the proxy triangle it lies on, by its place there, so that an outline stays smooth between particles. An apron
+(`cloth:apron`) lies on its skirt's triangles and goes with it. Hair takes the offsets of the three nearest particles
+among its own cluster's and its neighbours', weighted by inverse squared distance (8-bit weights); normals likewise. The GPU skinning shader adds these after the bones (`shaders/skin.wgsl`, the `cloth` buffer), so
 cloth goes through the same path as everything skinned: entity vertex buffer, shadows, culling, and the ray-traced
 BLAS rebuild of moving meshes. With `gpu_skinning` off the CPU adds them.
 

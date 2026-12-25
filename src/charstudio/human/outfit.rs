@@ -438,5 +438,55 @@ fn modern(w: &Who, d: &mut Draw) {
         if !child && d.chance(0.14) {
             d.of("bag", &["black", "dark_brown", "tan_leather"], "leather");
         }
+        set_apart(d);
+    }
+}
+
+/// Nobody goes out in one light grey from the collar to the shoes: what lies on or beside something of its own shade
+/// takes another one (dark on dark is an outfit).
+fn set_apart(d: &mut Draw) {
+    let tone = |c: [f32; 3]| c.map(|x| x.max(0.0).cbrt());
+    let same = |a: [f32; 3], b: [f32; 3]| {
+        let (p, q) = (tone(a), tone(b));
+        a.iter().sum::<f32>() > 0.24 && (0..3).map(|i| (p[i] - q[i]).abs()).sum::<f32>() < 0.42
+    };
+    // (from the legs up: jeans stay blue)
+    let mut order: Vec<usize> = vec![];
+    for slot in ["dress", "legs", "top", "mid", "outer"] {
+        order.extend((0..d.out.len()).filter(|&i| super::profile::slot(&d.out[i].kind) == slot));
+    }
+    for k in 1..order.len() {
+        let worn: Vec<[f32; 3]> = order[..k].iter().map(|&i| d.out[i].color).collect();
+        let i = order[k];
+        if d.out[i].pattern != "plain" || !worn.iter().any(|&c| same(d.out[i].color, c)) {
+            continue;
+        }
+        const OTHER: [&str; 8] = ["navy", "white", "charcoal", "burgundy", "forest", "sky", "black", "oatmeal"];
+        let from = d.rng.f() * 8.0;
+        if let Some(c) = (0..8).map(|n| named(OTHER[(from as usize + n) % 8])).find(|&c| !worn.iter().any(|&w| same(c, w))) {
+            d.out[i].color = c;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::profile;
+    use serde_json::json;
+
+    #[test]
+    fn nobody_wears_one_light_shade_all_over() {
+        for seed in 0..400 {
+            let r = profile::resolve(&json!({"seed": seed, "age": 20 + seed % 50, "year": 2020})).unwrap();
+            let of = |s: &str| r.clothing.iter().find(|g| profile::slot(&g.kind) == s);
+            // (a suit is one cloth)
+            if r.clothing.iter().any(|g| g.kind == "suit") {
+                continue;
+            }
+            let (Some(legs), Some(over)) = (of("legs"), of("outer").or(of("mid")).or(of("top"))) else { continue };
+            let light = legs.color.iter().sum::<f32>() > 0.6 && over.color.iter().sum::<f32>() > 0.6;
+            let near = (0..3).all(|i| (legs.color[i] - over.color[i]).abs() < 0.03);
+            assert!(!(light && near && over.pattern == "plain"), "{seed}: {} and {} are both {:?}", legs.kind, over.kind, legs.color);
+        }
     }
 }
