@@ -2512,6 +2512,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
 - Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
   their sources in `assets/scans/SOURCES.json`.
+- **Meadows from the air:** open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
+  tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
 
 ## 0.1.0
 
