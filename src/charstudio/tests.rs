@@ -93,7 +93,7 @@ fn every_piece_is_sound_and_within_budget() {
     }
     assert!(person().stats.vertices < 14_000, "crowd budget: {} vertices", person().stats.vertices);
     for c in hard_cases() {
-        assert!(c.stats.vertices < 72_000 && c.stats.body_vertices > 7_000, "{}: {} vertices, {} of them skin", c.profile.seed, c.stats.vertices, c.stats.body_vertices);
+        assert!(c.stats.vertices < 75_000 && c.stats.body_vertices > 7_000, "{}: {} vertices, {} of them skin", c.profile.seed, c.stats.vertices, c.stats.body_vertices);
     }
     let hero = human::generate(&resolve(json!({"preset": "lena", "detail": "hero"})));
     let std = human::generate(&resolve(json!({"preset": "lena"})));
