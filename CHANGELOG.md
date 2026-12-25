@@ -2544,6 +2544,9 @@ in `Cargo.toml` is still 0.1.0.
   the rays at once: they are taken in over several frames, the largest on screen first.
 - Moving cars and people are sharp in screenshots. A picture is smoothed by drawing its moment 24 times, and each time the
   smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
+- Busy streets cost the processor less. Every frame walked through all 26,000 things of a city several times just to
+  learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
+  changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road.
 
 ### Known problems
 
