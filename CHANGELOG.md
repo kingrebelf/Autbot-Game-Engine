@@ -2772,6 +2772,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
   machine, cakes under glass and price boards.
 
+### Truer mirror images in office glass
+- The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
+  before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.

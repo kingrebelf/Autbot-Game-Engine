@@ -2724,7 +2724,7 @@ fn shelf_goods(x: f32, y: f32, key: f32, fw: f32, stock: i32) -> vec3f {
             let w = abs(fract(x / 0.034) - 0.5);
             if (v < tall && h1(vec2f(floor(g2 / 5.0), bk.y), 313u) > 0.06) {
                 let hue = 0.5 + 0.5 * cos(6.2832 * (vec3f(0.0, 0.33, 0.67) + h1(bk, 314u)));
-                b = mix(vec3f(0.52, 0.49, 0.42), hue * hue * 0.30 + 0.03, step(0.35, h1(bk, 315u))) * (0.45 + 0.75 * sqrt(1.0 - 3.6 * w * w));
+                b = mix(vec3f(0.50, 0.47, 0.40), mix(vec3f(lum(hue * hue)), hue * hue, 0.55) * 0.24 + 0.02, step(0.35, h1(bk, 315u))) * (0.45 + 0.75 * sqrt(1.0 - 3.6 * w * w));
                 b = mix(b, vec3f(0.55, 0.48, 0.32), 0.6 * step(abs(v / tall - 0.72), 0.07));
             }
         } else {
@@ -3509,34 +3509,76 @@ fn facing_houses(n: vec3f, nn: vec3f, T: vec3f, at: vec3f, rel: vec3f, fw: f32) 
             return vec4f(mix(vec3f(0.085), vec3f(0.24, 0.23, 0.21), smoothstep(STREET_W - 5.2, STREET_W - 4.8, across)) * lit_, 1.0);
         }
         let u = dot(at, T) + along * t;
+        if (row == 0) {
+            // trees along the far pavement, in the shade of this side or in the sun
+            let tt = (STREET_W - 3.5) / away;
+            let ty = at.y + r.y * tt;
+            let tu = (dot(at, T) + along * tt) / 9.0;
+            let k = floor(tu);
+            let hk = hash2(i32(k), side * 7 + 5, 294u);
+            let big = 1.9 + 1.3 * f32(hk & 255u) / 255.0;
+            let q = vec2f((tu - k - 0.5) * 9.0 + 1.6 * (f32((hk >> 8u) & 255u) / 255.0 - 0.5), ty - 3.2 - big);
+            let ft = fw * (1.0 + tt / dist);
+            let rag = 0.38 * (vn(vec2f(tu * 9.0, ty) * 1.3, 295u) - 0.5) + 0.22 * (vn(vec2f(tu * 9.0, ty) * 4.1, 296u) - 0.5) * (1.0 - smoothstep(0.1, 0.4, ft));
+            let edge = big * (1.0 + rag) - length(q * vec2f(1.0, 0.85));
+            if ((hk >> 16u) % 100u < 62u && (edge > 0.0 || (abs(q.x) < 0.14 && q.y < 0.0 && ty > 0.0))) {
+                let leaf = mix(vec3f(0.045, 0.075, 0.022), vec3f(0.10, 0.14, 0.04), vn(vec2f(tu * 9.0, ty) * 2.7, 297u));
+                let in_sun = smoothstep(-1.0, 1.0, ty - 21.0 + (STREET_W - 3.5) * max(L.y, 0.0) / max(face, 0.05));
+                let light = sky * (0.35 + 0.45 * smoothstep(-big, big, q.y)) + sun * in_sun * (0.35 * face + 0.25 * max(L.y, 0.0));
+                return vec4f(select(vec3f(0.07, 0.055, 0.045), leaf, edge > 0.0) * light, 1.0);
+            }
+        }
         let plot = 21.0 + 13.0 * far;
         let c = floor(u / plot);
         let h = hash2(i32(c), side * 7 + row, 291u);
         let h0 = f32(h & 255u) / 255.0;
         let h1_ = f32((h >> 8u) & 255u) / 255.0;
         let h2_ = f32((h >> 16u) & 255u) / 255.0;
-        let top = mix(9.0, 30.0, h0) + far * mix(4.0, 45.0, h1_ * h1_);
+        let x = u - c * plot;
+        // storeys set back at one end or the other, a stair head and tanks on the roof: no roofline runs straight for long
+        let storey = mix(3.1, 3.7, h2_);
+        let back = step(0.35, h2_) * select(step(plot * 0.62, x), step(x, plot * 0.4), h1_ > 0.5);
+        let eaves = 4.4 + storey * floor((mix(5.0, 25.0, h0) + far * mix(4.0, 45.0, h1_ * h1_)) / storey - 2.0 * back) + 1.0;
+        let hut = plot * mix(0.2, 0.7, fract(h0 * 17.0));
+        let high = select(0.0, 2.6, abs(x - hut) < 2.2) + select(0.0, 1.7, abs(x - fract(h1_ * 31.0) * plot) < 0.8);
+        let top = eaves + high;
         if (y > top || h2_ < 0.08) { continue; }
         // a pixel on that wall
         let f = fw * (1.0 + t / dist) / max(away, 0.15);
         var walls = array<vec3f, 6>(vec3f(0.33, 0.17, 0.12), vec3f(0.52, 0.47, 0.39), vec3f(0.40, 0.39, 0.37), vec3f(0.60, 0.56, 0.49), vec3f(0.24, 0.15, 0.11), vec3f(0.46, 0.38, 0.29));
         var wall = walls[(h >> 24u) % 6u] * (0.85 + 0.3 * h1_);
-        // its windows, a cornice, the darker street floor
-        let bay = mix(2.4, 3.8, h1_);
-        let x = u - c * plot;
+        // its windows with their frames, the shade under each head, sills, a course at every floor or balconies, a cornice
+        let bay = mix(2.6, 4.2, h1_);
         let fy = y - 4.4;
-        let win = part_every(x, bay * 0.26, bay * 0.78, bay, f) * part_every(fy, 0.9, 2.6, 3.4, f) * step(0.0, fy) * part_in(x, 0.8, plot - 0.8, max(f, 0.01)) * step(y, top - 1.2);
+        let body = step(0.0, fy) * step(y, eaves - 1.0) * part_in(x, 0.8, plot - 0.8, max(f, 0.01));
+        let wide = select(vec2f(0.24, 0.76), vec2f(0.06, 0.94), h0 > 0.6) * bay;
+        let foot = select(0.9, 0.35, h0 > 0.6);
+        let head = storey - 0.75;
+        let hole = part_every(x, wide.x, wide.y, bay, f) * part_every(fy, foot, head, storey, f) * body;
+        let mid = 0.5 * (wide.x + wide.y);
+        let light_ = part_every(x, wide.x + 0.07, mid - 0.035, bay, f) + part_every(x, mid + 0.035, wide.y - 0.07, bay, f);
+        let win = light_ * part_every(fy, foot + 0.07, head - 0.07, storey, f) * body;
         let shop = part_every(x, 0.5, 4.6, 5.2, f) * part_in(y, 0.5, 3.3, max(f, 0.01));
         let open = max(win, shop);
-        wall *= 1.0 - 0.35 * part_in(y, top - 1.3, top - 1.0, max(f, 0.01)) - 0.25 * part_in(y, 3.6, 3.8, max(f, 0.01));
+        wall = mix(wall, select(vec3f(0.55, 0.54, 0.51), vec3f(0.09, 0.09, 0.10), h2_ > 0.6), max(hole - win, 0.0));
+        wall *= 1.0 + 0.22 * part_every(fy, foot - 0.14, foot, storey, f) * part_every(x, wide.x - 0.08, wide.y + 0.08, bay, f) * body;
+        wall *= 1.0 - 0.28 * part_every(fy, storey - 0.22, storey - 0.10, storey, f) * body;
+        wall *= 1.0 - 0.35 * part_in(y, eaves - 0.9, eaves - 0.6, max(f, 0.01)) - 0.25 * part_in(y, 3.6, 3.8, max(f, 0.01));
+        wall *= 0.90 + 0.20 * vn(vec2f(u * 0.5, y * 0.16), 298u);
+        let rail = step(0.45, h2_) * step(h2_, 0.75) * part_every(fy, 0.0, 1.0, storey, f) * part_every(x, 0.3, bay * 2.0 - 1.2, bay * 2.0, f) * body;
         // the sun comes over the roofs of this side: a line of shade across the houses, sharp enough to see
         let line = 21.0 - STREET_W * (1.0 + 2.2 * far) * max(L.y, 0.0) / max(face, 0.05);
         let lit_ = smoothstep(line - 0.4 - f, line + 0.4 + f, y);
         var col = wall * (sun * face * lit_ + sky * (0.48 + 0.27 * clamp(y / 25.0, 0.0, 1.0)) + sun * (max(L.y, 0.0) * 0.09));
-        let room = vec2f(floor(x / bay), floor(fy / 3.4));
+        let room = vec2f(floor(x / bay), floor(fy / storey));
         let on = step(0.55, hashf(i32(room.x + c * 16.0), i32(room.y), 292u));
-        let pane = sky * mix(0.05, 0.16, hashf(i32(room.x + c * 16.0), i32(room.y), 293u)) + vec3f(1.0, 0.74, 0.45) * (0.45 * dark * max(on * step(0.0, fy), shop));
+        // (glass mirrors sky in its upper part, the street in its lower; some have cloth behind; the reveal shades the head)
+        let own = hashf(i32(room.x + c * 16.0), i32(room.y), 293u);
+        let up_ = clamp((fract(fy / storey) * storey - foot) / (head - foot), 0.0, 1.0);
+        let deep = 1.0 - 0.55 * part_every(fy, head - 0.35, head, storey, f);
+        let pane = sky * (mix(0.05, 0.13, up_) + 0.22 * step(0.72, own) + 0.05 * own) * deep + vec3f(1.0, 0.74, 0.45) * (0.45 * dark * max(on * step(0.0, fy), shop));
         col = mix(col, pane, open);
+        col = mix(col, wall * 0.5 * sky + vec3f(0.55, 0.60, 0.62) * (sky * 0.30 + sun * face * lit_ * 0.35), rail * 0.6);
         // (far down the street the air takes it)
         return vec4f(col, exp(-t / 420.0));
     }
@@ -3681,12 +3723,12 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
 
     // ---- the glass
     var tr = vec3f(0.52, 0.555, 0.55);
-    var gf0 = 0.14;
+    var gf0 = 0.11;
     var galb = vec3f(0.004);
     switch kind {
-        case 1u: { tr = vec3f(0.22, 0.30, 0.37); gf0 = 0.3; galb = vec3f(0.004, 0.012, 0.024); }
-        case 2u: { tr = vec3f(0.22, 0.31, 0.28); gf0 = 0.28; galb = vec3f(0.004, 0.018, 0.013); }
-        case 3u: { tr = vec3f(0.32, 0.23, 0.15); gf0 = 0.24; galb = vec3f(0.026, 0.014, 0.006); }
+        case 1u: { tr = vec3f(0.22, 0.30, 0.37); gf0 = 0.21; galb = vec3f(0.004, 0.012, 0.024); }
+        case 2u: { tr = vec3f(0.22, 0.31, 0.28); gf0 = 0.20; galb = vec3f(0.004, 0.018, 0.013); }
+        case 3u: { tr = vec3f(0.32, 0.23, 0.15); gf0 = 0.18; galb = vec3f(0.026, 0.014, 0.006); }
         case 4u: { tr = vec3f(0.2, 0.22, 0.24); gf0 = 0.4; galb = vec3f(0.012); }
         case 5u: { tr = vec3f(0.09, 0.095, 0.1); gf0 = 0.07; galb = vec3f(0.002); }
         case 6u: { tr = vec3f(0.3, 0.2, 0.07); gf0 = 0.26; galb = vec3f(0.14, 0.085, 0.022); }
@@ -3720,8 +3762,8 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     // each pane sits a hair out of true, so what it mirrors breaks at its edges; old ones bulge a little too
     var nn = n;
     let still = each * (1.0 - smoothstep(500.0, 1500.0, dist) * 0.5);
-    let tilt = select(0.007, 0.0035, pat == 6u);
-    let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.006;
+    let tilt = select(0.022, 0.009, pat == 6u);
+    let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.013;
     // in homes a few stand open, tilted in at the head: they mirror another piece of sky
     let ajar = select(0.0, 0.16, homes && fract(h0 * 13.0 + h1_ * 7.0) > 0.92);
     nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * max(glass, panel * sheet) * open);
@@ -4737,7 +4779,7 @@ fn shade(i: VOut) -> vec4f {
             let tilt = vec2f(f32(k & 255u), f32((k >> 8u) & 255u)) / 255.0 - 0.5;
             // (the glass of offices is coated: it mirrors several times what a house's does, and its big panes warp more)
             coated = select(1.0 - smoothstep(0.7, 0.82, i.color.r), 0.0, i.color.b < 0.03);
-            let bulge = ((fract(uv) / 0.98 - 0.5) * 0.004 + tilt * 0.006) * (1.0 + 1.2 * coated);
+            let bulge = ((fract(uv) / 0.98 - 0.5) * 0.004 + tilt * 0.006) * (1.0 + 2.6 * coated);
             s.n = normalize(n + Tn * bulge.x + cross(n, Tn) * bulge.y);
             // dust in the corners, dried drops
             let q = vec2f(fract(uv.x) * max(f32(layer) * 0.1, 0.4), fract(uv.y) * max(floor(uv.y) * 0.1, 0.4)) + tilt * 9.0;
@@ -4747,7 +4789,7 @@ fn shade(i: VOut) -> vec4f {
             s.rough = 0.04 + 0.05 * film.g;
         }
         if (coated > 0.0) {
-            s.f0 = mix(0.05, 0.2, coated);
+            s.f0 = mix(0.05, 0.14, coated);
             let Tl = level_along(i.rel, n, Tn);
             let at = from_foot(i.rel, i.ent);
             g_facing = facing_houses(n, s.n, Tl, at, i.rel, fwm);
