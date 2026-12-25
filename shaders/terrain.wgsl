@@ -2905,9 +2905,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let vn = dot(v, geo_n);
             let v1 = v - geo_n * (vn * 0.6);
             let r = (0.10 + 0.24 * fract(c.w * 7.0)) * thick + 0.001;
-            let on = w * smoothstep(r * 1.15, r * 0.75, length(v1));
+            let on = w * (1.0 - smoothstep(r * 0.75, r * 1.15, length(v1)));
             // the shadow: the same ball seen from the sun, a little down-light
-            let shade = w * (1.0 - on) * smoothstep(r * 1.5, r * 0.7, length(v1 - sd * (1.1 * r))) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
+            let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.7, r * 1.5, length(v1 - sd * (1.1 * r)))) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
             let shrub = step(bs.e.w * 0.5 + 0.35 * rock_w, fract(c.w * 3.0) * 0.9);
             let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.035, 0.045, 0.020), bs.a.rgb * 0.25, 0.3), shrub) * (0.75 + 0.5 * c.w);
             m.albedo = mix(m.albedo, tone, on * 0.9) * (1.0 - 0.6 * shade);
