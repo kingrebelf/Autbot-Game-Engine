@@ -36,7 +36,7 @@ pub mod roomlight {
     pub const MAX_LAMPS: usize = 12;
     pub const MAX_BOXES: usize = 32;
     #[derive(Clone, Debug, Default)]
-    pub struct RoomLight { pub centre: [f32; 3], pub half: [f32; 3], pub flux: f32, pub round: f32, pub lamps: Vec<[f32; 6]>, pub windows: Vec<[f32; 5]>, pub boxes: Vec<[f32; 5]>, pub colors: [[f32; 3]; 3], pub open: bool }
+    pub struct RoomLight { pub centre: [f32; 3], pub half: [f32; 3], pub flux: f32, pub round: f32, pub lamps: Vec<[f32; 6]>, pub windows: Vec<[f32; 5]>, pub boxes: Vec<[f32; 5]>, pub colors: [[f32; 3]; 3], pub open: bool, pub fire: f32 }
     impl RoomLight { pub fn set_lamps(&mut self, all: &[[f32; 5]]) { self.lamps = all.iter().take(MAX_LAMPS).map(|l| [l[0], l[1], l[2], 1.0, l[3], l[4]]).collect(); } pub fn set_windows(&mut self, all: Vec<[f32; 5]>) { self.windows = all; } }
 }
 pub mod engine {

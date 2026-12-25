@@ -626,6 +626,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   15 m and thin dark gaps across the asphalt are gone. A finished highway stays as it is and the street comes to it.
 - `plan_building` levels the ground under the building, with banks around, and keeps trees 5 m off. On a slope the hill came up
   through the ground floor.
+- Two roads that go on from each other in a bend share one cross-section and their kerbs and lines run on: a black
+  wedge stayed open between them, and a slight bend took kerbs and paint away for a hundred metres.
+- Every gate of a port, airport or industrial estate gets a road (`road_to_town.other_gates`), not only the busiest one.
 - `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
