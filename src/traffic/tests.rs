@@ -1267,3 +1267,27 @@ fn cars_wear_the_colours_of_a_real_street() {
     let (plain, white, pink) = shares(BodyKind::Van);
     assert!(plain > 880 && white > 650 && pink == 0, "{plain} {white} {pink}");
 }
+
+/// Whoever stands outside the boxes along a car's way is nowhere on it: the quick look misses nobody.
+#[test]
+fn the_quick_look_ahead_misses_nobody() {
+    let net = build(&[road(&[(-120.0, 0.0), (0.0, 0.0), (90.0, 70.0)], "local"), road(&[(0.0, -100.0), (0.0, 0.0), (0.0, 100.0)], "local")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let from = lane_at(&net, (-30.0, 0.0), (1.0, 0.0));
+    let to = lane_at(&net, (60.0, 47.0), (0.8, 0.6));
+    place(&mut sim, &net, from, 8.0, to, Personality::Normal);
+    let path = driver::path_ahead(&sim, &net, 0, 80.0);
+    assert!(path.len() >= 2);
+    let near = driver::reach_ahead(&net, &path);
+    let (mut found, mut spared) = (0, 0);
+    for k in 0..200 * 200 {
+        let q = Vec2::new((k % 200) as f32 * 1.5 - 150.0, (k / 200) as f32 * 1.5 - 150.0);
+        let inside = near.iter().any(|(lo, hi)| q.cmpge(*lo).all() && q.cmple(*hi).all());
+        let ahead = driver::project_ahead(&net, &path, q, &sim.cars[0]).is_some();
+        assert!(inside || !ahead, "missed {q}");
+        found += ahead as u32;
+        spared += !inside as u32;
+    }
+    assert!(found > 100 && spared > 10_000, "found {found}, spared {spared}");
+}

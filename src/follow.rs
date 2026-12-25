@@ -56,6 +56,93 @@ impl Order {
     }
 }
 
+/// What came into a list of ids and what went out of it.
+#[derive(Default, Debug, PartialEq)]
+pub struct Changes {
+    /// (id, its place in the new list)
+    pub added: Vec<(u32, usize)>,
+    pub removed: Vec<u32>,
+}
+
+/// How far on the one that comes next is looked for.
+const AHEAD: usize = 64;
+
+/// Compare two lists of ids. Nearly always they are the same, or a few have gone and a few have come at the end: so
+/// both are walked side by side, and only what has no partner goes into a set.
+pub fn changes(old: &[u32], new: &[u32]) -> Changes {
+    let mut out = Changes::default();
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() && j < new.len() {
+        if old[i] == new[j] {
+            i += 1;
+            j += 1;
+        } else if let Some(k) = old[i..(i + AHEAD).min(old.len())].iter().position(|x| *x == new[j]) {
+            out.removed.extend(&old[i..i + k]);
+            i += k;
+        } else if let Some(k) = new[j..(j + AHEAD).min(new.len())].iter().position(|x| *x == old[i]) {
+            out.added.extend((j..j + k).map(|j| (new[j], j)));
+            j += k;
+        } else {
+            out.removed.push(old[i]);
+            out.added.push((new[j], j));
+            i += 1;
+            j += 1;
+        }
+    }
+    out.removed.extend(&old[i..]);
+    out.added.extend((j..new.len()).map(|j| (new[j], j)));
+    if !out.added.is_empty() && !out.removed.is_empty() {
+        // (what only stands elsewhere now is in both)
+        let came: rustc_hash::FxHashSet<u32> = out.added.iter().map(|x| x.0).collect();
+        let went: rustc_hash::FxHashSet<u32> = out.removed.iter().copied().collect();
+        out.added.retain(|x| !went.contains(&x.0));
+        out.removed.retain(|x| !came.contains(x));
+    }
+    out
+}
+
+/// Finds a few entities in the list, frame after frame, without a walk through all of it: each stands where it last did
+/// or a little further to the front.
+#[derive(Default)]
+pub struct Finder {
+    at: rustc_hash::FxHashMap<u32, usize>,
+    /// how long the list was, and its last id, when it was last walked through
+    walked: (usize, u32),
+}
+
+impl Finder {
+    /// Where the entities `ids` stand in a list of `n`, whose id at a place is `id_at`. Those not in it are left out.
+    pub fn find(&mut self, ids: impl Iterator<Item = u32>, n: usize, id_at: impl Fn(usize) -> u32) -> Vec<usize> {
+        let mut now = rustc_hash::FxHashMap::with_capacity_and_hasher(self.at.len() + 8, Default::default());
+        let mut lost = rustc_hash::FxHashSet::default();
+        for id in ids {
+            let near = self.at.get(&id).and_then(|&at| (at.saturating_sub(AHEAD)..(at + 1).min(n)).rev().find(|i| id_at(*i) == id));
+            match near {
+                Some(i) => _ = now.insert(id, i),
+                None => _ = lost.insert(id),
+            }
+        }
+        // (one that is not in the list at all is not looked for again until the list has changed)
+        let list = (n, if n > 0 { id_at(n - 1) } else { 0 });
+        if !lost.is_empty() && (list != self.walked || lost.iter().any(|id| self.at.contains_key(id))) {
+            self.walked = list;
+            for i in 0..n {
+                if lost.is_empty() {
+                    break;
+                }
+                let id = id_at(i);
+                if lost.remove(&id) {
+                    now.insert(id, i);
+                }
+            }
+        }
+        self.at = now;
+        let mut out: Vec<usize> = self.at.values().copied().collect();
+        out.sort_unstable();
+        out
+    }
+}
+
 /// Something kept for each entity of the list.
 pub struct Kept<T> {
     order: Order,
@@ -133,6 +220,56 @@ mod tests {
         let n = new.len();
         k.update(list.len(), |i| list[i], moved, new.into_iter());
         n
+    }
+
+    #[test]
+    fn what_came_and_went_is_told_wherever_it_stood() {
+        let old: Vec<u32> = (1..=1000).collect();
+        assert_eq!(changes(&old, &old), Changes::default());
+        // three go from the middle, two come at the end
+        let mut new: Vec<u32> = old.iter().copied().filter(|x| ![5, 400, 401].contains(x)).collect();
+        new.extend([2000, 2001]);
+        assert_eq!(changes(&old, &new), Changes { added: vec![(2000, 997), (2001, 998)], removed: vec![5, 400, 401] });
+        // the last one takes the place of one that went: it has only moved
+        let mut swapped = old.clone();
+        swapped.swap_remove(10);
+        assert_eq!(changes(&old, &swapped), Changes { added: vec![], removed: vec![11] });
+        // everything in another order, and everything new
+        let back: Vec<u32> = old.iter().rev().copied().collect();
+        assert_eq!(changes(&old, &back), Changes::default());
+        let c = changes(&old, &(5000..5010).collect::<Vec<_>>());
+        assert_eq!((c.added.len(), c.removed.len()), (10, 1000));
+        assert_eq!(changes(&[], &[7]).added, vec![(7, 0)]);
+        assert_eq!(changes(&[7], &[]).removed, vec![7]);
+    }
+
+    #[test]
+    fn people_are_found_without_a_walk_through_the_list() {
+        let mut list: Vec<u32> = (1..=5000).collect();
+        let looks = std::cell::Cell::new(0);
+        let mut f = Finder::default();
+        let mut find = |list: &[u32], ids: &[u32]| {
+            looks.set(0);
+            let at = f.find(ids.iter().copied(), list.len(), |i| {
+                looks.set(looks.get() + 1);
+                list[i]
+            });
+            (at.iter().map(|i| list[*i]).collect::<Vec<_>>(), looks.get())
+        };
+        // those that are gone (or never were) are left out, and nobody comes twice
+        assert_eq!(find(&list, &[4000, 7, 9999, 7]).0, vec![7, 4000]);
+        let (who, n) = find(&list, &[4000, 7, 9999]);
+        assert_eq!(who, vec![7, 4000]);
+        assert!(n < 10, "{n} looks at a list that has not changed");
+        // some before them go, one comes at the end
+        list.retain(|x| !(100..120).contains(x));
+        list.push(6000);
+        assert_eq!(find(&list, &[4000, 7]).0, vec![7, 4000]);
+        assert!(find(&list, &[4000, 7]).1 < 10);
+        // one of them goes, another is new to the finder
+        list.retain(|x| *x != 7);
+        assert_eq!(find(&list, &[4000, 7, 6000]).0, vec![4000, 6000]);
+        assert_eq!(find(&[], &[4000]).0, Vec::<u32>::new());
     }
 
     #[test]

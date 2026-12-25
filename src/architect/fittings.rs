@@ -768,7 +768,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             return self.fire_pit();
         }
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let stone = if self.e == 4 || self.e == 3 && self.r.chance(0.5) { dressed_stone([0.84, 0.82, 0.78]) } else { Mat::new(M_RUBBLE, [0.56, 0.52, 0.46]) };
+        let stone = if self.e == 4 || self.e == 3 && self.r.chance(0.5) { dressed_stone([0.84, 0.82, 0.78]) } else { Mat::new(M_RUBBLE, [0.74, 0.7, 0.62]) };
         let brick = Mat::new(M_BRICK, [0.42, 0.25, 0.19]);
         let (iron, dark, metal, linen, china, cloth) = (self.c.iron, self.c.dark, self.c.metal, self.c.linen, self.c.china, self.c.cloth);
         self.k.bx([-w, 0.0, -d], [w, 0.08, d], &dressed_stone([0.5, 0.48, 0.45]));
@@ -821,7 +821,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             self.k.bx([-w + jw, 0.08, d - 0.21], [w - jw, 0.3, d - 0.19], &iron);
             return;
         }
-        let mut hood = self.apart(|f| f.k.turned(Vec3::ZERO, &[(w * 1.414, 0.0), (w * 0.6, 0.9), (w * 0.6, 1.0)], 4, [1.0; 2], &Mat::new(M_PLASTER, [0.74, 0.7, 0.62])));
+        let mut hood = self.apart(|f| f.k.turned(Vec3::ZERO, &[(w * 1.414, 0.0), (w * 0.6, 0.9), (w * 0.6, 1.0)], 4, [1.0; 2], &limewash([0.74, 0.7, 0.62])));
         square_up(&mut hood, 1.0, (d - 0.07) / w);
         self.k.place(&hood, v3(0.0, top, -0.07), 0.0);
         if item == "cauldron_hearth" {
