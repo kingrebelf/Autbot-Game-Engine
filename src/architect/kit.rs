@@ -568,7 +568,7 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     } else if main.id == M_DIRT {
         Mat { layer: main.layer | 2, ..main }
     } else {
-        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 { 6 } else { 2 })
+        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 && main.id != M_COBBLE { 6 } else { 2 })
     };
     let origin = Vec3::from(s.origin);
     // a square or a yard, not a road: its width reaches past its last column
