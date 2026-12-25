@@ -2194,6 +2194,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (moss_w > 0.0 || rock_moss > 0.0) {
         ms = ground_layer(G_MOSS, uvf, dxf, dyf, near_w, FAR_SOFT);
         ms.a = vec4f(mix(vec3f(dot(ms.a.rgb, vec3f(0.3, 0.6, 0.1))), ms.a.rgb, 0.6) * 0.72, ms.a.a);
+        // (in open grass moss grows between the stalks, not over them: it takes the turf's colour and lies flat in it, where
+        // the carpet of a wood stood in a meadow as dark blots with cut edges)
+        ms.a = vec4f(mix(ms.a.rgb, g.a.rgb * (0.80 + 0.35 * ms.a.a), 0.85 * (1.0 - forest)), ms.a.a);
         // from a distance a carpet is never clean green: fallen leaves lie all over it
         ms.a = vec4f(mix(ms.a.rgb, mix(ms.a.rgb * 1.25, g.a.rgb, 0.5), smoothstep(9.0, 40.0, dist) * 0.8), ms.a.a);
     }
@@ -2205,7 +2208,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let hm = hmask(g, ms, moss_w, 2.2);
         g = hproud(g, ms, hm, near_w);
         moss_m = hm.x;
-        proud += clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.035 + 0.03 * ms.a.a);
+        proud += clamp(hm.y * 0.45 + 0.5, 0.0, 1.0) * (0.035 + 0.03 * ms.a.a) * (0.2 + 0.8 * forest);
         // inside the carpet: cushions a hand or two across, lit on their crowns and dark between
         if (close > 0.0 && hm.x > 0.0) {
             let cu = vnoise3(wp, 3, 0u, 29u);

@@ -8,6 +8,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Wall cupboards have a strip light under them that lights the worktop and the tiles, and their handles sit at the bottom of the doors.
 - The gaps between cupboard doors and drawers show from across a room.
 
+### Fewer single long frames in a big city
+- Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
+  850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
+- What starts an argument, a street show, a parade or an accident no longer goes through every resident on one thread, and
+  the search for open ground for a crowd gives up on bad places early: one such frame took 86 ms.
+- Copying a city's roads and buildings for the thread that makes the pavements no longer holds a frame up (6 to 16 ms).
+
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
@@ -2645,6 +2652,44 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Wheat stands uneven in height and colour, laid flat here and there, with tractor lanes, and grass grows up to its edge.
 - Seed heads of wild grass are slim panicles instead of flat brown strips. Saplings carry leaves of different sizes at
   uneven steps.
+- Leaves close by glow when the sun is behind them. They fell into their own shadow and stood black against the sky
+  (without ray tracing). Rain no longer darkens leaves as if they were soil.
+- Street trees some 20 to 100 m off keep the outlines of their leaves, with sky between them.
+- Crowns against a low sun glow at the rim only, and conifers hardly at all.
+- The land between and round a town's fields is rough grass with bushes instead of lawn; field hedges have thorn bushes
+  and now and then a tree in them; thickets come up on open hills.
+
+### Faces that look like people
+- Skin has pores, fine lines, redder and paler parts, oily and dry parts, spots by age, and the shadow of a shaved beard.
+  Dark skin keeps its warmth and shine. Nostrils, eye sockets and the corners of the mouth no longer shine.
+- Eyes have the right size: the iris lies behind a clear cornea, the lids rest over it and shade the white.
+- Faces differ more from seed to seed and are slightly uneven, as real ones are. Lips meet at rest.
+- Normal maps of glTF models show bumps as bumps. They were lit from the wrong side, so bumps looked like dents.
+
+### Hair that grows
+- People's hair is grown for each of them, lock by lock, instead of put on as a few sheets: natural hairlines, partings and crowns,
+  loose hairs, soft edges against the face, and tips that thin out. All ten styles look different on every person.
+- Hair has the colours hair has: copper instead of orange, darker roots, and grey as white strands among dark ones. Men's
+  hairlines recede with age.
+- Beards and stubble look grown, brows are single hairs that follow the brow bone, and lashes are finer.
+
+### People who live
+- Generated people near the camera blink, look about, at the way they walk, at whoever they talk with and at the player,
+  breathe, sway a little and have a face of their own. Who talks moves the mouth, brows and head; who listens nods; two
+  who talk take turns, and a line of `play_dialogue` moves its speaker's mouth. Settings `character_life` and
+  `character_life_distance`; see docs/CHARACTER_STUDIO.md.
+- They stand upright with the weight on one leg and their arms hanging, and walk heel first with a swing of the arms and
+  hips. They used to stand and walk crouched like wrestlers.
+- The player's body takes steps of the right length from the first one, also at a slow walk.
+
+### Clothes cut for people, and for their time
+- Clothes are cut and hung piece by piece: folds where cloth is pressed or pulled, seams, hems, buttons, collars that lie
+  on the neck, belts, ties, scarves, bags and hats, in cotton, wool, denim, knit, leather and more, with threads that
+  show up close.
+- `year`, `region` and `cold` in a profile dress a person for their time and place: tunics and cloaks, gowns and frock
+  coats, suits and hats of the 1920s, kimonos, jeans of the 1980s. People in old towns wear them.
+- Caps, beanies, police caps and hard hats sit on the head and have real peaks.
+- Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
 
 ## 0.1.0
 

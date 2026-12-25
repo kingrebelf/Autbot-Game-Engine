@@ -137,6 +137,10 @@ neighbouring terrain is evaluated and nothing depends on the tile, so tiles agre
 
 The far canopy is painted from the forest density alone; it does not know single gaps.
 
+**Open ground.** Where nothing mows or grazes, thickets of small oak, birch, maple and beech (whichever the biome lists)
+come up in green, mild country (`brush` in `src/forest.rs`). Groups of fields stand in a glade (`procgen::GLADE`), not in
+cleared town ground, so rough grass, herbs and bushes grow up to the crops, and field hedges carry bushes and trees.
+
 **Fields.** Grain stands in patches of different height and tone, laid flat in places by wind and rain (`crop_stand` in
 `shaders/grass.wgsl`), with the sprayer's two wheel tracks open every 12 m, and wild grass grows up to the edge.
 

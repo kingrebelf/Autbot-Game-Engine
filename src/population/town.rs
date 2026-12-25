@@ -27,6 +27,8 @@ pub struct Town {
     pub net: Option<Arc<WalkNet>>,
     sig: u64,
     job: Option<Receiver<Built>>,
+    /// the places for the next build, copied a share at a time, and what was built in the world when that began
+    copied: Option<(Vec<Place>, u64)>,
     checked: f64,
     by_front: HashMap<(i32, i32), usize>,
     /// the front steps have moved from these: people on their way hear of it, up to this one so far
@@ -45,6 +47,9 @@ pub struct Town {
 /// How many people hear in a frame that the front steps have moved: going through all of a big city at once held up
 /// a frame by 15 to 30 ms.
 pub const TOLD: usize = 32_768;
+
+/// How many places are copied in a frame for the thread that makes the pavements.
+const COPIED: usize = 2048;
 
 /// The next `most` people hear that the front steps have moved, and look for their way again.
 pub fn tell(st: &mut super::PopState, most: usize) {
@@ -154,27 +159,37 @@ impl Town {
                 Err(_) => e.population.town.job = None,
             }
         }
-        if (now - e.population.town.checked).abs() < 1.0 && e.population.town.net.is_some() {
+        if (now - e.population.town.checked).abs() < 1.0 && e.population.town.net.is_some() && e.population.town.copied.is_none() {
             return;
         }
         e.population.town.checked = now;
         let mut sig = crate::architect::plans_generation().wrapping_mul(0x9e37_79b9) ^ (e.population.places.len() as u64) << 40 ^ (e.frame_body as u64) << 56;
-        let roads = crate::roadnet::tools::with_network(e, |n| (n.roads.len(), n.junctions.len(), n.lots.len(), n.junctions_iter().map(|j| j.crossings.len()).sum::<usize>()));
-        if let Some((a, b, c, d)) = roads {
+        let roads = crate::roadnet::tools::with_network(e, |n| (n.roads.len(), n.junctions.len(), n.lots.len(), n.junctions_iter().map(|j| j.crossings.len()).sum::<usize>(), n.roads_iter().next().is_some()));
+        if let Some((a, b, c, d, _)) = roads {
             sig ^= ((a as u64) << 1 ^ (b as u64) << 13 ^ (c as u64) << 25 ^ (d as u64) << 33 | 1).wrapping_mul(0xff51_afd7_ed55_8ccd);
         }
         if e.population.town.net.is_some() && e.population.town.sig == sig {
+            e.population.town.copied = None;
             return;
         }
         let t = std::time::Instant::now();
-        // another thread reads the plans too: copying a city's buildings takes longer than a frame has
-        let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.copy())).flatten();
-        let own_roads = real.is_none();
-        let mut places: Vec<Place> = {
+        // another thread reads the plans and the roads too: copying a city's takes longer than a frame has. The places
+        // are only here: a share each time (at the first build all: nobody can walk before it)
+        let (mut places, of) = e.population.town.copied.take().filter(|c| c.1 == sig).unwrap_or_else(|| (Vec::with_capacity(e.population.places.len()), sig));
+        let l = &e.population.places;
+        let to = if e.population.town.net.is_some() { (places.len() + COPIED).min(l.len()) } else { l.len() };
+        {
             use rayon::prelude::*;
-            let l = &e.population.places;
-            crate::engine::frame_pool().install(|| l.par_iter().with_min_len(512).cloned().collect())
-        };
+            let from = places.len();
+            crate::engine::frame_pool().install(|| places.par_extend(l[from..to].par_iter().with_min_len(256).cloned()));
+        }
+        if to < l.len() {
+            e.population.town.copied = Some((places, of));
+            e.population.parts.note("pavements: copies", t);
+            return;
+        }
+        let own_roads = !roads.is_some_and(|r| r.4);
+        let roads = crate::roadnet::tools::copy_in_steps(e);
         let ground = {
             let b = e.frame_body;
             let (data, site, stamps) = (e.cosmos.bodies[b].data.clone(), e.sites[b], e.body_stamps[b].clone());
@@ -183,8 +198,10 @@ impl Town {
         e.population.parts.note("pavements: copies", t);
         let (tx, rx) = std::sync::mpsc::channel();
         let work = move || {
-            crate::robust::step_back();
             let t = std::time::Instant::now();
+            // (before it steps back: a thread that rarely has its turn must not hold the roads, the frame wants them)
+            let real = if own_roads { None } else { roads() };
+            crate::robust::step_back();
             let sites = crate::architect::agent::stored_buildings(None);
             let by: HashMap<(&str, usize), &crate::architect::settlement::Site> = sites.iter().map(|(p, s)| ((p.as_str(), s.id), s)).collect();
             for p in places.iter_mut() {
@@ -228,9 +245,11 @@ impl Town {
             let stand = places.iter().map(|p| (p.centre, p.size, p.angle, p.mask)).collect();
             let _ = tx.send(Built { by_front, stand, sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
         };
+        let t = std::time::Instant::now();
         if std::thread::Builder::new().name("pavements".into()).spawn(work).is_ok() {
             e.population.town.job = Some(rx);
         }
+        e.population.parts.note("pavements: thread", t);
     }
 
     /// For tools: have the pavements ready now (waits for the build at most a few seconds).
@@ -238,7 +257,7 @@ impl Town {
         for _ in 0..400 {
             e.population.town.checked = f64::MIN;
             Town::refresh(e);
-            if e.population.town.net.is_some() && e.population.town.job.is_none() {
+            if e.population.town.net.is_some() && e.population.town.job.is_none() && e.population.town.copied.is_none() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
