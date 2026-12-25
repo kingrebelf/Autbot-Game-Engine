@@ -895,6 +895,22 @@ fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
     }
 }
 
+/// Two drivers of one kind may be made at the same moment by two threads: both get their file.
+#[test]
+fn the_same_person_can_be_made_by_many_threads_at_once() {
+    let who = json!({"seed": 918273, "detail": "crowd"});
+    let _ = std::fs::remove_file(super::cache_path(&resolve(who.clone())));
+    let start = std::sync::Barrier::new(4);
+    let made: Vec<_> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..4).map(|_| s.spawn(|| (start.wait(), super::make(&who, None)).1.map(|m| m.path))).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let path = made[0].clone().unwrap();
+    assert!(made.iter().all(|m| m.as_ref() == Ok(&path)), "{made:?}");
+    assert!(crate::anim::load(&path).is_ok());
+    let _ = std::fs::remove_file(path);
+}
+
 /// Shoulders and heads as shares of height, against what the tables of anthropometry give for grown people (the mean of
 /// many: one person may well be broad).
 #[test]

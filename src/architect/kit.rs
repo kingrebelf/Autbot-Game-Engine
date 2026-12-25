@@ -82,7 +82,7 @@ pub fn is_decal(m: u32) -> bool {
 
 pub struct Kb {
     /// What the shop windows made now show: 0 = anything, 1 clothes, 2 shelves of goods, 3 small things on a low stage,
-    /// 4 the tables of a café, 5 the hall of a house with its reception desk (entity.wgsl `glass_room` reads it from the blue of the glass).
+    /// 4 the tables of a café, 5 the hall of a house with its reception desk, 6 bread, 7 books (entity.wgsl `glass_room` reads it from the blue of the glass).
     pub show: u8,
     pub m: Mesh,
     /// What people walk on to reach the door: steps, porches, terraces (see `approach`).
@@ -92,6 +92,9 @@ pub struct Kb {
     /// the building's name is written on it already
     pub named: bool,
     win: u32,
+    /// The next pane of glass looks into a shop that runs on behind several: its number, see `shop_pane`.
+    pub pane: Option<u32>,
+    pub shops: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +126,7 @@ pub fn srgb(c: [f32; 3]) -> Vec3 {
 
 impl Default for Kb {
     fn default() -> Self {
-        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, show: 0, win: 1 }
+        Kb { m: Mesh::default(), treads: vec![], signs: vec![], named: false, show: 0, win: 1, pane: None, shops: 0 }
     }
 }
 
@@ -389,7 +392,17 @@ impl Kb {
 
     fn next_window(&mut self) -> u32 {
         self.win = self.win.wrapping_add(1) % 60000;
-        self.win
+        self.pane.take().unwrap_or(self.win)
+    }
+
+    /// Pane `i` of the `n` that one shop has side by side: the shader (`shop_room`) furnishes them as one room.
+    /// Fronts of more than 8 panes are several shops.
+    pub fn shop_pane(&mut self, i: usize, n: usize) {
+        if i % 8 == 0 {
+            self.shops += 1;
+        }
+        let panes = (n - i / 8 * 8).min(8);
+        self.pane = Some(self.shops % 16 * 256 + (panes as u32 - 1) * 16 + (i % 8) as u32);
     }
 }
 
