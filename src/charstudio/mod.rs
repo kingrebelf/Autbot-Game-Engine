@@ -305,10 +305,13 @@ type Tailored = (Look, Result<(String, std::sync::Arc<crate::anim::Model>), Stri
 pub struct Wardrobe {
     ready: Vec<(Look, String)>,
     failed: Vec<Look>,
-    job: Option<(Look, std::sync::mpsc::Receiver<Tailored>)>,
+    jobs: Vec<(Look, std::sync::mpsc::Receiver<Tailored>)>,
     /// the last error, for population_info
     pub error: Option<String>,
 }
+
+/// How many bodies are made at a time, so a crowd is soon more than the same few people.
+const TAILORS: usize = 3;
 
 impl Wardrobe {
     pub fn len(&self) -> usize {
@@ -320,7 +323,12 @@ impl Wardrobe {
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        !self.jobs.is_empty()
+    }
+
+    /// Whether there are models still to come before the first few are worn by everybody.
+    pub fn filling(&self) -> bool {
+        self.busy() && self.ready.len() + self.failed.len() < RESIDENT_MODELS
     }
 
     /// The model that fits a look best among those ready: (path, is it exactly that look).
@@ -332,7 +340,7 @@ impl Wardrobe {
     /// path), so the people waiting for one bus are not the same man five times. The flag says that the exact
     /// look is there, whether or not it was the one taken.
     pub fn pick(&self, l: &Look, worn: &std::collections::HashMap<String, u32>) -> Option<(&str, bool)> {
-        let score = |d: u32, p: &String| d + 3 * worn.get(p).copied().unwrap_or(0).min(8);
+        let score = |d: u32, p: &String| d + 3 * worn.get(p).copied().unwrap_or(0);
         let best = self.ready.iter().filter_map(|(o, p)| l.distance(o).map(|d| (score(d, p), p))).min_by_key(|x| x.0)?;
         Some((best.1.as_str(), self.ready.iter().any(|(o, _)| o == l)))
     }
@@ -349,32 +357,27 @@ impl Wardrobe {
 
     /// Collect a finished body, and start on the first of `wanted` (nearest first) that is not there yet.
     pub fn tick(&mut self, wanted: impl Iterator<Item = Look>, anims: &mut crate::anim::Anims) {
-        if let Some((look, rx)) = &self.job {
+        for (look, rx) in std::mem::take(&mut self.jobs) {
             match rx.try_recv() {
                 Ok((l, Ok((path, model)))) => {
                     anims.models.entry(path.clone()).or_insert(Ok(model));
                     self.ready.push((l, path));
-                    self.job = None;
                 }
                 Ok((l, Err(e))) => {
                     self.error = Some(e);
                     self.failed.push(l);
-                    self.job = None;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(_) => {
-                    self.failed.push(*look);
-                    self.job = None;
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push((look, rx)),
+                Err(_) => self.failed.push(look),
             }
         }
-        if self.ready.len() + self.failed.len() >= RESIDENT_MODELS {
+        if self.jobs.len() >= TAILORS || self.ready.len() + self.failed.len() + self.jobs.len() >= RESIDENT_MODELS {
             return;
         }
         // someone with no stand-in at all comes before someone who only lacks the right clothes
         let mut next: Option<Look> = None;
         for l in wanted {
-            if self.failed.contains(&l) || self.ready.iter().any(|(o, _)| *o == l) {
+            if self.failed.contains(&l) || self.ready.iter().any(|(o, _)| *o == l) || self.jobs.iter().any(|(o, _)| *o == l) {
                 continue;
             }
             if self.fitting(&l).is_none() {
@@ -385,7 +388,7 @@ impl Wardrobe {
         }
         if let Some(l) = next {
             let (tx, rx) = std::sync::mpsc::channel();
-            self.job = Some((l, rx));
+            self.jobs.push((l, rx));
             human::pool().spawn(move || {
                 let r = std::panic::catch_unwind(|| {
                     let m = build(&l.profile(), None)?;

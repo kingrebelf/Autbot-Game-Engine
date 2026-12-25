@@ -9,6 +9,11 @@ each. Cars near the camera get a real body through the vehicle fleet API ([VEHIC
 The code is in `src/traffic/`. The simulation (`TrafficSim`) is plain data over a `RoadNetwork` and needs no engine,
 mod or GPU, so the tests drive it directly.
 
+## By itself
+
+Where the planner has built a town or city, traffic starts by itself ([POPULATION.md](POPULATION.md#a-city-comes-alive-by-itself)).
+The calls below are for a road network of your own, or to change what is there.
+
 ## One call
 
     plan_settlement {describe: "a modern North American town", build: true, name: "town"}
@@ -32,7 +37,7 @@ Every parameter is in [tools-reference.md](tools-reference.md) under "traffic".
 
 The target number of cars on the road is the sum, over the lanes in the area, of the network's
 `density_on(road, hour)` (vehicles per hour per lane by road class and hour) turned into cars per lane-km at the
-road's speed. This is multiplied by `density` and capped by `max_cars` (default 1000). The default profiles peak
+road's speed. This is multiplied by `density` and capped by `max_cars` (default 2000). The default profiles peak
 at 900 vehicles per hour per lane on main roads, 320 on streets and 80 on lanes (8:00 and 17:00), so a modern town
 of 8000 asks for about 800 cars on its roads at rush hour at density 1 (before, 650/220/50 and a cap of 200 cars
 left such a town at a quarter of that, which looked empty on camera). The hour follows the game clock unless
@@ -49,6 +54,21 @@ Each car gets a trip. A share of trips (`parking_trips`) ends in a reserved park
 while, then leaves and starts a new trip. The other trips end at a random place on the road, and the car starts a new
 trip from there. With `respawn`, cars are spawned at free places on the road (never on top of another car or in the
 middle of a junction) until the target is met. When the density drops, cars that finish their trips are removed.
+
+### Big cities
+
+A city of 300,000 has more than 600 km of lanes. Two thousand cars spread over it would be one every 300 m. In a network
+of more than 120 km of lanes the cars are therefore kept within `window` (1200 m) of the camera, at the density those
+streets ask for. As the camera moves on, the streets it comes to are filled at the edge of the window, 24 lanes a step,
+and the cars left behind go. After a jump across the city the new place is full within a second or two.
+
+How busy a district is follows from who lives and works there: `road_network_build` of a city gives each district a
+density area, the square root of its people a square kilometre against 8,000 (half its jobs count), from 0.6 in the
+outskirts to 3 in the densest centres. `road_network_info` lists them as `density_areas`.
+
+There, trips are not planned over the whole network (5 ms a car). A car goes on from junction to junction the way traffic
+divides, more of it straight on and to the busier streets, for one to two and a half kilometres, or until it comes past
+a free parking space it takes. Buses and emergency vehicles still take the best way.
 
 ## Driving
 
@@ -157,10 +177,12 @@ Where a town has bus stops (the planner puts them up in towns from the 20th cent
 5:00 to 23:30 (`src/traffic/bus.rs`). A round takes each stop in turn, always the one soonest reached of those not yet
 served; there is a bus for about every seven minutes of it, ten at most. A bus moves into the lane beside the pavement,
 waiting for a gap if it must (after half a minute without one it drives past), draws in to the kerb, stands there for
-16 seconds and pulls out when nobody is coming from behind; cars overtake it where the other lane is free. The commuters who wait at
+16 seconds, up to 20 more while people are still walking to its door, and pulls out when nobody is coming from behind; cars overtake it where the other lane is free. The commuters who wait at
 the stop ([POPULATION.md](POPULATION.md)) walk to its door and are gone with it; who is
-still on the way but close runs for it. `population_info` counts them (`bus_riders`). `traffic_state` lists `bus_stops` and
-`buses` (the stop each goes to, and `at_stop` while it stands there). `traffic_start {buses: false}` or `set_traffic {buses: false}` leaves them out.
+still on the way but close runs for it. `population_info` counts
+them as they reach the door (`bus_riders`). `traffic_state` lists `bus_stops` and
+`buses` (the stop each goes to, `at_stop` while it stands there, and how long it has stood, `stood_s`; the engine runs on
+between two calls, so use this and not the time between them). `traffic_start {buses: false}` or `set_traffic {buses: false}` leaves them out.
 
 ## Parking
 

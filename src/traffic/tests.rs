@@ -952,6 +952,86 @@ fn buses_go_round_the_stops() {
     assert!(sim.cars.is_empty());
 }
 
+/// A city of straight streets every 200 m, `half` of them to each side of the middle.
+fn big_grid(half: i32) -> RoadNetwork {
+    let r = half as f32 * 200.0;
+    let mut roads = vec![];
+    for k in -half..=half {
+        let c = k as f32 * 200.0;
+        let class = if k % 3 == 0 { "main" } else { "street" };
+        roads.push(road(&[(c, -r - 60.0), (c, r + 60.0)], class));
+        roads.push(road(&[(-r - 60.0, c), (r + 60.0, c)], class));
+    }
+    build(&roads)
+}
+
+/// In a big city the traffic is round the camera, as dense as the streets ask for, and goes with it.
+#[test]
+fn traffic_follows_the_camera_through_a_big_city() {
+    let mut net = big_grid(12);
+    assert!(net.stats().lane_km > BIG_NETWORK_M / 1000.0);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(17.0), seed: 3, ..Default::default() });
+    sim.focus = Some(Vec2::new(-1000.0, 0.0));
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.windowed());
+    let around = |sim: &TrafficSim, p: Vec2, r: f32| sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.pos.is_some_and(|q| q.distance(p) < r)).count();
+    for _ in 0..50 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net);
+    let here = around(&sim, Vec2::new(-1000.0, 0.0), 1400.0);
+    assert!(here as f32 > want * 0.8, "{here} of {want}");
+    assert_eq!(around(&sim, Vec2::new(2000.0, 0.0), 1000.0), 0);
+    // off to the other end: the streets there fill within a few seconds, the old ones are left
+    sim.focus = Some(Vec2::new(1000.0, 200.0));
+    for _ in 0..100 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net).min(sim.cfg.max_cars as f32);
+    let there = around(&sim, Vec2::new(1000.0, 200.0), 1400.0);
+    assert!(there as f32 > want * 0.8, "{there} of {want}");
+    assert_eq!(around(&sim, Vec2::new(-2000.0, 0.0), 1000.0), 0);
+    assert!(sim.cars.len() <= sim.cfg.max_cars * 2);
+    // the small hours: the streets empty within a minute
+    sim.cfg.hour = Some(2.0);
+    sim.hour = 2.0;
+    for _ in 0..600 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net);
+    let there = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count();
+    assert!((there as f32) < want * 1.5 + 60.0, "{there} of {want}");
+}
+
+/// Cars that go where the traffic divides instead of by the best way keep moving and keep apart.
+#[test]
+fn a_big_city_keeps_moving() {
+    let mut net = big_grid(8);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(8.0), seed: 5, ..Default::default() });
+    sim.focus = Some(Vec2::ZERO);
+    spawn::fill(&mut sim, &mut net);
+    let (mut speed, mut n) = (0.0, 0);
+    let mut hits = 0;
+    for step in 0..1800 {
+        sim.step(&mut net, 0.1);
+        if step % 100 == 99 {
+            hits += overlaps(&sim).len();
+        }
+        if step >= 900 {
+            let v: Vec<f32> = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).map(|c| c.v).collect();
+            speed += v.iter().sum::<f32>() / v.len().max(1) as f32;
+            n += 1;
+        }
+    }
+    let kmh = speed / n as f32 * 3.6;
+    let stuck = sim.cars.iter().filter(|c| c.stuck > 120.0).count();
+    println!("{} cars, {kmh:.1} km/h, {stuck} stuck, {} trips, {:.2} ms a step", sim.cars.len(), sim.stats.trips_done, sim.stats.ms_step);
+    assert!(sim.cars.len() > 400 && kmh > 8.0, "{} cars at {kmh:.1} km/h", sim.cars.len());
+    assert!(stuck * 50 < sim.cars.len(), "{stuck} of {} stuck", sim.cars.len());
+    assert!(sim.stats.trips_done > 100);
+    assert!(hits <= 2, "{hits} overlaps");
+}
+
 /// On a road with two lanes each way, reached by a turn, a bus stands in the lane beside the pavement.
 #[test]
 fn buses_stop_in_the_kerb_lane() {
@@ -1014,4 +1094,43 @@ fn bus_stops_survey() {
         }
     }
     println!("bad {bad}");
+}
+
+/// A bus stands its time at a stop, and longer while people walk to its door, but not for ever.
+#[test]
+fn a_bus_waits_for_those_who_get_on() {
+    let mut net = build(&[road(&[(0.0, 0.0), (300.0, 0.0)], "street"), road(&[(300.0, 0.0), (300.0, 300.0)], "street"), road(&[(300.0, 300.0), (0.0, 0.0)], "street")]);
+    let mut stood = |people: bool| {
+        let mut sim = TrafficSim::new(quiet());
+        sim.hour = 8.0;
+        // (a place of its own: other tests have buses too)
+        sim.stops = bus::round(&net, &[Vec2::new(151.0, 6.0), Vec2::new(294.0, 151.0)]);
+        let stops: Vec<Vec2> = sim.stops.iter().map(|s| s.pos).collect();
+        let mut longest = 0.0f64;
+        for _ in 0..600 {
+            bus::boarding(if people { stops.clone() } else { vec![] });
+            sim.step(&mut net, 0.1);
+            longest = sim.cars.iter().filter_map(|c| bus::stood_s(&sim, c)).fold(longest, f64::max);
+        }
+        longest
+    };
+    let (usual, held) = (stood(false), stood(true));
+    assert!((15.5..17.5).contains(&usual), "{usual} s");
+    assert!((35.0..38.0).contains(&held), "{held} s");
+}
+
+/// Cars that queue behind a bus wait for it, so it does not wait for them.
+#[test]
+fn a_bus_goes_on_with_a_queue_behind_it() {
+    let net = build(&[road(&[(0.0, 0.0), (300.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    let (l, s) = lane_at(&net, (150.0, 0.0), (1.0, 0.0));
+    let b = spawn::new_car(&mut sim, Seg::Lane(l), s, Some(Personality::Calm));
+    let mut behind = spawn::new_car(&mut sim, Seg::Lane(l), s - 9.0, Some(Personality::Calm));
+    behind.v = 0.0;
+    sim.cars = vec![b, behind];
+    sim.build_occ(&net);
+    assert!(bus::may_go(&sim, &net, &sim.cars[0]), "the queue behind it waits");
+    sim.cars[1].v = 8.0;
+    assert!(!bus::may_go(&sim, &net, &sim.cars[0]), "a car is coming");
 }

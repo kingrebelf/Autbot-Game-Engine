@@ -65,6 +65,9 @@ fn apply_settings(cfg: &mut TrafficConfig, p: &Value) -> Result<(), String> {
     if let Some(x) = p.get("buses").and_then(|v| v.as_bool()) {
         cfg.buses = x;
     }
+    if let Some(x) = f("window") {
+        cfg.window = if x <= 0.0 { 0.0 } else { x.clamp(300.0, 10000.0) };
+    }
     if let Some(x) = f("far_draw_radius") {
         cfg.far_draw_radius = x.clamp(0.0, 5000.0);
     }
@@ -97,11 +100,13 @@ fn t_start(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut cfg = TrafficConfig { area: area_of(e, p)?, ..Default::default() };
     apply_settings(&mut cfg, p)?;
     let st = world::start(e, cfg)?;
+    e.city_life.no_traffic = false;
     Ok(json!({"started": true, "cars": st.cars, "target_on_road": r2(st.target), "spawned": st.spawned, "state": state(e, 8, 0)}))
 }
 
 fn t_stop(e: &mut Engine, _p: &Value) -> Result<Value, String> {
     let n = world::stop(e);
+    e.city_life.no_traffic = true;
     Ok(json!({"stopped": n > 0, "cars_removed": n}))
 }
 
@@ -135,7 +140,7 @@ fn state(e: &Engine, roads: usize, viol: usize) -> Value {
             "counts": {"total": s.cars, "driving": s.driving, "parked": s.parked, "crashed_or_on_scene": s.crashed, "pulled_over": s.pulled_over, "target_on_road": r2(s.target)},
             "levels": {"full": lv[0], "rigid": lv[1], "light": lv[2], "abstract": lv[3], "abstract_coarse": s.coarse},
             "bus_stops": sim.stops.iter().map(|s| [r2(s.pos.x), r2(s.pos.y)]).collect::<Vec<_>>(),
-            "buses": sim.cars.iter().filter(|c| c.bus.is_some()).map(|c| json!({"id": c.id, "stop": c.bus, "state": super::state_name(&c.state), "position": c.pos.map(|p| [r2(p.x), r2(p.y)]), "vehicle": c.fleet})).collect::<Vec<_>>(),
+            "buses": sim.cars.iter().filter(|c| c.bus.is_some()).map(|c| json!({"id": c.id, "stop": c.bus, "state": super::state_name(&c.state), "stood_s": super::bus::stood_s(sim, c).map(|s| r2(s as f32)), "position": c.pos.map(|p| [r2(p.x), r2(p.y)]), "vehicle": c.fleet})).collect::<Vec<_>>(),
             "mean_speed_kmh": r2(s.mean_speed_ms * 3.6),
             "trips_done": s.trips_done, "junction_entries": s.junction_entries, "lane_changes": s.lane_changes, "overtakes": s.overtakes, "parked_ok": s.parked_ok,
             "spawned": s.spawned, "despawned": s.despawned,
@@ -220,7 +225,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{any, arr, boolean, int, num, obj, string, Tool};
     let settings = |t: Tool| {
         t.param(num("density", "Multiplies the road network's traffic density profiles (vehicles per hour per lane by road class and hour; default 1).").range(0.0, 20.0))
-            .param(int("max_cars", "Most cars on the road at once (default 1000); parked cars are extra, up to the same number."))
+            .param(int("max_cars", "Most cars on the road at once (default 2000); parked cars are extra, up to the same number."))
             .param(obj("personalities", "Weights of driver personalities: {calm, normal, aggressive, elderly, learner} (default 0.2, 0.5, 0.15, 0.1, 0.05). Missing names get 0."))
             .param(num("parked_share", "Share of the parking spaces in the area with a car in them at the start (default 0.3).").range(0.0, 1.0))
             .param(num("parking_trips", "Share of trips that end in a parking space (default 0.3); the others end at a random place and start a new trip.").range(0.0, 1.0))
@@ -230,6 +235,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .param(num("coarse_radius", "Abstract cars further than this from the camera update every half second (default 300 m).").range(0.0, 100000.0))
             .param(boolean("respawn", "Keep the density by spawning cars and giving finished cars new trips (default true)."))
             .param(num("far_draw_radius", "Cars without a body are drawn as simple instanced cars out to this distance from the camera, so views from above look as busy as the traffic is (default 1500 m, 0 = off).").range(0.0, 5000.0))
+            .param(num("window", "In a city too big to fill (more than 120 km of lanes) the cars are kept within this distance of the camera, as dense as the streets there ask for, and go with it (default 1200 m, 0 = spread max_cars over the whole network).").range(0.0, 10000.0))
             .param(boolean("buses", "Buses go round the bus stops of the towns here between 5:00 and 23:30, wait at each and take on the commuters who stand there (default true)."))
     };
     vec![

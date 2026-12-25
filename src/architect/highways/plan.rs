@@ -85,6 +85,20 @@ pub struct Way {
 }
 
 impl Way {
+    /// As the architect's roads are, to be held against a town's.
+    pub fn as_road(&self) -> crate::architect::roads::Road {
+        crate::architect::roads::Road {
+            id: self.id,
+            class: self.kind.clone(),
+            label: self.name.clone(),
+            width_m: self.width_m,
+            length_m: self.length_m,
+            points: self.points.clone(),
+            structures: self.bridges.iter().map(|b| crate::architect::roads::Structure { kind: "bridge".into(), from_m: b[0], to_m: b[1], ..Default::default() }).collect(),
+            role: crate::architect::clash::NETWORK.into(),
+            ..Default::default()
+        }
+    }
     pub fn xz(&self) -> Vec<Vec2> {
         self.points.iter().map(|p| Vec2::new(p[0], p[2])).collect()
     }
@@ -263,7 +277,9 @@ pub fn plan(g: &dyn Ground, places: Vec<Place>, r: &Rules, o: &Options, region: 
     let cell = if span > 60_000.0 { 24.0 } else { 14.0 };
     let mut ob = Obstacles { seed: o.seed, ..Default::default() };
     for p in &places {
-        if p.radius_m > 0.0 {
+        if !p.parts.is_empty() {
+            ob.shut.extend(p.parts.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] * 1.02)));
+        } else if p.radius_m > 0.0 {
             ob.shut.push((p.p(), p.radius_m * 1.02));
         }
         ob.shut.extend(p.keep_clear.iter().map(|c| (Vec2::new(c[0], c[1]), c[2] + 15.0)));
@@ -368,6 +384,15 @@ impl Planner<'_> {
     fn exit_for(&mut self, place: usize, to: Vec2, freight: bool) -> Term {
         let pl = &self.net.places[place];
         let want = (to - pl.p()).normalize_or(Vec2::X);
+        // a way out that leads into another part of the same city is none
+        let boxed = |e: &Exit| {
+            let a = Vec2::from(e.p);
+            let b = a + (to - a).clamp_length_max(6000.0);
+            pl.parts.iter().filter(|c| c[2] > 100.0).any(|c| {
+                let q = Vec2::new(c[0], c[1]);
+                q.distance(a) > c[2] && q.distance(to) > c[2] && geom::dist_point_seg(q, a, b).0 < c[2] * 0.9
+            })
+        };
         let best = pl
             .exits
             .iter()
@@ -376,6 +401,9 @@ impl Planner<'_> {
                 let mut s = Vec2::from(e.dir).normalize_or_zero().dot(want) + 0.5 * (Vec2::from(e.p) - pl.p()).normalize_or_zero().dot(want);
                 if self.used[place][i] {
                     s -= 0.9;
+                }
+                if boxed(e) {
+                    s -= 1.6;
                 }
                 if freight && e.freight > 0.0 {
                     s += 1.5;
@@ -1097,7 +1125,7 @@ impl Planner<'_> {
     }
 
     fn open_land(&self, p: Vec2, steep: f32) -> bool {
-        !self.tiles.wet(p) && self.tiles.slope(p, 40.0) < steep && !self.ob.shut.iter().any(|(c, r)| c.distance(p) < r + 40.0)
+        !self.tiles.wet(p) && self.tiles.slope(p, 40.0) < steep && !self.ob.shut.iter().any(|(c, r)| c.distance(p) < r + 40.0) && !self.net.places.iter().any(|q| q.parts.iter().any(|c| Vec2::new(c[0], c[1]).distance(p) < c[2] + 500.0))
     }
 
     /// Section-line roads: a square survey grid where the land lets one be, broken where it does not.

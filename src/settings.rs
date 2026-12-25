@@ -55,6 +55,8 @@ pub struct Settings {
     pub air_drag: bool,
     /// master switch for foot IK on entities with foot_ik (ik.rs)
     pub foot_ik: bool,
+    /// towns and cities get their people, road network and traffic by themselves (city_life.rs)
+    pub city_life: bool,
     /// the player's body ragdolls after a fall from this many metres (third person; 0 = never)
     pub ragdoll_fall_height: f32,
     /// a vehicle this fast (m/s) knocks a character down (0 = never)
@@ -351,6 +353,7 @@ impl Default for Settings {
             player_gravity_scale: 2.0,
             air_drag: true,
             foot_ik: true,
+            city_life: true,
             ragdoll_fall_height: 8.0,
             ragdoll_vehicle_speed: 4.0,
             ragdoll_knockdown: 2.5,
@@ -762,6 +765,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("gravity_scale", 0.0, 100.0, "x", Scope::World, "Multiplier on all gravity. 1 = what the masses of the bodies give."),
     info("player_gravity_scale", 0.0, 100.0, "x", Scope::World, "Extra multiplier on gravity for the walking player: 2 gives firm arcade jumps (default), 1 is realistic."),
     info("air_drag", 0.0, 1.0, "", Scope::World, "Air and water slow moving things down: terminal velocity when falling, low orbits decay. false = no drag from air (water still resists)."),
+    info("city_life", 0.0, 1.0, "", Scope::World, "Towns and cities come alive by themselves (on by default): when what plan_settlement or plan_city builds stands, or a scene with it is loaded, people move in, the streets get lanes, lights and crossings, and traffic starts. false = only what you ask for with populate_district, road_network_build and traffic_start."),
     info("ragdoll_fall_height", 0.0, 1000.0, "m", Scope::World, "Third person: the player's body goes limp (a rag doll) after a fall from this height, then gets up. 0 = never."),
     info("ragdoll_vehicle_speed", 0.0, 100.0, "m/s", Scope::World, "A vehicle faster than this that hits a character (the player in third person, humanoid glTF entities) knocks it down as a rag doll. 0 = never."),
     info("ragdoll_knockdown", 0.0, 50.0, "m/s", Scope::World, "A push (ragdoll impulse) that changes a powered rag doll's speed by more than this knocks it down into a full rag doll. 0 = never."),
