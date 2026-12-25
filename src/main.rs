@@ -55,6 +55,7 @@ mod stamp_grid;
 mod steady;
 mod shape;
 mod renderer;
+mod scans;
 mod scene;
 mod sceneedit;
 mod script;
