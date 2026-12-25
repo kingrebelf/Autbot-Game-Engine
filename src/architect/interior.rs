@@ -619,7 +619,7 @@ fn finish(kind: &str, e: u8, tier: u8, level: u32, s: &StoreySpec, seed: u64) ->
             } else if cook {
                 f.floor = [laid(floor_tile([0.36, 0.37, 0.38], 0.6)), laid(floor_tile([0.55, 0.49, 0.42], 0.45)), f.floor, laid(checkered(floor_tile([0.8, 0.79, 0.76], 0.3)))][r.int(0, 3) as usize].clone();
                 if home && r.chance(0.6) {
-                    f.accent = Some(plaster(pick(&mut r, &[[0.55, 0.61, 0.55], [0.66, 0.54, 0.44], [0.46, 0.53, 0.58], [0.74, 0.65, 0.48]])));
+                    f.accent = Some(plaster(pick(&mut r, &[[0.55, 0.61, 0.55], [0.63, 0.55, 0.48], [0.46, 0.53, 0.58], [0.74, 0.65, 0.48]])));
                 }
             }
         }
