@@ -858,11 +858,50 @@ fn town_net(era: &str, region: &str, kind: &str, pop: u32, seed: u64) -> (RoadNe
     (net, plan.features.iter().filter(|f| f.kind == "bus_stop").map(|f| Vec2::new(f.pos[0], f.pos[2])).collect())
 }
 
+/// A village of 1300 and a modern town on one network, with an open road between them: cars, buses and parked cars
+/// keep to the town.
+#[test]
+fn no_cars_in_a_town_from_before_cars() {
+    let street = |a: (f32, f32), b: (f32, f32), year| RoadInput { year, ..road(&[a, b], "local") };
+    let mut roads = vec![];
+    for k in 0..4 {
+        let z = k as f32 * 120.0;
+        for (x0, year) in [(0.0, Some(1300)), (600.0, None)] {
+            roads.push(street((x0, z), (x0 + 360.0, z), year));
+            roads.push(street((x0 + z, 0.0), (x0 + z, 360.0), year));
+        }
+    }
+    roads.push(street((360.0, 120.0), (600.0, 120.0), None));
+    let (mut net, _) = RoadNetwork::from_inputs(&roads, Config::default(), &|_, _| 0.0);
+    let old = |net: &RoadNetwork, r: u32| net.road(RoadId(r)).unwrap().motoring() == 0.0;
+    assert!(net.lanes_iter().any(|l| old(&net, l.id.road)) && net.lanes_iter().any(|l| !old(&net, l.id.road)));
+    let places: Vec<Vec2> = [[60.0, 5.0], [300.0, 125.0], [660.0, 5.0], [900.0, 125.0], [780.0, 245.0]].map(Vec2::from).to_vec();
+    let mut sim = TrafficSim::new(TrafficConfig { density: 3.0, hour: Some(8.0), seed: 3, parked_share: 1.0, ..Default::default() });
+    sim.hour = 8.0;
+    sim.stops = bus::round(&net, &places);
+    assert!(sim.stops.len() >= 2 && sim.stops.iter().all(|s| !old(&net, s.lane.road)), "{:?}", sim.stops);
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.cars.len() > 20, "{}", sim.cars.len());
+    let mut wrong = 0;
+    for _ in 0..6000 {
+        sim.step(&mut net, 0.1);
+        wrong += sim.cars.iter().filter(|c| match c.seg { Seg::Lane(l) => old(&net, l.road), _ => false }).count();
+        wrong += sim.cars.iter().filter_map(|c| c.pos).filter(|p| p.x < 340.0).count();
+    }
+    assert_eq!(wrong, 0);
+    assert!(sim.stats.trips_done > 5, "{}", sim.stats.trips_done);
+    // asked for all the same
+    let mut sim = TrafficSim::new(TrafficConfig { density: 3.0, hour: Some(8.0), seed: 3, any_year: true, ..Default::default() });
+    sim.hour = 8.0;
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.cars.iter().any(|c| matches!(c.seg, Seg::Lane(l) if old(&net, l.road))));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density: f32, secs: f32, hour: f32) -> (usize, usize, u32, f32, u32, String) {
     let (mut net, places) = town_net(era, region, kind, pop, seed);
     let st = net.stats();
-    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(hour), seed: 7, ..Default::default() });
+    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(hour), seed: 7, any_year: true, ..Default::default() });
     sim.hour = hour;
     sim.stops = bus::round(&net, &places);
     spawn::fill(&mut sim, &mut net);

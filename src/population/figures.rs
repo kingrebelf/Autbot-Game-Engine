@@ -159,7 +159,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let tall = r.looks.height_m / 1.75;
         // a stride of two steps is some 1.5 m
         let pose = if moving { ((e.time * 0.95 * 4.0 + quirk(r.id, 21) as f64 * 4.0) as usize) % 4 } else { 4 };
-        let look = (quirk(r.id, 44) * CLOTHES.len() as f32) as usize % CLOTHES.len();
+        // (before the days of dyed cotton: brown, green and red wool)
+        let old = st.places.get(r.home).and_then(|p| p.year).is_some_and(|y| y < 1900);
+        let k = (quirk(r.id, 44) * CLOTHES.len() as f32) as usize % CLOTHES.len();
+        let look = if old { [2, 4, 5][k % 3] } else { k };
         let Some(mesh) = meshes[(pose * CLOTHES.len() + look) * 2 + r.female as usize] else { continue };
         let wp = site.to_body(DVec3::new(p[0] as f64, y as f64, p[1] as f64));
         let f = DVec3::new(dir[0] as f64, 0.0, dir[1] as f64).normalize_or(DVec3::Z);
