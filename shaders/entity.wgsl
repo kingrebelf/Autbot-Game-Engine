@@ -1362,11 +1362,16 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
                 let reach = clamp(1.4 * old + 1.1 * vn(vec2f(x * 0.09, jl), 226u) - 0.35, 0.0, 1.0);
                 c = max(c, crack_or_seal(jy + 0.22 + 0.5 * crack_wander(x + jl * 53.0, 227u, fw), reach, ((q >> 8u) & 255u) < 130u, fw));
             }
-            let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.22, 0.62, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
+            let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.06, 0.70, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
             if (crazing > 0.0) {
                 let warp = vec2f(vn(uv * 5.7, 217u), vn(uv * 5.9, 218u)) * 0.45 + vec2f(vn(uv * 23.0, 217u), vn(uv * 21.0, 218u)) * 0.12;
                 let cell = road_cells(uv * 7.7 + warp, 224u);
-                c.x = max(c.x, line_aa(cell.z / 15.4, 0.005 + 0.004 * cell.y, fw) * crazing);
+                // the web grows from its middle: hairs that come and go at its edge, every crack open where it is worst
+                let come = 0.5 + 0.55 * vn(uv * 2.9, 219u);
+                let grown = smoothstep(come - 0.22, come + 0.22, crazing);
+                c.x = max(c.x, line_aa(cell.z / 15.4, (0.005 + 0.004 * cell.y) * (0.35 + 0.65 * grown), fw) * grown);
+                // damp and fine dirt come up through it
+                b *= 1.0 - 0.10 * crazing;
             }
             c *= mid_fade;
             b *= 1.0 - 0.82 * c.x;

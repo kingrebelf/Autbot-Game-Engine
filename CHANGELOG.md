@@ -132,6 +132,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
 - River cobbles are bedded in sand and worn flat where people walk, so a low sun no longer turns them into separate balls.
 - Old towns of the Middle East, Asia, Africa and the Americas have streets of beaten earth (`earth`) instead of cobbles.
+- Webs of cracks in old asphalt thin out to hairs at their edge instead of ending at once.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
 - The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
