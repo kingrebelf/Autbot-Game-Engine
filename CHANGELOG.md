@@ -9,6 +9,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   squares and towers further down the avenue stood in flat light on cards without ray tracing.
 - The edge of a tower's shadow is as soft as its height makes it.
 
+### City lights drawn out over the water
+- By night the windows and lamps of a far bank lie on the water as long broken streaks that reach towards you, instead
+  of short faint columns by the shore.
+
 ### Rain on cars, glass and walls
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
