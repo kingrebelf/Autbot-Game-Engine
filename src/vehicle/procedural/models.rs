@@ -160,8 +160,6 @@ pub struct Shared {
     have: [[[Option<MeshRange>; LEVELS]; 3]; KINDS.len()],
     /// a mesh was asked to be sent this frame (one goes at a time, in pieces)
     asked: bool,
-    /// a mesh was made on the frame's own thread
-    made_here: bool,
 }
 
 impl Shared {
@@ -175,7 +173,7 @@ impl Shared {
                 }
             }
         }
-        Shared { have, asked: false, made_here: false }
+        Shared { have, asked: false }
     }
 
     /// The mesh to draw, or one that stands in for it.
@@ -197,18 +195,10 @@ impl Shared {
             return Some(m);
         }
         // Nothing at all yet: the simplest, which is small enough to be sent whatever else goes this frame. It is ready
-        // but in the first second; to make one here takes 10 to 20 ms, so one a frame at most (the next cars of a new
-        // kind show a frame later).
+        // but in the first moments of a world (`stock_up`), when cars of its kind show a few frames later: to make one here held a
+        // frame up by 10 ms, and by 70 to 90 on a busy machine.
         let l = LEVELS - 1;
-        let m = match ready(&MESHES, &(kind, part, l)) {
-            Some(m) => m,
-            None if self.made_here => return None,
-            None => {
-                self.made_here = true;
-                stock((kind, part, l));
-                ready(&MESHES, &(kind, part, l))?
-            }
-        };
+        let m = ready(&MESHES, &(kind, part, l))?;
         let m = r.add_entity_mesh(&name(kind, part, l), &m);
         self.have[kind][p][l] = Some(m);
         Some(m)
