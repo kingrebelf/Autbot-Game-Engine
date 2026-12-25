@@ -1517,7 +1517,7 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.97 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         // the lit town round the camera, for the colour of its night
         let city_light = if night > 0.0 || dark > 0.0 {
@@ -4559,6 +4559,9 @@ impl Engine {
                     if k != "preset" && k != "physics" && k != "weather" {
                         next.set_checked(k, v.clone())?;
                     }
+                }
+                if let Some(on) = p.get("city_life") {
+                    self.city_life.off = *on == json!(false) || *on == json!(0);
                 }
                 self.settings = next;
                 self.apply_settings_change(&old);

@@ -31,10 +31,14 @@ pub struct Mover {
 }
 
 impl Mover {
+    fn radius(mesh: MeshRange, now: &Mat4) -> f32 {
+        let size = Vec3::new(now.x_axis.truncate().length_squared(), now.y_axis.truncate().length_squared(), now.z_axis.truncate().length_squared()).max_element().sqrt();
+        (if mesh.radius.is_finite() { mesh.radius } else { ALIVE }) * size
+    }
+
     /// None when it has not moved, or is too far away for it to show.
     pub fn new(mesh: MeshRange, now: Mat4, was: Mat4) -> Option<Mover> {
-        let size = Vec3::new(now.x_axis.truncate().length_squared(), now.y_axis.truncate().length_squared(), now.z_axis.truncate().length_squared()).max_element().sqrt();
-        let r = if mesh.radius.is_finite() { mesh.radius } else { ALIVE } * size;
+        let r = Self::radius(mesh, &now);
         let step = (now.w_axis - was.w_axis).truncate().length();
         let turn = (now.x_axis - was.x_axis).length().max((now.y_axis - was.y_axis).length()).max((now.z_axis - was.z_axis).length());
         // (a jump of many metres in a frame is not a movement: it was put there)
@@ -63,6 +67,10 @@ impl Tracker {
     /// `d` is drawn in this frame, on the body whose frame is at `b2r`, `center` relative to the camera.
     pub fn track(&mut self, key: Key, d: &EntityDraw, b2r: DMat3, center: DVec3) {
         let now = Mat4::from_cols_array_2d(&d.gpu.model);
+        // (a big city has thousands of cars and people under way, most of them too far off for their movement to show)
+        if now.w_axis.truncate().length() > REACH * Mover::radius(d.mesh, &now) * 1.1 {
+            return;
+        }
         let r2b = b2r.transpose();
         let place = (r2b * (now.w_axis.truncate().as_dvec3() - center), r2b.as_mat3() * Mat3::from_mat4(now));
         if let Some((p, m)) = self.last.get(&key) {
