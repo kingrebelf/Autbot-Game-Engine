@@ -614,6 +614,10 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
             (l, r.width_m * 0.5, [lo, hi])
         })
         .collect();
+    // the car parks of big buildings
+    let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| h.cars && f.kind == "parking" && f.size[0].min(f.size[2]) > 11.0)
+        .map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg))
+        .collect();
     let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![] };
     for b in &plan.buildings {
         if !has_yard(b) {
@@ -625,24 +629,25 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
         let mut dice = Dice(b.seed ^ 0x9A2D);
         match b.lot {
             Some(lot) if b.category == "residential" && b.floors < 4 => home(&mut ys, &h, b, lot, drives.0.get(&b.id), &lots, &mut dice),
-            Some(lot) => works(&mut ys, &h, b, lot, drives.0.get(&b.id), &mut dice),
+            Some(lot) => {
+                // (no second car park of its own on top of the one laid out for it: the lines of both would show)
+                let served = lots_of_cars.iter().any(|(o, _)| o.overlaps(&lot.grow(-1.0)));
+                works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice)
+            },
             None => approach(&mut ys, &h, b, &roads, &mut dice),
         }
     }
     for f in plan.features.iter().filter(|f| f.kind == "drive") {
         ys.way_in(&drive_box(f));
     }
-    if h.cars {
-        // the car parks of big buildings: stalls everywhere but at the building, at its doors and in the way in
-        for f in plan.features.iter().filter(|f| f.kind == "parking" && f.size[0].min(f.size[2]) > 11.0) {
-            let lot = super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
-            let reach = lot.half.length();
-            let mut keep: Vec<Obb> = plan.buildings.iter().filter(|b| b.obb.c.distance(lot.c) < reach + b.obb.half.length() + 6.0).map(|b| b.obb.grow(6.0)).collect();
-            keep.extend(plan.features.iter().filter(|d| d.kind == "drive").map(|d| { let o = drive_box(d); Obb { half: o.half + Vec2::X * 7.0, ..o } }).filter(|d| d.c.distance(lot.c) < reach + d.half.length()));
-            let (x, z) = (lot.half.x - 0.6, lot.half.y - 0.6);
-            let sheet = Sheet::new(&super::draw::sheet_rows(&*ys.pt.e.ground_fn(), lot.c, lot.half * 2.0, f.yaw_deg, 1.5, 2.0));
-            parking(&mut ys, &lot, [-x, x], [-z, z], Some(sheet), &|p| keep.iter().all(|o| !o.contains(p)));
-        }
+    // stalls everywhere on them but at the building, at its doors and in the way in
+    for (lot, yaw_deg) in &lots_of_cars {
+        let reach = lot.half.length();
+        let mut keep: Vec<Obb> = plan.buildings.iter().filter(|b| b.obb.c.distance(lot.c) < reach + b.obb.half.length() + 6.0).map(|b| b.obb.grow(6.0)).collect();
+        keep.extend(plan.features.iter().filter(|d| d.kind == "drive").map(|d| { let o = drive_box(d); Obb { half: o.half + Vec2::X * 7.0, ..o } }).filter(|d| d.c.distance(lot.c) < reach + d.half.length()));
+        let (x, z) = (lot.half.x - 0.6, lot.half.y - 0.6);
+        let sheet = Sheet::new(&super::draw::sheet_rows(&*ys.pt.e.ground_fn(), lot.c, lot.half * 2.0, *yaw_deg, 1.5, 2.0));
+        parking(&mut ys, lot, [-x, x], [-z, z], Some(sheet), &|p| keep.iter().all(|o| !o.contains(p)));
     }
     ys.plants.retain(|p| clear(p.0, 0.4));
     for s in &plan.squares {
@@ -766,7 +771,7 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
 }
 
 /// Shops, offices, schools and blocks of flats on a plot: paving to the street, and cars at the side or behind.
-fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, r: &mut Dice) {
+fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, served: bool, r: &mut Dice) {
     let (hx, hz) = (lot.half.x, lot.half.y);
     let bc = lot.to_local(b.obb.c);
     let bh = b.obb.half;
@@ -814,6 +819,9 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, r
         if h.old && hz - back > 3.0 {
             ys.area("dirt", &lot, [-hx + 0.3, hx - 0.3], [back + 0.1, hz - 0.3], 0.04);
         }
+        return;
+    }
+    if served {
         return;
     }
     // the biggest piece of plot left over holds the car park
