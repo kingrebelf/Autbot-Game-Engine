@@ -942,6 +942,18 @@ fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) ni: u32) -> VOut
     return o;
 }
 
+// How far a point of the datum sphere is from the eye, for what detail the mesh shows there, its height not known yet.
+// Straight down it counts no more than the eye stands above the ground: from the datum itself a summit 2 km up was
+// 2 km from a walker standing on it, so high ranges were drawn without their fine shape and stones hung over them.
+// (A function of the place alone, so neighbouring nodes agree on shared edges.)
+fn datum_dist(rel: vec3f, up: vec3f) -> f32 {
+    // (another body, seen from this one: as it is)
+    if (distance(G.planet.xyz + up * G.planet.w, rel) > 0.02 * G.planet.w) { return length(rel); }
+    let v = dot(rel, up);
+    let w = min(abs(v), max(G.cam_pos.y - G.light3.x, 1.7));
+    return sqrt(max(dot(rel, rel) - v * v, 0.0) + w * w);
+}
+
 // One vertex of a node (`gslot`: the node's place in the gully bake), everything but its place on the screen.
 fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     let b = (node.info >> 4u) & 7u;
@@ -962,7 +974,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
     var gp = node_grid(node, g);
     // Fade noise detail finer than the grid can show at this distance (a
     // function of position only, so neighbouring nodes agree on shared edges).
-    g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+    g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
     g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
     g_tribd = g_lmin * 128.0;
     // Border vertices reach a little into the neighbouring node. Neighbours compute the
@@ -987,7 +999,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         if (k > 0.0 && any(gm != g)) {
             g = gm;
             gp = node_grid(node, g);
-            g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
             g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
             g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
@@ -997,7 +1009,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         }
         if (is_edge) {
             gp = node_grid(node, g + edge * 0.04);
-            g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+            g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
             g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
             g_tribd = g_lmin * 128.0;
             s = terrain_layers(b, gp.wp, gp.dir);
@@ -1044,7 +1056,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             if (any(gm != g)) {
                 g = gm;
                 gp = node_grid(node, g);
-                g_lmin = length(node.center_rel + rot * gp.off) * (1.0 / 128.0);
+                g_lmin = datum_dist(node.center_rel + rot * gp.off, rot * gp.dir) * (1.0 / 128.0);
                 g_geo_wide = geo_wide(node.center_rel + rot * gp.off);
                 g_tribd = g_lmin * 128.0;
                 t1 = tangent_x(gp.dir);
