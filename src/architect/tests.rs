@@ -541,6 +541,25 @@ fn clashes_are_found() {
     assert_eq!(kinds(&a, &b), ["building_on_road"]);
 }
 
+/// Streets of a centre in the age of cars: kerb parking on both sides, pavements to walk on, room between the fronts.
+#[test]
+fn city_centre_streets_have_room_for_parking() {
+    let bays = |era: &str, kind: &str, class: &str| {
+        let base = profile(era, "north_america", "middle", "city");
+        let reqs = city::requests(&json!({"districts": [kind]}), false).unwrap();
+        let (rs, _) = city::district_rules(&base, &reqs[0]).unwrap().unwrap();
+        let c = &rs.roads.classes[class];
+        let road = super::roads::Road { class: class.into(), lanes: c.lanes, width_m: c.total_width(), sidewalk_m: c.sidewalk_m, design_speed_kmh: c.design_speed_kmh, ..Default::default() };
+        let p = crate::roadnet::class::from_architect(&road, "x").profile(true);
+        (p.lanes(), p.lane_w, p.parking_w[0].min(p.parking_w[1]) >= 2.0, c.sidewalk_m >= 3.0, c.total_width())
+    };
+    assert!(matches!(bays("modern", "downtown", "main"), (4, 3.5, true, true, 26.0..30.0)), "{:?}", bays("modern", "downtown", "main"));
+    for (kind, class) in [("downtown", "street"), ("shopping", "main"), ("shopping", "street")] {
+        assert!(matches!(bays("modern", kind, class), (2, _, true, true, 16.0..22.0)), "{kind} {class}: {:?}", bays("modern", kind, class));
+    }
+    assert!(!bays("industrial", "downtown", "street").2, "nobody parks a car in 1890");
+}
+
 #[test]
 fn older_eras_get_fitting_districts() {
     let base = profile("medieval", "western_europe", "middle", "city");

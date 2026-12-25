@@ -55,16 +55,7 @@ pub fn step_back() {
     // (on Linux a thread passes its priority on to those it starts: the frame's threads have to be there before)
     crate::engine::frame_pool();
     #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentThread() -> isize;
-            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
-        }
-        const BELOW_NORMAL: i32 = -1;
-        // SAFETY: the pseudo handle of the calling thread is always valid
-        unsafe { SetThreadPriority(GetCurrentThread(), BELOW_NORMAL) };
-    }
+    set_priority(-1); // THREAD_PRIORITY_BELOW_NORMAL
     #[cfg(target_os = "linux")]
     {
         unsafe extern "C" {
@@ -73,6 +64,25 @@ pub fn step_back() {
         // SAFETY: a plain system call; on Linux "process 0" is the calling thread alone
         unsafe { setpriority(0, 0, 5) };
     }
+}
+
+/// This thread is one the frame waits for (the main thread and the frame's workers). A step of the frame is over when the
+/// last of its threads is done, so with other programs busy on every core, one thread that waited its turn held the frame
+/// up by 20 to 50 ms. (Windows only: elsewhere a program may not raise itself.)
+pub fn step_forward() {
+    #[cfg(windows)]
+    set_priority(1); // THREAD_PRIORITY_ABOVE_NORMAL
+}
+
+#[cfg(windows)]
+fn set_priority(priority: i32) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+    }
+    // SAFETY: the pseudo handle of the calling thread is always valid
+    unsafe { SetThreadPriority(GetCurrentThread(), priority) };
 }
 
 /// Rayon's shared pool, made before the engine first uses it so that its threads step back for the frame.

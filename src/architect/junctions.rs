@@ -56,7 +56,9 @@ pub(super) fn reach_roads(roads: &mut [Road], buildings: &[Site], ground: &dyn G
                         let y0 = roads[j].points[m][1];
                         let y = y0 + (roads[j].points[m + 1][1] - y0) * u;
                         let d = t * limit;
-                        if d < best && (y - r.points[i][1]).abs() <= 3.5 && !separated(&roads[j], at + u * len) {
+                        // (an end that lies in the other's lanes has to meet them, whatever the earthwork)
+                        let rise = if d < roads[j].width_m * 0.5 { 9.0 } else { 3.5 };
+                        if d < best && (y - r.points[i][1]).abs() <= rise && !separated(&roads[j], at + u * len) {
                             best = d;
                             target = Some([q.x, y, q.y]);
                         }
