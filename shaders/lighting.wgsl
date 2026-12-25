@@ -109,10 +109,21 @@ fn shadow_soft(rel_pos: vec3f, n: vec3f, view_dist: f32, frag: vec2f) -> f32 {
             nblk += 1.0;
         }
     }
+    // (four more look further out, for the edge of a tower's shadow: a caster 120 m away blurs it over a metre)
+    let wide = max(120.0 * G.rt.z * uv_per_m, search);
+    for (var i = 0; i < 4; i++) {
+        let suv = uv + rot * pd[i * 2 + 1] * wide;
+        let z = textureLoad(shadow_map, vec2i(clamp(suv, vec2f(0.0), vec2f(0.9999)) * dims), c, 0);
+        // (only what is far enough away to blur this wide counts, else a trunk near by would soften its own foot)
+        if ((lp.z - z) * m_per_z > 40.0) {
+            blk += z;
+            nblk += 1.0;
+        }
+    }
     if (nblk == 0.0) { return 1.0; }
     let gap_m = max(lp.z - blk / nblk, 0.0) * m_per_z;
     // (at least the old fixed blur, which also hides the map's texels)
-    let radius = clamp(gap_m * G.rt.z * uv_per_m, max(0.02 * uv_per_m, texel * 1.1), search);
+    let radius = clamp(gap_m * G.rt.z * uv_per_m, max(0.02 * uv_per_m, texel * 1.1), wide);
     var s = 0.0;
     for (var i = 0; i < 8; i++) {
         s += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + rot * pd[i] * radius, c, lp.z);
