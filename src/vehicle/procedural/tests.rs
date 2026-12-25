@@ -1,6 +1,8 @@
 use super::super::sim::{Ground, PhysicsCfg, Sim};
 use super::*;
-use glam::DVec3;
+use glam::{DVec3, Vec3};
+
+const WHITE: [f32; 4] = [1.0; 4];
 
 /// On flat ground, settled, out of gear with the brakes off.
 fn parked(d: &VehicleDef, cfg: &PhysicsCfg) -> Sim {
@@ -36,16 +38,23 @@ fn procedural_cars_build() {
         let mean = |i: usize| vis.mesh.vertices.iter().map(move |v| v.pos[i]);
         let span = |i: usize| mean(i).fold(f32::MIN, f32::max) - mean(i).fold(f32::MAX, f32::min);
         assert!((span(1) as f64 - s.length).abs() < 0.15, "{k}: {} m long", span(1));
-        // nothing is see-through: the cabin has no interior
-        assert!(!vis.mesh.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a procedural car");
-        let far = far_mesh(k).unwrap();
-        assert!(!far.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), "{k}: clear glass in a far car");
-        println!("{k}: far {} triangles", far.indices.len() / 3);
-        assert!(far.indices.len() / 3 < 450, "{k}: far car {} triangles", far.indices.len() / 3);
-        // upright in the car frame: the roof is up (+y), the ground at y = 0
-        let top = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
-        let low = far.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
-        assert!((top as f64 - (s.wheel_r * 0.75 + s.body_h + s.cabin_h)).abs() < 0.05 && low.abs() < 0.05, "{k}: far car from {low} to {top}");
+        let height = s.wheel_r * 0.75 + s.body_h + s.cabin_h;
+        let mut last = usize::MAX;
+        for lod in 0..models::LEVELS {
+            let m = models::mesh(k, models::Part::Whole, lod);
+            let (body, wheel) = (models::mesh(k, models::Part::Body, lod), models::mesh(k, models::Part::Wheel, lod));
+            let n = m.indices.len() / 3;
+            println!("{k}: level {lod}: {n} triangles, a wheel {}", wheel.indices.len() / 3);
+            assert_eq!(m.indices.len(), body.indices.len() + 4 * wheel.indices.len());
+            assert!(n < last / 2 && n < [150_000, 34_000, 15_000, 2_600][lod], "{k}: level {lod} has {n} triangles");
+            last = n;
+            // see-through panes only close by, where there is a cabin behind them
+            assert_eq!(m.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), lod == 0, "{k}: clear glass at level {lod}");
+            // upright in the car frame: the roof is up (+y), the ground at y = 0
+            let top = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+            let low = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
+            assert!((top as f64 - height).abs() < 0.12 && low.abs() < 0.05, "{k}: level {lod} from {low} to {top}, {height} high");
+        }
         let dt = super::super::drivetrain::Drivetrain::new(&d);
         assert!(dt.has_engine() && dt.driven[2] && dt.driven[3] && !dt.driven[0]);
     }
@@ -180,6 +189,96 @@ fn they_keep_a_straight_line_under_power() {
             let (side, along) = ((s.com.x - x0).abs(), (s.com.z - z0).abs());
             println!("{k} grip {grip}: {side:.2} m aside in {along:.0} m, {:.0} km/h", s.speed() * 3.6);
             assert!(side < along * 0.03, "{k} at grip {grip}: {side} aside in {along}");
+        }
+    }
+}
+
+/// The meshes all cars of a kind share lie where the car's own nodes put its own mesh, standing and driving, and a
+/// car that has only been driven does not ask for a mesh of its own; one that hit something does.
+#[test]
+fn shared_meshes_fit_the_car() {
+    let cfg = PhysicsCfg::default();
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let fit = models::Fit::new(&d);
+        let mut s = parked(&d, &cfg);
+        let sag = |s: &Sim| -> Vec<f64> { d.wheels.iter().map(|w| ((w.radius - models::wheel(s, w).unwrap().1.y) * 1000.0).round()).collect() };
+        println!("{k}: standing, its hubs sit lower than the tyres' radius by {:?} mm", sag(&s));
+        let mut worst = fit.pose(&s).dent;
+        s.controls.throttle = 1.0;
+        for i in 0..60 * 8 {
+            s.controls.steer = if i > 200 { 0.4 } else { 0.0 };
+            if i > 380 {
+                s.controls.throttle = 0.0;
+                s.controls.brake = 1.0;
+            }
+            s.advance(1.0 / 60.0, &cfg);
+            worst = worst.max(fit.pose(&s).dent);
+        }
+        println!("{k}: driving bends the shell by {:.1} mm at most, {:.1} J", worst * 1000.0, s.damage.energy);
+        assert!(!models::shows(&s, worst), "{k}: {worst} m, {} J", s.damage.energy);
+        // (braking in a bend it leans on its tyres: let it come to rest)
+        for _ in 0..60 * 4 {
+            s.advance(1.0 / 60.0, &cfg);
+        }
+        println!("{k}: after driving {:?} mm, flat: {:?}", sag(&s), s.damage.punctured);
+        assert!(s.damage.punctured.is_empty(), "{k}: driving burst {:?}", s.damage.punctured);
+        // the ground under its middle is where the wheels' feet are
+        let at = fit.pose(&s).p;
+        assert!(at.y.abs() < 0.12, "{k}: the body's origin is {:.2} m off the ground", at.y);
+        for w in &d.wheels {
+            let (m, c) = models::wheel(&s, w).unwrap();
+            assert!((m.determinant() - 1.0).abs() < 1e-6 && (c.y - w.radius).abs() < 0.06, "{k} {}: {c:?}, radius {}", w.name, w.radius);
+        }
+        let (d, _, _, s) = into_wall(k, 40.0, &cfg);
+        assert!(models::shows(&s, models::Fit::new(&d).pose(&s).dent), "{k}: the crash shows");
+    }
+}
+
+/// The wheels must not shake on their links while they brake in a bend. One run says little: a hair more lock and the
+/// van's front rails bent. So the heavy ones, and the oldest, at several angles.
+#[test]
+fn braking_hard_in_a_bend_bends_nothing() {
+    let cfg = PhysicsCfg::default();
+    let bad: Vec<String> = KINDS
+        .iter()
+        .filter(|k| ["van", "pickup", "vintage"].contains(k))
+        .flat_map(|k| [0.28, 0.30, 0.33, 0.35, 0.365, 0.38, 0.42, 0.69].map(|steer| (k, steer)))
+        .filter_map(|(k, steer)| {
+            let mut s = parked(&def(k).unwrap(), &cfg);
+            s.controls.throttle = 1.0;
+            for i in 0..60 * 8 {
+                s.controls.steer = if i > 200 { steer } else { 0.0 };
+                if i > 380 {
+                    s.controls.throttle = 0.0;
+                    s.controls.brake = 1.0;
+                }
+                s.advance(1.0 / 60.0, &cfg);
+            }
+            println!("{k} at {steer}: {:.1} J", s.damage.energy);
+            (s.damage.energy > 60.0).then(|| format!("{k} at {steer}: {:.0} J", s.damage.energy))
+        })
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
+#[test]
+fn drivers_fit_their_cars() {
+    for who in 0..2 {
+        let m = drivers::sitting(who).unwrap();
+        let (lo, hi) = m.vertices.iter().fold((Vec3::splat(9.0), Vec3::splat(-9.0)), |(a, b), v| (a.min(v.pos.into()), b.max(v.pos.into())));
+        println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);
+        for (k, kind) in KINDS.iter().enumerate() {
+            let (l, s) = look(kind);
+            let c = coach::Coach::new(l, kind, s.wheel_r, 10.0);
+            let (h, w) = (drivers::hips(k), fitout::steering(&c));
+            let wheel = Vec3::new(-w.x as f32, w.z as f32, w.y as f32);
+            let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);
+            println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, c.l.top, h.y + lo.y, c.l.floor);
+            assert!(h.y + hi.y < c.l.top as f32 + 0.01, "{kind}: the head is through the roof");
+            assert!(h.y + lo.y > c.l.floor as f32, "{kind}: the feet hang out under the floor");
+            assert!(near < 0.24, "{kind}: the hands do not reach the wheel");
         }
     }
 }

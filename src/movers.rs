@@ -4,7 +4,7 @@
 //! on screen. For the world that follows from its depth and the camera. A car or a person has moved as well: looked up
 //! at the wrong place, its history smears into a trail and it never gets smooth. So the few hundred of them near
 //! enough to matter are drawn once more, with this frame's place and the last one's, into the motion texture
-//! (shaders/motion.wgsl). Limbs and wheels follow the body they belong to.
+//! (shaders/motion.wgsl). Limbs follow the body they belong to.
 
 use crate::renderer::{EntityDraw, MeshRange};
 use glam::{DMat3, DVec3, Mat3, Mat4, Vec3};
@@ -50,6 +50,8 @@ impl Mover {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     Vehicle(u32),
+    /// a wheel of a vehicle, or its driver
+    Part(u32, u8),
     Traffic(u32),
     Player(u32),
     Resident(u32),
