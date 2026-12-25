@@ -413,8 +413,9 @@ pub fn beam(f: u32) -> Option<f32> {
 /// BeamNG's light brightness and range to the engine's (src/lights.rs: brightness 1 = the noon sun at 1 m).
 fn scale_light(f: u32, bng: f32, range: f32) -> (f32, f32) {
     match f {
-        F_LOWBEAM => (30.0 * bng / 0.7, range.clamp(20.0, 60.0)),
-        F_HIGHBEAM => (55.0 * bng / 0.8, range.clamp(40.0, 100.0)),
+        // (at 10 m a pair gives the road about half a street lamp's light: 10 lux beside 15 to 20)
+        F_LOWBEAM => (65.0 * bng / 0.7, range.clamp(20.0, 60.0)),
+        F_HIGHBEAM => (120.0 * bng / 0.8, range.clamp(40.0, 100.0)),
         F_FOG => (10.0, range.clamp(10.0, 30.0)),
         F_BRAKE => (0.35, 7.0),
         F_TAIL => (0.05, 4.0),
