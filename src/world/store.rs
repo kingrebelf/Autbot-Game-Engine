@@ -262,7 +262,10 @@ impl Store {
             let (jtx, jrx) = crossbeam_channel::unbounded();
             let (dtx, drx) = crossbeam_channel::unbounded();
             // one plain thread: never the frame pool or rayon's global pool, which the frame needs
-            self.thread = std::thread::Builder::new().name("world-store".into()).spawn(move || worker(jrx, dtx)).ok();
+            self.thread = std::thread::Builder::new().name("world-store".into()).spawn(move || {
+                crate::robust::step_back();
+                worker(jrx, dtx)
+            }).ok();
             self.jobs = Some(jtx);
             self.done = Some(drx);
         }

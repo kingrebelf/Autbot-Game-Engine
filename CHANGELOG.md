@@ -4,6 +4,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light like a photograph
+- Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
+  with ray tracing). The light bounced off buildings has their true colour and side.
+- Shade on a clear day is a cool grey instead of navy blue, corners and the feet of walls are darker, leaves and signs less
+  neon, and the finished picture has more contrast.
+- City nights: a dull glow over the town with a few faint stars, street lamps that light the road between them and the
+  fronts, no more glowing posts, and lamps that show as points of light far down the street.
+- The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
+- Clouds are made of billows upon billows, crisp where the sun lights them. A low sun gives warm light and blue shade
+  instead of an even brown.
+- Foam on the waves breaks into a net with crisp edges.
+- Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
+
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
@@ -33,6 +46,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stone and glass of far towers cost less to draw. The picture is the same.
 - Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
   when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
+  is busy.
+- The minimap finds the people around you in one look through the city's entities, not one look for each of them.
 - No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.

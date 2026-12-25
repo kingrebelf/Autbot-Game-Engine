@@ -47,6 +47,44 @@ pub fn guard_result<T, E: std::fmt::Display>(what: &str, f: impl FnOnce() -> Res
     guard(what, f)?.map_err(|e| e.to_string())
 }
 
+/// This thread steps back for the frame: called first by every thread that makes things nobody waits for in that instant
+/// (plants, towns, people, textures, routes). With all cores busy, the system otherwise gave them the same share as the
+/// frame's own threads, and frames took 30 to 80 ms while a city's people were being made. When a core is idle it
+/// changes nothing. (macOS has no mild step of this kind: nothing is done there.)
+pub fn step_back() {
+    // (on Linux a thread passes its priority on to those it starts: the frame's threads have to be there before)
+    crate::engine::frame_pool();
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        const BELOW_NORMAL: i32 = -1;
+        // SAFETY: the pseudo handle of the calling thread is always valid
+        unsafe { SetThreadPriority(GetCurrentThread(), BELOW_NORMAL) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        // SAFETY: a plain system call; on Linux "process 0" is the calling thread alone
+        unsafe { setpriority(0, 0, 5) };
+    }
+}
+
+/// Rayon's shared pool, made before the engine first uses it so that its threads step back for the frame.
+pub fn start_shared_pool() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Err(e) = rayon::ThreadPoolBuilder::new().start_handler(|_| step_back()).build_global() {
+            log::warn!("the shared thread pool was already there: {e}");
+        }
+    });
+}
+
 /// Work for later, on a few threads of its own. Not on rayon's: a frame that uses rayon waits for whatever its threads
 /// are in the middle of, so a long job there is a stutter here.
 pub fn later(what: &'static str, job: impl FnOnce() + Send + 'static) {
@@ -57,6 +95,7 @@ pub fn later(what: &'static str, job: impl FnOnce() + Send + 'static) {
         for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get() / 4).clamp(1, 4) {
             let rx = rx.clone();
             let _ = std::thread::Builder::new().name("later".into()).spawn(move || {
+                step_back();
                 for (what, job) in rx {
                     if let Err(e) = guard(what, job) {
                         log::error!("{e}");
@@ -270,6 +309,26 @@ pub fn import_gltf(path: impl AsRef<Path>) -> Result<GltfImport, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn threads_that_make_things_step_back_and_the_frame_does_not() {
+        // (the nice value of the calling thread is field 19 of its stat line; the name in brackets may hold spaces)
+        fn nice() -> i32 {
+            let s = std::fs::read_to_string("/proc/thread-self/stat").unwrap();
+            s[s.rfind(')').unwrap() + 2..].split(' ').nth(16).unwrap().parse().unwrap()
+        }
+        let own = nice();
+        let lowered = std::thread::spawn(|| {
+            step_back();
+            nice()
+        });
+        // (never upwards: a test run started with `nice` stays where it is)
+        assert_eq!(lowered.join().unwrap(), own.max(5));
+        assert_eq!(crate::engine::side_pool().install(nice), own.max(5));
+        assert_eq!(crate::engine::frame_pool().install(nice), own, "the frame's threads keep their share");
+        assert_eq!(nice(), own);
+    }
 
     #[test]
     fn a_panic_becomes_an_error() {

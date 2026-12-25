@@ -345,6 +345,11 @@ Lamps, street lights, signs, torches, fires, explosions and the lamps of entitie
 - **Cost.** A pixel loops over the lights of its cluster: in a town of 3000 scattered lights (2 to 27 m reach),
   the tests measure 8 to 9 per point on average instead of 3000. The binning pass is one dispatch of 144
   workgroups (about 1 ms on lavapipe, the CPU rasteriser).
+- **Street lamps.** A wide spot that reaches far (a street lamp) throws its light sideways as a real lens does: the
+  road halfway to the next lamp is about as bright as under one, and little falls on the lamp's own post.
+- **Lamps from afar.** Past some 60 m a lamp's lens is smaller than a pixel and used to vanish. `vs_glare` in
+  `shaders/particle.wgsl` draws one small disc per light, as bright as the lens is over the pixels it is spread on, and
+  the bloom gives it its glow. One draw call, two triangles a light.
 - **Limits.** Shadows: see [Shadows of local lights](#shadows-of-local-lights). Lights do not cross bodies. A cluster holding thousands of large
   lights (a few hundred overlapping at one spot) is still slow to shade.
 
@@ -510,10 +515,12 @@ use the screen-space reflection and other surfaces reflect the sky.
   that point's within 2 % + 20 cm), its colour is taken from the picture: what is on screen reflects fully shaded,
   with its lamps, shadows, textures and fog. Otherwise (off screen, behind something, the far side of a car) the
   point is shaded from its kind: the ground a plain earth colour (sand within 2.5 m of the water, snow when it
-  lies, darker when wet), an entity the mean colour of its mesh (vertex colours weighted by triangle area) tinted by
-  its own colour, with its glow (packed into the 22 free bits of its instance's custom data, `raytrace.rs
-  ent_custom`; glass counts at 15 % of its tint, as seen from outside a window is dark: a reflected curtain-wall
-  tower used to come out a flat pale blue), a plant its leaf texture or bark brown; lit by the light probes (or the sky's estimate) and by the
+  lies, darker when wet), an entity the mean colour of its mesh's solid parts tinted by its own colour, with its glow
+  (packed into the free bits of its instance's custom data, `raytrace.rs ent_custom`), a plant its leaf texture or bark
+  brown. Where the GPU can tell which triangle was hit (`EXPERIMENTAL_RAY_HIT_VERTEX_RETURN`: RTX cards and lavapipe),
+  the true face is lit, and a building shows its rows of windows: panes that mirror the sky by day and lit rooms by night
+  (`rt_entity_look`). Before that every wall in a mirror was lit from a guessed direction, and tower glass showed
+  blotches like a map instead of the street. All of it is lit by the light probes (or the sky's estimate) and by the
   sun unless a second ray finds the point in shadow.
 - **Misses and the screen.** Where the traced ray escapes, `lit()` still tries the screen-space march
   (`reflect_scene`) along the same direction, which finds what lies outside the acceleration structure (far hills,
@@ -529,8 +536,8 @@ use the screen-space reflection and other surfaces reflect the sky.
   two alternating 8-frame runs each): a rainy town street 996 ms off against 1,009 ms on (within noise); the same
   street with a car filling the view (paint, glass, puddles) 1,259 against 1,458 ms (+16 %, the entity pass 160 to
   231 ms); a sea shore, one run each, 1,044 against 1,352 ms. Not yet measured on a hardware ray tracing GPU.
-- **Limits.** Off-screen hits are shaded plainly (no textures, no local lights, one colour per entity mesh: a
-  building's windows and walls average into one colour). The ground off screen is not the ground's own material.
+- **Limits.** Off-screen hits are shaded plainly (no textures, no local lights, one colour per entity mesh
+  and one pattern of windows for every building). The ground off screen is not the ground's own material.
   Reflections of reflections come only from the screen. Clear glass is not in the acceleration structure, so a
   reflection sees through windows into the room or car behind. Reflections lag fast-moving things by a frame where
   they come from the screen.
@@ -629,7 +636,8 @@ Setting: `sky_occlusion` (0 turns the map off).
 After TAA, a screen-space pass looks at the depth buffer around each pixel and computes:
 
 - **ambient occlusion:** how enclosed the point is by nearby geometry (creases between roots, the base of a
-  trunk, the inside of a bush)
+  trunk, the inside of a bush, the foot of a wall): the highest horizon to both sides of the point along two lines through
+  it, out to 1.5 m close by and 8 m far off, turned from pixel to pixel and frame to frame
 - **bounce light:** light reflected from nearby lit surfaces, so a sunlit trunk tints the ground beside it
 
 The result is stored and used by the *next* frame's shading, reprojected to where each surface has moved. This
@@ -661,6 +669,11 @@ Settings: `ao` (0 to 2), `bounce` (0 to 4).
   nature, where the eye makes up for it). `get_sky` lists the phases. After dark, exposure by area reaches further into
   the shadows, so moonlit land reads as land while the sky stays a night sky.
   ![A hill at 23:00 before and after, by moon phase](images/rendering/night_moon.jpg)
+- **Towns at night:** `architect::agent::city_light` says how much of a lit town lies round the camera (the people of the
+  built plans near it, from the years of electric light on). It lights the haze over the town a dull orange grey, hides
+  all but the brightest stars, fills the shade with warm grey instead of moonlit blue and dims the moon against the lamps.
+- **Shade by day** is a cool grey, not the navy of the sky that lights it: most of the blue is taken out in `lit()`, as
+  the eye and a camera's white balance do.
 - **Other bodies** (the moon, the other planet, the star) are drawn as lit spheres at their real positions.
 - **Clouds:** a cumulus layer (1.9 to 4.3 km up), marched along each view ray through a tiling 3D noise (Perlin-Worley,
   128^3, plus a 64^3 detail noise for the edges). The noise is ranked, so `cloud_cover` is the share of sky covered. Light
@@ -836,6 +849,8 @@ not expose. Not done.
    middle grey a light meter would make of it.
    On top of that each part of the picture gets some exposure of its own, from the wide blur of the bloom
    (`LOCAL_EXPOSURE` in `postfx.wgsl`): land under a bright sky opens up, as it does for the eye.
+   The white balance follows the sun part of the way, as a camera's does: a low sun paints warm what it reaches and the
+   shade beside it turns blue, instead of one brown wash over everything.
 3. **Tone mapping** (`tonemap`): `agx` (default) is a filmic curve that keeps colours from clipping to pure
    white or over-saturating in bright light; `aces` has more contrast.
 4. **Grading:** `contrast` (above 1 it is a smooth S-curve, so shadows deepen and highlights roll off without clipping), `saturation`, `white_balance`, `vignette`, then `sharpen` and a dither against banding. In the photoreal style muted colours gain a little more than vivid ones and shadows lean cool while highlights lean warm.
