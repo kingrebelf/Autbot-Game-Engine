@@ -208,9 +208,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
         if super::yards::is_lawn(&pt.era, &pt.region, &s.kind) {
             continue; // laid out as a park with the yards
         }
-        let surface = plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.clone()).unwrap_or_else(|| "stone_paving".into());
-        let surface = if surface == "asphalt" { "stone_paving".to_string() } else { surface };
-        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, &surface);
+        draw_patch(&mut pt, "square", Vec2::from(s.centre), Vec2::from(s.size), s.angle_deg, square_surface(plan));
     }
     // walls and towers
     for w in &plan.walls {
@@ -1115,6 +1113,11 @@ fn draw_road(pt: &mut Painter, r: &super::roads::Road, drops: Vec<super::yards::
 /// A paved rectangle (square, yard, car park) draped on the ground.
 fn draw_patch(pt: &mut Painter, what: &str, c: Vec2, size: Vec2, angle_deg: f32, surface: &str) {
     draw_patch_ex(pt, what, c, size, angle_deg, surface, 1.5, 2.0);
+}
+
+/// What the paved squares of a place are laid with: as its streets, but never asphalt.
+pub(super) fn square_surface(plan: &SettlementPlan) -> &str {
+    plan.roads.iter().find(|r| r.class != "path" && r.class != "lane").map(|r| r.surface.as_str()).filter(|s| *s != "asphalt").unwrap_or("flags")
 }
 
 /// The level of paving at a point: above the highest ground within `reach` metres.
