@@ -26,6 +26,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Mountain walls, ledges and rills
+- Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
+- From a distance, bedded rock shows ledges of uneven height that catch the light and keep a dark line below.
+- Slopes have winding rills and ribs that run downhill, with scree in the beds.
+
 ### Hearths that burn
 - The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
 - The soft shadows of a fire cost less than half as many rays with ray tracing on.

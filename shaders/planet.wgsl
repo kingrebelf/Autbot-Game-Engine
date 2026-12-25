@@ -1160,7 +1160,9 @@ fn glacier_field(b: u32, p: WPos, up: vec3f, alp: f32, temp: f32, hc: f32, slope
     let need = 0.012 + 0.03 * (1.0 - clamp(z, 0.0, 1.0));
     var f = d - need;
     // none off the strong part of a range, on the cliffs, or among trees
-    f -= 0.3 * (1.0 - smoothstep(0.15, 0.35, alp)) + 0.3 * smoothstep(0.65, 0.90, slope) + 0.5 * max(forest - 0.08, 0.0);
+    // (no wall steeper than some 50 degrees holds a sheet of ice: the rock comes through it, raggedly, in terrain.wgsl.
+    // And no ice from where the first scattered trees stand)
+    f -= 0.3 * (1.0 - smoothstep(0.15, 0.35, alp)) + 0.3 * smoothstep(0.42, 0.62, slope) + 2.5 * max(forest - 0.02, 0.0);
     return vec4f(f, z, d, 1.0);
 }
 
