@@ -1162,8 +1162,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         let lit_side = normalize(L - s.up * dot(L, s.up) + v * 0.01);
         let toward = normalize(v * 0.8 + s.up * 0.62 + lit_side * 0.42);
         let hc = normalize(v + toward);
-        let spot = smoothstep(0.9940, 0.9985, dot(ns, hc)) * smoothstep(0.1, 0.05, s.rough);
-        col += (amb * 0.9 + sun * sh * 0.35) * spot * s.ao;
+        // (a few metres off the spot is smaller than a pixel, and eyes went out like holes: it grows so as to stay seen)
+        let far = clamp((dist - 1.2) * 0.2, 0.0, 1.0);
+        let spot = smoothstep(mix(0.9940, 0.9600, far), mix(0.9985, 0.9900, far), dot(ns, hc)) * smoothstep(0.1, 0.05, s.rough);
+        col += (amb * 0.9 + sun * sh * 0.35) * spot * mix(s.ao, 1.0, 0.5 * far);
     }
     // (the sky in the peach fuzz at the silhouette)
     if (skin) { col += (albedo * 0.5 + 0.08) * amb * occ * (pow(1.0 - nov, 3.5) * 0.35 * s.sss.w); }
