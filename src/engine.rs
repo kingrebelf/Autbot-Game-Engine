@@ -426,6 +426,45 @@ fn settle_ids(ents: &mut [Entity]) -> usize {
     n
 }
 
+/// One stroke of lightning, at the moment it is looked at (`Engine::strike`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Strike {
+    /// how bright its flash is, 0..1
+    pub flash: f32,
+    /// compass direction (radians) and distance (m) from the camera
+    pub azimuth: f32,
+    pub distance: f32,
+    /// it runs inside the cloud: the cloud lights up and no channel shows
+    pub in_cloud: bool,
+    /// its shape (whole, 0..1000)
+    pub seed: f32,
+    /// seconds since its first stroke
+    pub age: f32,
+}
+
+/// Density (per metre) of the fog at the ground, thickened by rain and snow.
+fn fog_ground(s: &crate::settings::Settings) -> f32 {
+    s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow)
+}
+
+fn fog_is_thick(s: &crate::settings::Settings) -> bool {
+    fog_ground(s) > 0.0012 && s.rain < 0.2 && s.snow < 0.2
+}
+
+/// The height fog as the shaders get it: density at sea level (per metre), falloff (per metre of height), and how much
+/// of the sun's beam comes through to the camera, `above` metres over the sea. Thick fog lies low, some 150 m deep over
+/// the ground under the camera (`foot` metres over the sea): the sun is a pale disc in it and hills stand out of it.
+fn fog_of(s: &crate::settings::Settings, foot: f32, above: f32, sin_el: f32) -> (f32, f32, f32) {
+    let d = fog_ground(s);
+    if !fog_is_thick(s) {
+        return (d, s.fog_falloff, 1.0);
+    }
+    let falloff = s.fog_falloff * (1.0 + 2.8 * noise::smoothstep(0.0012, 0.006, d));
+    let d = d * ((falloff - s.fog_falloff) * foot).exp();
+    let tau = (d * (-above * falloff).exp() - 0.0012).max(0.0) / falloff.max(1e-5) / sin_el.max(0.12);
+    (d, falloff, 0.10 + 0.90 * (-0.6 * tau).exp())
+}
+
 impl Engine {
     /// `plain`: start on `Universe::default_system` (the forest planet), for a start scene that replaces the world
     /// anyway; otherwise the default world (`Universe::new_world`).
@@ -607,33 +646,49 @@ impl Engine {
     /// Heavy rain brings a strike every several seconds; each is a sharp flash with one or two restrikes
     /// within a third of a second, the way real lightning flickers.
     pub fn lightning(time: f64, rain: f32, amount: f32) -> (f32, f32) {
-        let storm = noise::smoothstep(0.7, 1.0, rain) * amount.min(1.0);
+        let s = Self::strike(time, rain, amount);
+        (s.flash, s.azimuth)
+    }
+
+    /// The strike whose flash is seen at this moment (`Strike::default()`: none), for the sky, which draws its channel,
+    /// and for the thunder.
+    pub fn strike(time: f64, rain: f32, amount: f32) -> Strike {
         if amount >= 1.999 {
-            return (1.0, 2.2);
+            return Strike { flash: 1.0, azimuth: 2.2, distance: 2600.0, ..Default::default() };
         }
+        let storm = noise::smoothstep(0.7, 1.0, rain) * amount.min(1.0);
+        let mut best = Strike::default();
         if storm <= 0.0 {
-            return (0.0, 0.0);
+            return best;
         }
-        let (mut flash, mut az) = (0.0f32, 0.0f32);
         let slot = time.floor() as i64;
         for k in [slot - 1, slot] {
             let i = (k & 0x7fff_ffff) as i32;
             if noise::hashf(i, 11, 0x1f1a) > 0.16 * storm {
                 continue;
             }
-            let dt = (time - (k as f64 + noise::hashf(i, 12, 0x1f1a) as f64)) as f32;
-            if !(0.0..0.7).contains(&dt) {
+            let age = (time - (k as f64 + noise::hashf(i, 12, 0x1f1a) as f64)) as f32;
+            if !(0.0..0.7).contains(&age) {
                 continue;
             }
-            let pulse = |t0: f32, k: f32, a: f32| if dt >= t0 { a * (-(dt - t0) * k).exp() } else { 0.0 };
+            let pulse = |t0: f32, k: f32, a: f32| if age >= t0 { a * (-(age - t0) * k).exp() } else { 0.0 };
             let restrike = noise::hashf(i, 13, 0x1f1a);
             let f = pulse(0.0, 16.0, 1.0) + pulse(0.11, 22.0, 0.75) + if restrike > 0.4 { pulse(0.27, 26.0, 0.55) } else { 0.0 };
-            if f > flash {
-                flash = f.min(1.0);
-                az = noise::hashf(i, 14, 0x1f1a) * std::f32::consts::TAU;
+            if f > best.flash {
+                let u = noise::hashf(i, 15, 0x1f1a);
+                let distance = 350.0 + 8500.0 * u * u;
+                best = Strike {
+                    flash: f.min(1.0),
+                    azimuth: noise::hashf(i, 14, 0x1f1a) * std::f32::consts::TAU,
+                    distance,
+                    // more than half of all lightning never leaves the cloud (what does is counted near by, where it is heard)
+                    in_cloud: noise::hashf(i, 16, 0x1f1a) < 0.25 + 0.4 * noise::smoothstep(1500.0, 5000.0, distance),
+                    seed: (noise::hashf(i, 17, 0x1f1a) * 1000.0).floor(),
+                    age,
+                };
             }
         }
-        (flash, az)
+        best
     }
 
     /// Gravity felt at a point in the frame of body `b`: the pull of every body's mass
@@ -1518,6 +1573,14 @@ impl Engine {
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
         let sun_int = sun_int * (1.0 - 0.97 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        // Thick fog takes the sun's beam apart: no hard shadows under it, and only a pale disc in the sky.
+        let fog = {
+            let d = &self.cosmos.bodies[fb].data;
+            let sea = if d.has_water { d.sea_level as f64 } else { 0.0 };
+            let foot = if fog_is_thick(s) { (d.height_dir(cam_dir, &self.body_stamps[fb]) as f64 - sea).clamp(0.0, 1500.0) } else { 0.0 };
+            fog_of(s, foot as f32, (alt - sea).max(0.0) as f32, (sin_el * atmosphere).max(0.0))
+        };
+        let sun_int = sun_int * fog.2;
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
         // the lit town round the camera, for the colour of its night
         let city_light = if night > 0.0 || dark > 0.0 {
@@ -2090,9 +2153,9 @@ impl Engine {
                 for em in self.particles.emitters.values() {
                     if em.style.light > 0.0 && (em.running || em.alive() > 0)
                         && let Some((rel, axes)) = place(em.position) {
-                            // a fire's glow fades as its last particles die
-                            let fade = if em.running { 1.0 } else { (em.alive() as f32 / em.style.max.max(1) as f32 * 4.0).min(1.0) };
-                            let c = crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]);
+                            let fade = em.burning();
+                            // (a fireball's colour is that of its smoke; its light is fire's)
+                            let c = if em.style.heat > 0.0 { [1.0, 0.50, 0.18, 1.0] } else { crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]) };
                             let l = crate::lights::EntityLight { color: String::new(), brightness: em.style.light * fade, range: 6.0 + em.style.light.sqrt() * 8.0, flicker: 0.6, ..Default::default() };
                             let mut g = crate::lights::gpu(&l, rel + axes * DVec3::Y * 0.6, axes, self.time, em.seed_id());
                             let k = em.style.light * fade * 3.0 * crate::lights::flicker_now(self.time, em.seed_id(), 0.6);
@@ -2214,7 +2277,12 @@ impl Engine {
         let inertial = rots[fb] * a.transpose(); // render -> star system
         let air = atmosphere * (1.0 - in_space);
         let snow_pack = (s.snow_cover.clamp(0.0, 1.0) * 100.0 * air).round() + s.snow.clamp(0.0, 1.0) * 0.9 * air;
-        let (flash, flash_az) = Self::lightning(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
+        let mut strike = Self::strike(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
+        if s.lightning >= 1.999 {
+            // (held for a picture: another time of day shows another strike)
+            strike.seed = (self.tod() * 977.0).rem_euclid(1000.0).floor() as f32;
+        }
+        let (flash, flash_az) = (strike.flash, strike.azimuth);
         let row = |k: usize| {
             let r = inertial.row(k);
             [r.x as f32, r.y as f32, r.z as f32, [flash, flash_az, snow_pack][k]]
@@ -2259,7 +2327,7 @@ impl Engine {
             cam_pos: [cam_anchor.x, cam_anchor.y, cam_anchor.z, self.time as f32],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, sun_int],
             sun_color: [sun_col.x, sun_col.y, sun_col.z, amb],
-            fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
+            fog: [fog.0, fog.1, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
@@ -2280,7 +2348,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, strike.seed + strike.age.clamp(0.0, 0.99)],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -2289,7 +2357,9 @@ impl Engine {
             stacks: stack_fx,
             weather: match wx_place {
                 Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
-                _ => [0.0; 4],
+                // (the moisture all the same: dust blows where the land is dry, postfx.wgsl)
+                Some((_, _, moist, ..)) => [0.0, moist, 0.0, 0.0],
+                None => [0.0, 0.5, 0.0, 0.0],
             },
             wet: {
                 let w = if s.wetness >= 0.0 {
@@ -2304,7 +2374,7 @@ impl Engine {
             cirrus_sun: high_sun(9000.0),
             dry: self.shelter.dry.map_or(crate::shelter::OPEN, |b| b.rows(a, -(a * eye))),
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
-            shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
+            shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, if strike.in_cloud { -strike.distance } else { strike.distance }],
             // (the renderer chooses rays or maps, see local_shadows.rs)
             lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
@@ -4060,7 +4130,7 @@ impl Engine {
         // (in karst: its share, how much is tower karst, the feature here and its height; see Shape::field_extra)
         let karst = d.karst_at(wp, up).map(|(k, t, f, dh)| json!({"share": k, "towers": t, "feature": f, "relief": dh}));
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp, up), "underwater": underwater, "body": d.name,
                "volcano": volcano, "erg": erg, "karst": karst})
     }
 
@@ -5165,10 +5235,14 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     // the rock of the region (rock_kind, rock_tint and the red of sandstone as in terrain.wgsl): loose stones and
     // boulders are pieces of it. They are weathered and lichened, so they take its hue and most of its tone.
     let p0 = WPos::from_d(geo.origin.normalize() * body.radius);
-    let w = body.rock_kind(p0);
-    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x);
+    let w = body.rock_at(p0, geo.origin.normalize().as_vec3());
+    let here = at(0.0, 0.0);
+    // (under rain and plants red stone weathers to buff and grey, as in terrain.wgsl; it keeps its red in the dry)
+    let dry = here.as_ref().map_or(1.0, |c| procgen::smoothstep(0.25, 0.65, c.arid));
+    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x) * (0.15 + 0.85 * dry);
     let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
     let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
+    let rk = rk.lerp(Vec3::new(1.04, 1.0, 0.93) * lum, 0.45 * w[2] * (1.0 - dry));
     let rk = rk / lum * (1.0 + (lum - 1.0) * STONE_TONE);
     // (the weights of the four rocks, two to a float in 8-bit steps: veg.wgsl rock_pick gives each loose stone the
     // shape of one of them)
@@ -5192,14 +5266,15 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     };
     // (the water in the tile, as high as it comes: no shed leaf lies below it; y 0 marks none)
     let wat = if geo.water.is_finite() { [geo.water as f32, 1.0] } else { [0.0, 0.0] };
-    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
+    let Some(c) = here else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
-    let t = (Vec3::ONE + t) * rk - Vec3::ONE;
+    // (and the biome's own tint of its rock, as the ground has it: pale boulders lay on black lava)
+    let t = (Vec3::ONE + t) * rk * Vec3::ONE.lerp(c.rock_tint, 1.0 - k) - Vec3::ONE;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0]
 }
 
@@ -5398,7 +5473,7 @@ mod rock_tests {
             let dir = sites[b].dir(x, z);
             let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
             let c = tile_climate(d, crate::procgen::Stamps::none(), &geo);
-            let w = d.rock_kind(WPos::from_d(dir * d.radius));
+            let w = d.rock_at(WPos::from_d(dir * d.radius), dir.as_vec3());
             // (the place's temperature for the plants' snow: a record, and colder up the mountain)
             assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
             let back = [c[3] % 256.0, (c[3] / 256.0).floor(), c[7] % 256.0, (c[7] / 256.0).floor()];
@@ -5422,7 +5497,7 @@ mod rock_tests {
                 let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
                 let dir = sites[b].dir(x, z);
                 let (h, wl) = d.height_water_dir(dir, crate::procgen::Stamps::none());
-                let rock = d.rock_name(WPos::from_d(dir * d.radius));
+                let rock = d.rock_name(WPos::from_d(dir * d.radius), dir.as_vec3());
                 *share.entry(rock).or_default() += 1;
                 if d.has_water && h < wl + 2.0 { continue; }
                 let n = d.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);

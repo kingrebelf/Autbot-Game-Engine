@@ -223,7 +223,9 @@ pub fn splash(e: &mut Engine, p: DVec3, speed: f64, size: f64) {
         data.height_water_dir(site.dir(p.x, p.z), &e.body_stamps[e.frame_body]).1 as f64
     };
     let k = ((speed / 6.0) * size.max(0.2).sqrt()).clamp(0.25, 3.0);
-    let style = json!({"size": 0.5 + 0.5 * k, "rate": k});
+    // (faster water flies higher; a larger hit throws up more of it, in larger clots)
+    let v = (0.45 + 0.55 * k).min(1.8);
+    let style = json!({"size": [0.022 * (0.6 + 0.4 * k), 0.012 * (0.6 + 0.4 * k)], "speed": [1.8 * v, 5.5 * v], "radius": 0.15 + 0.3 * size.min(4.0), "burst": (60.0 + 90.0 * k) as u32});
     let _ = e.particles.add("splash", &style, [p.x, h, p.z], None);
 }
 

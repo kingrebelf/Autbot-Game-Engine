@@ -1262,7 +1262,7 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     let (crop, boundary) = field_crop(f, i, &pt.region, &pt.era);
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
-    // (a pasture is the ground itself with its grass kept short)
+    // (a pasture is the land's own grass, with its blades: a painted sheet over it had none)
     if f.kind != "cemetery" && crop != 4 {
         draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 2.0); // (fine enough for the plants to stand on it)
     }

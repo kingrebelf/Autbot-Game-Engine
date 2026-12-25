@@ -391,8 +391,10 @@ fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
         let x = noise_octave(q, k, n, o, s).x;
         var r = 1.0 - min(abs(x), 1.0);
         r = r * r * wgt;
+        // (rock breaks at every size: from the fourth octave on a high face keeps its ribs, clefts and ledges)
         wgt = clamp(r * 2.0, 0.0, 1.0);
         a += b * w * r;
+        if (o >= 3u) { wgt = max(wgt, 0.70 * smoothstep(0.10, 0.35, a)); }
         b *= 0.5;
     }
     return a * (1.0 / (1.0 - pow(0.5, f32(octaves))));
