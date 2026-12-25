@@ -2,7 +2,7 @@
 
 Character Studio makes rigged, animated people from a short JSON profile. You get a whole person: body, face, eyes,
 teeth, tongue, lashes, brows, skin, hair, facial hair and clothes. It comes with a humanoid skeleton, skin weights
-and 28 face blend shapes, written as one `.glb`, and moving with the engine's library of 94 human clips fitted to that
+and 28 face blend shapes, written as one `.glb`, and moving with the engine's library of 97 human clips fitted to that
 person's body, age and build. The shapes come from measured people (MakeHuman's CC0 targets) and the skin, hair and
 cloth from photographs, all packed in the engine: nothing to download, nothing to make by hand.
 The same profile always gives the same person, and anything the profile leaves out is drawn from its seed. One
@@ -167,7 +167,7 @@ that person the first time it plays (0.2 ms, then 10 to 40 KB in memory):
 
 | Kind | Clips |
 | --- | --- |
-| Standing | `idle`, `idle_look`, `idle_shift`, `idle_fold_arms`, `idle_talk`, `idle_phone`, `idle_rail`, `idle_rail_call`, `idle_no`, `yes`, `idle_lantern`, `idle_torch`, `turn_left`, `turn_right` |
+| Standing | `idle`, `idle_look`, `idle_shift`, `idle_hip` (a hand on the hip), `idle_clasp` and `idle_back` (hands held in front or behind), `idle_fold_arms`, `idle_talk`, `idle_phone`, `idle_rail`, `idle_rail_call`, `idle_no`, `yes`, `idle_lantern`, `idle_torch`, `turn_left`, `turn_right` |
 | On foot | `walk_slow`, `walk`, `walk_fast`, `walk_formal`, `walk_carry`, `jog`, `run`, `sprint`, `push`; `walk_*` and `run_*` with `fwd_left`, `fwd_right`, `left`, `right`, `back`, `back_left`, `back_right`; `crouch_idle`, `crouch_walk`, `crouch_left`, `crouch_right`, `crouch_back` |
 | In the air, on the ground, in water | `jump`, `fall`, `land`, `land_soft`, `roll`, `climb_up`, `slide_start`, `slide`, `slide_exit`, `swim`, `swim_idle` |
 | Sitting | `sit_enter`, `sit_idle`, `sit_talk`, `sit_exit`, `drive` |

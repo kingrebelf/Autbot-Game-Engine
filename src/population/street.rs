@@ -72,10 +72,13 @@ impl Stance {
         let roll = quirk(id, 0x7_0000 + phase);
         match self {
             Stance::Stand => match () {
-                _ if roll < 0.25 => &["idle"],
-                _ if roll < 0.42 => &["idle_look", "idle"],
-                _ if roll < 0.58 => &["idle_shift", "idle"],
-                _ if roll < 0.8 => &["idle_fold_arms", "idle"],
+                _ if roll < 0.16 => &["idle"],
+                _ if roll < 0.29 => &["idle_look", "idle"],
+                _ if roll < 0.42 => &["idle_shift", "idle"],
+                _ if roll < 0.53 => &["idle_hip", "idle"],
+                _ if roll < 0.63 => &["idle_clasp", "idle"],
+                _ if roll < 0.70 => &["idle_back", "idle"],
+                _ if roll < 0.85 => &["idle_fold_arms", "idle"],
                 _ => &["idle_phone", "idle"],
             },
             Stance::FoldArms => if roll < 0.6 { &["idle_fold_arms", "idle"] } else { &["idle_look", "idle"] },
@@ -88,19 +91,23 @@ impl Stance {
                 // (a hand held out for half of its time)
                 _ if roll < 0.1 => &["yes", "idle"],
                 _ if roll < 0.18 => &["idle_no", "idle"],
-                _ if roll < 0.6 => &["idle_fold_arms", "idle"],
-                _ if roll < 0.8 => &["idle_shift", "idle"],
+                _ if roll < 0.42 => &["idle_fold_arms", "idle"],
+                _ if roll < 0.58 => &["idle_hip", "idle"],
+                _ if roll < 0.68 => &["idle_clasp", "idle"],
+                _ if roll < 0.84 => &["idle_shift", "idle"],
                 _ => &["idle"],
             },
             Stance::Argue => if speaking { &["idle_no", "idle_talk", "idle"] } else { &["idle_fold_arms", "idle"] },
             Stance::Sit => if speaking { &["sit_talk", "sit_idle"] } else { &["sit_idle"] },
             // (not "consume": with nothing in it that is a hand held out at nothing)
             Stance::Eat => Stance::Queue.clips(id, t, false, false),
-            Stance::Window => if roll < 0.6 { &["idle"] } else { &["idle_fold_arms", "idle"] },
+            Stance::Window => if roll < 0.35 { &["idle"] } else if roll < 0.6 { &["idle_back", "idle"] } else if roll < 0.75 { &["idle_hip", "idle"] } else { &["idle_fold_arms", "idle"] },
             Stance::Queue => match () {
                 _ if roll < 0.35 => &["idle_phone", "idle"],
-                _ if roll < 0.55 => &["idle_fold_arms", "idle"],
-                _ if roll < 0.8 => &["idle_shift", "idle"],
+                _ if roll < 0.5 => &["idle_fold_arms", "idle"],
+                _ if roll < 0.62 => &["idle_clasp", "idle"],
+                _ if roll < 0.7 => &["idle_hip", "idle"],
+                _ if roll < 0.86 => &["idle_shift", "idle"],
                 _ => &["idle_look", "idle"],
             },
             // (idle_rail needs a rail: against a wall the arms are folded)
@@ -108,7 +115,7 @@ impl Stance {
             // (not "interact": without a thing in front of them that is an arm held out at nothing)
             Stance::Work => if roll < 0.75 { &["fix_kneel", "idle"] } else { &["idle_look", "idle"] },
             Stance::Dance => &["dance", "idle_talk", "idle"],
-            Stance::Watch => if roll < 0.4 { &["idle_fold_arms", "idle"] } else if roll < 0.55 { &["idle_phone", "idle"] } else if roll < 0.8 { &["idle_shift", "idle"] } else { &["idle"] },
+            Stance::Watch => if roll < 0.4 { &["idle_fold_arms", "idle"] } else if roll < 0.55 { &["idle_phone", "idle"] } else if roll < 0.7 { &["idle_hip", "idle"] } else if roll < 0.85 { &["idle_shift", "idle"] } else { &["idle"] },
             Stance::Cheer => if roll < 0.45 { &["dance", "yes", "idle"] } else if roll < 0.75 { &["yes", "idle"] } else { &["idle"] },
             Stance::Play => if roll < 0.6 { &["dance", "jump", "idle"] } else { &["idle_talk", "idle"] },
             Stance::Cower => &["crouch_idle", "idle"],

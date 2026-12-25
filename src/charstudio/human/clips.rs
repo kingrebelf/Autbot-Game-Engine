@@ -229,7 +229,43 @@ struct Spec {
     calm: f32,
     /// the hands keep their place at the head (a phone, a cup)
     at_head: bool,
+    hold: Hold,
     extra: Extra,
+}
+
+/// Where somebody who stands keeps their hands. The places are found on each body, clothes and all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hold {
+    None,
+    /// one hand on the hip, the other arm hanging
+    Hip,
+    /// one hand in the other, low in front
+    Clasp,
+    /// the same behind the back
+    Back,
+}
+
+impl Hold {
+    /// The side of the hand on the hip; the outer one of two that hold each other.
+    fn side(st: &Style) -> usize {
+        (st.quirk[2] < 0.0) as usize
+    }
+    fn holds(self, st: &Style, side: usize) -> bool {
+        match self {
+            Hold::None => false,
+            Hold::Hip => side == Hold::side(st),
+            Hold::Clasp | Hold::Back => true,
+        }
+    }
+    /// Which way the elbow points.
+    fn elbow(self, sg: f32) -> Vec3 {
+        match self {
+            Hold::Hip => Vec3::new(sg, -0.15, -0.45),
+            Hold::Back => Vec3::new(sg * 0.8, -0.2, -0.6),
+            _ => Vec3::new(sg * 0.9, -0.4, -0.35),
+        }
+        .normalize()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -244,7 +280,7 @@ enum Extra {
 }
 
 const fn clip(name: &'static str, legs: Legs) -> Spec {
-    Spec { name, src: name, legs, stride: 1.0, period: 1.0, lift: 1.0, bob: 1.0, arms: 1.0, dir: 0.0, hips: 0.0, reverse: false, trim: None, calm: 0.0, at_head: false, extra: Extra::None }
+    Spec { name, src: name, legs, stride: 1.0, period: 1.0, lift: 1.0, bob: 1.0, arms: 1.0, dir: 0.0, hips: 0.0, reverse: false, trim: None, calm: 0.0, at_head: false, hold: Hold::None, extra: Extra::None }
 }
 
 const fn gait(name: &'static str, src: &'static str, stride: f32, period: f32, lift: f32, bob: f32, arms: f32) -> Spec {
@@ -265,6 +301,9 @@ const SPECS: &[Spec] = &[
     clip("idle", Legs::Stand),
     Spec { src: "idle", extra: Extra::Look, ..clip("idle_look", Legs::Stand) },
     Spec { src: "idle", extra: Extra::Shift, ..clip("idle_shift", Legs::Stand) },
+    Spec { src: "idle", hold: Hold::Hip, ..clip("idle_hip", Legs::Stand) },
+    Spec { src: "idle", hold: Hold::Clasp, ..clip("idle_clasp", Legs::Stand) },
+    Spec { src: "idle", hold: Hold::Back, ..clip("idle_back", Legs::Stand) },
     clip("idle_fold_arms", Legs::Stand),
     clip("idle_talk", Legs::Stand),
     Spec { at_head: true, ..clip("idle_phone", Legs::Stand) },
@@ -872,6 +911,30 @@ fn hang(at: &mut [Quat], ix: &Ix, side: usize, h: Hang, chest: Quat) {
     curl(at, ix, side, h.curl);
 }
 
+/// A bone of the library's arm lies along x with the palm down: turned so that it points `to` and its palm `palm`.
+fn lay(sg: f32, to: Vec3, palm: Vec3) -> Quat {
+    let x = to.normalize_or(Vec3::X) * sg;
+    let y = (-palm - x * (-palm).dot(x)).normalize_or(Vec3::Y);
+    Quat::from_mat3(&glam::Mat3::from_cols(x, y, x.cross(y))).normalize()
+}
+
+/// An arm whose hand is kept somewhere (`Hold`), about right for anybody: it is put in its place on each body later.
+fn hold(at: &mut [Quat], ix: &Ix, side: usize, h: Hold, body: Quat) {
+    let sg = if side == 0 { 1.0 } else { -1.0 };
+    // upper arm, forearm, fingers, and what the palm faces
+    let (upper, lower, hand, palm, bent) = match h {
+        Hold::Hip => (Vec3::new(sg * 0.62, -0.72, -0.30), Vec3::new(-sg * 0.62, -0.60, 0.42), Vec3::new(-sg * 0.30, -0.55, 0.78), Vec3::new(-sg, -0.1, -0.2), 0.75),
+        Hold::Back => (Vec3::new(sg * 0.22, -0.92, -0.32), Vec3::new(-sg * 0.55, -0.76, -0.34), Vec3::new(-sg * 0.72, -0.68, 0.0), Vec3::new(0.0, 0.0, -1.0), 1.3),
+        _ => (Vec3::new(sg * 0.16, -0.97, 0.10), Vec3::new(-sg * 0.50, -0.70, 0.50), Vec3::new(-sg * 0.74, -0.66, 0.08), Vec3::new(0.0, 0.0, -1.0), 1.3),
+    };
+    let [upper, lower, hand, palm] = [upper, lower, hand, palm].map(|v| body * v.normalize());
+    at[ix.clavicle[side]] = (body * Quat::from_rotation_z(-sg * 0.04)).normalize();
+    at[ix.upper[side]] = lay(sg, upper, (lower - upper * lower.dot(upper)).normalize_or(palm));
+    at[ix.lower[side]] = lay(sg, lower, palm);
+    at[ix.hand[side]] = lay(sg, hand, palm);
+    curl(at, ix, side, bent);
+}
+
 /// The fingers of a hand at rest: each more curled than the one before it, from the index to the little finger.
 fn curl(at: &mut [Quat], ix: &Ix, side: usize, k: f32) {
     const REST: [[f32; 3]; 5] = [[6.0, 10.0, 14.0], [15.0, 27.0, 14.0], [21.0, 33.0, 17.0], [25.0, 36.0, 19.0], [27.0, 34.0, 19.0]];
@@ -968,6 +1031,9 @@ fn own_stand(w: &mut [Quat], pel: &mut [Vec3], n: usize, s: &Spec, st: &Style, a
                     }
                 }
             }
+            if s.hold.holds(st, side) {
+                hold(at, ix, side, s.hold, Quat::from_rotation_y(yaw_of(chest)));
+            }
             if phone == Some(side) {
                 at_the_ear(at, ix, side, chest, 0.02 * more * wave(2.0, 0.3));
             }
@@ -1001,16 +1067,10 @@ fn at_the_ear(at: &mut [Quat], ix: &Ix, side: usize, chest: Quat, lift: f32) {
     let x = (a * a + d * d - b * b) / (2.0 * d);
     let bend = along * x + elbow * (a * a - x * x).max(0.0).sqrt();
     let (upper, lower) = (bend.normalize(), (along * d - bend).normalize());
-    // (a bone of the library's arm lies along x with the palm down: turned so that it points `to` and its palm `palm`)
-    let lay = |to: Vec3, palm: Vec3| {
-        let x = to * sg;
-        let y = (-palm - x * (-palm).dot(x)).normalize_or(Vec3::Y);
-        Quat::from_mat3(&glam::Mat3::from_cols(x, y, x.cross(y))).normalize()
-    };
     let cheek = Vec3::new(-sg, 0.1, 0.0);
-    let hand = lay(Vec3::new(-sg * 0.12, 0.93, -0.35).normalize(), cheek);
-    at[ix.upper[side]] = lay(upper, (lower - upper * lower.dot(upper)).normalize_or(cheek));
-    at[ix.lower[side]] = lay(lower, cheek);
+    let hand = lay(sg, Vec3::new(-sg * 0.12, 0.93, -0.35).normalize(), cheek);
+    at[ix.upper[side]] = lay(sg, upper, (lower - upper * lower.dot(upper)).normalize_or(cheek));
+    at[ix.lower[side]] = lay(sg, lower, cheek);
     at[ix.hand[side]] = hand;
     curl(at, ix, side, 1.3);
 }
@@ -1705,6 +1765,30 @@ fn bake(p: &Person, s: &Spec) -> Frames {
                     let back = keep * at[ix.hand[side]].inverse();
                     turn_all(at, below_h, back);
                 }
+            }
+            if s.hold.holds(st, side) {
+                // on this body: the wrist on the hip bone, or the hands before or behind the belt, one over the other
+                let outer = side == Hold::side(st);
+                let y = match s.hold { Hold::Hip => 0.125, Hold::Back => 0.02, _ => -0.015 } * p.leg;
+                let sl = p.slice(rest_y + y);
+                let (z0, z1) = (sl.z0 - p.rest[ix.pelvis].z, sl.z1 - p.rest[ix.pelvis].z);
+                let off = (0.036 + if outer { 0.026 } else { 0.0 }) * p.k;
+                let goal = match s.hold {
+                    Hold::Hip => Vec3::new(sg * (sl.half_x + 0.030 * p.k), y, z0 + (z1 - z0) * 0.40),
+                    Hold::Back => Vec3::new(sg * 0.060 * p.k, y + if outer { 0.012 } else { 0.0 }, z0 - off + 0.012 * p.k),
+                    _ => Vec3::new(sg * 0.060 * p.k, y + if outer { 0.012 } else { 0.0 }, z1 + off),
+                };
+                let goal = place[f] + pyaw * goal;
+                let elbow = shoulder + at[ix.upper[side]] * (p.rest[ix.lower[side]] - p.rest[ix.upper[side]]);
+                let hand = elbow + at[ix.lower[side]] * (p.rest[ix.hand[side]] - p.rest[ix.lower[side]]);
+                let pole = shoulder.lerp(goal, 0.5) + pyaw * s.hold.elbow(sg) * p.leg;
+                let (root, mid) = ik::two_bone_points(shoulder, elbow, hand, goal, Some(pole), 0.0);
+                let keep = at[ix.hand[side]];
+                turn_all(at, below_l, mid);
+                turn_all(at, below_u, root);
+                let back = keep * at[ix.hand[side]].inverse();
+                turn_all(at, below_h, back);
+                continue;
             }
             if upright <= 0.0 {
                 continue;
