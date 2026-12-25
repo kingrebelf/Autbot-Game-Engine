@@ -439,7 +439,9 @@ fn style(s: &KitSpec) -> Style {
         // packed earth and lime on the roof terrace
         roof_mat = Mat::new(M_MUD, [0.7, 0.6, 0.47]);
     }
-    let asian = region == "east_asia" && !modern && !matches!(wall, WallKind::Concrete | WallKind::Curtain | WallKind::Metal | WallKind::Brick);
+    let asian = region == "east_asia" && !modern && !matches!(wall, WallKind::Concrete | WallKind::Curtain | WallKind::Metal)
+        // (brick for the banks and works of the later days; houses and shops of the street stay timber)
+        && (wall != WallKind::Brick || s.floors <= 3 && matches!(s.category.as_str(), "residential" | "commercial"));
     let base_mat = match (wall, age) {
         (WallKind::Brick, Age::Modern) => Mat::new(M_CONCRETE, [0.7, 0.69, 0.66]),
         (WallKind::Brick, _) => stone,
@@ -1599,8 +1601,9 @@ fn timber_frame(k: &mut Kb, st: &Style, m: &Mass, f: &Fr, len: f32) {
     let d = [0.0, 0.056];
     for fl in 0..m.floors {
         let (y0, y1) = (m.y0 + fl as f32 * m.fh, m.y0 + (fl + 1) as f32 * m.fh);
-        slab(k, f, [0.0, len], [y0, y0 + 0.2], d, &oak);
-        slab(k, f, [0.0, len], [y1 - 0.2, y1], d, &oak);
+        let rail = if st.asian { 0.12 } else { 0.2 };
+        slab(k, f, [0.0, len], [y0, y0 + rail], d, &oak);
+        slab(k, f, [0.0, len], [y1 - rail, y1], d, &oak);
         // posts between the bays, clear of the windows
         let mut us = vec![0.1, len - 0.1];
         for c in &cs {
@@ -1613,7 +1616,7 @@ fn timber_frame(k: &mut Kb, st: &Style, m: &Mass, f: &Fr, len: f32) {
         for (i, u) in us.iter().enumerate() {
             let u = u.clamp(0.1, len - 0.1);
             if st.asian {
-                bar(k, f, [u - 0.09, u + 0.09], [y0 + 0.2, y1 - 0.2], [0.0, 0.045], &oak);
+                bar(k, f, [u - 0.06, u + 0.06], [y0 + rail, y1 - rail], [0.0, 0.045], &oak);
                 continue;
             }
             let (a, b) = (rough(i) * 0.025, rough(i + 40) * 0.025);
@@ -1744,6 +1747,9 @@ pub(super) fn roof_plane(k: &mut Kb, a: Vec3, b: Vec3, c: Vec3, d: Vec3, th: f32
     let up = n.cross(along).normalize();
     let up = if up.y < 0.0 { -up } else { up };
     let uvp = |p: Vec3| [(p - a).dot(along), (p - a).dot(up)];
+    if top.id == M_THATCH && (a.y - b.y).abs() < 1e-3 && a.y < d.y - 0.5 && (b - a).length() > 1.5 {
+        return thatch_plane(k, [a, b, c, d], n, th, top, under);
+    }
     k.quad_uv([a, b, c, d], [uvp(a), uvp(b), uvp(c), uvp(d)], n, top, [0.95, 0.95, 1.0, 1.0]);
     let o = -n * th;
     k.quad_uv([a + o, b + o, c + o, d + o], [uvp(a), uvp(b), uvp(c), uvp(d)], -n, under, [0.55, 0.55, 0.4, 0.4]);
@@ -1775,10 +1781,132 @@ pub(super) fn roof_plane(k: &mut Kb, a: Vec3, b: Vec3, c: Vec3, d: Vec3, th: f32
     }
 }
 
+/// A slope of thatch: a thick soft coat that rolls over at the eaves and the verges and is nowhere quite flat.
+fn thatch_plane(k: &mut Kb, q: [Vec3; 4], n: Vec3, th: f32, top: &Mat, under: &Mat) {
+    let [a, b, c, d] = q;
+    let along = (b - a).normalize();
+    let up = n.cross(along).normalize();
+    let up = if up.y < 0.0 { -up } else { up };
+    let (len, high) = ((b - a).length(), (d - a).dot(up));
+    // open at the sides (a gable's verge), or met there by another slope (a hip)?
+    let (left, right) = ((d - a).dot(along), (c - b).dot(along));
+    let open = left.abs() < 0.05 && right.abs() < 0.05;
+    const ROLL: f32 = 0.34;
+    let steps = |l: f32, from: bool, to: bool, n: usize| -> Vec<f32> {
+        let roll = [0.0, 0.05, 0.15, ROLL].map(|v: f32| v.min(l * 0.4));
+        let mut v: Vec<f32> = if from { roll.to_vec() } else { vec![0.0] };
+        let (x0, x1) = (*v.last().unwrap(), if to { l - roll[3] } else { l });
+        v.extend((1..=n).map(|i| x0 + (x1 - x0) * i as f32 / n as f32));
+        if to {
+            v.extend([roll[2], roll[1], 0.0].map(|r| l - r));
+        }
+        v
+    };
+    let us = steps(len, open, open, (len / 1.1).ceil().clamp(2.0, 12.0) as usize);
+    let vs = steps(high, true, false, (high / 1.5).ceil().clamp(1.0, 4.0) as usize);
+    let round = |x: f32| { let t = (1.0 - x / ROLL).clamp(0.0, 1.0); 1.0 - (1.0 - t * t).sqrt() };
+    let at = |u: f32, v: f32| {
+        let t = v / high;
+        let (e0, e1) = (left * t, len + right * t);
+        let p = a + along * (e0 + (e1 - e0) * u / len) + up * v;
+        // hollows and humps; none where the slope meets another
+        let hump = ((p.x * 1.9 + p.z * 1.3).sin() + (p.x * 0.8 - p.z * 2.3 + p.y * 1.7).sin() + (p.y * 2.9 + p.x + p.z * 0.7).sin()) * 0.018;
+        let meets = ((high - v) / 0.5).min(1.0) * if open { 1.0 } else { (u.min(len - u) / 0.5).clamp(0.0, 1.0) };
+        let mut low = round(v);
+        if open {
+            low = low.max(round(u.min(len - u)));
+        }
+        p + n * (hump * meets - low * th * 0.72)
+    };
+    let id: Vec<Vec<u32>> = vs
+        .iter()
+        .map(|&v| {
+            us.iter()
+                .map(|&u| {
+                    let e = 0.03;
+                    let (du, dv) = (at((u + e).min(len), v) - at((u - e).max(0.0), v), at(u, (v + e).min(high)) - at(u, (v - e).max(0.0)));
+                    let m = du.cross(dv).normalize_or(n);
+                    let m = if m.dot(n) < 0.0 { -m } else { m };
+                    k.v(at(u, v), m, [u, v], top, 0.97)
+                })
+                .collect()
+        })
+        .collect();
+    let flip = along.cross(up).dot(n) < 0.0;
+    for w in id.windows(2) {
+        for i in 0..us.len() - 1 {
+            let (p, q, r, s) = (w[0][i], w[0][i + 1], w[1][i + 1], w[1][i]);
+            if flip {
+                k.m.tri(p, r, q);
+                k.m.tri(p, s, r);
+            } else {
+                k.m.tri(p, q, r);
+                k.m.tri(p, r, s);
+            }
+        }
+    }
+    // the cut ends of the reed: from the rolled edge down to the underside, drawn in a little
+    let foot = |u: f32, v: f32| {
+        let t = v / high;
+        a + along * (left * t + (len + right * t - left * t) * u / len) + up * v - n * th
+    };
+    let c0 = (a + b + c + d) * 0.25;
+    let mut cut = |k: &mut Kb, p: [f32; 2], q: [f32; 2]| {
+        let (p0, q0) = (at(p[0], p[1]), at(q[0], q[1]));
+        let inward = |x: Vec3| { let i = c0 - x; (i - n * i.dot(n)).normalize_or(up) * 0.06 };
+        let (p1, q1) = (foot(p[0], p[1]), foot(q[0], q[1]));
+        let e = n.cross(q0 - p0).normalize_or(-up);
+        let e = if e.dot(p0 - c0) < 0.0 { -e } else { e };
+        let l = (q0 - p0).length();
+        k.quad_uv([p0, q0, q1 + inward(q1), p1 + inward(p1)], [[0.0, 0.0], [l, 0.0], [l, th * 0.5], [0.0, th * 0.5]], (e - n * 0.35).normalize(), top, [0.85, 0.85, 0.6, 0.6]);
+    };
+    for w in us.windows(2) {
+        cut(k, [w[0], 0.0], [w[1], 0.0]);
+    }
+    if open {
+        for w in vs.windows(2) {
+            cut(k, [0.0, w[0]], [0.0, w[1]]);
+            cut(k, [len, w[0]], [len, w[1]]);
+        }
+    }
+    let o = -n * th;
+    let uvp = |p: Vec3| [(p - a).dot(along), (p - a).dot(up)];
+    k.quad_uv([a + o, b + o, c + o, d + o], [uvp(a), uvp(b), uvp(c), uvp(d)], -n, under, [0.55, 0.55, 0.4, 0.4]);
+}
+
 fn ridge_cap(k: &mut Kb, a: Vec3, b: Vec3, rm: &Mat, w: f32) {
     let rc = Mat { layer: rm.layer | 8, ..*rm };
     let d = (b - a).normalize_or(Vec3::X);
     let side = d.cross(Vec3::Y).normalize_or(Vec3::Z);
+    if rm.id == M_THATCH {
+        // a saddle of straw bent over the ridge
+        let len = (b - a).length();
+        let n = (len / 1.4).ceil().clamp(1.0, 10.0) as usize;
+        let prof = [(-1.25f32, -0.95f32), (-0.95, -0.35), (-0.5, 0.2), (0.0, 0.42), (0.5, 0.2), (0.95, -0.35), (1.25, -0.95)];
+        let at = |i: usize, j: usize| {
+            let t = i as f32 / n as f32;
+            let sag = (t * 9.0 + len).sin() * 0.025;
+            a + (b - a) * t + side * (prof[j].0 * w) + Vec3::Y * (prof[j].1 * w + sag)
+        };
+        for j in 0..prof.len() - 1 {
+            let nn = |j: usize| { let (p, q) = (prof[j.max(1) - 1], prof[(j + 1).min(prof.len() - 1)]); (Vec3::Y * (q.0 - p.0) - side * (q.1 - p.1)).normalize() };
+            for i in 0..n {
+                let v = |i: usize, j: usize| [len * i as f32 / n as f32, j as f32 * 0.6 * w];
+                let id = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(i, j)| k.v(at(i, j), nn(j), v(i, j), rm, 1.0));
+                let up = (at(i + 1, j) - at(i, j)).cross(at(i, j + 1) - at(i, j)).dot(nn(j)) > 0.0;
+                for t in [[0usize, 1, 2], [0, 2, 3]] {
+                    if up { k.m.tri(id[t[0]], id[t[1]], id[t[2]]) } else { k.m.tri(id[t[0]], id[t[2]], id[t[1]]) }
+                }
+            }
+        }
+        for (i, out) in [(0, -d), (n, d)] {
+            for j in 1..prof.len() - 2 {
+                k.tri_uv([at(i, 0), at(i, j), at(i, j + 1)], [[0.0, 0.0], [0.1, 0.3], [0.3, 0.3]], out, rm);
+            }
+            k.tri_uv([at(i, 0), at(i, prof.len() - 2), at(i, prof.len() - 1)], [[0.0, 0.0], [0.1, 0.3], [0.3, 0.3]], out, rm);
+        }
+        return;
+    }
     k.obox((a + b) * 0.5, [d, side.cross(d).normalize(), side], Vec3::new((b - a).length() * 0.5, w * 0.45, w), &rc);
 }
 
@@ -6738,7 +6866,7 @@ fn asian_house(k: &mut Kb, c: &Cx, r: &mut R) {
     let f = c.front();
     let wood = st.trim;
     let farm = st.roof_mat.id == M_THATCH || c.floors == 1;
-    let set = if c.floors > 1 { 0.7 } else { 0.0 };
+    let set = if c.floors > 1 { 0.18 } else { 0.0 }; // (more, and the lamps of the rooms behind it would hang outside)
     let fh = c.fh;
     let ver = if farm && c.w > 5.0 { 1.0 } else { 0.0 };
     // ground floor
@@ -6749,6 +6877,21 @@ fn asian_house(k: &mut Kb, c: &Cx, r: &mut R) {
     }
     let g = Mass::new(c.x, [c.z[0] + ver, c.z[1]], 1, fh, Roof::None).faces(faces);
     mass(k, &st, s, &g, r);
+    // walls without windows wear charred boards against the rain, up to a man's height or to the eaves
+    let boards = Mat::new(M_WOOD, r.pick(&[[0.17, 0.14, 0.12], [0.3, 0.24, 0.18], [0.36, 0.32, 0.27]]));
+    let high = if r.chance(0.5) { fh - 0.14 } else { (fh * 0.62).min(1.9) };
+    for (i, (w, len)) in g.walls().into_iter().enumerate() {
+        if g.faces[i] != Fa::Blind || len < 1.0 {
+            continue;
+        }
+        slab(k, &w, [0.06, len - 0.06], [0.1, high], [0.0, 0.065], &boards);
+        slab(k, &w, [0.03, len - 0.03], [high, high + 0.05], [0.0, 0.11], &wood);
+        let n = (len / 0.45).round().clamp(2.0, 30.0) as usize;
+        for j in 0..=n {
+            let u = 0.09 + (len - 0.18) * j as f32 / n as f32;
+            bar(k, &w, [u - 0.018, u + 0.018], [0.1, high], [0.065, 0.09], &wood);
+        }
+    }
     let gf = f.shift(0.0, -ver);
     let u0 = c.w * 0.5;
     let mut ops = vec![Op::new(K::Door, u0, 1.5f32.min(c.w * 0.3), 0.0, 2.05)];

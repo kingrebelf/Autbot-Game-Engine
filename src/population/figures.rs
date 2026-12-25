@@ -172,6 +172,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let model = Mat4::from_translation((b2r * wp + center).as_vec3()) * Mat4::from_mat3(rot) * Mat4::from_scale(Vec3::splat(tall));
         let shade = 0.75 + 0.4 * quirk(r.id, 45);
         ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [shade, shade, shade, 1.0], params: [0.0; 4], shade: [0.0; 4] } });
+        if moving && let Some(d) = ents.last() {
+            e.movers.track(crate::movers::Key::Resident(r.id), d, b2r, center);
+        }
     }
     e.population.heights = heights;
     e.population.parts.note("figures", t0);
