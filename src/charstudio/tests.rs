@@ -682,10 +682,12 @@ fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
             let ball = mine.iter().filter(|&&i| off(e.uv[i]) > 1.4).map(|&i| (e.pos[i] - *mid).length()).fold(0.0, f32::max);
             let bulge = (e.pos[front] - *mid).length() - ball;
             assert!((0.0007..0.002).contains(&bulge), "seed {seed}: the cornea stands out {:.2} mm", bulge * 1000.0);
-            // the lid's edge above the pupil, from the eye's middle
-            let fall = blink.iter().map(|d| -d.1.y).fold(0.0, f32::max);
-            let lid = blink.iter().filter(|d| -d.1.y > 0.5 * fall).map(|d| skin.pos[d.0 as usize]).filter(|p| (p.x - mid.x).abs() < 0.0035 && p.z > mid.z).map(|p| p.y - mid.y).fold(f32::MAX, f32::min);
-            assert!((0.0022..0.0062).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
+            let edge = skin.refs.iter().position(|v| *v == [body::LID[s] as u16; 3]).unwrap();
+            let lid = skin.pos[edge].y - mid.y;
+            assert!((0.0022..0.0057).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
+            // and a blink still brings it all the way down, no further
+            let shut = lid + blink.iter().find(|d| d.0 as usize == edge).unwrap().1.y;
+            assert!((-0.0085..-0.002).contains(&shut), "seed {seed}, age {age}: shut, the lid's edge is {:.1} mm from the pupil", shut * 1000.0);
         }
     }
 }

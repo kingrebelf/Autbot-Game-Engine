@@ -528,7 +528,14 @@ fn eyeballs(e: &mut Piece, r: &Resolved, ward: &Wardrobe) {
         // MakeHuman's clear shell in front is what its lids lie on: the ball stays just inside it
         let mut shell: Vec<f32> = of.iter().filter(|&&i| clear(e.uv[i])).map(|&i| (e.pos[i] - *middle).length()).collect();
         shell.sort_by(f32::total_cmp);
-        let rad = shell.get(shell.len() / 2).copied().unwrap_or(0.0155) * 0.94;
+        // (and inside the lids themselves, which sag on the old)
+        let (far, u) = (|v: usize| b.v[v] - *middle, b.unit);
+        let lids = (0..pack().ring.len()).filter(|&v| !pack().ring[v].is_empty()).filter(|&v| {
+            let q = far(v);
+            q.x.abs() < 0.13 * u && q.y.abs() < 0.09 * u && q.z > 0.06 * u && ward.nrm[v].dot(q) > 0.5 * q.length()
+        });
+        let lids = lids.map(|v| far(v).length()).fold(f32::MAX, f32::min);
+        let rad = (shell.get(shell.len() / 2).copied().unwrap_or(0.0155) * 0.94).min(lids * 0.972);
         ball[s] = rad;
         let mine: Vec<usize> = of.into_iter().filter(|&i| !clear(e.uv[i])).collect();
         let from = |uv: [f32; 2], c: (f32, f32)| glam::Vec2::new(uv[0] - c.0, uv[1] - c.1);

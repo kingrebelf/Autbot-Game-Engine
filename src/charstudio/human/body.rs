@@ -106,24 +106,33 @@ const LIPS: [usize; 2] = [467, 468];
 const AGES: [&str; 4] = ["baby", "child", "young", "old"];
 const LEVELS: [&str; 3] = ["min", "average", "max"];
 
-/// Let the upper lids down to where a relaxed eye holds them. MakeHuman's stand clear of the iris, which is a stare:
-/// at rest the lid's edge lies over the top of the iris, a millimetre and a half down. Returns how far they came.
+/// The middle of the left or right eyeball. MakeHuman's own joint lies up to two millimetres off the opening its lids
+/// leave, more on men and the old, so that eyes turned about it look down and apart; this one is straight behind the
+/// middle of the iris (between three vertices of the helper mesh the eyes hang on).
+fn eye_middle(p: &Pack, right: bool, v: &[Vec3]) -> Vec3 {
+    let (at, w) = if right { ([14670, 14697, 14706], [0.5, 0.1034, 0.3966]) } else { ([14661, 14634, 14625], [0.5, 0.2714, 0.2286]) };
+    let front: Vec3 = (0..3).map(|k| v[at[k]] * w[k]).sum();
+    let joint = p.joint(if right { "joint-r-eye" } else { "joint-l-eye" }, v);
+    Vec3::new(front.x, front.y, joint.z - 0.006)
+}
+
+/// The vertex at the edge of the upper lid above the pupil (left, right).
+pub const LID: [usize; 2] = [6785, 1];
+
+/// Hold the upper lids where a relaxed eye does: the edge lies over the top of the iris, some two millimetres down,
+/// lower on the old. (As MakeHuman leaves them they stand clear of it on some faces, a stare, and droop to the pupil on
+/// others.) Returns how far they closed, in shares of a blink.
 fn rest_lids(p: &Pack, r: &Resolved, rng: &mut Rng, v: &mut [Vec3]) -> [f32; 2] {
     let old = super::rig::sstep(45.0, 85.0, r.age);
     let both = rng.normal(0.35).clamp(-0.6, 0.6);
-    ["left", "right"].map(|side| {
+    [false, true].map(|right| {
         let mut d = vec![Vec3::ZERO; v.len()];
-        p.add(&format!("e/eye-{side}-closure"), 1.0, &mut d);
-        let eye = p.joint(if side == "left" { "joint-l-eye" } else { "joint-r-eye" }, v);
-        // the lid's edge above the pupil: the lowest point of what comes down furthest
-        let fall = d.iter().map(|x| -x.y).fold(0.0, f32::max);
-        let edge = (0..v.len()).filter(|&i| -d[i].y > 0.55 * fall && (v[i].x - eye.x).abs() < 0.035 && v[i].z > eye.z).min_by(|&a, &b| v[a].y.total_cmp(&v[b].y));
-        let Some(e) = edge else { return 0.0 };
+        p.add(&format!("e/eye-{}-closure", if right { "right" } else { "left" }), 1.0, &mut d);
+        let (eye, e) = (eye_middle(p, right, v), LID[usize::from(right)]);
         // (millimetres above the pupil's middle; a unit is 100 mm; one lid hangs a trace lower than the other)
-        let iris = iris_radius(r.age) * 1000.0;
-        let want = iris - 1.4 - both - 0.7 * old - 0.3 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
+        let want = iris_radius(r.age) * 1000.0 - 1.9 - both - 0.6 * old - 0.2 * r.sex + rng.normal(0.18).clamp(-0.3, 0.3);
         let close = ((v[e].y - eye.y) * 100.0 - want) / (-d[e].y * 100.0).max(1.0);
-        let close = close.clamp(0.0, 0.45);
+        let close = close.clamp(-0.2, 0.45);
         v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b * close);
         close
     })
@@ -213,11 +222,11 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_chin_cleft" => 0.2,
             "x_head_age" => 0.1,
             n if n.starts_with("x_asym") => 0.42,
-            _ => 0.26,
+            _ => 0.21,
         };
         let mut x = rng.normal(sd).clamp(-0.75, 0.75);
         if marked.iter().any(|&k| axes[k] == n) {
-            x += x.signum() * sd * 1.3;
+            x += x.signum() * sd * 1.2;
         }
         let fat = r.weight - 0.5;
         let old = super::rig::sstep(35.0, 80.0, r.age);
@@ -229,7 +238,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_laugh" => x = x.abs() * 0.6 + old * 0.6,
             // (MakeHuman's resting face is stern: the brows ease and the mouth's corners lift a little)
             "x_brow_angle" => x += 0.75,
-            "x_mouth_ang" => x += 0.22,
+            "x_mouth_ang" => x = (x + 0.3).max(-0.15),
             "x_head_oval" => x += 0.22 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,
             _ => {}
@@ -302,7 +311,7 @@ pub fn build(r: &Resolved) -> Body {
             add(&n(b), &up, j(&n(b)));
         }
     }
-    let eyes = [j("joint-l-eye"), j("joint-r-eye")];
+    let eyes = [eye_middle(p, false, &v), eye_middle(p, true, &v)];
     add("eye_l", "head", eyes[0]);
     add("eye_r", "head", eyes[1]);
     for (b, driver, axis, f) in twists {
