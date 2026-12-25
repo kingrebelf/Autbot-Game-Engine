@@ -3460,6 +3460,7 @@ impl Engine {
         self.game_ui.widgets.clear();
         self.interact.vault = None;
         self.vehicles.cfg = Default::default();
+        self.vehicles.left.clear();
         if let Err(e) = crate::tools::call(self, "stop_sounds", &json!({})) {
             log::warn!("sounds of the old world: {}", e.message);
         }

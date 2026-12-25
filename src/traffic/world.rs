@@ -820,7 +820,9 @@ fn draw_far_with(e: &mut Engine, m: &mut Manager, b2r: glam::DMat3, center: DVec
         n += 1;
     }
     let mut shared = models::Shared::now(&e.renderer);
+    let under = models::Shade::now(&mut e.renderer);
     for (kind, lod, paint, model) in cars {
+        ents.extend(under.draw(kind, model, model.w_axis.truncate().length()));
         if let Some(mesh) = shared.get(&mut e.renderer, kind, models::Part::Whole, lod) {
             ents.push(paint.draw(mesh, model));
         }

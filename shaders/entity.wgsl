@@ -60,6 +60,8 @@ const M_GRASS: u32 = 56u;
 const M_CROP: u32 = 57u;
 const M_HEDGE: u32 = 58u;
 const M_MARK: u32 = 64u; // road paint (src/roadnet/draw.rs)
+const CAR_POOL: u32 = 11u; // and what ran out of it
+const CAR_SHADE: u32 = 10u; // a layer of car glass (60): no glass, but the dark on the ground under a car
 const M_FACADE: u32 = 67u; // a tower's wall, windows and all (src/architect/kit_towers.rs)
 const M_HIGHWAY: u32 = 66u; // paved highway (src/architect/highways/draw.rs)
 
@@ -155,14 +157,16 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     var depth_scale = 1.0;
     // (bit 7 of a glowing part's layer: a light set in the ground, which must stay above the paving round it)
     let ground_light = m == 65u && ((v.flags >> 20u) & 128u) != 0u;
-    if (is_decal(m) || ground_light) {
+    // (the dark under a car lies on the road, fs_glass)
+    let car_shade = m == 60u && (((v.flags >> 20u) & 255u) | 1u) == (CAR_SHADE | 1u);
+    if (is_decal(m) || ground_light || car_shade) {
         if (P.params.y == 0u) {
             // Reverse-Z bias equivalent to 0.3 m + 0.6% of distance. Cap the near-road
             // bias at a common fraction: a crossing spans several narrower road triangles,
             // and otherwise its distant corners can leave its middle under the asphalt.
-            let street = m == M_ASPHALT || m == M_PAVING || m == M_CURB || m == M_MARK || m == M_HIGHWAY;
+            let street = car_shade || m == M_ASPHALT || m == M_PAVING || m == M_CURB || m == M_MARK || m == M_HIGHWAY;
             let d = max(length(wp), select(1.0, 6.0, street));
-            depth_scale = 1.0 - (0.3 / d + 0.006) * select(1.0, 1.35, ground_light);
+            depth_scale = 1.0 - (0.3 / d + 0.006) * select(1.0, 1.35, ground_light || car_shade);
         } else {
             wp -= normalize(G.sun_dir.xyz) * 0.15;
         }
@@ -2410,6 +2414,26 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var depth = 0.04;
     var alpha = 0.0;
     var add = vec3f(0.0);
+    if (mid == 60u && layer == CAR_SHADE) {
+        // under a car hardly any of the sky is seen: the darkest thing on the road. uv -1..1 over a card half a metre
+        // larger than the car all round, whose half sizes are the instance's colour (src/vehicle/procedural/models.rs)
+        let q = abs(uv) * (e.color.xy + 0.5) - (e.color.xy - 0.28);
+        let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
+        let k = e.color.z * (1.0 - smoothstep(-0.25, 0.62, d));
+        let under = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
+        return vec4f(under * (1.0 - k), 1.0);
+    }
+    if (mid == 60u && layer == CAR_POOL) {
+        // coolant and oil on the road: darker and shiny, thin at its ragged edge (uv -1..1)
+        let sz = length(e.model[0].xyz);
+        let a = vn(uv * 2.3 * sz + 3.0, 741u) * 0.22 + vn(uv * 7.0 * sz, 742u) * 0.08;
+        let k = 1.0 - smoothstep(0.62, 0.72, length(uv) + a);
+        let under = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
+        s.rough = 0.07;
+        s.f0 = 0.03;
+        let sheen = lit(s, i.rel, i.clip.xy);
+        return vec4f(mix(under, under * vec3f(0.36, 0.38, 0.36) + sheen, k), 1.0);
+    }
     if (mid == 60u) {
         // car glass: laminated or toughened, 4-5 mm, faintly green
         tint = vec3f(0.86, 0.92, 0.89);

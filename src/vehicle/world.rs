@@ -5,7 +5,7 @@
 use super::assemble::{self, Options};
 use super::def::VehicleDef;
 use super::flex::{self, Visual};
-use super::procedural::models;
+use super::procedural::{debris, models};
 use super::sim::{Controls, Ground, PhysicsCfg, Sim, Trunk, PROFILES};
 use super::vfs::Vfs;
 use crate::engine::Engine;
@@ -31,6 +31,8 @@ pub struct Vehicle {
     /// a built-in car: how the meshes its kind shares go on it, and which level of detail its own mesh has
     pub fit: Option<Box<models::Fit>>,
     own: usize,
+    /// deform groups that have fired so far (what fell out of it lies on the road)
+    fired: Vec<String>,
     pub spawn_at: DVec3,
     pub spawn_yaw: f64,
     /// trees near the vehicle (the sim's trunks are these, in order)
@@ -62,13 +64,15 @@ pub struct Vehicles {
     pub fleet: super::levels::Fleet,
     /// the drawn road surfaces of the body in view (decks.rs), part of the ground vehicles stand on
     pub decks: Arc<super::decks::Decks>,
+    /// what crashes left on the road
+    pub left: std::collections::VecDeque<debris::Heap>,
     /// smoke, dust and spray from the wheels
     pub sprays: super::spray::Sprays,
 }
 
 impl Default for Vehicles {
     fn default() -> Self {
-        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default() }
+        Vehicles { list: vec![], cfg: PhysicsCfg::default(), vfs: Vfs::default(), mounted: vec![], scanned: false, next_id: 1, driving: None, cam_yaw: None, defs: HashMap::new(), fleet: Default::default(), decks: Arc::new(Default::default()), sprays: Default::default(), left: Default::default() }
     }
 }
 
@@ -444,7 +448,7 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
         "level": want_level.name(),
     });
     e.vehicles.list.push(Vehicle {
-        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, spawn_at, spawn_yaw: yaw_r,
+        id, name, model, config: def.config.clone(), body: fb, def, sim, vis, mesh_name, range, fit, own: 0, fired: vec![], spawn_at, spawn_yaw: yaw_r,
         trees: vec![], tree_age: 1e9, ground_version: 0, last_energy: 0.0, drawn_damage: 0, log: vec![], paints, extra, lv,
     });
     out["tuning"] = super::editor::on_spawn(e, id, tuning, p);
@@ -726,12 +730,40 @@ pub fn drop_own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle) {
     v.vis = Visual::none();
 }
 
+/// Put down what fell out of cars since the last frame, and draw what lies about.
+fn draw_left(e: &mut Engine, b2r: DMat3, center: DVec3, fallen: Vec<(debris::Left, DVec3)>, ents: &mut Vec<EntityDraw>) {
+    let fb = e.frame_body;
+    if !fallen.is_empty() {
+        let ground = site_ground(e, fb);
+        let new: Vec<debris::Heap> = fallen.iter().map(|&(what, at)| debris::Heap { what, at: DVec3::new(at.x, ground(at.x, at.z), at.z), yaw: at.x * 7.0, body: fb, since: e.time }).collect();
+        drop(ground);
+        e.vehicles.left.extend(new);
+        while e.vehicles.left.len() > debris::MOST {
+            e.vehicles.left.pop_front();
+        }
+    }
+    let site = e.sites[fb];
+    for h in e.vehicles.left.iter().filter(|h| h.body == fb) {
+        let wp = site.to_body(h.at);
+        let rel = b2r * wp + center;
+        if rel.length() > 70.0 {
+            continue;
+        }
+        let (ex, eu, ez) = site.axes_at(wp);
+        let rot = b2r * DMat3::from_cols(ex, eu, ez) * DMat3::from_rotation_y(h.yaw);
+        let model = Mat4::from_translation(rel.as_vec3()) * Mat4::from_mat3(rot.as_mat3());
+        ents.push(debris::draw(&mut e.renderer, h.what, model, e.time - h.since));
+    }
+}
+
 /// Rewrite the parts that moved and add a draw for every vehicle on the body in view.
 pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw>) {
     let fb = e.frame_body;
     let site = e.sites[fb];
     let mut list = std::mem::take(&mut e.vehicles.list);
     let mut shared = models::Shared::now(&e.renderer);
+    let under = models::Shade::now(&mut e.renderer);
+    let mut fallen = vec![];
     for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let (f, o) = car_frame(&v.sim);
         let ft = f.transpose();
@@ -742,6 +774,13 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             let s = &v.sim;
             flex::show_damage(&mut v.vis, |g| s.deform.fired(g));
             let fired = s.deform.fired_list();
+            if let Some(fit) = &v.fit {
+                let (m, p) = fit.body(f, o);
+                for g in fired.iter().filter(|g| !v.fired.contains(g)) {
+                    fallen.extend(debris::of(&v.config, g).into_iter().map(|(what, at)| (what, p + m * at)));
+                }
+                v.fired = fired.clone();
+            }
             v.extra.lamps.iter_mut().for_each(|l| l.broken = !l.group.is_empty() && fired.iter().any(|f| l.group.split(',').any(|g| g == f)));
         }
         let local: Vec<Vec3> = v.sim.x.iter().map(|x| (ft * (*x - o)).as_vec3()).collect();
@@ -750,6 +789,10 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let place = |m: DMat3, p: DVec3| Mat4::from_translation((to_view * (p - o)).as_vec3() + rel) * Mat4::from_mat3((to_view * m).as_mat3());
         if v.fit.is_some() {
             own_mesh(&mut e.renderer, v, &local, rel.length());
+            if let Some(fit) = v.fit.as_ref().filter(|_| f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0)) {
+                let (m, p) = fit.body(f, o);
+                ents.extend(under.draw(models::index(&v.config), place(m, p), rel.length()));
+            }
         }
         let paint = models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7));
         let Some(range) = v.range else {
@@ -787,6 +830,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         ents.push(d);
     }
     e.vehicles.list = list;
+    draw_left(e, b2r, center, fallen, ents);
 }
 
 // ------------------------------------------------------------------ driving
@@ -1020,6 +1064,7 @@ fn t_reset(e: &mut Engine, p: &Value) -> Result<Value, String> {
     for c in v.vis.chunks.iter_mut() {
         c.dirty = true;
     }
+    v.fired.clear();
     if v.fit.is_some() {
         drop_own_mesh(&mut e.renderer, v);
     }

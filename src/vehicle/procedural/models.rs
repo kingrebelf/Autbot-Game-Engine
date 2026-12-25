@@ -6,7 +6,7 @@
 
 use super::{in_car_frame, look, skin, KINDS};
 use crate::renderer::{EntGpu, EntityDraw, MeshRange, Renderer};
-use crate::treegen::Mesh;
+use crate::treegen::{pack_snorm, Mesh, Vertex};
 use crate::vehicle::def::VehicleDef;
 use crate::vehicle::flex::Visual;
 use crate::vehicle::sim::Sim;
@@ -143,6 +143,26 @@ impl Shared {
             self.have[kind][p][l] = Some(m);
             Some(m)
         })
+    }
+}
+
+/// The dark on the ground under a car (entity.wgsl CAR_SHADE): `m`, `p` its frame and the ground under its middle.
+pub struct Shade(MeshRange);
+
+impl Shade {
+    pub fn now(r: &mut Renderer) -> Shade {
+        Shade(r.ent_meshes.get("car:shade").copied().unwrap_or_else(|| {
+            let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], normal: pack_snorm(Vec3::Y), color: u32::MAX, uv: [x, z], flags: 60 | 255 << 8 | 10 << 20 };
+            r.add_entity_mesh("car:shade", &Mesh { vertices: vec![v(-1.0, -1.0), v(1.0, -1.0), v(1.0, 1.0), v(-1.0, 1.0)], indices: vec![0, 2, 1, 0, 3, 2] })
+        }))
+    }
+    /// Nothing far off, where it would be less than a pixel high.
+    pub fn draw(&self, kind: usize, model: Mat4, distance: f32) -> Option<EntityDraw> {
+        let k = 0.9 * (1.0 - ((distance - 90.0) / 50.0).clamp(0.0, 1.0));
+        let s = super::spec(KINDS[kind])?;
+        let (x, z) = (s.width as f32 * 0.5, s.length as f32 * 0.5);
+        let m = model * Mat4::from_translation(Vec3::Y * 0.02) * Mat4::from_scale(Vec3::new(x + 0.5, 1.0, z + 0.5));
+        (k > 0.0).then(|| EntityDraw { mesh: self.0, gpu: EntGpu { model: m.to_cols_array_2d(), color: [x, z, k, 1.0], params: [0.0; 4], shade: [0.0; 4] } })
     }
 }
 

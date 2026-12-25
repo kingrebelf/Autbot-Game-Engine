@@ -18,6 +18,7 @@ use glam::Vec3;
 use serde_json::json;
 
 mod coach;
+pub mod debris;
 mod fitout;
 mod frame;
 mod look;
