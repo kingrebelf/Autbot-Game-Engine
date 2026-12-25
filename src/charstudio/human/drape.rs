@@ -284,30 +284,37 @@ impl Form {
     }
 }
 
-/// Take out the triangles of a crowd figure's inner layer that lie wholly under what is worn over it, round the neck
+/// Take out the triangles of a crowd figure's inner layer that lie wholly under what is worn over it, on the upper chest, round the neck
 /// and on the shoulders (below, hems and openings swing and show what is under them): there is nothing of them to see but where they come through.
 pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
     let base = &pack().base;
-    let high: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize].y > 4.4).collect();
+    let high: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize].y > 3.4).collect();
     let near: Vec<([Vec3; 3], Vec3, Vec3)> = above.iter().map(|t| (*t, t[0].min(t[1]).min(t[2]) - 0.05, t[0].max(t[1]).max(t[2]) + 0.05)).collect();
-    let under: Vec<bool> = (0..p.pos.len())
-        .map(|i| {
-            let (q, r, w) = (p.pos[i], p.refs[i], p.ref_w[i]);
-            let n = (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y);
-            high[i]
-                && near.iter().any(|(t, lo, hi)| {
-                    let m = (t[1] - t[0]).cross(t[2] - t[0]);
-                    if q.cmplt(*lo).any() || q.cmpgt(*hi).any() || m.dot(n) <= 0.3 * m.length() {
-                        return false;
-                    }
-                    // (straight out from it, up to 4 cm above it or 1.5 below: there the cloth above is)
-                    let d = (t[0] - q).dot(m) / m.dot(n);
-                    let at = q + n * d;
-                    (-0.015..0.04).contains(&d) && (0..3).all(|k| (t[(k + 1) % 3] - t[k]).cross(at - t[k]).dot(m) >= 0.0)
-                })
+    let out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
+    let covered = |q: Vec3, n: Vec3| {
+        near.iter().any(|(t, lo, hi)| {
+            let m = (t[1] - t[0]).cross(t[2] - t[0]);
+            if q.cmplt(*lo).any() || q.cmpgt(*hi).any() || m.dot(n) <= 0.3 * m.length() {
+                return false;
+            }
+            // (straight out from it, up to 4 cm above it or 1.5 below: there the cloth above is)
+            let d = (t[0] - q).dot(m) / m.dot(n);
+            let at = q + n * d;
+            (-0.015..0.04).contains(&d) && (0..3).all(|k| (t[(k + 1) % 3] - t[k]).cross(at - t[k]).dot(m) >= 0.0)
         })
-        .collect();
-    p.tris.retain(|t| !t.iter().all(|&i| under[i as usize]));
+    };
+    let under: Vec<bool> = (0..p.pos.len()).map(|i| high[i] && covered(p.pos[i], out[i])).collect();
+    let (pos, tris) = (&p.pos, &mut p.tris);
+    tris.retain(|t| {
+        let t = t.map(|i| i as usize);
+        // (all over it, not at its corners alone: a large one reaches across an opening)
+        let across = [[4.0, 1.0, 1.0], [1.0, 4.0, 1.0], [1.0, 1.0, 4.0], [3.0, 3.0, 0.0], [0.0, 3.0, 3.0], [3.0, 0.0, 3.0], [2.0, 2.0, 2.0]];
+        !(t.iter().all(|&i| under[i])
+            && across.iter().all(|w| {
+                let at = |v: &[Vec3]| (0..3).map(|j| v[t[j]] * (w[j] / 6.0)).sum::<Vec3>();
+                covered(at(pos), at(&out).normalize_or(Vec3::Y))
+            }))
+    });
     p.compact();
 }
 

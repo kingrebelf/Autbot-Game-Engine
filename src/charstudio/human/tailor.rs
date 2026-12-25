@@ -290,7 +290,16 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
     let thin = c.tris.len() > count * 3;
     if thin {
         let pos: Vec<[f32; 3]> = c.v.iter().map(|v| v.p.to_array()).collect();
-        let lock: Vec<bool> = c.v.iter().map(|v| pat.sleeve > 0.0 && trunk && cut::arm(v.b).abs() < 2e-3).collect();
+        let mut lock: Vec<bool> = c.v.iter().map(|v| pat.sleeve > 0.0 && trunk && cut::arm(v.b).abs() < 2e-3).collect();
+        if let Some([top, bottom, w0, w1]) = pat.open.filter(|o| o[1] > pat.hem + 0.3) {
+            // (and an opening that ends above the hem, which would close up from below: every other place of its edge stays)
+            for (k, &i) in c.loops().iter().flatten().enumerate() {
+                let b = c.v[i as usize].b;
+                if k % 2 == 0 && b.z > 0.3 && b.x.abs() < w0.max(w1) + 0.03 && b.y < top && b.y > bottom - 0.05 {
+                    lock[i as usize] = true;
+                }
+            }
+        }
         let idx: Vec<u32> = c.tris.iter().flatten().copied().collect();
         if let Ok(a) = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&pos), 12, 0) {
             let out = meshopt::simplify_with_locks(&idx, &a, &lock, count * 3 / 2 * 3, 0.03, meshopt::SimplifyOptions::None, None);
@@ -394,7 +403,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 return true;
             }
             // under what hangs: the seat and the thighs, well above the hem
-            hangs && cut::arm(q) < 0.0 && q.y <= pat.hem.max(HIPS) && q.y > pat.hem + if pat.gather > 0.0 { 0.7 } else { 0.25 } && pat.open.is_none_or(|o| o[1] > pat.hem || q.z < 0.0)
+            hangs && cut::arm(q) < 0.0 && q.y <= pat.hem.max(HIPS) && q.y > pat.hem + if pat.gather > 0.0 { 1.4 } else { 0.25 } && pat.open.is_none_or(|o| o[1] > pat.hem || q.z < 0.0)
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
