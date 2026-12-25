@@ -1556,7 +1556,9 @@ fn highway(uv: vec2f, info: vec3f, lines: f32, px: vec2f, layer: u32, wq: vec2f)
     if ((layer & 128u) != 0u) {
         m = road_slabs(uv, px, max(lw, 2.7), half, max(lanes, 1.0), wear);
     } else {
-        m = road_mix(uv, vec3f(0.034), px, max(lanes, select(0.0, 2.0, lanes < 0.5)), half, wear, wq, &age, &cut);
+        // (the two carriageways of a divided road are each other's mirror image: their wear must not be)
+        let other = select(0.0, 517.0, g_dux.x * g_duy.y < g_dux.y * g_duy.x);
+        m = road_mix(uv + vec2f(other, 0.0), vec3f(0.034), px, max(lanes, select(0.0, 2.0, lanes < 0.5)), half, wear, wq, &age, &cut);
     }
     // the hard shoulder is rolled apart from the lanes and hardly driven on
     if (lanes > 0.5) {
