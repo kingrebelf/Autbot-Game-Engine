@@ -631,6 +631,25 @@ fn obstacles(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSeg], v0
     (a, why, swerve)
 }
 
+/// How far from the middle of a lane somebody still counts as on or beside it, metres.
+const PROJECT_REACH: f32 = 8.0;
+
+/// The boxes outside which `project_ahead` finds nothing: a look at them is far cheaper than a walk along the lanes
+/// for everybody on the pavement.
+pub fn reach_ahead(net: &RoadNetwork, path: &[PathSeg]) -> Vec<(Vec2, Vec2)> {
+    path.iter()
+        .take(3)
+        .map_while(|ps| match ps.seg {
+            Seg::Lane(l) => net.lane(l).map(|x| &x.points),
+            Seg::Conn(k) => net.connector(k).map(|x| &x.points),
+        })
+        .map(|pts| {
+            let (lo, hi) = pts.iter().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(lo, hi), p| (lo.min(geom::xz(*p)), hi.max(geom::xz(*p))));
+            (lo - PROJECT_REACH, hi + PROJECT_REACH)
+        })
+        .collect()
+}
+
 /// Where a point lies along the way ahead: (distance ahead of the car's centre, lateral offset from the path,
 /// lane width there, path direction).
 pub fn project_ahead(net: &RoadNetwork, path: &[PathSeg], q: Vec2, c: &Car) -> Option<(f32, f32, f32, Vec2)> {
@@ -646,7 +665,7 @@ pub fn project_ahead(net: &RoadNetwork, path: &[PathSeg], q: Vec2, c: &Car) -> O
             }
         };
         let (dist, s, foot) = geom::project(pts, q);
-        if s < ps.from_s - 0.5 || s > ps.to_s + 0.5 || dist > 8.0 {
+        if s < ps.from_s - 0.5 || s > ps.to_s + 0.5 || dist > PROJECT_REACH {
             continue;
         }
         let (_, dir) = geom::at(pts, s);
