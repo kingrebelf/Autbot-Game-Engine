@@ -22,6 +22,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are as busy as before.
 - What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
   into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- Street sound no longer measures the distance to every lane of the city for each car and footstep: in a city of 300,000
+  it went from 6 to 12 ms a frame to under 1 ms. Cars crossing a junction sound like cars on asphalt there too.
+- The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
