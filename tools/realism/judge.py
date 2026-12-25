@@ -13,7 +13,7 @@
       The views, and what each one is there to show.
 
 The views are in views.json. Reference photographs stay out of the repository."""
-import argparse, json, math, os, subprocess, sys, time, urllib.request
+import argparse, atexit, json, math, os, signal, subprocess, sys, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -36,6 +36,7 @@ class Engine:
         self.log = open(os.path.join(out, "engine.log"), "a", encoding="utf-8")
         # its own process group, so that a wrapper and the engine it started end together
         self.p = subprocess.Popen(cmd, cwd=a.cwd, stdout=self.log, stderr=self.log, start_new_session=True)
+        atexit.register(self.stop)  # also when this script is stopped while the engine still loads
         while True:
             if self.p.poll() is not None:
                 sys.exit(f"the engine stopped while starting, see {out}/engine.log")
@@ -295,6 +296,9 @@ def main():
     sub.add_parser("list")
     a = p.parse_args()
     if a.cmd == "shoot":
+        for s in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, s):
+                signal.signal(getattr(signal, s), lambda *_: sys.exit("stopped"))
         shoot(a)
     elif a.cmd == "compare":
         compare(a)
