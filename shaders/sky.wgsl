@@ -136,7 +136,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     // moon/night floor
     c += vec3f(0.0015, 0.002, 0.004) * max(G.space.y, 0.15);
     // a town's lamps light the haze over it: a dull orange grey, strongest low down
-    c += vec3f(0.0300, 0.0205, 0.0135) * (G.swell2.z * G.style.y * (0.22 + 0.78 * exp(-max(dir.y, 0.0) * 5.0)));
+    c += vec3f(0.0620, 0.0425, 0.0290) * (G.swell2.z * G.style.y * (0.22 + 0.78 * exp(-max(dir.y, 0.0) * 5.0)));
     textureStore(lut_out, gid.xy, vec4f(c, 1.0));
 }
 

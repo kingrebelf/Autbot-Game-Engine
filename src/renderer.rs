@@ -785,6 +785,8 @@ pub struct Renderer {
     lshadow: crate::local_shadows::Planner,
     bg_particles: wgpu::BindGroup,
     p_particle: wgpu::RenderPipeline,
+    /// lamps too far off for their own lens to show (particle.wgsl vs_glare)
+    p_glare: wgpu::RenderPipeline,
     // text
     glyph_buf: wgpu::Buffer,
     text_screen_buf: wgpu::Buffer,
@@ -2074,6 +2076,7 @@ impl Renderer {
         let premul = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
         let hdr_premul = [Some(wgpu::ColorTargetState { format: HDR_FORMAT, blend: Some(wgpu::BlendState { color: premul, alpha: premul }), write_mask: wgpu::ColorWrites::ALL })];
         let p_particle = render("particle", &l_storage, &m_particle, "vs", Some("fs"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
+        let p_glare = render("glare", &l_storage, &m_particle, "vs_glare", Some("fs_glare"), &[], &hdr_premul, prim(None), depth_main(false, ge), msaa_state(false), &[]);
         let p_ent_shadow = render("entity shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], prim_shadow(None), depth_shadow.clone(), ms1, &[]);
         let p_ent_local_shadow = render("entity local light shadow", &l_storage_sh, &m_ent, "vs", None, &vl, &[], wgpu::PrimitiveState { cull_mode: None, ..Default::default() }, depth_shadow.clone(), ms1, &[]);
         let meshlet = crate::meshlets::MeshletGpu::new(&device, &hiz.bgl_cull, pcache.as_ref());
@@ -2283,6 +2286,7 @@ impl Renderer {
             lshadow: Default::default(),
             bg_particles,
             p_particle,
+            p_glare,
             glyph_buf,
             text_screen_buf,
             bg_text,
@@ -4466,6 +4470,12 @@ impl Renderer {
                 }
             }
             self.perf.gpu_mark_rp(&mut pass, "particles");
+            if f.lights.len() > 0 {
+                pass.set_pipeline(&self.p_glare);
+                pass.set_bind_group(2, &self.bg_particles, &[]);
+                pass.draw(0..6, 0..f.lights.len().min(MAX_LIGHTS) as u32);
+                draws += 1;
+            }
             // (with glass in view the particles come after it, in the glass pass: smoke in front of a window stays)
             if n_parts > 0 && !glass_on {
                 pass.set_pipeline(&self.p_particle);

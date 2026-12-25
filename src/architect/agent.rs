@@ -1030,7 +1030,7 @@ pub fn city_light(x: f32, z: f32) -> f32 {
         let away = ((p.centre[0] - x).hypot(p.centre[1] - z) - p.radius_m).max(0.0) / 2500.0;
         p.population as f32 * crate::noise::smoothstep(1885.0, 1965.0, p.year as f32) / (1.0 + away * away)
     }).sum();
-    1.0 - (-people / 60_000.0).exp()
+    1.0 - (-people / 40_000.0).exp()
 }
 
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
