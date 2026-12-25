@@ -356,7 +356,7 @@ fn tuft(sp: &Species, lod: u32) -> Mesh {
         let w = rng.range(0.0028, 0.0052) * if lod == 0 { 1.0 } else { 2.6 };
         let dry = rng.next() > 0.86;
         let tint = if dry { Vec3::new(1.0, 0.82, 0.42) } else { Vec3::new(rng.range(0.62, 0.9), rng.range(0.8, 1.0), rng.range(0.45, 0.8)) };
-        let rows: &[f32] = if lod == 0 { &[0.0, 0.4, 0.75, 1.0] } else { &[0.0, 0.55, 1.0] };
+        let rows: &[f32] = if lod == 0 { &[0.0, 0.22, 0.42, 0.60, 0.76, 0.90, 1.0] } else { &[0.0, 0.55, 1.0] };
         let mut pts = vec![];
         for &t in rows {
             let c = root + Vec3::Y * h * (t - 0.3 * lean * t * t) + out * h * lean * t * t;
@@ -369,7 +369,9 @@ fn tuft(sp: &Species, lod: u32) -> Mesh {
         for (i, p) in pts.iter().enumerate() {
             let t = rows[i / 2];
             let uv = [u0 + 0.05 * (i % 2) as f32, v0 + 0.06 * t];
-            mesh.vert_ex(*p, nn, tint * (0.7 + 0.3 * t), 0.22 * t * t, uv, MAT_LEAF, 0.35 + 0.65 * t, lod, LEAF_HERB);
+            // (folded along its keel: the two halves face apart)
+            let half = (nn + side * if i % 2 == 0 { -0.45 } else { 0.45 }).normalize();
+            mesh.vert_ex(*p, half, tint * (0.7 + 0.3 * t), 0.22 * t * t, uv, MAT_LEAF, 0.35 + 0.65 * t, lod, LEAF_HERB);
         }
         for r in 0..rows.len() as u32 - 1 {
             let i = base + r * 2;

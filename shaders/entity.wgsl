@@ -330,7 +330,11 @@ const S_PAVE: i32 = 13;
 const S_SOIL: i32 = 14;
 const S_FIELD: i32 = 15;
 const S_TURF: i32 = 16;
-const SURF_TILE = array<f32, 17>(0.9, 1.1, 1.7, 1.9, 2.7, 2.6, 1.0, 1.1, 1.3, 7.0, 2.3, 1.4, 1.3, 1.6, 1.5, 1.9, 1.4);
+const S_BRICKS: i32 = 17;
+const S_RUBBLE: i32 = 18;
+const S_SLABS: i32 = 19;
+const S_LEDGES: i32 = 20;
+const SURF_TILE = array<f32, 21>(0.9, 1.1, 1.7, 1.9, 2.0, 2.4, 0.7, 1.1, 1.3, 7.0, 2.3, 2.0, 1.3, 1.6, 1.5, 1.9, 1.4, 0.9, 2.0, 2.5, 1.5);
 
 // Set by shade() before the material switch: the screen derivatives of the uv; the directions to the eye and to the
 // sun in the wall's own frame (x along u, y along v, z out of the wall); how worn the building is, 0..1.
@@ -353,6 +357,27 @@ fn surf_at(l: i32, tile: f32, at: vec2f, turn: bool) -> Srf {
     let dy = select(g_duy, vec2f(g_duy.y, -g_duy.x), turn) * k;
     let a = textureSampleGrad(wall_tex_a, wall_smp, p, l, dx, dy);
     let b = textureSampleGrad(wall_tex_b, wall_smp, p, l, dx, dy);
+    let n = b.xy * 2.0 - 1.0;
+    let s = -n / sqrt(max(1.0 - dot(n, n), 0.1));
+    var o: Srf;
+    o.c = a.rgb * 2.0;
+    o.h = a.a;
+    o.g = select(s, vec2f(-s.y, s.x), turn);
+    o.rough = b.z;
+    o.ao = b.w;
+    return o;
+}
+
+// One of the photographed bricks (S_BRICKS): number `k` of 64, at `q` 0..1 in it, 0.225 by 0.069 m with its joint.
+// `h` is 1 on the brick and 0 on the mortar. `turn`: the brick stands on its end (q as if it lay).
+fn brick_face(k: f32, q: vec2f, turn: bool) -> Srf {
+    let cell = vec2f(k - 4.0 * floor(k * 0.25), floor(k * 0.25));
+    let to = vec2f(1.0 / (4.0 * 0.225), 1.0 / (16.0 * 0.069));
+    let dx = select(g_dux, vec2f(g_dux.y, -g_dux.x), turn) * to;
+    let dy = select(g_duy, vec2f(g_duy.y, -g_duy.x), turn) * to;
+    let p = (cell + q) * vec2f(0.25, 0.0625);
+    let a = textureSampleGrad(wall_tex_a, wall_smp, p, S_BRICKS, dx, dy);
+    let b = textureSampleGrad(wall_tex_b, wall_smp, p, S_BRICKS, dx, dy);
     let n = b.xy * 2.0 - 1.0;
     let s = -n / sqrt(max(1.0 - dot(n, n), 0.1));
     var o: Srf;
@@ -580,11 +605,26 @@ fn brick(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let r = h1(cell, 11u);
     let r2 = h1(cell, 12u);
     let far = smoothstep(0.012, 0.05, fw); // the joints are lost in a pixel
-    let t = surf(S_BRICK, uv + vec2f(r * 7.0, r2 * 5.0));
+    // every brick is a photo of a real one: wire-cut ones in new walls, reclaimed or hand-made ones in old walls
+    let soldier = (layer & 3u) == 3u;
+    let new_ = g_age < 0.35;
+    let first = select(select(24.0, 44.0, old_bond > 0.5 || g_house.y > 0.6), 0.0, new_);
+    let which = first + floor(h1(cell, 13u) * select(19.99, 23.99, new_));
+    var q0 = f / vec2f(0.225, 0.069);
+    if (soldier) {
+        q0 = vec2f(f.y / 0.225, 1.0 - f.x / s.x);
+    }
+    let header = !soldier && s.x < 0.2;
+    if (header) {
+        q0.x += 0.5 * step(0.5, r2);
+    }
+    let t = brick_face(which, q0, soldier);
     let mt_ = surf(S_RENDER, uv);
     let e = edge_of(f, s);
-    let d = e.x + (t.h - 0.55) * 0.005 * (1.0 - far);
-    let on = mix(covers(d, 0.0052, fw), 0.82, far);
+    // (the end of a brick that the photo does not show: half of a long one stands for it)
+    let end = select(1.0, covers(min(f.x, s.x - f.x), 0.005, fw), header);
+    // (a sharp outline near by; further off the share of the pixel that is brick, or crumbs of mortar glitter)
+    let on = mix(min(mix(smoothstep(0.25, 0.7, t.h), t.h, smoothstep(0.002, 0.007, fw)), end), t.h * 0.97, far);
     // srgb brick reds are far too pure for fired clay
     var clay = sat(base, 0.38 + 0.10 * g_house.x) * mix(0.98, 0.78, g_age * g_house.y);
     if ((layer & 1u) == 1u && (layer & 3u) != 3u) {
@@ -592,18 +632,20 @@ fn brick(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     }
     // each brick its own firing, a few burnt dark or pale, whole batches a shade apart
     let each = 1.0 - smoothstep(0.05, 0.2, fw);
-    var tone = 0.84 + 0.28 * r;
-    tone = mix(tone, 0.64, step(0.95, r2));
+    // (old photographed bricks differ enough by themselves)
+    let vary = select(0.45, 1.0, new_) * each;
     let batch = vn(uv * vec2f(0.55, 0.8), 15u);
-    var b = clay * mix(0.97, tone, each) * (1.0 + 0.10 * batch);
-    b = mix(b, b * vec3f(1.12, 1.03, 0.86), step(r2, 0.22) * 0.8 * each);
-    b = mix(b, b * vec3f(0.90, 0.94, 1.10), step(0.78, r2) * 0.7 * each);
+    var b = clay * mix(0.97, 0.84 + 0.28 * r, vary) * (1.0 + 0.10 * batch);
+    b = mix(b, b * 0.7, step(0.95, r2) * vary);
+    b = mix(b, b * vec3f(1.12, 1.03, 0.86), step(r2, 0.22) * 0.8 * vary);
+    b = mix(b, b * vec3f(0.90, 0.94, 1.10), step(0.78, r2) * 0.7 * vary);
     b *= t.c;
     // lime and sand mortar, greyer and darker as it ages
-    let mortar = mix(vec3f(0.42, 0.39, 0.33), vec3f(0.27, 0.25, 0.215), g_age) * mt_.c;
+    let lime = 0.65 + 0.45 * g_house.x;
+    let mortar = mix(vec3f(0.46, 0.43, 0.365), vec3f(0.36, 0.335, 0.285), g_age) * lime * mt_.c;
     var o = mt(mix(mortar, b, on), 0.0, mix(0.95, t.rough, on));
     let near = 1.0 - far;
-    o.g = mix(mt_.g, t.g, on) * near + e.yz * (smoothstep(0.005, 0.0055, d) - smoothstep(0.0055, 0.0095, d)) * -0.9 * near;
+    o.g = (t.g + mt_.g * 0.5 * (1.0 - on)) * near;
     o.ao = mix(mix(0.62, 0.9, far), t.ao, on);
     // the bricks shade the joints between them
     let q = f + sun_shift(0.006);
@@ -654,67 +696,41 @@ fn ashlar(uv: vec2f, base: vec3f, fw: f32, smooth_: bool) -> Mt {
     return o;
 }
 
-// random rubble: rough courses of split stones of many sizes in mortar
+// Rubble: photographed walls of rough stone. Each house has its own of three quarries and masons. Two places of the
+// photo take turns along the wall and meet in the joints between the stones, so its repeats do not show.
 fn rubble(uv: vec2f, base: vec3f, fw: f32) -> Mt {
-    let wob = vec2f(vn(uv * vec2f(5.0, 5.0), 46u), vn(uv * vec2f(5.0, 5.0) + 9.0, 47u));
-    let fine = vec2f(vn(uv * 17.0, 48u), vn(uv * 17.0 + 5.0, 49u));
-    // (each house has its own quarry and mason: the size of the stones, how flat they lie, how they are pointed)
     let lay = g_house;
-    let size = mix(0.72, 1.45, lay.x);
-    let p = uv * vec2f(mix(2.3, 3.4, lay.y), mix(6.0, 4.0, lay.y)) * size + wob * vec2f(0.13, 0.17) + fine * vec2f(0.035, 0.05);
-    let i = floor(p);
-    let f = p - i;
-    var d1 = 9.0;
-    var d2 = 9.0;
-    var id = vec2f(0.0);
-    var to1 = vec2f(0.0);
-    var to2 = vec2f(0.0);
-    // (squared-off cells: stones are laid flat, their beds level)
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let c = vec2f(f32(x), f32(y));
-            let o = vec2f(h1(i + c, 41u), 0.5 + (h1(i + c, 42u) - 0.5) * 0.55) * vec2f(0.8, 1.0) + vec2f(0.1, 0.0);
-            let v = c + o - f;
-            let q = abs(v * vec2f(0.85, 1.0));
-            // (a few big stones crowd out their neighbours, small ones fill the gaps between)
-            let big = h1(i + c, 43u);
-            let d = pow(q.x * q.x * q.x + q.y * q.y * q.y, 0.3333) - 0.46 * big * big;
-            if (d < d1) {
-                d2 = d1;
-                to2 = to1;
-                d1 = d;
-                to1 = v;
-                id = i + c;
-            } else if (d < d2) {
-                d2 = d;
-                to2 = v;
-            }
-        }
+    var l = S_RUBBLE;
+    if (lay.x > 0.70) {
+        l = S_LEDGES;
+    } else if (lay.x > 0.35) {
+        l = S_SLABS;
     }
+    var tiles = SURF_TILE;
+    let tile = tiles[l] * mix(0.95, 1.2, lay.y);
     let far = smoothstep(0.03, 0.12, fw);
-    let edge = (d2 - d1) * 0.13; // about metres
-    let r = h1(id, 44u);
-    let r2 = h1(id, 45u);
-    let t = surf(S_SPLIT, uv + vec2f(r * 11.0, r2 * 8.0));
-    let u = surf(S_RENDER, uv);
-    // flush pointing: the mortar is dragged over the edges of the stones, here more and there less
-    let flush = smoothstep(0.15, 0.6, lay.z);
-    let smear = flush * (0.010 + 0.022 * vn(uv * 2.1, 50u) + 0.012 * fine.x);
-    let on = mix(covers(edge + (t.h - 0.5) * 0.012 - smear, 0.009, fw * 1.4), 0.8, far);
-    var b = sat(base, mix(0.35, 0.60, lay.z)) * mix(0.82, 1.08, lay.y) * (0.55 + 0.60 * r) * t.c;
-    b = mix(b, b * vec3f(1.10, 0.99, 0.84), r2 * 0.6);
-    b = mix(b, b * vec3f(0.80, 0.86, 0.95), step(0.7, h1(id, 40u)) * 0.85);
-    // lime pointing: about as light as the stone, greyer with age
-    let mortar = mix(mix(vec3f(0.36, 0.335, 0.285), vec3f(0.24, 0.225, 0.195), g_age), sat(base, 0.4) * 0.72, 0.5 * flush) * u.c;
-    var o = mt(mix(mortar, b, on), 0.0, mix(0.96, 0.88, on));
-    // the stones stand proud and round off to the joint
-    let dir = normalize(to2 - to1 + vec2f(1e-5));
-    let round_ = (1.0 - smoothstep(0.006, 0.045, edge)) * smoothstep(0.0, 0.006, edge);
-    o.g = mix(u.g, t.g, on) * (1.0 - far * 0.5) - dir * round_ * mix(0.75, 0.30, flush) * (1.0 - far);
-    o.ao = mix(mix(0.5, 0.9, flush), t.ao * (0.75 + 0.25 * smoothstep(0.005, 0.04, edge)), on);
-    // the joint lies in shade when the sun stands behind the edge towards it
-    let hide = clamp(dot(sun_shift(0.018), dir) * 40.0 + 0.45, 0.0, 1.0);
-    o.sun = mix(mix(mix(hide, 0.6, far), 1.0, 0.8 * flush), 1.0, on);
+    let at = uv + lay.zx * 5.0;
+    let there = vec2f(0.43, 0.29) * tile;
+    let a = surf_at(l, tile, at, false);
+    let c = surf_at(l, tile, at + there, false);
+    let turns = vn(uv * vec2f(0.62, 0.85) + lay.xy * 9.0, 46u) * 3.0;
+    let w = smoothstep(-0.12, 0.12, c.h - a.h + turns);
+    var t: Srf;
+    t.c = mix(a.c, c.c, w);
+    t.h = mix(a.h, c.h, w);
+    t.g = mix(a.g, c.g, w);
+    t.ao = mix(a.ao, c.ao, w);
+    t.rough = mix(a.rough, c.rough, w);
+    var b = sat(base, mix(0.35, 0.60, lay.z)) * mix(0.76, 0.98, lay.y) * t.c;
+    b *= 1.0 + 0.10 * vn(uv * vec2f(0.5, 0.9), 44u);
+    var o = mt(b * mix(1.0, 0.88, g_age * lay.z), 0.0, max(t.rough, 0.84));
+    o.g = t.g * (1.0 - far * 0.5);
+    o.ao = mix(t.ao, 0.9, far);
+    // the stones that stand proud throw their shade over the joints beside them
+    let by = at + there * step(0.5, w) + sun_shift(0.022);
+    let k = 1.0 / tile;
+    let up = textureSampleGrad(wall_tex_a, wall_smp, by * k, l, g_dux * k, g_duy * k).a;
+    o.sun = mix(1.0 - 0.75 * smoothstep(0.06, 0.28, up - t.h), 0.85, far);
     return o;
 }
 
@@ -745,7 +761,8 @@ fn plaster(uv: vec2f, base: vec3f, fw: f32, stony: bool) -> Mt {
         o.ao *= 1.0 - 0.25 * bare;
     }
     if (stony && uv.y < 0.9) {
-        let foot = 0.16 + 0.26 * vn(vec2f(uv.x * 0.55, 3.0), 133u) + 0.14 * vn(uv * 2.6, 135u) + 0.05 * vn(uv * 11.0, 136u);
+        // (a coat that has been kept up is whole)
+        let foot = -0.25 * (1.0 - smoothstep(0.3, 0.6, g_age)) + 0.16 + 0.26 * vn(vec2f(uv.x * 0.55, 3.0), 133u) + 0.14 * vn(uv * 2.6, 135u) + 0.05 * vn(uv * 11.0, 136u);
         let off = 1.0 - smoothstep(foot - 0.008 - fw, foot + 0.008 + fw, uv.y);
         // the broken edge of the coat: a pale lip that shades the stones under it
         let lip = smoothstep(foot - 0.05, foot, uv.y) * off;
@@ -782,7 +799,7 @@ fn siding(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let r = h1(cell, 61u);
     let end = min(fract(cu), 1.0 - fract(cu)) * bl;
     let p = surf_at(S_PAINT, 1.3, uv + vec2f(r * 5.0, r * 9.0), true);
-    let w = surf_at(S_WOOD, 1.0, uv + vec2f(r * 7.0, r * 3.0), true);
+    let w = surf_at(S_WOOD, 0.7, uv + vec2f(r * 7.0, r * 3.0), true);
     let butt = 1.0 - covers(end, 0.0015, fw);
     // paint fails first at the foot of a board and at its ends
     let hold = p.h + 0.18 * smoothstep(0.0, 0.25, f) - 0.10 * (1.0 - smoothstep(0.0, 0.12, end)) - 0.12;
@@ -827,7 +844,7 @@ fn timber_boards(uv: vec2f, base: vec3f, fw: f32) -> Mt {
 
 // Bare timber: beams, posts and frames, the grain along u (as the kit lays it).
 fn wood(uv: vec2f, base: vec3f, fw: f32) -> Mt {
-    let t = surf_at(S_WOOD, 1.0, uv, true);
+    let t = surf_at(S_WOOD, 0.7, uv, true);
     var b = sat(base, 0.52) * 1.15 * t.c;
     b = mix(b, (0.45 * lum(b) + 0.05) * vec3f(1.0, 0.96, 0.9) * t.c, 0.2 + 0.5 * g_age);
     var o = mt(b, 0.0, 0.86);
@@ -2481,7 +2498,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     }
     // daylight from the window, falling off into the room; after dark some rooms have the lamps on
     let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
-    let sky = sky_ambient(n);
+    let sky = indoors(sky_ambient(n));
     let amb = sky * 0.34 * (1.0 - smoothstep(0.0, rdp, p.z) * 0.75);
     var inner = c * amb * lightk;
     // sunshine through the window: a bright patch on the floor and the walls that moves with the hour, and its bounce
@@ -2620,10 +2637,11 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         var fold = 1.0;
         var net = false;
         let wave = sin(cx * ww * 52.0 + 2.5 * sin(cx * ww * 9.0 + r1 * 20.0));
-        if (r2 > 0.62) {
-            // a net over the whole window
-            cover = 0.74;
-            fold = 1.12 + 0.10 * wave * fine;
+        if (r2 > 0.72) {
+            // a net over the whole window: denser in its folds, and the room shows through it
+            let sway = sin(cx * ww * 17.0 + 1.7 * sin(cx * ww * 6.0 + r0 * 20.0));
+            cover = 0.50 + 0.16 * sway + 0.06 * wave * fine;
+            fold = 1.0 + 0.10 * sway + 0.08 * wave * fine;
             net = true;
         } else if (r2 > 0.44) {
             // a roller blind, let down to where someone left it, its bar at the foot
@@ -2643,7 +2661,7 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
         }
         var cloths = array<vec3f, 5>(vec3f(0.62, 0.59, 0.52), vec3f(0.54, 0.51, 0.45), vec3f(0.36, 0.20, 0.17), vec3f(0.27, 0.31, 0.35), vec3f(0.46, 0.41, 0.28));
         let cloth = select(cloths[(rid >> 27u) % 5u], vec3f(0.66, 0.65, 0.61), net) * fold;
-        inner = mix(inner, cloth * (sky * 0.80 + sunny * max(facing, 0.0) + lamp * 0.45), cover);
+        inner = mix(inner, cloth * (sky * 0.80 + sunny * max(facing, 0.0) + lamp * 0.45) * (0.72 + 0.28 * cy), cover);
     }
     return inner * select(i.color, i.color.rgg, shop) * (1.0 - F); // (blue 0 marks a shop)
 }
@@ -2685,7 +2703,12 @@ fn level_along(rel: vec3f, n: vec3f, T_in: vec3f) -> vec3f {
 }
 
 // The room behind a window: `o` where the ray enters (metres: across, over the floor), `d` its way (across, up, in).
-fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, fw: f32, night: f32) -> vec3f {
+// Daylight as it is in a room: it has come off walls, floors and the street and lost most of the sky's blue.
+fn indoors(sky: vec3f) -> vec3f {
+    return mix(vec3f(lum(sky)) * vec3f(1.05, 1.0, 0.92), sky, 0.35);
+}
+
+fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, amb: vec3f, sun: vec3f, fw: f32, night: f32) -> vec3f {
     let d = vec3f(d_in.xy, max(d_in.z, 0.02));
     let deep = select(9.0, 5.5, homes);
     let r = hash2(i32(cell.x), i32(cell.y), 271u);
@@ -2724,13 +2747,17 @@ fn tower_room(cell: vec2f, o: vec2f, d_in: vec3f, w: f32, h: f32, homes: bool, a
     }
     var o_c = c * (amb * (1.0 - 0.85 * smoothstep(0.0, 0.7, into)) + lamp * (0.55 + 0.45 * smoothstep(ceil_h, 0.0, p.y)) * 0.55) + lamp * glow;
     // blinds let down to some height, or curtains at the sides
-    let drop = select(0.0, h * (0.12 + 0.7 * r0), r2 > select(0.62, 0.8, homes));
+    // (offices: a whole stretch often has them at one height, some hang half down on their own)
+    let zone_ = hashf(i32(zone.x), i32(zone.y), 279u);
+    let level = select(r0 * r0, mix(zone_, r0, step(0.6, r1)), !homes);
+    let drop = select(0.0, h * (0.10 + 0.8 * level), r2 > select(select(0.75, 0.25, zone_ > 0.55), 0.5, homes));
     var cover = part_in(o.y, h - drop, h, max(fw, 0.01));
     if (homes && r1 > 0.45) {
         cover = max(cover, 1.0 - part_in(o.x, w * (0.1 + 0.16 * r0), w * (0.92 - 0.14 * r2), max(fw, 0.01)));
     }
     let cloth = select(vec3f(0.72, 0.71, 0.68), mix(vec3f(0.8, 0.77, 0.7), vec3f(0.42, 0.4, 0.44), step(0.7, r0)), homes) * (0.93 + 0.07 * part_every(select(o.y, o.x, homes), 0.0, 0.03, 0.06, fw));
-    return mix(o_c, cloth * (amb * 1.1 + lamp * 0.35), cover);
+    // (cloth hangs right behind the glass, in nearly full daylight)
+    return mix(o_c, cloth * (amb * 1.9 + sun + lamp * 0.35), cover);
 }
 
 fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) -> Facade {
@@ -2884,14 +2911,14 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let F = gf0 + (1.0 - gf0) * pow(1.0 - vd.z, 5.0);
     let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
     let night = max(1.0 - smoothstep(0.0, 0.25, day), after_dark());
-    let amb = sky_ambient(n) * 0.35;
+    let amb = indoors(sky_ambient(n)) * 0.35;
     // far away the rooms are their average: dim by day, some lit by night
     let lit_mean = select(vec3f(0.92, 0.86, 0.74) * 0.46, vec3f(1.0, 0.74, 0.46) * 0.42, homes);
     var inner = vec3f(0.5) * amb * 0.42 + lit_mean * mix(select(0.05, 0.0, homes), 0.42, night);
     let rfade = 1.0 - smoothstep(0.3, 0.8, max(f.x / room_w, f.y / fh));
     if (rfade > 0.0 && i.ao >= 0.5) {
         let rc = vec2f(floor(g.x / room_w), floor_n);
-        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, fm, night);
+        let r = tower_room(rc, vec2f(g.x - rc.x * room_w, fy), vd, room_w, fh, homes, amb, G.sun_color.rgb * (G.sun_dir.w * max(sd.z, 0.0) * sunlit * 0.5), fm, night);
         inner = mix(inner, r, rfade);
     }
     var glass = 1.0 - max(panel, bars * (1.0 - panel));
@@ -2902,7 +2929,9 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let still = each * (1.0 - smoothstep(500.0, 1500.0, dist) * 0.5);
     let tilt = select(0.007, 0.0035, pat == 6u);
     let bulge = (vec2f(fract(g.x / pane_w), fract(g.y / fh)) - 0.5) * 0.006;
-    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y)) * still * glass * open);
+    // in homes a few stand open, tilted in at the head: they mirror another piece of sky
+    let ajar = select(0.0, 0.16, homes && fract(h0 * 13.0 + h1_ * 7.0) > 0.92);
+    nn = normalize(n + (T * ((h1_ - 0.5) * tilt + bulge.x) + B * ((h2_ - 0.5) * tilt + bulge.y + ajar)) * still * glass * open);
 
     // ---- the solid parts: stone or metal in its joints, streaked by the rain
     var solid = wall;
@@ -2912,7 +2941,11 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let skin = surf(select(S_METAL, S_STONE, stone > 0.5), q);
     let st1 = stains(q);
     let st2 = stains(q * vec2f(0.31, 0.12) + 3.7);
-    solid = sat(solid, 0.9) * mix(vec3f(1.0), skin.c, 0.55 + 0.45 * rough_stone);
+    // (fired and quarried stuff is duller than its rule colour; no two deliveries match, and rain and wind keep the
+    // upper storeys cleaner than the street does)
+    solid = sat(solid, mix(0.9, 0.66, rough_stone)) * mix(vec3f(1.0), skin.c, 0.55 + 0.45 * rough_stone);
+    let load = vn(vec2f(q.x * 0.03, q.y * 0.085), 280u) + 0.6 * vn(vec2f(q.x * 0.21, floor(q.y / fh) * 1.7), 281u);
+    solid *= 1.0 + rough_stone * (0.10 * load + 0.16 * smoothstep(10.0, 130.0, q.y) - 0.08);
     // soot in clouds, runs down the piers, more under each sill; metal and glass skins are washed by the rain
     let dirt = (0.35 + 0.65 * g_age) * mix(0.35, 1.0, rough_stone);
     solid *= 1.0 - 0.30 * dirt * smoothstep(0.35, 0.95, st1.g * 0.45 + st2.g * 0.55);
