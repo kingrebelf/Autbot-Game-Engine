@@ -2901,7 +2901,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             if (w <= 0.0) { continue; }
             let c = strewn(wp, select(3u, 5u, k == 1), 0x724u + u32(k));
             let v = rot * c.xyz;
-            let r = (0.07 + 0.15 * fract(c.w * 7.0)) * thick + 0.001;
+            // (a third of the places stay empty, and few are large: even spacing and one size look like a print)
+            let size = fract(c.w * 7.0);
+            let r = (0.06 + 0.18 * size * size) * thick * step(0.33, fract(c.w * 13.0)) + 0.001;
             // a ball resting on the ground, as the line of sight passes it: it stands up at a low angle too
             let q = v - geo_n * dot(v, geo_n) + geo_n * (r * 0.6);
             let ray = i.rel / dist;
