@@ -409,7 +409,7 @@ fn sea_slopes(wp: WPos, ub: vec3f, dist: f32, cosv: f32, open: f32) -> vec4f {
     sl *= 1.0 - 0.8 * smoothstep(500.0, 3000.0, dist);
     // (and the ripples of a few centimetres, finer than the tiles hold, are always too small to see: without them the
     // water near the eye mirrored the clouds in clean contour lines, like oil)
-    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + 0.22 * mss * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
+    return vec4f(sl, max(sq - dot(sl, sl), 0.0) + 0.34 * mss * clamp(1.0 + 0.9 * gust, 0.25, 2.0));
 }
 
 // Ripples of running water: the same small waves as a lake's, carried downstream. `flow` is the
@@ -501,15 +501,21 @@ fn fs(i: VOut) -> @location(0) vec4f {
     let sd = sky_day(up);
     // (waves too small to see draw the reflection out up and down)
     let sm = min(sig * 1.4, 0.35);
-    let refl0 = 0.4 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)));
-    var refl = (refl0 + 0.3 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z))) + 0.3 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
+    // (and to the sides, so that a cloud's edge is a soft band in the water and not a line drawn round a patch)
+    let sj = 1.2 * sig;
+    let ra = vec3f(rl.x + sj, max(rl.y + sj * 0.4, 0.01), rl.z - sj * 0.7);
+    let rb = vec3f(rl.x - sj, max(rl.y - sj * 0.2, 0.01), rl.z + sj * 0.7);
+    var refl = (0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01), rl.z)))
+        + 0.2 * (sky_env_at(normalize(ra)) + sky_env_at(normalize(rb)))
+        + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y - sm * 0.6, 0.01), rl.z)))
+        + 0.2 * sky_env_at(normalize(vec3f(rl.x, max(rl.y, 0.01) + sm, rl.z)))) * sd;
     let hit = reflect_scene(i.rel, r, i.clip.xy);
     // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
     // smeared into grey slabs with straight edges, so there the sky alone is reflected)
     let tilt = length(n - up * dot(n, up));
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
-    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05, 0.16, tilt)) * (1.0 - smoothstep(0.06, 0.16, sig)) * (1.0 - rough));
+    refl = mix(refl, hit.rgb, hit.a * (1.0 - smoothstep(0.05, 0.16, tilt)) * (1.0 - smoothstep(0.03, 0.10, sig)) * (1.0 - rough));
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);

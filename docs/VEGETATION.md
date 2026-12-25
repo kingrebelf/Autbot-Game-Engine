@@ -56,7 +56,7 @@ There are no plant models. At start-up the engine builds everything from its rul
   public domain scans from ambientCG and Poly Haven. The bough ends are put together leaf by leaf from photographed
   leaves, each with its relief and the light it lets through; barks carry their colour, height and roughness. The barks
   are listed in `assets/scans/SOURCES.json`, the leaves in `assets/scans/plants/leaves/SOURCES.json`, and
-  `tools/scans/plants.py` cuts and packs them. Larch, palms, bamboo, heather and a few others are still drawn by rule.
+  `tools/scans/plants.py` cuts and packs them. Stone and moss are the scans the ground is laid with. Larch, palms, bamboo, heather and a few others are still drawn by rule.
 - **Impostors** (`src/impostor.rs`): every tree is rendered from 8 directions around it plus from above into a
   1024 x 1024 atlas with colour, normals and depth. Distant trees are drawn from this atlas.
 

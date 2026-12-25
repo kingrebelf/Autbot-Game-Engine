@@ -213,7 +213,7 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 struct LocalLight {
     pos_range: vec4f,   // camera-relative position, range in metres (light is gone there)
     color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
-    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
+    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge (2 and up: a headlamp)
     shadow: vec4f,      // x first layer of its shadow maps (-1 none), y radius of the glowing part (m), z 1 = casts
                         // shadows, w 0 = six cube faces, else one map with this tan of half its field of view
 };
@@ -250,6 +250,29 @@ fn light_cluster(rel: vec3f) -> i32 {
     return i32((ty * 16u + tx) * LC_Z + k);
 }
 
+// The beam of a vehicle's headlamp as a share of its peak (`axis`.w: 2 low beam, 3 high beam, 4 fog lamp). A low beam
+// is brightest just under a sharp edge a little below level (the edge rises towards the kerb) and faint on the road
+// close by, so the lit road looks even; that is what the law asks of one.
+fn headlamp(d: vec3f, axis: vec4f) -> f32 {
+    let z = dot(d, axis.xyz);
+    if (z < 0.2) { return 0.0; }
+    // (what strays off lens and glass, gone well before the lamp's own plane: cut off there it drew a line on the road)
+    let stray = 0.003 * smoothstep(0.2, 0.8, z);
+    let side = normalize(cross(axis.xyz, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
+    let x = dot(d, side) / z;
+    let y = dot(d, cross(side, axis.xyz)) / z;
+    if (axis.w > 2.5 && axis.w < 3.5) {
+        return exp(-(x * x) / 0.05 - (y * y) / 0.012) + 0.12 * exp(-(x * x) / 0.3 - (y * y) / 0.05);
+    }
+    // (the lamp's axis points 3.4 degrees down, the edge lies 0.9 degrees under level)
+    let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
+    let below = max(edge - y, 0.0);
+    let on = smoothstep(-0.007, 0.004, edge - y);
+    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
+    // (little of it on the road just ahead, or that would outshine everything further on)
+    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
+}
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);
@@ -261,7 +284,9 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     let x = dist / range;
     let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
     var att = window * window / (dist2 + 0.25);
-    if (li.color.w > -1.5) {
+    if (li.dir_inner.w > 1.5) {
+        att *= headlamp(-L, li.dir_inner);
+    } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
         // a street lamp (a wide cone, reaching far) has a lens that throws its light sideways, so that the road is as
@@ -270,7 +295,7 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
         if (street > 0.0) {
             let k = 1.0 / max(c, 0.40);
             let side = length(d - li.dir_inner.xyz * dot(d, li.dir_inner.xyz));
-            let own_post = mix(0.12, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
+            let own_post = mix(0.045, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
             att *= mix(1.0, (0.32 + 0.30 * k * k) * own_post * (dist2 / (dist2 + 6.0)), street);
         }
     }
@@ -614,7 +639,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
-    let occ = s_ao * ss.a;
+    // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would)
+    let occ = s_ao * mix(ss.a, sqrt(ss.a), s.foliage);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
@@ -1098,6 +1124,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     v -= 0.015 * (1.0 - solid);
     if (v <= 0.0) { return 0.0; }
     var lowest = 1.0;
+    var lumps = 0.0;
     if (fine) {
         let pd = wpos_add(p, vec3f(tm * 11.0, tm * 2.6, tm * 4.5));
         let e = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pd, 10u), log2(max(g_cl_pix / 16.0, 1.0)));
@@ -1106,6 +1133,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
         fr = (fr - 0.5) * 1.9 + 0.55;
         // and tatters a few hundred metres long where the cloud ends low down: a gap in a deck has a torn edge
         let m = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pb, 12u), max(log2(max(g_cl_pix / 64.0, 1.0)), g_cl_blur * 0.5));
+        lumps = m.r - 0.5;
         let ragged = 1.0 - smoothstep(0.15, 0.55, h);
         v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v)) * (1.0 - 0.85 * solid);
         lowest = smoothstep(0.0, 0.10, h - 0.07 * m.a * (1.0 - solid));
@@ -1127,7 +1155,7 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let water = mix(0.22 + 0.78 * smoothstep(0.0, 0.40, h), 0.55 + 0.45 * h, solid);
     var dn = clamp(v * mix(4.0, 15.0, smoothstep(0.07, 0.38, h) * (1.0 - 0.6 * solid)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
     // a closed sheet is not of one thickness: it lets more light through here than there
-    if (solid > 0.0) { dn *= mix(1.0, 0.40 + 0.85 * smoothstep(0.10, 0.90, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
+    if (solid > 0.0) { dn *= mix(1.0, 0.40 + 0.85 * smoothstep(0.10, 0.90, 0.45 * group.g + 0.75 * (b.r - 0.2)) + 0.55 * lumps, solid); }
     return dn;
 }
 

@@ -496,6 +496,13 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         // cast in six-metre bays
         "concrete" => Mat::new(M_PAVING, [0.55, 0.545, 0.52]).layer(2),
         "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1),
+        // a town's street of beaten earth: trodden hard from wall to wall, sandy where the land is dry
+        "earth" => Mat::new(M_DIRT, match region {
+            "middle_east" => [0.66, 0.55, 0.41],
+            "sub_saharan_africa" => [0.62, 0.44, 0.30],
+            "south_asia" | "latin_america" => [0.58, 0.46, 0.34],
+            _ => [0.50, 0.44, 0.36],
+        }).layer(16),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
         c if c.starts_with("crop:") => Mat::new(M_CROP, [1.0; 3]).layer(c[5..].parse().unwrap_or(0)),
         _ => Mat::new(M_DIRT, if region == "middle_east" || region == "sub_saharan_africa" { [0.62, 0.5, 0.36] } else { [0.47, 0.4, 0.31] }),
@@ -541,14 +548,22 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
     let walk = pavement_material(region, s.seed);
     let curb = Mat::new(M_CURB, if walk.layer == 1 { [0.62, 0.62, 0.6] } else { [0.56, 0.555, 0.55] });
     let wall = Mat::new(M_CONCRETE, [0.5, 0.49, 0.46]);
-    let verge = if main.id == M_DIRT { Mat { layer: main.layer | 2, ..main } } else { Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 { 6 } else { 2 }) };
+    let verge = if s.surface == "earth" && region == "middle_east" {
+        main // (sand to the foot of the walls, no grass)
+    } else if main.id == M_DIRT {
+        Mat { layer: main.layer | 2, ..main }
+    } else {
+        Mat::new(M_DIRT, [0.42, 0.37, 0.3]).layer(if s.sidewalk > 0.2 { 6 } else { 2 })
+    };
     let origin = Vec3::from(s.origin);
+    // a square or a yard, not a road: its width reaches past its last column
+    let patch = s.offsets.last().is_some_and(|o| *o < hw);
     // Asphalt uses the layer byte plus the otherwise unused LOD nibble. Four bits for lanes,
     // eight for half-width in eighths of a metre. A byte alone wrapped on roads 16 m across.
     let mm = if main.id == M_ASPHALT {
         Mat { layer: s.lanes.min(15) | (((inner * 8.0).round().clamp(0.0, 255.0) as u32) << 4), ..main }
-    } else if main.id == M_DIRT && s.offsets.last().is_some_and(|o| *o < hw) {
-        // a square or a yard, not a road (its width reaches past its last column): no ruts
+    } else if main.id == M_DIRT && patch {
+        // no ruts
         Mat { layer: main.layer | 4, ..main }
     } else {
         main
@@ -588,7 +603,11 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 k.quad_uv([a - down, b - down, b, a], [[da, 0.0], [db, 0.0], [db, 0.45], [da, 0.45]], Vec3::new(out.x, 0.0, out.z).normalize_or(Vec3::X), &wall, [0.7, 0.7, 1.0, 1.0]);
                 continue;
             }
-            let m = if mid.abs() > hw {
+            // the outermost ring of a square or a yard runs down under the ground beside it: a bank, not paving stood on edge
+            let rim = i == 0 || i + 2 == nrow || j == 0 || j + 2 == cols;
+            let m = if patch && rim && matches!(main.id, M_ASPHALT | M_COBBLE | M_PAVING | M_CONCRETE | M_DIRT) {
+                verge
+            } else if mid.abs() > hw {
                 if steep(p[0], p[1]) || steep(p[3], p[2]) { wall } else { verge }
             } else if s.sidewalk > 0.2 && mid.abs() > inner + 0.15 {
                 walk

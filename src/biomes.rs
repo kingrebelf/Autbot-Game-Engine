@@ -469,7 +469,7 @@ pub static BIOMES: &[BiomeDef] = &[
         sparse: Pole { grass_cover: -0.22, stones: 0.10, bare_rock: -0.25, under: 0.3, rocks: 1.6, ..NP },
         other: Pole { grass_cover: -0.26, stones: -0.40, bare_rock: 0.36, under: 0.3, rocks: 0.5, ..NP }, old: NP,
         ..b("alpine", &["alpine_rock_and_snow", "alpine_rock", "mountain", "high_mountain"], "above the tree line: scree, bare rock, snowfields, thin turf") },
-    BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [0.30, 0.27, 0.27], arid: 0.5, forest: 0.02,
+    BiomeDef { temp: (0.5, 0.5), moist: (0.5, 0.5), grass_cover: 0.03, grass_tint: [0.8, 1.0, 0.7], grass_height: 0.4, bare: [0.045, 0.040, 0.040], stones: 0.7, bare_rock: 1.0, rock_tint: [1.30, 1.20, 1.15], arid: 0.5, forest: 0.02,
         vegetation: &[("fern", 0.1), ("pebbles", 3.0)],
         stand: 0.0, open: 0.0, ..b("lava_field", &["lava", "volcanic", "volcanic_lava_field", "basalt"], "black basalt flows and cinders, the first ferns in the cracks") },
 ];

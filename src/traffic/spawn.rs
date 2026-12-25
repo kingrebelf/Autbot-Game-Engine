@@ -5,18 +5,39 @@
 use super::driver;
 use super::*;
 
-const PAINTS: [[f32; 3]; 10] = [
-    [0.5, 0.05, 0.04],
-    [0.04, 0.12, 0.45],
-    [0.7, 0.7, 0.7],
-    [0.05, 0.05, 0.05],
-    [0.6, 0.45, 0.05],
-    [0.15, 0.3, 0.12],
-    [0.85, 0.85, 0.82],
-    [0.25, 0.25, 0.28],
-    [0.35, 0.02, 0.15],
-    [0.1, 0.3, 0.5],
+/// Paints of a street and how many cars in a hundred wear them (linear RGB, deep enough to stay themselves in the
+/// sun): four in five are white, black, grey or silver.
+const PAINTS: [([f32; 3], f32); 12] = [
+    ([0.72, 0.72, 0.70], 29.0),
+    ([0.012, 0.012, 0.014], 21.0),
+    ([0.10, 0.10, 0.11], 13.0),
+    ([0.035, 0.037, 0.042], 8.0),
+    ([0.38, 0.39, 0.41], 11.0),
+    ([0.012, 0.035, 0.13], 6.0),
+    ([0.03, 0.09, 0.24], 3.0),
+    ([0.20, 0.008, 0.008], 4.0),
+    ([0.07, 0.006, 0.010], 1.5),
+    ([0.012, 0.045, 0.025], 1.5),
+    ([0.20, 0.17, 0.12], 1.5),
+    ([0.08, 0.05, 0.03], 0.5),
 ];
+
+/// A paint for `x` in 0..1. Vans are what firms buy: most of them white.
+pub(super) fn paint_for(kind: BodyKind, x: f32) -> [f32; 3] {
+    let x = match kind {
+        BodyKind::Van if x < 0.6 => return PAINTS[0].0,
+        BodyKind::Van => (x - 0.6) / 0.4,
+        _ => x,
+    };
+    let mut left = x * PAINTS.iter().map(|p| p.1).sum::<f32>();
+    for (c, share) in PAINTS {
+        left -= share;
+        if left < 0.0 {
+            return c;
+        }
+    }
+    PAINTS[0].0
+}
 
 /// A new car at a place, without a trip yet.
 pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Personality>) -> Car {
@@ -27,14 +48,14 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
         let x = sim.rand();
         sim.cfg.mix.pick(x)
     });
-    let kind = match (sim.rand() * 10.0) as u32 {
-        0..=4 => BodyKind::Sedan,
-        5..=7 => BodyKind::Hatch,
+    let kind = match (sim.rand() * 100.0) as u32 {
+        0..=51 => BodyKind::Sedan,
+        52..=90 => BodyKind::Hatch,
         _ => BodyKind::Van,
     };
     let (len, width) = kind.size();
     let p = pers.params(r);
-    let paint = PAINTS[(sim.rand() * PAINTS.len() as f32) as usize % PAINTS.len()];
+    let paint = paint_for(kind, sim.rand());
     let signals = sim.rand() < p.indicator_use;
     let runs_red = sim.rand() > p.red_compliance;
     Car {
