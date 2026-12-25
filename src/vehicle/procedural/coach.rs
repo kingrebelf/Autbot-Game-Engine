@@ -544,7 +544,9 @@ impl Coach {
 
         // deck: wings and boot in the shell, the bonnet by itself
         let (wx, wy) = ((0.0, l.hw), (-l.hl, l.hl));
-        self.top_skin(&mut b, (0.3, wx.1), (wy.0, l.cowl + 0.6), 0.04, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-self.on_hood(a.p.x, a.p.y)).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(a.p.y - self.hood_end(a.p.x).max(l.cowl - 0.02) - 0.55));
+        // (coarsely cut, the wings run on a little under the bonnet, so its corners show no hole)
+        let tuck = if self.coarse >= 1.5 { 0.05 } else { 0.0 };
+        self.top_skin(&mut b, (0.3, wx.1), (wy.0, l.cowl + 0.6), 0.04, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-self.on_hood(a.p.x, a.p.y) - tuck).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(a.p.y - self.hood_end(a.p.x).max(l.cowl - 0.02) - 0.55));
         self.top_skin(&mut b, (0.3, wx.1), (l.cowl + 0.3, wy.1), 0.05, STEEL, 0.0, PAINT, |a| self.off_deck(a.p).max(-(self.base.dist(DVec2::new(a.p.x, a.p.y)) + 0.03)).max(if self.van { -1.0 } else { -self.on_lid(a.p.x, a.p.y) }).max(self.hood_end(a.p.x).max(l.cowl - 0.02) + 0.5 - a.p.y));
         if !self.van {
             self.top_skin(&mut b, (0.0, self.lid() + 0.02), (l.tail - 0.02, wy.1), 0.035, STEEL, 0.0, PAINT, |a| self.on_lid(a.p.x, a.p.y).max(self.off_deck(a.p)));
@@ -951,13 +953,19 @@ impl Coach {
     /// The panes of the left half: windscreen, rear window, side.
     pub fn glass(&self, on: &[&'static str], m: Mat, lift: f64) -> [Piece; 3] {
         let fold = Edge { gap: 0.0, roll: 0.0, depth: 0.0 };
+        let more = if self.coarse >= 1.5 { 0.02 } else { 0.002 };
         let mut a = Piece::new("windscreen", on);
-        self.house_skin(&mut a, (0.0, self.qa + 0.05), (0.0, V0), (0.08, 0.06), fold, lift, m, |a| self.windscreen(&a) - 0.002);
+        self.house_skin(&mut a, (0.0, self.qa + 0.05), (0.0, V0), (0.08, 0.06), fold, lift, m, |a| self.windscreen(&a) - more);
         let mut b = Piece::new("rear window", on);
-        self.house_skin(&mut b, (self.qc - 0.1, self.base.len), (0.0, V0), (0.08, 0.06), fold, lift, m, |a| self.rear_window(&a) - 0.002);
+        self.house_skin(&mut b, (self.qc - 0.1, self.base.len), (0.0, V0), (0.08, 0.06), fold, lift, m, |a| self.rear_window(&a) - more);
         let mut c = Piece::new("side windows", on);
         let bars = self.pillars();
         self.house_skin(&mut c, (self.qa, self.qc), (0.0, V0), (0.05, 0.05), fold, lift, m, |a| {
+            // (dark glass seen from further off: one pane tucked in behind the frame and the pillars, so that no
+            // coarsely cut corner stays open)
+            if self.coarse >= 1.5 {
+                return self.side_window(&a) - 0.025;
+            }
             let gap = bars.iter().map(|&(y, h)| (a.p.y - y - 0.12 * (a.v - 0.5)).abs() - h).fold(1.0, f64::min);
             (self.side_window(&a) + 0.01).max(-gap - 0.002)
         });

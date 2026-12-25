@@ -456,6 +456,21 @@ pub fn scenery(e: &Engine, body: usize, sim: &Sim, dt: f64) -> Vec<Proxy> {
     out
 }
 
+/// Whether something fixed stands where the car (its middle, velocity, half its length) will be within `ahead` seconds.
+pub fn in_the_way(e: &Engine, body: usize, at: DVec3, vel: DVec3, half_len: f64, ahead: f64) -> bool {
+    let run = half_len + vel.length() * ahead;
+    let dir = vel.normalize_or_zero();
+    let mut hit = false;
+    let mut d = half_len * 0.5;
+    while d < run + 1.0 && !hit {
+        let c = at + dir * d.min(run);
+        // (from the bumper up, so the road and its kerbs do not count)
+        e.solids.near(body, c - DVec3::new(0.8, 0.05, 0.8), c + DVec3::new(0.8, 0.3, 0.8), |x| hit |= x.solid || x.dynamic);
+        d += 1.0;
+    }
+    hit
+}
+
 /// The stones, stumps and dead trunks of the forest within `r` metres of `at`, as things that stand still.
 pub fn stones(e: &Engine, at: DVec3, r: f64) -> impl Iterator<Item = Proxy> {
     crate::stones::near_site(e, at, r).into_iter().take(128).map(|s| Proxy::fixed(What::Stone(s.id), vec![s.solid], crate::stones::FRICTION))

@@ -252,7 +252,9 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
             let off = DVec3::new(-l.offset.x, l.offset.z, l.offset.y);
             let pos = np + f * off;
             let rel = b2r * site.to_body(pos) + center;
-            let dir = DVec3::new(-l.dir.x, l.dir.z, l.dir.y);
+            // (a beam with an edge is aimed as the law wants it, whatever the mod's cone did)
+            let pitch = if lights::beam(l.function).is_some_and(|b| b != 3.0) { -0.06 } else { l.dir.z };
+            let dir = DVec3::new(-l.dir.x, pitch, l.dir.y);
             let c = l.color;
             let el = crate::lights::EntityLight {
                 color: format!("#{:02x}{:02x}{:02x}", (c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8),
@@ -268,7 +270,11 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
                 shadows: false,
                 size: 0.1,
             };
-            out.push(crate::lights::gpu(&el, rel, axes, e.time, v.id * 64 + l.function));
+            let mut g = crate::lights::gpu(&el, rel, axes, e.time, v.id * 64 + l.function);
+            if let (true, Some(beam)) = (l.spot > 0.0, lights::beam(l.function)) {
+                (g.dir_inner[3], g.color[3]) = (beam, 0.2);
+            }
+            out.push(g);
         }
     }
 }

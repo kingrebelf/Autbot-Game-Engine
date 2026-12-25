@@ -511,6 +511,13 @@ pub fn step(e: &mut Engine, dt: f64) {
     // simulation levels: who is Full, Rigid, Light or Abstract this frame
     {
         let viewer = e.sites[fb].to_local(e.player.pos);
+        // a car about to run into something that stands there: a soft body before it hits, so that it dents
+        for v in list.iter_mut().filter(|v| v.body == fb && matches!(v.lv.level, super::levels::Level::Rigid | super::levels::Level::Light) && !v.lv.interact_only) {
+            let (at, vel) = (v.sim.com, v.sim.com_v);
+            if vel.length() > 4.0 && super::bodies::in_the_way(e, fb, at, vel, v.lv.shape.half_len(), cfg.levels.near_time) {
+                v.lv.last_contact = now;
+            }
+        }
         let mut cars: Vec<super::levels::CarMut> = list.iter_mut().filter(|v| v.body == fb).map(|v| super::levels::CarMut { id: v.id, sim: &mut v.sim, st: &mut v.lv, def: &v.def, driven: driving == Some(v.id), cfg: None }).collect();
         for c in fleet.policy(&mut cars, viewer, &cfg.levels, &ground_fn, now) {
             events.push(("vehicle_level", json!({"id": c.id, "from": c.from.name(), "to": c.to.name(), "reason": c.reason})));

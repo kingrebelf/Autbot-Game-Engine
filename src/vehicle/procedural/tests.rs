@@ -215,12 +215,16 @@ fn shared_meshes_fit_the_car() {
         }
         println!("{k}: driving bends the shell by {:.1} mm at most, {:.1} J", worst * 1000.0, s.damage.energy);
         assert!(!models::shows(&s, worst), "{k}: {worst} m, {} J", s.damage.energy);
+        // (braking in a bend it leans on its tyres: let it come to rest)
+        for _ in 0..60 * 4 {
+            s.advance(1.0 / 60.0, &cfg);
+        }
         // the ground under its middle is where the wheels' feet are
         let at = fit.pose(&s).p;
         assert!(at.y.abs() < 0.12, "{k}: the body's origin is {:.2} m off the ground", at.y);
         for w in &d.wheels {
             let (m, c) = models::wheel(&s, w).unwrap();
-            assert!((m.determinant() - 1.0).abs() < 1e-6 && (c.y - w.radius).abs() < 0.06, "{k} {}: {c:?}", w.name);
+            assert!((m.determinant() - 1.0).abs() < 1e-6 && (c.y - w.radius).abs() < 0.06, "{k} {}: {c:?}, radius {}", w.name, w.radius);
         }
         let (d, _, _, s) = into_wall(k, 40.0, &cfg);
         assert!(models::shows(&s, models::Fit::new(&d).pose(&s).dent), "{k}: the crash shows");
