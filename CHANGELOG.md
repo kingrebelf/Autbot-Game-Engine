@@ -77,6 +77,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The clothes of people out of view move every 4th frame and those of people some way off every 2nd; up close nothing changes.
 - A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
   instead of growing in the middle of a walk.
+- When a city's pavements are renewed, its people hear of it a share at a time instead of all in one frame.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
   another scene is loaded.
 
