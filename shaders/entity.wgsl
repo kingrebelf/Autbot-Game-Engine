@@ -580,7 +580,8 @@ fn brick(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let e = edge_of(f, s);
     // (the end of a brick that the photo does not show: half of a long one stands for it)
     let end = select(1.0, covers(min(f.x, s.x - f.x), 0.005, fw), header);
-    let on = mix(min(smoothstep(0.25, 0.7, t.h), end), t.h * 0.97, far);
+    // (a sharp outline near by; further off the share of the pixel that is brick, or crumbs of mortar glitter)
+    let on = mix(min(mix(smoothstep(0.25, 0.7, t.h), t.h, smoothstep(0.002, 0.007, fw)), end), t.h * 0.97, far);
     // srgb brick reds are far too pure for fired clay
     var clay = sat(base, 0.38 + 0.10 * g_house.x) * mix(0.98, 0.78, g_age * g_house.y);
     if ((layer & 1u) == 1u && (layer & 3u) != 3u) {
@@ -597,7 +598,7 @@ fn brick(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     b = mix(b, b * vec3f(0.90, 0.94, 1.10), step(0.78, r2) * 0.7 * vary);
     b *= t.c;
     // lime and sand mortar, greyer and darker as it ages
-    let lime = 0.75 + 0.5 * g_house.x;
+    let lime = 0.65 + 0.45 * g_house.x;
     let mortar = mix(vec3f(0.46, 0.43, 0.365), vec3f(0.36, 0.335, 0.285), g_age) * lime * mt_.c;
     var o = mt(mix(mortar, b, on), 0.0, mix(0.95, t.rough, on));
     let near = 1.0 - far;
