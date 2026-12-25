@@ -75,7 +75,6 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
     for x in [-0.72, -0.12, 0.12, 0.72] {
         p.lump(DVec3::new(x * l.hw / 0.9, yd + 0.415 + shift - 0.04 * f64::from(x.abs() > 0.5), l.belt - 0.045), DVec3::new(0.055, 0.02, 0.028), id, 0.4, 3, GLOSS, |q| q);
     }
-    steering_wheel(&mut p, steering(c), if c.van { 0.75 } else { 0.42 });
     // seats
     {
         for (i, &y) in r.rows.iter().enumerate() {
@@ -109,8 +108,15 @@ pub fn cabin(c: &Coach, on: &[&'static str]) -> Piece {
     p
 }
 
-/// A steering wheel about `w`, tipped back by `tip`.
-pub(crate) fn steering_wheel(p: &mut Piece, w: DVec3, tip: f64) {
+/// The steering wheel of a car.
+pub fn car_wheel(c: &Coach, on: &[&'static str]) -> Piece {
+    steering_wheel(steering(c), if c.van { 0.75 } else { 0.42 }, on)
+}
+
+/// A steering wheel about `w`, tipped back by `tip`: a piece of its own, since it turns.
+pub(crate) fn steering_wheel(w: DVec3, tip: f64, on: &[&'static str]) -> Piece {
+    let mut piece = Piece::new("steering wheel", on);
+    let p = &mut piece;
     let axis = DVec3::new(0.0, tip.cos(), tip.sin());
     ring(p, w, axis, 0.182, 0.0145, 28, LEATHER);
     p.lump(w - axis * 0.02, DVec3::new(0.07, 0.03, 0.06), DMat3::from_rotation_x(-tip + 0.0), 0.7, 5, DASH, |q| q);
@@ -119,6 +125,8 @@ pub(crate) fn steering_wheel(p: &mut Piece, w: DVec3, tip: f64) {
         p.bar(&[w - axis * 0.02 + d * 0.05, w + d * 0.178], 0.013, 6, DASH);
     }
     p.bar(&[w - axis * 0.02, w - axis * 0.3], 0.035, 8, DASH);
+    piece.turns = Some((w, axis));
+    piece
 }
 
 /// The steering wheel's middle.

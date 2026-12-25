@@ -459,7 +459,7 @@ tools). The full guide is [VEHICLE_EDITOR.md](VEHICLE_EDITOR.md); in short:
   each vehicle's tuning.
 - Lights work: headlights (L), indicators (, and .), hazards (/), brake and reverse lights; lamp meshes glow and
   headlights and brake lights cast real light (`vehicle_lights`, or the same fields in `vehicle_control`).
-- The steering wheel, rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
+- The steering wheel (of the built-in cars too), rev counter and speedometer props move; `vehicle_state.dashboard` has the gauges and tells.
 - `vehicle_seats {id}` gives every seat's hip, head, feet, steering wheel and pedals and every door's hinge and
   handle, with where to stand to get in, in the car frame and the world.
 - Engines are voiced by the audio engine; the tuning's sound curves are stored but not yet used by it.

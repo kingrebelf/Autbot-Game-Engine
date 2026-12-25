@@ -107,6 +107,8 @@ pub struct Piece {
     pub idx: Vec<u32>,
     /// vertices that look different once a deform group has fired
     pub breaks: Vec<(String, std::ops::Range<usize>)>,
+    /// a steering wheel: its middle, and its axis towards the driver
+    pub turns: Option<(DVec3, DVec3)>,
 }
 
 impl Piece {
@@ -233,6 +235,7 @@ impl Piece {
             mat: self.mat.iter().map(|m| mat(*m)).collect(),
             idx: self.idx.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).collect(),
             breaks: self.breaks.clone(),
+            turns: self.turns.map(|(p, a)| (flip(&p), flip(&a))),
         }
     }
     pub fn add(&mut self, o: &Piece) {

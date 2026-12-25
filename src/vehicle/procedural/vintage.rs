@@ -619,7 +619,7 @@ impl Car {
         let m = foot + DVec3::new(0.13, -0.02, 0.05);
         c.bar(&[foot, m], 0.006, 6, CHROME);
         c.lump(m, DVec3::new(0.052, 0.016, 0.052), DMat3::IDENTITY, 1.0, 6, CHROME, |q| q);
-        vec![b, c, self.interior()]
+        vec![b, c, self.interior(), fitout::steering_wheel(wheel(&self.l), 0.62, &[SHELL])]
     }
     fn interior(&self) -> Piece {
         let l = &self.l;
@@ -658,8 +658,6 @@ impl Car {
         for i in [-1.0, 0.0, 1.0] {
             dome(&mut p, DVec3::new(i * 0.08, y + 0.0105, self.belt() - 0.065), DVec3::Y, 0.030, 0.002, 14, PLATE);
         }
-        let w = wheel(l);
-        fitout::steering_wheel(&mut p, w, 0.62);
         p.bar(&[DVec3::new(0.0, y - 0.08, SILL + 0.06), DVec3::new(0.0, front - 0.42, hip + 0.02)], 0.008, 6, CHROME);
         dome(&mut p, DVec3::new(0.0, front - 0.42, hip + 0.02), DVec3::Z, 0.016, 0.016, 10, DASH);
         p

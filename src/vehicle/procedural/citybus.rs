@@ -527,7 +527,6 @@ impl Bus {
         let wheel = wheel(l);
         fitout::seat(&mut p, DVec3::new(x, front, hip), 0.24, FABRIC, true);
         p.lump(DVec3::new(x, front - 0.05, hip - 0.45), DVec3::new(0.3, 0.42, 0.2), id, 0.15, 4, DASH, |q| q);
-        fitout::steering_wheel(&mut p, wheel, 0.75);
         p.lump(DVec3::new(x - 0.02, wheel.y - 0.26, wheel.z - 0.14), DVec3::new(0.42, 0.13, 0.10), id, 0.3, 6, PLASTIC, |q| q);
         p.lump(DVec3::new(0.0, -l.hl + 0.32, 0.82), DVec3::new(w - 0.08, 0.17, 0.1), id, 0.25, 6, PLASTIC, |q| q);
         p.lump(DVec3::new(x, wheel.y - 0.19, wheel.z - 0.02), DVec3::new(0.2, 0.05, 0.05), id, 0.5, 5, GLOSS, |q| q);
@@ -632,6 +631,7 @@ pub fn pieces(l: &Look, r: f64, old: bool, coarse: f64, other: fn(Mat) -> Mat) -
     out.extend([front, rear, side, kerb]);
     if b.near() {
         out.push(b.cabin());
+        out.push(fitout::steering_wheel(wheel(l), 0.75, &[SHELL]));
     }
     out
 }

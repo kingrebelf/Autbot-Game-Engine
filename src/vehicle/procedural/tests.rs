@@ -266,6 +266,33 @@ fn braking_hard_in_a_bend_bends_nothing() {
     assert!(bad.is_empty(), "{bad:?}");
 }
 
+/// Steering right turns the wheel clockwise as the driver sees it: its top goes to the right. It stays in its place.
+#[test]
+fn the_steering_wheel_turns() {
+    use super::super::{dash, flex};
+    for k in KINDS {
+        let d = def(k).unwrap();
+        let mut vis = visual(&d, &[WHITE]);
+        let rest: Vec<Vec3> = d.nodes.iter().map(|n| n.pos.as_vec3()).collect();
+        let ring = |vis: &mut Visual| {
+            let w = flex::update_of(vis, &rest, 0.0, |n| n == "steering wheel");
+            assert_eq!(w.len(), 1, "{k}: one steering wheel is drawn");
+            w[0].1.iter().map(|v| Vec3::from(v.pos)).collect::<Vec<_>>()
+        };
+        let before = ring(&mut vis);
+        let made: Vec<Vec3> = vis.chunks.iter().find(|c| c.name == "steering wheel").unwrap().verts.iter().map(|v| Vec3::from(v.pos)).collect();
+        assert!(before.iter().zip(&made).all(|(a, b)| a.distance(*b) < 1e-3), "{k}: straight ahead it is as it was made");
+        let g = dash::Gauges { steering_wheel_deg: 90.0, ..Default::default() };
+        assert_eq!(dash::animate(&mut vis, &d, &g), 1);
+        let after = ring(&mut vis);
+        let (top, _) = before.iter().enumerate().max_by(|a, b| a.1.z.total_cmp(&b.1.z)).unwrap();
+        let middle = |p: &[Vec3]| p.iter().sum::<Vec3>() / p.len() as f32;
+        // (+x is the car's left)
+        assert!(after[top].x < before[top].x - 0.12, "{k}: the top goes to the right: {} {}", before[top], after[top]);
+        assert!(middle(&before).distance(middle(&after)) < 0.06, "{k}: it stays on its column");
+    }
+}
+
 /// A driver sits in the car they are in: head under the roof, hands at the wheel, feet over the floor.
 #[test]
 fn drivers_fit_their_cars() {

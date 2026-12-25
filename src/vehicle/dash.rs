@@ -9,7 +9,7 @@
 //! sense is clockwise as the driver sees it for a growing value and for steering right.
 
 use super::def::VehicleDef;
-use super::flex::Visual;
+use super::flex::{Rig, Visual};
 use super::lights::LightState;
 use super::sim::Sim;
 use serde_json::{json, Value};
@@ -143,12 +143,16 @@ pub fn animate(vis: &mut Visual, d: &VehicleDef, g: &Gauges) -> usize {
     let mut n = 0;
     for ch in vis.chunks.iter_mut() {
         let Some(r) = ch.rig.as_mut().filter(|r| r.func != "wheel") else { continue };
-        let Some(p) = d.props.get(r.prop) else { continue };
         let Some(v) = electric(&r.func, g) else { continue };
-        let (lo, hi) = (p.min.min(p.max), p.max.max(p.min));
-        let x = (v * p.multiplier + p.offset).clamp(lo, hi);
-        let mag = p.rotation.length().max(1e-9);
-        let deg = x * mag;
+        let deg = match d.props.get(r.prop) {
+            Some(p) => {
+                let (lo, hi) = (p.min.min(p.max), p.max.max(p.min));
+                (v * p.multiplier + p.offset).clamp(lo, hi) * p.rotation.length().max(1e-9)
+            }
+            // (the built-in cars' own steering wheel takes the angle as it is)
+            None if r.prop == Rig::OWN => v,
+            None => continue,
+        };
         // clockwise as the driver sees it: negative about an axis pointing at the driver
         let a = (-deg).to_radians() as f32;
         if (a - r.angle).abs() > 1e-4 {

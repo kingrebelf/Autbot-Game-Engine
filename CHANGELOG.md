@@ -50,6 +50,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   pillars, a windscreen in two halves, round lamps, a destination blind of cloth, brown leather seats.
 - The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
   doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
+- The steering wheel turns with the front wheels, clockwise to the right, in every built-in car and bus.
 - The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.
 - Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
   traffic has: mostly white, black, grey and silver.
