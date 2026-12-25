@@ -388,6 +388,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
 - Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
   over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- The main street of a residential district has two lanes, 13 m with its pavements, not four lanes past the garden gates.
+- Lamps, hydrants and bus stops no longer stand in a street that crosses theirs (one in twenty did): they move along the
+  kerb until they are clear of every road.
+- Hydrants stand on the pavement, just behind the kerb. They stood behind it, on lawns and against fronts.
 - Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
