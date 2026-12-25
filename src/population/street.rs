@@ -206,7 +206,8 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
             let hands = matches!(r.occupation.as_str(), "groundskeeper" | "farmer" | "farmhand" | "attendant" | "builder");
             return (roll < 0.7 * dry).then_some(if hands { Stance::Work } else { Stance::Stand });
         }
-        if roll > 0.9 * dry {
+        // (in the open nobody goes "inside": only rain sends them off)
+        if roll > dry {
             return None;
         }
         return Some(if child && how < 0.75 {
@@ -237,7 +238,7 @@ fn stance_at(r: &Resident, p: &Place, hour: f32, rain: f32) -> Option<Stance> {
         }
         Activity::Eat | Activity::Socialise | Activity::Shopping | Activity::Errand if p.offer_bits() & 0x7ff != 0 => {
             let late = p.offer_bits() & 2 != 0;
-            let k = if light { 0.3 } else if late { 0.25 } else { 0.1 };
+            let k = if light { 0.24 } else if late { 0.25 } else { 0.1 };
             if roll > k * dry {
                 return None;
             }
@@ -290,7 +291,7 @@ impl Street {
         let here = self.stands.values().filter(|s| s.place == Some(pi)).count();
         let out = p.outdoor();
         // (as many as the front has room for without a crowd at the door)
-        let room = if p.kind == BUS_OUT { 14 } else if out { 60 } else { ((p.size[0] / 3.5) as usize).clamp(3, 12) };
+        let room = if p.kind == BUS_OUT { 14 } else if out { ((p.size[0] * p.size[1] / 7.0) as usize).clamp(12, if p.square() { 150 } else { 60 }) } else { ((p.size[0] / 3.5) as usize).clamp(3, 12) };
         if here >= room {
             return None;
         }
@@ -499,6 +500,26 @@ mod tests {
         assert!(d2(ring, c) > 0.7 * 0.7, "a group round the lamp post");
         let at = net.open_spot(c, 5.0, &[], 0.8, 0.0).unwrap();
         assert!(d2(at, c) > 0.65 * 0.65);
+    }
+
+    /// Whoever comes to a square on a dry day is seen there: nobody goes "indoors" in the open.
+    #[test]
+    fn a_square_shows_everyone_who_comes() {
+        let (net, _) = town(4);
+        let c = net.open_area([45.0, 45.0], 6.0, 60.0);
+        let p = Place { kind: "plaza".into(), category: "away".into(), centre: c, size: [30.0, 30.0], door: [c[0], c[1] - 14.0], ..Default::default() };
+        let mut street = Street::default();
+        for k in 0..3 {
+            street.seats.push(Seat { at: [c[0] + k as f32 * 0.6, c[1]], yaw: 0.0, height: 0.47 });
+        }
+        let mut out: Vec<(Stance, bool)> = vec![];
+        for (k, mut r) in super::super::tests::some_people(60).into_iter().filter(|r| r.age >= 5.0).take(40).enumerate() {
+            (r.activity, r.at, r.until) = (Activity::Leisure, Some(0), 37.0 + k as f64 * 0.07);
+            let want = shows(&r, &p, 12.5, 0.0).expect("in the open");
+            out.push((want, street.take(&r, 0, &p, want, &net).is_some()));
+        }
+        let lost: Vec<_> = out.iter().filter(|o| !o.1).collect();
+        assert!(lost.len() <= 2, "{} of {} found no room: {lost:?}", lost.len(), out.len());
     }
 
     #[test]

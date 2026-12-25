@@ -7,6 +7,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
+- People use the squares and small parks of a town: they eat lunch there, sit on the benches and meet. Until now they did not know of them.
+- After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
+- After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
