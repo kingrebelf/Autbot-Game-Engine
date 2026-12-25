@@ -244,13 +244,13 @@ fn drivers_fit_their_cars() {
         println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);
         for (k, kind) in KINDS.iter().enumerate() {
             let (l, s) = look(kind);
-            let c = coach::Coach::new(l, kind, s.wheel_r, 10.0);
-            let (h, w) = (drivers::hips(k), fitout::steering(&c));
+            let w = if *kind == "bus" { citybus::wheel(&l) } else { fitout::steering(&coach::Coach::new(l, kind, s.wheel_r, 10.0)) };
+            let h = drivers::hips(k);
             let wheel = Vec3::new(-w.x as f32, w.z as f32, w.y as f32);
             let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);
-            println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, c.l.top, h.y + lo.y, c.l.floor);
-            assert!(h.y + hi.y < c.l.top as f32 + 0.01, "{kind}: the head is through the roof");
-            assert!(h.y + lo.y > c.l.floor as f32, "{kind}: the feet hang out under the floor");
+            println!("  {kind}: head {:.2} under the roof's {:.2}, feet {:.2} over the floor's {:.2}, {near:.2} m from the wheel's middle", h.y + hi.y, l.top, h.y + lo.y, l.floor);
+            assert!(h.y + hi.y < l.top as f32 + 0.01, "{kind}: the head is through the roof");
+            assert!(h.y + lo.y > l.floor as f32, "{kind}: the feet hang out under the floor");
             assert!(near < 0.24, "{kind}: the hands do not reach the wheel");
         }
     }

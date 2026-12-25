@@ -101,7 +101,10 @@ pub fn soft(d: &VehicleDef, l: &Look, s: &Spec, coarse: f64) -> Visual {
     let id = glam::DMat3::IDENTITY;
     e.lump((lo + hi) * 0.5, (hi - lo) * 0.5, id, 0.15, 4, CAST, |q| q);
     e.lump(DVec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, hi.z), DVec3::new((hi.x - lo.x) * 0.38, (hi.y - lo.y) * 0.32, 0.05), id, 0.3, 4, PLASTIC, |q| q);
-    all.push(e);
+    // (the town bus has it under the rear seats, out of sight)
+    if d.config != "bus" {
+        all.push(e);
+    }
     for w in &d.wheels {
         let (a, b) = (d.nodes[w.node1].pos, d.nodes[w.node2].pos);
         let mut p = wheel_at((a + b) * 0.5, (b - a).normalize_or(DVec3::X), s, l, &d.config, coarse);

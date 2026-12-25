@@ -31,6 +31,12 @@ pub fn seat(l: &Look) -> (f64, f64, f64) {
     (0.55, -2.70, l.floor + 0.83)
 }
 
+/// The steering wheel's middle.
+pub fn wheel(l: &Look) -> DVec3 {
+    let (x, front, hip) = seat(l);
+    DVec3::new(x, front - 0.42, hip + 0.22)
+}
+
 struct Bus {
     l: Look,
     r: f64,
@@ -417,7 +423,7 @@ impl Bus {
         }
         // the driver's place
         let (x, front, hip) = seat(l);
-        let wheel = DVec3::new(x, front - 0.42, hip + 0.22);
+        let wheel = wheel(l);
         fitout::seat(&mut p, DVec3::new(x, front, hip), 0.24, FABRIC, true);
         p.lump(DVec3::new(x, front - 0.05, hip - 0.45), DVec3::new(0.3, 0.42, 0.2), id, 0.15, 4, DASH, |q| q);
         fitout::steering_wheel(&mut p, wheel, 0.75);
