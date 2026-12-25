@@ -1376,10 +1376,11 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
     var hw = 0.0;
     var nn = vec2f(0.0);
     var ra = vec2f(0.0);
-    let w0 = 1.0 - smoothstep(90.0, 260.0, d);
-    let w1 = (0.45 + 0.55 * smoothstep(20.0, 120.0, d)) * (1.0 - smoothstep(700.0, 2200.0, d));
-    let w2 = smoothstep(60.0, 300.0, d) * (1.0 - smoothstep(6000.0, 16000.0, d));
-    let w3 = smoothstep(900.0, 3000.0, d);
+    // (two sizes at a time, a third only where they change places: every size is up to six reads a pixel)
+    let w0 = 1.0 - smoothstep(60.0, 150.0, d);
+    let w1 = (0.45 + 0.55 * smoothstep(20.0, 120.0, d)) * (1.0 - smoothstep(500.0, 1300.0, d));
+    let w2 = smoothstep(120.0, 340.0, d) * (1.0 - smoothstep(6000.0, 16000.0, d));
+    let w3 = smoothstep(1100.0, 3200.0, d);
     var ws = array<f32, 4>(w0, w1, w2, w3);
     var sc = array<f32, 4>(n, 1.0, 0.25, 0.05);
     for (var k = 0; k < 4; k++) {
@@ -1412,7 +1413,8 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
 fn side_share(n: vec3f) -> f32 {
     let a = n.x * n.x * n.x * n.x;
     let b = n.z * n.z * n.z * n.z;
-    return (a + 1e-6) / (a + b + 2e-6);
+    // (and outright one of them where it has nine tenths: a second reading of everything for a tenth of the picture)
+    return smoothstep(0.08, 0.92, (a + 1e-6) / (a + b + 2e-6));
 }
 
 // A ground layer on a steep face: projected from the two sides instead of from
