@@ -4,10 +4,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### A steadier picture
-- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
-  fronts shimmer, also with the camera at rest, and blurred fine detail.
-- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
+### Light like a photograph
+- Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
+  with ray tracing). The light bounced off buildings has their true colour and side.
+- Shade on a clear day is a cool grey instead of navy blue, corners and the feet of walls are darker, leaves and signs less
+  neon, and the finished picture has more contrast.
+- City nights: a dull glow over the town with a few faint stars, street lamps that light the road between them and the
+  fronts, no more glowing posts, and lamps that show as points of light far down the street.
+- The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
+- Clouds are made of billows upon billows, crisp where the sun lights them. A low sun gives warm light and blue shade
+  instead of an even brown.
+- Foam on the waves breaks into a net with crisp edges.
+- Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -61,6 +69,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `screenshot` waits for the people of a place when the camera or the clock has just jumped.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
+
+### Streets that look like streets
+- Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
+  wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
+- Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
+- Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
+  and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
+- Paint is worn where the tyres run and is no longer pure white or yellow.
+- Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
+- The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
@@ -2237,6 +2257,11 @@ in `Cargo.toml` is still 0.1.0.
 - All images in `docs/images/` recaptured, including views from orbit, the moon and the desert planet.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
+
+### A steadier picture
+- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
+  fronts shimmer, also with the camera at rest, and blurred fine detail.
+- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
 
 ### Known problems
 
