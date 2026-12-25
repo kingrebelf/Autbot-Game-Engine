@@ -27,12 +27,14 @@ pub struct SignSpot {
     pub unit: u8,
     /// A board that stands out from the wall over the pavement: `at` is on the wall, `w` how far it reaches.
     pub blade: bool,
+    /// What the window under it shows (`Kb::show`), so that the shop deals in that.
+    pub show: u8,
 }
 
 impl SignSpot {
     /// A board flat on the wall for the building's own name.
     pub fn flat(at: Vec3, n: Vec3, w: f32, h: f32) -> SignSpot {
-        SignSpot { at, n, w, h, unit: 0, blade: false }
+        SignSpot { at, n, w, h, unit: 0, blade: false, show: 0 }
     }
 }
 
@@ -399,16 +401,22 @@ fn emblem_of(trade: &str) -> &'static str {
     }
 }
 
-/// Who rents the shops under offices: trades of a modern street, the common ones more than once.
-const LETS: [&str; 18] = ["cafe", "pharmacy", "bakery", "barber", "newsagent", "takeaway", "bookshop", "jeweller", "clothier", "grocer", "shoe_shop", "homeware", "cafe", "takeaway", "clothier", "wine_shop", "florist", "bank"];
+/// Who rents the shops under offices, by what their windows show (`Kb::show`).
+const LETS: [&[&str]; 5] = [
+    &["cafe", "pharmacy", "bookshop", "clothier"],
+    &["clothier", "shoe_shop", "tailor"],
+    &["pharmacy", "grocer", "newsagent", "bookshop", "homeware", "wine_shop"],
+    &["bakery", "jeweller", "homeware", "florist", "wine_shop"],
+    &["cafe", "takeaway", "cafe"],
+];
 
-/// The business in shop `unit` of a building and the kind of lettering that suits it.
-fn tenant(b: &Site, unit: u8, year: i32, town: &str, site: &str) -> (Name, &'static str, u64) {
-    let seed = b.seed ^ (unit as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    // (neighbours do not deal in the same thing)
-    let kind = LETS[(b.seed as usize % LETS.len() + unit as usize * 5) % LETS.len()];
-    let style = if matches!(kind, "cafe" | "takeaway") { "cafe" } else { "shop" };
-    (names::company(kind, seed, &Place::new(&b.region, year, town).at(&format!("{site}#{unit}"))), style, seed)
+/// The business in the shop `s` of a building and the kind of lettering that suits it.
+fn tenant(b: &Site, s: &SignSpot, year: i32, town: &str, site: &str) -> (Name, &'static str, u64) {
+    let seed = b.seed ^ (s.unit as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let list = LETS[s.show as usize % LETS.len()];
+    let kind = list[(seed >> 7) as usize % list.len()];
+    let style = if s.show == 4 { "cafe" } else { "shop" };
+    (names::company(kind, seed, &Place::new(&b.region, year, town).at(&format!("{site}#{}", s.unit))), style, seed)
 }
 
 /// What a building is called after: its shop's trade, else what it is. None for homes and farms.
@@ -466,7 +474,7 @@ fn signs(b: &Site, n: &Name, year: i32, town: &str, site: &str, all: &[SignSpot]
     let mut out = vec![];
     let round = |x: f32| (x * 20.0).round() / 20.0;
     for s in all.iter().filter(|s| s.unit > 0) {
-        let (n, style, seed) = tenant(b, s.unit, year, town, site);
+        let (n, style, seed) = tenant(b, s, year, town, site);
         let (board, ink) = colours(&n, year, seed);
         let spec = SignSpec { text: n.name, blade: s.blade, w: round(s.w), h: round(s.h), style: style.into(), board, ink, seed, ..base.clone() };
         out.push((spec, s.at + s.n * if s.blade { s.w * 0.5 } else { THICK - 0.03 }, s.n));
@@ -484,7 +492,7 @@ fn signs(b: &Site, n: &Name, year: i32, town: &str, site: &str, all: &[SignSpot]
     let host = matches!(kind, "pub" | "tavern" | "inn");
     let hangs = homely && match year { ..=900 => false, 901..=1700 => true, 1701..=1920 => host || spots.is_empty() || b.seed % 3 == 0, _ => host };
     // from about 1920 a lit box over the pavement, read from down the street
-    if let Some(i) = main.filter(|_| year > 1920 && homely && b.floors >= 2 && b.seed % 5 < 3) {
+    if let Some(i) = main.filter(|_| year > 1920 && homely && all.iter().all(|s| s.unit == 0) && b.building != "office_block" && b.floors >= 2 && b.seed % 5 < 3) {
         let s = &spots[i];
         let (w, h) = [(0.7, 0.7), (0.6, 1.5), (0.8, 0.8)][b.seed as usize % 3];
         let u = Vec3::Y.cross(s.n) * (s.w * 0.5 + 0.1);

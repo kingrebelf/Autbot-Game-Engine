@@ -2474,6 +2474,8 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Offices and towers of modern towns let their ground floor to shops: each has its own front, colours, name and trade,
   some an awning. The name of the house stands on the canopy over its door.
 - Lit signs stand out over the pavement, so names can be read from down the street.
+- Windows show what the sign promises: clothes on dummies, shelves of goods, small things on a low stage, or a café's
+  tables under hanging lamps. Behind the doors of an office is a hall with a reception desk, no longer shop shelves.
 - Dummies in shop windows stand like real ones: weight on one leg, an arm bent, open jackets, many without a head.
 
 ### Glass that is glass

@@ -2508,7 +2508,8 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     let Tu = normalize(cross(Bu, n));
     let rd = normalize(i.rel);
     var d = vec3f(dot(rd, Tu), dot(rd, Bu), -dot(rd, n));
-    let shop = i.color.b < 0.01;
+    let what = i32(round(i.color.b * 255.0)); // `Kb::show`
+    let shop = what < 6;
     let rw = max(ww + 1.6, 3.2);
     let rh = select(2.6, max(wh + 0.6, 3.0), shop);
     let rdp = select(4.0, 6.0, shop);
@@ -2555,6 +2556,19 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
             c = mix(c, vec3f(0.10, 0.08, 0.06), step(max(pic.x, pic.y), 0.0));
             c = mix(c, paints[(rid >> 16u) % 6u] * 0.7, step(max(pic.x, pic.y), -0.04));
             c = mix(c, paints[(rid >> 18u) % 6u] * 0.30, step(abs(p.x - sofa_x), 0.95) * step(p.y, 0.55 + 0.30 * step(0.6, abs(p.x - sofa_x))));
+        } else if (what > 3) {
+            // a panelled wall; before it the desk of a hall, or the counter of a café with its bottles and boards
+            let hall = what == 5;
+            let slat = select(1.0, 0.72, fract(p.x / 0.14) < 0.12);
+            let wood = mix(vec3f(0.30, 0.19, 0.10), vec3f(0.44, 0.40, 0.35), r0);
+            c = select(c, wood * slat, abs(p.x) < rw * 0.36 && p.y < 2.5);
+            if (!hall) {
+                c = mix(c, vec3f(0.03, 0.035, 0.035), step(abs(p.y - 2.15), 0.24) * step(abs(fract(p.x / 0.9) - 0.5), 0.44));
+                let g = floor(p.x / 0.09);
+                c = mix(c, goods_colour(vec2f(g, id)), step(1.42, p.y) * step(p.y, 1.55 + 0.22 * h1(vec2f(g, id), 253u)));
+            }
+            let desk = step(p.y, 1.08) * step(abs(p.x - (r1 - 0.5) * 0.6), select(9.0, 1.3, hall));
+            c = mix(c, mix(vec3f(0.50, 0.48, 0.44), vec3f(0.08, 0.075, 0.07), step(p.y, 1.02)), desk);
         } else {
             // shelves of goods up the wall
             let sh = p.y / 0.42;
@@ -2591,11 +2605,44 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     if (shop) {
         // the display in the window: two rows of boxes, bottles and jars on a low stage behind the glass
         let shine = sky * 0.55 + sunny * max(facing, 0.0) * 0.8 + lamp * 0.9;
-        var got = d.z <= 0.05;
+        var got = d.z <= 0.05 || what == 5;
         // what a tall window shows runs on over several panes: dressed figures, shelves up to the lintel, or goods
         let run = vec2f(floor(id / 4.0), hu);
-        let show = select(1.0, h1(run, 263u), wh > 1.7);
+        var show = select(1.0, h1(run, 263u), wh > 1.7);
+        if (what > 0) { show = select(select(0.9, 0.55, what == 2), 0.2, what == 1); }
         let blur = max(fw * ww, 0.003);
+        if (!got && what == 4) {
+            // a café: round tables with two chairs near the glass, a lamp hanging over each
+            let along = o.x + (id + 0.5) * ww * select(1.0, -1.0, dot(Tu, Tin) < 0.0);
+            for (var row = 0; row < 2 && !got; row++) {
+                let z = 0.75 + 1.3 * f32(row);
+                let per = 1.9;
+                let qx = (along + d.x * (z / d.z)) / per + 0.5 * f32(row);
+                let y = o.y + d.y * (z / d.z) - sill;
+                let k = vec2f(floor(qx), f32(row) + run.x);
+                let x = (fract(qx) - 0.5) * per + 0.2 * (h1(k, 280u) - 0.5);
+                let a = abs(x);
+                let wood = mix(vec3f(0.20, 0.11, 0.055), vec3f(0.42, 0.30, 0.18), h1(run, 281u));
+                let side = a - 0.58;
+                var c2 = vec3f(-1.0);
+                if (abs(y - 0.58) < 0.018 && a < 0.36) { c2 = wood * 1.3; }                          // table top
+                else if (y > 0.0 && y < 0.57 && a < 0.022 + 0.16 * exp(-y * 30.0)) { c2 = vec3f(0.04); } // its foot
+                else if (y > 0.595 && y < 0.69 && abs(a - 0.16) < 0.036 && h1(k, 282u) > 0.35) { c2 = vec3f(0.62, 0.60, 0.56); } // cups
+                else if (abs(y - 0.28) < 0.025 && abs(side + 0.02) < 0.19) { c2 = wood * 0.8; }     // seats
+                else if (y > 0.0 && y < 0.28 && abs(abs(side + 0.02) - 0.16) < 0.014) { c2 = wood * 0.5; }
+                else if (y > 0.28 && y < 0.72 && abs(side - 0.16 - 0.06 * (y - 0.28)) < 0.02) { c2 = wood * 0.7; }
+                else if (y > 1.62 && y < 1.80 && a < 0.05 + 0.13 * (1.80 - y) / 0.18) { c2 = vec3f(0.05, 0.05, 0.055); } // shade
+                else if (y >= 1.80 && a < 0.006) { c2 = vec3f(0.03); }
+                if (y > 1.585 && y <= 1.62 && a < 0.07) {
+                    inner = lamp * 2.2;
+                    got = true;
+                } else if (c2.x >= 0.0) {
+                    inner = c2 * shine * (1.0 - 0.25 * f32(row));
+                    got = true;
+                }
+            }
+            got = got || d.z > 0.05;
+        }
         if (!got && show < 0.72) {
             let along = o.x + (id + 0.5) * ww * select(1.0, -1.0, dot(Tu, Tin) < 0.0);
             // a printed board hangs in some panes, close behind the glass

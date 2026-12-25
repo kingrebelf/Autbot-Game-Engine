@@ -596,11 +596,13 @@ struct Op {
     pointed: bool,
     /// 0 what the style says, 1 a cornice hood, 2 a pediment, 9 nothing round it
     hood: u8,
+    /// what its shop window shows (`Kb::show`)
+    show: u8,
 }
 
 impl Op {
     fn new(kind: K, c: f32, w: f32, y0: f32, h: f32) -> Op {
-        Op { u0: c - w * 0.5, u1: c + w * 0.5, y0, y1: y0 + h, kind, arch: 0.0, pointed: false, hood: 0 }
+        Op { u0: c - w * 0.5, u1: c + w * 0.5, y0, y1: y0 + h, kind, arch: 0.0, pointed: false, hood: 0, show: 0 }
     }
     fn arched(mut self, a: f32, pointed: bool) -> Op {
         self.arch = ((self.u1 - self.u0) * 0.5 * a).min((self.y1 - self.y0) * 0.6);
@@ -753,7 +755,7 @@ fn glass(k: &mut Kb, f: &Fr, u: [f32; 2], y: [f32; 2], d: f32, tint: Vec3, shop:
     let mut m = Mat::new(M_GLASS, [1.0; 3]);
     m.col = tint;
     if shop {
-        m.col.z = 0.0; // tells the shader to furnish a shop
+        m.col.z = k.show as f32 / 255.0; // (next to no blue) tells the shader to furnish a shop, and with what
     }
     m.layer = ((w * 10.0).round() as u32).clamp(1, 250);
     let hu = (h * 10.0).round().min(255.0);
@@ -878,6 +880,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                 let pw = w / n as f32;
                 // tall glazing at street level is a shop, a lobby or a showroom: furnished as one and lit at night
                 let shop = st.public && o.y0 < 0.8 && h > 1.6;
+                k.show = o.show;
                 for i in 0..n {
                     let a = o.u0 + i as f32 * pw;
                     glass(k, f, [a, a + pw], y, gd, st.glass_tint, shop);
@@ -888,6 +891,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                         panel(k, f, [a + pw * 0.5 - 0.02, a + pw * 0.5 + 0.02], y, gd + 0.02, &fm);
                     }
                 }
+                k.show = 0;
                 sash_frame(k, st.lite, f, u, y, fw, [gd, gd + 0.06], &fm);
             } else {
                 glass(k, f, u, y, gd, st.glass_tint, false);
@@ -950,7 +954,7 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
                         if n > 1 && !(st.lite && w < 2.0) {
                             let lw = w / n as f32;
                             for i in 0..n {
-                                let sub = Op { u0: o.u0 + lw * i as f32 + 0.05, u1: o.u0 + lw * (i + 1) as f32 - 0.05, y0: o.y0, y1: ys + lw * 0.55, kind: K::Win, arch: lw * 0.7, pointed: true, hood: 9 };
+                                let sub = Op { u0: o.u0 + lw * i as f32 + 0.05, u1: o.u0 + lw * (i + 1) as f32 - 0.05, y0: o.y0, y1: ys + lw * 0.55, kind: K::Win, arch: lw * 0.7, pointed: true, hood: 9, show: 0 };
                                 archivolt(k, &f.shift(0.0, gd), &sub, 0.07, 0.1, &stone, if st.lite { 3 } else { 6 });
                             }
                             let rc = f.at(o.c(), ys + o.arch * 0.52, gd);
@@ -983,13 +987,17 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
             let head = if h > 2.6 { o.y0 + 2.25 } else { o.y1 };
             for i in 0..n {
                 let a = o.u0 + i as f32 * dw;
+                k.show = o.show;
                 glass(k, f, [a, a + dw], [o.y0, head], gd, st.glass_tint, true);
+                k.show = 0;
                 frame(k, f, [a, a + dw], [o.y0, head], 0.05, [gd, gd + 0.05], &st.frame);
                 let hu = if i % 2 == 0 { a + dw - 0.12 } else { a + 0.12 };
                 bar(k, f, [hu - 0.015, hu + 0.015], [o.y0 + 0.7, o.y0 + 1.6], [gd + 0.05, gd + 0.09], &Mat::new(M_METAL, [0.8, 0.8, 0.82]));
             }
             if head < o.y1 {
+                k.show = o.show;
                 glass(k, f, u, [head, o.y1], gd, st.glass_tint, true);
+                k.show = 0;
                 bar(k, f, u, [head - 0.05, head + 0.05], [gd, gd + 0.08], &st.frame);
             }
         }
@@ -4296,23 +4304,24 @@ fn curtain(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, floors: u32, fh: f
 fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, col: &Mat, posts: Option<(Mat, u32)>) {
     let set = 1.6f32;
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
-    // most houses of a business street let the ground floor to shops; the others show their hall, not goods
+    // most houses of a business street let the ground floor to shops; the others show their hall
     let shops = s.category == "commercial" && matches!(st.age, Age::Modern | Age::Future) && s.seed % 10 < 8;
-    let st = &Style { public: shops, ..st.clone() };
     let inner = walls_of(x[0] + 0.3, x[1] - 0.3, z[0] + set, z[1] - 0.3);
     for (i, (f, len)) in inner.iter().enumerate() {
         let door_u = f.u_of(Vec3::ZERO);
         let dw = 3.6f32.min(len * 0.4);
         if i == 0 {
-            let mut ops = vec![Op::new(K::GlassDoor, door_u, dw, 0.0, 2.9f32.min(h - 0.4))];
-            for (a, b) in [(0.3, door_u - dw * 0.5 - 0.3), (door_u + dw * 0.5 + 0.3, len - 0.3)] {
-                ops.push(Op { hood: 9, ..Op::new(K::Strip, (a + b) * 0.5, b - a, 0.15, h - 0.5) });
+            let mut ops = vec![Op { show: 5, ..Op::new(K::GlassDoor, door_u, dw, 0.0, 2.9f32.min(h - 0.4)) }];
+            let sides = [[0.3, door_u - dw * 0.5 - 0.3], [door_u + dw * 0.5 + 0.3, len - 0.3]];
+            let units = if shops { shop_units(s, sides) } else { vec![] };
+            for [a, b] in sides.into_iter().filter(|_| units.is_empty()) {
+                ops.push(Op { hood: 9, show: 5, ..Op::new(K::Strip, (a + b) * 0.5, b - a, 0.15, h - 0.5) });
+            }
+            for ([a, b], show) in &units {
+                ops.push(Op { hood: 9, show: *show, ..Op::new(K::Strip, (a + b) * 0.5, b - a - 0.12, 0.15, h - 0.5) });
             }
             wall(k, st, f, *len, 0.0, h, &ops, col);
-            if shops {
-                let sides = [[0.3, door_u - dw * 0.5 - 0.3], [door_u + dw * 0.5 + 0.3, len - 0.3]];
-                let_shops(k, s, f, sides, h, set);
-            }
+            let_shops(k, s, f, &units, h, set);
         } else {
             let n = (len / 7.0).round().max(1.0) as usize;
             let bw = len / n as f32;
@@ -4356,22 +4365,34 @@ fn lobby(k: &mut Kb, st: &Style, s: &KitSpec, x: [f32; 2], z: [f32; 2], h: f32, 
     entrance(k, &es, s, z[0]);
 }
 
-/// Shops let on the ground floor of an office block or tower, in the glazing either side of its lobby door: piers,
-/// a riser and a board for the name of each, some with an awning, some with a sign over the pavement.
-/// `set` = how far the glazing stands behind the upper wall.
-fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, sides: [[f32; 2]; 2], h: f32, set: f32) {
-    // (a chance of its own: the storeys above must come out as they did)
-    let r = &mut R(s.seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
-    let mut unit = 0;
+/// The shops in the glazing either side of a lobby door: from where to where, and what each window shows (`Kb::show`).
+fn shop_units(s: &KitSpec, sides: [[f32; 2]; 2]) -> Vec<([f32; 2], u8)> {
+    let r = &mut R(s.seed.wrapping_mul(0x94D0_49BB_1331_11EB) | 1);
+    let mut out: Vec<([f32; 2], u8)> = vec![];
     for [a, b] in sides {
-        if b - a < 3.2 {
-            continue;
-        }
         let n = ((b - a) / 6.5).round().max(1.0) as usize;
         let w = (b - a) / n as f32;
-        for i in 0..n {
-            unit += 1;
-            let (p, q) = (a + i as f32 * w, a + (i + 1) as f32 * w);
+        for i in (0..n).filter(|_| b - a >= 3.2) {
+            // (neighbours do not sell the same)
+            let mut show = 1 + (r.f() * 3.99) as u8;
+            if out.last().is_some_and(|l| l.1 == show) {
+                show = 1 + show % 4;
+            }
+            out.push(([a + i as f32 * w, a + (i + 1) as f32 * w], show));
+        }
+    }
+    out
+}
+
+/// The fronts of the shops let on the ground floor of an office block or tower: piers, a riser and a board for the
+/// name of each, some with an awning, some with a sign over the pavement.
+/// `set` = how far the glazing stands behind the upper wall.
+fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, units: &[([f32; 2], u8)], h: f32, set: f32) {
+    // (a chance of its own: the storeys above must come out as they did)
+    let r = &mut R(s.seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
+    for (i, ([p, q], show)) in units.iter().enumerate() {
+        let (p, q, show, unit) = (*p, *q, *show, i as u8 + 1);
+        {
             let fm = r.pick(&[
                 Mat::new(M_METAL, [0.16, 0.17, 0.18]),
                 Mat::new(M_METAL, [0.62, 0.63, 0.64]),
@@ -4391,7 +4412,7 @@ fn let_shops(k: &mut Kb, s: &KitSpec, f: &Fr, sides: [[f32; 2]; 2], h: f32, set:
             let d = if r.chance(0.5) { p + 0.3 } else { q - 1.35 };
             frame(k, f, [d, d + 1.05], [0.02, 2.2f32.min(y[0])], 0.07, [0.06, 0.11], &fm);
             bar(k, f, [d + 0.12, d + 0.15], [0.85, 1.35], [0.11, 0.15], &Mat::new(M_METAL, [0.7, 0.71, 0.72]));
-            let spot = |at: Vec3, w: f32, h: f32, blade: bool| crate::architect::signs::SignSpot { at, n: f.n, w, h, unit, blade };
+            let spot = |at: Vec3, w: f32, h: f32, blade: bool| crate::architect::signs::SignSpot { at, n: f.n, w, h, unit, blade, show };
             k.signs.push(spot(f.at((p + q) * 0.5, (y[0] + y[1]) * 0.5, 0.12), q - p - 0.4, y[1] - y[0], false));
             if r.chance(0.3) {
                 let c = Mat::new(M_PAINT, r.pick(&[[0.5, 0.13, 0.12], [0.13, 0.3, 0.22], [0.15, 0.22, 0.38], [0.24, 0.24, 0.25], [0.62, 0.5, 0.3]]));
