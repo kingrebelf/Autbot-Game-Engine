@@ -309,6 +309,11 @@ fn drive_box(f: &super::settlement::Feature) -> Obb {
     super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians())
 }
 
+/// Whether the lines of a car park are drawn here. The road network (src/roadnet) paints the others.
+pub(crate) fn paints_lot(era: &str, f: &super::settlement::Feature) -> bool {
+    era == "modern" && f.kind == "parking" && f.size[0].min(f.size[2]) > 11.0
+}
+
 fn has_yard(b: &Site) -> bool {
     !matches!(b.form.as_str(), "park" | "pitch" | "construction_site" | "rail_yard" | "airfield" | "airport") && !b.stilts
 }
@@ -615,9 +620,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
         })
         .collect();
     // the car parks of big buildings
-    let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| h.cars && f.kind == "parking" && f.size[0].min(f.size[2]) > 11.0)
-        .map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg))
-        .collect();
+    let lots_of_cars: Vec<_> = plan.features.iter().filter(|f| paints_lot(&pt.era, f)).map(|f| (super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians()), f.yaw_deg)).collect();
     let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![] };
     for b in &plan.buildings {
         if !has_yard(b) {
@@ -643,12 +646,19 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
     // stalls everywhere on them but at the building, at its doors and in the way in
     for (lot, yaw_deg) in &lots_of_cars {
         let reach = lot.half.length();
-        let mut keep: Vec<Obb> = plan.buildings.iter().filter(|b| b.obb.c.distance(lot.c) < reach + b.obb.half.length() + 6.0).map(|b| b.obb.grow(6.0)).collect();
-        keep.extend(plan.features.iter().filter(|d| d.kind == "drive").map(|d| { let o = drive_box(d); Obb { half: o.half + Vec2::X * 7.0, ..o } }).filter(|d| d.c.distance(lot.c) < reach + d.half.length()));
-        let (x, z) = (lot.half.x - 0.6, lot.half.y - 0.6);
+        // (as far from a building as the road network keeps its bays, roadnet/tools.rs, or cars would stand between no lines)
+        let near = |o: &Obb| o.c.distance(lot.c) < reach + o.half.length() + 8.0;
+        let bay = Vec2::new(crate::roadnet::parking::BAY_W, crate::roadnet::parking::BAY_D) * 0.5;
+        let keep: Vec<Obb> = plan.buildings.iter().map(|b| b.obb.grow(1.0)).filter(near)
+            .chain(plan.features.iter().filter(|d| d.kind == "drive").map(drive_box).filter(near))
+            .collect();
         let sheet = Sheet::new(&super::draw::sheet_rows(&*ys.pt.e.ground_fn(), lot.c, lot.half * 2.0, *yaw_deg, 1.5, 2.0));
-        parking(&mut ys, lot, [-x, x], [-z, z], Some(sheet), &|p| keep.iter().all(|o| !o.contains(p)));
+        let open = |p: Vec2| !keep.iter().any(|o| o.overlaps(&Obb { c: p, half: bay, angle: lot.angle }));
+        for [a, b] in crate::roadnet::parking::bay_lines(lot.c, lot.half * 2.0, *yaw_deg, &open) {
+            ys.line(&sheet, a, b, 0.1);
+        }
     }
+
     ys.plants.retain(|p| clear(p.0, 0.4));
     for s in &plan.squares {
         square(&mut ys, &h, s, &mut Dice(plan.seed ^ 0x77));
@@ -827,21 +837,20 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
     // the biggest piece of plot left over holds the car park
     let (left, right, rear) = (bc.x - bh.x + hx, hx - bc.x - bh.x, hz - back);
     if rear >= 11.0 {
-        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6], None, &|_| true);
+        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6]);
     } else if left.max(right) >= 11.0 {
         let x = if left > right { [-hx + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, hx - 0.6] };
-        parking(ys, &lot, x, [street, hz - 0.6], None, &|_| true);
+        parking(ys, &lot, x, [street, hz - 0.6]);
     }
 }
 
-/// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit, where the ground is `open`.
-/// `sheet`: the asphalt, if it lies there already.
-fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2], sheet: Option<Sheet>, open: &dyn Fn(Vec2) -> bool) {
+/// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit.
+fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2]) {
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
     if w < 6.0 || d < 5.0 {
         return;
     }
-    let Some(sheet) = sheet.or_else(|| ys.area("asphalt", o, x, z, 0.06)) else { return };
+    let Some(sheet) = ys.area("asphalt", o, x, z, 0.06) else { return };
     // rows of stalls along the longer side
     let wide = w >= d;
     let (len, across) = if wide { (w, d) } else { (d, w) };
@@ -854,9 +863,7 @@ fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2], sheet: Option<Shee
         // back lines meet back lines, so lines are drawn once per stall
         for i in 0..=n {
             let u = u0 + i as f32 * 2.5;
-            if open(at(u, v)) && open(at(u, v + 5.0)) {
-                ys.line(&sheet, at(u, v + 0.1), at(u, v + 4.8), 0.1);
-            }
+            ys.line(&sheet, at(u, v + 0.1), at(u, v + 4.8), 0.1);
         }
         // stalls, aisle, stalls, stalls, aisle...
         v += if row % 2 == 0 { 5.0 + 6.0 } else { 5.0 };
@@ -985,6 +992,27 @@ mod tests {
                 let mid = (q[0] + q[2]) * 0.5;
                 assert!((sheet.at(mid.xz()) - mid.y.max((q[1].y + q[3].y) * 0.5)).abs() < 2e-3);
             }
+        }
+    }
+
+    /// Every bay the road network parks cars in has its two lines, and the lot is painted once.
+    #[test]
+    fn cars_stand_between_the_painted_lines() {
+        use crate::roadnet::parking::{bay_lines, layout, BAY_W};
+        let (c, size) = (Vec2::new(118.0, 2666.0), Vec2::new(76.4, 63.8));
+        let lines = bay_lines(c, size, -135.0, &|_| true);
+        let o = settlement::obb_from(c, size.x, size.y, -135f32.to_radians());
+        let mids: Vec<Vec2> = lines.iter().map(|l| o.to_local((l[0] + l[1]) * 0.5)).collect();
+        for (i, m) in mids.iter().enumerate() {
+            assert!(m.x.abs() <= o.half.x && m.y.abs() <= o.half.y);
+            assert!(mids[..i].iter().all(|n| n.distance(*m) > BAY_W * 0.9));
+        }
+        let bays = layout(size, false).1;
+        assert!(bays.len() > 150);
+        for b in &bays {
+            // (which way the axis across runs is the lot's own affair)
+            let beside = |s: f32| mids.iter().filter(|m| (m.x - b.at.x).abs() < BAY_W * 0.51 && (m.y - b.at.y * s).abs() < 0.1).count();
+            assert!(beside(1.0) == 2 || beside(-1.0) == 2);
         }
     }
 

@@ -92,6 +92,8 @@ pub struct LotDef {
     pub size: Vec2,
     pub angle_deg: f32,
     pub keepout: Vec<parking::Keepout>,
+    /// see `Lot::painted`
+    pub painted: bool,
 }
 
 /// An architect settlement plan as builder input: its roads, its car parks (keeping out of the buildings they
@@ -151,7 +153,7 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
             .filter(|b| b.obb.c.distance(c) < reach + b.obb.half.length())
             .map(|b| parking::Keepout { c: [b.obb.c.x, b.obb.c.y], angle_deg: b.obb.angle.to_degrees(), half: [b.obb.half.x + 1.0, b.obb.half.y + 1.0] })
             .collect();
-        lots.push(LotDef { centre: Vec3::from(f.pos), size, angle_deg: f.yaw_deg, keepout });
+        lots.push(LotDef { centre: Vec3::from(f.pos), size, angle_deg: f.yaw_deg, keepout, painted: plan.facility.is_none() && crate::architect::yards::paints_lot(&era, f) });
     }
     let region = plan.buildings.first().map(|b| b.region.as_str()).unwrap_or("");
     let cfg = Config { yellow_centre: crate::architect::kit::yellow_centre(region), left_hand: crate::architect::kit::drives_left(region), ..config_for_era(&era) };
@@ -268,7 +270,7 @@ fn draw(e: &mut Engine, net: &RoadNetwork, roads: Option<&[RoadId]>, lots: bool,
         marks(net.road_markings(r, lines), format!("roadnet:road:{}", r.0), !lines, &mut meshes, &mut spawn);
     }
     if lots {
-        for l in net.lots.iter().flatten() {
+        for l in net.lots.iter().flatten().filter(|l| !l.painted) {
             marks(net.lot_markings(l.id), format!("roadnet:lot:{}", l.id), false, &mut meshes, &mut spawn);
         }
     }
@@ -547,6 +549,9 @@ fn build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     if net.config.parking {
         for l in lots {
             net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
+            if let Some(Some(lot)) = net.lots.last_mut() {
+                lot.painted = l.painted;
+            }
         }
     }
     if let Some(name) = p.get("settlement").and_then(|v| v.as_str()) {

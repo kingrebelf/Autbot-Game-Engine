@@ -268,7 +268,11 @@ impl RoadNetwork {
             let rt = v3(right(t)) * (s.width * 0.5 + 0.07);
             let half = v3(t) * (s.length * 0.5);
             for sgn in [-1.0f32, 1.0] {
-                m.strip(s.pos + rt * sgn - half, s.pos + rt * sgn + half, 0.1, Paint::White);
+                // (in pieces that follow the ground)
+                for k in 0..4 {
+                    let [a, b] = [k, k + 1].map(|k| s.pos + rt * sgn + half * (k as f32 * 0.5 - 1.0));
+                    m.strip(a, b, 0.1, Paint::White);
+                }
             }
         }
         m

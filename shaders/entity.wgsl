@@ -1403,10 +1403,11 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     if (far < 1.0) {
         let t = ground_grain(S_ASPHALT, uv_in);
         // tar hides them on a new road, years of tyres and frost bring them out
-        let bare = (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
+        // (traffic fills the gaps between them with dust and rubber: from a standing eye they are a fine grain, not gravel)
+        let bare = 0.55 * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
         b *= mix(vec3f(1.0), t.c, bare);
         rough += (t.rough - 0.85) * 0.7 * bare;
-        slope = t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
+        slope = 0.6 * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
         ao = mix(1.0, t.ao, bare);
         g_grain = (t.h - 0.55) * 0.004 * near;
     }
@@ -2077,21 +2078,37 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     var rough = 0.95;
     var ruts = 0.0;
     var grown = 0.0;
+    var kerb_stones = 0.0;
     if ((layer & 16u) == 16u) {
         // feet, hooves and wheels over the whole width: beaten flat and pale in the middle, loose dust and sand blown
-        // up along the walls, wheel lines here and there that nobody keeps to
+        // up along the walls
         let trod = clamp(0.75 + 0.5 * vn(wq * 0.23, 253u) - 0.13 * abs(uv.y), 0.0, 1.0);
         let loose = smoothstep(0.35, 0.8, 1.0 - trod + 0.35 * n);
-        let line = abs(fract(uv.y * 0.62 + 0.35 * vn(vec2f(uv.x * 0.07, 2.5), 265u)) - 0.5);
-        ruts = (1.0 - smoothstep(0.03, 0.10, line)) * smoothstep(0.0, 0.5, vn(uv * vec2f(0.13, 0.7), 266u)) * (1.0 - loose) * (1.0 - smoothstep(0.05, 0.2, fw));
         b *= mix(1.0 + 0.10 * trod, 1.16, loose);
-        b *= 1.0 - 0.16 * ruts;
-        h = n * 0.012 + fine * mix(0.002, 0.006, loose) - ruts * 0.008;
+        // the ways most people take, one on either side of the carts: dry, pale and smooth, winding a little
+        let sway = 0.55 * vn(vec2f(uv.x * 0.06, 4.5), 268u) + 0.18 * vn(vec2f(uv.x * 0.31, 6.5), 268u);
+        let way = 1.0 - smoothstep(0.18, 0.62, abs(abs(uv.y + sway) - 1.75) + 0.16 * n);
+        b = mix(b, b * vec3f(1.42, 1.38, 1.30), 0.75 * way);
+        // two pairs of cart ruts that cross and part again, deep and damp where they hold, trodden shut in places
+        for (var k = 0u; k < 2u; k++) {
+            let s = f32(k);
+            let axle = uv.y + 0.75 * vn(vec2f(uv.x * 0.045, 2.5 + 9.0 * s), 265u) + 0.10 * vn(vec2f(uv.x * 0.7, 3.5 + 9.0 * s), 265u);
+            let off = abs(abs(axle) - 0.74);
+            let held = smoothstep(-0.35, 0.25, vn(vec2f(uv.x * 0.11, 1.5 + 9.0 * s), 266u));
+            let aa = 0.4 * fw;
+            ruts = max(ruts, (1.0 - smoothstep(0.05 - min(aa, 0.04), 0.13 + aa, off + 0.03 * fine)) * held * (1.0 - 0.6 * s));
+            h += 0.008 * held * smoothstep(0.10, 0.17, off) * (1.0 - smoothstep(0.17, 0.32, off));
+        }
+        ruts *= 1.0 - smoothstep(0.12, 0.4, fw);
+        b *= 1.0 - 0.42 * ruts;
+        h += n * -0.008 + fine * mix(-0.003, 0.001, loose) - ruts * 0.022;
+        // kicked out of the way, the stones gather along the edges
+        kerb_stones = smoothstep(2.1, 3.3, abs(uv.y) + 0.7 * n);
         // wind and feet leave the loose sand in small waves
         let wave = sin(uv.x * 34.0 + 5.0 * vn(uv * 1.7, 267u) + uv.y * 9.0) * (1.0 - smoothstep(0.02, 0.06, fw));
         h += wave * 0.0022 * loose;
         rough -= 0.10 * trod * (1.0 - loose);
-        ruts = max(ruts, 0.8 * trod * (1.0 - loose));
+        ruts = max(ruts, 0.8 * max(trod * (1.0 - loose), way));
     } else if ((layer & 6u) == 0u) {
         // two ruts a cart's width apart, wandering a little; washboard and hoof marks between
         let wander = 0.18 * vn(vec2f(uv.x * 0.11, 0.5), 265u) + 0.05 * vn(vec2f(uv.x * 0.9, 1.5), 265u);
@@ -2123,7 +2140,7 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         ao = mix(1.0, t.ao, on);
     }
     // stones: a few in earth, everything in gravel, thrown out of the ruts
-    let clear = 1.0 - 0.75 * ruts;
+    let clear = (1.0 - 0.75 * ruts) * (1.0 + 2.5 * kerb_stones);
     for (var k = 0u; k < 2u; k++) {
         let many = select(13.0, 41.0, k == 1u);
         let st = loose_stones(rot2(uv) * 0.5 + vec2f(f32(k) * 7.3), many, select(0.10, select(0.55, 0.95, k == 1u), gravel) * clear, 213u + k, fw);

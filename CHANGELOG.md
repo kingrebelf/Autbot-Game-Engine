@@ -280,7 +280,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The way in to a car park rises to the pavement instead of ending at a 30 cm step below it.
 - The lines of car parks follow the asphalt they are painted on and no longer vanish into it, and they wear like the
   lines of the road.
-- A supermarket no longer gets a second car park painted over its own.
+- One set of lines on a car park, where the cars stand: two or three were painted over each other.
+- Asphalt close to the camera is a fine grain, no longer like loose gravel.
+- Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
