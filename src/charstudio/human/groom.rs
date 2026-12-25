@@ -998,7 +998,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let len = c.len * (0.7 + 0.3 * r.grow);
         // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
         let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
-        let line = even(&line, if d.n < 0.5 { 2 } else { 3 });
+        let line = even(&line, if d.n < 1.0 { 2 } else { 3 });
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
