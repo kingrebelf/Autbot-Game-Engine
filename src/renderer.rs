@@ -4818,10 +4818,16 @@ impl Renderer {
         let view = tex.create_view(&Default::default());
         // Converge the temporal passes on a still frame.
         self.force_adapt = 0.4;
+        if let Some(rt) = self.rt.as_mut() {
+            rt.whole = true;
+        }
         for _ in 0..self.capture_frames.max(1) {
             self.render(f, &view);
         }
         self.force_adapt = 0.0;
+        if let Some(rt) = self.rt.as_mut() {
+            rt.whole = false;
+        }
         self.read_texture(&tex)
     }
 

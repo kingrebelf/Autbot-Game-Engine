@@ -1410,10 +1410,11 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
     var hw = 0.0;
     var nn = vec2f(0.0);
     var ra = vec2f(0.0);
-    let w0 = 1.0 - smoothstep(90.0, 260.0, d);
-    let w1 = (0.45 + 0.55 * smoothstep(20.0, 120.0, d)) * (1.0 - smoothstep(700.0, 2200.0, d));
-    let w2 = smoothstep(60.0, 300.0, d) * (1.0 - smoothstep(6000.0, 16000.0, d));
-    let w3 = smoothstep(900.0, 3000.0, d);
+    // (two sizes at a time, a third only where they change places: every size is up to six reads a pixel)
+    let w0 = 1.0 - smoothstep(60.0, 150.0, d);
+    let w1 = (0.45 + 0.55 * smoothstep(20.0, 120.0, d)) * (1.0 - smoothstep(500.0, 1300.0, d));
+    let w2 = smoothstep(120.0, 340.0, d) * (1.0 - smoothstep(6000.0, 16000.0, d));
+    let w3 = smoothstep(1100.0, 3200.0, d);
     var ws = array<f32, 4>(w0, w1, w2, w3);
     var sc = array<f32, 4>(n, 1.0, 0.25, 0.05);
     for (var k = 0; k < 4; k++) {
@@ -1446,7 +1447,8 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
 fn side_share(n: vec3f) -> f32 {
     let a = n.x * n.x * n.x * n.x;
     let b = n.z * n.z * n.z * n.z;
-    return (a + 1e-6) / (a + b + 2e-6);
+    // (and outright one of them where it has nine tenths: a second reading of everything for a tenth of the picture)
+    return smoothstep(0.08, 0.92, (a + 1e-6) / (a + b + 2e-6));
 }
 
 // A ground layer on a steep face: projected from the two sides instead of from
@@ -1863,7 +1865,13 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // its lake that height went on for kilometres and drew it red with gravel: there, only the rim is shore. (An open
     // sandy beach keeps its width.)
     let rim = max(smoothstep(0.0003, 0.004, slope), smoothstep(0.3, 0.7, bs.b.w)) * 0.8 + 0.2;
-    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, h + var2 * rim)) * strand, wet_world), 0.0, 1.0);
+    // The upper edge of a bank or beach comes and goes over a few hand's breadths: turf in tongues, stones washed up
+    // among it. (The land's own height drew it as one cut line. Little downwards, or the meadow behind gets sand.)
+    var hs = h;
+    if (wet_world && dist < 160.0 && h > wl - 0.5 && h < wl + 5.0) {
+        hs += max(0.25 + 1.5 * vnoise3(wp, 1, 1u, 0x531u).x + 0.9 * vnoise3(wp, 3, 0u, 0x532u).x * (1.0 - smoothstep(30.0, 70.0, dist)), -0.3) * rim * (1.0 - smoothstep(80.0, 160.0, dist));
+    }
+    var peb_w = clamp(smoothstep(0.15, 0.24, slope + (var2 - 0.5) * 0.1 - 0.14 * bs.b.w) * smoothstep(mix(0.50, 0.66, forest), mix(0.66, 0.78, forest), var2 + (patch_n - 0.5) * 0.4) * 0.85 * (1.0 - tended.y) + select(0.0, (1.0 - smoothstep(wl + 0.8 * rim, wl + 2.6 * rim, hs + var2 * rim)) * strand, wet_world), 0.0, 1.0);
     // scree chutes in the gullies of high ground, and scree fields above the trees
     let scree_far = smoothstep(0.42, 0.80, gul_w * (-gv) * 0.30 + alp * 0.85 + slope * 1.4 + (var2 - 0.5) * 0.3) * max(gul_w, alp) * 0.9;
     peb_w = max(peb_w, scree_far);
@@ -1893,7 +1901,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (bio) { rk_tint = mix(rk_tint, vec3f(dot(rk_tint, vec3f(0.3, 0.6, 0.1))) * vec3f(1.04, 1.0, 0.93), 0.45 * rk_k.z * (1.0 - max(smoothstep(0.25, 0.65, bs.e.w), i.mesa.x))); }
     }
     // Sand at the waterline.
-    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, h + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
+    let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2 * rim, wl + 1.3 * rim, hs + (var2 - 0.5) * 0.6 * rim)) * strand, wet_world);
 
     // Which rock, which stones, which bare ground lies here.
     var rk_l = G_ROCK;
