@@ -355,7 +355,7 @@ def main():
                 out.append(dict(twin, id=pid))
             continue
         parts = [{"file": item["file"]}] + item.get("parts", [])
-        side = item.get("size", a.size)
+        side = item.get("texture", a.size)
         try:
             if not re.fullmatch(r"[a-z0-9_]+", pid):
                 raise ValueError("an id is made of a-z, 0-9 and _")
