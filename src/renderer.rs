@@ -477,6 +477,7 @@ fn draw_args(pass: &mut wgpu::RenderPass, args: &wgpu::Buffer, first: u32, count
     }
 }
 
+#[derive(Clone)]
 pub struct FrameData<'a> {
     pub globals: Globals,
     pub main_vp: Mat4,
@@ -534,6 +535,13 @@ pub struct FrameData<'a> {
     /// (see `Terrain::cull_shadow_casters`).
     pub shadow_node_counts: [u32; 4],
     pub shadow_node_first: [u32; 4],
+}
+
+impl FrameData<'_> {
+    /// The same moment drawn again: nothing has moved, and the axes are those of the last frame.
+    fn once_more(&self) -> Self {
+        Self { movers: &[], rebase: None, reanchored: false, ..self.clone() }
+    }
 }
 
 /// What an HDR window needs (hdr.rs): its encoding, `Globals::hdr`, and the HUD pipeline for its format (the final
@@ -4821,8 +4829,12 @@ impl Renderer {
         if let Some(rt) = self.rt.as_mut() {
             rt.whole = true;
         }
-        for _ in 0..self.capture_frames.max(1) {
-            self.render(f, &view);
+        self.render(f, &view);
+        // (from the second time on nothing has moved since the last one. Told again and again that a car has just driven
+        // a metre, the smoothing looks for it a metre away each time and the car comes out ragged)
+        let still = f.once_more();
+        for _ in 1..self.capture_frames {
+            self.render(&still, &view);
         }
         self.force_adapt = 0.0;
         if let Some(rt) = self.rt.as_mut() {
