@@ -54,6 +54,11 @@ pub fn lunch(r: &Resident) -> Option<f32> {
     (s < 10.5 && e > 14.0 && s < e).then(|| 11.6 + quirk(r.id, 2).powf(1.3) * 1.3)
 }
 
+/// Is it lunch to take away today, rather than at a table?
+fn takes_away(r: &Resident, day: i64) -> bool {
+    quirk(r.id, day as u64 + 700) < 0.4
+}
+
 /// 0 = Monday .. 6 = Sunday
 pub fn weekday(day: i64) -> i64 {
     day.rem_euclid(7)
@@ -268,7 +273,7 @@ pub fn strolling(r: &Resident) -> bool {
 }
 
 /// How likely someone who is free to choose goes for a walk round the streets: with the dog, for the air, to see
-/// who is about. Mornings and evenings more than the middle of the day.
+/// who is about. Mornings, midday and evenings more than the hours between.
 fn walk_chance(r: &Resident, hour: f32) -> f32 {
     if r.age < 10.0 || !(6.0..21.5).contains(&hour) || r.needs.energy < 0.2 || r.status != Status::Ok {
         return 0.0;
@@ -279,7 +284,7 @@ fn walk_chance(r: &Resident, hour: f32) -> f32 {
     }
     let likes = r.likes.iter().any(|l| l == "park" || l == "sport");
     let c = 0.08 + 0.07 * r.personality.openness + if likes { 0.05 } else { 0.0 } + if r.occupation == "retired" { 0.05 } else { 0.0 };
-    c * if (7.0..9.5).contains(&hour) || (16.5..20.0).contains(&hour) { 1.35 } else if hour > 20.0 { 0.4 } else { 1.0 } * (1.0 - rain() * 1.2).max(0.05)
+    c * if (7.0..9.5).contains(&hour) || (11.5..14.0).contains(&hour) || (16.5..20.0).contains(&hour) { 1.35 } else if hour > 20.0 { 0.4 } else { 1.0 } * (1.0 - rain() * 1.2).max(0.05)
 }
 
 /// Where a walk leads next: someone's front a few streets off, rather along shops and cafes than past closed doors.
@@ -350,12 +355,17 @@ pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>,
                 } else if hour - l < 0.3 && hour >= l && r.activity == act {
                     // out for lunch, or a sandwich where they work
                     on_break = true;
-                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.7;
+                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.88;
                     // (not next door every day: from the place they like some streets off)
                     let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 120.0 + 230.0 * quirk(r.id, day as u64 + 600));
                     let around = [here[0] + turn.cos() * off, here[1] + turn.sin() * off];
                     let place = if out { find_place(r, places, around, "eat", hour, rng, 500.0).or_else(|| find_place(r, places, here, "eat", hour, rng, 700.0)) } else { None };
-                    options.push((9.5, Activity::Eat, place.unwrap_or(w), 0.45 + quirk(r.id, 3) * 0.3, "lunch".into()));
+                    options.push((9.5, Activity::Eat, place.unwrap_or(w), if place.is_some() && takes_away(r, day) { 0.1 } else { 0.45 + quirk(r.id, 3) * 0.3 }, "lunch".into()));
+                } else if (0.0..1.2).contains(&(hour - l)) && r.activity == Activity::Eat && r.at != Some(w) {
+                    // a turn round the block before going back in, above all with lunch in hand
+                    if rng.chance(if takes_away(r, day) { 0.85 } else { 0.5 } * (1.0 - rain() * 1.2).max(0.05)) {
+                        options.push((9.4, Activity::Leisure, w, 0.1, STROLL.into()));
+                    }
                 }
             }
             options.push((if on_break { 0.0 } else { 7.0 } + p.conscientiousness * 2.0 - (1.0 - n.energy) * 2.0, act, w, left, format!("shift {:.0}-{:.0}", s, e)));

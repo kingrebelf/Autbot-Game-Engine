@@ -933,3 +933,36 @@ fn shoppers_go_from_shop_to_shop() {
     }
     assert!((30..90).contains(&went), "{went} of 100 went on to another shop");
 }
+
+/// After lunch out, many take a turn round the block, and then they go back to work rather than home.
+#[test]
+fn lunch_leads_round_the_block_and_back_to_work() {
+    let mut places = town();
+    let cafe = places.len();
+    places.push(place(cafe, "cafe", "commercial", [600.0, 600.0], 0, 4));
+    let shops = places.len();
+    for k in 0..3 {
+        places.push(place(shops + k, "shop", "commercial", [800.0 + 45.0 * k as f32, 600.0], 0, 4));
+    }
+    let work = places.iter().position(|p| p.kind == "office_tower").unwrap();
+    let (mut walks, mut n) = (0, 0);
+    for mut r in some_people(400).into_iter().filter(|r| r.age >= 18.0 && r.age < 65.0).take(100) {
+        (r.workplace, r.shift, r.occupation, r.money) = (Some(work), [9.0, 17.0], "office worker".into(), 500.0);
+        (r.at, r.activity, r.needs.energy, r.weekend_work) = (Some(cafe), Activity::Eat, 0.8, false);
+        let Some(l) = super::sim::lunch(&r) else { continue };
+        let now = 24.0 + l as f64 + 0.5;
+        (r.until, r.trip, r.spot) = (now, None, None);
+        n += 1;
+        step(&mut r, &places, &Default::default(), now, 0.0, false, 5);
+        if r.activity != Activity::Leisure {
+            assert_eq!((r.activity, r.at), (Activity::Work, Some(work)));
+            continue;
+        }
+        walks += 1;
+        let back = r.trip.as_ref().expect("a walk is a way").arrive;
+        assert!(back - now < 0.25, "a walk of {:.2} h", back - now);
+        step(&mut r, &places, &Default::default(), back + 0.001, 0.0, false, 5);
+        assert_eq!((r.activity, r.at), (Activity::Work, Some(work)), "after the walk");
+    }
+    assert!(n > 80 && walks * 10 > n * 4 && walks * 10 < n * 9, "{walks} of {n} went for a walk after lunch");
+}

@@ -6,6 +6,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+- At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
+- The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
