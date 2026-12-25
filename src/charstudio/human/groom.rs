@@ -89,7 +89,7 @@ impl Around {
         for t in &p.skin_tri {
             let q = t.map(|i| p.base[i as usize]);
             // (the head and what is below it to the chest; not the inside of the mouth, the eye sockets, the ears)
-            if t.iter().any(|&i| b.v[i as usize].y < floor) || q.iter().all(|q| is_ear(*q)) || q.iter().any(|q| q.x.abs() > 2.6) {
+            if t.iter().any(|&i| b.v[i as usize].y < floor) || q.iter().any(|q| is_ear(*q)) || q.iter().any(|q| q.x.abs() > 2.6) {
                 continue;
             }
             let inner = q.iter().all(|q| q.x.abs() < 0.5 && q.y > 6.2 && q.y < 7.6 && q.z < 1.2 - 0.7 * q.x.abs() && q.z > 0.0);
@@ -683,7 +683,8 @@ impl Head<'_> {
                     let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
                     let up = if x.y < chin { up.max(0.003) } else { up.max(0.001) };
                     if h.d < up {
-                        x += h.n * (up - h.d);
+                        // (a little at a time: near an ear or a collar the surface is not one)
+                        x += h.n * (up - h.d).min(1.2 * DS);
                         let into = dir.dot(h.n);
                         if into < 0.0 {
                             dir = (dir - h.n * into).normalize_or(dir);
@@ -886,6 +887,8 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     let parted = matches!(h.style, "long" | "bob");
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
+    // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
+    let tg = tag(0.36, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline)
@@ -894,7 +897,6 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
         }
-        let tg = tag(0.36, ink.share(q, 0.5), 0.5);
         sink.p.pos.push(x + n * up);
         sink.p.nrm.push(n);
         sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
@@ -1103,7 +1105,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                         if let Some(hit) = h.around.at(*p) {
                             let gap = if p.y < sink_chin(h) { 0.003 + 0.004 * j.layer } else { 0.001 + 0.5 * c.high.min(0.004) };
                             if hit.d < gap {
-                                *p += hit.n * (gap - hit.d);
+                                *p += hit.n * (gap - hit.d).min(0.012);
                             }
                             if h.hat && hit.hat > 0.0 && hit.q.y > 7.0 {
                                 *p -= hit.n * (hit.d - (hit.hat - 0.004).max(0.001)).max(0.0);
@@ -1396,6 +1398,18 @@ mod tests {
                 let e = c.body.marks.eyes[0];
                 let over = p.pos.iter().filter(|v| (v.x.abs() - e.x.abs()).abs() < 0.012 && (v.y - e.y).abs() < 0.007 && v.z > e.z).count();
                 assert!(over < 12, "{style} {sex} {age}: {over} places before the eyes");
+            }
+        }
+    }
+
+    #[test]
+    fn a_triangle_has_one_colour_number_at_all_its_corners() {
+        // (the whole numbers in the uv are not places in the picture: blended between corners they would be)
+        for (style, seed) in [("bob", 72), ("buzz", 60), ("bun", 3)] {
+            let v = json!({"seed": seed, "sex": 0, "age": 70, "hair": {"style": style, "color": "grey"}, "detail": "crowd"});
+            let c = generate(&profile::resolve(&v).unwrap());
+            for p in c.pieces.iter().filter(|p| p.tex == "strands") {
+                assert!(p.tris.iter().all(|t| (1..3).all(|k| (0..2).all(|i| p.uv[t[0] as usize][i].floor() == p.uv[t[k] as usize][i].floor()))), "{style} {}", p.name);
             }
         }
     }
