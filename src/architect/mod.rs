@@ -31,6 +31,7 @@ mod fittings_trade;
 pub mod floorplan;
 pub mod furniture;
 pub mod geom;
+mod greenery;
 pub mod grade;
 mod grading;
 pub mod highways;

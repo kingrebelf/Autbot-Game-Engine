@@ -963,3 +963,22 @@ fn walls_belong_to_their_time() {
         }
     }
 }
+
+/// Whoever comes in at the street door finds somebody to ask, however small the hall is, and somewhere to sit.
+#[test]
+fn an_entrance_hall_has_its_desk_and_seats() {
+    for year in [1890, 1955, 2024] {
+        let rs = lib().resolve(&Profile { year, technology: epoch::tech_of(year), ..profile(&epoch::era_of(year), "western_europe", "middle", "city") }).unwrap();
+        for b in ["clinic", "hospital", "police_station", "town_hall", "school", "library", "courthouse", "museum"] {
+            for seed in 1..5 {
+                let p = public_building(&rs, b, seed);
+                let (l, r) = p.levels.iter().flat_map(|l| l.rooms.iter().map(move |r| (l, r))).find(|(_, r)| r.kind.ends_with("_lobby")).unwrap_or_else(|| panic!("{b} {seed} in {year} has no entrance hall"));
+                let n = |k: &[&str]| l.items.iter().filter(|i| i.room == r.id && k.contains(&i.item.as_str())).count();
+                assert!(n(&["public_counter", "issue_desk", "reception_point"]) > 0, "{b} {seed} in {year}: nobody to ask in the entrance hall");
+                if ["clinic", "hospital"].contains(&b) {
+                    assert!(n(&["beam_seats", "bench"]) > 0, "{b} {seed} in {year}: nowhere to sit");
+                }
+            }
+        }
+    }
+}

@@ -346,7 +346,7 @@ pub fn clear_glass_vertex(flags: u32, mats: &[crate::pbr::GpuMaterial]) -> bool 
     let m = flags & 255;
     let layer = (flags >> 20) & 255;
     match m {
-        60 => true,
+        60 | crate::architect::kit::M_FLAME => true,
         41 => layer == 255,
         crate::pbr::M_PBR => {
             mats.get(pbr_index(flags)).is_some_and(|g| g.tex2[1] & crate::pbr::F_BLEND != 0)
@@ -953,8 +953,8 @@ pub struct EntityStats {
     /// instances drawn in the camera view (inside its frustum), and draw calls there
     pub drawn: u32,
     pub draws: u32,
-    /// instances drawn into shadow cascades 0, 1, 2, and draw calls for all three
-    pub drawn_shadow: [u32; 3],
+    /// instances drawn into each shadow cascade (0 in a frame that reuses it), and draw calls for all four
+    pub drawn_shadow: [u32; 4],
     pub draws_shadow: u32,
     /// instances the instance buffer holds now, and the most it may grow to
     pub instance_capacity: u32,
@@ -962,10 +962,10 @@ pub struct EntityStats {
     /// the mesh arena: bytes in use and allocated (vertices and indices), and how often it grew
     pub arena_bytes: [u64; 2],
     pub arena_grows: u32,
-    /// triangles of the instanced draws in the camera view and in shadow cascades 0..2 (the cluster path's are in
+    /// triangles of the instanced draws in the camera view and in the shadow cascades (the cluster path's are in
     /// `meshlets`)
     pub triangles: u64,
-    pub triangles_shadow: [u64; 3],
+    pub triangles_shadow: [u64; 4],
     /// the cluster (meshlet) path (meshlets.rs)
     pub meshlets: crate::meshlets::MeshletStats,
 }
@@ -3860,8 +3860,8 @@ impl Renderer {
         part = crate::perf::Stopwatch::new();
         // Which entities each view can see: the sphere round each (from the selection) against the view's planes;
         // into a shadow cascade only the casters the selection chose for it. A town is thousands of meshes, each a
-        // draw call in the main view and three cascades; most are behind the camera or outside a cascade.
-        let mut ents_seen: [Vec<bool>; 4] = Default::default();
+        // draw call in the main view and the cascades; most are behind the camera or outside a cascade.
+        let mut ents_seen: [Vec<bool>; NUM_VIEWS] = Default::default();
         if n_ents > 0 {
             let bounds = &f.entity_bounds[..n_ents];
             let views: Vec<(usize, &mut Vec<bool>)> = ents_seen.iter_mut().enumerate().collect();
@@ -4129,10 +4129,10 @@ impl Renderer {
         // every pass's entity draws, in one buffer
         let mut runs = EntRuns::default();
         let ents = &f.entities[..n_ents];
-        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass, mut run_road) = ([EntRun::default(); 3], EntRun::default(), EntRun::default(), EntRun::default(), EntRun::default());
+        let (mut run_shadow, mut run_main, mut run_fade, mut run_glass, mut run_road) = ([EntRun::default(); 4], EntRun::default(), EntRun::default(), EntRun::default(), EntRun::default());
         let mut run_local = vec![];
         if n_ents > 0 {
-            for c in 0..3 {
+            for c in 0..4 {
                 if f.cull.views[c + 1].active {
                     run_shadow[c] = runs.add(ents, &ents_seen[c + 1], 0..n_ents);
                 }
@@ -4428,7 +4428,7 @@ impl Renderer {
                 draw_args(&mut pass, &self.veg_draws_buf, first, n);
                 draws += n;
             }
-            if n_ents > 0 && c < 3 {
+            if n_ents > 0 {
                 pass.set_pipeline(&self.p_ent_shadow);
                 pass.set_bind_group(2, &self.bg_ent, &[]);
                 pass.set_vertex_buffer(0, self.ent_arena.vbuf.slice(..));
@@ -4439,7 +4439,7 @@ impl Renderer {
                 ent_stats.draws_shadow += r.draws;
                 ent_stats.drawn_shadow[c] = r.drawn;
                 ent_stats.triangles_shadow[c] = r.tris;
-                if let Some(ml) = self.meshlet.as_ref().filter(|m| m.on[2 + c]) {
+                if let Some(ml) = self.meshlet.as_ref().filter(|m| c < 3 && m.on[2 + c]) {
                     pass.set_pipeline(self.p_ent_shadow_cl.get());
                     ml.draw(&mut pass, 2 + c);
                     draws += 1;
