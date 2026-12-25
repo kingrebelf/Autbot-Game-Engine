@@ -55,7 +55,7 @@ pub fn hips(kind: usize) -> Vec3 {
             .iter()
             .map(|k| {
                 let (l, s) = look(k);
-                let (x, front, hip) = if *k == "bus" {
+                let (x, front, hip) = if matches!(*k, "bus" | "omnibus") {
                     citybus::seat(&l)
                 } else if matches!(*k, "vintage" | "delivery") {
                     vintage::seat(&l)

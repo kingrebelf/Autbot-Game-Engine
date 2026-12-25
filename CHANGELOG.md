@@ -38,6 +38,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   hubcaps, a bonnet between its wings and the colours of the 1950s and 60s (`"classic"`), the last of them until 1990.
 - Old streets have delivery vans of their own (`"delivery"`): the chassis and front of the 1930 saloon, a square body with
   two doors at the back and the spare wheel in the wing, in the colours shops had.
+- Streets of before about 1980 have the bus of their time (`"omnibus"`): a round roof in cream, small panes in painted
+  pillars, a windscreen in two halves, round lamps, a destination blind of cloth, brown leather seats.
 - The town bus has a flat front with a big windscreen and a lit destination sign, glass nearly all round, two folding
   doors on the kerb side, a low floor, seats, poles and a driver's place. People board at its front door.
 - The van has flush sides, sliding doors on a rail, rear doors with panes, rub strips and unpainted bumpers.

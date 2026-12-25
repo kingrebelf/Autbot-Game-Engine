@@ -23,7 +23,7 @@ pub enum Style {
 impl Style {
     pub fn of(kind: &str) -> Style {
         match kind {
-            "van" | "bus" => Style::Steel,
+            "van" | "bus" | "omnibus" => Style::Steel,
             "classic" => Style::Capped,
             "vintage" | "delivery" => Style::Wire,
             "hatch" => Style::Spokes(7),

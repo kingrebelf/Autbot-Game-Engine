@@ -77,6 +77,8 @@ pub enum BodyKind {
     Van,
     /// goes round the bus stops (bus.rs)
     Bus,
+    /// and one of the 1940s to 60s
+    Omnibus,
 }
 
 impl BodyKind {
@@ -92,6 +94,7 @@ impl BodyKind {
             BodyKind::Delivery => "delivery",
             BodyKind::Van => "van",
             BodyKind::Bus => "bus",
+            BodyKind::Omnibus => "omnibus",
         }
     }
     /// length, width (m) of the procedural car
@@ -105,7 +108,7 @@ impl BodyKind {
             BodyKind::Classic => (4.55, 1.7),
             BodyKind::Vintage | BodyKind::Delivery => (4.2, 1.68),
             BodyKind::Van => (5.2, 2.0),
-            BodyKind::Bus => (7.5, 2.2),
+            BodyKind::Bus | BodyKind::Omnibus => (7.5, 2.2),
         }
     }
 }

@@ -47,7 +47,7 @@ fn procedural_cars_build() {
             println!("{k}: level {lod}: {n} triangles, a wheel {}", wheel.indices.len() / 3);
             assert_eq!(m.indices.len(), body.indices.len() + 4 * wheel.indices.len());
             // (a bus is larger, and there are few of them)
-            let most = [150_000, 34_000, 15_000, if *k == "bus" { 3_600 } else { 2_600 }][lod];
+            let most = [150_000, 34_000, 15_000, if matches!(*k, "bus" | "omnibus") { 3_600 } else { 2_600 }][lod];
             assert!(n < last / 2 && n < most, "{k}: level {lod} has {n} triangles");
             last = n;
             // see-through panes only close by, where there is a cabin behind them
@@ -56,7 +56,7 @@ fn procedural_cars_build() {
             let top = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
             let low = m.vertices.iter().map(|v| v.pos[1]).fold(f32::MAX, f32::min);
             // (the bus carries its cooler on the roof)
-            let over = if *k == "bus" { 0.22 } else { 0.12 };
+            let over = if matches!(*k, "bus" | "omnibus") { 0.22 } else { 0.12 };
             assert!((top as f64 - height).abs() < over && low.abs() < 0.05, "{k}: level {lod} from {low} to {top}, {height} high");
         }
         let dt = super::super::drivetrain::Drivetrain::new(&d);
@@ -275,7 +275,7 @@ fn drivers_fit_their_cars() {
         println!("driver {who}: {lo:.2} to {hi:.2}, {} triangles", m.indices.len() / 3);
         for (k, kind) in KINDS.iter().enumerate() {
             let (l, s) = look(kind);
-            let w = if *kind == "bus" { citybus::wheel(&l) } else if matches!(*kind, "vintage" | "delivery") { vintage::wheel(&l) } else { fitout::steering(&coach::Coach::new(l, kind, s.wheel_r, 10.0)) };
+            let w = if matches!(*kind, "bus" | "omnibus") { citybus::wheel(&l) } else if matches!(*kind, "vintage" | "delivery") { vintage::wheel(&l) } else { fitout::steering(&coach::Coach::new(l, kind, s.wheel_r, 10.0)) };
             let h = drivers::hips(k);
             let wheel = Vec3::new(-w.x as f32, w.z as f32, w.y as f32);
             let near = m.vertices.iter().map(|v| (Vec3::from(v.pos) + h - wheel).length()).fold(9.0, f32::min);

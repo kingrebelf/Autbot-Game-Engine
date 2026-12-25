@@ -39,7 +39,7 @@ use look::Look;
 mod tests;
 
 /// The kinds on offer, for tools and docs.
-pub const KINDS: &[&str] = &["sedan", "hatch", "van", "bus", "estate", "suv", "pickup", "classic", "vintage", "delivery"];
+pub const KINDS: &[&str] = &["sedan", "hatch", "van", "bus", "estate", "suv", "pickup", "classic", "vintage", "delivery", "omnibus"];
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spec {
@@ -68,7 +68,7 @@ pub fn spec(kind: &str) -> Option<Spec> {
         "pickup" => Spec { length: 5.4, width: 1.92, body_h: 0.84, cabin_h: 0.66, mass: 2050.0, wheelbase: 3.3, track: 1.64, wheel_r: 0.385, torque: 420.0 },
         "van" => Spec { length: 5.0, width: 1.95, body_h: 1.05, cabin_h: 0.75, mass: 2000.0, wheelbase: 3.1, track: 1.68, wheel_r: 0.33, torque: 320.0 },
         // (a town's small bus: some twenty seats)
-        "bus" => Spec { length: 7.3, width: 2.2, body_h: 1.05, cabin_h: 1.42, mass: 5200.0, wheelbase: 4.35, track: 1.84, wheel_r: 0.37, torque: 640.0 },
+        "bus" | "omnibus" => Spec { length: 7.3, width: 2.2, body_h: 1.05, cabin_h: 1.42, mass: 5200.0, wheelbase: 4.35, track: 1.84, wheel_r: 0.37, torque: 640.0 },
         _ => return None,
     })
 }

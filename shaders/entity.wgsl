@@ -2844,9 +2844,10 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let flake = e.shade.w;
             let edge = pow(1.0 - nov, 2.0);
             m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake);
-            if (flake > 0.0 && near > 0.0) {
-                let s = h1(uv * 2600.0, 703u);
-                m.alb *= 1.0 + (step(0.93, s) * 2.2 - 0.15) * flake * near;
+            // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
+            let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
+            if (grain > 0.0) {
+                m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
             m.f0 = mix(0.03, 0.03 + 0.4 * lum(base), flake);

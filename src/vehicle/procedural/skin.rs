@@ -38,8 +38,8 @@ fn other_side(m: Mat) -> Mat {
 /// The body without its wheels, in pieces.
 fn pieces(l: &Look, s: &Spec, kind: &str, coarse: f64) -> Vec<Piece> {
     // (the bus is large, and seen from further off)
-    if kind == "bus" {
-        return super::citybus::pieces(l, s.wheel_r, if coarse < 1.5 { coarse * 1.15 } else { coarse }, other_side);
+    if matches!(kind, "bus" | "omnibus") {
+        return super::citybus::pieces(l, s.wheel_r, kind == "omnibus", if coarse < 1.5 { coarse * 1.15 } else { coarse }, other_side);
     }
     if matches!(kind, "vintage" | "delivery") {
         return super::vintage::pieces(l, kind == "delivery", s.wheel_r, coarse, other_side);
@@ -105,7 +105,7 @@ pub fn soft(d: &VehicleDef, l: &Look, s: &Spec, coarse: f64) -> Visual {
     e.lump((lo + hi) * 0.5, (hi - lo) * 0.5, id, 0.15, 4, CAST, |q| q);
     e.lump(DVec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, hi.z), DVec3::new((hi.x - lo.x) * 0.38, (hi.y - lo.y) * 0.32, 0.05), id, 0.3, 4, PLASTIC, |q| q);
     // (the town bus has it under the rear seats, out of sight)
-    if d.config != "bus" {
+    if !matches!(d.config.as_str(), "bus" | "omnibus") {
         all.push(e);
     }
     for w in &d.wheels {

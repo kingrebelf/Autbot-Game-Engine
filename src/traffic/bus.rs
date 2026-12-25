@@ -111,9 +111,11 @@ pub fn maintain(sim: &mut TrafficSim, net: &RoadNetwork) {
             continue;
         }
         let mut c = spawn::new_car(sim, Seg::Lane(at.lane), at.s, Some(Personality::Calm));
-        c.body = BodyKind::Bus;
+        // (firms kept a bus longer than people their cars)
+        let old = !sim.cfg.any_year && net.road(RoadId(at.lane.road)).and_then(|r| r.year).is_some_and(|y| y < 1975 + (c.id % 10) as i32);
+        c.body = if old { BodyKind::Omnibus } else { BodyKind::Bus };
         (c.len, c.width) = BodyKind::Bus.size();
-        c.paint = [0.55, 0.06, 0.05];
+        c.paint = if old { [0.17, 0.014, 0.013] } else { [0.55, 0.06, 0.05] };
         c.signals = true;
         c.runs_red = false;
         c.p.overtakes = false;
