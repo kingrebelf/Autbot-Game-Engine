@@ -1988,7 +1988,7 @@ fn shape_extra(b: u32, p: WPos, q: ShapeQ, cut: f32, h: f32) -> f32 {
         let brk = 0.6 * e1 + 0.4 * e2;
         let m0 = min(q.cliff - 2.0, 1.0);
         let m4 = clamp(m0 + 1.2 * m0 * (1.0 - m0) * brk, 0.0, 1.0) * 4.0;
-        let m = (floor(m4) + smoothstep(0.30, 0.70, m4 - floor(m4))) * 0.25;
+        let m = m0 + ((floor(m4) + smoothstep(0.30, 0.70, m4 - floor(m4))) * 0.25 - m0) * smoothstep(80.0, 160.0, a0);
         let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
         let n = fbm3(p, 1, 11u, 3u, seed ^ 0xb077u);
         o += m * open * (18.0 * smoothstep(-0.06, 0.04, n) + 80.0 * smoothstep(0.04, 0.07, n) + 60.0 * smoothstep(0.20, 0.23, n));

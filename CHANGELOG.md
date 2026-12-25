@@ -14,8 +14,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Peaks with horns, canyon walls with buttresses
 - High ridges no longer end in one level line: horns stand up to 300 m over their shoulders, with saddles between them.
 - The walls round canyon country are broken into bays, buttresses and pinnacles that step up over ledges. They were smooth cones.
-- This changes the height of the land there (only above 800 m, and at the edge of canyon country). Towns and roads of a new
-  world are planned on the new land.
+- This changes the height of the land there (above 800 m, and at high edges of canyon country). Low land, where towns stand,
+  keeps its height.
 
 ### Skylines by night from far off
 - Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,

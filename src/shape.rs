@@ -503,13 +503,14 @@ impl Shape {
         if q.cliff > 2.0 {
             // The edge of canyon country and of each butte is a wall some hundreds of metres high within fifty: from the
             // fields alone it was a smooth cone. Bays and buttresses (64 m and 27 m) move the wall in and out, and it goes
-            // up in four steps, each a cliff with a ledge on top.
+            // up in four steps, each a cliff with a ledge on top. Only on high ground: the low country, where people
+            // build, keeps its gentle edge.
             let e1 = vnoise3(p, 1, 6, seed ^ 0xb078).x;
             let e2 = vnoise3(p, 3, 6, seed ^ 0xb079).x;
             let brk = 0.6 * e1 + 0.4 * e2;
             let m0 = (q.cliff - 2.0).min(1.0);
             let m4 = (m0 + 1.2 * m0 * (1.0 - m0) * brk).clamp(0.0, 1.0) * 4.0;
-            let m = (m4.floor() + smoothstep(0.30, 0.70, m4 - m4.floor())) * 0.25;
+            let m = m0 + ((m4.floor() + smoothstep(0.30, 0.70, m4 - m4.floor())) * 0.25 - m0) * smoothstep(80.0, 160.0, a0);
             // buttes and mesas standing on the plains: where a 2 km noise is over a threshold the ground
             // steps up 80 m behind a cliff (a talus apron at its foot), and the largest carry a second tier
             let open = smoothstep(4.0, 30.0, a0) * (1.0 - smoothstep(2.0, 12.0, cut));
