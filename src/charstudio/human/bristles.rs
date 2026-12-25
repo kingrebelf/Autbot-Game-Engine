@@ -52,7 +52,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
         "moustache" => (330, 8.0 + 6.0 * g.f()),
         "goatee" => (560, 8.0 + 12.0 * g.f()),
-        "beard" => (1900, 11.0 + 22.0 * g.f().powf(1.4)),
+        "beard" => (1600, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;

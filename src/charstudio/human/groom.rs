@@ -135,7 +135,7 @@ impl Around {
             let of = || (0..p.base.len()).filter(|&i| !p.ring[i].is_empty() && is_ear(p.base[i]) && p.base[i].x * s > 0.0);
             let (lo, hi) = of().fold((Vec3::MAX, Vec3::MIN), |a, i| (a.0.min(b.v[i]), a.1.max(b.v[i])));
             // (hair presses them to the head)
-            ((lo + hi) * 0.5 - Vec3::X * (s * 0.14 * (hi.x - lo.x)), (hi - lo) * Vec3::new(0.36, 0.5, 0.5))
+            ((lo + hi) * 0.5 - Vec3::X * (s * 0.14 * (hi.x - lo.x)), (hi - lo) * Vec3::new(0.30, 0.5, 0.5))
         });
         Around { lo, dim, start: count, pts, ears }
     }
@@ -660,9 +660,11 @@ impl Head<'_> {
             let long = matches!(self.style, "bob" | "long" | "curly");
             let want = if long { (flow * (hold * near) + Vec3::NEG_Y * (1.0 - hold * near) + bend).normalize_or(dir) } else { (flow + bend).normalize_or(dir) };
             // a cut that ends at the jaw is dried round: it curves in under it
-            let round = if self.style == "bob" { 0.42 } else { 0.10 };
-            let want = if long && self.style != "curly" && p.y < ward.body.marks.eyes[0].y {
-                (want + Vec3::new(self.skull.x - p.x, 0.0, (self.skull.z - p.z) * 0.6).normalize_or_zero() * round * sstep(0.0, 0.05, ward.body.marks.eyes[0].y - p.y)).normalize_or(want)
+            // (below the ears: over them it would be pulled in and pushed out by turns)
+            let round = if self.style == "bob" { 0.50 } else { 0.10 };
+            let under = ward.body.marks.mouth.y + 0.012 * self.k;
+            let want = if long && self.style != "curly" && p.y < under {
+                (want + Vec3::new(self.skull.x - p.x, 0.0, (self.skull.z - p.z) * 0.6).normalize_or_zero() * round * sstep(0.0, 0.03, under - p.y)).normalize_or(want)
             } else {
                 want
             };
@@ -886,10 +888,10 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline)
-        let mut cover = scalp(q, h.me.back, h.me.line).powf(2.0);
+        let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.0 } else { 1.3 });
         if parted {
             // the scalp shows a little along the parting
-            cover *= 1.0 - 0.35 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
+            cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
         }
         let tg = tag(0.36, ink.share(q, 0.5), 0.5);
         sink.p.pos.push(x + n * up);
@@ -948,7 +950,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
-        let bend = Vec3::new(rng.normal(0.22), rng.normal(0.12), rng.normal(0.22));
+        let bend = Vec3::new(rng.normal(0.13), rng.normal(0.08), rng.normal(0.13));
         let len = c.len * (0.7 + 0.3 * r.grow);
         let line = h.grow(r, &Comb { len: len * 1.35 + 0.0025 * h.k, ..c }, bend);
         let line = even(&line, if d.n < 0.5 { 2 } else { 3 });
@@ -1059,8 +1061,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let bend = g.bend + j.side * if loose { 0.10 } else { 0.02 } * if up { 0.4 } else { 1.0 };
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-                let seg = if curly { 0.0088 } else if long { 0.030 - 0.009 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
-                let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else if m.wave > 0.4 { 17 } else { 14 }) + 1;
+                let seg = if curly { 0.0088 } else if long { 0.031 - 0.005 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
+                let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else { 14 }) + 1;
                 let mut line = even(&raw, rows);
                 let lead = even(&g.line, rows);
                 // the lock draws together
