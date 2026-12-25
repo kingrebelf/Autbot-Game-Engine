@@ -2717,7 +2717,7 @@ fn leaf_tuft(i: VOut) -> f32 {
 // own image has shrunk to an even oval by then, and a crown of even ovals is a stack of plates.
 fn spray_lace(i: VOut) -> f32 {
     let rim = length(vec2f((i.uv.x - 0.5) * 2.0, (i.uv.y - 0.5) * 1.8));
-    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.44 - 0.68 * rim);
+    return smoothstep(-0.10, 0.12, leaf_tuft(i) + 0.50 - 0.68 * rim);
 }
 
 // Coverage of a fragment (1 or 0). The one place that decides which pixels

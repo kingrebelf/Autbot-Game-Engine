@@ -2789,6 +2789,11 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Stills without a weave
 - Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
   the dots of its first frame for dozens of frames; its first frames now count alike.
+- **Hedges of leaves, fuller street trees, a richer forest floor.** Clipped hedges were near-black smooth boxes: they are now
+  lit like the crowns of trees, made of sprigs with dark hollows between them, rounded at their ends and frayed by the
+  shoots grown since the last cut. Oak, beech and birch crowns hold more leaves. Wheat laid by the wind no longer looks
+  hatched, and a field thins out in a ragged edge. Leaf litter in the sun is brown instead of sandy, with mould and green
+  between the leaves. Maples seen from below have smaller leaves, and more of them.
 
 ## 0.1.0
 
