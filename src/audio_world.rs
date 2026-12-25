@@ -156,10 +156,8 @@ pub fn surroundings(e: &mut Engine) {
     let (roof, indoors) = {
         let mut boxes = vec![];
         let c = e.scripts.ctx.borrow();
-        for ent in c.entities.iter() {
-            let (x, z) = (ent.position[0] as f64 - head.x, ent.position[2] as f64 - head.z);
-            let r = ent.scale[0].max(ent.scale[2]) as f64;
-            if !ent.collider || r < 1.0 || x * x + z * z > (r + 16.0) * (r + 16.0) || ent.mesh.starts_with("tree:") {
+        for ent in crate::audio::solid_near(&c.entities, head, |x| x.scale[0].max(x.scale[2]) as f64 + 16.0) {
+            if ent.scale[0].max(ent.scale[2]) < 1.0 || ent.mesh.starts_with("tree:") {
                 continue;
             }
             if let Some(p) = entity_pos(e, ent) {

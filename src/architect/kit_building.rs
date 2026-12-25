@@ -301,6 +301,8 @@ struct Style {
     /// many windows: leave out the smallest pieces
     lite: bool,
     party: bool,
+    /// how far down the footing goes (below 0): whatever stands on the ground beside the walls reaches it too
+    foot: f32,
     /// the name for its signs, the year and region of their letters
     sign: String,
     year: i32,
@@ -506,6 +508,7 @@ fn style(s: &KitSpec) -> Style {
         garden: matches!(s.form.as_str(), "" | "mansion" | "modern_villa") && !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
         lite: false,
         party: s.party_wall,
+        foot: -s.plinth.max(0.3),
         sign: s.sign.clone(),
         year: s.year,
         region: s.region.clone(),
@@ -643,9 +646,18 @@ fn stains(id: u32) -> bool {
     matches!(id, M_PLASTER | M_BRICK | M_STONE | M_SIDING | M_CONCRETE | M_RUBBLE | M_MUD)
 }
 
+/// How far from a corner of a building its walls begin to turn (metres).
+const ARRIS: f32 = 0.035;
+
 /// A wall from y0 to y1 with holes for its openings, then the openings themselves.
 #[allow(clippy::too_many_arguments)]
 fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat) {
+    wall_round(k, st, f, len, y0, y1, ops, m, [false; 2]);
+}
+
+/// [`wall`] with the edge at its start and at its end worn round where `round` says so.
+#[allow(clippy::too_many_arguments)]
+fn wall_round(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat, round: [bool; 2]) {
     let ops: Vec<Op> = ops.iter().copied().filter(|o| o.u0 > -1e-3 && o.u1 < len + 1e-3 && o.y0 > y0 - 1e-3 && o.y1 < y1 + 1e-3 && o.u1 - o.u0 > 0.2 && o.y1 - o.y0 > 0.2).collect();
     // what the rain washes off the sills runs down the wall under them: strips [u0, u1, foot, top] cut out of the wall
     // (entity.wgsl reads the tag, and in `ao` how far up a strip a point is)
@@ -664,6 +676,7 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
             }
         }
     }
+    let soft = !st.lite && !st.quoins && stains(m.id) && k.m.triangles() < 16_000;
     let mut ys: Vec<f32> = vec![y0, y1];
     for (a, b) in ops.iter().map(|o| (o.y0, o.y1)).chain(strips.iter().map(|t| (t[2], t[3]))) {
         ys.push(a);
@@ -680,7 +693,18 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
         let mut u = 0.0;
         for (c0, c1) in cuts.iter().chain(std::iter::once(&(len, len))) {
             if *c0 > u + 1e-4 {
-                k.rect_n(f.o, f.t, Vec3::Y, u, *c0, a, b, Vec2::ZERO, m, [ao_at(a), ao_at(b)], f.n);
+                let ao = [ao_at(a), ao_at(b)];
+                let (mut from, mut to) = (u, *c0);
+                // nobody ever built a corner as sharp as a razor: its last few centimetres turn towards the next wall
+                if soft && round[0] && u == 0.0 && to > 3.0 * ARRIS {
+                    k.rect_bent(f.o, f.t, Vec3::Y, [0.0, ARRIS], [a, b], m, ao, [(f.n - f.t).normalize(), f.n]);
+                    from = ARRIS;
+                }
+                if soft && round[1] && to >= len - 1e-4 && to - from > 3.0 * ARRIS {
+                    k.rect_bent(f.o, f.t, Vec3::Y, [to - ARRIS, to], [a, b], m, ao, [f.n, (f.n + f.t).normalize()]);
+                    to -= ARRIS;
+                }
+                k.rect_n(f.o, f.t, Vec3::Y, from, to, a, b, Vec2::ZERO, m, ao, f.n);
             }
             u = u.max(*c1);
         }
@@ -1375,7 +1399,10 @@ fn mass(k: &mut Kb, st: &Style, s: &KitSpec, m: &Mass, r: &mut R) {
         if m.faces[i] == Fa::Shop {
             shop_wall(k, st, s, m, f, *len, &ops, r);
         } else {
-            wall(k, st, f, *len, m.y0, top, &ops, &st.wall_mat);
+            // (where the next wall stands in the open, this one's edge is worn round)
+            let open = |j: usize| m.faces[j] != Fa::Skip && !(st.party && j % 2 == 1);
+            let round = [open(i) && open((i + 3) % 4), open(i) && open((i + 1) % 4)];
+            wall_round(k, st, f, *len, m.y0, top, &ops, &st.wall_mat, round);
         }
         if !matches!(m.faces[i], Fa::Arcade | Fa::Blind) || (m.faces[i] == Fa::Blind && !st.party) {
             clutter(k, st, s, m, f, *len, i, &ops);
@@ -5033,7 +5060,9 @@ fn barn(k: &mut Kb, c: &Cx, r: &mut R) {
 fn buttress(k: &mut Kb, st: &Style, f: &Fr, u: f32, w: f32, out: f32, h: f32) {
     let m = st.wall_mat;
     let (a, b) = (u - w * 0.5, u + w * 0.5);
-    for (y0, y1, d) in [(-0.2, h * 0.5, out), (h * 0.5, h * 0.86, out * 0.62)] {
+    // it stands on the same footing as the wall, down to the lowest ground around the building
+    slab(k, f, [a - 0.06, b + 0.06], [st.foot, 0.05], [0.0, out + 0.12], &st.plinth);
+    for (y0, y1, d) in [(0.05, h * 0.5, out), (h * 0.5, h * 0.86, out * 0.62)] {
         slab(k, f, [a, b], [y0, y1], [0.0, d], &m);
         // weathered set-off
         let i = if d == out { out * 0.62 } else { 0.0 };
