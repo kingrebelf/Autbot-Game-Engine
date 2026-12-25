@@ -240,7 +240,7 @@ pub fn places_from_plans(name: Option<&str>) -> Vec<Place> {
             let o = p.outward();
             // (checked against walls and roads once the pavements are known)
             p.front = Some([p.door[0] + o[0] * 1.5, p.door[1] + o[1] * 1.5]);
-            p.year = crate::architect::agent::with_plan(&p.plan, |x| x.year);
+            p.year = crate::architect::agent::with_plan(&p.plan, |x| x.year_or_era());
             p.mask = p.offer_bits();
             p.open = default_open(&p);
             p
@@ -277,7 +277,7 @@ fn work_outside(places: &mut Vec<Place>) {
             let mut new = |kind: &str, label: &str, door: [f32; 2]| {
                 // (no building has such a number; it stays the same as long as the plan does)
                 n -= 1;
-                Place { plan: plan.clone(), building: n, kind: kind.into(), category: "away".into(), label: label.into(), region: region.clone(), tier: "middle".into(), door, front: Some(door), year: Some(s.year), ..Default::default() }
+                Place { plan: plan.clone(), building: n, kind: kind.into(), category: "away".into(), label: label.into(), region: region.clone(), tier: "middle".into(), door, front: Some(door), year: Some(s.year_or_era()), ..Default::default() }
             };
             let mut out = vec![];
             for f in s.features.iter().filter(|f| f.kind == "bus_stop").take(40) {
