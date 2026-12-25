@@ -52,8 +52,8 @@ macro_rules! sheet {
             count: $count,
             stalk: $stalk,
             broad: $broad,
-            colour: include_bytes!(concat!("../assets/scans/plants/", $name, "_c.jpg")),
-            shape: include_bytes!(concat!("../assets/scans/plants/", $name, "_m.jpg")),
+            colour: include_bytes!(concat!("../assets/scans/plants/leaves/", $name, "_c.jpg")),
+            shape: include_bytes!(concat!("../assets/scans/plants/leaves/", $name, "_m.jpg")),
         }
     };
 }
@@ -229,11 +229,11 @@ pub struct Bark {
 
 impl Bark {
     /// `mean`: the bark's colour in the open, linear (the photographs were taken under all kinds of light).
-    fn load(colour: &[u8], shape: &[u8], mean: Vec3) -> Bark {
-        let (c, s) = (decode(colour), decode(shape));
-        let n = c.width() as usize;
-        let mut col: Vec<[f32; 4]> = c.pixels().zip(s.pixels()).map(|(p, q)| [linear(p.0[0]), linear(p.0[1]), linear(p.0[2]), q.0[0] as f32 / 255.0]).collect();
-        let height = s.pixels().map(|q| q.0[1] as f32 / 255.0).collect();
+    fn load(name: &str, mean: Vec3) -> Option<Bark> {
+        let s = crate::scans::load("plants", name, None)?;
+        let n = s.n;
+        let mut col: Vec<[f32; 4]> = s.color_height.iter().zip(&s.normal_rough_ao).map(|(p, q)| [linear(p[0]), linear(p[1]), linear(p[2]), q[2] as f32 / 255.0]).collect();
+        let height = s.color_height.iter().map(|p| p[3] as f32 / 255.0).collect();
         let sum = col.iter().fold(Vec3::ZERO, |a, p| a + Vec3::new(p[0], p[1], p[2])) / col.len() as f32;
         let lum = |c: Vec3| c.dot(Vec3::new(0.2126, 0.7152, 0.0722)).max(1e-4);
         let g = Vec3::splat(lum(mean) / lum(sum)).lerp(mean / sum, 0.75);
@@ -242,7 +242,7 @@ impl Bark {
                 p[k] *= g[k];
             }
         }
-        Bark { n, col, height }
+        Some(Bark { n, col, height })
     }
 
     /// (colour, height 0..1, roughness)
@@ -269,8 +269,8 @@ pub fn bark(layer: u32) -> Option<&'static Bark> {
     use crate::vegtex::*;
     macro_rules! b {
         ($name:literal, $r:expr, $g:expr, $b:expr) => {{
-            static B: OnceLock<Bark> = OnceLock::new();
-            Some(B.get_or_init(|| Bark::load(include_bytes!(concat!("../assets/scans/plants/", $name, "_c.jpg")), include_bytes!(concat!("../assets/scans/plants/", $name, "_s.jpg")), Vec3::new($r, $g, $b))))
+            static B: OnceLock<Option<Bark>> = OnceLock::new();
+            B.get_or_init(|| Bark::load($name, Vec3::new($r, $g, $b))).as_ref()
         }};
     }
     match layer {
@@ -289,6 +289,14 @@ pub fn bark(layer: u32) -> Option<&'static Bark> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_leaf_scan_is_public_domain() {
+        let list: serde_json::Value = serde_json::from_str(include_str!("../assets/scans/plants/leaves/SOURCES.json")).unwrap();
+        for s in list["scans"].as_array().unwrap() {
+            assert!(s["licence"].as_str().unwrap().starts_with("CC0") && s["page"].as_str().unwrap().starts_with("https://"), "{s}");
+        }
+    }
 
     #[test]
     fn every_leaf_fills_its_cell_and_stands_on_its_base() {

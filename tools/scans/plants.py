@@ -145,9 +145,24 @@ def leaves():
                 sd = cv2.GaussianBlur(sd.astype(np.float32), (0, 0), 1.6)  # a clean outline when seen larger than it was taken
             sd = np.clip(sd / RANGE * 0.5 + 0.5, 0, 1) * 255
             M[y:y + cell, x:x + cell] = np.stack([oh, tr, sd], 2)  # b, g, r
-        cv2.imwrite(f"{OUT}/{name}_c.jpg", C, [cv2.IMWRITE_JPEG_QUALITY, 84])
-        cv2.imwrite(f"{OUT}/{name}_m.jpg", M, [cv2.IMWRITE_JPEG_QUALITY, 74, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, 0x111111])
-        print(name, C.shape, (os.path.getsize(f"{OUT}/{name}_c.jpg") + os.path.getsize(f"{OUT}/{name}_m.jpg")) // 1024, "KB")
+        cv2.imwrite(f"{OUT}/leaves/{name}_c.jpg", C, [cv2.IMWRITE_JPEG_QUALITY, 84])
+        cv2.imwrite(f"{OUT}/leaves/{name}_m.jpg", M, [cv2.IMWRITE_JPEG_QUALITY, 74, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, 0x111111])
+        print(name, C.shape, (os.path.getsize(f"{OUT}/leaves/{name}_c.jpg") + os.path.getsize(f"{OUT}/leaves/{name}_m.jpg")) // 1024, "KB")
+
+
+def save(name, c, h, r):
+    """A bark in the format of src/scans.rs (bottom row first): colour; normal and height; roughness."""
+    n = h.shape[0]
+    c, h, r = (np.flipud(np.clip(x, 0, 255).astype(np.float32)) for x in (c, h, r))
+    k = 0.02 * n / 255  # (relief 2 % of the square: the engine takes the normals from the height, others may not)
+    nx, ny = -(np.roll(h, -1, 1) - np.roll(h, 1, 1)) / 2 * k, -(np.roll(h, -1, 0) - np.roll(h, 1, 0)) / 2 * k
+    z = np.sqrt(nx * nx + ny * ny + 1)
+    s = np.stack([h, (ny / z * 0.5 + 0.5) * 255, (nx / z * 0.5 + 0.5) * 255], 2)
+    rr = cv2.resize(r, (n // 4, n // 4), interpolation=cv2.INTER_AREA)
+    full = [cv2.IMWRITE_JPEG_QUALITY, 78, cv2.IMWRITE_JPEG_SAMPLING_FACTOR, 0x111111]
+    cv2.imwrite(f"{OUT}/{name}_c.jpg", c.astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    cv2.imwrite(f"{OUT}/{name}_s.jpg", s.astype(np.uint8), full)
+    cv2.imwrite(f"{OUT}/{name}_r.jpg", np.stack([rr * 0, rr * 0 + 255, rr], 2).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 80])
 
 
 def birch(n=1024):
@@ -186,8 +201,7 @@ def birch(n=1024):
     ho = np.clip((oh - oh.min()) / np.ptp(oh), 0, 1)
     hh = hh * (1 - m) + (0.15 + 0.85 * ho) * m
     r = 0.55 + 0.35 * m2[..., 0]
-    cv2.imwrite(f"{OUT}/bark_birch_c.jpg", (np.clip(out, 0, 1) ** (1 / 2.2) * 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 85])
-    cv2.imwrite(f"{OUT}/bark_birch_s.jpg", (np.stack([hh * 0, hh, r], 2) * 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    save("bark_birch", np.clip(out, 0, 1) ** (1 / 2.2) * 255, hh * 255, r * 255)
 
 
 def barks(n=1024):
@@ -205,12 +219,10 @@ def barks(n=1024):
         h = h - 0.75 * broad
         lo, hi = np.percentile(h, [0.5, 99.5])
         h = np.clip((h - lo) / (hi - lo) * 255, 0, 255)
-        cv2.imwrite(f"{OUT}/{name}_c.jpg", c, [cv2.IMWRITE_JPEG_QUALITY, 85])
-        # green carries the height (it keeps the most detail in a JPEG), red the roughness
-        cv2.imwrite(f"{OUT}/{name}_s.jpg", np.stack([np.zeros_like(h), h, r.astype(np.float32)], 2).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 85])
+        save(name, c, h, r)
         print(name, (os.path.getsize(f"{OUT}/{name}_c.jpg") + os.path.getsize(f"{OUT}/{name}_s.jpg")) // 1024, "KB")
 
 
-os.makedirs(OUT, exist_ok=True)
+os.makedirs(OUT + "/leaves", exist_ok=True)
 leaves()
 barks()

@@ -181,7 +181,13 @@ pub fn pack(layers: &[Layer], max_mips: u32) -> TexArray {
     pack_impl(layers, max_mips, false)
 }
 
-/// As `pack`, for alpha cut-outs: every mip keeps the coverage of the full image.
+/// Leaf mips from this level on hold the share of the texel that leaves cover instead of the distance to their
+/// rim: a leaf is a few texels wide there, and an averaged distance runs a whole spray together into one lobed
+/// plate. veg.wgsl (`leaf_cover`) reads them so.
+pub const COVER_MIP: u32 = 3;
+
+/// As `pack`, for alpha cut-outs whose alpha is a distance field: every mip keeps the coverage of the full image,
+/// the small ones (`COVER_MIP`) as the coverage itself, and the colour is that of the leaves, not of the gaps.
 pub fn pack_cutout(layers: &[Layer], max_mips: u32) -> TexArray {
     pack_impl(layers, max_mips, true)
 }
@@ -208,6 +214,7 @@ fn pack_mode(layers: &[Layer], max_mips: u32, cutout: bool, close: bool) -> TexA
         .map(|l| {
             let (mut a, mut b, mut m) = (l.a.clone(), l.b.clone(), l.n);
             let cov = if cutout { coverage(&a) } else { 0.0 };
+            let mut mask: Vec<f32> = if cutout { a.iter().map(|p| if p[3] > 0.5 { 1.0 } else { 0.0 }).collect() } else { vec![] };
             let (mut oa, mut ob) = (Vec::with_capacity(n * n * 6), Vec::with_capacity(n * n * 6));
             for level in 0..mips {
                 for p in &a {
@@ -244,11 +251,33 @@ fn pack_mode(layers: &[Layer], max_mips: u32, cutout: bool, close: bool) -> TexA
                         }
                         out
                     };
-                    a = down(&a, close);
+                    let mut small = down(&a, close);
+                    let mut small_b = down(&b, false);
                     if cutout {
-                        preserve_coverage(&mut a, cov);
+                        preserve_coverage(&mut small, cov);
+                        let mut half = vec![0.0f32; h * h];
+                        for y in 0..h {
+                            for x in 0..h {
+                                let q = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| (y * 2 + dy) * m + x * 2 + dx);
+                                let sum: f32 = q.iter().map(|&i| mask[i]).sum();
+                                let o = y * h + x;
+                                half[o] = sum * 0.25;
+                                if sum > 0.0 {
+                                    for c in 0..3 {
+                                        small[o][c] = q.iter().map(|&i| a[i][c] * mask[i]).sum::<f32>() / sum;
+                                    }
+                                    for c in 0..4 {
+                                        small_b[o][c] = q.iter().map(|&i| b[i][c] * mask[i]).sum::<f32>() / sum;
+                                    }
+                                }
+                                if level + 1 >= COVER_MIP {
+                                    small[o][3] = half[o];
+                                }
+                            }
+                        }
+                        mask = half;
                     }
-                    b = down(&b, false);
+                    (a, b) = (small, small_b);
                     m = h;
                 }
             }

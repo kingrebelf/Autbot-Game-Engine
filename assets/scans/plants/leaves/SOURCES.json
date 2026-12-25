@@ -1,5 +1,5 @@
 {
- "about": "Photo scans of plants, all public domain (CC0 1.0: ambientcg.com and polyhaven.com publish everything under it). Cut out and packed by tools/scans/plants.py.",
+ "about": "Photo scans of leaves, twigs and flowers, all CC0 1.0, cut out and packed into the sheets of this folder by tools/scans/plants.py. (The barks are in ../../SOURCES.json.)",
  "scans": [
   {
    "id": "LeafSet016",
@@ -53,25 +53,6 @@
    "licence": "CC0 1.0",
    "used_in": [
     "daisy"
-   ]
-  },
-  {
-   "id": "Bark001",
-   "site": "ambientCG",
-   "page": "https://ambientcg.com/a/Bark001",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_oak",
-    "bark_birch (scars)"
-   ]
-  },
-  {
-   "id": "Bark004",
-   "site": "ambientCG",
-   "page": "https://ambientcg.com/a/Bark004",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_spruce"
    ]
   },
   {
@@ -153,60 +134,6 @@
    "licence": "CC0 1.0",
    "used_in": [
     "dock"
-   ]
-  },
-  {
-   "id": "bark_willow_02",
-   "site": "Poly Haven",
-   "page": "https://polyhaven.com/a/bark_willow_02",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_maple"
-   ]
-  },
-  {
-   "id": "chinese_hackberry_bark",
-   "site": "Poly Haven",
-   "page": "https://polyhaven.com/a/chinese_hackberry_bark",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_beech"
-   ]
-  },
-  {
-   "id": "pine_bark",
-   "site": "Poly Haven",
-   "page": "https://polyhaven.com/a/pine_bark",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_pine"
-   ]
-  },
-  {
-   "id": "palm_tree_bark",
-   "site": "Poly Haven",
-   "page": "https://polyhaven.com/a/palm_tree_bark",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_palm"
-   ]
-  },
-  {
-   "id": "japanese_zelkova_bark",
-   "site": "Poly Haven",
-   "page": "https://polyhaven.com/a/japanese_zelkova_bark",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_fig"
-   ]
-  },
-  {
-   "id": "sakura_bark",
-   "site": "Poly Haven",
-   "page": "https://polyhaven.com/a/sakura_bark",
-   "licence": "CC0 1.0",
-   "used_in": [
-    "bark_birch"
    ]
   }
  ]

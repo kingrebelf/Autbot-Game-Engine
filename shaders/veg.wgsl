@@ -133,9 +133,7 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
-const NEEDLE_SUB: f32 = 2.7;
-const NEEDLE_FRINGE: vec2f = vec2f(0.20, 0.60); // needle sprays far off: alpha where the fringe starts, and where it is solid
-const LEAF_FRINGE: vec2f = vec2f(0.18, 0.78); // the same for sprays of broad leaves
+const LEAF_FULL: f32 = 1.15; // sprays far off: a little fuller than their texture, for the leaves behind the first ones
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
 const SHED_GONE: f32 = 0.25; // share of the bare spray cards that are not drawn at all (the rest show their twigs)
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
@@ -2539,36 +2537,19 @@ fn veg_alpha(i: VOut) -> f32 {
         let s = bz_strand(i.opos, i.onormal, mix(430.0, 260.0, smoothstep(0.10, 0.45, i.uv.y)));
         a = 0.5 + (s.x - i.uv.x) * 4.0 - (1.0 - i.imp.w);
     } else if (mat == MAT_LEAF) {
-        let needle = is_needle(layer);
-        let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         // (the single-leaf layers are drawn only near by, and their small mips have lost the leaf: a shed leaf
         // on the ground (sea.w -1, litter_v) a few metres off takes a finer one, or nothing of it is left)
         let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
         let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg).a;
-        a = ta - thr;
-        // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
-        a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
-        if (needle) {
-            // Needle sprays further off: the needles are finer than a pixel, and a hard cut-out turns every
-            // spray into a tongue-shaped plate with a clean edge. The fringe of a spray is drawn as what it is,
-            // a thinning brush of needles: dense at the shoot, a haze at the tips.
-            let far = smoothstep(9.0, 30.0, length(i.rel));
-            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
-                // (and the spray itself is made of smaller sprays: without them its few branchlets merge into one lobed
-                // leaf half a metre across, a maple's on a spruce)
-                let sub = textureSampleGrad(leaf_a, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).a;
-                let fill = smoothstep(0.10, 0.36, sub);
-                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta + (fill - 0.72) * 0.55) > ign(i.clip.xy + vec2f(23.0, 41.0)));
-            }
-        }
-        if (layer <= 3 || layer == 6) {
-            // Broadleaf sprays further off: single leaves are finer than a few pixels, and the hard cut-out fills the
-            // gaps between them until a spray is one leaf half a metre across. As for the needles, the rim of the
-            // spray is drawn as the scatter of leaves it is, and its middle as full as the texture is.
-            let far = smoothstep(11.0, 34.0, length(i.rel));
-            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
-                a = select(-1.0, 1.0, smoothstep(LEAF_FRINGE.x, LEAF_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
-            }
+        a = ta - 0.5;
+        // Close by the alpha is a distance field and cuts a clean outline. Once a pixel is wider than a few texels,
+        // leaves and needles are finer than it: the small mips hold how much of it they cover (vegtex.rs COVER_MIP),
+        // and that share of the pixels is drawn. A spray stays the lace of single leaves it is, at every distance.
+        let texel = max(length(duv1), length(duv2)) * lg * 1024.0;
+        let lod = log2(max(texel, 1e-3));
+        if (lod > 1.6) {
+            let cover = mix(smoothstep(0.26, 0.74, ta), min(ta * LEAF_FULL, 1.0), clamp(lod - 1.8, 0.0, 1.0));
+            a = select(-1.0, 1.0, cover > ign(i.clip.xy + vec2f(23.0, 41.0)));
         }
         if (i.sea.w > 0.5) {
             // a bare spray further off: its twigs are finer than a pixel, and a hard cut-out either loses them
@@ -2581,8 +2562,8 @@ fn veg_alpha(i: VOut) -> f32 {
         // Up close the cut-out edge would be a staircase of whole pixels. The alpha channel is a distance
         // field (10 texels across, vegtex.rs), so the edge's true coverage is known: dither by it and let
         // temporal anti-aliasing resolve a clean, sharp outline.
-        let w = max(length(duv1), length(duv2)) * 102.4;
-        if (w < 0.45 && a > -0.5 * w) {
+        let w = texel * 0.1;
+        if (lod <= 1.6 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
         }
     } else if (mat == MAT_CAP && layer == 3) {
@@ -2672,6 +2653,13 @@ fn fs_shadow(i: VOut) {
     if (mat == MAT_LEAF) {
         let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a;
         a = ta - 0.4;
+        let lod = log2(max(max(length(duv1), length(duv2)) * 1024.0, 1e-3));
+        if (lod > 2.2) {
+            // the small mips hold the share leaves cover (vegtex.rs COVER_MIP): that share of the light is held back,
+            // in patches of a hand's width that stay put on the tree, and the ground is dappled
+            let leafy = floor(vec2f(dot(i.opos, lx), dot(i.opos, ly)) / 0.07);
+            a = min(ta * 1.3, 1.0) - 0.04 - 0.92 * hashf(i32(leafy.x), i32(leafy.y), i.seed + 55u);
+        }
         if (i.sea.w > 0.5) {
             // a bare spray where the shadow map is too coarse for its twigs: the shade of a haze of twigs, as it
             // is drawn from afar (veg_alpha), not of a cut-out that lost them or filled the card

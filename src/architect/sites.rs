@@ -661,6 +661,8 @@ impl<'a> Yard<'a> {
 
     /// Wrap up: the plan's radius, stats and facility.
     pub fn finish(mut self) -> SettlementPlan {
+        // the site's own roads meet with open kerbs
+        super::grading::join(&mut self.plan.roads.iter_mut().collect::<Vec<_>>());
         let c = Vec2::from(self.plan.centre);
         let mut r = 50.0f32;
         for p in &self.plan.pads {
