@@ -2757,8 +2757,8 @@ impl<'a> Ctx<'a> {
                 }) {
                     continue;
                 }
-                // the hood over a cooker goes up to the ceiling: cupboards stand to its sides
-                if key == "wall_cabinets" && placed.iter().any(|p| p.item == "stove" && {
+                // the hood over a cooker goes up to the ceiling: cupboards and shelves hang to its sides
+                if matches!(key, "wall_cabinets" | "wall_shelf" | "herb_bundles" | "wall_clock" | "picture") && placed.iter().any(|p| p.item == "stove" && {
                     let (c, along) = (p.body.centre(), if e.axis == Axis::X { (0.33, p.body.d() * 0.5) } else { (p.body.w() * 0.5, 0.33) });
                     Rect::new(c.x - along.0, c.y - along.1, c.x + along.0, c.y + along.1).overlaps(&body)
                 }) {
