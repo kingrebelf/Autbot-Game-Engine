@@ -5,6 +5,7 @@
 
 use super::kit::{Kb, Mat, M_BRICK, M_CONCRETE, M_CURB, M_DOOR, M_GLASS, M_GLOW, M_METAL, M_PAINT, M_PLASTER, M_ROOFING, M_RUBBLE, M_STONE, M_TIMBER, M_WOOD};
 use super::lettering::{self, Text};
+pub use super::wheeled::wheel;
 use crate::treegen::Mesh;
 use glam::{Mat3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -165,12 +166,6 @@ pub fn tube(k: &mut Kb, a: Vec3, b: Vec3, ra: f32, rb: f32, n: usize, m: &Mat) {
     loft(k, &[ring(a, ra), ring(b, rb)], |_, _| *m, true);
 }
 
-/// A wheel on an axle along x.
-pub fn wheel(k: &mut Kb, c: Vec3, r: f32, w: f32) {
-    tube(k, c - Vec3::X * w * 0.5, c + Vec3::X * w * 0.5, r, r, 12, &paint(TYRE));
-    tube(k, c - Vec3::X * (w * 0.5 + 0.02), c + Vec3::X * (w * 0.5 + 0.02), r * 0.55, r * 0.55, 10, &steel(GREY));
-}
-
 /// A braced box girder (four chords and diagonals) between two points, `w` square.
 pub fn truss(k: &mut Kb, a: Vec3, b: Vec3, w: f32, t: f32, m: &Mat) {
     let d = b - a;
@@ -281,89 +276,6 @@ fn stack(k: &mut Kb, s: &SiteItem) {
     }
 }
 
-/// Lorry: a rigid one before the motorways, else a tractor with a box trailer or a container. Its front along -z.
-fn lorry(k: &mut Kb, s: &SiteItem) {
-    let [w, h, l] = s.size;
-    let c0 = s.col(0, [0.7, 0.7, 0.7]);
-    let c1 = s.col(1, WHITE);
-    let old = s.tech < 6.8;
-    let hw = w * 0.5;
-    if s.tech < 6.0 {
-        // a horse wagon
-        bx(k, v(0.0, 1.15, 0.3), v(w * 0.8, 0.12, l * 0.6), &Mat::new(M_WOOD, [0.42, 0.3, 0.2]));
-        for x in [-1.0f32, 1.0] {
-            bx(k, v(x * w * 0.4, 1.45, 0.3), v(0.06, 0.6, l * 0.6), &Mat::new(M_TIMBER, [0.4, 0.27, 0.18]));
-            for (z, r) in [(-l * 0.18, 0.5), (l * 0.2, 0.65)] {
-                tube(k, v(x * w * 0.46, r, z), v(x * (w * 0.46 + 0.08), r, z), r, r, 14, &Mat::new(M_WOOD, [0.3, 0.2, 0.13]));
-            }
-            bar(k, v(x * 0.35, 0.9, -l * 0.25), v(x * 0.35, 0.95, -l * 0.5), 0.09, &Mat::new(M_WOOD, [0.42, 0.3, 0.2]));
-        }
-        for i in 0..6 {
-            bx(k, v(((i % 2) as f32 - 0.5) * w * 0.36, 1.55, 0.3 + ((i / 2) as f32 - 1.0) * l * 0.18), v(w * 0.32, 0.65, l * 0.15), &Mat::new(M_TIMBER, [0.52, 0.4, 0.27]));
-        }
-        return;
-    }
-    let cab = if old { 2.6 } else { 2.3 };
-    let hood = if old { 1.7 } else { 0.0 };
-    let z0 = -l * 0.5;
-    bx(k, v(0.0, 0.85, 0.0), v(0.9, 0.25, l - 0.4), &paint(DARK));
-    let ch = if old { 2.5 } else { h * 0.88 };
-    if hood > 0.0 {
-        bx(k, v(0.0, 1.15, z0 + hood * 0.5), v(w * 0.62, 0.9, hood), &paint(c0));
-        bx(k, v(0.0, 1.1, z0 - 0.02), v(w * 0.4, 0.7, 0.06), &steel(GREY).layer(1));
-    }
-    bx(k, v(0.0, 0.55 + (ch - 0.55) * 0.5, z0 + hood + cab * 0.5 - hood * 0.35), v(w * 0.96, ch - 0.55, cab - hood * 0.7 * 0.5), &paint(c0));
-    let zf = z0 + hood * 0.83 - 0.02;
-    bx(k, v(0.0, ch * 0.74, zf + 0.01), v(w * 0.86, ch * 0.27, 0.05), &paint(DARK));
-    for x in [-1.0f32, 1.0] {
-        bx(k, v(x * (hw * 0.96 + 0.005), ch * 0.72, zf + 0.75), v(0.03, ch * 0.24, 0.8), &paint(DARK));
-        bx(k, v(x * hw * 0.72, 0.85, z0 - 0.03), v(0.34, 0.2, 0.05), &Mat::new(M_GLOW, [1.0, 0.95, 0.8]).layer(64 + 20));
-        bx(k, v(x * hw * 0.8, 0.95, l * 0.5 + 0.01), v(0.3, 0.14, 0.05), &Mat::new(M_GLOW, [0.8, 0.05, 0.03]).layer(64 + 10));
-        bar(k, v(x * (hw + 0.15), ch * 0.62, zf + 0.25), v(x * (hw + 0.15), ch * 0.88, zf + 0.25), 0.12, &paint(DARK));
-    }
-    let b0 = z0 + hood * 0.75 + cab + 0.35;
-    if s.kind == "tank_lorry" || s.kind == "fuel_truck" {
-        let r = (h - 1.3) * 0.5;
-        tube(k, v(0.0, 1.25 + r, b0), v(0.0, 1.25 + r, l * 0.5 - 0.1), r, r, 18, &steel(c1));
-        bx(k, v(0.0, 1.25 + r * 2.0, (b0 + l * 0.5) * 0.5), v(0.5, 0.12, (l * 0.5 - b0) * 0.8), &steel(GREY));
-    } else {
-        let (y0, y1) = (1.15, h);
-        let m = if old { Mat::new(M_TIMBER, c1.map(|c| c * 0.7)) } else { paint(c1) };
-        bx(k, v(0.0, (y0 + y1) * 0.5, (b0 + l * 0.5) * 0.5), v(w, y1 - y0, l * 0.5 - b0), &m);
-        for x in [-1.0f32, 1.0] {
-            sign(k, s, "freight", v(x * (hw + 0.012), y0 + (y1 - y0) * 0.45, (b0 + l * 0.5) * 0.5), v(0.0, 0.0, -x), Vec3::Y, (y1 - y0) * 0.26, (l * 0.5 - b0) * 0.8, &paint(c0));
-            bx(k, v(x * (hw + 0.006), y0 + 0.12, (b0 + l * 0.5) * 0.5), v(0.01, 0.1, l * 0.5 - b0 - 0.2), &paint(c0));
-        }
-    }
-    let r = 0.5;
-    let mut ax = vec![z0 + 1.35];
-    if l > 11.0 {
-        ax.extend([b0 + 0.9, b0 + 2.1, l * 0.5 - 3.6, l * 0.5 - 2.4, l * 0.5 - 1.2]);
-    } else {
-        ax.push(l * 0.5 - 1.6);
-    }
-    for z in ax {
-        for x in [-1.0f32, 1.0] {
-            wheel(k, v(x * (hw - 0.18), r, z), r, 0.32);
-        }
-    }
-}
-
-/// A small works vehicle: a body with a cab at the front.
-fn cart(k: &mut Kb, s: &SiteItem) {
-    let [w, h, l] = s.size;
-    let c = s.col(0, YELLOW);
-    bx(k, v(0.0, h * 0.36, 0.0), v(w, h * 0.38, l), &paint(c));
-    bx(k, v(0.0, h * 0.72, -l * 0.18), v(w * 0.72, h * 0.5, l * 0.24), &paint(DARK));
-    bx(k, v(0.0, h * 0.98, -l * 0.18), v(w * 0.8, 0.08, l * 0.28), &paint(c));
-    for x in [-1.0f32, 1.0] {
-        for z in [-0.32, 0.32] {
-            wheel(k, v(x * w * 0.44, 0.38, z * l), 0.38, 0.26);
-        }
-    }
-    bx(k, v(0.0, h + 0.08, -l * 0.18), v(0.14, 0.14, 0.14), &Mat::new(M_GLOW, [1.0, 0.55, 0.1]).layer(30));
-}
-
 fn item(k: &mut Kb, s: &SiteItem) {
     let [w, h, l] = s.size;
     let (hw, hl) = (w * 0.5, l * 0.5);
@@ -453,70 +365,9 @@ fn item(k: &mut Kb, s: &SiteItem) {
                 bar(k, v(x, 1.0, -hl + 0.9), v(x, y0 + 1.0, -hl + 0.9 + n as f32 * 0.26), 0.05, &paint(YELLOW));
             }
         }
-        "air_stairs" => {
-            let n = (h / 0.22) as i32;
-            for i in 0..n {
-                bx(k, v(0.0, (i as f32 + 0.5) * 0.22 + 0.3, hl - 1.0 - i as f32 * (l - 2.2) / n as f32), v(w * 0.72, 0.05, 0.32), &grey);
-            }
-            let (a, b) = (v(0.0, 0.3, hl - 0.8), v(0.0, h + 0.2, -hl + 1.2));
-            for x in [-1.0f32, 1.0] {
-                let q = v(x * w * 0.39, 0.0, 0.0);
-                bar(k, a + q, b + q, 0.22, &paint(WHITE));
-                bar(k, a + q + Vec3::Y, b + q + Vec3::Y, 0.06, &grey);
-                bar(k, b + q, b + q + Vec3::Y, 0.06, &grey);
-                bar(k, v(x * w * 0.36, 0.4, -hl + 1.2), b + q, 0.14, &paint(WHITE));
-                for z in [-hl + 1.0, hl - 1.2] {
-                    wheel(k, v(x * w * 0.42, 0.3, z), 0.3, 0.2);
-                }
-            }
-            bx(k, v(0.0, h + 0.2, -hl + 0.6), v(w * 0.8, 0.1, 1.3), &grey);
-        }
-        "baggage_train" => {
-            // a small tractor and three carts
-            let t = 2.4;
-            bx(k, v(0.0, 0.65, -hl + t * 0.5), v(1.3, 0.6, t), &paint(YELLOW));
-            bx(k, v(0.0, 1.35, -hl + t * 0.62), v(1.2, 0.8, 0.9), &paint(DARK));
-            for z in [-hl + 0.5, -hl + t - 0.5] {
-                for x in [-0.6, 0.6] {
-                    wheel(k, v(x, 0.3, z), 0.3, 0.18);
-                }
-            }
-            for i in 0..3 {
-                let z = -hl + t + 0.5 + 1.3 + i as f32 * 2.95;
-                bx(k, v(0.0, 0.45, z), v(1.5, 0.12, 2.5), &grey);
-                bar(k, v(0.0, 0.4, z - 1.25), v(0.0, 0.4, z - 1.75), 0.08, &grey);
-                for x in [-0.6, 0.6] {
-                    for q in [-0.8, 0.8] {
-                        wheel(k, v(x, 0.22, z + q), 0.22, 0.14);
-                    }
-                    for q in [-1.2, 1.2] {
-                        bar(k, v(x * 1.2, 0.5, z + q), v(x * 1.2, 1.7, z + q), 0.05, &grey);
-                    }
-                }
-                bx(k, v(0.0, 1.72, z), v(1.55, 0.04, 2.5), &paint([0.3, 0.42, 0.5]));
-                for j in 0..7 {
-                    let u = (i * 7 + j) as u64;
-                    let c = [[0.1, 0.1, 0.12], [0.35, 0.08, 0.08], [0.1, 0.16, 0.32], [0.3, 0.3, 0.3], [0.28, 0.2, 0.12]][(hash(s.seed, u) * 4.99) as usize];
-                    bx(k, v(((j % 2) as f32 - 0.5) * 0.7, 0.66 + (j / 4) as f32 * 0.36, z + ((j / 2 % 2) as f32 - 0.5) * 1.1 + 0.1 * hash(s.seed, u + 40)), v(0.5, 0.33, 0.75), &paint(c));
-                }
-            }
-        }
-        "belt_loader" => {
-            cart(k, &SiteItem { size: [w, 1.5, l * 0.62], ..s.clone() });
-            k.beam(v(-0.35, 0.9, hl - 0.3), v(-0.35, h, -hl), Vec3::X.cross(v(0.0, h - 0.9, -l + 0.3)).normalize(), 0.9, 0.16, &paint(DARK));
-            for x in [-0.82, 0.12] {
-                bar(k, v(x, 1.0, hl - 0.3), v(x, h + 0.1, -hl), 0.09, &paint(YELLOW));
-            }
-        }
-        "fuel_truck" | "tank_lorry" | "lorry" => lorry(k, s),
-        "tug" | "forklift" | "yard_tractor" => {
-            cart(k, s);
-            if s.kind == "forklift" {
-                for x in [-0.4, 0.4] {
-                    bar(k, v(x, 0.1, -hl - 0.1), v(x, h * 1.25, -hl - 0.1), 0.1, &paint(DARK));
-                    bx(k, v(x, 0.12, -hl - 0.75), v(0.12, 0.05, 1.2), &grey);
-                }
-            }
+        "fuel_truck" | "tank_lorry" | "lorry" => super::wheeled::lorry(k, s),
+        "air_stairs" | "baggage_train" | "belt_loader" | "tug" | "forklift" | "yard_tractor" => {
+            super::wheeled::works(k, s);
         }
         "fuel_pump" => {
             bx(k, v(0.0, 0.08, 0.0), v(w + 0.6, 0.16, l + 0.6), &conc);
@@ -1076,41 +927,7 @@ fn item(k: &mut Kb, s: &SiteItem) {
                 tube(k, v(0.0, h * 0.62, i as f32 * l * 0.2), v(0.0, h, i as f32 * l * 0.2), 0.16, 0.09, 8, &paint([0.4, 0.2, 0.12]));
             }
         }
-        "wagon" => {
-            // a goods wagon: what it carries follows its seed
-            let y = 1.1;
-            bx(k, v(0.0, y, 0.0), v(w * 0.85, 0.28, l - 0.6), &paint(DARK));
-            for z in [-hl + 1.6, -hl + 3.4, hl - 3.4, hl - 1.6] {
-                for x in [-0.75, 0.75] {
-                    tube(k, v(x - 0.07, 0.46, z), v(x + 0.07, 0.46, z), 0.46, 0.46, 14, &steel(DARK));
-                }
-            }
-            for z in [-hl, hl] {
-                bar(k, v(-0.8, y, z * 0.97), v(0.8, y, z * 0.97), 0.16, &paint(DARK));
-            }
-            let c = s.col(0, [0.42, 0.18, 0.12]);
-            match s.seed % 4 {
-                0 if s.has("container") => container(k, v(0.0, y + 0.15, 0.0), 12.19f32.min(l - 1.0), 2.59, BOXES[(s.seed / 4 % 9) as usize], true),
-                1 if s.has("oil") => {
-                    tube(k, v(0.0, y + 1.45, -hl + 0.6), v(0.0, y + 1.45, hl - 0.6), 1.25, 1.25, 20, &steel([0.2, 0.2, 0.22]));
-                    tube(k, v(0.0, y + 2.6, 0.0), v(0.0, y + 3.0, 0.0), 0.4, 0.4, 10, &steel([0.2, 0.2, 0.22]));
-                }
-                2 => {
-                    for x in [-1.0f32, 1.0] {
-                        bx(k, v(x * w * 0.46, y + 0.95, 0.0), v(0.1, 1.7, l - 0.8), &steel(c).layer(1));
-                        bx(k, v(0.0, y + 0.95, x * (hl - 0.4)), v(w * 0.92, 1.7, 0.1), &steel(c));
-                    }
-                    bx(k, v(0.0, y + 1.3, 0.0), v(w * 0.88, 0.7, l - 1.0), &Mat::new(M_RUBBLE, [0.08, 0.08, 0.085]));
-                }
-                _ => {
-                    bx(k, v(0.0, y + 1.45, 0.0), v(w * 0.95, 2.6, l - 0.7), &if s.has("motorway") { steel(c).layer(1) } else { Mat::new(M_TIMBER, c) });
-                    k.beam(v(0.0, y + 2.85, -hl + 0.3), v(0.0, y + 2.85, hl - 0.3), Vec3::Y, w * 0.98, 0.22, &steel([0.3, 0.3, 0.32]));
-                    for x in [-1.0f32, 1.0] {
-                        bx(k, v(x * w * 0.48, y + 1.35, 0.0), v(0.05, 2.2, 1.9), &paint(c.map(|c| c * 0.75)));
-                    }
-                }
-            }
-        }
+        "wagon" => super::wheeled::wagon(k, s),
         "engine" => {
             let c = s.col(0, [0.15, 0.3, 0.2]);
             for i in 0..5 {
