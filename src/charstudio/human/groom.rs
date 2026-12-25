@@ -994,26 +994,27 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
-        let bend = Vec3::new(rng.normal(0.13), rng.normal(0.08), rng.normal(0.13));
+        let bend = Vec3::new(rng.normal(0.22), rng.normal(0.14), rng.normal(0.22));
         let len = c.len * (0.7 + 0.3 * r.grow);
         let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.45, ..c }, bend);
         let line = even(&line, if d.n < 0.5 { 2 } else { 3 });
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
-        let w = 0.0135 * h.k * if d.n < 0.5 { 2.2 } else { d.wide.sqrt() } * (0.8 + 0.5 * u);
+        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { d.wide.sqrt() } * (0.8 + 0.5 * u);
         let coil = h.me.coil > 0.5;
         let rib = Ribbon {
             line,
             face,
             // (a patch lit by its own lean is a tile: they are parts of one short nap)
             lit,
-            shard: 0.3,
+            shard: 0.08,
             wide: [w, w, w * 0.9],
-            tile: if r.grow < 0.55 { if coil { strands::coarse() } else { strands::crop(2 + (u2 * 2.0) as usize) } } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
-            tag: tag(0.44 + 0.12 * u, ink.share(r.q, u2), u),
-            occl: if fade { [0.66, 0.85] } else { [0.78, 0.95] },
-            round: 0.15,
+            tile: if r.grow < 0.62 { if coil { strands::coarse() } else { strands::crop(2 + (u2 * 2.0) as usize) } } else if coil { strands::coil((u2 * 2.0) as usize) } else { strands::nap() },
+            // (nor has it a colour of its own: neighbours that differ are scales)
+            tag: tag(0.47, ink.share(r.q, 0.5), 0.5),
+            occl: if fade { [0.78; 2] } else { [0.88; 2] },
+            round: 0.0,
         };
         let (refs, w, head) = (r.refs, r.w, sink.head);
         sink.lay(&rib, |_, _| (refs, w, W::one(head)));

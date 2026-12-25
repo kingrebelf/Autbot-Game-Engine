@@ -212,7 +212,8 @@ fn nap_of(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize)
         let (u, len) = (r.f(), 0.26 + 0.20 * r.f());
         let from = r.f() * (1.0 - len);
         let (lean, bow, half, id) = (r.normal(0.09), r.normal(0.035), 0.75 + 0.55 * r.f(), r.f());
-        let edge = (2.0 * (u - 0.5).abs()).powi(3).max((2.0 * (from + len * 0.5 - 0.5).abs()).powi(3));
+        // (thinning out over all of its outer half: where patches lie over one another no edge may show)
+        let edge = 1.0 - (1.0 - (2.0 * (u - 0.5).abs()).powf(1.8)) * (1.0 - (2.0 * (from + len * 0.5 - 0.5).abs() / 0.8).min(1.0).powf(1.8));
         if r.f() < edge {
             continue;
         }
@@ -293,7 +294,7 @@ pub fn atlas() -> image::RgbaImage {
     for k in 0..2 {
         scatter(&mut s, 8 * COL, (2 + k) * q, q, 85 + k as u64, 30, 0.10, [0.55, 0.95], |_| 1.0);
     }
-    nap_of(&mut s, 13 * COL, 0, q, 81, 620);
+    nap_of(&mut s, 13 * COL, 0, q, 81, 900);
     lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6 });
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
     lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 7, half: [0.9, 1.7], bundles: 6, gather: 0.15, waves: 0.0, swing: 0.0, short: 0.45, late: 0.4 });
