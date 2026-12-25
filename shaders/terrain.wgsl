@@ -2890,8 +2890,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // Boulders and single shrubs on open slopes, past the reach of the real ones and for as long as a pixel can show one:
     // each stands up out of the ground, lit on its sunny side, with its shadow beside it.
     let dot_w = smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt) * select(0.0, 1.0, dist > 260.0);
-    if (dot_w > 0.0) {
-        let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
+    let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
+    // (nothing to look for where none grow)
+    if (dot_w * thick > 0.0) {
         let sd = G.sun_dir.xyz - geo_n * dot(G.sun_dir.xyz, geo_n);
         // (what stands up is not drawn out as the ground is at a low angle: a pixel seen square on)
         let fpd = dist * G.screen.w;
