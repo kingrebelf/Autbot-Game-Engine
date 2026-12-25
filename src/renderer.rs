@@ -1028,6 +1028,9 @@ pub fn module_source(src: &str, with_common: bool, rt: crate::raytrace::Code) ->
 {}", include_str!("../shaders/common.wgsl"), planet_for(src), include_str!("../shaders/lighting.wgsl"), src)) } else { src.to_string() })
 }
 
+/// The entity module's own source: the materials, then the surfaces of rooms.
+pub const ENTITY_WGSL: &str = concat!(include_str!("../shaders/entity.wgsl"), "\n", include_str!("../shaders/rooms.wgsl"));
+
 /// The grass's draws (grass.wgsl): entry point and vertices of an instance: 7 blades of 21 vertices, 9 under-layer
 /// cards, 3 cards of the far sward, 7 blades of 9 vertices. Their runs in the list of what is in view are LIST_* there.
 const GRASS_DRAWS: [(&str, u32); 4] = [("vs", 147), ("vs_card", 54), ("vs_far", 18), ("vs_mid", 63)];
@@ -1074,6 +1077,7 @@ fn shader_dir_override(mut full: String) -> String {
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
         ("grass.wgsl", include_str!("../shaders/grass.wgsl")),
+        ("rooms.wgsl", include_str!("../shaders/rooms.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
@@ -1862,7 +1866,7 @@ impl Renderer {
         let terrain_lp = terrain_src.replace(LP_OFF, "const LOWPOLY_CODE: bool = true;");
         let dev = &device;
         let cull_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull.wgsl"));
-        let ent_src = if pbr_on { crate::pbr::pbr_source(include_str!("../shaders/entity.wgsl")) } else { include_str!("../shaders/entity.wgsl").to_string() };
+        let ent_src = if pbr_on { crate::pbr::pbr_source(ENTITY_WGSL) } else { ENTITY_WGSL.to_string() };
         let cull_tiles_src = format!("{cull_shared}\n{}", include_str!("../shaders/cull_tiles.wgsl"));
         type ModJob<'a> = Box<dyn Fn() -> wgpu::ShaderModule + Send + Sync + 'a>;
         let mods: Vec<wgpu::ShaderModule> = {
@@ -5031,7 +5035,7 @@ mod module_source_tests {
             ("veg", include_str!("../shaders/veg.wgsl")),
             ("grass", include_str!("../shaders/grass.wgsl")),
             ("water", include_str!("../shaders/water.wgsl")),
-            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("entity", super::ENTITY_WGSL),
             ("sky", include_str!("../shaders/sky.wgsl")),
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),

@@ -32,8 +32,18 @@ pub fn plain(c: [f32; 3], rough: f32) -> Mat {
 pub fn bright(c: [f32; 3], rough: f32) -> Mat {
     Mat::new(M_BRIGHT, c).layer((rough.clamp(0.08, 1.0) * 255.0) as u32)
 }
+/// Wood, `c` its hue: real timber is far greyer than the browns people name (oak is about 0.36, 0.23, 0.13 linear).
 pub fn wood(c: [f32; 3]) -> Mat {
-    Mat::new(M_WOOD, c)
+    toned(Mat::new(M_WOOD, c), 0.6)
+}
+/// The film curve (postfx.wgsl `agx`) widens hues, so what is measured goes in narrower: `k` of the chroma stays.
+fn toned(m: Mat, k: f32) -> Mat {
+    let y = m.col.dot(Vec3::new(0.27, 0.62, 0.11)).max(1e-4);
+    Mat { col: (m.col / y).powf(k) * y, ..m }
+}
+/// Wood never varnished: beams, boards overhead, scrubbed tables.
+pub fn bare(m: &Mat) -> Mat {
+    Mat { layer: m.layer | 64, ..*m }
 }
 pub fn clear_glass() -> Mat {
     Mat::new(M_GLASS, [0.93, 0.97, 0.95]).layer(CLEAR)
@@ -250,9 +260,9 @@ pub(super) fn colours(e: u8, tier: u8, r: &mut Rng) -> Colours {
         wood: wood(w),
         dark: wood(shade(w, 0.7)),
         pale: wood(shade(w, 1.25)),
-        cloth: plain(c, 0.95),
-        cloth2: plain(c2, 0.95),
-        linen: plain(if e < 3 && tier < 3 { [0.74, 0.68, 0.56] } else { [0.9, 0.89, 0.86] }, 0.95),
+        cloth: fabric(c),
+        cloth2: fabric(c2),
+        linen: fabric(if e < 3 && tier < 3 { [0.74, 0.68, 0.56] } else { [0.9, 0.89, 0.86] }),
         metal: if e < 5 { bright([0.8, 0.6, 0.3], 0.3) } else { bright([0.85, 0.86, 0.88], 0.2) },
         iron: plain([0.07, 0.07, 0.075], 0.55),
         china: plain([0.93, 0.93, 0.91], 0.22),
@@ -1175,6 +1185,198 @@ impl F {
                 let l = self.r.range([0.65, 0.95]);
                 self.k.turned(v3(x, h - 0.05 - l, 0.02), &[(0.0, 0.0), (0.12, 0.0), (0.11, l * 0.6), (0.075, l * 0.9), (0.02, l)], 9, [0.8, 0.6], &m);
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ surfaces of rooms
+
+/// Finishes of `M_SMOOTH`, in the four vertex flag bits above the layer (shaders/rooms.wgsl draws them; outside of
+/// rooms, and in reflections, they stay plain colours). Their layer byte is the roughness, or for what is laid in
+/// tiles the tile's side in cm.
+mod kind {
+    pub const WEAVE: u32 = 1;
+    pub const KNIT: u32 = 2;
+    pub const VELVET: u32 = 3;
+    pub const LEATHER: u32 = 4;
+    pub const CARPET: u32 = 5;
+    pub const CARPET_TILE: u32 = 6;
+    pub const VINYL: u32 = 7;
+    pub const LINO: u32 = 8;
+    pub const TERRAZZO: u32 = 9;
+    pub const TILE: u32 = 10;
+    pub const QUARRY: u32 = 11;
+    pub const CEILING: u32 = 12;
+    pub const LAMINATE: u32 = 13;
+    pub const PAPER: u32 = 14;
+    /// Tiles in turn with black ones.
+    pub const CHECKER: u32 = 15;
+}
+
+fn smooth(c: [f32; 3], kind: u32, byte: u32) -> Mat {
+    toned(Mat::new(M_SMOOTH, c).layer(kind << 8 | byte.min(255)), 0.7)
+}
+fn byte(rough: f32) -> u32 {
+    (rough.clamp(0.05, 1.0) * 255.0) as u32
+}
+/// Woven cloth: upholstery, curtains, sheets.
+pub fn fabric(c: [f32; 3]) -> Mat {
+    smooth(c, kind::WEAVE, 242)
+}
+/// Knitted wool: throws, jumpers.
+pub fn knit(c: [f32; 3]) -> Mat {
+    smooth(c, kind::KNIT, 242)
+}
+pub fn velvet(c: [f32; 3]) -> Mat {
+    smooth(c, kind::VELVET, 230)
+}
+pub fn leather(c: [f32; 3], rough: f32) -> Mat {
+    smooth(c, kind::LEATHER, byte(rough))
+}
+/// Cut pile, wall to wall or a rug.
+pub fn carpet(c: [f32; 3]) -> Mat {
+    smooth(c, kind::CARPET, 255)
+}
+pub fn carpet_tile(c: [f32; 3]) -> Mat {
+    smooth(c, kind::CARPET_TILE, 50)
+}
+pub fn vinyl(c: [f32; 3]) -> Mat {
+    smooth(c, kind::VINYL, byte(0.38))
+}
+pub fn lino(c: [f32; 3]) -> Mat {
+    smooth(c, kind::LINO, byte(0.45))
+}
+/// Terrazzo ground flat between brass strips `side` metres apart (0: none).
+pub fn terrazzo(c: [f32; 3], side: f32) -> Mat {
+    smooth(c, kind::TERRAZZO, (side * 10.0).round() as u32)
+}
+/// Porcelain or stoneware on a floor, `side` metres square.
+pub fn floor_tile(c: [f32; 3], side: f32) -> Mat {
+    smooth(c, kind::TILE, (side * 100.0).round() as u32)
+}
+/// Unglazed clay tile.
+pub fn quarry_tile(c: [f32; 3], side: f32) -> Mat {
+    smooth(c, kind::QUARRY, (side * 100.0).round() as u32)
+}
+/// Mineral fibre tiles in a T grid; the uvs are 0 at a crossing.
+pub fn ceiling_tile(c: [f32; 3], side: f32) -> Mat {
+    smooth(c, kind::CEILING, (side * 100.0).round() as u32)
+}
+/// Worktops, desks, cabinet doors.
+pub fn laminate(c: [f32; 3], rough: f32) -> Mat {
+    smooth(c, kind::LAMINATE, byte(rough))
+}
+pub fn paper(c: [f32; 3]) -> Mat {
+    smooth(c, kind::PAPER, byte(0.86))
+}
+/// Wall paint: matt emulsion, or (`wipes`) the eggshell of dados and halls.
+pub fn wall_paint(c: [f32; 3], wipes: bool) -> Mat {
+    toned(Mat::new(M_PLASTER, c).layer(wipes as u32), 0.7)
+}
+/// Printed wallpaper: 0 damask, 1 stripes, 2 sprigs, 3 plain with a woven face.
+pub fn wallpaper(c: [f32; 3], pattern: u32) -> Mat {
+    toned(Mat::new(M_PLASTER, c).layer(1 << 8 | pattern), 0.7)
+}
+/// Plaster laid on by hand and limewashed.
+pub fn limewash(c: [f32; 3]) -> Mat {
+    toned(Mat::new(M_PLASTER, c).layer(4 << 8), 0.7)
+}
+/// Glazed wall tile: 0 0.15 m square, 1 0.2 x 0.1 in bond, 2 0.3 x 0.6, 3 0.1 m square.
+pub fn wall_tile(c: [f32; 3], format: u32) -> Mat {
+    toned(Mat::new(M_BRICK, c).layer(1 << 8 | format), 0.7)
+}
+/// Paint straight on blockwork, or on brick.
+pub fn painted_masonry(c: [f32; 3], brick: bool) -> Mat {
+    toned(Mat::new(M_BRICK, c).layer(if brick { 3 << 8 } else { 2 << 8 }), 0.7)
+}
+/// Slabs of polished stone or marble, `side` metres square (0.1 to 1.5).
+pub fn stone_slabs(c: [f32; 3], side: f32) -> Mat {
+    Mat::new(M_STONE, c).layer(((side * 10.0).round() as u32).clamp(1, 15) << 8 | 2)
+}
+/// Stone worn by feet, not polished.
+pub fn flagstone(c: [f32; 3]) -> Mat {
+    Mat::new(M_STONE, c).layer(2 | 4)
+}
+/// A floor of tiles or stone slabs with every second one black.
+pub fn checkered(m: Mat) -> Mat {
+    Mat { layer: if m.id == M_STONE { m.layer | 8 } else { kind::CHECKER << 8 | m.layer & 255 }, ..m }
+}
+/// The side in metres of what a floor's material is laid in (1 when it is not in pieces).
+pub fn laid_in(m: &Mat) -> f32 {
+    match (m.id, m.layer >> 8, m.layer & 255) {
+        (M_STONE, k, _) if k > 0 => k as f32 * 0.1,
+        (M_SMOOTH, kind::TERRAZZO, b) if b > 0 => b as f32 * 0.1,
+        (M_SMOOTH, kind::CARPET_TILE | kind::TILE | kind::QUARRY | kind::CHECKER, b) => b as f32 * 0.01,
+        _ => 1.0,
+    }
+}
+/// Floor boards `width` metres wide, the grain along u; `old`: nailed, with gaps.
+pub fn boards(c: [f32; 3], width: f32, old: bool) -> Mat {
+    Mat { layer: 1 << 8 | (width * 100.0).round() as u32 | if old { 128 } else { 0 }, ..wood(c) }
+}
+/// Herringbone parquet of blocks `width` by four widths.
+pub fn herringbone(c: [f32; 3], width: f32) -> Mat {
+    Mat { layer: 2 << 8 | (width * 100.0).round() as u32, ..wood(c) }
+}
+/// Wood whose uvs already run along the grain (`grain_along` leaves it alone).
+pub fn along_grain(m: &Mat) -> Mat {
+    Mat { layer: 3 << 8 | m.layer & 255, ..*m }
+}
+/// Floor paint or poured resin on concrete; `floated`: bare concrete.
+pub fn epoxy(c: [f32; 3]) -> Mat {
+    Mat::new(M_CONCRETE, c).layer(1 << 8)
+}
+pub fn floated(c: [f32; 3]) -> Mat {
+    Mat::new(M_CONCRETE, c)
+}
+/// A concrete ceiling with a coat of paint.
+pub fn soffit(c: [f32; 3]) -> Mat {
+    Mat::new(M_CONCRETE, c).layer(2 << 8)
+}
+
+/// Turn the uvs of wood, gloss paint and bright metal so that u runs along each piece: the longest edge of a flat face,
+/// the axis of a round one. A face of wood gets a board of its own (room_wood in rooms.wgsl: one every 4 m of v).
+/// `size` is what the mesh was divided by to fit its unit box.
+pub fn grain_along(m: &mut Mesh, size: Vec3) {
+    let turns = |f: u32| matches!(f & 255, M_WOOD | M_PAINT | M_BRIGHT) && f >> 16 & 15 == 0 && (f & 255 != M_PAINT || f >> 20 & 9 == 0);
+    let Mesh { vertices, indices, .. } = m;
+    for q in indices.chunks_exact(6) {
+        let b = *q.iter().min().unwrap_or(&0);
+        // (only faces with four corners of their own)
+        if ![[0, 1, 2, 0, 2, 3], [0, 3, 2, 0, 2, 1]].iter().any(|o: &[u32; 6]| o.iter().zip(q).all(|(o, i)| b + o == *i)) {
+            continue;
+        }
+        let Some(v) = vertices.get_mut(b as usize..b as usize + 4) else { continue };
+        if !v.iter().all(|v| turns(v.flags)) {
+            continue;
+        }
+        let p: Vec<Vec3> = v.iter().map(|v| Vec3::from(v.pos) * size).collect();
+        let (e, f) = (p[1] - p[0], p[3] - p[0]);
+        let (le, lf) = (e.length(), f.length());
+        if le < 1e-5 || lf < 1e-5 {
+            continue;
+        }
+        let normal = |i: usize| v[i].normal & 0xff_ffff;
+        let (round_e, round_f) = (normal(0) != normal(1), normal(0) != normal(3));
+        let along_e = match (round_e, round_f) {
+            (true, false) => false,
+            (false, true) => true,
+            // (nearly square: upright)
+            _ if (le - lf).abs() < 0.08 * le.max(lf) => e.y.abs() / le > f.y.abs() / lf,
+            _ => le > lf,
+        };
+        let (along, across) = if along_e { (e / le, f / lf) } else { (f / lf, e / le) };
+        let h = b.wrapping_mul(0x9E37_79B1);
+        let (board, slide) = ((h >> 26) as f32 * 4.0, (h >> 16 & 63) as f32 * 0.31);
+        let mid = (p[0] + p[2]) * 0.5;
+        // round pieces keep how far round they are, so the grain does not start again at each facet
+        let old: Vec<[f32; 2]> = v.iter().map(|v| v.uv).collect();
+        let c = if along_e { 3 } else { 1 };
+        let c = if (old[0][0] - old[c][0]).abs() > 1e-6 { 0 } else { 1 };
+        let round = (round_e != round_f) && old[0] != old[2];
+        let board = if round { 0.0 } else { board };
+        for i in 0..4 {
+            v[i].uv = [p[i].dot(along) + slide * !round as u8 as f32, if round { old[i][c] } else { (p[i] - mid).dot(across) } + board];
         }
     }
 }
