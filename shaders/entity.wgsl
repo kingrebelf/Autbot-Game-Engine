@@ -229,6 +229,13 @@ fn sat(c: vec3f, k: f32) -> vec3f {
     return mix(vec3f(lum(c)), c, k);
 }
 
+// House paint has a grey core and little strength where it is deep: a pure rule colour is not one anybody can buy.
+fn paint_colour(c: vec3f) -> vec3f {
+    let hi = max(max(c.r, c.g), max(c.b, 1e-3));
+    let pure_ = (hi - min(min(c.r, c.g), c.b)) / hi;
+    return sat(c, 1.0 - 0.38 * pure_) * (1.0 - 0.30 * pure_ * pure_);
+}
+
 // what a material gives back
 struct Mt {
     alb: vec3f,
@@ -712,8 +719,8 @@ fn timber_boards(uv: vec2f, base: vec3f, fw: f32) -> Mt {
 // Bare timber: beams, posts and frames, the grain along u (as the kit lays it).
 fn wood(uv: vec2f, base: vec3f, fw: f32) -> Mt {
     let t = surf_at(S_WOOD, 1.0, uv, true);
-    var b = sat(base, 0.8) * 1.05 * t.c;
-    b = mix(b, (0.35 * lum(b) + 0.05) * vec3f(1.0, 0.96, 0.9) * t.c, 0.2 + 0.5 * g_age);
+    var b = sat(base, 0.52) * 1.15 * t.c;
+    b = mix(b, (0.45 * lum(b) + 0.05) * vec3f(1.0, 0.96, 0.9) * t.c, 0.2 + 0.5 * g_age);
     var o = mt(b, 0.0, 0.86);
     o.g = t.g;
     o.ao = t.ao;
@@ -728,7 +735,7 @@ fn after_dark() -> f32 {
 
 fn paint(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let p = surf(S_PAINT, uv);
-    var o = mt(sat(base, 0.70) * 0.95 * p.c, 0.0, 0.36 + 0.25 * g_age + (p.rough - 0.42));
+    var o = mt(paint_colour(base) * 0.95 * p.c, 0.0, 0.36 + 0.25 * g_age + (p.rough - 0.42));
     o.g = p.g;
     if ((layer & 1u) == 1u) {
         // louvred shutter: slats that lean out towards their feet, each in the shade of the one above, in a frame
@@ -762,7 +769,7 @@ fn door(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     let in_ = cx >= 0.0 && cx < cols && all(f > vec2f(0.0)) && all(f < s);
     let p = surf_at(S_PAINT, 1.3, uv, in_ == (fx > pw));
     let wd = surf(S_WOOD, uv);
-    var b = sat(base, 0.70) * p.c;
+    var b = paint_colour(base) * p.c;
     // hands, boots and rain wear the foot and the closing edge
     let worn = (1.0 - smoothstep(0.02, 0.06, p.h - 0.34 * smoothstep(0.5, 1.0, g_age) + 0.25 * smoothstep(0.0, 0.35, uv.y) - 0.16));
     b = mix(b, vec3f(0.19, 0.14, 0.095) * wd.c, worn);
@@ -858,7 +865,7 @@ fn roof_age(c_in: vec3f, uv: vec2f, lap: f32, much: f32) -> vec3f {
 
 fn tiles(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     // fired clay, duller than its srgb colour
-    let clay = sat(base, 0.60) * 0.82;
+    let clay = sat(base, 0.52) * 0.80;
     if ((layer & 8u) != 0u) {
         // ridge tiles: half round, along the ridge
         let f = fract(uv.x / 0.42) * 0.42;
