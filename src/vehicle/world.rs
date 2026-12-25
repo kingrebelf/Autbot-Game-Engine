@@ -818,6 +818,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
     let people = drivers::People::now(&mut e.renderer);
+    e.renderer.perf.cpu("cars: models", t0.ms());
+    let t1 = crate::perf::Stopwatch::new();
+    let mut own_ms = 0.0;
     let mut fallen = vec![];
     for v in list.iter_mut().filter(|v| v.body == fb && v.lv.level != super::levels::Level::Abstract) {
         let (f, o) = car_frame(&v.sim);
@@ -842,7 +845,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let place = |m: DMat3, p: DVec3| Mat4::from_translation((to_view * (p - o)).as_vec3() + rel) * Mat4::from_mat3((to_view * m).as_mat3());
         let pose = v.fit.as_ref().map(|fit| fit.pose(&v.sim));
         if let Some(q) = &pose {
+            let t = crate::perf::Stopwatch::new();
             own_mesh(&mut e.renderer, v, q.dent, rel.length());
+            own_ms += t.ms();
             if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
                 ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
             }
@@ -878,6 +883,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             }
         }
     }
+    e.renderer.perf.cpu("cars: list", t1.ms() - own_ms);
+    e.renderer.perf.cpu("cars: bent ones", own_ms);
+    let t1 = crate::perf::Stopwatch::new();
     // the shapes of the cars with a mesh of their own, on the frame's own threads (never rayon's shared ones, see
     // `frame_pool`)
     type Shown = (Vec<(u32, Vec<crate::treegen::Vertex>)>, Option<EntityDraw>);
@@ -924,6 +932,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             ents.push(d);
         }
     }
+    e.renderer.perf.cpu("cars: shapes", t1.ms());
     e.vehicles.list = list;
     draw_left(e, b2r, center, fallen, ents);
     e.renderer.perf.cpu("bf cars", t0.ms());

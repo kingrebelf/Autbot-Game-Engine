@@ -2928,14 +2928,17 @@ impl Renderer {
         let t = crate::perf::Stopwatch::new();
         let r = self.put_entity_mesh(name, mesh).unwrap_or(MeshRange { first_index: 0, index_count: 0, base_vertex: 0, radius: 0.0 });
         self.note_mesh_add(t.ms());
+        self.perf.cpu("mesh sent", t.ms());
         r
     }
 
     fn put_entity_mesh(&mut self, name: &str, mesh: &Mesh) -> Option<MeshRange> {
         let grows = self.ent_arena.grows;
+        let t = crate::perf::Stopwatch::new();
         let added = self.ent_arena.add(&self.device, &self.queue, mesh);
         if self.ent_arena.grows != grows {
             self.arena_moved();
+            self.perf.cpu("mesh room grown", t.ms());
         }
         let Some(mut r) = added else {
             if !mesh.indices.is_empty() {
