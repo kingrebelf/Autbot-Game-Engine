@@ -296,6 +296,8 @@ struct Style {
     door_drop: f32,
     asian: bool,
     garden: bool,
+    /// not a private house: people come in from the street
+    public: bool,
     /// many windows: leave out the smallest pieces
     lite: bool,
     party: bool,
@@ -373,6 +375,10 @@ fn style(s: &KitSpec) -> Style {
     let (old, modern) = (age == Age::Old, matches!(age, Age::Modern | Age::Future));
     // a small house is never a glass box
     if house && wall == WallKind::Curtain && s.floors <= 3 {
+        wall = WallKind::Plaster;
+    }
+    // nobody hangs clapboard on a block of flats
+    if wall == WallKind::Siding && s.floors > 4 {
         wall = WallKind::Plaster;
     }
     // sheet metal, panels and poured concrete are modern: before that a shed or a mill was brick
@@ -494,6 +500,7 @@ fn style(s: &KitSpec) -> Style {
         glass_tint: Vec3::new(0.9, 0.93, 0.92),
         door_drop: s.door_drop.clamp(0.0, 4.0),
         asian,
+        public: !house || s.floors > 3,
         garden: matches!(s.form.as_str(), "" | "mansion" | "modern_villa") && !s.stilts && s.door_drop > 2.4 && s.plinth > 2.4,
         lite: false,
         party: s.party_wall,
@@ -835,9 +842,11 @@ fn opening(k: &mut Kb, st: &Style, f: &Fr, o: &Op, m: &Mat) {
             } else if o.kind == K::Strip {
                 let n = (w / 3.0).round().max(1.0) as usize;
                 let pw = w / n as f32;
+                // tall glazing at street level is a shop, a lobby or a showroom: furnished as one and lit at night
+                let shop = st.public && o.y0 < 0.8 && h > 1.6;
                 for i in 0..n {
                     let a = o.u0 + i as f32 * pw;
-                    glass(k, f, [a, a + pw], y, gd, st.glass_tint, false);
+                    glass(k, f, [a, a + pw], y, gd, st.glass_tint, shop);
                     if i > 0 {
                         rail(k, st.lite, f, [a - 0.035, a + 0.035], y, [gd, gd + 0.09], &fm);
                     }
@@ -2410,7 +2419,17 @@ fn balcony(k: &mut Kb, st: &Style, f: &Fr, u: [f32; 2], y: f32, deep: f32, rail:
             }
             k.obox(c + Vec3::Y * (y0 + 0.03), [t, Vec3::Y, n], Vec3::new(l * 0.5, 0.02, 0.02), &m);
         } else {
-            k.obox(c + Vec3::Y * (y0 + y1 - 0.04) * 0.5, [t, Vec3::Y, n], Vec3::new(l * 0.5, (y1 - y0) * 0.5 - 0.02, th * 0.5), &m);
+            // panes or panels between slim posts, with a gap to each other
+            let np = if st.lite { 1 } else { (l / 1.4).round().max(1.0) as usize };
+            for i in 0..np {
+                let p = a + t * l * (i as f32 + 0.5) / np as f32;
+                let gap = if np > 1 { 0.015 } else { 0.0 };
+                k.obox(p + Vec3::Y * (y0 + y1 - 0.04) * 0.5, [t, Vec3::Y, n], Vec3::new(l * 0.5 / np as f32 - gap, (y1 - y0) * 0.5 - 0.02, th * 0.5), &m);
+            }
+            for i in 1..np {
+                let p = a + t * l * i as f32 / np as f32 - n * (th * 0.5 + 0.015);
+                k.obox(p + Vec3::Y * (y - 0.02 + y1) * 0.5, [t, Vec3::Y, n], Vec3::new(0.014, (y1 - y + 0.02) * 0.5, 0.014), &iron);
+            }
         }
         k.obox(c + Vec3::Y * (y1 + 0.03), [t, Vec3::Y, n], Vec3::new(l * 0.5, 0.025, 0.035), &iron);
     }
