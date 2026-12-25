@@ -51,6 +51,19 @@ enum Screen {
     Sheets,
 }
 
+/// Where cars go in and out along the front of a garage `w` metres wide, from its left end.
+fn gates_of(w: f32) -> [[f32; 2]; 2] {
+    let gate = 3.3f32;
+    let g0 = (w * 0.5 + 0.4).min(w - gate * 2.0 - 1.6);
+    [[g0, g0 + gate], [g0 + gate + 0.7, g0 + gate * 2.0 + 0.7]]
+}
+
+/// The strip in front of a garage's gates that has to be a drive, across its front from the middle.
+pub fn garage_drive(w: f32) -> [f32; 2] {
+    let g = gates_of(w);
+    [g[0][0] - w * 0.5, g[1][1] - w * 0.5]
+}
+
 /// A parking garage: open decks on columns, a ramp up the middle, stair towers, a way in with barriers, cars.
 pub(super) fn garage(k: &mut Kb, c: &Cx, r: &mut R) {
     let s = c.s;
@@ -75,7 +88,7 @@ pub(super) fn garage(k: &mut Kb, c: &Cx, r: &mut R) {
         Screen::Brick => Mat::new(M_BRICK, r.pick(&[[0.5, 0.25, 0.18], [0.58, 0.4, 0.28], [0.42, 0.3, 0.25]])),
         _ => pale,
     };
-    let tint = r.pick(&[[0.72, 0.74, 0.75], [0.36, 0.4, 0.42], [0.62, 0.36, 0.2], [0.24, 0.42, 0.46]]);
+    let tint = r.pick(&[[0.72, 0.74, 0.75], [0.36, 0.4, 0.42], [0.46, 0.27, 0.17], [0.24, 0.42, 0.46]]);
 
     // ---- decks: slabs with a well in the middle where the ramps climb
     let ramp = c.w > 16.0 && c.d > 24.0;
@@ -142,10 +155,8 @@ pub(super) fn garage(k: &mut Kb, c: &Cx, r: &mut R) {
     // ---- the street side: where the cars go in and out, and the stairs
     let front = c.front();
     let tower = 3.6f32.min(c.w * 0.2);
-    let gate = 3.3f32;
     // (the kit's front runs from the left end, x0)
-    let g0 = (c.w * 0.5 + 0.4).min(c.w - gate * 2.0 - 1.6);
-    let gates = [[g0, g0 + gate], [g0 + gate + 0.7, g0 + gate * 2.0 + 0.7]];
+    let gates = gates_of(c.w);
     let clear = 2.5f32.min(fh - 0.45);
     for (side, (f, len)) in c.whole(Roof::None).walls().iter().enumerate() {
         let len = *len;
@@ -210,7 +221,8 @@ pub(super) fn garage(k: &mut Kb, c: &Cx, r: &mut R) {
             Screen::Sheets => {
                 let m = ((len - skip) / 2.4).round().max(2.0) as usize;
                 let bw = (len - skip) / m as f32;
-                let tones = [Mat::new(M_METAL, tint).layer(1), Mat::new(M_METAL, tint.map(|v| (v * 1.25).min(0.9))).layer(1)];
+                // (smooth panels: only corrugated metal rusts)
+            let tones = [Mat::new(M_METAL, tint).layer(2), Mat::new(M_METAL, tint.map(|v| (v * 1.25).min(0.9))).layer(2)];
                 for l in 1..n {
                     let y = l as f32 * fh;
                     for j in 0..m {
@@ -230,7 +242,7 @@ pub(super) fn garage(k: &mut Kb, c: &Cx, r: &mut R) {
     for (j, g) in gates.iter().enumerate() {
         cuboid_on(k, &front, [g[0] + 0.1, g[1] - 0.1], [clear, clear + 0.14], [0.12, 0.26], &yellow);
         for q in 0..5 {
-            let u = g[0] + 0.25 + q as f32 * (gate - 0.5) / 5.0;
+            let u = g[0] + 0.25 + q as f32 * (g[1] - g[0] - 0.5) / 5.0;
             slab(k, &front, [u, u + 0.28], [clear, clear + 0.14], [0.26, 0.265], &dark);
         }
         let arm = front.shift(0.0, -3.0);
@@ -269,16 +281,44 @@ pub(super) fn garage(k: &mut Kb, c: &Cx, r: &mut R) {
         let seen = if glazed { 0 } else { 2 };
         for (j, (f, len)) in ws.iter().enumerate() {
             if j == seen {
+                if glazed {
+                    // seen through the glass: two flights a storey with a landing between them, plain walls
+                    let (a, b, zs) = (x[0] + 0.25, x[1] - 0.25, [z[0] + 1.5, z[1] - 1.55]);
+                    let mid = (a + b) * 0.5;
+                    for w in [[a - 0.1, a], [b, b + 0.1]] {
+                        cuboid(k, w, [0.0, head - 0.05], [z[0] + 0.1, z[1] - 0.15], &white);
+                    }
+                    cuboid(k, [a, b], [0.0, head - 0.05], [z[1] - 0.25, z[1] - 0.15], &white);
+                    for l in 0..n {
+                        let y = l as f32 * fh;
+                        let half_up = y + fh * 0.5;
+                        k.beam(Vec3::new((a + mid) * 0.5, y, zs[0]), Vec3::new((a + mid) * 0.5, half_up, zs[1]), Vec3::X, mid - a - 0.1, 0.24, &conc);
+                        k.beam(Vec3::new((b + mid) * 0.5, half_up, zs[1]), Vec3::new((b + mid) * 0.5, y + fh, zs[0]), Vec3::X, b - mid - 0.1, 0.24, &conc);
+                        cuboid(k, [a, b], [half_up - 0.2, half_up], [zs[1], z[1] - 0.25], &conc);
+                        cuboid(k, [a, b], [y + fh - 0.2, y + fh], [z[0] + 0.2, zs[0]], &conc);
+                        for (p, q) in [((half_up, zs[1]), (y, zs[0])), ((half_up, zs[1]), (y + fh, zs[0]))] {
+                            let rail = |h: f32, z: f32| Vec3::new(mid, h + 0.95, z);
+                            k.beam(rail(p.0, p.1), rail(q.0, q.1), Vec3::X, 0.05, 0.05, &steel);
+                        }
+                    }
+                }
                 for l in 0..n + 1 {
                     let y = l as f32 * fh;
                     let hi = (y + fh).min(head);
+                    let mut pane = |u: [f32; 2], y: [f32; 2], d: f32| {
+                        if glazed {
+                            panel(k, f, u, y, d, &Mat::new(M_GLASS, [0.55, 0.62, 0.62]).layer(255));
+                        } else {
+                            glass(k, f, u, y, d, st.glass_tint, false);
+                        }
+                    };
                     if l == 0 && glazed {
-                        glass(k, f, [0.35, 1.45], [0.03, 2.2], -0.04, st.glass_tint, true);
+                        pane([0.35, 1.45], [0.03, 2.2], -0.04);
+                        pane([1.5, len - 0.3], [0.1, fh - 0.15], 0.0);
+                        pane([0.35, 1.5], [2.25, fh - 0.15], 0.0);
                         frame(k, f, [0.35, 1.45], [0.03, 2.2], 0.07, [-0.04, 0.04], &st.frame);
-                        glass(k, f, [1.5, len - 0.3], [0.1, fh - 0.15], 0.0, st.glass_tint, true);
-                        glass(k, f, [0.35, 1.5], [2.25, fh - 0.15], 0.0, st.glass_tint, true);
                     } else {
-                        glass(k, f, [0.3, len - 0.3], [y + 0.1, hi - 0.12], 0.0, st.glass_tint, true);
+                        pane([0.3, len - 0.3], [y + 0.1, hi - 0.12], 0.0);
                     }
                     slab(k, f, [0.3, len - 0.3], [hi - 0.15, hi + 0.1], [0.0, 0.06], &steel);
                 }

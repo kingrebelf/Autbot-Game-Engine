@@ -407,7 +407,7 @@ way (the `notes` name it, `undo` brings it back); towns further out keep their g
 the main roads lead to their streets. A highway network within 12 km is taken up and laid again round the city; without
 one the city gets its own lane network (`lanes: false` leaves it out). Houses that end up under a port, airport or its
 road make way too. `clashes` in the result lists what is still wrong, if anything: `building_on_road`,
-`parking_on_road`, `buildings_overlap`, `kerb_across_lanes` and `doubled_road`, each with its place.
+`parking_on_road`, `buildings_overlap`, `kerb_across_lanes`, `doubled_road` and `step_between_roads`, each with its place.
 
 ## Building distance tiers
 

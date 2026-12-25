@@ -68,6 +68,16 @@ set_settings {local_shadow_lights: 2, local_shadow_maps: 2}
 `get_state` `render.local_shadows` says what the renderer does this frame: `mode` (off, rays or maps), lights with
 `maps` and the `faces` drawn.
 
+## Rooms
+
+Furnished rooms near the camera are lit as rooms, not by one point light: every lamp counts as a glowing area, every
+window lets in the sky and the lit ground outside, light bounces between floor, walls and ceiling in their colours,
+corners and the floor under furniture lie in shade, and smooth floors mirror windows and lamps. What a room is made of
+stands in its lamp entity's `light.room` (written by `plan_building` and the planners of towns; see src/roomlight.rs).
+The nearest 64 rooms within 90 m are done this way; the others keep the plain light. In such a room other lights count
+only when they stand in the room themselves: a street lamp no longer shines through the wall. `set_light {id,
+on: false}` puts the room's lamps out and leaves the daylight; `brightness` and `color` change them all.
+
 ## Scripts
 
     light_on(id, true)                  switch on (gives the entity a lamp if it has none) or off
