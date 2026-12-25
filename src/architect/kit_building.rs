@@ -638,17 +638,34 @@ fn stains(id: u32) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], m: &Mat) {
     let ops: Vec<Op> = ops.iter().copied().filter(|o| o.u0 > -1e-3 && o.u1 < len + 1e-3 && o.y0 > y0 - 1e-3 && o.y1 < y1 + 1e-3 && o.u1 - o.u0 > 0.2 && o.y1 - o.y0 > 0.2).collect();
+    // what the rain washes off the sills runs down the wall under them: strips [u0, u1, foot, top] cut out of the wall
+    // (entity.wgsl reads the tag, and in `ao` how far up a strip a point is)
+    const RUN: f32 = 1.3;
+    let mut strips: Vec<[f32; 4]> = vec![];
+    if !st.lite && stains(m.id) {
+        for o in ops.iter().filter(|o| matches!(o.kind, K::Win | K::Strip) && o.hood != 9) {
+            let (a, b) = ((o.u0 - 0.12).max(0.0), (o.u1 + 0.12).min(len));
+            // down to the next opening at most, and never into a neighbour's strip
+            let below = ops.iter().filter(|q| q.y1 < o.y0 + 1e-3 && q.u1 > a && q.u0 < b).map(|q| q.y1).fold(y0, f32::max);
+            let foot = (o.y0 - RUN).max(below);
+            let clear = ops.iter().all(|q| q.u0 >= b || q.u1 <= a || q.y0 >= o.y0 - 1e-3 || q.y1 <= foot + 1e-3) && strips.iter().all(|t| t[0] >= b || t[1] <= a || t[2] >= o.y0 || t[3] <= foot);
+            if o.y0 - foot > 0.3 && clear {
+                strips.push([a, b, foot, o.y0]);
+            }
+        }
+    }
     let mut ys: Vec<f32> = vec![y0, y1];
-    for o in &ops {
-        ys.push(o.y0);
-        ys.push(o.y1);
+    for (a, b) in ops.iter().map(|o| (o.y0, o.y1)).chain(strips.iter().map(|t| (t[2], t[3]))) {
+        ys.push(a);
+        ys.push(b);
     }
     ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
     ys.dedup_by(|a, b| (*a - *b).abs() < 1e-3);
     for w in ys.windows(2) {
         let (a, b) = (w[0], w[1]);
         let mid = (a + b) * 0.5;
-        let mut cuts: Vec<(f32, f32)> = ops.iter().filter(|o| o.y0 <= mid && o.y1 >= mid).map(|o| (o.u0, o.u1)).collect();
+        let holes = ops.iter().filter(|o| o.y0 <= mid && o.y1 >= mid).map(|o| (o.u0, o.u1));
+        let mut cuts: Vec<(f32, f32)> = holes.chain(strips.iter().filter(|t| t[2] <= mid && t[3] >= mid).map(|t| (t[0], t[1]))).collect();
         cuts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let mut u = 0.0;
         for (c0, c1) in cuts.iter().chain(std::iter::once(&(len, len))) {
@@ -658,19 +675,9 @@ fn wall(k: &mut Kb, st: &Style, f: &Fr, len: f32, y0: f32, y1: f32, ops: &[Op], 
             u = u.max(*c1);
         }
     }
-    if !st.lite && stains(m.id) {
-        // what the rain washes off the sills runs down the wall under them (entity.wgsl reads the tag and `ao`)
-        let sm = Mat { layer: m.layer | SILL_STAIN, ..*m };
-        for o in ops.iter().filter(|o| matches!(o.kind, K::Win | K::Strip) && o.hood != 9 && o.y0 - y0 > 0.5) {
-            let (a, b) = ((o.u0 - 0.12).max(0.0), (o.u1 + 0.12).min(len));
-            // (down to the next opening at most)
-            let below = ops.iter().filter(|q| q.y1 < o.y0 && q.u1 > a && q.u0 < b).map(|q| q.y1 + 0.3).fold(y0, f32::max);
-            let foot = (o.y0 - 1.3).max(below);
-            if o.y0 - 0.08 - foot > 0.3 {
-                let t = 1.0 - (o.y0 - 0.08 - foot) / 1.3;
-                k.rect_n(f.o + f.n * 0.002, f.t, Vec3::Y, a, b, foot, o.y0 - 0.08, Vec2::ZERO, &sm, [t.max(0.0), 1.0], f.n);
-            }
-        }
+    let sm = Mat { layer: m.layer | SILL_STAIN, ..*m };
+    for t in &strips {
+        k.rect_n(f.o, f.t, Vec3::Y, t[0], t[1], t[2], t[3], Vec2::ZERO, &sm, [1.0 - (t[3] - t[2]) / RUN, 1.0], f.n);
     }
     for o in &ops {
         if o.kind == K::Garage {
@@ -1737,6 +1744,22 @@ pub(super) fn roof_plane(k: &mut Kb, a: Vec3, b: Vec3, c: Vec3, d: Vec3, th: f32
         let e = n.cross(q - p).normalize();
         let e = if e.dot((p + q) * 0.5 - c0) < 0.0 { -e } else { e };
         k.quad_uv([p, q, q + o, p + o], [[0.0, 0.0], [l, 0.0], [l, th], [0.0, th]], e, edge, [1.0; 4]);
+    }
+    // the rolls of the lowest course break the line of the eaves (0.21 m apart, as entity.wgsl `tiles` draws them)
+    let len = (b - a).length();
+    if top.id == M_TILE && (a.y - b.y).abs() < 1e-3 && a.y < d.y - 0.1 && (1.0..30.0).contains(&len) {
+        const TILE: f32 = 0.21;
+        for i in 0..(len / TILE) as usize {
+            let at = |u: f32, v: f32, h: f32| a + along * ((i as f32 + u) * TILE) + up * v + n * h;
+            let prof = [(0.22, 0.0), (0.34, 0.03), (0.5, 0.042), (0.66, 0.03), (0.78, 0.0)];
+            for w in prof.windows(2) {
+                let ((u0, h0), (u1, h1)) = (w[0], w[1]);
+                let nn = (n * (u1 - u0) * TILE - along * (h1 - h0)).normalize();
+                let uv = |u: f32, v: f32| [(i as f32 + u) * TILE, v];
+                k.quad_uv([at(u0, -0.05, h0), at(u1, -0.05, h1), at(u1, 0.22, h1 * 0.15), at(u0, 0.22, h0 * 0.15)], [uv(u0, 0.01), uv(u1, 0.01), uv(u1, 0.22), uv(u0, 0.22)], nn, top, [1.0; 4]);
+                k.tri_uv([at(0.5, -0.05, -0.012), at(u0, -0.05, h0), at(u1, -0.05, h1)], [uv(0.5, 0.0), uv(u0, 0.02), uv(u1, 0.02)], -up, top);
+            }
+        }
     }
 }
 

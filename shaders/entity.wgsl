@@ -2081,10 +2081,18 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
 
     // ---- the solid parts: stone or metal in its joints, streaked by the rain
     var solid = wall;
-    let grain = fbm_aa(q * 1.3, 3u, 275u, 1.3, fm) * 0.5;
-    let streak = vn(vec2f(q.x * 2.2, q.y * 0.07), 276u);
     let rough_stone = smoothstep(0.5, 0.75, stone);
-    solid *= 1.0 + (grain * 0.12 + streak * 0.07) * rough_stone + (h1(vec2f(floor(q.x / cw + 0.5), floor(q.y / fh)), 277u) - 0.5) * 0.06 * each;
+    g_dux *= vec2f(bw, fh);
+    g_duy *= vec2f(bw, fh);
+    let skin = surf(select(S_METAL, S_STONE, stone > 0.5), q);
+    let st1 = stains(q);
+    let st2 = stains(q * vec2f(0.31, 0.12) + 3.7);
+    solid = sat(solid, 0.9) * mix(vec3f(1.0), skin.c, 0.55 + 0.45 * rough_stone);
+    // soot in clouds, runs down the piers, more under each sill; metal and glass skins are washed by the rain
+    let dirt = (0.35 + 0.65 * g_age) * mix(0.35, 1.0, rough_stone);
+    solid *= 1.0 - 0.30 * dirt * smoothstep(0.35, 0.95, st1.g * 0.45 + st2.g * 0.55);
+    solid *= 1.0 - 0.26 * dirt * st1.r * smoothstep(0.2, 0.8, st2.r + 0.3 * (1.0 - smoothstep(0.1, 0.7, fract(q.y / fh))));
+    solid *= 1.0 + (h1(vec2f(floor(q.x / cw + 0.5), floor(q.y / fh)), 277u) - 0.5) * 0.06 * each;
     let jt = part_every(q.y, 0.0, 0.015, select(fh, 0.6, rough_stone > 0.5), f.y);
     let ju = select(part_every(q.x - ax * 0.5, 0.0, 0.015, cw, f.x), part_every(q.x + 0.45 * floor(q.y / 0.6 + 0.01), 0.0, 0.015, 0.9, f.x), rough_stone > 0.5 && pat != 11u && pat != 2u);
     solid *= 1.0 - 0.4 * max(jt, ju) * select(1.0, 0.7, rough_stone > 0.5);
@@ -2104,7 +2112,7 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     o.f0 = mix(mix(select(0.045, 0.2, stone < 0.45), pf0, panel * open), gf0, gl);
     o.ao = mix(1.0, mix(0.55, 0.85, clamp(0.1 / max(deep, 0.02), 0.0, 1.0)), open * (1.0 - gl * 0.6));
     o.sun = mix(1.0, sunlit, open);
-    o.n = nn;
+    o.n = normalize(nn - (T * skin.g.x + B * skin.g.y) * (1.0 - open) * mix(0.3, 0.8, rough_stone));
     o.emit = inner * tr * (1.0 - F) * gl;
     return o;
 }
