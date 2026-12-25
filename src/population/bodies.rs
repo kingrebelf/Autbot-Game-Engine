@@ -99,11 +99,19 @@ pub fn outside(r: &Resident, now: f64) -> bool {
 
 /// The surface under someone: the ground, the road drawn on it, or the steps up to a door.
 pub(super) fn surface(e: &Engine, p: P2) -> f32 {
-    let g = e.ground(p[0], p[1]);
-    let g = e.population.town.net.as_ref().and_then(|n| n.step_top(p)).map_or(g, |s| s.max(g));
-    match e.vehicles.decks.height(p[0] as f64, p[1] as f64) {
-        Some(h) if (h as f32) > g - 0.05 && (h as f32) < g + 6.0 => h as f32,
-        _ => g,
+    surface_fn(e)(p)
+}
+
+/// `surface` for several threads at once.
+pub(super) fn surface_fn(e: &Engine) -> impl Fn(P2) -> f32 + Sync + '_ {
+    let (ground, net, decks) = (e.ground_fn(), e.population.town.net.as_deref(), &*e.vehicles.decks);
+    move |p| {
+        let g = ground(p[0], p[1]);
+        let g = net.and_then(|n| n.step_top(p)).map_or(g, |s| s.max(g));
+        match decks.height(p[0] as f64, p[1] as f64) {
+            Some(h) if (h as f32) > g - 0.05 && (h as f32) < g + 6.0 => h as f32,
+            _ => g,
+        }
     }
 }
 

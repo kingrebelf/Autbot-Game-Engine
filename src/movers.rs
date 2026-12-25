@@ -8,6 +8,7 @@
 
 use crate::renderer::{EntityDraw, MeshRange};
 use glam::{DMat3, DVec3, Mat3, Mat4, Vec3};
+use std::sync::{Arc, OnceLock};
 
 /// Most movers drawn in a frame, the nearest first.
 const MOST: usize = 512;
@@ -60,16 +61,43 @@ pub enum Key {
 /// Where a tracked thing is in this frame, and how it moved since the last.
 pub struct Seen {
     key: Key,
-    place: (DVec3, Mat3),
+    place: Place,
     mover: Option<Mover>,
 }
 
 /// Remembers where the tracked things were, on their body (the render axes change).
 #[derive(Default)]
 pub struct Tracker {
-    last: rustc_hash::FxHashMap<Key, (DVec3, Mat3)>,
-    next: rustc_hash::FxHashMap<Key, (DVec3, Mat3)>,
+    last: Arc<Before>,
+    next: Vec<(Key, Place)>,
     pub found: Vec<Mover>,
+}
+
+type Place = (DVec3, Mat3);
+type Places = rustc_hash::FxHashMap<Key, Place>;
+
+/// Where the things were in the last frame. Putting thousands of them into a map takes a third of a millisecond, so one
+/// of the frame's threads does it while the frame goes on. Whoever asks before it has begun does it instead.
+#[derive(Default)]
+struct Before {
+    list: Vec<(Key, Place)>,
+    map: OnceLock<Places>,
+}
+
+impl Before {
+    fn new(list: Vec<(Key, Place)>) -> Arc<Before> {
+        let many = list.len() > 256;
+        let made = Arc::new(Before { list, map: OnceLock::new() });
+        if many {
+            let b = made.clone();
+            crate::engine::frame_pool().spawn(move || _ = b.places());
+        }
+        made
+    }
+
+    fn places(&self) -> &Places {
+        self.map.get_or_init(|| self.list.iter().copied().collect())
+    }
 }
 
 impl Tracker {
@@ -90,7 +118,7 @@ impl Tracker {
         }
         let r2b = b2r.transpose();
         let place = (r2b * (now.w_axis.truncate().as_dvec3() - center), r2b.as_mat3() * Mat3::from_mat4(now));
-        let mover = self.last.get(&key).and_then(|(p, m)| {
+        let mover = self.last.places().get(&key).and_then(|(p, m)| {
             let was = Mat4::from_translation((b2r * *p + center).as_vec3()) * Mat4::from_mat3(b2r.as_mat3() * *m);
             Mover::new(d.mesh, now, was)
         });
@@ -99,13 +127,13 @@ impl Tracker {
 
     pub fn keep(&mut self, seen: Seen) {
         self.found.extend(seen.mover);
-        self.next.insert(seen.key, seen.place);
+        self.next.push((seen.key, seen.place));
     }
 
     /// The frame's movers, the nearest where there are too many.
     pub fn finish(&mut self) -> Vec<Mover> {
-        std::mem::swap(&mut self.last, &mut self.next);
-        self.next.clear();
+        let n = self.next.len();
+        self.last = Before::new(std::mem::replace(&mut self.next, Vec::with_capacity(n + 64)));
         let mut all = std::mem::take(&mut self.found);
         if all.len() > MOST {
             let d = |m: &Mover| Vec3::from_slice(&m.gpu.now[3][..3]).length_squared();
@@ -223,6 +251,18 @@ mod tests {
         }
         let (now, was) = (Mat4::from_cols_array_2d(&found[0].gpu.now), Mat4::from_cols_array_2d(&found[0].gpu.was));
         assert!(((now.w_axis - was.w_axis).truncate().length() - 0.2).abs() < 1e-4);
+    }
+
+    /// Many at once: their places come from another thread, or from whoever asks first.
+    #[test]
+    fn a_crowd_is_followed_from_frame_to_frame() {
+        let mut t = Tracker::default();
+        for frame in 0..4 {
+            for i in 0..1000u32 {
+                t.track(Key::Resident(i), &car(Vec3::new(i as f32 * 0.01, 0.0, 5.0 + frame as f32 * 0.1)), DMat3::IDENTITY, DVec3::ZERO);
+            }
+            assert_eq!(t.finish().len(), if frame == 0 { 0 } else { MOST });
+        }
     }
 
     #[test]

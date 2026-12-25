@@ -476,7 +476,11 @@ pub struct TrafficSim {
     /// (kind, data) for the engine to emit
     pub events: Vec<(&'static str, Value)>,
     pub next_id: CarId,
-    ids: HashMap<CarId, usize>,
+    ids: rustc_hash::FxHashMap<CarId, usize>,
+    /// the cars `ids` was made for, in their order
+    listed: Vec<CarId>,
+    /// people on and beside the roads: where they are from west to east, and their place in `obstacles`
+    walkers: Vec<(f32, usize)>,
     rng: u64,
     tick: u64,
     last_maintain: f64,
@@ -530,7 +534,9 @@ impl TrafficSim {
             violations: VecDeque::new(),
             events: vec![],
             next_id: 1,
-            ids: HashMap::new(),
+            ids: Default::default(),
+            listed: vec![],
+            walkers: vec![],
             rng,
             tick: 0,
             last_maintain: f64::NEG_INFINITY,
@@ -555,6 +561,11 @@ impl TrafficSim {
         self.index_of(id).map(|i| &self.cars[i])
     }
     fn reindex_ids(&mut self) {
+        if self.listed.len() == self.cars.len() && self.listed.iter().zip(&self.cars).all(|(id, c)| *id == c.id) {
+            return;
+        }
+        self.listed.clear();
+        self.listed.extend(self.cars.iter().map(|c| c.id));
         self.ids.clear();
         for (i, c) in self.cars.iter().enumerate() {
             self.ids.insert(c.id, i);
@@ -732,6 +743,12 @@ impl TrafficSim {
         }
     }
 
+    /// The people within `r` of `p` to its west and east.
+    fn people_near(&self, p: Vec2, r: f32) -> impl Iterator<Item = &Obstacle> {
+        let from = self.walkers.partition_point(|w| w.0 < p.x - r);
+        self.walkers[from..].iter().take_while(move |w| w.0 <= p.x + r).map(|w| &self.obstacles[w.1])
+    }
+
     /// Which crossings have people on them now.
     fn find_busy_crossings(&mut self) {
         self.busy_crossings.clear();
@@ -838,6 +855,9 @@ impl TrafficSim {
                 self.update_pos(net, i);
             }
         }
+        self.walkers.clear();
+        self.walkers.extend(self.obstacles.iter().enumerate().filter(|(_, o)| o.kind == ObstacleKind::Pedestrian).map(|(i, o)| (o.pos.x, i)));
+        self.walkers.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         self.find_busy_crossings();
         self.build_occ(net);
         self.mark_emergency(net);

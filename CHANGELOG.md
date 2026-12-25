@@ -2658,6 +2658,9 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
+- **Crowded streets cost the main thread less.** Far people's draws are put together on several threads; the list of things
+  to draw no longer grows step by step (each step copied megabytes); a map of where the movers were is made beside the
+  frame; drivers look only at the people near them, and the list of cars by number is made only when the cars change.
 
 ### Known problems
 

@@ -134,6 +134,8 @@ pub struct Engine {
     /// what moves by itself, for the temporal smoothing
     pub movers: crate::movers::Tracker,
     ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
+    /// how many things of the entity kind the last frame drew, to make room for this one's at once
+    ents_drawn: usize,
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
@@ -505,6 +507,7 @@ impl Engine {
             tree_normals: Default::default(),
             snap_pos: Default::default(),
             ent_places: Default::default(),
+            ents_drawn: 0,
             edits_in_frame: (0.0, 0),
             faults: Default::default(),
             tile_aux: vec![],
@@ -2100,7 +2103,8 @@ impl Engine {
         self.ent_places.0.update(list.len(), |i| list[i].id, moved, quick.iter_mut().flat_map(|q| std::mem::take(&mut q.places)));
         self.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
-        ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);
+        // (with room for the people and cars that follow: growing would copy megabytes)
+        ents.reserve_exact(self.ents_drawn.max(quick.iter().map(|q| q.ents.len()).sum()) + 1024);
         for mut q in quick {
             for (i, far) in q.asks {
                 self.ask_town_mesh(&list[i], far);
@@ -2169,6 +2173,7 @@ impl Engine {
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
             crate::population::figures::draw(self, b2r, center, &mut ents);
         }
+        self.ents_drawn = ents.len();
         self.perf.cpu("bf ent list", slow.ms());
         {
             // put the entities back, keeping any a script or tool added meanwhile (none should)
