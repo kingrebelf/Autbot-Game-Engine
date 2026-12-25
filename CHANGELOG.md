@@ -66,7 +66,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Smooth metal walls and roofs no longer show orange rust streaks; corrugated iron still rusts.
 
 ### Real props in towns
-- Towns are dressed with 59 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
+- Towns are dressed with 68 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
   stands before the shops that sell such things, casks at the pub, pallets, drums and reels behind the works, barriers
   and rubble on building sites, cannon and siege engines where a medieval town has them. Each has its years and regions,
   so no parking meter stands in 1700 and no U.S. mail box in France.
@@ -74,6 +74,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   loaded on a side thread when first seen. They are not in the repository: `tools/props/build_pack.py` makes
   `assets/props` from the library, and without it towns look as before. Games take the props they use along.
   See docs/PROPS.md.
+- Old towns, for which the library has little yet, set the engine's own amphorae, barrels, sacks, baskets, hay, pottery,
+  market stands and anvils outside, each beside the trade it belongs to. These need no models.
+- Suburbs have garden tables, potted plants and fewer dustbins. Fruit stands and flower carts keep to town squares.
 - The arms of modern street lamps reach over the road. They pointed at the front gardens.
 
 ### Buses stop at the kerb, and people get on
