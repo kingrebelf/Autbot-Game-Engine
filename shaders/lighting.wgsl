@@ -1384,7 +1384,8 @@ fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dis
 fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
     if (G.light.w < 0.5) { return vec4f(0.0); }
     let dims = vec2f(textureDimensions(fb_depth));
-    let noise = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+    // (another pattern every frame: one that stood still showed as a grid of dots in bright mirror images)
+    let noise = ign(px);
     let dist = length(rel);
     var t = max(dist * 0.02, 0.3) * (0.6 + 0.8 * noise);
     var t_prev = 0.0;
@@ -1400,7 +1401,19 @@ fn reflect_scene(rel: vec3f, r: vec3f, px: vec2f) -> vec4f {
         // behind what was on screen there: a hit if the surface is not far in front of the ray
         if (d > 0.5 && d < my) {
             if (my - d > (t - t_prev) * 2.5 + my * 0.05) { return vec4f(0.0); }
-            let c = textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb;
+            // the steps are wide: halve the last one until the place where the ray goes behind is found
+            var lo = t_prev;
+            var hi = t;
+            var at = uv;
+            for (var j = 0; j < 5; j++) {
+                let mid = 0.5 * (lo + hi);
+                let q = rel + r * mid + G.cam_delta.xyz;
+                let qc = G.prev_view_proj * vec4f(q, 1.0);
+                let quv = qc.xy / max(qc.w, 0.01) * vec2f(0.5, -0.5) + 0.5;
+                let qd = textureLoad(fb_depth, clamp(vec2i(quv * dims), vec2i(0), vec2i(dims) - 1), 0).x;
+                if (qd > 0.5 && qd < length(q)) { hi = mid; at = quv; } else { lo = mid; }
+            }
+            let c = textureSampleLevel(fb_color, lin_sampler, at, 0.0).rgb;
             // The mirror image fades out where it ends, instead of stopping at a straight line: towards the sides of the
             // screen, and beside something near that hides what comes next (looked for to both sides of the hit).
             var open_side = 1.0;

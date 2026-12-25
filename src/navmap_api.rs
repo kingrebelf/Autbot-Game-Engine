@@ -88,6 +88,8 @@ pub struct NavState {
     pub agents: BTreeMap<u32, Agent>,
     pub minimap: MinimapCfg,
     mini: MiniCache,
+    /// where the people on the minimap stand in the entity list
+    mini_people: std::cell::RefCell<crate::follow::Finder>,
     mini_style: Option<(String, Style)>,
     /// the minimap image being drawn on another thread
     mini_job: Option<std::sync::mpsc::Receiver<MiniCache>>,
@@ -1497,7 +1499,7 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     }
     let st = e.nav.mini_style.as_ref().map(|s| s.1.clone()).unwrap_or_else(|| Style::preset("minimap").unwrap());
     let ctx = e.scripts.ctx.borrow();
-    let npcs = places_of(&ctx.entities, e.nav.agents.keys().copied());
+    let npcs = places_of(&ctx.entities, e.nav.agents.keys().copied(), &mut e.nav.mini_people.borrow_mut());
     let heading = if m.rotate { e.yaw_deg() } else { 0.0 };
     let blips: Vec<Blip> = e.game_ui.widgets.values().filter(|w| w.kind == "marker" && w.visible).filter_map(|w| {
         let q = w.position?;
@@ -1508,20 +1510,10 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     Some((c.ver, c.n, c.colors.clone(), minimap_image_view(&view)))
 }
 
-/// Where these entities stand (x, z), in one walk through the list: a city has hundreds of people among tens of
-/// thousands of entities, and looking for each by itself took 2 ms a frame.
-fn places_of(entities: &[crate::scene::Entity], ids: impl Iterator<Item = u32>) -> Vec<P2> {
-    let ids: rustc_hash::FxHashSet<u32> = ids.collect();
-    let mut out = Vec::with_capacity(ids.len());
-    for x in entities {
-        if out.len() == ids.len() {
-            break;
-        }
-        if ids.contains(&x.id) {
-            out.push([x.position[0], x.position[2]]);
-        }
-    }
-    out
+/// Where these entities stand (x, z). A city has hundreds of people among tens of thousands of entities: looking for each
+/// by itself took 2 ms a frame, a walk through the whole list still half of one.
+fn places_of(entities: &[crate::scene::Entity], ids: impl Iterator<Item = u32>, finder: &mut crate::follow::Finder) -> Vec<P2> {
+    finder.find(ids, entities.len(), |i| entities[i].id).into_iter().map(|i| [entities[i].position[0], entities[i].position[2]]).collect()
 }
 
 /// Something to go to: a marker of the game UI.
@@ -1818,12 +1810,12 @@ mod tests {
     use crate::universe::{Cosmos, Universe};
 
     #[test]
-    fn people_are_found_in_one_walk() {
+    fn people_on_the_minimap_are_found() {
         let ent = |id: u32| crate::scene::Entity { id, position: [id as f32, 5.0, -(id as f32)], ..Default::default() };
         let all: Vec<_> = (1..50).map(ent).collect();
         // those that are gone (or never were) are left out, and nobody shows twice
-        assert_eq!(places_of(&all, [40, 7, 999, 7].into_iter()), vec![[7.0, -7.0], [40.0, -40.0]]);
-        assert!(places_of(&all, std::iter::empty()).is_empty());
+        assert_eq!(places_of(&all, [40, 7, 999, 7].into_iter(), &mut Default::default()), vec![[7.0, -7.0], [40.0, -40.0]]);
+        assert!(places_of(&all, std::iter::empty(), &mut Default::default()).is_empty());
     }
 
     /// The default star system, and a probe on the home planet at its spawn site.

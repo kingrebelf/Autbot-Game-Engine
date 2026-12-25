@@ -182,7 +182,9 @@ pub struct AgentState {
     events: VecDeque<Event>,
     next_seq: u64,
     dropped: u64,
-    known_ids: HashSet<u32>,
+    /// the entities as they stood in the list at the last tick
+    known_ids: Vec<u32>,
+    ids_buf: Vec<u32>,
     primed: bool,
     console_seen: u64,
     settings_json: String,
@@ -205,6 +207,11 @@ pub struct AgentState {
 }
 
 impl AgentState {
+    /// Whether a list of `n` entities that ends with `last` is, by the look of it, the one of the last tick.
+    pub fn knows_list(&self, n: usize, last: Option<u32>) -> bool {
+        self.known_ids.len() == n && self.known_ids.last().copied() == last
+    }
+
     /// Sequence number the next event will get.
     pub fn next_seq(&self) -> u64 {
         self.next_seq
@@ -251,32 +258,35 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
 
     // entities added / removed (covers the API, the console and scripts)
-    let ids: HashSet<u32> = e.scripts.ctx.borrow().entities.iter().map(|x| x.id).collect();
+    let mut ids = std::mem::take(&mut e.agent.ids_buf);
+    ids.clear();
+    {
+        let mut c = e.scripts.ctx.borrow_mut();
+        ids.extend(c.entities.iter().map(|x| x.id));
+        c.next_id = c.next_id.max(ids.iter().copied().max().unwrap_or(0));
+    }
     if !e.agent.primed {
         e.agent.primed = true;
-        e.agent.known_ids = ids;
         e.agent.console_seen = e.console.total;
         e.agent.settings_json = serde_json::to_string(&e.settings).unwrap_or_default();
         e.agent.stamps_ptr = e.stamps_rev();
         e.agent.last_mode = Some(e.player.mode);
         e.agent.was_on_ground = e.player.on_ground;
     } else if ids != e.agent.known_ids {
-        let added: Vec<u32> = ids.difference(&e.agent.known_ids).copied().collect();
-        let removed: Vec<u32> = e.agent.known_ids.difference(&ids).copied().collect();
+        let crate::follow::Changes { added, removed } = crate::follow::changes(&e.agent.known_ids, &ids);
         if added.len() + removed.len() > 50 {
             e.agent.emit(now, "entities_changed", json!({"added": added.len(), "removed": removed.len(), "total": ids.len()}));
         } else {
-            let names: HashMap<u32, (String, String)> = e.scripts.ctx.borrow().entities.iter().filter(|x| added.contains(&x.id)).map(|x| (x.id, (x.name.clone(), x.mesh.clone()))).collect();
-            for id in added {
-                let (name, mesh) = names.get(&id).cloned().unwrap_or_default();
+            for (id, i) in added {
+                let (name, mesh) = e.scripts.ctx.borrow().entities.get(i).map(|x| (x.name.clone(), x.mesh.clone())).unwrap_or_default();
                 e.agent.emit(now, "entity_spawned", json!({"id": id, "name": name, "mesh": mesh}));
             }
             for id in removed {
                 e.agent.emit(now, "entity_deleted", json!({"id": id}));
             }
         }
-        e.agent.known_ids = ids;
     }
+    e.agent.ids_buf = std::mem::replace(&mut e.agent.known_ids, ids);
 
     // console lines
     if e.console.total > e.agent.console_seen {

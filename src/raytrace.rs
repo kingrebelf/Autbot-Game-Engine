@@ -246,6 +246,15 @@ struct EntAs {
 /// characters only every 2nd to 16th frame, so a crowd rarely reaches it.
 pub const DYNAMIC_BLAS_VERTICES: u32 = 600_000;
 
+/// Whether a moving mesh this many metres away is rebuilt in this frame. Rays see somebody across the street in every
+/// second pose and further off in every third: between two poses a limb moves by less than a pixel or two there, and
+/// what the camera sees of them has every pose. A crowd's builds halve.
+fn turn_of(distance: f32, mesh: u32, frame: u32) -> bool {
+    let every = if distance < 15.0 { 1 } else if distance < 40.0 { 2 } else { 3 };
+    // (meshes lie at round places in the buffers: spread them over the frames)
+    ((mesh.wrapping_mul(0x9E37_79B9) >> 16).wrapping_add(frame)).is_multiple_of(every)
+}
+
 /// What ray tracing has in it this frame (HUD, `get_state`).
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct RtStats {
@@ -330,6 +339,8 @@ pub struct Rt {
     /// what the plants were laid from: the tiles in reach, the rebase count and the reach
     laid_tiles: LaidTiles,
     laid_key: (u64, u32),
+    /// counts the frames, for the moving meshes that take turns (`turn_of`)
+    frame: u32,
     /// what the main TLAS was last built from
     main_list: MainList,
     /// main TLAS instance list scratch (kept for its allocation)
@@ -795,6 +806,7 @@ impl Rt {
             laid: false,
             laid_tiles: LaidTiles::default(),
             laid_key: (u64::MAX, 0),
+            frame: 0,
             main_list: MainList::default(),
             main_scratch: vec![],
             known_ents: vec![],
@@ -1005,6 +1017,7 @@ impl Rt {
         // New meshes come by the hundred when a town streams in, and one BLAS takes some 50 us to prepare: past
         // `NEW_BLAS_MS` the others wait for the next frames (`later`). The largest on screen come first in `ents`.
         let whole = self.whole || !self.laid;
+        self.frame = self.frame.wrapping_add(1);
         let mut later: FxHashSet<(u32, i32, u32)> = Default::default();
         for e in ents {
             let k = (e.first_index, e.base_vertex, e.index_count);
@@ -1046,6 +1059,9 @@ impl Rt {
                         builds.push(Which::Entity(k));
                         self.ent_dirty.remove(&(e.first_index, e.base_vertex));
                     } else if dirty {
+                        if !whole && !turn_of(e.model.w_axis.truncate().length(), e.first_index ^ e.base_vertex as u32, self.frame) {
+                            break 'mesh;
+                        }
                         // moved vertices (a new skinned pose): rebuild within the frame's budget, the rest next frame
                         if dyn_verts > 0 && dyn_verts + a.size.vertex_count > DYNAMIC_BLAS_VERTICES {
                             st.dynamic_deferred += 1;
@@ -1260,6 +1276,21 @@ fn lay_tile(x: &TileXf, list: &[Instance], kinds: &[Option<(bool, bool)>], plant
 #[cfg(test)]
 mod tests {
     use wgpu::util::DeviceExt;
+
+    /// Moving meshes take turns with their rebuilds: near ones have every frame, none waits longer than three, and a crowd
+    /// is spread evenly.
+    #[test]
+    fn moving_meshes_take_turns() {
+        let mesh = |k: u32| k * 61_440;
+        for f in 0..9 {
+            assert!((0..50).all(|k| super::turn_of(8.0, mesh(k), f)));
+            let (mid, far) = ((0..300).filter(|k| super::turn_of(30.0, mesh(*k), f)).count(), (0..300).filter(|k| super::turn_of(80.0, mesh(*k), f)).count());
+            assert!((100..200).contains(&mid) && (60..140).contains(&far), "frame {f}: {mid} and {far} of 300");
+        }
+        for d in [30.0, 80.0] {
+            assert!((0..300).all(|k| (5..8).any(|f| super::turn_of(d, mesh(k), f))));
+        }
+    }
 
     #[test]
     fn tlas_is_sized_to_what_it_holds() {
