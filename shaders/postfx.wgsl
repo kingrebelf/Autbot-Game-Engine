@@ -366,8 +366,8 @@ fn fs_gi(i: VOut) -> GiOut {
     // the pixel, turned anew every frame, the highest thing on either side within `radius`. The steps lie close
     // together near the pixel and far apart further out, so one search finds the thin dark line where a post meets the
     // ground as well as the broad shade under eaves, in doorways and between houses.
-    let radius = clamp(1.2 + dist * 0.05, 1.5, 8.0);           // metres
-    let r_px = clamp(radius / (dist * G.screen.w), 6.0, 0.22 * dims.y); // pixels
+    let radius = clamp(2.2 + dist * 0.06, 2.5, 10.0);          // metres
+    let r_px = clamp(radius / (dist * G.screen.w), 6.0, 0.30 * dims.y); // pixels
     let v = -p / max(dist, 1e-6);
     let rot = ign(i.clip.xy);
     let jit = fract(ign(i.clip.xy + vec2f(23.0, 71.0)) + 0.618034 * (G.cam_delta.w % 32.0));
@@ -400,7 +400,8 @@ fn fs_gi(i: VOut) -> GiOut {
                 if (sd <= 0.0) { continue; }
                 let sv = rel_at((vec2f(spx) + 0.5) * inv, sd) - p;
                 let l = length(sv) + 1e-4;
-                let fall = clamp(1.0 - (l * l) / (reach * reach), 0.0, 1.0);
+                let lr = (l * l) / (reach * reach);
+                let fall = clamp(1.0 - lr * lr, 0.0, 1.0);
                 hc = max(hc, mix(low, dot(sv, v) / l, fall));
                 let nv = max(dot(n, sv) / l - 0.08, 0.0) * fall;
                 // (t_a may be larger than the depth: the history is kept at the window's size when upscaling)
@@ -412,7 +413,9 @@ fn fs_gi(i: VOut) -> GiOut {
             open += nl * 0.25 * (cn + 2.0 * hh * sin(gam) - cos(2.0 * hh - gam));
         }
     }
-    var ao = clamp(open / f32(SLICES), 0.0, 1.0);
+    // (what is open here is lit by a sky that is itself dimmer near the ground, and what shuts it out reflects little: the
+    // shade where a car or a wall stands on the street is deeper than the open share alone says)
+    var ao = pow(clamp(open / f32(SLICES), 0.0, 1.0), 2.2);
     var gi = min(bounce / f32(SLICES * STEPS * 2) * 1.6, vec3f(8.0));
 
     // temporal accumulation
@@ -559,7 +562,7 @@ fn exposure_scale() -> f32 {
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // Partial adaptation: dark scenes stay darker than bright ones. At full night the key is low, so a
     // moonlit forest reads as night (dim, blue, the moonlit side lighter) instead of a grey day.
-    let key = mix(0.33, 0.15, G.style.y);
+    let key = mix(0.33, mix(0.15, 0.21, G.swell2.z), G.style.y);
     // Snow and bright cloud are white, not the middle grey a meter takes them for: a scene brighter than the season's
     // ordinary ground can be keeps part of it.
     let ground = 0.52 * (1.0 - 0.5 * smoothstep(0.8, 1.0, G.style.z));

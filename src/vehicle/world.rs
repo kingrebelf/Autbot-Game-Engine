@@ -426,7 +426,22 @@ pub fn spawn(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let yaw_r = yaw.to_radians();
     let mut sim = Sim::new(&def, DVec3::new(x, 0.0, z), yaw_r, &cfg);
     // stand it on the ground (lowest node 5 cm up)
-    let ground = site_ground(e, fb);
+    let exact = site_ground(e, fb);
+    // Traffic is put on its wheels again in the next step: for it a grid of heights under the car will do, instead of one
+    // under each of its hundreds of nodes, twice (that was most of the time a new car took).
+    let light = p.get("level").and_then(Value::as_str) == Some(super::levels::Level::Light.name());
+    let grid = std::cell::RefCell::new(rustc_hash::FxHashMap::<(i32, i32), f64>::default());
+    let ground = |x: f64, z: f64| {
+        if !light {
+            return exact(x, z);
+        }
+        const CELL: f64 = 0.75;
+        let (u, v) = (x / CELL, z / CELL);
+        let (i, j) = (u.floor(), v.floor());
+        let at = |i: i32, j: i32| *grid.borrow_mut().entry((i, j)).or_insert_with(|| exact(i as f64 * CELL, j as f64 * CELL));
+        let row = |k: i32| at(i as i32, k) * (1.0 - (u - i)) + at(i as i32 + 1, k) * (u - i);
+        row(j as i32) * (1.0 - (v - j)) + row(j as i32 + 1) * (v - j)
+    };
     let gap = sim.x.iter().map(|q| q.y - ground(q.x, q.z)).fold(f64::MAX, f64::min);
     sim.translate(DVec3::new(0.0, 0.05 - gap, 0.0));
     let up = on_top(e, fb, &sim);
