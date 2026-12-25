@@ -51,8 +51,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let (n, long) = match style {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
         "moustache" => (330, 8.0 + 6.0 * g.f()),
-        "goatee" => (560, 8.0 + 12.0 * g.f()),
-        "beard" => (1400, 11.0 + 22.0 * g.f().powf(1.4)),
+        "goatee" => (700, 8.0 + 12.0 * g.f()),
+        "beard" => (1750, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;
@@ -62,7 +62,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         (b[467].y + b[468].y) * 0.5
     };
     debug_assert!((my - MOUTH).abs() < 0.3);
-    let mut sink = Sink { p: Piece::new(if stubble { "stubble" } else { "beard" }, Mat::Beard), head: ward.body.bone("head"), chin: ward.body.marks.chin_y, both: !stubble };
+    let mut sink = Sink { p: Piece::new(if stubble { "stubble" } else { "beard" }, Mat::Beard), head: ward.body.bone("head"), chin: ward.body.marks.chin_y, both: !stubble && r.detail != "crowd" };
     sink.p.tex = "strands".into();
     sink.p.morph = true;
     let (ink, grey) = pigment(r.facial_hair_color, r.age);
@@ -70,7 +70,10 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
     let reach = |q: Vec3| q.y > 5.85 && q.y < 7.45 && q.z > 0.0 && q.x.abs() < 0.86;
     // (the inside of the mouth has skin too)
     let grow = |q: Vec3| if q.z < 1.36 - 0.9 * q.x.abs() && q.x.abs() < 0.45 && q.y > my - 0.2 { 0.0 } else { field(q, style, my) };
-    for root in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow) {
+    let whole = matches!(style, "beard" | "goatee");
+    for (i, root) in roots(ward, (n as f32 * count) as usize, &mut g, reach, grow).into_iter().enumerate() {
+        // (under the hairs one sees a beard is dense with short ones: without them it is tufts on bare skin)
+        let (stubble, long) = if whole && i % 2 == 1 { (true, 3.2) } else { (stubble, long) };
         let u = [g.f(), g.f(), g.f(), g.f()];
         let q = root.q;
         let x = q.x.abs();

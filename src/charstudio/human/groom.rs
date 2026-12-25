@@ -582,7 +582,7 @@ impl Head<'_> {
         // (shorter all round the edges, longer on the top)
         let nape = sstep(7.5, 6.8, q.y) * sstep(0.35, 0.0, q.z);
         let base = Comb { len: 0.05, cut: f32::MIN, lift: 0.3, high: 2.0 * mm, hold: 0.05, stiff: 0.6, hug: 0.5, curl: 0.0, pitch: 0.05, clump: 0.5 };
-        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.06 + 0.12 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.34 };
+        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.06 + 0.12 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.34 - 0.16 * m.wave };
         let mut c = match self.style {
             "afro" => Comb { len: (2.5 + 7.0 * sstep(7.2, 7.8, q.y)) * mm, lift: 0.45, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "buzz" => Comb { len: (2.0 + 2.6 * m.long + 1.2 * u) * mm, lift: 0.34, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
@@ -621,7 +621,7 @@ impl Head<'_> {
         }
         // waves loosen towards the tips of longer hair
         if matches!(self.style, "bob" | "long") {
-            c.curl = (0.6 + 5.5 * m.wave * m.wave) * mm;
+            c.curl = (0.6 + 4.2 * m.wave * m.wave) * mm;
             c.pitch = (0.21 - 0.07 * m.wave) * k;
         } else if matches!(self.style, "short") && c.curl == 0.0 {
             c.curl = 2.2 * m.wave * mm;
@@ -711,9 +711,9 @@ impl Head<'_> {
         line
     }
 
-    /// How far off the skin a root lies: over the cap where that is thick, in the skin at the bare hairline.
+    /// How far off the skin a root lies: over the cap, which is thickest behind the hairline.
     fn above_cap(&self, r: &Root) -> f32 {
-        (0.0004 + 0.0011 * sstep(0.4, 0.9, r.grow)) * self.k
+        (0.0007 + 0.0008 * sstep(0.1, 0.6, r.grow)) * self.k
     }
 
     /// The way out of the hair at a place: what a ribbon there is lit by.
@@ -740,7 +740,7 @@ struct Detail {
 
 fn detail(r: &Resolved) -> Detail {
     match r.detail.as_str() {
-        "crowd" => Detail { n: 0.18, wide: 2.35, rows: 0.55 },
+        "crowd" => Detail { n: 0.16, wide: 2.5, rows: 0.55 },
         "hero" => Detail { n: 1.9, wide: 0.78, rows: 1.2 },
         _ => Detail { n: 0.9, wide: 1.06, rows: 1.0 },
     }
@@ -907,7 +907,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
             // the scalp shows a little along the parting
             cover *= 1.0 - 0.22 * sstep(0.035, 0.008, (q.x - h.me.part).abs()) * sstep(0.0, 0.3, q.z);
         }
-        sink.p.pos.push(x + n * up);
+        sink.p.pos.push(x + n * (up * (0.35 + 0.65 * cover)));
         sink.p.nrm.push(n);
         sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * (0.02 + 0.93 * cover) + tg[1]]);
         sink.p.refs.push(w.0);
@@ -977,7 +977,7 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
             shard: 1.0,
             wide: [w, w, w * 0.9],
             tile: if coil { strands::coarse() } else { strands::crop((u2 * 3.0) as usize + (r.grow < 0.7) as usize) },
-            tag: tag(if fade { 0.30 } else { 0.42 } + 0.20 * u, ink.share(r.q, u2), u),
+            tag: tag(if fade { 0.37 } else { 0.42 } + 0.20 * u, ink.share(r.q, u2), u),
             occl: if fade { [0.5, 0.85] } else { [0.6, 0.95] },
             round: 0.15,
         };
@@ -1064,7 +1064,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             jobs.push(Job { r, g: g.unwrap_or(0), layer: x.lo + (x.hi - x.lo) * rng.f(), u: [rng.f(), rng.f(), rng.f(), rng.f()], l, side: Vec3::new(rng.normal(1.0), rng.normal(1.0), rng.normal(1.0)) });
         }
     }
-    let ribbons: Vec<(Ribbon, Root)> = {
+    let ribbons: Vec<(Ribbon, Root, usize)> = {
         use rayon::prelude::*;
         jobs.par_iter()
             .map(|j| {
@@ -1094,7 +1094,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 // curls and waves: the whole lock turns together
                 let radius = c.curl * h.k * if loose { 1.35 } else { 1.0 };
                 if radius > 2e-4 {
-                    let ph = g.phase + (j.u[1] - 0.5) * if loose { 3.0 } else { 0.9 };
+                    let ph = g.phase + (j.u[1] - 0.5) * if loose { 3.0 } else if long { 1.8 } else { 0.9 };
                     let at = line.clone();
                     let mut s = 0.0;
                     for i in 1..rows {
@@ -1150,12 +1150,13 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ => strands::stray(k),
                 };
                 let tone = 0.5 + (g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12 + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r)
+                (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()
     };
-    sink.both = !up;
-    for (rib, r) in &ribbons {
+    for (rib, r, l) in &ribbons {
+        // (in a crowd the lowest layer alone has a back)
+        sink.both = !up && (d.n > 0.5 || *l == 0);
         let ward = h.ward;
         let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(ward, *p, h.out_of(*p).1)).collect();
         sink.lay(rib, |i, _| (r.refs, r.w, ws[i]));
