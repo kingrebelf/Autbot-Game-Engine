@@ -156,7 +156,7 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
     let luma = hue[0] * 0.2126 + hue[1] * 0.7152 + hue[2] * 0.0722;
     let flux = hue.map(|h| (luma + (h - luma) * 0.35) * r.flux);
     let gain = r.gain();
-    let mut data = Vec::with_capacity(HEAD + r.lamps.len() * 2 + r.windows.len() + r.boxes.len());
+    let mut data = Vec::with_capacity(HEAD + r.lamps.len() + r.windows.len() + r.boxes.len());
     let v = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
     data.push(v(std::array::from_fn(|i| if r.lamps.is_empty() { 0.0 } else { flux[i] * gain[i] }), r.lamps.len() as f32));
     data.push(v(gain, r.windows.len() as f32));
@@ -173,8 +173,8 @@ pub fn gpu(r: &RoomLight, rel: DVec3, axes: DMat3, lamp: LightGpu, on: bool) -> 
     data.push([0.0; 4]);
     debug_assert_eq!(data.len(), HEAD);
     for l in &r.lamps {
-        data.push([l[0], l[1], l[2], l[3]]);
-        data.push([l[4], l[5], 0.0, 0.0]);
+        // (x, z, half sizes, and in one number the height and the share of the light: one read a lamp)
+        data.push([l[0], l[2], pack(l[4], l[5]), (l[1] * 64.0).floor() + l[3].clamp(0.0, 1.0) * 0.999]);
     }
     let whole = |d: &mut Vec<[f32; 4]>| d.resize(d.len().next_multiple_of(4), [0.0; 4]);
     whole(&mut data);
@@ -240,6 +240,10 @@ mod tests {
             let d = &data[(-3.0 - h.color[3]) as usize];
             assert_eq!(d.pos_range[3] as usize, r.lamps.len());
             assert_eq!(d.color[3] as usize, MAX_WINDOWS);
+            // the first lamp: its place, its height and its share of the light
+            let l = data[(-3.0 - h.color[3]) as usize + 2].pos_range;
+            assert_eq!([l[0], l[1]], [r.lamps[0][0], r.lamps[0][2]]);
+            assert!((l[3].floor() / 64.0 - r.lamps[0][1]).abs() < 0.02 && (l[3].fract() / 0.999 - r.lamps[0][3]).abs() < 1e-3);
             assert!(h.color[..3] == [0.0; 3] && h.shadow[2] == 0.0, "a header shines nothing itself");
         }
     }

@@ -321,8 +321,8 @@ fn ls_add(i: u32, c: vec3f, want: u32) -> vec3f {
 // ---------------------------------------------------------- light inside rooms (src/roomlight.rs)
 // A furnished room is a box that knows its lamps, windows, furniture and colours. The headers of the nearest rooms are
 // the first LL.n.w lights (they shine nothing themselves; the clusters sort them like any other); what a header
-// points at lies after the last light, slot by slot: two of numbers, then the lamps (two to a slot), the windows and
-// the boxes (four to a slot).
+// points at lies after the last light, slot by slot: two of numbers, then the lamps, the windows and the boxes, four to
+// a slot.
 // The room a point stands in and, near a doorway, the one next to it, with their shares of its light. (Two of each and
 // no arrays: what is indexed at run time leaves the registers, which cost milliseconds.)
 var<private> rm_n: u32 = 0u;
@@ -330,9 +330,6 @@ var<private> rm_a: u32 = 0u;
 var<private> rm_b: u32 = 0u;
 var<private> rm_wa: f32 = 0.0;
 var<private> rm_wb: f32 = 0.0;
-// what room_light read of the first of them, for room_mirror
-var<private> rm_r0: LocalLight;
-var<private> rm_r1: LocalLight;
 
 fn room_base(i: u32) -> u32 { return LL.n.x + u32(-3.0 - LL.l[i].color.w); }
 fn room_half(i: u32) -> vec3f { return vec3f(LL.l[i].dir_inner.w, LL.l[i].shadow.y, LL.l[i].shadow.w); }
@@ -421,14 +418,16 @@ fn room_burn(n_win: u32, round: f32) -> f32 {
     return select(1.0, mix(0.55, 1.0, G.style.y), n_win > 0u && round > 0.1);
 }
 
-// One lamp's share of the light: `a` its place and share, `s` half its size.
-fn room_lamp(a: vec4f, s: vec2f, l: vec3f, ln: vec3f, round: f32) -> f32 {
+// One lamp's share of the light: `a` its x, z and half sizes, and in one number its height and share.
+fn room_lamp(a: vec4f, l: vec3f, ln: vec3f, round: f32) -> f32 {
+    let s = room_pack(a.z);
     // (from the part of a large lamp that is nearer the point than its middle)
-    let d = a.xyz + vec3f(clamp(l.x - a.x, -s.x, s.x), 0.0, clamp(l.z - a.z, -s.y, s.y)) * 0.5 - l;
+    let e = a.xy + clamp(l.xz - a.xy, -s, s) * 0.5 - l.xz;
+    let d = vec3f(e.x, floor(a.w) / 64.0 - l.y, e.y);
     let r2 = max(dot(d, d), 1e-4);
     let ir = inverseSqrt(r2);
     let down = max(d.y * ir, 0.0);
-    return a.w * max(dot(ln, d) * ir, 0.0) * mix(down, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
+    return fract(a.w) * max(dot(ln, d) * ir, 0.0) * mix(down, 0.25 + 0.25 * down, round) / (PI * r2 + max(4.0 * s.x * s.y, 0.12 + 0.35 * round));
 }
 
 // One window: x the share of the hemisphere it fills, y how high it shows (sky or ground), z the light it lets in for
@@ -463,23 +462,24 @@ fn room_box(b: vec4f, l: vec3f) -> f32 {
 
 // The light a room gives a point in it (the same units as the sky's: a white surface shows it as it is).
 // `n`: the surface's normal, `sun`: the sun outside these windows (room_outside has been called).
-fn room_light_one(i: u32, r0: LocalLight, r1: LocalLight, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
+fn room_light_one(i: u32, p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
     let h = room_half(i);
     let base = room_base(i);
     let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h, h);
     let ln = room_dir(i, n, up);
+    let r0 = LL.l[base];
+    let r1 = LL.l[base + 1u];
     let n_lamp = min(u32(r0.pos_range.w), 12u);
     let n_win = min(u32(r0.color.w), 8u);
     let round = r1.pos_range.w;
     let burn = room_burn(n_win, round);
     var at = base + 2u;
     var lamps = 0.0;
-    for (var k = 0u; k < n_lamp; k += 2u) {
-        let s = LL.l[at + k / 2u];
-        lamps += room_lamp(s.pos_range, s.color.xy, l, ln, round);
-        if (k + 1u < n_lamp) { lamps += room_lamp(s.dir_inner, s.shadow.xy, l, ln, round); }
+    for (var k = 0u; k < n_lamp; k += 4u) {
+        let s = LL.l[at + k / 4u];
+        lamps += room_lamp(s.pos_range, l, ln, round) + room_lamp(s.color, l, ln, round) + room_lamp(s.dir_inner, l, ln, round) + room_lamp(s.shadow, l, ln, round);
     }
-    at += (n_lamp + 1u) / 2u;
+    at += (n_lamp + 3u) / 4u;
     var direct = vec3f(0.0);
     var near = vec2f(0.0);
     if (n_win > 0u) {
@@ -515,25 +515,20 @@ fn room_light_one(i: u32, r0: LocalLight, r1: LocalLight, p: vec3f, n: vec3f, up
 }
 
 fn room_light(p: vec3f, n: vec3f, up: vec3f, sun: vec3f) -> vec3f {
-    let base = room_base(rm_a);
-    rm_r0 = LL.l[base];
-    rm_r1 = LL.l[base + 1u];
-    room_outside(rm_r1.dir_inner.xyz, up, sun);
-    var e = room_light_one(rm_a, rm_r0, rm_r1, p, n, up, sun) * rm_wa;
-    if (rm_n > 1u) {
-        let b = room_base(rm_b);
-        e += room_light_one(rm_b, LL.l[b], LL.l[b + 1u], p, n, up, sun) * rm_wb;
-    }
+    room_outside(LL.l[room_base(rm_a) + 1u].dir_inner.xyz, up, sun);
+    var e = room_light_one(rm_a, p, n, up, sun) * rm_wa;
+    if (rm_n > 1u) { e += room_light_one(rm_b, p, n, up, sun) * rm_wb; }
     return e;
 }
 
 // One lamp seen from `l` along `d`, blurred by `lobe`: how much of its light per square metre shows.
-fn room_glint(a: vec4f, s: vec2f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
-    let tl = (a.y - l.y) / select(d.y, 1e-5, abs(d.y) < 1e-5);
+fn room_glint(a: vec4f, l: vec3f, d: vec3f, t: f32, lobe: f32) -> f32 {
+    let s = room_pack(a.z);
+    let tl = (floor(a.w) / 64.0 - l.y) / select(d.y, 1e-5, abs(d.y) < 1e-5);
     if (tl <= 0.0 || tl > t + 0.6) { return 0.0; }
     let b = lobe * tl + 0.01;
-    let e = abs(l.xz + d.xz * tl - a.xz) - s;
-    return a.w * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
+    let e = abs(l.xz + d.xz * tl - a.xy) - s;
+    return fract(a.w) * smoothstep(b, -min(b, s.x), e.x) * smoothstep(b, -min(b, s.y), e.y) / (4.0 * (s.x + b) * (s.y + b));
 }
 
 // One window seen from `l` along `d`: how much of it shows.
@@ -555,8 +550,8 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let i = rm_a;
     let h = room_half(i);
     let base = room_base(i);
-    let r0 = rm_r0;
-    let r1 = rm_r1;
+    let r0 = LL.l[base];
+    let r1 = LL.l[base + 1u];
     let l = clamp(room_dir(i, p - LL.l[i].pos_range.xyz, up), -h * 0.999, h * 0.999);
     let d = room_dir(i, r, up);
     let n_lamp = min(u32(r0.pos_range.w), 12u);
@@ -569,21 +564,20 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f) -> vec3f {
     let floor_e = even + flux * 0.5 / (4.0 * h.x * h.z);
     var paint = r0.shadow.rgb * mix(even, floor_e, 0.5);
     if (abs(t3.y) <= t) { paint = select(r0.dir_inner.rgb * floor_e, r1.pos_range.rgb * even, d.y > 0.0); }
-    // (a matt surface shows neither lamps nor windows: the light it gets from them is in room_light)
-    let shows = smoothstep(0.75, 0.4, rough);
+    // (a matt surface or an eggshell wall shows neither lamps nor windows: the light it gets from them is in room_light)
+    let shows = smoothstep(0.6, 0.35, rough);
     if (shows <= 0.0) { return paint; }
     let lobe = 1.5 * rough * rough + 0.004;
     var at = base + 2u;
     if (d.y > 0.0) {
         var glint = 0.0;
-        for (var k = 0u; k < n_lamp; k += 2u) {
-            let s = LL.l[at + k / 2u];
-            glint += room_glint(s.pos_range, s.color.xy, l, d, t, lobe);
-            if (k + 1u < n_lamp) { glint += room_glint(s.dir_inner, s.shadow.xy, l, d, t, lobe); }
+        for (var k = 0u; k < n_lamp; k += 4u) {
+            let s = LL.l[at + k / 4u];
+            glint += room_glint(s.pos_range, l, d, t, lobe) + room_glint(s.color, l, d, t, lobe) + room_glint(s.dir_inner, l, d, t, lobe) + room_glint(s.shadow, l, d, t, lobe);
         }
         paint += flux * (glint * shows);
     }
-    at += (n_lamp + 1u) / 2u;
+    at += (n_lamp + 3u) / 4u;
     var pane = 0.0;
     for (var k = 0u; k < n_win; k += 4u) {
         let s = LL.l[at + k / 4u];
