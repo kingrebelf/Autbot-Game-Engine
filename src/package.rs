@@ -258,7 +258,7 @@ impl<'a> Needs<'a> {
             files.iter().for_each(|f| self.add(f));
         }
         // the prop library's models: the ones a town has, or all of them where a town is planned while playing
-        let prop = s.strip_prefix(crate::architect::props::MESH).filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+        let prop = s.strip_prefix(crate::architect::props::MESH).map(|id| id.strip_suffix(crate::architect::props::indoor::INSIDE).unwrap_or(id)).filter(|id| id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
         if prop.is_some() || matches!(s, "plan_settlement" | "plan_city") {
             for f in std::fs::read_dir(self.from.join("assets/props")).into_iter().flatten().flatten().map(|f| f.path()).filter(|f| f.is_file()) {
                 let stem = f.file_stem().unwrap_or_default().to_string_lossy().into_owned();
