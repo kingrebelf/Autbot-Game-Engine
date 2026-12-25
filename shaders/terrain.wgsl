@@ -1768,6 +1768,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // (how much ground one pixel covers decides what can still be drawn, not the distance alone:
     // the tussocks stay for as long as they are wider than a couple of pixels, from above as well)
     let fpx = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
+    let fpm = sqrt(fpx * min(length(dpdx(i.rel)), length(dpdy(i.rel))));
     let lump_fade = 1.0 - smoothstep(0.5, 1.25, fpx);
     var lump_g = vec3f(0.0);
     var hollow = 0.0;
@@ -2720,7 +2721,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // three noise lookups; a town's lawns stay even.)
         let aw = sward_far * (1.0 - tended.y) * smoothstep(45.0, 140.0, dist);
         if (aw > 0.01) {
-            let mo = meadow_mosaic(wp, sqrt(fpx * min(length(dpdx(i.rel)), length(dpdy(i.rel)))), aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
+            let mo = meadow_mosaic(wp, fpm, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
             m.albedo *= mo.tint;
             let mg = rot * mo.slope;
             n = normalize(n - (mg - up * dot(mg, up)));
