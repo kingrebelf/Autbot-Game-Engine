@@ -48,10 +48,10 @@ pub struct Select {
     pub min_pixels: f32,
     /// Most instances drawn; the largest on screen are kept.
     pub budget: usize,
-    /// Shadow cascades 0..3 (the ones entities are drawn into): metres per shadow texel, LOD bias included ...
-    pub shadow_texel: [f32; 3],
+    /// Per shadow cascade: metres per shadow texel, LOD bias included ...
+    pub shadow_texel: [f32; 4],
     /// ... and the fewest texels a caster must cover there.
-    pub shadow_min_texels: [f32; 3],
+    pub shadow_min_texels: [f32; 4],
     /// A caster must also be at least this many pixels across on screen.
     pub shadow_min_pixels: f32,
 }
@@ -80,8 +80,8 @@ pub struct SelectStats {
     pub selected: u32,
     /// of those, dissolving (in the fade band)
     pub fading: u32,
-    /// of those, casting into shadow cascades 0, 1, 2
-    pub shadow_casters: [u32; 3],
+    /// of those, casting into each shadow cascade
+    pub shadow_casters: [u32; 4],
 }
 
 pub struct Selection {
@@ -101,7 +101,7 @@ fn measure(e: &EntityDraw, s: &Select) -> (EntBound, f32) {
     let px = if !radius.is_finite() || d <= radius { f32::INFINITY } else { 2.0 * radius / (d * s.mpp.max(1e-9)) };
     let mut shadow = 0u8;
     if px >= s.shadow_min_pixels {
-        for k in 0..3 {
+        for k in 0..4 {
             if s.shadow_texel[k] <= 0.0 || 2.0 * radius >= s.shadow_min_texels[k] * s.shadow_texel[k] {
                 shadow |= 1 << k;
             }
@@ -162,7 +162,7 @@ pub fn select(ents: Vec<EntityDraw>, s: &Select) -> Selection {
     for &(fading, _, _, _, i) in &keyed {
         stats.fading += fading;
         let b = measured[i as usize].0;
-        for k in 0..3 {
+        for k in 0..4 {
             stats.shadow_casters[k] += ((b.shadow >> k) & 1) as u32;
         }
     }
@@ -485,7 +485,7 @@ mod tests {
 
     fn sel(min_pixels: f32, budget: usize) -> Select {
         // 1000 px per radian: a 1 m sphere (radius 0.5) at 100 m is 10 px across
-        Select { mpp: 0.001, min_pixels, budget, shadow_texel: [0.1, 0.4, 1.6], shadow_min_texels: [2.0; 3], shadow_min_pixels: 3.0 }
+        Select { mpp: 0.001, min_pixels, budget, shadow_texel: [0.1, 0.4, 1.6, 6.4], shadow_min_texels: [2.0; 4], shadow_min_pixels: 3.0 }
     }
 
     #[test]
@@ -567,16 +567,18 @@ mod tests {
 
     #[test]
     fn shadow_casters_by_cascade() {
-        // texels of 0.1, 0.4 and 1.6 m and at least 2 of them: a 1 m sphere casts into cascades 0 and 1 only
+        // texels of 0.1, 0.4, 1.6 and 6.4 m and at least 2 of them: a 1 m sphere casts into cascades 0 and 1 only
         let s = select(vec![ent(0, 0.5, [0.0, 0.0, -50.0], 1.0)], &sel(1.5, 10));
         assert_eq!(s.bounds[0].shadow, 0b011);
-        // a house (radius 5 m) into all three
+        // a house (radius 5 m) into all but the last, a block (radius 20 m) into all four
         let s = select(vec![ent(0, 5.0, [0.0, 0.0, -50.0], 1.0)], &sel(1.5, 10));
         assert_eq!(s.bounds[0].shadow, 0b111);
+        let s = select(vec![ent(0, 20.0, [0.0, 0.0, -50.0], 1.0)], &sel(1.5, 10));
+        assert_eq!(s.bounds[0].shadow, 0b1111);
         // drawn but under 3 px on screen: no shadow at all
         let s = select(vec![ent(0, 0.5, [0.0, 0.0, -500.0], 1.0)], &sel(1.5, 10));
         assert_eq!((s.ents.len(), s.bounds[0].shadow), (1, 0));
-        assert_eq!(s.stats.shadow_casters, [0, 0, 0]);
+        assert_eq!(s.stats.shadow_casters, [0; 4]);
     }
 
     #[test]
