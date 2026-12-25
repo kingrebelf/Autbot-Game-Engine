@@ -154,6 +154,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   instead of patches with hard outlines.
 - A low sun paints what it reaches gold again, shade at noon is a neutral grey instead of navy, and the noon sky is a clearer blue.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
+- Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
+  streets between the lamps are readable.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -490,6 +492,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Parking garages are modelled: open decks and ramps with parked cars, brick, concrete, blade or sheet metal screens, gates
+  with barriers and a ticket machine, glazed stair towers, lit signs. They were a plain white block, and so were air-taxi
+  ports, the airport buildings of a small town, stepwells and fountain houses; rail yards had plain bars for tracks and a
+  box for a signal box. A test draws every type of building and whole cities and fails on any plain block.
+- A crossing close to where one street goes on into the next opens the kerbs of both, ports, airports and factories keep off
+  country roads and highways, and the road check no longer reports two roads that merely go on from each other.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
