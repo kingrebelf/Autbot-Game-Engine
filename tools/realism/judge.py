@@ -93,8 +93,8 @@ def shoot(a):
             for v in views:
                 t1 = time.time()
                 try:
-                    one(e, book, v, now, os.path.abspath(os.path.join(a.out, v["name"] + ".jpg")), w, h)
-                    run["views"][v["name"]] = {"seconds": round(time.time() - t1, 1)}
+                    crowd = one(e, book, v, now, os.path.abspath(os.path.join(a.out, v["name"] + ".jpg")), w, h)
+                    run["views"][v["name"]] = {"seconds": round(time.time() - t1, 1), **crowd}
                 except (RuntimeError, OSError, LookupError) as x:
                     run["views"][v["name"]] = {"error": repr(x)[:300]}
                 print(v["name"], run["views"][v["name"]], flush=True)
@@ -120,6 +120,7 @@ def one(e, book, v, now, path, w, h):
     cam["time_of_day"] = light["time_of_day"]
     shot = lambda size, to, settle: e.call("screenshot", dict(cam, width=size[0], height=size[1], path=to, settle_seconds=settle))
     warm = path + ".warm.jpg"
+    crowd = {}
     try:
         shot((320, 180), warm, 60)
         for s in v.get("stand", []):
@@ -128,10 +129,16 @@ def one(e, book, v, now, path, w, h):
             # People and cars come and get their bodies while time runs; the first picture after that shows some
             # people in their rest pose, so it is thrown away.
             e.call("set_settings", {"time_scale": 1})
-            for _ in range(14):
+            # A jump of the clock empties the streets; they fill again in about 20 s of the world's time.
+            seen = []
+            for i in range(40):
                 e.call("step", {"seconds": 1.5})
-                if not e.call("population_info", {}).get("bodies", {}).get("making"):
+                p = e.call("population_info", {})
+                t = e.call("traffic_state", {}).get("cars", {})
+                seen.append((p.get("entities") or 0) + ((t.get("total") or 0) if isinstance(t, dict) else 0))
+                if i >= 14 and not p.get("bodies", {}).get("making") and seen[-1] <= seen[-4] * 1.03:
                     break
+            crowd = {"steps": len(seen), "entities": p.get("entities"), "cars": t.get("total") if isinstance(t, dict) else t}
             shot((320, 180), warm, 20)
             e.call("step", {"seconds": 1})
             e.call("set_settings", {"time_scale": 0})
@@ -143,6 +150,7 @@ def one(e, book, v, now, path, w, h):
             os.remove(warm)
         for m, p in undo:
             e.call(m, p)
+    return crowd
 
 
 def height(e, x, z):
