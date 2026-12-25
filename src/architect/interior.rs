@@ -1966,7 +1966,7 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         q.lamps.extend(small.iter().map(|(v, k)| [r3c(v.x), r3c(v.y - mid), r3c(v.z), r3c(k / sum), 0.05, 0.05]));
         q.flux = r3c(sum);
     }
-    q.fire = if fire { 5.0 } else { 0.0 };
+    q.fire = if fire { 3.5 } else { 0.0 };
     let windows = l.windows.iter().filter(|v| v.room == r.id).map(|v| {
         let x = v.axis == Axis::X;
         let side = if x { if v.at < c.y { 0.0 } else { 2.0 } } else if v.at > c.x { 1.0 } else { 3.0 };
