@@ -485,7 +485,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   country roads and highways, and the road check no longer reports two roads that merely go on from each other.
 - The road to an airport, port or industrial estate arrives level with its gate, on a bank or in a cutting. It followed the
   land and could end 11 m below the levelled site, so nobody could drive in. `clashes` reports such a step
-  (`step_between_roads`). Garages have a paved drive to their gates and stairs behind the glass of their tower.
+  (`step_between_roads`). These roads are also part of the city's lane network now, so traffic finds its way there. Garages have a paved drive to their gates and stairs behind the glass of their tower.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
