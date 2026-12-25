@@ -260,7 +260,7 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     let footprints: Vec<Obb> = plan.buildings.iter().map(|b| b.obb).collect();
     for f in &plan.features {
-        draw_feature(&mut pt, f, &footprints);
+        draw_feature(&mut pt, f, &footprints, plan);
     }
     super::signs::draw_signs(&mut pt, plan, name);
     if plan.facility.is_none() {
@@ -389,6 +389,9 @@ pub(super) fn draw_parts(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, 
     let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, of(&|b| b.region.clone(), "region"), of(&|b| b.era.clone(), "era"));
     for k in roads {
         draw_road(&mut pt, &plan.roads[*k]);
+    }
+    if !roads.is_empty() {
+        draw_hydrants(&mut pt, plan);
     }
     if !patches.is_empty() {
         super::yards::draw_yards(&mut pt, plan, Some(patches));
@@ -882,6 +885,8 @@ impl Section {
 // Leave pavement thickness and a shoulder beyond the mesh so nearby
 // terrain triangles can interpolate across the edge without clipping it.
 const PAVEMENT: f32 = 0.12;
+/// The step up from the carriageway to the pavement.
+const KERB: f32 = 0.15;
 const SHOULDER: f32 = 2.5;
 
 /// Run per rise of a road's embankment (1:2, a bank that grass and a mower can hold).
@@ -1086,7 +1091,7 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
         let walk = if outside && !e.open { (o.abs() - inner).clamp(0.0, sidewalk.min(limit * 0.9)) } else { 0.0 };
         let mut q = kerb + dir * walk;
         let offset = if outside { (inner + walk) * sign } else { o };
-        let mut y = section.top(offset) + if walk > 0.01 { 0.15 } else { 0.0 };
+        let mut y = section.top(offset) + if walk > 0.01 { KERB } else { 0.0 };
         if o.abs() > hw + 0.01 && !deck && !e.open {
             let run = bank_reach(ground, q, dir, y, o.abs() - hw).min(limit - walk);
             q += dir * run;
@@ -1308,7 +1313,37 @@ fn wall_runs(a: Vec2, b: Vec2, gates: &[(Vec2, f32)]) -> Vec<[Vec2; 2]> {
     runs.iter().map(|q| [a + dir * q[0], a + dir * q[1]]).collect()
 }
 
-fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[Obb]) {
+/// The height of the slabs at a point on the pavement of a street, if it is on one.
+fn slab_at(plan: &SettlementPlan, p: Vec2) -> Option<f32> {
+    plan.roads.iter().filter(|r| r.drawn_sidewalk() > 0.0).find_map(|r| {
+        let hw = r.width_m * 0.5;
+        let l = r.xz();
+        let d = geom::dist_point_poly(p, &l).0;
+        if d > hw || d < hw - r.drawn_sidewalk() {
+            return None;
+        }
+        let bd = Bed::new(r);
+        // how far along: at the nearest point of the line
+        let mut best = (f32::MAX, 0.0);
+        for (i, w) in l.windows(2).enumerate() {
+            let t = ((p - w[0]).dot(w[1] - w[0]) / (w[1] - w[0]).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let off = w[0].lerp(w[1], t).distance(p);
+            if off < best.0 {
+                best = (off, bd.dist[i] + (bd.dist[i + 1] - bd.dist[i]) * t);
+            }
+        }
+        Some(bd.sample(best.1).top(d) + KERB)
+    })
+}
+
+/// The hydrants of a plan: they stand on the slabs, so they move with a street that is laid again.
+fn draw_hydrants(pt: &mut Painter, plan: &SettlementPlan) {
+    for f in plan.features.iter().filter(|f| f.kind == "hydrant") {
+        draw_feature(pt, f, &[], plan);
+    }
+}
+
+fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[Obb], plan: &SettlementPlan) {
     let p = Vec3::from(f.pos);
     let s = Vec3::from(f.size);
     let d = json!({"feature": f.kind});
@@ -1317,7 +1352,8 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
     if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") || super::grounds::KINDS.contains(&f.kind.as_str()) {
         let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: match f.kind.as_str() { "market_stall" | "filter_bed" => (f.pos[0].to_bits() as u64) % 4, "hydrant" => (f.pos[0].to_bits() as u64) % super::hydrant::KINDS, _ => 0 } };
         let (_, _, cy) = super::kit::prop_m(&spec);
-        let g = pt.e.ground(p.x, p.z);
+        let slab = if f.kind == "hydrant" { slab_at(plan, Vec2::new(p.x, p.z)) } else { None };
+        let g = slab.unwrap_or_else(|| pt.e.ground(p.x, p.z));
         // lamps light up
         if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
             let modern = !matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");

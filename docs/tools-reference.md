@@ -185,7 +185,7 @@ Returns: `{sites: [{x, z, height, slope_deg, forest_density, height_range}], sam
 
 ### `census`
 
-Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted.
+Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -193,7 +193,7 @@ Count streamed vegetation by species around x,z within radius. Only tiles that a
 | `z` | number | no | Centre Z. Default: the player. |
 | `radius` | number | no | Radius in metres (default 100). Minimum 0. |
 
-Returns: `{radius, counts: {species: n}}`
+Returns: `{radius, counts: {species: n}, fauna: {kind: n}, nearest: {kind: [x, z]}}`
 
 ## terrain
 

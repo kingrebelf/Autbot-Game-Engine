@@ -766,6 +766,9 @@ impl PlotIndex {
     }
 }
 
+/// How far behind the kerb the middle of a hydrant stands.
+const HYDRANT_KERB_M: f32 = 0.45;
+
 impl Gen<'_> {
     fn next_id(&self) -> usize {
         self.plan.buildings.iter().map(|b| b.id + 1).max().unwrap_or(0)
@@ -2376,10 +2379,32 @@ impl Gen<'_> {
             if spacing <= 0.0 {
                 return;
             }
-            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m)).collect();
+            let roads: Vec<_> = me.plan.roads.iter().filter(|r| (!only_art || r.class == art) && r.role != "path").map(|r| (r.id, r.xz(), r.width_m, r.drawn_sidewalk())).collect();
+            // every road with the box round it: nothing stands in the lanes or on the pavement of another street
+            let all: Vec<(usize, Vec<Vec2>, f32, Vec2, Vec2)> = me
+                .plan
+                .roads
+                .iter()
+                .map(|r| {
+                    let l = r.xz();
+                    let reach = r.width_m * 0.5 + 0.3;
+                    let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                    (r.id, l, reach, lo - reach, hi + reach)
+                })
+                .collect();
+            // (a hydrant on the pavement stays out of the rounded corner as well)
+            let round = if kind == "hydrant" { 3.0 } else { 0.0 };
+            let clear = |id: usize, q: Vec2| all.iter().all(|(k, l, reach, lo, hi)| *k == id || q.cmplt(*lo - round).any() || q.cmpgt(*hi + round).any() || geom::dist_point_poly(q, l).0 > *reach + round);
             let mut flip = 1.0;
-            for (id, pts, w) in roads {
+            for (id, pts, w, walk) in roads {
                 let len = geom::poly_len(&pts);
+                // hydrants stand on the pavement, just behind the kerb; the rest at its back
+                let off = if kind == "hydrant" && walk > 0.0 { w * 0.5 - walk + HYDRANT_KERB_M.min(walk * 0.5) } else { w * 0.5 + 0.6 };
+                let place = |t: f32, flip: f32| {
+                    let (p, tan) = geom::poly_at(&pts, t);
+                    let n = Vec2::new(-tan.y, tan.x) * flip;
+                    (p, n, p + n * off)
+                };
                 let mut t = spacing * 0.5;
                 while t < len {
                     let mut at = t;
@@ -2393,13 +2418,17 @@ impl Gen<'_> {
                         let near = [0.0f32, 8.0, -8.0, 16.0, -16.0, 24.0, -24.0, 32.0, -32.0].into_iter().map(|d| at + d).find(|t| free(*t));
                         at = near.unwrap_or(at);
                     }
-                    let (p, tan) = geom::poly_at(&pts, at);
+                    // in the mouth of another street: further along, or not at all
+                    let room = (0..=16).map(|k| at + if k % 2 == 0 { k as f32 } else { -(k as f32) - 1.0 }).find(|t| (0.0..=len).contains(t) && clear(id, place(*t, flip).2));
+                    let Some(at) = room else {
+                        flip = -flip;
+                        continue;
+                    };
+                    let (p, n, q) = place(at, flip);
                     if p.distance(centre) > radius * 1.05 {
                         continue;
                     }
-                    let n = Vec2::new(-tan.y, tan.x) * flip;
                     flip = -flip;
-                    let q = p + n * (w * 0.5 + 0.6);
                     let h = me.g.height(q.x, q.y);
                     if h < me.g.water_level() {
                         continue;

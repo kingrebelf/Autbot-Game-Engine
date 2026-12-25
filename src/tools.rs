@@ -704,11 +704,11 @@ fn build() -> Vec<Tool> {
             .param(num("min_spacing", "Smallest distance between returned sites (default 2 x clear_radius).").min(0.0))
             .returns("{sites: [{x, z, height, slope_deg, forest_density, height_range}], sampled}")
             .run(a::find_sites),
-        Tool::new("census", "world queries", "Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted.")
+        Tool::new("census", "world queries", "Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted.")
             .param(num("x", "Centre X. Default: the player."))
             .param(num("z", "Centre Z. Default: the player."))
             .param(num("radius", "Radius in metres (default 100).").min(0.0))
-            .returns("{radius, counts: {species: n}}"),
+            .returns("{radius, counts: {species: n}, fauna: {kind: n}, nearest: {kind: [x, z]}}"),
         // ------------------------------------------------------------ terrain
         Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only (it becomes lawn). glade: a wild clearing in the woods: no trees, but meadow, flowers and a ragged edge of bushes and young trees. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.")
             .param(string("kind", "What to do.").choices(&["flatten", "raise", "clear", "glade"]).req())
