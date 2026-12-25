@@ -328,7 +328,7 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).build().expect("frame thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).start_handler(|_| crate::robust::step_forward()).build().expect("frame thread pool")
     })
 }
 

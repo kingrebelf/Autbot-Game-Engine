@@ -556,6 +556,7 @@ fn gpu_help(err: &str) -> String {
 
 fn init_gpu(surface: Option<&wgpu::Surface<'_>>, instance: wgpu::Instance) -> Result<renderer::GpuInit, String> {
     robust::start_shared_pool();
+    robust::step_forward();
     let gpu = pollster::block_on(renderer::init_gpu(surface, instance)).map_err(|e| gpu_help(&e.to_string()))?;
     gpu.device.set_device_lost_callback(|reason, msg| {
         // dropping the device at exit also lands here; only a real loss matters
