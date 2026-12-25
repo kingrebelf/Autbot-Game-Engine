@@ -309,12 +309,13 @@ impl Form {
         let mut pos: Vec<Vec3> = was.iter().zip(&up).map(|(w, u)| *w + *u).collect();
         sewn(&mut pos);
         // (round a bend, under the arm, that can lead into the skin: what would come nearer to it than it may stays)
-        let depth = |q: Vec3, i: usize| self.touch(m[i].m * q + m[i].t, presses_on(base[p.refs[i][0] as usize]), 2).map_or(1.0, |t| t.d);
+        let depth = |q: Vec3, i: usize| self.touch(m[i].m * q + m[i].t, presses_on(base[p.refs[i][0] as usize]), 2).map_or((1.0, false), |t| (t.d, (0..3).any(|j| t.w[j] > 0.0 && drawn[t.r[j] as usize])));
         let stay: std::collections::HashSet<[i32; 3]> = (0..pos.len())
             .filter(|&i| pos[i] != p.pos[i])
             .filter(|&i| {
-                let d = depth(pos[i], i);
-                d < 0.0032 && d < depth(p.pos[i], i) - 1e-5
+                // (nor may it come from over skin that is taken out to lie in skin that is drawn)
+                let ((d, open), (had, was_open)) = (depth(pos[i], i), depth(p.pos[i], i));
+                d < 0.0032 && (d < had - 1e-5 || open && !was_open)
             })
             .map(|i| key(was[i]))
             .collect();
