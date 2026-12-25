@@ -576,14 +576,17 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
         return k.m;
     }
     let cols = s.offsets.len();
+    // A mouth row folds all the outside columns onto the asphalt edge.
+    let edge = if s.sidewalk > 0.2 { 3 } else { 1 };
+    let open = |row: &[[f32; 3]]| cols > edge && (row[0] == row[edge] || row[cols - 1] == row[cols - 1 - edge]);
+    // the ruts of an earth street run out before a junction
+    let mouths: Vec<f32> = s.rows.iter().zip(&s.dist).filter(|(r, _)| open(r)).map(|(_, d)| *d).collect();
+    let run = |d: f32| mouths.iter().map(|m| (d - m).abs() / 6.0).fold(1.0, f32::min);
     for i in 0..nrow - 1 {
         let (ra, rb) = (&s.rows[i], &s.rows[i + 1]);
         let (da, db) = (s.dist[i], s.dist[i + 1]);
-        // A mouth row folds all the outside columns onto the asphalt edge.
         // Stop the strip at the last intact row, without a diagonal wedge
         // of pavement or grass. Interrupt the procedural lane paint here too.
-        let edge = if s.sidewalk > 0.2 { 3 } else { 1 };
-        let open = |row: &[[f32; 3]]| cols > edge && (row[0] == row[edge] || row[cols - 1] == row[cols - 1 - edge]);
         let junction = open(ra) || open(rb);
         for j in 0..cols - 1 {
             let (oa, ob) = (s.offsets[j], s.offsets[j + 1]);
@@ -654,6 +657,11 @@ pub fn road(s: &RoadSpec, region: &str) -> Mesh {
                 k.quad_uv_cols(p, uv, n, &m, e.map(|r| Vec3::new(r, g, 0.0)));
             } else {
                 k.quad_uv(p, uv, n, &m, [1.0; 4]);
+            }
+            if m.id == M_DIRT && m.layer & 16 != 0 {
+                for (v, d) in k.m.vertices[first..].iter_mut().zip([da, da, db, db]) {
+                    v.color = v.color & 0x00ff_ffff | ((run(d) * 255.0) as u32) << 24;
+                }
             }
             if m.id == M_ASPHALT {
                 // what the shader is told in the alpha: a yellow centre (1), a kerb along both edges (2), in thirds

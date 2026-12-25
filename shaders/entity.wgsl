@@ -2052,7 +2052,8 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
 
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town.
-fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
+// `run`: 1 along a street of beaten earth, 0 where another joins it.
+fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass)
         return lawn_mat(uv, vec3f(0.062, 0.104, 0.040), fw, wq);
@@ -2087,7 +2088,9 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         b *= mix(1.0 + 0.10 * trod, 1.16, loose);
         // the ways most people take, one on either side of the carts: dry, pale and smooth, winding a little
         let sway = 0.55 * vn(vec2f(uv.x * 0.06, 4.5), 268u) + 0.18 * vn(vec2f(uv.x * 0.31, 6.5), 268u);
-        let way = 1.0 - smoothstep(0.18, 0.62, abs(abs(uv.y + sway) - 1.75) + 0.16 * n);
+        // (nor on a square, nor across a junction, where the lines of two streets would be cut off at each other)
+        let along = select(run, 0.0, (layer & 4u) != 0u);
+        let way = along * (1.0 - smoothstep(0.18, 0.62, abs(abs(uv.y + sway) - 1.75) + 0.16 * n));
         b = mix(b, b * vec3f(1.42, 1.38, 1.30), 0.75 * way);
         // two pairs of cart ruts that cross and part again, deep and damp where they hold, trodden shut in places
         for (var k = 0u; k < 2u; k++) {
@@ -2099,11 +2102,11 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
             ruts = max(ruts, (1.0 - smoothstep(0.05 - min(aa, 0.04), 0.13 + aa, off + 0.03 * fine)) * held * (1.0 - 0.6 * s));
             h += 0.008 * held * smoothstep(0.10, 0.17, off) * (1.0 - smoothstep(0.17, 0.32, off));
         }
-        ruts *= 1.0 - smoothstep(0.12, 0.4, fw);
+        ruts *= along * (1.0 - smoothstep(0.12, 0.4, fw));
         b *= 1.0 - 0.42 * ruts;
         h += n * -0.008 + fine * mix(-0.003, 0.001, loose) - ruts * 0.022;
         // kicked out of the way, the stones gather along the edges
-        kerb_stones = smoothstep(2.1, 3.3, abs(uv.y) + 0.7 * n);
+        kerb_stones = along * smoothstep(2.1, 3.3, abs(uv.y) + 0.7 * n);
         // wind and feet leave the loose sand in small waves
         let wave = sin(uv.x * 34.0 + 5.0 * vn(uv * 1.7, 267u) + uv.y * 9.0) * (1.0 - smoothstep(0.02, 0.06, fw));
         h += wave * 0.0022 * loose;
@@ -3452,7 +3455,7 @@ fn shade(i: VOut) -> vec4f {
         case 43u: { m = asphalt(uv, base, px, layer, u32(i.tint * 3.0 + 0.5), wq); }
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
-        case 45u: { m = dirt(uv, base, fw, layer, wq); }
+        case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
         case 46u: { m = paving(uv, base, fw, layer, wq); }
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
