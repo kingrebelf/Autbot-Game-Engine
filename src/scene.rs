@@ -378,6 +378,18 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
     let pbr = mat.pbr_metallic_roughness();
     use crate::pbr::Role;
     let mut lib = crate::pbr::lib();
+    // a generated person's skin reads the maps every skin shares (entity.wgsl skin_close) from the slots it has no
+    // pictures of its own for
+    let own = shading.shade == crate::pbr::SHADE_SKIN && mat.extension_value("AUTBOT_skin").is_some();
+    let maps: Option<[u32; 4]> = own.then(|| {
+        use crate::charstudio::human::{pack, GENERATOR_VERSION};
+        pack::SKIN_MAPS.map(|n| {
+            lib.texture(&format!("{}{n}", pack::PREFIX), Role::Data, || {
+                let key = format!("{n}\0{GENERATOR_VERSION}").into_bytes();
+                Some(crate::pbr::Source::Made { key: std::sync::Arc::new(key), make: pack::texture })
+            })
+        })
+    });
     let mut tex = |t: Option<gltf::texture::Texture>, role: crate::pbr::Role| -> u32 {
         let Some(t) = t.filter(|_| textured) else { return crate::pbr::NO_TEX };
         let idx = t.source().index();
@@ -410,18 +422,6 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
     let normal = mat.normal_texture().filter(|i| set0(i.tex_coord()));
     let occ = mat.occlusion_texture().filter(|i| set0(i.tex_coord()));
     let emis_t = mat.emissive_texture().filter(|i| set0(i.tex_coord())).map(|i| i.texture());
-    // a generated person's skin reads the maps every skin shares (entity.wgsl skin_close) from the slots it has no
-    // pictures of its own for
-    let own = shading.shade == crate::pbr::SHADE_SKIN && mat.extension_value("AUTBOT_skin").is_some();
-    let maps: Option<[u32; 4]> = own.then(|| {
-        use crate::charstudio::human::{pack, GENERATOR_VERSION};
-        pack::SKIN_MAPS.map(|n| {
-            lib.texture(&format!("{}{n}", pack::PREFIX), Role::Data, || {
-                let key = format!("{n}\0{GENERATOR_VERSION}").into_bytes();
-                Some(crate::pbr::Source::Made { key: std::sync::Arc::new(key), make: pack::texture })
-            })
-        })
-    });
     let mut m = crate::pbr::GpuMaterial {
         base: pbr.base_color_factor(),
         emissive: {
