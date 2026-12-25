@@ -1435,7 +1435,7 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             let q = hash2(i32(part), i32(jl), 225u);
             if (f32(q & 255u) / 255.0 < 0.75 * old) {
                 let reach = clamp(1.4 * old + 1.1 * vn(vec2f(x * 0.09, jl), 226u) - 0.35, 0.0, 1.0);
-                c = max(c, crack_or_seal(jy + 0.22 + 0.5 * crack_wander(x + jl * 53.0, 227u, fw), reach, ((q >> 8u) & 255u) < 130u, fw));
+                c = max(c, crack_or_seal(jy + 0.22 + 0.5 * crack_wander(x + jl * 53.0, 227u, fw), reach, ((q >> 8u) & 255u) < 90u && !open, fw));
             }
             let crazing = max(track, select(0.0, 0.6, open)) * smoothstep(0.06, 0.70, stain + 0.4 * drift) * (1.0 - smoothstep(0.018, 0.055, fw));
             if (crazing > 0.0) {
@@ -1455,7 +1455,8 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
             cut = c.x;
         }
         b = mix(b, vec3f(0.015, 0.0148, 0.0155), seam);
-        rough = mix(rough, 0.46, seam);
+        // (dulled by tyres and dust: glossier, a lamp or a low sun turns the black band into the brightest line of the street)
+        rough = mix(rough, 0.68, seam);
         h += seam * 0.0014;
     }
 
