@@ -724,6 +724,22 @@ frames are blended with a reprojected history, clamped to the colours of the cur
 ghosting. Besides smoothing edges, TAA is what integrates the dithered effects into clean results: soft shadow
 taps, the cross-fade between tree levels of detail and the leaf alpha edges.
 
+### Measuring a steady picture
+
+A still can look perfect while the same view crawls and flickers as soon as the camera moves.
+`autbot steady --views "x,z,height,yaw,pitch;..."` puts numbers on it. With the world's clock standing still it plays
+three moves from each view (`still`, a `walk` and a `turn`), and compares every frame with what the same camera sees
+when it waits for the picture to settle, drawn at twice the resolution:
+
+- `shimmer`: how much pixels change from frame to frame beyond what the move itself changes, on average and for the
+  worst hundredth: crawling edges, sparkling highlights, boiling noise;
+- `error`: the mean difference from the settled picture;
+- `sharpness`: the strength of fine detail as a share of the settled picture's (below 1 is blurred, above it jagged or
+  over-sharpened).
+
+The first two are in steps of 8-bit brightness. Compare two builds or settings on the same views; `--out` saves the
+last frame and the settled one, and `AUTBOT_SHADER_DIR` tries a shader without a build.
+
 `msaa` (1 or 4 samples, restart needed) is available in addition. `sharpen` restores the crispness TAA takes away.
 `render_scale` renders the scene at a fraction (or multiple) of the window's resolution; see the next section.
 

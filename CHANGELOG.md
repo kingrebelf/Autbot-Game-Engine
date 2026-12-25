@@ -14,6 +14,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
 - Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
 
+### Cities: less work per frame
+- A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
+  for them, and a screenshot or a measurement makes them first.
+- What did not move is not worked out again: placing a city's entities and its collisions take a fraction of the time.
+- Stone and glass of far towers cost less to draw. The picture is the same.
+- `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
+  a run was disturbed by other programs.
+
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
   get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
