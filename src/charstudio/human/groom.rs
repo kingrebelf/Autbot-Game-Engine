@@ -916,11 +916,11 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
     let short = matches!(h.style, "buzz" | "fade") || h.faded;
     let grows = |i: usize| scalp(p.base[i], h.me.back, h.me.line);
     // (one number for all of it: whole numbers that differ from corner to corner would run through the atlas)
-    let tg = tag(0.36, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
+    let tg = tag(if matches!(h.style, "long" | "bob" | "curly") { 0.36 } else { 0.5 }, ink.share(Vec3::new(0.0, 8.4, 0.0), 0.5), 0.5);
     // a vertex of the cap, `u` across the tile
     let put = |sink: &mut Sink, x: Vec3, n: Vec3, q: Vec3, w: ([u16; 3], [f32; 3]), u: f32| {
         // (hair is fine and sparse for the first centimetre behind the hairline, and cropped hair shows skin everywhere)
-        let most = if h.style == "buzz" { 0.86 } else { 1.0 };
+        let most = if h.style == "buzz" { 0.78 } else { 1.0 };
         let mut cover = scalp(q, h.me.back, h.me.line).powf(if q.z > 0.4 { 2.4 } else { 1.4 }) * most;
         if parted {
             // the scalp shows a little along the parting
@@ -933,7 +933,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, coarse: bool) {
         sink.p.ref_w.push(w.1);
         sink.p.weights.push(W::one(sink.head));
         // (bare skin at its edge lies in no shade of the hair's)
-        sink.p.occl.push(1.0 + (if short { 0.7 } else { 0.35 } - 1.0) * cover);
+        sink.p.occl.push(1.0 + (if short { 0.75 } else if matches!(h.style, "long" | "bob" | "curly") { 0.40 } else { 0.62 } - 1.0) * cover);
         sink.p.pos.len() as u32 - 1
     };
     let mut deep = std::collections::HashMap::new();
@@ -1041,7 +1041,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
         "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.6, 0.8], 0.3), lay(390, 0.5, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
-        _ => vec![lay(325, 0.0, 0.4, 9.0, 0, [0.6, 0.78], 0.25), lay(445, 0.4, 1.0, 7.0, 1, [0.72, 1.0], 0.4), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
+        _ => vec![lay(325, 0.0, 0.4, 10.5, 0, [0.70, 0.80], 0.2), lay(445, 0.4, 1.0, 9.0, 1, [0.80, 1.0], 0.35), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
     let top_only = h.style == "fade";
@@ -1187,7 +1187,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ if wavy => strands::wavy_stray(),
                     _ => strands::stray(k),
                 };
-                let tone = 0.5 + (g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12 + 0.06 * (j.layer - 0.5);
+                let calm = if long || curly || up { 1.0 } else { 0.5 };
+                let tone = 0.5 + ((g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12) * calm + 0.06 * (j.layer - 0.5);
                 (Ribbon { line, face, lit, shard: if long { 0.18 } else { 0.25 }, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else if long { 0.75 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r, j.l)
             })
             .collect()

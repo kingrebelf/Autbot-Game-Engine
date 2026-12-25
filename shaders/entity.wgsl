@@ -3615,7 +3615,7 @@ fn shade(i: VOut) -> vec4f {
                 // as strands do, by one's gaps and the other's, not by the thickest alone)
                 let d = fract(ign(i.clip.xy) + p.layer.y);
                 let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
-                if ((p.alpha - 0.42) * 1.35 + 0.42 < t) { discard; }
+                if (p.alpha < t) { discard; }
             } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
             shade = p.shade;
             sh_ext = p.ext;

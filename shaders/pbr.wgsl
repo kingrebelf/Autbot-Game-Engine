@@ -45,6 +45,11 @@ fn pbr_base(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, or_else: vec3f) -> ve
     if (!pbr_has(m.tex.x)) { return or_else; }
     return pbr_at(m.tex.x, uv, dux, duy).rgb * m.base.rgb;
 }
+// Whether a place of the strand atlas is the shade beneath the locks (its eighth column, upper half), not a strand.
+fn strand_shade(uv: vec2f, m: PbrMat) -> bool {
+    let f = fract(uv);
+    return f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0;
+}
 // Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
 // strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
@@ -63,11 +68,10 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
-    // the hair beneath the locks (the atlas's eighth column, upper half) is a shade on the scalp's skin: a mixture of
+    // the hair beneath the locks is a shade on the scalp's skin: a mixture of
     // the two in one colour. Cut out by a dither like the strands, half a cover is a grid of dots in every picture
-    let f = fract(uv);
-    if (f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0) {
-        o.albedo = mix(m.layer.rgb, o.albedo, smoothstep(0.0, 1.0, b.a));
+    if (strand_shade(uv, m)) {
+        o.albedo = mix(m.layer.rgb, o.albedo, b.a);
         o.alpha = smoothstep(0.01, 0.20, b.a);
         o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
         o.ext = vec4f(0.5, 0.18, 0.09, 1.0) * vec4f(vec3f(1.0 - b.a), 1.0);
@@ -118,6 +122,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     if (maps && pbr_has(m.tex2.z)) {
         metal = pbr_at(m.tex2.z, uv, dux, duy).r;
     }
+    if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) { rough = 0.8; }
     o.rough = clamp(rough, 0.03, 1.0);
     // a metal has no diffuse colour; its tint goes into the reflection, which lit() keeps grey, so it keeps a
     // little of the colour as diffuse

@@ -264,7 +264,7 @@ pub fn atlas() -> image::RgbaImage {
             let p = &mut s.px[y * W + x];
             // (no depth: that marks what is no strand but the shade between them, and takes grey as a mixture. The
             // premultiplied, as everything here)
-            *p = [0.31 * k, 0.5 * k, 0.0, k];
+            *p = [0.40 * k, 0.5 * k, 0.0, k];
         }
     }
     for k in 0..2 {
