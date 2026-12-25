@@ -2546,7 +2546,8 @@ in `Cargo.toml` is still 0.1.0.
   smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
 - Busy streets cost the processor less. Every frame walked through all 26,000 things of a city several times just to
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
-  changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road.
+  changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
+  further down the street take turns in having their shape renewed for the rays.
 
 ### Known problems
 
