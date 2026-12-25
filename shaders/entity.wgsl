@@ -3808,6 +3808,7 @@ fn shade(i: VOut) -> vec4f {
             default: {}
         }
     }
+    if (mid == M_CAR || mid == 60u || mid == 62u) { g_street = G.world.w; }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;
         s.sss = sh_ext;
@@ -4010,7 +4011,16 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let pc = P.view_proj * vec4f(i.rel + (tr - rd) * depth, 1.0);
     var suv = pc.xy / max(pc.w, 1e-4) * vec2f(0.5, -0.5) + 0.5;
     if (pc.w <= 1e-4 || any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { suv = px; }
-    let behind = textureSampleLevel(fb_color, lin_sampler, suv, 0.0).rgb;
+    var behind = textureSampleLevel(fb_color, lin_sampler, suv, 0.0).rgb;
+    if (mid == 60u) {
+        g_street = G.world.w;
+        // What is seen right through a car has crossed a second pane, which this pass drew under this one and lost
+        // (last frame's distances tell: nothing inside a car is that far behind its glass).
+        if (front && G.light.w > 0.5) {
+            let far = textureLoad(fb_depth, vec2i(suv * vec2f(textureDimensions(fb_depth))), 0).x - dist;
+            behind *= mix(vec3f(1.0), tint * 0.86, smoothstep(2.0, 3.0, far));
+        }
+    }
     // the reflection (lit of a black surface), and for a coloured one its own light, by its alpha
     var s0 = s;
     s0.albedo = vec3f(0.0);
