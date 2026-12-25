@@ -790,6 +790,8 @@ const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 
 // What a pane mirrors in place of the sky, and how much of it (0: the sky).
 var<private> g_street: vec4f = vec4f(0.0);
+// Set for the outer glass of a building, which is never in a room: the rooms behind it reach right up to it.
+var<private> g_outer: bool = false;
 
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
@@ -880,7 +882,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let nov = max(dot(n, v), 1e-3);
     let ss = screen_gi(rel);
     // inside a furnished room its own lamps and windows light everything, not the sky's estimate (roomlight.rs)
-    let in_room = room_find(rel + s.n * 0.06, s.up);
+    var in_room = 0.0;
+    if (!g_outer) { in_room = room_find(rel + s.n * 0.06, s.up); }
     let room_sun = sun * s.sun_occ;
 
     // Shading models of characters and props (Settings skin_sss, hair_shading, material_layers: G.shade)

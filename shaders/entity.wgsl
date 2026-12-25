@@ -3848,6 +3848,7 @@ fn shade(i: VOut) -> vec4f {
             let at = i.rel - e.model[3].xyz;
             g_street = street_mirror(n, s.n, Tl, at, i.rel, fwm);
             g_street.a *= coated;
+            g_outer = true;
             add = office_room(i, n, layer, Tl, at.y, fwm) * (1.0 - s.f0) * i.color;
         } else {
             add = glass_room(i, n, fw, layer, Tn);
@@ -3863,6 +3864,7 @@ fn shade(i: VOut) -> vec4f {
             T = (r1 * dux.x + r2 * duy.x) / det;
             B = (r1 * dux.y + r2 * duy.y) / det;
         }
+        g_outer = true;
         let m = facade(i, n, layer, normalize(T + n * 1e-6), normalize(B + n * 1e-6), px);
         s.albedo = clamp(m.alb, vec3f(0.0), vec3f(1.0));
         s.n = m.n;
