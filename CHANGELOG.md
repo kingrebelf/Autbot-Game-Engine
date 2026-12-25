@@ -26,6 +26,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Mountain walls, ledges and rills
+- Ice no longer lies as a smooth white sheet on mountain walls: rock comes through it, and snow stays on ledges and in clefts.
+- From a distance, bedded rock shows ledges of uneven height that catch the light and keep a dark line below.
+- Slopes have winding rills and ribs that run downhill, with scree in the beds.
+
 ### Hearths that burn
 - The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
 - The soft shadows of a fire cost less than half as many rays with ray tracing on.
@@ -389,6 +394,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Asphalt close to the camera is a fine grain, no longer like loose gravel.
 - The paving of small city squares runs on to the pavement or ends in a granite edging instead of a grass bank, with
   clipped hedges along two sides and the tree pits lying on it, not under it.
+- Asphalt shows its single stones within a few metres of the eye. Setts are split granite with chipped edges, pits and
+  crystals, and no bright green line runs behind the pavements of old towns.
 - Streets of beaten earth show cart ruts, paler trodden ways beside them and stones gathered along the edges.
 
 ### Skylines with towers of their own
@@ -2748,6 +2755,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
   floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
 - No strip of soil sticks out like a shelf round the foot of towers any more.
+
+### Real shops behind the shop windows
+- All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
+  another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
+- Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
+  machine, cakes under glass and price boards.
 
 ## 0.1.0
 
