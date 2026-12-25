@@ -9,6 +9,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
+- Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
+  distance they melt away. Drops on paint and glass show from further off.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
 ### River banks and boulders up close
