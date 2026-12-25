@@ -2815,7 +2815,11 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     let skin = surf(select(S_METAL, S_STONE, stone > 0.5), q);
     let st1 = stains(q);
     let st2 = stains(q * vec2f(0.31, 0.12) + 3.7);
-    solid = sat(solid, 0.9) * mix(vec3f(1.0), skin.c, 0.55 + 0.45 * rough_stone);
+    // (fired and quarried stuff is duller than its rule colour; no two deliveries match, and rain and wind keep the
+    // upper storeys cleaner than the street does)
+    solid = sat(solid, mix(0.9, 0.66, rough_stone)) * mix(vec3f(1.0), skin.c, 0.55 + 0.45 * rough_stone);
+    let load = vn(vec2f(q.x * 0.03, q.y * 0.085), 280u) + 0.6 * vn(vec2f(q.x * 0.21, floor(q.y / fh) * 1.7), 281u);
+    solid *= 1.0 + rough_stone * (0.10 * load + 0.16 * smoothstep(10.0, 130.0, q.y) - 0.08);
     // soot in clouds, runs down the piers, more under each sill; metal and glass skins are washed by the rain
     let dirt = (0.35 + 0.65 * g_age) * mix(0.35, 1.0, rough_stone);
     solid *= 1.0 - 0.30 * dirt * smoothstep(0.35, 0.95, st1.g * 0.45 + st2.g * 0.55);

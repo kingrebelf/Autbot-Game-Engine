@@ -1500,7 +1500,8 @@ fn balconies(k: &mut Kb, t: &T, w: [Vec2; 2], floors: u32, seed: u64, m: &Mat) {
             };
             if glazed {
                 band(k, [y + 0.1, y + 1.07], &clear_glass(), false);
-                band(k, [y + 1.07, y + 1.13], &metal([0.42, 0.44, 0.45]), true);
+                // (the inner side of a rail six centimetres high is not missed on a tower)
+                band(k, [y + 1.07, y + 1.13], &metal([0.42, 0.44, 0.45]), floors <= 40);
             } else {
                 band(k, [y + 0.1, y + 1.12], m, true);
             }
