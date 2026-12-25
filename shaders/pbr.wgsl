@@ -45,6 +45,11 @@ fn pbr_base(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, or_else: vec3f) -> ve
     if (!pbr_has(m.tex.x)) { return or_else; }
     return pbr_at(m.tex.x, uv, dux, duy).rgb * m.base.rgb;
 }
+// Whether a place of the strand atlas is the shade beneath the locks (its eighth column, upper half), not a strand.
+fn strand_shade(uv: vec2f, m: PbrMat) -> bool {
+    let f = fract(uv);
+    return f.y < 0.5 && floor(f.x * 16.0) == 8.0 && m.layer.x > 0.0;
+}
 // Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
 // strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
@@ -59,10 +64,18 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrM
     // that would turn whole ribbons grey or dark)
     let px = min(length(dux * vec2f(2048.0, 1024.0)), length(duy * vec2f(2048.0, 1024.0)));
     let one = smoothstep(0.01, 0.08, b.b) * (1.0 - smoothstep(0.7, 2.5, px));
-    let grey = mix(share, smoothstep(b.g - 0.06, b.g + 0.06, share * 1.12 - 0.06), one);
+    let grey = mix(share, smoothstep(b.g - 0.17, b.g + 0.17, share * 1.34 - 0.17), one);
     let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
+    // the hair beneath the locks is a shade on the scalp's skin: a mixture of
+    // the two in one colour. Cut out by a dither like the strands, half a cover is a grid of dots in every picture
+    if (strand_shade(uv, m)) {
+        o.albedo = mix(m.layer.rgb, o.albedo, 1.0 - pow(1.0 - b.a, 1.9));
+        o.alpha = smoothstep(0.01, 0.20, b.a);
+        o.shade = (o.shade & 0xfffffff0u) | SHADE_SKIN;
+        o.ext = vec4f(0.5, 0.18, 0.09, 1.0) * vec4f(vec3f(1.0 - b.a), 1.0);
+    }
     // for the light on it (entity.wgsl): how light the strand is, and a number of the ribbon's own
     o.layer = vec4f(own, fract(iu * 0.618 + floor(uv.y) * 0.381), b.b, 1.0);
     return o;
@@ -109,6 +122,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     if (maps && pbr_has(m.tex2.z)) {
         metal = pbr_at(m.tex2.z, uv, dux, duy).r;
     }
+    if ((m.tex2.w & 15u) == SHADE_HAIR && m.layer.w > 0.5 && strand_shade(uv, m)) { rough = 0.8; }
     o.rough = clamp(rough, 0.03, 1.0);
     // a metal has no diffuse colour; its tint goes into the reflection, which lit() keeps grey, so it keeps a
     // little of the colour as diffuse

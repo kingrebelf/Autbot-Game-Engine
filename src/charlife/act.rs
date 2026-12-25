@@ -185,12 +185,12 @@ pub fn blink(seed: u64, t: f64, rate: f32) -> f32 {
 /// A resting expression that is this person's own, and the small things that pass over a face now and then.
 pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
     // -1 grim .. 1 cheerful
-    let cheer = (quirk(seed, 10) * 0.8 + 0.15 + 0.4 * s.child - 0.1 * s.elder).clamp(-1.0, 1.0);
+    let cheer = (quirk(seed, 10) * 0.8 + 0.30 + 0.4 * s.child - 0.1 * s.elder).clamp(-1.0, 1.0);
     let q = |salt: u32| chance(seed, salt, -1);
-    out[SMILE] += 0.05 + 0.13 * cheer.max(0.0);
+    out[SMILE] += 0.08 + 0.13 * cheer.max(0.0);
     out[SMILE_LEFT] += 0.10 * q(11) * q(12);
-    out[FROWN] += 0.20 * (-cheer).max(0.0);
-    out[BROW_DOWN] += 0.22 * (-cheer).max(0.0) * q(13);
+    out[FROWN] += 0.08 * (-cheer).max(0.0);
+    out[BROW_DOWN] += 0.08 * (-cheer).max(0.0) * q(13);
     out[BROW_UP] += 0.14 * q(14) * q(15);
     out[NARROW] += 0.16 * q(16) * (1.0 - s.child) + 0.05 * s.elder;
     out[WIDE] += 0.12 * s.child;
@@ -207,7 +207,7 @@ pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
             }
             // lips pressed
             _ if roll < 0.45 => {
-                out[PP] += 0.45 * k;
+                out[PP] += 0.25 * k;
                 out[BROW_INNER] += 0.2 * k;
             }
             // wondering
@@ -215,10 +215,10 @@ pub fn mood(seed: u64, s: &Style, t: f64, out: &mut Face) {
             // squinting at something
             _ if roll < 0.85 => {
                 out[NARROW] += 0.4 * k;
-                out[BROW_DOWN] += 0.35 * k;
+                out[BROW_DOWN] += 0.20 * k;
             }
             _ => {
-                out[FROWN] += 0.25 * k;
+                out[FROWN] += 0.12 * k;
                 out[BROW_INNER] += 0.3 * k;
             }
         }

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 mod charstudio { pub mod human; }
+mod robust { pub fn step_back() {} }
 mod vehicle { pub mod materials { pub fn srgb_to_linear(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } } } }
 use charstudio::human::{self, pack, profile, Mat};
 use glam::{Vec2, Vec3};
@@ -94,7 +95,6 @@ fn render(c: &human::Character, tex: &HashMap<String, Tex>, view: &str, size: us
     let sp = |p: Vec3| { let d = p - c0; Vec3::new(d.dot(lr) * sc + SM as f32 * 0.5, d.dot(lu) * sc + SM as f32 * 0.5, d.dot(ld)) };
     let mut tris: Vec<T> = vec![];
     for (pi, p) in c.pieces.iter().enumerate() {
-        if p.mat == Mat::Cornea { continue; }
         for t in &p.tris {
             let t = t.map(|i| i as usize);
             if t.iter().all(|&i| p.pos[i].y < tall * 0.62) { continue; }

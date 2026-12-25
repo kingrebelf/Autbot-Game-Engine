@@ -52,7 +52,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         "stubble" => (1150, 1.6 + 1.6 * g.f()),
         "moustache" => (330, 8.0 + 6.0 * g.f()),
         "goatee" => (840, 8.0 + 12.0 * g.f()),
-        "beard" => (2100, 11.0 + 22.0 * g.f().powf(1.4)),
+        // (a crowd's beard has as few as ever)
+        "beard" => (if r.detail == "crowd" { 2100 } else { 2650 }, 11.0 + 22.0 * g.f().powf(1.4)),
         _ => return None,
     };
     let k = ward.body.marks.head.hh / 0.225;
@@ -81,7 +82,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         // down the cheeks and a little forward; out to both sides from under the nose; forward and down under the chin
         let under = sstep(-0.2, -0.75, root.n.y);
         let flow = if lip { Vec3::new(q.x.signum() * (0.35 + x * 2.6), -0.75, 0.1) } else { Vec3::new(-q.x * 0.35, -1.0, 0.25 + 1.1 * under) };
-        let bend = Vec3::new(g.normal(0.20), g.normal(0.12), g.normal(0.18));
+        let bend = Vec3::new(g.normal(0.13), g.normal(0.09), g.normal(0.12));
         let along = flow.normalize() + bend;
         let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::NEG_Y);
         // short on the cheeks, longest at the chin
@@ -96,7 +97,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         // (a card is longer than its hairs: they start all along it)
         let len = mm * 0.001 * k * (if stubble { 1.0 } else { 0.75 + 0.25 * root.grow }) + 0.002 * k;
         let len = if stubble { mm * 0.001 * k / 0.17 } else { len };
-        let lift = if stubble { 0.10 } else { 0.30 + 0.20 * u[1] };
+        let lift = if stubble { 0.10 } else { 0.20 + 0.16 * u[1] };
         let rows = if stubble { 2 } else { ((mm / 6.0) as usize).clamp(2, 5) + (count > 0.5) as usize };
         let mut line = Vec::with_capacity(rows);
         for i in 0..rows {
@@ -109,9 +110,9 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
             line.push(root.p + along * (s * (1.0 - 0.25 * t)) + out + fall + sway);
         }
         let face = (root.n + bend * 0.8).normalize_or(root.n);
-        let w = (if stubble { 0.0088 } else { 0.0058 + 0.0028 * u[2] }) * k * wide;
+        let w = (if stubble && whole { 0.0105 } else if stubble { 0.0088 } else { 0.0078 + 0.0032 * u[2] }) * k * wide;
         let pick = (u[3] * 40.0) as usize;
-        let tile = if stubble { strands::stubble(pick) } else if pick % 3 == 0 { strands::crop(1 + pick % 3) } else { strands::coarse() };
+        let tile = if stubble && whole { strands::crop(pick % 2) } else if stubble { strands::stubble(pick) } else if pick % 3 != 0 { strands::crop(pick % 2) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
         let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.62, 0.75 + 0.25 * u[0]] }, round: 0.25 };
         let mut ws = W::default();
@@ -154,8 +155,9 @@ fn front(ward: &Wardrobe, x: f32, y: f32) -> Option<Root> {
 fn brow_ink(r: &Resolved) -> ([f32; 3], f32) {
     let (c, grey) = pigment(r.hair_color, r.age);
     let l = c.iter().sum::<f32>() / 3.0;
-    let k = if l > 0.12 { 0.40 } else { 0.85 };
-    (c.map(|x| (x * k).clamp(0.004, 1.0)), (grey * 1.1 - 0.25).clamp(0.0, 1.0))
+    let k = if l > 0.12 { 0.50 } else { 0.95 };
+    // (single hairs with skin between them are never the black of a whole head of hair)
+    ([0, 1, 2].map(|i| (c[i] * k + [0.012, 0.008, 0.006][i]).clamp(0.004, 1.0)), (grey * 1.1 - 0.25).clamp(0.0, 1.0))
 }
 
 /// Brows: a few hundred hairs over the edge of the brow bone, upright by the nose, turning over the arch and lying along
@@ -170,7 +172,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let (ink, grey) = brow_ink(r);
     sink.p.tint = ink;
     let crowd = r.detail == "crowd";
-    let (thick, arch, start) = (if man { 0.026 + 0.014 * g.f() } else { 0.017 + 0.012 * g.f() }, if man { 0.0 } else { 0.010 } + 0.014 * g.f(), 0.085 + 0.03 * g.f());
+    let (thick, arch, start) = (if man { 0.034 + 0.016 * g.f() } else { 0.025 + 0.013 * g.f() }, if man { 0.0 } else { 0.007 } + 0.012 * g.f(), 0.085 + 0.03 * g.f());
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
     let n = if crowd { 26 } else if man { 125 } else { 105 };
@@ -180,14 +182,14 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             // along the brow, denser through the middle, and across it (-1 the lower edge .. 1 the upper)
             let s = (i as f32 + u[0]) / n as f32;
             let across = (u[1] + u[2]) - 1.0;
-            let x = start + (0.565 - start) * s;
-            let mid = 7.385 + (0.052 + arch) * sstep(0.0, 0.62, s) - (0.095 + arch) * sstep(0.62, 1.05, s).powf(1.2);
-            let half = thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.72 * sstep(0.45, 1.0, s));
+            let x = start + (0.525 - start) * s;
+            let mid = 7.400 + (0.036 + arch) * sstep(-0.05, 0.66, s) - (0.050 + arch) * sstep(0.55, 1.15, s);
+            let half = thick * (0.55 + 0.45 * sstep(0.0, 0.22, s)) * (1.0 - 0.62 * sstep(0.45, 1.0, s));
             let y = mid + across * half;
             let Some(root) = front(ward, side * x, y) else { continue };
             // upright at the nose, along the brow further out
             let turn = sstep(-0.05, 0.42, s);
-            let rise = (1.15 - 1.2 * turn) - across * (0.25 + 0.45 * turn) - 0.42 * sstep(0.60, 1.0, s) + g.normal(0.10);
+            let rise = (1.15 - 1.2 * turn) - across * (0.25 + 0.45 * turn) - 0.26 * sstep(0.60, 1.0, s) + g.normal(0.12);
             let along = Vec3::new(side * (0.30 + 0.9 * turn), rise, 0.0);
             let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::Y);
             let len = (0.0052 + 0.0030 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
@@ -222,7 +224,7 @@ pub fn lashes(r: &Resolved, ward: &Wardrobe, here: &[Vec3], neutral: &[Vec3], re
     sink.p.tex = "strands".into();
     sink.p.morph = true;
     let c = brow_ink(r).0;
-    sink.p.tint = c.map(|x| (x * 0.45).min(0.06) + 0.005);
+    sink.p.tint = c.map(|x| ((x - 0.012).max(0.0) * 0.45).min(0.06) + 0.005);
     let woman = r.sex < 0.5 && r.age > 12.0;
     let k = ward.body.marks.head.hh / 0.225;
     for side in [1.0f32, -1.0] {

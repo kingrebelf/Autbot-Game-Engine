@@ -237,8 +237,8 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
             "x_eye_bag" => x = x.abs() * 0.6 + old * 0.5,
             "x_laugh" => x = x.abs() * 0.6 + old * 0.6,
             // (MakeHuman's resting face is stern: the brows ease and the mouth's corners lift a little)
-            "x_brow_angle" => x += 0.75,
-            "x_mouth_ang" => x = (x + 0.3).max(-0.15),
+            "x_brow_angle" => x += 0.85,
+            "x_mouth_ang" => x = (x + 0.4).max(0.0),
             "x_head_oval" => x += 0.22 * (1.0 - r.sex),
             "x_belly" => x = (fat * 0.8).max(0.0) * grown,
             _ => {}
@@ -249,7 +249,7 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
     p.add("e/mouth-open", -0.06, &mut v);
     p.add("e/mouth-part-later", -0.08, &mut v);
     // the trace of a smile
-    p.add("e/mouth-corner-puller", 0.05 + 0.10 * rng.f(), &mut v);
+    p.add("e/mouth-corner-puller", 0.10 + 0.10 * rng.f(), &mut v);
     // --- the head's size, about the top of the neck
     let hs = r.b("head_size") * 0.05;
     if hs != 0.0 {

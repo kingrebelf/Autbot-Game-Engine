@@ -3830,12 +3830,12 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
     let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
     // (what haemoglobin takes out: green and blue; and melanin: blue most)
-    let blood = (z.z * (0.12 + 0.32 * who.w) + blotch * (0.07 + 0.14 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let blood = (z.z * (0.07 + 0.19 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
     let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
     var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
     // age spots and moles, few on the young
     let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
-    dye += spots * (0.75 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.55, 0.95, 1.2);
+    dye += spots * (0.48 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.75, 0.95, 1.1);
     var a = (*s).albedo * exp(-dye * near);
     // lips: more blood through thinner skin; on dark skin browner towards the edge
     let lum = dot(a, vec3f(0.3, 0.6, 0.1));
@@ -3849,12 +3849,12 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     let fold = (1.0 - y.z) * max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
     // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
     // get the flesh's own colour instead)
-    a = mix(a, vec3f(1.30, 0.86, 0.76) * mix(0.40, 0.10, pow(mel, 0.7)), y.z * 0.85 * near);
+    a = mix(a, vec3f(1.16, 0.88, 0.80) * mix(0.38, 0.10, pow(mel, 0.7)), y.z * 0.85 * near);
     a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
-    var rough = (*s).rough + 0.05 - 0.13 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    var rough = (*s).rough + 0.05 - 0.10 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;
@@ -3881,9 +3881,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let old = who.y;
         // (arms, neck and legs: finer and flatter than a face's skin, and dry)
         let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
-        let w1 = (0.16 + 1.05 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
-        let w2 = (0.24 + 0.38 * y.w + 0.26 * worn) * (1.0 - 0.75 * limb) * skin;
-        let wl = mix(0.16 + 0.35 * old + 0.55 * hand + 0.35 * y.y, 1.5, lips);
+        let w1 = (0.14 + 0.75 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.12 + 0.20 * y.w + 0.10 * worn) * (1.0 - 0.75 * limb) * skin;
+        let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
         (*s).tangent = normalize(bent + tilt);
