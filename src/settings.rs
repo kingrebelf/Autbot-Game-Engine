@@ -247,6 +247,8 @@ pub struct Settings {
     pub shadow_caster_culling: bool,
     /// Keep each ground patch's vertices between frames instead of working them out again every frame.
     pub ground_cache: bool,
+    /// draw on a thread of its own, beside the world's next step (render_ahead.rs)
+    pub render_thread: bool,
     /// Draw entity meshes through GPU cluster (meshlet) culling (meshlets.rs) instead of one instanced draw per mesh.
     pub meshlets: bool,
     /// Trees smaller than this many pixels are thinned out and the rest enlarged (0 = off).
@@ -449,6 +451,7 @@ impl Default for Settings {
             occlusion_culling: true,
             shadow_caster_culling: true,
             ground_cache: true,
+            render_thread: true,
             meshlets: false,
             tree_thin_pixels: 4.0,
             tree_thin_min_keep: 0.08,
@@ -862,6 +865,7 @@ pub const SETTING_INFO: &[SettingInfo] = &[
     info("shadow_caster_culling", 0.0, 1.0, "", Scope::Quality, "Leave out of the shadow maps the trees and buildings whose shadow the camera cannot see."),
     info("occlusion_culling", 0.0, 1.0, "", Scope::Quality, "Skip vegetation hidden behind what was drawn last frame."),
     info("meshlets", 0.0, 1.0, "", Scope::Quality, "Draw buildings, props, vehicles and imported models through GPU cluster culling: each mesh is cut into clusters of up to 124 triangles, and a compute pass drops the clusters outside the view, facing away, hidden behind last frame's depth or between pixel centres before anything is drawn. The same picture; off draws each mesh with its own instanced call."),
+    info("render_thread", 0.0, 1.0, "", Scope::Quality, "In the game window, draw each frame on a thread of its own while the main thread moves the world for the next one: the same picture, faster where the processor holds the frame up. Off: one after the other."),
     info("ground_cache", 0.0, 1.0, "", Scope::Quality, "Keep each ground patch's vertices between frames and refresh only the patches the camera has moved against, and the grass's tufts until the camera has moved a step (the same picture, far less work). Off works them all out again every frame."),
     info("tree_thin_pixels", 0.0, 64.0, "px", Scope::Quality, "Trees smaller than this on screen are thinned out and the rest enlarged. 0 = off."),
     info("tree_thin_min_keep", 0.01, 1.0, "", Scope::Quality, "Smallest fraction of far trees that is kept."),

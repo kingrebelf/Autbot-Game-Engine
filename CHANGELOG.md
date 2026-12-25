@@ -8,6 +8,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rain stands in beads on car paint and glass, and drops run down steep faces and leave trails. The beads shrink away as things dry.
 - Walls get wet in streaks instead of evenly, and the wettest streaks dry last.
 - Cars on wet roads throw up a wisp at the tyres in town and a plume at motorway speed.
+- Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
+- Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
+
+### River banks and boulders up close
+- Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
+- Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.
 
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
@@ -169,6 +175,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Night streets are exposed brighter, lamps have no dark ring round them, and their posts no longer shine.
 - Over a city at night the clouds are lit from below in dull orange, lit windows are mirrored in rippled water, and the
   streets between the lamps are readable.
+- The road in the shade of tall buildings is a neutral grey, the sky round a low sun keeps its gold instead of burning out
+  white, and mirror images in puddles and lakes fade out softly where the screen ends or something near hides them.
 
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
@@ -261,6 +269,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
 - River cobbles are bedded in sand and worn flat where people walk, so a low sun no longer turns them into separate balls.
 - Old towns of the Middle East, Asia, Africa and the Americas have streets of beaten earth (`earth`) instead of cobbles.
+- Tyres polish two dark, smooth tracks a lane, with rougher asphalt and a line of oil between them. Sealed cracks stay dark
+  in the shade and no longer shine like a bright line under lamps.
 - Webs of cracks in old asphalt thin out to hairs at their edge instead of ending at once.
 - The edge of a square or a yard is a bank of earth and grass, no longer a row of paving stones stood on end.
 - Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
@@ -2497,6 +2507,11 @@ in `Cargo.toml` is still 0.1.0.
 ### No more freezes with ray tracing in a busy city
 - With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
   again, which stopped the picture for most of a second. Only what came or went is prepared now.
+- **Drawing has a thread of its own.** In the game window the renderer turns a finished frame into GPU commands and
+  shows it while the main thread already moves the world for the next frame. `autbot bench --live` times frames as they
+  are in play (`docs/PERFORMANCE.md`).
+- With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
+  the rays at once: they are taken in over several frames, the largest on screen first.
 
 ### Known problems
 
