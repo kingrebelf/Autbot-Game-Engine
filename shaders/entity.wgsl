@@ -1223,7 +1223,7 @@ fn crop_rows(uv: vec2f, fw: f32, layer: u32) -> Mt {
 // Layer 1: one leaf standing out of it (kit.rs Kb::hedge; uv.x is its tone, uv.y runs from stalk to tip).
 fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     if (layer == 1u) {
-        var one = mt(base * vec3f(1.25, 1.18, 0.9) * (0.75 + 0.7 * uv.x) * (0.8 + 0.3 * uv.y), 0.0, 0.55);
+        var one = mt(base * vec3f(1.15, 1.12, 0.9) * (0.65 + 0.7 * uv.x) * (0.8 + 0.3 * uv.y), 0.0, 0.55);
         one.ao = 0.9;
         return one;
     }
@@ -1234,12 +1234,18 @@ fn hedge(uv: vec2f, base: vec3f, fw: f32, layer: u32) -> Mt {
     var tone = 0.52 + 0.62 * clump;
     var ao = 0.5 + 0.5 * clump;
     var h = mid * 0.03 + big * 0.05;
-    let near = 1.0 - smoothstep(0.006, 0.016, fw);
+    // (the single leaves, too small to tell apart, are still a grain)
+    let grain = fbm_aa(uv * 23.0, 2u, 276u, 23.0, fw);
+    tone *= 1.0 + 0.9 * grain;
+    ao *= 1.0 - 0.5 * clamp(-grain * 2.0, 0.0, 1.0);
+    h += grain * 0.008;
+    let near = 1.0 - smoothstep(0.008, 0.020, fw);
     if (near > 0.0) {
         let p = uv / 0.030;
         let c0 = floor(p);
         var top = -1.0;
-        var lt = 0.25;
+        // (between them the next layer of leaves, in the shade of these)
+        var lt = 0.16 + 0.26 * smoothstep(0.35, 0.65, vn(uv * vec2f(47.0, 61.0), 277u) * 0.5 + 0.5);
         var lh = -0.012;
         for (var k = 0; k < 9; k++) {
             let c = c0 + vec2f(f32(k % 3) - 1.0, f32(k / 3) - 1.0);

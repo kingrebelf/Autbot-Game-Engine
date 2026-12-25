@@ -2107,6 +2107,60 @@ mod scan_tests {
         assert!(new > 500 && all > new * 3, "{new} {all}");
     }
 
+    /// A made glade has no trees, but it is no lawn: plants grow in it, more of them in its rim than in its middle, and
+    /// its edge is no circle.
+    #[test]
+    fn a_glade_is_wild_and_ragged() {
+        let cosmos = crate::universe::Cosmos::build(crate::universe::Universe::default_system(42, 320_000.0), 42, 40.0).unwrap();
+        let data = &cosmos.bodies[cosmos.home].data;
+        let bare = Stamps::default();
+        let site = (0..400)
+            .map(|i| crate::universe::Site::new(cosmos.home, data.radius, (i % 20) as f64 * 5.0 - 50.0, (i / 20) as f64 * 17.0))
+            .find(|s| {
+                let ok = |x: f64, z: f64| {
+                    let (dir, p) = (s.dir(x, z), WPos::from_d(s.dir(x, z) * data.radius));
+                    let h = data.height_dir(dir, &bare);
+                    let slope = 1.0 - data.normal_dir(dir, &bare, 1.0).dot(dir.as_vec3());
+                    h > 60.0 && slope < 0.08 && data.forest_density(p, dir.as_vec3(), h, slope) > 0.6
+                };
+                ok(0.0, 0.0) && ok(80.0, 0.0) && ok(-80.0, 0.0) && ok(0.0, 80.0) && ok(0.0, -80.0)
+            })
+            .expect("level woods somewhere");
+        let r = 70.0f32;
+        let centre = site.dir(0.0, 0.0) * data.radius;
+        let stamps = Arc::new(Stamps::new(vec![crate::procgen::Stamp { road: None, center: WPos::from_d(centre), radius: r, height: 0.0, kind: procgen::GLADE, falloff: r * 0.65 }]));
+        let mut f = Forest::new(400.0, 120.0, data.radius, &[]);
+        while f.update(centre, data, &stamps, 64).len() + f.pending_count() > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // (plants by how far out they stand; trees by layer 0)
+        let (mut trees, mut far_in, mut middle, mut rim) = (0, f32::MAX, 0, 0);
+        let mut nearest = [f32::MAX; 12];
+        for (k, v) in &f.data {
+            let geo = f.geo_of(*k);
+            for i in v.iter() {
+                let p = geo.origin + geo.frame * Vec3::from(i.pos).as_dvec3();
+                let local = site.to_local(p);
+                let d = Vec2::new(local.x as f32, local.z as f32).length();
+                if k.layer == 0 {
+                    trees += 1;
+                    far_in = far_in.min(d);
+                    let a = ((local.z.atan2(local.x) / std::f64::consts::TAU + 1.0).fract() * 12.0) as usize % 12;
+                    nearest[a] = nearest[a].min(d);
+                } else if k.layer == 1 {
+                    middle += (d < 0.5 * r) as u32;
+                    rim += (d > 0.75 * r && d < 1.05 * r) as u32;
+                }
+            }
+        }
+        assert!(trees > 100 && far_in > 0.5 * r, "{trees} trees, the nearest {far_in} m from the middle");
+        let area = |a: f32, b: f32| (b * b - a * a) * std::f32::consts::PI;
+        let (m, e) = (middle as f32 / area(0.0, 0.5 * r), rim as f32 / area(0.75 * r, 1.05 * r));
+        assert!(m > 0.02 && e > 1.2 * m, "{m} plants a square metre in the middle, {e} in the rim");
+        let near = |f: fn(f32, f32) -> f32, z: f32| nearest.iter().fold(z, |a, b| f(a, *b));
+        assert!(near(f32::max, 0.0) - near(f32::min, f32::MAX) > 0.15 * r, "the edge is a circle: {nearest:?}");
+    }
+
     /// After a terrain edit every tile holds what grows on the new ground, only those near it were grown again, and
     /// none was ever missing meanwhile, also when the next edit comes before the first one's tiles.
     #[test]

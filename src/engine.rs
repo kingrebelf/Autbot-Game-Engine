@@ -711,7 +711,7 @@ impl Engine {
             let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
             end.delta(center).extend(y - st.height).to_array()
         });
-        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: if (st.kind - procgen::GLADE).abs() < 0.1 { st.falloff.max(st.radius * 0.65) } else { st.falloff } })
     }
 
     /// Drop what was worked out from the old ground.

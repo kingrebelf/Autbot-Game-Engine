@@ -2202,7 +2202,8 @@ pub fn apply_stamps(p: WPos, mut h: f32, stamps: &Stamps) -> f32 {
 pub const GLADE: f32 = 2.75;
 
 /// How far a place is from the middle of the glade it lies in or beside: 0 there, 1 at the foot of the first trees,
-/// up to 1.6 (None: no glade near). The edge wanders in and out by a third of the glade's radius.
+/// up to 1.6 (None: no glade near). The edge wanders in and out by a third of the glade's radius. (The edit's `falloff`
+/// is at least 0.65 of its radius, engine.rs, so that `Stamps::near` finds it as far out as it is felt.)
 pub fn glade(p: WPos, stamps: &Stamps) -> Option<f32> {
     let mut t = f32::MAX;
     for s in stamps.near(p).filter(|s| s.is_glade()) {
