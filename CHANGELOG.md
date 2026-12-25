@@ -8,6 +8,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 
+### Skylines by night from far off
+- Towers kilometres away keep lit and dark blocks of rooms. Past 1.5 km their windows ran together into one pale glow,
+  so a skyline looked lit by day.
+- The light of a town's streets stays low: it no longer reaches the tops of towers and hills far away.
+- Lit windows and lamps on a far bank lie brighter on the water by night, also when the wind ruffles it.
+- The gleam of a headlamp on a wet road falls off softly. It was a flat pale cone with hard edges.
+
 ### Fewer single long frames in a big city
 - Memory that is no longer needed goes back to Windows 4 MB at a time with a pause after each. All of it at once (up to
   850 MB after a city has loaded) stopped the picture for up to 60 ms, although another thread did the work.
@@ -75,6 +82,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Red paint and brick stay red in the shade; the correction for purple shadows turned them olive. Tail lamps and
   indicators no longer colour a road that lies in daylight.
 - Panel gaps of cars some way off are faint lines, not black dashes.
+- Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
+  glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
+- Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -620,6 +630,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   15 m and thin dark gaps across the asphalt are gone. A finished highway stays as it is and the street comes to it.
 - `plan_building` levels the ground under the building, with banks around, and keeps trees 5 m off. On a slope the hill came up
   through the ground floor.
+- Two roads that go on from each other in a bend share one cross-section and their kerbs and lines run on: a black
+  wedge stayed open between them, and a slight bend took kerbs and paint away for a hundred metres.
+- Every gate of a port, airport or industrial estate gets a road (`road_to_town.other_gates`), not only the busiest one.
 - `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
@@ -2650,6 +2663,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 ### Meadows from the air
 - Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
   tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
+- Offices and towers mirror the other side of the street in their glass: houses of several heights and colours, sunlit
+  above the shade of this side, the sky over their roofs. Every pane sits a little out of true, so the picture breaks from
+  one to the next. Ray tracing still puts the real street there where it reaches. Office windows show ceiling lights, desks
+  and roller blinds instead of the curtains of a home.
 
 ### Trees and wheat further off
 - Trees seen from afar have broken outlines with sky between their sprays, and dark gaps between the boughs. They were
@@ -2695,6 +2712,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   coats, suits and hats of the 1920s, kimonos, jeans of the 1980s. People in old towns wear them.
 - Caps, beanies, police caps and hard hats sit on the head and have real peaks.
 - Everyday clothes have everyday colours: mostly black, white, grey, navy and denim.
+- Cropped hair and buzz cuts are a close nap of short hairs, curls are a soft mass of coils, and hair ends thin out
+  instead of stopping at a line.
+- Aprons lie over the skirt and move with it; long skirts swing with a smooth outline. Hoods and jacket collars are
+  round and lie flat.
 
 ## 0.1.0
 

@@ -382,7 +382,8 @@ fn stop_at_first(way: &mut Vec<Vec2>, there: &[(Vec<Vec2>, f32)]) {
     }
 }
 
-/// A road from a site's busiest gate to the nearest road of a town, or to a nearer site's gate unless only a town will do.
+/// The roads from a site's gates: from the busiest to the nearest road of a town, or to a nearer site's gate unless only
+/// a town will do, and from the others to that road.
 fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, town: bool) -> Value {
     let Some(g) = f.gates.iter().max_by(|a, b| a.vehicles_per_day.total_cmp(&b.vehicles_per_day)) else { return Value::Null };
     let gate = Vec2::new(g.pos[0], g.pos[2]);
@@ -400,69 +401,115 @@ fn connect(e: &mut Engine, name: &str, f: &Facility, rs: &RuleSet, seed: u64, to
         return json!({"note": format!("the nearest road is {:.0} km away, too far to join by itself", d / 1000.0)});
     }
     // the streets a road from the gate could come to
-    let there: Vec<(Vec<Vec2>, f32)> = agent::plans_where(|n, p| (n == whose || !n.starts_with("freight:") && p.facility.is_none()).then(|| p.roads.iter().filter(|r| r.class != "path" && r.class != "lane").map(|r| (r.xz(), r.width_m)).collect::<Vec<_>>())).into_iter().flatten().collect();
-    let road = {
-        let half = from.distance(to) * 0.75 + 400.0;
-        let g0 = EngineGround(e);
-        let cache = super::terrain::HeightCache::new(&g0, (from + to) * 0.5, half, (half / 500.0).clamp(2.0, 24.0));
-        let mut field = super::roads::CostField::default();
-        for (_, s) in facilities() {
-            field.avoid.extend(s.keep_clear.first().map(|c| (Vec2::new(c[0], c[1]), c[2] * 0.85)).filter(|(c, r)| c.distance(from) > *r && c.distance(to) > *r));
-        }
-        // round houses, not over them
-        let mid = (from + to) * 0.5;
-        for near in agent::plans_where(|_, p| {
-            let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 9.0);
-            Some(p.buildings.iter().map(of).filter(|(c, r)| c.distance(mid) < half + r && c.distance(from) > *r && c.distance(to) > *r).collect::<Vec<_>>())
-        }) {
-            field.avoid.extend(near);
-        }
-        // and out by the gate, not back through the site
-        for own in agent::plans_where(|n, p| {
-            (n == name).then(|| {
-                let of = |r: &super::roads::Road| super::geom::resample(&r.xz(), 20.0).into_iter().map(|q| (q, r.width_m * 0.5 + 14.0)).collect::<Vec<_>>();
-                p.roads.iter().filter(|r| r.points.len() > 1).flat_map(of).filter(|(c, r)| c.distance(from) > *r && c.distance(gate) > *r).collect::<Vec<_>>()
-            })
-        }) {
-            field.avoid.extend(own);
-        }
-        // lorries need a road also over rough land: deeper cuttings and higher banks where the usual ones do not do
-        let mut road = Err(String::new());
-        for deeper in [1.0, 2.0, 3.5, 6.0] {
-            let mut rs = rs.clone();
-            for al in rs.roads.alignments.values_mut() {
-                al.max_cut_m *= deeper;
-                al.max_fill_m *= deeper;
-            }
-            let router = super::roads::Router { g: &cache, rs: &rs, seed };
-            road = router.route(&g.road_class, from, to, &field).ok_or_else(|| "no way over the land".to_string()).and_then(|mut way| {
-                way.insert(0, gate);
-                stop_at_first(&mut way, &there);
-                router.build(0, &g.road_class, &way, "exit")
-            });
-            if road.is_ok() {
-                break;
-            }
-        }
-        road
+    let mut there: Vec<(Vec<Vec2>, f32)> = agent::plans_where(|n, p| (n == whose || !n.starts_with("freight:") && p.facility.is_none()).then(|| p.roads.iter().filter(|r| r.class != "path" && r.class != "lane").map(|r| (r.xz(), r.width_m)).collect::<Vec<_>>())).into_iter().flatten().collect();
+    let r = match gate_road(e, name, g, to, &there, rs, seed) {
+        Err(x) => return json!({"note": x}),
+        Ok(r) => r,
     };
+    let (len, steep, main) = (r.length_m, r.steepest_pct, r.xz());
+    let mut lay = |e: &mut Engine, n: usize, r: super::roads::Road| {
+        let plan = SettlementPlan { roads: vec![r], year: rs.year, centre: from.into(), label: format!("Road to {}", f.name.name), stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
+        agent::keep_plan(e, &format!("freight:{name}:{n}"), plan, json!({"site": name}), true, true, 4000)
+    };
+    there.push((main.clone(), r.width_m));
+    let mut out = match lay(e, 1, r) {
+        Ok(b) => json!({"plan": format!("freight:{name}:1"), "to": whose, "length_m": len.round(), "steepest_pct": steep, "class": g.road_class, "entities": b["entities"]}),
+        Err(x) => return json!({"note": x}),
+    };
+    // the other gates come out on the same road, or it would pass them by and theirs end in the grass
+    let mut more = vec![];
+    for (i, other) in f.gates.iter().filter(|o| o.id != g.id).enumerate() {
+        let at = Vec2::new(other.pos[0], other.pos[2]);
+        let (_, s) = geom::dist_point_poly(at + Vec2::from(other.out) * 45.0, &main);
+        // (not into the bend before the first gate)
+        let to = geom::poly_at(&main, s.max(60.0f32.min(len * 0.5))).0;
+        let laid = gate_road(e, name, other, to, &there, rs, seed).and_then(|r| {
+            there.push((r.xz(), r.width_m));
+            let len = r.length_m;
+            lay(e, i + 2, r).map(|_| json!({"gate": other.id, "plan": format!("freight:{name}:{}", i + 2), "length_m": len.round()}))
+        });
+        more.push(laid.unwrap_or_else(|x| json!({"gate": other.id, "note": x})));
+    }
+    if !more.is_empty() {
+        out["other_gates"] = json!(more);
+    }
+    out
+}
+
+/// A road from a gate of the site `name` towards `to`, as far as the first of the roads `there`.
+fn gate_road(e: &Engine, name: &str, g: &super::sites::Gate, to: Vec2, there: &[(Vec<Vec2>, f32)], rs: &RuleSet, seed: u64) -> Result<super::roads::Road, String> {
+    let gate = Vec2::new(g.pos[0], g.pos[2]);
     // the site was levelled: its own road says how high the gate lies, not the land that was there
     let level = agent::plans_where(|n, p| {
         (n == name).then(|| p.roads.iter().flat_map(|r| &r.points).map(|q| (Vec2::new(q[0], q[2]).distance(gate), q[1])).min_by(|a, b| a.0.total_cmp(&b.0)))?
     });
     let level = level.first().filter(|l| l.0 < 6.0).map_or(g.pos[1], |l| l.1);
-    match road {
-        Err(x) => json!({"note": x}),
-        Ok(mut r) => {
-            super::grading::start_level(&mut r, level);
-            let (len, steep) = (r.length_m, r.steepest_pct);
-            let plan = SettlementPlan { roads: vec![r], year: rs.year, centre: from.into(), label: format!("Road to {}", f.name.name), stats: json!({"era": rs.era, "region": rs.region}), ..SettlementPlan::empty() };
-            match agent::keep_plan(e, &format!("freight:{name}:1"), plan, json!({"site": name}), true, true, 4000) {
-                Ok(b) => json!({"plan": format!("freight:{name}:1"), "to": whose, "length_m": len.round(), "steepest_pct": steep, "class": g.road_class, "entities": b["entities"]}),
-                Err(x) => json!({"note": x}),
-            }
+    let done = |mut r: super::roads::Road| {
+        super::grading::start_level(&mut r, level);
+        r
+    };
+    // straight on, where a road passes the gate
+    let out = Vec2::from(g.out).normalize_or(Vec2::X);
+    let ahead = gate + out * 160.0;
+    let square = |w: &&[Vec2]| (w[1] - w[0]).normalize_or(out).perp_dot(out).abs() > 0.6;
+    let passing = there.iter().flat_map(|(l, _)| l.windows(2)).filter(square).filter_map(|w| geom::seg_intersect(gate, ahead, w[0], w[1])).map(|h| h.0).min_by(|a, b| a.distance(gate).total_cmp(&b.distance(gate)));
+    if let Some(p) = passing.filter(|p| p.distance(gate) > 12.0) {
+        let ground = EngineGround(e);
+        if let Ok(r) = (super::roads::Router { g: &ground, rs, seed }).build_line(0, &g.road_class, &[gate, p], "exit") {
+            return Ok(done(r));
         }
     }
+    let from = gate + Vec2::from(g.out) * 45.0;
+    let half = from.distance(to) * 0.75 + 400.0;
+    let g0 = EngineGround(e);
+    let cache = super::terrain::HeightCache::new(&g0, (from + to) * 0.5, half, (half / 500.0).clamp(2.0, 24.0));
+    let mut field = super::roads::CostField::default();
+    for (_, s) in facilities() {
+        field.avoid.extend(s.keep_clear.first().map(|c| (Vec2::new(c[0], c[1]), c[2] * 0.85)).filter(|(c, r)| c.distance(from) > *r && c.distance(to) > *r));
+    }
+    // round houses, not over them
+    let mid = (from + to) * 0.5;
+    for near in agent::plans_where(|_, p| {
+        let of = |b: &super::settlement::Site| (b.obb.c, b.obb.half.length() + 9.0);
+        Some(p.buildings.iter().map(of).filter(|(c, r)| c.distance(mid) < half + r && c.distance(from) > *r && c.distance(to) > *r).collect::<Vec<_>>())
+    }) {
+        field.avoid.extend(near);
+    }
+    // and out by the gate, not back through the site
+    for own in agent::plans_where(|n, p| {
+        (n == name).then(|| {
+            let of = |r: &super::roads::Road| super::geom::resample(&r.xz(), 20.0).into_iter().map(|q| (q, r.width_m * 0.5 + 14.0)).collect::<Vec<_>>();
+            p.roads.iter().filter(|r| r.points.len() > 1).flat_map(of).filter(|(c, r)| c.distance(from) > *r && c.distance(gate) > *r).collect::<Vec<_>>()
+        })
+    }) {
+        field.avoid.extend(own);
+    }
+    // lorries need a road also over rough land: deeper cuttings and higher banks where the usual ones do not do
+    let mut road = Err(String::new());
+    for deeper in [1.0, 2.0, 3.5, 6.0] {
+        let mut rs = rs.clone();
+        for al in rs.roads.alignments.values_mut() {
+            al.max_cut_m *= deeper;
+            al.max_fill_m *= deeper;
+        }
+        let router = super::roads::Router { g: &cache, rs: &rs, seed };
+        road = router.route(&g.road_class, from, to, &field).ok_or_else(|| "no way over the land".to_string()).and_then(|mut way| {
+            // (room for a wide bend where it turns away from the gate)
+            let last = way.len() - 1;
+            let mut i = 0;
+            way.retain(|p| {
+                i += 1;
+                i == 1 || i > last || p.distance(from) > 55.0
+            });
+            way.insert(0, gate);
+            stop_at_first(&mut way, there);
+            router.build(0, &g.road_class, &way, "exit")
+        });
+        if road.is_ok() {
+            break;
+        }
+    }
+    road.map(done)
 }
 
 /// The sites a town of this size and time has: a port where there is water, an airport once there are any, industry
