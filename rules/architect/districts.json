@@ -271,6 +271,19 @@
      ]
     }
    },
+   "rules_in": {
+    "modern": {
+     "roads": {
+      "classes": {
+       "main": {
+        "lanes": 2,
+        "lane_width_m": 3.5,
+        "shoulder_m": 1.0
+       }
+      }
+     }
+    }
+   },
    "by_era": {
     "ancient": {
      "landmarks": []

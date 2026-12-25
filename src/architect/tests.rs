@@ -574,6 +574,7 @@ fn city_centre_streets_have_room_for_parking() {
     for (kind, class) in [("downtown", "street"), ("shopping", "main"), ("shopping", "street")] {
         assert!(matches!(bays("modern", kind, class), (2, _, true, true, 16.0..22.0)), "{kind} {class}: {:?}", bays("modern", kind, class));
     }
+    assert!(matches!(bays("modern", "residential", "main"), (2, _, false, _, 11.0..14.0)), "homes do not stand along four lanes: {:?}", bays("modern", "residential", "main"));
     assert!(!bays("industrial", "downtown", "street").2, "nobody parks a car in 1890");
 }
 
