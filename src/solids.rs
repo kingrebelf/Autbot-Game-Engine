@@ -541,7 +541,8 @@ impl Index {
             };
             const PART: usize = 512;
             let changed: Vec<Vec<(usize, Option<u32>)>> = if part.len() > 1024 {
-                crate::together::each(part.len().div_ceil(PART), |k| some(part.start + k * PART..(part.start + (k + 1) * PART).min(part.end)))
+                use rayon::prelude::*;
+                crate::engine::frame_pool().install(|| (part.start..part.end).into_par_iter().step_by(PART).map(|a| some(a..(a + PART).min(part.end))).collect())
             } else {
                 vec![some(part.clone())]
             };
