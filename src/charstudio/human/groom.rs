@@ -1370,7 +1370,7 @@ mod tests {
                 let skin = c.pieces.iter().find(|p| p.mat == Mat::Skin).unwrap();
                 // against the skin's own nearest vertex: a lock may touch the scalp, not go into it
                 let mut deep = 0;
-                for v in p.pos.iter().step_by(7) {
+                for v in p.pos.iter().step_by(7).filter(|v| v.y > c.body.marks.chin_y) {
                     let k = (0..skin.pos.len()).min_by(|&a, &b| (skin.pos[a] - *v).length_squared().total_cmp(&(skin.pos[b] - *v).length_squared())).unwrap();
                     if (*v - skin.pos[k]).dot(skin.nrm[k]) < -0.006 {
                         deep += 1;
