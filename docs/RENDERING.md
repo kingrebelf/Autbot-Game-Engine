@@ -374,9 +374,9 @@ shadows when the `local_shadows` setting is on (the default). `src/local_shadows
   point, pushed off its surface, to a random point of a disc as wide as the light's `size` facing the point, through
   both TLASes (`rt_occluded`: the ground and the entities, then the plants with their leaf cards cut out by texture,
   as the sun's rays). The penumbra is as wide as the light makes it; TAA averages the rays over frames (the shadow
-  denoiser is the sun's only). Within 30 m of the camera a light that looks large from the point (a hearth, a campfire:
-  size over distance above 0.03) gets 4 rays spread evenly over its disc, above 0.05 8 rays, else its wide penumbra
-  crawls with grain; only the first of them tests the plants. The ray stops 0.15 m (or 1.5 times the light's size) short of the light, so the bulb,
+  denoiser is the sun's only). Within 20 m of the camera a light that looks large from the point (a hearth, a campfire:
+  size over distance above 0.03) gets 3 rays spread evenly over its disc, and 3 more where those do not agree, else its
+  wide penumbra crawls with grain; only the first of them tests the plants, and in a furnished room none does. The ray stops 0.15 m (or 1.5 times the light's size) short of the light, so the bulb,
   lamp head or lantern the light sits in does not shadow it. Only passes that bind the TLASes trace (main, glass,
   GI); the stub in lighting.wgsl returns "no answer" elsewhere.
 - **Shadow maps** (every other GPU, or `raytracing` off). The nearest shadow-casting lights whose reach touches the

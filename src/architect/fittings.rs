@@ -796,10 +796,12 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             }
         }
         self.k.bx([-w, top - 0.2, -d], [w, top, d - 0.14], &if breast { stone } else { dark });
-        self.k.bx([-w + jw, 0.08, -d], [w - jw, top - 0.2, -d + 0.06], &plain([0.07, 0.06, 0.055], 1.0));
+        self.k.bx([-w + jw, 0.08, -d], [w - jw, top - 0.2, -d + 0.06], &plain([0.028, 0.024, 0.022], 1.0));
+        // (the bricks beside the fire are black with soot, most of all above it)
+        let sooty = [0.3, 0.42, 0.24, 0.12].map(|k| brick.col * k);
         for s in [-1.0f32, 1.0] {
             let x = s * (w - jw - 0.002);
-            self.k.quad_uv([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]], v3(-s, 0.0, 0.0), &brick, [0.4, 0.9, 0.7, 0.3]);
+            self.k.quad_uv_cols([v3(x, 0.08, -d), v3(x, 0.08, d - 0.18), v3(x, top - 0.2, d - 0.18), v3(x, top - 0.2, -d)], [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]], v3(-s, 0.0, 0.0), &brick, sooty);
         }
         self.logs(v3(0.0, 0.1, -d * 0.3), (w - jw) * 0.7);
         if breast {
@@ -846,7 +848,7 @@ let m = plain(self.any(&super::clutter::GLAZE), 0.4);
             let soot = |c: usize, t: f32| {
                 let u = c as f32 / COLS as f32 * 2.0 - 1.0;
                 let reach = 0.42 * (1.0 - 0.5 * u * u) + 0.09 * (u * 4.0 + blot).sin();
-                let front = if out.z > 0.5 { 0.8 } else { 0.45 };
+                let front = if out.z > 0.5 { 0.8 } else { 0.65 };
                 // (soot is a little warmer than plain grey, and the whole hood has yellowed)
                 m.col * v3(0.92, 0.88, 0.8) * (Vec3::ONE - v3(0.94, 0.97, 1.0) * (front * (-(t / reach.max(0.08)).powi(2)).exp()))
             };

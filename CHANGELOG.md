@@ -4,6 +4,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Hearths that burn
+- The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
+- The soft shadows of a fire cost less than half as many rays with ray tracing on.
+
 ### Smoked chimney hoods, whiter ceilings, fuller kitchens
 - The hood over an old hearth is plaster or stone, blackened by smoke over the mouth, with straight clean edges. It was one flat tan slab.
 - White ceilings are lit more by the floor, so they read as white.
