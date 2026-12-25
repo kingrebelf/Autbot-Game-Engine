@@ -1342,9 +1342,11 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
 
 // Open turf from the air, weight `w`. `drift` is the broad unevenness known already (hummocks, moisture), about -1 to 1: tall
 // grass stands where it is low. Patches 11 m across go when a pixel covers 6 m, dots 2.7 m apart at 2 m.
-fn meadow_mosaic(wp: WPos, fpx: f32, w: f32, drift: f32, rot: mat3x3f, up: vec3f, albedo: ptr<function, vec3f>, n: ptr<function, vec3f>) {
+// (its tint and its slope, along the body's axes; plain values, because the shader compiler fails on pointers into a struct)
+struct Mosaic { tint: vec3f, slope: vec3f };
+fn meadow_mosaic(wp: WPos, fpx: f32, w: f32, drift: f32) -> Mosaic {
     let pw = w * (1.0 - smoothstep(2.6, 6.0, fpx));
-    if (pw <= 0.0) { return; }
+    if (pw <= 0.0) { return Mosaic(vec3f(1.0), vec3f(0.0)); }
     let p = vnoise3(wp, 3, 5u, 61u);
     let edge = 0.07 + 0.05 * fpx;
     let q = p.x * 0.75 - drift * 0.55;
@@ -1361,9 +1363,7 @@ fn meadow_mosaic(wp: WPos, fpx: f32, w: f32, drift: f32, rot: mat3x3f, up: vec3f
         c *= mix(vec3f(1.0), vec3f(0.50, 0.58, 0.46), dot_w);
         g += d.yzw * (0.30 * dot_w * w);
     }
-    *albedo *= mix(vec3f(1.0), c, pw);
-    let dg = rot * g;
-    *n = normalize(*n - (dg - up * dot(dg, up)));
+    return Mosaic(mix(vec3f(1.0), c, pw), g);
 }
 
 // One ground layer. `uvf` is in far-tile units (15.3 m). Loose ground (`soft` > 1: litter, turf, moss, soil, sand,
@@ -2711,7 +2711,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (Two noise
         // lookups; a town's lawns stay even.)
         let aw = sward_far * (1.0 - tended.y) * smoothstep(45.0, 140.0, dist);
-        if (aw > 0.01) { meadow_mosaic(wp, fpx, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, rot, up, &m.albedo, &n); }
+        if (aw > 0.01) {
+            let mo = meadow_mosaic(wp, fpx, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5);
+            m.albedo *= mo.tint;
+            let mg = rot * mo.slope;
+            n = normalize(n - (mg - up * dot(mg, up)));
+        }
     }
     // edges of moss cushions and stones: the step up from the floor catches light and shade
     if (close > 0.0 && proud > 0.0) {
