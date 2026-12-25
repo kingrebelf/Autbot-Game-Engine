@@ -32,13 +32,17 @@ fn pbr_at(t: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
 // its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
 // strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
 // a strand is grey altogether or not at all.
-fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, m: PbrMat) -> PbrOut {
+fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, dux: vec2f, duy: vec2f, m: PbrMat) -> PbrOut {
     var o = p;
     let iu = floor(uv.x);
     let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
     // (without depth it is no strand but the hair beneath them all, seen as a mixture)
     let share = floor(uv.y) / 15.0;
-    let grey = mix(share, smoothstep(b.g - 0.06, b.g + 0.06, share * 1.12 - 0.06), smoothstep(0.01, 0.08, b.b));
+    // (nor is it one strand any more where a pixel covers several: their numbers average to a half, and a threshold on
+    // that would turn whole ribbons grey or dark)
+    let px = min(length(dux * vec2f(2048.0, 1024.0)), length(duy * vec2f(2048.0, 1024.0)));
+    let one = smoothstep(0.01, 0.08, b.b) * (1.0 - smoothstep(0.7, 2.5, px));
+    let grey = mix(share, smoothstep(b.g - 0.06, b.g + 0.06, share * 1.12 - 0.06), one);
     let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
@@ -68,7 +72,7 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         o.albedo = b.rgb * m.base.rgb * tint;
         o.alpha = b.a * m.base.a;
         if (m.layer.w > 0.5) {
-            o = strand_colour(o, b, uv, m);
+            o = strand_colour(o, b, uv, dux, duy, m);
         }
     }
     // roughness and metal
