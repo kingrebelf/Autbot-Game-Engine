@@ -2537,6 +2537,14 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
 - Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
+### Shops along the avenues
+- Offices and towers of modern towns let their ground floor to shops: each has its own front, colours, name and trade,
+  some an awning. The name of the house stands on the canopy over its door.
+- Lit signs stand out over the pavement, so names can be read from down the street.
+- Windows show what the sign promises: clothes on dummies, shelves of goods, small things on a low stage, or a café's
+  tables under hanging lamps. Behind the doors of an office is a hall with a reception desk, no longer shop shelves.
+- Dummies in shop windows stand like real ones: weight on one leg, an arm bent, open jackets, many without a head.
+
 ### Glass that is glass
 - Balconies with glass fronts are see-through under a steel handrail; they used to be solid teal panels.
 - Windows of flats, offices and towers differ more: blinds at many heights (whole stretches of an office floor alike),
