@@ -508,7 +508,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     albedo *= mix(1.0, mix(0.86, 0.48, porous), wet);
     // (far off, a pixel covers bumps the normal does not have: the film smooths what it can see and no more, or
     // distant wet slopes glint white like snow)
-    let film = smoothstep(0.3 * porous, 0.3 * porous + 0.45, wet) * (0.35 + 0.65 * face_up) * (1.0 - 0.85 * smoothstep(80.0, 600.0, dist));
+    let film = smoothstep(0.3 * porous, 0.3 * porous + 0.45, wet) * (0.35 + 0.65 * face_up) * (1.0 - 0.85 * smoothstep(80.0, 600.0, dist))
+        // (turf, crops and hedges hold drops, not a film: a wet lawn is dark, not milky)
+        * mix(0.2, 1.0, smoothstep(0.1, 0.3, g_film));
     // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
     // steeper and sheltered spots bare first.
     // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
@@ -662,7 +664,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let w_coat = select(0.0, rt_refl_weight(s.coat.y, dist), coat > 0.0 && !thin);
     // a puddle near the camera mirrors the scene too (houses, cars, trees, lamps), where the screen or the
     // ray tracer can tell what the reflected ray meets; the sky elsewhere
-    let mirror = g_puddle * (1.0 - smoothstep(0.06, 0.2, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
+    let mirror = g_puddle * (1.0 - smoothstep(0.25, 0.65, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
     if (max(w_base, w_coat) > 0.0) {
         // (the film's lobe is the water's, sharper than the wet surface's own: a street mirrors the lamps as streaks)
         let rr = select(select(rough, min(rough, RT_FILM_ROUGH), w_film > w_dry), min(rough, s.coat.y), w_coat > w_base);
@@ -830,7 +832,7 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     let lv = G.wet.y;
     if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
     let t = 1.0 - 0.5 * lv;
-    return smoothstep(t, t + 0.05, low) * flat * smoothstep(0.0, 0.2, lv);
+    return smoothstep(t, t + 0.08, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
@@ -838,16 +840,20 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
 // `wp`, `rot`: the body place and the body's rotation, for the rings.
 fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dist: f32) {
     if (w <= 0.0) { return; }
-    (*s).albedo = mix((*s).albedo, (*s).albedo * 0.38, w);
-    (*s).rough = mix((*s).rough, 0.02, w);
-    (*s).f0 = mix((*s).f0, 0.02, w);
-    (*s).ao = mix((*s).ao, 1.0, w);
-    var n = normalize(mix((*s).n, (*s).up, w));
+    // The road round it is wet: dark and half smooth (lit, which leaves that out where g_puddle is set). The edge
+    // starts from there and turns to a mirror inwards; from the dry surface it would be a pale line round the puddle.
+    let edge = smoothstep(0.0, 0.12, w);
+    let film = smoothstep(0.03, 0.3, w);
+    (*s).albedo *= mix(1.0, 0.5, edge * G.wet.x) * mix(1.0, 0.7, w);
+    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.3), edge * G.wet.x), 0.02, film);
+    (*s).f0 = mix((*s).f0, 0.02, film);
+    (*s).ao = mix((*s).ao, 1.0, film);
+    var n = normalize(mix((*s).n, (*s).up, film));
     if (G.wet.z > 0.005 && dist < 25.0) {
         n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
     }
     (*s).n = n;
-    g_puddle = max(g_puddle, w);
+    g_puddle = max(g_puddle, edge);
 }
 
 // What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
