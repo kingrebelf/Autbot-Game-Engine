@@ -494,6 +494,7 @@ impl Engine {
         let (cosmos, sites) = build_cosmos(universe, &settings).expect("default universe");
         let n = cosmos.bodies.len();
         let home = cosmos.home;
+        crate::vehicle::procedural::warm_up();
         let mut e = Engine {
             cosmos,
             sites,
@@ -1608,9 +1609,10 @@ impl Engine {
         };
         let sun_int = sun_int * fog.2;
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        // the lit town round the camera, for the colour of its night
+        // the town round the camera (what its cars mirror), and how it is lit, for the colour of its night
+        let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+        let built_up = crate::architect::agent::built_up(at.x as f32, at.z as f32);
         let city_light = if night > 0.0 || dark > 0.0 {
-            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
             crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
         } else {
             0.0
@@ -2382,7 +2384,7 @@ impl Engine {
             fog: [fog.0, fog.1, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
-            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
+            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), built_up],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance.min(GRASS_MAX), s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),

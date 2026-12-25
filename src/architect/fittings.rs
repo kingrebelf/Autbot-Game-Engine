@@ -310,7 +310,7 @@ impl F {
 
     // -------------------------------------------------------------- kitchens
 
-    fn kitchen_colours(&mut self) -> (Mat, Mat) {
+    pub(super) fn kitchen_colours(&mut self) -> (Mat, Mat) {
         // (drawn from the seed, not the running generator, so the pieces of one kitchen match)
         let unit = match self.e {
             0..=2 => self.c.wood,
