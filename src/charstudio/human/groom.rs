@@ -737,7 +737,7 @@ fn detail(r: &Resolved) -> Detail {
     match r.detail.as_str() {
         "crowd" => Detail { n: 0.18, wide: 2.35, rows: 0.55 },
         "hero" => Detail { n: 1.9, wide: 0.78, rows: 1.2 },
-        _ => Detail { n: 1.0, wide: 1.0, rows: 1.0 },
+        _ => Detail { n: 0.9, wide: 1.06, rows: 1.0 },
     }
 }
 
