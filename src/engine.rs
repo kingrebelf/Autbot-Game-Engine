@@ -337,7 +337,7 @@ pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).start_handler(|_| crate::robust::step_back()).build().expect("side thread pool")
     })
 }
 
@@ -433,7 +433,10 @@ impl Engine {
             // ready long before the first flight reaches an arch)
             static START: std::sync::Once = std::sync::Once::new();
             START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| {
+                    crate::robust::step_back();
+                    drop(rock_meshes())
+                });
             });
         }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
@@ -1512,7 +1515,15 @@ impl Engine {
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
         let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the lit town round the camera, for the colour of its night
+        let city_light = if night > 0.0 || dark > 0.0 {
+            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+            crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
+        } else {
+            0.0
+        };
+        // (a town's lamps drown the moon: the eye sets itself by them)
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) * (1.0 - 0.7 * city_light) } else { sun_int };
         // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
         let by_sun = sun_dir.dot(sun_r) >= 0.9;
         let high_sun = |h: f64| {
@@ -1939,8 +1950,8 @@ impl Engine {
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
                 let Some(mesh) = mesh else { return };
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
@@ -1985,6 +1996,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
@@ -2253,7 +2267,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -2306,6 +2320,7 @@ impl Engine {
         // (from this far above the ground there is none in reach, and working the tufts out is wasted)
         let above = cam_anchor.y - ground_h;
         let grass_radius = if s.style == "lowpoly" || above > 2.5 * grass_radius { 0.0 } else { grass_radius };
+        let t_ui = crate::perf::Stopwatch::new();
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
         (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
@@ -2333,6 +2348,7 @@ impl Engine {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
         }
+        self.renderer.perf.cpu("bf interface", t_ui.ms());
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
