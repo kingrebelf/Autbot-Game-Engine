@@ -894,3 +894,21 @@ fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
         }
     }
 }
+
+/// Shoulders and heads as shares of height, against what the tables of anthropometry give for grown people (the mean of
+/// many: one person may well be broad).
+#[test]
+fn bodies_have_the_proportions_of_people() {
+    for (sex, joints) in [(1, 0.200..0.224), (0, 0.183..0.207)] {
+        let n = 40;
+        let (mut wide, mut head) = (0.0, 0.0);
+        for s in 0..n {
+            let b = body::build(&resolve(json!({"seed": s, "sex": sex, "age": 22 + s % 30, "detail": "crowd"})));
+            let j = |n: &str| b.bones.iter().find(|x| x.name == n).unwrap().pos;
+            wide += (j("upperarm_l") - j("upperarm_r")).length() / b.marks.height / n as f32;
+            head += b.marks.head.hh / b.marks.height / n as f32;
+        }
+        assert!(joints.contains(&wide), "sex {sex}: the shoulder joints are {wide:.3} of the height apart");
+        assert!((0.127..0.137).contains(&head), "sex {sex}: a head is {head:.3} of the height");
+    }
+}

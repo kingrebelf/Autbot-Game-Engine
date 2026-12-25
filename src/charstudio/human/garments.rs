@@ -677,8 +677,9 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
     let mut low = vec![9.0f32; n];
     let mut acc = vec![false; ward.body.v.len()];
     for k in (0..n).rev() {
-        // (well inside the edges of all of it together: a shirt that ends in a skirt leaves no strip between them)
-        over[k] = ward.inside(&acc, if fine.cols > 40 { 3 } else if fine.small { 2 } else { 0 });
+        // (inside the edges of all of it together: a shirt that ends in a skirt leaves no strip between them. No further
+        // in than an opening shows, for two layers over a bent shoulder come through one another)
+        over[k] = ward.inside(&acc, if fine.cols > 40 { 2 } else { fine.small as usize });
         tight[k] = ward.inside(&acc, fine.small as usize);
         low[k] = (k + 1..n).filter(|&j| !covers[j].is_empty()).map(|j| hems[j]).fold(9.0, f32::min);
         if !covers[k].is_empty() {
@@ -705,13 +706,15 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
             layers.push(layer);
         }
     }
-    if !fine.small {
+    {
         let worn = |p: &Piece| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat");
         for l in (0..n).rev() {
             let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p)).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
             for (p, _) in out.iter_mut().zip(&layers).filter(|(p, k)| **k == l && worn(p)) {
-                super::drape::drop_under(p, &above, &ward.nrm);
-                super::drape::press_under(p, &above, &ward.nrm);
+                if !fine.small {
+                    super::drape::drop_under(p, &above, &ward.nrm);
+                }
+                super::drape::press_under(p, &above, &ward.nrm, fine.small);
             }
         }
     }
