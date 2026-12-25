@@ -4,6 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Road cracks and city pavements
+- Cracks in asphalt open and close along their way, split and join again, send out short spurs and seldom run from kerb
+  to kerb. Tar was poured over some whole and over others in part, in a band that swells and thins.
+- City pavements, kerbs and concrete gutters are the grey of trodden concrete, with more difference from slab to slab.
+  In the noon sun they burned out to near white.
+- The bank between a lawn in town and a raised square is turf. Bare rock showed there under the granite edging.
+
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
 - At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
