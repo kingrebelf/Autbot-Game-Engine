@@ -40,7 +40,7 @@ struct Globals {
     season_c: vec4f,           // at the camera: x tropical dry season, y winter snow lying, z temper, w place_temp
     season_x: vec4f,           // settings::season_hemisphere: x dry phase north, y south, z winter north, w south
     swell: vec4f,              // swell::phases: how far each of the swell's four waves has run (cycles, 0..1)
-    swell2: vec4f,             // x the surf's phase (cycles), y the wind setting
+    swell2: vec4f,             // x the surf's phase (cycles), y the wind setting, z the lit town round the camera at night 0..1
     // where the player has walked lately, oldest first and the player's place now last while on foot (the large
     // animals' flight from the player: veg.wgsl gz_flight): xyz the place relative to the camera, in the render
     // frame; w seconds since (over 1e5: unused, and so is every entry after it). The last slot: a sphere round them

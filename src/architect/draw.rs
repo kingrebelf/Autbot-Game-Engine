@@ -1285,7 +1285,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
         if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
             let modern = !matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
             pt.light = Some(if modern {
-                EntityLight { color: "#ffdcae".into(), brightness: 30.0, range: 26.0, spot: 140.0, offset: [0.0, 7.5 - cy, 1.7], direction: [0.0, -1.0, 0.0], dusk: true, ..Default::default() }
+                EntityLight { color: "#ffdcae".into(), brightness: 60.0, range: 38.0, spot: 146.0, offset: [0.0, 7.5 - cy, 1.7], direction: [0.0, -1.0, 0.0], dusk: true, ..Default::default() }
             } else {
                 EntityLight { color: "#ffc27a".into(), brightness: 5.0, range: 15.0, offset: [0.0, 3.5 - cy, 0.0], flicker: if pt.era == "industrial" { 0.0 } else { 0.25 }, dusk: true, ..Default::default() }
             });

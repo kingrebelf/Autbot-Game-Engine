@@ -573,7 +573,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let u = fract(i.wave.x / SURF_TIMING.y + G.swell2.x + surf_along(wp) + lump * 0.06);
             let crest = pow(0.5 + 0.5 * cos(6.2831853 * u), 10.0);
             let trail = (1.0 - smoothstep(0.0, 0.22, u)) * smoothstep(-0.3, 0.3, lump + 0.25);
-            let brk = smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * clamp(G.swell2.y, 0.0, 1.0);
+            // (from afar and above they close up into a pale seam at the shore, not white scribble out in the bay)
+            let brk = smoothstep(0.1, 0.5, i.wave.x) * (1.0 - smoothstep(1.6, 3.0, i.wave.x)) * smoothstep(0.15, 1.2, G.swell2.y) * (1.0 - smoothstep(120.0, 420.0, dist) * smoothstep(0.5, 1.1, i.wave.x)) * mix(1.0, 0.35, smoothstep(150.0, 600.0, dist));
             let band = max(crest, trail * 0.75) * brk * smoothstep(-0.4, 0.2, lump);
             // (the lace below is the costly part: between the breakers, out past the waterline, there is no
             // foam for it to break up)

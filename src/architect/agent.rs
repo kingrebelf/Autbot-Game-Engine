@@ -1021,6 +1021,18 @@ pub fn plan_names() -> Vec<String> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect()
 }
 
+/// How much of a lit town lies round a place, 0 (open country) to 1 (the middle of a big city), from the people of the
+/// plans built near it: what colours the night sky and washes out the stars. Before electric light there is none of it.
+pub fn city_light(x: f32, z: f32) -> f32 {
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    let people: f32 = plans.values().filter(|s| s.network.is_none() && !s.entities.is_empty()).map(|s| {
+        let p = &s.plan;
+        let away = ((p.centre[0] - x).hypot(p.centre[1] - z) - p.radius_m).max(0.0) / 2500.0;
+        p.population as f32 * crate::noise::smoothstep(1885.0, 1965.0, p.year as f32) / (1.0 + away * away)
+    }).sum();
+    1.0 - (-people / 60_000.0).exp()
+}
+
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
 #[allow(clippy::type_complexity)]
 pub fn with_plans<R>(f: impl FnOnce(&[(&String, &SettlementPlan, bool)], &[(String, Vec<String>)]) -> R) -> R {

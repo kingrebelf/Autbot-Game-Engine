@@ -135,6 +135,8 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     c *= G.space.y; // airless bodies have a black sky
     // moon/night floor
     c += vec3f(0.0015, 0.002, 0.004) * max(G.space.y, 0.15);
+    // a town's lamps light the haze over it: a dull orange grey, strongest low down
+    c += vec3f(0.0300, 0.0205, 0.0135) * (G.swell2.z * G.style.y * (0.22 + 0.78 * exp(-max(dir.y, 0.0) * 5.0)));
     textureStore(lut_out, gid.xy, vec4f(c, 1.0));
 }
 
@@ -457,7 +459,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // stars, fixed to the star system (cube-mapped so they cover the whole sphere)
     // stars, fixed to the star system (cube-mapped so they cover the whole sphere): one per cell at
     // most, at a random spot in it, with far more faint ones than bright ones
-    let star_vis = max(select(0.0, G.style.y * G.style.y, dir.y > -0.02), sp);
+    // (over a big city's glow only a handful show)
+    let star_vis = max(select(0.0, G.style.y * G.style.y * (1.0 - 0.93 * smoothstep(0.0, 0.6, G.swell2.z)), dir.y > -0.02), sp);
     if (star_vis > 0.0) {
         let di = vec3f(dot(G.inertial0.xyz, dir), dot(G.inertial1.xyz, dir), dot(G.inertial2.xyz, dir));
         let ad = abs(di);
@@ -473,8 +476,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
             let d = (s - cell - sp_xy) * (1.0 + 0.0 * ad.x);
             let m = f32((h >> 24u) & 0xffu) / 255.0;
             // brightness: most are faint, a few stand out
-            let mag = (0.004 + 0.25 * pow(m, 10.0)) * (1.0 + 2.0 * sp);
-            let r = 0.10 + 0.07 * pow(m, 10.0);
+            let mag = (0.005 + 0.20 * pow(m, 14.0)) * (1.0 + 2.0 * sp);
+            let r = 0.085 + 0.03 * pow(m, 14.0);
             let tint = mix(vec3f(1.0, 0.86, 0.72), vec3f(0.78, 0.88, 1.0), f32((h >> 12u) & 0xfu) / 15.0);
             // air near the horizon hides them
             let haze = mix(smoothstep(-0.02, 0.25, dir.y), 1.0, sp);
@@ -517,7 +520,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // 51 degrees with its colours the other way round; between the two the sky is a little darker (Alexander's
     // band). Heavy rain hides the sun, and the bow fades as the wet air clears.
     let wet = max(G.style.w, G.sky_fx.x);
-    let shower = smoothstep(0.0, 0.12, wet) * (1.0 - smoothstep(0.30, 0.55, G.style.w));
+    let shower = smoothstep(0.10, 0.35, wet) * (1.0 - smoothstep(0.30, 0.55, G.style.w));
     let bow_i = shower * smoothstep(0.02, 0.12, G.sun_true.y) * (1.0 - smoothstep(0.55, 0.67, G.sun_true.y)) * (1.0 - sp);
     if (bow_i > 0.0 && dir.y > 0.0) {
         let ang = degrees(acos(clamp(dot(dir, -G.sun_true.xyz), -1.0, 1.0)));
@@ -525,7 +528,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let hz_fade = smoothstep(0.0, 0.08, dir.y);
         let u = (ang - 40.3) / 2.2; // 0 violet edge .. 1 red edge
         if (u > -0.6 && u < 1.6) {
-            col += bow_spec(u) * bow_i * (0.22 * lum + 0.004) * hz_fade;
+            col += bow_spec(u) * bow_i * (0.15 * lum + 0.004) * hz_fade;
         }
         let u2 = (53.6 - ang) / 3.3; // 0 violet outer edge .. 1 red inner edge
         if (u2 > -0.6 && u2 < 1.6) {

@@ -264,6 +264,13 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
+        // a street lamp (a wide cone, reaching far) has a lens that throws its light sideways, so that the road is as
+        // bright halfway to the next one as right under it, and little of it falls on its own post
+        let street = smoothstep(0.5, 0.36, li.color.w) * smoothstep(18.0, 30.0, range);
+        if (street > 0.0) {
+            let k = 1.0 / max(c, 0.40);
+            att *= mix(1.0, (0.32 + 0.30 * k * k) * dist2 / (dist2 + 5.0), street);
+        }
     }
     if (att <= 0.0) { return vec3f(0.0); }
     let ndl_raw = dot(n, L);
@@ -435,6 +442,7 @@ var<private> g_place_snow: f32 = -1.0;
 
 /// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
+const NIGHT_TOWN: vec3f = vec3f(0.125, 0.098, 0.074);
 
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
@@ -620,12 +628,18 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     if (gi.w > 0.0) {
         amb = mix(amb, gi.rgb, gi.w);
     }
+    // The eye and a camera both take the shade of a clear day for a cool grey, not for the blue of the sky that lights
+    // it: most of that blue goes, more where the light is a small share of the sky (between tall walls).
+    let amb_l = dot(amb, vec3f(0.2126, 0.7152, 0.0722));
+    let blue = clamp((amb.b - amb.r) / max(amb.b, 1e-4), 0.0, 1.0);
+    amb = mix(amb, amb_l * vec3f(0.955, 1.0, 1.085), 0.62 * smoothstep(0.05, 0.45, blue) * (1.0 - G.style.y));
     // (and no green ceilings from the light of the lawn outside)
     amb = mix(amb, dot(amb, vec3f(0.27, 0.62, 0.11)) * vec3f(1.02, 1.0, 0.95), 0.7 * g_indoors);
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
-    amb += NIGHT_SKY * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
+    // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
+    amb += mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w));

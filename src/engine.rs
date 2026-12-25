@@ -2214,6 +2214,13 @@ impl Engine {
             // (w: a mild place, so nothing is taken for cold country)
             (crate::settings::season_uniform(s.season), [0.0, 0.0, 0.0, 0.5])
         };
+        // the lit town round the camera, for the colour of its night
+        let city_light = if night > 0.0 || dark > 0.0 {
+            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+            crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
+        } else {
+            0.0
+        };
         let globals = Globals {
             view_proj: vp.to_cols_array_2d(),
             inv_view_proj: vp.inverse().to_cols_array_2d(),
@@ -2242,7 +2249,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, 0.0],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);

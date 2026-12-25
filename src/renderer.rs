@@ -114,6 +114,7 @@ pub struct Globals {
     /// the swell (`swell::phases`): how far each of its four waves has run, in cycles (0..1)
     pub swell: [f32; 4],
     /// x the surf's phase (cycles, 0..1), y the `wind` setting, zw 0
+    /// (z: how much of a lit town lies round the camera at night, `architect::agent::city_light`)
     pub swell2: [f32; 4],
     /// Where the player has walked lately, oldest first, with the player's place now last while on foot, for the
     /// large animals' flight from the player (veg.wgsl gz_flight): xyz the place relative to the camera in the render
