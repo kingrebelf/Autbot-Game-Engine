@@ -99,6 +99,12 @@ pub fn with_manager<R>(e: &Engine, f: impl FnOnce(&mut Manager) -> R) -> Option<
     with(|s| s.mgrs.get_mut(&b).map(f))
 }
 
+/// Are settings of a loaded scene waiting for a road network?
+pub fn waiting(e: &Engine) -> bool {
+    let b = body(e);
+    with(|s| s.pending.contains_key(&b))
+}
+
 pub fn running(e: &Engine) -> bool {
     with_manager(e, |_| ()).is_some()
 }
