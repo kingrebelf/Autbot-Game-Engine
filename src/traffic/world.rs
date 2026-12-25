@@ -217,6 +217,9 @@ pub fn step(e: &mut Engine, dt: f64) {
     });
 }
 
+/// Time a frame has for the bodies of cars that come near (one is always made).
+const BODIES_MS: f32 = 1.0;
+
 enum Cmd {
     Spawn { car: CarId, kind: BodyKind, x: f64, z: f64, yaw: f64, v: f32, paint: [f32; 3], path: Option<VehPath> },
     Remove(u32),
@@ -358,6 +361,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
     let player_car = e.vehicles.driving.filter(|d| !m.fleet_of.contains_key(d)).and_then(|d| fleet::pose(e, d));
     let mut player_viol = vec![];
     let sim_t0 = now - dt as f64;
+    let mut drive_ms = 0.0;
     let glue_pre = tg.elapsed().as_secs_f32() * 1000.0;
     // the bus stops, again when the network has changed
     let places = (m.stops_for != Some(m.sim.index.signature)).then(|| crate::architect::agent::features_of("bus_stop"));
@@ -387,7 +391,9 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
                 sync_external(sim, net, i, seg, s, p.speed.max(0.0) as f32);
             }
         }
+        let t0 = std::time::Instant::now();
         sim.step(net, dt);
+        drive_ms = t0.elapsed().as_secs_f32() * 1000.0;
         // bodies near the camera
         let r = sim.cfg.materialize_radius;
         let mut cand: Vec<(f32, usize)> = sim.cars.iter().enumerate().filter_map(|(i, c)| c.pos.map(|p| (p.distance(focus), i))).filter(|(d, _)| *d < r).collect();
@@ -462,6 +468,7 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
         m.sim.violation(v);
     }
     // apply to the engine
+    let mut bodies_ms = 0.0;
     for cmd in cmds {
         match cmd {
             Cmd::Remove(fid) => {
@@ -470,7 +477,12 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
             Cmd::Path(fid, path) => {
                 let _ = fleet::set_path(e, fid, path, None);
             }
+            // (a body takes a while to make: the others get theirs in the next frames)
+            Cmd::Spawn { car, .. } if bodies_ms > BODIES_MS => {
+                m.paths.remove(&car);
+            }
             Cmd::Spawn { car, kind, x, z, yaw, v, paint, path } => {
+                let t0 = std::time::Instant::now();
                 let sp = TrafficSpawn { kind: CarKind::Procedural(kind.name().into()), x, z, yaw_deg: yaw, level: Some(Level::Light), pin: false, path, target_speed: v as f64, paint: Some(paint), name: Some(format!("traffic:{car}")) };
                 match fleet::spawn(e, &sp) {
                     Ok(fid) => {
@@ -491,8 +503,13 @@ fn run(e: &mut Engine, m: &mut Manager, dt: f32) {
                         m.paths.remove(&car);
                     }
                 }
+                bodies_ms += t0.elapsed().as_secs_f32() * 1000.0;
             }
         }
+    }
+    e.renderer.perf.cpu("traffic: drivers", drive_ms);
+    if bodies_ms > 0.0 {
+        e.renderer.perf.cpu("traffic: new bodies", bodies_ms);
     }
     // cars removed by the sim
     let alive: HashSet<CarId> = m.sim.cars.iter().map(|c| c.id).collect();
