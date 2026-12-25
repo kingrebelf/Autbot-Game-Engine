@@ -201,7 +201,9 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let peak = 0.05 * line[0] * (1.0 - sstep(0.0, 0.16, x));
     let ragged = 0.018 * (q.x * 23.0 + line[1] * 9.0).sin() + 0.012 * (q.x * 51.0 + line[2] * 20.0).sin();
     let front = 7.92 - peak + ragged + 0.05 * line[1] + 0.09 * sstep(0.12, 0.42, x) - 0.62 * sstep(0.47, 0.72, x);
+    // (`back` below nothing: a round, low hairline without bays at the temples, as women and children have it)
     let gone = back * (0.10 + 0.42 * sstep(0.10, 0.36, x) * (1.0 - sstep(0.50, 0.72, x)));
+    let back = back.max(0.0);
     let nape = 6.70 + 0.10 * (1.0 - sstep(0.0, 0.30, x)) * (0.4 + line[2]) + 0.012 * (q.x * 31.0).sin();
     let t = 1.0 - sstep(0.02, 0.62, q.z);
     let mut l = front * (1.0 - t) + nape * t;
@@ -303,6 +305,11 @@ pub(super) struct Ribbon {
     pub(super) line: Vec<Vec3>,
     /// which way the ribbon's face looks at each place, and the normal it is lit by
     pub(super) face: Vec<Vec3>,
+    /// the way out of the whole head of hair at each place (empty: as the face)
+    pub(super) lit: Vec<Vec3>,
+    /// how far its light goes by the ribbon's own face rather than by the hair's whole outline (a ribbon turned about its
+    /// length is still a part of one soft mass: lit each by itself they would look like shards)
+    pub(super) shard: f32,
     /// width at the root, at its widest and at the tip (m)
     pub(super) wide: [f32; 3],
     pub(super) tile: Tile,
@@ -345,7 +352,8 @@ impl Sink {
             let (refs, k, ws) = bind(i, r.line[i]);
             for s in [-1.0f32, 1.0] {
                 self.p.pos.push(r.line[i] + side * (s * w * 0.5));
-                self.p.nrm.push((face + side * (s * r.round)).normalize_or(face));
+                let lit = if r.lit.is_empty() { face } else { (r.lit[i] - along * (r.lit[i].dot(along) * 0.6)).normalize_or(face).lerp(if face.dot(r.lit[i]) < 0.0 { -face } else { face }, r.shard) };
+                self.p.nrm.push((lit + side * (s * r.round)).normalize_or(face));
                 self.p.uv.push([if s < 0.0 { r.tile.u[0] } else { r.tile.u[1] } + r.tag[0], r.tile.v[0] + (r.tile.v[1] - r.tile.v[0]) * t + r.tag[1]]);
                 self.p.refs.push(refs);
                 self.p.ref_w.push(k);
@@ -414,7 +422,7 @@ fn own(r: &Resolved) -> Own {
     let coil = sstep(0.45, 0.8, african);
     let wave = (g.f().powf(1.4) * (1.0 - 0.75 * asian) + 0.35 * african).min(1.0);
     let old = sstep(28.0, 72.0, r.age);
-    let back = if man { (old * (0.25 + 1.1 * g.f()) + sstep(22.0, 40.0, r.age) * 0.35 * g.f().powi(2)).clamp(0.0, 1.0) } else { g.f() * 0.18 * old };
+    let back = if r.age < 15.0 || !man { 0.10 * old - 0.14 - 0.14 * g.f() } else { (old * (0.25 + 1.1 * g.f()) + sstep(22.0, 40.0, r.age) * 0.35 * g.f().powi(2)).clamp(0.0, 1.0) };
     Own {
         side,
         part: if mid { side * 0.02 } else { side * (0.20 + 0.16 * g.f()) },
@@ -423,7 +431,7 @@ fn own(r: &Resolved) -> Own {
         long: 0.86 + 0.34 * g.f(),
         full: (0.8 + 0.5 * g.f()) * (1.0 - 0.28 * sstep(55.0, 85.0, r.age)),
         back,
-        line: [g.f(), g.f() * 2.0 - 1.0, g.f()],
+        line: [g.f() * if man { 1.0 } else { 0.4 }, g.f() * 2.0 - 1.0, g.f()],
         whorl: Vec3::new(-side * (0.05 + 0.18 * g.f()), 8.36, -0.02 - 0.10 * g.f()),
         turn: if g.f() < 0.5 { 1.0 } else { -1.0 },
         way: (g.u64() % 4) as usize,
@@ -474,6 +482,8 @@ struct Head<'a> {
 struct Rim {
     c: Vec3,
     y: Vec<f32>,
+    /// height over which everything is inside
+    top: f32,
     round: bool,
 }
 
@@ -495,13 +505,16 @@ impl Rim {
                 rim[k] = (r, q.y);
             }
         }
-        let y = (0..Rim::N).map(|k| rim[k].1.min(rim[(k + 1) % Rim::N].1).min(rim[(k + Rim::N - 1) % Rim::N].1)).collect();
-        Rim { c, y, round }
+        let y: Vec<f32> = (0..Rim::N).map(|k| rim[k].1.min(rim[(k + 1) % Rim::N].1).min(rim[(k + Rim::N - 1) % Rim::N].1)).collect();
+        let top = y.iter().filter(|y| **y < 9.0).fold(f32::MIN, |a, y| a.max(*y)) + 0.012;
+        Rim { c, top: if top > 0.0 { top } else { 9.0 }, y, round }
     }
     /// Is this place inside the hat (over its lower edge)?
     fn above(&self, q: Vec3) -> bool {
         let y = self.y[Rim::turn(self.c, q)];
-        (self.round || q.z < self.c.z) && y < 9.0 && q.y > y
+        // (at the front the peak is the lowest edge: well over the edge at the sides is inside all the same)
+        let y = if self.round || q.z < self.c.z { y } else { self.top };
+        y < 9.0 && q.y > y
     }
 }
 
@@ -513,7 +526,7 @@ impl Head<'_> {
         let away = Vec3::new(from.x, from.y * 0.8, from.z);
         match self.style {
             "ponytail" | "bun" => self.tie - q,
-            "bob" | "long" => {
+            "bob" | "long" | "curly" if self.style != "curly" || !self.man => {
                 // from the parting to both sides, back from the face, down behind
                 let s = if (q.x - m.part).abs() < 1e-3 { m.side } else { (q.x - m.part).signum() };
                 let front = sstep(0.2, 1.2, q.z);
@@ -553,7 +566,7 @@ impl Head<'_> {
         let b = self.ward.body;
         let mm = 0.001;
         let top = sstep(7.62, 8.02, q.y);
-        let old = 1.0 - 0.35 * m.back * top;
+        let old = 1.0 - 0.35 * m.back.max(0.0) * top;
         // (shorter all round the edges, longer on the top)
         let nape = sstep(7.5, 6.8, q.y) * sstep(0.35, 0.0, q.z);
         let base = Comb { len: 0.05, cut: f32::MIN, lift: 0.3, high: 2.0 * mm, hold: 0.05, stiff: 0.6, hug: 0.5, curl: 0.0, pitch: 0.05, clump: 0.5 };
@@ -567,8 +580,10 @@ impl Head<'_> {
                 Comb { len: (sides + (26.0 + 16.0 * m.long * (0.8 + 0.4 * u)) * top * old) * mm, lift: 0.35 + (up - 0.35) * top, high: (0.5 + 9.0 * layer * top * m.full) * mm, hug: 0.35 * top, stiff: 0.8, clump: 0.6 * top, ..base }
             }
             "short" if self.man => {
-                let sides = 13.0 + 14.0 * sstep(7.0, 7.8, q.y) - 6.0 * nape;
-                Comb { len: (sides + (22.0 + 15.0 * m.long * (0.7 + 0.6 * u)) * top * old) * m.long * mm, lift: 0.25 + 0.30 * top, high: (0.8 + (2.5 + 9.0 * top) * layer * m.full) * mm, hug: 0.45, stiff: 0.72, clump: 0.6, ..base }
+                // (tapered: a few millimetres at the nape and round the ears, longer upwards)
+                let low = sstep(6.9, 7.7, q.y);
+                let sides = 9.0 + 18.0 * low - 3.0 * nape;
+                Comb { len: (sides + (22.0 + 15.0 * m.long * (0.7 + 0.6 * u)) * top * old) * m.long * mm, lift: 0.16 + 0.36 * top, high: (0.6 + (0.6 + 2.6 * low + 8.0 * top) * layer * m.full) * mm, hug: 0.6 - 0.15 * top, stiff: 0.72, clump: 0.22 + 0.26 * top, ..base }
             }
             "short" => {
                 let sides = 30.0 + 22.0 * sstep(7.0, 7.8, q.y) - 6.0 * nape;
@@ -576,7 +591,7 @@ impl Head<'_> {
             }
             "curly" => {
                 let l = if self.man { 60.0 } else { 105.0 + 45.0 * m.long };
-                Comb { len: l * (0.75 + 0.5 * u) * m.long * mm, lift: 0.55 + 0.2 * layer, high: (4.0 + 20.0 * layer * m.full) * mm, hold: 0.03, stiff: 0.62, hug: 0.12, curl: (5.0 + 3.5 * u) * mm, pitch: (30.0 + 14.0 * u) * mm, clump: 0.85, ..base }
+                Comb { len: l * (0.75 + 0.5 * u) * m.long * mm, lift: 0.55 + 0.2 * layer, high: (4.0 + 20.0 * layer * m.full) * mm, hold: 0.03, stiff: 0.62, hug: 0.12, curl: (4.6 + 3.0 * u) * mm, pitch: (40.0 + 16.0 * u) * mm, clump: 0.85, ..base }
             }
             "bob" => {
                 // cut to a line between the mouth and the chin, a little longer in front
@@ -769,6 +784,10 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
             wisps(&h, &mut sink, &mut rng, &d, &ink);
             tail(&h, &mut sink, &mut rng, &d, &ink);
         }
+        "short" if h.man => {
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 700);
+            locks(&h, &mut sink, &mut rng, &d, &ink);
+        }
         _ => locks(&h, &mut sink, &mut rng, &d, &ink),
     }
     let mut p = sink.p;
@@ -900,7 +919,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
-    let all = roots(h.ward, (n as f32 * d.n.max(0.3)) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line) * if fade { sstep(8.15, 7.85, q.y) } else { 1.0 });
+    let all = roots(h.ward, (n as f32 * d.n.max(0.3)) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line) * if h.style == "short" { sstep(7.55, 7.15, q.y) } else if fade { sstep(8.15, 7.85, q.y) } else { 1.0 });
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
@@ -914,6 +933,8 @@ fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: u
         let rib = Ribbon {
             line,
             face,
+            lit: vec![],
+            shard: 1.0,
             wide: [w, w, w * 0.9],
             tile: if coil { strands::coarse() } else { strands::crop((u2 * 3.0) as usize + (r.grow < 0.7) as usize) },
             tag: tag(0.42 + 0.22 * u, ink.share(r.q, u2), u),
@@ -938,7 +959,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
         let line = even(&h.grow(&r, &c, bend), 4);
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
-        let rib = Ribbon { line, face, wide: [w; 3], tile: if u[2] < 0.6 { strands::crop((u[2] * 5.0) as usize) } else { strands::stubble(0) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
+        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if u[2] < 0.6 { strands::crop((u[2] * 5.0) as usize) } else { strands::stubble(0) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
         let (refs, w, head) = (r.refs, r.w, sink.head);
         sink.lay(&rib, |_, _| (refs, w, W::one(head)));
     }
@@ -1014,7 +1035,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let raw = if up { h.gathered(&j.r, (0.0018 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
                 let seg = if curly { 0.0088 } else if long { 0.030 - 0.009 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
-                let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 16 } else if m.wave > 0.4 { 17 } else { 14 }) + 1;
+                let rows = ((run / seg * d.rows * if j.l == 0 { 0.7 } else { 1.0 }) as usize).clamp(3, if curly { 18 } else if m.wave > 0.4 { 17 } else { 14 }) + 1;
                 let mut line = even(&raw, rows);
                 let lead = even(&g.line, rows);
                 // the lock draws together
@@ -1065,6 +1086,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     let (n, _, _) = h.out_of(*p);
                     face.push(h.outward(*p, n));
                 }
+                let lit = face.clone();
                 // turned a little about its own length, more towards the tip
                 for i in 0..rows {
                     let along = (line[(i + 1).min(rows - 1)] - line[i.saturating_sub(1)]).normalize_or(Vec3::NEG_Y);
@@ -1084,7 +1106,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ => strands::stray(k),
                 };
                 let tone = 0.5 + (g.tone - 0.5) * 0.30 + (j.u[0] - 0.5) * 0.22 + 0.06 * (j.layer - 0.5);
-                (Ribbon { line, face, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r)
+                (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r)
             })
             .collect()
     };
@@ -1176,7 +1198,7 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             let w = (0.009 + 0.004 * u[3]) * k * d.wide * if loose { 0.8 } else { 1.0 };
             let ti = (u[2] * 91.0) as usize;
             let tile = if loose { strands::stray(ti) } else if i % 3 == 0 { strands::thin(ti) } else { strands::full(ti) };
-            let rib = Ribbon { line, face, wide: [w * 0.7, w, w * 0.6], tile, tag: tag(0.5 + (u[1] - 0.5) * 0.35, ink.share(q, u[3]), u[4]), occl: [0.45 + 0.5 * u[0], 0.45 + 0.5 * u[0]], round: 0.4 };
+            let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w * 0.7, w, w * 0.6], tile, tag: tag(0.5 + (u[1] - 0.5) * 0.35, ink.share(q, u[3]), u[4]), occl: [0.45 + 0.5 * u[0], 0.45 + 0.5 * u[0]], round: 0.4 };
             sink.lay(&rib, |_, _| (refs.0, refs.1, W::one(head)));
         }
         return;
@@ -1185,7 +1207,7 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     for i in 0..((14.0 * d.n.max(0.4)) as usize) {
         let (u, a0) = (rng.f(), i as f32 * 0.9);
         let pts: Vec<(Vec3, Vec3)> = (0..7).map(|j| { let a = a0 + j as f32 * 0.55; let r = side * a.cos() + up * a.sin(); (tie + out * ((u - 0.3) * 0.012 * k) + r * (0.0125 * k), r) }).collect();
-        let rib = Ribbon { line: pts.iter().map(|p| p.0).collect(), face: pts.iter().map(|p| p.1).collect(), wide: [0.007 * k; 3], tile: strands::full(i), tag: tag(0.25, ink.share(q, u), u), occl: [0.5, 0.5], round: 0.4 };
+        let rib = Ribbon { line: pts.iter().map(|p| p.0).collect(), face: pts.iter().map(|p| p.1).collect(), lit: vec![], shard: 1.0, wide: [0.007 * k; 3], tile: strands::full(i), tag: tag(0.25, ink.share(q, u), u), occl: [0.5, 0.5], round: 0.4 };
         sink.lay(&rib, |_, _| (refs.0, refs.1, W::one(head)));
     }
     let len = (0.17 + 0.20 * (m.long - 0.86) / 0.34) * k * if h.man { 0.7 } else { 1.0 };
@@ -1239,7 +1261,7 @@ fn tail(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
             _ => strands::full(ti),
         };
         let deep = 0.40 + 0.6 * rr;
-        let rib = Ribbon { line, face, wide: [w * 0.6, w, w * 0.55], tile, tag: tag(0.5 + (u[2] - 0.5) * 0.35, ink.share(q, u[3]), u[4]), occl: [deep * 0.75, deep], round: 0.45 };
+        let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w * 0.6, w, w * 0.55], tile, tag: tag(0.5 + (u[2] - 0.5) * 0.35, ink.share(q, u[3]), u[4]), occl: [deep * 0.75, deep], round: 0.45 };
         let ws: Vec<W> = rib.line.iter().map(|p| sink.weights(h.ward, *p, h.out_of(*p).1)).collect();
         sink.lay(&rib, |i, _| (refs.0, refs.1, ws[i]));
     }
@@ -1252,7 +1274,7 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
     let depth = |q: Vec3, grow: f32| {
         let lump = 1.0 + 0.10 * (q.x * 7.0 + m.line[1] * 5.0).sin() * (q.y * 6.0 + m.line[2] * 7.0).sin() + 0.05 * (q.z * 13.0 + q.y * 9.0).sin();
         // (thinner at the nape and over the ears, fullest on the crown)
-        thick * lump * (0.35 + 0.65 * sstep(6.7, 7.9, q.y)) * (0.25 + 0.75 * grow) * (1.0 - 0.4 * m.back * sstep(7.7, 8.1, q.y))
+        thick * lump * (0.35 + 0.65 * sstep(6.7, 7.9, q.y)) * (0.25 + 0.75 * grow) * (1.0 - 0.4 * m.back.max(0.0) * sstep(7.7, 8.1, q.y))
     };
     let faded = h.faded;
     let grow = |q: Vec3| scalp(q, m.back, m.line) * if faded { sstep(7.72, 7.98, q.y) } else { 1.0 };
@@ -1277,6 +1299,8 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
             let rib = Ribbon {
                 line,
                 face: vec![face; 2],
+                lit: vec![],
+                shard: 1.0,
                 wide: [s; 3],
                 tile: strands::coil(match l { 0 => (u[3] * 2.0) as usize, 1 => 1 + (u[3] * 2.0) as usize, _ => 2 + (u[3] * 2.0) as usize }),
                 tag: tag(0.45 + (u[4] - 0.5) * 0.4, ink.share(r.q, u[2]), u[3]),

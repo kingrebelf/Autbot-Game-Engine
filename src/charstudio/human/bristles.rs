@@ -110,7 +110,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let pick = (u[3] * 40.0) as usize;
         let tile = if stubble { strands::stubble(pick) } else if pick % 3 == 0 { strands::crop(pick) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
-        let rib = Ribbon { line, face: vec![face; rows], wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.45, 0.6 + 0.4 * u[0]] }, round: 0.25 };
+        let rib = Ribbon { line, face: vec![face; rows], lit: vec![], shard: 1.0, wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.45, 0.6 + 0.4 * u[0]] }, round: 0.25 };
         let mut ws = W::default();
         (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
         let ws = ws.limited();
@@ -190,7 +190,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let len = (0.0052 + 0.0030 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
             let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0003 + 0.0009 * t * (1.3 - t)) * k).collect();
             let w = 0.0034 * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
-            let rib = Ribbon { line, face: vec![root.n; 3], wide: [w, w, w * 0.8], tile: strands::brow(), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
+            let rib = Ribbon { line, face: vec![root.n; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::brow(), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
             let mut ws = W::default();
             (0..3).for_each(|k| ws.mix(&ward.w[root.refs[k] as usize], root.w[k]));
             let ws = ws.limited();
@@ -244,7 +244,7 @@ pub fn lashes(r: &Resolved, ward: &Wardrobe, here: &[Vec3], neutral: &[Vec3], re
                 let face = (Vec3::X * side).cross(along).normalize_or(Vec3::Y);
                 let face = if face.y < 0.0 { -face } else { face };
                 let w = wide * k * (0.8 + 0.4 * u[2]);
-                let rib = Ribbon { line, face: vec![face; 3], wide: [w, w, w * 0.8], tile: strands::lash(), tag: tag(0.45, 0.0, u[0]), occl: [0.6, 0.9], round: 0.0 };
+                let rib = Ribbon { line, face: vec![face; 3], lit: vec![], shard: 1.0, wide: [w, w, w * 0.8], tile: strands::lash(), tag: tag(0.45, 0.0, u[0]), occl: [0.6, 0.9], round: 0.0 };
                 let v = root[if t < 0.5 { a } else { a + 1 }];
                 sink.lay(&rib, |_, _| (refs[v], ref_w[v], W::one(head)));
             }

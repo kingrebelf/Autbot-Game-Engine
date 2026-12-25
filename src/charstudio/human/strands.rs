@@ -279,6 +279,10 @@ pub fn atlas() -> image::RgbaImage {
         let a = p[3];
         let c = [0.45, 0.5, 0.4];
         let v = [0, 1, 2].map(|i| if a > 0.01 { p[i] / a } else { c[i] });
+        // hair is darker at the root than where the sun has been at it for months
+        let (col, t) = (x as usize / COL, y as f32 / H as f32);
+        let root = if col < 7 || (9..12).contains(&col) { 0.66 + 0.34 * (t / 0.38).min(1.0) } else { 1.0 };
+        let v = [v[0] * root, v[1], v[2]];
         // (the texture library reads colour pictures as sRGB)
         let e = |v: f32| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
         image::Rgba([e(v[0]), e(v[1]), e(v[2]), (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8])
