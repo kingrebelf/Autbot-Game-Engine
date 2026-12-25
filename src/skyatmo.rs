@@ -340,7 +340,7 @@ pub struct SkyAtmo {
     bg_irr: wgpu::BindGroup,
 }
 
-fn f16(x: f32) -> u16 {
+pub(crate) fn f16(x: f32) -> u16 {
     crate::raytrace::f16_bits(x) as u16
 }
 

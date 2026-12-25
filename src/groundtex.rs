@@ -99,6 +99,44 @@ fn layer_pixels(l: &GroundLayer, side: u32) -> [Vec<[u8; 4]>; 2] {
     })
 }
 
+/// Cells along one side of the noise volume before it repeats.
+pub const NOISE_CELLS: usize = 32;
+/// Texels per cell of the noise volume.
+pub const NOISE_FINE: usize = 4;
+
+/// The 3D value noise of `procgen::vnoise3` with its slopes, worked out ahead: `NOISE_CELLS` cells each way, then over again,
+/// four half floats (value, d/dx, d/dy, d/dz per cell) a texel. terrain.wgsl reads it (`tnoise3`) for what is look alone:
+/// one filtered read in place of eight hashes. Heights never come from it.
+pub fn noise_volume() -> Vec<u16> {
+    use glam::{IVec3, Vec3, Vec4};
+    let (n, side) = (NOISE_CELLS as i32, NOISE_CELLS * NOISE_FINE);
+    let at = |c: IVec3| crate::procgen::hashf3(c.x.rem_euclid(n), c.y.rem_euclid(n), c.z.rem_euclid(n), 0x701e) * 2.0 - 1.0;
+    let corners: Vec<f32> = (0..n * n * n).map(|i| at(IVec3::new(i % n, i / n % n, i / (n * n)))).collect();
+    let val = |x: usize, y: usize, z: usize| corners[(z % NOISE_CELLS * NOISE_CELLS + y % NOISE_CELLS) * NOISE_CELLS + x % NOISE_CELLS];
+    // (texel centres)
+    let split = |t: usize| ((t / NOISE_FINE), (t % NOISE_FINE) as f32 / NOISE_FINE as f32 + 0.5 / NOISE_FINE as f32);
+    let mut out = Vec::with_capacity(side * side * side * 4);
+    for z in 0..side {
+        for y in 0..side {
+            for x in 0..side {
+                let ((cx, fx), (cy, fy), (cz, fz)) = (split(x), split(y), split(z));
+                let f = Vec3::new(fx, fy, fz);
+                let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+                let du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+                let mut r = Vec4::ZERO;
+                for k in 0..8usize {
+                    let o = [k & 1, k >> 1 & 1, k >> 2];
+                    let w = |i: usize| if o[i] == 1 { (u[i], du[i]) } else { (1.0 - u[i], -du[i]) };
+                    let ((wx, dx), (wy, dy), (wz, dz)) = (w(0), w(1), w(2));
+                    r += Vec4::new(wx * wy * wz, dx * wy * wz, wx * dy * wz, wx * wy * dz) * val(cx + o[0], cy + o[1], cz + o[2]);
+                }
+                out.extend(r.to_array().map(crate::skyatmo::f16));
+            }
+        }
+    }
+    out
+}
+
 /// Every layer's two pictures, `side` pixels square, block-compressed if the GPU takes that (`bc`). They are kept in
 /// the texture cache: decoding and compressing them takes some 60 core-seconds.
 pub fn build_ground(side: u32, bc: bool) -> Vec<[GroundImage; 2]> {
@@ -226,6 +264,36 @@ fn needle_litter(n: usize) -> Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The noise volume: values within -1..1 and as lively as `vnoise3`, slopes that are the slopes of its values, no seam
+    /// where it starts over again.
+    #[test]
+    fn noise_volume_slopes_fit_its_values() {
+        let (v, n) = (noise_volume(), NOISE_CELLS * NOISE_FINE);
+        let half = |h: u16| {
+            let (e, m) = ((h >> 10 & 31) as i32, (h & 1023) as f32 / 1024.0);
+            let a = if e == 0 { m * 2f32.powi(-14) } else { (1.0 + m) * 2f32.powi(e - 15) };
+            if h >> 15 == 1 { -a } else { a }
+        };
+        let at = |x: usize, y: usize, z: usize, k: usize| half(v[(((z % n) * n + y % n) * n + x % n) * 4 + k]);
+        assert_eq!(v.len(), n * n * n * 4);
+        let (mut sum, mut count) = (0.0, 0);
+        for i in 0..4000usize {
+            let (x, y, z) = (i * 37 % n, i * 61 % n, i * 101 % n);
+            let c = at(x, y, z, 0);
+            assert!(c.abs() <= 1.0);
+            sum += c * c;
+            count += 1;
+            for (k, (a, b)) in [((x + 1, y, z), (x + n - 1, y, z)), ((x, y + 1, z), (x, y + n - 1, z)), ((x, y, z + 1), (x, y, z + n - 1))].into_iter().enumerate() {
+                // (two texels apart: half a cell)
+                let run = (at(a.0, a.1, a.2, 0) - at(b.0, b.1, b.2, 0)) / (2.0 / NOISE_FINE as f32);
+                let mean = 0.25 * at(b.0, b.1, b.2, k + 1) + 0.5 * at(x, y, z, k + 1) + 0.25 * at(a.0, a.1, a.2, k + 1);
+                assert!((run - mean).abs() < 0.35, "slope {k} at {x} {y} {z}: {run} against {mean}");
+            }
+        }
+        let rms = (sum / count as f32).sqrt();
+        assert!((0.2..0.45).contains(&rms), "rms {rms}");
+    }
 
     /// The ground shaders must parse and validate (CPU only; the same front end the
     /// renderer uses at start-up, so a typo fails here instead of on the GPU).
