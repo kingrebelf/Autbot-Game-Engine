@@ -208,8 +208,9 @@ fn shape(p: &Pack, r: &Resolved) -> (Vec<Vec3>, [f32; 2]) {
         }
         // (a girl has no bust to size)
         let k = if *n == "chest" { grown * grown } else { 1.0 };
-        // (MakeHuman's men are built like swimmers: an ordinary man's shoulder joints are a fifth of his height apart)
-        let ordinary = if *n == "shoulder_width" { -0.45 * r.sex * grown } else { 0.0 };
+        // (MakeHuman's men are built like swimmers: an ordinary man's shoulder joints are a fifth of his height apart.
+        // A heavy one's chest needs the room: his arms would hang in it)
+        let ordinary = if *n == "shoulder_width" { -0.45 * r.sex * grown * (1.0 - ((r.weight - 0.5) / 0.2).clamp(0.0, 1.0)) } else { 0.0 };
         p.axis(n, ((x * 0.8 + ordinary) * k).max(-1.05), &mut v);
     }
     // --- what only the seed knows

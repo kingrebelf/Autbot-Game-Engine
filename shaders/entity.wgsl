@@ -3633,6 +3633,8 @@ fn cloth_height(kind: u32, q: vec2f) -> f32 {
     }
 }
 
+// Beyond this pixel's width on the cloth (m) its wear and crumples are left out.
+const WORN_FAR: f32 = 0.012;
 fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ext: vec4f, tint: vec3f) {
     let bits = u32(ext.x + 0.5);
     let kind = bits & 15u;
@@ -3653,9 +3655,10 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     // where it is rubbed, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
     // `f`: cycles a metre of the three sizes; each fades as a pixel comes to cover it
     var worn = vec2f(0.0);
-    if (fw < 0.03) {
+    // (to some fifteen metres: beyond, a crowd would pay for what nobody sees)
+    if (fw < WORN_FAR) {
         let f = vec3f(5.0, 17.0, 52.0);
-        let k = 1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * f);
+        let k = (1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * f)) * (1.0 - smoothstep(WORN_FAR * 0.5, WORN_FAR, fw));
         let a = vn(q * f.x, 951u) * k.x;
         let fine = vn(q * vec2f(0.8, 1.2) * f.z, 955u) * k.z;
         var give = 1.0; // how much the stuff crumples
@@ -3681,7 +3684,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         (*s).ao *= 1.0 - 0.14 * give * clamp(0.1 - c.x, 0.0, 1.0);
     }
     // beyond a few metres a pixel covers many threads: their roughness is in the material already
-    if (fw > 0.03) { return; }
+    if (fw > WORN_FAR) { return; }
     let r1 = cross(dpy, (*s).n);
     let r2 = cross((*s).n, dpx);
     let det = dot(dpx, r1);
