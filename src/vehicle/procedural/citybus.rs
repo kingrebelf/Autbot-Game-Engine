@@ -294,8 +294,9 @@ impl Bus {
             self.plan.dist(DVec2::new(x / (1.0 - (side + TURN) / self.l.hw), lo.copysign(y)))
         };
         let at = |x: f64, y: f64| DVec3::new(x, y, l.top + 0.045 * smooth(0.0, 0.8, -cut(x, y)));
-        let us = grid(0.0, l.hw, 0.09 * self.coarse.min(2.4));
-        let vs = grid(-l.hl, l.hl, 0.09 * self.coarse.min(2.4));
+        let step = 0.09 * if self.coarse < 8.0 { self.coarse.min(2.4) } else { 5.5 };
+        let us = grid(0.0, l.hw, step);
+        let vs = grid(-l.hl, l.hl, step);
         Panel { us: &us, vs: &vs, surf: &at, out: &|_| DVec3::Z, inside: &|a| cut(a.p.x, a.p.y) - 0.004 * self.coarse, edge: RAW, lift: 0.0, mat: PAINT, uv: &|a| [a.p.y as f32, 3.0 + a.p.x as f32] }.cut(b);
         if self.coarse < 8.0 {
             // the cooler for the cabin, a hatch

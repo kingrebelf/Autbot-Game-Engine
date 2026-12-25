@@ -149,7 +149,8 @@ pub fn build(kind: &str, s: &Spec) -> VehicleDef {
         if y < look.cowl - 0.05 {
             0.0
         } else if y > look.back + 0.1 {
-            0.15
+            // (a pickup carries its load there, on a frame that runs through)
+            if kind == "pickup" { 0.6 } else { 0.15 }
         } else {
             1.0
         }
