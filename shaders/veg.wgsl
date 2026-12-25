@@ -2593,10 +2593,13 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
         // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
         // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
-        let glow = 0.85 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
+        let glow = 1.7 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
         // (against a low sun the rim of a crown glows; through the middle hang ten leaves one behind the other, and that
         // is dim. A needle lets next to nothing through.)
-        let thin = mix(0.22, 1.0, smoothstep(0.45, 0.95, height01));
+        // (beyond the reach of the shadow map nothing says which side of a crown the rest of it shades: what glows is its rim,
+        // a third of it, or a far slope against the sun is strewn with bright blots)
+        let unshaded = smoothstep(0.4 * G.cascade_splits.w, G.cascade_splits.w, length(i.rel));
+        let thin = mix(0.22, 1.0, smoothstep(0.45, 0.95, height01)) * mix(1.0, 0.33, unshaded);
         let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.12 + 0.88 * m.translucency) * 1.7 * thin;
         s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky

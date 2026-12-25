@@ -1156,7 +1156,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                         let mut pick = r2 * sum;
                         for (a, w) in kinds {
                             if w > 0.0 && pick < w {
-                                out.push(Instance::tilted(local(0.1), a, rot, SCALE_MIN + 0.13 * rnd(0x56) * rnd(0x56), tilt_n));
+                                let k = fl.map(|f| f.tree_scale).unwrap_or(1.0);
+                                let scale = ((SCALE_MIN + 0.13 * rnd(0x56) * rnd(0x56)) * k).clamp(SCALE_MIN, 4.0);
+                                out.push(Instance::tilted(local(0.1), a, rot, scale, tilt_n));
                                 break;
                             }
                             pick -= w;
