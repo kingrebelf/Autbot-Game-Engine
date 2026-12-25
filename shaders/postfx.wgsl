@@ -914,7 +914,10 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
     // darker than the picture's mean they are opened up a little, brighter ones held back.
     let avg = max(textureLoad(t_c, vec2i(0), 0).r, 1e-4);
     // (at night hardly so, and the whole picture is opened up instead: a lamp's glow held back would stand in a black ring)
-    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(LOCAL_EXPOSURE, 0.10, G.style.y) * (1.0 - G.space.w)), 0.90, 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
+    // (with the sun low the sky round it is far brighter than the land: it is held back further, or its gold burns out white)
+    let tint = G.sun_color.rgb / max(luma(G.sun_color.rgb), 1e-3);
+    let gold = smoothstep(0.5, 1.6, tint.r - tint.b) * (1.0 - G.style.y) * G.space.y;
+    let le = clamp(pow(avg / max(luma(bloom), 1e-5), mix(mix(LOCAL_EXPOSURE, 0.42, gold), 0.10, G.style.y) * (1.0 - G.space.w)), mix(0.90, 0.45, gold), 2.2) * mix(1.0, 1.5, G.style.y * (1.0 - G.space.w));
     let e = e0 * le;
     var c = display(centre, e);
     if (style == 5) { c = style_paint(uv, px * max(dims.y / 1080.0, 1.0), e); }
@@ -965,8 +968,8 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         c = l0 + (c - l0) * (1.0 + day * (0.06 * (1.0 - sat) - 0.22 * smoothstep(0.35, 0.85, sat) * smoothstep(-0.02, 0.10, max(c.g, c.b) - c.r)));
         let hi = l0 * l0 * l0;
         // (the curve strengthens what little blue the shade holds, most of all in the darkest tones, where it read as navy)
-        let navy = day * smoothstep(0.0, 0.25, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
-        c = mix(c, l0 * vec3f(0.96, 1.0, 1.07), 0.65 * navy);
+        let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
+        c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
