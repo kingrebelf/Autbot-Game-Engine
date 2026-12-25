@@ -1340,6 +1340,32 @@ fn ground_read(layer: i32, uv: vec2f, dx: vec2f, dy: vec2f) -> GroundRead {
     return r;
 }
 
+// Open turf from the air, weight `w`. `drift` is the broad unevenness known already (hummocks, moisture), about -1 to 1: tall
+// grass stands where it is low. Patches 11 m across go when a pixel covers 6 m, dots 2.7 m apart at 2 m.
+fn meadow_mosaic(wp: WPos, fpx: f32, w: f32, drift: f32, rot: mat3x3f, up: vec3f, albedo: ptr<function, vec3f>, n: ptr<function, vec3f>) {
+    let pw = w * (1.0 - smoothstep(2.6, 6.0, fpx));
+    if (pw <= 0.0) { return; }
+    let p = vnoise3(wp, 3, 5u, 61u);
+    let edge = 0.07 + 0.05 * fpx;
+    let q = p.x * 0.75 - drift * 0.55;
+    let tall = smoothstep(-edge, edge, q - 0.12);
+    let grazed = smoothstep(-edge, edge, -q - 0.30);
+    var c = mix(vec3f(1.0), vec3f(0.70, 0.75, 0.66), tall) * mix(vec3f(1.0), vec3f(1.24, 1.12, 0.96), grazed);
+    // (the tall patch stands knee-high: its near rim is lit or shaded)
+    var g = p.yzw * (0.16 * tall * (1.0 - tall) * 4.0 * pw);
+    let dw = 1.0 - smoothstep(0.7, 2.2, fpx);
+    if (dw > 0.0) {
+        let d = vnoise3(wp, 3, 3u, 67u);
+        let soft = 0.06 + 0.10 * fpx;
+        let dot_w = smoothstep(-soft, soft, d.x - 0.46 + 0.22 * grazed - 0.12 * tall) * dw;
+        c *= mix(vec3f(1.0), vec3f(0.50, 0.58, 0.46), dot_w);
+        g += d.yzw * (0.30 * dot_w * w);
+    }
+    *albedo *= mix(vec3f(1.0), c, pw);
+    let dg = rot * g;
+    *n = normalize(*n - (dg - up * dot(dg, up)));
+}
+
 // One ground layer. `uvf` is in far-tile units (15.3 m). Loose ground (`soft` > 1: litter, turf, moss, soil, sand,
 // stones) is drawn at its real size near the camera and carries only a blurred drift of colour further out: a leaf
 // must never be drawn a metre long. Rock (`soft` = 1) looks alike at every size, so a face is built up of the same
@@ -2681,6 +2707,11 @@ fn terrain_material(i0: VOut) -> GroundMat {
         n = normalize(n - (dg - up * dot(dg, up)) * sward_far);
         let tv = clamp(sward * 0.75 + tuss * 0.6, -1.0, 1.0);
         m.albedo *= mix(vec3f(1.0), mix(vec3f(0.62, 0.70, 0.62), vec3f(1.30, 1.24, 1.02), tv * 0.5 + 0.5), sward_far * 0.85);
+        // From the air: a mosaic of tall and short grass with clear edges, and tussocks, rushes and knee-high shrubs dotted
+        // over it. A meadow with nothing between the tufts and the hummocks is green paint from 100 m up. (Two noise
+        // lookups; a town's lawns stay even.)
+        let aw = sward_far * (1.0 - tended.y) * smoothstep(45.0, 140.0, dist);
+        if (aw > 0.01) { meadow_mosaic(wp, fpx, aw, meso_v + (patch_n - 0.5) * 0.9 + (var2 - 0.5) * 0.5, rot, up, &m.albedo, &n); }
     }
     // edges of moss cushions and stones: the step up from the floor catches light and shade
     if (close > 0.0 && proud > 0.0) {
