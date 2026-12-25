@@ -134,7 +134,8 @@ impl Around {
         let ears = [1.0, -1.0].map(|s: f32| {
             let of = || (0..p.base.len()).filter(|&i| !p.ring[i].is_empty() && is_ear(p.base[i]) && p.base[i].x * s > 0.0);
             let (lo, hi) = of().fold((Vec3::MAX, Vec3::MIN), |a, i| (a.0.min(b.v[i]), a.1.max(b.v[i])));
-            ((lo + hi) * 0.5, (hi - lo) * 0.5 * 1.02)
+            // (hair presses them to the head)
+            ((lo + hi) * 0.5 - Vec3::X * (s * 0.14 * (hi.x - lo.x)), (hi - lo) * Vec3::new(0.36, 0.5, 0.5))
         });
         Around { lo, dim, start: count, pts, ears }
     }
@@ -458,6 +459,8 @@ struct Head<'a> {
     around: Around,
     me: Own,
     style: &'a str,
+    /// cropped at the sides, longer on top
+    faded: bool,
     man: bool,
     k: f32,
     /// centre of the skull, middle of the neck's axis
@@ -556,6 +559,7 @@ impl Head<'_> {
         let base = Comb { len: 0.05, cut: f32::MIN, lift: 0.3, high: 2.0 * mm, hold: 0.05, stiff: 0.6, hug: 0.5, curl: 0.0, pitch: 0.05, clump: 0.5 };
         let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.35 + 0.35 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.55 };
         let mut c = match self.style {
+            "afro" => Comb { len: (2.5 + 7.0 * sstep(7.2, 7.8, q.y)) * mm, lift: 0.45, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "buzz" => Comb { len: (5.0 + 3.0 * m.long + 2.0 * u) * mm, lift: 0.42, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "fade" => {
                 let sides = 3.0 + 9.0 * sstep(7.2, 7.8, q.y);
@@ -590,8 +594,8 @@ impl Head<'_> {
         }
         // waves loosen towards the tips of longer hair
         if matches!(self.style, "bob" | "long") {
-            c.curl = (0.5 + 9.0 * m.wave * m.wave) * mm;
-            c.pitch = (0.17 - 0.09 * m.wave) * k;
+            c.curl = (0.8 + 8.5 * m.wave * m.wave) * mm;
+            c.pitch = (0.21 - 0.07 * m.wave) * k;
         } else if matches!(self.style, "short") && c.curl == 0.0 {
             c.curl = 2.2 * m.wave * mm;
             c.pitch = 0.035;
@@ -724,7 +728,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     let d = detail(r);
     // tightly coiled hair worn short is a short afro
     let style = match r.hair_style.as_str() {
-        "short" | "curly" if me.coil > 0.5 => "afro",
+        "short" | "curly" | "fade" if me.coil > 0.5 => "afro",
         s => s,
     };
     let tie = if style == "bun" { Vec3::new(0.0, [8.02, 7.62, 7.30, 7.62][me.way], [-0.40, -0.56, -0.50, -0.56][me.way]) } else { Vec3::new(0.0, [7.75, 7.45, 7.95, 7.55][me.way], -0.56 + if me.way == 2 { 0.10 } else { 0.0 }) };
@@ -734,6 +738,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         around: Around::new(ward, worn, hat),
         me,
         style,
+        faded: r.hair_style == "fade",
         man: r.sex >= 0.5,
         k,
         skull: Vec3::new(0.0, crown - 0.095 * k, c.z + 0.012 * k),
@@ -753,6 +758,10 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
         "fade" => {
             cropped(&h, &mut sink, &mut rng, &d, &ink, 1100);
             locks(&h, &mut sink, &mut rng, &d, &ink);
+        }
+        "afro" if r.hair_style == "fade" => {
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 1100);
+            afro(&h, &mut sink, &mut rng, &d, &ink, true);
         }
         "afro" => afro(&h, &mut sink, &mut rng, &d, &ink, r.hair_style != "afro"),
         "ponytail" | "bun" => {
@@ -824,12 +833,13 @@ impl Ink {
 fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
     let p = pack();
     let b = h.ward.body;
-    let (solid, thin) = (strands::solid(), strands::crop(0));
+    let tl = strands::cap();
     let up = match h.style {
         "buzz" => 0.0007,
         "fade" => 0.0009,
         _ => 0.0014,
     } * h.k;
+    let parted = matches!(h.style, "long" | "bob");
     for t in &p.skin_tri {
         let t = t.map(|i| i as usize);
         if t.iter().any(|&i| p.base[i].y < 6.5) || t.iter().all(|&i| is_ear(p.base[i])) {
@@ -849,23 +859,26 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
         if grows < 0.01 {
             continue;
         }
-        let whole = t.iter().all(|&i| scalp(p.base[i], h.me.back, h.me.line) > 0.97);
+        let whole = t.iter().all(|&i| scalp(p.base[i], h.me.back, h.me.line) > 0.97) && !(parted && t.iter().any(|&i| (p.base[i].x - h.me.part).abs() < 0.2));
         let n = if whole { 1 } else { N };
         let mut put = |c: [(usize, usize); 3]| {
             let c = c.map(|(i, j)| at(i * N / n, j * N / n));
-            let g = c.iter().map(|x| x.4).fold(0.0, f32::max);
-            let least = c.iter().map(|x| x.4).fold(1.0, f32::min);
-            if g < 0.25 || least < 0.02 {
+            if c.iter().all(|x| x.4 < 0.05) {
                 return;
             }
             let first = sink.p.pos.len() as u32;
-            let tl = if least > 0.9 { solid } else { thin };
-            let grey = ink.share((c[0].2 + c[1].2 + c[2].2) / 3.0, 0.5);
-            let tg = tag(0.34, grey, 0.5);
+            let mid = (c[0].2 + c[1].2 + c[2].2) / 3.0;
+            let tg = tag(0.36, ink.share(mid, 0.5), 0.5);
+            // (a few millimetres of the tile to each, wherever it falls)
+            let u0 = (mid.x * 37.7 + mid.z * 23.3).sin() * 0.25 + 0.5;
             for x in &c {
-                // (roots of the thin tile at the hairline, so the cover follows how much grows there)
-                let u = (x.2.x * 2.2 + x.2.z * 1.4).rem_euclid(1.0).clamp(0.05, 0.95);
-                let v = if least > 0.9 { 0.5 } else { 0.08 + 0.50 * x.4 };
+                let u = (u0 + (x.2.x - mid.x + (x.2.z - mid.z) * 0.6) * 0.8).clamp(0.03, 0.97);
+                let mut cover = x.4;
+                if parted {
+                    // the scalp shows a little along the parting
+                    cover *= 1.0 - 0.35 * sstep(0.035, 0.008, (x.2.x - h.me.part).abs()) * sstep(0.0, 0.3, x.2.z);
+                }
+                let v = 0.02 + 0.93 * cover;
                 sink.p.pos.push(x.0 + x.1 * up);
                 sink.p.nrm.push(x.1);
                 sink.p.uv.push([tl.u[0] + (tl.u[1] - tl.u[0]) * u + tg[0], tl.v[0] + (tl.v[1] - tl.v[0]) * v + tg[1]]);
@@ -889,7 +902,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink) {
 
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
-    let fade = h.style == "fade";
+    let fade = h.style != "buzz";
     let all = roots(h.ward, (n as f32 * d.n.max(0.3)) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line) * if fade { sstep(8.15, 7.85, q.y) } else { 1.0 });
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
@@ -984,8 +997,8 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                 let bend = g.bend + j.side * if loose { 0.10 } else { 0.02 } * if up { 0.4 } else { 1.0 };
                 let raw = if up { h.gathered(&j.r, (0.0015 + 0.0045 * j.layer) * h.k) } else { h.grow(&j.r, &c, bend) };
                 let run: f32 = raw.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-                let seg = if curly { 0.0085 } else if long { 0.030 } else if up { 0.020 } else { 0.014 } * h.k;
-                let rows = ((run / seg * d.rows) as usize).clamp(3, if curly { 18 } else { 15 }) + 1;
+                let seg = if curly { 0.0075 } else if long { 0.030 - 0.009 * m.wave } else if up { 0.020 } else { 0.014 } * h.k;
+                let rows = ((run / seg * d.rows) as usize).clamp(3, if curly { 20 } else if m.wave > 0.4 { 20 } else { 15 }) + 1;
                 let mut line = even(&raw, rows);
                 let lead = even(&g.line, rows);
                 // the lock draws together
@@ -1222,7 +1235,8 @@ fn afro(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, short: 
         // (thinner at the nape and over the ears, fullest on the crown)
         thick * lump * (0.35 + 0.65 * sstep(6.7, 7.9, q.y)) * (0.25 + 0.75 * grow) * (1.0 - 0.4 * m.back * sstep(7.7, 8.1, q.y))
     };
-    let grow = |q: Vec3| scalp(q, m.back, m.line);
+    let faded = h.faded;
+    let grow = |q: Vec3| scalp(q, m.back, m.line) * if faded { sstep(7.72, 7.98, q.y) } else { 1.0 };
     let n = if short { [520, 900, 420] } else { [560, 1100, 700] };
     for (l, (n, lo, hi)) in [(n[0], 0.15, 0.55), (n[1], 0.60, 0.95), (n[2], 0.92, 1.16)].into_iter().enumerate() {
         for r in roots(h.ward, (n as f32 * d.n.max(0.22)) as usize, rng, |q| q.y > 6.5, grow) {

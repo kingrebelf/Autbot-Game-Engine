@@ -3,8 +3,8 @@
 //! per strand (which of them have gone grey: pbr.wgsl), blue how deep it lies in its lock, alpha the cut-out.
 //!
 //! Sixteen columns of 128 texels, the strands running from the root (v 0) to the tip (v 1):
-//! 0-3 full locks, 4-6 thinner ones, 7-8 stray hairs, 9-10 wavy locks, 11 stray wavy hairs, 12 four tiles of cropped
-//! hair, 13 a solid patch, coarse hair, lashes and brow hairs, 14-15 (one wide column) four tiles of coils.
+//! 0-3 full locks, 4-6 thinner ones, 7 stray hairs, 8 the cap's hair, which grows in from nothing to a solid cover, and
+//! stubble, 9-10 wavy locks, 11 stray wavy hairs, 12 four tiles of cropped hair, 13 coarse hair, lashes and brow hairs, 14-15 (one wide column) four tiles of coils.
 
 use super::profile::Rng;
 
@@ -30,7 +30,16 @@ pub fn thin(k: usize) -> Tile {
     tile(4.0 + (k % 3) as f32, 1.0, 0.0, 1.0)
 }
 pub fn stray(k: usize) -> Tile {
-    tile(7.0 + (k % 2) as f32, 1.0, 0.0, 1.0)
+    let r = (k % 2) as f32 * 0.5;
+    tile(7.0, 1.0, r, r + 0.5)
+}
+/// Cover from none (v at the start) to all (at the end).
+pub fn cap() -> Tile {
+    tile(8.0, 1.0, 0.0, 0.5)
+}
+pub fn stubble(k: usize) -> Tile {
+    let r = 0.5 + (k % 2) as f32 * 0.25;
+    tile(8.0, 1.0, r, r + 0.25)
 }
 pub fn wavy(k: usize) -> Tile {
     tile(9.0 + (k % 2) as f32, 1.0, 0.0, 1.0)
@@ -41,9 +50,6 @@ pub fn wavy_stray() -> Tile {
 pub fn crop(k: usize) -> Tile {
     let r = (k % 4) as f32 * 0.25;
     tile(12.0, 1.0, r, r + 0.25)
-}
-pub fn solid() -> Tile {
-    tile(13.0, 1.0, 0.0, 0.25)
 }
 pub fn coarse() -> Tile {
     tile(13.0, 1.0, 0.25, 0.5)
@@ -175,6 +181,24 @@ fn lock(s: &mut Sheet, x0: usize, wide: usize, y0: usize, tall: usize, seed: u64
     }
 }
 
+/// Short hairs strewn over a tile, each `len` of it long, as many at a height v as `keep` says.
+#[allow(clippy::too_many_arguments)]
+fn scatter(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize, len: f32, half: [f32; 2], keep: impl Fn(f32) -> f32) {
+    let mut r = Rng::new(seed);
+    for i in 0..n {
+        let (v, u) = (r.f(), r.f());
+        let (l, lean, bow, a, b, id) = (len * (0.6 + 0.8 * r.f()), r.normal(0.10), r.normal(0.05), r.f(), r.normal(0.14), r.f());
+        if a > keep(v) {
+            continue;
+        }
+        let w = COL as f32;
+        let from = v * (1.0 - l);
+        let x = |t: f32| x0 as f32 + (3.0 + (w - 6.0) * u) + (lean * t + bow * (t * 3.14).sin()) * w * (l / 0.17).min(1.0);
+        let y = [y0 as f32 + from * tall as f32, y0 as f32 + (from + l) * tall as f32];
+        s.strand(x0, x0 + COL, &Strand { y, x: &x, half: half[0] + (half[1] - half[0]) * a.min(1.0), tip: 0.4, root: 0.1, tone: (0.5 * (0.8 + 0.2 * i as f32 / n as f32 + b)).clamp(0.1, 0.9), id, depth: 0.5 });
+    }
+}
+
 /// Coiled hair: small loops thrown over a tile, thick in the middle and thin at the edges.
 fn coils(s: &mut Sheet, x0: usize, y0: usize, size: usize, seed: u64, n: usize) {
     let mut r = Rng::new(seed);
@@ -220,7 +244,7 @@ pub fn atlas() -> image::RgbaImage {
         lock(&mut s, (4 + k) * COL, COL, 0, H, 31 + k as u64, &Lock { n: 80, half: [0.7, 1.4], bundles: 6, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.6, late: 0.02 });
     }
     for k in 0..2 {
-        lock(&mut s, (7 + k) * COL, COL, 0, H, 41 + k as u64, &Lock { n: 13, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.8, swing: 5.0, short: 0.7, late: 0.1 });
+        lock(&mut s, 7 * COL, COL, k * H / 2, H / 2, 41 + k as u64, &Lock { n: 11, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 0.6, swing: 4.0, short: 0.7, late: 0.1 });
     }
     for k in 0..2 {
         lock(&mut s, (9 + k) * COL, COL, 0, H, 51 + k as u64, &Lock { n: 150, half: [0.8, 1.5], bundles: 5, gather: 0.6, waves: 3.5, swing: 9.0, short: 0.4, late: 0.0 });
@@ -230,18 +254,22 @@ pub fn atlas() -> image::RgbaImage {
     for k in 0..4 {
         lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: 90 - 12 * k, half: [1.0, 1.9], bundles: 9, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.45, late: 0.55 });
     }
-    // the solid patch under everything
-    lock(&mut s, 13 * COL, COL, 0, q, 81, &Lock { n: 330, half: [1.0, 2.0], bundles: 9, gather: 0.1, waves: 0.0, swing: 0.0, short: 0.0, late: 0.0 });
-    for y in 0..q {
-        for x in 13 * COL..14 * COL {
+    scatter(&mut s, 8 * COL, 0, 2 * q, 81, 1500, 0.10, [0.9, 1.7], |v| v);
+    for y in 0..2 * q {
+        // (solid from three quarters on: nothing shines through the hair of the crown)
+        let k = ((y as f32 / (2.0 * q as f32) - 0.55) / 0.2).clamp(0.0, 1.0);
+        for x in 8 * COL + 1..9 * COL - 1 {
             let p = &mut s.px[y * W + x];
-            let k = 1.0 - p[3];
-            *p = [p[0] + 0.3 * k, p[1] + 0.5 * k, p[2], 1.0];
+            let a = (1.0 - p[3]) * k;
+            *p = [p[0] + 0.32 * a, p[1] + 0.5 * a, p[2], p[3] + a];
         }
+    }
+    for k in 0..2 {
+        scatter(&mut s, 8 * COL, (2 + k) * q, q, 85 + k as u64, 15, 0.17, [0.9, 1.5], |_| 1.0);
     }
     lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 46, half: [1.3, 2.5], bundles: 8, gather: 0.3, waves: 1.1, swing: 3.5, short: 0.45, late: 0.4 });
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
-    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 15, half: [2.2, 3.6], bundles: 5, gather: 0.2, waves: 0.0, swing: 0.0, short: 0.35, late: 0.45 });
+    lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 9, half: [1.6, 2.7], bundles: 5, gather: 0.2, waves: 0.0, swing: 0.0, short: 0.35, late: 0.45 });
     for k in 0..4 {
         coils(&mut s, 14 * COL, k * q, q, 91 + k as u64, [420, 420, 300, 150][k]);
     }

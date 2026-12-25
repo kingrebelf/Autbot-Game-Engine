@@ -91,7 +91,8 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
             (5.0 + (long - 5.0) * (0.28 + 0.72 * at_chin)) * (0.65 + 0.6 * u[0])
         };
         // (a card is longer than its hairs: they start all along it)
-        let len = mm * 0.001 * k * (if stubble { 1.0 } else { 0.75 + 0.25 * root.grow }) + if stubble { 0.0035 } else { 0.002 } * k;
+        let len = mm * 0.001 * k * (if stubble { 1.0 } else { 0.75 + 0.25 * root.grow }) + 0.002 * k;
+        let len = if stubble { mm * 0.001 * k / 0.17 } else { len };
         let lift = if stubble { 0.10 } else { 0.30 + 0.20 * u[1] };
         let rows = if stubble { 2 } else { ((mm / 6.0) as usize).clamp(2, 5) + (count > 0.5) as usize };
         let mut line = Vec::with_capacity(rows);
@@ -107,7 +108,7 @@ pub fn beard(r: &Resolved, ward: &Wardrobe) -> Option<Piece> {
         let face = (root.n + bend * 0.8).normalize_or(root.n);
         let w = (if stubble { 0.0088 } else { 0.0062 + 0.0030 * u[2] }) * k * wide;
         let pick = (u[3] * 40.0) as usize;
-        let tile = if stubble { strands::crop(if root.grow < 0.6 { 3 } else { 2 + pick % 2 }) } else if pick % 3 == 0 { strands::crop(pick) } else { strands::coarse() };
+        let tile = if stubble { strands::stubble(pick) } else if pick % 3 == 0 { strands::crop(pick) } else { strands::coarse() };
         let share = (grey + 0.25 * at_chin * grey + (u[2] - 0.5) * 0.3 * grey).clamp(0.0, 1.0);
         let rib = Ribbon { line, face: vec![face; rows], wide: [w, w, w * 0.75], tile, tag: tag(0.46 + 0.26 * (u[1] - 0.5), share, u[0]), occl: if stubble { [0.9, 1.0] } else { [0.45, 0.6 + 0.4 * u[0]] }, round: 0.25 };
         let mut ws = W::default();
@@ -166,10 +167,10 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
     let (ink, grey) = brow_ink(r);
     sink.p.tint = ink;
     let crowd = r.detail == "crowd";
-    let (thick, arch, start) = (if man { 0.034 + 0.016 * g.f() } else { 0.021 + 0.015 * g.f() }, if man { 0.0 } else { 0.010 } + 0.014 * g.f(), 0.085 + 0.03 * g.f());
+    let (thick, arch, start) = (if man { 0.026 + 0.014 * g.f() } else { 0.017 + 0.012 * g.f() }, if man { 0.0 } else { 0.010 } + 0.014 * g.f(), 0.085 + 0.03 * g.f());
     let thick = thick * if r.age < 12.0 { 0.75 } else { 1.0 };
     let bushy = 0.8 + 0.3 * g.f() + 0.3 * sstep(50.0, 75.0, r.age) * man as u32 as f32;
-    let n = if crowd { 26 } else if man { 150 } else { 120 };
+    let n = if crowd { 26 } else if man { 125 } else { 105 };
     for side in [1.0f32, -1.0] {
         for i in 0..n {
             let u = [g.f(), g.f(), g.f(), g.f()];
@@ -186,7 +187,7 @@ pub fn brows(r: &Resolved, ward: &Wardrobe) -> Piece {
             let rise = (1.15 - 1.2 * turn) - across * (0.25 + 0.45 * turn) - 0.42 * sstep(0.60, 1.0, s) + g.normal(0.10);
             let along = Vec3::new(side * (0.30 + 0.9 * turn), rise, 0.0);
             let along = (along - root.n * along.dot(root.n)).normalize_or(Vec3::Y);
-            let len = (0.0062 + 0.0032 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
+            let len = (0.0052 + 0.0030 * u[3]) * k * bushy * (1.0 - 0.25 * sstep(0.7, 1.0, s)) * if crowd { 1.25 } else { 1.0 };
             let line: Vec<Vec3> = [0.0f32, 0.5, 1.0].iter().map(|&t| root.p + along * (len * t) + root.n * (0.0003 + 0.0009 * t * (1.3 - t)) * k).collect();
             let w = 0.0034 * k * if crowd { 2.2 } else { 1.0 } * (1.0 - 0.3 * sstep(0.7, 1.0, s));
             let rib = Ribbon { line, face: vec![root.n; 3], wide: [w, w, w * 0.8], tile: strands::brow(), tag: tag(0.40 + 0.25 * u[3], grey + (u[1] - 0.5) * 0.4 * grey, u[0]), occl: [0.8, 1.0], round: 0.1 };
