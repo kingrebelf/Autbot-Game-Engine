@@ -2882,9 +2882,9 @@ fn wall_runs(rel: vec3f, n: vec3f, fwm: f32) -> f32 {
     let wide = vn(vec2f(u * 0.55, p.y * 0.16), 961u);
     let mid = vn(vec2f(u * 2.3 + wide, p.y * 0.21), 962u) * (1.0 - smoothstep(0.12, 0.4, fwm));
     let thin = vn(vec2f(u * 9.0 + mid, p.y * 0.35), 963u) * (1.0 - smoothstep(0.03, 0.1, fwm));
-    let k = 1.25 + 0.9 * wide + 1.0 * mid + 0.55 * thin;
+    let k = 0.2 + 2.5 * smoothstep(-0.38, 0.34, 0.65 * wide + 0.8 * mid + 0.45 * thin);
     // (the wetter it gets the more the streaks run together; drying, they are the last to go)
-    let even = smoothstep(0.75, 1.0, G.wet.x) * 0.4;
+    let even = smoothstep(0.75, 1.0, G.wet.x) * 0.2;
     return mix(1.0, clamp(mix(k, 1.6, even), 0.12, 2.6), steep);
 }
 
