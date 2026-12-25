@@ -1412,9 +1412,11 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         let c = road_cells(uv * 8.0 + warp, 201u);
         r = c.y;
         r2 = fract(c.y * 37.0);
-        let e = c.z / 16.0;
-        stone = joint(e, 0.012, fw);
-        dome = smoothstep(0.0, 0.034, e) * (1.0 - 0.45 * c.x * c.x);
+        // 0 at its middle, 1 where it meets the next one; a pebble has no corners, so the earth fills them
+        let q = 2.0 * c.x / max(2.0 * c.x + c.z, 1e-3) + 0.05 * vn(uv * 31.0, 256u) * (1.0 - smoothstep(0.004, 0.02, fw));
+        let out = max(q, 0.55 + (c.x - 0.30) * 1.7);
+        stone = 1.0 - smoothstep(0.86, 0.97, out);
+        dome = sqrt(clamp(1.0 - out * out, 0.0, 1.0));
     } else {
         // each row its own width, each sett its own length
         let k = uv.x / 0.118 + 0.10 * vn(uv * vec2f(0.6, 1.1), 254u);
@@ -1440,7 +1442,7 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         // (rounded along and across on their own: the smaller of the two would crease the top like a hipped roof)
         dome = smoothstep(-0.002, 0.040, min(fu, 0.118 - fu) + round) * smoothstep(-0.002, 0.045, dv + round);
     }
-    let many = 1.0 - smoothstep(size * 0.45, size * 1.4, fw);
+    let many = 1.0 - smoothstep(size * 0.6, size * 2.4, fw);
     r = mix(0.5, r, many);
     r2 = mix(0.5, r2, many);
     dome = mix(0.75, dome, many);
@@ -1448,7 +1450,7 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     var b = base * (0.66 + 0.55 * r);
     b *= mix(mix(vec3f(0.92, 0.98, 1.06), vec3f(1.0), smoothstep(0.0, 0.4, r2)), vec3f(1.09, 0.99, 0.87), smoothstep(0.80, 1.0, r2));
     let n = fbm_aa(uv * 14.0, 4u, 258u, 14.0, fw);
-    b *= (1.0 + 0.20 * n) * (0.94 + 0.17 * fbm_aa(wq * 0.4, 4u, 268u, 0.4, fw));
+    b *= (1.0 + 0.20 * n) * (0.94 + 0.17 * fbm_aa(wq * 0.4, 4u, 268u, 0.4, fw)) * (1.0 + 0.22 * fbm_aa(wq * 2.3, 3u, 269u, 2.3, fw));
     if (fw < 0.006) {
         let c = road_cells(uv * 170.0, 259u);
         b *= 1.0 + (c.y - 0.5) * 0.55 * (1.0 - smoothstep(0.0025, 0.006, fw));
@@ -1457,8 +1459,8 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let top = smoothstep(0.55, 1.0, dome) * used;
     b *= 1.0 + 0.14 * top;
     // earth between the stones, moss where nobody treads, spilling over the lower ones
-    let moss = smoothstep(0.25, 0.75, vn(wq * 0.8, 260u) + 0.5 * vn(uv * 5.3, 263u) + 0.55 - 1.1 * used);
-    let earth = mix(vec3f(0.058, 0.049, 0.038) * (1.0 + 0.5 * n), vec3f(0.040, 0.058, 0.018), moss);
+    let moss = smoothstep(0.25, 0.75, vn(wq * 0.8, 260u) + 0.5 * vn(uv * 5.3, 263u) + 0.40 - 1.1 * used);
+    let earth = mix(vec3f(0.058, 0.049, 0.038) * (1.0 + 0.5 * n), vec3f(0.044, 0.052, 0.022), moss);
     let fill = clamp(1.0 - stone + 0.55 * moss * (1.0 - dome) + 0.35 * smoothstep(0.35, 0.8, -sag) * (1.0 - dome), 0.0, 1.0);
     var o = mt(mix(b, earth, fill), dome * 0.016 + (r - 0.5) * 0.006 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
     o.ao = mix(0.45, 1.0, mix(0.7, smoothstep(0.0, 0.7, dome), many));
@@ -1481,7 +1483,7 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass)
-        return lawn_mat(uv, vec3f(0.075, 0.105, 0.04), fw, wq);
+        return lawn_mat(uv, vec3f(0.062, 0.104, 0.040), fw, wq);
     }
     let gravel = (layer & 1u) == 1u;
     let n = fbm_aa(wq * 0.7, 5u, 211u, 0.7, fw);
@@ -1693,10 +1695,10 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
     let patch_n = fbm_aa(wq * 1.1, 4u, 313u, 1.1, fw);
     let tuft = fbm_aa(wq * 9.0, 3u, 314u, 9.0, fw);
     let g = base * vec3f(0.62, 0.62, 0.5);
-    var b = mix(g, g * vec3f(1.55, 1.18, 0.95), smoothstep(-0.35, 0.65, broad + 0.6 * patch_n));
+    var b = mix(g, g * vec3f(1.38, 1.18, 0.98), smoothstep(-0.35, 0.65, broad + 0.6 * patch_n));
     b *= 1.0 + 0.22 * tuft + 0.10 * patch_n;
     // straw thatch and worn earth
-    b = mix(b, vec3f(0.125, 0.115, 0.055), 0.45 * smoothstep(0.35, 0.95, patch_n - 0.4 * broad + 0.35 * tuft));
+    b = mix(b, vec3f(0.115, 0.112, 0.052), 0.30 * smoothstep(0.35, 0.95, patch_n - 0.4 * broad + 0.35 * tuft));
     b = mix(b, vec3f(0.095, 0.078, 0.052), 0.6 * smoothstep(0.80, 1.1, patch_n + 0.5 * broad + 0.3 * tuft));
     // clover: darker, bluer islands
     b = mix(b, vec3f(0.030, 0.062, 0.022), 0.5 * smoothstep(0.35, 0.55, vn(wq * 0.55, 315u) + 0.3 * tuft));
@@ -1720,8 +1722,9 @@ fn lawn_mat(uv: vec2f, base: vec3f, fw: f32, wq: vec2f) -> Mt {
 // broad dips a few metres across that no road is laid without, then each surface's own: the gutters along the kerbs
 // and the wheel ruts of a road, the joints between setts and slabs, the ruts of a dirt track. `h`: the material's
 // relief (Mt.h), `layer` its packed dimensions.
-fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32) -> f32 {
-    let dip = (vn(uv * 0.31, 261u) * 0.65 + vn(uv * 0.93, 262u) * 0.35) * 0.5 + 0.5;
+// `wq`: the place in the world, so that a puddle runs on from one piece of a junction to the next.
+fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32, wq: vec2f) -> f32 {
+    let dip = (vn(wq * 0.31, 261u) * 0.60 + vn(wq * 0.93, 262u) * 0.30 + vn(wq * 3.7, 265u) * 0.10) * 0.5 + 0.5;
     switch mid {
         case 43u: {
             let half = f32(layer >> 4u) * 0.125;
@@ -2265,7 +2268,7 @@ fn shade(i: VOut) -> vec4f {
     let dist = length(i.rel);
     if (G.wet.y > 0.01 && dist < 300.0 && (mid == M_ASPHALT || mid == M_COBBLE || mid == M_DIRT || mid == M_PAVING || mid == M_CURB || mid == M_HIGHWAY)) {
         let flat = smoothstep(0.990, 0.999, dot(n, local_up(i.rel)));
-        pw = puddle_cover(town_lowness(mid, uv, m.h, layer, px.y), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
+        pw = puddle_cover(town_lowness(mid, uv, m.h, layer, px.y, wq), flat) * (1.0 - smoothstep(150.0, 300.0, dist));
     }
     var s = surface_default();
     var add = vec3f(0.0);

@@ -1856,7 +1856,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
             let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
             let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), smoothstep(0.35, 0.75, var2 * 0.6 + patch_n * 0.4));
-            g.a = vec4f(mix(g.a.rgb, dull, 0.72 * tended.y), g.a.a);
+            g.a = vec4f(mix(g.a.rgb, dull, 0.88 * tended.y), g.a.a);
         }
         // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn
         let cured = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.2, 0.55, bs.e.w);

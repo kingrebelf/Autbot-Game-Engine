@@ -464,7 +464,7 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
 // A mown lawn's blades are cut to their pale stems: duller than the meadow's (terrain.wgsl does the same to the turf under them).
 fn mown_tone(c: vec3f) -> vec3f {
     let k = dot(c, vec3f(0.3, 0.6, 0.1));
-    return mix(c, vec3f(k * 1.02, k * 1.06, k * 0.56), 0.55) * 0.85;
+    return mix(c, vec3f(k * 0.96, k * 1.07, k * 0.60), 0.78) * 0.85;
 }
 // One plant is a shade yellower or bluer, paler or deeper than the next.
 fn clump_tone(cb: ClumpBio) -> vec3f { return mix(vec3f(0.90, 0.98, 1.16), vec3f(1.16, 1.02, 0.80), cb.hue) * (0.84 + 0.32 * rand_u(cb.seed * 7u + 5u)); }

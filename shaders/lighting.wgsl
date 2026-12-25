@@ -830,7 +830,7 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     let lv = G.wet.y;
     if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
     let t = 1.0 - 0.5 * lv;
-    return smoothstep(t, t + 0.05, low) * flat * smoothstep(0.0, 0.2, lv);
+    return smoothstep(t, t + 0.08, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
@@ -839,15 +839,18 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
 fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dist: f32) {
     if (w <= 0.0) { return; }
     (*s).albedo = mix((*s).albedo, (*s).albedo * 0.38, w);
-    (*s).rough = mix((*s).rough, 0.02, w);
-    (*s).f0 = mix((*s).f0, 0.02, w);
-    (*s).ao = mix((*s).ao, 1.0, w);
-    var n = normalize(mix((*s).n, (*s).up, w));
+    // The water is a mirror from its very edge; only its depth grows inwards. A slow change of roughness there would
+    // reflect the open sky past the buildings and draw a white line round the puddle.
+    let film = smoothstep(0.0, 0.3, w);
+    (*s).rough = mix((*s).rough, 0.02, film);
+    (*s).f0 = mix((*s).f0, 0.02, film);
+    (*s).ao = mix((*s).ao, 1.0, film);
+    var n = normalize(mix((*s).n, (*s).up, film));
     if (G.wet.z > 0.005 && dist < 25.0) {
         n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
     }
     (*s).n = n;
-    g_puddle = max(g_puddle, w);
+    g_puddle = max(g_puddle, film);
 }
 
 // What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
