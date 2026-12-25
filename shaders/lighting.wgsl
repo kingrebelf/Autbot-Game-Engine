@@ -927,11 +927,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let outside = in_room < 1.0 || G.rt_off.w > 0.5;
     var amb = vec3f(0.0);
     var gi = vec4f(0.0);
+    var ground_irr = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
     let leaves = canopy_light(sky_vis);
     let around = mix(leaves, vec3f(dot(leaves, vec3f(0.3, 0.6, 0.1))), g_indoors);
-    let ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
+    ground_irr = sun * max(dot(s.up, L), 0.0) * mix(0.22, 1.0, sky_vis)
         + sky_ambient(vec3f(0.0, 1.0, 0.0)) / SKY_FILL * sky_vis;
     amb = (sky_ambient(nu) * sky_vis * sky_tint * (1.0 - 0.45 * down)
         + around + ground_alb * ground_irr * down) * sd;
