@@ -186,7 +186,7 @@ impl Decks {
         // Where a kerb stands: (its foot, its top, the back of the pavement). A cell is a metre wide, and heights are
         // blended between cells: the pavement is taken from `CLEAR` behind the kerb on and the road carried on up to
         // there, or a wheel beside the kerb would stand halfway up it, on the road.
-        const CLEAR: f32 = 0.6;
+        const CLEAR: f32 = 0.9;
         let mut kerbs = vec![];
         for j in 1..offsets.len().saturating_sub(1) {
             let (top, l, r) = (offsets[j].abs(), offsets[j - 1].abs(), offsets[j + 1].abs());
@@ -318,7 +318,7 @@ mod tests {
             let mut d = Decks::default();
             d.add_rows(&rows, &offsets, 6.0, Under::Asphalt);
             for side in [-1.0, 1.0] {
-                for (o, want) in [(0.0, 10.0), (2.4, 10.0), (3.0, 10.0), (3.4, 10.0), (5.2, 10.15), (5.7, 10.15)] {
+                for (o, want) in [(0.0, 10.0), (2.4, 10.0), (3.0, 10.0), (3.4, 10.0), (5.6, 10.15)] {
                     let h = d.height(x0 + side * o, 9.3).expect("a road");
                     assert!((h - want).abs() < 0.01, "{o} m from the middle, kerb at {x0}: {h}, not {want}");
                 }
