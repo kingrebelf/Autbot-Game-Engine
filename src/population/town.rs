@@ -17,6 +17,7 @@ struct Built {
     sig: u64,
     net: WalkNet,
     fronts: Vec<P2>,
+    by_front: HashMap<(i32, i32), usize>,
     own_roads: bool,
     ms: f32,
 }
@@ -112,7 +113,7 @@ impl Town {
                                 })
                             });
                         }
-                        st.town.by_front = st.places.iter().enumerate().map(|(i, p)| (quant(p.front()), i)).collect();
+                        st.town.by_front = b.by_front;
                         let was = (st.town.net.replace(Arc::new(b.net)), std::mem::take(&mut st.town.routes));
                         // (tens of thousands of pieces to give back)
                         crate::engine::side_pool().spawn(move || drop(was));
@@ -142,7 +143,7 @@ impl Town {
             return;
         }
         // another thread reads the plans too: copying a city's buildings takes longer than a frame has
-        let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.clone())).flatten();
+        let real = crate::roadnet::tools::with_network(e, |n| (n.roads_iter().next().is_some()).then(|| n.copy())).flatten();
         let own_roads = real.is_none();
         let mut places: Vec<Place> = {
             use rayon::prelude::*;
@@ -196,9 +197,10 @@ impl Town {
             let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
             let steps = doors.into_iter().flat_map(|s| s.boxes()).map(|(c, size, angle, top)| Step { at: Solid::new(c, size, angle), top }).collect();
             let net = WalkNet::build(roads.as_ref(), solids, steps);
-            let fronts = places.iter().map(|p| front_of(&net, p)).collect();
+            let fronts: Vec<P2> = places.iter().map(|p| front_of(&net, p)).collect();
+            let by_front = fronts.iter().enumerate().map(|(i, f)| (quant(*f), i)).collect();
             let stand = places.iter().map(|p| (p.centre, p.size, p.angle, p.mask)).collect();
-            let _ = tx.send(Built { stand, sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
+            let _ = tx.send(Built { by_front, stand, sig, net, fronts, own_roads, ms: t.elapsed().as_secs_f32() * 1000.0 });
         };
         if std::thread::Builder::new().name("pavements".into()).spawn(work).is_ok() {
             e.population.town.job = Some(rx);
