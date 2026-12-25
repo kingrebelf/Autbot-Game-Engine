@@ -118,6 +118,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
 - Doors mirror a real road (patched asphalt, a line, the kerb, paler pavement) and know whether it lies in the sun: in a
   street shaded by its houses a grey car is no longer pale from the waist down.
+- Silver paint shows the dark line of trees and houses as metal does. Vans mirror the horizon once, not in several smears.
+  Bumper reflectors sit in a dark rim, and dirt runs down the doors unevenly.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
