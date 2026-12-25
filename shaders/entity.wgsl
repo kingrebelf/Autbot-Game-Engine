@@ -63,6 +63,7 @@ const M_MARK: u32 = 64u; // road paint (src/roadnet/draw.rs)
 const CAR_POOL: u32 = 11u; // and what ran out of it
 const CAR_SHADE: u32 = 10u; // a layer of car glass (60): no glass, but the dark on the ground under a car
 const M_FACADE: u32 = 67u; // a tower's wall, windows and all (src/architect/kit_towers.rs)
+const M_FLAME: u32 = 69u; // an open flame (src/architect/greenery.rs)
 const M_HIGHWAY: u32 = 66u; // paved highway (src/architect/highways/draw.rs)
 
 fn is_decal(m: u32) -> bool {
@@ -73,7 +74,7 @@ fn is_decal(m: u32) -> bool {
 // a fountain's water): see-through, drawn in the glass pass (fs_glass) when it is on (G.wet.w). Building windows
 // keep their rooms (glass_room) and are drawn here.
 fn clear_glass(m: u32, layer: u32) -> bool {
-    return m == 60u || (m == M_GLASS && layer == 255u);
+    return m == 60u || m == M_FLAME || (m == M_GLASS && layer == 255u);
 }
 
 // (a triangle whose corners all go here is outside the view and draws nothing)
@@ -184,6 +185,11 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     // model matrix translation is camera-relative (set on the CPU)
     var wp = (e.model * vec4f(v.pos, 1.0)).xyz;
     let m = v.flags & 255u;
+    if (m == M_FLAME) {
+        // a card that turns about its upright to face the eye
+        let across = cross(wp, normalize(e.model[1].xyz));
+        wp += across * (v.uv.x * 0.5 * v.color.x * v.color.x / max(length(across), 1e-5));
+    }
     // Keep clip.w and the interpolated position intact in the camera pass. Moving the vertices
     // along their view rays changes perspective interpolation and makes road grain swim.
     var depth_scale = 1.0;
@@ -3567,6 +3573,12 @@ fn fs_fade(i: VOut) -> @location(0) vec4f {
 }
 
 fn shade(i: VOut) -> vec4f {
+    if ((i.flags & 255u) == M_FLAME) {
+        // (without the glass pass: as much of its pixels as it covers)
+        let fl = flame_light(i);
+        if (fl.a < 0.1 + 0.8 * ign(i.clip.xy)) { discard; }
+        return vec4f(fl.rgb / max(fl.a, 0.3), 1.0);
+    }
     let e = ents[i.ent];
     var n = normalize(i.normal);
     let uv = i.uv;
@@ -3718,7 +3730,14 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base * 0.6, 0.0, 0.35);
             m.f0 = 0.04;
             let on = select(1.0, after_dark(), (layer & 64u) != 0u);
-            m.emit = base * on * f32(layer & 63u) * 0.15;
+            var shine = f32(layer & 63u) * 0.15;
+            if (layer == 62u) {
+                // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
+                let look = abs(dot(n, normalize(i.rel)));
+                shine = 0.22 + 0.62 * look * look;
+                m.rough = 0.9;
+            }
+            m.emit = base * on * shine;
         }
         default: {}
     }
@@ -3950,6 +3969,54 @@ fn shade(i: VOut) -> vec4f {
     return vec4f(apply_fog(col, i.rel), 1.0);
 }
 
+// An open flame on its card (M_FLAME): the light it gives, and how much of what lies behind it hides. Soot glows by its
+// heat: near white in the thick of it, orange where it thins out; low down gas burns blue and is nearly clear.
+fn flame_light(i: VOut) -> vec4f {
+    let size = i.color.xy * i.color.xy; // metres
+    let seed = i.color.z * 37.0;
+    let t = fract(G.cam_pos.w / 900.0) * 900.0;
+    let y = i.uv.y;
+    if (((i.flags >> 20u) & 255u) == 0u) {
+        // a candle's: a drop that leans and stretches a little with the air of the room
+        let sway = 0.30 * vn(vec2f(t * 0.8, seed), 881u) + 0.14 * vn(vec2f(t * 3.1, seed + 7.0), 882u);
+        let tall = 0.84 + 0.13 * vn(vec2f(t * 2.3, seed + 3.0), 883u);
+        let v = y / tall;
+        if (v >= 1.0) { return vec4f(0.0); }
+        let x = i.uv.x - sway * y * y;
+        let w = 0.86 * pow(smoothstep(-0.10, 0.34, v), 0.8) * pow(1.0 - v, 0.62);
+        let d = 1.0 - abs(x) / max(w, 1e-3);
+        if (d <= 0.0) { return vec4f(0.0); }
+        let edge = smoothstep(0.0, 0.42, d);
+        let warm = smoothstep(0.10, 0.42, v);
+        // (dark about the wick, brightest a little over it)
+        let core = edge * warm * (1.0 - 0.45 * smoothstep(0.6, 1.0, v));
+        let heat = mix(vec3f(1.0, 0.36, 0.06), vec3f(1.0, 0.74, 0.34), clamp(core * 1.2, 0.0, 1.0));
+        let blue = vec3f(0.05, 0.13, 0.50) * edge * (1.0 - warm) * 0.7;
+        return vec4f(heat * core * 7.0 + blue, clamp(core * 0.9 + edge * 0.08, 0.0, 1.0));
+    }
+    // a wood fire: tongues torn from below, narrower and faster as they rise
+    let p = vec2f(i.uv.x * 0.5 * size.x, y * size.y) / 0.11;
+    let rise = t * (2.6 + 0.4 * sin(seed));
+    let bend = vn(vec2f(p.x * 0.45 + seed, p.y * 0.35 - rise * 0.45), 884u) * 0.75 + vn(vec2f(p.x * 1.1 - seed, p.y * 0.8 - rise * 0.9), 885u) * 0.35;
+    let q = vec2f(p.x + bend * (0.15 + 0.9 * y), p.y);
+    let n = 0.62 * vn(vec2f(q.x * 1.05 + seed, q.y * 0.42 - rise * 0.8), 886u)
+        + 0.33 * vn(vec2f(q.x * 2.3, q.y * 0.95 - rise * 1.35 + seed), 887u)
+        + 0.16 * vn(vec2f(q.x * 5.1, q.y * 2.0 - rise * 2.1), 888u);
+    // how high it stands over each spot of its bed: two or three tongues that come and go
+    let x = i.uv.x + bend * 0.10 * y;
+    let tongue = 0.62 + 0.42 * vn(vec2f(x * 2.1 + seed, t * 0.7), 889u);
+    let top = tongue * pow(max(1.0 - x * x, 0.0), 0.8);
+    let d = clamp((top - y) * 1.5 + n * (0.30 + 0.85 * y) - 0.05, 0.0, 1.0) * smoothstep(1.0, 0.82, y) * smoothstep(1.0, 0.9, abs(i.uv.x));
+    if (d <= 0.003) { return vec4f(0.0); }
+    // folds of thicker and thinner fire within
+    let fold = 0.62 + 0.55 * vn(vec2f(q.x * 1.7 + 9.0, q.y * 0.6 - rise * 1.05), 890u);
+    let body = smoothstep(0.0, 0.34, d);
+    let heat = clamp(d * fold * (1.25 - 0.55 * y), 0.0, 1.0);
+    let foot = smoothstep(0.0, 0.10, y);
+    let c = mix(vec3f(1.0, 0.20, 0.022), mix(vec3f(1.0, 0.42, 0.09), vec3f(1.0, 0.70, 0.30), smoothstep(0.35, 0.85, heat)), smoothstep(0.03, 0.40, heat));
+    return vec4f(c * body * (0.5 + 5.5 * heat * heat + 1.2 * heat) * foot, clamp(body * (0.15 + 0.75 * heat), 0.0, 0.92) * foot);
+}
+
 // The direction of the hair strands at a point: along the texture's v axis turned by `angle` (hair cards run root
 // to tip along v), from the screen derivatives of position and uv; without usable uvs, down the entity's up axis.
 fn strand_dir(n: vec3f, dpx: vec3f, dpy: vec3f, dux: vec2f, duy: vec2f, up: vec3f, angle: f32) -> vec3f {
@@ -4058,6 +4125,12 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var alpha = 0.0;
     var add = vec3f(0.0);
     if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
+    if (mid == M_FLAME) {
+        let fl = flame_light(i);
+        if (max(fl.r, fl.b) < 0.01) { discard; }
+        let back = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
+        return vec4f(back * (1.0 - fl.a) + fl.rgb, 1.0);
+    }
     if (mid == 60u) {
         // car glass: laminated or toughened, 4-5 mm, greenish against the heat: some 77% of the light gets through
         tint = vec3f(0.71, 0.80, 0.755);
@@ -4120,6 +4193,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var s0 = s;
     s0.albedo = vec3f(0.0);
     var front_col = lit(s0, i.rel, i.clip.xy);
+    // (a pane mirrors with both its faces)
+    if (mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F); }
     if (alpha > 0.0) {
         front_col += (lit(s, i.rel, i.clip.xy) - front_col + add) * alpha;
     }

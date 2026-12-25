@@ -431,6 +431,61 @@ fn flow_ripples(wp: WPos, rot: mat3x3f, up: vec3f, dist: f32, flow: vec3f) -> ve
 
 // (reflect_scene, the reflection found in last frame's picture, is in lighting.wgsl: puddles use it too)
 
+// The lights of a far bank by night. Each spot of the water holds facets of every slope, and some of them always send the
+// eye to the lit windows low over the horizon: so a light is drawn out into a long streak towards the eye, and is not
+// only where a flat mirror would show it. Looks at twelve heights over the horizon, each weighed by the share of facets
+// that point there (a normal spread round the mirror ray `m`) and by their own Fresnel term, set against `fres`. The
+// heights move from frame to frame, so the streaks run together. No marching: at most of these heights the first thing
+// met is far off, and its distance is read from the picture itself.
+const STREAK_TOP: f32 = 0.26;
+const STREAK_GAIN: f32 = 2.0;
+fn night_streaks(sky: vec3f, rel: vec3f, up: vec3f, v: vec3f, m: vec3f, sig: f32, fres: f32, k: f32, px: vec2f) -> vec3f {
+    if (G.light.w < 0.5) { return sky; }
+    let dims = vec2f(textureDimensions(fb_depth));
+    let dist = length(rel);
+    let at = dot(m, up);
+    let side = normalize(m - up * at);
+    let down = max(dot(-v, up), 0.0);
+    // (a facet turns the ray by twice its own slope)
+    let spread = 2.0 * sig + 0.06;
+    let q = px + 5.588238 * (G.cam_delta.w % 64.0);
+    let j = fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
+    var out = sky;
+    var t = 800.0;
+    for (var i = 0; i < 12; i++) {
+        // (closer together near the horizon, where the lights are)
+        let s = (f32(i) + j) / 12.0;
+        let e = STREAK_TOP * s * s + 0.004;
+        let x = (e - at) / spread;
+        let w = k * min(exp(-0.5 * x * x) * STREAK_TOP * 2.0 * s / (12.0 * spread * 2.5066), 1.0);
+        let r = normalize(side + up * e);
+        // how far off is what stands there: guessed from the look before, then read
+        var hit = vec4f(0.0);
+        for (var n = 0; n < 3; n++) {
+            let p = rel + r * t + G.cam_delta.xyz;
+            let pc = G.prev_view_proj * vec4f(p, 1.0);
+            if (pc.w <= 0.01) { break; }
+            let ndc = pc.xy / pc.w;
+            if (any(abs(ndc) > vec2f(1.0))) { break; }
+            let uv = ndc * vec2f(0.5, -0.5) + 0.5;
+            let d = textureLoad(fb_depth, vec2i(uv * dims), 0).x;
+            if (d < 0.5) { break; }
+            let far = length(p);
+            // (what stands before the spot itself is not what it mirrors)
+            if (d < dist * 1.02) { break; }
+            if (abs(d - far) < far * 0.12) {
+                hit = vec4f(textureSampleLevel(fb_color, lin_sampler, uv, 0.0).rgb, smoothstep(0.0, 0.2, 1.0 - abs(ndc.x)) * smoothstep(0.0, 0.1, 1.0 - abs(ndc.y)));
+                break;
+            }
+            t = clamp(t + d - far, 2.0, 20000.0);
+        }
+        let f = 0.02 + 0.98 * pow(1.0 - min(0.5 * (down + e), 1.0), 5.0);
+        // (lamps and windows are brighter than a picture made for the screen holds them)
+        out += (hit.rgb * (min(f / max(fres, 0.01), 6.0) * STREAK_GAIN) - sky) * (w * hit.a);
+    }
+    return max(out, vec3f(0.0));
+}
+
 @fragment
 fn fs_depth() -> @location(0) vec4f { return vec4f(0.0); }
 
@@ -521,7 +576,8 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
     // (both limits are wider at night, when lights show even in rough water)
-    refl = mix(refl, mix(hit.rgb, max(hit.rgb * 1.5, refl), nt), hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough));
+    refl = mix(refl, mix(hit.rgb, max(hit.rgb * 1.5, refl), nt), hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough) * (1.0 - nt));
+    if (nt > 0.02) { refl = night_streaks(refl, i.rel, up, v, rn, sig, fres, nt * (1.0 - rough), i.clip.xy); }
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);
