@@ -686,8 +686,10 @@ fn fs_gi(i: VOut) -> GiOut {
         let my = length(p + G.cam_delta.xyz);
         if (abs(pdist - my) < 0.04 * my + 0.08) {
             let prev = textureLoad(t_b, ppx, 0);
-            ao = mix(prev.a, ao, 0.1);
-            gi = mix(prev.rgb, gi, 0.1);
+            // (a history that has just begun: evenly, or its first frame's dots would stay for dozens of frames)
+            let w = max(0.1, G.light.w - 1.0);
+            ao = mix(prev.a, ao, w);
+            gi = mix(prev.rgb, gi, w);
         }
     }
     o.gi = vec4f(finite3(gi), clamp(ao, 0.0, 1.0));

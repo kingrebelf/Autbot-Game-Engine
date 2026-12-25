@@ -2786,6 +2786,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - Full beards are dense to the skin, without bald spots, and stay in front of the earlobe.
 - Long hair leads over a collar or a shoulder in one bend and tapers to fine ends, where single ribbons used to kink.
 
+### Stills without a weave
+- Screenshots no longer show a fine checkered weave on shaded walls, awnings and balcony undersides. Contact shade kept
+  the dots of its first frame for dozens of frames; its first frames now count alike.
+
 ## 0.1.0
 
 The first version: a vertical slice of an open-world forest.
