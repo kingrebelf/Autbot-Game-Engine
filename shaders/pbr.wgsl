@@ -37,7 +37,7 @@ fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, m: PbrMat) -> PbrOut {
     let iu = floor(uv.x);
     let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
     let grey = smoothstep(b.g - 0.06, b.g + 0.06, floor(uv.y) / 15.0 * 1.12 - 0.06);
-    let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.32 - 0.32 * own, 0.7, 1.5))) * (0.55 + 0.45 * own);
+    let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.2 - 0.2 * own, 0.8, 1.3))) * (0.55 + 0.45 * own);
     o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
     o.sheen = vec3f(0.0);
     // for the light on it (entity.wgsl): how light the strand is, and a number of the ribbon's own

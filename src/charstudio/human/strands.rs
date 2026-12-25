@@ -252,7 +252,7 @@ pub fn atlas() -> image::RgbaImage {
     lock(&mut s, 11 * COL, COL, 0, H, 61, &Lock { n: 14, half: [0.8, 1.2], bundles: 5, gather: 0.3, waves: 4.0, swing: 11.0, short: 0.6, late: 0.1 });
     // cropped hair: each hair with its own root, so that a small card is a patch of them
     for k in 0..4 {
-        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: 90 - 12 * k, half: [1.0, 1.9], bundles: 9, gather: 0.35, waves: 0.0, swing: 0.0, short: 0.45, late: 0.55 });
+        lock(&mut s, 12 * COL, COL, k * q, q, 71 + k as u64, &Lock { n: 46 - 7 * k, half: [0.9, 1.5], bundles: 9, gather: 0.12, waves: 0.0, swing: 0.0, short: 0.6, late: 0.75 });
     }
     scatter(&mut s, 8 * COL, 0, 2 * q, 81, 1500, 0.10, [0.9, 1.7], |v| v);
     for y in 0..2 * q {
@@ -267,7 +267,7 @@ pub fn atlas() -> image::RgbaImage {
     for k in 0..2 {
         scatter(&mut s, 8 * COL, (2 + k) * q, q, 85 + k as u64, 15, 0.17, [0.9, 1.5], |_| 1.0);
     }
-    lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 46, half: [1.3, 2.5], bundles: 8, gather: 0.3, waves: 1.1, swing: 3.5, short: 0.45, late: 0.4 });
+    lock(&mut s, 13 * COL, COL, q, q, 82, &Lock { n: 24, half: [1.1, 1.9], bundles: 8, gather: 0.12, waves: 1.1, swing: 3.5, short: 0.6, late: 0.6 });
     lock(&mut s, 13 * COL, COL, 2 * q, q, 83, &Lock { n: 7, half: [2.6, 3.6], bundles: 3, gather: 0.75, waves: 0.0, swing: 0.0, short: 0.3, late: 0.0 });
     lock(&mut s, 13 * COL, COL, 3 * q, q, 84, &Lock { n: 9, half: [1.6, 2.7], bundles: 5, gather: 0.2, waves: 0.0, swing: 0.0, short: 0.35, late: 0.45 });
     for k in 0..4 {

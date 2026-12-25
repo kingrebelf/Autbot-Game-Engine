@@ -45,7 +45,7 @@ fn strand(tx: [f32; 4], base: Vec3, uv: Vec2) -> (Vec3, f32) {
     let grey = iv / 15.0;
     let l = (tx[0] * 2.0) * (tone * 2.0);
     let g = ss(tx[1] - 0.06, tx[1] + 0.06, grey * 1.12 - 0.06);
-    let pig = Vec3::from_array([0, 1, 2].map(|i| base[i].max(1e-4).powf((1.32 - 0.32 * l).clamp(0.7, 1.5)))) * (0.55 + 0.45 * l) ;
+    let pig = Vec3::from_array([0, 1, 2].map(|i| base[i].max(1e-4).powf((1.2 - 0.2 * l).clamp(0.8, 1.3)))) * (0.55 + 0.45 * l) ;
     let gc = Vec3::from(human::groom::GREY) * (0.45 + 0.55 * l.min(1.3));
     (mix(pig, gc, g), l)
 }
@@ -64,7 +64,7 @@ fn hair_light(alb: Vec3, l: f32, n: Vec3, t: Vec3, v: Vec3, ld: Vec3, o: f32) ->
     let lobe = |shift: f32, e: f32| { let tt = (t + n * (shift + sh)).normalize(); let d = tt.dot(h); (1.0 - d * d).max(0.0).sqrt().powf(e) * (e + 2.0) / (8.0 * 3.14159) };
     let f = 0.046 + 0.954 * (1.0 - v.dot(h).max(0.0)).powi(5);
     let az = (0.5 + 0.5 * (v - t * v.dot(t)).normalize_or_zero().dot((ld - t * ld.dot(t)).normalize_or_zero())).max(0.0).sqrt();
-    let sp = Vec3::splat(lobe(-0.08, 60.0) * f.min(0.25) * 0.5 * az) + alb * lobe(0.12, 18.0) * 0.30;
+    let sp = Vec3::splat(lobe(-0.08, 60.0) * f.min(0.25) * 0.3 * az) + alb * lobe(0.12, 18.0) * 0.30;
     let up = 0.5 + 0.5 * n.y;
     alb * sun * dif * (0.5 + 0.5 * ao) * ao + sun * 3.14 * sp * (ndl + 0.3).clamp(0.0, 1.0) * ao * 0.6 + alb * sky * (0.35 + 0.65 * up) * ao + sky * 0.02 * ao * ao
 }

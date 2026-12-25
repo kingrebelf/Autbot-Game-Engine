@@ -768,7 +768,7 @@ fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, alb
     // (Marschner's azimuth: a strand shows its R lobe over the half of it that light and eye share)
     let av = normalize(v - t * dot(v, t) + n * 1e-4);
     let al = normalize(l - t * dot(l, t) + n * 1e-4);
-    let k = select(1.0, clamp(own, 0.35, 1.7) * 0.55 * sqrt(max(0.5 + 0.5 * dot(av, al), 0.0)), known);
+    let k = select(1.0, clamp(own, 0.35, 1.7) * 0.32 * sqrt(max(0.5 + 0.5 * dot(av, al), 0.0)), known);
     return min(vec3f(s1 * f * k) + albedo * (s2 * select(0.12, 0.30, known)), vec3f(8.0)) * (sss.z * 0.6);
 }
 

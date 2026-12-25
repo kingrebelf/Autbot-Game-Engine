@@ -582,7 +582,7 @@ impl Head<'_> {
         // (shorter all round the edges, longer on the top)
         let nape = sstep(7.5, 6.8, q.y) * sstep(0.35, 0.0, q.z);
         let base = Comb { len: 0.05, cut: f32::MIN, lift: 0.3, high: 2.0 * mm, hold: 0.05, stiff: 0.6, hug: 0.5, curl: 0.0, pitch: 0.05, clump: 0.5 };
-        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.20 + 0.22 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.55 };
+        let long_cut = |y: f32| Comb { len: 0.75, cut: y, lift: 0.06 + 0.12 * layer, high: (2.0 + 13.0 * layer * m.full) * mm, hold: 0.055, stiff: 0.72, hug: 0.30, curl: 0.0, pitch: 0.12, clump: 0.34 };
         let mut c = match self.style {
             "afro" => Comb { len: (2.5 + 7.0 * sstep(7.2, 7.8, q.y)) * mm, lift: 0.45, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
             "buzz" => Comb { len: (2.0 + 2.6 * m.long + 1.2 * u) * mm, lift: 0.34, high: 0.4 * mm, hug: 0.0, stiff: 0.9, clump: 0.0, ..base },
@@ -621,7 +621,7 @@ impl Head<'_> {
         }
         // waves loosen towards the tips of longer hair
         if matches!(self.style, "bob" | "long") {
-            c.curl = (0.8 + 8.5 * m.wave * m.wave) * mm;
+            c.curl = (0.6 + 5.5 * m.wave * m.wave) * mm;
             c.pitch = (0.21 - 0.07 * m.wave) * k;
         } else if matches!(self.style, "short") && c.curl == 0.0 {
             c.curl = 2.2 * m.wave * mm;
@@ -659,6 +659,13 @@ impl Head<'_> {
             let flow = on(self.flow(q), n);
             let long = matches!(self.style, "bob" | "long" | "curly");
             let want = if long { (flow * (hold * near) + Vec3::NEG_Y * (1.0 - hold * near) + bend).normalize_or(dir) } else { (flow + bend).normalize_or(dir) };
+            // a cut that ends at the jaw is dried round: it curves in under it
+            let round = if self.style == "bob" { 0.42 } else { 0.10 };
+            let want = if long && self.style != "curly" && p.y < ward.body.marks.eyes[0].y {
+                (want + Vec3::new(self.skull.x - p.x, 0.0, (self.skull.z - p.z) * 0.6).normalize_or_zero() * round * sstep(0.0, 0.05, ward.body.marks.eyes[0].y - p.y)).normalize_or(want)
+            } else {
+                want
+            };
             dir = (dir * c.stiff + want * (1.0 - c.stiff)).normalize_or(want);
             // hair hangs down the sides of the face, not in front of it
             if long && p.y < ward.body.marks.eyes[0].y + 0.055 * self.k && !(self.me.fringe && r.q.z > 0.95 && r.q.x.abs() < 0.5) {
@@ -671,7 +678,7 @@ impl Head<'_> {
             let mut x = p + dir * ds;
             for _ in 0..2 {
                 if let Some(h) = self.around.at(x) {
-                    let up = c.high * sstep(0.0, 0.02_f32.min(c.len * 0.5), s + ds);
+                    let up = c.high * sstep(0.0, if long { 0.07 } else { 0.02_f32.min(c.len * 0.5) }, s + ds);
                     let up = if x.y < chin { up.max(0.003) } else { up.max(0.001) };
                     if h.d < up {
                         x += h.n * (up - h.d);
@@ -805,7 +812,8 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
         let up = 0.004;
-        p.tris.retain(|t| !t.iter().all(|&i| rim.above(p.pos[i as usize] - Vec3::Y * up) && h.around.at(p.pos[i as usize]).is_none_or(|x| x.hat > 0.0)));
+        let inside = |i: u32, up: f32| rim.above(p.pos[i as usize] - Vec3::Y * up) && h.around.at(p.pos[i as usize]).is_none_or(|x| x.hat > 0.0);
+        p.tris.retain(|t| !t.iter().all(|&i| inside(i, up)) && !t.iter().any(|&i| inside(i, 3.0 * up)));
         p.compact();
     }
     if matches!(style, "long" | "bob" | "ponytail") {
@@ -828,7 +836,12 @@ fn place(b: &super::body::Body, q: Vec3) -> Vec3 {
 
 /// The hair's own colour and the share of it that has gone grey, told apart from a profile's one colour: grey hair is
 /// dark hair with white ones among it, which is what one sees up close.
+///
+/// Hair is lit through and through, so the colour one sees is paler than any strand of it and never as pure as a dye:
+/// the names' colours, which clothes and eyes share, are taken a little darker and less red.
 pub fn pigment(c: [f32; 3], age: f32) -> ([f32; 3], f32) {
+    let natural = c[0] >= c[1] && c[1] >= c[2];
+    let c = if natural { [c[0] * 0.78, c[1].max(c[0] * 0.36) * 0.80, c[2].max(c[1].max(c[0] * 0.36) * 0.42) * 0.82] } else { c };
     let l = (c[0] + c[1] + c[2]) / 3.0;
     // (no colour in it: grey, white or black)
     let pale = 1.0 - (c[0] - c[2]) / c[0].max(1e-3);
@@ -836,9 +849,9 @@ pub fn pigment(c: [f32; 3], age: f32) -> ([f32; 3], f32) {
     if grey <= 0.01 {
         return (c, 0.0);
     }
-    let dark = [0.030, 0.021, 0.015];
+    let dark = [0.060, 0.047, 0.037];
     let lg = (GREY[0] + GREY[1] + GREY[2]) / 3.0;
-    let ld = 0.022;
+    let ld = 0.048;
     let share = ((l - ld) / (lg - ld)).clamp(0.0, 1.0);
     (std::array::from_fn(|i| c[i] + (dark[i] - c[i]) * grey), share * grey)
 }
@@ -1117,7 +1130,7 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
                     _ if wavy => strands::wavy_stray(),
                     _ => strands::stray(k),
                 };
-                let tone = 0.5 + (g.tone - 0.5) * 0.30 + (j.u[0] - 0.5) * 0.22 + 0.06 * (j.layer - 0.5);
+                let tone = 0.5 + (g.tone - 0.5) * 0.22 + (j.u[0] - 0.5) * 0.12 + 0.06 * (j.layer - 0.5);
                 (Ribbon { line, face, lit, shard: 0.35, wide: [w * if up { 1.0 } else { 0.8 }, w, w * if up { 0.45 } else { 0.62 }], tile, tag: tag(tone, ink.share(j.r.q, j.u[2]), j.u[3]), occl: x.occl, round: 0.45 }, j.r)
             })
             .collect()
@@ -1404,9 +1417,9 @@ mod tests {
     #[test]
     fn grey_hair_is_dark_hair_with_white_ones_in_it() {
         let (c, none) = pigment([0.09, 0.045, 0.02], 30.0);
-        assert_eq!((c, none), ([0.09, 0.045, 0.02], 0.0));
-        let (dark, half) = pigment([0.30, 0.29, 0.28], 60.0);
-        assert!(dark[0] < 0.12 && half > 0.4 && half < 0.75, "{dark:?} {half}");
+        assert!(none == 0.0 && c[0] < 0.09 && c[0] > 0.05 && c[0] > c[1] && c[1] > c[2]);
+        let (dark, half) = pigment([0.38, 0.37, 0.36], 60.0);
+        assert!(dark[0] < 0.14 && half > 0.4 && half < 0.75, "{dark:?} {half}");
         // black hair is not grey hair, whatever the age
         assert!(pigment([0.012, 0.011, 0.010], 70.0).1 < 0.05);
         // what a ribbon says comes back out of its uv
