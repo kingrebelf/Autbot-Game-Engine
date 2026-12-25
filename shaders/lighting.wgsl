@@ -1146,10 +1146,12 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
             // (a car in a street mirrors its trees and houses against the sky)
             let w = reflect(-v, n);
             let st = street_mirror(rel, w, r.y, min(rough, 0.5), ground_irr, dot(L, w));
-            env_base = mix(env_sky, st.rgb, st.a * (1.0 - smoothstep(0.2, 0.5, rough)));
+            env_base = mix(env_sky, st.rgb, st.a * (1.0 - smoothstep(0.45, 0.8, rough)));
             env_sky = mix(env_sky, st.rgb, st.a);
         }
-        env = mix(env_base, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
+        // (the flakes under a car's clear coat mirror the street too, as a blur)
+        let keep = 1.0 - select(smoothstep(0.2, 0.5, rough), smoothstep(0.45, 0.8, rough), g_street > 0.0);
+        env = mix(env_base, env_low, below_horizon(r.y, rough) * keep);
         env_coat = mix(env_sky, coat_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
@@ -1305,12 +1307,13 @@ fn road_marks(rel: vec3f, w: vec3f, n: vec3f, up: vec3f, rough: f32) -> f32 {
     let soft = (0.02 + rough * 0.8 + length(rel) * 0.0008 * (1.0 + g_bend)) * far * max(far / g_high, 1.0) * 0.5 + 0.03;
     let at = wpos_from_rel(0u, rel + hit);
     let p = vec3f(at.i % vec3i(8192)) + at.f;
-    let patches = vnoise_d(p.xz * 0.45 + p.y * 0.31, 746u).x * (1.0 - smoothstep(0.5, 2.0, soft))
+    // (faint, and only in a sharp mirror: blurred they looked like smudges on the paint)
+    let patches = vnoise_d(p.xz * 0.45 + p.y * 0.31, 746u).x * (1.0 - smoothstep(0.2, 0.7, soft))
         + 0.7 * vnoise_d(p.xz * 2.1 + p.y * 1.7, 747u).x * (1.0 - smoothstep(0.1, 0.5, soft));
     let line = clamp(0.12 / soft, 0.0, 1.0) * exp(-pow((out - 1.15) / (0.07 + soft), 2.0));
     let kerb = smoothstep(4.2 - soft, 4.2 + soft, out);
     let lip = clamp(0.15 / soft, 0.0, 1.0) * exp(-pow((out - 4.1) / (0.1 + soft), 2.0));
-    let k = mix(0.86, 1.75, kerb) * (1.0 + 0.45 * patches) * (1.0 - 0.45 * lip) + 1.6 * line;
+    let k = mix(0.86, 1.75, kerb) * (1.0 + 0.16 * patches) * (1.0 - 0.45 * lip) + 1.6 * line;
     return mix(1.0, k, min(g_street, 1.0) * (1.0 - smoothstep(0.4, 1.0, abs(dot(n, up)))));
 }
 // How much of the light of a town's streets gets here by night: less up on a tower (facade in entity.wgsl).
