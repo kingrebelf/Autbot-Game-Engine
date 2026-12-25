@@ -753,6 +753,9 @@ var<private> g_place_snow: f32 = -1.0;
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
 const NIGHT_TOWN: vec3f = vec3f(0.480, 0.375, 0.280);
 
+// What a pane mirrors in place of the sky, and how much of it (0: the sky).
+var<private> g_street: vec4f = vec4f(0.0);
+
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
     let v = -rel / max(dist, 1e-4);
@@ -996,6 +999,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
+    // (office glass sees the houses across the street, entity.wgsl `street_mirror`, where no ray finds the real ones)
+    refl = mix(refl, g_street.rgb * occ, g_street.a);
     if (in_room > 0.0) {
         let rr = reflect(-v, n);
         // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
