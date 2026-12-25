@@ -35,17 +35,19 @@ pub const S_THATCH: usize = 11; // water reed, the stems along v (scan)
 pub const S_ASPHALT: usize = 12; // rolled asphalt: stones pressed flat, sand and tar between them
 pub const S_PAVE: usize = 13; // concrete walked on for years: sand worn out of the face, the odd stone, pinholes
 pub const S_SOIL: usize = 14; // trodden earth: crumbs, grit, small stones
+pub const S_FIELD: usize = 15; // tilled earth, from the photo scan the ground uses
+pub const S_TURF: usize = 16; // short grass, from a photo scan
 /// 64 photographed bricks with half a joint round each, 4 to a row (tools/scans/walls.py): height = 1 on the brick
-pub const S_BRICKS: usize = 15;
+pub const S_BRICKS: usize = 17;
 // whole walls of rough stone and their mortar (scans)
-pub const S_RUBBLE: usize = 16; // field stones in wide joints
-pub const S_SLABS: usize = 17; // slabs and blocks of a castle wall
-pub const S_LEDGES: usize = 18; // thin flat stones, tightly laid
-pub const COUNT: usize = 19;
+pub const S_RUBBLE: usize = 18; // field stones in wide joints
+pub const S_SLABS: usize = 19; // slabs and blocks of a castle wall
+pub const S_LEDGES: usize = 20; // thin flat stones, tightly laid
+pub const COUNT: usize = 21;
 
 /// How many metres of wall one repeat of a layer covers.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.0, 2.4, 0.7, 1.1, 1.3, 7.0, 2.3, 2.0, 1.3, 1.6, 1.5, 0.9, 2.0, 2.5, 1.5];
+pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.0, 2.4, 0.7, 1.1, 1.3, 7.0, 2.3, 2.0, 1.3, 1.6, 1.5, 1.9, 1.4, 0.9, 2.0, 2.5, 1.5];
 
 fn sst(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -230,6 +232,11 @@ fn metal(n: usize) -> Layer {
     })
 }
 
+/// A photo scan of the ground (assets/scans/ground) as a layer.
+fn scan(name: &str, n: usize) -> Layer {
+    crate::scans::load("ground", name, Some(n as u32)).expect("a scan built into the engine").layer()
+}
+
 /// One size of stone in a mix, `f` of them along an edge: how much of this spot one covers (0..1), its height and its tone.
 fn stones(u: f32, v: f32, f: i32, share: f32, s: u32) -> (f32, f32, f32) {
     // (broken stone: the noise takes the round off its outline)
@@ -327,7 +334,7 @@ fn soil(n: usize) -> Layer {
 pub fn build(n: usize) -> Vec<Layer> {
     enum Of {
         Noise(fn(usize) -> Layer),
-        /// a photo scan in assets/scans/walls
+        /// a photo scan of assets/scans/walls, as a tint
         Scan(&'static str),
     }
     use Of::{Noise, Scan};
@@ -347,12 +354,14 @@ pub fn build(n: usize) -> Vec<Layer> {
         Noise(asphalt),
         Noise(pave),
         Noise(soil),
+        Noise(|n| scan("soil", n)),
+        Noise(|n| scan("turf", n)),
         Scan("bricks"),
         Scan("rubble"),
         Scan("slabs"),
         Scan("ledges"),
     ];
-    let scan = |name: &str| {
+    let wall_scan = |name: &str| {
         let mut s = crate::scans::load("walls", name, Some(n as u32)).unwrap_or_else(|| panic!("assets/scans/walls/{name} is missing"));
         s.recolour([0.5; 3]);
         s.layer()
@@ -361,7 +370,7 @@ pub fn build(n: usize) -> Vec<Layer> {
         .par_iter()
         .map(|j| match j {
             Noise(make) => make(n),
-            Scan(name) => scan(name),
+            Scan(name) => wall_scan(name),
         })
         .collect();
     // the tint must leave a material's mean colour alone: 0.5 on average (the stains are no tint)
@@ -391,7 +400,7 @@ mod tests {
     #[test]
     fn the_shader_knows_the_sizes() {
         let src = include_str!("../shaders/entity.wgsl");
-        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH", "S_ASPHALT", "S_PAVE", "S_SOIL", "S_BRICKS", "S_RUBBLE", "S_SLABS", "S_LEDGES"].iter().enumerate() {
+        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH", "S_ASPHALT", "S_PAVE", "S_SOIL", "S_FIELD", "S_TURF", "S_BRICKS", "S_RUBBLE", "S_SLABS", "S_LEDGES"].iter().enumerate() {
             assert!(src.contains(&format!("const {name}: i32 = {i};")), "{name}");
         }
         let list = src.split("const SURF_TILE = array<f32, ").nth(1).and_then(|s| s.split('(').nth(1)).and_then(|s| s.split(')').next()).unwrap();
