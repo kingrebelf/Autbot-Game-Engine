@@ -1814,7 +1814,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // traced through whichever of them covers this spot.
     // Bare soil: worn patches, steep earth banks, thin ground under dense canopy.
     // Litter and turf creep off slopes steeper than about 26 degrees and are gone by 38 (a town's banks are sown).
-    let soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
+    var soil_w = clamp(smoothstep(0.60, 0.88, patch_n + forest * 0.12 + crown_w * 0.10 - hollow * 0.15) * mix(0.40 * (1.0 - 0.8 * smoothstep(50.0, 260.0, dist)), 0.9, forest) + smoothstep(0.10, 0.21, slope + (patch_n - 0.5) * 0.07 - 0.2 * bs.b.w) * 0.9 * (1.0 - 0.85 * tended.y), 0.0, 1.0);
+    // (in sandy country the bare ground is the sand itself. Earth laid over it by height came up between the ripples of
+    // a dune, dark specks far out into the desert)
+    if (bio) { soil_w *= 1.0 - smoothstep(0.35, 0.65, bs.b.w) * (1.0 - smoothstep(0.2, 0.6, forest)); }
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
     let rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
@@ -2031,7 +2034,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             // patches in grassland fade like soil ones).
             let veil = smoothstep(25.0, 160.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
             br.a = vec4f(mix(br.a.rgb, mix(br.a.rgb, g.a.rgb, 0.6) * vec3f(0.93, 0.96, 1.0), veil), br.a.a);
-            let hb = hblend(g, br, bare_w);
+            // (sand is poured over what lies under it: it fills every hollow, so its edge is a line on the ground. Let through
+            // between the ripples, dark turf made rows of black specks far out into a dune)
+            let hb = hblend(g, br, mix(bare_w, smoothstep(0.15, 0.65, bare_w), smoothstep(0.4, 0.6, bs.b.w)));
             let soft_w = bare_w * (1.0 - 0.45 * veil);
             let lin = GroundTex(mix(g.a, br.a, soft_w), mix(g.b, br.b, soft_w), mix(g.w, br.w, soft_w));
             let lin_k = smoothstep(18.0, 60.0, dist);
@@ -2347,7 +2352,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (sm > 0.0) { let s2 = ground_layer(G_RIPPLES, uvf, dxf, dyf, near_w, FAR_SOFT); if (sm < 1.0) { sd = hblend(sd, s2, sm); } else { sd = s2; } }
         let tone = 0.6;
         sd.a = vec4f(sd.a.rgb * tone, sd.a.a);
-        g = hblend(g, sd, sand_w);
+        g = hblend(g, sd, smoothstep(0.10, 0.70, sand_w));
     }
 
     m.albedo = g.a.rgb;
