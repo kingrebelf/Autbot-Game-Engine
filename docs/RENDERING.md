@@ -308,9 +308,14 @@ The building kit's materials (`shaders/entity.wgsl`: `brick`, `ashlar`, `rubble`
 `concrete`, `tiles`, `slate`, `thatch`, `metal` ...) work out their own layout (bricks, courses, boards) from UVs in metres,
 and take the grain from a texture array.
 
-- **Surfaces** (`src/surftex.rs`): 12 layers of 1024 x 1024 made at the first start and kept in the texture cache with
+- **Surfaces** (`src/surftex.rs`): 16 layers of 1024 x 1024 made at the first start and kept in the texture cache with
   the leaves (`src/vegtex_gpu.rs`). `wall_tex_a` holds tint and height, `wall_tex_b` slope, roughness and occlusion (group 0,
   bindings 30 to 32). `surf(layer, metres)` reads one; `S_GRIME` is a mask for stains, runs, moss and faults.
+- **Photo scans** (`assets/scans/walls`, all CC0, listed in `assets/scans/SOURCES.json`): plaster, concrete, timber, thatch,
+  three stone walls and 64 single bricks. `brick` lays each brick from one of the 64 (`brick_face`; new, reclaimed or
+  hand-made by the wall's age), so any bond can be laid and nothing repeats. `rubble` lets two places of a photographed
+  wall take turns and joins them in the mortar between the stones. The scans hold tints: the colour comes from the rules.
+  `tools/scans/pack.py` packs a scan, `tools/scans/walls.py` cuts out the bricks and the thatch.
 - **A new layer:** add its constant and `TILE_M` entry in `src/surftex.rs` and the same constant in `entity.wgsl` (a test
   compares them).
 - **Joints** are filtered by the share of a pixel they cover (`covers`), so walls do not shimmer far away, and shade

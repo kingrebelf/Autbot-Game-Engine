@@ -4,6 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Walls from photographs
+- Brick walls are laid from photographs of 64 real bricks: clean ones in new walls, reclaimed and hand-made ones in old
+  walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
+- Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
+  their sources in `assets/scans/SOURCES.json`.
+
 ### Walls that fit their time
 - Rubble walls mix big and small stones, and many are pointed flush, with mortar dragged over the stones' edges. They
   used to look like a net of equal, outlined cells.

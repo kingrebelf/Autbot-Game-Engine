@@ -1,4 +1,5 @@
-//! Procedural surface textures of what towns are built of (tileable), generated at startup and kept in the texture
+//! Surface textures of what towns are built of (tileable): photo scans (assets/scans/walls) for plaster, concrete,
+//! timber, thatch, bricks and rubble, noise for the rest. Made at startup and kept in the texture
 //! cache with the plants' and the ground's (vegtex_gpu.rs).
 //!
 //! One texture array in bind group 0 (common.wgsl `wall_tex_a`, `wall_tex_b`, `wall_smp`), read by entity.wgsl `surf`:
@@ -21,21 +22,27 @@ pub const S_BRICK: usize = 0; // fired clay: sand, pits, drag marks
 pub const S_RENDER: usize = 1; // sandy mortar and rough render
 pub const S_STONE: usize = 2; // dressed limestone and sandstone
 pub const S_SPLIT: usize = 3; // rock-faced stone
-pub const S_PLASTER: usize = 4; // trowelled plaster and stucco
-pub const S_CONCRETE: usize = 5; // cast concrete: blow holes, flow marks
-pub const S_WOOD: usize = 6; // sawn boards, the grain along v
+pub const S_PLASTER: usize = 4; // trowelled plaster and stucco (scan)
+pub const S_CONCRETE: usize = 5; // cast concrete: blow holes, flow marks (scan)
+pub const S_WOOD: usize = 6; // weathered timber, the grain along v (scan)
 pub const S_SLATE: usize = 7; // riven slate
 pub const S_PAINT: usize = 8; // brushed paint; height = where it holds longest (low flakes first)
 /// Stains, not a surface: r = runs down the wall, g = soot and dust in clouds, b = lichen and moss, a = fine speckle;
 /// B: r, g unused, b = a net of hairline cracks, a = patches (repairs, bare spots)
 pub const S_GRIME: usize = 9;
 pub const S_METAL: usize = 10; // sheet metal: scuffs, water marks
-pub const S_THATCH: usize = 11; // water reed, the stems along v
-pub const COUNT: usize = 12;
+pub const S_THATCH: usize = 11; // water reed, the stems along v (scan)
+/// 64 photographed bricks with half a joint round each, 4 to a row (tools/scans/walls.py): height = 1 on the brick
+pub const S_BRICKS: usize = 12;
+// whole walls of rough stone and their mortar (scans)
+pub const S_RUBBLE: usize = 13; // field stones in wide joints
+pub const S_SLABS: usize = 14; // slabs and blocks of a castle wall
+pub const S_LEDGES: usize = 15; // thin flat stones, tightly laid
+pub const COUNT: usize = 16;
 
 /// How many metres of wall one repeat of a layer covers.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.7, 2.6, 1.0, 1.1, 1.3, 7.0, 2.3, 1.4];
+pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.0, 2.4, 0.7, 1.1, 1.3, 7.0, 2.3, 2.0, 0.9, 2.0, 2.5, 1.5];
 
 fn sst(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -148,67 +155,6 @@ fn split(n: usize) -> Layer {
     })
 }
 
-fn plaster(n: usize) -> Layer {
-    surface(n, 2.4, |u, v| {
-        let big = pfbm(u, v, 3, 3, 4, 980);
-        let mid = pfbm(u, v, 13, 13, 4, 981);
-        let fine = pfbm(u, v, 170, 170, 2, 982);
-        // sweeps of the trowel: long shallow scallops crossing one another
-        let sweep = |s: u32, tilt: f32| {
-            let t = v + tilt * (std::f32::consts::TAU * u).sin() * 0.11 + 0.03 * mid;
-            pfbm(u, t.rem_euclid(1.0), 5, 26, 2, s)
-        };
-        let tro = sweep(983, 1.0).max(sweep(984, -1.0));
-        let hair = cracks(u, v, 5, 0.007, 985);
-        let chip = pits(u, v, 26, 0.05, 0.30, 986);
-        let h = 0.6 + 0.07 * big + 0.05 * mid + 0.06 * tro + 0.025 * fine - 0.10 * hair - 0.18 * chip;
-        let c = GREY * (1.0 + 0.055 * big + 0.045 * mid + 0.03 * tro + 0.035 * fine) * (1.0 - 0.26 * hair - 0.18 * chip);
-        (c, h, 0.88 - 0.05 * tro)
-    })
-}
-
-fn concrete(n: usize) -> Layer {
-    surface(n, 2.6, |u, v| {
-        let big = pfbm(u, v, 3, 3, 5, 1000);
-        let flow = pfbm(u + 0.05 * big, v, 9, 3, 4, 1001);
-        let mid = pfbm(u, v, 30, 30, 3, 1002);
-        let fine = pfbm(u, v, 190, 190, 2, 1003);
-        // blow holes: air against the formwork
-        let hole = pits(u, v, 34, 0.07, 0.26, 1004).max(pits(u, v, 72, 0.10, 0.34, 1005)).max(pits(u, v, 120, 0.10, 0.40, 1006));
-        let hair = cracks(u, v, 3, 0.007, 1007);
-        let h = 0.62 + 0.05 * big + 0.05 * mid + 0.035 * fine - 0.34 * hole - 0.10 * hair;
-        let mut c = GREY * (1.0 + 0.12 * big + 0.09 * flow + 0.05 * mid + 0.05 * fine);
-        c = mix3(c, c * Vec3::new(1.06, 1.0, 0.9), sst(0.0, 0.5, flow));
-        c *= (1.0 - 0.45 * hole) * (1.0 - 0.28 * hair);
-        (c, h, 0.84 + 0.06 * mid)
-    })
-}
-
-fn wood(n: usize) -> Layer {
-    surface(n, 2.8, |u, v| {
-        // knots push the grain aside
-        let mut uu = u + 0.012 * pfbm(u, v, 3, 2, 3, 1020);
-        let (kd, _, kid) = pworley(u, v, 5, 3, 1021);
-        let knot = if kid > 0.62 { 1.0 - sst(0.05, 0.13, kd) } else { 0.0 };
-        if kid > 0.62 {
-            uu += 0.022 * (-kd * kd * 26.0).exp() * if kid > 0.8 { 1.0 } else { -1.0 };
-        }
-        let uu = uu.rem_euclid(1.0);
-        // rings: broad pale early wood, narrow dark late wood
-        let ring = pfbm(uu, v, 26, 2, 3, 1022);
-        let late = sst(0.12, 0.45, ring);
-        let fibre = pfbm(uu, v, 210, 7, 3, 1023);
-        // checks: the board splits along the grain as it dries
-        let check = (1.0 - sst(0.0, 0.05, pfbm(uu, v, 34, 3, 3, 1024).abs())) * sst(0.15, 0.5, pfbm(u, v, 7, 3, 3, 1025));
-        let big = pfbm(u, v, 3, 3, 3, 1026);
-        let h = 0.5 + 0.16 * late + 0.10 * fibre + 0.05 * big - 0.45 * check + 0.06 * knot;
-        let mut c = GREY * (1.0 + 0.12 * big - 0.22 * late + 0.16 * fibre);
-        c = mix3(c, c * Vec3::new(1.08, 0.98, 0.84), 1.0 - late);
-        c *= (1.0 - 0.55 * check) * (1.0 - 0.45 * knot);
-        (c, h, 0.8 + 0.08 * fibre)
-    })
-}
-
 fn slate(n: usize) -> Layer {
     surface(n, 2.2, |u, v| {
         // thin leaves of rock broken off in steps
@@ -281,30 +227,43 @@ fn metal(n: usize) -> Layer {
     })
 }
 
-fn thatch(n: usize) -> Layer {
-    surface(n, 6.0, |u, v| {
-        let uu = (u + 0.014 * pfbm(u, v, 6, 3, 3, 1120) + 0.0035 * pfbm(u, v, 40, 7, 3, 1126)).rem_euclid(1.0);
-        // stems: a column each, broken into lengths, lying at different depths
-        let k = 230.0;
-        let x = uu * k;
-        let i = x.floor() as i32;
-        let hs = hashf(i.rem_euclid(230), 1, 1121);
-        let y = v * 5.0 + hs * 5.0;
-        let len = hashf(i.rem_euclid(230), (y.floor() as i32).rem_euclid(5), 1122);
-        let across = (x.fract() - 0.5).abs() * 2.0;
-        let stem = (1.0 - across * across).max(0.0).sqrt();
-        let clump = pfbm(u, v, 9, 5, 4, 1123);
-        let fine = pfbm(uu, v, 300, 14, 2, 1124);
-        let tip = 1.0 - sst(0.0, 0.05, y.fract());
-        let h = 0.30 + 0.16 * stem + 0.20 * len + 0.26 * clump + 0.04 * fine - 0.12 * tip;
-        let c = GREY * (0.62 + 0.62 * len + 0.22 * clump + 0.12 * fine) * (0.68 + 0.32 * stem) * (1.0 - 0.45 * tip);
-        (c * Vec3::new(1.04, 1.0, 0.92), h, 0.95)
-    })
-}
-
 pub fn build(n: usize) -> Vec<Layer> {
-    let jobs: [fn(usize) -> Layer; COUNT] = [brick, render, stone, split, plaster, concrete, wood, slate, paint, grime, metal, thatch];
-    let mut out: Vec<Layer> = jobs.par_iter().map(|j| j(n)).collect();
+    enum Of {
+        Noise(fn(usize) -> Layer),
+        /// a photo scan in assets/scans/walls
+        Scan(&'static str),
+    }
+    use Of::{Noise, Scan};
+    let jobs: [Of; COUNT] = [
+        Noise(brick),
+        Noise(render),
+        Noise(stone),
+        Noise(split),
+        Scan("plaster"),
+        Scan("concrete"),
+        Scan("wood"),
+        Noise(slate),
+        Noise(paint),
+        Noise(grime),
+        Noise(metal),
+        Scan("thatch"),
+        Scan("bricks"),
+        Scan("rubble"),
+        Scan("slabs"),
+        Scan("ledges"),
+    ];
+    let scan = |name: &str| {
+        let mut s = crate::scans::load("walls", name, Some(n as u32)).unwrap_or_else(|| panic!("assets/scans/walls/{name} is missing"));
+        s.recolour([0.5; 3]);
+        s.layer()
+    };
+    let mut out: Vec<Layer> = jobs
+        .par_iter()
+        .map(|j| match j {
+            Noise(make) => make(n),
+            Scan(name) => scan(name),
+        })
+        .collect();
     // the tint must leave a material's mean colour alone: 0.5 on average (the stains are no tint)
     for (i, l) in out.iter_mut().enumerate() {
         if i == S_GRIME {
@@ -332,7 +291,7 @@ mod tests {
     #[test]
     fn the_shader_knows_the_sizes() {
         let src = include_str!("../shaders/entity.wgsl");
-        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH"].iter().enumerate() {
+        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH", "S_BRICKS", "S_RUBBLE", "S_SLABS", "S_LEDGES"].iter().enumerate() {
             assert!(src.contains(&format!("const {name}: i32 = {i};")), "{name}");
         }
         let list = src.split("const SURF_TILE = array<f32, ").nth(1).and_then(|s| s.split('(').nth(1)).and_then(|s| s.split(')').next()).unwrap();
