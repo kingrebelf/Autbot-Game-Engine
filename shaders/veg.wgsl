@@ -1462,6 +1462,16 @@ fn beast_material(i: VOut, m: ptr<function, VegMaterial>) {
     let mid = 1.0 - smoothstep(18.0, 60.0, dist);
     (*m).albedo *= 1.0 + fine * 0.22 * g1.x + mid * mix(0.10, 0.34, clump) * g2.x;
     (*m).normal = normalize((*m).normal + mid * mix(0.05, 0.22, clump) * vec3f(g2.z, g2.y, g2.z) + fine * 0.10 * vec3f(g1.y, g1.y, g1.z));
+    // No coat is one paint: it is worn and bleached in patches a hand across, dusty where the animal lies and wades,
+    // and the muscles and ribs under a short coat catch the light
+    let own = f32(i.seed % 83u);
+    let blot = vnoise_d(vec2f(q.z * 7.0 + own, q.y * 9.0 + q.x * 5.0), 36u);
+    let worn = vnoise_d(vec2f(q.z * 2.3 - own, q.y * 3.1 + q.x * 2.0), 37u);
+    let grey = dot((*m).albedo, vec3f(0.3, 0.6, 0.1));
+    (*m).albedo = mix((*m).albedo, vec3f(1.06, 1.0, 0.92) * grey, 0.16 + 0.12 * worn.x) * (1.0 + mid * 0.13 * blot.x + 0.10 * worn.x);
+    let dusty = (1.0 - smoothstep(0.05, 0.42, q.y + 0.10 * blot.x)) * 0.34;
+    (*m).albedo = mix((*m).albedo, mix((*m).albedo, vec3f(0.135, 0.105, 0.072), 0.7), dusty);
+    (*m).normal = normalize((*m).normal + mid * (1.0 - clump) * 0.11 * vec3f(0.0, blot.z, blot.y));
     if (near > 0.0) {
         let s = bz_strand(q, i.onormal, mix(430.0, 260.0, clump));
         let h = i.uv.x;
@@ -1694,7 +1704,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let stand = fbm(inst.pos.xz * 0.011, 2u, 91u);
         // whole hillsides differ (soil, water, exposure), and each kind of tree has its own green
         let block = sin(inst.pos.x * 0.0043 + 1.3) * sin(inst.pos.z * 0.0052 + 0.7) * 0.7 + sin((inst.pos.x - inst.pos.z) * 0.0021 + 2.1) * 0.4; // (cheap: this runs for every leaf vertex)
-        let kind = rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5;
+        // (the plants of the forest floor less so: the draw made the herbs a blue-green no leaf has)
+        let kind = (rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5) * select(1.0, 0.3, arch.bound.z < 3.0);
         let turn = smoothstep(0.90, 1.0, rand_u(sid * 11u + 3u)) * 0.5;
         let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.30 + turn;
         tint = vec3f(0.68 + 0.54 * r1);
@@ -1758,6 +1769,10 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         if (is_shadow || ch >= amt || wet) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         let age = select(ps.x, ps.x + 4.0, ps.x < 1.0);
         o.sea = vec4f(clamp(1.0 + 0.8 * smoothstep(2.7, 3.7, age + ch * 0.4) + 0.25 * fract(ch * 5.3), 1.0, 2.0), clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0), 0.0, -1.0);
+    } else if (mat == MAT_LEAF && ((inst.packed & 0x3fu) == 26u || (inst.packed & 0x3fu) == 33u)) {
+        // last year's leaves (litter.rs leaf; ARCH_LEAFLITTER, ARCH_DRIFT): tan to dark brown, each its own
+        let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585);
+        o.sea = vec4f(1.55 + 0.6 * ch, 0.80 + 0.8 * step(0.8, ch), 0.0, -1.0);
     } else if (ps.x != 1.0 && arch.season.x > 0.0 && (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u))) {
         let sw = ps.x;
         // one number per spray card or leaf (every vertex of a card has the card's own colour)
@@ -2183,7 +2198,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (i.basis.y > 2.5) {
             // cured grass: pale straw, whatever its green was
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, sl * vec3f(1.62, 1.33, 0.78), i.basis.x);
+            m.albedo = mix(m.albedo, sl * vec3f(1.36, 1.15, 0.74), i.basis.x);
         } else if (i.basis.y > 1.5) {
             // sagebrush: silvery grey-green, hardly any of the leaf green left
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
@@ -2205,6 +2220,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let near = 1.0 - smoothstep(2.5, 9.0, dist);
         m.normal = normalize(mix(card_n, crown, mix(0.36, 0.80, smoothstep(10.0, 90.0, dist)) * (1.0 - 0.3 * near)));
         m.translucency = b.z * select(1.0, 0.25, needle);
+        if (i.basis.y > 2.5) { m.translucency *= 1.0 - 0.7 * i.basis.x; } // (straw is a dry tube: little light comes through it)
         if (needle) { m.albedo *= vec3f(0.90, 1.05, 0.86); }
         // A few metres off the normal map's leaves have run together and the whole spray would be lit as one plate.
         // Its leaves still hang every way: each leaf-sized piece keeps a lean and a tone of its own.
@@ -2506,7 +2522,8 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
         let far = smoothstep(6.0, 70.0, length(i.rel));
         s.rough = mix(m.roughness, 0.97, far);
-        s.f0 = mix(select(0.028, 0.015, m.roughness > 0.8), 0.004, sqrt(far));
+        // (a leaf of the forest floor is dusty and lies flat: with a tree leaf's wax it mirrors the sky all over)
+        s.f0 = mix(select(0.028, 0.012, m.roughness > 0.8 || ((i.mat >> 8u) & 0xffu) == 11u), 0.004, sqrt(far));
         // (close by every leaf is a thin sheet of its own: lit on the side that faces the sun, glowing on the other,
         // dark in another's shadow. Far off a pixel is many leaves and the light is spread over them)
         let blend = smoothstep(15.0, 90.0, length(i.rel));

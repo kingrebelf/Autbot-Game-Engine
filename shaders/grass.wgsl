@@ -511,9 +511,14 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     let time = G.cam_pos.w;
     let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
-    let q = d + perp * s * 0.085 + top * t;
+    // Where grass is thin (under trees, on stony ground) nothing hides a card's row of blades: it reads as a comb.
+    // There a card is a small tuft of a few blades that open out from one foot.
+    let sward = smoothstep(0.30, 0.75, amount);
+    let teeth = floor(mix(4.0, CARD_TEETH, sward) + 0.5);
+    let half_w = 0.085 * teeth / CARD_TEETH * mix(mix(0.55, 1.5, t), 1.0, sward);
+    let q = d + perp * s * half_w + top * t;
     // the root follows the slope of the ground under the tuft
-    let wp = vec3f(p.x + q.x, h - (n.x * (d.x + perp.x * s * 0.085) + n.z * (d.y + perp.y * s * 0.085)) / max(n.y, 0.3) - 0.01 + ch * t, p.y + q.y);
+    let wp = vec3f(p.x + q.x, h - (n.x * (d.x + perp.x * s * half_w) + n.z * (d.y + perp.y * s * half_w)) / max(n.y, 0.3) - 0.01 + ch * t, p.y + q.y);
     let rel = wp - G.cam_pos.xyz;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
@@ -525,7 +530,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
-    o.form = CARD_TEETH;
+    o.form = teeth;
     return o;
 }
 

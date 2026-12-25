@@ -11,23 +11,12 @@
 //! on the downhill side or digs in uphill.
 
 use crate::treegen::{Mesh, Rng, Species, MAT_BARK, MAT_CAP, MAT_LEAF, MAT_TRIPLANAR};
-use crate::vegtex::{LEAF_HERB, SURF_DEAD, SURF_MOSS, SURF_ROCK};
+use crate::vegtex::{LEAF_BEECH1, LEAF_BIRCH1, LEAF_HERB, LEAF_MAPLE1, LEAF_OAK1, SURF_DEAD, SURF_MOSS, SURF_ROCK};
 use glam::{Mat3, Vec3};
 
 /// Draw distance of the litter archetypes as a fraction of the ground-cover radius
 /// (33 m at the High preset); `forest.rs` streams the litter layer a little further.
 pub const LITTER_DRAW: f32 = 0.15;
-
-/// Albedo of dry broadleaf litter (linear), matching the ground texture in `groundtex.rs`.
-const TONES: [[f32; 3]; 7] = [
-    [0.26, 0.150, 0.072],
-    [0.21, 0.126, 0.066],
-    [0.18, 0.120, 0.075],
-    [0.145, 0.102, 0.070],
-    [0.30, 0.200, 0.096],
-    [0.115, 0.080, 0.054],
-    [0.24, 0.114, 0.054],
-];
 
 fn seed_of(sp: &Species) -> u64 {
     sp.name.bytes().fold(0x51_7cc1u64, |h, b| h.wrapping_mul(131).wrapping_add(b as u64))
@@ -75,39 +64,33 @@ fn grid(mesh: &mut Mesh, pts: &[Vec3], cols: usize, col: &dyn Fn(usize) -> Vec3,
 /// and twisted, 5 to 11 cm long. `frame` maps leaf space (x along the midrib,
 /// y up, z across) to the patch.
 fn leaf(mesh: &mut Mesh, rng: &Rng, at: Vec3, frame: Mat3, len: f32, lod: u32) {
-    let tone = Vec3::from(TONES[(rng.next() * TONES.len() as f32) as usize % TONES.len()]);
-    // weathered: most of the pigment has bleached out towards grey-brown
-    let grey = tone.dot(Vec3::new(0.3, 0.6, 0.1));
-    let tone = tone.lerp(Vec3::new(grey * 1.08, grey * 0.98, grey * 0.86), rng.range(0.35, 0.85)) * rng.range(0.42, 1.0);
-    let wide = rng.range(0.26, 0.40);
-    let cup = rng.range(-0.10, 0.45);
+    // a photographed leaf of the woods' trees (its cell is square: one leaf length across), brown by age (veg.wgsl)
+    let r = rng.next();
+    let layer = if r < 0.40 { LEAF_OAK1 } else if r < 0.72 { LEAF_BEECH1 } else if r < 0.90 { LEAF_MAPLE1 } else { LEAF_BIRCH1 };
+    let len = len * if layer == LEAF_MAPLE1 { 1.35 } else if layer == LEAF_BIRCH1 { 0.75 } else { 1.0 };
+    // weathered: some still tan, most bleached or wet and dark
+    let tone = rng.range(0.40, 1.0);
+    let tint = Vec3::new(tone, tone * rng.range(0.93, 1.0), tone * rng.range(0.90, 1.0));
+    let cup = rng.range(-0.08, 0.30);
     // dry leaves curl: tip and stalk end lift, some roll right up along one edge
-    let curl = rng.range(0.0, 0.22) * if rng.next() < 0.3 { 2.2 } else { 1.0 };
-    let roll_edge = if rng.next() < 0.25 { rng.range(0.3, 0.8) } else { 0.0 };
+    let curl = rng.range(0.0, 0.16) * if rng.next() < 0.3 { 2.2 } else { 1.0 };
+    let roll_edge = if rng.next() < 0.25 { rng.range(0.25, 0.6) } else { 0.0 };
     let twist = rng.range(-0.25, 0.25);
     let sag = rng.range(-0.06, 0.10);
-    let pointed = rng.range(0.5, 1.0);
-    // rows along the leaf: (t, half-width factor)
-    let rows: &[(f32, f32)] = if lod == 0 { &[(0.0, 0.05), (0.2, 0.78), (0.5, 1.0), (0.8, 0.62), (1.0, 0.0)] } else { &[(0.0, 0.1), (0.5, 1.0), (1.0, 0.0)] };
-    let mut pts = vec![];
-    for &(t, w) in rows {
-        let hw = len * wide * w * if t > 0.5 { pointed + (1.0 - pointed) * (1.0 - t) * 2.0 } else { 1.0 };
-        let x = (t - 0.5) * len;
+    let (rows, cols) = if lod == 0 { (4usize, 3usize) } else { (1, 2) };
+    let (mut pts, mut uvs) = (vec![], vec![]);
+    for row in 0..=rows {
+        let t = row as f32 / rows as f32;
         let y_mid = sag * len * (4.0 * t * (1.0 - t)) - 0.004 + curl * len * (2.0 * t - 1.0).powi(2);
-        for side in [-1.0f32, 0.0, 1.0] {
-            let tw = twist * (t - 0.5) * side;
-            let y = y_mid + (cup * side.abs() + tw + roll_edge * side.max(0.0)) * hw;
-            pts.push(at + frame * Vec3::new(x, y, side * hw));
+        for k in 0..cols {
+            let side = k as f32 / (cols - 1) as f32 * 2.0 - 1.0;
+            let y = y_mid + (cup * side.abs() + twist * (t - 0.5) * side + roll_edge * side.max(0.0)) * len * 0.35;
+            // (what rolls up reaches less far)
+            pts.push(at + frame * Vec3::new((t - 0.5) * len, y, side * len * 0.5 * (1.0 - 0.35 * roll_edge * side.max(0.0))));
+            uvs.push([(side + 1.0) * 0.5, t]);
         }
     }
-    let dark = rng.range(0.55, 0.9);
-    let col = |i: usize| {
-        let side = i % 3;
-        // paler along the midrib, darker and more decayed towards margin and tip
-        if side == 1 { tone * 1.12 } else { tone * dark }
-    };
-    let ao = |i: usize| if i % 3 == 1 { 0.62 } else { 0.9 };
-    grid(mesh, &pts, 3, &col, &ao, &|_| 0.0, &|_| [0.0, 0.0], MAT_CAP, 0, lod, frame * Vec3::Y);
+    grid(mesh, &pts, cols, &|_| tint, &|_| 0.85, &|_| 0.0, &|i| uvs[i], MAT_LEAF, layer, lod, frame * Vec3::Y);
 }
 
 /// A thin stick lying along `dir` (4-sided at lod 0, a ribbon-like 3-sided prism further out).
