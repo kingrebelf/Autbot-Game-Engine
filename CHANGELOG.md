@@ -24,6 +24,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 ### Still, soft shadows by the fire
 - With ray tracing on, the wide soft shadows of a hearth or campfire are smooth. They were grainy and crawled over floors and walls.
 
+### Hearths that burn
+- The flames in a hearth stand higher against bricks black with soot. They were lost before a pale, evenly lit back.
+- The soft shadows of a fire cost less than half as many rays with ray tracing on.
+
+### Smoked chimney hoods, whiter ceilings, fuller kitchens
+- The hood over an old hearth is plaster or stone, blackened by smoke over the mouth, with straight clean edges. It was one flat tan slab.
+- White ceilings are lit more by the floor, so they read as white.
+- Large kitchens have shelves, a side table, pictures and plants along their bare walls.
+
+### Kitchens lit over the worktop
+- Wall cupboards have a strip light under them that lights the worktop and the tiles, and their handles sit at the bottom of the doors.
+- The gaps between cupboard doors and drawers show from across a room.
+
 ### Shadows of buildings far off
 - Buildings cast shadows as far as `shadow_distance` reaches (700 m on high). They stopped at a third of it, so streets,
   squares and towers further down the avenue stood in flat light on cards without ray tracing.

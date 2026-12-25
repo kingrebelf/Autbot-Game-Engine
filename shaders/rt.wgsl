@@ -549,7 +549,8 @@ fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f {
 // not trace this frame. One ray to a random point of the light's disc as seen from the point, so the penumbra is as
 // wide as the light makes it; TAA averages the rays over frames. A light that looks large from the point (a hearth, a
 // campfire) has a penumbra metres wide, where one ray a frame left grain that crawled: near the camera such a light
-// gets 4 or 8 rays spread evenly over its disc, turned anew each frame. The ray stops short of the light (by `housing` metres,
+// gets 3 rays spread evenly over its disc, turned anew each frame, and 3 more between them where the first do not agree.
+// Inside a furnished room no ray looks for plants outdoors. The ray stops short of the light (by `housing` metres,
 // more for a large one), so the bulb, lamp head or lantern the light sits in does not shadow it.
 fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing: f32, frag: vec2f) -> f32 {
     if (G.lshadow.x < 0.5 || G.lshadow.x > 1.5) { return -1.0; }
@@ -565,24 +566,27 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing:
     let o = rel + n * bias;
     let stop = max(housing, radius * 1.5);
     let wide = radius / max(dist, 1e-4);
-    if (wide < 0.03 || eye > 30.0) {
+    let mask = select(RT_MASK_ALL, RT_MASK_TERRAIN | RT_MASK_ENTITY, rm_n > 0u);
+    if (wide < 0.03 || eye > 20.0) {
         let a = fract(ign(frag + vec2f(31.0, 7.0)) + 0.618034 * (G.cam_delta.w % 32.0)) * 6.2831853;
         let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt(r1) * radius) - o;
         let len = length(seg);
         if (len - stop <= bias) { return 1.0; }
-        return select(1.0, 0.0, rt_occluded(o, seg / len, bias * 0.5, len - stop, RT_MASK_ALL));
+        return select(1.0, 0.0, rt_occluded(o, seg / len, bias * 0.5, len - stop, mask));
     }
-    // (a spiral over the disc: every ray stands for the same area of it)
-    let rays = select(4u, 8u, wide > 0.05);
+    // (six rings of the disc, each the same area of it: the first three rays take every other ring, a third of a turn
+    // apart, the rest the rings between)
     let r2 = fract(ign(frag.yx + vec2f(17.0, 43.0)) + 0.754878 * (G.cam_delta.w % 32.0));
     var seen = 0.0;
-    for (var k = 0u; k < rays; k++) {
-        let a = r1 * 6.2831853 + f32(k) * 2.399963;
-        let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt((f32(k) + r2) / f32(rays)) * radius) - o;
+    for (var k = 0u; k < 6u; k++) {
+        if (k == 3u && (seen < 0.5 || seen > 2.5)) { return seen / 3.0; }
+        let second = f32(k / 3u);
+        let turn = f32(k % 3u);
+        let a = (r1 + turn / 3.0 + second / 6.0) * 6.2831853;
+        let seg = lp + (t1 * cos(a) + t2 * sin(a)) * (sqrt((turn * 2.0 + 1.0 - second + r2) / 6.0) * radius) - o;
         let len = length(seg);
         // (the plants with the first ray alone: leaves are grainy as they are, and their test is the dear one)
-        let mask = select(RT_MASK_TERRAIN | RT_MASK_ENTITY, RT_MASK_ALL, k == 0u);
-        if (len - stop <= bias || !rt_occluded(o, seg / len, bias * 0.5, len - stop, mask)) { seen += 1.0; }
+        if (len - stop <= bias || !rt_occluded(o, seg / len, bias * 0.5, len - stop, select(RT_MASK_TERRAIN | RT_MASK_ENTITY, mask, k == 0u))) { seen += 1.0; }
     }
-    return seen / f32(rays);
+    return seen / 6.0;
 }
