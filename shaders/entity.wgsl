@@ -342,7 +342,8 @@ fn covers(d: f32, j: f32, fw: f32) -> f32 {
 // ------------------------------------------------------------------ walls
 
 // What weather and years do to a wall: soot and dust in clouds, runs of dirt down it, damp and moss at its foot.
-fn weather(m_in: Mt, uv: vec2f, mid: u32) -> Mt {
+// `sill`: 0 on open wall, else how near the sill over it (1 right under it .. 0 where its dirt has thinned out).
+fn weather(m_in: Mt, uv: vec2f, mid: u32, sill: f32) -> Mt {
     var m = m_in;
     let a = stains(uv);
     let b = stains(uv * 0.31 + vec2f(3.1, 1.7));
@@ -354,6 +355,13 @@ fn weather(m_in: Mt, uv: vec2f, mid: u32) -> Mt {
     var k = 1.0 - (0.10 + 0.34 * age) * smoothstep(0.35, 0.95, soot) * porous;
     k *= 1.0 - (0.07 + 0.25 * age) * runs;
     m.alb *= mix(vec3f(1.0), vec3f(0.95, 0.97, 1.0), age * soot) * k;
+    if (sill > 0.0) {
+        // tongues of dirt of all lengths, darkest where the water leaves the sill
+        let c = textureSampleGrad(surf_a, surf_samp, vec2f(uv.x * 0.9, uv.y * 0.12 + 0.37 * floor(uv.y / 2.4)), S_GRIME, g_dux * 0.9, g_duy * 0.9);
+        let run = smoothstep(1.0 - sill, 1.25 - sill, c.r * 0.7 + 0.35 * c.a);
+        m.alb *= 1.0 - (0.18 + 0.42 * age) * run * smoothstep(0.0, 0.35, sill);
+        m.alb = mix(m.alb, vec3f(0.10, 0.11, 0.065), 0.25 * smoothstep(0.5, 1.0, age) * run * sill);
+    }
     // the sun bleaches what the rain washes
     m.alb *= 1.0 + 0.10 * (1.0 - smoothstep(0.15, 0.55, soot));
     // rising damp and splashes from the ground, with green in it on old walls
@@ -1683,6 +1691,14 @@ fn town_lowness(mid: u32, uv: vec2f, h: f32, layer: u32, across: f32) -> f32 {
     }
 }
 
+// The colour of a box, a bottle or a coat in a shop: mostly paper, board and dull print, now and then a loud one.
+fn goods_colour(c: vec2f) -> vec3f {
+    let a = h1(c, 256u);
+    let b = h1(c, 257u);
+    let hue = 0.5 + 0.5 * cos(6.2832 * (vec3f(0.0, 0.33, 0.67) + a));
+    return mix(vec3f(0.12 + 0.45 * b), hue * (0.20 + 0.35 * b), 0.25 + 0.5 * step(0.72, h1(c, 258u)));
+}
+
 // A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
 // u across, v up, w into the room). The reflection comes from lit() with a glassy surface.
 fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
@@ -1725,43 +1741,99 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     let r0 = f32(rid & 255u) / 255.0;
     let r1 = f32((rid >> 8u) & 255u) / 255.0;
     let r2 = f32((rid >> 16u) & 255u) / 255.0;
-    // walls: a soft colour per room; floor: boards; ceiling: white
-    var c = mix(vec3f(0.75, 0.7, 0.62), vec3f(0.6, 0.66, 0.7), r1) * (0.85 + 0.15 * r2);
+    // walls: a colour of paint or paper per room; floor: boards or carpet; ceiling: white
+    var paints = array<vec3f, 6>(vec3f(0.62, 0.58, 0.50), vec3f(0.55, 0.56, 0.52), vec3f(0.42, 0.50, 0.53), vec3f(0.58, 0.47, 0.36), vec3f(0.36, 0.42, 0.34), vec3f(0.66, 0.64, 0.60));
+    var c = paints[(rid >> 24u) % 6u] * (0.85 + 0.2 * r2);
     var lightk = 1.0;
+    var lamp_on = 0.0; // the lamp or the ceiling lights themselves
     if (t == abs(ty) && d.y < 0.0) {
-        c = vec3f(0.35, 0.24, 0.15) * (0.8 + 0.2 * fract(p.x * 5.0 + floor(p.z * 1.5) * 0.37));
+        c = mix(vec3f(0.26, 0.16, 0.09), vec3f(0.22, 0.20, 0.19), step(0.6, r1)) * (0.8 + 0.25 * fract(p.x * 5.0 + floor(p.z * 1.5) * 0.37));
+        // a rug, a table, a bed: dark and pale blocks on the floor
+        let q = abs(vec2f(p.x - (r1 - 0.5) * rw * 0.4, p.z - 1.9)) - vec2f(0.9, 0.6);
+        c = mix(c, paints[(rid >> 20u) % 6u] * 0.45, step(max(q.x, q.y), 0.0) * select(1.0, 0.0, shop));
         lightk = 0.8;
     } else if (t == abs(ty)) {
-        c = vec3f(0.85, 0.84, 0.8);
+        c = vec3f(0.80, 0.79, 0.76);
         lightk = 0.9;
-    } else if (t == tz) {
-        // furniture against the back wall
-        if (p.y < 0.85 && abs(p.x - (r0 - 0.5) * rw * 0.5) < 0.8) {
-            c = vec3f(0.18, 0.13, 0.1);
+        if (shop) {
+            // rows of ceiling lights
+            lamp_on = step(abs(fract(p.x / 1.8) - 0.5), 0.09) * step(abs(fract(p.z / 1.5) - 0.5), 0.36);
         }
-        if (shop && fract(p.y / 0.45) < 0.12) {
-            c = vec3f(0.3, 0.3, 0.32);
+    } else if (t == tz) {
+        // the back wall: a door ajar on the dark, a picture, a cupboard or a sofa against it
+        let door_x = (r1 - 0.5) * rw * 0.7;
+        let sofa_x = (0.5 - r0) * rw * 0.5;
+        if (!shop) {
+            c = mix(c, vec3f(0.62, 0.60, 0.56), step(abs(p.x - door_x), 0.50) * step(p.y, 2.12));
+            c = mix(c, vec3f(0.045, 0.04, 0.035), step(abs(p.x - door_x), 0.42) * step(p.y, 2.04) * step(0.4, r0));
+            let pic = abs(vec2f(p.x - sofa_x, p.y - 1.65)) - vec2f(0.28 + 0.25 * r2, 0.24);
+            c = mix(c, vec3f(0.10, 0.08, 0.06), step(max(pic.x, pic.y), 0.0));
+            c = mix(c, paints[(rid >> 16u) % 6u] * 0.7, step(max(pic.x, pic.y), -0.04));
+            c = mix(c, paints[(rid >> 18u) % 6u] * 0.30, step(abs(p.x - sofa_x), 0.95) * step(p.y, 0.55 + 0.30 * step(0.6, abs(p.x - sofa_x))));
+        } else {
+            // shelves of goods up the wall
+            let sh = p.y / 0.42;
+            let gx = floor(p.x / 0.13);
+            let g = h1(vec2f(gx, floor(sh) + id * 7.0), 253u);
+            let goods = step(fract(sh), 0.35 + 0.5 * g) * step(p.y, 2.2);
+            c = mix(vec3f(0.12, 0.11, 0.10), goods_colour(vec2f(floor(gx / (1.0 + floor(g * 3.0))), floor(sh) + id)), goods);
+            c = mix(c, vec3f(0.38, 0.35, 0.31), step(0.93, fract(sh)) * step(p.y, 2.3));
         }
     }
     // daylight from the window, falling off into the room; after dark some rooms have the lamps on
     let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
-    let amb = sky_ambient(n) * 0.35 * (1.0 - smoothstep(0.0, rdp, p.z) * 0.7);
+    let sky = sky_ambient(n);
+    let amb = sky * 0.34 * (1.0 - smoothstep(0.0, rdp, p.z) * 0.75);
     var inner = c * amb * lightk;
     let night = max(1.0 - smoothstep(0.0, 0.25, day), after_dark());
     let lit_room = select(step(0.55, r0), 1.0, shop);
-    let lamp = vec3f(1.0, 0.72, 0.42) * select(1.4, 2.5, shop) * lit_room * select(night, 0.15 + night, shop);
-    inner += c * lamp * (0.6 + 0.4 * smoothstep(rh, 0.0, p.y));
-    // curtains or a blind on some windows
-    var cover = 0.0;
-    let ccol = mix(vec3f(0.78, 0.74, 0.66), vec3f(0.55, 0.3, 0.25), step(0.8, r1));
-    if (r2 > 0.45 && !shop) {
-        let cw = 0.12 + 0.12 * r1;
-        cover = max(step(fx, cw), step(1.0 - cw, fx));
-        cover = max(cover, step(1.0 - (r0 * 0.35), fy) * step(0.7, r2));
+    let lamp = select(mix(vec3f(1.0, 0.66, 0.36), vec3f(1.0, 0.82, 0.60), r1), vec3f(1.0, 0.86, 0.68), shop) * select(1.4, 2.2, shop) * lit_room * select(night, 0.22 + night, shop);
+    inner += c * lamp * (0.6 + 0.4 * smoothstep(rh, 0.0, p.y)) + lamp * lamp_on * 3.0;
+    let fine = 1.0 - smoothstep(0.004, 0.02, fw * ww);
+    if (shop) {
+        // the display in the window: goods and boxes of all heights on a low stage behind the glass
+        let q = o + d * (0.55 / d.z);
+        let g = floor(q.x / 0.24 + 40.0);
+        let k = h1(vec2f(g, id), 254u);
+        let high = sill + 0.12 + k * k * 0.75;
+        let w = abs(fract(q.x / 0.24 + 40.0) - 0.5);
+        if (d.z > 0.05 && q.y < high && w < 0.30 + 0.17 * h1(vec2f(g, id), 255u) && k > 0.22) {
+            let col = goods_colour(vec2f(g, id * 3.0)) * (0.75 + 0.35 * smoothstep(sill, high, q.y));
+            inner = col * (sky * 0.40 + lamp * 0.9);
+        } else if (d.z > 0.05 && q.y < sill + 0.10) {
+            inner = vec3f(0.34, 0.31, 0.27) * (sky * 0.35 + lamp * 0.6);
+        }
+    } else {
+        // curtains, blinds and nets, a hand behind the glass; they catch the daylight
+        let q = o + d * (0.09 / max(d.z, 0.12));
+        let cx = clamp(q.x / ww + 0.5, 0.0, 1.0);
+        let cy = clamp((q.y - sill) / wh, 0.0, 1.0);
+        var cover = 0.0;
+        var fold = 1.0;
+        let wave = sin(cx * ww * 52.0 + 2.5 * sin(cx * ww * 9.0 + r1 * 20.0));
+        if (r2 > 0.80) {
+            // a net over the whole window
+            cover = 0.62;
+            fold = 1.0 + 0.10 * wave * fine;
+        } else if (r2 > 0.52) {
+            // a roller blind, let down to where someone left it, its bar at the foot
+            let foot = 1.0 - (0.10 + 0.75 * r0 * r0);
+            cover = smoothstep(foot - 0.004 - fw, foot + 0.004 + fw, cy);
+            fold = 1.0 - 0.35 * cover * (1.0 - smoothstep(0.012, 0.02, cy - foot));
+        }
+        if (r2 > 0.20 && r2 < 0.62) {
+            // drapes drawn to the sides, one further than the other
+            let l = 0.10 + 0.20 * r1;
+            let r = 0.10 + 0.24 * r0 * r0;
+            let hang = 0.012 * wave;
+            let drape = max(1.0 - smoothstep(l - 0.004 - fw, l + 0.004 + fw, cx + hang), smoothstep(1.0 - r - 0.004 - fw, 1.0 - r + 0.004 + fw, cx + hang));
+            fold = mix(fold, 0.80 + 0.26 * wave * fine, drape);
+            cover = max(cover, drape);
+        }
+        var cloths = array<vec3f, 5>(vec3f(0.62, 0.59, 0.52), vec3f(0.54, 0.51, 0.45), vec3f(0.36, 0.20, 0.17), vec3f(0.27, 0.31, 0.35), vec3f(0.46, 0.41, 0.28));
+        let cloth = cloths[(rid >> 27u) % 5u] * fold;
+        inner = mix(inner, cloth * (sky * 0.55 + lamp * 0.45), cover);
     }
-    inner = mix(inner, ccol * (amb * 1.3 + lamp * 0.6), cover);
-    let dirt = fbm_aa(vec2f(fx * ww, fy * wh) * 3.0, 3u, 252u, 3.0, fw) * 0.5 + 0.5;
-    inner *= 1.0 - 0.15 * dirt;
     return inner * select(i.color, i.color.rgg, shop) * (1.0 - F); // (blue 0 marks a shop)
 }
 
@@ -2205,7 +2277,9 @@ fn shade(i: VOut) -> vec4f {
     }
     g_indoors = select(0.0, 1.0, indoors);
     if (wall && !indoors) {
-        m = weather(m, uv, mid);
+        // (kit_building.rs SILL_STAIN: the strip under a sill carries its height in `ao`)
+        let sill = select(0.0, i.ao, ((i.flags >> 16u) & 15u) == 1u);
+        m = weather(m, uv, mid, sill);
     }
     // how well it holds a film of water when wet (lighting.wgsl g_film, ray-traced reflections): turf, crops, hedges
     // and thatch hardly (the water beads on the blades, soaks into the straw), porous walling and timber a little
@@ -2334,7 +2408,7 @@ fn shade(i: VOut) -> vec4f {
         s.n = n;
         s.rough = m.rough;
         s.f0 = m.f0;
-        s.ao = m.ao * mix(1.0, i.ao, 0.85);
+        s.ao = m.ao * mix(1.0, select(i.ao, 1.0, ((i.flags >> 16u) & 15u) == 1u && wall), 0.85);
         s.sun_occ = m.sun;
         add = m.emit;
         if (pw > 0.0) {
