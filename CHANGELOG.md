@@ -11,8 +11,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   are as busy as before.
 - What happens to a city four times a second (events, who notices them, pavements, who comes into view) no longer falls
   into one frame, and street sound looks up the ground once instead of thousands of times a second.
+- A car that comes near takes half the time to make, and the memory for a crowd's bodies is set aside when people move in
+  instead of growing in the middle of a walk.
 - Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
   another scene is loaded.
+
+### Old streets closer to the real thing
+- Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
+  whatever the other roofs of the street are.
+- Houses and shops of up to three floors in old east Asian streets are timber machiya with lattices, tiled eaves and
+  boarded sides, also where the rules ask for brick.
+- Mud walls wear: patches of new plaster, runs from the rain, bare mud bricks where the coat has gone.
+- Rubble walls differ from house to house in size, shape and colour of their stones. Old brick is less red.
+- Ceiling lights seen through tower windows have clean edges.
 
 ### Light like a photograph
 - Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
