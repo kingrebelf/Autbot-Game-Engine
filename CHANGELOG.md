@@ -469,6 +469,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Town gates are gatehouses with an arched passage as wide as the street, folded gates and a portcullis, and the wall
   runs up to them. They were a plain block across the road.
 - A furnished interior no longer shows outside a building whose walls are narrower than its plot (barns).
+- Parking garages are modelled: open decks and ramps with parked cars, brick, concrete, blade or sheet metal screens, gates
+  with barriers and a ticket machine, glazed stair towers, lit signs. They were a plain white block, and so were air-taxi
+  ports, the airport buildings of a small town, stepwells and fountain houses; rail yards had plain bars for tracks and a
+  box for a signal box. A test draws every type of building and whole cities and fails on any plain block.
+- A crossing close to where one street goes on into the next opens the kerbs of both, ports, airports and factories keep off
+  country roads and highways, and the road check no longer reports two roads that merely go on from each other.
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
   (clapboard, brick, log), Africa and Latin America (no concrete blocks before the modern age). Stone and plaster are never brick red.
