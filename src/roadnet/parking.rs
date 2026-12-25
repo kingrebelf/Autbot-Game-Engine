@@ -75,6 +75,77 @@ impl<'a> Clearance<'a> {
     }
 }
 
+/// A bay of a lot in the lot's own axes: along its aisles, and across them.
+pub(crate) struct Bay {
+    pub at: Vec2,
+    pub aisle: usize,
+    pub aisle_v: f32,
+    /// on which side of the aisle, and the how manieth along it
+    pub side: f32,
+    pub k: i32,
+}
+
+impl Bay {
+    /// A car parked nose in faces away from the aisle.
+    fn heading(&self, ax: Vec2, angled: bool) -> Vec2 {
+        let face = right(ax) * self.side;
+        if angled { (face * 60f32.to_radians().sin() + ax * 60f32.to_radians().cos()).normalize() } else { face }
+    }
+}
+
+fn lot_point(c: Vec3, ax: Vec2, u: f32, v: f32) -> Vec3 {
+    let ac = right(ax);
+    c + Vec3::new(ax.x * u + ac.x * v, 0.0, ax.y * u + ac.y * v)
+}
+
+/// Where the aisles of a lot run (across it, from its middle), and all bays along them. The architect paints its car
+/// parks by this too, so that cars stand between the lines.
+pub(crate) fn layout(size: Vec2, angled: bool) -> (Vec<f32>, Vec<Bay>) {
+    let (w, d) = (size.x, size.y);
+    let (bay_d, aisle_w, pitch) = if angled { (5.5, 4.5, BAY_W / 60f32.to_radians().sin()) } else { (BAY_D, 6.0, BAY_W) };
+    // the strip a row of bays takes across the lot (an angled bay is a rotated rectangle)
+    let strip = if angled { bay_d * 60f32.to_radians().sin() + BAY_W * 0.5 } else { bay_d };
+    let module = strip * 2.0 + aisle_w;
+    let n_mod = (d / module).floor() as usize;
+    let single = n_mod == 0 && d >= strip + aisle_w;
+    let used = if single { strip + aisle_w } else { n_mod as f32 * module };
+    let (mut aisles, mut bays) = (vec![], vec![]);
+    for m in 0..if single { 1 } else { n_mod } {
+        let v0 = -used * 0.5 + m as f32 * module;
+        let aisle_v = if single { v0 + aisle_w * 0.5 } else { v0 + strip + aisle_w * 0.5 };
+        aisles.push(aisle_v);
+        let mut u = -w * 0.5 + 1.0 + pitch * 0.5;
+        let mut k = 0;
+        while u + pitch * 0.5 <= w * 0.5 - 1.0 {
+            for side in [-1.0f32, 1.0] {
+                if !(single && side < 0.0) {
+                    bays.push(Bay { at: Vec2::new(u, aisle_v + side * (aisle_w * 0.5 + strip * 0.5)), aisle: m, aisle_v, side, k });
+                }
+            }
+            u += pitch;
+            k += 1;
+        }
+    }
+    (aisles, bays)
+}
+
+/// The lines of a lot with perpendicular bays, each once, for the bays whose middle is `open`.
+pub(crate) fn bay_lines(centre: Vec2, size: Vec2, angle_deg: f32, open: &dyn Fn(Vec2) -> bool) -> Vec<[Vec2; 2]> {
+    let (c, ax) = (Vec3::new(centre.x, 0.0, centre.y), axis(angle_deg));
+    let at = |u: f32, v: f32| xz(lot_point(c, ax, u, v));
+    let mut done = std::collections::HashSet::new();
+    let mut lines = vec![];
+    for b in layout(size, false).1.iter().filter(|b| open(at(b.at.x, b.at.y))) {
+        for e in [0, 1] {
+            if done.insert((b.aisle, b.side > 0.0, b.k + e)) {
+                let u = b.at.x + BAY_W * (e as f32 - 0.5);
+                lines.push([-1.0f32, 1.0].map(|s| at(u, b.at.y + s * (BAY_D * 0.5 - 0.1))));
+            }
+        }
+    }
+    lines
+}
+
 impl RoadNetwork {
     /// Parallel bays along the road's parking strips.
     pub fn kerb_parking(&mut self, rid: RoadId) {
@@ -127,7 +198,7 @@ impl RoadNetwork {
     /// Add a parking lot; returns its id.
     pub fn add_lot(&mut self, centre: Vec3, size: Vec2, angle_deg: f32, kind: SpaceKind, name: &str, keepout: Vec<Keepout>) -> u32 {
         let id = self.lots.len() as u32;
-        self.lots.push(Some(Lot { id, centre, size, yaw_deg: angle_deg, kind, name: name.into(), keepout, spaces: vec![], aisles: vec![], entry: vec![], entry_lane: None }));
+        self.lots.push(Some(Lot { id, centre, size, yaw_deg: angle_deg, kind, name: name.into(), keepout, spaces: vec![], aisles: vec![], entry: vec![], entry_lane: None, painted: false }));
         self.build_lot(id);
         id
     }
@@ -147,40 +218,15 @@ impl RoadNetwork {
         self.touched();
         let Some(Some(lot)) = self.lots.get(id as usize) else { return };
         let ax = axis(lot.yaw_deg);
-        let ac = right(ax);
         let (w, d) = (lot.size.x, lot.size.y);
         let c = lot.centre;
         let angled = lot.kind == SpaceKind::Angled;
-        let (bay_d, aisle_w, pitch) = if angled { (5.5, 4.5, BAY_W / 60f32.to_radians().sin()) } else { (BAY_D, 6.0, BAY_W) };
-        // the strip a row of bays takes across the lot (an angled bay is a rotated rectangle)
-        let strip = if angled { bay_d * 60f32.to_radians().sin() + BAY_W * 0.5 } else { bay_d };
-        let module = strip * 2.0 + aisle_w;
-        let n_mod = (d / module).floor() as usize;
-        let single = n_mod == 0 && d >= strip + aisle_w;
-        let used = if single { strip + aisle_w } else { n_mod as f32 * module };
-        let at = |u: f32, v: f32| c + Vec3::new(ax.x * u + ac.x * v, 0.0, ax.y * u + ac.y * v);
-        let mut aisles = vec![];
-        let mut raw: Vec<(Vec3, Vec2, f32, f32, usize)> = vec![]; // (pos, heading, along u, aisle v, aisle index)
-        let rows = if single { 1 } else { n_mod };
-        for m in 0..rows {
-            let v0 = -used * 0.5 + m as f32 * module;
-            let aisle_v = if single { v0 + aisle_w * 0.5 } else { v0 + strip + aisle_w * 0.5 };
-            aisles.push(vec![at(-w * 0.5, aisle_v), at(w * 0.5, aisle_v)]);
-            let mut u = -w * 0.5 + 1.0 + pitch * 0.5;
-            while u + pitch * 0.5 <= w * 0.5 - 1.0 {
-                for side in [-1.0f32, 1.0] {
-                    if single && side < 0.0 {
-                        continue;
-                    }
-                    let v = aisle_v + side * (aisle_w * 0.5 + strip * 0.5);
-                    // a car parked nose in faces away from the aisle
-                    let face = ac * side;
-                    let heading = if angled { (face * 60f32.to_radians().sin() + ax * 60f32.to_radians().cos()).normalize() } else { face };
-                    raw.push((at(u, v), heading, u, aisle_v, aisles.len() - 1));
-                }
-                u += pitch;
-            }
-        }
+        let bay_d = if angled { 5.5 } else { BAY_D };
+        let at = |u: f32, v: f32| lot_point(c, ax, u, v);
+        let (aisles, bays) = layout(lot.size, angled);
+        let aisles: Vec<Vec<Vec3>> = aisles.iter().map(|v| vec![at(-w * 0.5, *v), at(w * 0.5, *v)]).collect();
+        // (position, heading, along the aisle, across the lot to it, aisle)
+        let mut raw: Vec<(Vec3, Vec2, f32, f32, usize)> = bays.iter().map(|b| (at(b.at.x, b.at.y), b.heading(ax, angled), b.at.x, b.aisle_v, b.aisle)).collect();
         // keep out of buildings, lanes and other bays
         let keep = lot.keepout.clone();
         let half = Vec2::new(bay_d * 0.5, BAY_W * 0.5);

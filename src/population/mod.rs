@@ -143,6 +143,8 @@ pub struct PopState {
     seats_from: Option<P2>,
     /// until this engine time people are put where they belong rather than walking there
     settle_until: f64,
+    /// how far the people's time is ahead of the world's, hours (`follow_clock`)
+    ahead: f64,
     /// where the player was when it was last chosen who is seen
     chosen_at: P2,
     /// a picture waits for them: no holding back for the sake of the frame
@@ -223,7 +225,31 @@ impl PopState {
 
 /// Absolute game hours.
 pub fn now_hours(e: &Engine) -> f64 {
+    world_hours(e) + e.population.ahead
+}
+
+fn world_hours(e: &Engine) -> f64 {
     e.day * 24.0 + e.settings.time_of_day as f64
+}
+
+/// How far (hours) the people's time may run ahead of the world's.
+const AHEAD: f64 = 0.5;
+
+/// The people's time follows the world's clock, which can be set by hand. Put back a few minutes (pictures of 13:00, one
+/// after the other) it stands still for the people, who then run ahead of the world by that much and lose it again bit by
+/// bit: the alternative is to take everyone off the street. From the people's last time, how far they are ahead and
+/// the world's time: their time, how far they are ahead now, and whether it is another part of the day altogether.
+fn follow_clock(last: Option<f64>, ahead: f64, world: f64) -> (f64, f64, bool) {
+    let Some(last) = last else { return (world, 0.0, false) };
+    let passed = world + ahead - last;
+    if passed > 2.0 || ahead - passed > AHEAD {
+        (world, 0.0, true)
+    } else if passed < 0.0 {
+        (last, ahead - passed, false)
+    } else {
+        let ahead = (ahead - passed * 0.1).max(0.0);
+        ((world + ahead).max(last), ahead, false)
+    }
 }
 
 fn player_xz(e: &Engine) -> [f32; 2] {
@@ -472,11 +498,10 @@ fn tick_all(e: &mut Engine, dt: f32) {
         return;
     }
     let t = std::time::Instant::now();
-    let now = now_hours(e);
+    let (now, ahead, jumped) = follow_clock(e.population.clock, e.population.ahead, world_hours(e));
+    e.population.ahead = ahead;
     // the clock jumped (time set by hand, a long skip): put everyone where they would be
-    if let Some(c) = e.population.clock
-        && (now < c - 1e-6 || now - c > 2.0)
-    {
+    if jumped {
         bodies::despawn_all(e);
         e.population.rewind(now);
         e.population.settle_until = e.time + 4.0;
@@ -1379,7 +1404,7 @@ pub fn save(e: &Engine) -> Value {
 
 pub fn load(e: &mut Engine, v: &Value) -> Result<(), String> {
     bodies::despawn_all(e);
-    let now = now_hours(e);
+    let now = world_hours(e);
     // (nothing of the people before stays: their events, what they saw, who was about to step out)
     let old = std::mem::take(&mut e.population);
     let st = &mut e.population;
@@ -1439,7 +1464,8 @@ pub fn settle(e: &mut Engine, places: Vec<Place>, people: Vec<Resident>, seed: u
 /// once instead of over the next seconds.
 pub fn arrive(e: &mut Engine) {
     let st = &e.population;
-    if st.residents.is_empty() || !st.settings.enabled || e.time >= st.settle_until && genesis::d2(st.chosen_at, player_xz(e)) < 40.0 * 40.0 {
+    let jumped = follow_clock(st.clock, st.ahead, world_hours(e)).2;
+    if st.residents.is_empty() || !st.settings.enabled || !jumped && e.time >= st.settle_until && genesis::d2(st.chosen_at, player_xz(e)) < 40.0 * 40.0 {
         return;
     }
     let t = std::time::Instant::now();

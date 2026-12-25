@@ -267,14 +267,14 @@ fn pose(e: &mut Engine, bodies: &mut BTreeMap<u32, Body>, people: &[Walker], t: 
                 } else if q.turning().abs() > if b.clip.starts_with("turn_") { 0.25 } else { 0.7 } && !(b.sits && b.clip.starts_with("sit")) {
                     pick(if q.turning() > 0.0 { &["turn_left", "idle"] } else { &["turn_right", "idle"] })
                 } else if let Some(s) = at_stand {
-                    let speaks = s.circle != 0 && st.street.speaker(s.circle, t, |m| m == *id || st.street.stands.get(&m).is_some_and(|o| bodies_near(people, st, m, o))) == Some(*id);
-                    let l = s.stance.clips(*id, t, speaks);
+                    let word = if s.circle == 0 { None } else { st.street.speaker(s.circle, t, |m| m == *id || st.street.stands.get(&m).is_some_and(|o| bodies_near(people, st, m, o))) };
+                    let l = s.stance.clips(*id, t, word == Some(*id), word.is_some());
                     let c = pick(l);
                     b.sits = s.stance == Stance::Sit;
                     speed = 0.92 + 0.16 * sim::quirk(*id, 23);
                     if b.sits && !c.starts_with("sit") { "idle" } else { c }
                 } else if q.hold == Hold::Kerb || q.hold == Hold::Queue {
-                    pick(Stance::Queue.clips(*id, t, false))
+                    pick(Stance::Queue.clips(*id, t, false, false))
                 } else {
                     pick(&["idle"])
                 };
@@ -841,7 +841,7 @@ fn settle_walker(q: &mut Walker, r: &Resident, leaders: &std::collections::HashS
 fn look_of(r: &Resident, places: &[Place], cold: bool) -> Look {
     let job = r.workplace.is_some() && r.occupation != "student" && (r.activity == Activity::Work || r.activity == Activity::Eat && r.at == r.workplace);
     let look = resident_look(r.female, r.age, r.looks.skin, r.id, &r.occupation, &r.wealth, job, cold);
-    places.get(r.home).and_then(|p| p.year).map_or(look, |y| look.in_year(y, cold))
+    places.get(r.home).and_then(|p| Some((p.year?, &p.region))).map_or(look, |(y, region)| look.in_year(y, region, cold))
 }
 
 /// Have the bodies made that the people nearest the player need, and change stand-ins for the real thing where it

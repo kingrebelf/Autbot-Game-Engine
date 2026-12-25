@@ -320,6 +320,7 @@ fn gltf_node(file: &str, node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer
             let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
             let cols = vertex_colors(&prim, buffers, images, positions.len());
             let pbr = gltf_pbr(file, &prim, buffers, images);
+            let open = vertex_occlusion(&prim, buffers, positions.len());
             let start = mesh.vertices.len() as u32;
             let count = positions.len() as u32;
             // read the indices first and check them: an index past the end would read
@@ -344,7 +345,7 @@ fn gltf_node(file: &str, node: gltf::Node, parent: Mat4, buffers: &[gltf::buffer
                 match &pbr {
                     Some((mi, uv)) => {
                         let (layer, lod) = crate::pbr::split_index(*mi);
-                        mesh.vert_ex(wp, n, cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, 1.0, lod, layer);
+                        mesh.vert_ex(wp, n, cols[i], 0.0, uv.get(i).copied().unwrap_or([0.0, 0.0]), crate::pbr::M_PBR, open.as_ref().map_or(1.0, |o| o[i]), lod, layer);
                     }
                     None => {
                         mesh.vert(wp, n, cols[i], 0.0, [0.0, 0.0], MAT_SOLID, 1.0);
@@ -382,6 +383,18 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
     let pbr = mat.pbr_metallic_roughness();
     use crate::pbr::Role;
     let mut lib = crate::pbr::lib();
+    // a generated person's skin reads the maps every skin shares (entity.wgsl skin_close) from the slots it has no
+    // pictures of its own for
+    let own = shading.shade == crate::pbr::SHADE_SKIN && mat.extension_value("AUTBOT_skin").is_some();
+    let maps: Option<[u32; 4]> = own.then(|| {
+        use crate::charstudio::human::{pack, GENERATOR_VERSION};
+        pack::SKIN_MAPS.map(|n| {
+            lib.texture(&format!("{}{n}", pack::PREFIX), Role::Data, || {
+                let key = format!("{n}\0{GENERATOR_VERSION}").into_bytes();
+                Some(crate::pbr::Source::Made { key: std::sync::Arc::new(key), make: pack::texture })
+            })
+        })
+    });
     let mut tex = |t: Option<gltf::texture::Texture>, role: crate::pbr::Role| -> u32 {
         let Some(t) = t.filter(|_| textured) else { return crate::pbr::NO_TEX };
         let idx = t.source().index();
@@ -414,7 +427,7 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
     let normal = mat.normal_texture().filter(|i| set0(i.tex_coord()));
     let occ = mat.occlusion_texture().filter(|i| set0(i.tex_coord()));
     let emis_t = mat.emissive_texture().filter(|i| set0(i.tex_coord())).map(|i| i.texture());
-    let m = crate::pbr::GpuMaterial {
+    let mut m = crate::pbr::GpuMaterial {
         base: pbr.base_color_factor(),
         emissive: {
             let e = mat.emissive_factor();
@@ -434,6 +447,10 @@ pub fn gltf_pbr(file: &str, prim: &gltf::Primitive, buffers: &[gltf::buffer::Dat
         layer: shading.layer,
         sheen: shading.sheen,
     };
+    if let Some([zones, zones2, pores, lines]) = maps {
+        (m.tex[2], m.tex[3], m.tex2[0], m.tex2[2]) = (zones, zones2, pores, lines);
+        m.tex2[1] |= crate::pbr::F_SKIN_MAPS;
+    }
     let mi = lib.material(&format!("{file}#material{}", mat.index().map_or(-1, |i| i as i64)), m)?;
     Some((mi, uv))
 }
@@ -458,7 +475,7 @@ pub struct Shading {
 ///
 /// (The extensions' textures are not read: their factors hold across the material.)
 pub fn gltf_shading(mat: &gltf::Material) -> Shading {
-    use crate::pbr::{HAIR_SPEC, SHADE_COAT, SHADE_HAIR, SHADE_SHEEN, SHADE_SKIN, SKIN_SSS};
+    use crate::pbr::{HAIR_SPEC, SHADE_COAT, SHADE_EYE, SHADE_HAIR, SHADE_SHEEN, SHADE_SKIN, SKIN_SSS};
     let name = mat.name().unwrap_or("").to_ascii_lowercase();
     let has = |w: &[&str]| w.iter().any(|k| name.contains(k));
     let ext = |k: &str| mat.extension_value(k).filter(|v| v.is_object());
@@ -496,6 +513,16 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
                 s.ext[i] = (SKIN_SSS[0] * len[i] / mx).max(0.02);
             }
         }
+        // a generated person (charstudio skin_traits): skin has no coat and no sheen, so their slots carry it
+        let own = ext("AUTBOT_skin");
+        if own.is_some() {
+            let v = |k: &str| num(own, k, 0.0).clamp(0.0, 1.0);
+            s.layer = [v("melanin"), v("age"), v("weathering"), v("redness")];
+            s.sheen = [v("beard"), v("oil"), v("own"), 0.0];
+        }
+    } else if let Some(e) = ext("AUTBOT_eye") {
+        s.shade = SHADE_EYE;
+        s.ext = [num(Some(e), "age", 0.0).clamp(0.0, 1.0), 0.0, 0.0, 0.0];
     } else if has(&["hair", "fur", "beard", "eyebrow", "lash"]) || aniso.is_some() && metal < 0.5 {
         s.shade = SHADE_HAIR;
         s.ext = HAIR_SPEC;
@@ -503,6 +530,14 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
             // glTF's anisotropy runs along the texture's u axis, turned by the rotation
             s.ext[2] = num(aniso, "anisotropyStrength", 1.0).clamp(0.0, 1.0).max(0.2);
             s.ext[3] = num(aniso, "anisotropyRotation", 0.0) - std::f32::consts::FRAC_PI_2;
+        }
+        // Character Studio's ribbons of strands (charstudio/human/groom.rs): the picture holds no colour but how light
+        // each strand is and a number of its own; `grey` is what a strand that has lost its colour looks like
+        let extras = mat.extras().as_ref().and_then(|x| serde_json::from_str::<serde_json::Value>(x.get()).ok());
+        if let Some(g) = extras.as_ref().and_then(|x| x.get("strands")) {
+            let (g, skin) = (rgb(Some(g), "grey", [0.56, 0.55, 0.53]), rgb(Some(g), "skin", [0.0; 3]));
+            s.layer = [skin[0], skin[1], skin[2], 1.0];
+            s.sheen = [g[0], g[1], g[2], 0.0];
         }
     }
     if name == "cornea" && mat.alpha_mode() == gltf::material::AlphaMode::Blend && s.shade == 0 {
@@ -531,6 +566,13 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
         let l = |c: f32| (c * 0.5 + 0.25).min(1.0);
         s.sheen = [l(base[0]), l(base[1]), l(base[2]), 0.0];
         s.layer[2] = 0.5;
+    }
+    // what a person's garment is made of (charstudio/human/fabric.rs `Stuff::packed`, entity.wgsl `cloth_close`)
+    if s.shade & 15 == 0
+        && let Some(x) = mat.extras().as_ref().filter(|x| x.get().contains("stuff")).and_then(|x| serde_json::from_str::<serde_json::Value>(x.get()).ok())
+        && let Some(a) = x["stuff"].as_array().filter(|a| a.len() == 4)
+    {
+        s.ext = [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap_or(0.0) as f32);
     }
     s
 }

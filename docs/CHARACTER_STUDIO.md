@@ -77,7 +77,7 @@ Every field is optional. `{}` is refused, so give at least a seed, a preset or o
   "eyes": {"color": "blue"},
   "hair": {"style": "bob", "color": "grey"},
   "facial_hair": "none",
-  "clothing": [{"garment": "dress", "color": "navy"}, {"garment": "jacket", "color": "cream", "pattern": "knit"},
+  "clothing": [{"garment": "dress", "color": "navy"}, {"garment": "cardigan", "color": "oatmeal"},
                {"garment": "shoes", "color": "brown"}],
   "detail": "standard"
 }
@@ -99,9 +99,12 @@ Every field is optional. `{}` is refused, so give at least a seed, a preset or o
 | `skin.freckles`, `skin.weathering`, `skin.roughness` | 0 to 1 | Weathering makes the skin look older than the person is (up to about twenty years) or younger. |
 | `ancestry` | european, african, asian, or shares such as `{"asian": 0.5, "african": 0.5}` | Whose faces the person takes after. Left out, it is drawn from the seed and the skin tone. |
 | `eyes.color` | a colour name or `[r, g, b]` | Iris colour; the pupil, limbal ring and fibres are added. |
-| `hair` | `{style, color}` or a style name | Styles: bald, buzz, short, fade, bob, long, curly, afro, ponytail, bun. "bald" is a shaved head. All but bald and buzz are cut-out strands ([CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)). |
-| `facial_hair` | none, stubble, moustache, goatee, beard, or `{style, color}` | Layers of cut-out hairs grown on the skin; they move with the mouth. |
-| `clothing` | list of `{garment, color, pattern, pattern_color}` | Garments: tshirt, shirt, jacket, coat, suit, vest, trousers, jeans, shorts, leggings, overalls, skirt, dress, shoes, boots, hat, cap, hardhat, police_cap. Patterns: plain, stripes, check, denim, knit. One garment per slot (a dress takes the legs too; a coat and a jacket are both outerwear). A top and something for the legs are always filled in when the list leaves them out: nobody goes unclothed, whatever their age. Skirts, dresses, coats and hems are simulated near the camera. |
+| `hair` | `{style, color}` or a style name | Styles: bald, buzz, short, fade, bob, long, curly, afro, ponytail, bun. "bald" is a shaved head. All are grown as ribbons of strands ([CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)). |
+| `facial_hair` | none, stubble, moustache, goatee, beard, or `{style, color}` | Hairs grown on the skin; they move with the mouth. |
+| `clothing` | list of `{garment, color, pattern, pattern_color, fabric}` | Tops: tshirt, polo, shirt, blouse, chemise. Over them: sweater, turtleneck, hoodie, cardigan, waistcoat. Outside: jacket, coat, suit, vest, frock_coat, tech_jacket. Legs: trousers, chinos, jeans, joggers, shorts, leggings, overalls, skirt, hose, breeches. In one: dress, gown, tunic, robe, kimono. Feet: shoes, boots. Heads: hat, cap, beanie, flat_cap, straw_hat, bowler, top_hat, bonnet, coif, headscarf, hardhat, police_cap. And tie, scarf, belt, bag, apron, shawl, cloak. Patterns: plain, stripes, check, tartan, pinstripe, herringbone, windowpane, breton, dots, floral, fairisle (denim and knit still work and choose the fabric). Fabrics: cotton, twill, denim, jersey, knit, wool, leather, satin, corduroy, linen, suede; each garment has its usual one. One garment per slot (a dress takes the top and the legs too; a tunic or robe goes over hose). A top and something for the legs are always filled in when the list leaves them out: nobody goes unclothed, whatever their age. Skirts, dresses, coats and cloaks are simulated near the camera. |
+| `cold` | true or false | Something warm over what they wear by themselves: a cloak before 1830, a coat after. |
+| `year` | number (below 0: BC), or prehistoric, ancient, roman, viking, medieval, renaissance, tudor, colonial, georgian, regency, victorian, edwardian, futuristic | When the person lives (default 2025). Without `clothing` it decides what they wear; with it, it decides the cut (trousers of 1930 are wide and high, a gown of 1860 has a wide skirt). `describe` understands "1920s", "victorian" and so on. |
+| `region` | europe, east_asia, middle_east, africa, americas | Changes what is worn between about 1500 BC and 1900 (default europe). |
 | `detail` | crowd, standard, hero | Mesh density. See the numbers below. |
 
 Colours are names from `character_presets` (black, dark_brown, brown, auburn, red, ginger, blonde, platinum, grey,
@@ -127,20 +130,21 @@ must be from 2 to 100 (got 300)`, `clothing: jeans and dress cover the same part
 | Part | How it is made |
 | --- | --- |
 | Body | MakeHuman's base mesh, moved by a weighted sum of its measured shape targets: sex, age (baby, child, young, old), ancestry, muscle and weight first, then stature, then the profile's sliders, then a set of small differences of the skull, brows, eyes, nose, mouth, ears and jaw that only the seed knows. No two seeds share a face. The mesh has no genitals. |
-| Clothing | Fitted garments bound to the body's surface, so they follow every build. They go on in order, each at least a set gap off what is already worn (a jacket over a shirt over a belly). What a garment covers is taken off the skin and off the garments under it. All skins also have plain grey underwear painted into the picture itself, so a fast pose or a mistake never shows bare skin there. Cloth pictures are dyed in the asked colour; stripes, checks and knits are drawn along the garment. Materials are `cloth_<kind>` or `leather_<kind>`; simulated pieces carry `extras.cloth` and a `_CLOTH_PIN` attribute. |
-| Skin | One of eighteen photographed skins (young, middle-aged, old; three ancestries; two sexes) with the studio's light and shadow taken out, tinted to the tone that melanin and blood give, with lips, cheeks and nose a little redder. A normal map of the same person's pores and wrinkles. The material is named `skin`, so the renderer's subsurface scattering (`skin_sss`) applies. |
-| Eyes | Eyeball with a photographed iris tinted to the eye colour, behind a transparent cornea (material `cornea`). They follow `eye_l` and `eye_r`. Lashes and brows are cut-out strips on the skin and follow the lids and the forehead. |
+| Clothing | Cut, sewn and hung for each person (`garments.rs`). A pattern (`tailor.rs`: neckline, sleeve and hem lengths, ease, flare, openings) is cut out of the body's own surface (`cut.rs`), then a short cloth simulation (`drape.rs`) hangs it on the person standing at ease, over what they already wear: sleeves gather at the elbow, trousers break over the shoes, a shirt hangs from the chest and the belly. Then come edges with thickness, collars, lapels, plackets, buttons, pockets, belts (`trim.rs`). Shoes and caps are packed models; other hats are in `hats.rs`. What a garment covers is taken off the skin and off the garments under it. All skins also have plain grey underwear painted into the picture itself, so a fast pose or a mistake never shows bare skin there. |
+| Cloth up close | Seams, stitching, pocket outlines, ribbing, creases and wear are painted in code once per kind of garment (`fabric.rs`, pictures `cut_*` with their relief). Threads, stitches, leather grain and woven or printed patterns are made in the shader (`entity.wgsl` `cloth_close`) from four numbers in the material's `extras.stuff`; they fade out as a pixel grows to the size of a thread. Materials are `cloth_<kind>` or `leather_<kind>`; simulated pieces carry `extras.cloth` and a `_CLOTH_PIN` attribute. |
+| Skin | One of eighteen photographed skins (young, middle-aged, old; three ancestries; two sexes) with the studio's light and shadow taken out, tinted to the tone that melanin and blood give, with lips, cheeks and nose a little redder. A normal map of the same person's wrinkles. Close up (within 14 m, pores within 5 m) the shader adds what a photograph of this size cannot hold, from four maps shared by everybody (`tools/human/skin_maps.py`): pores and furrows with their own grain on nose, cheek, forehead, lips and hands, oil in the middle of the face, blood in cheeks, nose, ears and knuckles, a shaved beard's shadow, age spots. The file's `AUTBOT_skin {melanin, age, weathering, redness, beard, oil, own}` says how much of each. Occlusion of the nostrils, sockets, ears and lips is in the vertices (`_OCCLUSION`). |
+| Eyes | One surface: the white, and the cornea's bulge over an iris of 11.7 mm painted in the eye colour. The shader (`AUTBOT_eye`) puts the iris 2.4 mm behind the cornea with refraction, so it lies deep from the side, and lights the cornea and the tear film. The lids' shade on the ball is worked out per person, and the upper lids rest over the top of the iris. The eyes follow `eye_l` and `eye_r`. Lashes and brows are cut-out strips on the skin and follow the lids and the forehead. |
 | Mouth | Upper and lower teeth with gums, and a tongue that lies on the floor of the mouth. The lower teeth and the tongue follow `jaw_open` and the visemes. |
-| Hair | Ten styles of cut-out strand sheets, tinted to the colour, held clear of the skull and of collars, and pressed under a hat. Long hair, bobs and ponytails are simulated. Beards, moustaches, goatees, stubble and buzz cuts are layers of short hairs grown on the skin. See [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md). |
+| Hair | Ten styles, grown for each person as hundreds of narrow ribbons of strands inside a natural hairline, held clear of the skull and of collars, and pressed under a hat. Long hair, bobs and ponytails are simulated. Beards, brows, lashes and stubble are single hairs, a few to a ribbon. See [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md). |
 | Skeleton | 59 bones in Unreal and Quaternius naming: root, pelvis, spine_01..03, neck_01, head, clavicle, upperarm, upperarm_twist_01, lowerarm, lowerarm_twist_01, hand, finger chains (thumb, index, middle, ring, pinky, three each), thigh, calf, foot and ball on each side, plus eye_l and eye_r. |
 | Weights | MakeHuman's weights for a game skeleton, at most four influences per vertex. The twist bones take part of the forearm's and the upper arm's roll. Each one has `extras.twist {driver, axis, fraction}` in the file, which the engine applies to any model with such extras. So a turned wrist twists along the forearm instead of pinching at the wrist. Clothes and hair take the weights of the skin they are bound to. |
 | Blend shapes | 28: `blink_l`, `blink_r`, `blink`, `eyes_wide`, `eyes_narrow`, `brow_up`, `brow_down`, `brow_inner_up`, `smile`, `smile_left`, `frown`, `cheek_raise`, `sneer`, `jaw_open` and the cinematics visemes `PP FF TH DD kk CH SS nn RR aa E ih oh ou`. Teeth, tongue, lashes, brows and beards move with the skin. Other names work as aliases: `mbp`, `fv`, `th`, `ee`, `oo`, `brow_raise` and the like. The shapes are combinations of MakeHuman's expression units, with normal deltas. |
 | Pictures | None in the cached file either: it names them (`human:skin_old_caucasian_female`, `human:eye|0.1,0.2,0.3`) and the engine makes each one once, however many people wear it. A copy written with `create_character {out}` holds real pictures, so it opens in Blender and other programs. |
 | Clips | None in the cached file: the engine gives every generated person its clip library when it loads the file (below). A copy written with `create_character {out}` carries a core set of 26 clips for other programs. |
 
-![Lena at rest, and with smile + cheek_raise](images/charstudio_face.jpg)
+![Lena and Ruth close up](images/charstudio_face.jpg)
 
-![Marcus and Lena walk, an officer runs, a person from seed 7 walks fast, Walter (84) walks, Maya (8) runs](images/charstudio_walk.jpg)
+![Lena, Walter (84) and an officer walking, two moments of a step each](images/charstudio_walk.jpg)
 
 ## How they move
 
@@ -155,6 +159,11 @@ that person the first time it plays (0.2 ms, then 10 to 40 KB in memory):
 - Age, weight, sex, `posture` and the seed give a steady personal way of moving: an old person takes short, low steps,
   stooped, with little arm swing; a heavy one stands and steps wider; everybody's stride, cadence and swing differ by a
   few per cent.
+
+- Standing and walking are our own, since the recordings are of a fighter (crouched, head down, arms out): people stand
+  upright with the weight on one leg, feet a little turned out, arms hanging and fingers curled, no two arms alike; they
+  walk heel first over a straight leg, the hips drop and turn, the arms swing against the legs. Talking, phoning and
+  carrying take the recording's arms on that body.
 
 | Kind | Clips |
 | --- | --- |
@@ -172,6 +181,27 @@ Clips of the same name in the file are replaced by the library's; other clips st
 To look at them without the engine: `CLIPS=walk,run PEOPLE=adult,elder VIEW=90 SHEET=sheet.png cargo test --release
 --bin autbot contact_sheet -- --ignored` draws a contact sheet.
 
+## Life in a face
+
+People near the camera live without being told to (setting `character_life`, on; `character_life_distance`, 25 m). It is
+worked out each frame from who somebody is and the time (src/charlife/), over the clip and before anything set by hand:
+`set_morph_weights`, cutscenes, `set_ik_target` and interactions win.
+
+- **Eyes.** A blink every 2 to 6 seconds (a quarter of a second, one in seven double, often one with a long look aside).
+  The gaze leaps from one thing to the next and is never quite still; the head follows a little later, and only for
+  part of the way. The lids go up and down with the eyes.
+- **What they look at.** Whoever they talk with (a listener nearly always, a speaker looks away to think), the way they
+  walk and the ground some steps on, other people, and the player who comes within 4.5 m or stands in front of them.
+- **Talk.** Two people who face each other within 2.8 m, one of them with a talking clip (`idle_talk`, `sit_talk`),
+  take turns: one moves the mouth, the brows and the head in phrases, the other nods, smiles and listens. Somebody on
+  the phone (`idle_phone`) talks and listens too. An entity named as `entity` or `speaker` of `play_dialogue` speaks
+  while the line lasts, whatever clip it plays.
+- **Body.** Breath in chest and shoulders, deeper and faster after a run; a little sway of the trunk and head.
+- **Mood.** A resting expression of their own from the entity's id, and now and then something that passes over the face.
+
+Expressions, speech and breath reach to half the distance, blinks and looks to all of it; people out of view further
+than 8 m away are left alone. `sim life` in the performance report is what it costs.
+
 ## Numbers
 
 From a release build on a 4-core cloud machine without a GPU, one person from a seed, dressed (`generation_times`;
@@ -179,9 +209,9 @@ the range is a repeated run with other work on the machine):
 
 | Detail | Vertices (all pieces) | Triangles | Generation | `.glb` |
 | --- | --- | --- | --- | --- |
-| crowd | about 9,000 | 12,500 | 95 to 130 ms | 1.4 MB |
-| standard | about 20,600 | 33,500 | 88 to 170 ms | 3.0 MB |
-| hero | about 52,000 | 94,000 | 95 to 160 ms | 8.1 MB |
+| crowd | 8,500 to 10,800 | 13,000 to 15,500 | 0.3 to 0.6 s | 1.4 MB |
+| standard | 40,000 to 60,000 | 70,000 to 100,000 | 1 to 2.5 s | 6 to 9 MB |
+| hero | 90,000 to 150,000 | 170,000 to 260,000 | 3 to 8 s | 13 to 20 MB |
 
 The previous generator needed 26,000, 75,000 and 191,000 vertices, 0.34, 1.45 and 3.9 s, and 5, 16 and 39 MB for the
 same three. Hats, beards, long hair and layers add up to 5,000 vertices at crowd and standard detail. A crowd person keeps
@@ -224,7 +254,7 @@ used. Sources and licences: `assets/human/LICENSES.md`.
 - **Eighteen skins.** Two people of the same age band, sex and ancestry share pores, moles and wrinkles; shape, tone,
   freckles, eyes, hair and beard differ.
 - **Wrinkles** do not fold with expressions; they come with the skin's age.
-- **Hair** is sheets of strands, not strands. Very close up the sheets can be told apart.
+- **Hair** is ribbons of a few dozen strands, not strands. At crowd detail single ribbons can be told apart close up.
 - **Cloth and hair** are simulated on a coarse proxy (XPBD with body capsules, [CLOTH_AND_HAIR.md](CLOTH_AND_HAIR.md)).
 - **Skin detail** (dirt, sweat, blood, injury) uses the skin's UVs, so marks can break at their seams.
-- **Children** share the adults' garments, fitted down. There are no children's clothes as such.
+- **Children** wear the same patterns, cut to their own bodies, and are dressed differently by default (no ties or suits).

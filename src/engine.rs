@@ -230,6 +230,8 @@ pub struct Engine {
     pub studio: crate::studio::Studio,
     /// Animated glTF entities and their models.
     pub anims: crate::anim::Anims,
+    /// blinks, looks, breath and speech of people near the camera (charlife/)
+    pub charlife: crate::charlife::World,
     /// hierarchy, selection, prefabs and hot reload (sceneedit/)
     pub sceneedit: crate::sceneedit::SceneEdit,
     /// BeamNG vehicles: mods, the soft-body simulation, driving (vehicle/world.rs)
@@ -492,6 +494,7 @@ impl Engine {
         let (cosmos, sites) = build_cosmos(universe, &settings).expect("default universe");
         let n = cosmos.bodies.len();
         let home = cosmos.home;
+        crate::vehicle::procedural::warm_up();
         let mut e = Engine {
             cosmos,
             sites,
@@ -560,6 +563,7 @@ impl Engine {
             studio: Default::default(),
             cinematic: Default::default(),
             anims: Default::default(),
+            charlife: Default::default(),
             sceneedit: Default::default(),
             vehicles: Default::default(),
             character: Default::default(),
@@ -1205,8 +1209,11 @@ impl Engine {
             };
             c.home_body = fb == self.cosmos.home;
             // (ids stay unique with the highest ones unloaded: the world store remembers its highest)
-            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(self.world.store.max_id);
-            c.next_id = c.next_id.max(max_id);
+            // (`agent::tick` has seen to it for the list as it was at the end of the last update)
+            if !self.agent.knows_list(c.entities.len(), c.entities.last().map(|e| e.id)) {
+                c.next_id = c.next_id.max(c.entities.iter().map(|e| e.id).max().unwrap_or(0));
+            }
+            c.next_id = c.next_id.max(self.world.store.max_id);
         }
         let t = crate::perf::Stopwatch::new();
         self.guarded("scripts", |e| e.scripts.update(dt as f64, &mut e.script_inited));
@@ -1605,9 +1612,10 @@ impl Engine {
         };
         let sun_int = sun_int * fog.2;
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        // the lit town round the camera, for the colour of its night
+        // the town round the camera (what its cars mirror), and how it is lit, for the colour of its night
+        let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+        let built_up = crate::architect::agent::built_up(at.x as f32, at.z as f32);
         let city_light = if night > 0.0 || dark > 0.0 {
-            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
             crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
         } else {
             0.0
@@ -2213,7 +2221,7 @@ impl Engine {
         let seen = {
             let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
             let outside = 1.0 - (0.58 + 0.12 * (1.0 - moon.1.min(1.0))) * dark;
-            mix(outside, mix(1.65, 0.31 / mix(0.15, 0.24, city_light), dark), indoors)
+            mix(outside, mix(1.8, 0.33 / mix(0.15, 0.24, city_light), dark), indoors)
         };
         let (room_heads, room_data, plain) = crate::roomlight::pick(rooms);
         lights.extend(plain);
@@ -2379,7 +2387,7 @@ impl Engine {
             fog: [fog.0, fog.1, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
-            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
+            world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), built_up],
             cascade_splits: [splits[1], splits[2], splits[3], splits[4]],
             misc: [s.canopy_height, s.grass_distance.min(GRASS_MAX), s.shadow_strength, self.camera_water_depth().map_or(0.0, |d| d.max(0.0) as f32)],
             frustum: main_planes.map(|p| p.to_array()),

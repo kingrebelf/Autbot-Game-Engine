@@ -1560,10 +1560,13 @@ impl F {
 
     fn wall_cabinets(&mut self) {
         let (w, d, h) = (self.w * 0.5, self.d * 0.5, self.h);
-        let m = if self.e >= 5 { plain(self.pick(&[[0.82, 0.81, 0.78], [0.33, 0.38, 0.35], [0.66, 0.63, 0.57], [0.27, 0.31, 0.37]]), 0.5) } else { self.c.wood };
+        // (the colour of the units under them)
+        let m = self.kitchen_colours().0;
         self.k.bx([-w, 0.0, -d], [w, h, d - 0.02], &m);
-        self.fronts(-w, w, 0.0, h, d - 0.02, (self.w / 0.45).round().max(1.0) as usize, 1, false, &m);
-        self.k.bx([-w, -0.012, -d], [w, 0.0, d - 0.03], &self.c.dark.clone());
+        self.fronts(-w, w, 0.0, h, d - 0.02, (self.w / 0.5).round().max(1.0) as usize, 1, false, &m);
+        // a rail under them hides the lamps over the worktop
+        self.k.bx([-w, -0.035, d - 0.045], [w, 0.0, d - 0.027], &m);
+        self.k.bx([-w, h, -d], [w, h + 0.012, d + 0.004], &m);
     }
 
     fn wall_shelf(&mut self) {

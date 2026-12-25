@@ -1409,10 +1409,11 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     if (far < 1.0) {
         let t = ground_grain(S_ASPHALT, uv_in);
         // tar hides them on a new road, years of tyres and frost bring them out
-        let bare = (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
+        // (traffic fills the gaps between them with dust and rubber: from a standing eye they are a fine grain, not gravel)
+        let bare = 0.55 * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
         b *= mix(vec3f(1.0), t.c, bare);
         rough += (t.rough - 0.85) * 0.7 * bare;
-        slope = t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
+        slope = 0.6 * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
         ao = mix(1.0, t.ao, bare);
         g_grain = (t.h - 0.55) * 0.004 * near;
     }
@@ -2057,7 +2058,8 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
 
 // Earth and gravel. Layer: 1 gravel, 2 a road's verge, 4 no road (so no ruts), 2 + 4 a verge kept as lawn, 8 bark mulch,
 // 16 a street of beaten earth in a town.
-fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
+// `run`: 1 along a street of beaten earth, 0 where another joins it.
+fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
     if ((layer & 6u) == 6u) {
         // (a bank below a town pavement is kept grass)
         return lawn_mat(uv, vec3f(0.062, 0.104, 0.040), fw, wq);
@@ -2083,21 +2085,39 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     var rough = 0.95;
     var ruts = 0.0;
     var grown = 0.0;
+    var kerb_stones = 0.0;
     if ((layer & 16u) == 16u) {
         // feet, hooves and wheels over the whole width: beaten flat and pale in the middle, loose dust and sand blown
-        // up along the walls, wheel lines here and there that nobody keeps to
+        // up along the walls
         let trod = clamp(0.75 + 0.5 * vn(wq * 0.23, 253u) - 0.13 * abs(uv.y), 0.0, 1.0);
         let loose = smoothstep(0.35, 0.8, 1.0 - trod + 0.35 * n);
-        let line = abs(fract(uv.y * 0.62 + 0.35 * vn(vec2f(uv.x * 0.07, 2.5), 265u)) - 0.5);
-        ruts = (1.0 - smoothstep(0.03, 0.10, line)) * smoothstep(0.0, 0.5, vn(uv * vec2f(0.13, 0.7), 266u)) * (1.0 - loose) * (1.0 - smoothstep(0.05, 0.2, fw));
         b *= mix(1.0 + 0.10 * trod, 1.16, loose);
-        b *= 1.0 - 0.16 * ruts;
-        h = n * 0.012 + fine * mix(0.002, 0.006, loose) - ruts * 0.008;
+        // the ways most people take, one on either side of the carts: dry, pale and smooth, winding a little
+        let sway = 0.55 * vn(vec2f(uv.x * 0.06, 4.5), 268u) + 0.18 * vn(vec2f(uv.x * 0.31, 6.5), 268u);
+        // (nor on a square, nor across a junction, where the lines of two streets would be cut off at each other)
+        let along = select(run, 0.0, (layer & 4u) != 0u);
+        let way = along * (1.0 - smoothstep(0.18, 0.62, abs(abs(uv.y + sway) - 1.75) + 0.16 * n));
+        b = mix(b, b * vec3f(1.42, 1.38, 1.30), 0.75 * way);
+        // two pairs of cart ruts that cross and part again, deep and damp where they hold, trodden shut in places
+        for (var k = 0u; k < 2u; k++) {
+            let s = f32(k);
+            let axle = uv.y + 0.75 * vn(vec2f(uv.x * 0.045, 2.5 + 9.0 * s), 265u) + 0.10 * vn(vec2f(uv.x * 0.7, 3.5 + 9.0 * s), 265u);
+            let off = abs(abs(axle) - 0.74);
+            let held = smoothstep(-0.35, 0.25, vn(vec2f(uv.x * 0.11, 1.5 + 9.0 * s), 266u));
+            let aa = 0.4 * fw;
+            ruts = max(ruts, (1.0 - smoothstep(0.05 - min(aa, 0.04), 0.13 + aa, off + 0.03 * fine)) * held * (1.0 - 0.6 * s));
+            h += 0.008 * held * smoothstep(0.10, 0.17, off) * (1.0 - smoothstep(0.17, 0.32, off));
+        }
+        ruts *= along * (1.0 - smoothstep(0.12, 0.4, fw));
+        b *= 1.0 - 0.42 * ruts;
+        h += n * -0.008 + fine * mix(-0.003, 0.001, loose) - ruts * 0.022;
+        // kicked out of the way, the stones gather along the edges
+        kerb_stones = along * smoothstep(2.1, 3.3, abs(uv.y) + 0.7 * n);
         // wind and feet leave the loose sand in small waves
         let wave = sin(uv.x * 34.0 + 5.0 * vn(uv * 1.7, 267u) + uv.y * 9.0) * (1.0 - smoothstep(0.02, 0.06, fw));
         h += wave * 0.0022 * loose;
         rough -= 0.10 * trod * (1.0 - loose);
-        ruts = max(ruts, 0.8 * trod * (1.0 - loose));
+        ruts = max(ruts, 0.8 * max(trod * (1.0 - loose), way));
     } else if ((layer & 6u) == 0u) {
         // two ruts a cart's width apart, wandering a little; washboard and hoof marks between
         let wander = 0.18 * vn(vec2f(uv.x * 0.11, 0.5), 265u) + 0.05 * vn(vec2f(uv.x * 0.9, 1.5), 265u);
@@ -2129,7 +2149,7 @@ fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         ao = mix(1.0, t.ao, on);
     }
     // stones: a few in earth, everything in gravel, thrown out of the ruts
-    let clear = 1.0 - 0.75 * ruts;
+    let clear = (1.0 - 0.75 * ruts) * (1.0 + 2.5 * kerb_stones);
     for (var k = 0u; k < 2u; k++) {
         let many = select(13.0, 41.0, k == 1u);
         let st = loose_stones(rot2(uv) * 0.5 + vec2f(f32(k) * 7.3), many, select(0.10, select(0.55, 0.95, k == 1u), gravel) * clear, 213u + k, fw);
@@ -3212,7 +3232,7 @@ fn bead_layer(q: vec2f, cell: f32, fill: f32, seed: u32) -> vec3f {
     let k = hash2(i32(c.x), i32(c.y), seed);
     let r = vec4f(f32(k & 255u), f32((k >> 8u) & 255u), f32((k >> 16u) & 255u), f32(k >> 24u)) / 255.0;
     if (r.x > fill) { return vec3f(0.0); }
-    let rad = mix(0.12, 0.34, r.y * r.y) * (0.6 + 0.4 * fill);
+    let rad = mix(0.12, 0.36, r.y * sqrt(r.y)) * (0.6 + 0.4 * fill);
     var d = (p - c - 0.5 - (r.zw - 0.5) * (0.96 - 2.0 * rad)) / rad;
     // (none quite round)
     d *= 1.0 + 0.16 * sin(atan2(d.y, d.x) * 2.0 + r.w * 6.28);
@@ -3233,16 +3253,16 @@ fn bead_runs(q: vec2f, seed: u32) -> vec3f {
     let y = q.y + t + 0.035 * sin(t * 21.0 + r.x * 6.0) * smoothstep(0.1, 0.4, r.x);
     let row = floor(y / span);
     let k2 = hash2(i32(c), i32(row), seed + 1u);
-    if ((k2 & 255u) > 150u) { return vec3f(0.0); }
+    if ((k2 & 255u) > 190u) { return vec3f(0.0); }
     let up = y - row * span - 0.03; // metres above the drop's middle
     let path = (0.5 + 0.28 * vn(vec2f(q.y * 9.0, c * 3.1), seed + 2u)) * w;
     let dx = q.x - c * w - path;
-    let head = 0.0034;
+    let head = 0.0040;
     var d = vec2f(dx, up * select(1.0, 0.55, up > 0.0)) / head;
     let l = dot(d, d);
     if (l < 1.0) { return vec3f(d * (0.35 + 0.85 * l), 1.0); }
     if (up > 0.0 && up < span * 0.7) {
-        let thin = 0.0017 * (1.0 - up / (span * 0.7)) * (0.7 + 0.5 * vn(vec2f(q.y * 160.0, c), seed + 3u));
+        let thin = 0.0021 * (1.0 - up / (span * 0.7)) * (0.7 + 0.5 * vn(vec2f(q.y * 160.0, c), seed + 3u));
         if (abs(dx) < thin) { return vec3f(dx / thin * 0.7, 0.0, 0.8); }
     }
     return vec3f(0.0);
@@ -3279,7 +3299,7 @@ fn rain_beads(e: Ent, rel: vec3f, n: vec3f, fwm: f32) -> Beads {
     if (steep > 0.02 && a.y < 0.62) {
         g = bead_runs(q, 951u) * large * steep * min(smoothstep(0.0, 0.15, G.wet.z) + 0.25 * amount, 1.0);
     }
-    if (g.z <= 0.0) { g = bead_layer(q, 0.016, amount * mix(0.75, 0.45, steep), 954u) * large; }
+    if (g.z <= 0.0) { g = bead_layer(q, 0.016, amount * mix(0.9, 0.72, steep), 954u) * large; }
     if (g.z <= 0.0 && small > 0.0) { g = bead_layer(q + 0.31, 0.0058, amount * 0.8, 955u) * small; }
     if (g.z <= 0.0) { return o; }
     o.cover = g.z;
@@ -3386,6 +3406,10 @@ fn car_plate(uv: vec2f, seed: u32, fw: f32) -> Mt {
 
 struct Car { m: Mt, coat: vec2f };
 
+// The share of the daylight outside that reaches the seats and linings of a cabin through its glass: seen from the
+// street a cabin is dark, and that is what the sky mirrored in its panes stands out against.
+const CABIN_LIGHT: f32 = 0.3;
+
 // uv: where on the car the point was when it was built, in metres (along, up; from 2 on: the bonnet, windows and roof);
 // amounts in Ent.shade: y dirt, z the plate's number, w flakes in the paint.
 // worn: 0 sound .. 1 crushed (src/vehicle/bend.rs, in the vertex's occlusion byte).
@@ -3488,14 +3512,15 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             m.rough = 0.12;
             m.f0 = 0.05;
         }
-        case 6u, 15u: { m.rough = 0.92; m.f0 = 0.02; }
+        case 6u, 15u: { m.rough = 0.92; m.f0 = 0.02; m.ao = select(1.0, CABIN_LIGHT, layer == 15u); }
         case 8u: { // woven cloth
             let w = sin(uv.x * 2600.0) * sin(uv.y * 2600.0) * near;
             m.alb = base * (1.0 + 0.25 * w + 0.1 * n1);
             m.rough = 0.9;
             m.f0 = 0.03;
+            m.ao = CABIN_LIGHT;
         }
-        case 9u: { m.h = vn(uv * 420.0, 707u) * 0.00008 * near; m.rough = 0.48; }
+        case 9u: { m.h = vn(uv * 420.0, 707u) * 0.00008 * near; m.rough = 0.48; m.ao = CABIN_LIGHT; }
         case 12u: { // turned steel: rings, a skin of rust where the pads do not reach
             m.alb = base * (0.5 + 0.12 * sin(length(uv) * 2400.0) * near);
             m.f0 = 0.42;
@@ -3550,7 +3575,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
 // ------------------------------------------------------------------ fragment
 
 // Textured PBR materials (material 63): shaders/pbr.wgsl replaces this stub where the GPU has texture arrays.
-struct PbrOut { valid: bool, albedo: vec3f, n: vec3f, rough: f32, f0: f32, ao: f32, emit: vec3f, alpha: f32, cut: f32, shade: u32, ext: vec4f, layer: vec4f, sheen: vec3f };
+struct PbrOut { valid: bool, albedo: vec3f, n: vec3f, rough: f32, f0: f32, ao: f32, emit: vec3f, alpha: f32, cut: f32, shade: u32, ext: vec4f, layer: vec4f, sheen: vec3f, tint: vec3f };
 // PBR_STUB_BEGIN
 fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
     var o: PbrOut;
@@ -3558,7 +3583,227 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
     return o;
 }
 fn pbr_blend(flags: u32) -> bool { return false; }
+fn pbr_extra(flags: u32, k: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f { return vec4f(-1.0); }
+fn pbr_base(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, or_else: vec3f) -> vec3f { return or_else; }
 // PBR_STUB_END
+
+// ------------------------------------------------------------------ cloth and leather close up (human/fabric.rs)
+//
+// A garment's picture holds its seams, pockets and wear; the stuff itself is made here, at any closeness: the pattern
+// woven or printed into it, then the threads, stitches or grain. `ext`: x the kind of stuff + 16 x the pattern,
+// yz the metres one picture spans, w the pattern's colour (8 bits a channel, square roots). Every line is averaged
+// over the pixel's footprint, and the threads are gone where a pixel covers one.
+
+const STUFF_TWILL: u32 = 2u;    // suits, trousers
+const STUFF_DENIM: u32 = 3u;
+const STUFF_JERSEY: u32 = 4u;   // t-shirts, hoodies
+const STUFF_KNIT: u32 = 5u;     // jumpers, cardigans, scarves
+const STUFF_WOOL: u32 = 6u;     // felted wool, tweed
+const STUFF_LEATHER: u32 = 7u;
+const STUFF_SATIN: u32 = 8u;
+const STUFF_CORD: u32 = 9u;     // corduroy
+const STUFF_LINEN: u32 = 10u;   // coarse, uneven: linen, homespun
+const STUFF_SUEDE: u32 = 11u;
+
+// How much of a pixel `fw` wide at `x` lies in a band `duty` wide of every `period` (centred on 0).
+fn cloth_band(x: f32, period: f32, duty: f32, fw: f32) -> f32 {
+    let w = max(fw, period * 0.004) / period;
+    let t = x / period;
+    let a = t - w * 0.5 + duty * 0.5;
+    let b = t + w * 0.5 + duty * 0.5;
+    return clamp((floor(b) * duty + min(fract(b), duty) - floor(a) * duty - min(fract(a), duty)) / w, 0.0, 1.0);
+}
+
+// The share of the pattern's colour at `q` (metres across and along the stuff).
+fn cloth_pattern(kind: u32, q: vec2f, fw: f32) -> f32 {
+    switch kind {
+        case 1u: { return cloth_band(q.x, 0.011, 0.42, fw); }                       // shirt stripes
+        case 2u: {                                                                    // gingham, flannel check
+            let a = cloth_band(q.x, 0.034, 0.5, fw);
+            let b = cloth_band(q.y, 0.034, 0.5, fw);
+            return (a + b) * 0.5;
+        }
+        case 3u: { return cloth_band(q.x, 0.016, 0.055, fw) * 0.75; }               // pinstripe
+        case 4u: { return cloth_band(q.y, 0.026, 0.36, fw); }                       // sailor's stripes
+        case 5u: {                                                                    // tartan
+            let a = max(cloth_band(q.x, 0.085, 0.42, fw), 0.0) * 0.6 + cloth_band(q.x + 0.0425, 0.085, 0.05, fw) - cloth_band(q.x, 0.085, 0.05, fw) * 0.45;
+            let b = max(cloth_band(q.y, 0.085, 0.42, fw), 0.0) * 0.6 + cloth_band(q.y + 0.0425, 0.085, 0.05, fw) - cloth_band(q.y, 0.085, 0.05, fw) * 0.45;
+            return clamp((a + b) * 0.62, 0.0, 1.0);
+        }
+        case 6u: {                                                                    // herringbone
+            let col = q.x / 0.011;
+            let up = select(-1.0, 1.0, fract(col * 0.5) < 0.5);
+            let k = 1.0 - smoothstep(0.35, 0.9, fw / 0.0032);
+            return mix(0.5, cloth_band(q.y + up * q.x, 0.0032, 0.5, fw * 1.3), k) * 0.8;
+        }
+        case 7u: {                                                                    // dots
+            let c = vec2f(q.x / 0.018, q.y / 0.0156);
+            let r = floor(c.y);
+            let d = length((vec2f(fract(c.x + 0.5 * fract(r * 0.5) * 2.0), fract(c.y)) - 0.5) * vec2f(0.018, 0.0156));
+            return mix(smoothstep(0.0031 + fw * 0.6, 0.0031 - fw * 0.6, d), 0.1, smoothstep(0.4, 1.0, fw / 0.016));
+        }
+        case 8u: {                                                                    // a small flower print
+            let far = smoothstep(0.35, 1.0, fw / 0.03);
+            if (far >= 1.0) { return 0.27; }
+            var m = 0.0;
+            for (var k = 0u; k < 2u; k++) {
+                let g = q / mix(0.041, 0.026, f32(k)) + vec2f(f32(k) * 7.3, f32(k) * 3.1);
+                let id = vec2i(floor(g));
+                let r = vec2f(hashf(id.x, id.y, 911u + k), hashf(id.x, id.y, 921u + k));
+                let d = (fract(g) - 0.3 - 0.4 * r) * mix(0.041, 0.026, f32(k));
+                let a = atan2(d.y, d.x) + r.x * 6.0;
+                let size = mix(0.0105, 0.0055, f32(k)) * (0.75 + 0.35 * r.y);
+                let edge = size * (0.72 + 0.28 * cos(a * 5.0));
+                let l = length(d);
+                m = max(m, smoothstep(edge + fw * 0.6, edge - fw * 0.6, l) * (1.0 - 0.7 * smoothstep(size * 0.28, size * 0.2, l)));
+            }
+            return mix(m, 0.27, far);
+        }
+        case 9u: { return max(cloth_band(q.x, 0.055, 0.03, fw), cloth_band(q.y, 0.065, 0.027, fw)) * 0.7; } // windowpane
+        case 10u: {                                                                   // fair isle bands
+            let row = floor(q.y / 0.055);
+            let y = fract(q.y / 0.055) * 0.055;
+            let zig = abs(fract(q.x / 0.022) - 0.5) * 0.022;
+            let k = 1.0 - smoothstep(0.3, 1.0, fw / 0.012);
+            let on = smoothstep(-fw, fw, 0.0034 - abs(y - 0.016 - zig * (1.0 - 2.0 * fract(row * 0.5)))) + cloth_band(q.y - 0.042, 0.055, 0.07, fw);
+            return mix(0.3, clamp(on, 0.0, 1.0), k);
+        }
+        default: { return 0.0; }
+    }
+}
+
+// One stitch of a knitted face: two legs that lean together into a V. x across, y along, both in stitches.
+fn knit_height(c: vec2f) -> f32 {
+    let u = fract(c.x) - 0.5;
+    let v = fract(c.y + abs(u) * 1.15);
+    let leg = abs(abs(u) - 0.25) * 4.0;
+    return sqrt(max(1.0 - leg * leg, 0.0)) * (0.55 + 0.45 * sin(v * 3.14159265));
+}
+
+// The height of the threads (1: their tops) at `q`, and `pitch`-relative lighter threads.
+fn cloth_height(kind: u32, q: vec2f) -> f32 {
+    switch kind {
+        case 2u, 3u: {
+            // twill: floats of the warp lying in steep diagonal ribs, the weft between them
+            let p = select(0.00095, 0.00125, kind == 3u);
+            let d = fract((q.x + q.y * 0.62) / p);
+            let along = fract(q.y / (p * 1.9) + floor((q.x + q.y * 0.62) / p) * 0.37);
+            return sqrt(max(1.0 - pow(abs(d * 2.0 - 1.0), 2.5), 0.0)) * (0.72 + 0.28 * sin(along * 3.14159265));
+        }
+        case 4u: { return knit_height(q / vec2f(0.00115, 0.00095)); }
+        case 5u: { return knit_height(q / vec2f(0.0046, 0.0034)); }
+        case 9u: {
+            let d = fract(q.x / 0.0026) * 2.0 - 1.0;
+            return sqrt(max(1.0 - d * d, 0.0));
+        }
+        case 7u, 11u: {
+            // the grain of hide: cells between fine creases
+            let p = q / 0.0016;
+            let i = vec2i(floor(p));
+            var a = 9.0;
+            var b = 9.0;
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let g = i + vec2i(x, y);
+                    let o = vec2f(g) + vec2f(hashf(g.x, g.y, 931u), hashf(g.x, g.y, 932u)) - p;
+                    let d = dot(o, o);
+                    if (d < a) { b = a; a = d; } else if (d < b) { b = d; }
+                }
+            }
+            return smoothstep(0.0, 0.32, sqrt(b) - sqrt(a));
+        }
+        default: {
+            // plain weave: threads over and under each other
+            let p = select(select(0.00075, 0.0014, kind == 10u), 0.0011, kind == 6u);
+            let c = q / p;
+            let o = fract((floor(c.x) + floor(c.y)) * 0.5) * 2.0;
+            let f = fract(c) * 2.0 - 1.0;
+            let warp = sqrt(max(1.0 - f.x * f.x, 0.0)) * (0.55 + 0.45 * cos(f.y * 1.5707963));
+            let weft = sqrt(max(1.0 - f.y * f.y, 0.0)) * (0.55 + 0.45 * cos(f.x * 1.5707963));
+            return select(max(warp * 0.7, weft), max(warp, weft * 0.7), o > 0.5);
+        }
+    }
+}
+
+fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ext: vec4f, tint: vec3f) {
+    let bits = u32(ext.x + 0.5);
+    let kind = bits & 15u;
+    let pat = bits >> 4u;
+    let q = vec2f(uv.x * ext.y, -uv.y * ext.z);
+    let gx = vec2f(dux.x * ext.y, -dux.y * ext.z);
+    let gy = vec2f(duy.x * ext.y, -duy.y * ext.z);
+    let fw = max(max(length(gx), length(gy)), 1e-6);
+    if (pat != 0u) {
+        let c = u32(ext.w + 0.5);
+        let two = vec3f(vec3u(c >> 16u, c >> 8u, c) & vec3u(255u)) / 255.0;
+        // (what the garment's picture did to its first colour, it does to the second)
+        let m = max(max(tint.r, tint.g), max(tint.b, 0.004));
+        let shade = dot((*s).albedo, vec3f(1.0)) / max(dot(tint, vec3f(1.0)), 0.004);
+        (*s).albedo = mix((*s).albedo, two * two * min(shade, 1.6), cloth_pattern(pat, q, fw));
+    }
+    // beyond a few metres a pixel covers many threads: their roughness is in the material already
+    if (fw > 0.0028) { return; }
+    let r1 = cross(dpy, (*s).n);
+    let r2 = cross((*s).n, dpx);
+    let det = dot(dpx, r1);
+    if (abs(det) < 1e-16) { return; }
+    // where a metre across and along the stuff points in the world
+    let inv = gx.x * gy.y - gx.y * gy.x;
+    if (abs(inv) < 1e-16) { return; }
+    let T = normalize((dpx * gy.y - dpy * gx.y) / inv);
+    let B = normalize((dpy * gx.x - dpx * gy.x) / inv);
+    // --- unevenness between the folds and the threads: the hand of the cloth
+    let soft = 1.0 - smoothstep(0.0009, 0.0028, fw);
+    var g = vec2f(0.0);
+    if (kind != STUFF_LEATHER) {
+        let e = 0.002;
+        let c0 = vn(q * vec2f(95.0, 60.0), 941u);
+        g += vec2f(vn((q + vec2f(e, 0.0)) * vec2f(95.0, 60.0), 941u) - c0, vn((q + vec2f(0.0, e)) * vec2f(95.0, 60.0), 941u) - c0) * 0.05 * soft;
+        // threads thicker and thinner along their length (slubs), and the dye that took to them unevenly
+        let slub = vn(q * vec2f(1300.0, 70.0), 943u) * (1.0 - smoothstep(0.0003, 0.0011, fw)) + vn(q * vec2f(60.0, 1300.0), 944u) * (1.0 - smoothstep(0.0003, 0.0011, fw));
+        var amount = 0.05;
+        if (kind == STUFF_LINEN) { amount = 0.13; } else if (kind == STUFF_WOOL) { amount = 0.11; } else if (kind == STUFF_DENIM) { amount = 0.10; } else if (kind == STUFF_SATIN) { amount = 0.02; }
+        (*s).albedo *= 1.0 + slub * amount + c0 * 0.035 * soft;
+    } else {
+        let c0 = vn(q * 160.0, 945u);
+        (*s).rough = clamp((*s).rough + c0 * 0.07 * soft, 0.08, 1.0);
+    }
+    // --- the threads themselves
+    var pitch = 0.0009;
+    var deep = 0.30;
+    switch kind {
+        case 2u: { pitch = 0.0010; deep = 0.26; }
+        case 3u: { pitch = 0.0013; deep = 0.42; }
+        case 4u: { pitch = 0.0011; deep = 0.26; }
+        case 5u: { pitch = 0.0042; deep = 0.75; }
+        case 6u: { pitch = 0.0013; deep = 0.30; }
+        case 7u: { pitch = 0.0020; deep = 0.22; }
+        case 8u: { pitch = 0.0006; deep = 0.06; }
+        case 9u: { pitch = 0.0026; deep = 0.70; }
+        case 10u: { pitch = 0.0015; deep = 0.45; }
+        case 11u: { pitch = 0.0016; deep = 0.12; }
+        default: {}
+    }
+    let near = 1.0 - smoothstep(0.2, 0.52, fw / pitch);
+    if (near > 0.0) {
+        let e = pitch * 0.12;
+        // (one loop, not three calls: the compiler lays every call out in full, and all entities pay for a bigger program)
+        var hs = vec3f(0.0);
+        for (var k = 0u; k < 3u; k++) {
+            hs[k] = cloth_height(kind, q + e * vec2f(f32(k == 1u), f32(k == 2u)));
+        }
+        let h = hs.x;
+        g += (hs.yz - h) * (deep * near / 0.12 * 0.35);
+        // light is lost between the threads
+        (*s).albedo *= 1.0 - (1.0 - h) * near * deep * 0.75;
+        (*s).ao *= 1.0 - (1.0 - h) * near * deep * 0.5;
+        if (kind == STUFF_DENIM) {
+            // the undyed weft shows between the blue ribs
+            (*s).albedo = mix((*s).albedo, vec3f(0.42, 0.43, 0.45), (1.0 - smoothstep(0.1, 0.6, h)) * 0.38 * near);
+        }
+    }
+    (*s).n = normalize((*s).n - T * g.x - B * g.y);
+}
 
 @fragment
 fn fs(i: VOut) -> @location(0) vec4f {
@@ -3683,7 +3928,7 @@ fn shade(i: VOut) -> vec4f {
         case 43u: { m = asphalt(uv, base, px, layer, u32(i.tint * 3.0 + 0.5), wq); }
         case 66u: { m = highway(uv, base, i.tint, px, layer, wq); }
         case 44u: { m = cobbles(uv, base, fw, layer, wq); }
-        case 45u: { m = dirt(uv, base, fw, layer, wq); }
+        case 45u: { m = dirt(uv, base, fw, layer, wq, i.tint); }
         case 46u: { m = paving(uv, base, fw, layer, wq); }
         case 55u: { m = curb(uv, base, fw); }
         case 56u: { m = lawn_mat(uv, base, fw, wq); }
@@ -3799,7 +4044,9 @@ fn shade(i: VOut) -> vec4f {
             if ((p.shade & 15u) == SHADE_HAIR && G.shade.y > 0.5 && p.cut != 0.0) {
                 // hair cards: cut out by a dither of their alpha that changes every frame, which TAA averages into
                 // soft strands (a material that was see-through: by its alpha alone)
-                let d = ign(i.clip.xy);
+                // (each ribbon of strands with its own turn of it: ribbons over one another then hide what lies beneath
+                // as strands do, by one's gaps and the other's, not by the thickest alone)
+                let d = fract(ign(i.clip.xy) + p.layer.y);
                 let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
                 if (p.alpha < t) { discard; }
             } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
@@ -3815,6 +4062,10 @@ fn shade(i: VOut) -> vec4f {
             s.f0 = p.f0;
             s.ao = p.ao * mix(1.0, i.ao, 0.85);
             add = p.emit;
+            // cloth and leather of people's clothes (ext.y: the metres their picture spans)
+            if ((p.shade & 15u) == 0u && p.ext.y > 0.0) {
+                cloth_close(&s, uv, dux, duy, dpx, dpy, p.ext, p.tint);
+            }
         }
     } else if (mid == M_GLASS) {
         // glass: lit() gives the sky's reflection and the sun's glint; the room behind is added
@@ -3939,19 +4190,32 @@ fn shade(i: VOut) -> vec4f {
             default: {}
         }
     }
+    if (mid == M_CAR || mid == 60u || mid == 62u) { g_street = G.world.w; }
     if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;
         s.sss = sh_ext;
         s.coat = vec4f(sh_layer.xyz, curv);
         s.sheen = sh_sheen;
+        s.tangent = s.n;
+        if ((shade & 15u) == SHADE_EYE) {
+            eye_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), -i.rel / max(dist, 1e-4), dist);
+        }
         if ((shade & 15u) == SHADE_SKIN) {
             s.f0 = 0.028;
+            if (mid == 63u && dist < SKIN_FAR) {
+                skin_close(&s, i.flags, uv, dux, duy, dpx, dpy, normalize(i.normal), sh_layer, sh_sheen, dist);
+            }
             if (e.shade.w > 0.0) {
                 skin_detail(&s, uv, fw, u32(e.shade.w));
             }
         }
         if ((shade & 15u) == SHADE_HAIR) {
             s.tangent = strand_dir(s.n, dpx, dpy, dux, duy, normalize(e.model[1].xyz), sh_ext.w);
+            if (sh_layer.x > 0.0 && sh_layer.z < 0.03) {
+                // (the hair beneath the locks lies on its picture in no direction: down the head, then)
+                s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
+                s.sss.z *= 0.35;
+            }
             s.f0 = 0.046;
         }
         // the entity's dirt: dust and grime in patches, most on its lower part, over every layer (rain turns it
@@ -4043,6 +4307,173 @@ fn strand_dir(n: vec3f, dpx: vec3f, dpy: vec3f, dux: vec2f, duy: vec2f, up: vec3
         t = cross(n, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(n.x) > 0.9));
     }
     return normalize(t);
+}
+
+// Beyond this a generated person's skin is its picture alone (m).
+const SKIN_FAR: f32 = 14.0;
+// Beyond this its relief is smaller than a pixel.
+const PORES_FAR: f32 = 5.0;
+
+// Skin near the camera (generated people, charstudio): what a photograph on a mesh lacks. The colour follows what lies
+// under it (blood in the cheeks, nose, ears and knuckles, thin dark lids, a shaved beard's shadow, blotches and age
+// spots), oil and roughness follow the zones of the face, and pores, furrows and the lips' lines give it relief with a
+// different grain in each place. The maps (tools/human/skin_maps.py) are the same for everybody and lie over the skin's
+// uvs; `who` (melanin, age, weathering, redness) and `more` (beard, oil, a number of its own) are the person's
+// (charstudio/human/mod.rs skin_traits). Leaves two normals: s.n, which the light under the skin sees, softened, and
+// s.tangent, the surface's own, for the shine. s.coat.w becomes how curved the part is (1/m), from the maps: the screen's
+// derivatives give one number a triangle.
+fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ng: vec3f, who: vec4f, more: vec3f, dist: f32) {
+    let z = pbr_extra(flags, 0u, uv, dux, duy);
+    if (z.x < 0.0) { return; }
+    let y = pbr_extra(flags, 1u, uv, dux, duy);
+    let near = 1.0 - smoothstep(SKIN_FAR * 0.6, SKIN_FAR, dist);
+    let mel = who.x;
+    let fair = 1.0 - mel;
+    let lips = z.y;
+    // --- colour: light crosses the skin twice, so what lies in it multiplies (Beer-Lambert)
+    let own = vec2f(more.z, fract(more.z * 7.31)) * 5.0;
+    let big = pbr_extra(flags, 2u, uv * 5.3 + own, dux * 5.3, duy * 5.3);
+    let mid = pbr_extra(flags, 2u, uv.yx * 19.0 + own, dux.yx * 19.0, duy.yx * 19.0);
+    let blotch = (big.w - 0.5) * 1.2 + (mid.w - 0.5) * 0.8;
+    let worn = clamp(who.z * 0.7 + who.y * 0.5, 0.0, 1.0);
+    // (what haemoglobin takes out: green and blue; and melanin: blue most)
+    let blood = (z.z * (0.07 + 0.19 * who.w) + blotch * (0.06 + 0.05 * worn) * (0.5 + z.z)) * mix(1.0, 0.45, mel) * (0.35 + 0.65 * (*s).ao);
+    let brown = blotch * 0.05 * (0.5 + worn) + y.y * (0.08 + 0.14 * who.y + 0.10 * mel);
+    var dye = blood * vec3f(0.05, 0.62, 0.52) + brown * vec3f(0.45, 0.85, 1.15);
+    // age spots and moles, few on the young
+    let spots = pbr_extra(flags, 3u, uv * 6.1 + own.yx, dux * 6.1, duy * 6.1).w;
+    dye += spots * (0.48 * who.y * worn) * fair * (1.0 - lips) * vec3f(0.75, 0.95, 1.1);
+    var a = (*s).albedo * exp(-dye * near);
+    // lips: more blood through thinner skin; on dark skin browner towards the edge
+    let lum = dot(a, vec3f(0.3, 0.6, 0.1));
+    a = mix(a, mix(a, vec3f(lum), 0.45) * mix(vec3f(0.86, 0.66, 0.66), vec3f(0.74, 0.60, 0.60), mel) * (1.0 + 0.5 * (mid.w - 0.5)), lips * near * 0.85);
+    // the shadow of a shaved beard: dark hair seen through the skin looks blue-grey
+    let stub = more.x * y.x * (0.75 + 0.5 * mid.w) * near;
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * vec3f(0.62, 0.66, 0.72), stub * mix(0.42, 0.25, mel));
+
+    // the photographs' lids and hollows are orange (their own soft shade, taken for colour): skin there is thin and
+    // rather violet, and what light reaches a fold is no redder than the light beside it
+    let fold = (1.0 - y.z) * max(y.y * 0.55, (1.0 - (*s).ao) * 0.5) * (1.0 - lips) * near;
+    // (between the lids the photographs hold the eye itself, a grey smear: the lids' wet edge and the red corner
+    // get the flesh's own colour instead)
+    a = mix(a, vec3f(1.16, 0.88, 0.80) * mix(0.38, 0.10, pow(mel, 0.7)), y.z * 0.85 * near);
+    a = mix(a, vec3f(dot(a, vec3f(0.3, 0.6, 0.1))) * mix(vec3f(1.22, 0.94, 0.84), vec3f(1.28, 0.93, 0.74), mel), fold);
+
+    // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
+    let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
+    var rough = (*s).rough + 0.05 - 0.10 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
+    rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
+    var cavity = 1.0;
+    let bent = (*s).n;
+    if (dist < PORES_FAR) {
+        // the directions u and v grow in, scaled alike (a skewed map keeps its proportions)
+        let r1 = cross(dpy, ng);
+        let r2 = cross(ng, dpx);
+        let T = r1 * dux.x + r2 * duy.x;
+        let B = r1 * dux.y + r2 * duy.y;
+        let k = inverseSqrt(max(max(dot(T, T), dot(B, B)), 1e-24)) * sign(dot(dpx, r1));
+        // (the hands lie in the picture at a bit over half the face's size)
+        let hand = step(0.36, uv.x) * step(uv.x, 0.78) * step(0.79, uv.y);
+        let q = uv * mix(1.0, 1.85, hand);
+        let g = mix(1.0, 1.85, hand);
+        // pores under a millimetre apart, and the unevenness of a few millimetres they sit in
+        let p1 = pbr_extra(flags, 2u, q * 46.0, dux * g * 46.0, duy * g * 46.0);
+        let p2 = pbr_extra(flags, 2u, q.yx * 15.0 + own, dux.yx * g * 15.0, duy.yx * g * 15.0);
+        // furrows; on the lips drawn out across them
+        let f = mix(vec2f(38.0, 38.0) * g, vec2f(16.0, 92.0), step(0.5, lips));
+        let l1 = pbr_extra(flags, 3u, uv * f, dux * f, duy * f);
+        let fade = 1.0 - smoothstep(PORES_FAR * 0.6, PORES_FAR, dist);
+        let skin = 1.0 - lips;
+        let old = who.y;
+        // (arms, neck and legs: finer and flatter than a face's skin, and dry)
+        let limb = 1.0 - clamp(max(z.x * 12.0 - 0.4, max(hand, z.z * 3.0)), 0.0, 1.0);
+        let w1 = (0.14 + 0.75 * y.w) * (1.0 - 0.7 * limb) * skin * (0.8 + 0.4 * more.y);
+        let w2 = (0.12 + 0.20 * y.w + 0.10 * worn) * (1.0 - 0.75 * limb) * skin;
+        let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
+        let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
+        let tilt = (T * d.x + B * d.y) * (k * fade);
+        (*s).tangent = normalize(bent + tilt);
+        // (light spreads under the skin before it leaves: the diffuse light sees less of the relief)
+        (*s).n = normalize(bent + tilt * 0.45);
+        // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
+        let hole = clamp(p1.z * w1 * 0.9 + l1.z * wl * 0.7, 0.0, 1.0) * fade;
+        cavity = 1.0 - 0.75 * hole;
+        a *= exp(-hole * vec3f(0.16, 0.30, 0.34));
+        rough += (0.05 * (p2.w - 0.5) + 0.07 * limb) * fade;
+    }
+    (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
+    (*s).rough = clamp(rough, 0.12, 0.85);
+    (*s).f0 = 0.028 * cavity * mix(1.0, 1.25, lips);
+    // how curved the part is: a head's 8/m, a nose's or an ear's 60
+    (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
+    // light goes further in fair skin; melanin stops it near the surface
+    (*s).sss = vec4f((*s).sss.rgb * mix(vec3f(1.0), vec3f(0.55, 0.6, 0.7), mel), (*s).sss.w);
+}
+
+// A generated person's eye (charstudio/human/wear.rs eyeballs): one surface, over whose front the clear cornea
+// stands. The iris is a flat disc 2.4 mm behind the cornea's top, seen where the bent ray meets it, so it lies deep and
+// swells as the eye turns; the light the cornea gathers falls on the side away from the sun; the shine is the
+// cornea's and the tear film's (s.tangent), sharp enough to mirror the sun and the sky. Works in iris radii.
+const EYE_IRIS_R: f32 = 0.118;  // pack.rs IRIS_R
+const EYE_CORNEA: f32 = 1.42;   // wear.rs CORNEA
+fn eye_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, ng: vec3f, v: vec3f, dist: f32) {
+    // (pack.rs EYE_CENTRES)
+    let c0 = vec2f(0.7105, 0.2965);
+    let c1 = vec2f(0.2905, 0.7100);
+    let c = select(c1, c0, distance(uv, c0) < distance(uv, c1));
+    let p = (uv - c) / EYE_IRIS_R;
+    let r = length(p);
+    (*s).f0 = 0.025;
+    (*s).rough = 0.10;
+    // (the white is no whiter than skin: pinkish grey, yellower on the old)
+    (*s).albedo *= mix(vec3f(0.80, 0.76, 0.73), vec3f(0.76, 0.68, 0.58), (*s).sss.x);
+    (*s).tangent = ng;
+    let r1 = cross(dpy, ng);
+    let r2 = cross(ng, dpx);
+    let det = dot(dpx, r1);
+    if (abs(det) < 1e-16 || r > 3.0) { return; }
+    let gu = (r1 * dux.x + r2 * duy.x) / det;
+    let gv = (r1 * dux.y + r2 * duy.y) / det;
+    let gr = gu * p.x + gv * p.y;
+    if (dot(gr, gr) < 1e-12) { return; }
+    // the ball's normal leans from the way the eye looks by as much as the point lies off the middle
+    let out = normalize(gr);
+    // (the iris radius against the ball's: 5.85 mm to about 15)
+    let si = min(r * 0.39, 0.99);
+    let co = sqrt(1.0 - si * si);
+    let axis = normalize(ng * co - out * si);
+    let lat = normalize(ng * si + out * co);
+    let cs = min(r / EYE_CORNEA, 0.98);
+    let nc = axis * sqrt(1.0 - cs * cs) + lat * cs;
+    // the cornea runs into the white over the limbus
+    let rim = smoothstep(0.90, 1.16, r);
+    (*s).tangent = normalize(mix(nc, ng, rim));
+    let behind = 1.0 - smoothstep(0.92, 1.10, r);
+    if (behind > 0.0 && dist < 8.0) {
+        let top = sqrt(max(EYE_CORNEA * EYE_CORNEA - r * r, 0.0)) - sqrt(EYE_CORNEA * EYE_CORNEA - 1.0);
+        var t = refract(-v, nc, 1.0 / 1.336);
+        let down = max(-dot(t, axis), 0.25);
+        let off = (t + axis * dot(-t, axis)) * ((max(top, 0.0) + 0.12) / down);
+        // back into the picture: u and v run along gu and gv, laid flat on the iris
+        let fu = normalize(gu - axis * dot(gu, axis));
+        let fv = normalize(gv - axis * dot(gv, axis));
+        var q = p + vec2f(dot(off, fu), dot(off, fv));
+        let ql = length(q);
+        // (past the iris' root the ray ends in the dark under the limbus)
+        let root = smoothstep(0.96, 1.16, ql);
+        q *= min(1.0, 1.0 / max(ql, 1e-4));
+        let col = pbr_base(flags, c + q * EYE_IRIS_R, dux, duy, (*s).albedo) * (1.0 - 0.8 * root);
+        // the iris is a shallow bowl, and the cornea throws the light on its far side
+        let n_iris = normalize(axis - lat * 0.45 * r);
+        (*s).albedo = mix((*s).albedo, col * 0.72, behind);
+        (*s).n = normalize(mix(ng, n_iris, behind));
+        (*s).coat.w = 0.0;
+    }
+    // (sss carries the eye's age this far; lit() reads nothing of it)
+    (*s).rough = mix(0.045, 0.13, rim);
+    // (the lids' and the lashes' shade: a soft dark band under the upper lid, and towards the corners)
+    (*s).albedo *= mix(vec3f(0.42, 0.36, 0.34), vec3f(1.0), smoothstep(0.12, 0.72, (*s).ao));
 }
 
 // Anchor the marks in the skin atlas so they follow both skinning and facial expressions.
@@ -4195,7 +4626,16 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let pc = P.view_proj * vec4f(i.rel + (tr - rd) * depth, 1.0);
     var suv = pc.xy / max(pc.w, 1e-4) * vec2f(0.5, -0.5) + 0.5;
     if (pc.w <= 1e-4 || any(suv < vec2f(0.0)) || any(suv > vec2f(1.0))) { suv = px; }
-    let behind = textureSampleLevel(fb_color, lin_sampler, suv, 0.0).rgb;
+    var behind = textureSampleLevel(fb_color, lin_sampler, suv, 0.0).rgb;
+    if (mid == 60u) {
+        g_street = G.world.w;
+        // What is seen right through a car has crossed a second pane, which this pass drew under this one and lost
+        // (last frame's distances tell: nothing inside a car is that far behind its glass).
+        if (front && G.light.w > 0.5) {
+            let far = textureLoad(fb_depth, vec2i(suv * vec2f(textureDimensions(fb_depth))), 0).x - dist;
+            behind *= mix(vec3f(1.0), tint * 0.86, smoothstep(2.0, 3.0, far));
+        }
+    }
     // the reflection (lit of a black surface), and for a coloured one its own light, by its alpha
     var s0 = s;
     s0.albedo = vec3f(0.0);

@@ -66,8 +66,8 @@ impl Stance {
     }
 
     /// Clips to try, best first. `t` is seconds, `id` whose they are: long stands change now and then, and no two
-    /// people change together.
-    pub fn clips(&self, id: u32, t: f64, speaking: bool) -> &'static [&'static str] {
+    /// people change together. `company`: somebody is there to talk to.
+    pub fn clips(&self, id: u32, t: f64, speaking: bool, company: bool) -> &'static [&'static str] {
         let phase = (t * (0.055 + 0.03 * quirk(id, 11) as f64) + quirk(id, 12) as f64 * 40.0) as u64;
         let roll = quirk(id, 0x7_0000 + phase);
         match self {
@@ -81,17 +81,21 @@ impl Stance {
             Stance::FoldArms => if roll < 0.6 { &["idle_fold_arms", "idle"] } else { &["idle_look", "idle"] },
             Stance::Phone => &["idle_phone", "idle"],
             Stance::Report => &["idle_phone", "idle_talk", "idle"],
+            // (gestures are for somebody: whoever still waits for the others just stands there)
+            Stance::Talk if !company => Stance::Stand.clips(id, t, false, false),
             Stance::Talk => match () {
                 _ if speaking => &["idle_talk", "idle"],
-                _ if roll < 0.25 => &["yes", "idle"],
-                _ if roll < 0.33 => &["idle_no", "idle"],
+                // (a hand held out for half of its time)
+                _ if roll < 0.1 => &["yes", "idle"],
+                _ if roll < 0.18 => &["idle_no", "idle"],
                 _ if roll < 0.6 => &["idle_fold_arms", "idle"],
                 _ if roll < 0.8 => &["idle_shift", "idle"],
                 _ => &["idle"],
             },
             Stance::Argue => if speaking { &["idle_no", "idle_talk", "idle"] } else { &["idle_fold_arms", "idle"] },
-            Stance::Sit => if speaking || roll < 0.2 { &["sit_talk", "sit_idle"] } else { &["sit_idle"] },
-            Stance::Eat => if roll < 0.7 { &["consume", "idle"] } else { &["idle"] },
+            Stance::Sit => if speaking { &["sit_talk", "sit_idle"] } else { &["sit_idle"] },
+            // (not "consume": with nothing in it that is a hand held out at nothing)
+            Stance::Eat => Stance::Queue.clips(id, t, false, false),
             Stance::Window => if roll < 0.6 { &["idle"] } else { &["idle_fold_arms", "idle"] },
             Stance::Queue => match () {
                 _ if roll < 0.35 => &["idle_phone", "idle"],
@@ -531,11 +535,11 @@ mod tests {
     fn idles_are_not_in_step() {
         let mut at = std::collections::HashMap::new();
         for id in 0..60 {
-            *at.entry(Stance::Stand.clips(id, 100.0, false)[0]).or_insert(0) += 1;
+            *at.entry(Stance::Stand.clips(id, 100.0, false, false)[0]).or_insert(0) += 1;
         }
         assert!(at.len() >= 3 && at.values().all(|n| *n < 45), "{at:?}");
         // someone standing for minutes does more than one thing
-        let mine: std::collections::HashSet<&str> = (0..40).map(|t| Stance::Stand.clips(7, t as f64 * 10.0, false)[0]).collect();
+        let mine: std::collections::HashSet<&str> = (0..40).map(|t| Stance::Stand.clips(7, t as f64 * 10.0, false, false)[0]).collect();
         assert!(mine.len() >= 2);
     }
 

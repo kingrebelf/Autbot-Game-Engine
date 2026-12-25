@@ -166,6 +166,8 @@ const TURN: [f64; 3] = [0.075, 0.12, 0.06];
 /// Share of the flank's parameter below the turn, and of its height.
 const W0: f64 = 0.78;
 const H0: f64 = 0.84;
+/// Width of the wing's strip between the rear door and the wheel arch.
+const DOGLEG: f64 = 0.05;
 /// The row of a flank's grid that follows the line along the side (`along_line`).
 const LINE: f64 = 0.70 / H0 * W0;
 /// The same for the glasshouse, and how wide its turn into the roof is.
@@ -449,6 +451,26 @@ impl Coach {
     fn chin(&self, s: f64) -> f64 {
         if self.classic() { self.brow(s) - 0.235 } else if self.square() { self.brow(s) - 0.17 } else { self.brow(s) - mix(0.075, 0.125, smooth(0.35, 0.95, s)) }
     }
+    /// The joint between the front bumper and the wing: along the lamp's lower edge, then down to the wheel arch, which it
+    /// meets well below the top.
+    fn front_joint(&self, s: f64, y: f64) -> f64 {
+        if self.classic() {
+            return self.chin(s);
+        }
+        let ra = self.arch_r();
+        let end = self.lamp_end();
+        self.to_arch(self.chin(s), y, end, (self.l.axle_f - ra * 0.80).max(end + 0.06))
+    }
+    /// How far back the headlamp reaches.
+    fn lamp_end(&self) -> f64 {
+        let s = if self.square() { 1.02 } else { 1.08 } * self.l.hw / 0.9 + 0.01;
+        self.round.on(self.round.angle(s)).y
+    }
+    /// `z`, falling between `from` and `to` (where the wheel arch is 0.6 of its radius over the hub) and on beyond it.
+    fn to_arch(&self, z: f64, y: f64, from: f64, to: f64) -> f64 {
+        let t = ((y - from) / (to - from)).clamp(0.0, 1.6);
+        z + (self.r + self.arch_r() * 0.60 - z) * t.powf(1.6)
+    }
     /// The middle of a round headlamp and its radius.
     fn eye(&self) -> (f64, f64, f64) {
         let s = 0.70 * self.l.hw / 0.9;
@@ -510,9 +532,18 @@ impl Coach {
         let lo = d - 0.085 - mix(0.075, 0.15, smooth(0.25, 0.6, g)) + 0.05 * smooth(0.75, 1.0, g);
         both(both(z - hi, lo - z, 0.012), both(a - t, t - b, 0.02), 0.02)
     }
+    /// The joint between the rear bumper and the side: level round the corner, then down to the wheel arch.
+    fn rear_side_joint(&self, t: f64, y: f64) -> f64 {
+        let z = self.rear_joint(t);
+        if self.classic() {
+            return z;
+        }
+        let (a, ra) = (self.l.axle_r, self.arch_r());
+        self.to_arch(z, y, (a + ra * 1.45).min(self.l.hl - 0.12), a + ra * 0.80)
+    }
     /// Height of the joint between the rear bumper and what is above it.
     fn rear_joint(&self, t: f64) -> f64 {
-        self.l.deck - if self.square() || self.classic() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
+        self.l.deck - if self.van { 0.52 } else if self.square() || self.classic() { 0.40 } else { 0.31 } + 0.03 * smooth(0.6, 1.2, t)
     }
     /// Half the width of the boot lid or rear door.
     fn lid(&self) -> f64 {
@@ -569,7 +600,7 @@ impl Coach {
         let kr = smooth(0.35, 0.95, n.y);
         let turn = self.turn(kf, kr);
         // (a coarse model's panels lap over, so no light shows between them)
-        self.round.dist(o) + turn - 0.003 * self.coarse
+        self.round.dist(o) + turn - 0.003 * self.coarse - 0.0015
     }
     /// The bonnet's rear edge, bowed like the windscreen's foot.
     fn hood_end(&self, x: f64) -> f64 {
@@ -602,7 +633,18 @@ impl Coach {
         let d0 = doors[0];
         // a door's edge: upright, a little curved
         let line = |y: f64, z: f64| y + 0.05 * ((z - sill) / 0.7 - 0.45).powi(2) - 0.01;
-        let sh = self.s_at(-l.hl + 0.02).max(self.hood_w(-l.hl)); // where the bonnet's side edge meets the nose
+        // where the bonnet's side edge meets the nose, and goes on straight down it
+        let sh = if self.classic() {
+            self.s_at(-l.hl + 0.02).max(self.hood_w(-l.hl))
+        } else {
+            let past = |s: f64| { let q = self.flank(s, 1.0); q.x - self.hood_w(q.y) };
+            let (mut a, mut b) = (0.3, 1.6);
+            for _ in 0..30 {
+                let m = (a + b) * 0.5;
+                if past(m) < 0.0 { a = m } else { b = m }
+            }
+            a
+        };
         // (a round lamp sits in the wing: under the bonnet's edge the wing reaches further in)
         let sw = if self.classic() { self.eye().0 - self.eye().2 - 0.05 } else { sh };
         let s0 = self.s_at(d0) + 0.12;
@@ -610,7 +652,7 @@ impl Coach {
 
         // front wing
         self.skin(&mut b, (0.3, s0), (0.0, 1.0), (0.028, 0.028), deep, 0.0, PAINT, |a| {
-            let low = if a.p.y < l.axle_f { self.chin(a.u) + 0.0 - a.p.z } else { sill - a.p.z };
+            let low = if a.p.y < l.axle_f { self.front_joint(a.u, a.p.y) - a.p.z } else { sill - a.p.z };
             let from = if a.p.z < self.brow(a.u) { sw } else { sh };
             let nose = both(self.brow(a.u) - a.p.z, sh - a.u, 0.0);
             let above = if a.p.y < -l.hl + 0.5 { nose.min(low.max(-(self.headlamp(a.u, a.p.z)))).max(-self.headlamp(a.u, a.p.z)) } else { low.max(-self.headlamp(a.u, a.p.z)) };
@@ -620,7 +662,7 @@ impl Coach {
         self.skin(&mut h, (0.0, sh + 0.02), (0.55, 1.0), (0.03, 0.014), Edge { depth: 0.02, ..STEEL }, 0.0, PAINT, |a| both(self.brow(a.u) - a.p.z, a.u - sh, 0.0));
         // bumper, front
         self.skin(&mut f, (0.0, self.s_at(l.axle_f)), (0.0, 0.95), (0.024, 0.018), deep, 0.0, bumper, |a| {
-            let hi = if self.classic() && a.u > sw || self.headlamp(a.u, a.p.z) < 0.05 || a.p.y > -l.hl + 0.45 { a.p.z - self.chin(a.u) } else { a.p.z - self.brow(a.u) };
+            let hi = if self.classic() && a.u > sw || self.headlamp(a.u, a.p.z) < 0.05 || a.p.y > self.lamp_end() { a.p.z - self.front_joint(a.u, a.p.y) } else { a.p.z - self.brow(a.u) };
             let hi = hi.max(-self.headlamp(a.u, a.p.z));
             hi.max(arch(&a)).max(-self.grille(a.u, a.p.z)).max(-self.intake(a.u, a.p.z)).max(-self.fog(a.u, a.p.z)).max(a.p.y - l.axle_f)
         });
@@ -629,15 +671,15 @@ impl Coach {
         for i in 0..last {
             let (y0, y1) = (doors[i], doors[i + 1]);
             self.skin(&mut b, (self.s_at(y0) - 0.06, self.s_at(y1) + 0.08), (0.0, 1.0), (0.035, 0.03), STEEL, 0.0, PAINT, |a| {
-                both(both(line(y0, a.p.z) - a.p.y, a.p.y - line(y1, a.p.z), 0.0), sill - a.p.z, 0.035).max(0.05 - self.from_arch(a.p.y, a.p.z))
+                both(both(line(y0, a.p.z) - a.p.y, a.p.y - line(y1, a.p.z), 0.0), sill - a.p.z, 0.035).max(if a.p.y > 0.0 { DOGLEG } else { 0.0 } - self.from_arch(a.p.y, a.p.z))
             });
         }
         let yl = doors[last];
         self.skin(&mut b, (self.s_at(yl) - 0.5, len), (0.0, 1.0), (0.03, 0.026), deep, 0.0, PAINT, |a| {
             let t = len - a.u;
-            let ahead = (line(yl, a.p.z) - a.p.y).max(-0.05 + self.from_arch(a.p.y, a.p.z) * if a.p.y < l.axle_r { 1.0 } else { -1.0 } - if a.p.y < l.axle_r { 0.0 } else { 1.0 });
-            let ahead = ahead.min(line(yl, a.p.z) - a.p.y);
-            let low = if a.p.y > l.axle_r { self.rear_joint(t) - a.p.z } else { sill - a.p.z };
+            // (with a narrow strip down the front of the arch, which the door is cut round)
+            let ahead = (line(yl, a.p.z) - a.p.y).min(self.from_arch(a.p.y, a.p.z) - DOGLEG);
+            let low = if a.p.y > l.axle_r { self.rear_side_joint(t, a.p.y) - a.p.z } else { sill - a.p.z };
             ahead.max(low).max(arch(&a)).max(-self.taillamp(t, a.p.z)).max(self.lid() - t)
         });
         // sill
@@ -652,7 +694,7 @@ impl Coach {
         // bumper, rear
         self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, bumper, |a| {
             let t = len - a.u;
-            (a.p.z - self.rear_joint(t)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z))
+            (a.p.z - self.rear_side_joint(t, a.p.y)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z))
         });
         self.skin(&mut r, (len - 0.75 * l.hw / 0.9, len), (0.0, 0.5), (0.05, 0.02), RAW, -0.016, PLASTIC, |a| self.valance(len - a.u, a.p.z) - 0.01);
         if self.classic() {
@@ -674,6 +716,11 @@ impl Coach {
             self.top_skin(&mut b, (0.0, self.lid() + 0.02), (l.tail - 0.02, wy.1), 0.035, STEEL, 0.0, PAINT, |a| self.on_lid(a.p.x, a.p.y).max(self.off_deck(a.p)));
         }
         self.top_skin(&mut h, (0.0, l.hw * l.hood_edge + 0.02), (wy.0, l.cowl + 0.05), 0.04, STEEL, 0.0, PAINT, |a| self.on_hood(a.p.x, a.p.y).max(self.off_deck(a.p)));
+        if !self.classic() && self.coarse < 1.5 {
+            // paint under the corner where the joints of bonnet, nose and wing meet, or it shows as a black chip
+            let c = self.flank(sh, 1.0);
+            self.top_skin(&mut b, (c.x - 0.04, c.x + 0.04), (c.y - 0.05, c.y + 0.07), 0.01, RAW, -0.0045, PAINT, |a| self.off_deck(a.p).max((a.p.x - self.hood_w(a.p.y)).abs() - 0.03));
+        }
         if self.classic() && self.coarse < 4.5 {
             self.spear(&mut h);
         }
@@ -692,19 +739,20 @@ impl Coach {
         // itself, so a panel cut coarsely shows no hole)
         let (behind, m) = if self.coarse < 1.5 { (-0.03, GAP) } else if self.coarse < 3.0 { (-0.03, SHUT) } else { (-0.014, PAINT) };
         // (what lies behind a bumper goes with it, so that a torn one bares the panel, the beam and the radiator)
-        let nose = |a: &At| both(a.u - 0.98 * l.hw / 0.9, a.p.z - self.chin(a.u) + 0.035, 0.0);
-        let tail = |a: &At| both(len - a.u - 1.0 * l.hw / 0.9, a.p.z - self.rear_joint(len - a.u) + 0.035, 0.0);
+        let nose = |a: &At| both(a.u - 0.98 * l.hw / 0.9, a.p.z - self.front_joint(a.u, a.p.y) + 0.035, 0.0);
+        let tail = |a: &At| both(len - a.u - 1.0 * l.hw / 0.9, a.p.z - self.rear_side_joint(len - a.u, a.p.y) + 0.035, 0.0);
         let whole = self.coarse >= 1.5;
         let dark = |a: &At| {
             let t = len - a.u;
-            (0.01 - self.from_arch(a.p.y, a.p.z)).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
+            // (nothing to hide low down, where the body turns under)
+            (0.03 - self.from_arch(a.p.y, a.p.z)).max(l.floor + 0.06 - a.p.z).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
                 // (the number plate's recess has a back of its own)
                 .max(-slab(t, a.p.z, (0.0, self.plate_r()), (0.30, 0.069), 0.0))
         };
-        self.skin(&mut b, (0.0, len), (0.03, 1.0), (0.12, 0.07), shadow, behind, m, |a| if whole { dark(&a) } else { dark(&a).max(-nose(&a)).max(-tail(&a)) });
+        self.skin(&mut b, (0.0, len), (0.03, 1.0), (if whole { 0.12 } else { 0.06 }, if whole { 0.07 } else { 0.035 }), shadow, behind, m, |a| if whole { dark(&a) } else { dark(&a).max(-nose(&a)).max(-tail(&a)) });
         if !whole {
-            self.skin(&mut f, (0.0, 1.1 * l.hw / 0.9), (0.03, 0.95), (0.12, 0.07), shadow, behind, m, |a| dark(&a).max(nose(&a) - 0.015));
-            self.skin(&mut r, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.12, 0.07), shadow, behind, m, |a| dark(&a).max(tail(&a) - 0.015));
+            self.skin(&mut f, (0.0, 1.1 * l.hw / 0.9), (0.03, 0.95), (0.05, 0.035), shadow, behind, m, |a| dark(&a).max(nose(&a) - 0.015));
+            self.skin(&mut r, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.05, 0.035), shadow, behind, m, |a| dark(&a).max(tail(&a) - 0.015));
             self.skin(&mut b, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.08, 0.05), shadow, -0.055, PRIMED, |a| dark(&a).max(tail(&a) - 0.03));
             self.nose_frame(&mut b);
         }
@@ -765,7 +813,7 @@ impl Coach {
                 let t = PI * mix(-0.06, 1.06, u);
                 let y = a - ra * t.cos();
                 let out = self.round.on(self.round.angle(self.s_at(y))).x;
-                DVec3::new(mix(xi, out - 0.02, v), y, self.r + (ra + 0.012) * t.sin())
+                DVec3::new(mix(xi, out - 0.032 - 0.06 * (1.0 - smooth(-0.1, 0.3, t.sin())), v), a - (y - a).signum() * -(ra + 0.026) * t.cos().abs(), self.r + (ra + 0.026) * t.sin())
             });
             b.sheet(&us, &[0.0, 1.0], DVec3::X, UNDER, |u, v| {
                 let t = PI * u;
@@ -773,7 +821,7 @@ impl Coach {
             });
         }
         b.sheet(&[0.0, 0.5, 1.0], &grid(0.0, 1.0, self.step(0.07)), -DVec3::Z, UNDER, |u, v| {
-            let y = mix(-l.hl + 0.12, l.hl - 0.12, v);
+            let y = mix(-l.hl + 0.22, l.hl - 0.12, v);
             let w = if self.from_arch(y, l.floor) < 0.02 { l.hw - 0.42 } else { self.round.on(self.round.angle(self.s_at(y))).x - 0.07 };
             DVec3::new(u * w, y, l.floor + 0.02)
         });
@@ -801,7 +849,8 @@ impl Coach {
         b.lump(DVec3::new(0.0, -l.hl + 0.27, l.floor + 0.09), DVec3::new(0.56 * k, 0.04, 0.025), id, 0.15, 6, PLASTIC, |q| q);
         b.lump(DVec3::new(0.53, -l.hl + 0.29, mix(l.floor, l.nose, 0.5)), DVec3::new(0.03, 0.035, (l.nose - l.floor) * 0.42), id, 0.15, 3, PLASTIC, |q| q);
         // the dark beside it, as far as the wheel's lining
-        b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::Y, UNDER, |u, v| DVec3::new(mix(0.5, l.hw - 0.09, u), -l.hl + 0.36, mix(l.floor + 0.03, l.nose - 0.05, v)));
+        let side = self.round.on(self.round.angle(self.s_at(-l.hl + 0.36))).x - 0.11;
+        b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::Y, UNDER, |u, v| DVec3::new(mix(0.5, side, u), -l.hl + 0.36, mix(l.floor + 0.09, l.nose - 0.05, v)));
     }
 
     /// Handles, mirror, the strip along the sill, the mudflap.
@@ -848,8 +897,8 @@ impl Coach {
                 let w = |d: f64| self.w_at((s.0 + s.1) * 0.5, l.floor + 0.42 + d);
                 self.skin(b, s, (w(-0.05), w(0.05)), (0.03, 0.008), Edge { gap: 0.0, roll: 0.004, depth: 0.012 }, 0.01, PLASTIC, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.floor + 0.42), ((s.1 - s.0) * 0.5, 0.042), 0.012));
             }
-            let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.25));
-            self.skin(b, s, (self.w_at(s.0, l.belt - 0.10), self.w_at(s.0, l.belt - 0.082)), (0.1, 0.02), RAW, 0.001, GAP, |_| -1.0);
+            let s = (self.s_at(doors[2] + 0.05), self.s_at(l.hl - 0.32));
+            self.skin(b, s, (self.w_at(s.0, l.belt - 0.12), self.w_at(s.0, l.belt - 0.06)), (0.04, 0.01), RAW, 0.0025, GAP, |q| slab(q.u, q.p.z, ((s.0 + s.1) * 0.5, l.belt - 0.09), ((s.1 - s.0) * 0.5, 0.009), 0.004));
             let len = self.round.len;
             self.skin(b, (len - 0.003, len), (self.w_at(len, self.rear_joint(0.0)), 1.0), (0.01, 0.05), RAW, 0.0015, GAP, |a| -slab(0.0, a.p.z, (0.0, self.plate_r()), (0.3, 0.085), 0.0));
         }

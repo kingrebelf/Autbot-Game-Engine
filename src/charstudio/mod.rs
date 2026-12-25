@@ -8,6 +8,8 @@
 
 pub mod human;
 #[cfg(test)]
+mod hems;
+#[cfg(test)]
 mod tests;
 
 use crate::engine::Engine;
@@ -148,7 +150,16 @@ pub struct Look {
     /// index into OUTFITS
     pub outfit: u8,
     pub variant: u8,
+    /// the time and part of the world whose clothes they wear (a year out of ERAS and an index into
+    /// `human::outfit::REGIONS`; 0: today, anywhere)
+    pub era: i16,
+    pub region: u8,
+    /// a cloak, shawl or coat over it
+    pub wrapped: bool,
 }
+
+/// The times that residents' clothes tell apart: (until this year, the year their clothes are drawn for).
+const ERAS: [(i32, i16); 10] = [(-3000, -8000), (500, 100), (1500, 1300), (1660, 1580), (1795, 1760), (1830, 1815), (1900, 1870), (1915, 1905), (1938, 1926), (DRESS_AS_TODAY, 1950)];
 
 /// Clothes by what people do: (name, garments as (kind, colour, pattern)). The first ones are everyday clothes.
 type Outfit = (&'static str, &'static [(&'static str, [f32; 3], &'static str)]);
@@ -165,9 +176,6 @@ const OUTFITS: &[Outfit] = &[
     ("overalls", &[("shirt", [0.07, 0.13, 0.26], "plain"), ("trousers", [0.06, 0.11, 0.22], "plain"), ("boots", [0.03, 0.025, 0.02], "plain")]),
     ("winter", &[("shirt", [0.30, 0.09, 0.08], "knit"), ("coat", [0.07, 0.065, 0.06], "plain"), ("jeans", [0.05, 0.08, 0.15], "denim"), ("boots", [0.06, 0.04, 0.025], "plain")]),
     ("fire", &[("tshirt", [0.02, 0.025, 0.05], "plain"), ("jacket", [0.32, 0.25, 0.10], "plain"), ("trousers", [0.30, 0.24, 0.10], "plain"), ("boots", [0.012, 0.012, 0.012], "plain")]),
-    // before there were ready-made clothes (women wear the dress for the shirt and trousers)
-    ("olden", &[("shirt", [0.50, 0.44, 0.34], "plain"), ("trousers", [0.12, 0.085, 0.055], "plain"), ("boots", [0.09, 0.05, 0.025], "plain")]),
-    ("olden_winter", &[("shirt", [0.50, 0.44, 0.34], "plain"), ("coat", [0.13, 0.09, 0.06], "plain"), ("trousers", [0.12, 0.085, 0.055], "plain"), ("boots", [0.09, 0.05, 0.025], "plain")]),
 ];
 /// From when people wear what they buy ready-made, and from when they dress as today.
 const READY_MADE: i32 = 1900;
@@ -210,18 +218,6 @@ fn own_clothes(outfit: u8) -> bool {
     matches!(OUTFITS[outfit as usize].0, "casual" | "smart" | "office" | "winter")
 }
 
-/// Wool and linen dyed with plants, by a number of the look: (kirtle, tunic or coat; trousers).
-fn plant_dyed(garment: &str, n: usize) -> Option<[f32; 3]> {
-    const TOPS: [[f32; 3]; 7] = [[0.40, 0.36, 0.29], [0.17, 0.125, 0.085], [0.13, 0.062, 0.05], [0.085, 0.10, 0.125], [0.105, 0.11, 0.075], [0.21, 0.165, 0.095], [0.15, 0.14, 0.13]];
-    const LEGS: [[f32; 3]; 4] = [[0.075, 0.06, 0.045], [0.12, 0.11, 0.10], [0.05, 0.042, 0.035], [0.14, 0.115, 0.085]];
-    match garment {
-        "shirt" | "dress" => Some(TOPS[n % TOPS.len()]),
-        "coat" => Some(TOPS[(n + 3) % TOPS.len()]),
-        "trousers" => Some(LEGS[n % LEGS.len()]),
-        _ => None,
-    }
-}
-
 /// Colours of what people wear to an office or in winter: (garment slot, colour, pattern) by a number of the look, so
 /// a pavement at half past eight is not a parade.
 fn own_colour(garment: &str, n: usize) -> Option<([f32; 3], &'static str)> {
@@ -257,6 +253,9 @@ pub fn resident_look(female: bool, age: f32, skin: f32, id: u32, occupation: &st
         band: if age < 13.0 { 0 } else if age < 32.0 { 1 } else if age < 60.0 { 2 } else { 3 },
         tone: (skin.clamp(0.0, 0.999) * 6.0) as u8,
         outfit,
+        era: 0,
+        region: 0,
+        wrapped: false,
         // people's own clothes come in more kinds than uniforms do
         variant: ((h >> 8) % if own_clothes(outfit) { 4 } else { 2 }) as u8,
     }
@@ -281,33 +280,24 @@ pub fn body_of(l: &Look) -> Result<(String, crate::anim::Model), String> {
 }
 
 impl Look {
-    fn olden(&self) -> bool {
-        OUTFITS[self.outfit as usize].0.starts_with("olden")
-    }
-
-    /// What the same person wears in another year.
-    pub fn in_year(mut self, year: i32, cold: bool) -> Look {
-        let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0) as u8;
-        if year < READY_MADE {
-            self.outfit = by(if cold { "olden_winter" } else { "olden" });
-        } else if year < DRESS_AS_TODAY {
-            self.outfit = match OUTFITS[self.outfit as usize].0 {
-                "casual" if self.band == 0 || self.female => by("olden"),
-                "casual" => by("smart"),
-                "builder" => by("overalls"),
-                "shop" => by("office"),
-                _ => self.outfit,
-            };
+    /// What the same person wears in another year, in a region of the architect's rules ("" or unknown: anywhere).
+    pub fn in_year(mut self, year: i32, region: &str, cold: bool) -> Look {
+        let Some(era) = ERAS.iter().find(|e| year < e.0) else { return self };
+        // (uniforms and overalls are as old as ready-made clothes; what was one's own is drawn for the time)
+        if year >= READY_MADE && !own_clothes(self.outfit) && !matches!(OUTFITS[self.outfit as usize].0, "shop" | "builder" | "nurse" | "fire") {
+            return self;
         }
-        self
+        let words = [("asia", "east_asia"), ("china", "east_asia"), ("japan", "east_asia"), ("middle_east", "middle_east"), ("arab", "middle_east"), ("africa", "africa"), ("america", "americas")];
+        let key = if region.contains("south_asia") { "middle_east" } else { words.iter().find(|w| region.contains(w.0)).map_or("europe", |w| w.1) };
+        Look { outfit: 0, era: era.1, region: human::outfit::REGIONS.iter().position(|r| *r == key).unwrap_or(0) as u8, wrapped: cold, ..self }
     }
 
     /// How badly `o` stands in for this look (None: not at all; a child is no stand-in for a grown-up).
     pub fn distance(&self, o: &Look) -> Option<u32> {
-        if (self.band == 0) != (o.band == 0) || self.female != o.female || self.olden() != o.olden() {
+        if (self.band == 0) != (o.band == 0) || self.female != o.female || (self.era, self.region) != (o.era, o.region) {
             return None;
         }
-        Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.variant != o.variant) as u32)
+        Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.wrapped != o.wrapped) as u32 * 6 + (self.variant != o.variant) as u32)
     }
 
     pub fn profile(&self) -> Value {
@@ -322,24 +312,23 @@ impl Look {
             "skin": {"tone": TONES[self.tone.min(5) as usize]},
             "detail": "crowd",
         });
+        if self.era != 0 {
+            p["year"] = json!(self.era);
+            p["region"] = json!(human::outfit::REGIONS[self.region as usize]);
+            p["cold"] = json!(self.wrapped);
+            return p;
+        }
         let clothes = OUTFITS[self.outfit as usize].1;
         if !clothes.is_empty() {
             let n = self.variant as usize * 5 + self.band as usize * 3 + self.tone as usize * 2 + self.female as usize;
             let own = own_clothes(self.outfit);
             let suit = clothes.iter().any(|g| g.0 == "jacket");
-            let olden = self.olden();
             p["clothing"] = json!(clothes
                 .iter()
-                .filter(|g| !(olden && self.female && g.0 == "trousers"))
                 .map(|(g, c, pat)| {
                     // (a suit's trousers match its jacket)
                     let by = if suit && *g == "trousers" { "jacket" } else { g };
-                    let g = match *g {
-                        "shirt" if olden && self.female => &"dress",
-                        _ => g,
-                    };
-                    let c = &plant_dyed(g, n).filter(|_| olden).unwrap_or(*c);
-                    let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, pat)) } else { (*c, *pat) };
+                    let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, *pat)) } else { (*c, *pat) };
                     let g = if self.female && self.variant == 1 && *g == "trousers" && own { "skirt" } else { g };
                     json!({"garment": g, "color": c, "pattern": pat})
                 })
@@ -488,7 +477,16 @@ fn create(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let mut out = made.to_json();
     if let Some(s) = p.get("spawn") {
         let s = s.as_object().ok_or("spawn must be an object like {\"position\": [0, 0, 5]}")?;
-        let pos = s.get("position").cloned().unwrap_or(json!([0.0, 0.0, 0.0]));
+        let mut pos = s.get("position").cloned().unwrap_or(json!([0.0, 0.0, 0.0]));
+        let snap = s.get("snap_to_ground").and_then(Value::as_bool).unwrap_or(true);
+        // (a street is drawn on a bed over the ground: shoes stand on it, not in it)
+        if snap
+            && !["body", "lat", "lon", "height"].iter().any(|k| s.contains_key(*k))
+            && let Some(q) = pos.as_array().filter(|a| a.len() == 3).and_then(|a| Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?]))
+        {
+            let lift = e.road_lift(q[0], q[2], e.ground_on(e.frame_body, q[0], q[2]) as f64);
+            pos = json!([q[0], q[1] + lift, q[2]]);
+        }
         let yaw = s.get("yaw").and_then(Value::as_f64).unwrap_or(0.0);
         let anim = s.get("animation").and_then(Value::as_str).unwrap_or("idle");
         let mut sp = json!({
@@ -496,7 +494,7 @@ fn create(e: &mut Engine, p: &Value) -> Result<Value, String> {
             "name": made.resolved["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&made.name),
             "position": pos,
             "rotation": [yaw, 0.0, 0.0],
-            "snap_to_ground": s.get("snap_to_ground").and_then(Value::as_bool).unwrap_or(true),
+            "snap_to_ground": snap,
             // (the model's own colours: an entity's colour multiplies its textures, and the default is 0.8)
             "color": [1.0, 1.0, 1.0],
             "animation": anim,
@@ -674,6 +672,9 @@ fn presets_tool(_e: &mut Engine, _p: &Value) -> Result<Value, String> {
         "facial_hair": human::profile::FACIAL_HAIR,
         "garments": human::profile::GARMENTS,
         "patterns": human::profile::PATTERNS,
+        "fabrics": human::profile::FABRICS,
+        "periods": human::outfit::PERIODS.iter().map(|p| json!({"name": p.0, "year": p.1})).collect::<Vec<_>>(),
+        "regions": human::outfit::REGIONS,
         "skin_tones": human::profile::TONES.iter().map(|t| t.0).collect::<Vec<_>>(),
         "colors": human::profile::COLORS.iter().map(|c| c.0).collect::<Vec<_>>(),
         "details": human::profile::DETAILS,
@@ -685,7 +686,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
     use crate::tools::{int, num, obj, string, Tool};
     vec![
         Tool::new("create_character", "character", "Make a rigged, animated person from a profile (Character Studio): body, face with eyes, teeth and 28 blend shapes (blinks, brows, smile, frown, jaw, 14 visemes), skin, hair, facial hair and clothes, on a UE-style humanoid skeleton. In the engine it has the whole library of about ninety human motions, fitted to its body, age and build (docs/CHARACTER_STUDIO.md, Animation); a copy written with out carries a core set of 26 for other programs. Written as a .glb (cached by the profile's hash in characters/cache/). Anything the profile leaves out is drawn from its seed. Use the result's model (character:<name>) with set_player_character, its path as a mesh, or pass spawn to place it. Profile fields: docs/CHARACTER_STUDIO.md and character_presets.")
-            .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern}], detail}. All optional."))
+            .param(obj("profile", "The person: {name, seed, describe, sex, age, height, weight, muscle, posture, body: {sliders}, face: {sliders}, skin: {tone, melanin, redness, freckles, weathering}, eyes: {color}, hair: {style, color}, facial_hair, clothing: [{garment, color, pattern, fabric}], year (what people of that time wear), region, cold (something warm over it), detail}. All optional."))
             .param(string("preset", "Start from a preset (character_presets), e.g. ruth, marcus; profile fields go over it."))
             .param(int("seed", "Seed for everything the profile leaves out (same seed, same person).").min(0.0))
             .param(string("name", "Name (also the registry key for character:<name>)."))
@@ -696,7 +697,7 @@ pub fn tools() -> Vec<crate::tools::Tool> {
             .returns("{name, model, path, hash, cached, ms, profile, stats?, entity?}")
             .run(create),
         Tool::new("character_presets", "character", "The Character Studio presets (example people such as Ruth, 72, warm and weathered) with their profiles, and every choice a profile can make: body and face sliders, hair styles, facial hair, garments, patterns, skin tones, colours, detail levels and the blend shape names.")
-            .returns("{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, skin_tones, colors, details, blend_shapes}")
+            .returns("{presets: [{name, description, profile}], sliders, hair_styles, facial_hair, garments, patterns, fabrics, periods, regions, skin_tones, colors, details, blend_shapes}")
             .run(presets_tool),
         Tool::new("edit_character", "character", "Change a generated character: changes are merged into its profile (objects key by key) and it is made again. An id changes one entity. A name updates all linked copies (including unloaded ones) and the player if wearing it. Copies keep their position and animation.")
             .param(int("id", "A character entity (made with create_character spawn).").min(0.0))
