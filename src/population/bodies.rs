@@ -536,7 +536,6 @@ pub fn choose(e: &mut Engine, now: f64) {
     let settle = e.time < e.population.settle_until;
     let st = &mut e.population;
     let near2 = st.settings.near_m * st.settings.near_m;
-    let far2 = near2.max(st.settings.far_m * st.settings.far_m);
     let time = e.time;
     // stands: kept while their owner stands there or is on the way
     let (index, residents) = (&st.cache.index, &st.residents);

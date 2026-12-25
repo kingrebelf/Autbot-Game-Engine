@@ -4,6 +4,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Crowds and traffic cost less
+- People and cars downtown take a fraction of the time they took: nobody searches the whole city's list of objects any
+  more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
+  looked at a few people at a time, and the clothes of someone new are prepared before they come into view. The streets
+  are as busy as before.
+- Turning the setting `city_life` off sends away the people and cars that came by themselves, and it stays off when
+  another scene is loaded.
+
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
   boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are

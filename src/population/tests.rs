@@ -93,7 +93,7 @@ fn populate_fills_homes_and_jobs_deterministically() {
 }
 
 fn run_day(places: &[Place], people: &mut [Resident], from: f64, hours: f64, step_h: f64) -> Vec<HashMap<Activity, usize>> {
-    let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
+    let homes: Lookup<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let mut log = vec![];
     let mut t = from;
     while t < from + hours {
@@ -140,7 +140,7 @@ fn people_keep_a_believable_day() {
 fn trips_take_time_and_end_at_the_door() {
     let places = town();
     let mut people = populate(&places, &GenOptions { seed: 5, max: 40, first_id: 1, incomers: 0 });
-    let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
+    let homes: Lookup<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let r = people.iter_mut().find(|r| r.occupation == "office worker").expect("an office worker");
     // just before their shift on a Monday
     let start = r.shift[0] as f64 - 0.5;
@@ -168,7 +168,7 @@ fn trips_take_time_and_end_at_the_door() {
 fn utility_choice_follows_needs() {
     let places = town();
     let people = populate(&places, &GenOptions { seed: 2, max: 0, first_id: 1, incomers: 0 });
-    let homes: HashMap<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
+    let homes: Lookup<u32, usize> = people.iter().map(|r| (r.id, r.home)).collect();
     let mut r = people.iter().find(|r| r.occupation == "retired" || r.occupation == "unemployed").expect("someone free").clone();
     let mut rng = Rng::new(1);
     // starving at lunchtime on a Saturday: eat
@@ -403,7 +403,7 @@ mod mind_tests {
         use super::super::sim::*;
         let places = town();
         let mut r = populate(&places, &GenOptions { seed: 4, max: 1, first_id: 1, incomers: 0 }).remove(0);
-        let homes = std::collections::HashMap::from([(r.id, r.home)]);
+        let homes = super::Lookup::from_iter([(r.id, r.home)]);
         r.trip = None;
         r.spot = None;
         r.at = Some(r.home);

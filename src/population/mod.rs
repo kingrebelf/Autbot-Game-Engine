@@ -60,13 +60,16 @@ impl Default for PopSettings {
     }
 }
 
+/// Asked for tens of thousands of people a second.
+pub type Lookup<K, V> = rustc_hash::FxHashMap<K, V>;
+
 /// Things looked up all the time, made again only when people come or go.
 #[derive(Default)]
 pub struct Cache {
     /// resident id -> where they are in the list
-    pub index: HashMap<u32, usize>,
-    homes: HashMap<u32, usize>,
-    households: HashMap<u64, Vec<usize>>,
+    pub index: Lookup<u32, usize>,
+    homes: Lookup<u32, usize>,
+    households: Lookup<u64, Vec<usize>>,
     key: (usize, u32, u32),
 }
 
@@ -181,11 +184,28 @@ impl PopState {
         if self.cache.key == key && self.cache.index.len() == key.0 {
             return;
         }
-        let mut households: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (i, r) in self.residents.iter().enumerate() {
-            households.entry(r.household).or_default().push(i);
+        // (a city of 300,000: all three at once, and only for those who are new when a town joins others)
+        let mut c = std::mem::take(&mut self.cache);
+        let known = c.key.0;
+        let grown = known > 0 && known < key.0 && c.index.len() == known && self.residents[known - 1].id == c.key.2 && c.key.1 == key.1;
+        let from = if grown { known } else { 0 };
+        if from == 0 {
+            c = Cache::default();
         }
-        self.cache = Cache { index: self.index(), homes: self.residents.iter().map(|r| (r.id, r.home)).collect(), households, key };
+        c.key = key;
+        let list = &self.residents[from..];
+        let Cache { index, homes, households, .. } = &mut c;
+        crate::engine::frame_pool().scope(|s| {
+            s.spawn(|_| index.extend(list.iter().enumerate().map(|(i, r)| (r.id, from + i))));
+            s.spawn(|_| homes.extend(list.iter().map(|r| (r.id, r.home))));
+            s.spawn(|_| {
+                households.reserve(list.len() / 3);
+                for (i, r) in list.iter().enumerate() {
+                    households.entry(r.household).or_default().push(from + i);
+                }
+            });
+        });
+        self.cache = c;
     }
 
     /// Where someone is now: their body, or where the simulation has them.
@@ -505,7 +525,7 @@ fn tick_all(e: &mut Engine, dt: f32) {
 
 /// Live one person from `last` to `now`. True when they set off or arrived.
 #[allow(clippy::too_many_arguments)]
-fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], homes: &HashMap<u32, usize>, embodied: bool, seed: u64, now: f64) -> bool {
+fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], homes: &Lookup<u32, usize>, embodied: bool, seed: u64, now: f64) -> bool {
     if now <= *last {
         *last = now;
         *due = now;
@@ -529,8 +549,9 @@ fn live_one(r: &mut Resident, last: &mut f64, due: &mut f64, places: &[Place], h
 impl PopState {
     /// Go back a few hours and live them again, so that at `now` people are where such a day would have them.
     fn rewind(&mut self, now: f64) {
+        use rayon::prelude::*;
         let from = now - 3.0;
-        for (r, l) in self.residents.iter_mut().zip(self.last.iter_mut()) {
+        let back = |(r, l): (&mut Resident, &mut f64)| {
             r.trip = None;
             r.walk = None;
             r.with = None;
@@ -549,7 +570,8 @@ impl PopState {
             // (nights in the middle of the past: whoever would be at work since long goes there first)
             r.until = from + sim::quirk(r.id, 61) as f64 * 0.5;
             *l = from;
-        }
+        };
+        crate::engine::frame_pool().install(|| self.residents.par_iter_mut().zip(self.last.par_iter_mut()).with_min_len(2048).for_each(back));
         self.street = Default::default();
         self.door_free.clear();
         self.leaders.clear();
