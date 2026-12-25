@@ -69,6 +69,10 @@ pub struct Road {
     pub alignment_rules: Alignment,
     #[serde(skip_serializing_if = "crate::architect::brief")]
     pub(super) mouths: Vec<super::junctions::Mouth>,
+    /// Which way the road runs on through its first and last point, where another goes on from it there: both end
+    /// square to the same direction, so that nothing stays open between them in a bend.
+    #[serde(skip_serializing_if = "crate::architect::brief")]
+    pub(super) through: [Option<[f32; 2]>; 2],
     pub structures: Vec<Structure>,
     pub bends: Vec<Bend>,
     pub steepest_pct: f32,
@@ -423,6 +427,7 @@ impl Router<'_> {
             junction: vec![false; pts.len()],
             alignment_rules: al,
             mouths: vec![],
+            through: [None; 2],
             structures: vec![],
             bends,
             steepest_pct: 0.0,
