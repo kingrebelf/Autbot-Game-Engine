@@ -1,7 +1,7 @@
 #![allow(dead_code, unused)]
 mod stubs; pub use stubs::*;
 #[path = "noise.rs"] mod noise;
-mod architect; mod raster; mod roadnet; mod roads;
+mod architect; mod raster; mod vehicle { pub mod procedural; } mod roadnet; mod roads;
 use architect::{*, terrain::{Coast, Ground, Valley, Flat}, settlement::*, draw::Canvas, floorplan::Input};
 use glam::{Quat, Vec2, Vec3, EulerRot};
 use raster::*; use serde_json::{json, Value}; use std::collections::HashMap;

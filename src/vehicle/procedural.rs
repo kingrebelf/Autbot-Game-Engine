@@ -17,15 +17,16 @@ use crate::treegen::Mesh;
 use glam::Vec3;
 use serde_json::json;
 
-mod coach;
+pub(crate) mod coach;
 mod fitout;
 mod frame;
-mod look;
+pub(crate) mod look;
 pub mod models;
-mod piece;
-mod rims;
-mod sheet;
+pub(crate) mod piece;
+pub(crate) mod rims;
+pub(crate) mod sheet;
 mod skin;
+pub(crate) mod standing;
 pub use frame::LAMPS;
 use look::Look;
 #[cfg(test)]
