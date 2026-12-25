@@ -256,10 +256,13 @@ pub fn find_leader(sim: &TrafficSim, net: &RoadNetwork, i: usize, path: &[PathSe
             // laterally clear: passing in the same lane (pulled over, overtaking)
             // (a car moving over also minds who is where it is going)
             let (l0, l1) = if k == 0 { (me.lat.min(me.lat_target), me.lat.max(me.lat_target)) } else { (0.0, 0.0) };
-            if (o.lat - o.lat.clamp(l0, l1)).abs() > (me.width + sim.cars[o.idx].width) * 0.5 + 0.1 {
+            // (and one that is still coming over into this lane counts as being in it)
+            let o_car = &sim.cars[o.idx];
+            let to = if o_car.seg == ps.seg && !o.reverse { o_car.lat_target } else { o.lat };
+            let apart = (o.lat.min(to) - l1).max(l0 - o.lat.max(to));
+            if apart > (me.width + o_car.width) * 0.5 + 0.1 {
                 return;
             }
-            let o_car = &sim.cars[o.idx];
             let gap = ps.offset + (s_on - ps.from_s) - me.len * 0.5 - o_car.len * 0.5;
             let v = if o.reverse { -o_car.v } else { o_car.v };
             if best.is_none_or(|b| gap < b.1) {

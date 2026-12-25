@@ -286,6 +286,27 @@ fn red_light_queue_waits_then_goes() {
     assert_eq!(sim.stats.red_runs, 0);
 }
 
+/// A car still coming over into the lane is ahead already: far cars think twice a second, and one that drove on until
+/// the other was half across ran into it.
+#[test]
+fn a_car_coming_over_is_already_ahead() {
+    let mut net = build(&[road(&[(-800.0, 0.0), (800.0, 0.0)], "main")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let lane = net.roads_iter().next().unwrap().lanes[0].id;
+    let end = net.lane(lane).unwrap().length - 20.0;
+    place(&mut sim, &net, (lane, 150.0), 6.0, (lane, end), Personality::Normal);
+    place(&mut sim, &net, (lane, 130.0), 9.0, (lane, end), Personality::Normal);
+    let ahead = |sim: &mut TrafficSim, lat: f32, to: f32| {
+        (sim.cars[0].lat, sim.cars[0].lat_target) = (lat, to);
+        sim.build_occ(&net);
+        let path = driver::path_ahead(sim, &net, 1, 60.0);
+        driver::find_leader(sim, &net, 1, &path, None).map(|l| l.0)
+    };
+    assert_eq!(ahead(&mut sim, -3.5, 0.0), Some(0), "coming over from the next lane");
+    assert_eq!(ahead(&mut sim, -3.5, -3.5), None, "staying out there");
+}
+
 #[test]
 fn mobil_overtakes_a_slow_car_on_a_two_lane_one_way() {
     let mut r = road(&[(-800.0, 0.0), (800.0, 0.0)], "main");
