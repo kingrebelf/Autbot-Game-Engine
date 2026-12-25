@@ -43,7 +43,8 @@ fn net_of(e: &Engine) -> Result<RoadNetwork, String> {
     with(|s| s.nets.get(&b).cloned()).ok_or_else(|| "no road network here yet: call road_network_build first".to_string())
 }
 
-fn put_net(e: &Engine, n: RoadNetwork) {
+fn put_net(e: &Engine, mut n: RoadNetwork) {
+    n.touched();
     let b = body(e);
     with(|s| {
         s.nets.insert(b, n);

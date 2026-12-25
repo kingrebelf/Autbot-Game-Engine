@@ -111,5 +111,64 @@
    "licence": "CC0 1.0",
    "metres": 1.5
   }
+ },
+ "plants": {
+  "bark_oak": {
+   "site": "ambientCG",
+   "id": "Bark001",
+   "page": "https://ambientcg.com/view?id=Bark001",
+   "licence": "CC0 1.0",
+   "metres": 0.9
+  },
+  "bark_spruce": {
+   "site": "ambientCG",
+   "id": "Bark004",
+   "page": "https://ambientcg.com/view?id=Bark004",
+   "licence": "CC0 1.0",
+   "metres": 0.7
+  },
+  "bark_maple": {
+   "site": "Poly Haven",
+   "id": "bark_willow_02",
+   "page": "https://polyhaven.com/a/bark_willow_02",
+   "licence": "CC0 1.0",
+   "metres": 1.1
+  },
+  "bark_beech": {
+   "site": "Poly Haven",
+   "id": "chinese_hackberry_bark",
+   "page": "https://polyhaven.com/a/chinese_hackberry_bark",
+   "licence": "CC0 1.0",
+   "metres": 1.3
+  },
+  "bark_pine": {
+   "site": "Poly Haven",
+   "id": "pine_bark",
+   "page": "https://polyhaven.com/a/pine_bark",
+   "licence": "CC0 1.0",
+   "metres": 1.3
+  },
+  "bark_palm": {
+   "site": "Poly Haven",
+   "id": "palm_tree_bark",
+   "page": "https://polyhaven.com/a/palm_tree_bark",
+   "licence": "CC0 1.0",
+   "metres": 1.0
+  },
+  "bark_fig": {
+   "site": "Poly Haven",
+   "id": "japanese_zelkova_bark",
+   "page": "https://polyhaven.com/a/japanese_zelkova_bark",
+   "licence": "CC0 1.0",
+   "metres": 1.2
+  },
+  "bark_birch": {
+   "site": "Poly Haven",
+   "id": "sakura_bark",
+   "page": "https://polyhaven.com/a/sakura_bark",
+   "licence": "CC0 1.0",
+   "metres": 1.2,
+   "note": "bleached to a birch's white, with scars from bark_oak: tools/scans/plants.py birch()"
+  }
  }
 }

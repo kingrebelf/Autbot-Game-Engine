@@ -65,6 +65,16 @@ pub(super) struct Painter<'a> {
     pub(super) storeys: Option<(u32, u32)>,
 }
 
+/// A number from 0 to 1 that belongs to a place (to the quarter metre).
+fn place_dice(p: Vec2, k: u32) -> f32 {
+    crate::noise::hashf((p.x * 4.0).round() as i32, (p.y * 4.0).round() as i32, 9100 + k)
+}
+
+/// Whether the tree planted here is a young one, still tied to its stakes.
+pub(super) fn young(p: Vec2) -> bool {
+    place_dice(p, 0) < 0.085
+}
+
 impl<'a> Painter<'a> {
     pub fn new(e: &'a mut dyn Canvas, tags: Vec<String>, body: String, left: usize, region: String, era: String) -> Self {
         Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, year: super::props::year_of(0, &era), region, era, interior: String::new(), shell: false, storeys: None }
@@ -80,6 +90,22 @@ impl<'a> Painter<'a> {
     fn upload(&mut self) {
         let meshes = std::mem::take(&mut self.meshes);
         self.e.add_meshes(meshes);
+    }
+
+    /// A tree of about `size` times its kind's full size. No two are alike: turned, taller or wider, some grown in the
+    /// open and some drawn up, and one in twelve planted lately in the place of one that died.
+    pub(super) fn put_tree(&mut self, mesh: &str, pos: Vec3, size: f32, data: Value) -> bool {
+        let h = |k: u32| place_dice(Vec2::new(pos.x, pos.z), k);
+        let mesh = match mesh {
+            "tree:oak" | "tree:oak2" => ["tree:oak", "tree:oak2"][(h(1) < 0.4) as usize],
+            "tree:birch" | "tree:birch2" => ["tree:birch", "tree:birch2"][(h(1) < 0.5) as usize],
+            "tree:spruce" | "tree:spruce2" => ["tree:spruce", "tree:spruce2"][(h(1) < 0.5) as usize],
+            m => m,
+        };
+        let size = size * if young(Vec2::new(pos.x, pos.z)) { 0.55 } else { 1.0 };
+        let (tall, wide) = (0.86 + 0.30 * h(2), 0.88 + 0.26 * h(3));
+        // (a lean of a degree or two)
+        self.put("tree", mesh, pos, [h(4) * 360.0, h(5) * 3.0 - 1.5, h(6) * 3.0 - 1.5], Vec3::new(size * wide, size * tall, size * wide), [1.0; 3], 0.0, false, data)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -579,14 +605,14 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                     _ => (-w * 0.5 + 3.0, d * 0.5 - 3.0 - (d - 6.0) * t.fract()),
                 };
                 let q = at(lx, lz);
-                pt.put("tree", species[k % species.len()], Vec3::new(q.x, g(pt, q), q.y), [rng.f() * 360.0, 0.0, 0.0], Vec3::splat(0.8 + rng.f() * 0.4), [1.0; 3], 0.0, false, data.clone());
+                pt.put_tree(species[k % species.len()], Vec3::new(q.x, g(pt, q), q.y), 0.8 + rng.f() * 0.4, data.clone());
             }
             for k in 0..12 {
                 let q = at((rng.f() - 0.5) * w * 0.7, (rng.f() - 0.5) * d * 0.7);
                 if q.distance(pond) < pr + 3.0 || o.to_local(q).x.abs() < 4.0 || o.to_local(q).y.abs() < 4.0 {
                     continue;
                 }
-                pt.put("tree", species[(k + 1) % species.len()], Vec3::new(q.x, g(pt, q), q.y), [rng.f() * 360.0, 0.0, 0.0], Vec3::splat(0.9 + rng.f() * 0.4), [1.0; 3], 0.0, false, data.clone());
+                pt.put_tree(species[(k + 1) % species.len()], Vec3::new(q.x, g(pt, q), q.y), 0.9 + rng.f() * 0.4, data.clone());
             }
             for k in 0..4 {
                 let q = at(3.2, (k as f32 - 1.5) * d * 0.2);
@@ -1355,7 +1381,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
                     }
                     let g = pt.e.ground(q.x, q.y);
                     let sp = ["tree:maple", "tree:beech", "tree:oak"][((i * 7 + j * 3) as usize) % 3];
-                    pt.put("tree", sp, Vec3::new(q.x, g, q.y), [((i * 37 + j * 91) % 360) as f32, 0.0, 0.0], Vec3::splat(0.8), [1.0; 3], 0.0, false, d.clone());
+                    pt.put_tree(sp, Vec3::new(q.x, g, q.y), 0.8, d.clone());
                     if (i + j) % 2 == 0 {
                         let spec = super::kit::PropSpec { kind: "bench".into(), era: pt.era.clone(), seed: 0 };
                         let bq = q + ax * 2.2;
@@ -1395,7 +1421,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
             pt.put(&f.kind, mesh, p + Vec3::Y * 0.05, yaw, Vec3::new(s.x, s.y.max(0.1) + 0.3, s.z), col, 0.0, false, d);
         }
         "tree" => {
-            pt.put("tree", "tree:oak", p, yaw, Vec3::ONE, [1.0; 3], 0.0, false, d);
+            pt.put_tree("tree:oak", p, 1.0, d);
         }
         _ => {
             pt.put(&f.kind, "cube", p + Vec3::Y * s.y * 0.5, yaw, s.max(Vec3::splat(0.2)), [0.55, 0.45, 0.35], 0.0, true, d);

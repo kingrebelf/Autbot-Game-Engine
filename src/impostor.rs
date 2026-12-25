@@ -13,6 +13,7 @@
 
 use crate::treegen::{Archetype, MAT_BARK, MAT_LEAF, MAT_TRIPLANAR};
 use crate::vegtex::{half, sample, Layer};
+use crate::noise::hashf;
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
@@ -20,7 +21,7 @@ pub const ATLAS: usize = 1024;
 pub const TILE_W: usize = 256;
 pub const TILE_H: usize = 384;
 pub const VIEWS: usize = 8;
-const SS: usize = 2;
+const SS: usize = 3;
 
 /// Mip pyramids for the CPU rasteriser. Cut-out layers keep their coverage
 /// at every level, so thin leaves and needles neither vanish nor clot.
@@ -29,12 +30,17 @@ pub fn pyramids(layers: &[Layer], cutout: bool) -> Vec<Vec<Layer>> {
         .par_iter()
         .map(|l| {
             let cov = crate::vegtex::coverage(&l.a);
+            let mut mask = crate::vegtex::cutout_mask(&l.a);
             let mut v = vec![l.clone()];
             while v.last().unwrap().n > 8 {
-                let mut h = half(v.last().unwrap());
-                if cutout {
-                    crate::vegtex::preserve_coverage(&mut h.a, cov);
-                }
+                let last = v.last().unwrap();
+                let h = if cutout {
+                    let (a, b, m) = crate::vegtex::shrink_cutout(&last.a, &last.b, &mask, last.n, v.len() as u32, cov);
+                    mask = m;
+                    Layer { n: last.n / 2, a, b }
+                } else {
+                    half(last)
+                };
                 v.push(h);
             }
             v
@@ -131,10 +137,15 @@ pub fn raster(mesh: &crate::treegen::Mesh, view: &View, w: usize, h: usize, surf
                 let a = ao[0] * w0 + ao[1] * w1 + ao[2] * w2;
                 let (ta, tb) = if mat == MAT_TRIPLANAR { sample(tex, tuv.x * 0.5, tuv.y * 0.5) } else { sample(tex, tuv.x, tuv.y) };
                 let (col, tr, cav) = if mat == MAT_LEAF {
-                    if ta[3] < 0.5 {
+                    // (the small mips hold the share leaves cover: that share of the samples is leaf)
+                    let cut = if lvl >= crate::vegtex::COVER_MIP as usize { 0.06 + 0.88 * hashf(x as i32 + tri[0] as i32 * 7, y as i32, 211) } else { 0.5 };
+                    if ta[3] < cut {
                         continue;
                     }
-                    (Vec3::new(ta[0], ta[1], ta[2]) * tint, tb[2], 1.0)
+                    // every leaf has a lean and a tone of its own, as in veg.wgsl
+                    let (cx, cy) = ((tuv.x * 13.0).floor() as i32 + tri[0] as i32 * 3, (tuv.y * 13.0).floor() as i32);
+                    n = (n + (Vec3::new(hashf(cx, cy, 213), hashf(cx, cy, 214), hashf(cx, cy, 215)) - 0.5) * 0.9).normalize_or_zero();
+                    (Vec3::new(ta[0], ta[1], ta[2]) * tint * (0.82 + 0.36 * hashf(cx, cy, 216)), tb[2], 1.0)
                 } else if mat == MAT_BARK || mat == MAT_TRIPLANAR {
                     (Vec3::new(ta[0], ta[1], ta[2]) * tint.x * if mat == MAT_BARK { 1.0 / crate::treegen::BARK_TINT } else { 1.0 }, 0.0, tb[3])
                 } else {
