@@ -328,6 +328,8 @@ and take the grain from a texture array.
   reflects about a fifth of what falls on it. Where no ray finds the real surroundings it mirrors a made-up row of houses
   24 m away with a taller one behind it, lit by the real sun and sky; above their roofs, the sky. The rooms behind are
   offices (`office_room`).
+- Glass marked `show: 5` (`Kb::show`) looks into an entrance hall (`hall_room`): one room behind all the panes of a front,
+  with lifts, a desk, columns, seats and plants on planes at set depths. A pane lower than 1.6 m is the light over the doors.
 - **Rooms** (`glass_room`): the ray goes on behind the pane into a box with furniture, cloth and goods; the sun is cast
   through the opening on its floor and walls. No geometry is drawn for it.
 - Try a change without compiling: `AUTBOT_SHADER_DIR=<folder>`. Pictures of fronts in several towns:
