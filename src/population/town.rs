@@ -163,11 +163,13 @@ impl Town {
             return;
         }
         e.population.town.checked = now;
+        let t = std::time::Instant::now();
         let mut sig = crate::architect::plans_generation().wrapping_mul(0x9e37_79b9) ^ (e.population.places.len() as u64) << 40 ^ (e.frame_body as u64) << 56;
         let roads = crate::roadnet::tools::with_network(e, |n| (n.roads.len(), n.junctions.len(), n.lots.len(), n.junctions_iter().map(|j| j.crossings.len()).sum::<usize>(), n.roads_iter().next().is_some()));
         if let Some((a, b, c, d, _)) = roads {
             sig ^= ((a as u64) << 1 ^ (b as u64) << 13 ^ (c as u64) << 25 ^ (d as u64) << 33 | 1).wrapping_mul(0xff51_afd7_ed55_8ccd);
         }
+        e.population.parts.note("pavements: look", t);
         if e.population.town.net.is_some() && e.population.town.sig == sig {
             e.population.town.copied = None;
             return;
@@ -216,10 +218,16 @@ impl Town {
             let mut solids: Vec<Solid> = sites.iter().filter(|(_, s)| !open_form(&s.form)).map(|(_, s)| Solid::new(s.centre, s.size, s.angle_deg.to_radians())).collect();
             let plans: std::collections::BTreeSet<&String> = sites.iter().map(|(p, _)| p).collect();
             let mut inputs = vec![];
+            let mut posts: Vec<(P2, f32)> = vec![];
             let mut config = None;
             for name in plans {
                 crate::architect::agent::with_plan(name, |plan| {
                     for f in &plan.features {
+                        match f.kind.as_str() {
+                            "street_light" | "lamp" | "lantern" | "torch" => posts.push(([f.pos[0], f.pos[2]], 0.35)),
+                            "hydrant" | "standpipe" | "pump" => posts.push(([f.pos[0], f.pos[2]], 0.25)),
+                            _ => {}
+                        }
                         let s = match f.kind.as_str() {
                             "fountain" | "statue" | "market_stall" | "market_cross" | "well" | "fire_pit" => f.size,
                             _ => continue,
@@ -239,7 +247,8 @@ impl Town {
             };
             let roads = real.or_else(|| (!inputs.is_empty()).then(|| RoadNetwork::from_inputs(&inputs, config.unwrap_or_default(), &|_, _| 0.0).0));
             let steps = doors.into_iter().flat_map(|s| s.boxes()).map(|(c, size, angle, top)| Step { at: Solid::new(c, size, angle), top }).collect();
-            let net = WalkNet::build(roads.as_ref(), solids, steps);
+            posts.extend(roads.iter().flat_map(|n| n.signal_heads()).map(|(_, _, p, _, _)| ([p.x, p.z], 0.2)));
+            let net = WalkNet::build(roads.as_ref(), solids, steps).with_posts(posts);
             let fronts: Vec<P2> = places.iter().map(|p| front_of(&net, p)).collect();
             let by_front = fronts.iter().enumerate().map(|(i, f)| (quant(*f), i)).collect();
             let stand = places.iter().map(|p| (p.centre, p.size, p.angle, p.mask)).collect();
