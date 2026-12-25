@@ -160,6 +160,8 @@ pub struct AudioState {
     listener_prev: Option<DVec3>,
     obstacles: Vec<Obstacle>,
     obstacle_timer: f32,
+    /// ground heights looked up before, on the ground they are for (see `occlusion_for`)
+    heights: std::cell::RefCell<(usize, rustc_hash::FxHashMap<(i32, i32), f32>)>,
     tall_neighbours: usize,
     // spaces
     pub zones: Vec<Zone>,
@@ -223,6 +225,7 @@ impl Default for AudioState {
             listener_prev: None,
             obstacles: vec![],
             obstacle_timer: 0.0,
+            heights: Default::default(),
             tall_neighbours: 0,
             zones: vec![],
             outdoor: "outdoor_open",
@@ -504,9 +507,26 @@ fn anchor_state(e: &Engine, a: Anchor) -> Option<(DVec3, Option<DVec3>)> {
     }
 }
 
+/// Metres between the ground heights that sound is blocked by.
+const HEIGHT_CELL: f64 = 3.0;
+
 fn occlusion_for(e: &Engine, from: DVec3, to: DVec3) -> (f32, f32) {
     let fb = e.frame_body;
-    let ground = |x: f64, z: f64| e.ground_on(fb, x, z) as f64;
+    // (a street full of cars and people asks for thousands of heights a second along much the same lines)
+    let key = std::sync::Arc::as_ptr(&e.body_stamps[fb]) as usize ^ fb;
+    let mut known = e.audio.heights.borrow_mut();
+    if known.0 != key || known.1.len() > 30_000 {
+        *known = (key, Default::default());
+    }
+    let known = std::cell::RefCell::new(&mut known.1);
+    let corner = |i: i32, j: i32| *known.borrow_mut().entry((i, j)).or_insert_with(|| e.ground_on(fb, i as f64 * HEIGHT_CELL, j as f64 * HEIGHT_CELL)) as f64;
+    let ground = |x: f64, z: f64| {
+        let (u, v) = (x / HEIGHT_CELL, z / HEIGHT_CELL);
+        let (i, j) = (u.floor(), v.floor());
+        let (fu, fv, i, j) = (u - i, v - j, i as i32, j as i32);
+        let row = |j: i32| corner(i, j) * (1.0 - fu) + corner(i + 1, j) * fu;
+        row(j) * (1.0 - fv) + row(j + 1) * fv
+    };
     let depth = sp::terrain_depth(from, to, &ground);
     let walls = e.audio.obstacles.iter().filter(|o| sp::segment_hits(from, to, o)).count();
     sp::occlusion(depth, walls)
