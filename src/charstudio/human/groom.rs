@@ -990,7 +990,7 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
-    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
+    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.4) }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);

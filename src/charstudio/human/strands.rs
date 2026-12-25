@@ -207,8 +207,10 @@ fn scatter(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize
 fn nap_of(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize) {
     let mut r = Rng::new(seed);
     let (w, h) = (COL as f32, tall as f32);
-    for i in 0..n {
-        let depth = i as f32 / n as f32;
+    for _ in 0..n {
+        // (as light and as high at its rim as in its middle: only the topmost hairs lie there, and the later ones being
+        // lighter gave every patch a dark rim, so that a scalp of them had scales)
+        let depth = 0.62 + 0.2 * r.f();
         let (u, len) = (r.f(), 0.26 + 0.20 * r.f());
         let from = r.f() * (1.0 - len);
         let (lean, bow, half, id) = (r.normal(0.09), r.normal(0.035), 0.75 + 0.55 * r.f(), r.f());
@@ -218,7 +220,7 @@ fn nap_of(s: &mut Sheet, x0: usize, y0: usize, tall: usize, seed: u64, n: usize)
             continue;
         }
         let x = |t: f32| x0 as f32 + (0.06 + 0.88 * u) * w + (lean * t + bow * (t * 3.14).sin()) * w;
-        let tone = (0.5 * (0.60 + 0.45 * depth + r.normal(0.17))).clamp(0.1, 0.95);
+        let tone = (0.5 * (0.88 + r.normal(0.17))).clamp(0.1, 0.95);
         s.strand(x0, x0 + COL, &Strand { y: [y0 as f32 + from * h, y0 as f32 + (from + len) * h], x: &x, half, tip: 0.5, root: 0.15, tone, id, depth });
     }
 }
