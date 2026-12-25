@@ -540,9 +540,11 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     if (skin) {
         col = albedo * sun * skin_diffuse(ndl_raw, sh, s.sss, s.coat.w);
     } else if (hair) {
-        // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round
+        // strands lit from the side still glow: Kajiya-Kay's diffuse, wrapped a quarter round, and least where the light
+        // comes along the strand
         // (the strands above shade those below: half the cards' occlusion, the shadow map has the rest)
-        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * sh * mix(1.0, s_ao, 0.5);
+        let tl = dot(s.tangent, L);
+        col = albedo * sun * clamp(ndl_raw * 0.75 + 0.25, 0.0, 1.0) * (0.5 + 0.5 * sqrt(max(1.0 - tl * tl, 0.0))) * sh * mix(1.0, s_ao, 0.5);
     }
 
     // direct specular (GGX)
@@ -562,7 +564,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         col += sun * PI * min(spec, 8.0) * ndl_s * sh * s.ao;
     }
     if (hair) {
-        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
+        col += sun * PI * hair_spec(s.tangent, n, v, L, rough, s.sss, albedo, s.coat.x) * clamp(ndl_raw + 0.3, 0.0, 1.0) * sh * s_ao;
     }
     // light through thin skin (ears, nostrils, fingers against the sun) and through hair: how much of the body
     // lies between the point and the sun is read from the shadow map (the depth of the first surface the sun
@@ -744,21 +746,27 @@ fn skin_diffuse(ndl: f32, sh: f32, sss: vec4f, curv: f32) -> vec3f {
 
 // Hair (Kajiya-Kay with Marschner's two shifted highlights): light reflects off a strand as a cone round its
 // direction `t`. The primary highlight (R, white) is shifted towards the tip by the cuticle's tilt, the secondary
-// (TRT, coloured by the hair, broader) towards the root. `sss` x and y: the shifts, z: the strength.
-fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, albedo: vec3f) -> vec3f {
+// (TRT, coloured by the hair, broader) towards the root. `sss` x and y: the shifts, z: the strength. `own`: how light
+// this strand is beside its neighbours (strand atlas, about 1; 0 where the picture does not say): no two strands' scales
+// lie quite alike, so each has its highlight a little higher or lower and brighter or duller, which breaks the
+// band into strands.
+fn hair_spec(t: vec3f, n: vec3f, v: vec3f, l: vec3f, rough: f32, sss: vec4f, albedo: vec3f, own: f32) -> vec3f {
     let h = normalize(v + l);
     let r2 = rough * rough;
+    let known = own > 0.0;
+    let jit = select(0.0, clamp(own - 1.0, -0.8, 0.8), known);
     let e1 = clamp(2.0 / max(r2 * r2, 1e-3), 8.0, 1500.0);
     let e2 = e1 * 0.3;
-    let t1 = normalize(t + n * sss.x);
-    let t2 = normalize(t + n * sss.y);
+    let t1 = normalize(t + n * (sss.x + jit * 0.11));
+    let t2 = normalize(t + n * (sss.y + jit * 0.16));
     let th1 = dot(t1, h);
     let th2 = dot(t2, h);
     let s1 = pow(sqrt(max(1.0 - th1 * th1, 0.0)), e1) * (e1 + 2.0) / (8.0 * PI) * smoothstep(-1.0, 0.0, th1);
     let s2 = pow(sqrt(max(1.0 - th2 * th2, 0.0)), e2) * (e2 + 2.0) / (8.0 * PI) * smoothstep(-1.0, 0.0, th2);
     // (Fresnel kept below grazing values: against the light the transmitted lobe takes over)
     let f = min(fresnel(0.046, max(dot(v, h), 0.0)), 0.25);
-    return min(vec3f(s1 * f) + albedo * (s2 * 0.12), vec3f(8.0)) * (sss.z * 0.6);
+    let k = select(1.0, clamp(own, 0.35, 1.7), known);
+    return min(vec3f(s1 * f * k) + albedo * (s2 * select(0.12, 0.30, known)), vec3f(8.0)) * (sss.z * 0.6);
 }
 
 // How far the sun's light has come through matter to reach a point (m): the depth past the first surface the

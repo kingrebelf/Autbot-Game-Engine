@@ -500,6 +500,14 @@ pub fn gltf_shading(mat: &gltf::Material) -> Shading {
             s.ext[2] = num(aniso, "anisotropyStrength", 1.0).clamp(0.0, 1.0).max(0.2);
             s.ext[3] = num(aniso, "anisotropyRotation", 0.0) - std::f32::consts::FRAC_PI_2;
         }
+        // Character Studio's ribbons of strands (charstudio/human/groom.rs): the picture holds no colour but how light
+        // each strand is and a number of its own; `grey` is what a strand that has lost its colour looks like
+        let extras = mat.extras().as_ref().and_then(|x| serde_json::from_str::<serde_json::Value>(x.get()).ok());
+        if let Some(g) = extras.as_ref().and_then(|x| x.get("strands")) {
+            let g = rgb(Some(g), "grey", [0.56, 0.55, 0.53]);
+            s.layer[3] = 1.0;
+            s.sheen = [g[0], g[1], g[2], 0.0];
+        }
     }
     if name == "cornea" && mat.alpha_mode() == gltf::material::AlphaMode::Blend && s.shade == 0 {
         // Refraction distance to the iris, in metres. The glass pass otherwise assumes 25 cm.

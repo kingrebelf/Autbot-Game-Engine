@@ -28,6 +28,23 @@ fn pbr_at(t: u32, uv: vec2f, dux: vec2f, duy: vec2f) -> vec4f {
     return textureSampleGrad(pbr_tex[t], pbr_samp, uv, dux, duy);
 }
 
+// Hair ribbons (charstudio/human/groom.rs): what the strand atlas says of a strand, and the whole numbers in the uv of
+// its ribbon (u: how light, 0..15, and which of four; v: how much has gone grey, 0..15), made into a colour. A lighter
+// strand is one with less pigment to cross, so it is brighter and less red than its neighbour, not just brighter;
+// a strand is grey altogether or not at all.
+fn strand_colour(p: PbrOut, b: vec4f, uv: vec2f, m: PbrMat) -> PbrOut {
+    var o = p;
+    let iu = floor(uv.x);
+    let own = b.r * 2.0 * (iu - 16.0 * floor(iu / 16.0)) / 7.5;
+    let grey = smoothstep(b.g - 0.06, b.g + 0.06, floor(uv.y) / 15.0 * 1.12 - 0.06);
+    let pig = pow(max(m.base.rgb, vec3f(1e-4)), vec3f(clamp(1.32 - 0.32 * own, 0.7, 1.5))) * (0.55 + 0.45 * own);
+    o.albedo = mix(pig, m.sheen.rgb * (0.45 + 0.55 * min(own, 1.3)), grey);
+    o.sheen = vec3f(0.0);
+    // for the light on it (entity.wgsl): how light the strand is, and a number of the ribbon's own
+    o.layer = vec4f(own, fract(iu * 0.618 + floor(uv.y) * 0.381), b.b, 1.0);
+    return o;
+}
+
 fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: vec3f, n_in: vec3f, vcol: vec3f, tint: vec3f) -> PbrOut {
     var o: PbrOut;
     let mi = ((flags >> 20u) & 255u) | (((flags >> 16u) & 15u) << 8u);
@@ -48,6 +65,9 @@ fn pbr_surface(flags: u32, uv: vec2f, dux: vec2f, duy: vec2f, dpx: vec3f, dpy: v
         let b = pbr_at(m.tex.x, uv, dux, duy);
         o.albedo = b.rgb * m.base.rgb * tint;
         o.alpha = b.a * m.base.a;
+        if (m.layer.w > 0.5) {
+            o = strand_colour(o, b, uv, m);
+        }
     }
     // roughness and metal
     var rough = m.pbr.y;

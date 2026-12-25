@@ -1956,7 +1956,9 @@ fn shade(i: VOut) -> vec4f {
             if ((p.shade & 15u) == SHADE_HAIR && G.shade.y > 0.5 && p.cut != 0.0) {
                 // hair cards: cut out by a dither of their alpha that changes every frame, which TAA averages into
                 // soft strands (a material that was see-through: by its alpha alone)
-                let d = ign(i.clip.xy);
+                // (each ribbon of strands with its own turn of it: ribbons over one another then hide what lies beneath
+                // as strands do, by one's gaps and the other's, not by the thickest alone)
+                let d = fract(ign(i.clip.xy) + p.layer.y);
                 let t = select(mix(p.cut * 0.5, min(p.cut * 1.5, 0.98), d), max(d, 0.02), p.cut < 0.0);
                 if (p.alpha < t) { discard; }
             } else if (p.alpha < select(p.cut, 0.5, p.cut < 0.0)) { discard; }
