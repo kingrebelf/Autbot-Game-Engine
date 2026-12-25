@@ -178,10 +178,10 @@
   {
    "method": "edit_terrain",
    "params": {
-    "kind": "clear",
+    "kind": "glade",
     "x": 0,
     "z": 0,
-    "radius": 90,
+    "radius": 75,
     "falloff": 25
    },
    "_what": "a glade at the spawn"

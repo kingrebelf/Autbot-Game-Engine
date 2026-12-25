@@ -228,6 +228,17 @@ impl Yards<'_, '_> {
         self.strip(surface, o.to_world(Vec2::new(cx, z[0])), o.to_world(Vec2::new(cx, z[1])), x[1] - x[0], lift);
     }
 
+    /// What a planted tree stands in: a kerbed pit in paving ("tree_pit") or a ring of bark mulch in grass ("mulch"),
+    /// with the two stakes a young tree is tied to when it is one.
+    fn tree_foot(&mut self, kind: &str, p: Vec2) {
+        if self.only.is_some() {
+            return;
+        }
+        let kind = if super::draw::young(p) { format!("{kind}_staked") } else { kind.to_string() };
+        let at = Vec3::new(p.x, self.y(p), p.y);
+        self.patch(p).1.push((kind, vec![at, at + Vec3::X * 0.75], (p.x * 8.0) as i64 as u64 ^ ((p.y * 8.0) as i64 as u64) << 20));
+    }
+
     fn fence(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64) {
         let l = a.distance(b);
         if kind.is_empty() || l < 0.8 {
@@ -263,8 +274,7 @@ impl Yards<'_, '_> {
         }
         for Plant(p, kind, size) in plants.into_iter().filter(|_| only.is_none()) {
             let y = pt.e.ground(p.x, p.y);
-            let turn = (p.x * 37.0 + p.y * 91.0).rem_euclid(360.0);
-            pt.put("tree", kind, Vec3::new(p.x, y - 0.03, p.y), [turn, 0.0, 0.0], Vec3::splat(size), [1.0; 3], 0.0, false, json!({"feature": "garden_tree"}));
+            pt.put_tree(kind, Vec3::new(p.x, y - 0.03, p.y), size, json!({"feature": "garden_tree"}));
         }
     }
 }
@@ -589,7 +599,9 @@ fn approach(ys: &mut Yards, h: &Habit, b: &Site, roads: &[(Vec<Vec2>, f32)], r: 
         let mut s = 4.0;
         while s < dist - 3.0 {
             for side in [1.0f32, -1.0] {
-                ys.plants.push(Plant(end + d * s + d.perp() * side * (width * 0.5 + 2.4), h.trees[0], 0.42 + r.f() * 0.08));
+                let p = end + d * s + d.perp() * side * (width * 0.5 + 2.4);
+                ys.plants.push(Plant(p, h.trees[0], 0.42 + r.f() * 0.12));
+                ys.tree_foot("mulch", p);
             }
             s += 7.5;
         }
@@ -648,7 +660,9 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
             if p.x.abs() < 2.6 || p.y.abs() < 2.6 {
                 continue;
             }
-            ys.plants.push(Plant(o.to_world(p), h.trees[0], 0.5 + r.f() * 0.08));
+            let p = o.to_world(p);
+            ys.plants.push(Plant(p, h.trees[0], 0.48 + r.f() * 0.14));
+            ys.tree_foot(if lawn { "mulch" } else { "tree_pit" }, p);
         }
     }
     if lawn {

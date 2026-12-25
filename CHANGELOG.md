@@ -396,6 +396,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Birch bark is white in the shade too. It was greenish.
 - Distant trees keep the lace of their leaves and no longer turn into round, solid shapes.
 
+### Hedges, planted trees and a wild start glade
+- Hedges are no longer green boxes: they swell and sink as clipped shrubs do, have rounded shoulders, small leaves lying
+  over each other, and single leaves standing out of them where the shears passed over.
+- No two planted trees in a town are alike any more: they differ in height, width, growth form and lean, and one in twelve was planted
+  lately and still leans on its two stakes. On paved squares they stand in kerbed pits, on lawns and beside walks in rings of mulch.
+- `edit_terrain {kind: "glade"}` makes a wild clearing in the woods: meadow with flowers, taller grass towards the edge,
+  then brambles, bushes and young trees in front of the first trunks, along a line that wanders. The start world opens in one.
+
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
   are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and

@@ -2292,6 +2292,8 @@ fn drained_run(b: u32, p: WPos, run: vec2u, w0: vec2f) -> vec2f {
         let st = edit_at(stamp_word(n));
         // (land only raised, lowered or smoothed keeps its water: kinds 1 and 4)
         if (st.ci.w != i32(b) || (st.p.y > 0.5 && st.p.y < 1.5) || (st.p.y > 3.6 && st.p.y < 4.5)) { continue; }
+        // (a glade, kind 2.75, is wild meadow, not a lawn)
+        if (st.p.y > 2.6 && st.p.y < 2.9) { continue; }
         let d = edit_sample(st, p).x;
         let r = st.cf.w;
         let in_x = 1.0 - smoothstep(r, r + max(st.p.z, 1.0), d);

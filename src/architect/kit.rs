@@ -178,6 +178,85 @@ impl Kb {
         self.quad_uv([p(u0, v0), p(u1, v0), p(u1, v1), p(u0, v1)], [q(u0, v0), q(u1, v0), q(u1, v1), q(u0, v1)], n, m, [ao[0], ao[0], ao[1], ao[1]]);
     }
 
+    /// A clipped hedge from `a` to `b` on the ground: `h` high, `w` to each side, swelling and sinking by `rough`
+    /// metres as grown and trimmed things do, its shoulders rounded, with single leaves standing out of it so that it
+    /// has no edges. (M_HEDGE layer 1 is one such leaf.) `run` is the length of the whole hedge this is a piece of:
+    /// a field's boundary is made more plainly than a garden's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hedge(&mut self, a: Vec3, b: Vec3, h: f32, w: f32, rough: f32, run: f32, m: &Mat, r: &mut R) {
+        let d = b - a;
+        let t = Vec3::new(d.x, 0.0, d.z).normalize_or(Vec3::X);
+        let side = Vec3::Y.cross(t);
+        let len = Vec2::new(d.x, d.z).length();
+        // the cross-section from one foot over the top to the other: (across, up), shares of w and h
+        const RING: [(f32, f32); 10] = [(0.86, -0.25), (0.96, 0.18), (1.0, 0.48), (0.97, 0.78), (0.80, 0.95), (0.30, 1.0), (-0.30, 1.0), (-0.80, 0.95), (-1.0, 0.60), (-0.88, -0.25)];
+        let n = ((len / (0.32 * (run / 40.0).clamp(1.0, 2.5))).ceil() as usize).max(1);
+        // (the lumps belong to the place, so two runs that meet have the same)
+        let lump = |p: Vec3| ((p.x * 3.1 + p.y * 2.3).sin() * (p.z * 2.7 - p.y * 1.9).cos() + 0.6 * (p.x * 7.3 - p.z * 6.1 + p.y * 5.0).sin()) * 0.62;
+        let end = w * 0.45;
+        let mut rows: Vec<[Vec3; 10]> = vec![];
+        for q in 0..=n + 2 {
+            // the two ends are drawn in to a rounded face
+            let (x, pull) = if q == 0 { (-end, 0.62) } else if q == n + 2 { (len + end, 0.62) } else { (len * (q - 1) as f32 / n as f32, 1.0) };
+            let g = a + t * x + Vec3::Y * d.y * (x / len.max(0.01)).clamp(0.0, 1.0);
+            rows.push(std::array::from_fn(|k| {
+                let (u, v) = RING[k];
+                let p = g + side * (u * w * pull) + Vec3::Y * (v * h * if v > 0.5 { 0.9 + 0.1 * pull } else { 1.0 });
+                p + (side * u + Vec3::Y * (v - 0.3).max(0.0)) * lump(p) * rough
+            }));
+        }
+        let c = |q: usize| rows[q].iter().fold(Vec3::ZERO, |s, p| s + *p) / 10.0;
+        let normal = |q: usize, k: usize| {
+            let along = rows[(q + 1).min(n + 2)][k] - rows[q.saturating_sub(1)][k];
+            let round = rows[q][(k + 1).min(9)] - rows[q][k.saturating_sub(1)];
+            let v = along.cross(round).normalize_or(Vec3::Y);
+            let v = if v.dot(rows[q][k] - c(q)) < 0.0 { -v } else { v };
+            (v + if q == 0 { -t } else if q == n + 2 { t } else { Vec3::ZERO }).normalize_or(Vec3::Y)
+        };
+        let mut girth = [0.0f32; 10];
+        for k in 1..10 {
+            girth[k] = girth[k - 1] + Vec2::new((RING[k].0 - RING[k - 1].0) * w, (RING[k].1 - RING[k - 1].1) * h).length();
+        }
+        let ids: Vec<[u32; 10]> = (0..=n + 2)
+            .map(|q| {
+                let x = Vec2::new(rows[q][5].x, rows[q][5].z).dot(Vec2::new(t.x, t.z));
+                // (its foot stands in its own shade)
+                std::array::from_fn(|k| self.v(rows[q][k], normal(q, k), [x, girth[k]], m, if RING[k].1 < 0.0 { 0.35 } else if RING[k].1 < 0.3 { 0.72 } else { 1.0 }))
+            })
+            .collect();
+        for q in 0..n + 2 {
+            for k in 0..9 {
+                let (i0, i1, i2, i3) = (ids[q][k], ids[q + 1][k], ids[q + 1][k + 1], ids[q][k + 1]);
+                let face = (rows[q + 1][k] - rows[q][k]).cross(rows[q][k + 1] - rows[q][k]);
+                if face.dot(normal(q, k)) >= 0.0 { self.m.quad(i0, i1, i2, i3) } else { self.m.quad(i0, i3, i2, i1) }
+            }
+        }
+        for (q, out) in [(0, -t), (n + 2, t)] {
+            for k in 1..9 {
+                self.tri_uv([rows[q][0], rows[q][k], rows[q][k + 1]], [[0.0, 0.0], [RING[k].0 * w, RING[k].1 * h], [RING[k + 1].0 * w, RING[k + 1].1 * h]], out, m);
+            }
+        }
+        // the leaves the shears missed
+        let one = Mat { layer: 1, ..*m };
+        for _ in 0..(len * (h + w) * 26.0 * (50.0 / run.max(1.0)).min(1.0)) as usize {
+            let (q, k) = ((r.range(0.0, (n + 2) as f32) as usize).min(n + 1), (r.range(1.0, 8.0) as usize).min(7));
+            let (fu, fv) = (r.range(0.0, 1.0), r.range(0.0, 1.0));
+            let p = rows[q][k].lerp(rows[q + 1][k], fu).lerp(rows[q][k + 1].lerp(rows[q + 1][k + 1], fu), fv);
+            let nn = normal(q, k).lerp(normal(q, k + 1), fv).normalize_or(Vec3::Y);
+            let dir = (nn * 0.9 + Vec3::new(r.range(-0.8, 0.8), r.range(-0.2, 0.9), r.range(-0.8, 0.8))).normalize_or(nn);
+            let l = r.range(0.030, 0.055) * if r.range(0.0, 1.0) > 0.93 { 2.0 } else { 1.0 };
+            let across = dir.cross(Vec3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0))).normalize_or(side) * l * 0.32;
+            let face = across.cross(dir).normalize_or(nn);
+            let face = if face.dot(nn) < 0.0 { -face } else { face };
+            let tone = r.range(0.0, 1.0);
+            let base = p - dir * 0.008;
+            let quad = [base, base + dir * l * 0.5 + across, base + dir * l, base + dir * l * 0.5 - across];
+            for f in [face, -face] {
+                self.quad_uv(quad, [[tone, 0.0], [tone, 0.5], [tone, 1.0], [tone, 0.5]], f, &one, [0.6, 1.0, 1.0, 1.0]);
+            }
+        }
+    }
+
     /// An oriented box: centre, three unit axes and half sizes. Faces get planar uvs in metres.
     pub fn obox(&mut self, c: Vec3, ax: [Vec3; 3], h: Vec3, m: &Mat) {
         let hs = [h.x, h.y, h.z];
@@ -801,6 +880,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
     let wood = Mat::new(M_WOOD, [0.4, 0.33, 0.25]);
     let pts: Vec<Vec3> = s.posts.iter().map(|p| Vec3::from(*p)).collect();
     let mut r = R(s.seed | 1);
+    let run: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
     for (i, w) in pts.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let d = b - a;
@@ -822,13 +902,42 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                 k.obox(c + upn * (h * 0.5 - 0.25), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.15, h * 0.5 + 0.25, 0.3), &m);
                 k.obox(c + upn * (h + 0.05), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.15, 0.1, 0.33), &Mat::new(M_RUBBLE, [0.52, 0.5, 0.46]));
             }
+            // what a planted tree stands in: `a` is the tree's foot, `b` a point on the rim (yards.rs tree_foot)
+            "tree_pit" | "tree_pit_staked" | "mulch" | "mulch_staked" => {
+                let paved = s.kind.starts_with("tree_pit");
+                let rim = len * r.range(0.92, 1.12);
+                let n = 14;
+                let soil = Mat { layer: 1, ..Mat::new(M_DIRT, if paved { [0.21, 0.165, 0.125] } else { [0.25, 0.17, 0.11] }) };
+                let dir = |q: usize| Vec3::new((q as f32 / n as f32 * std::f32::consts::TAU).cos(), 0.0, (q as f32 / n as f32 * std::f32::consts::TAU).sin());
+                // soil drawn up a little to the trunk, its edge ragged where it is not kerbed
+                let edge: Vec<f32> = (0..n).map(|_| if paved { rim } else { rim * r.range(0.86, 1.14) }).collect();
+                let top = if paved { 0.075 } else { 0.05 };
+                for q in 0..n {
+                    let w = (q + 1) % n;
+                    let ring = |q: usize, f: f32, y: f32| a + dir(q) * edge[q] * f + Vec3::Y * y;
+                    for (f0, y0, f1, y1) in [(0.0, top + 0.07, 0.5, top + 0.045), (0.5, top + 0.045, 1.0, if paved { top } else { -0.03 })] {
+                        let p = [ring(q, f0, y0), ring(w, f0, y0), ring(w, f1, y1), ring(q, f1, y1)];
+                        k.quad_uv(p, p.map(|v| [v.x, v.z]), Vec3::Y, &soil, [if f0 == 0.0 { 0.55 } else { 0.85 }, if f0 == 0.0 { 0.55 } else { 0.85 }, 0.85, 0.85]);
+                    }
+                    if paved {
+                        // a kerb of granite setts
+                        let c = a + (dir(q) + dir(w)).normalize() * rim * 1.03 + Vec3::Y * (0.045 + r.range(0.0, 0.012));
+                        let out = (dir(q) + dir(w)).normalize();
+                        k.obox(c, [Vec3::Y.cross(out), Vec3::Y, out], Vec3::new(rim * (std::f32::consts::PI / n as f32) * 0.95, 0.055, 0.05), &Mat::new(M_CONCRETE, [0.5 + r.range(-0.05, 0.05); 3]));
+                    }
+                }
+                if s.kind.ends_with("staked") {
+                    let turn = r.range(0.0, 6.28);
+                    let d = Vec3::new(turn.cos(), 0.0, turn.sin());
+                    for sg in [-1.0f32, 1.0] {
+                        k.beam(a + d * sg * 0.34 - Vec3::Y * 0.2, a + d * sg * 0.33 + Vec3::Y * 1.45, Vec3::X, 0.055, 0.055, &wood);
+                    }
+                    k.beam(a - d * 0.33 + Vec3::Y * 1.25, a + d * 0.33 + Vec3::Y * 1.25, Vec3::Y, 0.012, 0.05, &Mat::new(M_METAL, [0.09, 0.09, 0.085]));
+                }
+            }
             "hedge" => {
                 let h = 1.5 + r.range(-0.15, 0.2);
-                let m = Mat::new(M_HEDGE, [0.2, 0.3, 0.12]);
-                let along = (b - a).normalize();
-                let nn = along.cross(Vec3::Y).normalize();
-                let upn = nn.cross(along).normalize();
-                k.obox((a + b) * 0.5 + upn * (h * 0.5 - 0.3), [along, upn, nn], Vec3::new((b - a).length() * 0.5 + 0.4, h * 0.5 + 0.3, 0.55 + r.range(0.0, 0.15)), &m);
+                k.hedge(a, b, h, 0.55 + r.range(0.0, 0.15), 0.10, run, &Mat::new(M_HEDGE, [0.2, 0.3, 0.12]), &mut r);
             }
             // garden walls and board fences: a flat-sided run with a cap
             "brick_wall" | "block_wall" | "mud_wall" | "board" => {
@@ -898,8 +1007,7 @@ pub fn fence(s: &FenceSpec) -> Mesh {
             }
             "low_hedge" => {
                 let h = 0.6 + r.range(-0.08, 0.1);
-                let m = Mat::new(M_HEDGE, [0.2, 0.32, 0.12]);
-                k.obox((a + b) * 0.5 + Vec3::Y * (h * 0.5 - 0.15), [t_dir(d), Vec3::Y, side], Vec3::new(len * 0.5, h * 0.5 + 0.15, 0.32 + r.range(0.0, 0.08)), &m);
+                k.hedge(a, b, h, 0.32 + r.range(0.0, 0.08), 0.045, run, &Mat::new(M_HEDGE, [0.2, 0.32, 0.12]), &mut r);
             }
             "bund" => {
                 let m = Mat::new(M_MUD, [0.45, 0.38, 0.28]);

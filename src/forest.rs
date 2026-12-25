@@ -931,7 +931,9 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             // (a slope of sand is a dune face, not talus: no stones gather on it)
             let no_sand = 1.0 - bsamp.as_ref().map(|b| procgen::smoothstep(0.6, 0.9, b.sand)).unwrap_or(0.0);
             let damp_air = 1.0 - procgen::smoothstep(0.2, 0.6, arid);
-            let dens = body.forest_density_wl(p, up, h, slope, bsamp.as_ref(), wlv);
+            // (in a glade someone made the trees are gone; the woods come back over its ragged edge)
+            let glade = procgen::glade(p, stamps);
+            let dens = body.forest_density_wl(p, up, h, slope, bsamp.as_ref(), wlv) * glade.map_or(1.0, |t| procgen::smoothstep(0.92, 1.45, t));
             // how closed the woods of the biomes here are, and how often a lone tree or shrub stands outside them
             let (stand_k, open) = match (&clim, &zw) {
                 (Some((c, _)), Some((z, w))) => c.stand(*z, w),
@@ -968,7 +970,7 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
             if h < wlv + 0.5 && az_mangrove < 0.5 && !(key.layer == 1 && reed > 0.3) {
                 continue;
             }
-            if procgen::cleared(p, stamps) {
+            if procgen::cleared(p, stamps) || key.layer == 0 && glade.is_some_and(|t| t < 1.0) {
                 continue;
             }
             let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
@@ -1313,6 +1315,22 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     (ARCH_SAGEBRUSH, if dry_open { (1.0 - forest) * (0.012 + 0.07 * fern_patch) * cw("sagebrush").min(3.0) } else { 0.0 }, 0.02, 0.7, 1.4),
                     (ARCH_BUNCHGRASS, if dry_open { (1.0 - forest) * (0.03 + 0.10 * grass_patch) * cw("bunchgrass").min(3.0) } else { 0.0 }, 0.0, 0.7, 1.5),
                 ];
+                // a glade: open meadow in the middle, tall grass and flowers towards the edge, then bramble, bushes and
+                // young trees in front of the first trunks
+                if let Some(t) = glade.filter(|_| !steep) {
+                    let mantle = procgen::smoothstep(0.52, 0.88, t) * (1.0 - procgen::smoothstep(1.1, 1.45, t));
+                    let inside = procgen::smoothstep(0.10, 0.22, t);
+                    for e in table.iter_mut() {
+                        match e.0 {
+                            ARCH_BUSH => e.1 = e.1 * inside + mantle * (0.05 + 0.16 * thicket),
+                            ARCH_SAPLING => e.1 = e.1 * inside + mantle * 0.10,
+                            ARCH_TALLGRASS => e.1 += (0.10 + 0.24 * mantle) * green * inside,
+                            ARCH_FLOWER | ARCH_FLOWER2 => e.1 = e.1 * 1.6 + 0.03 * inside * green,
+                            ARCH_FERN => e.1 += mantle * 0.08 * fern_patch,
+                            _ => {}
+                        }
+                    }
+                }
                 // (in a delta's shallows only the reeds)
                 if h < wlv + 0.5 {
                     for e in table.iter_mut().filter(|e| e.0 != ARCH_TALLGRASS) {
@@ -1690,7 +1708,7 @@ fn big_prop_at(face: usize, gx: i32, gy: i32, depth: u32, cells: u32, body: &Bod
     let nl = (inv * nrm.as_dvec3()).as_vec3();
     let tilt_n = Vec2::new(nl.x, nl.z) / nl.y.max(0.3);
     let dens = body.forest_density_wl(p, up, h, slope, body.biome_at(p, up, h, slope).as_ref(), wlv);
-    if procgen::cleared(p, stamps) {
+    if procgen::cleared(p, stamps) || procgen::glade(p, stamps).is_some_and(|t| t < 1.0) {
         return None;
     }
     let local = |sink: f32| (inv * (dir * (radius + (h - sink) as f64) - geo.origin)).as_vec3();
