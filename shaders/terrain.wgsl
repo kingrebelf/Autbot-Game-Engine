@@ -2889,6 +2889,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Boulders and single shrubs on open slopes, past the reach of the real ones and for as long as a pixel can show one:
     // each stands up out of the ground, lit on its sunny side, with its shadow beside it.
+    var dbg = vec3f(0.0);
     let dot_w = smoothstep(0.015, 0.05, slope) * (1.0 - smoothstep(0.30, 0.42, slope)) * (1.0 - forest) * (1.0 - tended.y) * (1.0 - sand_w) * (1.0 - bs.b.w) * (1.0 - 0.8 * snow_amt) * select(0.0, 1.0, dist > 260.0);
     if (dot_w > 0.0) {
         let thick = smoothstep(0.30, 0.62, patch_n * 0.7 + var1 * 0.5 + 0.35 * max(bed, 0.0));   // (dense in one place, none in the next)
@@ -2908,12 +2909,14 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let on = w * (1.0 - smoothstep(r * 0.75, r * 1.15, length(v1)));
             // the shadow: the same ball seen from the sun, a little down-light
             let shade = w * (1.0 - on) * (1.0 - smoothstep(r * 0.7, r * 1.5, length(v1 - sd * (1.1 * r)))) * smoothstep(0.02, 0.15, dot(G.sun_dir.xyz, up));
+            if (k == 1) { dbg = vec3f(on, w, shade); }
             let shrub = step(bs.e.w * 0.5 + 0.35 * rock_w, fract(c.w * 3.0) * 0.9);
             let tone = mix(ground_tone(rk_l) * rk_tint, mix(vec3f(0.035, 0.045, 0.020), bs.a.rgb * 0.25, 0.3), shrub) * (0.75 + 0.5 * c.w);
             m.albedo = mix(m.albedo, tone, on * 0.9) * (1.0 - 0.6 * shade);
             n = normalize(mix(n, normalize(geo_n * (r * 0.8) - (v - geo_n * vn)), on * 0.85));
         }
     }
+    if (dist > 260.0) { m.albedo = dbg * 0.5; }
     // gullies and ribs of far hillsides: lit and shaded walls, a darker bed
     if (gul_w > 0.0) {
         n = normalize(n - (rot * gul_g) * (0.50 * gul_w * (1.0 - 0.5 * snow_amt)));
