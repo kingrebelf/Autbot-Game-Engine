@@ -1203,8 +1203,11 @@ impl Engine {
             };
             c.home_body = fb == self.cosmos.home;
             // (ids stay unique with the highest ones unloaded: the world store remembers its highest)
-            let max_id = c.entities.iter().map(|e| e.id).max().unwrap_or(0).max(self.world.store.max_id);
-            c.next_id = c.next_id.max(max_id);
+            // (`agent::tick` has seen to it for the list as it was at the end of the last update)
+            if !self.agent.knows_list(c.entities.len(), c.entities.last().map(|e| e.id)) {
+                c.next_id = c.next_id.max(c.entities.iter().map(|e| e.id).max().unwrap_or(0));
+            }
+            c.next_id = c.next_id.max(self.world.store.max_id);
         }
         let t = crate::perf::Stopwatch::new();
         self.guarded("scripts", |e| e.scripts.update(dt as f64, &mut e.script_inited));
