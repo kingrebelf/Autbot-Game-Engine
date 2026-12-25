@@ -43,13 +43,14 @@ pub struct Sprays {
 impl Kind {
     fn style(self) -> (&'static str, Value) {
         match self {
-            Kind::Smoke => ("smoke", json!({"rate": 0.0, "life": [1.2, 3.2], "speed": [0.1, 0.6], "spread": 70.0, "radius": 0.12, "gravity": -0.02, "drag": 1.4, "size": [0.35, 2.8], "color": ["#dcdcdc88", "#e6e6e600"], "max": 700})),
-            Kind::Spray => ("steam", json!({"rate": 0.0, "life": [0.35, 1.1], "speed": [0.3, 1.6], "spread": 60.0, "radius": 0.15, "gravity": 0.35, "drag": 1.8, "drift": [0.0, 0.0, 0.0], "size": [0.18, 1.5], "color": ["#d4dde25c", "#dfe6ea00"], "max": 900})),
-            Kind::Dust => ("dust", json!({"burst": 0, "duration": 0.0, "life": [1.6, 4.0], "speed": [0.2, 1.1], "spread": 75.0, "radius": 0.2, "gravity": -0.004, "drag": 1.1, "size": [0.4, 3.4], "color": ["#a08c6c80", "#b4a48800"], "max": 800})),
-            Kind::Sand => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.9, 2.4], "speed": [0.4, 1.8], "spread": 60.0, "radius": 0.18, "gravity": 0.12, "drag": 1.3, "size": [0.3, 2.2], "color": ["#c9ae7ca0", "#d2bc9200"], "max": 700})),
-            Kind::Snow => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.7, 2.0], "speed": [0.4, 2.0], "spread": 60.0, "radius": 0.18, "gravity": 0.15, "drag": 1.4, "size": [0.25, 1.7], "color": ["#eef4faa8", "#f4f8fc00"], "max": 700})),
-            Kind::Mud => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.5, 1.1], "speed": [0.5, 2.5], "spread": 40.0, "radius": 0.12, "gravity": 1.0, "drag": 0.2, "size": [0.05, 0.035], "color": ["#33271bf0", "#33271b80"], "bounce": -1.0, "max": 500})),
-            Kind::Wash => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.35, 0.9], "speed": [0.8, 3.6], "spread": 45.0, "radius": 0.1, "gravity": 0.8, "drag": 0.9, "size": [0.03, 0.10], "color": ["#d3dfe4a0", "#e4ecf000"], "bounce": -1.0, "max": 1800})),
+            // (white and dense where the rubber burns, rolling out low and hanging about in the lee of the car)
+            Kind::Smoke => ("smoke", json!({"rate": 0.0, "life": [1.6, 4.6], "speed": [0.2, 0.9], "spread": 80.0, "radius": 0.14, "gravity": -0.012, "drag": 1.5, "wind": 0.35, "turbulence": 0.7, "size": [0.38, 3.4], "color": ["#dededeb0", "#ececec00"], "max": 700})),
+            Kind::Spray => ("steam", json!({"rate": 0.0, "life": [0.45, 1.5], "speed": [0.3, 1.8], "spread": 60.0, "radius": 0.15, "gravity": 0.12, "drag": 1.6, "wind": 0.5, "turbulence": 0.8, "size": [0.20, 2.0], "color": ["#dfe6ea66", "#e6ecf000"], "max": 900})),
+            Kind::Dust => ("dust", json!({"burst": 0, "duration": 0.0, "life": [2.0, 5.5], "speed": [0.2, 1.1], "spread": 75.0, "radius": 0.2, "gravity": -0.004, "drag": 1.1, "wind": 0.6, "turbulence": 0.6, "size": [0.4, 4.4], "color": ["#a08c6c90", "#b4a48800"], "max": 800})),
+            Kind::Sand => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.9, 2.6], "speed": [0.4, 1.8], "spread": 60.0, "radius": 0.18, "gravity": 0.10, "drag": 1.3, "size": [0.3, 2.4], "color": ["#c9ae7cb0", "#d2bc9200"], "max": 700})),
+            Kind::Snow => ("dust", json!({"burst": 0, "duration": 0.0, "life": [0.7, 2.2], "speed": [0.4, 2.0], "spread": 60.0, "radius": 0.18, "gravity": 0.13, "drag": 1.4, "size": [0.25, 1.9], "color": ["#eef4fab8", "#f4f8fc00"], "max": 700})),
+            Kind::Mud => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.5, 1.1], "speed": [0.5, 2.5], "spread": 40.0, "radius": 0.12, "gravity": 1.0, "drag": 0.2, "kind": "chip", "spin": 300.0, "size": [0.05, 0.035], "color": ["#33271bf0", "#33271b80"], "bounce": -1.0, "max": 500})),
+            Kind::Wash => ("splash", json!({"burst": 0, "duration": 0.0, "life": [0.35, 0.9], "speed": [0.8, 3.6], "spread": 45.0, "radius": 0.1, "gravity": 0.8, "drag": 0.9, "size": [0.10, 0.42], "kind": "puff", "color": ["#eaf1f5b8", "#f0f5f800"], "bounce": -1.0, "max": 1800})),
         }
     }
 }
@@ -85,7 +86,7 @@ pub fn wash(depth: f64, speed: f64, slip: f64) -> f64 {
 pub fn tick(e: &mut Engine, dt: f64) {
     let me = e.sites[e.frame_body].to_local(e.player.pos);
     let wet = if e.settings.wetness >= 0.0 { e.settings.wetness } else { e.wetness.unwrap_or_default().surface } as f64;
-    let mut out: Vec<((u32, Kind), DVec3, Vec3, f64)> = vec![];
+    let mut out: Vec<((u32, Kind), DVec3, Vec3, f64, DVec3)> = vec![];
     for v in e.vehicles.list.iter().filter(|v| v.body == e.frame_body && v.lv.level != Level::Abstract) {
         let s = &v.sim;
         let d = s.com.distance(me);
@@ -121,13 +122,13 @@ pub fn tick(e: &mut Engine, dt: f64) {
             if washed > 0.5 {
                 let away = (foot - s.com).normalize_or_zero();
                 let side = DVec3::new(away.x, 0.0, away.z) * (speed * 0.12).min(3.0);
-                out.push(((v.id, Kind::Wash), foot, (vel + side).as_vec3(), washed * far));
+                out.push(((v.id, Kind::Wash), foot, (vel + side).as_vec3(), washed * far, s.com_v));
             }
             // (under water there is no dust and no smoke)
             if surface - foot.y < 0.05
                 && let Some((kind, rate)) = thrown(under, wet, speed, slip)
             {
-                out.push(((v.id, kind), foot, vel.as_vec3(), rate * far));
+                out.push(((v.id, kind), foot, vel.as_vec3(), rate * far, s.com_v));
             }
         }
     }
@@ -140,7 +141,7 @@ pub fn tick(e: &mut Engine, dt: f64) {
         }
         !gone
     });
-    for (key, at, vel, rate) in out {
+    for (key, at, vel, rate, way) in out {
         if sprays.plumes.get(&key).is_some_and(|p| p.at.distance(at) > LEASH) {
             // what still hangs there ends by itself
             if let Some(old) = sprays.plumes.remove(&key).and_then(|p| e.particles.emitters.get_mut(&p.emitter)) {
@@ -149,15 +150,17 @@ pub fn tick(e: &mut Engine, dt: f64) {
         }
         if !sprays.plumes.contains_key(&key) {
             let (preset, style) = key.1.style();
-            let Ok(ids) = e.particles.add(preset, &style, at.to_array(), None) else { continue };
-            sprays.plumes.insert(key, Plume { emitter: ids[0], at, owed: 1.0 });
+            let Ok(id) = e.particles.add_one(preset, &style, at.to_array()) else { continue };
+            sprays.plumes.insert(key, Plume { emitter: id, at, owed: 1.0 });
         }
         let Some(p) = sprays.plumes.get_mut(&key) else { continue };
         let Some(em) = e.particles.emitters.get_mut(&p.emitter) else { continue };
         p.owed += (rate * dt) as f32;
         while p.owed >= 1.0 {
             p.owed -= 1.0;
-            em.throw((at - p.at).as_vec3(), vel);
+            // (strung out along the way the wheel came this frame, not all at one spot)
+            let back = way * (p.owed as f64 / (rate * dt).max(1.0)).min(1.0) * dt;
+            em.throw((at - back - p.at).as_vec3(), vel);
         }
     }
     e.vehicles.sprays = sprays;

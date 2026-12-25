@@ -280,8 +280,12 @@ pub struct ParticleGpu {
     pub size: f32,
     /// rgb albedo, a opacity
     pub color: [f32; 4],
-    /// x glow, y rotation (radians), z additive 0..1, w unused
+    /// x glow, y rotation (radians), z additive 0..1, w kind (`particles::Kind`)
     pub params: [f32; 4],
+    /// velocity in the render frame (m/s), w seconds since birth
+    pub vel: [f32; 4],
+    /// x how much of its life has passed 0..1, y its own random number 0..1, z heat 0..1, w unused
+    pub more: [f32; 4],
 }
 
 /// One local light for the GPU (see `LocalLight` in shaders/lighting.wgsl).
@@ -1078,6 +1082,7 @@ fn shader_dir_override(mut full: String) -> String {
         ("veg.wgsl", include_str!("../shaders/veg.wgsl")),
         ("cull.wgsl", include_str!("../shaders/cull.wgsl")),
         ("grass.wgsl", include_str!("../shaders/grass.wgsl")),
+        ("particle.wgsl", include_str!("../shaders/particle.wgsl")),
     ] {
         let Ok(disk) = std::fs::read_to_string(std::path::Path::new(&dir).join(name)) else { continue };
         // (lighting.wgsl is cut at its ray tracing stub, which rt.wgsl replaces)
