@@ -448,7 +448,10 @@ fn night_streaks(sky: vec3f, rel: vec3f, up: vec3f, v: vec3f, m: vec3f, sig: f32
     let down = max(dot(-v, up), 0.0);
     // (a facet turns the ray by twice its own slope; seen this low the steep ones hide behind the others, which keeps the
     // light together)
-    let spread = min(0.5 * sig, 0.12) + 0.05;
+    // (nearer the eye nothing hides them any more, and they carry the lights on most of the way to it)
+    let near = smoothstep(0.03, 0.30, down);
+    let spread = min(0.5 * sig, 0.12) + 0.05 + 0.16 * near;
+    let gain = STREAK_GAIN * (1.0 + 4.0 * near);
     let q = px + 5.588238 * (G.cam_delta.w % 64.0);
     let j = fract(52.9829189 * fract(0.06711056 * q.x + 0.00583715 * q.y));
     var out = sky;
@@ -482,7 +485,7 @@ fn night_streaks(sky: vec3f, rel: vec3f, up: vec3f, v: vec3f, m: vec3f, sig: f32
         }
         let f = 0.02 + 0.98 * pow(1.0 - min(0.5 * (down + e), 1.0), 5.0);
         // (lamps and windows are brighter than a picture made for the screen holds them)
-        out += (hit.rgb * (min(f / max(fres, 0.01), 6.0) * STREAK_GAIN) - sky) * (w * hit.a);
+        out += (hit.rgb * (min(f / max(fres, 0.01), 6.0) * gain) - sky) * (w * hit.a);
     }
     return max(out, vec3f(0.0));
 }
@@ -636,7 +639,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     }
     // (sunlight through the back of a wave between the eye and the sun)
     let thru = pow(max(dot(v, G.sun_dir.xyz), 0.0), 4.0) * clamp(0.5 + swh, 0.0, 1.5) * (1.0 - max(dot(-v, up), 0.0));
-    let deep = scatter * (sun * (1.5 * thru * sh) + sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
+    // (by night the glow of the sky, a town's above all, still lights the water from within a little)
+    let glow = mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * 0.45);
+    let deep = scatter * (glow + sun * (1.5 * thru * sh) + sky_ambient(vec3f(0.0, 1.0, 0.0)) * sd + sun * max(dot(up, G.sun_dir.xyz), 0.0) * 0.8 * mix(0.35, 1.0, sh));
     var col = mix(deep, refl * mix(1.0, lit, smoothstep(30000.0, 300000.0, dist)), fres) + sun * spec;
     let alpha = clamp(1.0 - exp(-path * mix(mix(mix(0.42, 0.11, i.warm), 0.70, i.tarn), 1.2, silt)), 0.0, 1.0);
     var a = max(alpha, fres);
