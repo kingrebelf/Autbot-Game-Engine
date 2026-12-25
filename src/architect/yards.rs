@@ -179,7 +179,7 @@ struct Plant(Vec2, &'static str, f32);
 
 struct Yards<'p, 'e> {
     pt: &'p mut Painter<'e>,
-    /// the streets with pavements: middle line, half the width, and the corners of the box round the line
+    /// the streets with pavements: middle line at the height of the slabs, half the width, and the corners of the box round the line
     walks: Vec<(Vec<Vec3>, f32, [Vec2; 2])>,
     patches: BTreeMap<(i32, i32), (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>)>,
     plants: Vec<Plant>,
@@ -489,8 +489,7 @@ impl Yards<'_, '_> {
                     (a.lerp(b, t).distance(p), w[0].y + (w[1].y - w[0].y) * t)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0))?;
-            // (draw.rs: a road falls 2 cm a metre from its middle, and the kerb is a step up of 15 cm)
-            ((d - hw).abs() < 0.35).then_some(y - 0.02 * hw + 0.15)
+            ((d - hw).abs() < 0.35).then_some(y)
         })
     }
 
@@ -519,7 +518,23 @@ impl Yards<'_, '_> {
                 })
                 .collect()
         };
-        let rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true), row(z0 + run, false)];
+        let mut rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true)];
+        // Down to the ground within `run`, but always over the grass bank, which falls from the slabs to 30 cm under the
+        // ground over 2.5 m or less where it is a low one (draw.rs `road_row`).
+        const BANK: f32 = 2.5;
+        let top = rows[1].clone();
+        let reach = (end - 0.05 - z0).min(BANK);
+        let steps = (reach / 0.4).ceil() as usize;
+        for i in 1..=steps {
+            let d = reach * i as f32 / steps as f32;
+            let mut r = row(z0 + d, false);
+            for (p, t) in r.iter_mut().zip(&top) {
+                let line = t.y + (p.y - t.y) * (d / run).min(1.0);
+                let bank = t.y - (t.y - p.y + 0.3) * d / BANK + 0.02;
+                p.y = p.y.max(line).max(bank);
+            }
+            rows.push(r);
+        }
         self.patch(lot.to_world(Vec2::new((x[0] + x[1]) * 0.5, z0))).0.push((surface.into(), rows));
     }
 
@@ -681,7 +696,7 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
         .iter()
         .filter(|r| r.drawn_sidewalk() > 0.0)
         .map(|r| {
-            let l: Vec<Vec3> = r.points.iter().map(|p| Vec3::from(*p)).collect();
+            let l = super::draw::slab_line(r);
             let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(p.xz()), hi.max(p.xz())));
             (l, r.width_m * 0.5, [lo, hi])
         })
@@ -704,7 +719,11 @@ pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, drives:
                 let served = lots_of_cars.iter().any(|(o, _)| o.overlaps(&lot.grow(-1.0)));
                 works(&mut ys, &h, b, lot, drives.0.get(&b.id), served, &mut dice)
             },
-            None => approach(&mut ys, &h, b, &roads, &mut dice),
+            None => match forecourt(&h, b, plan, &roads).filter(|lot| ys.pavement_at(lot)) {
+                // (its car park, if it has one, is laid out by itself)
+                Some(lot) => works(&mut ys, &h, b, lot, None, true, &mut dice),
+                None => approach(&mut ys, &h, b, &roads, &mut dice),
+            },
         }
     }
     for f in plan.features.iter().filter(|f| f.kind == "drive") {
@@ -847,6 +866,47 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, way: Option<&Drive>, lots
     }
 }
 
+/// The same rectangle seen from another of its sides: `k` quarter turns on, so that that side is the front.
+fn turned(o: &Obb, k: usize) -> Obb {
+    Obb { c: o.c, half: if k % 2 == 1 { Vec2::new(o.half.y, o.half.x) } else { o.half }, angle: o.angle + k as f32 * std::f32::consts::FRAC_PI_2 }
+}
+
+/// The ground that goes with a tall building or a shop that has no plot of its own: from its walls to the pavements of
+/// the streets along them, and a step round the rest.
+fn forecourt(h: &Habit, b: &Site, plan: &SettlementPlan, roads: &[(Vec<Vec2>, f32)]) -> Option<Obb> {
+    const FAR: f32 = 16.0;
+    if h.old || !(b.category == "commercial" || b.category == "residential" && b.floors >= 4) {
+        return None;
+    }
+    let around = b.obb.half.length() + FAR;
+    let near: Vec<&(Vec<Vec2>, f32)> = roads.iter().filter(|(l, w)| l.len() > 1 && geom::dist_point_poly(b.obb.c, l).0 < around + w).collect();
+    let others: Vec<Obb> = plan.buildings.iter().filter(|o| o.id != b.id).map(|o| o.lot.unwrap_or(o.obb)).chain(plan.squares.iter().map(|s| s.obb)).filter(|o| o.c.distance(b.obb.c) < around + o.half.length()).collect();
+    let mut reach = [0.0f32; 4];
+    for (k, r) in reach.iter_mut().enumerate() {
+        let wall = turned(&b.obb, k);
+        // how far it is to the street from three places along the wall: the same everywhere where it runs along it
+        let to = [-0.8, 0.0, 0.8].map(|x| {
+            (0..(FAR * 5.0) as i32).map(|i| i as f32 * 0.2).find(|&d| {
+                let p = wall.to_world(Vec2::new(wall.half.x * x, -wall.half.y - d));
+                near.iter().any(|(l, w)| geom::dist_point_poly(p, l).0 < *w)
+            })
+        });
+        let (lo, hi) = to.iter().fold((f32::MAX, 0.0f32), |(lo, hi), d| (lo.min(d.unwrap_or(FAR * 2.0)), hi.max(d.unwrap_or(FAR * 2.0))));
+        let free = |d: f32| {
+            let strip = Obb { c: wall.to_world(Vec2::new(0.0, -wall.half.y - d * 0.5)), half: Vec2::new(wall.half.x, d * 0.5), angle: wall.angle };
+            !others.iter().any(|o| o.overlaps(&strip))
+        };
+        let street = hi < FAR && hi - lo < 1.2 && lo > PLOT_GAP;
+        *r = if street && free(lo - PLOT_GAP) { lo - PLOT_GAP } else if lo > 2.0 && free(1.5) { 1.5 } else { 0.0 };
+    }
+    let out = |k: usize| {
+        let w = turned(&b.obb, k);
+        (w.to_world(Vec2::new(0.0, -1.0)) - w.c) * (reach[k] * 0.5)
+    };
+    let c = b.obb.c + (0..4).map(out).sum::<Vec2>();
+    Some(Obb { c, half: b.obb.half + Vec2::new(reach[1] + reach[3], reach[0] + reach[2]) * 0.5, angle: b.obb.angle })
+}
+
 /// Shops, offices, schools and blocks of flats on a plot: paving to the street, and cars at the side or behind.
 fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, served: bool, r: &mut Dice) {
     let (hx, hz) = (lot.half.x, lot.half.y);
@@ -867,6 +927,12 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, drive: Option<&Drive>, s
         }
         for x in [[-hx, bc.x - w], [bc.x + w, hx]] {
             ys.lip("concrete", &lot, x, front, 0.04);
+        }
+        // and up to the pavements of the other streets it stands on
+        for k in 1..4 {
+            let (side, wall) = (turned(&lot, k), turned(&b.obb, k));
+            let end = side.to_local(wall.to_world(Vec2::new(0.0, -wall.half.y))).y;
+            ys.lip("concrete", &side, [-side.half.x, side.half.x], end, 0.04);
         }
         for side in [-1.0f32, 1.0] {
             if front - street > 4.0 && hx > 9.0 && !garage {
@@ -1110,5 +1176,32 @@ mod tests {
         }).sum();
         eprintln!("{} drives, {n} cross a pavement", drives.0.len());
         assert!(n > 5 && n <= drives.0.len() + plan.features.len(), "{n} of {}", drives.0.len());
+    }
+
+    /// A tower without a plot has paving from its walls to the streets along them, and none over its neighbour.
+    #[test]
+    fn a_tower_without_a_plot_is_paved_to_its_streets() {
+        let g = Flat { h: 60.0, water: 40.0 };
+        let rs = crate::architect::tests::lib().resolve(&crate::architect::tests::profile("modern", "north_america", "middle", "town")).unwrap();
+        let mut plan = settlement::generate(&g, &rs, &settlement::Options { population: Some(300), seed: 4, ..Default::default() });
+        let h = habit("modern", "north_america");
+        let mut tower = plan.buildings[0].clone();
+        (tower.id, tower.lot, tower.floors, tower.category) = (9000, None, 40, "commercial".into());
+        tower.obb = Obb { c: Vec2::new(5000.0, 5000.0), half: Vec2::new(20.0, 14.0), angle: 0.5 };
+        let at = |x: f32, z: f32| tower.obb.to_world(Vec2::new(x, z));
+        // streets 3 m before the front and 5 m beside it, a neighbour 1 m behind
+        let roads = vec![(vec![at(-90.0, -27.0), at(90.0, -27.0)], 10.0), (vec![at(33.0, -90.0), at(33.0, 90.0)], 8.0)];
+        let mut next = tower.clone();
+        (next.id, next.obb.c) = (9001, at(0.0, 29.0));
+        plan.buildings.extend([tower.clone(), next]);
+        let lot = forecourt(&h, &tower, &plan, &roads).unwrap();
+        let edge = |x: f32, z: f32| tower.obb.to_local(lot.to_world(lot.half * Vec2::new(x, z)));
+        let (a, b) = (edge(-1.0, -1.0), edge(1.0, 1.0));
+        assert!((a.y + 17.0 - PLOT_GAP).abs() < 0.25, "front {a}");
+        assert!((b.x - 25.0 + PLOT_GAP).abs() < 0.25, "the side with a street {b}");
+        assert!((a.x + 21.5).abs() < 0.01, "a step round the side without one {a}");
+        assert!((b.y - 14.0).abs() < 0.01, "nothing where the neighbour stands {b}");
+        tower.category = "civic".into();
+        assert!(forecourt(&h, &tower, &plan, &roads).is_none(), "a courthouse keeps its lawn");
     }
 }

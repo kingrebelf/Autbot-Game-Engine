@@ -6,6 +6,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ### Shopping streets draw people
 - Shoppers go from one shop to the next in the same street, and walks lead along shops and cafes rather than past closed doors.
+- At lunch more office workers go out, some only to fetch something, and many take a turn round the block before they go back in.
+- The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
@@ -660,6 +662,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Two roads that go on from each other in a bend share one cross-section and their kerbs and lines run on: a black
   wedge stayed open between them, and a slight bend took kerbs and paint away for a hundred metres.
 - Every gate of a port, airport or industrial estate gets a road (`road_to_town.other_gates`), not only the busiest one.
+- Towers and shops without a plot of their own are paved from their walls to the pavements of the streets along them.
+  A strip of grass lay before the shop windows, and people stood on it.
 - `road_network_check` names the places it finds cut off from the rest (a street and a point of each).
 - Walls, roofs and colours belong to the period as well as the region. Medieval towns in Europe are timber frame, plaster and
   stone under thatch, tile and slate; before, the region's later brick stood in half of their houses. The same goes for early America
@@ -2757,6 +2761,12 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
 - The ground floor of an office block, tower or hotel shows one long hall instead of a row of bare rooms: a polished
   floor, columns, a desk before a timber wall, lifts, armchairs and plants, arranged and coloured by house.
 - No strip of soil sticks out like a shelf round the foot of towers any more.
+
+### Real shops behind the shop windows
+- All panes of a shop under an office look into one room with walls, a floor and a ceiling of its own, not each into
+  another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
+- Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
+  machine, cakes under glass and price boards.
 
 ## 0.1.0
 

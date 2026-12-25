@@ -1326,6 +1326,13 @@ fn wall_runs(a: Vec2, b: Vec2, gates: &[(Vec2, f32)]) -> Vec<[Vec2; 2]> {
     runs.iter().map(|q| [a + dir * q[0], a + dir * q[1]]).collect()
 }
 
+/// The line of a street, at the height its slabs have at the back of the pavement (level with the middle of the
+/// carriageway where the street comes to a junction, lower between).
+pub(super) fn slab_line(r: &super::roads::Road) -> Vec<Vec3> {
+    let bd = Bed::new(r);
+    bd.xz.iter().zip(&bd.dist).map(|(p, s)| Vec3::new(p.x, bd.sample(*s).top(r.width_m * 0.5) + KERB, p.y)).collect()
+}
+
 /// The height of the slabs at a point on the pavement of a street, if it is on one.
 fn slab_at(plan: &SettlementPlan, p: Vec2) -> Option<f32> {
     plan.roads.iter().filter(|r| r.drawn_sidewalk() > 0.0).find_map(|r| {
