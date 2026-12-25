@@ -230,6 +230,7 @@ pub const TRAFFIC_LIGHT_RANGE: f64 = 150.0;
 pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::renderer::LightGpu>) {
     let fb = e.frame_body;
     let site = e.sites[fb];
+    let sun = e.scripts.ctx.borrow().phys.sun_elevation as f32;
     for v in e.vehicles.list.iter().filter(|v| v.body == fb) {
         let mask = v.extra.lights.mask();
         if mask == 0 {
@@ -258,7 +259,7 @@ pub fn lights(e: &Engine, b2r: DMat3, center: DVec3, out: &mut Vec<crate::render
             let c = l.color;
             let el = crate::lights::EntityLight {
                 color: format!("#{:02x}{:02x}{:02x}", (c[0].clamp(0.0, 1.0) * 255.0) as u8, (c[1].clamp(0.0, 1.0) * 255.0) as u8, (c[2].clamp(0.0, 1.0) * 255.0) as u8),
-                brightness: l.brightness,
+                brightness: l.brightness * if lights::beam(l.function).is_some() { lights::by_day(sun) } else { 1.0 },
                 range: l.range,
                 spot: l.spot,
                 direction: dir.as_vec3().to_array(),

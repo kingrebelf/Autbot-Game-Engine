@@ -2394,46 +2394,115 @@ fn goods_colour(c: vec2f) -> vec3f {
     return mix(box_, hue * hue * (0.18 + 0.35 * b) + 0.05, 0.12 + 0.5 * step(0.74, h1(c, 258u)));
 }
 
+// How far across a limb from `a` to `b` (radius `ra` to `rb`) the point is: under 1 inside it, and its sign the side.
+fn limb(p: vec2f, a: vec2f, b: vec2f, ra: f32, rb: f32) -> vec2f {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    let q = p - a - ab * t;
+    let r = mix(ra, rb, t);
+    return vec2f(length(q) / r, r);
+}
+
 // A dressed figure in a shop window, `x` from its middle and `y` over the stage, in metres: colour, and how much of
-// the pixel it covers.
-fn mannequin(x: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
+// the pixel it covers. Shop dummies as they are: white, grey or black, many without a head, the weight on one leg,
+// one arm bent, in a coat, a jacket over a shirt, a dress or a jumper.
+fn mannequin(x_: f32, y: f32, k: vec2f, soft: f32) -> vec4f {
     let kind = h1(k, 261u);
-    let a = abs(x);
-    // the outline by height: legs, skirt or coat, waist, shoulders, neck, head
-    let hem = select(select(0.92, 0.42, kind > 0.45), 0.62, kind > 0.75);
-    let flare = select(0.155, 0.23, kind > 0.45);
-    var w = 0.0;
-    var cloth = 1.0;
-    if (y < hem) {
-        w = 0.058 + 0.022 * smoothstep(0.1, 0.9, y);
-        cloth = step(0.06, y) * step(kind, 0.45); // trousers, or bare legs of pale plastic
-    } else if (y < 1.08) {
-        w = mix(flare, 0.135, smoothstep(hem, 1.08, y));
-    } else if (y < 1.40) {
-        w = mix(0.135, 0.205, smoothstep(1.08, 1.36, y));
-    } else if (y < 1.47) {
-        w = mix(0.205, 0.06, smoothstep(1.40, 1.47, y));
-    } else if (y < 1.53) {
-        w = 0.045;
-        cloth = 0.0;
-    } else {
-        let h = (y - 1.645) / 0.125;
-        w = 0.082 * sqrt(max(1.0 - h * h, 0.0));
-        cloth = 0.0;
+    let flip = select(-1.0, 1.0, h1(k, 275u) > 0.5);
+    let turn = 0.25 * flip; // the light falls from the window's side of the figure
+    let dress = kind > 0.62;
+    let coat = kind < 0.26;
+    let headless = h1(k, 276u) > 0.42;
+    // the hips stand over the leg that carries, the shoulders lean back the other way
+    let sway = flip * (0.028 * smoothstep(0.0, 0.95, y) - 0.036 * smoothstep(1.0, 1.42, y));
+    let x = x_ - sway;
+    let body_c = mix(vec3f(0.60, 0.58, 0.55), vec3f(0.045, 0.045, 0.05), step(0.72, h1(k, 277u)));
+    let tone = h1(k, 262u);
+    let top = mix(goods_colour(k + 3.0), vec3f(dot(goods_colour(k + 3.0), vec3f(0.3333))), 0.45) * 0.75;
+    let low = mix(vec3f(0.035, 0.045, 0.075), vec3f(0.23, 0.20, 0.15), step(0.6, tone));
+    let shirt = mix(vec3f(0.62, 0.61, 0.58), vec3f(0.10, 0.12, 0.17), step(0.65, h1(k, 278u)));
+    var c = vec3f(0.0);
+    var cover = 0.0;
+    let p = vec2f(x, y);
+    // legs: one straight, one with the knee let go
+    let hem = select(select(0.90, 0.52 + 0.3 * tone, dress), 0.62, coat);
+    for (var s = -1.0; s < 2.0; s += 2.0) {
+        let loose = s * flip > 0.0;
+        let foot = vec2f(s * select(0.085, 0.135, loose), 0.05);
+        let knee = vec2f(s * select(0.082, 0.125, loose), 0.48);
+        let hip = vec2f(s * 0.078, 0.90);
+        let shin = limb(p, foot, knee, select(0.062, 0.034, dress), select(0.066, 0.050, dress));
+        let thigh = limb(p, knee, hip, select(0.068, 0.050, dress), select(0.086, 0.075, dress));
+        let l = select(thigh, shin, shin.x < thigh.x);
+        let in_ = 1.0 - smoothstep(1.0 - soft / l.y, 1.0 + soft / l.y, l.x);
+        if (in_ > cover && y > 0.0) {
+            let across = clamp((x - mix(foot.x, hip.x, y / 0.9)) / l.y, -1.0, 1.0);
+            let shade = 0.34 + 0.66 * max(dot(vec2f(across, sqrt(max(1.0 - across * across, 0.0))), vec2f(turn, 0.97)), 0.0);
+            let shoe = y < 0.10 && !dress;
+            c = select(select(low, body_c, dress), vec3f(0.05, 0.035, 0.028), shoe) * shade * (1.0 - 0.18 * select(sin(y * 46.0 + 5.0 * across) * smoothstep(0.35, 0.0, y), 0.0, dress));
+            cover = in_;
+        }
     }
-    let off = select(a, abs(a - 0.085), y < hem);
-    let cover = (1.0 - smoothstep(w - soft, w + soft, off)) * step(0.0, y) * step(y, 1.77);
-    // arms hang a little away from the body
-    let arm_x = mix(0.222, 0.182, smoothstep(0.85, 1.36, y));
-    let arm = (1.0 - smoothstep(0.034 - soft, 0.034 + soft, abs(a - arm_x))) * step(0.80, y) * step(y, 1.40);
-    let top = goods_colour(k + 3.0) * 0.8;
-    let low = mix(vec3f(0.05, 0.055, 0.075), vec3f(0.24, 0.21, 0.17), h1(k, 262u));
-    let garment = select(top, select(low, top, kind > 0.45), y < 0.98);
-    var c = mix(vec3f(0.55, 0.52, 0.48), garment, max(cloth, step(cover, 0.5) * step(0.95, y)));
-    // round, with folds
-    c *= 0.50 + 0.55 * sqrt(max(1.0 - pow(min(off / max(w, 0.01), 1.0), 2.0), 0.0));
-    c *= 1.0 - 0.10 * cloth * sin(x * 23.0 + 1.2 * sin(y * 3.1 + kind * 20.0) + kind * 9.0) * (1.0 - smoothstep(0.5, 1.3, y));
-    return vec4f(c, max(cover, arm));
+    // the trunk by height: skirt or coat, waist, chest, slope of the shoulders, neck
+    var w = 0.0;
+    if (y >= hem && y < 1.06) {
+        w = mix(select(select(0.150, 0.215, dress), 0.195, coat), select(0.140, 0.118, dress), smoothstep(hem, 1.06, y));
+    } else if (y >= 1.06 && y < 1.34) {
+        w = mix(select(0.140, 0.118, dress), select(0.182, 0.160, dress), smoothstep(1.06, 1.30, y));
+    } else if (y >= 1.34 && y < 1.50) {
+        w = mix(select(0.182, 0.160, dress), 0.052, pow(smoothstep(1.34, 1.49, y), 1.6));
+    } else if (y >= 1.50 && y < select(1.58, 1.535, headless)) {
+        w = 0.047;
+    }
+    if (w > 0.0) {
+        let in_ = 1.0 - smoothstep(w - soft, w + soft, abs(x));
+        if (in_ > 0.0) {
+            let u = clamp(x / w, -1.0, 1.0);
+            var g = select(top, body_c, y > 1.475);
+            if (!dress && kind < 0.46 && y < 1.475) {
+                // an open jacket or coat: lapels, and a shirt in the gap that narrows towards the button
+                let gap = 0.075 * smoothstep(1.08, 1.45, y) + 0.010 + 0.05 * smoothstep(1.0, 0.6, y);
+                g = select(g, shirt, abs(x) < gap && y > hem + 0.04);
+                g *= 1.0 - 0.35 * step(abs(abs(x) - gap - 0.03 * smoothstep(1.15, 1.32, y) * smoothstep(1.46, 1.36, y)), 0.006);
+            } else if (dress && abs(y - 1.06) < 0.018) {
+                g *= 0.35; // a belt
+            } else if (!dress && y > 0.98 && y < 1.02) {
+                g *= 0.7; // the welt of a jumper
+            }
+            if (!dress && !coat && y < 0.96) { g = low; }
+            let folds = sin(x * 58.0 + 1.6 * sin(y * 4.0 + kind * 20.0) + kind * 9.0) * select(0.07, 0.22, dress || coat) * smoothstep(1.1, 0.75, y) + 0.09 * sin(y * 34.0 + 9.0 * u + kind * 30.0) * smoothstep(1.25, 1.08, y) * smoothstep(0.95, 1.05, y);
+            let shade = 0.30 + 0.70 * max(dot(vec2f(u, sqrt(max(1.0 - u * u, 0.0))), vec2f(turn, 0.97)), 0.0);
+            c = mix(c, g * shade * (1.0 + folds), in_);
+            cover = max(cover, in_);
+        }
+    }
+    // arms: one down, one bent with the hand on the hip or held before the body
+    for (var s = -1.0; s < 2.0; s += 2.0) {
+        let bent = s * flip < 0.0 && h1(k, 279u) > 0.3;
+        let sh = vec2f(s * select(0.172, 0.150, dress), 1.37);
+        let elbow = vec2f(s * select(0.215, 0.275, bent), 1.10);
+        let hand = select(vec2f(s * 0.222, 0.84), vec2f(s * 0.150, 1.00), bent);
+        let up = limb(p, sh, elbow, 0.048, 0.040);
+        let fore = limb(p, elbow, hand, 0.039, 0.026);
+        let l = select(up, fore, fore.x < up.x);
+        let in_ = 1.0 - smoothstep(1.0 - soft / l.y, 1.0 + soft / l.y, l.x);
+        if (in_ > 0.0) {
+            let bare = distance(p, hand) < 0.075 || (dress && y < 1.25);
+            let shade = 0.38 + 0.62 * sqrt(max(1.0 - l.x * l.x, 0.0));
+            c = mix(c, select(top, body_c, bare) * shade * 0.92, in_);
+            cover = max(cover, in_);
+        }
+    }
+    if (!headless) {
+        // an egg with the hint of a face, no features
+        let q = vec2f(x / 0.076, (y - 1.665) / 0.112);
+        let e = length(vec2f(q.x * (1.0 + 0.16 * smoothstep(0.2, -1.0, q.y)), q.y));
+        let in_ = 1.0 - smoothstep(1.0 - soft / 0.08, 1.0 + soft / 0.08, e);
+        let shade = 0.32 + 0.68 * max(dot(vec3f(q, sqrt(max(1.0 - dot(q, q), 0.0))), normalize(vec3f(turn, 0.45, 0.85))), 0.0);
+        c = mix(c, body_c * shade * (1.0 - 0.22 * exp(-40.0 * (q.y - 0.12) * (q.y - 0.12)) * step(abs(q.x), 0.75)), in_);
+        cover = max(cover, in_);
+    }
+    return vec4f(c, cover * step(0.0, y));
 }
 
 // A window: returns the light from the room behind the glass (interior mapping in the window's own frame:
@@ -2460,7 +2529,8 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     let Tu = normalize(cross(Bu, n));
     let rd = normalize(i.rel);
     var d = vec3f(dot(rd, Tu), dot(rd, Bu), -dot(rd, n));
-    let shop = i.color.b < 0.01;
+    let what = i32(round(i.color.b * 255.0)); // `Kb::show`
+    let shop = what < 6;
     let rw = max(ww + 1.6, 3.2);
     let rh = select(2.6, max(wh + 0.6, 3.0), shop);
     let rdp = select(4.0, 6.0, shop);
@@ -2507,6 +2577,19 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
             c = mix(c, vec3f(0.10, 0.08, 0.06), step(max(pic.x, pic.y), 0.0));
             c = mix(c, paints[(rid >> 16u) % 6u] * 0.7, step(max(pic.x, pic.y), -0.04));
             c = mix(c, paints[(rid >> 18u) % 6u] * 0.30, step(abs(p.x - sofa_x), 0.95) * step(p.y, 0.55 + 0.30 * step(0.6, abs(p.x - sofa_x))));
+        } else if (what > 3) {
+            // a panelled wall; before it the desk of a hall, or the counter of a café with its bottles and boards
+            let hall = what == 5;
+            let slat = select(1.0, 0.72, fract(p.x / 0.14) < 0.12);
+            let wood = mix(vec3f(0.30, 0.19, 0.10), vec3f(0.44, 0.40, 0.35), r0);
+            c = select(c, wood * slat, abs(p.x) < rw * 0.36 && p.y < 2.5);
+            if (!hall) {
+                c = mix(c, vec3f(0.03, 0.035, 0.035), step(abs(p.y - 2.15), 0.24) * step(abs(fract(p.x / 0.9) - 0.5), 0.44));
+                let g = floor(p.x / 0.09);
+                c = mix(c, goods_colour(vec2f(g, id)), step(1.42, p.y) * step(p.y, 1.55 + 0.22 * h1(vec2f(g, id), 253u)));
+            }
+            let desk = step(p.y, 1.08) * step(abs(p.x - (r1 - 0.5) * 0.6), select(9.0, 1.3, hall));
+            c = mix(c, mix(vec3f(0.50, 0.48, 0.44), vec3f(0.08, 0.075, 0.07), step(p.y, 1.02)), desk);
         } else {
             // shelves of goods up the wall
             let sh = p.y / 0.42;
@@ -2543,11 +2626,44 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
     if (shop) {
         // the display in the window: two rows of boxes, bottles and jars on a low stage behind the glass
         let shine = sky * 0.55 + sunny * max(facing, 0.0) * 0.8 + lamp * 0.9;
-        var got = d.z <= 0.05;
+        var got = d.z <= 0.05 || what == 5;
         // what a tall window shows runs on over several panes: dressed figures, shelves up to the lintel, or goods
         let run = vec2f(floor(id / 4.0), hu);
-        let show = select(1.0, h1(run, 263u), wh > 1.7);
+        var show = select(1.0, h1(run, 263u), wh > 1.7);
+        if (what > 0) { show = select(select(0.9, 0.55, what == 2), 0.2, what == 1); }
         let blur = max(fw * ww, 0.003);
+        if (!got && what == 4) {
+            // a café: round tables with two chairs near the glass, a lamp hanging over each
+            let along = o.x + (id + 0.5) * ww * select(1.0, -1.0, dot(Tu, Tin) < 0.0);
+            for (var row = 0; row < 2 && !got; row++) {
+                let z = 0.75 + 1.3 * f32(row);
+                let per = 1.9;
+                let qx = (along + d.x * (z / d.z)) / per + 0.5 * f32(row);
+                let y = o.y + d.y * (z / d.z) - sill;
+                let k = vec2f(floor(qx), f32(row) + run.x);
+                let x = (fract(qx) - 0.5) * per + 0.2 * (h1(k, 280u) - 0.5);
+                let a = abs(x);
+                let wood = mix(vec3f(0.20, 0.11, 0.055), vec3f(0.42, 0.30, 0.18), h1(run, 281u));
+                let side = a - 0.58;
+                var c2 = vec3f(-1.0);
+                if (abs(y - 0.58) < 0.018 && a < 0.36) { c2 = wood * 1.3; }                          // table top
+                else if (y > 0.0 && y < 0.57 && a < 0.022 + 0.16 * exp(-y * 30.0)) { c2 = vec3f(0.04); } // its foot
+                else if (y > 0.595 && y < 0.69 && abs(a - 0.16) < 0.036 && h1(k, 282u) > 0.35) { c2 = vec3f(0.62, 0.60, 0.56); } // cups
+                else if (abs(y - 0.28) < 0.025 && abs(side + 0.02) < 0.19) { c2 = wood * 0.8; }     // seats
+                else if (y > 0.0 && y < 0.28 && abs(abs(side + 0.02) - 0.16) < 0.014) { c2 = wood * 0.5; }
+                else if (y > 0.28 && y < 0.72 && abs(side - 0.16 - 0.06 * (y - 0.28)) < 0.02) { c2 = wood * 0.7; }
+                else if (y > 1.62 && y < 1.80 && a < 0.05 + 0.13 * (1.80 - y) / 0.18) { c2 = vec3f(0.05, 0.05, 0.055); } // shade
+                else if (y >= 1.80 && a < 0.006) { c2 = vec3f(0.03); }
+                if (y > 1.585 && y <= 1.62 && a < 0.07) {
+                    inner = lamp * 2.2;
+                    got = true;
+                } else if (c2.x >= 0.0) {
+                    inner = c2 * shine * (1.0 - 0.25 * f32(row));
+                    got = true;
+                }
+            }
+            got = got || d.z > 0.05;
+        }
         if (!got && show < 0.72) {
             let along = o.x + (id + 0.5) * ww * select(1.0, -1.0, dot(Tu, Tin) < 0.0);
             // a printed board hangs in some panes, close behind the glass
@@ -2603,6 +2719,8 @@ fn glass_room(i: VOut, n: vec3f, fw: f32, layer: u32, Tin: vec3f) -> vec3f {
                         c2 *= 1.0 - 0.5 * smoothstep(0.30, 0.46, x);
                     }
                     c2 = mix(c2, vec3f(0.42, 0.39, 0.34), step(pitch - 0.03, fy_));
+                    // the board above throws its shadow on what stands under it
+                    c2 *= 1.0 - 0.45 * smoothstep(pitch * 0.55, pitch, fy_);
                     // (rows melt into one tone before they are finer than a pixel)
                     c2 = mix(c2, vec3f(0.17, 0.15, 0.13), smoothstep(0.05, 0.14, blur));
                     c2 = mix(c2, vec3f(0.42, 0.39, 0.34), step(abs(fract(qx / 1.24) - 0.5), 0.016));
@@ -3071,7 +3189,7 @@ fn rain_beads(e: Ent, rel: vec3f, n: vec3f, fwm: f32) -> Beads {
         B = ay;
     }
     let small = 1.0 - smoothstep(0.0006, 0.0016, fwm);
-    let large = 1.0 - smoothstep(0.0018, 0.0060, fwm);
+    let large = 1.0 - smoothstep(0.0028, 0.0105, fwm);
     let steep = 1.0 - smoothstep(0.45, 0.85, up);
     var g = vec3f(0.0);
     if (steep > 0.02 && a.y < 0.62) {
@@ -3082,7 +3200,7 @@ fn rain_beads(e: Ent, rel: vec3f, n: vec3f, fwm: f32) -> Beads {
     if (g.z <= 0.0) { return o; }
     o.cover = g.z;
     let t = T * g.x + B * g.y;
-    o.n = normalize(n + (t - n * dot(t, n)) * 1.1);
+    o.n = normalize(n + (t - n * dot(t, n)) * 1.5);
     return o;
 }
 
@@ -3108,41 +3226,61 @@ fn wall_runs(rel: vec3f, n: vec3f, fwm: f32) -> f32 {
 // Finishes of material 68 (src/vehicle/procedural/piece.rs `finish`): the layer byte.
 const M_CAR: u32 = 68u;
 
-// Digits and letters for number plates, 5 x 7 dots each (rows from the top, 5 bits a row).
-const CAR_FONT: array<vec2u, 31> = array<vec2u, 31>(
-    vec2u(0xa33ae62eu, 0x3u), vec2u(0x884210c4u, 0x3u), vec2u(0xc226422eu, 0x7u), vec2u(0xa306422eu, 0x3u), vec2u(0x11f4a988u, 0x2u), vec2u(0xa3083c3fu, 0x3u),
-    vec2u(0xa317842eu, 0x3u), vec2u(0x8422221fu, 0x0u), vec2u(0xa317462eu, 0x3u), vec2u(0xa10f462eu, 0x3u), vec2u(0x631fc62eu, 0x4u), vec2u(0xe317c62fu, 0x3u),
-    vec2u(0xa210862eu, 0x3u), vec2u(0xe318c62fu, 0x3u), vec2u(0xc217843fu, 0x7u), vec2u(0x4217843fu, 0x0u), vec2u(0xa31e862eu, 0x3u), vec2u(0x631fc631u, 0x4u),
-    vec2u(0x9284211cu, 0x1u), vec2u(0x52519531u, 0x4u), vec2u(0xc2108421u, 0x7u), vec2u(0x631ad771u, 0x4u), vec2u(0x631cd671u, 0x4u), vec2u(0x4217c62fu, 0x0u),
-    vec2u(0x5257c62fu, 0x4u), vec2u(0xe107043eu, 0x3u), vec2u(0x842109fu, 0x1u), vec2u(0x1518c631u, 0x1u), vec2u(0x62a22a31u, 0x4u), vec2u(0x8422a31u, 0x1u),
-    vec2u(0xc222221fu, 0x7u),
+// Digits and letters for number plates, as the stamps of the plate makers draw them: up to six strokes a sign on a
+// grid 22 wide and 44 high (from the top). A stroke is a line (6 bits each: ax, ay, bx, by) or, with a kind in the
+// top byte, a part of a circle (centre x, y, radius): 1 upper half, 2 lower, 3 right, 4 left, 5 whole, quarters
+// 6 upper right, 7 lower right, 8 lower left. 0: no more strokes.
+const CAR_FONT: array<u32, 186> = array<u32, 186>(
+    0x100b2cbu, 0x200b84bu, 0x8402c0u, 0x8562d6u, 0x0u, 0x0u, 0xb0c00cu, 0x20400cu, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x100b2cbu, 0x4942d6u, 0xb00494u, 0xb16b00u, 0x0u, 0x0u, 0x300b2cbu, 0x300b84bu, 0xb002u, 0x58b587u, 0xb0bb01u, 0x0u,
+    0x80000eu, 0x816800u, 0xb10510u, 0x0u, 0x0u, 0x0u, 0x3014u, 0x4c1003u, 0x4894c1u, 0x300d7c9u, 0xb09b00u, 0x0u,
+    0x500b84bu, 0xf741u, 0x0u, 0x0u, 0x0u, 0x0u, 0x16000u, 0xb07016u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0x500b2cbu, 0x500b84bu, 0x0u, 0x0u, 0x0u, 0x0u, 0x500b2cbu, 0xb073d5u, 0x0u, 0x0u, 0x0u, 0x0u,
+    0xbb00u, 0xbb16u, 0x792784u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0x300b2cbu, 0x300b84bu, 0xb000u, 0x58b580u, 0xb0bb00u,
+    0x100b2cbu, 0x200b84bu, 0x8402c0u, 0x3162d6u, 0x856816u, 0x0u, 0xb00000u, 0xb000u, 0xb0bb00u, 0x600b2cbu, 0x700b84bu, 0x8562d6u,
+    0xb00000u, 0x15000u, 0x592580u, 0xb15b00u, 0x0u, 0x0u, 0xb00000u, 0x15000u, 0x592580u, 0x0u, 0x0u, 0x0u,
+    0x100b2cbu, 0x200b84bu, 0x8402c0u, 0x856616u, 0x61660du, 0x3162d6u, 0xb00000u, 0xb16016u, 0x596580u, 0x0u, 0x0u, 0x0u,
+    0x200b84bu, 0x856016u, 0x0u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0x6c0015u, 0xb16488u, 0x0u, 0x0u, 0x0u,
+    0xb00000u, 0xb15b00u, 0x0u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0xb16016u, 0x64b000u, 0x64b016u, 0x0u, 0x0u,
+    0xb00000u, 0xb16016u, 0xb16000u, 0x0u, 0x0u, 0x0u, 0xb00000u, 0x300c30au, 0xa000u, 0x60a600u, 0x0u, 0x0u,
+    0xb00000u, 0x300c30au, 0xa000u, 0x60a600u, 0xb1660cu, 0x0u, 0x100b2cbu, 0x800b2cbu, 0x600b84bu, 0x200b84bu, 0x0u, 0x0u,
+    0x16000u, 0xb0b00bu, 0x0u, 0x0u, 0x0u, 0x0u, 0x200b84bu, 0x840000u, 0x856016u, 0x0u, 0x0u, 0x0u,
+    0xb16000u, 0xb00016u, 0x0u, 0x0u, 0x0u, 0x0u, 0x5cb000u, 0x5cb016u, 0xb0b5cbu, 0x0u, 0x0u, 0x0u,
+    0x16000u, 0xb00016u, 0xb16b00u, 0x0u, 0x0u, 0x0u,
 );
 
-// One sign of a plate's font at q (0..1 across, 0..1 down): how much of the dot grid's ink is there, smooth between
-// the dots, so that a threshold gives rounded strokes.
+// One sign of a plate's font at q (0..1 across, 0..1 down): the distance to the edge of its ink, negative inside, in
+// 1/50 of the sign's height.
 fn car_sign(k: u32, q: vec2f) -> f32 {
-    let g = CAR_FONT[min(k, 30u)];
-    let p = q * vec2f(5.0, 7.0) - 0.5;
-    let c = floor(p);
-    let f = p - c;
-    var v = 0.0;
-    for (var j = 0; j < 2; j++) {
-        for (var i = 0; i < 2; i++) {
-            let x = i32(c.x) + i;
-            let y = i32(c.y) + j;
-            if (x < 0 || y < 0 || x > 4 || y > 6) { continue; }
-            let b = u32(y * 5 + x);
-            let bit = select((g.x >> b) & 1u, (g.y >> (b - 32u)) & 1u, b >= 32u);
-            v += f32(bit) * select(1.0 - f.x, f.x, i == 1) * select(1.0 - f.y, f.y, j == 1);
+    let p = q * vec2f(28.6, 50.6) - 3.3;
+    var d = 99.0;
+    for (var j = 0u; j < 6u; j++) {
+        let g = CAR_FONT[min(k, 30u) * 6u + j];
+        if (g == 0u) { break; }
+        let a = vec2f(f32(g & 63u), f32((g >> 6u) & 63u));
+        let kind = g >> 24u;
+        if (kind == 0u) {
+            let b = vec2f(f32((g >> 12u) & 63u), f32((g >> 18u) & 63u)) - a;
+            d = min(d, length(p - a - b * clamp(dot(p - a, b) / dot(b, b), 0.0, 1.0)));
+            continue;
         }
+        let r = f32((g >> 12u) & 63u);
+        // (each part of a circle by the side of its centre it lies on; past its ends other strokes go on)
+        let c = p - a;
+        let up = kind == 1u || kind == 6u;
+        let down = kind == 2u || kind == 7u || kind == 8u;
+        let right = kind == 3u || kind == 6u || kind == 7u;
+        let left = kind == 4u || kind == 8u;
+        if ((up && c.y > 0.0) || (down && c.y < 0.0) || (right && c.x < 0.0) || (left && c.x > 0.0)) { continue; }
+        d = min(d, abs(length(c) - r));
     }
-    return v;
+    return d - 3.3;
 }
 
 // A number plate, two letters, two digits, three letters, embossed (uv 0..1 across, 0..1 up).
 fn car_plate(uv: vec2f, seed: u32, fw: f32) -> Mt {
     let old = 0.5 + 0.5 * vn(uv * vec2f(14.0, 4.0), seed);
-    var ink = 0.0;
+    var ink = 99.0;
     let x = (uv.x - 0.08) / 0.84 * 7.6;
     // (a gap after the fourth sign)
     let k = select(floor(x), floor(x - 0.6), x > 4.0);
@@ -3153,11 +3291,11 @@ fn car_plate(uv: vec2f, seed: u32, fw: f32) -> Mt {
         let digit = k == 2.0 || k == 3.0;
         ink = car_sign(select(10u + r % 21u, r % 10u, digit), q);
     }
-    let w = clamp(fw * 14.0, 0.06, 0.5);
+    let w = clamp(fw * 55.0, 0.35, 8.0);
     let far = smoothstep(0.1, 0.35, fw);
-    let on = mix(smoothstep(0.46 - w, 0.46 + w, ink), 0.35 * step(0.17, uv.y) * step(uv.y, 0.83), far);
+    let on = mix(1.0 - smoothstep(-w, w, ink), 0.35 * step(0.17, uv.y) * step(uv.y, 0.83), far);
     let rim = max(abs(uv.x - 0.5) * 2.0 - 0.975, abs(uv.y - 0.5) * 2.0 - 0.9);
-    var m = mt(mix(vec3f(0.70, 0.70, 0.66) * (0.8 + 0.2 * old), vec3f(0.012, 0.013, 0.02), max(on, step(0.0, rim) * (1.0 - far))), ink * 0.0008, 0.32);
+    var m = mt(mix(vec3f(0.70, 0.70, 0.66) * (0.8 + 0.2 * old), vec3f(0.012, 0.013, 0.02), max(on, step(0.0, rim) * (1.0 - far))), (1.0 - smoothstep(-1.6, 0.8, ink)) * 0.0008, 0.32);
     m.f0 = 0.045;
     return m;
 }
@@ -3241,7 +3379,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let a = fract(uv.x * 3.0) * 26.0;
             let k = floor(a);
             if (k < 9.0 && r > 0.40 && r < 0.64) {
-                word = smoothstep(0.35, 0.6, car_sign(10u + hash2(i32(k), 7, 912u) % 20u, vec2f((fract(a) - 0.1) / 0.8, (0.64 - r) / 0.24)));
+                word = 1.0 - smoothstep(-1.6, 0.4, car_sign(10u + hash2(i32(k), 7, 912u) % 20u, vec2f((fract(a) - 0.1) / 0.8, (0.64 - r) / 0.24)));
             }
             let relief = near * (ribs * 0.4 + rings + word * 1.1);
             m.h = relief * 0.0007;
@@ -3836,8 +3974,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var add = vec3f(0.0);
     if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
     if (mid == 60u) {
-        // car glass: laminated or toughened, 4-5 mm, faintly green
-        tint = vec3f(0.86, 0.92, 0.89);
+        // car glass: laminated or toughened, 4-5 mm, greenish against the heat: some 77% of the light gets through
+        tint = vec3f(0.71, 0.80, 0.755);
         thick = 0.0045;
         if (layer == 9u) {
             // a laminated windscreen after a knock: it holds, crazed white (src/vehicle/procedural/skin.rs CRAZED)
@@ -3900,6 +4038,8 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     if (alpha > 0.0) {
         front_col += (lit(s, i.rel, i.clip.xy) - front_col + add) * alpha;
     }
+    // (a pane has two faces, and the far one mirrors as well, by what gets there and back)
+    if (mid == 60u || mid == M_GLASS) { front_col *= 1.0 + (1.0 - F) * (1.0 - F) * (1.0 - alpha); }
     let keep = (1.0 - F) * (1.0 - F) * (1.0 - alpha);
     let t = through * keep;
     // (what lies behind already carries the fog in front of the glass; the glass's own light is fogged here, and

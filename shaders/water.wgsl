@@ -512,14 +512,16 @@ fn fs(i: VOut) -> @location(0) vec4f {
     // (at night the lit windows and lamps on the far bank are all there is to mirror: the ray keeps low, as the mirror
     // ray of the swell itself, instead of the lifted mean, and every wave draws the lights out towards the eye)
     let nt = G.style.y;
-    let hit = reflect_scene(i.rel, normalize(mix(r, r0 + up * max(0.012 - dot(r0, up), 0.0), nt)), i.clip.xy);
+    // (far off a wave tilts the ray further than a whole skyline is high: it is flattened, so the lights stay in columns)
+    let rn = reflect(v, normalize(mix(up, n, mix(1.0, 0.22, smoothstep(20.0, 160.0, dist)))));
+    let hit = reflect_scene(i.rel, normalize(mix(r, rn + up * max(0.012 - dot(rn, up), 0.0), nt)), i.clip.xy);
     // (last frame's picture is only a fair mirror for a near-level surface: on the steep faces of a big swell it
     // smeared into grey slabs with straight edges, so there the sky alone is reflected)
     let tilt = length(n - up * dot(n, up));
     // (nor for the open sea in a strong wind, whose faces are all steep)
     let rough = smoothstep(1.5, 3.0, G.swell2.y) * smoothstep(3.0, 10.0, i.wave.x);
     // (both limits are wider at night, when lights show even in rough water)
-    refl = mix(refl, mix(hit.rgb, max(hit.rgb, refl), nt), hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough));
+    refl = mix(refl, mix(hit.rgb, max(hit.rgb * 1.5, refl), nt), hit.a * (1.0 - smoothstep(0.05 + 0.07 * nt, 0.16 + 0.24 * nt, tilt)) * (1.0 - smoothstep(0.03 + 0.07 * nt, 0.10 + 0.20 * nt, sig)) * (1.0 - rough));
     // near the camera, on GPUs that ray trace (rt_reflections), the reflected ray itself: exact on the swell's faces
     // too, and it finds what the screen does not show (the far side of a car, the trees behind the camera)
     let rtw = rt_refl_weight(0.02, dist);
