@@ -717,7 +717,7 @@ impl Engine {
             let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
             end.delta(center).extend(y - st.height).to_array()
         });
-        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: if (st.kind - procgen::GLADE).abs() < 0.1 { st.falloff.max(st.radius * 0.65) } else { st.falloff } })
     }
 
     /// Drop what was worked out from the old ground.
@@ -930,7 +930,8 @@ impl Engine {
             let n = data.normal_dir(dir, &self.body_stamps[home], 1.0);
             let d = data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up));
             let dry = h >= data.sea_level + 3.0;
-            if i == 0 && dry && procgen::cleared(WPos::from_d(dir * data.radius), &self.body_stamps[home]) {
+            let here = WPos::from_d(dir * data.radius);
+            if i == 0 && dry && (procgen::cleared(here, &self.body_stamps[home]) || procgen::glade(here, &self.body_stamps[home]).is_some_and(|t| t < 1.0)) {
                 best.1 = p;
                 break;
             }
@@ -4030,7 +4031,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
         (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
     }
@@ -4044,7 +4045,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         // (on a volcano: which, how far out on it, and its summit; see procgen::Volcano)
@@ -4289,7 +4290,8 @@ impl Engine {
                     "flatten" => 0.0,
                     "raise" => 1.0,
                     "clear" => 2.0,
-                    k => return Err(format!("unknown kind {k} (flatten|raise|clear)")),
+                    "glade" => procgen::GLADE,
+                    k => return Err(format!("unknown kind {k} (flatten|raise|clear|glade)")),
                 };
                 let b = self.api_body(p)?;
                 let (x, z) = if let (Some(lat), Some(lon)) = (num("lat"), num("lon")) {

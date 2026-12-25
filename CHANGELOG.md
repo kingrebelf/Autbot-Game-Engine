@@ -467,6 +467,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Round black patches on the ground are gone: they were shadows of stones that were not drawn. About one loose stone or
   bush in twenty was faded or missing at any distance.
 
+### Trees from photographs
+- Bark, leaves, needles, ferns and meadow flowers are made from photographs of the real thing (public domain scans)
+  instead of being drawn by formula.
+- Crowns of broadleaf trees carry about twice as many leaves, at their true size, in ragged bough ends: from 20 m a tree is
+  thousands of leaves in clumps with darkness between them. It used to be a few hundred plates.
+- Light falls on leaves as on thin sheets: sunlit outside, dark inside the crown, glowing yellow-green against the sun.
+  Greens are olive, yellowish and bluish, as leaves are, and differ from bough to bough.
+- Birch bark is white in the shade too. It was greenish.
+- Distant trees keep the lace of their leaves and no longer turn into round, solid shapes.
+
+### Hedges, planted trees and a wild start glade
+- Hedges are no longer green boxes: they swell and sink as clipped shrubs do, have rounded shoulders, small leaves lying
+  over each other, and single leaves standing out of them where the shears passed over.
+- No two planted trees in a town are alike any more: they differ in height, width, growth form and lean, and one in twelve was planted
+  lately and still leans on its two stakes. On paved squares they stand in kerbed pits, on lawns and beside walks in rings of mulch.
+- `edit_terrain {kind: "glade"}` makes a wild clearing in the woods: meadow with flowers, taller grass towards the edge,
+  then brambles, bushes and young trees in front of the first trunks, along a line that wanders. The start world opens in one.
+
 ### Large animals made anew
 - Deer, gazelle, bison, elk, small deer, zebra, wildebeest, wild ass, musk-ox, caribou, mountain goat, wolf and lioness
   are sculpted from their real skeletons and proportions: jointed legs with hooves or paws, muscled shoulders and

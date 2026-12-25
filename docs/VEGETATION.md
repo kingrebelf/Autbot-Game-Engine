@@ -47,14 +47,28 @@ plants do not.
 
 ## Generated meshes and textures
 
-There are no model or image files. At start-up the engine builds everything in about two seconds:
+There are no plant models. At start-up the engine builds everything from its rules and a set of photographs:
 
 - **Meshes** (`src/treegen.rs`): each tree grows from a seed as a skeleton of trunk, limbs, branches and twigs,
-  skinned with tubes; foliage is cards (flat quads carrying a leaf-cluster texture) placed along the twigs.
-- **Textures** (`src/vegtex.rs`, `src/groundtex.rs`): bark, stone and moss materials, 29 leaf and plant cards and
-  the ground materials, each with colour, normal and roughness, painted procedurally.
+  skinned with tubes; foliage is cards (flat quads carrying the picture of a bough end) placed along the twigs. Next to
+  you the lower boughs are single leaves on their twigs.
+- **Leaves, needles, ferns, flowers and bark** (`src/plantscan.rs`, `src/vegtex.rs`): photographs of the real thing,
+  public domain scans from ambientCG and Poly Haven. The bough ends are put together leaf by leaf from photographed
+  leaves, each with its relief and the light it lets through; barks carry their colour, height and roughness. The barks
+  are listed in `assets/scans/SOURCES.json`, the leaves in `assets/scans/plants/leaves/SOURCES.json`, and
+  `tools/scans/plants.py` cuts and packs them. Larch, palms, bamboo, heather and a few others are still drawn by rule.
 - **Impostors** (`src/impostor.rs`): every tree is rendered from 8 directions around it plus from above into a
   1024 x 1024 atlas with colour, normals and depth. Distant trees are drawn from this atlas.
+
+### From a leaf in your hand to a crown on a hill
+
+- A leaf is a thin sheet: it is lit on the side that faces the sun, glows yellow-green when the sun is behind it, and is
+  dark in the shadow of another. The deeper a leaf hangs in the crown, the less sky and sun it gets.
+- Close by, the leaf pictures hold the distance to the leaf's rim, which gives a sharp outline at any size. Once a pixel
+  is wider than a few of their texels, the smaller pictures hold the share that leaves cover instead (`COVER_MIP`), and
+  that share of the pixels is drawn. So a spray stays a lace of single leaves and never closes up into a plate.
+- Further off every leaf-sized piece of a spray still has a lean and a tone of its own, sprays seen edge-on are left out,
+  and the greens drift over a crown from yellowish to bluish.
 
 ## Where things grow
 
