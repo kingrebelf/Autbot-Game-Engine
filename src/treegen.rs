@@ -378,36 +378,36 @@ pub fn species_catalog() -> Vec<Species> {
     use Form::*;
     let b = Species::base;
     let oak = Species {
-        height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.75, leaf: LEAF_OAK, card: 0.82, crown_start: 0.22, trunk_frac: 0.5,
+        height: 20.0, trunk_radius: 0.46, bark: SURF_OAK, bark_tile: 0.9, leaf: LEAF_OAK, card: 0.82, crown_start: 0.22, trunk_frac: 0.5,
         limbs: 8, limb_angle: 1.2, limb_len: 0.52, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.22, up: 0.28, droop: 0.15, leaf_droop: 0.15, flare: 0.75, relief: 0.020, seed: 101,
         ..b("oak", Broadleaf)
     };
     let birch = Species {
-        height: 18.0, trunk_radius: 0.19, bark: SURF_BIRCH, bark_tile: 0.6, leaf: LEAF_BIRCH, card: 0.72, crown_start: 0.31, trunk_frac: 0.82,
+        height: 18.0, trunk_radius: 0.19, bark: SURF_BIRCH, bark_tile: 1.2, leaf: LEAF_BIRCH, card: 0.72, crown_start: 0.31, trunk_frac: 0.82,
         limbs: 11, limb_angle: 0.80, limb_len: 0.36, branch_n: 5, twig_n: 6, cards: 6, gnarl: 0.12, up: 0.25, droop: 0.55, leaf_droop: 0.75, flare: 0.35, relief: 0.004, seed: 202,
         ..b("birch", Broadleaf)
     };
     let beech = Species {
-        height: 26.0, trunk_radius: 0.36, bark: SURF_BEECH, bark_tile: 0.9, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.38, trunk_frac: 0.74,
+        height: 26.0, trunk_radius: 0.36, bark: SURF_BEECH, bark_tile: 1.3, leaf: LEAF_BEECH, card: 0.82, crown_start: 0.38, trunk_frac: 0.74,
         limbs: 11, limb_angle: 0.95, limb_len: 0.38, branch_n: 6, twig_n: 7, cards: 8, gnarl: 0.10, up: 0.30, droop: 0.30, leaf_droop: 0.25, flare: 0.62, relief: 0.006, seed: 303,
         ..b("beech", Broadleaf)
     };
     let maple = Species {
-        height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 0.7, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.24, trunk_frac: 0.55,
+        height: 17.0, trunk_radius: 0.30, bark: SURF_MAPLE, bark_tile: 1.1, leaf: LEAF_MAPLE, card: 0.86, crown_start: 0.24, trunk_frac: 0.55,
         limbs: 8, limb_angle: 0.95, limb_len: 0.47, branch_n: 6, twig_n: 6, cards: 8, gnarl: 0.14, up: 0.40, droop: 0.20, leaf_droop: 0.30, flare: 0.5, relief: 0.010, seed: 404,
         ..b("maple", Broadleaf)
     };
     let pine = Species {
-        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.56, crown_start: 0.46, trunk_frac: 1.0,
+        height: 27.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 1.3, leaf: LEAF_PINE, card: 0.56, crown_start: 0.46, trunk_frac: 1.0,
         limbs: 24, limb_angle: 0.0, limb_len: 0.27, branch_n: 4, twig_n: 0, cards: 3, gnarl: 0.16, up: 0.75, droop: 0.05, leaf_droop: 0.0, flare: 0.35, relief: 0.018, seed: 505,
         ..b("pine", Whorled)
     };
     let spruce = Species {
-        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_SPRUCE, card: 0.80, crown_start: 0.14, trunk_frac: 1.0,
+        height: 25.0, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.7, leaf: LEAF_SPRUCE, card: 0.98, crown_start: 0.14, trunk_frac: 1.0,
         limbs: 96, limb_angle: 0.0, limb_len: 0.24, branch_n: 0, twig_n: 0, cards: 2, gnarl: 0.05, up: 0.55, droop: 0.32, leaf_droop: 0.0, flare: 0.4, relief: 0.006, seed: 606,
         ..b("spruce", Conifer)
     };
-    vec![
+    let mut all = vec![
         oak.clone(),
         // the same oak grown among others: a long clean bole and a narrow crown at the top of it (forest.rs plants
         // this form in the woods and the spreading one at their edge and in the open)
@@ -431,11 +431,11 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.11, limbs: 5, seed: 1515, ..b("mushroom", Mushroom) },
         Species { height: 0.55, seed: 1616, ..b("rock", Rock) },
         Species { height: 2.3, seed: 1717, ..b("boulder", Rock) },
-        Species { height: 0.5, trunk_radius: 0.24, bark: SURF_OAK, bark_tile: 0.75, seed: 1818, ..b("log", Log) },
-        Species { height: 1.5, trunk_radius: 0.27, bark: SURF_OAK, bark_tile: 0.75, flare: 0.7, relief: 0.020, seed: 1919, ..b("stump", Stump) },
+        Species { height: 0.5, trunk_radius: 0.24, bark: SURF_OAK, bark_tile: 0.9, seed: 1818, ..b("log", Log) },
+        Species { height: 1.5, trunk_radius: 0.27, bark: SURF_OAK, bark_tile: 0.9, flare: 0.7, relief: 0.020, seed: 1919, ..b("stump", Stump) },
         Species { height: 0.1, bark: SURF_DEAD, bark_tile: 0.3, seed: 2020, ..b("twigs", Twigs) },
-        Species { height: 0.5, trunk_radius: 0.25, bark: SURF_OAK, bark_tile: 0.75, seed: 2121, ..b("fallen", Fallen) },
-        Species { height: 0.5, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.6, seed: 2222, ..b("windthrow", Windthrow) },
+        Species { height: 0.5, trunk_radius: 0.25, bark: SURF_OAK, bark_tile: 0.9, seed: 2121, ..b("fallen", Fallen) },
+        Species { height: 0.5, trunk_radius: 0.30, bark: SURF_SPRUCE, bark_tile: 0.7, seed: 2222, ..b("windthrow", Windthrow) },
         Species { height: 0.085, ..b("leaflitter", Litter) },
         Species { height: 0.09, ..b("cones", Litter) },
         Species { height: 0.045, ..b("pebbles", Litter) },
@@ -446,15 +446,15 @@ pub fn species_catalog() -> Vec<Species> {
         Species { height: 0.11, ..b("drift", Litter) },
         // ---- Earth biome library
         Species {
-            height: 30.0, trunk_radius: 0.36, bark: SURF_SPRUCE, bark_tile: 0.6, leaf: LEAF_FIR, card: 0.85, crown_start: 0.16, trunk_frac: 1.0,
+            height: 30.0, trunk_radius: 0.36, bark: SURF_SPRUCE, bark_tile: 0.7, leaf: LEAF_FIR, card: 0.85, crown_start: 0.16, trunk_frac: 1.0,
             limbs: 31, limb_len: 0.17, branch_n: 5, cards: 2, gnarl: 0.05, up: 0.45, droop: 0.30, flare: 0.4, relief: 0.006, seed: 3401, ..b("fir", Whorled)
         },
         Species {
-            height: 27.0, trunk_radius: 0.33, bark: SURF_PINE, bark_tile: 0.7, leaf: LEAF_LARCH, card: 1.0, crown_start: 0.22, trunk_frac: 1.0,
+            height: 27.0, trunk_radius: 0.33, bark: SURF_PINE, bark_tile: 1.2, leaf: LEAF_LARCH, card: 1.0, crown_start: 0.22, trunk_frac: 1.0,
             limbs: 24, limb_len: 0.20, branch_n: 5, cards: 2, gnarl: 0.08, up: 0.55, droop: 0.45, flare: 0.45, relief: 0.016, seed: 3502, ..b("larch", Whorled)
         },
         Species {
-            height: 24.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 0.8, leaf: LEAF_PINE, card: 0.60, crown_start: 0.50, trunk_frac: 1.0,
+            height: 24.0, trunk_radius: 0.34, bark: SURF_PINE, bark_tile: 1.3, leaf: LEAF_PINE, card: 0.60, crown_start: 0.50, trunk_frac: 1.0,
             limbs: 19, limb_len: 0.30, branch_n: 4, cards: 3, gnarl: 0.20, up: 0.80, droop: 0.05, flare: 0.35, relief: 0.018, seed: 3603, ..b("scots_pine", Whorled)
         },
         // palms: `gnarl` is the lean of the stem, `up` how it curves back upright, `droop` how far below level the
@@ -533,7 +533,12 @@ pub fn species_catalog() -> Vec<Species> {
         // dry shrubland: a grey-green, twiggy sagebrush and the bunch grass between
         Species { height: 0.95, trunk_radius: 0.012, bark: SURF_DEAD, bark_tile: 0.2, leaf: LEAF_SHRUB, card: 0.20, limbs: 10, branch_n: 4, cards: 4, spread: 1.5, tint: [0.84, 0.92, 0.88], seed: 5926, moss: 0.0, ..b("sagebrush", Bush) },
         Species { height: 0.50, leaf: LEAF_GRASS, limbs: 7, card: 0.55, tint: [1.35, 1.12, 0.62], seed: 6027, ..b("bunchgrass", Card) },
-    ]
+    ];
+    // the trees' spray cards show a whole bough end with leaves at their true size (vegtex.rs BOUGH)
+    for sp in all.iter_mut().filter(|sp| sp.form == Broadleaf && sp.leaf <= LEAF_MAPLE) {
+        sp.card /= BOUGH;
+    }
+    all
 }
 
 // ------------------------------------------------------------------ skeleton
@@ -1444,8 +1449,8 @@ impl Occ {
             let p = c.base + c.along * c.len * 0.5;
             let g = ((p - lo) / cell).floor();
             let (x, y, z) = ((g.x as usize).min(dims[0] - 1), (g.y as usize).min(dims[1] - 1), (g.z as usize).min(dims[2] - 1));
-            // card area projected onto an average cell face (random orientation ~ 0.5)
-            d[x + dims[0] * (y + dims[1] * z)] += c.len * c.width * 0.5 * 0.5 / (cell.x * cell.z);
+            // leaf area projected onto an average cell face (random orientation ~ 0.5, two fifths of a card are leaves)
+            d[x + dims[0] * (y + dims[1] * z)] += c.len * c.width * 0.5 * 0.4 / (cell.x * cell.z);
         }
         Occ { lo, cell, dims, d }
     }
@@ -1495,7 +1500,7 @@ const NEAR_TRUNK_TOP: f32 = 4.0;
 
 /// Cards below this height (metres, LOD0 trees) are built leaf by leaf; cards above `FLAT_CARD_HEIGHT` lose their cupping.
 const NEAR_LEAF_HEIGHT: f32 = 13.0;
-const NEAR_LEAF_SPRAYS: usize = 800;
+const NEAR_LEAF_SPRAYS: usize = 640;
 /// The lowest of those, the ones a face can come right up to, have leaves folded along the midrib (four
 /// triangles); the rest get one bent quad per leaf, which is what pays for the larger number of boughs.
 const NEAR_LEAF_FOLDED: usize = 110;
@@ -2142,7 +2147,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             continue;
         }
         // the near LOD of a spruce spends its triangles on the boughs one can touch, not on the top
-        if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 && i % 3 == 2 {
+        if d.lod == 0 && sp.leaf == LEAF_SPRUCE && c.base.y > 8.0 && i % 5 == 4 {
             continue;
         }
         let mid = c.base + c.along * c.len * 0.5;
@@ -2159,7 +2164,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
                 // Each of these boughs exists twice: as single leaves on their twig for a tree one stands
                 // next to, and as the card for the same tree seen from further off.
                 let v0 = mesh.vertices.len();
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 22, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
+                emit_spray(&mut mesh, c, layer, c.len * frac * 1.05, 36, false, c.base.y >= fold_y, Some((&st, if c.base.y >= fold_y { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3));
                 let v1 = mesh.vertices.len();
                 emit_card_pair(&mut mesh, c, d.card_scale, false, sp.leaf, d.lod, nrm, ao, wind(mid).max(0.3));
                 for v in &mut mesh.vertices[v0..v1] {
@@ -2171,7 +2176,7 @@ fn mesh_skeleton(sp: &Species, sk: &Skel, d: Detail) -> Mesh {
             }
             Some((layer, frac)) if small => {
                 let st = TubeStyle { layer: sp.bark, tile: sp.bark_tile, lod: d.lod, tint: 1.0, ..TS };
-                emit_spray(&mut mesh, c, layer, c.len * frac * 1.35, 6, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
+                emit_spray(&mut mesh, c, layer, c.len * frac * if sp.leaf <= LEAF_MAPLE { 1.35 / BOUGH } else { 1.35 }, 6, false, false, Some((&st, if sp.form == Form::Bush { 1 } else { 2 })), d.lod, nrm, ao, wind(mid).max(0.3))
             }
             // high in the crown nobody sees the cupping: half the triangles
             _ => {
@@ -2422,28 +2427,58 @@ fn card_plant(sp: &Species, lod: u32) -> Mesh {
         let s = sp.card * rng.range(0.8, 1.25);
         let tint = Vec3::new(rng.range(0.82, 1.0), rng.range(0.88, 1.0), rng.range(0.8, 1.0));
         if flat {
-            // rosette lying just above the litter, slightly tilted
+            // A rosette: its leaves rise from the crown in the middle and bend over towards their tips. A bowl of a
+            // few quads for the near mesh, one flat card further off.
             let tilt = rng.unit() * 0.25;
             let u = (Vec3::new(a.cos(), 0.0, a.sin()) + Vec3::Y * tilt.x).normalize() * s * 0.5;
             let v = (Vec3::new(-a.sin(), 0.0, a.cos()) + Vec3::Y * tilt.z).normalize() * s * 0.5;
-            let c = off + Vec3::Y * rng.range(0.03, 0.09);
-            let nn = Vec3::Y;
-            let i0 = mesh.vert_ex(c - u - v, nn, tint, 0.05, [0.0, 0.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            let i1 = mesh.vert_ex(c + u - v, nn, tint, 0.05, [1.0, 0.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            let i2 = mesh.vert_ex(c + u + v, nn, tint, 0.05, [1.0, 1.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            let i3 = mesh.vert_ex(c - u + v, nn, tint, 0.05, [0.0, 1.0], MAT_LEAF, 0.6, lod, sp.leaf);
-            mesh.quad(i0, i1, i2, i3);
+            let c = off + Vec3::Y * if lod == 0 { rng.range(0.004, 0.03) } else { rng.range(0.03, 0.07) };
+            let cells = if lod == 0 { 4u32 } else { 1 };
+            let base = mesh.vertices.len() as u32;
+            for iy in 0..=cells {
+                for ix in 0..=cells {
+                    let (x, y) = (ix as f32 / cells as f32 * 2.0 - 1.0, iy as f32 / cells as f32 * 2.0 - 1.0);
+                    let r = (x * x + y * y).sqrt();
+                    let (rise, slope, ao) = if lod == 0 { ((0.9 - 0.55 * r) * r, 0.9 - 1.1 * r, 0.30 + 0.55 * r.min(1.0)) } else { (0.0, 0.0, 0.65) };
+                    let out = (u * x + v * y).normalize_or_zero();
+                    let q = c + u * x + v * y + Vec3::Y * rise * s * 0.5;
+                    mesh.vert_ex(q, (Vec3::Y - out * slope).normalize(), tint, 0.05 + 0.1 * r, [(x + 1.0) * 0.5, (y + 1.0) * 0.5], MAT_LEAF, ao, lod, sp.leaf);
+                }
+            }
+            for iy in 0..cells {
+                for ix in 0..cells {
+                    let i0 = base + iy * (cells + 1) + ix;
+                    // (wound to face up, or its relief is lit from the wrong side)
+                    mesh.quad(i0, i0 + cells + 1, i0 + cells + 2, i0 + 1);
+                }
+            }
         } else {
+            // A tuft grows from one foot and opens upwards, its tips bent over; the card is drawn together at the
+            // bottom accordingly (a flower's stems stand further apart than grass).
             let side = Vec3::new(a.cos(), 0.0, a.sin());
-            let lean = Vec3::new(-a.sin(), 0.0, a.cos()) * rng.range(-0.25, 0.25);
-            let up = (Vec3::Y + lean).normalize() * s;
+            let across = Vec3::new(-a.sin(), 0.0, a.cos());
+            let lean = rng.range(-0.22, 0.22);
+            let bend = rng.range(-0.30, 0.30);
+            let foot = if sp.leaf == LEAF_GRASS { 0.26 } else { 0.55 };
             let nn = (Vec3::Y * 0.9 + side.cross(Vec3::Y) * 0.3).normalize();
             let b = off - Vec3::Y * 0.02;
-            let i0 = mesh.vert_ex(b - side * s * 0.5, nn, tint, 0.0, [0.0, 0.0], MAT_LEAF, 0.45, lod, sp.leaf);
-            let i1 = mesh.vert_ex(b + side * s * 0.5, nn, tint, 0.0, [1.0, 0.0], MAT_LEAF, 0.45, lod, sp.leaf);
-            let i2 = mesh.vert_ex(b + side * s * 0.5 + up, nn, tint, 0.8, [1.0, 1.0], MAT_LEAF, 1.0, lod, sp.leaf);
-            let i3 = mesh.vert_ex(b - side * s * 0.5 + up, nn, tint, 0.8, [0.0, 1.0], MAT_LEAF, 1.0, lod, sp.leaf);
-            mesh.quad(i0, i1, i2, i3);
+            let (rows, cols) = if lod == 0 { (3u32, 2u32) } else { (1, 1) };
+            let base = mesh.vertices.len() as u32;
+            for iy in 0..=rows {
+                let t = iy as f32 / rows as f32;
+                let spread = foot + (1.08 - foot) * t.powf(0.8);
+                let mid = b + Vec3::Y * (1.0 - 0.18 * bend.abs() * t) * (s * t) + across * (lean * t + bend * t * t) * s;
+                for ix in 0..=cols {
+                    let x = ix as f32 / cols as f32;
+                    mesh.vert_ex(mid + side * (s * (x - 0.5) * spread), nn, tint, 0.8 * t * t, [x, t], MAT_LEAF, 0.35 + 0.65 * t, lod, sp.leaf);
+                }
+            }
+            for iy in 0..rows {
+                for ix in 0..cols {
+                    let i0 = base + iy * (cols + 1) + ix;
+                    mesh.quad(i0, i0 + 1, i0 + cols + 2, i0 + cols + 1);
+                }
+            }
         }
     }
     mesh
@@ -3231,6 +3266,28 @@ pub fn rotate_y(m: &mut Mesh, ang: f32) {
 mod tests {
     use super::*;
 
+    /// A leaf lying flat faces the sky: wound the other way its relief is lit from the wrong side.
+    #[test]
+    fn flat_leaves_face_up() {
+        for a in build_archetypes() {
+            for (lod, m) in a.lods.iter().enumerate().take(2) {
+                let (mut right, mut wrong) = (0.0f32, 0.0f32);
+                for t in m.indices.chunks(3) {
+                    let v = [0, 1, 2].map(|k| &m.vertices[t[k] as usize]);
+                    let p = v.map(|v| Vec3::from(v.pos));
+                    let g = (p[1] - p[0]).cross(p[2] - p[0]);
+                    let n: Vec3 = v.iter().map(|v| Vec3::from([0, 8, 16].map(|b| (v.normal >> b) as u8 as i8 as f32 / 127.0))).sum();
+                    // (only what lies flat and says it looks up)
+                    if g.y.abs() > g.length() * 0.8 && n.y > n.length() * 0.8 {
+                        *if g.y > 0.0 { &mut right } else { &mut wrong } += g.length();
+                    }
+                }
+                println!("{:14} lod{lod} up {right:9.4} down {wrong:9.4}", a.species.name);
+                assert!(a.species.leaf != LEAF_HERB || wrong < right * 0.05, "{} lod{lod}: leaves lie upside down", a.species.name);
+            }
+        }
+    }
+
     /// Every species builds, the mid LOD is lighter than the near one, and no mesh is degenerate.
     #[test]
     fn species_meshes_are_sound() {
@@ -3278,4 +3335,3 @@ mod tests {
         }
     }
 }
-

@@ -129,7 +129,9 @@ pub struct Engine {
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
     /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
-    ent_places: (Vec<EntPlace>, Vec<universe::Site>),
+    /// what moves by itself, for the temporal smoothing
+    pub movers: crate::movers::Tracker,
+    ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
@@ -205,6 +207,7 @@ pub struct Engine {
     pub nav: crate::navmap_api::NavState,
     /// Residents of towns and cities: identities, routines, simulation tiers (see population/).
     pub population: crate::population::PopState,
+    pub city_life: crate::city_life::CityLife,
     /// Destructible world: profile, felled-tree records, falling trees (see destruction.rs).
     pub destroy: crate::destruction::Destruction,
     pub breakables: crate::breakables::Breakables,
@@ -307,11 +310,9 @@ type Snapped = ([f32; 3], usize, usize, DVec3);
 /// the planet under it cost more than all the rest of placing it. Good for as long as what it was made from is the same.
 #[derive(Clone, Copy)]
 struct EntPlace {
-    id: u32,
     position: [f32; 3],
     rotation: [f32; 3],
     scale: [f32; 3],
-    /// usize::MAX: nothing kept
     body: usize,
     /// `Engine::ground_id` where the entity rests on the ground, else 0
     ground: usize,
@@ -320,10 +321,6 @@ struct EntPlace {
     axes: DMat3,
     /// its own turn and size
     local: Mat4,
-}
-
-impl EntPlace {
-    const NONE: EntPlace = EntPlace { id: 0, position: [0.0; 3], rotation: [0.0; 3], scale: [0.0; 3], body: usize::MAX, ground: 0, wp: DVec3::ZERO, axes: DMat3::IDENTITY, local: Mat4::IDENTITY };
 }
 
 type SnapPos = std::sync::RwLock<rustc_hash::FxHashMap<u32, Snapped>>;
@@ -335,7 +332,7 @@ pub(crate) fn frame_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).build().expect("frame thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("frame {i}")).start_handler(|_| crate::robust::step_forward()).build().expect("frame thread pool")
     })
 }
 
@@ -344,7 +341,7 @@ pub(crate) fn side_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).build().expect("side thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("side {i}")).start_handler(|_| crate::robust::step_back()).build().expect("side thread pool")
     })
 }
 
@@ -431,6 +428,45 @@ fn settle_ids(ents: &mut [Entity]) -> usize {
     n
 }
 
+/// One stroke of lightning, at the moment it is looked at (`Engine::strike`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Strike {
+    /// how bright its flash is, 0..1
+    pub flash: f32,
+    /// compass direction (radians) and distance (m) from the camera
+    pub azimuth: f32,
+    pub distance: f32,
+    /// it runs inside the cloud: the cloud lights up and no channel shows
+    pub in_cloud: bool,
+    /// its shape (whole, 0..1000)
+    pub seed: f32,
+    /// seconds since its first stroke
+    pub age: f32,
+}
+
+/// Density (per metre) of the fog at the ground, thickened by rain and snow.
+fn fog_ground(s: &crate::settings::Settings) -> f32 {
+    s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow)
+}
+
+fn fog_is_thick(s: &crate::settings::Settings) -> bool {
+    fog_ground(s) > 0.0012 && s.rain < 0.2 && s.snow < 0.2
+}
+
+/// The height fog as the shaders get it: density at sea level (per metre), falloff (per metre of height), and how much
+/// of the sun's beam comes through to the camera, `above` metres over the sea. Thick fog lies low, some 150 m deep over
+/// the ground under the camera (`foot` metres over the sea): the sun is a pale disc in it and hills stand out of it.
+fn fog_of(s: &crate::settings::Settings, foot: f32, above: f32, sin_el: f32) -> (f32, f32, f32) {
+    let d = fog_ground(s);
+    if !fog_is_thick(s) {
+        return (d, s.fog_falloff, 1.0);
+    }
+    let falloff = s.fog_falloff * (1.0 + 2.8 * noise::smoothstep(0.0012, 0.006, d));
+    let d = d * ((falloff - s.fog_falloff) * foot).exp();
+    let tau = (d * (-above * falloff).exp() - 0.0012).max(0.0) / falloff.max(1e-5) / sin_el.max(0.12);
+    (d, falloff, 0.10 + 0.90 * (-0.6 * tau).exp())
+}
+
 impl Engine {
     /// `plain`: start on `Universe::default_system` (the forest planet), for a start scene that replaces the world
     /// anyway; otherwise the default world (`Universe::new_world`).
@@ -440,7 +476,10 @@ impl Engine {
             // ready long before the first flight reaches an arch)
             static START: std::sync::Once = std::sync::Once::new();
             START.call_once(|| {
-                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| drop(rock_meshes()));
+                let _ = std::thread::Builder::new().name("rock meshes".into()).spawn(|| {
+                    crate::robust::step_back();
+                    drop(rock_meshes())
+                });
             });
         }
         let (r, s) = (settings.planet_radius as f64, settings.seed);
@@ -491,6 +530,7 @@ impl Engine {
             exposure_adapt: 1.0,
             frame_dt: 0.016,
             rain_after: 0.0,
+            movers: Default::default(),
             town_meshes: Default::default(),
             shelter: Default::default(),
             wetness: None,
@@ -502,6 +542,7 @@ impl Engine {
             ui: Default::default(),
             nav: Default::default(),
             population: Default::default(),
+            city_life: Default::default(),
             destroy: Default::default(),
             breakables: Default::default(),
             saves: Default::default(),
@@ -608,33 +649,49 @@ impl Engine {
     /// Heavy rain brings a strike every several seconds; each is a sharp flash with one or two restrikes
     /// within a third of a second, the way real lightning flickers.
     pub fn lightning(time: f64, rain: f32, amount: f32) -> (f32, f32) {
-        let storm = noise::smoothstep(0.7, 1.0, rain) * amount.min(1.0);
+        let s = Self::strike(time, rain, amount);
+        (s.flash, s.azimuth)
+    }
+
+    /// The strike whose flash is seen at this moment (`Strike::default()`: none), for the sky, which draws its channel,
+    /// and for the thunder.
+    pub fn strike(time: f64, rain: f32, amount: f32) -> Strike {
         if amount >= 1.999 {
-            return (1.0, 2.2);
+            return Strike { flash: 1.0, azimuth: 2.2, distance: 2600.0, ..Default::default() };
         }
+        let storm = noise::smoothstep(0.7, 1.0, rain) * amount.min(1.0);
+        let mut best = Strike::default();
         if storm <= 0.0 {
-            return (0.0, 0.0);
+            return best;
         }
-        let (mut flash, mut az) = (0.0f32, 0.0f32);
         let slot = time.floor() as i64;
         for k in [slot - 1, slot] {
             let i = (k & 0x7fff_ffff) as i32;
             if noise::hashf(i, 11, 0x1f1a) > 0.16 * storm {
                 continue;
             }
-            let dt = (time - (k as f64 + noise::hashf(i, 12, 0x1f1a) as f64)) as f32;
-            if !(0.0..0.7).contains(&dt) {
+            let age = (time - (k as f64 + noise::hashf(i, 12, 0x1f1a) as f64)) as f32;
+            if !(0.0..0.7).contains(&age) {
                 continue;
             }
-            let pulse = |t0: f32, k: f32, a: f32| if dt >= t0 { a * (-(dt - t0) * k).exp() } else { 0.0 };
+            let pulse = |t0: f32, k: f32, a: f32| if age >= t0 { a * (-(age - t0) * k).exp() } else { 0.0 };
             let restrike = noise::hashf(i, 13, 0x1f1a);
             let f = pulse(0.0, 16.0, 1.0) + pulse(0.11, 22.0, 0.75) + if restrike > 0.4 { pulse(0.27, 26.0, 0.55) } else { 0.0 };
-            if f > flash {
-                flash = f.min(1.0);
-                az = noise::hashf(i, 14, 0x1f1a) * std::f32::consts::TAU;
+            if f > best.flash {
+                let u = noise::hashf(i, 15, 0x1f1a);
+                let distance = 350.0 + 8500.0 * u * u;
+                best = Strike {
+                    flash: f.min(1.0),
+                    azimuth: noise::hashf(i, 14, 0x1f1a) * std::f32::consts::TAU,
+                    distance,
+                    // more than half of all lightning never leaves the cloud (what does is counted near by, where it is heard)
+                    in_cloud: noise::hashf(i, 16, 0x1f1a) < 0.25 + 0.4 * noise::smoothstep(1500.0, 5000.0, distance),
+                    seed: (noise::hashf(i, 17, 0x1f1a) * 1000.0).floor(),
+                    age,
+                };
             }
         }
-        (flash, az)
+        best
     }
 
     /// Gravity felt at a point in the frame of body `b`: the pull of every body's mass
@@ -718,7 +775,7 @@ impl Engine {
             let end = WPos::from_d(site.dir(x as f64, z as f64) * site.radius);
             end.delta(center).extend(y - st.height).to_array()
         });
-        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: st.falloff })
+        (b, Stamp { road, center, radius: st.radius, height: st.height, kind: st.kind, falloff: if (st.kind - procgen::GLADE).abs() < 0.1 { st.falloff.max(st.radius * 0.65) } else { st.falloff } })
     }
 
     /// Drop what was worked out from the old ground.
@@ -737,7 +794,7 @@ impl Engine {
             self.renderer.resize_pool(self.forest.total_slots);
             self.forest.cleared_slots.clear();
         }
-        self.forest.extra.clear(); // re-uploaded next frame
+        self.forest.forget_extra(); // re-uploaded next frame
     }
 
     /// Terrain edits of body `b`, compiled.
@@ -931,7 +988,8 @@ impl Engine {
             let n = data.normal_dir(dir, &self.body_stamps[home], 1.0);
             let d = data.forest_density(WPos::from_d(dir * data.radius), up, h, 1.0 - n.dot(up));
             let dry = h >= data.sea_level + 3.0;
-            if i == 0 && dry && procgen::cleared(WPos::from_d(dir * data.radius), &self.body_stamps[home]) {
+            let here = WPos::from_d(dir * data.radius);
+            if i == 0 && dry && (procgen::cleared(here, &self.body_stamps[home]) || procgen::glade(here, &self.body_stamps[home]).is_some_and(|t| t < 1.0)) {
                 best.1 = p;
                 break;
             }
@@ -1112,6 +1170,7 @@ impl Engine {
         self.guarded("rigid bodies", |e| crate::worldphys::step_entities(e, dt as f64));
         // (the chase camera moves the player, so this comes after the player's own update)
         self.guarded("vehicles", |e| crate::vehicle::world::step(e, dt as f64));
+        self.guarded("city life", |e| crate::city_life::tick(e, dt));
         self.guarded("road network", |e| crate::roadnet::tools::step(e));
         self.guarded("traffic", |e| crate::traffic::world::step(e, dt as f64));
         // contextual interactions move the actors (interact/), then every rag doll takes a physics step (ragdoll.rs)
@@ -1269,7 +1328,9 @@ impl Engine {
         }
         // buildings in the detail this place wants, and the town meshes that were let go while nobody was near
         self.guarded("building tiers", crate::architect::lod::refresh);
+        self.guarded("population", crate::population::arrive);
         self.make_town_meshes();
+        self.guarded("car models", crate::vehicle::world::finish_models);
     }
 
     /// Make the generated meshes that live entities name and the renderer no longer has, all at once (the frame loop
@@ -1278,11 +1339,10 @@ impl Engine {
         let missing: Vec<(String, Value)> = {
             let ctx = self.scripts.ctx.borrow();
             let mut seen = std::collections::HashSet::new();
-            ctx.entities
-                .iter()
-                .filter(|e| !e.hidden && e.mesh.starts_with("arch:") && !self.renderer.ent_meshes.contains_key(&e.mesh) && seen.insert(e.mesh.as_str()))
-                .map(|e| (e.mesh.clone(), e.data.clone()))
-                .collect()
+            let used: Vec<&Entity> = ctx.entities.iter().filter(|e| !e.hidden && e.mesh.starts_with("arch:") && seen.insert(e.mesh.as_str())).collect();
+            // (a library prop has a second mesh, for afar)
+            let far = used.iter().filter(|e| e.mesh.starts_with(crate::architect::props::MESH)).map(|e| (format!("{}{}", e.mesh, crate::architect::props::FAR), crate::architect::props::far_recipe(&e.data)));
+            used.iter().map(|e| (e.mesh.clone(), e.data.clone())).chain(far).filter(|m| !self.renderer.ent_meshes.contains_key(&m.0)).collect()
         };
         if missing.is_empty() {
             return;
@@ -1516,9 +1576,25 @@ impl Engine {
         let dark = noise::smoothstep(0.01, 0.22, -sin_el) * (1.0 - in_space);
         // Under an overcast sky little direct sun gets through; above the cloud it shines as ever.
         let overcast = noise::smoothstep(0.55, 0.95, s.cloud_cover) * atmosphere;
-        let sun_int = sun_int * (1.0 - 0.92 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        let sun_int = sun_int * (1.0 - 0.97 * overcast * (1.0 - noise::smoothstep(1900.0, 4300.0, alt as f32)));
+        // Thick fog takes the sun's beam apart: no hard shadows under it, and only a pale disc in the sky.
+        let fog = {
+            let d = &self.cosmos.bodies[fb].data;
+            let sea = if d.has_water { d.sea_level as f64 } else { 0.0 };
+            let foot = if fog_is_thick(s) { (d.height_dir(cam_dir, &self.body_stamps[fb]) as f64 - sea).clamp(0.0, 1500.0) } else { 0.0 };
+            fog_of(s, foot as f32, (alt - sea).max(0.0) as f32, (sin_el * atmosphere).max(0.0))
+        };
+        let sun_int = sun_int * fog.2;
         // moonlight comes up as the twilight goes, and is far weaker than the afterglow
-        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) } else { sun_int };
+        // the lit town round the camera, for the colour of its night
+        let city_light = if night > 0.0 || dark > 0.0 {
+            let at = self.sites[fb].to_local(cam_dir * self.cosmos.bodies[fb].data.radius);
+            crate::architect::agent::city_light(at.x as f32, at.z as f32) * atmosphere
+        } else {
+            0.0
+        };
+        // (a town's lamps drown the moon: the eye sets itself by them)
+        let sun_int = if sun_dir.dot(sun_r) < 0.9 { sun_int * 0.8 * (0.05 + 0.95 * dark) * (1.0 - 0.7 * city_light) } else { sun_int };
         // the same light as it reaches the clouds: no cloud in its way, and the air above them alone
         let by_sun = sun_dir.dot(sun_r) >= 0.9;
         let high_sun = |h: f64| {
@@ -1801,8 +1877,9 @@ impl Engine {
         let site = self.sites[fb];
         let site_frame = DMat3::from_cols(site.east, site.up, site.south);
         let site_origin = site.up * site.radius;
-        if let Some(x) = tile_xf.get_mut(self.forest.extra_slot as usize) {
-            *x = TileXf::new(a * site_frame, a * (site_origin - eye));
+        let planted = self.forest.extra_slot as usize..(self.forest.extra_slot + crate::forest::EXTRA_SLOTS) as usize;
+        if let Some(x) = tile_xf.get_mut(planted.clone()) {
+            x.fill(TileXf::new(a * site_frame, a * (site_origin - eye)));
         }
         // felled trees: each in a loose slot with its own turned frame
         crate::destruction::write_xf(self, &mut tile_xf, a, eye);
@@ -1829,7 +1906,9 @@ impl Engine {
                         put(slot, eye + a.transpose() * rel, None, &mut self.tile_aux);
                     }
             }
-            put(self.forest.extra_slot as usize, site_origin, Some(site_frame), &mut self.tile_aux);
+            for slot in planted {
+                put(slot, site_origin, Some(site_frame), &mut self.tile_aux);
+            }
         }
         let tile_aux: Vec<[f32; 16]> = if aux_dirty || self.tile_aux_key.2 >= 90 {
             self.tile_aux_key.2 = 0;
@@ -1854,10 +1933,19 @@ impl Engine {
             lights: Vec<renderer::LightGpu>,
             /// places in the list of those that go one by one
             slow: Vec<usize>,
+            /// parts of a town and props whose mesh is not made yet, and whether it is the one for afar
+            asks: Vec<(usize, bool)>,
+            /// places worked out anew
+            places: Vec<crate::follow::New<EntPlace>>,
+            /// those that moved since the last frame
+            movers: Vec<crate::movers::Mover>,
+            /// some entity is not where it was in the list
+            moved: bool,
         }
-        let (quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
+        let (mut quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
+            let town = &self.town_meshes;
             let frames = &frames;
             let known = self.snap_pos.read().unwrap_or_else(|e| e.into_inner());
             let known: &rustc_hash::FxHashMap<u32, Snapped> = &known;
@@ -1868,9 +1956,9 @@ impl Engine {
                 places.clear();
                 places_sites.clone_from(sites);
             }
-            places.resize(list.len(), EntPlace::NONE);
+            let places = &*places;
             let grounds: Vec<usize> = (0..cosmos.bodies.len().min(stamps.len())).map(|b| Self::ground_id(cosmos, stamps, b)).collect();
-            let place = |out: &mut Placed, i: usize, e: &Entity, kept: &mut EntPlace| {
+            let place = |out: &mut Placed, i: usize, e: &Entity, off: &mut isize| {
                 if e.hidden {
                     return;
                 }
@@ -1883,21 +1971,28 @@ impl Engine {
                     Some(i) if i.mesh == e.mesh => Some(i.range),
                     _ => meshes.get(&e.mesh).copied(),
                 };
-                if mesh.is_none() && !prop {
+                let kit = prop || e.mesh.starts_with("arch:");
+                if mesh.is_none() && !kit {
                     out.slow.push(i);
                     return;
                 }
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return };
                 let ground = if e.snap_to_ground { grounds.get(bi).copied().unwrap_or(0) } else { 0 };
-                if kept.id != e.id || kept.body != bi || kept.ground != ground || kept.position != e.position || kept.rotation != e.rotation || kept.scale != e.scale {
+                let same = |k: &&EntPlace| k.body == bi && k.ground == ground && k.position == e.position && k.rotation == e.rotation && k.scale == e.scale;
+                let kept = places.get(i, e.id, off);
+                out.moved |= *off != 0;
+                let made;
+                let mut was = None;
+                let kept = if let Some(k) = kept.filter(same) {
+                    k
+                } else {
                     let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
                     if let Some(new) = new {
                         fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
                     }
                     let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    *kept = EntPlace {
-                        id: e.id,
+                    made = EntPlace {
                         position: e.position,
                         rotation: e.rotation,
                         scale: e.scale,
@@ -1907,51 +2002,72 @@ impl Engine {
                         axes: DMat3::from_cols(ex, eu, ez),
                         local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
-                }
+                    out.places.push((i, made));
+                    was = kept.filter(|k| k.body == bi);
+                    &made
+                };
                 let wp = kept.wp;
                 let rel = (b2r * wp + center).as_vec3();
-                // (a library prop has a lighter model for afar; the slow way asks for the one that is missing)
-                if prop && rel.length() > crate::propmesh::far_from(e.scale) {
-                    mesh = meshes.get(&format!("{}{}", e.mesh, crate::architect::props::FAR)).copied();
+                // Meshes of a town are made on other cores when first wanted. A library prop has a lighter one for afar;
+                // until the right one is there the other stands in for it. (Without a stand-in the part is drawn some
+                // frames from now.)
+                let far = prop && rel.length() > crate::propmesh::far_from(e.scale);
+                if prop && (far || mesh.is_none()) {
+                    let name = format!("{}{}", e.mesh, crate::architect::props::FAR);
+                    let light = meshes.get(&name).copied();
+                    if if far { light.is_none() && town.wants(&name) } else { town.wants(&e.mesh) } {
+                        out.asks.push((i, far));
+                    }
+                    mesh = light.or(mesh);
+                } else if kit && mesh.is_none() && town.wants(&e.mesh) {
+                    out.asks.push((i, false));
                 }
-                let Some(mesh) = mesh else {
-                    out.slow.push(i);
-                    return;
-                };
                 out.lights.extend(e.light.as_ref().filter(|l| l.shines(dark)).map(|l| {
                     let axes = crate::lights::entity_axes(b2r * kept.axes, e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                let Some(mesh) = mesh else { return };
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
+                if let Some(k) = was {
+                    let old = Mat4::from_translation((b2r * k.wp + center).as_vec3()) * Mat4::from_mat3((b2r * k.axes).as_mat3()) * k.local;
+                    out.movers.extend(crate::movers::Mover::new(mesh, model, old));
+                }
                 out.ents.push(EntityDraw { mesh, gpu: EntGpu { model: model.to_cols_array_2d(), color: [e.color[0], e.color[1], e.color[2], 1.0], params: [e.emissive, 0.0, 0.0, 0.0], shade: e.shade() } })
             };
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
             // small enough to be shared out).
-            let some = |(part, (list, places)): (usize, (&[Entity], &mut [EntPlace]))| {
+            let some = |(part, list): (usize, &[Entity])| {
                 let mut out = Placed { ents: Vec::with_capacity(list.len()), ..Default::default() };
-                for (i, (e, kept)) in list.iter().zip(places).enumerate() {
-                    place(&mut out, part * PART + i, e, kept);
+                let mut off = 0;
+                for (i, e) in list.iter().enumerate() {
+                    place(&mut out, part * PART + i, e, &mut off);
                 }
                 out
             };
             const PART: usize = 64;
-            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).zip(places.chunks_mut(PART)).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).zip(places.par_chunks_mut(PART)).enumerate().map(some).collect()) };
+            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).enumerate().map(some).collect()) };
             (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
         if !fresh.is_empty() {
             Self::keep_snapped(&self.snap_pos, fresh);
         }
+        let moved = quick.iter().any(|q| q.moved);
+        self.ent_places.0.update(list.len(), |i| list[i].id, moved, quick.iter_mut().flat_map(|q| std::mem::take(&mut q.places)));
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
         ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);
         for mut q in quick {
+            for (i, far) in q.asks {
+                self.ask_town_mesh(&list[i], far);
+            }
             ents.append(&mut q.ents);
+            self.movers.found.append(&mut q.movers);
             lights.append(&mut q.lights);
             for i in q.slow {
                 let e = &list[i];
@@ -1963,6 +2079,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
@@ -1990,18 +2109,8 @@ impl Engine {
                 let rel = (b2r * wp + center).as_vec3();
                 let mesh = match self.anims.inst.get(&e.id) {
                     Some(i) if i.mesh == e.mesh => i.range,
-                    _ if e.mesh.starts_with(crate::architect::props::MESH) => {
-                        let Some(m) = self.prop_mesh(e, rel.length()) else { continue };
-                        m
-                    }
                     _ => {
-                        let Some(m) = self.mesh_for(&e.mesh) else {
-                            // (made on another core, drawn some frames from now)
-                            if e.mesh.starts_with("arch:") && self.town_meshes.wants(&e.mesh) {
-                                self.town_meshes.ask(&e.mesh, &e.data);
-                            }
-                            continue;
-                        };
+                        let Some(m) = self.mesh_for(&e.mesh) else { continue };
                         m
                     }
                 };
@@ -2018,6 +2127,7 @@ impl Engine {
             crate::vehicle::world::draw(self, b2r, center, &mut ents);
             crate::vehicle::editor::lights(self, b2r, center, &mut lights);
             crate::traffic::world::draw_far(self, b2r, center, &mut ents);
+            crate::population::figures::draw(self, b2r, center, &mut ents);
         }
         self.renderer.perf.cpu("bf ent list", slow.ms());
         {
@@ -2050,9 +2160,9 @@ impl Engine {
                 for em in self.particles.emitters.values() {
                     if em.style.light > 0.0 && (em.running || em.alive() > 0)
                         && let Some((rel, axes)) = place(em.position) {
-                            // a fire's glow fades as its last particles die
-                            let fade = if em.running { 1.0 } else { (em.alive() as f32 / em.style.max.max(1) as f32 * 4.0).min(1.0) };
-                            let c = crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]);
+                            let fade = em.burning();
+                            // (a fireball's colour is that of its smoke; its light is fire's)
+                            let c = if em.style.heat > 0.0 { [1.0, 0.50, 0.18, 1.0] } else { crate::particles::rgba(&em.style.color[0]).unwrap_or([1.0; 4]) };
                             let l = crate::lights::EntityLight { color: String::new(), brightness: em.style.light * fade, range: 6.0 + em.style.light.sqrt() * 8.0, flicker: 0.6, ..Default::default() };
                             let mut g = crate::lights::gpu(&l, rel + axes * DVec3::Y * 0.6, axes, self.time, em.seed_id());
                             let k = em.style.light * fade * 3.0 * crate::lights::flicker_now(self.time, em.seed_id(), 0.6);
@@ -2157,12 +2267,9 @@ impl Engine {
         if let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == fb) {
             crate::character::draw(self, b2r, center, &mut ents);
         }
-        extra.truncate(crate::forest::TILE_CAP);
-        let extra_changed = extra.len() != self.forest.extra.len() || extra.iter().zip(self.forest.extra.iter()).any(|(a, b)| a.pos != b.pos || a.packed != b.packed);
-        if extra_changed {
-            self.forest.extra = extra;
-            let up = crate::forest::Upload { slot: self.forest.extra_slot, instances: Arc::new(self.forest.extra.clone()) };
-            self.renderer.upload_tiles(&[up], &[]);
+        let planted = self.forest.set_extra(extra, self.player_local().as_vec3());
+        if !planted.is_empty() {
+            self.renderer.upload_tiles(&planted, &[]);
         }
         self.renderer.perf.cpu("bf particles, rocks", part.ms());
         let s = &self.settings;
@@ -2174,7 +2281,12 @@ impl Engine {
         let inertial = rots[fb] * a.transpose(); // render -> star system
         let air = atmosphere * (1.0 - in_space);
         let snow_pack = (s.snow_cover.clamp(0.0, 1.0) * 100.0 * air).round() + s.snow.clamp(0.0, 1.0) * 0.9 * air;
-        let (flash, flash_az) = Self::lightning(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
+        let mut strike = Self::strike(self.time, s.rain * atmosphere * (1.0 - in_space), s.lightning);
+        if s.lightning >= 1.999 {
+            // (held for a picture: another time of day shows another strike)
+            strike.seed = (self.tod() * 977.0).rem_euclid(1000.0).floor() as f32;
+        }
+        let (flash, flash_az) = (strike.flash, strike.azimuth);
         let row = |k: usize| {
             let r = inertial.row(k);
             [r.x as f32, r.y as f32, r.z as f32, [flash, flash_az, snow_pack][k]]
@@ -2219,7 +2331,7 @@ impl Engine {
             cam_pos: [cam_anchor.x, cam_anchor.y, cam_anchor.z, self.time as f32],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, sun_int],
             sun_color: [sun_col.x, sun_col.y, sun_col.z, amb],
-            fog: [s.fog_density * (1.0 + 4.0 * s.rain + 3.0 * s.snow), s.fog_falloff, exposure, s.wind],
+            fog: [fog.0, fog.1, exposure, s.wind],
             screen: [width as f32, height as f32, 1.0 / width as f32, (fov * 0.5).tan() * 2.0 / height as f32],
             lod: [s.lod0, s.lod1, s.lod2, tree_max],
             world: [radius as f32, if data.has_water { data.sea_level } else { 0.0 }, f32::from_bits(data.seed), 0.0],
@@ -2240,7 +2352,7 @@ impl Engine {
                 [n.0, so.0, n.1, so.1]
             },
             swell: crate::swell::phases(self.time),
-            swell2: [crate::swell::surf_phase(self.time), s.wind, 0.0, 0.0],
+            swell2: [crate::swell::surf_phase(self.time), s.wind, city_light, strike.seed + strike.age.clamp(0.0, 0.99)],
             scare: [[0.0, 0.0, 0.0, 1e9]; crate::renderer::SCARE_POINTS],
             sky_fx: {
                 let (t, ang) = crate::weather::clock(self.day + self.tod() / 24.0, radius);
@@ -2249,7 +2361,9 @@ impl Engine {
             stacks: stack_fx,
             weather: match wx_place {
                 Some((_, _, moist, temp, wsnow)) if s.weather_regional && !s.weather_auto => [1.0, moist, crate::weather::coldness(temp, wsnow), 0.0],
-                _ => [0.0; 4],
+                // (the moisture all the same: dust blows where the land is dry, postfx.wgsl)
+                Some((_, _, moist, ..)) => [0.0, moist, 0.0, 0.0],
+                None => [0.0, 0.5, 0.0, 0.0],
             },
             wet: {
                 let w = if s.wetness >= 0.0 {
@@ -2264,7 +2378,7 @@ impl Engine {
             cirrus_sun: high_sun(9000.0),
             dry: self.shelter.dry.map_or(crate::shelter::OPEN, |b| b.rows(a, -(a * eye))),
             rtr: [if s.raytracing && s.rt_reflections { 1.0 } else { 0.0 }, s.rt_reflection_roughness.clamp(0.0, 1.0), s.rt_reflection_distance.clamp(0.0, 2000.0), if s.rt_reflection_plants { 1.0 } else { 0.0 }],
-            shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, 0.0],
+            shade: [if s.skin_sss { 1.0 } else { 0.0 }, if s.hair_shading { 1.0 } else { 0.0 }, if s.material_layers { 1.0 } else { 0.0 }, if strike.in_cloud { -strike.distance } else { strike.distance }],
             // (the renderer chooses rays or maps, see local_shadows.rs)
             lshadow: [if s.local_shadows { 1.0 } else { 0.0 }, s.local_shadow_lights.clamp(0.0, 8.0).floor(), s.local_shadow_maps.clamp(0.0, 8.0).floor(), 0.0],
             sun_true: [sun_r.x, sun_r.y, sun_r.z, if self.cosmos.star().is_some_and(|st| st != fb) { 3.0 } else { sun_int }],
@@ -2290,7 +2404,10 @@ impl Engine {
         // model textures: their size limit and budget (pbr.rs; a new size reloads them)
         crate::pbr::lib().configure(s.texture_size as u32, s.texture_budget as u32, s.texture_compression, s.texture_streaming);
         let grass_radius = if data.biome.vegetation && (alt as f32) < data.max_height + 200.0 { s.grass_distance.min(GRASS_MAX) } else { 0.0 };
-        let grass_radius = if s.style == "lowpoly" { 0.0 } else { grass_radius };
+        // (from this far above the ground there is none in reach, and working the tufts out is wasted)
+        let above = cam_anchor.y - ground_h;
+        let grass_radius = if s.style == "lowpoly" || above > 2.5 * grass_radius { 0.0 } else { grass_radius };
+        let t_ui = crate::perf::Stopwatch::new();
         let mut glyphs = vec![];
         // the game's own widgets, under the engine HUD and in screenshots too
         (self.game_ui.scale, self.game_ui.subtitle_scale) = (self.settings.hud_scale, self.settings.subtitle_scale);
@@ -2318,6 +2435,7 @@ impl Engine {
             // the statistics HUD is off, but a menu or the console must still be seen
             glyphs.extend(self.overlay_glyphs(width, height));
         }
+        self.renderer.perf.cpu("bf interface", t_ui.ms());
         let srgb = self.renderer.out_format.is_srgb();
         let s = &self.settings;
         let cull = crate::culling::CullFrame::new(s, &shadow_plan, casters);
@@ -2350,6 +2468,7 @@ impl Engine {
             entities: entities.ents,
             entity_bounds: entities.bounds,
             entity_stats: entities.stats,
+            movers: self.movers.finish(),
             particles,
             lights,
             lights_clustered: self.settings.clustered_lights,
@@ -2412,23 +2531,18 @@ impl Engine {
         }
     }
 
-    /// The version of a library prop's mesh for this distance, asked for if it is not here yet; the other meanwhile.
-    fn prop_mesh(&mut self, e: &Entity, dist: f32) -> Option<renderer::MeshRange> {
+    /// Have the mesh of a part of a town made on another core, unless it is on its way. `far`: the lighter one of a
+    /// library prop, for where it is a few dozen pixels high.
+    fn ask_town_mesh(&mut self, e: &Entity, far: bool) {
         use crate::architect::props;
-        let far_name = format!("{}{}", e.mesh, props::FAR);
-        let far = dist > crate::propmesh::far_from(e.scale);
-        let (want, other) = if far { (&far_name, &e.mesh) } else { (&e.mesh, &far_name) };
-        if let Some(m) = self.renderer.ent_meshes.get(want) {
-            return Some(*m);
-        }
-        if self.town_meshes.wants(want) {
-            if far {
-                self.town_meshes.ask(want, &props::far_recipe(&e.data));
-            } else {
-                self.town_meshes.ask(want, &e.data);
+        if far {
+            let name = format!("{}{}", e.mesh, props::FAR);
+            if self.town_meshes.wants(&name) {
+                self.town_meshes.ask(&name, &props::far_recipe(&e.data));
             }
+        } else if self.town_meshes.wants(&e.mesh) {
+            self.town_meshes.ask(&e.mesh, &e.data);
         }
-        self.renderer.ent_meshes.get(other).copied()
     }
 
     /// Upload generated meshes (building kit) in one go.
@@ -3389,6 +3503,7 @@ impl Engine {
             "plans": crate::architect::agent::save(self),
             "nav": crate::navmap_api::save(self),
             "population": crate::population::save(self),
+            "city_life": crate::city_life::save(self),
             "destruction": crate::destruction::save(self),
             "breakables": crate::breakables::save(self),
             "vehicles": crate::vehicle::world::save(self),
@@ -3451,6 +3566,7 @@ impl Engine {
         self.game_ui.widgets.clear();
         self.interact.vault = None;
         self.vehicles.cfg = Default::default();
+        self.vehicles.left.clear();
         if let Err(e) = crate::tools::call(self, "stop_sounds", &json!({})) {
             log::warn!("sounds of the old world: {}", e.message);
         }
@@ -3641,6 +3757,9 @@ impl Engine {
             if let Err(e) = crate::navmap_api::load(self, n) {
                 warnings.push(e);
             }
+        }
+        if let Some(d) = part("city_life") {
+            crate::city_life::load(self, d);
         }
         if let Some(d) = part("population") {
             if let Err(e) = crate::population::load(self, d) {
@@ -3987,7 +4106,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let forest = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let biome = if d.has_water && h < wl { "water" } else { d.biome_name(wp, up, h, slope) };
         (biome, n.dot(up).clamp(-1.0, 1.0).acos().to_degrees() as f64, forest as f64)
     }
@@ -4001,7 +4120,7 @@ impl Engine {
         let n = d.normal_dir(dir, st, 1.0);
         let slope = 1.0 - n.dot(up);
         let wp = WPos::from_d(dir * d.radius);
-        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) { 0.0 } else { 1.0 };
+        let dens = d.forest_density(wp, up, h, slope) * if procgen::cleared(wp, st) || procgen::glade(wp, st).is_some_and(|t| t < 1.0) { 0.0 } else { 1.0 };
         let l = self.sites[b].to_local(dir * d.radius);
         let (lat, lon) = universe::latlon_from_dir(dir);
         // (on a volcano: which, how far out on it, and its summit; see procgen::Volcano)
@@ -4016,7 +4135,7 @@ impl Engine {
         // (in karst: its share, how much is tower karst, the feature here and its height; see Shape::field_extra)
         let karst = d.karst_at(wp, up).map(|(k, t, f, dh)| json!({"share": k, "towers": t, "feature": f, "relief": dh}));
         json!({"x": l.x, "z": l.z, "lat": lat, "lon": lon, "height": h, "slope_deg": n.dot(up).clamp(-1.0, 1.0).acos().to_degrees(), "forest_density": dens,
-               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp), "underwater": underwater, "body": d.name,
+               "biome": if underwater { "water" } else { d.biome_name(wp, up, h, slope) }, "rock": d.rock_name(wp, up), "underwater": underwater, "body": d.name,
                "volcano": volcano, "erg": erg, "karst": karst})
     }
 
@@ -4246,7 +4365,8 @@ impl Engine {
                     "flatten" => 0.0,
                     "raise" => 1.0,
                     "clear" => 2.0,
-                    k => return Err(format!("unknown kind {k} (flatten|raise|clear)")),
+                    "glade" => procgen::GLADE,
+                    k => return Err(format!("unknown kind {k} (flatten|raise|clear|glade)")),
                 };
                 let b = self.api_body(p)?;
                 let (x, z) = if let (Some(lat), Some(lon)) = (num("lat"), num("lon")) {
@@ -4515,6 +4635,9 @@ impl Engine {
                         next.set_checked(k, v.clone())?;
                     }
                 }
+                if let Some(on) = p.get("city_life") {
+                    self.city_life.off = *on == json!(false) || *on == json!(0);
+                }
                 self.settings = next;
                 self.apply_settings_change(&old);
                 Ok(serde_json::to_value(&self.settings).unwrap())
@@ -4532,8 +4655,16 @@ impl Engine {
                 }
                 // the animals share one archetype ("fauna" above is their sum): here by kind
                 let fc = self.forest.fauna_census(site.dir(x, z) * site.radius, r);
-                let fauna: serde_json::Map<String, Value> = crate::fauna::SPECIES.iter().map(|(sp, name)| (name.to_string(), json!(fc[*sp as usize]))).collect();
-                Ok(json!({"radius": r, "counts": m, "fauna": fauna, "note": "only tiles currently streamed in are counted; insects stream within about 35 m, ground birds within the ground-cover distance"}))
+                let fauna: serde_json::Map<String, Value> = crate::fauna::SPECIES.iter().map(|(sp, name)| (name.to_string(), json!(fc[*sp as usize].0))).collect();
+                let nearest: serde_json::Map<String, Value> = crate::fauna::SPECIES
+                    .iter()
+                    .filter(|(sp, _)| fc[*sp as usize].0 > 0)
+                    .map(|(sp, name)| {
+                        let l = site.to_local(fc[*sp as usize].1);
+                        (name.to_string(), json!([(l.x * 10.0).round() / 10.0, (l.z * 10.0).round() / 10.0]))
+                    })
+                    .collect();
+                Ok(json!({"radius": r, "counts": m, "fauna": fauna, "nearest": nearest, "note": "only tiles currently streamed in are counted; insects stream within about 35 m, ground birds within the ground-cover distance"}))
             }
             "save_scene" => {
                 let path = p["path"].as_str().ok_or("path required")?;
@@ -4929,6 +5060,7 @@ pub struct FrameOwned {
     pub entities: Vec<EntityDraw>,
     pub entity_bounds: Vec<crate::ent_draw::EntBound>,
     pub entity_stats: crate::ent_draw::SelectStats,
+    pub movers: Vec<crate::movers::Mover>,
     pub particles: Vec<renderer::ParticleGpu>,
     pub lights: Vec<renderer::LightGpu>,
     pub lights_clustered: bool,
@@ -4966,6 +5098,7 @@ impl FrameOwned {
             entities: &self.entities,
             entity_bounds: &self.entity_bounds,
             entity_stats: self.entity_stats,
+            movers: &self.movers,
             particles: &self.particles,
             lights: &self.lights,
             lights_clustered: self.lights_clustered,
@@ -5107,10 +5240,14 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     // the rock of the region (rock_kind, rock_tint and the red of sandstone as in terrain.wgsl): loose stones and
     // boulders are pieces of it. They are weathered and lichened, so they take its hue and most of its tone.
     let p0 = WPos::from_d(geo.origin.normalize() * body.radius);
-    let w = body.rock_kind(p0);
-    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x);
+    let w = body.rock_at(p0, geo.origin.normalize().as_vec3());
+    let here = at(0.0, 0.0);
+    // (under rain and plants red stone weathers to buff and grey, as in terrain.wgsl; it keeps its red in the dry)
+    let dry = here.as_ref().map_or(1.0, |c| procgen::smoothstep(0.25, 0.65, c.arid));
+    let red = procgen::smoothstep(-0.30, 0.30, procgen::vnoise3(p0, 1, 12, body.seed ^ 0x55).x) * (0.15 + 0.85 * dry);
     let rk = ROCK_GRANITE * w[0] + ROCK_LIME * w[1] + ROCK_SAND_BUFF.lerp(ROCK_SAND_RED, red) * w[2] + ROCK_BASALT * w[3];
     let lum = rk.dot(Vec3::new(0.3, 0.6, 0.1)).max(0.05);
+    let rk = rk.lerp(Vec3::new(1.04, 1.0, 0.93) * lum, 0.45 * w[2] * (1.0 - dry));
     let rk = rk / lum * (1.0 + (lum - 1.0) * STONE_TONE);
     // (the weights of the four rocks, two to a float in 8-bit steps: veg.wgsl rock_pick gives each loose stone the
     // shape of one of them)
@@ -5134,14 +5271,15 @@ pub(crate) fn tile_climate(body: &BodyData, stamps: &Stamps, geo: &crate::forest
     };
     // (the water in the tile, as high as it comes: no shed leaf lies below it; y 0 marks none)
     let wat = if geo.water.is_finite() { [geo.water as f32, 1.0] } else { [0.0, 0.0] };
-    let Some(c) = at(0.0, 0.0) else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
+    let Some(c) = here else { let t = rk - Vec3::ONE; return [0.0, 0.0, 0.0, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0] };
     let ax = at(STEP, 0.0).map_or(c.arid, |b| b.arid);
     let az = at(0.0, STEP).map_or(c.arid, |b| b.arid);
     let k = procgen::smoothstep(0.3, 0.7, c.arid);
     let hue = c.rock_tint.lerp(c.bare / c.bare.max_element().max(0.05) * 1.25, 0.5);
     // (the stone texture is a cool grey: warmed past the plain hue, or it turns mustard)
     let t = (hue * Vec3::new(0.92, 0.72, 0.78) - Vec3::ONE) * k * 0.8;
-    let t = (Vec3::ONE + t) * rk - Vec3::ONE;
+    // (and the biome's own tint of its rock, as the ground has it: pale boulders lay on black lava)
+    let t = (Vec3::ONE + t) * rk * Vec3::ONE.lerp(c.rock_tint, 1.0 - k) - Vec3::ONE;
     [c.arid, (ax - c.arid) / STEP as f32, (az - c.arid) / STEP as f32, wa, t.x, t.y, t.z, wb, snow[0], snow[1], snow[2], snow[3], wat[0], wat[1], 0.0, 0.0]
 }
 
@@ -5340,7 +5478,7 @@ mod rock_tests {
             let dir = sites[b].dir(x, z);
             let geo = crate::forest::TileGeo { origin: dir * d.radius, frame: glam::DMat3::IDENTITY, water: f64::NAN };
             let c = tile_climate(d, crate::procgen::Stamps::none(), &geo);
-            let w = d.rock_kind(WPos::from_d(dir * d.radius));
+            let w = d.rock_at(WPos::from_d(dir * d.radius), dir.as_vec3());
             // (the place's temperature for the plants' snow: a record, and colder up the mountain)
             assert!(c[12..] == [0.0; 4] && (d.climate.is_none() && c[8..12] == [0.0; 4] || c[10] >= 1.0 && c[9] < 0.0 && (c[11] - dir.y as f32).abs() < 1e-4), "{c:?}");
             let back = [c[3] % 256.0, (c[3] / 256.0).floor(), c[7] % 256.0, (c[7] / 256.0).floor()];
@@ -5364,7 +5502,7 @@ mod rock_tests {
                 let (x, z) = (ix as f64 * 500.0, iz as f64 * 500.0);
                 let dir = sites[b].dir(x, z);
                 let (h, wl) = d.height_water_dir(dir, crate::procgen::Stamps::none());
-                let rock = d.rock_name(WPos::from_d(dir * d.radius));
+                let rock = d.rock_name(WPos::from_d(dir * d.radius), dir.as_vec3());
                 *share.entry(rock).or_default() += 1;
                 if d.has_water && h < wl + 2.0 { continue; }
                 let n = d.normal_dir(dir, crate::procgen::Stamps::none(), 2.0);

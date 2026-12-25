@@ -816,6 +816,8 @@ pub struct Anims {
     pub ragdolls: crate::ragdoll::Ragdolls,
     /// cloth and hair simulation (cloth/)
     pub cloth: crate::cloth::ClothWorld,
+    /// what the GPU skinner takes of models made away from the frame, until the first entity shows one
+    pub sources: HashMap<String, crate::skin::Source>,
 }
 
 impl Anims {
@@ -1075,17 +1077,44 @@ pub fn upload_pose(e: &mut crate::engine::Engine, id: u32, model: &Model, pose: 
     e.anims.posed += 1;
 }
 
+/// Pose entities that only play a clip, on all the frame's threads, and hand their palettes to the GPU skinner.
+fn pose_plain(e: &mut crate::engine::Engine, list: Vec<(u32, String, Arc<Model>)>) {
+    use rayon::prelude::*;
+    let anims = &e.anims;
+    let one = |(id, _, model): &(u32, String, Arc<Model>)| -> Option<(Vec<Trs>, Vec<f32>, Vec<Mat4>)> {
+        let pose = anims.pose(*id, model)?;
+        let mut palette = vec![];
+        model.palette(&pose, &mut palette);
+        Some((pose, anims.morph(*id, model), palette))
+    };
+    let out: Vec<_> = if list.len() < 8 { list.iter().map(one).collect() } else { crate::engine::frame_pool().install(|| list.par_iter().with_min_len(4).map(one).collect()) };
+    for ((id, mesh, model), done) in list.into_iter().zip(out) {
+        let Some((pose, morph, palette)) = done else { continue };
+        e.renderer.skin.set_palette(id, &palette);
+        e.renderer.skin.set_morph(id, &morph);
+        e.anims.posed += 1;
+        crate::cloth::queue(e, id, &mesh, &model, palette);
+        let cloth = crate::cloth::wants(e, id);
+        if let Some(i) = e.anims.inst.get_mut(&id) {
+            i.ik_dt = 0.0;
+            i.pose = pose;
+            i.rested = i.clip.is_none() && i.from.is_none() && !cloth;
+        }
+    }
+}
+
 /// Every frame: advance the clips of animated entities and give the ones that need it a new pose.
 pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
+    let t = crate::perf::Stopwatch::new();
     let (inst, wanted) = (&e.anims.inst, &e.anims.wanted);
-    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, Option<crate::charlife::Near>)> = {
+    let list: Vec<(u32, String, String, f32, bool, crate::animgraph::Fields, String, bool, Option<crate::charlife::Near>)> = {
         use rayon::prelude::*;
         let ctx = e.scripts.ctx.borrow();
         let all: &[crate::scene::Entity] = &ctx.entities;
         let animated = |x: &&crate::scene::Entity| is_model(&x.mesh) && (!x.animation.is_empty() || !x.anim_graph.is_null() || inst.contains_key(&x.id) || wanted.contains(&x.id));
         // (looking through a city takes a millisecond on one core)
         let found: Vec<&crate::scene::Entity> = if all.len() > 2048 { crate::engine::frame_pool().install(|| all.par_iter().with_min_len(512).filter(animated).collect()) } else { all.iter().filter(animated).collect() };
-        found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), crate::charlife::near(e, x))).collect()
+        found.into_iter().map(|x| (x.id, x.mesh.clone(), x.animation.clone(), x.animation_speed, x.animation_once, crate::animgraph::Fields::of(x, inst.get(&x.id)), x.animation_source.clone(), x.foot_ik, crate::charlife::near(e, x))).collect()
     };
     // entities that went away, or changed model, give their vertices back
     let ids: std::collections::HashMap<u32, &str> = list.iter().map(|l| (l.0, l.1.as_str())).collect();
@@ -1106,12 +1135,15 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     }
     e.anims.frame += 1;
     e.anims.posed = 0;
+    e.renderer.perf.cpu("anim list", t.ms());
+    let t = crate::perf::Stopwatch::new();
     let budget = e.settings.animated_vertex_budget as usize;
     let mut finished = vec![];
     let mut graphs = crate::animgraph::FrameOut::default();
     // who near the camera lives, and what goes on between them (charlife/)
-    crate::charlife::frame(e, list.iter().map(|l| (l.0, l.1.as_str(), l.2.as_str(), &l.7)), dt);
-    for (id, mesh, clip, speed, once, fields, source, _) in list {
+    crate::charlife::frame(e, list.iter().map(|l| (l.0, l.1.as_str(), l.2.as_str(), &l.8)), dt);
+    let mut plain: Vec<(u32, String, Arc<Model>)> = vec![];
+    for (id, mesh, clip, speed, once, fields, source, feet, _) in list {
         if !e.anims.models.contains_key(&mesh)
             && let Err(err) = crate::agent::check_path(&mesh, None) {
                 e.anims.models.insert(mesh.clone(), Err(err));
@@ -1141,7 +1173,8 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         }
         if gpu && !e.renderer.skin.has(id) {
             let range = e.anims.inst[&id].range;
-            e.renderer.skin.register(id, &mesh, model.bone_count() as u32, || model.gpu_source(), range);
+            let ready = e.anims.sources.remove(&mesh);
+            e.renderer.skin.register(id, &mesh, model.bone_count() as u32, || ready.unwrap_or_else(|| model.gpu_source()), range);
             e.renderer.entity_mesh_deforms(range);
             e.anims.inst.get_mut(&id).unwrap().rested = false;
         }
@@ -1179,6 +1212,11 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         if !due(e, id) {
             continue;
         }
+        // (most of a crowd: a clip and nothing else, worked out on all the frame's threads after this loop)
+        if gpu && !feet && !e.charlife.has(id) && Some(id) != e.character.body_entity && !e.interact.posing(id) && !e.anims.ik.ents.contains_key(&id) && !e.anims.ragdolls.ents.contains_key(&id) && e.anims.inst.get(&id).is_some_and(|i| i.graph.is_none()) {
+            plain.push((id, mesh, model));
+            continue;
+        }
         let Some(mut pose) = e.anims.pose(id, &model) else { continue };
         // 3. post-processing: inverse kinematics (ik.rs) on the decided pose
         let ik_dt = e.anims.inst.get_mut(&id).map(|i| std::mem::take(&mut i.ik_dt)).unwrap_or(dt);
@@ -1197,8 +1235,7 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
         upload_pose(e, id, &model, &pose, &morph);
         // 5. cloth and hair (cloth/): queued with this pose's palette, stepped together after the loop
         let pal = std::mem::take(&mut e.anims.palette);
-        crate::cloth::queue(e, id, &mesh, &model, &pal);
-        e.anims.palette = pal;
+        crate::cloth::queue(e, id, &mesh, &model, pal);
         let cloth = crate::cloth::wants(e, id);
         if let Some(i) = e.anims.inst.get_mut(&id) {
             i.pose = pose;
@@ -1209,7 +1246,13 @@ pub fn tick(e: &mut crate::engine::Engine, dt: f32) {
     }
     let life = e.charlife.ms;
     e.renderer.perf.cpu("sim life", life);
+    e.renderer.perf.cpu("anim each", t.ms());
+    let t = crate::perf::Stopwatch::new();
+    pose_plain(e, plain);
+    e.renderer.perf.cpu("anim poses", t.ms());
+    let t = crate::perf::Stopwatch::new();
     crate::cloth::run(e, dt);
+    e.renderer.perf.cpu("anim cloth", t.ms());
     // which ranges the renderer should watch for the level of detail
     let watch: std::collections::HashMap<i32, f32> = e.anims.inst.values().filter_map(|i| Some((i.range.base_vertex, e.anims.models.get(&i.mesh)?.as_ref().ok()?.reach))).collect();
     e.renderer.skin.watch = watch;

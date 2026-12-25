@@ -704,14 +704,14 @@ fn build() -> Vec<Tool> {
             .param(num("min_spacing", "Smallest distance between returned sites (default 2 x clear_radius).").min(0.0))
             .returns("{sites: [{x, z, height, slope_deg, forest_density, height_range}], sampled}")
             .run(a::find_sites),
-        Tool::new("census", "world queries", "Count streamed vegetation by species around x,z within radius. Only tiles that are loaded are counted.")
+        Tool::new("census", "world queries", "Count streamed vegetation and animals by species around x,z within radius, and say where the nearest animal of each kind stands. Only tiles that are loaded are counted.")
             .param(num("x", "Centre X. Default: the player."))
             .param(num("z", "Centre Z. Default: the player."))
             .param(num("radius", "Radius in metres (default 100).").min(0.0))
-            .returns("{radius, counts: {species: n}}"),
+            .returns("{radius, counts: {species: n}, fauna: {kind: n}, nearest: {kind: [x, z]}}"),
         // ------------------------------------------------------------ terrain
-        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.")
-            .param(string("kind", "What to do.").choices(&["flatten", "raise", "clear"]).req())
+        Tool::new("edit_terrain", "terrain", "Stamp a terrain edit. flatten: set the ground to 'height' and clear vegetation. raise: lift (or lower, if negative) by 'height'. clear: remove vegetation only (it becomes lawn). glade: a wild clearing in the woods: no trees, but meadow, flowers and a ragged edge of bushes and young trees. Up to 262,144 edits; a height query only visits the edits near the point, so thousands (a flatten per plot, a string along each road) cost about what a few do.")
+            .param(string("kind", "What to do.").choices(&["flatten", "raise", "clear", "glade"]).req())
             .param(num("x", "Centre X (or pass lat/lon)."))
             .param(num("z", "Centre Z (or pass lat/lon)."))
             .param(num("lat", "Latitude in degrees, instead of x/z.").range(-90.0, 90.0))
@@ -1130,7 +1130,7 @@ fn build() -> Vec<Tool> {
             .param(string("name", "Plan name (default 'settlement')."))
             .returns("{name, removed_entities}")
             .run(ar::clear_settlement),
-        Tool::new("plan_city", "architect", "Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all.")
+        Tool::new("plan_city", "architect", "Plan a city of interconnected districts, each with its own identity, and optionally build it: a downtown financial core (office towers, plazas), residential neighbourhoods by wealth, an industrial estate (warehouses, factories, rail yards), a waterfront with a marina where water is near, a shopping district, parks and sports grounds, construction sites (fenced lot, tower crane, scaffolding), a rural fringe with farms and an airport (runway, terminal, hangars). Districts are laid out round the centre without overlapping, avoiding water (the waterfront seeks it), joined by arterial roads and highways, and named on maps and the minimap. Every building records its district and its jobs. Each district is kept as the plan '<city>/<district>' (get_plan, validate_plan); clear_city removes it all. A town that stands where the heart of the city goes makes way for it (undo brings it back); older towns further out stay and become quarters joined to its main roads. 'clashes' lists any building or kerb left on a road.")
             .params(place_params())
             .param(string("town", "The town's name, used on the signs of its public buildings (default: made up from the seed). Name single buildings with the lore tool: sites {\"<plan name>/<building id>\": \"Holt Memorial Hospital\"}."))
             .param(arr("districts", "[{kind, wealth?, population?, name?}] or kind names. Kinds: downtown, residential, industrial, waterfront, shopping, parks, rural, construction, airport, port. Default: the kinds named in describe, else a full city (three residential districts: affluent, middle, working; a waterfront and a port only when water is near)."))
@@ -1147,8 +1147,9 @@ fn build() -> Vec<Tool> {
             .param(boolean("clear_vegetation", "When building: clear the forest from the districts and fell trees along the roads (default true)."))
             .param(boolean("field_planes", "When building: draw fields as flat coloured planes."))
             .param(boolean("nav", "Also pass every road, building and place to navigation (district names are always sent when building)."))
+            .param(boolean("lanes", "When building: also lay the lane network over the city (lanes, signals, crossings, streets on the minimap; default true). Where a highway network was near, it is laid again round the city and brings the lanes."))
             .param(int("max_entities", "Most entities to spawn when building (the engine draws the nearest 16384).").range(1.0, 16384.0))
-            .returns("{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?}")
+            .returns("{name, label, centre, districts: [{name, kind, wealth, centre, radius_m, population, buildings, homes, workplaces, jobs, entities?, plan}], arterials, totals, plans, sites, sites_left_out, notes, built?, roads?, clashes?}")
             .run(ar::plan_city),
         Tool::new("clear_city", "architect", "Forget a stored city and delete everything it built: its districts, arterial roads, clearings and felled trees.")
             .param(string("name", "City name (default 'city')."))

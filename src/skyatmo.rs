@@ -15,8 +15,8 @@ use rayon::prelude::*;
 pub const R_GROUND: f64 = 6_360_000.0;
 pub const R_ATMO: f64 = 6_460_000.0;
 const BETA_R: DVec3 = DVec3::new(5.802e-6, 13.558e-6, 33.1e-6);
-const BETA_MS: f64 = 5.0e-6;
-const BETA_ME: f64 = 5.6e-6;
+const BETA_MS: f64 = 1.6e-5;
+const BETA_ME: f64 = 1.8e-5;
 const BETA_O: DVec3 = DVec3::new(0.650e-6, 1.881e-6, 0.085e-6);
 const H_R: f64 = 8000.0;
 const H_M: f64 = 1200.0;
@@ -266,13 +266,21 @@ pub fn cloud_noise() -> Vec<[f32; 4]> {
     v
 }
 
-/// What frays the clouds' edges: r billows with two finer sizes on them, g the finer ones alone.
+/// What frays the clouds' edges: r billows with two finer sizes on them, g the finer ones alone, a wisps (a smooth
+/// noise without the billows' round cells, ranked).
 pub fn cloud_detail() -> Vec<[f32; 4]> {
     let w: Vec<Cells> = [4, 8, 16].iter().map(|&f| Cells::new(f, 71 + f as u32)).collect();
-    rgba(DETAIL_N, |u| {
+    let mut v = rgba(DETAIL_N, |u| {
         let c = [w[0].at(u), w[1].at(u), w[2].at(u)];
-        [c[0] * 0.6 + c[1] * 0.28 + c[2] * 0.12, c[1] * 0.65 + c[2] * 0.35, c[2], 1.0]
-    })
+        let p = perlin(u, 4, 41) + 0.6 * perlin(u, 8, 42) + 0.4 * perlin(u, 16, 43);
+        [c[0] * 0.6 + c[1] * 0.28 + c[2] * 0.12, c[1] * 0.65 + c[2] * 0.35, c[2], (p * 0.5 + 0.5).clamp(0.0, 1.0)]
+    });
+    let mut a: Vec<f32> = v.iter().map(|t| t[3]).collect();
+    equalise(&mut a);
+    for (t, a) in v.iter_mut().zip(a) {
+        t[3] = a;
+    }
+    v
 }
 
 /// 8-bit texels of a cube of side `n` with all its smaller mips after it.
@@ -518,7 +526,7 @@ mod tests {
     #[test]
     fn the_sun_reddens_as_it_sets() {
         let noon = sun_transmittance(0.0, 1.0);
-        assert!(noon.x > 0.90 && noon.z > 0.70 && noon.x > noon.y && noon.y > noon.z, "{noon}");
+        assert!(noon.x > 0.88 && noon.z > 0.70 && noon.x > noon.y && noon.y > noon.z, "{noon}");
         let low = sun_transmittance(0.0, 0.02);
         assert!(low.x > 1.6 * low.y && low.y > 1.8 * low.z, "{low}");
         // higher up there is less air in the way

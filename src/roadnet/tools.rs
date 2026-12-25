@@ -43,7 +43,8 @@ fn net_of(e: &Engine) -> Result<RoadNetwork, String> {
     with(|s| s.nets.get(&b).cloned()).ok_or_else(|| "no road network here yet: call road_network_build first".to_string())
 }
 
-fn put_net(e: &Engine, n: RoadNetwork) {
+fn put_net(e: &Engine, mut n: RoadNetwork) {
+    n.touched();
     let b = body(e);
     with(|s| {
         s.nets.insert(b, n);
@@ -100,7 +101,7 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
     // streets that stop at the edge of a square (a market place) run on across it: they meet in its middle
     for sq in &plan.squares {
         // (round a green or a square with streets on its sides they go round)
-        if sq.kind == "yard" || plan.roads.iter().any(|r| r.role == "square") {
+        if sq.kind == "yard" || sq.kind.starts_with("pocket") || plan.roads.iter().any(|r| r.role == "square") {
             continue;
         }
         let c = Vec2::from(sq.centre);
@@ -137,7 +138,7 @@ pub fn from_settlement(plan: &crate::architect::settlement::SettlementPlan, name
         }
     }
     let era = plan.buildings.first().map(|b| b.era.clone()).unwrap_or_else(|| plan.stats.get("era").and_then(|v| v.as_str()).unwrap_or("modern").to_string());
-    let year = if plan.year != 0 { plan.year } else { crate::architect::epoch::year_in(&era) };
+    let year = plan.year_or_era();
     roads.iter_mut().for_each(|r| r.year = Some(year));
     let mut lots = vec![];
     for f in plan.features.iter().filter(|f| f.kind == "parking") {
@@ -168,9 +169,18 @@ fn sync_nav(e: &mut Engine, net: &RoadNetwork, replace_covered: bool) -> Value {
     let lh = net.config.left_hand;
     let w = std::sync::Arc::make_mut(e.nav.worlds.entry(b).or_default());
     let before = w.roads.edges.len();
-    let covered = |a: [f32; 2], bb: [f32; 2]| {
-        net.roads_iter().any(|r| {
+    // (the box round each road first: a city has thousands of them)
+    let boxes: Vec<(Vec2, Vec2, f32, &Road)> = net
+        .roads_iter()
+        .map(|r| {
             let hw = r.profile.half_width(lh) + 1.5;
+            let (lo, hi) = r.centre.iter().map(|p| geom::xz(*p)).fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(a, b), p| (a.min(p), b.max(p)));
+            (lo - hw, hi + hw, hw, r)
+        })
+        .collect();
+    let covered = |a: [f32; 2], bb: [f32; 2]| {
+        let (lo, hi) = (Vec2::from(a).min(Vec2::from(bb)), Vec2::from(a).max(Vec2::from(bb)));
+        boxes.iter().filter(|b| lo.cmpge(b.0).all() && hi.cmple(b.1).all()).any(|&(_, _, hw, r)| {
             geom::project(&r.centre, Vec2::from(a)).0 < hw && geom::project(&r.centre, Vec2::from(bb)).0 < hw
         })
     };
@@ -391,7 +401,11 @@ pub fn step(e: &mut Engine) {
 
 // ------------------------------------------------------------------ scenes
 
-pub fn save(_e: &Engine) -> Value {
+pub fn save(e: &Engine) -> Value {
+    // (the network the towns got by themselves is made again from their plans)
+    if crate::city_life::made_roads(e) {
+        return json!({});
+    }
     with(|s| serde_json::to_value(&s.nets).unwrap_or(Value::Null))
 }
 
@@ -419,6 +433,17 @@ fn summary(net: &RoadNetwork) -> Value {
 }
 
 fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
+    let v = build(e, p)?;
+    crate::city_life::roads_by_hand(e);
+    Ok(v)
+}
+
+/// One network of every built town, city and highway network, for `city_life`.
+pub fn build_all(e: &mut Engine) -> Result<Value, String> {
+    build(e, &json!({"everything": true}))
+}
+
+fn build(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let t0 = std::time::Instant::now();
     let mut inputs: Vec<RoadInput> = vec![];
     let mut lots: Vec<LotDef> = vec![];
@@ -454,6 +479,29 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
             }
         }
         inputs.extend(roads);
+    }
+    let mut cities: Vec<Vec<String>> = vec![];
+    if p.get("everything").is_some() {
+        use crate::architect::{agent as store, highways::agent as hw};
+        let (built, parts) = store::with_plans(|plans, cities| {
+            (plans.iter().filter(|p| p.2).map(|p| (p.0.clone(), p.1.population)).collect::<Vec<_>>(), cities.iter().map(|c| c.1.clone()).collect::<Vec<_>>())
+        });
+        cities = parts;
+        // the biggest place says on which side they drive
+        let biggest = built.iter().max_by_key(|b| b.1).map(|b| b.0.clone());
+        for (name, _) in &built {
+            let Some((r, l, c)) = store::with_plan(name, |plan| from_settlement(plan, name)) else { continue };
+            cfg.allow(&c);
+            if Some(name) == biggest.as_ref() {
+                (cfg.left_hand, cfg.yellow_centre) = (c.left_hand, c.yellow_centre);
+            }
+            inputs.extend(r);
+            lots.extend(l);
+        }
+        for name in store::plan_names() {
+            inputs.extend(hw::road_inputs(&name).map(|x| x.0).unwrap_or_default());
+        }
+        source.push(format!("{} towns and districts", built.len()));
     }
     if let Some(r) = p.get("roads") {
         let more: Vec<RoadInput> = serde_json::from_value(r.clone()).map_err(|er| format!("roads: {er} (each: {{points: [[x,z] or [x,y,z],...], class?, lanes?, oneway?, width?, speed_kmh?, sidewalk_m?, parking?, name?, bridges?, tunnels?}})"))?;
@@ -497,13 +545,43 @@ fn t_build(e: &mut Engine, p: &Value) -> Result<Value, String> {
             net.add_lot(l.centre, l.size, l.angle_deg, SpaceKind::Perpendicular, "car park", l.keepout);
         }
     }
+    if let Some(name) = p.get("settlement").and_then(|v| v.as_str()) {
+        cities.push(crate::architect::agent::plans_of(name));
+    }
+    net.density.areas = cities.iter().flat_map(|c| busy_areas(c)).collect();
     let ms = t0.elapsed().as_secs_f32() * 1000.0;
+    let part = std::time::Instant::now();
     let check = net.check();
+    let check_ms = part.elapsed().as_secs_f32() * 1000.0;
+    let part = std::time::Instant::now();
     let nav = if p.get("nav").and_then(|v| v.as_bool()).unwrap_or(true) { sync_nav(e, &net, true) } else { Value::Null };
+    let nav_ms = part.elapsed().as_secs_f32() * 1000.0;
+    let part = std::time::Instant::now();
     let drawn = if p.get("draw").and_then(|v| v.as_bool()).unwrap_or(true) { draw(e, &net, None, true, None) } else { Value::Null };
-    let out = json!({"from": source, "stats": summary(&net), "build_ms": geom::r2(ms), "report": rep, "check": {"ok": check.ok, "errors": check.errors.iter().take(10).collect::<Vec<_>>(), "warnings": check.warnings.len(), "largest_component": check.largest_component, "lanes": check.lanes}, "nav": nav, "drawn": drawn});
+    let draw_ms = part.elapsed().as_secs_f32() * 1000.0;
+    let out = json!({"from": source, "stats": summary(&net), "build_ms": geom::r2(ms), "ms": {"check": check_ms.round(), "navigation": nav_ms.round(), "drawing": draw_ms.round()}, "report": rep, "check": {"ok": check.ok, "errors": check.errors.iter().take(10).collect::<Vec<_>>(), "warnings": check.warnings.len(), "largest_component": check.largest_component, "lanes": check.lanes}, "nav": nav, "drawn": drawn});
     put_net(e, net);
     Ok(out)
+}
+
+/// How busy the streets of each district of a city are: by the people who live and work there, a square kilometre. (One
+/// town of a single plan has the ordinary traffic of its roads.)
+fn busy_areas(parts: &[String]) -> Vec<traffic::DensityArea> {
+    if parts.len() < 2 {
+        return vec![];
+    }
+    let mut out = vec![];
+    for part in parts.iter().filter(|p| !p.ends_with("/arterials")) {
+        let area = crate::architect::agent::with_plan(part, |plan| {
+            let jobs: f32 = plan.buildings.iter().map(|b| b.jobs as f32).sum();
+            let km2 = std::f32::consts::PI * (plan.radius_m / 1000.0).powi(2);
+            let people = (plan.population as f32 + jobs * 0.5) / km2.max(0.05);
+            // 8,000 a square kilometre is an ordinary part of a town; three times the traffic in the densest centres
+            traffic::DensityArea { centre: plan.centre, radius: plan.radius_m, scale: geom::r2((people / 8000.0).sqrt().clamp(0.6, 3.0)), class: String::new() }
+        });
+        out.extend(area.filter(|a| (a.scale - 1.0).abs() > 0.05));
+    }
+    out
 }
 
 fn lane_json(l: &Lane) -> Value {

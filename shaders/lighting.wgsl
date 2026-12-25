@@ -214,7 +214,7 @@ fn canopy_light(sky_vis: f32) -> vec3f {
 struct LocalLight {
     pos_range: vec4f,   // camera-relative position, range in metres (light is gone there)
     color: vec4f,       // rgb times brightness (3 = noon sun at 1 m), w = cos of the spot's outer edge (-2 = point light)
-    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge
+    dir_inner: vec4f,   // xyz spot direction, w = cos of the spot's inner edge (2 and up: a headlamp)
     shadow: vec4f,      // x first layer of its shadow maps (-1 none), y radius of the glowing part (m), z 1 = casts
                         // shadows, w 0 = six cube faces, else one map with this tan of half its field of view
 };
@@ -251,6 +251,29 @@ fn light_cluster(rel: vec3f) -> i32 {
     return i32((ty * 16u + tx) * LC_Z + k);
 }
 
+// The beam of a vehicle's headlamp as a share of its peak (`axis`.w: 2 low beam, 3 high beam, 4 fog lamp). A low beam
+// is brightest just under a sharp edge a little below level (the edge rises towards the kerb) and faint on the road
+// close by, so the lit road looks even; that is what the law asks of one.
+fn headlamp(d: vec3f, axis: vec4f) -> f32 {
+    let z = dot(d, axis.xyz);
+    if (z < 0.2) { return 0.0; }
+    // (what strays off lens and glass, gone well before the lamp's own plane: cut off there it drew a line on the road)
+    let stray = 0.003 * smoothstep(0.2, 0.8, z);
+    let side = normalize(cross(axis.xyz, vec3f(0.0, 1.0, 0.0)) + vec3f(1e-5, 0.0, 0.0));
+    let x = dot(d, side) / z;
+    let y = dot(d, cross(side, axis.xyz)) / z;
+    if (axis.w > 2.5 && axis.w < 3.5) {
+        return exp(-(x * x) / 0.05 - (y * y) / 0.012) + 0.12 * exp(-(x * x) / 0.3 - (y * y) / 0.05);
+    }
+    // (the lamp's axis points 3.4 degrees down, the edge lies 0.9 degrees under level)
+    let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
+    let below = max(edge - y, 0.0);
+    let on = smoothstep(-0.007, 0.004, edge - y);
+    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
+    // (little of it on the road just ahead, or that would outshine everything further on)
+    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
+}
+
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {
     let d = li.pos_range.xyz - rel;
     let dist2 = dot(d, d);
@@ -262,9 +285,20 @@ fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, ro
     let x = dist / range;
     let window = clamp(1.0 - x * x * x * x, 0.0, 1.0);
     var att = window * window / (dist2 + 0.25);
-    if (li.color.w > -1.5) {
+    if (li.dir_inner.w > 1.5) {
+        att *= headlamp(-L, li.dir_inner);
+    } else if (li.color.w > -1.5) {
         let c = dot(-L, li.dir_inner.xyz);
         att *= smoothstep(li.color.w, li.dir_inner.w, c);
+        // a street lamp (a wide cone, reaching far) has a lens that throws its light sideways, so that the road is as
+        // bright halfway to the next one as right under it, and little of it falls on its own post
+        let street = smoothstep(0.5, 0.36, li.color.w) * smoothstep(18.0, 30.0, range);
+        if (street > 0.0) {
+            let k = 1.0 / max(c, 0.40);
+            let side = length(d - li.dir_inner.xyz * dot(d, li.dir_inner.xyz));
+            let own_post = mix(0.045, 1.0, max(smoothstep(1.8, 4.5, side), abs(dot(n, li.dir_inner.xyz))));
+            att *= mix(1.0, (0.32 + 0.30 * k * k) * own_post * (dist2 / (dist2 + 6.0)), street);
+        }
     }
     if (att <= 0.0) { return vec3f(0.0); }
     let ndl_raw = dot(n, L);
@@ -348,7 +382,10 @@ const LS_NEAR: f32 = 0.15;
 
 fn local_shadow(li: LocalLight, i: u32, rel: vec3f, n: vec3f, frag: vec2f) -> f32 {
     if (G.lshadow.x < 1.5) {
-        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
+        // (a street lamp's head is long and hangs on an arm: with less room than this it stood in its own light and the
+        // street under it was black)
+        let housing = select(0.15, 1.2, li.color.w > -1.5 && li.color.w < 0.5 && li.pos_range.w > 18.0);
+        let v = rt_local_visibility(rel, n, li.pos_range.xyz, li.shadow.y, housing, frag + vec2f(f32(i % 61u) * 7.0, f32(i % 37u) * 13.0));
         return select(1.0, v, v >= 0.0);
     }
     if (li.shadow.x < 0.0) { return 1.0; }
@@ -436,6 +473,7 @@ var<private> g_place_snow: f32 = -1.0;
 
 /// Irradiance from the night sky (moonlit air and stars), at full night with a clear sky.
 const NIGHT_SKY: vec3f = vec3f(0.056, 0.080, 0.150);
+const NIGHT_TOWN: vec3f = vec3f(0.230, 0.180, 0.135);
 
 fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let dist = length(rel);
@@ -509,7 +547,9 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     albedo *= mix(1.0, mix(0.86, 0.48, porous), wet);
     // (far off, a pixel covers bumps the normal does not have: the film smooths what it can see and no more, or
     // distant wet slopes glint white like snow)
-    let film = smoothstep(0.3 * porous, 0.3 * porous + 0.45, wet) * (0.35 + 0.65 * face_up) * (1.0 - 0.85 * smoothstep(80.0, 600.0, dist));
+    let film = smoothstep(0.3 * porous, 0.3 * porous + 0.45, wet) * (0.35 + 0.65 * face_up) * (1.0 - 0.85 * smoothstep(80.0, 600.0, dist))
+        // (turf, crops and hedges hold drops, not a film: a wet lawn is dark, not milky)
+        * mix(0.2, 1.0, smoothstep(0.1, 0.3, g_film));
     // snow lies on what faces the sky and is open to it: ground, rock tops, boughs. Thin cover leaves
     // steeper and sheltered spots bare first.
     // (and the winter's snow of the place: per pixel on the terrain, g_place_snow; the camera's elsewhere)
@@ -610,7 +650,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     }
 
     // sky light, canopy-filtered light, and screen-space bounce
-    let occ = s_ao * ss.a;
+    // (leaves let light through and past them: what hides the sky from a crown hides less of it than a wall would)
+    let occ = s_ao * mix(ss.a, sqrt(ss.a), s.foliage);
     // sky light that reaches a shaded surface has been filtered by leaves on the way
     let sky_tint = mix(vec3f(0.97, 1.0, 0.72), vec3f(1.0), sky_vis);
     // A surface that does not face straight up sees ground instead of sky over part of
@@ -633,6 +674,11 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     if (gi.w > 0.0) {
         amb = mix(amb, gi.rgb, gi.w);
     }
+    // The eye and a camera both take the shade of a clear day for a cool grey, not for the blue of the sky that lights
+    // it: most of that blue goes, more where the light is a small share of the sky (between tall walls).
+    let amb_l = dot(amb, vec3f(0.2126, 0.7152, 0.0722));
+    let blue = clamp((amb.b - amb.r) / max(amb.b, 1e-4), 0.0, 1.0);
+    amb = mix(amb, amb_l * vec3f(0.955, 1.0, 1.085), 0.62 * smoothstep(0.05, 0.45, blue) * (1.0 - G.style.y));
     // (and no green ceilings from the light of the lawn outside)
     amb = mix(amb, dot(amb, vec3f(0.27, 0.62, 0.11)) * vec3f(1.02, 1.0, 0.95), 0.7 * g_indoors);
     if ((s.shade & SHADE_SHEEN) != 0u) {
@@ -644,7 +690,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // a moonlit and starlit sky: at night the dome itself still glows faintly blue, so what the moon
     // does not reach is dim but readable instead of black (and the exposure no longer has to blow the
     // moonlit patches out to find something to show)
-    amb += NIGHT_SKY * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
+    // (in a town it is the lamps' light come back from the haze and the walls, warm and grey, that fills the shade)
+    amb += mix(NIGHT_SKY, NIGHT_TOWN, G.swell2.z) * ((0.75 + 0.25 * G.sky_fx.w) * G.style.y * G.space.y * sky_vis * sky_tint * (0.55 + 0.45 * nu.y));
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w));
@@ -685,7 +732,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let w_coat = select(0.0, rt_refl_weight(s.coat.y, dist), coat > 0.0 && !thin);
     // a puddle near the camera mirrors the scene too (houses, cars, trees, lamps), where the screen or the
     // ray tracer can tell what the reflected ray meets; the sky elsewhere
-    let mirror = g_puddle * (1.0 - smoothstep(0.06, 0.2, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
+    let mirror = g_puddle * (1.0 - smoothstep(0.25, 0.65, rough)) * (1.0 - smoothstep(50.0, 80.0, dist));
     if (max(w_base, w_coat) > 0.0) {
         // (the film's lobe is the water's, sharper than the wet surface's own: a street mirrors the lamps as streaks)
         let rr = select(select(rough, min(rough, RT_FILM_ROUGH), w_film > w_dry), min(rough, s.coat.y), w_coat > w_base);
@@ -703,7 +750,8 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         refl = mix(refl, sc.rgb, sc.a * mirror);
     }
     if (G.rt_off.w > 2.5) { return vec3f(0.03, 0.03, 0.03 + mirror * 0.5); }
-    var refl_w = env_brdf(s.f0, rough, nov_s) * (1.0 - rough * 0.6);
+    // (a leaf seen edge-on is veined, cupped and downy, no mirror: rosettes lying in the grass showed the blue sky)
+    var refl_w = env_brdf(s.f0, rough, mix(nov_s, max(nov_s, 0.45), s.foliage)) * (1.0 - rough * 0.6);
     if (hair) {
         // hair: the sky in the strands is the R lobe's (white, the same strength as the sun's highlight), seen
         // through the strands above (the occlusion once more: a strand deep in the hair sees little sky, and that
@@ -876,7 +924,7 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
     let lv = G.wet.y;
     if (lv <= 0.01 || flat <= 0.0) { return 0.0; }
     let t = 1.0 - 0.5 * lv;
-    return smoothstep(t, t + 0.05, low) * flat * smoothstep(0.0, 0.2, lv);
+    return smoothstep(t, t + 0.08, low) * flat * smoothstep(0.0, 0.2, lv);
 }
 
 // A puddle of cover `w` laid over a surface: the bed seen darker through clear water (and the dirt settled in
@@ -884,16 +932,20 @@ fn puddle_cover(low: f32, flat: f32) -> f32 {
 // `wp`, `rot`: the body place and the body's rotation, for the rings.
 fn puddle_surface(s: ptr<function, Surface>, w: f32, wp: WPos, rot: mat3x3f, dist: f32) {
     if (w <= 0.0) { return; }
-    (*s).albedo = mix((*s).albedo, (*s).albedo * 0.38, w);
-    (*s).rough = mix((*s).rough, 0.02, w);
-    (*s).f0 = mix((*s).f0, 0.02, w);
-    (*s).ao = mix((*s).ao, 1.0, w);
-    var n = normalize(mix((*s).n, (*s).up, w));
+    // The road round it is wet: dark and half smooth (lit, which leaves that out where g_puddle is set). The edge
+    // starts from there and turns to a mirror inwards; from the dry surface it would be a pale line round the puddle.
+    let edge = smoothstep(0.0, 0.12, w);
+    let film = smoothstep(0.03, 0.3, w);
+    (*s).albedo *= mix(1.0, 0.5, edge * G.wet.x) * mix(1.0, 0.7, w);
+    (*s).rough = mix(mix((*s).rough, min((*s).rough, 0.3), edge * G.wet.x), 0.02, film);
+    (*s).f0 = mix((*s).f0, 0.02, film);
+    (*s).ao = mix((*s).ao, 1.0, film);
+    var n = normalize(mix((*s).n, (*s).up, film));
     if (G.wet.z > 0.005 && dist < 25.0) {
         n = normalize(n + rain_rings_fine(wp, rot, (*s).up, G.wet.z) * (w * (1.0 - smoothstep(8.0, 25.0, dist))));
     }
     (*s).n = n;
-    g_puddle = max(g_puddle, w);
+    g_puddle = max(g_puddle, edge);
 }
 
 // What the reflected ray hits, found in last frame's picture: shores, trees, hills and clouds
@@ -1092,6 +1144,7 @@ const CLOUD_EXT: f32 = 0.030;
 // tops. `fine`: their edges frayed by the detail noise; `near` 0..1: the small puffs seen from close by.
 // `blur` (mip levels): the shapes softened, for the light's long strides through them.
 var<private> g_cl_blur: f32 = 0.0;
+var<private> g_cl_crease: f32 = 0.0; // how deep between two billows the last fine sample lay, 0..1
 var<private> g_cl_pix: f32 = 0.0; // the pixel's size at the sample (m)
 fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let tm = G.cam_pos.w;
@@ -1104,32 +1157,49 @@ fn cloud_shape(p: WPos, h: f32, fine: bool, near: f32) -> f32 {
     let clear = smoothstep(0.03, 0.22, g_cover);
     let solid = smoothstep(0.60, 0.95, g_cover);
     var c = g_cover * mix(0.80, 0.95, solid) - g_cloud_lo * 0.6 + (group.r - 0.5) * 0.55 * (1.0 - solid);
-    c = clamp(mix(c, 1.12, solid), 0.0, 1.12) * clear;
+    c = clamp(mix(c, 1.28, solid), 0.0, 1.28) * clear;
     if (c <= 0.01) { return 0.0; }
     let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pb, 13u), g_cl_blur);
     // thin cover makes low heaps, thick cover towers; a closed sky is a sheet with a lumpy underside
     let tall = mix(smoothstep(0.15, 0.75, c), 0.45, solid);
     let rise = pow(h, 1.4) * mix(1.15, 0.42, tall);
     var v = b.r + (b.g - 0.45) * 0.16 + (b.b - 0.45) * 0.08 - (1.0 - c) - rise * mix(1.0, 0.55, solid);
+    // (no crumbs: a puff smaller than this has long dried up)
+    v -= 0.015 * (1.0 - solid);
     if (v <= 0.0) { return 0.0; }
+    var lowest = 1.0;
+    var lumps = 0.0;
     if (fine) {
         let pd = wpos_add(p, vec3f(tm * 11.0, tm * 2.6, tm * 4.5));
         let e = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pd, 10u), log2(max(g_cl_pix / 16.0, 1.0)));
         // wisps at the ragged base, billows above it
-        var fr = mix(e.r, 1.0 - e.r, smoothstep(0.05, 0.25, h));
+        var fr = mix(e.a, 1.0 - e.r, smoothstep(0.05, 0.35, h));
         fr = (fr - 0.5) * 1.9 + 0.55;
+        // and tatters a few hundred metres long where the cloud ends low down: a gap in a deck has a torn edge
+        let m = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(pb, 12u), max(log2(max(g_cl_pix / 64.0, 1.0)), g_cl_blur * 0.5));
+        lumps = m.r - 0.5;
+        let ragged = 1.0 - smoothstep(0.15, 0.55, h);
+        v -= m.a * 0.20 * ragged * (1.0 - smoothstep(0.10, 0.45, v)) * (1.0 - 0.85 * solid);
+        lowest = smoothstep(0.0, 0.10, h - 0.07 * m.a * (1.0 - solid));
         if (near > 0.0) {
-            let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 7u), log2(max(g_cl_pix / 2.0, 1.0)));
-            fr += (0.5 - e2.r) * 0.65 * near;
+            let e2 = textureSampleLevel(cloud_detail, noise_sampler, tile_uvw(wpos_add(p, vec3f(tm * 12.0, tm * 4.0, tm * 5.0)), 9u), log2(max(g_cl_pix / 8.0, 1.0)));
+            // (billows upon billows, 130 down to 30 m across: the strides follow nothing finer)
+            fr += (0.62 - e2.r) * 1.15 * near * smoothstep(0.03, 0.26, h);
         }
-        v -= max(fr, 0.0) * 0.24 * (1.0 - smoothstep(0.12, 0.50, v));
+        // (a closed sheet has no torn holes)
+        fr *= 1.0 - 0.75 * solid;
+        g_cl_crease = clamp(fr, 0.0, 1.2) * (1.0 - smoothstep(0.10, 0.45, v));
+        v -= max(fr, 0.0) * 0.26 * (1.0 - smoothstep(0.14, 0.60, v));
+        if (v <= 0.0) { return 0.0; }
     } else {
         v -= 0.10 * (1.0 - smoothstep(0.10, 0.45, v));
     }
-    // (denser towards the top, as the droplets grow on the way up)
-    var dn = clamp(v * 7.0 / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * (0.55 + 0.45 * h);
+    // (denser towards the top, as the droplets grow on the way up: the base is thin mist, and so are the edges down
+    // there, which ended in a hard bright rim before)
+    let water = mix(0.22 + 0.78 * smoothstep(0.0, 0.40, h), 0.55 + 0.45 * h, solid);
+    var dn = clamp(v * mix(4.0, 15.0, smoothstep(0.07, 0.38, h) * (1.0 - 0.6 * solid)) / (1.0 + 0.5 * g_cl_blur), 0.0, 1.0) * foot * lowest * water;
     // a closed sheet is not of one thickness: it lets more light through here than there
-    if (solid > 0.0) { dn *= mix(1.0, 0.12 + 1.5 * smoothstep(0.15, 0.85, 0.45 * group.g + 0.75 * (b.r - 0.2)), solid); }
+    if (solid > 0.0) { dn *= mix(1.0, 0.40 + 0.85 * smoothstep(0.10, 0.90, 0.45 * group.g + 0.75 * (b.r - 0.2)) + 0.55 * lumps, solid); }
     return dn;
 }
 
@@ -1287,6 +1357,13 @@ fn cloud_deck(dir: vec3f, t_max: f32) -> vec4f {
 
 // High ice cloud: thin combed streaks at 9 km, over the heaps, lit through and through. Seen from below only.
 const CIRRUS_ALT: f32 = 9000.0;
+// The noise look-up `q` with the step from texel to texel along x eased: drawn out many times along the wind, the
+// texture's straight blends showed as cross-hatching over the streaks.
+fn eased_x(q: vec3f) -> vec3f {
+    let x = q.x * f32(textureDimensions(cloud_noise).x) - 0.5;
+    let f = fract(x);
+    return vec3f((floor(x) + f * f * (3.0 - 2.0 * f) + 0.5) / f32(textureDimensions(cloud_noise).x), q.y, q.z);
+}
 fn cirrus(dir: vec3f) -> vec4f {
     let none = vec4f(0.0, 0.0, 0.0, 1.0);
     let alt = G.space.x;
@@ -1306,16 +1383,16 @@ fn cirrus(dir: vec3f) -> vec4f {
     let bend = textureSampleLevel(cloud_noise, noise_sampler, pw * 4.0, 0.0);
     let al = 2.0 * pw.x + pw.z;
     let ac = 2.0 * pw.z - pw.x;
-    let q0 = vec3f(al, 5.0 * pw.y, 5.0 * ac) + (bend.gbr - 0.5) * vec3f(0.30, 0.0, 0.22);
+    let q0 = vec3f(al, 3.0 * pw.y, 3.0 * ac) + (bend.gbr - 0.5) * vec3f(0.34, 0.0, 0.42);
     let a0 = textureSampleLevel(cloud_noise, noise_sampler, q0, 0.0);
-    let a1 = textureSampleLevel(cloud_noise, noise_sampler, q0 * vec3f(3.0, 4.0, 4.0), 0.0);
+    let a1 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 5.0, 5.0) + vec3f(0.0, 0.0, (a0.b - 0.5) * 0.30)), 0.0);
     // the fibres the streaks are combed into
-    let a2 = textureSampleLevel(cloud_noise, noise_sampler, q0 * vec3f(4.0, 24.0, 24.0), 0.0);
+    let a2 = textureSampleLevel(cloud_noise, noise_sampler, eased_x(q0 * vec3f(3.0, 16.0, 16.0) + vec3f(0.0, 0.0, (a1.g - 0.5) * 0.55 + (a0.g - 0.5) * 0.35)), 0.0);
     let cover = 0.30 + 0.35 * smoothstep(0.05, 0.5, G.style.z);
     var d = smoothstep(1.0 - cover, 1.35 - cover * 0.5, bend.r * 0.45 + a0.r * 0.55);
     d *= 0.30 + 0.70 * smoothstep(0.25, 0.85, a1.r * 0.6 + a0.g * 0.6);
-    d *= 0.55 + 0.75 * a2.r;
-    let op = (1.0 - exp(-d * 0.75)) * see;
+    d *= 0.84 + 0.24 * a2.r;
+    let op = (1.0 - exp(-d * 0.62)) * see;
     if (op < 0.002) { return none; }
     let mu = dot(dir, G.sun_dir.xyz);
     let g = 0.72;
@@ -1436,6 +1513,7 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         let d = cloud_shape(p, f, true, 1.0 - smoothstep(4000.0, 8000.0, ts));
         if (d <= 0.002) { clear_n++; continue; }
         clear_n = 0;
+        let open_l = 1.0 - 0.45 * clamp(g_cl_crease, 0.0, 1.0);
         // the cloud between here and the sun: taps ever further apart, the first with the frayed edges
         var od = 0.0;
         var ls = 0.0;
@@ -1466,6 +1544,8 @@ fn cloud_march_near(dir: vec3f, t_max: f32, jitter: f32) -> vec4f {
         lum += sun * (max(lup, 0.04) * 0.40 / (1.0 + 0.18 * od));
         // sky light: all of it at the tops, a part filtered down through the cloud at the base; and the lit ground
         lum += sky_l * (0.30 + 0.75 * f);
+        // (between two billows less of everything comes in)
+        lum *= open_l;
         lum += (sun * max(lup, 0.0) * 0.14 + zen * 0.12) * (1.0 - f);
         if (glow_on > 0.0) {
             // (lit while the sun is above this height's own horizon; the light comes in low, so mostly from below)
@@ -1575,7 +1655,7 @@ fn aurora(dir: vec3f, t_max: f32, jitter: f32) -> vec3f {
 fn rt_sun_visibility(rel: vec3f, n: vec3f, dist: f32, frag: vec2f) -> f32 { return -1.0; }
 fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f { return vec4f(0.0); }
 fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f { return vec4f(0.0); }
-fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 { return -1.0; }
+fn rt_local_visibility(rel: vec3f, n: vec3f, lp: vec3f, radius: f32, housing: f32, frag: vec2f) -> f32 { return -1.0; }
 fn rt_refl_weight(rough: f32, dist: f32) -> f32 { return 0.0; }
 fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f { return reflect(-v, n); }
 fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f { return vec4f(0.0); }

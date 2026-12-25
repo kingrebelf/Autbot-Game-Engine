@@ -10,7 +10,7 @@ use crate::audio_foley::{Shoe, Surface};
 use crate::audio_fx::{Fx, Gun, Mat, Ui};
 use crate::audio_spatial::{self as sp, Falloff, Obstacle};
 use crate::engine::Engine;
-use glam::{DVec2, DVec3, Vec3};
+use glam::{DVec2, DVec3};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -156,10 +156,8 @@ pub fn surroundings(e: &mut Engine) {
     let (roof, indoors) = {
         let mut boxes = vec![];
         let c = e.scripts.ctx.borrow();
-        for ent in c.entities.iter() {
-            let (x, z) = (ent.position[0] as f64 - head.x, ent.position[2] as f64 - head.z);
-            let r = ent.scale[0].max(ent.scale[2]) as f64;
-            if !ent.collider || r < 1.0 || x * x + z * z > (r + 16.0) * (r + 16.0) || ent.mesh.starts_with("tree:") {
+        for ent in crate::audio::solid_near(&c.entities, head, |x| x.scale[0].max(x.scale[2]) as f64 + 16.0) {
+            if ent.scale[0].max(ent.scale[2]) < 1.0 || ent.mesh.starts_with("tree:") {
                 continue;
             }
             if let Some(p) = entity_pos(e, ent) {
@@ -339,13 +337,13 @@ fn whereabouts(e: &Engine, d: &Value) -> Option<DVec3> {
     }
     let id = d["id"].as_u64().or(d["entity"].as_u64())? as u32;
     let c = e.scripts.ctx.borrow();
-    c.entities.iter().find(|x| x.id == id).and_then(|x| entity_pos(e, x))
+    c.entity(id).and_then(|x| entity_pos(e, x))
 }
 
 fn material_of(e: &Engine, id: Option<u64>) -> Option<Mat> {
     let id = id? as u32;
     let c = e.scripts.ctx.borrow();
-    let x = c.entities.iter().find(|x| x.id == id)?;
+    let x = c.entity(id)?;
     Some(if x.material.is_empty() { Mat::Stone } else { Mat::guess(&x.material) })
 }
 
@@ -726,19 +724,14 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
 }
 
-/// How far off the lightning of the flash at `t` was, metres.
-pub fn strike_distance(t: f64) -> f32 {
-    let u = hash((t * 2.0) as u64 ^ 0x11f7);
-    350.0 + 8500.0 * u * u
-}
-
 /// Thunder follows the flash the sky shows, by three seconds a kilometre.
 fn thunder(e: &mut Engine) {
     let s = &e.settings;
     if s.rain < 0.5 && s.lightning < 1.999 {
         return;
     }
-    let (flash, az) = Engine::lightning(e.time, s.rain, s.lightning);
+    let strike = Engine::strike(e.time, s.rain, s.lightning);
+    let (flash, az) = (strike.flash, strike.azimuth);
     let last = e.audio.heard.last_strike;
     if flash < 0.55 || (e.time - last < 0.8 && e.time >= last) {
         return;
@@ -747,7 +740,7 @@ fn thunder(e: &mut Engine) {
     if s.lightning >= 1.999 && last > 0.0 && e.time >= last && e.time - last < 30.0 {
         return; // held on for a picture
     }
-    let d = strike_distance(e.time);
+    let d = strike.distance;
     let mut p = Play::new(Fx::Thunder(d).into(), (700.0 / d).powf(0.5).clamp(0.22, 1.15), 0.0, dsp::BUS_AMBIENCE, "thunder");
     p.pan = (az.sin() * e.audio.listener.right().x as f32 + az.cos() * e.audio.listener.right().z as f32) * 0.5;
     p.delay = d / sp::SPEED_OF_SOUND as f32;
@@ -767,9 +760,9 @@ fn steps(e: &mut Engine, dt: f32) {
     let mut seen: Vec<(u32, DVec3, Shoe)> = vec![];
     {
         let c = e.scripts.ctx.borrow();
-        for ent in c.entities.iter() {
+        for ent in e.anims.inst.keys().filter_map(|id| c.entity(*id)) {
             let (x, z) = (ent.position[0] as f64 - me.x, ent.position[2] as f64 - me.z);
-            if x * x + z * z > NEAR * NEAR || ent.hidden || !e.anims.inst.contains_key(&ent.id) || e.audio.anim_by_entity.contains_key(&ent.id) {
+            if x * x + z * z > NEAR * NEAR || ent.hidden || e.audio.anim_by_entity.contains_key(&ent.id) {
                 continue;
             }
             if let Some(p) = entity_pos(e, ent) {
@@ -869,7 +862,7 @@ mod tests {
 
     #[test]
     fn audio_world_thunder_comes_from_all_distances() {
-        let d: Vec<f32> = (0..400).map(|k| strike_distance(k as f64 * 7.3)).collect();
+        let d: Vec<f32> = (0..20_000).map(|k| Engine::strike(k as f64 * 0.3, 1.0, 1.0)).filter(|s| s.flash > 0.0).map(|s| s.distance).collect();
         assert!(d.iter().all(|x| (350.0..=8850.0).contains(x)));
         assert!(d.iter().any(|x| *x < 700.0) && d.iter().any(|x| *x > 6000.0));
     }

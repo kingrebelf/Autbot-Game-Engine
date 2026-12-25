@@ -55,6 +55,7 @@ const MAT_IMPOSTOR_TOP: u32 = 3u;
 const MAT_TRIPLANAR: u32 = 4u;
 const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
+const SURF_ROCK: i32 = 8;
 const SURF_BEDROCK: i32 = 10;
 const SURF_LITTER: i32 = 11;
 // (the two impostor LODs are the same card and cap; they change over a short band,
@@ -133,9 +134,8 @@ const FLAG_NEAR: u32 = 0x20000000u; // bit 29: leaf-by-leaf foliage, only for tr
 const FLAG_FAR: u32 = 0x40000000u;  // bit 30: the card that stands in for it further off
 const NEAR_TIER: vec2f = vec2f(10.0, 22.0); // metres from the trunk over which the two cross-fade
 const TREE_LOD0: f32 = 0.84; // must match cull.wgsl
-const NEEDLE_SUB: f32 = 2.7;
-const NEEDLE_FRINGE: vec2f = vec2f(0.20, 0.60); // needle sprays far off: alpha where the fringe starts, and where it is solid
-const LEAF_FRINGE: vec2f = vec2f(0.18, 0.78); // the same for sprays of broad leaves
+const LEAF_FULL: f32 = 1.15; // sprays far off: a little fuller than their texture, for the leaves behind the first ones
+const NEEDLE_FULL: f32 = 1.45; // (needles stand all round their shoot; the card has only those in its plane)
 const BARE_HAZE: vec3f = vec3f(0.05, 0.32, 0.78); // bare sprays far off: alpha range of the twigs, densest coverage
 const SHED_GONE: f32 = 0.25; // share of the bare spray cards that are not drawn at all (the rest show their twigs)
 const FLAG_LIES: u32 = 0x10000000u; // vertex flag bit 28: mesh lies on the ground and follows its normal
@@ -1463,6 +1463,29 @@ fn beast_material(i: VOut, m: ptr<function, VegMaterial>) {
     let mid = 1.0 - smoothstep(18.0, 60.0, dist);
     (*m).albedo *= 1.0 + fine * 0.22 * g1.x + mid * mix(0.10, 0.34, clump) * g2.x;
     (*m).normal = normalize((*m).normal + mid * mix(0.05, 0.22, clump) * vec3f(g2.z, g2.y, g2.z) + fine * 0.10 * vec3f(g1.y, g1.y, g1.z));
+    // Long hair (a bison's cape, a mane, a musk-ox's skirt) hangs in locks a finger wide: pale worn ends over dark roots,
+    // felted together in places
+    if (clump > 0.0) {
+        let own_l = f32(i.seed % 61u);
+        let wave = vnoise_d(vec2f(q.y * 9.0, (q.z + q.x) * 6.0 + own_l), 38u);
+        let l1 = vnoise_d(vec2f((q.z + 0.8 * q.x) * 30.0 + 1.6 * wave.x + own_l, q.y * 7.5), 39u);
+        let l2 = vnoise_d(vec2f((q.z + 0.8 * q.x) * 71.0 + 2.2 * wave.x, q.y * 15.0 - own_l), 40u);
+        let far_l = clump * (1.0 - smoothstep(25.0, 70.0, dist));
+        let lock = smoothstep(-0.55, 0.60, l1.x * 0.7 + l2.x * 0.45 + wave.x * 0.25);
+        (*m).albedo *= mix(vec3f(1.0), mix(vec3f(0.34, 0.31, 0.29), vec3f(1.25, 1.14, 1.02), lock), far_l);
+        (*m).ao *= mix(1.0, mix(0.62, 1.0, lock), far_l);
+        (*m).normal = normalize((*m).normal - far_l * vec3f(0.30 * l1.y + 0.16 * l2.y, 0.14 * l1.z, 0.36 * l1.y + 0.20 * l2.y));
+    }
+    // No coat is one paint: it is worn and bleached in patches a hand across, dusty where the animal lies and wades,
+    // and the muscles and ribs under a short coat catch the light
+    let own = f32(i.seed % 83u);
+    let blot = vnoise_d(vec2f(q.z * 7.0 + own, q.y * 9.0 + q.x * 5.0), 36u);
+    let worn = vnoise_d(vec2f(q.z * 2.3 - own, q.y * 3.1 + q.x * 2.0), 37u);
+    let grey = dot((*m).albedo, vec3f(0.3, 0.6, 0.1));
+    (*m).albedo = mix((*m).albedo, vec3f(1.06, 1.0, 0.92) * grey, 0.16 + 0.12 * worn.x) * (1.0 + mid * 0.13 * blot.x + 0.10 * worn.x);
+    let dusty = (1.0 - smoothstep(0.05, 0.42, q.y + 0.10 * blot.x)) * 0.34;
+    (*m).albedo = mix((*m).albedo, mix((*m).albedo, vec3f(0.135, 0.105, 0.072), 0.7), dusty);
+    (*m).normal = normalize((*m).normal + mid * (1.0 - clump) * 0.11 * vec3f(0.0, blot.z, blot.y));
     if (near > 0.0) {
         let s = bz_strand(q, i.onormal, mix(430.0, 260.0, clump));
         let h = i.uv.x;
@@ -1539,13 +1562,27 @@ fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockSh
     } else {
         // the others: superellipsoids, rounder (granite) or squarer (limestone, the sandstone slab)
         var e = r * vec3f(0.80 + 0.18 * j.x, 0.60 + 0.12 * j.y, 0.68 + 0.15 * j.z);
-        var pw = 2.2;
+        var pw = 2.8;
         if (kind == 1u) { e = r * vec3f(0.74 + 0.16 * j.x, 0.50 + 0.12 * j.y, 0.60 + 0.15 * j.z); pw = 5.0; }
-        if (kind == 2u) { e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0; k = 0.85; }
+        if (kind == 2u) { e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0; }
         let a = pow(abs(u) / e + vec3f(1e-6), vec3f(pw));
         rr = 1.0 / pow(a.x + a.y + a.z, 1.0 / pw);
         let pt = u * rr;
         nt = normalize(sign(pt) * pow(abs(pt) / e + vec3f(1e-6), vec3f(pw - 1.0)) / e);
+        // Faces struck off it: every stone has seven of its own, larger on the harder rocks. (Without them all the
+        // stones of a hillside were the same smooth pillow.)
+        for (var f = 0u; f < 7u; f++) {
+            let fj = vec3f(rand_u(sid * 43u + 5u * f + 7u), rand_u(sid * 47u + 7u * f + 11u), rand_u(sid * 53u + 3u * f + 13u));
+            let th = (f32(f) + 0.8 * fj.x) * 2.3999632;
+            let fy = -0.15 + 1.1 * fj.y;
+            let nf = vec3f(cos(th) * sqrt(1.0 - fy * fy), fy, sin(th) * sqrt(1.0 - fy * fy));
+            let reach = dot(u, nf);
+            if (reach > 0.05) {
+                let t = length(e * nf) * (0.70 + 0.26 * fj.z) / reach;
+                if (t < rr) { rr = t; nt = nf; }
+            }
+        }
+        k = 0.88;
         half_h = e.y;
     }
     // (its top kept where the stone's was, some 0.46 r above the centre: stones are set into the ground by up to
@@ -1695,7 +1732,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         let stand = fbm(inst.pos.xz * 0.011, 2u, 91u);
         // whole hillsides differ (soil, water, exposure), and each kind of tree has its own green
         let block = sin(inst.pos.x * 0.0043 + 1.3) * sin(inst.pos.z * 0.0052 + 0.7) * 0.7 + sin((inst.pos.x - inst.pos.z) * 0.0021 + 2.1) * 0.4; // (cheap: this runs for every leaf vertex)
-        let kind = rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5;
+        // (the plants of the forest floor less so: the draw made the herbs a blue-green no leaf has)
+        let kind = (rand_u((inst.packed & 0x3fu) * 29u + 7u) - 0.5) * select(1.0, 0.3, arch.bound.z < 3.0);
         let turn = smoothstep(0.90, 1.0, rand_u(sid * 11u + 3u)) * 0.5;
         let warm = (r2 - 0.5) * 0.34 + stand * 0.20 + block * 0.34 + kind * 0.30 + turn;
         tint = vec3f(0.68 + 0.54 * r1);
@@ -1759,6 +1797,10 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
         if (is_shadow || ch >= amt || wet) { o.clip = vec4f(0.0, 0.0, 2.0, 1.0); }
         let age = select(ps.x, ps.x + 4.0, ps.x < 1.0);
         o.sea = vec4f(clamp(1.0 + 0.8 * smoothstep(2.7, 3.7, age + ch * 0.4) + 0.25 * fract(ch * 5.3), 1.0, 2.0), clamp(arch.season.y + (rand_u(sid * 43u + 11u) - 0.5) * 2.0 * arch.season.z, 0.0, 1.0), 0.0, -1.0);
+    } else if (mat == MAT_LEAF && ((inst.packed & 0x3fu) == 26u || (inst.packed & 0x3fu) == 33u)) {
+        // last year's leaves (litter.rs leaf; ARCH_LEAFLITTER, ARCH_DRIFT): tan to dark brown, each its own
+        let ch = fract(dot(v.color.rgb, vec3f(12.9898, 78.233, 37.719)) * 43.7585);
+        o.sea = vec4f(1.55 + 0.6 * ch, 0.80 + 0.8 * step(0.8, ch), 0.0, -1.0);
     } else if (ps.x != 1.0 && arch.season.x > 0.0 && (mat == MAT_LEAF || mat == MAT_IMPOSTOR || mat == MAT_IMPOSTOR_TOP || (mat == MAT_CAP && layer == 3u))) {
         let sw = ps.x;
         // one number per spray card or leaf (every vertex of a card has the card's own colour)
@@ -1834,6 +1876,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             var own = vec4f(0.0);
             own[stone_k] = 1.0;
             o.basis *= stone_rk(own) / max(stone_rk(rock_weights(AX.a.w, AX.b.w)), vec3f(0.05));
+            // (weathered outside, a stone is greyer than its rock; red sandstone keeps more of its colour)
+            o.basis = mix(vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))), o.basis, select(0.40, 0.75, stone_k == 2u));
         }
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
@@ -2122,11 +2166,11 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let low = 1.0 - smoothstep(0.05, 1.5, i.opos.y + (patch_n - 0.5) * 1.4);
         let north = 0.12 + 0.88 * smoothstep(-0.2, 0.8, wn.z);
         let top = smoothstep(0.45, 0.9, wn.y);
-        var moss = i.color.g * clamp(low * north + top * 0.9, 0.0, 1.0);
+        var moss = i.color.g * clamp(low * north + top * 0.9, 0.0, 1.0) * select(1.0, 0.72, layer == 1); // (a birch sheds its skin, and most of its moss with it)
         moss = smoothstep(0.58, 0.80, moss * 0.62 + patch_n * 0.28 + patch2 * 0.22 + (0.5 - a.a) * 0.3);
         // green algae film reaches higher than the moss cushions
         let algae = i.color.g * (0.25 + 0.75 * north) * (1.0 - smoothstep(0.3, 6.0, i.opos.y + (patch_n - 0.5) * 3.0)) * (0.35 + 0.65 * patch2);
-        m.albedo = mix(m.albedo, mix(m.albedo * vec3f(0.60, 0.95, 0.40), vec3f(0.070, 0.105, 0.040), 0.45), smoothstep(0.12, 0.62, algae) * select(0.62, 0.26, layer == 4 || layer == 5));
+        m.albedo = mix(m.albedo, mix(m.albedo * vec3f(0.60, 0.95, 0.40), vec3f(0.070, 0.105, 0.040), 0.45), smoothstep(0.30, 0.90, algae) * select(0.24, select(0.10, 0.03, layer == 1), layer == 1 || layer == 4 || layer == 5));
         // crustose lichen: sharp-edged pale grey-green crusts, flat and matt, more of them on the shaded side
         // (noise taken on the two upright planes and blended by facing, so the blotches are round on every side)
         let cz = smoothstep(0.3, 0.7, wn.z * wn.z / max(wn.x * wn.x + wn.z * wn.z, 1e-4));
@@ -2134,7 +2178,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let crust_n = mix(fbm(i.opos.zy * 15.0 + sd, 2u, 85u), fbm(i.opos.xy * 15.0 + sd, 2u, 87u), cz) * 0.5 + 0.5;
         // small, soft-edged, mostly on the weather side (-X); smooth barks only: on furrowed bark they read as paint
         let weather = smoothstep(-0.3, 0.8, -wn.x);
-        let crust = smoothstep(0.70, 0.80, crust_n * 0.72 + patch_n * 0.16 + (a.a - 0.5) * 0.14 + 0.10 * weather) * (1.0 - young) * select(0.0, 1.0, layer == 1 || layer == 2);
+        let crust = smoothstep(0.70, 0.80, crust_n * 0.72 + patch_n * 0.16 + (a.a - 0.5) * 0.14 + 0.10 * weather) * (1.0 - young) * select(0.0, 0.6, layer == 1);
         m.albedo = mix(m.albedo, mix(m.albedo * 1.25, vec3f(0.185, 0.205, 0.160), 0.6) * (0.8 + 0.4 * patch2), crust * 0.30);
         m.roughness = mix(m.roughness, 0.96, crust);
         tn = normalize(vec3f(tn.xy * (1.0 - 0.5 * crust), tn.z));
@@ -2176,18 +2220,22 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let b = textureSampleGrad(leaf_b, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg);
         let plate = smoothstep(14.0, 45.0, dist);
         m.albedo = a.rgb * i.color;
+        // One crown is many greens: a bough in full light is yellower, one grown in the shade bluer and darker, an
+        // old spray olive (patches of a metre or two, which the baked far view averages out)
+        let patchy = fbm(vec2f(i.opos.x * 0.55 + i.opos.y * 0.41 + f32(i.seed % 61u), i.opos.z * 0.55 - i.opos.y * 0.37), 2u, 83u) * (1.0 - smoothstep(60.0, 160.0, dist));
+        m.albedo *= vec3f(1.0 + 0.24 * patchy, 1.0 + 0.10 * patchy, 1.0 - 0.18 * patchy);
         if (i.sea.x + i.sea.z > 0.0) { m.albedo = season_leaf(m.albedo, i.sea, (i.ao - 0.5) * 0.5); }
         if (i.basis.y > 2.5) {
             // cured grass: pale straw, whatever its green was
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, sl * vec3f(1.62, 1.33, 0.78), i.basis.x);
+            m.albedo = mix(m.albedo, sl * vec3f(1.36, 1.15, 0.74), i.basis.x);
         } else if (i.basis.y > 1.5) {
             // sagebrush: silvery grey-green, hardly any of the leaf green left
             let sl = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
             m.albedo = mix(m.albedo, vec3f(sl), 0.70) * vec3f(1.62, 1.70, 1.52);
         }
         // the inside of a crown is dark: leaves there see little sky and less sun
-        m.albedo *= mix(0.80, 1.0, smoothstep(0.25, 0.85, i.ao));
+        m.albedo *= mix(0.55, 1.0, smoothstep(0.20, 0.80, i.ao));
         // Cut-out threshold relaxes with distance so thin leaves keep their coverage in the mips.
         // (needle sprays keep a firmer threshold or they fatten into solid blobs)
         let needle = is_needle(layer);
@@ -2200,8 +2248,22 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         var crown = m.normal;
         if (dot(crown, view) < -0.25) { crown = normalize(crown + view * 0.6); }
         let near = 1.0 - smoothstep(2.5, 9.0, dist);
-        m.normal = normalize(mix(card_n, crown, mix(0.45, 0.85, smoothstep(8.0, 60.0, dist)) * (1.0 - 0.3 * near)));
+        m.normal = normalize(mix(card_n, crown, mix(0.36, 0.80, smoothstep(10.0, 90.0, dist)) * (1.0 - 0.3 * near)));
         m.translucency = b.z * select(1.0, 0.25, needle);
+        if (i.basis.y > 2.5) { m.translucency *= 1.0 - 0.7 * i.basis.x; } // (straw is a dry tube: little light comes through it)
+        if (needle) { m.albedo *= vec3f(0.90, 1.05, 0.86); }
+        // A few metres off the normal map's leaves have run together and the whole spray would be lit as one plate.
+        // Its leaves still hang every way: each leaf-sized piece keeps a lean and a tone of its own.
+        let apart = smoothstep(3.0, 9.0, dist) * (1.0 - 0.6 * plate);
+        if (apart > 0.0) {
+            let cell = floor(i.uv * select(13.0, 9.0, needle) + vec2f(0.35 * sin(i.uv.y * 31.0), 0.35 * sin(i.uv.x * 27.0)));
+            let own = u32(i32(cell.x + 64.0) * 131 + i32(cell.y + 64.0) * 977) + i.seed * 7u;
+            let lean = vec3f(rand_u(own), rand_u(own + 7919u), rand_u(own + 15839u)) - 0.5;
+            m.normal = normalize(m.normal + lean * 1.5 * apart);
+            m.albedo *= 1.0 + (rand_u(own + 23761u) - 0.5) * 0.36 * apart;
+            // (and one in the next one's shade lets no sun through)
+            m.translucency *= mix(1.0, 0.25 + 1.15 * rand_u(own + 31337u), apart);
+        }
         // the blade thins towards its margin: a bright rim when the sun is behind it
         m.translucency = min(m.translucency + (1.0 - smoothstep(0.5, 0.85, a.a)) * 0.45 * near, 1.0);
         m.foliage = 1.0;
@@ -2218,7 +2280,7 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (ng.y < -0.05 && !needle) {
             // paler, matte underside
             let l = dot(m.albedo, vec3f(0.3, 0.6, 0.1));
-            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.4 * (1.0 - plate)) * mix(0.85, 1.0, plate);
+            m.albedo = mix(m.albedo, vec3f(l * 1.1, l * 1.2, l * 0.85), 0.28 * (1.0 - plate)) * mix(0.85, 1.0, plate);
             m.roughness = 0.85;
         }
         if (i.sea.w > 0.5) {
@@ -2258,6 +2320,17 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let tn = unpack_normal(b, 1.0);
         m.normal = normalize(right * tn.x + up * tn.y + fwd * tn.z);
         m.albedo = a.rgb * i.color;
+        if (mat == MAT_IMPOSTOR) {
+            let lv = imp_leaves(i, duv1, duv2);
+            let leafy = lv.z * smoothstep(0.05, 0.4, b.z);
+            m.albedo *= 1.0 + (lv.y - 0.5) * 0.7 * leafy;
+            m.normal = normalize(m.normal + (right * lv.x + up * (lv.y - 0.5)) * 0.9 * leafy);
+        }
+        let bo = imp_boughs(i, m.depth, m.normal, length(dpdx(i.rel)));
+        // (a conifer's narrow spire has whorls, not domes: only a little of it)
+        let bw = bo.w * smoothstep(0.05, 0.4, b.z) * mix(0.35, 1.0, smoothstep(2.4, 4.2, imp_half(i.imp_r.x)));
+        m.normal = normalize(mix(m.normal, bo.xyz, 0.55 * bw));
+        m.albedo *= 1.0 + bw * (g_bough - 1.0);
         if (i.sea.x + i.sea.z + i.sea.w > 0.0) {
             // the leaves of the baked crown (the wood has no translucency) take the season's colour; where they
             // have fallen the texel stands for the twigs behind them
@@ -2320,15 +2393,15 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (bedrock) {
             // (ground agent) outcrops are the terrain's own rock: same world-anchored side
             // projections, tile and dip as the rock layer in terrain.wgsl, so beds run through
-            let tf = 15.3;
+            let tf = 15.3 / 4.0;
             let wpp = (i.rel + (G.cam_pos.xyz - floor(G.cam_pos.xyz / tf) * tf)) / tf;
             let wq = vec3f(wpp.x, wpp.y + wpp.x * 0.17 - wpp.z * 0.11, wpp.z);
             let e1 = dp1 / tf; let e2 = dp2 / tf;
             let f1 = vec3f(e1.x, e1.y + e1.x * 0.17 - e1.z * 0.11, e1.z);
             let f2 = vec3f(e2.x, e2.y + e2.x * 0.17 - e2.z * 0.11, e2.z);
             on = m.normal;
-            px = wq.zy + vec2f(0.37, 0.61); py = wq.xz * 3.0; pz = wq.xy + vec2f(0.37, 0.61);
-            gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz * 3.0; gy2 = f2.xz * 3.0; gz1 = f1.xy; gz2 = f2.xy;
+            px = wq.zy; py = wq.xz; pz = wq.xy;
+            gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz; gy2 = f2.xz; gz1 = f1.xy; gz2 = f2.xy;
         }
         // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
         // projection that faces the surface most squarely, and the point found under the surface is
@@ -2350,29 +2423,27 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         }
         var w = pow(abs(on), vec3f(4.0));
         w /= (w.x + w.y + w.z);
-        let a0 = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
+        let a = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
         let bx = textureSampleGrad(surf_b, veg_samp, px, layer, gx1, gx2);
         let by = textureSampleGrad(surf_b, veg_samp, py, layer, gy1, gy2);
         let bz = textureSampleGrad(surf_b, veg_samp, pz, layer, gz1, gz2);
-        var b = bx * w.x + by * w.y + bz * w.z;
-        var a = a0;
-        if (bedrock) {
-            // (ground agent) the terrain's near tile (1.7 m) carries the close grain: without it
-            // a 3 m outcrop shows a blurred corner of the 15 m tile and reads as putty
-            let s9 = vec2f(0.37, 0.61);
-            let an = textureSampleGrad(surf_a, veg_samp, (px - s9) * 9.0, layer, gx1 * 9.0, gx2 * 9.0) * w.x + textureSampleGrad(surf_a, veg_samp, py * 3.0, layer, gy1 * 3.0, gy2 * 3.0) * w.y + textureSampleGrad(surf_a, veg_samp, (pz - s9) * 9.0, layer, gz1 * 9.0, gz2 * 9.0) * w.z;
-            // same mix as ground_layer() in terrain.wgsl: near grain tinted by the far tile's colour
-            let nw = 1.0 - smoothstep(18.0, 70.0, length(i.rel));
-            let far_avg = textureSampleLevel(surf_a, veg_samp, px, layer, 5.0) * w.x + textureSampleLevel(surf_a, veg_samp, py, layer, 5.0) * w.y + textureSampleLevel(surf_a, veg_samp, pz, layer, 5.0) * w.z;
-            let near_avg = textureSampleLevel(surf_a, veg_samp, vec2f(0.5), layer, 9.0);
-            let tinted = vec4f(an.rgb * clamp(far_avg.rgb / max(near_avg.rgb, vec3f(0.01)), vec3f(0.6), vec3f(1.6)), an.a);
-            a = mix(a, tinted, nw);
-        }
+        let b = bx * w.x + by * w.y + bz * w.z;
         // (ground agent) rock tone: per-vertex tone, a broad object-space drift so the 2.4 m tile
         // never reads as a pattern, darker rain-streaked sides and paler bleached tops
         let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
-        m.albedo = a.rgb * select(i.basis, vec3f(1.0), bedrock || layer == SURF_LITTER) * i.color.r * select(0.36, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
+        m.albedo = a.rgb * select(i.basis, vec3f(1.0), bedrock || layer == SURF_LITTER) * i.color.r * select(0.72, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
+        // Loose stones: crusts of lichen, pale grey-green and a little ochre, thickest on the tops (only where moss
+        // could grow too, i.color.g), and a stained foot where rain throws the soil up.
+        if (layer == SURF_ROCK) {
+            let q = i.opos + vec3f(f32(i.seed % 29u));
+            let li = fbm(q.xz * 9.0 + q.yy * 6.0, 3u, 91u) + 0.35 * fbm(q.xz * 1.7 + q.yy * 1.1, 2u, 92u);
+            let crust = smoothstep(0.16, 0.30, li) * smoothstep(-0.1, 0.6, on.y) * smoothstep(0.02, 0.3, i.color.g) * (1.0 - smoothstep(30.0, 70.0, dist));
+            let hue = select(vec3f(0.36, 0.38, 0.31), vec3f(0.40, 0.29, 0.11), fbm(q.xz * 3.0, 2u, 93u) > 0.33);
+            m.albedo = mix(m.albedo, hue * (0.75 + 0.5 * a.a), 0.55 * crust);
+            let foot = 1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift);
+            m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.55, 0.47), 0.7 * foot);
+        }
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
         if (bedrock) {
             // the same world-anchored weathering fields as the rock layer in terrain.wgsl (var1, var2, patch_n there)
@@ -2384,19 +2455,6 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             // strongly coloured beds of the far tile would paint a whole slab face one hue: keep them faint
             let grey = vec3f(dot(a.rgb, vec3f(0.3, 0.6, 0.1)));
             m.albedo = mix(a.rgb, grey * vec3f(1.02, 1.0, 0.96), 0.55) * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * mix(0.58, 1.05, smoothstep(0.16, 0.66, wth)) * 0.9;
-        }
-        if (!bedrock && layer != SURF_LITTER) {
-            // (ground agent) crisp crystal grain within a few metres: the 2.4 m tile alone goes soft at arm's length
-            // crystals a few millimetres across, each its own tone (pale feldspar, grey quartz, dark
-            // mica flecks), anchored in the world: sharp however close the camera comes
-            let dw = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
-            if (dw > 0.0) {
-                let wpr = wpos_from_rel(0u, i.rel);
-                let c1 = cellular3(wpr, 230, 0u, 91u);
-                let c2 = cellular3(wpr, 64, 0u, 92u);
-                let grain = mix(0.78, 1.20, c1.y) * mix(0.90, 1.10, c2.y) * (1.0 - 0.45 * step(c1.y, 0.11)) * (1.0 - 0.18 * smoothstep(0.35, 0.55, c1.x));
-                m.albedo *= mix(1.0, grain, dw);
-            }
         }
         // (ground agent) heaps of drifted leaves wear the forest floor's own litter texture
         if (layer == SURF_LITTER) { m.albedo = a.rgb * i.color.r; }
@@ -2454,7 +2512,7 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     if (foliage) {
         // far foliage is seen through air and as a mix of leaf, twig and shadow: never a pure green
         let lum_f = dot(alb, vec3f(0.25, 0.60, 0.15));
-        alb = mix(vec3f(lum_f) * vec3f(1.0, 1.04, 0.92), alb, mix(0.92, 0.70, smoothstep(25.0, 260.0, length(i.rel))));
+        alb = mix(vec3f(lum_f) * vec3f(1.04, 1.03, 0.86), alb, mix(0.80, 0.70, smoothstep(25.0, 260.0, length(i.rel))));
     }
     if (m.canopy > 0.0) {
         // the canopy layer's leaf colour (terrain.wgsl, leaf_b), with the tree's own tone drift
@@ -2484,19 +2542,27 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
         // gloss of single leaves must fade with distance or far crowns turn white under the sky.
         let far = smoothstep(6.0, 70.0, length(i.rel));
         s.rough = mix(m.roughness, 0.97, far);
-        s.f0 = mix(select(0.028, 0.015, m.roughness > 0.8), 0.006, far);
-        s.wrap = 0.35 * (1.0 - m.canopy);
-        s.leak = 0.22 * (1.0 - m.canopy);
+        // (a leaf of the forest floor is dusty and lies flat: with a tree leaf's wax it mirrors the sky all over)
+        s.f0 = mix(select(0.028, 0.012, m.roughness > 0.8 || ((i.mat >> 8u) & 0xffu) == 11u), 0.004, sqrt(far));
+        // (close by every leaf is a thin sheet of its own: lit on the side that faces the sun, glowing on the other,
+        // dark in another's shadow. Far off a pixel is many leaves and the light is spread over them)
+        let blend = smoothstep(15.0, 90.0, length(i.rel));
+        s.wrap = mix(0.12, 0.35, blend) * (1.0 - m.canopy);
+        s.leak = mix(0.05, 0.20, blend) * (1.0 - m.canopy);
         // (a turned leaf has lost its chlorophyll: the light that comes through it is warm, not green)
-        s.trans = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency) * (1.0 - m.canopy);
+        // (light that has gone through a leaf has met its green twice as long as light thrown back: yellow-green and
+        // strong, brighter than the lit side of the same leaf; hardly any comes through a needle)
+        let glow = 0.85 * alb * mix(vec3f(1.00, 1.08, 0.38), vec3f(1.30, 0.90, 0.38), clamp(i.sea.x, 0.0, 1.0)) * mix(0.25, 1.0, smoothstep(0.30, 0.85, height01));
+        let even = alb * mix(vec3f(0.85, 1.05, 0.45), vec3f(1.12, 0.84, 0.40), clamp(i.sea.x, 0.0, 1.0)) * (0.35 + 0.65 * m.translucency);
+        s.trans = mix(glow * m.translucency, even, blend) * (1.0 - m.canopy);
         // leaves deep in the crown or near the ground see little open sky
-        s.sky_vis = mix(mix(0.42, 1.0, height01 * height01), 1.0, m.canopy);
+        s.sky_vis = mix(mix(mix(0.24, 0.42, blend), 1.0, height01 * height01), 1.0, m.canopy);
     } else {
         // bark is dark and deeply rough: at the usual 4 % the sky's mirror image outweighs its own colour and
         // shaded trunks turn blue
         s.f0 = select(0.03, 0.008, (i.mat & 0xffu) == MAT_BARK);
         // trunks stand under the canopy, in light that has come through leaves: not the blue of the open sky
-        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.10, 1.0, 0.78), vec3f(1.04, 1.0, 0.92), height01); }
+        if ((i.mat & 0xffu) == MAT_BARK) { s.albedo *= mix(vec3f(1.06, 1.0, 0.90), vec3f(1.03, 1.0, 0.95), height01); }
         s.sky_vis = select(1.0, mix(0.22, 1.0, height01 * height01), (i.mat & 0xffu) == MAT_BARK);
         // the crown over a trunk is not the only one: neighbours close the sky as well, which the map of the
         // canopy knows (lit() reads it for ground that faces up only; a trunk or a boulder stands on that ground)
@@ -2524,6 +2590,49 @@ fn shade(m: VegMaterial, i: VOut) -> vec3f {
     return apply_fog(col, i.rel);
 }
 
+// A baked tree seen from nearer than its texels are fine: x -0.5..0.5 and y 0..1 for each leaf-sized cell of the card,
+// z how much of them shows (nothing where a texel is no wider than a pixel: the bake has all there is to see).
+fn imp_leaves(i: VOut, duv1: vec2f, duv2: vec2f) -> vec3f {
+    let px = max(length(duv1 * vec2f(256.0, 384.0)), length(duv2 * vec2f(256.0, 384.0))); // texels a pixel
+    let on = 1.0 - smoothstep(0.35, 0.95, px);
+    if (on <= 0.0) { return vec3f(0.0); }
+    let q = i.uv * vec2f(256.0, 384.0) * 0.62;
+    let c = floor(q + 0.42 * sin(q.yx * 2.3 + vec2f(0.0, 1.7)));
+    let k = u32(i32(c.x) * 7919 + i32(c.y) * 104729) + i.seed * 13u + u32(i.imp.x) * 977u;
+    return vec3f(rand_u(k) - 0.5, rand_u(k + 51787u), on);
+}
+
+// The boughs of a crown seen from afar. The baked pictures of a tree run together as they shrink and two of them are
+// mixed, which left the smooth pad of a crown. A real one is a heap of boughs, each a dome of its own with a dark cleft
+// round it: cells in the space of the crown (so the card seen from the side and the one from above agree), laid on the
+// baked surface. xyz: the normal of the bough, w: how much of it is there, less as a bough shrinks to a pixel. The tone
+// goes out in g_bough.
+var<private> g_bough: f32 = 1.0;
+fn imp_boughs(i: VOut, depth: vec3f, n: vec3f, pix: f32) -> vec4f {
+    g_bough = 1.0;
+    let size = clamp(imp_half(i.imp_r.x) * 0.46, 0.7, 2.6);
+    let on = 1.0 - smoothstep(0.22, 0.60, pix / size);
+    if (on <= 0.0) { return vec4f(n, 0.0); }
+    let p = (i.rel + depth + G.cam_pos.xyz) / size;
+    let c = vec3i(floor(p));
+    let f = p - floor(p);
+    let base = vec3i(select(vec3f(0.0), vec3f(-1.0), f < vec3f(0.5)));
+    var d1 = 9.0;
+    var d2 = 9.0;
+    var at = n;
+    var id = 0u;
+    for (var q = 0; q < 8; q++) {
+        let off = base + vec3i(q & 1, (q >> 1) & 1, (q >> 2) & 1);
+        let h = hash3(c + off, 71u);
+        let v = f - vec3f(off) - (vec3f(f32(h & 0x3ffu), f32((h >> 10u) & 0x3ffu), f32((h >> 20u) & 0x3ffu)) * (0.7 / 1023.0) + 0.15);
+        let d = dot(v, v);
+        if (d < d1) { d2 = d1; d1 = d; at = v; id = h; } else if (d < d2) { d2 = d; }
+    }
+    let cleft = smoothstep(0.0, 0.34, sqrt(d2) - sqrt(d1));
+    g_bough = mix(0.50, 1.16, cleft) * (0.88 + 0.24 * f32(id >> 24u) / 255.0) * mix(0.86, 1.10, smoothstep(-0.4, 0.5, at.y));
+    return vec4f(normalize(at + n * 0.35), on);
+}
+
 // Coverage of a fragment (1 or 0). The one place that decides which pixels
 // vegetation covers: used by the colour pass and by the depth pre-pass, which
 // must agree. Hard cut-out; temporal anti-aliasing resolves the edges, and the
@@ -2539,36 +2648,23 @@ fn veg_alpha(i: VOut) -> f32 {
         let s = bz_strand(i.opos, i.onormal, mix(430.0, 260.0, smoothstep(0.10, 0.45, i.uv.y)));
         a = 0.5 + (s.x - i.uv.x) * 4.0 - (1.0 - i.imp.w);
     } else if (mat == MAT_LEAF) {
-        let needle = is_needle(layer);
-        let thr = mix(0.5, select(0.42, 0.46, needle), smoothstep(12.0, 90.0, length(i.rel)));
         // (the single-leaf layers are drawn only near by, and their small mips have lost the leaf: a shed leaf
         // on the ground (sea.w -1, litter_v) a few metres off takes a finer one, or nothing of it is left)
         let lg = select(1.0, LITTER_MIP, i.sea.w < -0.5);
         let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1 * lg, duv2 * lg).a;
-        a = ta - thr;
-        // from afar the outline of a card is feathered, so a spray never ends in the clean edge of a plate
-        a += (ign(i.clip.xy + vec2f(5.0, 83.0)) - 0.5) * 0.14 * smoothstep(10.0, 40.0, length(i.rel));
-        if (needle) {
-            // Needle sprays further off: the needles are finer than a pixel, and a hard cut-out turns every
-            // spray into a tongue-shaped plate with a clean edge. The fringe of a spray is drawn as what it is,
-            // a thinning brush of needles: dense at the shoot, a haze at the tips.
-            let far = smoothstep(9.0, 30.0, length(i.rel));
-            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
-                // (and the spray itself is made of smaller sprays: without them its few branchlets merge into one lobed
-                // leaf half a metre across, a maple's on a spruce)
-                let sub = textureSampleGrad(leaf_a, veg_samp, fract(i.uv * NEEDLE_SUB + vec2f(0.37, 0.11)), layer, duv1 * NEEDLE_SUB, duv2 * NEEDLE_SUB).a;
-                let fill = smoothstep(0.10, 0.36, sub);
-                a = select(-1.0, 1.0, smoothstep(NEEDLE_FRINGE.x, NEEDLE_FRINGE.y, ta + (fill - 0.72) * 0.55) > ign(i.clip.xy + vec2f(23.0, 41.0)));
-            }
-        }
-        if (layer <= 3 || layer == 6) {
-            // Broadleaf sprays further off: single leaves are finer than a few pixels, and the hard cut-out fills the
-            // gaps between them until a spray is one leaf half a metre across. As for the needles, the rim of the
-            // spray is drawn as the scatter of leaves it is, and its middle as full as the texture is.
-            let far = smoothstep(11.0, 34.0, length(i.rel));
-            if (far > ign(i.clip.xy + vec2f(47.0, 19.0))) {
-                a = select(-1.0, 1.0, smoothstep(LEAF_FRINGE.x, LEAF_FRINGE.y, ta) > ign(i.clip.xy + vec2f(23.0, 41.0)));
-            }
+        a = ta - 0.5;
+        // Close by the alpha is a distance field and cuts a clean outline. Once a pixel is wider than a few texels,
+        // leaves and needles are finer than it: the small mips hold how much of it they cover (vegtex.rs COVER_MIP),
+        // and that share of the pixels is drawn. A spray stays the lace of single leaves it is, at every distance.
+        let texel = max(length(duv1), length(duv2)) * lg * 1024.0;
+        let lod = log2(max(texel, 1e-3));
+        // A spray seen edge-on is a flat card giving itself away as a streak: it goes, and those that face the eye stay.
+        let edge = abs(dot(normalize(cross(dpdx(i.rel), dpdy(i.rel))), normalize(i.rel)));
+        let thin = select(vec2f(0.14, 0.40), vec2f(0.04, 0.16), is_needle(layer)); // (needles stand out of their card's plane)
+        let flat_on = mix(1.0, smoothstep(thin.x, thin.y, edge), smoothstep(4.0, 9.0, length(i.rel)));
+        if (lod > 1.6) {
+            let cover = flat_on * mix(smoothstep(0.26, 0.74, ta), min(ta * select(LEAF_FULL, NEEDLE_FULL, is_needle(layer)), 1.0), clamp(lod - 1.8, 0.0, 1.0));
+            a = select(-1.0, 1.0, cover > ign(i.clip.xy + vec2f(23.0, 41.0)));
         }
         if (i.sea.w > 0.5) {
             // a bare spray further off: its twigs are finer than a pixel, and a hard cut-out either loses them
@@ -2581,8 +2677,9 @@ fn veg_alpha(i: VOut) -> f32 {
         // Up close the cut-out edge would be a staircase of whole pixels. The alpha channel is a distance
         // field (10 texels across, vegtex.rs), so the edge's true coverage is known: dither by it and let
         // temporal anti-aliasing resolve a clean, sharp outline.
-        let w = max(length(duv1), length(duv2)) * 102.4;
-        if (w < 0.45 && a > -0.5 * w) {
+        let w = texel * 0.1;
+        if (lod <= 1.6 && flat_on < 0.99 && flat_on <= ign(i.clip.xy + vec2f(9.0, 37.0))) { a = -1.0; }
+        if (lod <= 1.6 && a > -0.5 * w) {
             a = select(-1.0, 1.0, clamp(a / max(w, 1e-4) + 0.5, 0.0, 1.0) > ign(i.clip.xy + vec2f(71.0, 29.0)));
         }
     } else if (mat == MAT_CAP && layer == 3) {
@@ -2593,7 +2690,9 @@ fn veg_alpha(i: VOut) -> f32 {
         let g1 = duv1 * vec2f(0.25, 0.375);
         let g2 = duv2 * vec2f(0.25, 0.375);
         let ta = mix(textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).a, textureSampleGrad(imp_a, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).a, i.imp.z);
-        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ta) - 0.5;
+        let lv = imp_leaves(i, duv1, duv2);
+        let ragged = ta + lv.x * lv.z * 1.1 * smoothstep(0.02, 0.25, ta) * (1.0 - smoothstep(0.80, 1.0, ta));
+        a = (1.0 - smoothstep(0.82, 0.97, abs(i.imp.w))) * smoothstep(0.16 + 0.5 * imp_dry(i.imp_r.x), 0.66 + 0.5 * imp_dry(i.imp_r.x), ragged) - 0.5;
         if (i.sea.w > 0.0 && a > 0.0 && imp_patch(i) < i.sea.w) {
             // leaves down: what is left of this part of the crown is a thin haze of twigs (the wood stays)
             let bz = mix(textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.x, i.uv), layer, g1, g2).z, textureSampleGrad(imp_b, veg_samp, imp_uv(i.imp.y, i.uv), layer, g1, g2).z, i.imp.z);
@@ -2611,7 +2710,12 @@ fn veg_alpha(i: VOut) -> f32 {
     if (a <= 0.0) { return 0.0; }
     // The same noise for both LODs of a pair (their ranges are complementary). It changes every frame,
     // so temporal anti-aliasing resolves the cross-fade to a blend instead of a fixed stipple.
-    let noise = ign(i.clip.xy + vec2f(17.0, 43.0));
+    var noise = ign(i.clip.xy + vec2f(17.0, 43.0));
+    // A crown changes over tuft by tuft: sprays that are half there hang about it like ghosts against the sky.
+    if (mat == MAT_LEAF && (i.dither.x > 0.0 || i.dither.y < 1.0)) {
+        let tuft = vec3i(floor(i.opos * 2.6 + 0.35 * sin(i.opos.zxy * 9.0)));
+        noise = mix(noise, rand_u(u32(tuft.x * 73856093 ^ tuft.y * 19349663 ^ tuft.z * 83492791) + i.seed), 0.88);
+    }
     if (noise < i.dither.x || noise >= i.dither.y) { return 0.0; }
     if (i.fade < 0.999 && i.fade <= ign(i.clip.xy)) { return 0.0; }
     return 1.0;
@@ -2672,6 +2776,13 @@ fn fs_shadow(i: VOut) {
     if (mat == MAT_LEAF) {
         let ta = textureSampleGrad(leaf_a, veg_samp, i.uv, layer, duv1, duv2).a;
         a = ta - 0.4;
+        let lod = log2(max(max(length(duv1), length(duv2)) * 1024.0, 1e-3));
+        if (lod > 2.2) {
+            // the small mips hold the share leaves cover (vegtex.rs COVER_MIP): that share of the light is held back,
+            // in patches of a hand's width that stay put on the tree, and the ground is dappled
+            let leafy = floor(vec2f(dot(i.opos, lx), dot(i.opos, ly)) / 0.07);
+            a = min(ta * 1.3, 1.0) - 0.04 - 0.92 * hashf(i32(leafy.x), i32(leafy.y), i.seed + 55u);
+        }
         if (i.sea.w > 0.5) {
             // a bare spray where the shadow map is too coarse for its twigs: the shade of a haze of twigs, as it
             // is drawn from afar (veg_alpha), not of a cut-out that lost them or filled the card

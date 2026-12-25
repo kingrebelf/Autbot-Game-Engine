@@ -10,13 +10,26 @@ use super::geom::{self, Obb};
 use super::kit::{self, FenceSpec, Kb, Mat};
 use super::settlement::{SettlementPlan, Site, Square};
 use crate::treegen::Mesh;
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Size of the patches yards are drawn in.
 const PATCH: f32 = 72.0;
+
+/// The patches a piece of ground lies in.
+pub(super) fn patches_of(o: &Obb) -> impl Iterator<Item = (i32, i32)> + use<> {
+    let r = Vec2::splat(o.half.length() + 8.0);
+    let (lo, hi) = (((o.c - r) / PATCH).floor().as_ivec2(), ((o.c + r) / PATCH).floor().as_ivec2());
+    (lo.x..=hi.x).flat_map(move |x| (lo.y..=hi.y).map(move |y| (x, y)))
+}
+
+/// The patch whose yards stand as an entity at `p`.
+pub(super) fn patch_at(p: Vec2) -> (i32, i32) {
+    let c = (p / PATCH).floor().as_ivec2();
+    (c.x, c.y)
+}
 
 /// The yards of one patch of town, in metres from the patch's origin.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -54,6 +67,8 @@ fn strip_mesh(k: &mut Kb, t: &Strip, region: &str) {
         "paint" => Mat::new(kit::M_PAINT, [0.82, 0.82, 0.8]),
         s => kit::road_material(s, region),
     };
+    // (nobody drives over a yard in one line: no ruts)
+    let m = if m.id == kit::M_DIRT { Mat { layer: m.layer | 4, ..m } } else { m };
     let skirt = if t.s.starts_with("crop:") || t.s == "grass" { 0.25 } else { 0.18 };
     let edge = if matches!(t.s.as_str(), "asphalt" | "concrete" | "stone_paving" | "composite") { Mat::new(kit::M_CURB, [0.55, 0.54, 0.52]) } else { m };
     let (nr, nc) = (t.rows.len(), t.rows.first().map_or(0, |r| r.len()));
@@ -162,10 +177,17 @@ struct Plant(Vec2, &'static str, f32);
 
 struct Yards<'p, 'e> {
     pt: &'p mut Painter<'e>,
+    /// the streets with pavements: middle line, half the width, and the corners of the box round the line
+    walks: Vec<(Vec<Vec3>, f32, [Vec2; 2])>,
     patches: BTreeMap<(i32, i32), (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>)>,
     plants: Vec<Plant>,
+    /// only the ground of these patches, no trees or benches (None: everything)
+    only: Option<&'p HashSet<(i32, i32)>>,
     fences: Vec<(Vec2, Vec2)>,
 }
+
+/// Plots begin this far behind the back edge of the pavement (settlement.rs, the plots along a street).
+const PLOT_GAP: f32 = 0.5;
 
 impl Yards<'_, '_> {
     fn patch(&mut self, p: Vec2) -> &mut (Vec<(String, Vec<Vec<Vec3>>)>, Vec<(String, Vec<Vec3>, u64)>) {
@@ -213,6 +235,66 @@ impl Yards<'_, '_> {
         self.strip(surface, o.to_world(Vec2::new(cx, z[0])), o.to_world(Vec2::new(cx, z[1])), x[1] - x[0], lift);
     }
 
+    /// What a planted tree stands in: a kerbed pit in paving ("tree_pit") or a ring of bark mulch in grass ("mulch"),
+    /// with the two stakes a young tree is tied to when it is one.
+    fn tree_foot(&mut self, kind: &str, p: Vec2) {
+        if self.only.is_some() {
+            return;
+        }
+        let kind = if super::draw::young(p) { format!("{kind}_staked") } else { kind.to_string() };
+        let rim = (0..8).map(|k| p + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 0.75);
+        let posts = std::iter::once(p).chain(rim).map(|q| Vec3::new(q.x, self.y(q), q.y)).collect();
+        self.patch(p).1.push((kind, posts, (p.x * 8.0) as i64 as u64 ^ ((p.y * 8.0) as i64 as u64) << 20));
+    }
+
+    /// The height of the slabs where the back edge of a street's pavement runs past `p`.
+    fn slab_at(&self, p: Vec2) -> Option<f32> {
+        self.walks.iter().find_map(|(l, hw, [lo, hi])| {
+            if p.distance(p.clamp(*lo, *hi)) > hw + 1.0 {
+                return None;
+            }
+            let (d, y) = l
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (w[0].xz(), w[1].xz());
+                    let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                    (a.lerp(b, t).distance(p), w[0].y + (w[1].y - w[0].y) * t)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))?;
+            // (draw.rs: a road falls 2 cm a metre from its middle, and the kerb is a step up of 15 cm)
+            ((d - hw).abs() < 0.35).then_some(y - 0.02 * hw + 0.15)
+        })
+    }
+
+    /// Whether the street in front of a lot has a pavement at its edge.
+    fn pavement_at(&self, lot: &Obb) -> bool {
+        self.slab_at(lot.to_world(Vec2::new(0.0, -lot.half.y - PLOT_GAP))).is_some()
+    }
+
+    /// The first metre of paving at the street. The slabs of a pavement lie about 30 cm over the ground beside them,
+    /// with a grass bank down to it: the paving rises over the bank to meet them. `end` is where the paving ends.
+    fn lip(&mut self, surface: &str, lot: &Obb, x: [f32; 2], end: f32, lift: f32) {
+        let z0 = -lot.half.y - PLOT_GAP;
+        let run = (end - 0.05 - z0).min(0.9);
+        if x[1] - x[0] < 0.3 || run < 0.3 || !self.pavement_at(lot) {
+            return;
+        }
+        let n = ((x[1] - x[0]) / 1.5).ceil() as usize;
+        let row = |z: f32, slab: bool| -> Vec<Vec3> {
+            // (from the far side: the same way round as `strip`, whose other side is not drawn)
+            (0..=n)
+                .map(|j| {
+                    let p = lot.to_world(Vec2::new(x[1] - (x[1] - x[0]) * j as f32 / n as f32, z));
+                    let y = self.y(p) + lift + 0.01;
+                    // (never a high step, should the street rise away from the plot)
+                    Vec3::new(p.x, if slab { self.slab_at(p).map_or(y, |s| s.clamp(y, y + 0.6) + 0.005) } else { y }, p.y)
+                })
+                .collect()
+        };
+        let rows = vec![row(z0 - 0.04, true), row(z0 + 0.05, true), row(z0 + run, false)];
+        self.patch(lot.to_world(Vec2::new((x[0] + x[1]) * 0.5, z0))).0.push((surface.into(), rows));
+    }
+
     fn fence(&mut self, kind: &str, a: Vec2, b: Vec2, seed: u64) {
         let l = a.distance(b);
         if kind.is_empty() || l < 0.8 {
@@ -225,8 +307,11 @@ impl Yards<'_, '_> {
     }
 
     fn finish(self) {
-        let Yards { pt, patches, plants, .. } = self;
+        let Yards { pt, patches, plants, only, .. } = self;
         for ((cx, cz), (strips, fences)) in patches {
+            if only.is_some_and(|o| !o.contains(&(cx, cz))) {
+                continue;
+            }
             let c = (Vec2::new(cx as f32, cz as f32) + 0.5) * PATCH;
             let origin = Vec3::new(c.x, pt.e.ground(c.x, c.y), c.y);
             let spec = {
@@ -243,10 +328,9 @@ impl Yards<'_, '_> {
             let name = format!("arch:y{:x}", super::draw::fxhash(&recipe.to_string()));
             pt.put_kit("yard", name, move || yard(&spec), origin, [0.0; 3], Vec3::ONE, [1.0; 3], false, json!({"kind": "yards", "kit": {"y": recipe}}));
         }
-        for Plant(p, kind, size) in plants {
+        for Plant(p, kind, size) in plants.into_iter().filter(|_| only.is_none()) {
             let y = pt.e.ground(p.x, p.y);
-            let turn = (p.x * 37.0 + p.y * 91.0).rem_euclid(360.0);
-            pt.put("tree", kind, Vec3::new(p.x, y - 0.03, p.y), [turn, 0.0, 0.0], Vec3::splat(size), [1.0; 3], 0.0, false, json!({"feature": "garden_tree"}));
+            pt.put_tree(kind, Vec3::new(p.x, y - 0.03, p.y), size, json!({"feature": "garden_tree"}));
         }
     }
 }
@@ -291,15 +375,28 @@ impl Lots {
 }
 
 /// Returns where the trees stand and the fences run.
-pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) -> (Vec<Vec2>, Vec<(Vec2, Vec2)>) {
+pub(super) fn draw_yards<'p>(pt: &'p mut Painter, plan: &SettlementPlan, only: Option<&'p HashSet<(i32, i32)>>) -> (Vec<Vec2>, Vec<(Vec2, Vec2)>) {
     let h = habit(&pt.era, &pt.region);
     let lots = Lots::new(plan);
     let roads: Vec<(Vec<Vec2>, f32)> = plan.roads.iter().map(|r| (r.xz(), r.width_m * 0.5)).collect();
     // no tree stands in a street, a building or a square
     let clear = |p: Vec2, r: f32| roads.iter().all(|(l, w)| geom::dist_point_poly(p, l).0 > w + r) && plan.squares.iter().all(|s| !s.obb.contains(p));
-    let mut ys = Yards { pt, patches: BTreeMap::new(), plants: vec![], fences: vec![] };
+    let walks = plan
+        .roads
+        .iter()
+        .filter(|r| r.drawn_sidewalk() > 0.0)
+        .map(|r| {
+            let l: Vec<Vec3> = r.points.iter().map(|p| Vec3::from(*p)).collect();
+            let (lo, hi) = l.iter().fold((Vec2::MAX, Vec2::MIN), |(lo, hi), p| (lo.min(p.xz()), hi.max(p.xz())));
+            (l, r.width_m * 0.5, [lo, hi])
+        })
+        .collect();
+    let mut ys = Yards { pt, walks, patches: BTreeMap::new(), plants: vec![], only, fences: vec![] };
     for b in &plan.buildings {
         if matches!(b.form.as_str(), "park" | "pitch" | "construction_site" | "rail_yard" | "airfield" | "airport") || b.stilts {
+            continue;
+        }
+        if only.is_some_and(|o| !patches_of(&b.lot.unwrap_or(b.obb).grow(45.0)).any(|k| o.contains(&k))) {
             continue;
         }
         let mut dice = Dice(b.seed ^ 0x9A2D);
@@ -307,6 +404,17 @@ pub(super) fn draw_yards(pt: &mut Painter, plan: &SettlementPlan) -> (Vec<Vec2>,
             Some(lot) if b.category == "residential" && b.floors < 4 => home(&mut ys, &h, b, lot, &lots, &mut dice),
             Some(lot) => works(&mut ys, &h, b, lot, &mut dice),
             None => approach(&mut ys, &h, b, &roads, &mut dice),
+        }
+    }
+    if h.cars {
+        // the car parks of big buildings: stalls everywhere but at the building, at its doors and in the way in
+        for f in plan.features.iter().filter(|f| f.kind == "parking" && f.size[0].min(f.size[2]) > 11.0) {
+            let lot = super::settlement::obb_from(Vec2::new(f.pos[0], f.pos[2]), f.size[0], f.size[2], f.yaw_deg.to_radians());
+            let reach = lot.half.length();
+            let mut keep: Vec<Obb> = plan.buildings.iter().filter(|b| b.obb.c.distance(lot.c) < reach + b.obb.half.length() + 6.0).map(|b| b.obb.grow(6.0)).collect();
+            keep.extend(plan.features.iter().filter(|d| d.kind == "drive").map(|d| super::settlement::obb_from(Vec2::new(d.pos[0], d.pos[2]), d.size[0] + 14.0, d.size[2], d.yaw_deg.to_radians())).filter(|d| d.c.distance(lot.c) < reach + d.half.length()));
+            let (x, z) = (lot.half.x - 0.6, lot.half.y - 0.6);
+            parking(&mut ys, &lot, [-x, x], [-z, z], false, &|p| keep.iter().all(|o| !o.contains(p)));
         }
     }
     ys.plants.retain(|p| clear(p.0, 0.4));
@@ -341,16 +449,19 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, lots: &Lots, r: &mut Dice
         if let Some([gx, gz, gw]) = g {
             let x = [bc.x + gx - gw * 0.5 - 0.2, bc.x + gx + gw * 0.5 + 0.2];
             ys.area(h.drive, &lot, x, [street, bc.y + gz - 0.05], 0.07);
+            ys.lip(h.drive, &lot, x, bc.y + gz, 0.07);
             drive = Some(x);
         } else {
             let (l, rr) = (bc.x - bh.x + hx, hx - bc.x - bh.x);
             if l.max(rr) >= 2.7 {
                 let x = if l > rr { [bc.x - bh.x - 2.7, bc.x - bh.x - 0.2] } else { [bc.x + bh.x + 0.2, bc.x + bh.x + 2.7] };
                 ys.area(h.drive, &lot, x, [street, bc.y + bh.y * 0.3], 0.07);
+                ys.lip(h.drive, &lot, x, bc.y, 0.07);
                 drive = Some(x);
             } else if gap > 5.4 && r.chance(0.6) {
                 let x = if r.chance(0.5) { [-hx + 0.4, -hx + 3.0] } else { [hx - 3.0, hx - 0.4] };
                 ys.area(h.drive, &lot, x, [street, front - 0.5], 0.07);
+                ys.lip(h.drive, &lot, x, front, 0.07);
                 drive = Some(x);
             }
         }
@@ -358,6 +469,7 @@ fn home(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, lots: &Lots, r: &mut Dice
     let near_drive = |x: f32, m: f32| drive.is_some_and(|d| x > d[0] - m && x < d[1] + m);
     if gap > 1.0 && !near_drive(bc.x, 0.3) {
         ys.area(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], [street, front - 0.05], 0.06);
+        ys.lip(h.path, &lot, [bc.x - 0.65, bc.x + 0.65], front, 0.06);
     }
     // the street side: a low wall or hedge with openings for the gate and the drive
     let kind = r.pick(h.front);
@@ -462,8 +574,27 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
     let street = -hz - 0.6;
     let shop = b.category == "commercial";
     let w = if shop { bh.x } else { (bh.x * 0.35).clamp(1.2, 3.5) };
-    ys.area(if h.old { h.path } else { "stone_paving" }, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
-    if !shop && front - street > 3.0 {
+    // round the bigger blocks of a city, and shops on a street with pavements, the ground is paved from wall to street
+    let walk = ys.pavement_at(&lot);
+    let paved = !h.old && (b.floors >= 4 && matches!(b.category.as_str(), "commercial" | "residential") || shop && h.cars && walk);
+    if paved {
+        let (x0, x1) = (bc.x - bh.x, bc.x + bh.x);
+        for (x, z) in [([-hx, hx], [street, front - 0.05]), ([-hx, hx], [back + 0.05, hz]), ([-hx, x0 - 0.05], [front - 0.05, back + 0.05]), ([x1 + 0.05, hx], [front - 0.05, back + 0.05])] {
+            ys.area("concrete", &lot, x, z, 0.04);
+        }
+        for x in [[-hx, bc.x - w], [bc.x + w, hx]] {
+            ys.lip("concrete", &lot, x, front, 0.04);
+        }
+        for side in [-1.0f32, 1.0] {
+            if front - street > 4.0 && hx > 9.0 {
+                ys.plants.push(Plant(lot.to_world(Vec2::new(side * (hx - 3.0), street + 1.8)), h.trees[0], 0.45));
+            }
+        }
+    }
+    let way = if h.old { h.path } else { "stone_paving" };
+    ys.area(way, &lot, [bc.x - w, bc.x + w], [street, front - 0.05], 0.07);
+    ys.lip(way, &lot, [bc.x - w, bc.x + w], front, 0.07);
+    if !paved && !shop && front - street > 3.0 {
         for (x0, x1) in [(bc.x - bh.x + 0.3, bc.x - w - 0.5), (bc.x + w + 0.5, bc.x + bh.x - 0.3)] {
             ys.fence("low_hedge", lot.to_world(Vec2::new(x0, front - 0.7)), lot.to_world(Vec2::new(x1, front - 0.7)), b.seed);
             if x1 - x0 > 5.0 && front - street > 4.5 {
@@ -484,20 +615,24 @@ fn works(ys: &mut Yards, h: &Habit, b: &Site, lot: Obb, r: &mut Dice) {
         if gate[1] - gate[0] > 2.6 {
             ys.area("asphalt", &lot, gate, [street, back + 0.5], 0.06);
         }
-        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6]);
+        parking(ys, &lot, [-hx + 0.6, hx - 0.6], [back + 1.2, hz - 0.6], true, &|_| true);
     } else if left.max(right) >= 11.0 {
         let x = if left > right { [-hx + 0.6, bc.x - bh.x - 1.2] } else { [bc.x + bh.x + 1.2, hx - 0.6] };
-        parking(ys, &lot, x, [street, hz - 0.6]);
+        parking(ys, &lot, x, [street, hz - 0.6], true, &|_| true);
     }
 }
 
-/// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit.
-fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2]) {
+/// Asphalt with stalls of 2.5 by 5 m either side of a 6 m aisle, as many rows as fit, where the ground is `open`.
+fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2], pave: bool, open: &dyn Fn(Vec2) -> bool) {
     let (w, d) = (x[1] - x[0], z[1] - z[0]);
     if w < 6.0 || d < 5.0 {
         return;
     }
-    ys.area("asphalt", o, x, z, 0.06);
+    if pave {
+        ys.area("asphalt", o, x, z, 0.06);
+    }
+    // (the sheet of a big lot lies a little higher)
+    let lift = if pave { 0.085 } else { 0.11 };
     // rows of stalls along the longer side
     let wide = w >= d;
     let (len, across) = if wide { (w, d) } else { (d, w) };
@@ -510,7 +645,9 @@ fn parking(ys: &mut Yards, o: &Obb, x: [f32; 2], z: [f32; 2]) {
         // back lines meet back lines, so lines are drawn once per stall
         for i in 0..=n {
             let u = u0 + i as f32 * 2.5;
-            ys.strip("paint", at(u, v + 0.1), at(u, v + 4.8), 0.1, 0.085);
+            if open(at(u, v)) && open(at(u, v + 5.0)) {
+                ys.strip("paint", at(u, v + 0.1), at(u, v + 4.8), 0.1, lift);
+            }
         }
         // stalls, aisle, stalls, stalls, aisle...
         v += if row % 2 == 0 { 5.0 + 6.0 } else { 5.0 };
@@ -538,7 +675,9 @@ fn approach(ys: &mut Yards, h: &Habit, b: &Site, roads: &[(Vec<Vec2>, f32)], r: 
         let mut s = 4.0;
         while s < dist - 3.0 {
             for side in [1.0f32, -1.0] {
-                ys.plants.push(Plant(end + d * s + d.perp() * side * (width * 0.5 + 2.4), h.trees[0], 0.42 + r.f() * 0.08));
+                let p = end + d * s + d.perp() * side * (width * 0.5 + 2.4);
+                ys.plants.push(Plant(p, h.trees[0], 0.42 + r.f() * 0.12));
+                ys.tree_foot("mulch", p);
             }
             s += 7.5;
         }
@@ -550,11 +689,14 @@ fn approach(ys: &mut Yards, h: &Habit, b: &Site, roads: &[(Vec<Vec2>, f32)], r: 
 fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
     let o = s.obb;
     let (hx, hz) = (o.half.x, o.half.y);
-    if hx.min(hz) < 9.0 || !matches!(s.kind.as_str(), "plaza" | "green") {
+    if hx.min(hz) < 6.0 || !s.kind.starts_with("pocket") && hx.min(hz) < 9.0 || !matches!(s.kind.as_str(), "plaza" | "green" | "pocket_plaza" | "pocket_park") {
         return;
     }
     let lawn = is_lawn(&ys.pt.era, &ys.pt.region, &s.kind);
     let bench = |ys: &mut Yards, p: Vec2, face: Vec2| {
+        if ys.only.is_some() {
+            return;
+        }
         let spec = kit::PropSpec { kind: "bench".into(), era: ys.pt.era.clone(), seed: 0 };
         let y = ys.y(p) + 0.07;
         ys.pt.put_furniture(spec, Vec3::new(p.x, y, p.y), geom::seg_angle(-face).to_degrees(), true);
@@ -594,7 +736,9 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
             if p.x.abs() < 2.6 || p.y.abs() < 2.6 {
                 continue;
             }
-            ys.plants.push(Plant(o.to_world(p), h.trees[0], 0.5 + r.f() * 0.08));
+            let p = o.to_world(p);
+            ys.plants.push(Plant(p, h.trees[0], 0.48 + r.f() * 0.14));
+            ys.tree_foot(if lawn { "mulch" } else { "tree_pit" }, p);
         }
     }
     if lawn {
@@ -609,5 +753,5 @@ fn square(ys: &mut Yards, h: &Habit, s: &Square, r: &mut Dice) {
 
 /// Squares laid out as a small park rather than paved over.
 pub(super) fn is_lawn(era: &str, region: &str, kind: &str) -> bool {
-    kind == "green" || kind == "plaza" && matches!(era, "modern" | "industrial" | "near_future") && matches!(region, "north_america" | "oceania" | "" | "western_europe")
+    matches!(kind, "green" | "pocket_park") || kind == "plaza" && matches!(era, "modern" | "industrial" | "near_future") && matches!(region, "north_america" | "oceania" | "" | "western_europe")
 }

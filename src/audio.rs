@@ -160,6 +160,12 @@ pub struct AudioState {
     listener_prev: Option<DVec3>,
     obstacles: Vec<Obstacle>,
     obstacle_timer: f32,
+    /// ground heights looked up before, on the ground they are for (see `occlusion_for`)
+    heights: std::cell::RefCell<(usize, rustc_hash::FxHashMap<(i32, i32), f32>)>,
+    /// what the ground was found to be, on the ground and in the season it is for (see `changed_surface`)
+    surfaces: std::cell::RefCell<((usize, u32, u32), rustc_hash::FxHashMap<(i32, i32), Surface>)>,
+    /// the lanes around the listener (see `on_road`)
+    streets: std::cell::RefCell<Streets>,
     tall_neighbours: usize,
     // spaces
     pub zones: Vec<Zone>,
@@ -223,6 +229,9 @@ impl Default for AudioState {
             listener_prev: None,
             obstacles: vec![],
             obstacle_timer: 0.0,
+            heights: Default::default(),
+            surfaces: Default::default(),
+            streets: Default::default(),
             tall_neighbours: 0,
             zones: vec![],
             outdoor: "outdoor_open",
@@ -409,14 +418,91 @@ fn changed_surface(e: &Engine, p: DVec3) -> Surface {
     if on_road(e, p) {
         return Surface::Asphalt;
     }
+    // (asked for every step and every car: what the ground is made of is remembered, by the 2 m)
+    let key = (e.stamps_rev() ^ e.frame_body, e.settings.season.to_bits(), e.settings.snow_cover.to_bits());
+    let cell = ((p.x / 2.0).floor() as i32, (p.z / 2.0).floor() as i32);
+    {
+        let mut known = e.audio.surfaces.borrow_mut();
+        if known.0 != key || known.1.len() > 20_000 {
+            *known = (key, Default::default());
+        }
+        if let Some(s) = known.1.get(&cell) {
+            return *s;
+        }
+    }
     let q = e.query_point(p.x as f32, p.z as f32);
-    surface_for(q["biome"].as_str().unwrap_or(""), q["slope_deg"].as_f64().unwrap_or(0.0) as f32, q["forest_density"].as_f64().unwrap_or(0.0) as f32, e.settings.season, e.settings.snow_cover)
+    let s = surface_for(q["biome"].as_str().unwrap_or(""), q["slope_deg"].as_f64().unwrap_or(0.0) as f32, q["forest_density"].as_f64().unwrap_or(0.0) as f32, e.settings.season, e.settings.snow_cover);
+    e.audio.surfaces.borrow_mut().1.insert(cell, s);
+    s
+}
+
+/// The middles of the lanes, and of the ways across junctions, near the listener: a city has tens of thousands of
+/// them, too many to go through for every car and step.
+#[derive(Default)]
+struct Streets {
+    /// the network they are of, and the body it is on
+    of: Option<(u64, usize)>,
+    /// where they were gathered around, and when
+    at: glam::Vec2,
+    time: f64,
+    grid: rustc_hash::FxHashMap<(i32, i32), Vec<(glam::Vec2, glam::Vec2)>>,
+}
+
+impl Streets {
+    /// How far around the listener they reach: past everything `surroundings` and the steps ask about.
+    const REACH: f32 = 340.0;
+    /// How far the listener goes before they are gathered again.
+    const MOVED: f32 = 60.0;
+    /// How near the middle of a lane is on it.
+    const NEAR: f32 = 2.6;
+    const CELL: f32 = 16.0;
+
+    fn gather(net: &crate::roadnet::RoadNetwork, at: glam::Vec2) -> rustc_hash::FxHashMap<(i32, i32), Vec<(glam::Vec2, glam::Vec2)>> {
+        let mut grid: rustc_hash::FxHashMap<(i32, i32), Vec<(glam::Vec2, glam::Vec2)>> = Default::default();
+        let cell = |v: f32| (v / Self::CELL).floor() as i32;
+        let (lo, hi) = (at - Self::REACH, at + Self::REACH);
+        for points in net.lanes_iter().map(|l| &l.points).chain(net.connectors_iter().map(|c| &c.points)) {
+            for w in points.windows(2) {
+                let (a, b) = (glam::Vec2::new(w[0].x, w[0].z), glam::Vec2::new(w[1].x, w[1].z));
+                let (min, max) = ((a.min(b) - Self::NEAR).max(lo), (a.max(b) + Self::NEAR).min(hi));
+                if min.x > max.x || min.y > max.y {
+                    continue;
+                }
+                for i in cell(min.x)..=cell(max.x) {
+                    for j in cell(min.y)..=cell(max.y) {
+                        grid.entry((i, j)).or_default().push((a, b));
+                    }
+                }
+            }
+        }
+        grid
+    }
+
+    fn has(&self, p: glam::Vec2) -> bool {
+        self.grid.get(&((p.x / Self::CELL).floor() as i32, (p.y / Self::CELL).floor() as i32)).is_some_and(|l| {
+            l.iter().any(|(a, b)| {
+                let ab = *b - *a;
+                let t = ((p - *a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                (*a + ab * t).distance_squared(p) < Self::NEAR * Self::NEAR
+            })
+        })
+    }
 }
 
 /// On a street of the road network (cleared of snow by its traffic)?
 fn on_road(e: &Engine, p: DVec3) -> bool {
-    let v = glam::Vec2::new(p.x as f32, p.z as f32);
-    crate::roadnet::tools::with_network(e, |net| net.nearest_lane(v, None).is_some_and(|(_, _, d)| d.abs() < 2.6)).unwrap_or(false)
+    let p = glam::Vec2::new(p.x as f32, p.z as f32);
+    let me = e.player_local();
+    let me = glam::Vec2::new(me.x as f32, me.z as f32);
+    let mut s = e.audio.streets.borrow_mut();
+    crate::roadnet::tools::with_network(e, |net| {
+        let of = Some((net.revision, e.frame_body));
+        // (revision 0: a network that does not say when it changes)
+        if s.of != of || s.at.distance(me) > Streets::MOVED || net.revision == 0 && (e.time - s.time).abs() > 5.0 {
+            *s = Streets { of, at: me, time: e.time, grid: Streets::gather(net, me) };
+        }
+    });
+    s.of.is_some_and(|o| o.1 == e.frame_body) && s.has(p)
 }
 
 pub(crate) fn surface_for(biome: &str, slope_deg: f32, forest: f32, season: f32, snow_cover: f32) -> Surface {
@@ -462,6 +548,20 @@ pub(crate) fn entity_pos(e: &Engine, ent: &crate::scene::Entity) -> Option<DVec3
     Some(DVec3::new(x, y, z))
 }
 
+/// The entities one can bump into whose middles lie within `reach` metres (in plan) of `me`, in their order. A city has
+/// tens of thousands of entities, so all the frame's threads look.
+pub(crate) fn solid_near<'a>(all: &'a [crate::scene::Entity], me: DVec3, reach: impl Fn(&crate::scene::Entity) -> f64 + Sync) -> Vec<&'a crate::scene::Entity> {
+    let near = |x: &&crate::scene::Entity| {
+        let (dx, dz) = (x.position[0] as f64 - me.x, x.position[2] as f64 - me.z);
+        x.collider && dx * dx + dz * dz <= reach(x).powi(2)
+    };
+    if all.len() <= 2048 {
+        return all.iter().filter(near).collect();
+    }
+    use rayon::prelude::*;
+    crate::engine::frame_pool().install(|| all.par_iter().with_min_len(1024).filter(near).collect())
+}
+
 fn obstacle_of(e: &Engine, ent: &crate::scene::Entity) -> Option<Obstacle> {
     if !ent.collider || ent.mesh.starts_with("tree:") || ent.data.get("occlude").and_then(|v| v.as_bool()) == Some(false) {
         return None;
@@ -492,7 +592,7 @@ fn anchor_state(e: &Engine, a: Anchor) -> Option<(DVec3, Option<DVec3>)> {
         Anchor::Moving(p) => Some((p, None)),
         Anchor::Entity(id) => {
             let c = e.scripts.ctx.borrow();
-            let ent = c.entities.iter().find(|x| x.id == id)?;
+            let ent = c.entity(id)?;
             let p = entity_pos(e, ent)?;
             let v = if ent.dynamic { Some(DVec3::new(ent.velocity[0] as f64, ent.velocity[1] as f64, ent.velocity[2] as f64)) } else { None };
             Some((p, v))
@@ -504,11 +604,28 @@ fn anchor_state(e: &Engine, a: Anchor) -> Option<(DVec3, Option<DVec3>)> {
     }
 }
 
+/// Metres between the ground heights that sound is blocked by.
+const HEIGHT_CELL: f64 = 3.0;
+
 fn occlusion_for(e: &Engine, from: DVec3, to: DVec3) -> (f32, f32) {
     let fb = e.frame_body;
-    let ground = |x: f64, z: f64| e.ground_on(fb, x, z) as f64;
+    // (a street full of cars and people asks for thousands of heights a second along much the same lines)
+    let key = std::sync::Arc::as_ptr(&e.body_stamps[fb]) as usize ^ fb;
+    let mut known = e.audio.heights.borrow_mut();
+    if known.0 != key || known.1.len() > 30_000 {
+        *known = (key, Default::default());
+    }
+    let known = std::cell::RefCell::new(&mut known.1);
+    let corner = |i: i32, j: i32| *known.borrow_mut().entry((i, j)).or_insert_with(|| e.ground_on(fb, i as f64 * HEIGHT_CELL, j as f64 * HEIGHT_CELL)) as f64;
+    let ground = |x: f64, z: f64| {
+        let (u, v) = (x / HEIGHT_CELL, z / HEIGHT_CELL);
+        let (i, j) = (u.floor(), v.floor());
+        let (fu, fv, i, j) = (u - i, v - j, i as i32, j as i32);
+        let row = |j: i32| corner(i, j) * (1.0 - fu) + corner(i + 1, j) * fu;
+        row(j) * (1.0 - fv) + row(j + 1) * fv
+    };
     let depth = sp::terrain_depth(from, to, &ground);
-    let walls = e.audio.obstacles.iter().filter(|o| sp::segment_hits(from, to, o)).count();
+    let walls = e.audio.obstacles.iter().filter(|o| sp::segment_hits(from, to, o)).take(4).count();
     sp::occlusion(depth, walls)
 }
 
@@ -554,12 +671,9 @@ fn update_emitters(e: &mut Engine, dt: f32) {
         let mut tall = 0;
         {
             let c = e.scripts.ctx.borrow();
-            for ent in c.entities.iter() {
+            for ent in solid_near(&c.entities, me, |_| 150.0) {
                 let p = DVec3::new(ent.position[0] as f64, me.y, ent.position[2] as f64);
                 let d = (p - me).length();
-                if d > 150.0 {
-                    continue;
-                }
                 if let Some(o) = obstacle_of(e, ent) {
                     if d < 45.0 && o.half.y > 3.0 {
                         tall += 1;
@@ -656,6 +770,7 @@ pub fn tick(e: &mut Engine, dt: f32) {
         return;
     }
     drain_events(e);
+    let t = crate::perf::Stopwatch::new();
     // surroundings, a few times a second
     e.audio.env_timer -= dt;
     if e.audio.env_timer <= 0.0 {
@@ -663,9 +778,14 @@ pub fn tick(e: &mut Engine, dt: f32) {
         sample_surroundings(e);
         audio_world::surroundings(e);
     }
+    e.renderer.perf.cpu("sound: around", t.ms());
+    let t = crate::perf::Stopwatch::new();
     update_emitters(e, dt);
+    e.renderer.perf.cpu("sound: voices", t.ms());
 
+    let t = crate::perf::Stopwatch::new();
     audio_world::tick(e, dt);
+    e.renderer.perf.cpu("sound: steps", t.ms());
     let s = &e.settings;
     let mv = e.audio.mix.volume;
     let vols = [s.volume_ambience, s.volume_effects, s.volume_music, s.volume_ui, s.volume_dialogue, s.volume_vehicles];
@@ -754,8 +874,10 @@ pub fn tick(e: &mut Engine, dt: f32) {
             e.console.print(format!("play_sound: {err}"));
         }
     }
+    let t = crate::perf::Stopwatch::new();
     anim_sounds(e);
     vehicle_engines(e);
+    e.renderer.perf.cpu("sound: engines", t.ms());
 
     // a finished recording
     if let Some(rx) = &e.audio.cap_rx
@@ -796,10 +918,7 @@ fn sample_surroundings(e: &mut Engine) {
     if me.y > ground + 0.15 {
         let c = e.scripts.ctx.borrow();
         let mut best: Option<(f64, u32, Option<Surface>)> = None;
-        for ent in c.entities.iter() {
-            if (ent.position[0] as f64 - me.x).abs() > 50.0 || (ent.position[2] as f64 - me.z).abs() > 50.0 {
-                continue;
-            }
+        for ent in solid_near(&c.entities, me, |_| 50.0) {
             let Some(o) = obstacle_of(e, ent).or_else(|| {
                 // thin floors and decks count here even though they do not block sound
                 if !ent.collider || ent.mesh.starts_with("tree:") {
@@ -888,7 +1007,7 @@ fn anim_sounds(e: &mut Engine) {
     for (id, m) in fire {
         let surface = m.surface.or_else(|| {
             let c = e.scripts.ctx.borrow();
-            let ent = c.entities.iter().find(|x| x.id == id)?;
+            let ent = c.entity(id)?;
             let p = entity_pos(e, ent)?;
             drop(c);
             Some(changed_surface(e, p))
@@ -1329,7 +1448,7 @@ fn play_sound(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let shoe = match p["shoe"].as_str() {
         Some(s) => Shoe::parse(s).ok_or_else(|| format!("unknown shoe '{s}': use one of {}", SHOES.join(", ")))?,
         None => entity
-            .and_then(|id| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).and_then(|x| x.data.get("shoe").and_then(|s| s.as_str()).and_then(Shoe::parse)))
+            .and_then(|id| e.scripts.ctx.borrow().entity(id).and_then(|x| x.data.get("shoe").and_then(|s| s.as_str()).and_then(Shoe::parse)))
             .unwrap_or(e.audio.player_shoe),
     };
     let sound = match name {
@@ -2054,6 +2173,40 @@ pub fn console(e: &mut Engine, cmd: &str, args: &[&str]) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streets_near_the_listener_match_the_network() {
+        use crate::roadnet::{Config, RoadInput, RoadNetwork};
+        let road = |p: [[f32; 2]; 2]| RoadInput { points: p.iter().map(|p| p.to_vec()).collect(), class: Some("main".into()), ..Default::default() };
+        let mut inputs = vec![];
+        for k in -6..=6 {
+            let v = k as f32 * 90.0;
+            inputs.push(road([[-600.0, v], [600.0, v + 40.0]]));
+            inputs.push(road([[v, -600.0], [v - 30.0, 600.0]]));
+        }
+        let net = RoadNetwork::from_inputs(&inputs, Config::default(), &|_, _| 0.0).0;
+        let me = glam::Vec2::new(35.0, -20.0);
+        let s = Streets { of: Some((net.revision, 0)), at: me, time: 0.0, grid: Streets::gather(&net, me) };
+        let (mut on, mut off, mut crossing) = (0, 0, 0);
+        for i in -60..=60 {
+            for j in -60..=60 {
+                let p = me + glam::Vec2::new(i as f32 * 3.7, j as f32 * 3.7);
+                let lane = net.nearest_lane(p, None).is_some_and(|l| l.2 < Streets::NEAR);
+                match (lane, s.has(p)) {
+                    (true, true) => on += 1,
+                    (true, false) => panic!("on a lane at {p}, not found"),
+                    (false, true) => crossing += 1,
+                    (false, false) => off += 1,
+                }
+            }
+        }
+        // (the ways across junctions count as street too)
+        assert!(on > 500 && off > 5000 && crossing > 0 && crossing < on, "{on} {off} {crossing}");
+        // a copy is the same network
+        let c = net.copy();
+        assert_eq!(serde_json::to_string(&c).unwrap(), serde_json::to_string(&net).unwrap());
+        assert_eq!(c.revision, net.revision);
+    }
 
     #[test]
     fn surfaces_from_biomes() {

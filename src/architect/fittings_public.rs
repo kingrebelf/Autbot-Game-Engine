@@ -174,7 +174,7 @@ impl F {
         for i in 0..n {
             let x = -w + self.w * (i as f32 + 0.5) / n as f32;
             self.k.soft([x - 0.24, 0.42, -0.2], [x + 0.24, 0.46, 0.25], 0.018, &c);
-            self.k.beam(v3(x - 0.24, 0.64, -0.26), v3(x + 0.24, 0.64, -0.26), v3(0.0, 0.18, 1.0), 0.38, 0.03, &c);
+            self.k.lath(v3(x - 0.24, 0.64, -0.26), v3(x + 0.24, 0.64, -0.26), v3(0.0, 0.18, 1.0), 0.38, 0.03, &c);
             if i > 0 {
                 let a = x - self.w / n as f32 * 0.5;
                 self.k.tube(&[v3(a, 0.4, -0.1), v3(a, 0.64, -0.12), v3(a, 0.64, 0.18)], 0.014, 6, &m);
@@ -190,14 +190,14 @@ impl F {
             let z = -0.02 + 0.11 * i as f32;
             self.k.soft([-w, 0.42, z - 0.05], [w, 0.455, z + 0.05], 0.01, &wd);
             let (y, b) = (0.55 + (h - 0.6) * i as f32 / 3.0, -0.12 - 0.03 * i as f32);
-            self.k.beam(v3(-w, y, b), v3(w, y, b), v3(0.0, 0.2, 1.0), 0.085, 0.025, &wd);
+            self.k.lath(v3(-w, y, b), v3(w, y, b), v3(0.0, 0.2, 1.0), 0.085, 0.025, &wd);
         }
         let n = (self.w / 1.4).ceil() as usize + 1;
         for i in 0..n {
             let x = -w + 0.05 + (self.w - 0.1) * i as f32 / (n - 1) as f32;
             self.k.bx([x - 0.03, 0.0, -0.13], [x + 0.03, 0.42, -0.06], &dark);
             self.k.bx([x - 0.03, 0.0, d - 0.12], [x + 0.03, 0.42, d - 0.05], &dark);
-            self.k.beam(v3(x, 0.38, -0.1), v3(x, h, -0.25), Vec3::X, 0.05, 0.05, &dark);
+            self.k.lath(v3(x, 0.38, -0.1), v3(x, h, -0.25), Vec3::X, 0.05, 0.05, &dark);
             if i == 0 || i == n - 1 {
                 self.k.bx([x - 0.03, 0.62, -0.14], [x + 0.03, 0.66, d - 0.05], &dark);
                 self.k.bx([x - 0.025, 0.42, d - 0.12], [x + 0.025, 0.62, d - 0.07], &dark);
@@ -227,8 +227,8 @@ impl F {
                     let c = if old { [0.85, 0.82, 0.74] } else { [[0.2, 0.45, 0.65], [0.85, 0.3, 0.25], [0.95, 0.9, 0.8], [0.3, 0.6, 0.4], [0.9, 0.7, 0.2]][self.r.int(0, 4) as usize] };
                     // each leans back in its pocket
                     let mid = y + 0.13;
-                    self.k.beam(v3(x, mid, z - 0.04), v3(x + 0.1, mid, z - 0.04), v3(0.0, 0.25, 1.0), 0.21, 0.01, &plain(c, 0.6));
-                    self.k.beam(v3(x + 0.012, mid + 0.06, z - 0.05), v3(x + 0.088, mid + 0.06, z - 0.05), v3(0.0, 0.25, 1.0), 0.03, 0.012, &white());
+                    self.k.lath(v3(x, mid, z - 0.04), v3(x + 0.1, mid, z - 0.04), v3(0.0, 0.25, 1.0), 0.21, 0.01, &plain(c, 0.6));
+                    self.k.lath(v3(x + 0.012, mid + 0.06, z - 0.05), v3(x + 0.088, mid + 0.06, z - 0.05), v3(0.0, 0.25, 1.0), 0.03, 0.012, &white());
                 }
             }
         }
@@ -385,7 +385,7 @@ impl F {
         }
         for x in [-w * 0.6, w * 0.75] {
             self.k.bx([x - 0.15, 1.06, d - 0.5], [x + 0.15, 1.1, d - 0.25], &black());
-            self.k.beam(v3(x - 0.15, 1.24, d - 0.38), v3(x + 0.15, 1.24, d - 0.38), v3(0.0, -0.3, -1.0), 0.22, 0.02, &black());
+            self.k.lath(v3(x - 0.15, 1.24, d - 0.38), v3(x + 0.15, 1.24, d - 0.38), v3(0.0, -0.3, -1.0), 0.22, 0.02, &black());
         }
     }
 
@@ -467,7 +467,7 @@ impl F {
         self.k.bx([-w * 0.6, h - 0.32, -d + 0.05], [w * 0.6, h - 0.2, d - 0.028], &black());
         self.k.soft([-w * 0.62, h - 0.14, -d], [w * 0.62, h, d - 0.1], 0.02, &c);
         self.screen(w * 0.2, h - 0.16, w * 0.55, h - 0.02, d - 0.04);
-        self.k.beam(v3(w * 0.8, 0.62, -d * 0.6), v3(w * 0.8, 0.62, d * 0.4), v3(-0.3, 1.0, 0.0), 0.32, 0.02, &c);
+        self.k.lath(v3(w * 0.8, 0.62, -d * 0.6), v3(w * 0.8, 0.62, d * 0.4), v3(-0.3, 1.0, 0.0), 0.32, 0.02, &c);
     }
 
     fn server(&mut self) {
@@ -691,7 +691,7 @@ impl F {
             self.k.bx([x - 0.03, 0.0, -d + 0.1], [x + 0.03, 0.05, d - 0.1], &frame);
             self.k.bx([x - 0.03, 0.05, -0.05], [x + 0.03, h - 0.03, 0.05], &frame);
             for s in SIDES {
-                self.k.beam(v3(x, 0.05, s * 0.3), v3(x, 0.4, s * sz), Vec3::X, 0.05, 0.05, &frame);
+                self.k.lath(v3(x, 0.05, s * 0.3), v3(x, 0.4, s * sz), Vec3::X, 0.05, 0.05, &frame);
             }
         }
         for s in SIDES {
@@ -724,7 +724,7 @@ impl F {
             let x = -w + 0.05 + (t + 0.05) * i as f32;
             if i == n - 1 {
                 self.k.bx([x, 0.9, -0.1], [x + t, 0.94, 0.15], &black());
-                self.k.beam(v3(x, 1.1, 0.0), v3(x + 0.3, 1.1, 0.0), v3(0.0, -0.3, -1.0), 0.22, 0.02, &black());
+                self.k.lath(v3(x, 1.1, 0.0), v3(x + 0.3, 1.1, 0.0), v3(0.0, -0.3, -1.0), 0.22, 0.02, &black());
                 continue;
             }
             self.k.bx([x, 0.885, -d + 0.12], [x + t, 0.905, d - 0.36], &black());
@@ -738,7 +738,7 @@ impl F {
         for x in [-w + 0.03, 0.0, w - 0.03] {
             self.rod(v3(x, 0.9, -0.05), v3(x, h, -0.05), 0.016, &m);
         }
-        self.k.beam(v3(-w, 1.2, 0.12), v3(w, 1.2, 0.12), v3(0.0, 0.4, 1.0), 0.3, 0.008, &clear_glass());
+        self.k.lath(v3(-w, 1.2, 0.12), v3(w, 1.2, 0.12), v3(0.0, 0.4, 1.0), 0.3, 0.008, &clear_glass());
     }
 
     /// A wire cage on wheels with whatever it carries.
@@ -816,8 +816,8 @@ impl F {
             self.k.bx([-w, y, -d], [w, y + 0.02, d], &m);
             for i in 0..bays {
                 let x = -w + q * i as f32;
-                self.books(x + 0.035, x + q - 0.01, y + 0.02, 0.04, d - 0.02, gap * 0.92);
-                let k = self.apart(|f| f.books(-q + 0.045, -0.02, 0.0, 0.04, d - 0.02, gap * 0.92));
+                self.books_of(x + 0.035, x + q - 0.01, y + 0.02, 0.04, d - 0.02, gap * 0.92, [0.022, 0.052], 1.4);
+                let k = self.apart(|f| f.books_of(-q + 0.045, -0.02, 0.0, 0.04, d - 0.02, gap * 0.92, [0.022, 0.052], 1.4));
                 self.k.place(&k, v3(x + 0.02, y + 0.02, 0.0), PI);
             }
         }
@@ -826,8 +826,8 @@ impl F {
     /// A rail of lamps down the middle, chairs both sides, open books.
     fn reading_table(&mut self) {
         let (w, d, h) = self.half();
-        let (old, wd, dark, linen) = (self.e < 5, self.c.wood, self.c.dark, self.c.linen);
-        self.k.soft([-w, h - 0.04, -d], [w, h, d], 0.012, &wd);
+        let (old, wd, dark) = (self.e < 5, self.c.wood, self.c.dark);
+        self.k.eased(v3(0.0, h - 0.02, 0.0), [Vec3::X, Vec3::Y, Vec3::Z], v3(w, 0.02, d), 0.007, &wd);
         self.legs(self.w - 0.08, self.d - 0.08, h - 0.04, 0.07, &dark);
         self.k.bx([-w + 0.1, h, -0.02], [w - 0.1, h + 0.28, 0.02], &wd);
         let n = (self.w / 0.8).round() as usize;
@@ -836,12 +836,13 @@ impl F {
             self.rod(v3(x, h + 0.28, 0.0), v3(x, h + 0.42, 0.0), 0.012, &brass());
             for s in SIDES {
                 self.rod(v3(x, h + 0.42, 0.0), v3(x, h + 0.4, s * 0.16), 0.008, &brass());
-                self.k.beam(v3(x - 0.15, h + 0.38, s * 0.17), v3(x + 0.15, h + 0.38, s * 0.17), v3(0.0, 1.0, s * 0.45), 0.14, 0.02, &if old { plain([0.1, 0.38, 0.22], 0.25) } else { black() });
+                self.k.lath(v3(x - 0.15, h + 0.38, s * 0.17), v3(x + 0.15, h + 0.38, s * 0.17), v3(0.0, 1.0, s * 0.45), 0.14, 0.02, &if old { plain([0.1, 0.38, 0.22], 0.25) } else { black() });
                 self.hall_seat(v3(x, 0.0, s * (d + 0.12)), if s > 0.0 { PI } else { 0.0 });
                 if self.r.chance(0.5) {
-                    for q in SIDES {
-                        self.k.beam(v3(x + q * 0.005, h + 0.01, s * 0.35), v3(x + q * 0.15, h + 0.022, s * 0.35), Vec3::Y, 0.22, 0.014, &linen);
-                    }
+                    let yaw = if s > 0.0 { 0.0 } else { PI } + self.r.range([-0.2, 0.2]);
+                    self.open_book(v3(x, h, s * 0.35), yaw);
+                } else if self.r.chance(0.5) {
+                    self.book_pile(v3(x + 0.12, h, s * 0.33), 2);
                 }
             }
         }
@@ -968,8 +969,8 @@ impl F {
                 }
             }
             3 => {
-                self.k.beam(at + v3(-q * 0.4, q * 0.2, 0.0), at + v3(q * 0.4, q * 0.75, 0.0), Vec3::Z, q * 0.1, 0.02, &steel());
-                self.k.beam(at + v3(-q * 0.36, q * 0.35, 0.0), at + v3(-q * 0.2, q * 0.12, 0.0), Vec3::Z, q * 0.06, 0.03, &brass());
+                self.k.lath(at + v3(-q * 0.4, q * 0.2, 0.0), at + v3(q * 0.4, q * 0.75, 0.0), Vec3::Z, q * 0.1, 0.02, &steel());
+                self.k.lath(at + v3(-q * 0.36, q * 0.35, 0.0), at + v3(-q * 0.2, q * 0.12, 0.0), Vec3::Z, q * 0.06, 0.03, &brass());
                 self.k.bx([at.x - 0.015, at.y, at.z - 0.03], [at.x + 0.015, at.y + q * 0.4, at.z - 0.01], &black());
             }
             4 => {
@@ -1113,8 +1114,8 @@ impl F {
             let t = i as f32 / n as f32 * 2.0 - 1.0;
             let (a, b) = (p(t), p(t + 2.0 / n as f32));
             let r = 0.012 + 0.062 * (1.0 - t.abs()).powf(0.7);
-            self.k.beam(a, a.lerp(b, 0.78), Vec3::Y, r * 1.5, r * 1.5, &bone);
-            self.k.beam(a, a + v3(0.0, r * 2.6 + 0.02, -0.02), Vec3::X, r * 0.4, r * 0.7, &bone);
+            self.k.lath(a, a.lerp(b, 0.78), Vec3::Y, r * 1.5, r * 1.5, &bone);
+            self.k.lath(a, a + v3(0.0, r * 2.6 + 0.02, -0.02), Vec3::X, r * 0.4, r * 0.7, &bone);
             if (0.06..0.66).contains(&t) {
                 let q = 1.0 - ((t - 0.33) / 0.36).powi(2) * 0.55;
                 for s in SIDES {
@@ -1124,15 +1125,15 @@ impl F {
         }
         let sk = p(1.0);
         self.k.soft([-0.17, sk.y - 0.08, sk.z - 0.05], [0.17, sk.y + 0.3, sk.z + 0.35], 0.08, &bone);
-        self.k.beam(v3(0.0, sk.y + 0.12, sk.z + 0.3), v3(0.0, sk.y + 0.04, sk.z + 0.8), Vec3::X, 0.22, 0.22, &bone);
-        self.k.beam(v3(0.0, sk.y - 0.12, sk.z + 0.05), v3(0.0, sk.y - 0.3, sk.z + 0.74), Vec3::X, 0.18, 0.07, &bone);
+        self.k.lath(v3(0.0, sk.y + 0.12, sk.z + 0.3), v3(0.0, sk.y + 0.04, sk.z + 0.8), Vec3::X, 0.22, 0.22, &bone);
+        self.k.lath(v3(0.0, sk.y - 0.12, sk.z + 0.05), v3(0.0, sk.y - 0.3, sk.z + 0.74), Vec3::X, 0.18, 0.07, &bone);
         for s in SIDES {
             let (a, b) = (s * 0.13, s * 0.178);
             self.k.soft([a.min(b), sk.y + 0.12, sk.z + 0.1], [a.max(b), sk.y + 0.24, sk.z + 0.24], 0.02, &black());
             for i in 0..8 {
                 let (z, y) = (sk.z + 0.32 + 0.06 * i as f32, sk.y + 0.02 - 0.009 * i as f32);
-                self.k.beam(v3(s * 0.1, y, z), v3(s * 0.1, y - 0.08, z - 0.02), Vec3::X, 0.02, 0.012, &tooth);
-                self.k.beam(v3(s * 0.08, y - 0.2, z - 0.04), v3(s * 0.08, y - 0.135, z - 0.05), Vec3::X, 0.016, 0.01, &tooth);
+                self.k.lath(v3(s * 0.1, y, z), v3(s * 0.1, y - 0.08, z - 0.02), Vec3::X, 0.02, 0.012, &tooth);
+                self.k.lath(v3(s * 0.08, y - 0.2, z - 0.04), v3(s * 0.08, y - 0.135, z - 0.05), Vec3::X, 0.016, 0.01, &tooth);
             }
             // one leg forward, one back, and small arms
             let f = s * 0.55;
@@ -1152,7 +1153,7 @@ impl F {
             let q = p(t);
             self.k.tube(&[v3(q.x, 0.3, q.z), q], 0.018, 6, &iron);
         }
-        self.k.beam(v3(-w * 0.5, 0.3, d + 0.02), v3(w * 0.1, 0.3, d + 0.02), v3(0.0, 1.0, 1.0), 0.3, 0.02, &white());
+        self.k.lath(v3(-w * 0.5, 0.3, d + 0.02), v3(w * 0.1, 0.3, d + 0.02), v3(0.0, 1.0, 1.0), 0.3, 0.02, &white());
     }
 
     fn bust(&mut self) {
@@ -1165,7 +1166,7 @@ impl F {
         self.k.turned(v3(0.0, y, 0.0), &[(0.0, 0.0), (0.1, 0.0), (0.1, 0.03), (0.05, 0.06), (0.05, 0.1)], 14, [1.0; 2], &stone);
         self.k.turned(v3(0.0, y + 0.08, 0.0), &[(0.03, 0.0), (0.2, 0.12), (0.21, 0.18), (0.08, 0.24), (0.058, 0.3)], 18, [1.0, 0.55], &stone);
         self.k.turned(v3(0.0, y + 0.34, 0.01), &[(0.04, 0.0), (0.075, 0.05), (0.09, 0.13), (0.085, 0.2), (0.05, 0.26), (0.0, 0.275)], 18, [0.86, 1.05], &stone);
-        self.k.beam(v3(0.0, y + 0.44, 0.1), v3(0.0, y + 0.5, 0.092), Vec3::X, 0.022, 0.03, &stone);
+        self.k.lath(v3(0.0, y + 0.44, 0.1), v3(0.0, y + 0.5, 0.092), Vec3::X, 0.022, 0.03, &stone);
         self.k.soft([-0.05, y + 0.5, 0.075], [0.05, y + 0.515, 0.105], 0.006, &stone);
         for i in 0..14 {
             let (s, c) = (i as f32 / 14.0 * TAU).sin_cos();
@@ -1195,7 +1196,7 @@ impl F {
         self.k.turned(p(0.0, 1.5, 0.01), &[(0.085, 0.0), (0.105, 0.1), (0.1, 0.22), (0.0, 0.32)], 14, [0.9, 1.1], &m);
         self.k.bx([-0.07 * s, 0.12 + 1.66 * s, 0.1 * s], [0.07 * s, 0.12 + 1.675 * s, 0.13 * s], &black());
         // the sword it leans on
-        self.k.beam(p(0.0, 0.0, 0.3), p(0.0, 0.85, 0.27), Vec3::X, 0.045, 0.008, &steel());
+        self.k.lath(p(0.0, 0.0, 0.3), p(0.0, 0.85, 0.27), Vec3::X, 0.045, 0.008, &steel());
         self.k.bx([-0.11, 0.12 + 0.85 * s, 0.25 * s], [0.11, 0.12 + 0.88 * s, 0.28 * s], &m);
     }
 
@@ -1240,7 +1241,7 @@ impl F {
             for (a, c) in [(-0.28, 0.05), (0.22, 0.05), (-0.28, 0.2), (0.22, 0.2)] {
                 self.k.tube(&[p(a, 0.0, c), p(a + 0.02, 0.45, c)], 0.03 * sc, 6, &coat);
             }
-            self.k.beam(p(0.26, 0.6, 0.13), p(0.46, 0.95, 0.13), Vec3::Z, 0.14 * sc, 0.16 * sc, &coat);
+            self.k.lath(p(0.26, 0.6, 0.13), p(0.46, 0.95, 0.13), Vec3::Z, 0.14 * sc, 0.16 * sc, &coat);
             self.k.soft(p(0.38, 0.88, 0.06).into(), p(0.7, 1.05, 0.2).into(), 0.05 * sc, &coat);
             for s in if cold { vec![] } else { SIDES.to_vec() } {
                 let z = 0.13 + s * 0.04;
@@ -1440,17 +1441,17 @@ impl F {
             let along = (ps[i + 1] - ps[i]) * 0.5;
             let u = along.normalize_or_zero();
             let mid = m.lerp(q, 0.5) + Vec3::Y * 0.74;
-            self.k.beam(mid - along, mid + along, Vec3::Y, 0.56, 0.035, &dark);
-            self.k.beam(ins[i] + Vec3::Y * 0.4, ins[i + 1] + Vec3::Y * 0.4, out, 0.66, 0.03, &wd);
+            self.k.lath(mid - along, mid + along, Vec3::Y, 0.56, 0.035, &dark);
+            self.k.lath(ins[i] + Vec3::Y * 0.4, ins[i + 1] + Vec3::Y * 0.4, out, 0.66, 0.03, &wd);
             self.seat(m + out * 0.35, (-out.x).atan2(-out.z));
             let p = m.lerp(q, 0.55) + Vec3::Y * 0.762;
-            self.k.beam(p - u * 0.12, p + u * 0.12, Vec3::Y, 0.28, 0.008, &linen);
+            self.k.lath(p - u * 0.12, p + u * 0.12, Vec3::Y, 0.28, 0.008, &linen);
             let g = q + out * 0.06;
             if self.e >= 5 {
                 self.k.tube(&[g + Vec3::Y * 0.76, g + Vec3::Y * 0.98, g + Vec3::Y * 1.03 + out * 0.1], 0.006, 4, &black());
             }
             let p = q - out * 0.02 + Vec3::Y * 0.62;
-            self.k.beam(p - u * 0.12, p + u * 0.12, out, 0.07, 0.012, &brass());
+            self.k.lath(p - u * 0.12, p + u * 0.12, out, 0.07, 0.012, &brass());
         }
     }
 }

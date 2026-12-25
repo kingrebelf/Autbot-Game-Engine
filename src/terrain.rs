@@ -235,7 +235,7 @@ fn ahead_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 4).clamp(1, 4);
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("ahead {i}")).build().expect("look-ahead thread pool")
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(|i| format!("ahead {i}")).start_handler(|_| crate::robust::step_back()).build().expect("look-ahead thread pool")
     })
 }
 
@@ -463,6 +463,20 @@ impl Terrain {
         // diagonal): its water is drawn as a river's is (bit 15), and its bowl and water are inside the box.
         // (Its level is that of the layers; the shape field's relief scales it by a few percent at most.)
         let mclear = d.mountain_clear(corners, arc as f32);
+        // (a range has pinnacles that stand between nine points this far apart: look halfway between neighbours as well)
+        if !mclear && (200.0..3000.0).contains(&arc) {
+            let reach = arc * 0.8 / d.radius;
+            for i in 0..9 {
+                for j in 0..i {
+                    if (corners[i] - corners[j]).length() < reach {
+                        let dir = (corners[i] + corners[j]).normalize();
+                        let (h, _) = d.height_river(WPos::from_d(dir * d.radius), dir.as_vec3(), v.stamps);
+                        lo = lo.min(h);
+                        hi = hi.max(h);
+                    }
+                }
+            }
+        }
         let mut tarn = false;
         if arc <= TARN_WATER_ARC && !mclear && d.tarns_on() {
             let cpos = corners[0] * d.radius;
@@ -537,6 +551,8 @@ impl Terrain {
         // (13: no alpine range and no crag on it)
         // (16: no river delta reaches it, see delta.rs)
         let dclear = clear || d.delta_clear(corners, &found, arc as f32);
+        // (on alpine and crag land the ground between the nine points climbs and falls as steeply as they do among themselves)
+        let margin = if mclear { margin } else { margin + 0.10 * arc as f32 + 0.6 * (hts.iter().cloned().fold(f32::MIN, f32::max) - hts.iter().cloned().fold(f32::MAX, f32::min)) };
         let b = ((lo - margin).max(d.min_height), (hi + margin + 25.0).min(d.max_height + 25.0), (river as u32 | tarn as u32) << 15 | (clear as u32) << 14 | ((trib_clear && !volc) as u32) << 3 | ((if trib_clear && !volc { steps_clear } else { !volc }) as u32) << 7 | (mclear as u32) << 13 | (dclear as u32) << 16 | (karst as u32) << 30);
         b
     }
@@ -839,6 +855,50 @@ mod tests {
             }
         }
         assert!(same * 10 > fresh.bounds.len() * 9);
+    }
+
+    /// The ground of a node in an alpine range stays inside its height bounds: a node whose peak stood out of them was
+    /// not drawn while the peak was in view, and the stones on it hung in the air.
+    #[test]
+    fn alpine_ground_stays_inside_the_node_bounds() {
+        let scene: serde_json::Value = serde_json::from_str(include_str!("../scenes/biomes/site_alpine.json")).unwrap();
+        let u: crate::universe::Universe = serde_json::from_value(scene["universe"].clone()).unwrap();
+        let cosmos = crate::universe::Cosmos::build(u, 7, 40.0).unwrap();
+        let home = &cosmos.bodies[cosmos.home];
+        let data = &home.data;
+        let stamps = std::sync::Arc::new(Stamps::default());
+        let at = home.def.spawn.unwrap();
+        let spot = cosmos.site(cosmos.home, at[0], at[1]).to_body(DVec3::ZERO).normalize();
+        let (h0, _) = data.height_river(WPos::from_d(spot * data.radius), spot.as_vec3(), &stamps);
+        let cam = spot * (data.radius + h0 as f64 + 2.0);
+        let mut t = Terrain::new();
+        let view = BodyView { index: 0, id: 0, data, stamps: &stamps, cam, center_rel: -cam, b2r: DMat3::IDENTITY, planes: None, max_dist: 3000.0 };
+        t.select(&view, &mut vec![], 8192);
+        let (mut nodes, mut worst) = (0, 0.0f32);
+        let mut out = 0;
+        for n in t.bounds.values() {
+            let arc = 2.0 * n.patch.angle * data.radius;
+            if !(8.0..1500.0).contains(&arc) || (n.patch.dir0 - spot).length() * data.radius > 3000.0 { continue; }
+            nodes += 1;
+            let ex = n.patch.dir0.any_orthonormal_vector();
+            let ey = n.patch.dir0.cross(ex);
+            for j in 0..81 {
+                // (inside the circle that fits in the patch)
+                let r = arc * 0.34 * ((j % 9) as f64 / 8.0);
+                let a = (j / 9) as f64 * 0.698;
+                let dir = (n.patch.dir0 + (ex * a.cos() + ey * a.sin()) * (r / data.radius)).normalize();
+                let (h, _) = data.height_river(WPos::from_d(dir * data.radius), dir.as_vec3(), &stamps);
+                let o = (n.bounds.0 - h).max(h - n.bounds.1);
+                out += (o > 0.0) as u32;
+                worst = worst.max(o);
+                if o > 0.0 {
+                    println!("node of {arc} m, {o} m out, bounds {:?}", n.bounds);
+                }
+            }
+        }
+        println!("{nodes} nodes, {out} points out of their bounds, by {worst} m at most");
+        assert!(nodes > 200);
+        assert!(worst <= 0.0, "{worst} m");
     }
 
     #[test]

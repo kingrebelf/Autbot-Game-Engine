@@ -751,6 +751,9 @@ pub struct LightState {
     pub steer: f64,
     /// height offset left from the level before, eased away
     pub y_off: f64,
+    /// it came to this level at rest: parked, it stays at the height it stood at (on a deck, a ramp, a ferry, which
+    /// this level's ground knows nothing of)
+    pub stood: bool,
     /// how far the wheels have rolled, m (for drawing them)
     pub rolled: f64,
 }
@@ -1023,7 +1026,7 @@ pub fn transition(sim: &mut Sim, st: &mut LevelState, def: &VehicleDef, to: Leve
                 let fwd = -r.col(2);
                 let yaw = yaw_of(fwd);
                 let gh = ground(rb.pos.x, rb.pos.z);
-                st.light = LightState { pos: rb.pos, yaw, speed: rb.v.dot(fwd), yaw_rate: rb.w.dot(r.col(1)), steer: 0.0, y_off: rb.pos.y - (gh + st.shape.com_height), rolled: rb.wheels.first().map(|w| w.angle).unwrap_or(0.0) * st.shape.wheels.first().map(|w| w.radius).unwrap_or(0.3) };
+                st.light = LightState { pos: rb.pos, yaw, speed: rb.v.dot(fwd), yaw_rate: rb.w.dot(r.col(1)), steer: 0.0, y_off: rb.pos.y - (gh + st.shape.com_height), stood: rb.v.length() < 0.3, rolled: rb.wheels.first().map(|w| w.angle).unwrap_or(0.0) * st.shape.wheels.first().map(|w| w.radius).unwrap_or(0.3) };
                 if let Some(p) = &st.path {
                     st.progress = p.project(rb.pos, Some(st.progress), 50.0);
                 }
@@ -1107,7 +1110,10 @@ fn step_light(sim: &mut Sim, st: &mut LevelState, me: u32, dt: f64, nbs: &[Neigh
     let yaw_mid = l.yaw + l.yaw_rate * dt * 0.5;
     l.pos += fwd_of(yaw_mid) * (l.speed * dt);
     l.yaw += l.yaw_rate * dt;
-    l.y_off *= (-dt * 3.0).exp();
+    l.stood &= l.speed == 0.0 && st.path.is_none();
+    if !l.stood {
+        l.y_off *= (-dt * 3.0).exp();
+    }
     let (r, gh) = light_frame(l.pos, l.yaw, &st.shape, ground);
     l.pos.y = gh + st.shape.com_height + l.y_off;
     write_light(sim, st, r);
@@ -1563,15 +1569,18 @@ impl Fleet {
             let st = self.pairs.remove(key).unwrap_or_default();
             isl_pairs[k].push((*key, st));
         }
-        let results: Vec<(Vec<((u32, u32), PairState)>, f64)> = buckets
-            .par_iter_mut()
-            .zip(isl_pairs.into_par_iter())
-            .zip(isl_bodies.par_iter_mut())
-            .map(|((bucket, mut pairs), loose)| {
-                let t_col = run_island(bucket, &mut pairs, loose, nsteps, h, cfg, now);
-                (pairs, t_col)
-            })
-            .collect();
+        // (on the frame's own threads: on the shared ones the frame would wait for whatever else runs there)
+        let results: Vec<(Vec<((u32, u32), PairState)>, f64)> = crate::engine::frame_pool().install(|| {
+            buckets
+                .par_iter_mut()
+                .zip(isl_pairs.into_par_iter())
+                .zip(isl_bodies.par_iter_mut())
+                .map(|((bucket, mut pairs), loose)| {
+                    let t_col = run_island(bucket, &mut pairs, loose, nsteps, h, cfg, now);
+                    (pairs, t_col)
+                })
+                .collect()
+        });
         for (i, b) in isl_bodies.into_iter().flat_map(|l| l.bodies) {
             self.bodies[i] = b;
         }

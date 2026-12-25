@@ -54,6 +54,8 @@ pub struct Inst {
     pub offsets: Vec<[f32; 8]>,
     /// whether the skinner was given offsets last frame
     pub live: bool,
+    /// seconds since its last step (see [`every`])
+    pub waited: f32,
 }
 
 /// A frame's request: entity, model key, its palette.
@@ -70,6 +72,8 @@ pub struct Stats {
     pub ms: f32,
     pub simulated: usize,
     pub particles: usize,
+    /// whose turn it was not (see [`every`])
+    pub held: usize,
     pub over_budget: usize,
     pub faded: usize,
 }
@@ -177,6 +181,14 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
     if let Some(m) = w.models.get(&key) {
         return m.clone();
     }
+    let built = build(path, model, spec, console);
+    w.models.insert(key, built.clone());
+    built
+}
+
+/// The proxy of a model (None: nothing of it is simulated). Reads the file again and takes a few milliseconds: for
+/// models that come while the game runs, away from the frame.
+pub fn build(path: &str, model: &crate::anim::Model, spec: &Value, console: &mut Vec<String>) -> Option<Arc<sim::ClothModel>> {
     let t0 = std::time::Instant::now();
     let parts = match parts_of(path, model, spec) {
         Ok(p) => p,
@@ -185,7 +197,7 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
             vec![]
         }
     };
-    let built = if parts.iter().any(|p| p.pin.iter().any(|w| *w < 0.999)) {
+    if parts.iter().any(|p| p.pin.iter().any(|w| *w < 0.999)) {
         let pos: Vec<Vec3> = model.rest.vertices.iter().map(|v| Vec3::from(v.pos)).collect();
         let tris: Vec<[u32; 3]> = model.rest.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
         let mut simulated = vec![false; pos.len()];
@@ -210,9 +222,7 @@ fn model_for(w: &mut ClothWorld, path: &str, model: &crate::anim::Model, spec: &
         }
     } else {
         None
-    };
-    w.models.insert(key, built.clone());
-    built
+    }
 }
 
 /// Whether entity `id` (posed this frame) has cloth to simulate: then it keeps being posed (never rests).
@@ -221,13 +231,13 @@ pub fn wants(e: &Engine, id: u32) -> bool {
 }
 
 /// Called by the animation tick after an entity was posed (its palette is in `e.anims` palette scratch).
-pub fn queue(e: &mut Engine, id: u32, mesh: &str, model: &Arc<crate::anim::Model>, pal: &[Mat4]) {
+pub fn queue(e: &mut Engine, id: u32, mesh: &str, model: &Arc<crate::anim::Model>, pal: Vec<Mat4>) {
     if !e.settings.cloth || model.prims.is_empty() {
         return;
     }
     let Some(inst) = e.anims.inst.get(&id) else { return };
     let base_vertex = inst.range.base_vertex;
-    let spec = e.scripts.ctx.borrow().entities.iter().find(|x| x.id == id).and_then(|x| x.data.get("cloth").cloned()).unwrap_or(Value::Null);
+    let spec = e.scripts.ctx.borrow().entity(id).and_then(|x| x.data.get("cloth").cloned()).unwrap_or(Value::Null);
     let mut console = vec![];
     let m = model_for(&mut e.anims.cloth, mesh, model, &spec, &mut console);
     for c in console {
@@ -236,7 +246,7 @@ pub fn queue(e: &mut Engine, id: u32, mesh: &str, model: &Arc<crate::anim::Model
     if m.is_none() {
         return;
     }
-    e.anims.cloth.jobs.push(Job { id, key: key_of(mesh, &spec), model: model.clone(), pal: pal.to_vec(), base_vertex });
+    e.anims.cloth.jobs.push(Job { id, key: key_of(mesh, &spec), model: model.clone(), pal, base_vertex });
 }
 
 /// The wind at a place and time, in world space (m/s): the same travelling gust fronts the trees sway in
@@ -256,6 +266,17 @@ pub fn wind_at(p: Vec3, t: f32, strength: f32) -> Vec3 {
 /// 2.5 m, a turn of more than 75 degrees, or a new scale.
 pub fn teleported(moved: Vec3, turn_degrees: f32, scale_change: f32) -> bool {
     moved.length() > 2.5 || turn_degrees > 75.0 || scale_change > 1e-3
+}
+
+/// How often a character's cloth is stepped, in frames: every frame up close, every 2nd past half of `reach` (where
+/// it has fewer substeps too), every 4th out of view (a crowd stands behind the camera as well as before it, and its
+/// shadows and reflections still move). In between the offsets stay as they were, relative to the moving body.
+pub fn every(seen: Option<(bool, f32)>, reach: f32) -> u64 {
+    match seen {
+        Some((false, _)) => 4,
+        Some((true, d)) if d > reach * 0.5 => 2,
+        _ => 1,
+    }
 }
 
 /// After the animation tick: step the queued entities and give the skinner their offsets.
@@ -285,14 +306,17 @@ pub fn run(e: &mut Engine, dt: f32) {
     let time = e.time as f32;
     let wind = e.settings.wind;
     // the entities' transforms, sit and rag doll state
-    let ids: std::collections::HashSet<u32> = queued.clone();
-    let xfs: HashMap<u32, (Vec3, Quat, Vec3, bool)> = e.scripts.ctx.borrow().entities.iter().filter(|x| ids.contains(&x.id)).map(|x| (x.id, (Vec3::from(x.position), x.rotation_quat(), Vec3::from(x.scale), x.snap_to_ground))).collect();
+    let xfs: HashMap<u32, (Vec3, Quat, Vec3, bool)> = {
+        let c = e.scripts.ctx.borrow();
+        queued.iter().filter_map(|id| c.entity(*id)).map(|x| (x.id, (Vec3::from(x.position), x.rotation_quat(), Vec3::from(x.scale), x.snap_to_ground))).collect()
+    };
     let cam = e.renderer.skin.seen.clone();
     // nearest first, within the budget
     let mut order: Vec<(f32, Job)> = jobs.into_iter().map(|j| (cam.get(&j.base_vertex).map_or(0.0, |s| s.1), j)).collect();
     order.sort_by(|a, b| a.0.total_cmp(&b.0));
     struct Work {
         id: u32,
+        dt: f32,
         key: String,
         m: Arc<sim::ClothModel>,
         pal: Vec<Mat4>,
@@ -308,6 +332,8 @@ pub fn run(e: &mut Engine, dt: f32) {
         model: Arc<crate::anim::Model>,
     }
     let mut work: Vec<Work> = vec![];
+    let on_gpu = e.renderer.skin.len() > 0;
+    let (frame, body) = (e.anims.frame, e.character.body_entity);
     let mut used = 0usize;
     for (d, j) in order {
         let Some(Some(m)) = e.anims.cloth.models.get(&j.key).cloned() else { continue };
@@ -324,11 +350,19 @@ pub fn run(e: &mut Engine, dt: f32) {
         }
         used += free;
         let (pos, rot, scale, snap) = xfs.get(&j.id).copied().unwrap_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE, false));
-        let inst = e.anims.cloth.inst.entry(j.id).or_insert_with(|| Inst { key: j.key.clone(), state: sim::State::new(&m), xf: None, fade: 0.0, lod: "off", distance: d, resets: 0, ms: 0.0, max_offset: 0.0, offsets: vec![], live: false });
+        let inst = e.anims.cloth.inst.entry(j.id).or_insert_with(|| Inst { key: j.key.clone(), state: sim::State::new(&m), xf: None, fade: 0.0, lod: "off", distance: d, resets: 0, ms: 0.0, max_offset: 0.0, offsets: vec![], live: false, waited: 0.0 });
         if inst.key != j.key {
             inst.key = j.key.clone();
             inst.state = sim::State::new(&m);
         }
+        inst.waited += dt;
+        // (the skinner keeps the offsets it has; skinning on the processor starts from none in every frame)
+        let pace = if on_gpu && inst.live && inst.state.ready() && Some(j.id) != body { every(cam.get(&j.base_vertex).copied(), dist_max) } else { 1 };
+        if !(frame + j.id as u64).is_multiple_of(pace) {
+            stats.held += 1;
+            continue;
+        }
+        let dt = std::mem::take(&mut inst.waited);
         let mut state = std::mem::take(&mut inst.state);
         state.off = m.parts.iter().map(|p| over.off.iter().any(|o| o == &p.name || o == &p.kind || p.kind.strip_prefix("cloth:") == Some(o.as_str()))).collect();
         // the entity's motion: teleports reset, the rest is fed in with inertia
@@ -386,7 +420,7 @@ pub fn run(e: &mut Engine, dt: f32) {
                 prm.seat = Some([x0, x1, z0, z1, y - 0.005]);
             }
         }
-        work.push(Work { id: j.id, key: j.key, m, pal: j.pal, state, prm, fade, reset, shift, lod, distance: d, out: vec![], ms: 0.0, model: j.model });
+        work.push(Work { dt, id: j.id, key: j.key, m, pal: j.pal, state, prm, fade, reset, shift, lod, distance: d, out: vec![], ms: 0.0, model: j.model });
     }
     {
         use rayon::prelude::*;
@@ -399,7 +433,7 @@ pub fn run(e: &mut Engine, dt: f32) {
                     if let Some((mx, k)) = w.shift {
                         sim::shift(&mut w.state, |x| x.lerp(mx.transform_point3(x), k));
                     }
-                    sim::step(&w.m, &mut w.state, &w.pal, &w.prm, dt.clamp(1e-4, 1.0 / 15.0));
+                    sim::step(&w.m, &mut w.state, &w.pal, &w.prm, w.dt.clamp(1e-4, 1.0 / 15.0));
                 }
                 sim::offsets(&w.m, &w.state, w.fade, &mut w.out);
                 w.ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -449,7 +483,7 @@ fn state_tool(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let global = json!({
         "enabled": e.settings.cloth, "budget": e.settings.cloth_budget, "distance": e.settings.cloth_distance,
         "simulated": s.simulated, "particles": s.particles, "ms": (s.ms * 1000.0).round() / 1000.0,
-        "over_budget": s.over_budget, "faded_out": s.faded,
+        "held": s.held, "over_budget": s.over_budget, "faded_out": s.faded,
         "models": w.models.iter().filter_map(|(k, m)| m.as_ref().map(|m| json!({"model": k, "particles": m.rest.len(), "free": sim::free_particles(m), "parts": m.parts.len(), "capsules": m.capsules.len()}))).collect::<Vec<_>>(),
     });
     let Some(id) = p.get("id").and_then(Value::as_u64) else { return Ok(global) };

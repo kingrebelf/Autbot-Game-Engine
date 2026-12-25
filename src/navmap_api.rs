@@ -1031,10 +1031,10 @@ pub fn tick(e: &mut Engine, dt: f32) {
     }
     // what scripts can read back
     {
-        let st: HashMap<u32, String> = e.nav.agents.iter().map(|(id, a)| (*id, serde_json::to_value(&a.state).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())).collect();
         let w = world(e);
         let mut c = e.scripts.ctx.borrow_mut();
-        c.nav_status = st;
+        c.nav_status.clear();
+        c.nav_status.extend(e.nav.agents.iter().map(|(id, a)| (*id, a.state.name())));
         c.nav_world = Some(w);
     }
     if e.nav.minimap.enabled {
@@ -1141,7 +1141,7 @@ fn tick_agents(e: &mut Engine, dt: f32) {
             if e.nav.live && let Ok(to) = &to {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (g, w, profile, to) = (probe(e), w.clone(), a.profile.clone(), to.clone());
-                rayon::spawn(move || {
+                crate::engine::side_pool().spawn(move || {
                     let r = crate::robust::guard_result("the route planner", || Planner { ground: &g, world: &w, profile: &profile, cell: None }.plan(&from, &to));
                     let _ = tx.send(r);
                 });
@@ -1300,6 +1300,7 @@ fn refresh_route(e: &mut Engine) {
     r.job = Some(rx);
     let (w, g) = (world(e), probe(e));
     std::thread::spawn(move || {
+        crate::robust::step_back();
         let profile = Profile::preset(if driving { "car" } else { "walker" }).unwrap_or_default();
         let (a, b) = (locate(&w, me, None), locate(&w, goal, None));
         let end = |x: End| if driving { End::Out(x.p2()) } else { x };
@@ -1496,7 +1497,7 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     }
     let st = e.nav.mini_style.as_ref().map(|s| s.1.clone()).unwrap_or_else(|| Style::preset("minimap").unwrap());
     let ctx = e.scripts.ctx.borrow();
-    let npcs: Vec<P2> = e.nav.agents.keys().filter_map(|id| ctx.entities.iter().find(|x| x.id == *id)).map(|x| [x.position[0], x.position[2]]).collect();
+    let npcs = places_of(&ctx.entities, e.nav.agents.keys().copied());
     let heading = if m.rotate { e.yaw_deg() } else { 0.0 };
     let blips: Vec<Blip> = e.game_ui.widgets.values().filter(|w| w.kind == "marker" && w.visible).filter_map(|w| {
         let q = w.position?;
@@ -1505,6 +1506,22 @@ pub fn minimap_glyphs(e: &Engine, w: u32, h: u32, g: &mut Vec<Glyph>) -> Option<
     let view = MiniView { scale: e.settings.hud_scale, blips: &blips, cfg: m, heading, radius: m.radius_m, n: c.n, image_center: c.center, image_heading: c.heading, image_extent: c.extent, player: player_xyz(e), yaw_deg: e.yaw_deg(), style: &st, world: e.nav.worlds.get(&body_name(e)).map(|w| &**w), npcs: &npcs };
     draw_minimap(&view, w, h, g);
     Some((c.ver, c.n, c.colors.clone(), minimap_image_view(&view)))
+}
+
+/// Where these entities stand (x, z), in one walk through the list: a city has hundreds of people among tens of
+/// thousands of entities, and looking for each by itself took 2 ms a frame.
+fn places_of(entities: &[crate::scene::Entity], ids: impl Iterator<Item = u32>) -> Vec<P2> {
+    let ids: rustc_hash::FxHashSet<u32> = ids.collect();
+    let mut out = Vec::with_capacity(ids.len());
+    for x in entities {
+        if out.len() == ids.len() {
+            break;
+        }
+        if ids.contains(&x.id) {
+            out.push([x.position[0], x.position[2]]);
+        }
+    }
+    out
 }
 
 /// Something to go to: a marker of the game UI.
@@ -1799,6 +1816,15 @@ mod tests {
     use super::*;
     use crate::nav::world::{Door, Floor, Room, Stair};
     use crate::universe::{Cosmos, Universe};
+
+    #[test]
+    fn people_are_found_in_one_walk() {
+        let ent = |id: u32| crate::scene::Entity { id, position: [id as f32, 5.0, -(id as f32)], ..Default::default() };
+        let all: Vec<_> = (1..50).map(ent).collect();
+        // those that are gone (or never were) are left out, and nobody shows twice
+        assert_eq!(places_of(&all, [40, 7, 999, 7].into_iter()), vec![[7.0, -7.0], [40.0, -40.0]]);
+        assert!(places_of(&all, std::iter::empty()).is_empty());
+    }
 
     /// The default star system, and a probe on the home planet at its spawn site.
     fn planet() -> (Cosmos, BodyProbe) {

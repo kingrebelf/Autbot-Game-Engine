@@ -95,6 +95,10 @@ pub struct Entity {
     /// merged block proxies and open a building's shell when the player walks in.
     #[serde(skip)]
     pub hidden: bool,
+    /// Not drawn this frame, though its light shines (runtime only): lamps of rooms seen from the street, where a shell
+    /// smaller than the rooms would leave them hanging in the open.
+    #[serde(skip)]
+    pub unseen: bool,
     /// Id of the parent entity (0 = none). Position, rotation and scale stay world values; the child keeps its
     /// offset from the parent and follows it (see sceneedit/xform.rs).
     #[serde(skip_serializing_if = "is_zero_u32")]
@@ -155,7 +159,7 @@ impl Default for Entity {
             stream: None,
             lifecycle: None,
             interior: String::new(),
-            hidden: false,
+            hidden: false, unseen: false,
             parent: 0,
         }
     }
@@ -740,7 +744,7 @@ mod tests {
 
     #[test]
     fn entity_json_round_trip() {
-        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), foot_ik: true, animation_source: "models/other.glb".into(), light: Some(Default::default()), parent: 4, hidden: false, stream: Some(false), lifecycle: None, interior: String::new() };
+        let e = Entity { id: 9, name: "n".into(), mesh: "tree:oak".into(), position: [1.5, -2.25, 3.0], rotation: [90.0, 0.0, 45.0], scale: [2.0, 3.0, 4.0], color: [0.1, 0.2, 0.3], emissive: 2.0, snap_to_ground: true, script: "fn update(dt) {}".into(), tags: vec!["a".into(), "b".into()], data: json!({"hp": 3, "items": ["x"]}), collider: false, body: String::new(), dynamic: true, material: "wood".into(), density: 0.0, mass: 12.5, velocity: [0.0, -1.0, 0.0], restitution: Some(0.5), friction: None, upright: false, animation: "walk".into(), animation_speed: 1.5, animation_once: true, anim_graph: json!({"node": "walk"}), anim_params: json!({"speed": 1.5}).as_object().unwrap().clone(), foot_ik: true, animation_source: "models/other.glb".into(), light: Some(Default::default()), parent: 4, hidden: false, unseen: false, stream: Some(false), lifecycle: None, interior: String::new() };
         let text = serde_json::to_string(&e).unwrap();
         let back: Entity = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_value(&back).unwrap(), serde_json::to_value(&e).unwrap());

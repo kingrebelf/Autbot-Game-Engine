@@ -27,11 +27,17 @@ impl TownMeshes {
         self.waiting.len() < MOST_WAITING && !self.waiting.contains(name) && !self.refused.contains(name)
     }
 
+    /// Meshes being made.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
     /// Start making a mesh from the recipe in an entity's data.
     pub fn ask(&mut self, name: &str, data: &Value) {
         self.waiting.insert(name.to_string());
         let (name, data, done) = (name.to_string(), data.clone(), self.done.clone());
-        rayon::spawn(move || {
+        // (not rayon's shared pool: a dozen buildings coming into view would take every core from the frame)
+        crate::engine::side_pool().spawn(move || {
             let m = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::architect::kit::from_data(&data))).unwrap_or(None);
             done.lock().unwrap_or_else(|e| e.into_inner()).push((name, m));
         });

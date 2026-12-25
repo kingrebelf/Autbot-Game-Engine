@@ -858,11 +858,50 @@ fn town_net(era: &str, region: &str, kind: &str, pop: u32, seed: u64) -> (RoadNe
     (net, plan.features.iter().filter(|f| f.kind == "bus_stop").map(|f| Vec2::new(f.pos[0], f.pos[2])).collect())
 }
 
+/// A village of 1300 and a modern town on one network, with an open road between them: cars, buses and parked cars
+/// keep to the town.
+#[test]
+fn no_cars_in_a_town_from_before_cars() {
+    let street = |a: (f32, f32), b: (f32, f32), year| RoadInput { year, ..road(&[a, b], "local") };
+    let mut roads = vec![];
+    for k in 0..4 {
+        let z = k as f32 * 120.0;
+        for (x0, year) in [(0.0, Some(1300)), (600.0, None)] {
+            roads.push(street((x0, z), (x0 + 360.0, z), year));
+            roads.push(street((x0 + z, 0.0), (x0 + z, 360.0), year));
+        }
+    }
+    roads.push(street((360.0, 120.0), (600.0, 120.0), None));
+    let (mut net, _) = RoadNetwork::from_inputs(&roads, Config::default(), &|_, _| 0.0);
+    let old = |net: &RoadNetwork, r: u32| net.road(RoadId(r)).unwrap().motoring() == 0.0;
+    assert!(net.lanes_iter().any(|l| old(&net, l.id.road)) && net.lanes_iter().any(|l| !old(&net, l.id.road)));
+    let places: Vec<Vec2> = [[60.0, 5.0], [300.0, 125.0], [660.0, 5.0], [900.0, 125.0], [780.0, 245.0]].map(Vec2::from).to_vec();
+    let mut sim = TrafficSim::new(TrafficConfig { density: 3.0, hour: Some(8.0), seed: 3, parked_share: 1.0, ..Default::default() });
+    sim.hour = 8.0;
+    sim.stops = bus::round(&net, &places);
+    assert!(sim.stops.len() >= 2 && sim.stops.iter().all(|s| !old(&net, s.lane.road)), "{:?}", sim.stops);
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.cars.len() > 20, "{}", sim.cars.len());
+    let mut wrong = 0;
+    for _ in 0..6000 {
+        sim.step(&mut net, 0.1);
+        wrong += sim.cars.iter().filter(|c| match c.seg { Seg::Lane(l) => old(&net, l.road), _ => false }).count();
+        wrong += sim.cars.iter().filter_map(|c| c.pos).filter(|p| p.x < 340.0).count();
+    }
+    assert_eq!(wrong, 0);
+    assert!(sim.stats.trips_done > 5, "{}", sim.stats.trips_done);
+    // asked for all the same
+    let mut sim = TrafficSim::new(TrafficConfig { density: 3.0, hour: Some(8.0), seed: 3, any_year: true, ..Default::default() });
+    sim.hour = 8.0;
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.cars.iter().any(|c| matches!(c.seg, Seg::Lane(l) if old(&net, l.road))));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn town_run_at(era: &str, region: &str, kind: &str, pop: u32, seed: u64, density: f32, secs: f32, hour: f32) -> (usize, usize, u32, f32, u32, String) {
     let (mut net, places) = town_net(era, region, kind, pop, seed);
     let st = net.stats();
-    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(hour), seed: 7, ..Default::default() });
+    let mut sim = TrafficSim::new(TrafficConfig { density, hour: Some(hour), seed: 7, any_year: true, ..Default::default() });
     sim.hour = hour;
     sim.stops = bus::round(&net, &places);
     spawn::fill(&mut sim, &mut net);
@@ -950,6 +989,86 @@ fn buses_go_round_the_stops() {
         sim.step(&mut net, 0.1);
     }
     assert!(sim.cars.is_empty());
+}
+
+/// A city of straight streets every 200 m, `half` of them to each side of the middle.
+fn big_grid(half: i32) -> RoadNetwork {
+    let r = half as f32 * 200.0;
+    let mut roads = vec![];
+    for k in -half..=half {
+        let c = k as f32 * 200.0;
+        let class = if k % 3 == 0 { "main" } else { "street" };
+        roads.push(road(&[(c, -r - 60.0), (c, r + 60.0)], class));
+        roads.push(road(&[(-r - 60.0, c), (r + 60.0, c)], class));
+    }
+    build(&roads)
+}
+
+/// In a big city the traffic is round the camera, as dense as the streets ask for, and goes with it.
+#[test]
+fn traffic_follows_the_camera_through_a_big_city() {
+    let mut net = big_grid(12);
+    assert!(net.stats().lane_km > BIG_NETWORK_M / 1000.0);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(17.0), seed: 3, ..Default::default() });
+    sim.focus = Some(Vec2::new(-1000.0, 0.0));
+    spawn::fill(&mut sim, &mut net);
+    assert!(sim.windowed());
+    let around = |sim: &TrafficSim, p: Vec2, r: f32| sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving) && c.pos.is_some_and(|q| q.distance(p) < r)).count();
+    for _ in 0..50 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net);
+    let here = around(&sim, Vec2::new(-1000.0, 0.0), 1400.0);
+    assert!(here as f32 > want * 0.8, "{here} of {want}");
+    assert_eq!(around(&sim, Vec2::new(2000.0, 0.0), 1000.0), 0);
+    // off to the other end: the streets there fill within a few seconds, the old ones are left
+    sim.focus = Some(Vec2::new(1000.0, 200.0));
+    for _ in 0..100 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net).min(sim.cfg.max_cars as f32);
+    let there = around(&sim, Vec2::new(1000.0, 200.0), 1400.0);
+    assert!(there as f32 > want * 0.8, "{there} of {want}");
+    assert_eq!(around(&sim, Vec2::new(-2000.0, 0.0), 1000.0), 0);
+    assert!(sim.cars.len() <= sim.cfg.max_cars * 2);
+    // the small hours: the streets empty within a minute
+    sim.cfg.hour = Some(2.0);
+    sim.hour = 2.0;
+    for _ in 0..600 {
+        sim.step(&mut net, 0.1);
+    }
+    let want = spawn::target_count(&sim, &net);
+    let there = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).count();
+    assert!((there as f32) < want * 1.5 + 60.0, "{there} of {want}");
+}
+
+/// Cars that go where the traffic divides instead of by the best way keep moving and keep apart.
+#[test]
+fn a_big_city_keeps_moving() {
+    let mut net = big_grid(8);
+    let mut sim = TrafficSim::new(TrafficConfig { hour: Some(8.0), seed: 5, ..Default::default() });
+    sim.focus = Some(Vec2::ZERO);
+    spawn::fill(&mut sim, &mut net);
+    let (mut speed, mut n) = (0.0, 0);
+    let mut hits = 0;
+    for step in 0..1800 {
+        sim.step(&mut net, 0.1);
+        if step % 100 == 99 {
+            hits += overlaps(&sim).len();
+        }
+        if step >= 900 {
+            let v: Vec<f32> = sim.cars.iter().filter(|c| matches!(c.state, CarState::Driving)).map(|c| c.v).collect();
+            speed += v.iter().sum::<f32>() / v.len().max(1) as f32;
+            n += 1;
+        }
+    }
+    let kmh = speed / n as f32 * 3.6;
+    let stuck = sim.cars.iter().filter(|c| c.stuck > 120.0).count();
+    println!("{} cars, {kmh:.1} km/h, {stuck} stuck, {} trips, {:.2} ms a step", sim.cars.len(), sim.stats.trips_done, sim.stats.ms_step);
+    assert!(sim.cars.len() > 400 && kmh > 8.0, "{} cars at {kmh:.1} km/h", sim.cars.len());
+    assert!(stuck * 50 < sim.cars.len(), "{stuck} of {} stuck", sim.cars.len());
+    assert!(sim.stats.trips_done > 100);
+    assert!(hits <= 2, "{hits} overlaps");
 }
 
 /// On a road with two lanes each way, reached by a turn, a bus stands in the lane beside the pavement.
@@ -1053,4 +1172,27 @@ fn a_bus_goes_on_with_a_queue_behind_it() {
     assert!(bus::may_go(&sim, &net, &sim.cars[0]), "the queue behind it waits");
     sim.cars[1].v = 8.0;
     assert!(!bus::may_go(&sim, &net, &sim.cars[0]), "a car is coming");
+}
+
+/// Streets are white, black, grey and silver with a little blue and red; firms buy white vans.
+#[test]
+fn cars_wear_the_colours_of_a_real_street() {
+    use super::spawn::paint_for;
+    let shares = |kind: BodyKind| {
+        let n = 1000;
+        let (mut plain, mut white, mut pink) = (0, 0, 0);
+        for k in 0..n {
+            let c = paint_for(kind, (k as f32 + 0.5) / n as f32);
+            let (lo, hi) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+            plain += (hi - lo < 0.04) as u32;
+            white += (lo > 0.6) as u32;
+            // red with blue in it and no green, bright enough to glow in the sun
+            pink += (c[0] > 0.1 && c[2] > c[1] * 2.0 + 0.02) as u32;
+        }
+        (plain, white, pink)
+    };
+    let (plain, white, pink) = shares(BodyKind::Sedan);
+    assert!((760..880).contains(&plain) && (240..340).contains(&white) && pink == 0, "{plain} {white} {pink}");
+    let (plain, white, pink) = shares(BodyKind::Van);
+    assert!(plain > 880 && white > 650 && pink == 0, "{plain} {white} {pink}");
 }

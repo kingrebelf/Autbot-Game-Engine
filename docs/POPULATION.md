@@ -8,6 +8,22 @@ them, react in character, tell their friends, and are saved with scenes and save
 
 ![Residents on their way to work at half past eight, in the headless engine](images/residents_street.jpg)
 
+## A city comes alive by itself
+
+When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its
+streets get lanes, traffic lights and crossings, and traffic starts. Nobody has to ask. The people are made on another
+thread, the road network in one go as soon as the last building stands. Towns from before 1912 get people but no cars, also when they share a world with modern ones, and people from before 1900 wear plain wool and linen instead of today's clothes.
+
+- The setting `city_life: false` (`set_settings {"city_life": false}`) turns it off: then only what you ask for
+  happens.
+- What you do by hand counts: a population from `populate_district`, a network from `road_network_build` or traffic
+  from `traffic_start` is left as it is, and people sent away with `clear_population` or traffic stopped with
+  `traffic_stop` do not come back by themselves.
+- Another plan under the same name gets new people; those of a plan that is cleared leave.
+- A scene does not hold tens of thousands of people it can make again: above 4,000 who came by themselves it keeps only
+  what the player changed about them (opinions, memories of the player, injuries, arrests), and the plans and the seed do
+  the rest. The road network is made again as well.
+
 ## Quick start
 
     plan_city {name: "metro", population: 3000, build: true}      # or plan_settlement {...}
@@ -43,6 +59,10 @@ its `households`, `occupants`, `jobs` (workplace capacity from its use and floor
   `population_info`). `query_residents {near}` leaves out who is out of town. `populate_district` counts them as `commuters`. Some parents
   keep house (`homemaker`), and 3 to 17% of the rest are out of work, more in poor homes. In a plan from before 1920
   nobody has a car: people work the fields around the village or a trade at home.
+- **People from elsewhere**: a downtown has several times more jobs than people. When a plan has at least 200 empty desks,
+  part of the city's planned population that found no home in it comes in for the day by train, bus or car
+  (`incomers`), most to work, one in eight to look round, shop and eat, and goes home in the evening. Metro and railway
+  stations are ways in and out like bus stops, and draw from further round.
 - **Hours**: office hours, school hours, shops on two shifts, bars in the evening, farmers at dawn, builders early,
   nurses, police, firefighters and guards on three shifts round the clock, some working weekends.
 - **Character**: five personality traits (openness, conscientiousness, extraversion, agreeableness, neuroticism),
@@ -127,8 +147,9 @@ Everyone is simulated all the time, at the detail their distance from the player
 
 | Tier | Who | What runs |
 | --- | --- | --- |
-| full | out of doors within `full_m` (140 m), the nearest `max_full` (60) | an entity on the pavements that looks round ten times a second, sight and hearing, reactions |
-| near | out of doors within `near_m` (450 m), the next `max_near` (120) | the same walk, looking round three times a second |
+| full | out of doors within `full_m` (140 m), the nearest `max_full` (100) | an entity on the pavements that looks round ten times a second, sight and hearing, reactions |
+| near | out of doors within `near_m` (450 m), the next `max_near` (300) | the same walk, looking round three times a second |
+| figure | out of doors within `far_m` (700 m), beyond the number of bodies | drawn as a simple walking figure (some 700 triangles, instanced), at most 3,000 |
 | district | everyone else within `remote_m` (4 km) | which building they are in or which trip they are on, decided by needs four times a second |
 | remote | further away | the same, stepped every half hour of game time |
 
@@ -214,7 +235,7 @@ part, which depends on who is around (nobody, in an empty street at night). `set
 
 ## Settings
 
-`set_population {enabled, full_m, near_m, max_full, max_near, remote_m, mesh, walk_clip, idle_clip, events,
+`set_population {enabled, full_m, near_m, far_m, max_full, max_near, remote_m, mesh, walk_clip, idle_clip, events,
 event_rate}`; `population_info` shows them. They are saved with the population.
 
 ## Performance
@@ -225,6 +246,24 @@ a GPU, 30 to 70 of them embodied near the player: 0.04 to 0.09 ms a frame on ave
 positions) nobody stood inside a building or on the carriageway away from a crossing. Remote residents cost one step
 per half hour of game time. Pathfinding is limited to three new routes per frame (shared with other
 NPCs).
+
+In a big city only those near the player are looked at all the time, everyone else when what they are doing ends. Measured
+in the 300,000 people city (`plan_city {describe: "a modern coastal city", population: 300000}`), standing downtown, on
+the same machine:
+
+| Hour | Bodies | Walking figures | Cars driving | Residents, ms a frame | Worst frame, ms |
+|---|---|---|---|---|---|
+| 8:24 | 400 | 5,400 | 2,000 | 2.3 | 19 |
+| 12:36 | 384 | 2,300 | 2,000 | 2.1 | 15 |
+| 17:24 | 400 | 7,800 | 2,000 | 3.3 | 21 |
+| 23:30 | 149 | 70 | 1,140 and falling | 1.0 | 11 |
+
+The worst frames are those in which it is decided who of the 90,000 people within reach is seen (four times a second,
+usually 4 to 5 ms). When the clock is moved by hours, one frame of about a second puts everyone where they would be.
+Traffic takes 2 to 5 ms a frame on top.
+
+`screenshot` waits for the people when the camera or the clock has just jumped, so a picture of another street is not
+empty.
 
 ## Not done yet
 

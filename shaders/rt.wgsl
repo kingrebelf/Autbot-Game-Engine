@@ -10,7 +10,12 @@
 // the plants were laid in: a point `rel` of this frame is `rel + G.rt_off.xyz` in it.
 // ---------------------------------------------------------------------------
 
-@group(0) @binding(14) var rt_tlas: acceleration_structure;
+// `RtScene` and `RtQuery` are these plain types on a GPU that cannot tell the triangle a ray hit, and the ones that
+// return its corners where it can; the lines that begin with `//RT_HITS ` are part of the shader only there
+// (raytrace.rs rt_source).
+alias RtScene = acceleration_structure;
+alias RtQuery = ray_query;
+@group(0) @binding(14) var rt_tlas: RtScene;
 @group(0) @binding(20) var rt_tlas_plants: acceleration_structure;
 // Instance custom data: bits 22-23 what it is (0 plant, 1 terrain, 2 entity); for a plant bits 0-21 are
 // where its leaf triangles start in rt_leaf (only the leaf geometry is not opaque, so only those reach the
@@ -178,26 +183,35 @@ fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
     if (G.rt.x < 0.5) { return vec4f(0.0); }
     // (the ground and the entities, solid, in the main TLAS: no leaf cards to cut out, so no candidates to test. rt_closest, which
     // tests the leaves, crashed lavapipe here in a fragment shader; the screen shows most trees anyway)
-    var rq: ray_query;
+    var rq: RtQuery;
     rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, 0.0, tmax, o_rel + G.rt_off.xyz, d));
     while (rayQueryProceed(&rq)) {}
     let hq = rayQueryGetCommittedIntersection(&rq);
     if (hq.kind == RAY_QUERY_INTERSECTION_NONE) { return vec4f(0.0); }
     let h = vec2f(hq.t, f32(hq.instance_custom_data >> 22u));
     let hp = o_rel + d * h.x;
-    let n = -d;
     let up = normalize(hp - G.planet.xyz);
-    // (plants dark green, the ground earth brown, entities, mostly walls, a light grey)
-    var alb = vec3f(0.30, 0.29, 0.27);
+    var face = rt_face_none(d);
+    //RT_HITS face = rt_face(getCommittedHitVertexPositions(&rq), hq.object_to_world, hq.barycentrics, d);
+    var n = face.n;
+    var emit = vec3f(0.0);
+    // (plants dark green, the ground earth brown and level, entities as rt_entity_look says)
+    var alb = vec3f(0.0);
+    if (h.y > 1.5) {
+        let e = rt_entity_look(hq.instance_custom_data, face, d, h.x * 0.0015, up);
+        alb = e.alb;
+        emit = e.emit;
+    } else { n = up; }
     if (h.y < 0.5) { alb = vec3f(0.07, 0.10, 0.05); } else if (h.y < 1.5) { alb = vec3f(0.13, 0.12, 0.09); }
     let g = gi_ambient(hp + n * 0.05, n);
     var light = mix(sky_ambient(align_to_y(n, up)) * 0.6 * sky_day(up), g.rgb, g.w);
     let L = G.sun_dir.xyz;
     let lu = dot(up, L);
-    if (lu > 0.0 && !rt_occluded(hp + n * 0.05 + L * 0.05, L, 0.0, G.rt.w, RT_MASK_ALL)) {
-        light += G.sun_color.rgb * G.sun_dir.w * (0.45 * lu);
+    let ndl = select(0.45 * lu, max(dot(n, L), 0.0), face.known || h.y < 1.5);
+    if (lu > 0.0 && ndl > 0.0 && !rt_occluded(hp + n * 0.05 + L * 0.05, L, 0.0, G.rt.w, RT_MASK_ALL)) {
+        light += G.sun_color.rgb * G.sun_dir.w * ndl;
     }
-    return vec4f(alb * light, 1.0);
+    return vec4f(alb * light + emit, 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -208,7 +222,8 @@ fn rt_reflect(o_rel: vec3f, d: vec3f, tmax: f32) -> vec4f {
 // - is taken from last frame's picture where that shows the very point hit (reprojected, and the depth there is
 //   that point's), so whatever is on screen reflects fully shaded, lamps, shadows and all;
 // - else shaded from its kind: the ground a plain earth or sand colour, an entity its mesh's mean colour tinted by
-//   its own (custom data, raytrace.rs ent_custom) and its glow, a plant its leaf texture's colour or bark; lit by the
+//   its own (custom data, raytrace.rs ent_custom), its glow and, on a building, rows of windows (rt_entity_look), lit
+//   on the side it really turns to the sun where the GPU returns the triangle hit; a plant its leaf texture's colour or bark; lit by the
 //   light probes (or the sky) and the sun unless a second ray finds the point in shadow.
 // a = 0 where the ray escapes: the caller shows the sky (or what the screen-space march finds, see lit).
 // ---------------------------------------------------------------------------
@@ -241,9 +256,68 @@ fn rt_refl_dir(n: vec3f, v: vec3f, rough: f32, frag: vec2f) -> vec3f {
 
 // An entity's colour and glow from its instance custom data (raytrace.rs ent_custom).
 fn rt_entity_albedo(c: u32) -> vec4f {
-    let q = vec3f(f32(c & 63u), f32((c >> 6u) & 63u), f32((c >> 12u) & 63u)) / 63.0;
+    let q = vec3f(f32(c & 31u) / 31.0, f32((c >> 5u) & 63u) / 63.0, f32((c >> 11u) & 63u) / 63.0);
     let g = f32((c >> 18u) & 15u) * 0.5;
     return vec4f(q * q, g * g);
+}
+
+// The triangle a ray hit: its normal (render frame, towards the ray's start), and the point hit and the normal in the
+// mesh's own frame, where a building stands upright on y = 0. `known`: false where the GPU cannot tell, and the
+// surface is taken to face the ray.
+struct RtFace {
+    n: vec3f,
+    op: vec3f,
+    on: vec3f,
+    known: bool,
+}
+fn rt_face_none(d: vec3f) -> RtFace { return RtFace(-d, vec3f(0.0), vec3f(0.0, 1.0, 0.0), false); }
+fn rt_face(v: array<vec3f, 3>, m: mat4x3f, b: vec2f, d: vec3f) -> RtFace {
+    let e1 = v[1] - v[0];
+    let e2 = v[2] - v[0];
+    let nw = cross(m * vec4f(e1, 0.0), m * vec4f(e2, 0.0));
+    let l = length(nw);
+    if (l < 1e-9) { return rt_face_none(d); }
+    let n = nw / l;
+    return RtFace(select(n, -n, dot(n, d) > 0.0), v[0] + e1 * b.x + e2 * b.y, normalize(cross(e1, e2)), true);
+}
+
+// What an entity looks like to a ray that cannot see it drawn: `alb` its colour in the light, `emit` light it adds by
+// itself (its glow, the sky in its windows, rooms alight after dark).
+struct RtLook {
+    alb: vec3f,
+    emit: vec3f,
+}
+
+// The look of the entity of custom data `c` where a ray along `d` met it. `px`: the size (m) of what the ray stands
+// for there; the windows melt into their mean when they are smaller than that.
+fn rt_entity_look(c: u32, f: RtFace, d: vec3f, px: f32, up: vec3f) -> RtLook {
+    let e = rt_entity_albedo(c);
+    var o = RtLook(e.rgb, e.rgb * e.w);
+    if (((c >> 17u) & 1u) == 0u || abs(f.on.y) > 0.5 && f.known) { return o; }
+    // a building's wall: windows 3 m apart on floors of 3.6 m, as wide and high as most (its own are in entity.wgsl
+    // `facade`, which a ray cannot ask)
+    var win = 0.46;
+    var lit = 0.45;
+    if (f.known) {
+        let q = vec2f(dot(f.op, normalize(vec3f(f.on.z, 0.0, -f.on.x))) / 3.0, f.op.y / 3.6);
+        let far = smoothstep(0.35, 1.2, px);
+        let aa = max(px * 0.3, 0.01);
+        let g = abs(fract(q) - vec2f(0.5, 0.55));
+        let pane = smoothstep(0.38 + aa, 0.38 - aa, g.x) * smoothstep(0.30 + aa, 0.30 - aa, g.y);
+        win = mix(pane, win, far);
+        let cell = vec2i(floor(q * vec2f(0.5, 1.0)));
+        lit = mix(step(hashf(cell.x + i32(f.on.x * 7.0), cell.y, 611u), 0.45), lit, far);
+    }
+    let cs = clamp(-dot(f.n, d), 0.0, 1.0);
+    let F = 0.09 + 0.91 * pow(1.0 - cs, 5.0);
+    let r = align_to_y(reflect(d, f.n), up);
+    // (a mirrored ray that points down sees the street, not the sky)
+    let sky = sky_env_at(vec3f(r.x, abs(r.y), r.z)) * SKY_FILL * G.sun_color.w * sky_day(up) * select(0.35, 1.0, r.y > 0.0);
+    let day = clamp(G.sun_dir.w * max(G.sun_dir.y + 0.1, 0.0) * 3.0, 0.0, 1.0);
+    let night = max(1.0 - smoothstep(0.0, 0.25, day), smoothstep(0.02, 0.35, G.style.y));
+    o.alb = mix(o.alb, vec3f(0.03), win);
+    o.emit = mix(o.emit, sky * F + vec3f(1.0, 0.80, 0.55) * (0.42 * lit * night), win);
+    return o;
 }
 
 // The point `p_rel` (camera-relative, this frame) in last frame's picture, if that shows it: rgb, a = 1; else a = 0.
@@ -300,14 +374,16 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     var t = -1.0;
     var custom = 0u;
     var leaf = vec4f(0.0);
+    var face = rt_face_none(d);
     // the ground and the entities: solid
-    var rq: ray_query;
+    var rq: RtQuery;
     rayQueryInitialize(&rq, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, 0.0, tmax, o, d));
     while (rayQueryProceed(&rq)) {}
     let hm = rayQueryGetCommittedIntersection(&rq);
     if (hm.kind != RAY_QUERY_INTERSECTION_NONE) {
         t = hm.t;
         custom = hm.instance_custom_data;
+        //RT_HITS face = rt_face(getCommittedHitVertexPositions(&rq), hm.object_to_world, hm.barycentrics, d);
     }
     // (the ground in the acceleration structure is a coarser cut of the drawn one, and stands a little above it in
     // places: a ray leaving a puddle at a low angle met it within a metre or two and mirrored the grass beside the
@@ -317,13 +393,14 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     let tmin_g = min(ground_gap / max(rise, 0.03), 30.0);
     if (t > 0.0 && t < tmin_g && (custom >> 22u) == 1u) {
         t = -1.0;
-        var rq2: ray_query;
+        var rq2: RtQuery;
         rayQueryInitialize(&rq2, rt_tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, RT_MASK_TERRAIN | RT_MASK_ENTITY, tmin_g, tmax, o, d));
         while (rayQueryProceed(&rq2)) {}
         let h2 = rayQueryGetCommittedIntersection(&rq2);
         if (h2.kind != RAY_QUERY_INTERSECTION_NONE) {
             t = h2.t;
             custom = h2.instance_custom_data;
+            //RT_HITS face = rt_face(getCommittedHitVertexPositions(&rq2), h2.object_to_world, h2.barycentrics, d);
         }
     }
     // the plants, up to that hit: the leaf cards cut out by their texture
@@ -345,11 +422,13 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     let up = normalize(p - G.planet.xyz);
     var n = -d;
     var alb = vec3f(0.16, 0.13, 0.10);
-    var glow = 0.0;
+    var emit = vec3f(0.0);
+    let solid = kind == 1u || (kind == 2u && face.known);
     if (kind == 2u) {
-        let e = rt_entity_albedo(custom & 0x3fffffu);
-        alb = e.rgb;
-        glow = e.w;
+        n = face.n;
+        let e = rt_entity_look(custom, face, d, t * 0.0015, up);
+        alb = e.alb;
+        emit = e.emit;
     } else if (kind == 1u) {
         // the ground (seen from above: lit as level ground): earth and grass, sand by the water, darker when wet
         n = up;
@@ -364,11 +443,11 @@ fn rt_reflection(o_rel: vec3f, d: vec3f, tmax: f32, ground_gap: f32) -> vec4f {
     var light = mix(sky_ambient(align_to_y(n, up)) * 0.6 * sky_day(up), g.rgb, g.w);
     let L = G.sun_dir.xyz;
     let lu = dot(up, L);
-    let ndl = select(0.45 * lu, max(dot(n, L), 0.0), kind == 1u);
+    let ndl = select(0.45 * lu, max(dot(n, L), 0.0), solid);
     if (lu > 0.0 && ndl > 0.0 && !rt_occluded(p + n * (0.05 + t * 0.001) + L * 0.05, L, 0.0, G.rt.w, select(RT_MASK_TERRAIN | RT_MASK_ENTITY, RT_MASK_ALL, G.rtr.w > 0.5))) {
         light += G.sun_color.rgb * G.sun_dir.w * ndl * cloud_shadow(p, up);
     }
-    return vec4f(alb * (light + vec3f(glow)), 1.0);
+    return vec4f(alb * light + emit, 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -462,9 +541,9 @@ fn gi_ambient(rel: vec3f, n: vec3f) -> vec4f {
 // Shadows of local lights (lighting.wgsl local_shadow, src/local_shadows.rs): whether light at `lp` (camera-relative,
 // its glowing part `radius` metres across) reaches the point `rel` with normal `n_in`: 1 or 0, or -1 where the GPU does
 // not trace this frame. One ray to a random point of the light's disc as seen from the point, so the penumbra is as
-// wide as the light makes it; TAA averages the rays over frames. The ray stops short of the light (by 0.15 m, more for a
-// large one), so the bulb, lamp head or lantern the light sits in does not shadow it.
-fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, frag: vec2f) -> f32 {
+// wide as the light makes it; TAA averages the rays over frames. The ray stops short of the light (by `housing` metres,
+// more for a large one), so the bulb, lamp head or lantern the light sits in does not shadow it.
+fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, housing: f32, frag: vec2f) -> f32 {
     if (G.lshadow.x < 0.5 || G.lshadow.x > 1.5) { return -1.0; }
     let to = lp - rel;
     let dist = length(to);
@@ -480,7 +559,7 @@ fn rt_local_visibility(rel: vec3f, n_in: vec3f, lp: vec3f, radius: f32, frag: ve
     let o = rel + n * bias;
     let seg = tgt - o;
     let len = length(seg);
-    let tmax = len - max(0.15, radius * 1.5);
+    let tmax = len - max(housing, radius * 1.5);
     if (tmax <= bias) { return 1.0; }
     if (rt_occluded(o, seg / len, bias * 0.5, tmax, RT_MASK_ALL)) { return 0.0; }
     return 1.0;

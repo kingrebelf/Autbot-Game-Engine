@@ -40,7 +40,7 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 
 ## Building things
 - **Terrain edits:** `edit_terrain {kind: "flatten", x, z, radius, height?, falloff?}` flattens and clears
-  vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only.
+  vegetation. `raise` lifts (or with a negative height lowers) the ground. `clear` removes vegetation only, `glade` makes a wild clearing with a ragged edge of bushes and young trees.
   `undo_terrain` removes the most recent edit. Up to 262,144 edits: queries only visit the edits near
   a point, so a town can use one per plot and a string of them along each road.
 - **Entities:** `spawn_entity {mesh, position, rotation, scale, color, emissive, snap_to_ground, script, tags, data, name, collider}`.
@@ -170,8 +170,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   cast shadows: ray traced on GPUs that can, else shadow maps for the nearest few (`local_shadows`, `set_light {shadows, size}`). `list_lights`,
   `light_presets`. Scripts: `light_on`, `set_light`, `set_light_color`. See [docs/LIGHTS.md](docs/LIGHTS.md).
 - **Particles:** `spawn_particles {preset, position | entity, style?}` starts smoke, fire, campfire, sparks, dust, steam,
-  splash, explosion, magic, fireflies, leaves, snow, waterfall_mist or blood; any field changes (`style: {rate, size,
-  color, glow...}`). `update_particles`, `stop_particles`, `list_particles`, `particle_presets`. Scripts: `particles`,
+  splash, explosion, blaze (a car or house on fire), magic, fireflies, leaves, snow, waterfall_mist or blood; any field
+  changes (`style: {rate, size, color, glow, wind...}`; presets of several emitters scale as one). `update_particles`, `stop_particles`, `list_particles`, `particle_presets`. Scripts: `particles`,
   `particles_on`, `stop_particles`. See [docs/PARTICLES.md](docs/PARTICLES.md).
 - **Game UI:** `ui_show {id, kind: "text"|"panel"|"bar"|"dialogue"|"tracker"|"marker"|"counter"|"stars"|"ammo"|"prompt"|"icon"|"banner",
   anchor, offset, size, title, text, items, icon, color, value, max}` puts a game's own interface on screen (`ui_update`,
@@ -303,7 +303,8 @@ Every tool checks its parameters and says what is wrong, including a "did you me
   furnished interiors near doors.
 - **Street props** are models from `assets/props` where that pack is present (benches, lamps, bins, shop stands, yard and
   building site gear), placed by `rules/architect/props.json`; `spawn_entity {mesh: "prop:<id>", position}` stands one
-  up by hand (position = its foot; `architect_options` lists them under `props`). See [docs/PROPS.md](docs/PROPS.md).
+  up by hand (position = its foot; `architect_options` lists them under `props`). Rooms are furnished from the same pack
+  by `rules/architect/props_indoor.json`. See [docs/PROPS.md](docs/PROPS.md).
 - Plans are kept by `name`: `validate_plan`, `get_plan`, `clear_settlement`. Built entities are tagged
   `architect` and `settlement:<name>`. Guide: [docs/ARCHITECT.md](docs/ARCHITECT.md).
 - **Ports, airports, industrial zones:** `plan_site {kind: "airport" | "port" | "industrial", size?, year?, technology?, near?,
@@ -364,6 +365,10 @@ Every tool checks its parameters and says what is wrong, including a "did you me
 - Details: [docs/MAPS.md](docs/MAPS.md), [docs/NAVIGATION.md](docs/NAVIGATION.md).
 
 ## Population (residents of towns and cities)
+- **Built towns and cities come alive by themselves**: residents, lanes and lights, traffic, a second or two after the last
+  building stands or a scene with it is loaded. Setting `city_life: false` turns that off; what you make or stop by hand
+  (the tools below, `road_network_build`, `traffic_start`, `traffic_stop`, `clear_population`) is left as you put it.
+  `population_info.city_life` says what it is doing.
 - `populate_district {plan}` gives a stored plan or city its people: names, ages, homes, jobs with hours, family,
   friends, coworkers, personalities, likes, money, needs, moods, memories, opinion of the player. They live their
   days by themselves (utility choice over needs, hours, money and what is open) and are saved with scenes.

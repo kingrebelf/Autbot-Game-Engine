@@ -165,7 +165,13 @@ const OUTFITS: &[Outfit] = &[
     ("overalls", &[("shirt", [0.07, 0.13, 0.26], "plain"), ("trousers", [0.06, 0.11, 0.22], "plain"), ("boots", [0.03, 0.025, 0.02], "plain")]),
     ("winter", &[("shirt", [0.30, 0.09, 0.08], "knit"), ("coat", [0.07, 0.065, 0.06], "plain"), ("jeans", [0.05, 0.08, 0.15], "denim"), ("boots", [0.06, 0.04, 0.025], "plain")]),
     ("fire", &[("tshirt", [0.02, 0.025, 0.05], "plain"), ("jacket", [0.32, 0.25, 0.10], "plain"), ("trousers", [0.30, 0.24, 0.10], "plain"), ("boots", [0.012, 0.012, 0.012], "plain")]),
+    // before there were ready-made clothes (women wear the dress for the shirt and trousers)
+    ("olden", &[("shirt", [0.50, 0.44, 0.34], "plain"), ("trousers", [0.12, 0.085, 0.055], "plain"), ("boots", [0.09, 0.05, 0.025], "plain")]),
+    ("olden_winter", &[("shirt", [0.50, 0.44, 0.34], "plain"), ("coat", [0.13, 0.09, 0.06], "plain"), ("trousers", [0.12, 0.085, 0.055], "plain"), ("boots", [0.09, 0.05, 0.025], "plain")]),
 ];
+/// From when people wear what they buy ready-made, and from when they dress as today.
+const READY_MADE: i32 = 1900;
+const DRESS_AS_TODAY: i32 = 1960;
 
 fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, roll: f32) -> usize {
     let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0);
@@ -202,6 +208,18 @@ fn outfit(occupation: &str, wealth: &str, age: f32, working: bool, cold: bool, r
 /// Clothes people choose themselves (in colours of their own), not a uniform.
 fn own_clothes(outfit: u8) -> bool {
     matches!(OUTFITS[outfit as usize].0, "casual" | "smart" | "office" | "winter")
+}
+
+/// Wool and linen dyed with plants, by a number of the look: (kirtle, tunic or coat; trousers).
+fn plant_dyed(garment: &str, n: usize) -> Option<[f32; 3]> {
+    const TOPS: [[f32; 3]; 7] = [[0.40, 0.36, 0.29], [0.17, 0.125, 0.085], [0.13, 0.062, 0.05], [0.085, 0.10, 0.125], [0.105, 0.11, 0.075], [0.21, 0.165, 0.095], [0.15, 0.14, 0.13]];
+    const LEGS: [[f32; 3]; 4] = [[0.075, 0.06, 0.045], [0.12, 0.11, 0.10], [0.05, 0.042, 0.035], [0.14, 0.115, 0.085]];
+    match garment {
+        "shirt" | "dress" => Some(TOPS[n % TOPS.len()]),
+        "coat" => Some(TOPS[(n + 3) % TOPS.len()]),
+        "trousers" => Some(LEGS[n % LEGS.len()]),
+        _ => None,
+    }
 }
 
 /// Colours of what people wear to an office or in winter: (garment slot, colour, pattern) by a number of the look, so
@@ -255,10 +273,38 @@ pub fn look_height(l: &Look) -> f32 {
     }
 }
 
+/// The body of a look: its file, made now if need be (a second or so: not on the frame's thread), and its model.
+pub fn body_of(l: &Look) -> Result<(String, crate::anim::Model), String> {
+    let m = build(&l.profile(), None)?;
+    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
+    Ok((m.path, model))
+}
+
 impl Look {
+    fn olden(&self) -> bool {
+        OUTFITS[self.outfit as usize].0.starts_with("olden")
+    }
+
+    /// What the same person wears in another year.
+    pub fn in_year(mut self, year: i32, cold: bool) -> Look {
+        let by = |n: &str| OUTFITS.iter().position(|o| o.0 == n).unwrap_or(0) as u8;
+        if year < READY_MADE {
+            self.outfit = by(if cold { "olden_winter" } else { "olden" });
+        } else if year < DRESS_AS_TODAY {
+            self.outfit = match OUTFITS[self.outfit as usize].0 {
+                "casual" if self.band == 0 || self.female => by("olden"),
+                "casual" => by("smart"),
+                "builder" => by("overalls"),
+                "shop" => by("office"),
+                _ => self.outfit,
+            };
+        }
+        self
+    }
+
     /// How badly `o` stands in for this look (None: not at all; a child is no stand-in for a grown-up).
     pub fn distance(&self, o: &Look) -> Option<u32> {
-        if (self.band == 0) != (o.band == 0) || self.female != o.female {
+        if (self.band == 0) != (o.band == 0) || self.female != o.female || self.olden() != o.olden() {
             return None;
         }
         Some(self.band.abs_diff(o.band) as u32 * 4 + self.tone.abs_diff(o.tone) as u32 * 3 + if self.outfit != o.outfit { 8 + if o.outfit != 0 && o.outfit != 10 { 6 } else { 0 } } else { 0 } + (self.variant != o.variant) as u32)
@@ -281,11 +327,18 @@ impl Look {
             let n = self.variant as usize * 5 + self.band as usize * 3 + self.tone as usize * 2 + self.female as usize;
             let own = own_clothes(self.outfit);
             let suit = clothes.iter().any(|g| g.0 == "jacket");
+            let olden = self.olden();
             p["clothing"] = json!(clothes
                 .iter()
+                .filter(|g| !(olden && self.female && g.0 == "trousers"))
                 .map(|(g, c, pat)| {
                     // (a suit's trousers match its jacket)
                     let by = if suit && *g == "trousers" { "jacket" } else { g };
+                    let g = match *g {
+                        "shirt" if olden && self.female => &"dress",
+                        _ => g,
+                    };
+                    let c = &plant_dyed(g, n).filter(|_| olden).unwrap_or(*c);
                     let (c, pat) = if own { own_colour(by, n).unwrap_or((*c, pat)) } else { (*c, *pat) };
                     let g = if self.female && self.variant == 1 && *g == "trousers" && own { "skirt" } else { g };
                     json!({"garment": g, "color": c, "pattern": pat})
@@ -297,7 +350,15 @@ impl Look {
 }
 
 /// A body file made or loaded away from the frame.
-type Tailored = (Look, Result<(String, std::sync::Arc<crate::anim::Model>), String>);
+type Tailored = (Look, Result<Sewn, String>);
+
+/// A body with all that the frame needs of it.
+struct Sewn {
+    path: String,
+    model: std::sync::Arc<crate::anim::Model>,
+    skin: crate::skin::Source,
+    cloth: Option<std::sync::Arc<crate::cloth::sim::ClothModel>>,
+}
 
 /// The bodies of the residents near the player: made one after another on the character generator's threads (and
 /// read back there, so the frame that first shows one only uploads it), never while a frame waits.
@@ -305,10 +366,13 @@ type Tailored = (Look, Result<(String, std::sync::Arc<crate::anim::Model>), Stri
 pub struct Wardrobe {
     ready: Vec<(Look, String)>,
     failed: Vec<Look>,
-    job: Option<(Look, std::sync::mpsc::Receiver<Tailored>)>,
+    jobs: Vec<(Look, std::sync::mpsc::Receiver<Tailored>)>,
     /// the last error, for population_info
     pub error: Option<String>,
 }
+
+/// How many bodies are made at a time, so a crowd is soon more than the same few people.
+const TAILORS: usize = 3;
 
 impl Wardrobe {
     pub fn len(&self) -> usize {
@@ -320,7 +384,12 @@ impl Wardrobe {
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        !self.jobs.is_empty()
+    }
+
+    /// Whether there are models still to come before the first few are worn by everybody.
+    pub fn filling(&self) -> bool {
+        self.busy() && self.ready.len() + self.failed.len() < RESIDENT_MODELS
     }
 
     /// The model that fits a look best among those ready: (path, is it exactly that look).
@@ -332,7 +401,7 @@ impl Wardrobe {
     /// path), so the people waiting for one bus are not the same man five times. The flag says that the exact
     /// look is there, whether or not it was the one taken.
     pub fn pick(&self, l: &Look, worn: &std::collections::HashMap<String, u32>) -> Option<(&str, bool)> {
-        let score = |d: u32, p: &String| d + 3 * worn.get(p).copied().unwrap_or(0).min(8);
+        let score = |d: u32, p: &String| d + 3 * worn.get(p).copied().unwrap_or(0);
         let best = self.ready.iter().filter_map(|(o, p)| l.distance(o).map(|d| (score(d, p), p))).min_by_key(|x| x.0)?;
         Some((best.1.as_str(), self.ready.iter().any(|(o, _)| o == l)))
     }
@@ -349,32 +418,29 @@ impl Wardrobe {
 
     /// Collect a finished body, and start on the first of `wanted` (nearest first) that is not there yet.
     pub fn tick(&mut self, wanted: impl Iterator<Item = Look>, anims: &mut crate::anim::Anims) {
-        if let Some((look, rx)) = &self.job {
+        for (look, rx) in std::mem::take(&mut self.jobs) {
             match rx.try_recv() {
-                Ok((l, Ok((path, model)))) => {
-                    anims.models.entry(path.clone()).or_insert(Ok(model));
-                    self.ready.push((l, path));
-                    self.job = None;
+                Ok((l, Ok(m))) => {
+                    anims.cloth.models.entry(m.path.clone()).or_insert(m.cloth);
+                    anims.sources.insert(m.path.clone(), m.skin);
+                    anims.models.entry(m.path.clone()).or_insert(Ok(m.model));
+                    self.ready.push((l, m.path));
                 }
                 Ok((l, Err(e))) => {
                     self.error = Some(e);
                     self.failed.push(l);
-                    self.job = None;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(_) => {
-                    self.failed.push(*look);
-                    self.job = None;
-                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.jobs.push((look, rx)),
+                Err(_) => self.failed.push(look),
             }
         }
-        if self.ready.len() + self.failed.len() >= RESIDENT_MODELS {
+        if self.jobs.len() >= TAILORS || self.ready.len() + self.failed.len() + self.jobs.len() >= RESIDENT_MODELS {
             return;
         }
         // someone with no stand-in at all comes before someone who only lacks the right clothes
         let mut next: Option<Look> = None;
         for l in wanted {
-            if self.failed.contains(&l) || self.ready.iter().any(|(o, _)| *o == l) {
+            if self.failed.contains(&l) || self.ready.iter().any(|(o, _)| *o == l) || self.jobs.iter().any(|(o, _)| *o == l) {
                 continue;
             }
             if self.fitting(&l).is_none() {
@@ -385,12 +451,12 @@ impl Wardrobe {
         }
         if let Some(l) = next {
             let (tx, rx) = std::sync::mpsc::channel();
-            self.job = Some((l, rx));
+            self.jobs.push((l, rx));
             human::pool().spawn(move || {
                 let r = std::panic::catch_unwind(|| {
-                    let m = build(&l.profile(), None)?;
-                    let model = crate::anim::load(&m.path).map_err(|e| e.to_string())?;
-                    Ok((m.path, std::sync::Arc::new(model)))
+                    let (path, model) = body_of(&l)?;
+                    let cloth = crate::cloth::build(&path, &model, &Value::Null, &mut vec![]);
+                    Ok(Sewn { skin: model.gpu_source(), model: std::sync::Arc::new(model), cloth, path })
                 })
                 .unwrap_or_else(|_| Err("making a resident's body failed".into()));
                 let _ = tx.send((l, r));

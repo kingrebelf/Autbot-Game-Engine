@@ -51,7 +51,7 @@ fn travel_hours(r: &Resident, m: f32, by_car: bool) -> f32 {
 /// Lunch at work: when (None: they work through, or the shift has no midday).
 pub fn lunch(r: &Resident) -> Option<f32> {
     let [s, e] = r.shift;
-    (s < 10.5 && e > 14.0 && s < e).then(|| 11.8 + quirk(r.id, 2) * 1.2)
+    (s < 10.5 && e > 14.0 && s < e).then(|| 11.6 + quirk(r.id, 2).powf(1.3) * 1.3)
 }
 
 /// 0 = Monday .. 6 = Sunday
@@ -78,7 +78,7 @@ pub fn hours_until(hour: f32, target: f32) -> f32 {
 pub fn works_today(r: &Resident, day: i64) -> bool {
     match r.occupation.as_str() {
         "student" => weekday(day) < 5,
-        "retired" | "unemployed" | "homemaker" | "toddler" => false,
+        "retired" | "unemployed" | "homemaker" | "visitor" | "toddler" => false,
         _ if r.workplace.is_none() => false,
         _ => r.weekend_work && (r.id as i64 + day) % 7 != 0 && (r.id as i64 * 3 + day) % 7 != 1 || !r.weekend_work && weekday(day) < 5,
     }
@@ -188,9 +188,26 @@ pub fn live(r: &mut Resident, dh: f32, places: &[Place]) {
 }
 
 /// Nearest few places offering `what` that are open at `hour` (and will be for `stay` hours), by door distance.
-fn find_place(places: &[Place], from: [f32; 2], what: &str, hour: f32, rng: &mut Rng, max_m: f32) -> Option<usize> {
-    let bit = OFFERS.iter().position(|o| *o == what).map(|i| 1u16 << i)?;
+/// (`r` is at or near `from`.)
+fn find_place(r: &Resident, places: &[Place], from: [f32; 2], what: &str, hour: f32, rng: &mut Rng, max_m: f32) -> Option<usize> {
+    let k = OFFERS.iter().position(|o| *o == what)?;
+    let bit = 1u16 << k;
     let later = (hour + 0.75).rem_euclid(24.0);
+    // in a big city what is near is known, and people spread over more than the nearest three
+    let known = places.get(r.at.unwrap_or(r.home)).filter(|p| d2(p.door, from) < 600.0 * 600.0).and_then(|p| p.around.as_ref());
+    if let Some(a) = known {
+        let mut best = [(f32::MAX, 0usize); 8];
+        for i in &a.offers[k] {
+            let p = &places[*i as usize];
+            let d = d2(p.door, from);
+            if d < max_m * max_m && d < best[7].0 && p.is_open(hour) && p.is_open(later) {
+                best[7] = (d, *i as usize);
+                best.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
+        let n = best.iter().filter(|b| b.0 < f32::MAX).count();
+        return (n > 0).then(|| best[rng.below(n)].1);
+    }
     // the three nearest, without sorting them all
     let mut best = [(f32::MAX, 0usize); 3];
     for (i, p) in places.iter().enumerate() {
@@ -266,12 +283,17 @@ fn walk_chance(r: &Resident, hour: f32) -> f32 {
 }
 
 /// Where a walk leads next: someone's front a few streets off.
-fn stroll_to(places: &[Place], from: [f32; 2], rng: &mut Rng) -> Option<[f32; 2]> {
-    (0..40).map(|_| places[rng.below(places.len())].front()).find(|p| (110.0 * 110.0..520.0 * 520.0).contains(&d2(*p, from)))
+fn stroll_to(r: &Resident, places: &[Place], from: [f32; 2], rng: &mut Rng) -> Option<[f32; 2]> {
+    let known = places.get(r.at.unwrap_or(r.home)).and_then(|p| p.around.as_ref()).filter(|a| !a.fronts.is_empty());
+    let any = |rng: &mut Rng| match known {
+        Some(a) => a.fronts[rng.below(a.fronts.len())] as usize,
+        None => rng.below(places.len()),
+    };
+    (0..40).map(|_| places[any(rng)].front()).find(|p| (110.0 * 110.0..520.0 * 520.0).contains(&d2(*p, from)))
 }
 
 /// Utility-based choice of the next activity.
-pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<u32, usize>, now: f64, rng: &mut Rng) -> Choice {
+pub fn decide(r: &Resident, places: &[Place], homes: &super::Lookup<u32, usize>, now: f64, rng: &mut Rng) -> Choice {
     let day = (now / 24.0).floor() as i64;
     let hour = (now - day as f64 * 24.0) as f32;
     let here = position(r, places, now);
@@ -306,8 +328,11 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
                 } else if hour - l < 0.3 && hour >= l && r.activity == act {
                     // out for lunch, or a sandwich where they work
                     on_break = true;
-                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.55;
-                    let place = if out { find_place(places, here, "eat", hour, rng, 700.0) } else { None };
+                    let out = r.occupation != "student" && r.money > 40.0 && quirk(r.id, day as u64 + 300) < 0.7;
+                    // (not next door every day: from the place they like some streets off)
+                    let (turn, off) = (quirk(r.id, day as u64 + 500) * std::f32::consts::TAU, 120.0 + 230.0 * quirk(r.id, day as u64 + 600));
+                    let around = [here[0] + turn.cos() * off, here[1] + turn.sin() * off];
+                    let place = if out { find_place(r, places, around, "eat", hour, rng, 500.0).or_else(|| find_place(r, places, here, "eat", hour, rng, 700.0)) } else { None };
                     options.push((9.5, Activity::Eat, place.unwrap_or(w), 0.45 + quirk(r.id, 3) * 0.3, "lunch".into()));
                 }
             }
@@ -319,7 +344,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
         let meal = [(7.0, 8.5), (12.0, 13.5), (18.0, 20.0)].iter().any(|(a, b)| hour >= *a && hour < *b);
         let s = n.hunger * 3.0 + if meal { 1.2 } else { 0.0 };
         let out = !child && r.money > 40.0 && rng.chance(0.15 + 0.3 * p.extraversion + 0.2 * (super::genesis::tier_factor(&r.wealth) - 1.0).max(0.0));
-        let place = if out { find_place(places, here, "eat", hour, rng, 1500.0) } else { None };
+        let place = if out { find_place(r, places, here, "eat", hour, rng, 1500.0) } else { None };
         options.push((s, Activity::Eat, place.unwrap_or(home), 0.75, if place.is_some() { "hungry, eating out".into() } else { "hungry".into() }));
     }
     if !night && !(child && !(8.0..19.0).contains(&hour)) {
@@ -328,7 +353,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
         if !friends.is_empty() || p.extraversion > 0.5 {
             let s = n.social * (1.0 + 1.5 * p.extraversion) + rng.range(-0.2, 0.2);
             let want = if r.likes.iter().any(|l| l == "bar") && hour >= 17.0 { "bar" } else if r.likes.iter().any(|l| l == "cafe") && hour < 18.0 { "cafe" } else { "park" };
-            let venue = find_place(places, here, want, hour, rng, 1200.0).or_else(|| find_place(places, here, "socialise", hour, rng, 1200.0));
+            let venue = find_place(r, places, here, want, hour, rng, 1200.0).or_else(|| find_place(r, places, here, "socialise", hour, rng, 1200.0));
             let place = match (venue, friends.first()) {
                 (Some(v), _) if rng.chance(0.6) => Some(v),
                 (_, Some(f)) => homes.get(&f.id).copied(),
@@ -351,7 +376,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
                 "cafe" => "cafe",
                 _ => continue,
             };
-            if let Some(pl) = find_place(places, here, what, hour, rng, 1500.0) {
+            if let Some(pl) = find_place(r, places, here, what, hour, rng, 1500.0) {
                 options.push((n.fun * (1.3 + p.openness * 0.5) + rng.range(-0.15, 0.15), Activity::Leisure, pl, rng.range(0.75, 2.0), format!("bored, likes {like}")));
                 break;
             }
@@ -359,19 +384,19 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
         // shopping
         if !child && r.money > 30.0 {
             let s = 0.35 + if r.likes.iter().any(|l| l == "shopping") { 0.6 } else { 0.0 } + n.fun * 0.3 + rng.range(-0.2, 0.2);
-            if let Some(pl) = find_place(places, here, "shopping", hour, rng, 2000.0) {
+            if let Some(pl) = find_place(r, places, here, "shopping", hour, rng, 2000.0) {
                 options.push((s, Activity::Shopping, pl, rng.range(0.5, 1.5), "errands and shopping".into()));
             }
         }
         // worship on the weekly day
         if weekday(day) == 6 && (8.0..13.0).contains(&hour) && r.likes.iter().any(|l| l == "worship") {
-            if let Some(pl) = find_place(places, here, "worship", hour, rng, 3000.0) {
+            if let Some(pl) = find_place(r, places, here, "worship", hour, rng, 3000.0) {
                 options.push((2.5, Activity::Worship, pl, 1.5, "weekly service".into()));
             }
         }
         // the odd errand at a civic building
         if !child && weekday(day) < 5 && rng.chance(0.04) {
-            if let Some(pl) = find_place(places, here, "errand", hour, rng, 3000.0) {
+            if let Some(pl) = find_place(r, places, here, "errand", hour, rng, 3000.0) {
                 options.push((1.0, Activity::Errand, pl, 0.75, "an errand".into()));
             }
         }
@@ -403,7 +428,7 @@ pub fn decide(r: &Resident, places: &[Place], homes: &std::collections::HashMap<
 /// Advance one resident to `now`. Returns true when they arrived somewhere or started a trip.
 /// `embodied`: their movement is done by an entity in the world, so trips end when that entity arrives,
 /// not by the clock.
-pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMap<u32, usize>, now: f64, dh: f32, embodied: bool, seed: u64) -> bool {
+pub fn step(r: &mut Resident, places: &[Place], homes: &super::Lookup<u32, usize>, now: f64, dh: f32, embodied: bool, seed: u64) -> bool {
     if matches!(r.status, Status::Dead | Status::Arrested) {
         return false;
     }
@@ -420,7 +445,7 @@ pub fn step(r: &mut Resident, places: &[Place], homes: &std::collections::HashMa
         let c = decide(r, places, homes, now, &mut rng);
         r.activity = c.activity;
         r.until = c.until;
-        if c.stroll && let Some(to) = stroll_to(places, position(r, places, now), &mut rng) {
+        if c.stroll && let Some(to) = stroll_to(r, places, position(r, places, now), &mut rng) {
             walk_to(r, places, now, to, false);
             r.at = Some(r.home);
             r.until = r.trip.as_ref().map_or(now, |t| t.arrive);

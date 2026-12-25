@@ -61,7 +61,39 @@ pub fn device_features(adapter: &wgpu::Adapter) -> Option<wgpu::Features> {
     if l.max_tlas_instance_count < 1024 || l.max_acceleration_structures_per_shader_stage < 2 {
         return None;
     }
-    Some(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+    // (the corners of the triangle a ray hit, where the GPU can return them: see Code::Hits)
+    Some(wgpu::Features::EXPERIMENTAL_RAY_QUERY | adapter.features() & HIT_FEATURE)
+}
+
+const HIT_FEATURE: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_HIT_VERTEX_RETURN;
+
+/// Which ray tracing code the scene modules of a device carry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Code {
+    /// None: the stub at the end of lighting.wgsl stays.
+    Off,
+    /// Ray queries that tell how far and what a ray hit (DirectX 12).
+    Rays,
+    /// Ray queries that also return the triangle hit, so reflections and bounced light know which way it faces.
+    Hits,
+}
+
+impl Code {
+    pub fn of(device: &wgpu::Device) -> Self {
+        let f = device.features();
+        if !f.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            Code::Off
+        } else if f.contains(HIT_FEATURE) {
+            Code::Hits
+        } else {
+            Code::Rays
+        }
+    }
+}
+
+/// The flags of the main TLAS and all it holds: with the triangles' corners kept where the shaders ask for them.
+fn main_flags(device: &wgpu::Device, flags: wgpu::AccelerationStructureFlags) -> wgpu::AccelerationStructureFlags {
+    if Code::of(device) == Code::Hits { flags | wgpu::AccelerationStructureFlags::ALLOW_RAY_HIT_VERTEX_RETURN } else { flags }
 }
 
 /// Raise the acceleration structure limits of a device request to what the adapter offers.
@@ -76,17 +108,26 @@ pub fn raise_limits(limits: &mut wgpu::Limits, al: &wgpu::Limits) {
 /// A scene module's full source (common + planet + lighting + its own) for this device: on a GPU with ray queries
 /// the stub at the end of lighting.wgsl is replaced by shaders/rt.wgsl and the module enables ray queries.
 pub fn with_rt(device: &wgpu::Device, full: String) -> String {
-    if !device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
-        return full;
-    }
-    rt_source(&full)
+    rt_source(&full, Code::of(device))
 }
 
 /// lighting.wgsl's switch for traced reflections in lit() (see `rt_source`).
 pub const RT_REFLECT_ON: &str = "const RT_REFLECT: bool = true;";
 
+/// The types of rt.wgsl that `with_hits` swaps for ones that return the triangle hit.
+const PLAIN_SCENE: &str = "alias RtScene = acceleration_structure;";
+const PLAIN_QUERY: &str = "alias RtQuery = ray_query;";
+
+/// rt.wgsl or gi_update.wgsl for `Code::Hits`.
+pub fn with_hits(src: &str) -> String {
+    src.replace(PLAIN_SCENE, "alias RtScene = acceleration_structure<vertex_return>;").replace(PLAIN_QUERY, "alias RtQuery = ray_query<vertex_return>;").replace("//RT_HITS ", "")
+}
+
 /// `full` with the ray tracing code in place of the stub.
-pub fn rt_source(full: &str) -> String {
+pub fn rt_source(full: &str, code: Code) -> String {
+    if code == Code::Off {
+        return full.to_string();
+    }
     let (Some(a), Some(b)) = (full.find("// RT_STUB_BEGIN"), full.find("// RT_STUB_END")) else { return full.to_string() };
     let mut out = format!("enable wgpu_ray_query;\n{}{}{}", &full[..a], include_str!("../shaders/rt.wgsl"), &full[b..]);
     // (the plants and the grass trace no reflections: wet bark and rocks would, at a cost, for little)
@@ -94,17 +135,21 @@ pub fn rt_source(full: &str) -> String {
         out = out.replace(RT_REFLECT_ON, "const RT_REFLECT: bool = false;");
     }
     // (the terrain's modules also refresh the light probes, see gi_update.wgsl)
-    match out.find("// GI_UPDATE_HERE") {
-        Some(g) => format!("{}{}{}", &out[..g], include_str!("../shaders/gi_update.wgsl"), &out[g..]),
-        None => out,
+    if let Some(g) = out.find("// GI_UPDATE_HERE") {
+        out.insert_str(g, include_str!("../shaders/gi_update.wgsl"));
     }
+    if code == Code::Hits {
+        out = with_hits(&out);
+        out.insert_str(0, "enable wgpu_ray_query_vertex_return;\n");
+    }
+    out
 }
 
 /// The bind group layout entries rt.wgsl adds to group 0.
-pub fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 6] {
+pub fn layout_entries(device: &wgpu::Device) -> [wgpu::BindGroupLayoutEntry; 6] {
     let vis = wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE;
     [
-        wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
+        wgpu::BindGroupLayoutEntry { binding: 14, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: Code::of(device) == Code::Hits }, count: None },
         // the plants' own TLAS
         wgpu::BindGroupLayoutEntry { binding: 20, visibility: vis, ty: wgpu::BindingType::AccelerationStructure { vertex_return: false }, count: None },
         wgpu::BindGroupLayoutEntry { binding: 15, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None }, count: None },
@@ -159,9 +204,9 @@ struct PlantAs {
     built: bool,
 }
 
-/// An entity's mesh (first index, base vertex, index count) and that mesh's mean colour, or None where nothing of the
+/// An entity's mesh (first index, base vertex, index count) and that mesh's look, or None where nothing of the
 /// mesh is solid.
-type KnownEnt = ((u32, i32, u32), Option<[f32; 4]>);
+type KnownEnt = ((u32, i32, u32), Option<MeshLook>);
 
 /// The entry of mesh `k` in last frame's list, looked for from `at` on (a few places: some entities left the list),
 /// which then goes past it.
@@ -169,6 +214,12 @@ fn find_along(known: &[KnownEnt], at: &mut usize, k: (u32, i32, u32)) -> Option<
     let j = (*at..known.len().min(*at + 8)).find(|&j| known[j].0 == k)?;
     *at = j + 1;
     Some(known[j])
+}
+
+/// Whether index `i` lies in one of these (start, length) ranges, which are sorted and apart from each other.
+fn in_ranges(ranges: &[(u32, u32)], i: u32) -> bool {
+    let k = ranges.partition_point(|r| r.0 <= i);
+    k > 0 && i - ranges[k - 1].0 < ranges[k - 1].1
 }
 
 struct EntAs {
@@ -180,9 +231,9 @@ struct EntAs {
     /// its vertices move (skinned characters, soft-body vehicles): made again with PREFER_FAST_BUILD the first time
     /// they do, since it is rebuilt every time they move
     dynamic: bool,
-    /// the mesh's mean colour (vertex colours weighted by triangle area) and how much of it the entity's colour tints
+    /// what it looks like in a reflection and to bounced light
     /// (entity.wgsl vs_ent), for what a ray-traced reflection shows of it (`ent_custom`)
-    mean: [f32; 4],
+    look: MeshLook,
 }
 
 /// Vertices of moving entity meshes (skinned characters, soft-body vehicles) whose BLASes may be rebuilt in one
@@ -302,15 +353,47 @@ pub struct Rt {
     gi_stale: bool,
 }
 
-/// The mean colour of a mesh's triangles `idx` (into `verts`), weighted by their area: rgb, and in w how much of it the
-/// entity's own colour tints (1 for plain materials, the vertex alpha for the building kit's, see entity.wgsl vs_ent).
-pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
+/// What a mesh looks like to a ray that cannot see it drawn (rt.wgsl rt_entity_look).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshLook {
+    /// rgb, and in w how much of it the entity's own colour tints (1 for plain materials, the vertex alpha for the
+    /// building kit's, see entity.wgsl vs_ent)
+    pub mean: [f32; 4],
+    /// a building with rows of windows: `mean` is then that of its solid parts, and the shader draws the panes
+    pub windows: bool,
+}
+
+/// The look of a mesh's triangles `idx` (into `verts`): their mean colour, weighted by their area.
+pub fn mesh_look(verts: &[Vertex], idx: &[u32]) -> MeshLook {
+    // (the area of all, of tower wall, and of windows; how high it stands)
+    let (mut area, mut wall, mut glass) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for t in idx.chunks_exact(3) {
+        let (Some(a), Some(b), Some(c)) = (verts.get(t[0] as usize), verts.get(t[1] as usize), verts.get(t[2] as usize)) else { continue };
+        let k = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos)).length() as f64;
+        area += k;
+        match a.flags & 0xff {
+            crate::architect::kit::M_FACADE => wall += k,
+            MAT_GLASS => glass += k,
+            _ => {}
+        }
+        for v in [a, b, c] {
+            lo = lo.min(v.pos[1]);
+            hi = hi.max(v.pos[1]);
+        }
+    }
+    let windows = hi - lo > 5.0 && (wall > 0.25 * area || glass > 0.15 * area);
+    MeshLook { mean: mean_color(verts, idx, windows), windows }
+}
+
+/// The mean colour of `mesh_look`; `solid`: leaving windows out.
+fn mean_color(verts: &[Vertex], idx: &[u32], solid: bool) -> [f32; 4] {
     let mut acc = [0.0f64; 4];
     let mut wsum = 0.0f64;
     for t in idx.chunks_exact(3) {
         let (Some(a), Some(b), Some(c)) = (verts.get(t[0] as usize), verts.get(t[1] as usize), verts.get(t[2] as usize)) else { continue };
         let area = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos)).length() as f64 * 0.5;
-        if !(area > 0.0) {
+        if !(area > 0.0) || (solid && a.flags & 0xff == MAT_GLASS) {
             continue;
         }
         for v in [a, b, c] {
@@ -323,9 +406,9 @@ pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
             // (a tower's wall: its colour is that of the solid parts, about a third of it; the rest is glass)
             let facade = mat == crate::architect::kit::M_FACADE;
             let tint = if facade { 0.0 } else { tint };
-            let k = if mat == MAT_GLASS || mat == MAT_CAR_GLASS { GLASS_SEEN } else if facade { 0.4 } else { 1.0 };
+            let k = if mat == MAT_GLASS || mat == MAT_CAR_GLASS { GLASS_SEEN } else if facade && !solid { 0.4 } else { 1.0 };
             for j in 0..3 {
-                acc[j] += area * (k * col[j] as f64 / 255.0 + if facade { 0.03 } else { 0.0 });
+                acc[j] += area * (k * col[j] as f64 / 255.0 + if facade && !solid { 0.03 } else { 0.0 });
             }
             acc[3] += area * tint;
         }
@@ -340,7 +423,7 @@ pub fn mesh_mean_color(verts: &[Vertex], idx: &[u32]) -> [f32; 4] {
 /// The building kit's window glass and vehicles' glass (entity.wgsl M_GLASS, material 60).
 const MAT_GLASS: u32 = 41;
 const MAT_CAR_GLASS: u32 = 60;
-/// How bright glass looks, as a share of its tint, in the plain colour a reflection ray gives an entity (mesh_mean_color).
+/// How bright glass looks, as a share of its tint, in the plain colour a reflection ray gives an entity (mesh_look).
 const GLASS_SEEN: f64 = 0.15;
 
 /// How much of a wet surface's reflection its film of water makes (CPU mirror of lighting.wgsl rt_refl_film, kept in
@@ -354,17 +437,18 @@ pub fn refl_film(film: f32, hold: f32, face_up: f32, snowy: f32) -> f32 {
     (film * hold).clamp(0.0, 1.0) * smooth(0.55, 0.9, face_up) * (1.0 - snowy)
 }
 
-/// An entity instance's custom data bits 0-21 (rt.wgsl rt_entity_albedo): its mean colour (the mesh's `mean` tinted
-/// by the entity's colour) as 6 bits a channel of the square root, and its glow (EntGpu params x) as 4 bits of
-/// 2 x its square root.
-pub fn ent_custom(mean: [f32; 4], color: [f32; 4]) -> u32 {
+/// An entity instance's custom data bits 0-21 (rt.wgsl rt_entity_albedo, rt_entity_look): its mean colour (the mesh's
+/// tinted by the entity's colour) as 5, 6 and 6 bits of the square root, whether it has rows of windows (bit 17), and
+/// its glow (EntGpu params x) as 4 bits of 2 x its square root.
+pub fn ent_custom(look: MeshLook, color: [f32; 4]) -> u32 {
+    let mean = look.mean;
     // (x + 0.5 cut off, not `round`: that is a library call each, and a city asks for 10,000 of these a frame)
-    let ch = |j: usize| {
+    let ch = |j: usize, most: f32| {
         let c = mean[j] * (1.0 + (color[j] - 1.0) * mean[3]);
-        (c.clamp(0.0, 1.0).sqrt() * 63.0 + 0.5) as u32
+        (c.clamp(0.0, 1.0).sqrt() * most + 0.5) as u32
     };
     let glow = ((color[3].max(0.0).sqrt() * 2.0 + 0.5) as u32).min(15);
-    ch(0) | ch(1) << 6 | ch(2) << 12 | glow << 18
+    ch(0, 31.0) | ch(1, 63.0) << 5 | ch(2, 63.0) << 11 | (look.windows as u32) << 17 | glow << 18
 }
 
 /// Most instances in the main TLAS (terrain places and entities).
@@ -389,8 +473,8 @@ fn tlas_cap(need: usize, cap: usize, min: usize, max: usize) -> Option<usize> {
     (new != cap).then_some(new)
 }
 
-fn make_tlas(device: &wgpu::Device, label: &str, max_instances: usize) -> wgpu::Tlas {
-    device.create_tlas(&wgpu::CreateTlasDescriptor { label: Some(label), max_instances: max_instances as u32, flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE, update_mode: wgpu::AccelerationStructureUpdateMode::Build })
+fn make_tlas(device: &wgpu::Device, label: &str, max_instances: usize, flags: wgpu::AccelerationStructureFlags) -> wgpu::Tlas {
+    device.create_tlas(&wgpu::CreateTlasDescriptor { label: Some(label), max_instances: max_instances as u32, flags, update_mode: wgpu::AccelerationStructureUpdateMode::Build })
 }
 /// How far a tile in reach may drift against the TLAS frame (float noise as the camera moves) before its plants
 /// are laid again (m); and how much its rotation may change.
@@ -606,13 +690,13 @@ impl Rt {
             fv += a.lods.iter().map(|m| m.vertices.len() as u32).sum::<u32>();
         }
         let dev_max = device.limits().max_tlas_instance_count as usize;
-        let tlas = make_tlas(device, "rt tlas", MIN_MAIN.min(dev_max));
-        let tlas_plants = make_tlas(device, "rt tlas plants", MIN_PLANTS.min(dev_max));
+        let tlas = make_tlas(device, "rt tlas", MIN_MAIN.min(dev_max), main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE));
+        let tlas_plants = make_tlas(device, "rt tlas plants", MIN_PLANTS.min(dev_max), wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE);
         // a triangle far below everything, so the TLAS is never empty
         let dummy_v: [f32; 9] = [0.0, -1e7, 0.0, 1.0, -1e7, 0.0, 0.0, -1e7, 1.0];
         let dummy_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt dummy"), contents: bytemuck::cast_slice(&dummy_v), usage: wgpu::BufferUsages::BLAS_INPUT });
         let dummy_size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: 3, index_format: None, index_count: None, flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
-        let dummy = new_blas(device, "rt dummy", vec![dummy_size.clone()]);
+        let dummy = new_blas_flags(device, "rt dummy", vec![dummy_size.clone()], main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE));
         // plants: the finest mesh of each archetype, its triangles regrouped into opaque ones and leaf cards
         let mut veg_index: Vec<u32> = vec![];
         let mut leaf: Vec<[u32; 4]> = vec![];
@@ -788,11 +872,16 @@ impl Rt {
         self.gi_stale = true;
     }
 
-    /// The entity buffers were rebuilt (meshes added or removed): every entity BLAS is made again.
-    pub fn entity_buffers_changed(&mut self) {
-        self.ents.clear();
-        self.known_ents.clear();
-        self.ent_dirty.clear();
+    /// These meshes are gone, `freed` their (first index, index count): their BLASes go with them, before another mesh
+    /// takes their place. All others stay: a BLAS holds its own copy of the shape, so neither this nor larger buffers
+    /// (their contents are copied over) are a reason to make it again. A big city has 16,000 of them, which takes most of
+    /// a second, and in its traffic a car gets or loses its body in many a frame.
+    pub fn entity_meshes_gone(&mut self, freed: &[(u32, u32)]) {
+        let mut freed = freed.to_vec();
+        freed.sort_unstable();
+        self.ents.retain(|k, _| !in_ranges(&freed, k.0));
+        self.known_ents.retain(|(k, _)| !in_ranges(&freed, k.0));
+        self.ent_dirty.retain(|k| !in_ranges(&freed, k.0));
     }
 
     /// An entity mesh got new vertices (animation, soft-body vehicles).
@@ -888,7 +977,7 @@ impl Rt {
             let s = t.slot as usize;
             let new = self.terrain[s].is_none();
             if new {
-                self.terrain[s] = Some(new_blas(device, "rt ground", vec![self.terrain_size.clone()]));
+                self.terrain[s] = Some(new_blas_flags(device, "rt ground", vec![self.terrain_size.clone()], main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE)));
             }
             if new {
                 fresh.insert(MainBlas::Terrain(t.slot));
@@ -931,11 +1020,11 @@ impl Rt {
                     }
                     let vmax = idx.iter().copied().max().unwrap_or(0) + 1;
                     let size = wgpu::BlasTriangleGeometrySizeDescriptor { vertex_format: wgpu::VertexFormat::Float32x3, vertex_count: vmax, index_format: Some(wgpu::IndexFormat::Uint32), index_count: Some(idx.len() as u32), flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE };
-                    let blas = new_blas(device, "rt entity", vec![size.clone()]);
+                    let blas = new_blas_flags(device, "rt entity", vec![size.clone()], main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE));
                     let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("rt entity indices"), contents: bytemuck::cast_slice(&idx), usage: wgpu::BufferUsages::BLAS_INPUT });
-                    let mean = mesh_mean_color(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
+                    let look = mesh_look(&bufs.ent_vertices[base.min(bufs.ent_vertices.len())..], &idx);
                     fresh.insert(MainBlas::Entity(k));
-                    self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, mean });
+                    self.ents.insert(k, EntAs { blas, size, index, first_vertex: base as u32, built: false, dynamic: false, look });
                 }
                 let dirty = self.ent_dirty.contains(&(e.first_index, e.base_vertex));
                 if let Some(a) = self.ents.get_mut(&k) {
@@ -952,7 +1041,7 @@ impl Rt {
                         if !a.dynamic {
                             a.dynamic = true;
                             fresh.insert(MainBlas::Entity(k));
-                            a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD);
+                            a.blas = new_blas_flags(device, "rt entity (moving)", vec![a.size.clone()], main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_BUILD));
                         }
                         builds.push(Which::Entity(k));
                         st.dynamic_builds += 1;
@@ -961,7 +1050,7 @@ impl Rt {
                 }
             }
             // (its BLAS stands after this frame's builds, or it stays dirty; None: nothing of it is solid)
-            now_known.push((k, self.ents.get(&k).map(|a| a.mean)));
+            now_known.push((k, self.ents.get(&k).map(|a| a.look)));
         }
         // (dirty meshes not drawn this frame stay dirty: they are rebuilt when they are drawn again)
         st.blas_builds = builds.len() as u32;
@@ -989,16 +1078,16 @@ impl Rt {
                 st.terrain += 1;
             }
         }
-        for (e, &(k, mean)) in ents.iter().zip(&now_known) {
-            if let Some(mean) = mean {
-                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(mean, e.color), mask: MASK_ENTITY });
+        for (e, &(k, look)) in ents.iter().zip(&now_known) {
+            if let Some(look) = look {
+                list.push(MainInst { blas: MainBlas::Entity(k), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate() + off), data: KIND_ENTITY << 22 | ent_custom(look, e.color), mask: MASK_ENTITY });
                 st.entities += 1;
             }
         }
         self.known_ents = now_known;
         list.truncate(self.max_main);
         if let Some(c) = tlas_cap(list.len(), self.tlas.get().len(), MIN_MAIN, self.max_main) {
-            self.tlas = make_tlas(device, "rt tlas", c);
+            self.tlas = make_tlas(device, "rt tlas", c, main_flags(device, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE));
             self.n_total = 0;
             self.main_list.valid = false;
             self.regroup = true;
@@ -1051,7 +1140,7 @@ impl Rt {
             relay = true;
             let need = 1 + list.len();
             if let Some(c) = tlas_cap(need.min(self.max_plants), self.tlas_plants.get().len(), MIN_PLANTS, self.max_plants) {
-                self.tlas_plants = make_tlas(device, "rt tlas plants", c);
+                self.tlas_plants = make_tlas(device, "rt tlas plants", c, wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE);
                 self.plants_end = 1;
                 self.regroup = true;
             }
@@ -1178,12 +1267,20 @@ mod tests {
     }
 
     #[test]
+    fn only_what_was_freed_is_forgotten() {
+        let freed = [(10, 6), (16, 3), (40, 9)];
+        let gone: Vec<u32> = (0..60).filter(|&i| super::in_ranges(&freed, i)).collect();
+        assert_eq!(gone, (10..19).chain(40..49).collect::<Vec<u32>>());
+        assert!(!super::in_ranges(&[], 0));
+    }
+
+    #[test]
     fn last_frames_list_is_followed_past_changes() {
         use super::*;
-        let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some([i as f32; 4]))).collect();
+        let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some(MeshLook { mean: [i as f32; 4], windows: false }))).collect();
         let mut at = 0;
         // one new at the front, two that left (3 and 4), one new in between
-        let found: Vec<Option<f32>> = [99, 0, 1, 2, 5, 98, 6, 9].iter().map(|&i| find_along(&known, &mut at, (i, 0, 3)).map(|f| f.1.unwrap()[0])).collect();
+        let found: Vec<Option<f32>> = [99, 0, 1, 2, 5, 98, 6, 9].iter().map(|&i| find_along(&known, &mut at, (i, 0, 3)).map(|f| f.1.unwrap().mean[0])).collect();
         assert_eq!(found, [None, Some(0.0), Some(1.0), Some(2.0), Some(5.0), None, Some(6.0), Some(9.0)]);
         // the same mesh with another number of indices is another one
         assert!(find_along(&known, &mut 0, (0, 0, 6)).is_none());
@@ -1199,7 +1296,7 @@ mod tests {
         let mut best = f32::MAX;
         for _ in 0..200 {
             let t = std::time::Instant::now();
-            let mut list: Vec<MainInst> = ents.iter().map(|e| MainInst { blas: MainBlas::Entity((e.first_index, e.base_vertex, e.index_count)), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate()), data: ent_custom([0.4, 0.5, 0.6, 1.0], e.color), mask: MASK_ENTITY }).collect();
+            let mut list: Vec<MainInst> = ents.iter().map(|e| MainInst { blas: MainBlas::Entity((e.first_index, e.base_vertex, e.index_count)), xf: mat3x4(Mat3::from_mat4(e.model), e.model.w_axis.truncate()), data: ent_custom(MeshLook { mean: [0.4, 0.5, 0.6, 1.0], windows: false }, e.color), mask: MASK_ENTITY }).collect();
             ml.update(&mut list, &none, false, |_, _| {});
             best = best.min(t.elapsed().as_secs_f32() * 1000.0);
         }
@@ -1308,27 +1405,37 @@ mod tests {
         let v = |p: [f32; 3], c: [u8; 4], m: u32| Vertex { pos: p, normal: 0, color: u32::from_le_bytes(c), uv: [0.0; 2], flags: m };
         // a red triangle of area 2 and a white one of area 0.5 (plain materials: the entity colour tints all of it)
         let verts = [v([0.0, 0.0, 0.0], [255, 0, 0, 255], 0), v([2.0, 0.0, 0.0], [255, 0, 0, 255], 0), v([0.0, 2.0, 0.0], [255, 0, 0, 255], 0), v([0.0, 0.0, 1.0], [255, 255, 255, 255], 0), v([1.0, 0.0, 1.0], [255, 255, 255, 255], 0), v([0.0, 1.0, 1.0], [255, 255, 255, 255], 0)];
-        let m = super::mesh_mean_color(&verts, &[0, 1, 2, 3, 4, 5]);
+        let look = super::mesh_look(&verts, &[0, 1, 2, 3, 4, 5]);
+        let m = look.mean;
         assert!((m[0] - 1.0).abs() < 1e-5 && (m[1] - 0.2).abs() < 1e-5 && (m[3] - 1.0).abs() < 1e-5, "{m:?}");
-        let c = super::ent_custom(m, [0.5, 1.0, 1.0, 4.0]);
+        let c = super::ent_custom(look, [0.5, 1.0, 1.0, 4.0]);
         assert!(c < 1 << 22);
-        let dec = |k: u32| ((c >> (6 * k)) & 63) as f32 / 63.0;
-        let rgb = [dec(0).powi(2), dec(1).powi(2), dec(2).powi(2)];
+        assert_eq!((c >> 17) & 1, 0, "no windows");
+        let rgb = [((c & 31) as f32 / 31.0).powi(2), (((c >> 5) & 63) as f32 / 63.0).powi(2), (((c >> 11) & 63) as f32 / 63.0).powi(2)];
         assert!((rgb[0] - 0.5).abs() < 0.03 && (rgb[1] - 0.2).abs() < 0.03 && (rgb[2] - 0.2).abs() < 0.03, "{rgb:?}");
         let glow = (((c >> 18) & 15) as f32 * 0.5).powi(2);
         assert!((glow - 4.0).abs() < 0.01, "{glow}");
         // the building kit's materials (32 and up) are tinted by the vertex alpha only
         let kit = [v([0.0, 0.0, 0.0], [200, 200, 200, 0], 40), v([1.0, 0.0, 0.0], [200, 200, 200, 0], 40), v([0.0, 1.0, 0.0], [200, 200, 200, 0], 40)];
-        let m = super::mesh_mean_color(&kit, &[0, 1, 2]);
-        assert!(m[3].abs() < 1e-5);
-        let c = super::ent_custom(m, [0.0, 0.0, 0.0, 0.0]);
-        assert!(((c & 63) as f32 / 63.0).powi(2) > 0.6, "untinted kit colour lost");
+        let look = super::mesh_look(&kit, &[0, 1, 2]);
+        assert!(look.mean[3].abs() < 1e-5 && !look.windows);
+        let c = super::ent_custom(look, [0.0, 0.0, 0.0, 0.0]);
+        assert!(((c & 31) as f32 / 31.0).powi(2) > 0.55, "untinted kit colour lost");
         // a mesh with no area falls back to grey
-        assert_eq!(super::mesh_mean_color(&kit, &[0, 0, 1]), [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(super::mesh_look(&kit, &[0, 0, 1]).mean, [0.5, 0.5, 0.5, 1.0]);
         // glass (a curtain wall's pale tint) counts dark: a reflected glass tower is not a pale blue wall
         let glass = [v([0.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([1.0, 0.0, 0.0], [140, 158, 168, 0], 41), v([0.0, 1.0, 0.0], [140, 158, 168, 0], 41)];
-        let m = super::mesh_mean_color(&glass, &[0, 1, 2]);
+        let m = super::mesh_look(&glass, &[0, 1, 2]).mean;
         assert!(m[0] < 0.1 && m[1] < 0.1 && m[2] < 0.12, "{m:?}");
+        // a tower's wall 20 m high: rows of windows, and the colour is that of the wall between them
+        let f = crate::architect::kit::M_FACADE;
+        let tower = [v([0.0, 0.0, 0.0], [180, 160, 140, 0], f), v([9.0, 0.0, 0.0], [180, 160, 140, 0], f), v([0.0, 20.0, 0.0], [180, 160, 140, 0], f)];
+        let look = super::mesh_look(&tower, &[0, 1, 2]);
+        assert!(look.windows && (look.mean[0] - 180.0 / 255.0).abs() < 1e-3 && look.mean[3] == 0.0, "{look:?}");
+        assert_eq!((super::ent_custom(look, [1.0, 1.0, 1.0, 0.0]) >> 17) & 1, 1);
+        // the shader reads the bits where this puts them
+        let rt = include_str!("../shaders/rt.wgsl");
+        assert!(rt.contains("vec3f(f32(c & 31u) / 31.0, f32((c >> 5u) & 63u) / 63.0, f32((c >> 11u) & 63u) / 63.0)") && rt.contains("((c >> 17u) & 1u)"), "rt_entity_look out of step with ent_custom");
     }
 
     /// The share of a wet surface's reflection that its film of water traces (lighting.wgsl rt_refl_film): a wet
@@ -1376,23 +1483,28 @@ mod tests {
             ("veg", include_str!("../shaders/veg.wgsl")),
             ("grass", include_str!("../shaders/grass.wgsl")),
             ("water", include_str!("../shaders/water.wgsl")),
-            ("entity", include_str!("../shaders/entity.wgsl")),
+            ("entity", crate::renderer::ENTITY_WGSL),
             ("sky", include_str!("../shaders/sky.wgsl")),
             ("postfx", postfx.as_str()),
             ("cloud_shadow", include_str!("../shaders/cloud_shadow.wgsl")),
             ("particle", include_str!("../shaders/particle.wgsl")),
+            ("precip", include_str!("../shaders/precip.wgsl")),
             ("denoise", include_str!("../shaders/denoise.wgsl")),
         ] {
             let planet = include_str!("../shaders/planet.wgsl");
             let planet = if src.contains("var<storage, read> gully_data") || src.contains("fn water_vs(") { planet.replace(crate::renderer::GULLY_INLINE_ON, crate::renderer::GULLY_INLINE_OFF) } else { planet.to_string() };
-            let full = super::rt_source(&format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src));
-            assert!(full.starts_with("enable wgpu_ray_query;") && full.contains("rt_tlas"), "{name}: stub not replaced");
-            assert!(full.contains("fn rt_reflection(") && !full.contains("ground_gap: f32) -> vec4f { return"), "{name}: reflection stub left in");
-            // (the plants' and the grass's modules leave reflections out; the rest keep them)
-            assert_eq!(full.contains(super::RT_REFLECT_ON), !matches!(name, "veg" | "grass"), "{name}: RT_REFLECT");
-            let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
-            let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
-            v.validate(&module).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+            let plain = format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), planet, include_str!("../shaders/lighting.wgsl"), src);
+            for code in [super::Code::Rays, super::Code::Hits] {
+                let full = super::rt_source(&plain, code);
+                assert!(full.contains("enable wgpu_ray_query;") && full.contains("rt_tlas"), "{name}: stub not replaced");
+                assert!(full.contains("fn rt_reflection(") && !full.contains("ground_gap: f32) -> vec4f { return"), "{name}: reflection stub left in");
+                // (the plants' and the grass's modules leave reflections out; the rest keep them)
+                assert_eq!(full.contains(super::RT_REFLECT_ON), !matches!(name, "veg" | "grass"), "{name}: RT_REFLECT");
+                assert_eq!(full.contains("getCommittedHitVertexPositions") && full.contains("ray_query<vertex_return>"), code == super::Code::Hits, "{name}: triangles returned");
+                let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{name} {code:?}: {}", e.emit_to_string(&full)));
+                let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
+                v.validate(&module).unwrap_or_else(|e| panic!("{name} {code:?}: {}", e.emit_to_string(&full)));
+            }
         }
     }
 

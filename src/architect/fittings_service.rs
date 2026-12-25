@@ -19,10 +19,10 @@ impl F {
             "dispatch_console" | "control_desk" | "press_desks" | "computer_desk" => self.console_desk(item),
             "computer_island" => self.computer_island(),
             "visiting_booth" => self.visiting(),
-            "patrol_car" => self.patrol_car(),
-            "ambulance" => self.ambulance(),
-            "fire_engine" => self.fire_engine(),
-            "horse_wagon" | "steam_engine_fire" => self.wagon(item == "steam_engine_fire"),
+            "patrol_car" | "ambulance" | "fire_engine" | "horse_wagon" | "steam_engine_fire" => {
+                let size = v3(self.w, self.d, self.h);
+                super::wheeled::service(&mut self.k, item, size);
+            }
             "treadmill" => self.treadmill(),
             "weight_bench" => self.weights(),
             "punch_bag" => self.punch_bag(),
@@ -161,11 +161,11 @@ impl F {
         self.k.bx([-w, 1.35, -d], [w, 1.39, -d + 0.14], &m);
         for i in 0..7 {
             let (x, z) = (-w + 0.12 + (self.w - 0.24) * i as f32 / 6.0, -d + 0.14);
-            self.k.beam(v3(x, 0.54, z + 0.06), v3(x, 0.86, z + 0.02), Vec3::X, 0.045, 0.11, &stock);
-            self.k.beam(v3(x, 0.84, z + 0.02), v3(x, 1.12, z), Vec3::X, 0.05, 0.065, &stock);
+            self.k.lath(v3(x, 0.54, z + 0.06), v3(x, 0.86, z + 0.02), Vec3::X, 0.045, 0.11, &stock);
+            self.k.lath(v3(x, 0.84, z + 0.02), v3(x, 1.12, z), Vec3::X, 0.05, 0.065, &stock);
             self.k.tube(&[v3(x, 1.0, z), v3(x, 1.62, z - 0.02)], 0.012, 6, &iron);
             if !old {
-                self.k.beam(v3(x, 0.95, z + 0.04), v3(x, 0.9, z + 0.18), Vec3::X, 0.03, 0.06, &stock);
+                self.k.lath(v3(x, 0.95, z + 0.04), v3(x, 0.9, z + 0.18), Vec3::X, 0.03, 0.06, &stock);
             }
         }
         for i in 0..5 {
@@ -289,7 +289,7 @@ impl F {
         for s in SIDES {
             let x = s * (w - 0.05);
             self.k.bx([x - 0.05, 0.17, -d + 0.3], [x + 0.05, 0.19, d - 0.03], &grey());
-            self.k.beam(v3(x, 0.15, -d + 0.15), v3(x, h - 0.2, -d + 0.3), Vec3::X, 0.07, 0.05, &grey());
+            self.k.lath(v3(x, 0.15, -d + 0.15), v3(x, h - 0.2, -d + 0.3), Vec3::X, 0.07, 0.05, &grey());
             self.k.tube(&[v3(x, h - 0.35, -d + 0.3), v3(x, h - 0.38, -d + 0.8)], 0.02, 6, &black());
         }
         self.k.soft([-w + 0.02, h - 0.35, -d + 0.2], [w - 0.02, h - 0.24, -d + 0.42], 0.03, &black());
@@ -326,206 +326,6 @@ impl F {
         self.rod(v3(0.0, h - 0.15, 0.0), v3(0.0, h + 0.4, 0.0), 0.012, &steel());
     }
 
-    // -------------------------------------------------------------- vehicles in their bays
-
-    /// A body made of a side outline (z, y) swept across the width; `w` its half width at the lowest point, `tuck`
-    /// how much each side leans in per metre of height.
-    fn swept(&mut self, side: &[(f32, f32)], w: f32, tuck: f32, m: &Mat) {
-        let n = side.len();
-        let y0 = side.iter().map(|q| q.1).fold(f32::MAX, f32::min);
-        let p = |i: usize, s: f32| v3(s * (w - tuck * (side[i % n].1 - y0)), side[i % n].1, side[i % n].0);
-        let mid = side.iter().fold(Vec3::ZERO, |q, r| q + v3(0.0, r.1, r.0) / n as f32);
-        let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        for i in 0..n {
-            let (a, b) = (p(i, 1.0), p(i + 1, 1.0));
-            let e = b - a;
-            let mut nn = v3(0.0, e.z, -e.y).normalize_or_zero();
-            if nn.dot((a + b) * 0.5 * v3(0.0, 1.0, 1.0) - mid) < 0.0 {
-                nn = -nn;
-            }
-            self.k.quad_uv([p(i, -1.0), a, b, p(i + 1, -1.0)], uv, nn, m, [1.0; 4]);
-            for s in SIDES {
-                let c = v3(s * (w - tuck * (mid.y - y0)), mid.y, mid.z);
-                let (a, b) = (p(i, s), p(i + 1, s));
-                self.k.quad_uv([c, a, a.lerp(b, 0.5), b], uv, v3(s, tuck, 0.0).normalize(), m, [1.0; 4]);
-            }
-        }
-    }
-    fn lamp_glass(&mut self, x: f32, y: f32, z: f32, c: [f32; 3]) {
-        self.k.soft([x - 0.09, y - 0.05, z - 0.03], [x + 0.09, y + 0.05, z + 0.03], 0.02, &plain(c, 0.25));
-    }
-    /// A thin sheet on a vehicle's side: `x` the side's half width.
-    fn decal(&mut self, s: f32, x: f32, y: [f32; 2], z: [f32; 2], m: &Mat) {
-        let (a, b) = (s * (x - 0.01), s * (x + 0.007));
-        self.k.bx([a.min(b), y[0], z[0]], [a.max(b), y[1], z[1]], m);
-    }
-
-    fn patrol_car(&mut self) {
-        let (w, d, h) = self.half();
-        let (body, glass) = (white(), plain([0.06, 0.08, 0.1], 0.21));
-        self.swept(&[(-d + 0.05, 0.3), (-d, 0.6), (-d + 0.05, 0.9), (-d + 0.75, 0.95), (d - 1.25, 0.93), (d - 0.12, 0.78), (d, 0.55), (d - 0.05, 0.3)], w - 0.04, 0.05, &body);
-        self.swept(&[(-d + 0.55, 0.93), (-d + 1.15, h - 0.17), (-d + 1.6, h - 0.12), (0.45, h - 0.13), (d - 1.15, 0.92)], w - 0.12, 0.22, &glass);
-        self.k.soft([-w + 0.27, h - 0.15, -d + 1.2], [w - 0.27, h - 0.1, 0.42], 0.02, &body);
-        for s in SIDES {
-            self.decal(s, w - 0.05, [0.5, 0.68], [-d + 0.3, d - 0.5], &paint(BLUE));
-            for z in [-0.05, 0.85] {
-                // door pillars
-                self.k.beam(v3(s * (w - 0.13), 0.92, z - 0.85), v3(s * (w - 0.23), h - 0.15, z - 0.65), Vec3::X, 0.03, 0.06, &body);
-            }
-            self.k.soft([s * (w + 0.03) - 0.08, 0.93, 0.55], [s * (w + 0.03) + 0.08, 1.06, 0.68], 0.03, &black());
-            for z in [-d + 0.85, d - 0.9] {
-                self.k.bx([s * (w - 0.14) - 0.13, 0.2, z - 0.37], [s * (w - 0.14) + 0.106, 0.62, z + 0.37], &black());
-                self.wheel(v3(s * (w - 0.12), 0.32, z), 0.32, 0.21);
-            }
-            self.lamp_glass(s * (w - 0.3), 0.68, d - 0.04, [0.95, 0.95, 0.9]);
-            self.lamp_glass(s * (w - 0.3), 0.78, -d + 0.03, [0.6, 0.05, 0.04]);
-        }
-        self.k.bx([-0.5, h - 0.1, -0.5], [0.5, h - 0.06, -0.25], &black());
-        self.k.soft([-0.5, h - 0.07, -0.52], [-0.03, h + 0.04, -0.23], 0.03, &plain([0.1, 0.2, 0.85], 0.25));
-        self.k.soft([0.03, h - 0.07, -0.52], [0.5, h + 0.04, -0.23], 0.03, &plain([0.85, 0.08, 0.06], 0.25));
-        self.k.bx([-0.45, 0.4, d - 0.06], [0.45, 0.58, d + 0.01], &black());
-    }
-
-    fn ambulance(&mut self) {
-        let (w, d, h) = self.half();
-        let (body, glass, blue) = (plain([0.92, 0.92, 0.9], 0.35), plain([0.06, 0.08, 0.1], 0.21), plain([0.1, 0.25, 0.9], 0.25));
-        self.swept(&[(d - 2.1, 0.45), (d - 2.1, 2.0), (d - 1.55, 2.02), (d - 0.95, 1.25), (d - 0.1, 1.05), (d, 0.6), (d - 0.05, 0.42)], w - 0.08, 0.06, &body);
-        self.k.soft([-w, 0.45, -d], [w, h - 0.12, d - 2.0], 0.05, &body);
-        self.k.beam(v3(-w + 0.24, 1.64, d - 1.24), v3(w - 0.24, 1.64, d - 1.24), v3(0.0, 0.62, 0.78), 0.82, 0.03, &glass);
-        for s in SIDES {
-            self.decal(s, w - 0.145, [1.3, 1.85], [d - 2.0, d - 1.45], &glass);
-            for q in 0..18 {
-                // chequers along the side
-                let (i, j) = (q / 2, q % 2);
-                let (y, z) = (0.95 + 0.2 * j as f32, -d + 0.12 + 0.4 * i as f32);
-                self.decal(s, w, [y, y + 0.2], [z, z + 0.4], &paint(if (i + j) % 2 == 0 { [0.1, 0.45, 0.25] } else { [0.85, 0.85, 0.15] }));
-            }
-            self.decal(s, w, [1.85, 2.0], [-0.9, -0.3], &paint(RED));
-            self.decal(s, w, [1.7, 2.15], [-0.68, -0.52], &paint(RED));
-            for z in [-d + 1.1, d - 0.95] {
-                self.k.bx([s * (w - 0.17) - 0.15, 0.3, z - 0.42], [s * (w - 0.17) + 0.175, 0.78, z + 0.42], &black());
-                self.wheel(v3(s * (w - 0.13), 0.37, z), 0.37, 0.24);
-            }
-            self.lamp_glass(s * (w - 0.3), 0.85, d - 0.04, [0.95, 0.95, 0.9]);
-            self.lamp_glass(s * (w - 0.12), 1.0, -d, [0.6, 0.05, 0.04]);
-            let (a, b) = (s * 0.02, s * (w - 0.22));
-            self.k.bx([a.min(b), 0.6, -d - 0.012], [a.max(b), h - 0.35, -d], &white());
-            let (a, b) = (s * 0.25, s * (w - 0.35));
-            self.k.bx([a.min(b), 1.6, -d - 0.02], [a.max(b), 2.1, -d - 0.01], &glass);
-        }
-        self.k.soft([-w + 0.1, h - 0.14, d - 2.4], [w - 0.1, h, d - 2.1], 0.04, &blue);
-        self.k.soft([-w + 0.1, h - 0.14, -d + 0.05], [w - 0.1, h, -d + 0.25], 0.04, &blue);
-        self.k.bx([-w * 0.6, 0.6, d - 0.06], [w * 0.6, 0.8, d + 0.02], &black());
-        self.k.bx([-w + 0.1, 0.4, -d - 0.2], [w - 0.1, 0.46, -d], &steel());
-    }
-
-    fn fire_engine(&mut self) {
-        let (w, d, h) = self.half();
-        let (body, glass, blue) = (paint([0.68, 0.05, 0.04]), plain([0.06, 0.08, 0.1], 0.21), plain([0.12, 0.25, 0.9], 0.25));
-        self.k.soft([-w, 0.55, d - 2.6], [w, h - 0.35, d], 0.09, &body);
-        self.k.bx([-w + 0.12, 1.55, d - 0.02], [w - 0.12, h - 0.55, d + 0.012], &glass);
-        self.k.bx([-0.02, 1.5, d], [0.02, h - 0.5, d + 0.02], &body);
-        self.k.soft([-w + 0.02, 0.5, d - 0.05], [w - 0.02, 0.85, d + 0.16], 0.04, &white());
-        self.k.bx([-w * 0.55, 1.0, d], [w * 0.55, 1.35, d + 0.02], &black());
-        self.k.bx([-w, 0.55, -d], [w, h - 0.4, d - 2.65], &body);
-        for s in SIDES {
-            for (z0, z1) in [(d - 2.4, d - 1.45), (d - 1.25, d - 0.3)] {
-                self.decal(s, w, [1.5, h - 0.55], [z0, z1], &glass);
-                self.decal(s, w, [0.7, 0.72], [z0 - 0.04, z1 + 0.04], &black());
-                self.decal(s, w + 0.015, [1.3, 1.33], [z1 - 0.2, z1 - 0.05], &black());
-            }
-            // roller shutters
-            for i in 0..4 {
-                let q = (self.d - 2.8) / 4.0;
-                let z = -d + 0.1 + q * i as f32;
-                for j in 0..14 {
-                    let y = 0.75 + 0.13 * j as f32;
-                    if y < h - 0.6 && (i != 1 || y > 1.4) {
-                        self.decal(s, w + 0.005, [y, y + 0.115], [z, z + q - 0.1], &steel());
-                    }
-                }
-            }
-            self.decal(s, w + 0.01, [1.2, 1.32], [-d, d - 0.1], &paint([0.95, 0.85, 0.2]));
-            for z in [-d + 2.0, d - 1.35] {
-                self.k.bx([s * (w - 0.17) - 0.17, 0.4, z - 0.58], [s * (w - 0.17) + 0.176, 1.05, z + 0.58], &black());
-                self.wheel(v3(s * (w - 0.14), 0.5, z), 0.5, 0.3);
-            }
-            self.lamp_glass(s * (w - 0.3), 0.98, d + 0.02, [0.95, 0.95, 0.9]);
-            self.lamp_glass(s * (w - 0.2), 0.9, -d, [0.7, 0.05, 0.04]);
-            self.k.soft([s * (w + 0.12) - 0.1, 1.6, d - 0.05], [s * (w + 0.12) + 0.1, 2.1, d + 0.08], 0.03, &black());
-            let (a, b) = (s * 0.1, s * (w - 0.15));
-            self.k.soft([a.min(b), h - 0.34, d - 1.52], [a.max(b), h - 0.14, d - 1.18], 0.05, &blue);
-        }
-        // the ladder on the roof, the pump panel at the back
-        for x in [-0.4f32, 0.0, 0.4] {
-            self.k.bx([x - 0.03, h - 0.3, -d - 0.1], [x + 0.03, h - 0.2, d - 2.9], &steel());
-        }
-        for i in 0..((self.d - 2.9) / 0.32) as usize {
-            let z = -d + 0.32 * i as f32;
-            self.k.bx([-0.4, h - 0.27, z], [0.4, h - 0.23, z + 0.04], &steel());
-        }
-        self.k.bx([-w + 0.25, 0.8, -d - 0.02], [w - 0.25, h - 0.8, -d], &steel());
-        for i in 0..4 {
-            let p = v3(-0.6 + 0.4 * i as f32, 1.05, -d - 0.02);
-            self.lying(p, p - Vec3::Z, &[(0.07, 0.0), (0.07, 0.1), (0.05, 0.14), (0.0, 0.14)], 10, &brass());
-            let g = p + Vec3::Y * 0.7;
-            self.lying(g, g - Vec3::Z, &[(0.0, 0.0), (0.08, 0.0), (0.08, 0.03), (0.07, 0.032), (0.0, 0.032)], 14, &white());
-        }
-    }
-
-    /// A horse-drawn police van, or a steam fire engine.
-    fn wagon(&mut self, steam: bool) {
-        let (w, d, h) = self.half();
-        let (wd, iron, red) = (self.c.wood, self.c.iron, paint([0.55, 0.05, 0.04]));
-        for (x, r, z) in [(w - 0.1, 0.62, -d + 0.95), (w - 0.12, 0.45, d - 0.75)] {
-            self.rod(v3(-x, r + 0.03, z), v3(x, r + 0.03, z), 0.035, &iron);
-            for s in SIDES {
-                let c = v3(s * x, r + 0.03, z);
-                self.k.tube(&ring(c, Vec3::Z, Vec3::Y, r, 20), 0.035, 5, &red);
-                for p in &ring(c, Vec3::Z, Vec3::Y, r, 12)[1..] {
-                    self.rod(c, *p, 0.02, &red);
-                }
-                self.drum(c - Vec3::X * 0.09, c + Vec3::X * 0.09, 0.08, 10, &brass());
-            }
-        }
-        self.k.bx([-w * 0.5, 0.75, -d + 0.2], [w * 0.5, 0.85, d - 0.3], &red);
-        self.k.tube(&[v3(0.0, 0.6, d - 0.6), v3(0.0, 0.62, d)], 0.04, 6, &wd);
-        self.k.beam(v3(-0.55, 0.98, d - 0.28), v3(0.55, 0.98, d - 0.28), v3(0.0, 0.8, 0.5), 0.35, 0.03, &wd);
-        if !steam {
-            let c = paint([0.07, 0.1, 0.16]);
-            self.k.soft([-w * 0.62, 0.85, -d + 0.15], [w * 0.62, h - 0.05, d - 1.05], 0.04, &c);
-            self.k.soft([-w * 0.68, h - 0.08, -d + 0.05], [w * 0.68, h, d - 0.6], 0.03, &black());
-            for s in SIDES {
-                for i in 0..3 {
-                    let z = -d + 0.6 + 0.6 * i as f32;
-                    self.decal(s, w * 0.62, [h - 0.65, h - 0.35], [z, z + 0.35], &iron);
-                    for q in 0..4 {
-                        let p = v3(s * (w * 0.62 + 0.015), h - 0.65, z + 0.05 + 0.08 * q as f32);
-                        self.rod(p, p + Vec3::Y * 0.3, 0.007, &steel());
-                    }
-                }
-                self.decal(s, w * 0.62, [1.05, 1.2], [-d + 0.4, d - 1.3], &brass());
-            }
-            return self.k.soft([-0.6, 1.35, d - 1.05], [0.6, 1.45, d - 0.6], 0.03, &wd);
-        }
-        // an upright boiler, the pump and the driver's seat
-        self.k.turned(v3(0.0, 0.5, -d + 0.95), &[(0.0, 0.0), (0.42, 0.0), (0.42, 1.2), (0.36, 1.32), (0.16, 1.45), (0.16, h - 0.7), (0.22, h - 0.55), (0.14, h - 0.52)], 20, [1.0; 2], &brass());
-        for y in [0.7, 1.1, 1.5] {
-            self.k.turned(v3(0.0, y, -d + 0.95), &[(0.42, 0.0), (0.44, 0.02), (0.42, 0.04)], 20, [1.0; 2], &iron);
-        }
-        for x in [-0.2, 0.2] {
-            self.drum(v3(x, 0.85, 0.05), v3(x, 1.4, 0.05), 0.13, 14, &brass());
-            self.rod(v3(x, 1.4, 0.05), v3(x, 1.62, 0.05), 0.025, &steel());
-        }
-        self.k.turned(v3(0.0, 0.85, 0.55), &[(0.0, 0.0), (0.18, 0.05), (0.24, 0.3), (0.1, 0.5), (0.0, 0.55)], 14, [1.0; 2], &brass());
-        self.k.soft([-0.55, 1.35, d - 1.15], [0.55, 1.42, d - 0.65], 0.02, &wd);
-        self.k.bx([-0.5, 0.85, d - 1.1], [0.5, 1.35, d - 0.7], &red);
-        for i in 0..4 {
-            let x = w * 0.5 + 0.05 + 0.03 * i as f32;
-            self.k.tube(&[v3(x, 0.92 + 0.05 * (i % 2) as f32, 0.0), v3(x, 0.92 + 0.05 * (i % 2) as f32, 0.8)], 0.04, 6, &plain([0.3, 0.2, 0.14], 0.8));
-        }
-    }
-
     // -------------------------------------------------------------- fire station, dressing room
 
     /// Open places side by side along a wall; returns the middle of each.
@@ -551,7 +351,7 @@ impl F {
             let (y, z) = (h - 0.3, -d + 0.2);
             self.k.soft([c - 0.19, y - 0.85, z - 0.06], [c + 0.19, y - 0.06, z + 0.06], 0.05, &coat);
             for s in SIDES {
-                self.k.beam(v3(c + s * 0.18, y - 0.12, z), v3(c + s * 0.22, y - 0.7, z + 0.03), Vec3::Z, 0.1, 0.1, &coat);
+                self.k.lath(v3(c + s * 0.18, y - 0.12, z), v3(c + s * 0.22, y - 0.7, z + 0.03), Vec3::Z, 0.1, 0.1, &coat);
             }
             if !old {
                 for q in [h - 0.75, h - 1.05] {
@@ -577,7 +377,7 @@ impl F {
             // shirt, folded towel, boots and a name plate
             self.k.soft([c - 0.17, h - 1.05, -d + 0.05], [c + 0.17, h - 0.4, -d + 0.11], 0.025, &plain(shirt, 0.85));
             for s in SIDES {
-                self.k.beam(v3(c + s * 0.14, h - 0.45, -d + 0.08), v3(c + s * 0.27, h - 0.66, -d + 0.08), Vec3::Z, 0.15, 0.05, &plain(shirt, 0.85));
+                self.k.lath(v3(c + s * 0.14, h - 0.45, -d + 0.08), v3(c + s * 0.27, h - 0.66, -d + 0.08), Vec3::Z, 0.15, 0.05, &plain(shirt, 0.85));
             }
             self.k.bx([c - 0.07, h - 0.85, -d + 0.1], [c + 0.07, h - 0.6, -d + 0.114], &number);
             self.k.soft([c - 0.2, 0.46, -d + 0.15], [c + 0.2, 0.52, d - 0.2], 0.02, &linen);
@@ -737,7 +537,7 @@ impl F {
         for i in 0..5 {
             let (s, c) = (i as f32 / 5.0 * TAU).sin_cos();
             let p = v3(c * 0.21, 0.05, s * 0.21);
-            self.k.beam(v3(0.0, 0.1, 0.0), p, Vec3::Y, 0.025, 0.02, &steel());
+            self.k.lath(v3(0.0, 0.1, 0.0), p, Vec3::Y, 0.025, 0.02, &steel());
             self.k.turned(p - Vec3::Y * 0.05, &[(0.0, 0.0), (0.025, 0.01), (0.025, 0.04), (0.0, 0.05)], 6, [0.5, 1.0], &black());
         }
         self.rod(v3(0.0, 0.08, 0.0), v3(0.0, h, 0.0), 0.012, &steel());
@@ -783,7 +583,7 @@ impl F {
         self.k.bx([-w + 0.02, h - 0.03, -d + 0.02], [w - 0.02, h - 0.022, d - 0.02], &plain([0.25, 0.5, 0.48], 0.95));
         for i in 0..((self.w - 0.35) / 0.08) as usize {
             let (x, l) = (-w + 0.08 + 0.08 * i as f32, self.r.range([0.1, 0.18]));
-            self.k.beam(v3(x, h - 0.018, -l * 0.8), v3(x + 0.01, h - 0.018, l * 0.6), Vec3::Y, 0.012, 0.006, &m);
+            self.k.lath(v3(x, h - 0.018, -l * 0.8), v3(x + 0.01, h - 0.018, l * 0.6), Vec3::Y, 0.012, 0.006, &m);
         }
         self.k.turned(v3(w - 0.14, h - 0.022, -0.08), &[(0.05, 0.0), (0.1, 0.07), (0.095, 0.07), (0.0, 0.01)], 14, [1.0; 2], &m);
     }
@@ -808,7 +608,7 @@ impl F {
         for q in 0..4 {
             let (x, s) = (SIDES[q % 2] * (w - 0.3), SIDES[q / 2]);
             self.k.turned(v3(x, 0.0, s * (d - 0.1)), &[(0.0, 0.0), (0.07, 0.02), (0.07, 0.12), (0.0, 0.14)], 10, [1.0, 0.35], &black());
-            self.k.beam(v3(x, 0.12, s * (d - 0.1)), v3(-x * 0.4, h - 0.3, s * (d - 0.1)), Vec3::Z, 0.035, 0.025, &steel());
+            self.k.lath(v3(x, 0.12, s * (d - 0.1)), v3(-x * 0.4, h - 0.3, s * (d - 0.1)), Vec3::Z, 0.035, 0.025, &steel());
         }
         self.k.bx([-w, h - 0.3, -d + 0.04], [w, h - 0.26, d - 0.04], &steel());
         self.k.soft([-w + 0.02, h - 0.26, -d + 0.05], [w - 0.02, h - 0.15, d - 0.05], 0.03, &plain([0.15, 0.2, 0.3], 0.6));
@@ -824,7 +624,7 @@ impl F {
         let (w, d, h) = self.half();
         let m = steel();
         self.k.soft([-w + 0.1, 0.45, -d + 0.32], [w - 0.1, 0.5, d - 0.3], 0.02, &black());
-        self.k.beam(v3(-w + 0.1, 0.7, -d + 0.27), v3(w - 0.1, 0.7, -d + 0.27), v3(0.0, 0.12, 1.0), 0.42, 0.02, &black());
+        self.k.lath(v3(-w + 0.1, 0.7, -d + 0.27), v3(w - 0.1, 0.7, -d + 0.27), v3(0.0, 0.12, 1.0), 0.42, 0.02, &black());
         for s in SIDES {
             let c = v3(s * (w - 0.03), 0.3, -d + 0.42);
             self.k.tube(&ring(c, Vec3::Z, Vec3::Y, 0.29, 22), 0.014, 5, &black());
@@ -850,7 +650,7 @@ impl F {
             self.k.soft([-0.27, 0.86, a], [0.27, 0.94, b], 0.03, &pad);
         }
         self.k.soft([-0.4, 0.93, -0.5], [0.4, 0.955, 0.95], 0.01, &plain([0.2, 0.46, 0.45], 0.95));
-        self.k.beam(v3(0.26, 0.88, -0.45), v3(0.8, 0.88, -0.5), Vec3::Y, 0.14, 0.05, &pad);
+        self.k.lath(v3(0.26, 0.88, -0.45), v3(0.8, 0.88, -0.5), Vec3::Y, 0.14, 0.05, &pad);
         if self.e < 5 {
             let c = v3(0.0, h - 0.45, 0.0);
             self.k.tube(&[c + Vec3::Y, c + Vec3::Y * 0.18], 0.015, 6, &brass());
@@ -1003,7 +803,7 @@ impl F {
         let (wd, linen, pad) = (self.c.wood, self.c.linen, plain([0.18, 0.3, 0.42], 0.55));
         for q in 0..4 {
             let (x, z) = (SIDES[q % 2] * (w - 0.15), SIDES[q / 2] * (d - 0.06));
-            self.k.beam(v3(x, 0.0, z), v3(x * 0.8, h - 0.1, z), Vec3::Z, 0.05, 0.04, &wd);
+            self.k.lath(v3(x, 0.0, z), v3(x * 0.8, h - 0.1, z), Vec3::Z, 0.05, 0.04, &wd);
         }
         self.k.soft([-w, h - 0.12, -d], [w - 0.32, h, d], 0.03, &pad);
         self.k.soft([w - 0.3, h - 0.1, -d + 0.16], [w, h, d - 0.16], 0.03, &pad);
@@ -1058,7 +858,7 @@ impl F {
         for (a, b, t) in [([0.5, -0.15], [0.95, -0.75], 0.5), ([0.98, -0.78], [1.08, -0.98], 0.26), ([0.48, 0.42], [0.28, 0.95], 0.4)] {
             let (a, b) = (v3(0.0, a[0], a[1]), v3(0.0, b[0], b[1]));
             let n = (b - a).cross(Vec3::X).normalize_or_zero();
-            self.k.beam(a, b, n, t, 0.09, &c);
+            self.k.lath(a, b, n, t, 0.09, &c);
         }
         for s in SIDES {
             self.k.soft([s * 0.3 - 0.04, 0.68, -0.4], [s * 0.3 + 0.04, 0.73, 0.1], 0.02, &c);
@@ -1139,7 +939,7 @@ impl F {
             }
             2 => {
                 self.k.soft([x - 0.07, y, z - 0.1], [x + 0.07, y + 0.03, z + 0.09], 0.01, &black());
-                self.k.beam(v3(x, y + 0.03, z - 0.08), v3(x, y + 0.27, z - 0.06), Vec3::X, 0.05, 0.035, &white());
+                self.k.lath(v3(x, y + 0.03, z - 0.08), v3(x, y + 0.27, z - 0.06), Vec3::X, 0.05, 0.035, &white());
                 self.k.bx([x - 0.05, y + 0.11, z - 0.06], [x + 0.05, y + 0.125, z + 0.05], &black());
                 self.k.tube(&[v3(x, y + 0.15, z), v3(x, y + 0.27, z), v3(x, y + 0.36, z + 0.06)], 0.02, 8, &black());
             }
@@ -1305,7 +1105,7 @@ impl F {
         // the lectern, sloping towards the speaker behind
         let x = w * 0.35;
         self.k.bx([x, h, -0.15], [x + 0.5, h + 0.12, 0.2], &wd);
-        self.k.beam(v3(x, h + 0.18, 0.0), v3(x + 0.5, h + 0.18, 0.0), v3(0.0, 1.0, -0.4), 0.4, 0.025, &wd);
+        self.k.lath(v3(x, h + 0.18, 0.0), v3(x + 0.5, h + 0.18, 0.0), v3(0.0, 1.0, -0.4), 0.4, 0.025, &wd);
         self.desk_top(v3(-w * 0.4, h, 0.0), true);
         self.k.turned(v3(-0.1, h, 0.1), &[(0.03, 0.0), (0.035, 0.12), (0.03, 0.12), (0.025, 0.01)], 9, [1.0; 2], &clear_glass());
     }
@@ -1314,9 +1114,9 @@ impl F {
         let (w, d, h) = self.half();
         let (wd, linen) = (self.c.pale, self.c.linen);
         for s in SIDES {
-            self.k.beam(v3(s * w, 0.0, d - 0.1), v3(s * 0.08, h, -0.05), Vec3::Z, 0.03, 0.025, &wd);
+            self.k.lath(v3(s * w, 0.0, d - 0.1), v3(s * 0.08, h, -0.05), Vec3::Z, 0.03, 0.025, &wd);
         }
-        self.k.beam(v3(0.0, 0.0, -d), v3(0.0, h * 0.95, -0.07), Vec3::X, 0.025, 0.03, &wd);
+        self.k.lath(v3(0.0, 0.0, -d), v3(0.0, h * 0.95, -0.07), Vec3::X, 0.025, 0.03, &wd);
         self.k.bx([-w, 0.72, 0.08], [w, 0.75, 0.18], &wd);
         let k = self.apart(|f| {
             f.k.bx([-0.28, 0.0, -0.01], [0.28, 0.72, 0.01], &linen);
@@ -1392,8 +1192,8 @@ impl F {
                 self.rod(p + Vec3::Y * 0.18, *q, 0.008, &black());
             }
             self.rod(p + Vec3::Y * 0.1, p + Vec3::Y * 0.95, 0.01, &black());
-            self.k.beam(p + v3(-0.23, 1.02, 0.0), p + v3(0.23, 1.02, 0.0), v3(0.0, 0.35, -1.0), 0.32, 0.01, &black());
-            self.k.beam(p + v3(-0.2, 1.025, -0.01), p + v3(0.2, 1.025, -0.01), v3(0.0, 0.35, -1.0), 0.28, 0.006, &white());
+            self.k.lath(p + v3(-0.23, 1.02, 0.0), p + v3(0.23, 1.02, 0.0), v3(0.0, 0.35, -1.0), 0.32, 0.01, &black());
+            self.k.lath(p + v3(-0.2, 1.025, -0.01), p + v3(0.2, 1.025, -0.01), v3(0.0, 0.35, -1.0), 0.28, 0.006, &white());
             if i == 1 {
                 // a violin left on its chair
                 let v = plain([0.5, 0.22, 0.08], 0.25);

@@ -132,7 +132,7 @@ fn stairs_meet_the_code() {
 
 fn check_settlement(g: &dyn Ground, p: &Profile, seed: u64, pop: Option<u32>) -> Result<(usize, usize), String> {
     let rs = lib().resolve(p)?;
-    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, graded: false, district: String::new() });
+    let plan = generate(g, &rs, &Options { centre: Vec2::new(0.0, 0.0), population: pop, seed, find_site: true, max_buildings: 400, essentials_only: false, ..Default::default() });
     let graded = grade::Graded::new(g, &plan.discs);
     let cache = terrain::HeightCache::new(&graded, Vec2::from(plan.centre), plan.radius_m * 2.0 + 4500.0, 10.0);
     let rep = validate::settlement(&plan, &rs, &cache);
@@ -374,8 +374,8 @@ fn district_layout_has_no_overlaps() {
         ("edge".into(), 1200.0, false),
     ];
     for g in [&Flat { h: 60.0, water: 40.0 } as &dyn Ground, &Coast as &dyn Ground] {
-        let c = city::layout(g, Vec2::ZERO, &items, 3);
-        let again = city::layout(g, Vec2::ZERO, &items, 3);
+        let c = city::layout(g, Vec2::ZERO, &items, &[], 3);
+        let again = city::layout(g, Vec2::ZERO, &items, &[], 3);
         assert_eq!(c, again, "layout is deterministic");
         for i in 0..items.len() {
             for j in i + 1..items.len() {
@@ -416,7 +416,7 @@ fn city_has_every_district_kind() {
     }
     let base = profile("modern", "north_america", "middle", "city");
     let t = std::time::Instant::now();
-    let plan = city::plan_city(&Coast, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.5, max_buildings: 1500, essentials_only: true }).unwrap();
+    let plan = city::plan_city(&Coast, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed: 5, population_scale: 0.5, max_buildings: 1500, essentials_only: true, taken: vec![], older: vec![] }).unwrap();
     eprintln!("city planned in {:.1} s", t.elapsed().as_secs_f32());
     // a saved scene brings every plan back whole, also what the tools do not show
     for d in &plan.districts {
@@ -476,6 +476,117 @@ fn city_has_every_district_kind() {
     assert!(!plan.arterials.is_empty());
 }
 
+/// Nothing stands on a road, no kerb runs across the lanes of another road and no road is laid along another, in whole
+/// cities of several periods, also where older towns stand in their way.
+#[test]
+fn cities_have_no_road_clashes() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    for (era, region, seed, town) in [("modern", "north_america", 1, true), ("modern", "western_europe", 5, false), ("industrial", "western_europe", 7, false), ("ancient", "mediterranean", 10, false)] {
+        let base = profile(era, region, "middle", "city");
+        let mut reqs = city::requests(&Value::Null, false).unwrap();
+        reqs.retain(|r| !matches!(r.kind.as_str(), "port" | "airport" | "industrial"));
+        // an older town where a district would go: the city keeps off it and joins its streets
+        let old = town.then(|| {
+            let rs = lib().resolve(&profile("medieval", "western_europe", "middle", "town")).unwrap();
+            std::sync::Arc::new(generate(&ground, &rs, &Options { centre: Vec2::new(1500.0, 200.0), seed: 3, population: Some(1500), ..Default::default() }))
+        });
+        let older: Vec<city::Older> = old.iter().map(|p| city::Older { name: "old_town".into(), centre: Vec2::from(p.centre), radius: city::whole_radius(p), plan: p.clone() }).collect();
+        let taken = older.iter().map(|t| (t.centre, t.radius)).collect();
+        let plan = city::plan_city(&ground, &base, &reqs, &city::CityOptions { centre: Vec2::ZERO, seed, population_scale: 0.35, max_buildings: 700, essentials_only: false, taken, older }).unwrap();
+        let arterials = settlement::SettlementPlan { roads: plan.arterials.clone(), ..settlement::SettlementPlan::empty() };
+        let mut all: Vec<(&str, &settlement::SettlementPlan)> = plan.districts.iter().map(|d| (d.name.as_str(), &d.plan)).collect();
+        all.push(("arterials", &arterials));
+        all.extend(old.iter().map(|p| ("old town", &**p)));
+        let mut found = clash::find(&all);
+        // (the kerbs of a town that stands already open when the city is built: `agent::join_up`)
+        found.retain(|c| c.kind != "kerb_across_lanes" || !c.plans.iter().any(|p| p == "old town"));
+        let kerbs: f32 = found.iter().filter(|c| c.kind == "kerb_across_lanes").map(|c| c.length_m).sum();
+        assert!(found.iter().all(|c| c.kind == "kerb_across_lanes"), "{era} {region}: {found:?}");
+        assert!(kerbs < 20.0, "{era} {region}: {kerbs} m of kerb across lanes: {found:?}");
+        // bare ground between the big buildings of a modern city is laid out, and its car parks can be driven into
+        if era == "modern" {
+            assert!(plan.districts.iter().any(|d| d.plan.squares.iter().any(|s| s.kind.starts_with("pocket"))), "no pocket parks");
+        }
+    }
+}
+
+#[test]
+fn clashes_are_found() {
+    let ground = Flat { h: 60.0, water: 40.0 };
+    let rs = lib().resolve(&profile("modern", "north_america", "middle", "town")).unwrap();
+    let router = roads::Router { g: &ground, rs: &rs, seed: 1 };
+    let road = |id: usize, a: Vec2, b: Vec2| router.build_line(id, "main", &[a, b], "test").unwrap();
+    let plan = |roads: Vec<roads::Road>| settlement::SettlementPlan { roads, ..settlement::SettlementPlan::empty() };
+    let kinds = |a: &settlement::SettlementPlan, b: &settlement::SettlementPlan| {
+        let mut k: Vec<&str> = clash::find(&[("a", a), ("b", b)]).iter().map(|c| c.kind).collect();
+        k.dedup();
+        k
+    };
+    let a = plan(vec![road(0, Vec2::ZERO, Vec2::X * 300.0)]);
+    assert_eq!(kinds(&a, &plan(vec![road(0, Vec2::new(0.0, 6.0), Vec2::new(300.0, 6.0))])), ["doubled_road", "kerb_across_lanes"]);
+    assert!(kinds(&a, &plan(vec![road(0, Vec2::new(0.0, 60.0), Vec2::new(300.0, 60.0))])).is_empty());
+    // roads of two plans that cross: kerbs in the way until the seam is opened
+    let mut b = plan(vec![road(0, Vec2::new(150.0, -100.0), Vec2::new(150.0, 100.0))]);
+    let mut a = a;
+    assert_eq!(kinds(&a, &b), ["kerb_across_lanes"]);
+    let changed = grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1]);
+    assert_eq!(changed, [true, true]);
+    assert!(kinds(&a, &b).is_empty());
+    assert_eq!(grading::seams(&mut [&mut a.roads[0], &mut b.roads[0]], &[0, 1]), [false, false], "once is enough");
+    // a house on the road
+    let town = generate(&ground, &rs, &Options { population: Some(300), seed: 2, ..Default::default() });
+    let mut house = town.buildings[0].clone();
+    house.obb.c = Vec2::new(40.0, 4.0);
+    b.buildings.push(house);
+    assert_eq!(kinds(&a, &b), ["building_on_road"]);
+}
+
+/// Lamps, hydrants and bus stops stand beside every street, also where theirs meets another.
+#[test]
+fn nothing_stands_in_a_street() {
+    for (wealth, kind, seed) in [("middle", "town", 3), ("affluent", "town", 8)] {
+        let plan = generate(&Flat { h: 60.0, water: 40.0 }, &lib().resolve(&profile("modern", "north_america", wealth, kind)).unwrap(), &Options { population: Some(4000), seed, ..Default::default() });
+        let kerb: Vec<_> = plan.features.iter().filter(|f| matches!(f.kind.as_str(), "street_light" | "hydrant" | "bus_stop")).collect();
+        assert!(kerb.len() > 60, "{} lamps, hydrants and stops", kerb.len());
+        let mut on_pavement = 0;
+        for f in kerb {
+            let p = Vec2::new(f.pos[0], f.pos[2]);
+            for r in &plan.roads {
+                let d = geom::dist_point_poly(p, &r.xz()).0;
+                if f.kind == "hydrant" && r.drawn_sidewalk() > 0.0 && d < r.width_m * 0.5 {
+                    // on its own street's pavement, not over the kerb
+                    assert!(d > r.width_m * 0.5 - r.drawn_sidewalk() + 0.2, "hydrant at {p}: {d} m from the middle of road {}", r.id);
+                    on_pavement += 1;
+                    continue;
+                }
+                assert!(d > r.width_m * 0.5, "{} at {p} stands in road {} ({}), {d} m from its middle", f.kind, r.id, r.role);
+            }
+        }
+        let hydrants = plan.features.iter().filter(|f| f.kind == "hydrant").count();
+        assert!(hydrants > 5 && on_pavement == hydrants, "{on_pavement} of {hydrants} hydrants stand on a pavement");
+    }
+}
+
+/// Streets of a centre in the age of cars: kerb parking on both sides, pavements to walk on, room between the fronts.
+#[test]
+fn city_centre_streets_have_room_for_parking() {
+    let bays = |era: &str, kind: &str, class: &str| {
+        let base = profile(era, "north_america", "middle", "city");
+        let reqs = city::requests(&json!({"districts": [kind]}), false).unwrap();
+        let (rs, _) = city::district_rules(&base, &reqs[0]).unwrap().unwrap();
+        let c = &rs.roads.classes[class];
+        let road = super::roads::Road { class: class.into(), lanes: c.lanes, width_m: c.total_width(), sidewalk_m: c.sidewalk_m, design_speed_kmh: c.design_speed_kmh, ..Default::default() };
+        let p = crate::roadnet::class::from_architect(&road, "x").profile(true);
+        (p.lanes(), p.lane_w, p.parking_w[0].min(p.parking_w[1]) >= 2.0, c.sidewalk_m >= 3.0, c.total_width())
+    };
+    assert!(matches!(bays("modern", "downtown", "main"), (4, 3.5, true, true, 26.0..30.0)), "{:?}", bays("modern", "downtown", "main"));
+    for (kind, class) in [("downtown", "street"), ("shopping", "main"), ("shopping", "street")] {
+        assert!(matches!(bays("modern", kind, class), (2, _, true, true, 16.0..22.0)), "{kind} {class}: {:?}", bays("modern", kind, class));
+    }
+    assert!(matches!(bays("modern", "residential", "main"), (2, _, false, _, 11.0..14.0)), "homes do not stand along four lanes: {:?}", bays("modern", "residential", "main"));
+    assert!(!bays("industrial", "downtown", "street").2, "nobody parks a car in 1890");
+}
+
 #[test]
 fn older_eras_get_fitting_districts() {
     let base = profile("medieval", "western_europe", "middle", "city");
@@ -512,7 +623,7 @@ fn interior_stream_budget_is_respected() {
     assert!(lod::pick_interiors(&far, &s).is_empty(), "nothing beyond near_m");
     // the merged proxy is one box per building
     let boxes: Vec<_> = (0..4)
-        .map(|i| lod::ProxyBox { centre: glam::Vec3::new(0.0, 5.0, 0.0), size: glam::Vec3::new(10.0, 10.0, 8.0), yaw_deg: 30.0, wall: [0.5; 3], roof: [0.4; 3], pitch_m: i as f32, tower: None })
+        .map(|i| lod::ProxyBox { centre: glam::Vec3::new(0.0, 5.0, 0.0), size: glam::Vec3::new(10.0, 10.0, 8.0), yaw_deg: 30.0, wall: [0.5; 3], roof: [0.4; 3], pitch_m: i as f32, tower: None, windows: (i % 2 == 1).then_some((3.0, kit::far_windows(kit::FAR_PUNCHED, 1))) })
         .collect();
     let m = lod::proxy_mesh(glam::Vec3::ZERO, &boxes);
     assert!(m.vertices.len() >= 4 * 20 && !m.indices.is_empty());

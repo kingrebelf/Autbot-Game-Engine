@@ -367,7 +367,8 @@ Each district is planned by the settlement generator with its own rules from `ru
 settlement kind, wealth and population, the homes it builds and the workplaces that take a share of its plots (the
 plots they like best: downtown offices take the centre and the main streets, marinas the water's edge). Older eras
 get their own versions (`by_era`): a medieval downtown is guildhalls, market halls and merchants' houses round a
-cathedral; there are no airports before the industrial era.
+cathedral; there are no airports before the industrial era. `rules_in` holds rules for one era alone: from 1920 on
+downtown and shopping streets have a parking lane on each side and wide pavements.
 
 Without `districts` or district words in `describe` you get a full city: downtown, affluent, middle and working
 residential districts, shopping, industrial, parks, construction, rural fringe, an airport (`airport: false` leaves
@@ -400,6 +401,13 @@ Built, it takes one entity per building and prop (parks, construction sites, rai
 dozen each) plus road pieces and fields. The build reports `built.entities` per district and in total and never
 goes past `max_entities` (default: what is left of the world's 262,144 entities; the renderer draws what is big
 enough on screen within `entity_budget`, see [PERFORMANCE.md](PERFORMANCE.md)).
+
+**Building in a world that has towns already.** The city looks at what stands there. A town where its heart goes makes
+way (the `notes` name it, `undo` brings it back); towns further out keep their ground, the districts go round them and
+the main roads lead to their streets. A highway network within 12 km is taken up and laid again round the city; without
+one the city gets its own lane network (`lanes: false` leaves it out). Houses that end up under a port, airport or its
+road make way too. `clashes` in the result lists what is still wrong, if anything: `building_on_road`,
+`parking_on_road`, `buildings_overlap`, `kerb_across_lanes` and `doubled_road`, each with its place.
 
 ## Building distance tiers
 

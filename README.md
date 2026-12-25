@@ -306,6 +306,11 @@ Two things set it apart:
 
 ![Inside a broadleaf forest laid out by competition for light: old trees, saplings, gaps](docs/images/forest_ecology.jpg)
 
+Most leaves, needles, ferns, flowers and barks are photographs of the real thing (CC0 scans, [sources](assets/scans/SOURCES.json)),
+used leaf by leaf from arm's length to the horizon:
+
+![An oak, a birch trunk, a spruce and beech boughs](docs/images/trees_photo.jpg)
+
 
 ![Character Studio: the nine presets, from a child to an 84-year-old](docs/images/charstudio_lineup.jpg)
 
@@ -327,6 +332,7 @@ The look is semi-realistic, not photoreal. Known problems are listed in
 | ![The town from the air: a full street grid on land graded for it among wooded hills](docs/images/towns/air.jpg) | ![The kitchen of one of its houses, walked into from the street](docs/images/towns/kitchen.jpg) |
 | ![A container port built by plan_site: a ship of a made-up line, cranes and a full yard](docs/images/sites/container_port.jpg) | ![The hall of its airport terminal: escalators, flight board and daylight](docs/images/sites/terminal_hall.jpg) |
 | ![A city of districts planned by plan_city: downtown towers, neighbourhoods, a mall and an industrial estate](docs/images/city_districts.jpg) | ![Residents of a planned city walking to work on the pavement at half past eight](docs/images/residents_street.jpg) |
+| ![Downtown streets of a planned city: four-lane avenue, marked junctions, a pocket park between the towers](docs/images/city_streets.jpg) | ![Downtown junction with four lanes, turn arrows, signals, cars parked at the kerb and wide pavements](docs/images/city_junction.jpg) |
 | ![Three foxes driven by one animation graph: survey, a walk-run blend and a run](docs/images/anim_graph_fox.jpg) | ![The mannequin sitting on a bench through an interaction point: hips on the seat, shins down, hands on the knees](docs/images/interaction_sit.jpg) |
 | ![The player's body knocked down as a full rag doll, lying face down](docs/images/ragdoll_player.jpg) | |
 
@@ -522,9 +528,14 @@ levels: a full soft body near you, a rigid body a little further out, a light ca
 an abstract position on a route in the distance. It switches between them without a jolt and keeps its dents.
 
 No mod is needed for any of it. The built-in sedan, hatchback and van are soft bodies too, with crumple zones, a bonnet
-on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. In a crash the nose folds up, the
-windscreen crazes and the headlamps go out. Traffic cars become soft bodies only when they are in a crash, so a street
+on hinges, bumpers that tear off, wishbone suspension and air-filled tyres. They are modelled like the real ones, with
+shut lines and seals, a cabin behind the glass, layered paint, tyres with tread and number plates of their own. In a
+crash the nose folds up and its paint cracks to bare steel, the windscreen crazes, the headlamps go out, and glass and
+coolant stay on the road. Traffic cars become soft bodies only when they are in a crash, so a street
 full of them stays cheap, and one setting turns damage off for a game that does not want it.
+
+![A white saloon on a street at noon, traffic behind it](docs/images/vehicles/street_noon.jpg)
+![The same street in the rain: a hatchback from behind, wet asphalt, traffic with its lamps on](docs/images/vehicles/street_rain.jpg)
 
 ![A built-in sedan that ran into a parked hatchback, and one that drove into a concrete wall at 55 km/h](docs/images/vehicles/builtin_crash.jpg)
 
@@ -532,7 +543,13 @@ full of them stays cheap, and one setting turns damage off for a game that does 
 with a connector for every allowed turn, traffic signals with protected turns, pedestrian phases and green waves,
 stop and yield signs, roundabouts, crosswalks and sidewalks, kerbside and lot parking, motorway ramps, closures and
 lane-level routing with an emergency mode. Move a junction and only its roads, lanes and signals are rebuilt.
-`traffic_start {}` then fills it with drivers who follow the car ahead, change lane and overtake, obey the
+Towns and cities get this network, their residents and their traffic by themselves as soon as they stand or are loaded:
+in a city of 300,000 more than 220,000 people live and work, up to 400 of them walk near you, thousands more are seen
+down the streets, and some 2,000 cars drive round you, thickest downtown and at rush hour.
+
+![Downtown at half past eight in a planned city of 300,000: people on both pavements and cars at the lights, nothing asked for but the city](docs/images/city_rush_hour.jpg)
+
+`traffic_start {}` fills a network of your own with drivers who follow the car ahead, change lane and overtake, obey the
 signals and signs, keep junctions clear, stop for pedestrians, park, pull over for ambulances and queue round
 crashes, with five personalities from calm to aggressive.
 
@@ -700,7 +717,7 @@ More: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
     src/terrain.rs      cube-sphere CDLOD quadtree
     src/forest.rs       vegetation tiles: streaming, placement, collision
     src/treegen.rs      plant, rock and deadwood meshes with LODs
-    src/vegtex.rs, groundtex.rs, impostor.rs    generated textures and impostor atlases
+    src/vegtex.rs, groundtex.rs, scans.rs, impostor.rs    generated and photographed textures, impostor atlases
     src/renderer.rs     wgpu renderer: pipelines and passes
     src/culling.rs, hiz.rs, shadows.rs, postfx.rs, perf.rs    culling inputs, depth pyramid, cascades, post-processing, timers
     src/player.rs       the player's physics: walk, swim, fly, noclip, orbit

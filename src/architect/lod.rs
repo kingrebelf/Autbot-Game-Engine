@@ -112,14 +112,13 @@ struct Block {
 }
 
 struct Interior {
+    /// Its entities. They are drawn only while the shell is not: the modelled building is not a plain box, and its
+    /// rooms would show where it is smaller than its footprint. The light of the lamps falls out of the windows.
     ids: Vec<u32>,
     /// The storey the furnished ones are centred on (None: every storey is furnished).
     level: Option<u32>,
     /// Rooms being worked out on another thread, or being put into the world a few at a time.
     job: Option<Job>,
-    /// what of it is drawn only while the shell is not (all but the lamps, whose light falls out of the windows): the
-    /// modelled building is not a plain box, and its rooms would show where it is smaller than its footprint
-    rooms: Vec<u32>,
     shell: Option<u32>,
     /// the shell lets the player through (its door is near)
     shell_open: bool,
@@ -135,8 +134,6 @@ struct Job {
     drawn: Option<agent::Drawn>,
     /// Entities of it that are in the world already.
     ids: Vec<u32>,
-    /// Those of them that are not lamps.
-    rooms: Vec<u32>,
 }
 
 /// Entities and meshes put into the world per frame while an interior arrives, so that walking up to a hospital does
@@ -162,20 +159,19 @@ fn deliver(e: &mut Engine, st: &mut State, now: impl Fn(&(String, usize)) -> boo
         }
         let Some(d) = job.drawn.as_mut() else { continue };
         // (with a shell round them the rooms stay out of sight until all of them are there and the player is in the doorway)
-        let done = d.put(e, &mut job.ids, &mut job.rooms, it.shell.is_some(), if all { (usize::MAX, usize::MAX) } else { (ENTITIES_A_FRAME, MESHES_A_FRAME) });
+        let done = d.put(e, &mut job.ids, it.shell.is_some(), if all { (usize::MAX, usize::MAX) } else { (ENTITIES_A_FRAME, MESHES_A_FRAME) });
         if done {
             // the new rooms stand: the ones they replace go
             gone.extend(std::mem::replace(&mut it.ids, std::mem::take(&mut job.ids)));
-            it.rooms = std::mem::take(&mut job.rooms);
             if it.shell_hidden {
-                shown.extend(it.rooms.iter().copied());
+                shown.extend(it.ids.iter().copied());
             }
             it.level = job.level;
             it.job = None;
         }
     }
     if !shown.is_empty() {
-        e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| shown.contains(&x.id)).for_each(|x| x.hidden = false);
+        e.scripts.ctx.borrow_mut().entities.iter_mut().filter(|x| shown.contains(&x.id)).for_each(|x| agent::show_room(x, true));
     }
     if !gone.is_empty() {
         remove(e, &gone);
@@ -366,7 +362,7 @@ fn index(e: &mut Engine, st: &mut State, s: &LodSettings) {
                     x.hidden = false;
                 }
                 let site = x.data.get("site").and_then(|v| v.as_u64());
-                let prop = x.data.get("feature").and_then(|v| v.as_str()).is_some_and(|f| !matches!(f, "runway" | "apron" | "parking" | "yard" | "cemetery" | "turning_circle" | "helipad" | "pad"));
+                let prop = x.data.get("feature").and_then(|v| v.as_str()).is_some_and(|f| !matches!(f, "runway" | "apron" | "parking" | "drive" | "yard" | "cemetery" | "turning_circle" | "helipad" | "pad"));
                 if site.is_none() && !prop {
                     continue;
                 }
@@ -472,7 +468,7 @@ fn redraw_proxy(e: &mut Engine, b: &Block) {
     let name = format!("{}:v{n}", old.split(":v").next().unwrap_or(&old));
     if boxes.is_empty() {
         // the last building of the block gone: a speck in place of an empty mesh
-        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0, tower: None });
+        boxes.push(ProxyBox { centre: origin, size: Vec3::splat(0.01), yaw_deg: 0.0, wall: [0.5; 3], roof: [0.5; 3], pitch_m: 0.0, tower: None, windows: None });
     }
     let mesh = proxy_mesh(origin, &boxes);
     e.add_generated_meshes(&[(name.clone(), mesh)]);
@@ -492,6 +488,32 @@ pub struct ProxyBox {
     pub pitch_m: f32,
     /// a tower's own shape, and how far the middle of its box is over its foot
     pub tower: Option<(f32, std::sync::Arc<crate::treegen::Mesh>)>,
+    /// the height of a floor and the window pattern (`M_FACADE` layer) of a building with ordinary windows
+    pub windows: Option<(f32, u32)>,
+}
+
+/// Homes, shops and offices keep their rows of windows in the distance: which pattern, by age, floors and wall.
+fn windows_of(k: &Value) -> Option<(f32, u32)> {
+    use super::kit;
+    let form = k["form"].as_str().unwrap_or("");
+    let floors = k["floors"].as_u64().unwrap_or(1);
+    // decks and stands: long openings between solid bands
+    if matches!(form, "parking" | "arena" | "stadium" | "bowl" | "mall" | "airport" | "station") && floors > 1 {
+        return Some((k["floor_h"].as_f64().unwrap_or(3.5) as f32, kit::far_windows(kit::FAR_RIBBON, 3)));
+    }
+    let ordinary = matches!(form, "" | "box" | "mansion" | "hotel" | "campus" | "palace" | "fire_station" | "harbour_office" | "museum" | "tower_block");
+    if !ordinary || floors < 2 || !matches!(k["category"].as_str().unwrap_or(""), "residential" | "commercial" | "civic") {
+        return None;
+    }
+    let recent = matches!(k["era"].as_str().unwrap_or(""), "modern" | "near_future" | "far_future");
+    let masonry = !matches!(k["wall"].as_str().unwrap_or(""), "concrete" | "glass" | "metal" | "timber_glass" | "panel" | "composite");
+    let office = k["category"].as_str() != Some("residential") && floors > 2;
+    let (pattern, bay) = match (recent, office, masonry) {
+        (true, true, false) => (kit::FAR_RIBBON, 1),
+        (true, true, true) => (kit::FAR_PUNCHED, 2),
+        _ => (kit::FAR_PUNCHED, 1),
+    };
+    Some((k["floor_h"].as_f64().unwrap_or(3.0) as f32, kit::far_windows(pattern, bay)))
 }
 
 /// A tower keeps its shape and its windows in the distance: its body (kit_towers.rs) with the middle of the entity's
@@ -508,7 +530,8 @@ impl ProxyBox {
     fn of(x: &crate::scene::Entity) -> ProxyBox {
         let k = &x.data["kit"]["b"];
         let roof = k["roof_color"].as_array().and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32, a.get(2)?.as_f64()? as f32]));
-        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none");
+        // (no ridge spans an arena or a hangar: what is that wide shows a low roof from far off)
+        let pitched = !matches!(k["roof"].as_str().unwrap_or("flat"), "flat" | "none") && x.scale[0].min(x.scale[2]) < 32.0;
         ProxyBox {
             centre: Vec3::from(x.position),
             size: Vec3::from(x.scale),
@@ -517,6 +540,7 @@ impl ProxyBox {
             roof: if pitched { roof.unwrap_or([0.35, 0.33, 0.32]) } else { [0.42, 0.41, 0.4] },
             pitch_m: if pitched { k["roof_h"].as_f64().unwrap_or(0.0) as f32 } else { 0.0 },
             tower: far_shape(k),
+            windows: windows_of(k),
         }
     }
 }
@@ -546,7 +570,11 @@ pub fn proxy_mesh(origin: Vec3, boxes: &[ProxyBox]) -> crate::treegen::Mesh {
         let c = b.centre - origin;
         let eaves = half.y - pitch;
         let lid = if pitch > 0.0 { 0.0 } else { 0.25 };
-        kb.obox(c + Vec3::Y * ((eaves - half.y - lid) * 0.5), ax, Vec3::new(half.x, (eaves + half.y - lid) * 0.5, half.z), &wall);
+        match b.windows {
+            // (measured down from the eaves: how far the box reaches into the ground is not known here)
+            Some((floor_h, layer)) if eaves + half.y > 4.0 => kb.windowed(c, ax, half, eaves - lid, floor_h, b.wall, layer),
+            _ => kb.obox(c + Vec3::Y * ((eaves - half.y - lid) * 0.5), ax, Vec3::new(half.x, (eaves + half.y - lid) * 0.5, half.z), &wall),
+        }
         if pitch > 0.0 {
             // the ridge runs along the longer side
             let (l, w) = if half.x >= half.z { (ax[0] * half.x, ax[2] * half.z) } else { (ax[2] * half.z, ax[0] * half.x) };
@@ -654,17 +682,17 @@ fn update(e: &mut Engine) {
         if let Some(it) = st.interiors.get_mut(k) {
             // up or down the stairs: furnish round the storey the player is on now
             if it.level != level && it.job.is_none() && !it.ids.is_empty() {
-                it.job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![], rooms: vec![] });
+                it.job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![] });
             }
             continue;
         }
         if st.interiors.len() >= s.max_interiors {
             continue;
         }
-        let job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![], rooms: vec![] });
+        let job = agent::draw_interior(e, &k.0, site, level).ok().map(|rx| Job { level, rx, drawn: None, ids: vec![] });
         let shell = st.shells.get(k).copied();
         let col = shell.and_then(|sh| e.scripts.ctx.borrow().entities.iter().find(|x| x.id == sh).map(|x| x.collider)).unwrap_or(false);
-        st.interiors.insert(k.clone(), Interior { ids: vec![], rooms: vec![], level, job, shell, shell_open: false, shell_hidden: false, shell_collider: col });
+        st.interiors.insert(k.clone(), Interior { ids: vec![], level, job, shell, shell_open: false, shell_hidden: false, shell_collider: col });
     }
     // at the door already (set down there, or a very quick walker): the rooms cannot wait
     let at_door = |k: &(String, usize)| sites.get(k).is_some_and(|b| b.obb.grow(0.5).contains(me) || reach(b, me) <= s.enter_m);
@@ -674,6 +702,7 @@ fn update(e: &mut Engine) {
     }
     // shells open when the player is at the door or inside
     let mut open_now = 0;
+    let mut rooms: HashMap<u32, bool> = HashMap::new();
     let mut collider_off: Vec<u32> = vec![];
     let mut collider_on: Vec<u32> = vec![];
     // someone in a terminal looks along its piers, and out of a pier into the terminal: their shells must not stand in
@@ -691,7 +720,7 @@ fn update(e: &mut Engine) {
             if hidden != it.shell_hidden {
                 it.shell_hidden = hidden;
                 hide.insert(sh, hidden);
-                hide.extend(it.rooms.iter().map(|id| (*id, !hidden)));
+                rooms.extend(it.ids.iter().map(|id| (*id, hidden)));
             }
             if inside != it.shell_open {
                 it.shell_open = inside;
@@ -702,11 +731,14 @@ fn update(e: &mut Engine) {
         }
         open_now += it.shell_open as u32;
     }
-    if !hide.is_empty() || !collider_off.is_empty() || !collider_on.is_empty() {
+    if !hide.is_empty() || !rooms.is_empty() || !collider_off.is_empty() || !collider_on.is_empty() {
         let mut c = e.scripts.ctx.borrow_mut();
         for x in c.entities.iter_mut() {
             if let Some(h) = hide.get(&x.id) {
                 x.hidden = *h;
+            }
+            if let Some(shown) = rooms.get(&x.id) {
+                agent::show_room(x, *shown);
             }
             if collider_off.contains(&x.id) {
                 x.collider = false;

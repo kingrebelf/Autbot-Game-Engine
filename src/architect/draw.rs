@@ -65,6 +65,16 @@ pub(super) struct Painter<'a> {
     pub(super) storeys: Option<(u32, u32)>,
 }
 
+/// A number from 0 to 1 that belongs to a place (to the quarter metre).
+fn place_dice(p: Vec2, k: u32) -> f32 {
+    crate::noise::hashf((p.x * 4.0).round() as i32, (p.y * 4.0).round() as i32, 9100 + k)
+}
+
+/// Whether the tree planted here is a young one, still tied to its stakes.
+pub(super) fn young(p: Vec2) -> bool {
+    place_dice(p, 0) < 0.085
+}
+
 impl<'a> Painter<'a> {
     pub fn new(e: &'a mut dyn Canvas, tags: Vec<String>, body: String, left: usize, region: String, era: String) -> Self {
         Painter { e, tags, body, left, ids: vec![], skipped: BTreeMap::new(), meshes: vec![], made: Default::default(), light: None, year: super::props::year_of(0, &era), region, era, interior: String::new(), shell: false, storeys: None }
@@ -80,6 +90,22 @@ impl<'a> Painter<'a> {
     fn upload(&mut self) {
         let meshes = std::mem::take(&mut self.meshes);
         self.e.add_meshes(meshes);
+    }
+
+    /// A tree of about `size` times its kind's full size. No two are alike: turned, taller or wider, some grown in the
+    /// open and some drawn up, and one in twelve planted lately in the place of one that died.
+    pub(super) fn put_tree(&mut self, mesh: &str, pos: Vec3, size: f32, data: Value) -> bool {
+        let h = |k: u32| place_dice(Vec2::new(pos.x, pos.z), k);
+        let mesh = match mesh {
+            "tree:oak" | "tree:oak2" => ["tree:oak", "tree:oak2"][(h(1) < 0.4) as usize],
+            "tree:birch" | "tree:birch2" => ["tree:birch", "tree:birch2"][(h(1) < 0.5) as usize],
+            "tree:spruce" | "tree:spruce2" => ["tree:spruce", "tree:spruce2"][(h(1) < 0.5) as usize],
+            m => m,
+        };
+        let size = size * if young(Vec2::new(pos.x, pos.z)) { 0.55 } else { 1.0 };
+        let (tall, wide) = (0.86 + 0.30 * h(2), 0.88 + 0.26 * h(3));
+        // (a lean of a degree or two)
+        self.put("tree", mesh, pos, [h(4) * 360.0, h(5) * 3.0 - 1.5, h(6) * 3.0 - 1.5], Vec3::new(size * wide, size * tall, size * wide), [1.0; 3], 0.0, false, data)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -234,11 +260,11 @@ pub fn draw_settlement(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, bo
     }
     let footprints: Vec<Obb> = plan.buildings.iter().map(|b| b.obb).collect();
     for f in &plan.features {
-        draw_feature(&mut pt, f, &footprints);
+        draw_feature(&mut pt, f, &footprints, plan);
     }
     super::signs::draw_signs(&mut pt, plan, name);
     if plan.facility.is_none() {
-        let (trees, fences) = super::yards::draw_yards(&mut pt, plan);
+        let (trees, fences) = super::yards::draw_yards(&mut pt, plan, None);
         super::props::dress(&mut pt, plan, &trees, &fences);
     }
     super::sitedraw::draw(&mut pt, plan);
@@ -300,6 +326,7 @@ pub fn kit_spec(b: &super::settlement::Site) -> super::kit::KitSpec {
         seed: b.seed,
         params: b.form_params.iter().map(|(k, v)| (k.clone(), *v)).collect(),
         door_drop: 0.0,
+        ground: b.pad.filter(|_| b.category == "residential" && !b.party_wall && !b.stilts).map_or(0.0, |p| ((p - b.floor_y) * 20.0).round() / 20.0),
         sign: b.name.clone(),
         sign_rgb: if b.name.is_empty() { [0.0; 3] } else { b.sign_rgb },
         year: if b.name.is_empty() { 0 } else { b.year },
@@ -353,6 +380,23 @@ pub fn draw_approach(e: &mut dyn Canvas, b: &super::settlement::Site, tags: Vec<
         let size = t.half * 2.0 - Vec3::new(0.02, 0.0, 0.02);
         pt.put("step", "cube", Vec3::new(c.x, b.floor_y + t.centre.y - 0.008, c.y), [b.angle_deg, 0.0, 0.0], size, t.color, 0.0, true, json!({"site": b.id}));
     }
+    pt.ids
+}
+
+/// Some roads of a plan alone, and the yards of some patches of it (what stood there has changed).
+pub(super) fn draw_parts(e: &mut dyn Canvas, plan: &SettlementPlan, name: &str, body: String, left: usize, roads: &[usize], patches: &std::collections::HashSet<(i32, i32)>) -> Vec<u32> {
+    let of = |f: &dyn Fn(&super::settlement::Site) -> String, k: &str| plan.buildings.first().map(f).unwrap_or_else(|| plan.stats.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string());
+    let mut pt = Painter::new(e, vec!["architect".into(), format!("settlement:{name}")], body, left, of(&|b| b.region.clone(), "region"), of(&|b| b.era.clone(), "era"));
+    for k in roads {
+        draw_road(&mut pt, &plan.roads[*k]);
+    }
+    if !roads.is_empty() {
+        draw_hydrants(&mut pt, plan);
+    }
+    if !patches.is_empty() {
+        super::yards::draw_yards(&mut pt, plan, Some(patches));
+    }
+    pt.upload();
     pt.ids
 }
 
@@ -564,14 +608,14 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                     _ => (-w * 0.5 + 3.0, d * 0.5 - 3.0 - (d - 6.0) * t.fract()),
                 };
                 let q = at(lx, lz);
-                pt.put("tree", species[k % species.len()], Vec3::new(q.x, g(pt, q), q.y), [rng.f() * 360.0, 0.0, 0.0], Vec3::splat(0.8 + rng.f() * 0.4), [1.0; 3], 0.0, false, data.clone());
+                pt.put_tree(species[k % species.len()], Vec3::new(q.x, g(pt, q), q.y), 0.8 + rng.f() * 0.4, data.clone());
             }
             for k in 0..12 {
                 let q = at((rng.f() - 0.5) * w * 0.7, (rng.f() - 0.5) * d * 0.7);
                 if q.distance(pond) < pr + 3.0 || o.to_local(q).x.abs() < 4.0 || o.to_local(q).y.abs() < 4.0 {
                     continue;
                 }
-                pt.put("tree", species[(k + 1) % species.len()], Vec3::new(q.x, g(pt, q), q.y), [rng.f() * 360.0, 0.0, 0.0], Vec3::splat(0.9 + rng.f() * 0.4), [1.0; 3], 0.0, false, data.clone());
+                pt.put_tree(species[(k + 1) % species.len()], Vec3::new(q.x, g(pt, q), q.y), 0.9 + rng.f() * 0.4, data.clone());
             }
             for k in 0..4 {
                 let q = at(3.2, (k as f32 - 1.5) * d * 0.2);
@@ -701,8 +745,18 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
                     let (lx, lz) = if along_x { (along, off) } else { (off, along) };
                     let q = at(lx, lz);
                     let col = [[0.45, 0.2, 0.15], [0.2, 0.3, 0.4], [0.4, 0.4, 0.42], [0.55, 0.45, 0.2]][(k as usize + t as usize) % 4];
-                    let s = if along_x { Vec3::new(14.0, 3.6, 2.9) } else { Vec3::new(2.9, 3.6, 14.0) };
-                    pt.put("wagon", "cube", Vec3::new(q.x, g(pt, q) + 2.1, q.y), [yaw, 0.0, 0.0], s, col, 0.0, true, data.clone());
+                    let tech = super::epoch::tech_of(pt.year);
+                    let long = if tech < 6.8 { 8.0 } else { 14.0 };
+                    let item = super::sitekit::SiteItem { kind: "wagon".into(), size: [2.9, 4.0, long], colors: vec![col], text: String::new(), year: pt.year, tech, region: pt.region.clone(), seed: (k * 5 + t * 3) as u64 % 12 };
+                    let (name, mid, size) = pt.model(&item);
+                    let turn = if along_x { yaw + 90.0 } else { yaw };
+                    let mut own = data.clone();
+                    if let Some(o) = own.as_object_mut() {
+                        o.insert("kit".into(), json!({"o": item}));
+                        o.insert("foot".into(), json!(mid));
+                    }
+                    let up = glam::Quat::from_rotation_y(turn.to_radians()) * mid;
+                    pt.put("wagon", &name, Vec3::new(q.x, g(pt, q) + 0.24, q.y) + up, [turn, 0.0, 0.0], size, [1.0; 3], 0.0, true, own);
                 }
             }
             // a signal box at one end
@@ -831,6 +885,8 @@ impl Section {
 // Leave pavement thickness and a shoulder beyond the mesh so nearby
 // terrain triangles can interpolate across the edge without clipping it.
 const PAVEMENT: f32 = 0.12;
+/// The step up from the carriageway to the pavement.
+const KERB: f32 = 0.15;
 const SHOULDER: f32 = 2.5;
 
 /// Run per rise of a road's embankment (1:2, a bank that grass and a mower can hold).
@@ -1035,7 +1091,7 @@ fn road_row(bd: &Bed, s: f32, offs: &[f32], ground: &dyn Fn(f32, f32) -> f32) ->
         let walk = if outside && !e.open { (o.abs() - inner).clamp(0.0, sidewalk.min(limit * 0.9)) } else { 0.0 };
         let mut q = kerb + dir * walk;
         let offset = if outside { (inner + walk) * sign } else { o };
-        let mut y = section.top(offset) + if walk > 0.01 { 0.15 } else { 0.0 };
+        let mut y = section.top(offset) + if walk > 0.01 { KERB } else { 0.0 };
         if o.abs() > hw + 0.01 && !deck && !e.open {
             let run = bank_reach(ground, q, dir, y, o.abs() - hw).min(limit - walk);
             q += dir * run;
@@ -1199,7 +1255,8 @@ fn draw_field(pt: &mut Painter, f: &super::settlement::Field, i: usize) {
     let (crop, boundary) = if matches!(pt.region.as_str(), "east_asia" | "south_east_asia") && matches!(crop, 0 | 7) { (5, "bund") } else { (crop, boundary) };
     let c = Vec2::from(f.centre);
     let size = Vec2::from(f.size);
-    if f.kind != "cemetery" {
+    // (a pasture is the land's own grass, with its blades: a painted sheet over it had none)
+    if f.kind != "cemetery" && crop != 4 {
         draw_patch_ex(pt, "field", c, size, f.angle_deg, &format!("crop:{crop}"), 0.0, 4.0);
     }
     if boundary.is_empty() {
@@ -1257,21 +1314,52 @@ fn wall_runs(a: Vec2, b: Vec2, gates: &[(Vec2, f32)]) -> Vec<[Vec2; 2]> {
     runs.iter().map(|q| [a + dir * q[0], a + dir * q[1]]).collect()
 }
 
-fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[Obb]) {
+/// The height of the slabs at a point on the pavement of a street, if it is on one.
+fn slab_at(plan: &SettlementPlan, p: Vec2) -> Option<f32> {
+    plan.roads.iter().filter(|r| r.drawn_sidewalk() > 0.0).find_map(|r| {
+        let hw = r.width_m * 0.5;
+        let l = r.xz();
+        let d = geom::dist_point_poly(p, &l).0;
+        if d > hw || d < hw - r.drawn_sidewalk() {
+            return None;
+        }
+        let bd = Bed::new(r);
+        // how far along: at the nearest point of the line
+        let mut best = (f32::MAX, 0.0);
+        for (i, w) in l.windows(2).enumerate() {
+            let t = ((p - w[0]).dot(w[1] - w[0]) / (w[1] - w[0]).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let off = w[0].lerp(w[1], t).distance(p);
+            if off < best.0 {
+                best = (off, bd.dist[i] + (bd.dist[i + 1] - bd.dist[i]) * t);
+            }
+        }
+        Some(bd.sample(best.1).top(d) + KERB)
+    })
+}
+
+/// The hydrants of a plan: they stand on the slabs, so they move with a street that is laid again.
+fn draw_hydrants(pt: &mut Painter, plan: &SettlementPlan) {
+    for f in plan.features.iter().filter(|f| f.kind == "hydrant") {
+        draw_feature(pt, f, &[], plan);
+    }
+}
+
+fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[Obb], plan: &SettlementPlan) {
     let p = Vec3::from(f.pos);
     let s = Vec3::from(f.size);
     let d = json!({"feature": f.kind});
     let yaw = [f.yaw_deg, 0.0, 0.0];
     // props from the kit
     if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch" | "well" | "pump" | "standpipe" | "hydrant" | "bus_stop" | "market_cross" | "statue" | "fountain" | "fire_pit" | "market_stall" | "bench") || super::grounds::KINDS.contains(&f.kind.as_str()) {
-        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: if matches!(f.kind.as_str(), "market_stall" | "filter_bed") { (f.pos[0].to_bits() as u64) % 4 } else { 0 } };
+        let spec = super::kit::PropSpec { kind: f.kind.clone(), era: pt.era.clone(), seed: match f.kind.as_str() { "market_stall" | "filter_bed" => (f.pos[0].to_bits() as u64) % 4, "hydrant" => (f.pos[0].to_bits() as u64) % super::hydrant::KINDS, _ => 0 } };
         let (_, _, cy) = super::kit::prop_m(&spec);
-        let g = pt.e.ground(p.x, p.z);
+        let slab = if f.kind == "hydrant" { slab_at(plan, Vec2::new(p.x, p.z)) } else { None };
+        let g = slab.unwrap_or_else(|| pt.e.ground(p.x, p.z));
         // lamps light up
         if matches!(f.kind.as_str(), "street_light" | "lamp" | "lantern" | "torch") {
             let modern = !matches!(pt.era.as_str(), "prehistoric" | "ancient" | "medieval" | "early_modern" | "industrial");
             pt.light = Some(if modern {
-                EntityLight { color: "#ffdcae".into(), brightness: 30.0, range: 26.0, spot: 140.0, offset: [0.0, 7.5 - cy, 1.7], direction: [0.0, -1.0, 0.0], dusk: true, ..Default::default() }
+                EntityLight { color: "#ffdcae".into(), brightness: 60.0, range: 38.0, spot: 146.0, offset: [0.0, 7.5 - cy, 1.7], direction: [0.0, -1.0, 0.0], dusk: true, ..Default::default() }
             } else {
                 EntityLight { color: "#ffc27a".into(), brightness: 5.0, range: 15.0, offset: [0.0, 3.5 - cy, 0.0], flicker: if pt.era == "industrial" { 0.0 } else { 0.25 }, dusk: true, ..Default::default() }
             });
@@ -1316,9 +1404,9 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
         }
         return;
     }
-    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
+    if matches!(f.kind.as_str(), "runway" | "apron" | "parking" | "drive" | "yard" | "turning_circle" | "helipad" | "pad" | "cemetery") {
         let surface = match f.kind.as_str() {
-            "runway" | "apron" | "parking" | "turning_circle" => "asphalt",
+            "runway" | "apron" | "parking" | "drive" | "turning_circle" => "asphalt",
             "helipad" | "pad" => "concrete",
             "cemetery" => "grass",
             _ => "gravel",
@@ -1340,7 +1428,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
                     }
                     let g = pt.e.ground(q.x, q.y);
                     let sp = ["tree:maple", "tree:beech", "tree:oak"][((i * 7 + j * 3) as usize) % 3];
-                    pt.put("tree", sp, Vec3::new(q.x, g, q.y), [((i * 37 + j * 91) % 360) as f32, 0.0, 0.0], Vec3::splat(0.8), [1.0; 3], 0.0, false, d.clone());
+                    pt.put_tree(sp, Vec3::new(q.x, g, q.y), 0.8, d.clone());
                     if (i + j) % 2 == 0 {
                         let spec = super::kit::PropSpec { kind: "bench".into(), era: pt.era.clone(), seed: 0 };
                         let bq = q + ax * 2.2;
@@ -1369,10 +1457,10 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
             };
             pt.put(&f.kind, "cylinder", p + Vec3::Y * s.y * 0.5, yaw, s, col, 0.0, true, d);
         }
-        "runway" | "apron" | "parking" | "cemetery" | "yard" | "turning_circle" | "helipad" | "pad" => {
+        "runway" | "apron" | "parking" | "drive" | "cemetery" | "yard" | "turning_circle" | "helipad" | "pad" => {
             let col = match f.kind.as_str() {
                 "runway" | "apron" => [0.22, 0.22, 0.24],
-                "parking" | "turning_circle" | "pad" | "helipad" => [0.3, 0.3, 0.32],
+                "parking" | "drive" | "turning_circle" | "pad" | "helipad" => [0.3, 0.3, 0.32],
                 "cemetery" => [0.36, 0.5, 0.3],
                 _ => [0.5, 0.45, 0.36],
             };
@@ -1380,7 +1468,7 @@ fn draw_feature(pt: &mut Painter, f: &super::settlement::Feature, footprints: &[
             pt.put(&f.kind, mesh, p + Vec3::Y * 0.05, yaw, Vec3::new(s.x, s.y.max(0.1) + 0.3, s.z), col, 0.0, false, d);
         }
         "tree" => {
-            pt.put("tree", "tree:oak", p, yaw, Vec3::ONE, [1.0; 3], 0.0, false, d);
+            pt.put_tree("tree:oak", p, 1.0, d);
         }
         _ => {
             pt.put(&f.kind, "cube", p + Vec3::Y * s.y * 0.5, yaw, s.max(Vec3::splat(0.2)), [0.55, 0.45, 0.35], 0.0, true, d);

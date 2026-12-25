@@ -724,6 +724,19 @@ fn residents_dress_for_who_they_are_and_what_they_do() {
     let child = resident_look(false, 8.0, 0.3, 5, "student", "middle", false, false);
     let woman = resident_look(true, 40.0, 0.3, 5, "police officer", "middle", true, false);
     assert!(on.distance(&child).is_none() && on.distance(&woman).is_none());
+    // in 1300 nobody wears a uniform, jeans or a T-shirt, and nobody of today stands in for them
+    for l in [on, off, child, woman] {
+        for cold in [false, true] {
+            let old = l.in_year(1300, cold);
+            let p = old.profile();
+            resolve(p.clone());
+            for g in p["clothing"].as_array().unwrap() {
+                assert!(["shirt", "dress", "coat", "trousers", "boots"].contains(&g["garment"].as_str().unwrap()), "{p}");
+            }
+            assert!(old.distance(&l).is_none());
+        }
+        assert_eq!(l.in_year(2025, false), l);
+    }
 }
 
 /// The probe light of the global illumination (shaders/gi_update.wgsl) for a ray's traced bounce: `gi_bounce`
