@@ -990,18 +990,19 @@ fn cap(h: &Head, sink: &mut Sink, ink: &Ink, detail: &str) {
 /// Very short hair: small cards, each a patch of hairs, lying at a low angle along the flow.
 fn cropped(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: usize) {
     let fade = h.style != "buzz";
-    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.4) }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
+    let all = roots(h.ward, (n as f32 * if d.n < 0.5 { 0.15 } else { d.n.max(1.9) }) as usize, rng, |q| q.y > 6.5, |q| scalp(q, h.me.back, h.me.line));
     for r in &all {
         let (u, u2) = (rng.f(), rng.f());
         let c = h.comb(r.q, u2, u);
         let bend = Vec3::new(rng.normal(0.22), rng.normal(0.14), rng.normal(0.22));
         let len = c.len * (0.7 + 0.3 * r.grow);
-        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.45, ..c }, bend);
+        // (flat: a patch whose tip stands off the head throws a shade on the next one, and its outline shows)
+        let line = h.grow(r, &Comb { len: (len * 1.3 + 0.0065 * h.k).min(0.021 * h.k), lift: c.lift * 0.18, high: c.high * 0.6, ..c }, bend * 0.6);
         let line = even(&line, if d.n < 0.5 { 2 } else { 3 });
         let face: Vec<Vec3> = line.iter().map(|p| h.out_of(*p).0).collect();
         let lit = line.iter().zip(&face).map(|(p, n)| h.outward(*p, *n)).collect();
         // (a patch of nap is as long as it is wide, whatever its hairs: they are a third of it)
-        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { d.wide.sqrt() } * (0.8 + 0.5 * u);
+        let w = 0.0155 * h.k * if d.n < 0.5 { 2.2 } else { 0.88 } * (0.8 + 0.5 * u);
         let coil = h.me.coil > 0.5;
         let rib = Ribbon {
             line,
