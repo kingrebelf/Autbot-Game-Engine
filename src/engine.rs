@@ -129,7 +129,7 @@ pub struct Engine {
     /// time there. Emptied when the ground changes (`compile_stamps`).
     snap_pos: SnapPos,
     /// where each entity stood in the last frame, in the order of the list (build_frame), and the site frames that was in
-    ent_places: (Vec<EntPlace>, Vec<universe::Site>),
+    ent_places: (crate::follow::Kept<EntPlace>, Vec<universe::Site>),
     /// terrain edits made one by one in this frame: (`time`, how many)
     edits_in_frame: (f64, u32),
     /// parts of the frame that failed and were caught (robust.rs)
@@ -305,11 +305,9 @@ type Snapped = ([f32; 3], usize, usize, DVec3);
 /// the planet under it cost more than all the rest of placing it. Good for as long as what it was made from is the same.
 #[derive(Clone, Copy)]
 struct EntPlace {
-    id: u32,
     position: [f32; 3],
     rotation: [f32; 3],
     scale: [f32; 3],
-    /// usize::MAX: nothing kept
     body: usize,
     /// `Engine::ground_id` where the entity rests on the ground, else 0
     ground: usize,
@@ -318,10 +316,6 @@ struct EntPlace {
     axes: DMat3,
     /// its own turn and size
     local: Mat4,
-}
-
-impl EntPlace {
-    const NONE: EntPlace = EntPlace { id: 0, position: [0.0; 3], rotation: [0.0; 3], scale: [0.0; 3], body: usize::MAX, ground: 0, wp: DVec3::ZERO, axes: DMat3::IDENTITY, local: Mat4::IDENTITY };
 }
 
 type SnapPos = std::sync::RwLock<rustc_hash::FxHashMap<u32, Snapped>>;
@@ -1851,8 +1845,12 @@ impl Engine {
             lights: Vec<renderer::LightGpu>,
             /// places in the list of those that go one by one
             slow: Vec<usize>,
+            /// places worked out anew
+            places: Vec<crate::follow::New<EntPlace>>,
+            /// some entity is not where it was in the list
+            moved: bool,
         }
-        let (quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
+        let (mut quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
             use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let frames = &frames;
@@ -1865,9 +1863,9 @@ impl Engine {
                 places.clear();
                 places_sites.clone_from(sites);
             }
-            places.resize(list.len(), EntPlace::NONE);
+            let places = &*places;
             let grounds: Vec<usize> = (0..cosmos.bodies.len().min(stamps.len())).map(|b| Self::ground_id(cosmos, stamps, b)).collect();
-            let place = |out: &mut Placed, i: usize, e: &Entity, kept: &mut EntPlace| {
+            let place = |out: &mut Placed, i: usize, e: &Entity, off: &mut isize| {
                 if e.hidden {
                     return;
                 }
@@ -1887,14 +1885,19 @@ impl Engine {
                 let bi = if e.body.is_empty() { cosmos.home } else { cosmos.find(&e.body).unwrap_or(cosmos.home) };
                 let Some(&(_, b2r, center)) = frames.iter().find(|f| f.0 == bi) else { return };
                 let ground = if e.snap_to_ground { grounds.get(bi).copied().unwrap_or(0) } else { 0 };
-                if kept.id != e.id || kept.body != bi || kept.ground != ground || kept.position != e.position || kept.rotation != e.rotation || kept.scale != e.scale {
+                let same = |k: &&EntPlace| k.body == bi && k.ground == ground && k.position == e.position && k.rotation == e.rotation && k.scale == e.scale;
+                let kept = places.get(i, e.id, off);
+                out.moved |= *off != 0;
+                let made;
+                let kept = if let Some(k) = kept.filter(same) {
+                    k
+                } else {
                     let (wp, new) = Self::body_pos_from(sites, cosmos, stamps, known, e, bi);
                     if let Some(new) = new {
                         fresh.lock().unwrap_or_else(|e| e.into_inner()).push((e.id, new));
                     }
                     let (ex, eu, ez) = sites[bi].axes_at(wp);
-                    *kept = EntPlace {
-                        id: e.id,
+                    made = EntPlace {
                         position: e.position,
                         rotation: e.rotation,
                         scale: e.scale,
@@ -1904,7 +1907,9 @@ impl Engine {
                         axes: DMat3::from_cols(ex, eu, ez),
                         local: Mat4::from_scale_rotation_translation(Vec3::from(e.scale), e.rotation_quat(), Vec3::ZERO),
                     };
-                }
+                    out.places.push((i, made));
+                    &made
+                };
                 let wp = kept.wp;
                 let rel = (b2r * wp + center).as_vec3();
                 // (a library prop has a lighter model for afar; the slow way asks for the one that is missing)
@@ -1930,20 +1935,23 @@ impl Engine {
             // Waking the other threads takes longer than a few hundred entities do, except when many of them need the
             // ground's height under them (they just streamed in, all together at the end of the list: hence pieces
             // small enough to be shared out).
-            let some = |(part, (list, places)): (usize, (&[Entity], &mut [EntPlace]))| {
+            let some = |(part, list): (usize, &[Entity])| {
                 let mut out = Placed { ents: Vec::with_capacity(list.len()), ..Default::default() };
-                for (i, (e, kept)) in list.iter().zip(places).enumerate() {
-                    place(&mut out, part * PART + i, e, kept);
+                let mut off = 0;
+                for (i, e) in list.iter().enumerate() {
+                    place(&mut out, part * PART + i, e, &mut off);
                 }
                 out
             };
             const PART: usize = 64;
-            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).zip(places.chunks_mut(PART)).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).zip(places.par_chunks_mut(PART)).enumerate().map(some).collect()) };
+            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).enumerate().map(some).collect()) };
             (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
         if !fresh.is_empty() {
             Self::keep_snapped(&self.snap_pos, fresh);
         }
+        let moved = quick.iter().any(|q| q.moved);
+        self.ent_places.0.update(list.len(), |i| list[i].id, moved, quick.iter_mut().flat_map(|q| std::mem::take(&mut q.places)));
         self.renderer.perf.cpu("bf ent place", part.ms());
         let slow = crate::perf::Stopwatch::new();
         ents.reserve_exact(quick.iter().map(|q| q.ents.len()).sum::<usize>() + 256);

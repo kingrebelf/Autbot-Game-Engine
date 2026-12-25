@@ -484,6 +484,8 @@ pub struct Index {
     by_id: HashMap<u32, u32>,
     /// for each place in the entity list, the entry of the entity last seen there
     hint: Vec<u32>,
+    /// the ids of the list as last seen, to find those that only moved up or down in it
+    order: crate::follow::Order,
     cells: HashMap<(usize, i32, i32), Vec<u32>>,
     big: Vec<u32>,
     /// dynamic entities (entries)
@@ -505,6 +507,10 @@ impl Index {
         let n = list.len();
         let grown = self.hint.len()..n;
         self.hint.resize(n, u32::MAX);
+        self.order.truncate(n);
+        for e in &list[self.order.len()..] {
+            self.order.push(e.id);
+        }
         // new ones first: they are at the end of the list
         for i in grown.clone() {
             self.look(i, &list[i], body_of, ground, ground_version);
@@ -520,19 +526,40 @@ impl Index {
             left -= part.len();
             // Nearly all of them are as they were. Finding that out reads each entity and its entry, a thousand of
             // which is as much work as waking the other threads.
-            let changed: Vec<usize> = if part.len() > 1024 {
-                use rayon::prelude::*;
-                let this = &*self;
-                crate::engine::frame_pool().install(|| part.clone().into_par_iter().with_min_len(512).filter(|&i| !this.same(i, &list[i], ground_version)).collect())
-            } else {
-                part.clone().filter(|&i| !self.same(i, &list[i], ground_version)).collect()
+            // (and those that are as they were, but moved up the list because one before them went: with their entry)
+            let this = &*self;
+            let some = |part: std::ops::Range<usize>| {
+                let (mut off, mut out) = (0, vec![]);
+                for i in part {
+                    let e = &list[i];
+                    if !this.same(i, i, e, ground_version) {
+                        let was = this.order.was(i, e.id, &mut off).filter(|j| *j != i && this.same(i, *j, e, ground_version));
+                        out.push((i, was.map(|j| this.hint[j])));
+                    }
+                }
+                out
             };
-            let mut next = changed.iter().copied().peekable();
+            const PART: usize = 512;
+            let changed: Vec<Vec<(usize, Option<u32>)>> = if part.len() > 1024 {
+                use rayon::prelude::*;
+                crate::engine::frame_pool().install(|| (part.start..part.end).into_par_iter().step_by(PART).map(|a| some(a..(a + PART).min(part.end))).collect())
+            } else {
+                vec![some(part.clone())]
+            };
+            let mut next = changed.into_iter().flatten().peekable();
             for i in part {
-                if next.next_if_eq(&i).is_some() {
-                    self.look(i, &list[i], body_of, ground, ground_version);
-                } else {
-                    self.epochs[self.hint[i] as usize] = self.epoch;
+                match next.next_if(|x| x.0 == i) {
+                    Some((_, Some(k))) => {
+                        self.hint[i] = k;
+                        self.order.put(i, list[i].id);
+                        self.entries[k as usize].at = i;
+                        self.epochs[k as usize] = self.epoch;
+                    }
+                    Some((_, None)) => {
+                        self.order.put(i, list[i].id);
+                        self.look(i, &list[i], body_of, ground, ground_version);
+                    }
+                    None => self.epochs[self.hint[i] as usize] = self.epoch,
                 }
             }
         }
@@ -592,9 +619,9 @@ impl Index {
         self.free.push(k);
     }
 
-    /// Whether entity `i` of the list is as `look` last left it.
-    fn same(&self, i: usize, e: &Entity, ground_version: u64) -> bool {
-        self.entries.get(self.hint[i] as usize).is_some_and(|x| x.id == e.id && x.used && x.at == i && x.key == Key::of(e, ground_version))
+    /// Whether entity `e`, now at place `i` of the list, is as `look` last left it at place `was`.
+    fn same(&self, i: usize, was: usize, e: &Entity, ground_version: u64) -> bool {
+        self.entries.get(self.hint[was] as usize).is_some_and(|x| x.id == e.id && x.used && (x.at == i || was != i) && x.key == Key::of(e, ground_version))
     }
 
     fn look(&mut self, i: usize, e: &Entity, body_of: &dyn Fn(&str) -> usize, ground: &dyn Fn(usize, f64, f64) -> f64, ground_version: u64) {
