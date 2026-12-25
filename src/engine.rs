@@ -2625,7 +2625,8 @@ impl Engine {
     /// Draw a frame into the window's surface texture (in HDR when the window is: `Renderer::set_hdr`) and do `after`
     /// (show it), both beside the next `update` (render_ahead.rs).
     pub fn render_window(&mut self, out: wgpu::TextureView, w: u32, h: u32, after: crate::render_ahead::After) {
-        let hud = self.settings.hud;
+        // (the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar)
+        let hud = self.settings.hud && !crate::studio::active(self);
         let t = crate::perf::Stopwatch::new();
         let mut f = self.frame_parts(w, h, hud);
         self.perf.cpu("build frame", t.ms());
@@ -2647,7 +2648,6 @@ impl Engine {
     }
 
     pub fn render_to(&mut self, out: &wgpu::TextureView, w: u32, h: u32) {
-        // the stats HUD would draw under the Studio's panels; the Studio shows FPS in its own toolbar
         let hud = self.settings.hud && !crate::studio::active(self);
         let t = crate::perf::Stopwatch::new();
         let f = self.build_frame(w, h, hud);
