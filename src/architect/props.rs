@@ -57,7 +57,7 @@ pub struct Prop {
 #[serde(default)]
 struct Rule {
     kind: String,
-    /// kerb, front, side, yard, forecourt, row, square, gate, site, site_gate
+    /// kerb, front, side, yard, forecourt, row, square, stall, gate, site, site_gate
     spot: String,
     every_m: f32,
     /// only in streets with shops, offices or high buildings
@@ -579,6 +579,30 @@ impl<'a> Dresser<'a, '_, '_> {
         }
     }
 
+    /// Goods beside the stalls of a market.
+    fn by_stalls(&mut self, r: &Rule, s: &super::settlement::Square, plan: &SettlementPlan, seed: u64) {
+        let mut d = geom::Rng::new(seed);
+        let stalls: Vec<_> = plan.features.iter().filter(|f| f.kind == "market_stall" && s.obb.contains(Vec2::new(f.pos[0], f.pos[2]))).collect();
+        if stalls.is_empty() || !d.chance(r.chance.unwrap_or(1.0)) {
+            return;
+        }
+        let mut left = r.count.map_or(1, |c| d.int(c[0] as i64, c[1] as i64));
+        for _ in 0..left * 6 {
+            let Some(x) = self.pick(&r.kind, d.next_u64()) else { return };
+            let f = stalls[(d.next_u64() % stalls.len() as u64) as usize];
+            let o = Obb { c: Vec2::new(f.pos[0], f.pos[2]), half: Vec2::ZERO, angle: f.yaw_deg.to_radians() };
+            let side = if d.chance(0.5) { 1.0 } else { -1.0 };
+            // (0.35: what is kept clear round a feature)
+            let at = Vec2::new(side * ((f.size[0] + x.size.x) * 0.5 + 0.55), d.range([-0.4, 0.4]));
+            if self.put(x, o.to_world(at), f.yaw_deg + (d.f() - 0.5) * 14.0, None, 0.02) {
+                left -= 1;
+                if left == 0 {
+                    return;
+                }
+            }
+        }
+    }
+
     fn at_gates(&mut self, r: &Rule, plan: &SettlementPlan, salt: u64) {
         for f in plan.features.iter().filter(|f| f.kind == "gatehouse") {
             let c = Vec2::new(f.pos[0], f.pos[2]);
@@ -655,6 +679,11 @@ fn dress_with(pt: &mut Painter, plan: &SettlementPlan, trees: &[Vec2], fences: &
         match r.spot.as_str() {
             "kerb" => dr.along_streets(r, plan, k as u64 + 1),
             "gate" => dr.at_gates(r, plan, salt),
+            "stall" => {
+                for s in plan.squares.iter().filter(|s| r.squares.is_empty() || r.squares.contains(&s.kind)) {
+                    dr.by_stalls(r, s, plan, seed_at(Vec2::from(s.centre)) ^ salt);
+                }
+            }
             "square" => {
                 for s in &plan.squares {
                     dr.on_square(r, s, seed_at(Vec2::from(s.centre)) ^ salt);
@@ -703,7 +732,7 @@ mod tests {
         }
         for r in &p.rules {
             assert!(p.props.iter().any(|x| x.kind == r.kind), "no prop of kind {}", r.kind);
-            assert!(["kerb", "front", "side", "yard", "forecourt", "row", "square", "gate", "site", "site_gate"].contains(&r.spot.as_str()), "{}", r.spot);
+            assert!(["kerb", "front", "side", "yard", "forecourt", "row", "square", "stall", "gate", "site", "site_gate"].contains(&r.spot.as_str()), "{}", r.spot);
             assert!(r.buildings.iter().chain(&r.not).all(|b| known(&buildings, b)), "{}: building {:?}", r.kind, r.buildings);
             assert!(r.trades.iter().all(|t| known(&trades, t)), "{}: trade {:?}", r.kind, r.trades);
             assert!(r.squares.iter().all(|s| ["plaza", "green", "market_square", "forum"].contains(&s.as_str())), "{}: squares {:?}", r.kind, r.squares);

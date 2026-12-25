@@ -64,7 +64,8 @@ model, so every machine shows them; when the library gets the real thing, give i
 
 Then give its `kind` a rule, unless it replaces a kit shape (`bench`, `street_light`, `pump`). `spot` is one of `kerb`
 (every `every_m` metres of street, `urban` for busy streets only), `front`, `side`, `yard`, `forecourt`, `row` (a line
-of posts before a building), `square`, `gate`, `site` and `site_gate` (building sites). `squares` limits a rule for squares to
+of posts before a building), `square`, `stall` (beside the stalls of a
+market), `gate`, `site` and `site_gate` (building sites). `squares` limits a rule for squares to
 some kinds of them (`plaza`, `green`, `market_square`, `forum`), so that no fruit stand waits in a park. Nothing is put in a road,
 against a door, on steep or wet ground, or into something else.
 
