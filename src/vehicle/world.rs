@@ -737,8 +737,8 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
 
 // ------------------------------------------------------------------ drawing
 
-/// Give a built-in car a mesh of its own once it is bent (and a coarser or finer one as the viewer moves). `sent`: meshes
-/// that have gone to the graphics card this frame; one is enough, unless the frame is a picture (`now`).
+/// Give a built-in car a mesh of its own once it is bent (and a coarser or finer one as the viewer moves). `sent`: how
+/// many of these have gone to the graphics card this frame; one is enough, unless the frame is a picture (`now`).
 fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, dent: f32, dist: f32, sent: &mut usize, now: bool) {
     let flat = v.sim.wheels.iter().any(|w| w.punctured);
     let glass = v.sim.deform.version != 0 && !v.sim.deform.fired_list().is_empty();
@@ -821,7 +821,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
     let mut shared = models::Shared::now(&e.renderer);
     let under = models::Shade::now(&mut e.renderer);
     let people = drivers::People::now(&mut e.renderer);
-    shared.sent = people.sent;
+    let mut sent = 0;
     let now = std::mem::take(&mut e.vehicles.picture);
     e.renderer.perf.cpu("cars: models", t0.ms());
     let t1 = crate::perf::Stopwatch::new();
@@ -851,7 +851,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let pose = v.fit.as_ref().map(|fit| fit.pose(&v.sim));
         if let Some(q) = &pose {
             let t = crate::perf::Stopwatch::new();
-            own_mesh(&mut e.renderer, v, q.dent, rel.length(), &mut shared.sent, now);
+            own_mesh(&mut e.renderer, v, q.dent, rel.length(), &mut sent, now);
             own_ms += t.ms();
             if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
                 ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));

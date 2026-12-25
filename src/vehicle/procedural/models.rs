@@ -158,8 +158,8 @@ pub fn index(kind: &str) -> usize {
 /// What the renderer has of them, looked up once a frame.
 pub struct Shared {
     have: [[[Option<MeshRange>; LEVELS]; 3]; KINDS.len()],
-    /// meshes handed to the graphics card this frame (one at most, or the frame waits for them)
-    pub sent: usize,
+    /// a mesh was asked to be sent this frame (one goes at a time, in pieces)
+    asked: bool,
     /// a mesh was made on the frame's own thread
     made_here: bool,
 }
@@ -175,7 +175,7 @@ impl Shared {
                 }
             }
         }
-        Shared { have, sent: 0, made_here: false }
+        Shared { have, asked: false, made_here: false }
     }
 
     /// The mesh to draw, or one that stands in for it.
@@ -184,12 +184,13 @@ impl Shared {
         if let Some(m) = self.have[kind][p][lod] {
             return Some(m);
         }
-        if self.sent == 0 {
+        if !self.asked {
             if let Some(m) = made(&MESHES, (kind, part, lod), move || mesh(KINDS[kind], part, lod)) {
-                self.sent += 1;
-                let m = r.add_entity_mesh(&name(kind, part, lod), &m);
-                self.have[kind][p][lod] = Some(m);
-                return Some(m);
+                self.asked = true;
+                if let Some(m) = r.post_entity_mesh(&name(kind, part, lod), &m) {
+                    self.have[kind][p][lod] = Some(m);
+                    return Some(m);
+                }
             }
         }
         if let Some(m) = (lod + 1..LEVELS).chain((0..lod).rev()).find_map(|l| self.have[kind][p][l]) {

@@ -7,7 +7,7 @@ use super::{citybus, fitout, look, skin, vintage, KINDS};
 use crate::renderer::{EntGpu, EntityDraw, MeshRange, Renderer};
 use crate::treegen::Mesh;
 use glam::{Mat4, Vec3};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many different ones there are.
 pub const PEOPLE: usize = 12;
@@ -15,7 +15,7 @@ pub const PEOPLE: usize = 12;
 enum Seat {
     Empty,
     Making,
-    Ready(Mesh),
+    Ready(Arc<Mesh>),
     /// on the graphics card, or it could not be made
     Done,
 }
@@ -72,11 +72,7 @@ pub fn hips(kind: usize) -> Vec3 {
 }
 
 /// The meshes that are ready, looked up once a frame; one more is asked for as long as some are missing.
-pub struct People {
-    have: Vec<MeshRange>,
-    /// how many were handed to the graphics card this frame
-    pub sent: usize,
-}
+pub struct People(Vec<MeshRange>);
 
 fn name(who: usize) -> String {
     format!("car:driver:{who}")
@@ -100,33 +96,32 @@ pub fn finish(r: &mut Renderer) {
 impl People {
     pub fn now(r: &mut Renderer) -> People {
         let mut have: Vec<MeshRange> = (0..PEOPLE).filter_map(|i| r.ent_meshes.get(&name(i)).copied()).collect();
-        let mut sent = 0;
         if have.len() < PEOPLE {
             let mut s = seats().lock().unwrap_or_else(|p| p.into_inner());
             let ready = s.iter().position(|x| matches!(x, Seat::Ready(_)));
-            if let Some(i) = ready {
-                if let Seat::Ready(m) = std::mem::replace(&mut s[i], Seat::Done) {
-                    have.push(r.add_entity_mesh(&name(i), &m));
-                    sent = 1;
+            if let Some(i) = ready && let Seat::Ready(m) = &s[i] && let Some(m) = r.post_entity_mesh(&name(i), m) {
+                if have.len() < PEOPLE && !have.iter().any(|h| h.first_index == m.first_index) {
+                    have.push(m);
                 }
+                s[i] = Seat::Done;
             }
             if !s.iter().any(|x| matches!(x, Seat::Making)) {
                 if let Some(i) = s.iter().position(|x| matches!(x, Seat::Empty)) {
                     s[i] = Seat::Making;
                     crate::robust::later("driver", move || {
                         let made = sitting(i).map_err(|e| log::warn!("a driver could not be made: {e}"));
-                        seats().lock().unwrap_or_else(|p| p.into_inner())[i] = made.map_or(Seat::Done, Seat::Ready);
+                        seats().lock().unwrap_or_else(|p| p.into_inner())[i] = made.map_or(Seat::Done, |m| Seat::Ready(Arc::new(m)));
                     });
                 }
             }
         }
-        People { have, sent }
+        People(have)
     }
 
     /// The driver of car `id`; `model`: the car's own frame.
     pub fn draw(&self, kind: usize, id: u64, model: Mat4) -> Option<EntityDraw> {
         let h = id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40;
-        let mesh = *self.have.get(h as usize % self.have.len().max(1))?;
+        let mesh = *self.0.get(h as usize % self.0.len().max(1))?;
         // (people differ in height, and sit closer to or further from the wheel)
         let size = 0.96 + 0.06 * ((h >> 8) & 15) as f32 / 15.0;
         let m = model * Mat4::from_translation(hips(kind)) * Mat4::from_scale(Vec3::splat(size));
