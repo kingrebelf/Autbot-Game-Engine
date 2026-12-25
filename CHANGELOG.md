@@ -106,6 +106,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Silver and grey paint mirrors clouds, sky and street through its flakes. Head and fog lamps that are off are clear
   glass before a dark box, not white balls. The rubber along the sill runs into the wheel arches.
 - Without ray tracing, the shadows of small things (a door mirror, a railing) no longer show black and white specks.
+- Tail lamps, indicators and bumper reflectors have depth: a faceted bowl and its bulbs seen through the lens.
+- In a city, paint and glass mirror houses as tall as the ones round them, with rows of windows, and at night their lit
+  windows and the street lamps. Gaps between panels no longer break up into black dashes. Vans have rounder sides.
 
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
@@ -2655,8 +2658,6 @@ in `Cargo.toml` is still 0.1.0.
   learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
   changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
   further down the street take turns in having their shape renewed for the rays.
-- The main thread no longer sleeps while its helpers work: it takes pieces of the work itself (`src/together.rs`). In a
-  big city it had spent over 40% of its time waiting for threads to wake up, most of all when other programs were busy.
 
 ### Known problems
 
@@ -2768,6 +2769,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   another little box: clothes on rails behind the figures, aisles and coolers, tables of goods, a counter with a till.
 - Bakeries show bread and bookshops books, with a name over the door to match. Cafés have a counter with a coffee
   machine, cakes under glass and price boards.
+
+### Truer mirror images in office glass
+- The houses that office glass mirrors have window frames, floor lines, balconies, roofs of different heights and trees
+  before them, and the image breaks and bends from pane to pane. Seen straight on, the glass hides less of the room.
 
 ### Softer hair up close
 - A receding hairline thins out over centimetres, with skin between the last hairs, and no longer ends in hard-edged patches.

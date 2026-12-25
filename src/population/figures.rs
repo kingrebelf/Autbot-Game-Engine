@@ -124,6 +124,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         *slot = e.renderer.ent_meshes.get(&name).copied();
     }
     // Thousands of them, on all the frame's threads. Who comes to ground whose height is not known yet follows after it.
+    use rayon::prelude::*;
     let time = e.time;
     let st = &e.population;
     let reach2 = st.settings.far_m.powi(2) * 1.2;
@@ -185,7 +186,7 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             None => Some(Err(p)),
         }
     };
-    let found: Vec<Result<Drawn, Placed>> = crate::together::chunks(list, 128, |_, l| l.iter().filter_map(one).collect::<Vec<_>>()).into_iter().flatten().collect();
+    let found: Vec<Result<Drawn, Placed>> = crate::engine::frame_pool().install(|| list.par_iter().with_min_len(128).filter_map(one).collect());
     // (nobody gets a height looked up for the first time while others wait too long: the rest come with the next frame)
     let mut fresh = 400;
     let mut drawn: Vec<Drawn> = Vec::with_capacity(found.len());
