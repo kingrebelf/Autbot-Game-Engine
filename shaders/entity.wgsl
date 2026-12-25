@@ -4669,9 +4669,11 @@ fn shade(i: VOut) -> vec4f {
         }
         case 65u: {
             // lit signs, screens and lamps (src/architect/kit.rs M_GLOW): layer 0..63 brightness, +64 after dark only
-            m = mt(base * 0.6, 0.0, 0.35);
+            // (signs.rs DAY_SIGN: letters with LEDs in them are on all day, enough to stand out in the shade)
+            let on = select(1.0, max(after_dark(), select(0.0, 0.16, (layer & 127u) == 79u)), (layer & 64u) != 0u);
+            // (what is off is white or coloured acrylic, no darker than paint)
+            m = mt(base * mix(0.9, 0.6, on), 0.0, 0.35);
             m.f0 = 0.04;
-            let on = select(1.0, after_dark(), (layer & 64u) != 0u);
             var shine = f32(layer & 63u) * 0.15;
             if (layer == 62u) {
                 // (kit.rs LAMPSHADE: cloth with the bulb behind it, fading towards its outline)
