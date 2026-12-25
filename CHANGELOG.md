@@ -4,11 +4,13 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Fields that stand
-- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
-  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
-- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
-- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
+### Walls that fit their time
+- Rubble walls mix big and small stones, and many are pointed flush, with mortar dragged over the stones' edges. They
+  used to look like a net of equal, outlined cells.
+- Brick has finer courses, and many old walls are laid in English bond. Rain streaks under sills have no even spacing.
+- Plaster on a base of field stones has crumbled away over them in a ragged edge, not along a straight line.
+- Medieval houses have small windows, and town houses of two storeys and more in western Europe show their timber frame.
+- Painted doors, shutters and garage doors gather dust; siding weathers more.
 
 ### Corners and footings
 - Corners of brick, stone, plaster and concrete buildings are slightly worn round and catch the light, instead of two
@@ -25,6 +27,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   hangs in locks. Butterflies have their true size.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
+
+### Fields that stand
+- The fields of towns and villages bear plants instead of a painted sheet: ripe grain with ears, young grain, vegetables
+  and rice in their rows, stubble, and pasture grazed short. They sway in the wind and reach to the far end of the field.
+- The shaded side of a crown is lit by the sky and by the leaves round it. It used to be nearly black.
+- Winter snow lies in the clearings of a wood and not on the ferns under its trees. It used to be the other way round.
 
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
