@@ -131,7 +131,7 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     c = screen_colour(c);
     // overcast: the air under the clouds gets its light through them, grey and dimmer
     // (a fog is bright: it lies thin under the open sky, and the sun gets into it)
-    let foggy = smoothstep(0.0015, 0.006, G.fog.x) * mix(0.75, 1.0, smoothstep(0.10, 0.40, G.sun_true.y));
+    let foggy = smoothstep(0.0015, 0.006, G.fog.x) * mix(0.45, 1.0, smoothstep(0.10, 0.40, G.sun_true.y));
     let oc = max(smoothstep(0.55, 0.95, G.style.z), foggy) * (1.0 - G.space.w);
     let bright = foggy * (1.0 - clamp(G.style.w * 4.0, 0.0, 1.0));
     c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * mix(vec3f(0.60, 0.62, 0.66), vec3f(0.88, 0.89, 0.91), bright), oc);
