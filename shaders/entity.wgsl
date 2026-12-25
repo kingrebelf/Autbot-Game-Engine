@@ -3771,14 +3771,13 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
     }
     // what a few metres still show: cloth that has been washed and worn. The dye is uneven over a hand's breadth, paler
     // where it is rubbed, and small crumples lie between the folds. (Hide is scuffed instead: duller.)
-    // `f`: cycles a metre of the three sizes; each fades as a pixel comes to cover it
+    // (5, 17 and 52 cycles a metre; each fades as a pixel comes to cover it)
     var worn = vec2f(0.0);
     // (to some fifteen metres: beyond, a crowd would pay for what nobody sees)
     if (fw < WORN_FAR) {
-        let f = vec3f(5.0, 17.0, 52.0);
-        let k = (1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * f)) * (1.0 - smoothstep(WORN_FAR * 0.5, WORN_FAR, fw));
-        let a = vn(q * f.x, 951u) * k.x;
-        let fine = vn(q * vec2f(0.8, 1.2) * f.z, 955u) * k.z;
+        let k = (1.0 - smoothstep(vec3f(0.2), vec3f(0.5), fw * vec3f(5.0, 17.0, 52.0))) * (1.0 - smoothstep(WORN_FAR * 0.5, WORN_FAR, fw));
+        let a = vn(q * 5.0, 951u) * k.x;
+        let fine = vn(q * vec2f(0.8, 1.2) * 52.0, 955u) * k.z;
         var give = 1.0; // how much the stuff crumples
         switch kind {
             case 10u: { give = 1.7; }
@@ -3792,7 +3791,7 @@ fn cloth_close(s: ptr<function, Surface>, uv: vec2f, dux: vec2f, duy: vec2f, dpx
         var c = vec3f(0.0);
         for (var j = 0u; j < 3u; j++) {
             let o = q + e * vec2f(f32(j == 1u), f32(j == 2u)) + vec2f(0.0, 0.02) * a;
-            c[j] = vn(o * vec2f(0.6, 1.3) * f.y, 953u) * k.y;
+            c[j] = vn(o * vec2f(0.6, 1.3) * 17.0, 953u) * k.y;
         }
         worn = (c.yz - c.x) * (0.0013 / e) * give;
         let fade = select(0.05, 0.10, kind == STUFF_DENIM);

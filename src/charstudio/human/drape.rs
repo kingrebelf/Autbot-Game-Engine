@@ -319,8 +319,8 @@ pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
 }
 
 /// Press a garment in under what is worn over it (`above`: its triangles). The few large triangles of a figure in a
-/// crowd cut through each other where finer cloth lies in layers.
-pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
+/// crowd cut through each other where finer cloth lies in layers; `fine` cloth is pressed at its corners alone.
+pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3], fine: bool) {
     let base = &pack().base;
     let out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
     // (collars stand up beside each other: they are not pressed)
@@ -330,6 +330,19 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
         .iter()
         .map(|&t| (t, (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero(), t[0].min(t[1]).min(t[2]) - 0.03, t[0].max(t[1]).max(t[2]) + 0.03))
         .collect();
+    // (which of them are near a place: fine cloth has thousands)
+    let cell = |q: Vec3| (q / 0.05).floor().as_ivec3();
+    let mut cells: std::collections::HashMap<glam::IVec3, Vec<u32>> = std::collections::HashMap::new();
+    for (k, (_, _, lo, hi)) in above.iter().enumerate() {
+        let (a, b) = (cell(*lo), cell(*hi));
+        for x in a.x..=b.x {
+            for y in a.y..=b.y {
+                for z in a.z..=b.z {
+                    cells.entry(glam::IVec3::new(x, y, z)).or_default().push(k as u32);
+                }
+            }
+        }
+    }
     let was = p.pos.clone();
     // (never further than cloth lies off cloth)
     let near = |q: Vec3, i: usize| was[i] + (q - was[i]).clamp_length_max(0.018);
@@ -337,7 +350,7 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
         // its corners under the triangles above, and a little under their edges
         for i in (0..p.pos.len()).filter(|&i| !neck[i]) {
             let mut q = p.pos[i];
-            for (t, n, lo, hi) in &above {
+            for (t, n, lo, hi) in cells.get(&cell(q)).into_iter().flatten().map(|&k| &above[k as usize]) {
                 if n.dot(out[i]) < 0.3 || q.cmplt(*lo).any() || q.cmpgt(*hi).any() {
                     continue;
                 }
@@ -352,7 +365,7 @@ pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
             p.pos[i] = near(q, i);
         }
         // its triangles under the corners above
-        for t in &p.tris {
+        for t in p.tris.iter().filter(|_| !fine) {
             let [a, b, c] = t.map(|i| i as usize);
             if neck[a] || neck[b] || neck[c] {
                 continue;
