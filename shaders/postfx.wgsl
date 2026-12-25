@@ -149,28 +149,28 @@ fn lamp_air(dir: vec3f, t0: f32, t1: f32, u: f32) -> vec3f {
         let range = li.pos_range.w;
         if (h > range) { continue; }
         let a0 = atan((t0 - b) / h);
-        let a1 = atan((t1 - b) / h);
-        let to = dir * clamp(b + h * tan(mix(a0, a1, u)), t0, t1) - lp;
-        let dist2 = dot(to, to);
-        if (dist2 > range * range) { continue; }
-        let dist = sqrt(dist2);
-        let L = to / max(dist, 1e-3);
-        var k = 1.0 - dist2 * dist2 / (range * range * range * range);
-        k *= k;
-        if (li.color.w > -1.5) {
-            // (the lens itself is seen from outside its beam as well, and lights the air close round it)
-            var beam = smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz));
-            if (a1 - a0 > 0.5) {
-                // (passing close by the lamp, in and out of its beam within one piece: a second look, half the angle on)
-                let to2 = dir * clamp(b + h * tan(mix(a0, a1, fract(u + 0.5))), t0, t1) - lp;
-                beam = 0.5 * (beam + smoothstep(li.color.w, li.dir_inner.w, dot(normalize(to2), li.dir_inner.xyz)));
+        let arc = atan((t1 - b) / h) - a0;
+        // (passing close by the lamp the piece goes in and out of its beam and all round it: several looks, or the
+        // halo would be all grain)
+        let looks = clamp(i32(arc * 4.0) + 1, 1, 5);
+        var sum = 0.0;
+        for (var q = 0; q < looks; q++) {
+            let to = dir * clamp(b + h * tan(a0 + arc * (f32(q) + u) / f32(looks)), t0, t1) - lp;
+            let dist2 = dot(to, to);
+            var k = max(1.0 - dist2 * dist2 / (range * range * range * range), 0.0);
+            k *= k;
+            let L = to / sqrt(max(dist2, 1e-6));
+            if (li.color.w > -1.5) {
+                // (the lens itself is seen from outside its beam as well, and lights the air close round it)
+                k *= max(smoothstep(li.color.w, li.dir_inner.w, dot(L, li.dir_inner.xyz)), 0.06);
             }
-            k *= max(beam, 0.06);
+            // droplets throw light forwards: a tight halo on a wide faint one
+            sum += k * (0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI));
         }
-        // droplets throw light forwards: a tight halo on a wide faint one
-        let ph = 0.55 * hg(-dot(L, dir), 0.75) + 0.45 / (4.0 * PI);
-        let c = k * (a1 - a0) / h * ph;
+        let c = sum / f32(looks) * arc / h;
         if (c * max(li.color.r, max(li.color.g, li.color.b)) < 1e-4) { continue; }
+        let to = dir * clamp(b + h * tan(a0 + arc * u), t0, t1) - lp;
+        let dist = length(to);
         acc += li.color.rgb * (c * lamp_shadow(li, to, dist));
     }
     return acc * PI;

@@ -130,8 +130,11 @@ fn bake(@builtin(global_invocation_id) gid: vec3u) {
     }
     c = screen_colour(c);
     // overcast: the air under the clouds gets its light through them, grey and dimmer
-    let oc = max(smoothstep(0.55, 0.95, G.style.z), 0.8 * smoothstep(0.0015, 0.008, G.fog.x)) * (1.0 - G.space.w);
-    c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * vec3f(0.60, 0.62, 0.66), oc);
+    // (a fog is bright: it lies thin under the open sky, and the sun gets into it)
+    let foggy = smoothstep(0.0015, 0.006, G.fog.x) * mix(0.75, 1.0, smoothstep(0.10, 0.40, G.sun_true.y));
+    let oc = max(smoothstep(0.55, 0.95, G.style.z), foggy) * (1.0 - G.space.w);
+    let bright = foggy * (1.0 - clamp(G.style.w * 4.0, 0.0, 1.0));
+    c = mix(c, vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722))) * mix(vec3f(0.60, 0.62, 0.66), vec3f(0.88, 0.89, 0.91), bright), oc);
     c *= G.space.y; // airless bodies have a black sky
     // moon/night floor
     c += vec3f(0.0015, 0.002, 0.004) * max(G.space.y, 0.15);
@@ -363,12 +366,11 @@ fn bolt(x: f32, y: f32, base: f32, seed: f32, first: f32, pix: f32) -> f32 {
         let down = y0 - y;
         if (down < -4.0 || down > long + 4.0) { continue; }
         let side = select(-1.0, 1.0, bolt_hash(fk + 61.0, seed) > 0.5);
-        let lean = side * (0.35 + 1.05 * h3);
+        let lean = side * (0.30 + 0.80 * h3);
         let sd = seed + 17.0 + fk * 5.3;
         let x0 = bolt_trunk(y0, seed);
-        let ease = min(max(down, 0.0) / 60.0, 1.0);
-        let cx = x0 + lean * down * (1.0 - 0.25 * down / long) + (bolt_wander(y, sd, 120.0) - bolt_wander(y0, sd, 120.0)) * ease;
-        let cx1 = x0 + lean * (down - e) * (1.0 - 0.25 * (down - e) / long) + (bolt_wander(y + e, sd, 120.0) - bolt_wander(y0, sd, 120.0)) * ease;
+        let cx = x0 + lean * down * (1.0 - 0.25 * down / long) + (bolt_wander(y, sd, 120.0) - bolt_wander(y0, sd, 120.0));
+        let cx1 = x0 + lean * (down - e) * (1.0 - 0.25 * (down - e) / long) + (bolt_wander(y + e, sd, 120.0) - bolt_wander(y0, sd, 120.0));
         let s1 = (cx1 - cx) / e;
         let u = clamp(down / long, 0.0, 1.0);
         let dim = first * (0.16 + 0.34 * h2) * pow(1.0 - u, 0.8) * smoothstep(-4.0, 4.0, down);
@@ -380,10 +382,10 @@ fn bolt(x: f32, y: f32, base: f32, seed: f32, first: f32, pix: f32) -> f32 {
             let dn = down - d1;
             if (dn < -3.0 || dn > l2) { continue; }
             let yb = y0 - d1;
-            let xb = x0 + lean * d1 * (1.0 - 0.25 * d1 / long) + (bolt_wander(yb, sd, 120.0) - bolt_wander(y0, sd, 120.0)) * min(d1 / 60.0, 1.0);
-            let l3 = lean + (bolt_hash(fj + 90.0, seed) - 0.5) * 2.6;
+            let xb = x0 + lean * d1 * (1.0 - 0.25 * d1 / long) + (bolt_wander(yb, sd, 120.0) - bolt_wander(y0, sd, 120.0));
+            let l3 = lean + (bolt_hash(fj + 90.0, seed) - 0.5) * 1.8;
             let sj = sd + 31.0 + f32(j) * 9.0;
-            let cj = xb + l3 * dn + (bolt_wander(y, sj, 70.0) - bolt_wander(yb, sj, 70.0)) * min(max(dn, 0.0) / 30.0, 1.0);
+            let cj = xb + l3 * dn + (bolt_wander(y, sj, 70.0) - bolt_wander(yb, sj, 70.0));
             let u2 = clamp(dn / l2, 0.0, 1.0);
             out += first * 0.20 * (1.0 - u2) * (1.0 - 0.6 * u) * smoothstep(-3.0, 3.0, dn) * bolt_line(abs(x - cj) / sqrt(1.0 + l3 * l3), 0.7, pix);
         }
