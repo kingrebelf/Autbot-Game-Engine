@@ -209,7 +209,7 @@ fn scalp(q: Vec3, back: f32, line: [f32; 3]) -> f32 {
     let mut l = front * (1.0 - t) + nape * t;
     // (it recedes from the front, and thins out before it goes)
     let gone = gone * (1.0 - t);
-    let soft = 0.11 + 0.26 * back.max(0.0) * (1.0 - t);
+    let soft = 0.15 + 0.26 * back.max(0.0) * (1.0 - t);
     let back = back.max(0.0);
     // round behind the ear
     if q.z < 0.62 {

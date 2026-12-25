@@ -4448,7 +4448,8 @@ fn shade(i: VOut) -> vec4f {
             if (sh_layer.x > 0.0 && sh_layer.z < 0.03) {
                 // (the hair beneath the locks lies on its picture in no direction: down the head, then)
                 s.tangent = strand_dir(s.n, dpx, dpy, vec2f(0.0), vec2f(0.0), normalize(e.model[1].xyz), 0.0);
-                s.sss.z *= 0.35;
+                // (and it is the shade between them: were it to shine, bare patches of it would lie on dark hair as grey felt)
+                s.sss.z *= 0.08;
             }
             s.f0 = 0.046;
         }
@@ -4599,7 +4600,9 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
 
     // --- shine: oil in the middle of the face, dry cheeks and hands, moist lips
     let oil = clamp(z.x * (0.35 + 0.9 * more.y), 0.0, 1.0);
-    var rough = (*s).rough + 0.05 - 0.10 * oil + 0.10 * (mid.w - 0.5) + 0.05 * who.y;
+    // (never evenly spread, or a brow in the sun shines like wax)
+    let film = clamp(0.5 + 1.1 * (mid.w - 0.5) + 0.9 * (big.w - 0.5), 0.0, 1.0);
+    var rough = (*s).rough + 0.08 - 0.13 * oil * film + 0.16 * (mid.w - 0.5) + 0.05 * who.y;
     rough = mix(rough, 0.36 + 0.14 * (mid.w - 0.5), lips * 0.8);
     rough = mix(rough, 0.24, y.z * smoothstep(0.75, 1.0, y.z));
     var cavity = 1.0;
@@ -4631,7 +4634,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
         let wl = mix(0.16 + 0.30 * old + 0.55 * hand + 0.35 * y.y, 1.1, lips);
         let d = (p1.xy - 0.5) * 2.0 * w1 + (p2.yx - 0.5) * 2.0 * w2 + (l1.xy - 0.5) * 2.0 * wl;
         let tilt = (T * d.x + B * d.y) * (k * fade);
-        (*s).tangent = normalize(bent + tilt);
+        (*s).tangent = normalize(bent + tilt * 1.6);
         // (light spreads under the skin before it leaves: the diffuse light sees less of the relief)
         (*s).n = normalize(bent + tilt * 0.45);
         // pores and furrows are dark holes: no shine from their floors, a little more of the skin's own colour
@@ -4642,7 +4645,7 @@ fn skin_close(s: ptr<function, Surface>, flags: u32, uv: vec2f, dux: vec2f, duy:
     }
     (*s).albedo = clamp(a, vec3f(0.0), vec3f(1.0));
     (*s).rough = clamp(rough, 0.12, 0.85);
-    (*s).f0 = 0.028 * cavity * mix(1.0, 1.25, lips);
+    (*s).f0 = 0.028 * cavity * mix(0.72 + 0.5 * film, 1.25, lips);
     // how curved the part is: a head's 8/m, a nose's or an ear's 60
     (*s).coat.w = mix((*s).coat.w, 52.0 * z.w, near);
     // light goes further in fair skin; melanin stops it near the surface

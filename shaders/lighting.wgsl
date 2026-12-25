@@ -959,7 +959,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
         if (skin) {
             // skin's two lobes: the oily film's sharp sheen over the broad one of the skin's own relief
             let a2 = max(a * 0.4, 0.02);
-            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov_s, ndl_s, a2) * fr, 0.22);
+            spec = mix(spec, d_ggx(noh, a2) * v_smith(nov_s, ndl_s, a2) * fr, 0.14);
         }
         col += sun * PI * min(spec, select(8.0, 60.0, eye)) * ndl_s * sh * s.ao * shine;
     }
