@@ -631,7 +631,7 @@ fn road_paint_uses_site_metres_and_a_dedicated_material() {
 #[test]
 fn entity_shader_with_road_paint_validates() {
     use wgpu::naga;
-    let src = include_str!("../../shaders/entity.wgsl");
+    let src = crate::renderer::ENTITY_WGSL;
     assert!(src.contains(&format!("const M_MARK: u32 = {}u;", draw::M_MARK)));
     let full = format!("{}\n{}\n{}\n{}", include_str!("../../shaders/common.wgsl"), include_str!("../../shaders/planet.wgsl"), include_str!("../../shaders/lighting.wgsl"), src);
     let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("entity.wgsl: {}", e.emit_to_string(&full)));
