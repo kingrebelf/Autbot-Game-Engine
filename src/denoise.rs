@@ -251,7 +251,7 @@ mod tests {
     fn denoise_shader_validates() {
         use wgpu::naga;
         let src = include_str!("../shaders/denoise.wgsl");
-        let full = crate::raytrace::rt_source(&format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), src));
+        let full = crate::raytrace::rt_source(&format!("{}\n{}\n{}\n{}", include_str!("../shaders/common.wgsl"), include_str!("../shaders/planet.wgsl"), include_str!("../shaders/lighting.wgsl"), src), crate::raytrace::Code::Hits);
         let module = naga::front::wgsl::parse_str(&full).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));
         let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
         let info = v.validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&full)));

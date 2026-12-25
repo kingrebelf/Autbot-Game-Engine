@@ -4,6 +4,24 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light like a photograph
+- Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
+  with ray tracing). The light bounced off buildings has their true colour and side.
+- Shade on a clear day is a cool grey instead of navy blue, corners and the feet of walls are darker, leaves and signs less
+  neon, and the finished picture has more contrast.
+- City nights: a dull glow over the town with a few faint stars, street lamps that light the road between them and the
+  fronts, no more glowing posts, and lamps that show as points of light far down the street.
+- The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
+- Clouds are made of billows upon billows, crisp where the sun lights them. A low sun gives warm light and blue shade
+  instead of an even brown.
+- Foam on the waves breaks into a net with crisp edges.
+- Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
+
+### Shop displays, and cities that keep their windows
+- Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
+- Buildings more than 2 km away keep their rows of windows; only towers did before.
+- Houses stand in a strip of gravel or bare soil instead of rising straight out of the lawn.
+
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
   boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
@@ -32,6 +50,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stone and glass of far towers cost less to draw. The picture is the same.
 - Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
   when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
+- Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
+  is busy.
+- The minimap finds the people around you in one look through the city's entities, not one look for each of them.
 - No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.
@@ -55,6 +76,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `screenshot` waits for the people of a place when the camera or the clock has just jumped.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
+
+### Streets that look like streets
+- Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
+  wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
+- Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
+- Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
+  and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
+- Paint is worn where the tyres run and is no longer pure white or yellow.
+- Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
+- The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
@@ -316,6 +349,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   more stand on paving, not on lawn.
 - The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
   a warehouse's ran across the windows.
+- **Streets as wide as a city centre's.** From 1920 on downtown and shopping streets have a parking lane on each side and
+  pavements of 3 to 4.5 m; downtown main roads have four lanes. They were 10 m wide in all, pavements included.
+  (`rules_in` in `rules/architect/districts.json` holds the rules of a district in one era.)
+- Highways and their slip roads take down a house or a car park they come to stand on, the freight road of a port or works
+  leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
+- Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
+  over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed
