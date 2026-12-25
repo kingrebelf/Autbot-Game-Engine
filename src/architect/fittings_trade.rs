@@ -5,6 +5,7 @@
 use super::fittings::CORNERS;
 use super::furniture::*;
 use super::kit::*;
+use super::shapes::ripple;
 use glam::{Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -21,6 +22,18 @@ const FRUIT: [([f32; 3], f32); 9] = [
 ];
 const CLOTHES: [[f32; 3]; 10] = [[0.12, 0.14, 0.22], [0.75, 0.73, 0.68], [0.2, 0.2, 0.21], [0.45, 0.13, 0.15], [0.3, 0.38, 0.28], [0.55, 0.44, 0.32], [0.35, 0.45, 0.58], [0.85, 0.84, 0.82], [0.62, 0.4, 0.42], [0.72, 0.58, 0.25]];
 const DYED: [[f32; 3]; 7] = [[0.55, 0.16, 0.12], [0.2, 0.27, 0.42], [0.62, 0.5, 0.26], [0.78, 0.72, 0.6], [0.3, 0.38, 0.24], [0.42, 0.28, 0.18], [0.36, 0.25, 0.3]];
+
+/// Crusts, pale to dark.
+const CRUST: [[f32; 3]; 4] = [[0.54, 0.4, 0.27], [0.61, 0.47, 0.33], [0.45, 0.32, 0.21], [0.66, 0.54, 0.4]];
+
+/// Shade a build's own colours by `f` of the place: what the oven did.
+fn brown(k: &mut Kb, f: impl Fn(Vec3) -> f32) {
+    for v in &mut k.m.vertices {
+        let by = f(v.pos.into());
+        let c = [0, 8, 16].map(|s| ((((v.color >> s) & 255) as f32 * by) as u32).min(255) << s);
+        v.color = v.color & 0xff00_0000 | c[0] | c[1] | c[2];
+    }
+}
 
 impl F {
     /// Build one of this file's pieces; false if there is no such thing.
@@ -229,11 +242,58 @@ impl F {
         if self.e >= 5 && self.tier < 3 { plain([0.2, 0.21, 0.22], 0.5) } else { self.c.wood }
     }
 
-    /// A round-topped loaf lying along `yaw`.
+    /// A long loaf lying along `yaw`.
     fn loaf(&mut self, at: Vec3, len: f32, r: f32, yaw: f32) {
-        let crust = self.pick(&[[0.6, 0.36, 0.15], [0.7, 0.45, 0.2], [0.48, 0.27, 0.11], [0.74, 0.54, 0.3]]);
-        let m = plain(crust, 0.8);
-        let k = self.apart(|f| f.k.soft([-len * 0.5, 0.0, -r], [len * 0.5, r * 1.35, r], r * 0.62, &m));
+        let crust = self.pick(&CRUST);
+        let cuts = (len / 0.075).round().clamp(2.0, 5.0) as usize;
+        self.baked(at, len, r, yaw, cuts, 0.0, crust);
+    }
+
+    /// Something long out of the oven: slashed `cuts` times across its top, `bend` curls it into a crescent. No two are
+    /// quite the same size, shape or brown.
+    #[allow(clippy::too_many_arguments)]
+    fn baked(&mut self, at: Vec3, len: f32, r: f32, yaw: f32, cuts: usize, bend: f32, crust: [f32; 3]) {
+        let (len, r, seed) = (len * self.r.range([0.9, 1.04]), r * self.r.range([0.88, 1.08]), self.r.range([0.0, 50.0]));
+        let done = self.r.range([0.8, 1.15]);
+        let n = cuts * 2 + 2;
+        // thick between the cuts, drawn in at them
+        let prof: Vec<(f32, f32)> = (0..=n)
+            .map(|i| {
+                let t = i as f32 / n as f32;
+                let round = (1.0 - (2.0 * t - 1.0).abs().powf(if bend > 0.0 { 1.5 } else { 3.0 })).max(0.0).sqrt();
+                (r * round * if i % 2 == 0 { 0.93 } else { 1.03 }, (t - 0.5) * len)
+            })
+            .collect();
+        let mut up = Kb::default();
+        up.spun(Vec3::ZERO, &prof, 10, [1.0; 2], &plain(crust, 0.72));
+        let mut k = Kb::default();
+        k.place_q(&up, Vec3::ZERO, glam::Quat::from_rotation_z(-FRAC_PI_2));
+        let foot = r * 0.42;
+        let ring = len / n as f32;
+        brown(&mut k, |p| {
+            let high = ((p.y + foot) / (r + foot)).clamp(0.0, 1.0);
+            let cut = ((p.x / len + 0.5) * n as f32).round() as i32 % 2 == 0 && p.x.abs() < len * 0.5 - ring * 0.6;
+            let spots = 1.0 + 0.16 * ripple(p.x * 70.0, p.z * 90.0, seed);
+            // the pale underside and flanks, the dark top, the lighter crumb in the cuts
+            (1.35 - 0.5 * high * done) * spots * if cut && high > 0.6 { 1.45 } else { 1.0 }
+        });
+        k.warp(0, |p| v3(p.x + p.z * 0.35 * (1.0 - (p.x / len * 2.0).powi(2)), p.y.max(-foot) + foot, p.z + bend * (p.x / len * 2.0).powi(2) * r));
+        self.k.place(&k, at, yaw);
+    }
+
+    /// A round loaf or roll, floured or not.
+    fn bun(&mut self, at: Vec3, r: f32, h: f32, floured: bool) {
+        let (r, seed, done) = (r * self.r.range([0.88, 1.08]), self.r.range([0.0, 50.0]), self.r.range([0.8, 1.15]));
+        let crust = self.pick(&CRUST);
+        let mut k = Kb::default();
+        k.spun(Vec3::ZERO, &[(r * 0.8, 0.0), (r, h * 0.3), (r * 0.93, h * 0.62), (r * 0.6, h * 0.92), (0.0, h)], if r > 0.06 { 14 } else { 9 }, [1.0; 2], &plain(crust, 0.78));
+        brown(&mut k, |p| {
+            let high = (p.y / h).clamp(0.0, 1.0);
+            let flour = if floured { 0.55 * high * (0.6 + 0.6 * ripple(p.x * 45.0, p.z * 45.0, seed)).clamp(0.0, 1.0) } else { 0.0 };
+            (1.35 - 0.5 * high * done) * (1.0 + 0.16 * ripple(p.x * 60.0, p.z * 60.0, seed)) + flour
+        });
+        k.warp(0, |p| p * (1.0 + 0.05 * ripple(p.x * 25.0, p.z * 25.0, seed)));
+        let yaw = self.r.range([0.0, TAU]);
         self.k.place(&k, at, yaw);
     }
 
@@ -258,9 +318,8 @@ impl F {
                         let mut a = x + 0.09;
                         while a < x + run - 0.07 {
                             for z in [-d * 0.4, d * 0.4] {
-                                let r = self.r.range([0.075, 0.09]);
-                                let c = plain(self.pick(&[[0.55, 0.33, 0.14], [0.66, 0.43, 0.2]]), 0.85);
-                                self.k.turned(v3(a, y, z), &[(r * 0.8, 0.0), (r, r * 0.4), (r * 0.8, r * 0.95), (0.0, r * 1.15)], 9, [1.0; 2], &c);
+                                let h = self.r.range([0.075, 0.1]);
+                                self.bun(v3(a, y, z), 0.085, h, true);
                             }
                             a += 0.19;
                         }
@@ -276,13 +335,17 @@ impl F {
                     }
                     // rolls in a basket
                     _ => {
-                        let wicker = plain([0.55, 0.4, 0.22], 0.95);
-                        self.k.bx([x + 0.01, y, -d + 0.03], [x + run - 0.01, y + 0.09, d - 0.03], &wicker);
+                        // (woven rows, every other one standing out a little)
+                        for i in 0..5 {
+                            let (e, c) = if i % 2 == 0 { (0.0, [0.47, 0.37, 0.25]) } else { (0.004, [0.39, 0.3, 0.2]) };
+                            let y = y + 0.018 * i as f32;
+                            self.k.bx([x + 0.01 + e, y, -d + 0.03 + e], [x + run - 0.01 - e, y + 0.018, d - 0.03 - e], &plain(c, 0.95));
+                        }
                         let mut a = x + 0.06;
                         while a < x + run - 0.05 {
                             for z in [-d * 0.55, 0.0, d * 0.55] {
-                                let c = plain([0.74, 0.5, 0.25], 0.8);
-                                self.ball(v3(a, y + 0.1, z), 0.042, 0.8, &c);
+                                let (q, up) = (self.r.range([-0.008, 0.008]), self.r.range([0.076, 0.092]));
+                                self.bun(v3(a + q, y + up, z - q), 0.043, 0.05, false);
                             }
                             a += 0.088;
                         }
@@ -352,11 +415,19 @@ impl F {
             let r = (cw * 0.4).min((z1 - z0) * 0.42).min(0.12);
             let c = v3(x, y, (z0 + z1) * 0.5);
             self.k.turned(c, &[(r * 0.5, 0.0), (0.02, 0.02), (r * 1.1, 0.05), (0.0, 0.052)], 12, [1.0; 2], &self.c.china.clone());
-            self.k.post(c, r, 0.052, 0.082, 14, &sponge, true);
-            self.k.turned(c, &[(r, 0.082), (r, 0.13), (r * 0.94, 0.138), (0.0, 0.138)], 14, [1.0; 2], &icing);
+            self.k.post(c, r * 0.985, 0.052, 0.08, 28, &sponge, true);
+            // icing smoothed on with a knife, its rim rolled over, a wave where it ran down
+            let mut k = Kb::default();
+            k.spun(Vec3::ZERO, &[(r * 0.99, 0.078), (r * 1.01, 0.088), (r, 0.125), (r * 0.975, 0.136), (r * 0.92, 0.1395), (r * 0.5, 0.138), (0.0, 0.1385)], 28, [1.0; 2], &icing);
+            k.warp(0, |p| if p.y < 0.084 { v3(p.x, p.y - 0.008 * (1.0 + (p.z.atan2(p.x) * 7.0).sin()), p.z) } else { p });
+            self.k.place(&k, c, 0.0);
+            let cream = plain([0.93, 0.9, 0.84], 0.55);
             for i in 0..8 {
-                let a = i as f32 / 8.0 * TAU;
-                self.ball(c + v3(a.cos() * r * 0.78, 0.145, a.sin() * r * 0.78), 0.012, 1.0, &plain([0.7, 0.1, 0.12], 0.4));
+                let a = i as f32 / 8.0 * TAU + self.r.range([-0.05, 0.05]);
+                let q = c + v3(a.cos() * r * 0.78, 0.137, a.sin() * r * 0.78);
+                self.k.spun(q, &[(0.014, 0.0), (0.015, 0.005), (0.01, 0.008), (0.011, 0.011), (0.0, 0.019)], 9, [1.0; 2], &cream);
+                let (b, red) = (self.r.range([0.007, 0.0095]), self.pick(&[[0.6, 0.07, 0.09], [0.5, 0.04, 0.08], [0.66, 0.13, 0.1]]));
+                self.ball(q + Vec3::Y * 0.021, b, 1.0, &plain(red, 0.3));
             }
             return;
         }
@@ -366,7 +437,11 @@ impl F {
             for i in 0..3 {
                 let a = x + (i as f32 - 1.0) * cw * 0.29;
                 match kind {
-                    0 => { let yaw = self.r.range([0.3, 0.7]); self.loaf(v3(a, y, z), 0.085, 0.022, yaw) }
+                    // croissants
+                    0 => {
+                        let (yaw, c) = (self.r.range([0.2, 0.8]), self.pick(&CRUST));
+                        self.baked(v3(a, y, z), 0.098, 0.023, yaw, 3, 0.8, c);
+                    }
                     1 => {
                         // tarts with a glazed middle
                         self.k.turned(v3(a, y, z), &[(0.026, 0.0), (0.034, 0.02), (0.029, 0.018), (0.0, 0.016)], 9, [1.0; 2], &plain([0.76, 0.54, 0.28], 0.8));

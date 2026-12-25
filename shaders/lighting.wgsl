@@ -966,8 +966,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     }
+    var room_e = vec3f(0.0);
     if (in_room > 0.0) {
-        amb = mix(amb, room_light(rel, n, s.up, room_sun), in_room);
+        room_e = room_light(rel, n, s.up, room_sun);
+        amb = mix(amb, room_e, in_room);
     }
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w) * (1.0 - 0.7 * in_room));
     if (tr > 0.0) {
@@ -987,7 +989,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var env_coat = env * sky_vis * sd;
     if (in_room > 0.0) {
         let rr = reflect(-v, n);
-        refl = mix(refl, room_mirror(rel, rr, rough, s.up) * occ, in_room);
+        // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
+        var seen = room_e * 0.5;
+        if (rough < 0.6) { seen = room_mirror(rel, rr, rough, s.up); }
+        refl = mix(refl, seen * occ, in_room);
         if (coat > 0.0) { env_coat = mix(env_coat, room_mirror(rel, rr, s.coat.y, s.up), in_room); }
     }
     // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface

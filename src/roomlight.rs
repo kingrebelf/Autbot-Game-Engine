@@ -70,7 +70,9 @@ impl RoomLight {
         }
         let long = self.half[0] >= self.half[2];
         let r = if long { self.half[0] / self.half[2] } else { self.half[2] / self.half[0] };
-        let (a, b) = if r > 5.0 { (12, 1) } else if r > 2.0 { (6, 2) } else { (4, 3) };
+        // (eight bays, not as many as fit: the lamps' loop is most of what a room costs, and from a bay of panels
+        // the light is even anyway)
+        let (a, b) = if r > 5.0 { (8, 1) } else { (4, 2) };
         let (nx, nz) = if long { (a, b) } else { (b, a) };
         for i in 0..nx {
             for j in 0..nz {

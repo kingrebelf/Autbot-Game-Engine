@@ -13,6 +13,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   distance they melt away. Drops on paint and glass show from further off.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
+### River banks and boulders up close
+- Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
+- Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.
+
 ### Rain and snow fall in the world
 - Rain and snow are real drops and flakes round you instead of a pattern over the picture. They keep their place as you
   move, lean with the gusts, rush at you in a moving car, and pass behind whatever stands nearer.
@@ -71,6 +75,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Every lamp in a room gives light, not one spot on the ceiling for all of them. Daylight comes in through the windows and
   fades into the room, light bounces off floor and walls, corners and the floor under furniture are darker, and polished
   floors mirror windows and lamps. Street lamps no longer shine through walls into rooms.
+
+### Kitchens and bakeries
+- A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
+- Breads, rolls and cakes differ in size, shape and browning, loaves are slashed, croissants are curled.
+- No shop door opens through a cafe chair any more, and painted door frames no longer show streaks.
 
 ### Streets closer to what one sees in a city
 - Cars wear the colours cars have: four in five are white, black, grey or silver, the rest mostly dark blue and red, and
@@ -2505,6 +2514,11 @@ in `Cargo.toml` is still 0.1.0.
 ### No more freezes with ray tracing in a busy city
 - With ray tracing on, a car or a person coming or going downtown made the engine prepare the whole city for ray tracing
   again, which stopped the picture for most of a second. Only what came or went is prepared now.
+- **Drawing has a thread of its own.** In the game window the renderer turns a finished frame into GPU commands and
+  shows it while the main thread already moves the world for the next frame. `autbot bench --live` times frames as they
+  are in play (`docs/PERFORMANCE.md`).
+- With ray tracing on, a street full of new buildings no longer stops the picture while all of them are prepared for
+  the rays at once: they are taken in over several frames, the largest on screen first.
 
 ### Known problems
 
@@ -2528,6 +2542,10 @@ See `docs/TROUBLESHOOTING.md`: the engine can stop when leaving Terra with `ultr
   walls. Rubble walls are photographed walls of field stones, castle slabs or thin ledges, one kind per house.
 - Plaster, concrete, old timber and reed roofs have photographed surfaces too. All photos are public domain (CC0), with
   their sources in `assets/scans/SOURCES.json`.
+
+### Meadows from the air
+- Open grass seen from a hill or an aircraft is no longer smooth green paint. It has patches of
+  tall and grazed grass with clear edges, low shrubs and tussocks (`shaders/terrain.wgsl`; docs/VEGETATION.md).
 
 ## 0.1.0
 
