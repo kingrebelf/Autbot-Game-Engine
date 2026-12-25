@@ -680,10 +680,11 @@ fn eyes_are_the_right_size_and_the_lids_rest_over_the_iris() {
                     assert!((0.0052..0.0061).contains(&(side / o)), "seed {seed}: an iris {:.1} mm across", side / o * 2000.0);
                 }
             }
-            let ball = mine.iter().filter(|&&i| off(e.uv[i]) > 1.4).map(|&i| (e.pos[i] - *mid).length()).fold(0.0, f32::max);
-            let bulge = (e.pos[front] - *mid).length() - ball;
-            // (against the ball's furthest vertex, which lies up to half a millimetre further from the middle than the rest)
-            assert!((0.0004..0.002).contains(&bulge), "seed {seed}: the cornea stands out {:.2} mm", bulge * 1000.0);
+            // how far the clear front falls away towards the iris' edge: a cornea of 8.3 mm drops 2.4 mm, the bare
+            // ball would only 1.3
+            let falls: Vec<f32> = mine.iter().filter(|&&i| (0.5..1.02).contains(&off(e.uv[i]))).map(|&i| (e.pos[front] - e.pos[i]).dot(axis) / off(e.uv[i]).powi(2)).collect();
+            let fall = falls.iter().sum::<f32>() / falls.len().max(1) as f32;
+            assert!((0.0017..0.0032).contains(&fall), "seed {seed}: the cornea falls {:.2} mm to the iris' edge", fall * 1000.0);
             let edge = skin.refs.iter().position(|v| *v == [body::LID[s] as u16; 3]).unwrap();
             let lid = skin.pos[edge].y - mid.y;
             assert!((0.0022..0.0057).contains(&lid), "seed {seed}, age {age}: the upper lid rests {:.1} mm above the pupil", lid * 1000.0);
