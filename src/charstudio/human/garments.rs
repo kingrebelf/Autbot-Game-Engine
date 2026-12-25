@@ -245,6 +245,11 @@ fn make(ward: &mut Wardrobe, g: &Garment, st: &Style, fine: Fine, tucked: Option
     pat.hand.rounds = (pat.hand.rounds * fine.rounds / 90).max(24);
     pat.hand.bare = pat.sleeve <= 0.0 && pat.waist > 6.0;
     pat.hand.gap = 0.0012 + st.thick * 0.5;
+    if !fine.small && matches!(super::profile::slot(k), "mid" | "outer") {
+        // (large triangles need more room over the layer below)
+        pat.ease += 0.06;
+        pat.hand.gap += 0.003;
+    }
     if let Some(waist) = tucked {
         pat.hem = waist - 0.24;
         pat.flare = 0.0;
@@ -707,10 +712,12 @@ pub fn dress(r: &Resolved, ward: &mut Wardrobe) -> Vec<Piece> {
         for l in (0..n).rev() {
             let above: Vec<[Vec3; 3]> = out.iter().zip(&layers).filter(|(p, k)| **k > l && worn(p)).flat_map(|(p, _)| p.tris.iter().map(|t| t.map(|i| p.pos[i as usize]))).collect();
             for (p, _) in out.iter_mut().zip(&layers).filter(|(p, k)| **k == l && worn(p)) {
+                super::drape::drop_under(p, &above, &ward.nrm);
                 super::drape::press_under(p, &above, &ward.nrm);
             }
         }
     }
+    out.retain(|p| !p.tris.is_empty());
     let bare = super::drape::Form::new(&ward.body.v, ward.w, &vec![0.0; ward.body.v.len()], super::drape::at_ease(ward.body));
     for p in out.iter_mut().filter(|p| !["shoes", "boots", "socks"].contains(&p.name.as_str()) && !p.name.starts_with("hat")) {
         bare.clear(p, &ward.covered);

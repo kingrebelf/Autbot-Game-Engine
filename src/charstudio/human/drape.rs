@@ -284,13 +284,41 @@ impl Form {
     }
 }
 
+/// Take out the triangles of a crowd figure's inner layer that lie wholly under what is worn over it, from the chest up
+/// (below, hems swing and show what is under them): there is nothing of them to see but where they come through.
+pub fn drop_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
+    let base = &pack().base;
+    let high: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize].y > 2.0).collect();
+    let near: Vec<([Vec3; 3], Vec3, Vec3)> = above.iter().map(|t| (*t, t[0].min(t[1]).min(t[2]) - 0.05, t[0].max(t[1]).max(t[2]) + 0.05)).collect();
+    let under: Vec<bool> = (0..p.pos.len())
+        .map(|i| {
+            let (q, r, w) = (p.pos[i], p.refs[i], p.ref_w[i]);
+            let n = (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y);
+            high[i]
+                && near.iter().any(|(t, lo, hi)| {
+                    let m = (t[1] - t[0]).cross(t[2] - t[0]);
+                    if q.cmplt(*lo).any() || q.cmpgt(*hi).any() || m.dot(n) <= 0.3 * m.length() {
+                        return false;
+                    }
+                    // (straight out from it, up to 4 cm above it or 1.5 below: there the cloth above is)
+                    let d = (t[0] - q).dot(m) / m.dot(n);
+                    let at = q + n * d;
+                    (-0.015..0.04).contains(&d) && (0..3).all(|k| (t[(k + 1) % 3] - t[k]).cross(at - t[k]).dot(m) >= 0.0)
+                })
+        })
+        .collect();
+    p.tris.retain(|t| !t.iter().all(|&i| under[i as usize]));
+    p.compact();
+}
+
 /// Press a garment in under what is worn over it (`above`: its triangles). The few large triangles of a figure in a
 /// crowd cut through each other where finer cloth lies in layers.
 pub fn press_under(p: &mut super::Piece, above: &[[Vec3; 3]], skin: &[Vec3]) {
     let base = &pack().base;
     let out: Vec<Vec3> = p.refs.iter().zip(&p.ref_w).map(|(r, w)| (0..3).map(|j| skin[r[j] as usize] * w[j]).sum::<Vec3>().normalize_or(Vec3::Y)).collect();
     // (collars stand up beside each other: they are not pressed)
-    let neck: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize]).map(|b| b.y > 5.1 && b.x.abs() < 0.8).collect();
+    let flat = ["dress", "gown", "tunic", "vest", "chemise"].contains(&p.name.as_str());
+    let neck: Vec<bool> = p.refs.iter().map(|r| base[r[0] as usize]).map(|b| !flat && b.y > 5.1 && b.x.abs() < 0.8).collect();
     let above: Vec<([Vec3; 3], Vec3, Vec3, Vec3)> = above
         .iter()
         .map(|&t| (t, (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero(), t[0].min(t[1]).min(t[2]) - 0.03, t[0].max(t[1]).max(t[2]) + 0.03))

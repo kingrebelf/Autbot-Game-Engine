@@ -386,7 +386,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
                 return true;
             }
             // under what hangs: the seat and the thighs, well above the hem
-            hangs && cut::arm(q) < 0.0 && q.y <= pat.hem.max(HIPS) && q.y > pat.hem + 0.25 && pat.open.is_none_or(|o| o[1] > pat.hem || q.z < 0.0)
+            hangs && cut::arm(q) < 0.0 && q.y <= pat.hem.max(HIPS) && q.y > pat.hem + if pat.gather > 0.0 { 0.7 } else { 0.25 } && pat.open.is_none_or(|o| o[1] > pat.hem || q.z < 0.0)
         })
         .collect();
     Made { cloth: c, touch, ws, cover }
@@ -398,6 +398,7 @@ pub fn make(ward: &Wardrobe, pat: &Pattern, count: usize, seed: u64) -> Made {
 fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W]) {
     let form = ward.form();
     let u = ward.body.unit;
+    let hips = ward.body.bone("pelvis");
     let at = |t: &Touch| {
         let mut w = W::default();
         (0..3).for_each(|j| w.mix(&ward.w[t.r[j] as usize], t.w[j]));
@@ -406,21 +407,27 @@ fn lean_on_legs(c: &Cloth, ward: &Wardrobe, ws: &mut [W]) {
     for (v, w) in c.v.iter().zip(ws.iter_mut()).filter(|x| x.0.hang > 0.0) {
         let m = drape::blend(w, &form.bones);
         let x = m.m * v.p + m.t;
-        let left = sstep(-0.30, 0.30, x.x / u);
+        // (a skirt is one cloth across both legs, a jacket's hem lies on each)
+        let half = 0.30 + 0.45 * sstep(0.4, 1.6, v.hang);
+        let left = sstep(-half, half, x.x / u);
         let mut lies = W::default();
-        let mut all = 0.0;
+        let (mut all, mut off) = (0.0, f32::MAX);
         for (k, side) in [(left, drape::LEG_L), (1.0 - left, drape::LEG_R)] {
             if k > 1e-3
                 && let Some(t) = form.touch(x, drape::TRUNK | side, 6)
             {
                 lies.mix(&at(&t), k);
                 all += k;
+                off = off.min(t.d);
             }
         }
         let k = 1.0 - sstep(3.0, 4.6, v.hang);
         if all > 0.0 && k > 0.0 {
+            // (what stands far off the leg is not lifted by all of its swing)
+            let free = 0.45 * sstep(0.03, 0.13, off);
             let mut n = w.scaled(1.0 - k);
-            n.mix(&lies, k / all);
+            n.mix(&lies, k * (1.0 - free) / all);
+            n.add(hips, k * free);
             *w = n.limited();
         }
     }
