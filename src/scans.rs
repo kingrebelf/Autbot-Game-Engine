@@ -26,7 +26,6 @@ pub fn file(name: &str) -> Option<&'static [u8]> {
 
 /// A scan, decoded: `n` x `n` pixels, bottom row first.
 pub struct Scan {
-    #[allow(dead_code)]
     pub n: usize,
     /// red, green, blue (sRGB) and height
     pub color_height: Vec<[u8; 4]>,
@@ -99,6 +98,23 @@ impl Scan {
             }
         });
     }
+
+    /// As a layer of the generated texture arrays (vegtex.rs, surftex.rs): linear colour and height, normal, roughness
+    /// and occlusion. For an array that holds tints, `recolour([0.5; 3])` first.
+    #[allow(dead_code)]
+    pub fn layer(&self) -> crate::vegtex::Layer {
+        let lut: Vec<f32> = (0..=255).map(linear).collect();
+        let a = self.color_height.iter().map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize], p[3] as f32 / 255.0]).collect();
+        let b = self.normal_rough_ao.iter().map(|p| p.map(|v| v as f32 / 255.0)).collect();
+        crate::vegtex::Layer { n: self.n, a, b }
+    }
+}
+
+/// The side of a scan's square in metres (assets/scans/SOURCES.json).
+#[allow(dead_code)]
+pub fn metres(area: &str, name: &str) -> Option<f32> {
+    static LIST: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../assets/scans/SOURCES.json")).unwrap_or_default());
+    LIST[area][name]["metres"].as_f64().map(|m| m as f32)
 }
 
 #[cfg(test)]
@@ -121,6 +137,8 @@ mod tests {
                 assert!(lean(0).abs() < 0.08 && lean(1).abs() < 0.08, "{area}/{name}: the normals lean {:.2} {:.2}", lean(0), lean(1));
                 s.recolour([0.10, 0.08, 0.06]);
                 assert!(s.mean().iter().zip([0.10, 0.08, 0.06]).all(|(a, b)| (a / b - 1.0).abs() < 0.15), "{area}/{name}: {:?}", s.mean());
+                assert_eq!(metres(area, name), e["metres"].as_f64().map(|m| m as f32));
+                assert_eq!(s.layer().a.len(), 65536);
                 listed.insert(format!("{area}/{name}"));
             }
         }

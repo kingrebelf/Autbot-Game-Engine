@@ -87,6 +87,7 @@ def pack(name, e, area):
     lin *= max(1.0, 0.12 / float(lin.mean()))
     c = np.clip(lin, 0, 1) ** (1 / 2.2)
     nrm = np.asarray(fit(m["normal"].convert("RGB"), n)).astype(np.float32) / 255
+    nrm[..., :2] += 0.5 - nrm[..., :2].mean((0, 1))  # (the scanned piece lay at a slight angle)
     h = gray(m["height"])
     h = np.asarray(Image.fromarray(h).resize((n, n), Image.BICUBIC))
     h = h - blur(h, 1.0) * e.get("level", 0.5)
