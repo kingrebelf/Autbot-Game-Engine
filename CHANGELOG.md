@@ -20,7 +20,14 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
 - Rain reads as a veil: most drops are next to nothing, a few near lamps and against dark walls catch the light, and with
   distance they melt away. Drops on paint and glass show from further off.
+- Wet cars are covered in drops with water running down between them, and rain shows in the light of street lamps at night.
+- Bright things mirrored in puddles no longer break up into a grid of dots.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
+
+### Cliffs and hillsides
+- Cliffs at the edge of canyon country are layered rock walls. They were lit and painted as level ground, so soil and snow ran down them like wax.
+- Hillsides in the middle distance have relief, rock that comes out along its beds, tongues of scree and single bushes. They were soft blots of three colours.
+- Slopes turned from a low sun stay dark. Their bumps caught the light as yellow flecks.
 
 ### River banks and boulders up close
 - Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
@@ -121,6 +128,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Entrance halls of public buildings always have their reception desk, seats, plants, notices and a mat at the door.
 - Kitchens have wall cupboards on both sides of the cooker hood, in line over every free stretch of worktop and in the
   colour of the units below.
+- Polished floors and tables mirror each lamp as a soft streak drawn out towards you, ceilings are the lightest surface of a
+  room, and living rooms have more along their walls: a console with a lamp, a dresser or shelves, and more pictures.
 
 ### Kitchens and bakeries
 - A cooker hood reaches the ceiling, and cupboards, shelves and pictures hang beside it instead of through it.
@@ -133,6 +142,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - At lunch more people leave work, over a longer midday, and walk a few streets to eat instead of next door.
 - People who stand still no longer hover over a pavement or sink into it when the street under them is drawn after they
   came, and nobody holds an arm out at nothing any more when they do odd jobs in front of a house.
+- A street keeps its people when the clock is put back by up to half an hour, as every picture of a set hour did. They were all
+  sent away, so pictures of a busy avenue showed one person. After a larger jump they are back before the picture is taken.
+- Whoever waits for the others to come and talk just waits, and nobody eats out of an empty hand any more.
 
 ### Meadows and crowns a step closer
 - Wild grass grows in glades again. None did within 75 m of the place where the start world begins, only a green lawn.
@@ -2583,6 +2595,10 @@ in `Cargo.toml` is still 0.1.0.
   the rays at once: they are taken in over several frames, the largest on screen first.
 - Moving cars and people are sharp in screenshots. A picture is smoothed by drawing its moment 24 times, and each time the
   smoothing was told again that they had just moved, so they came out with ragged edges. (Play was not affected.)
+- Busy streets cost the processor less. Every frame walked through all 26,000 things of a city several times just to
+  learn that nothing had come or gone, or to find the few people on the minimap; now it only looks where something
+  changed. Cars at a distance move side by side on all cores, and drivers look only at the people beside their road. With ray tracing on, people
+  further down the street take turns in having their shape renewed for the rays.
 
 ### Known problems
 
