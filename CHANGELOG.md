@@ -32,6 +32,8 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   far away, so summits were smooth and stones could hang in the air above them.
 - Snow lies on ledges and in hollows with ragged edges instead of fading in like paint.
 - Red sandstone and its soil weather to buff and grey where it rains, so there are no more orange patches in meadows.
+- Boulders have broken faces, each stone its own, with lichen on top and a soiled foot. They were all one smooth pillow.
+- The highest summits keep their points; they were cut off flat at one height.
 - Ploughed and sown fields have real soil with clods and furrows; pastures are the grass of the land, with blades.
 
 ### Building fronts that look real up close

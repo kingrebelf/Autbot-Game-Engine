@@ -55,6 +55,7 @@ const MAT_IMPOSTOR_TOP: u32 = 3u;
 const MAT_TRIPLANAR: u32 = 4u;
 const MAT_CAP: u32 = 5u;
 const SURF_MOSS: i32 = 9;
+const SURF_ROCK: i32 = 8;
 const SURF_BEDROCK: i32 = 10;
 const SURF_LITTER: i32 = 11;
 // (the two impostor LODs are the same card and cap; they change over a short band,
@@ -1539,13 +1540,27 @@ fn rock_shape(q: vec3f, n: vec3f, kind: u32, c: f32, r: f32, sid: u32) -> RockSh
     } else {
         // the others: superellipsoids, rounder (granite) or squarer (limestone, the sandstone slab)
         var e = r * vec3f(0.80 + 0.18 * j.x, 0.60 + 0.12 * j.y, 0.68 + 0.15 * j.z);
-        var pw = 2.2;
+        var pw = 2.8;
         if (kind == 1u) { e = r * vec3f(0.74 + 0.16 * j.x, 0.50 + 0.12 * j.y, 0.60 + 0.15 * j.z); pw = 5.0; }
-        if (kind == 2u) { e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0; k = 0.85; }
+        if (kind == 2u) { e = r * vec3f(0.86 + 0.14 * j.x, 0.40 + 0.08 * j.y, 0.72 + 0.18 * j.z); pw = 4.0; }
         let a = pow(abs(u) / e + vec3f(1e-6), vec3f(pw));
         rr = 1.0 / pow(a.x + a.y + a.z, 1.0 / pw);
         let pt = u * rr;
         nt = normalize(sign(pt) * pow(abs(pt) / e + vec3f(1e-6), vec3f(pw - 1.0)) / e);
+        // Faces struck off it: every stone has seven of its own, larger on the harder rocks. (Without them all the
+        // stones of a hillside were the same smooth pillow.)
+        for (var f = 0u; f < 7u; f++) {
+            let fj = vec3f(rand_u(sid * 43u + 5u * f + 7u), rand_u(sid * 47u + 7u * f + 11u), rand_u(sid * 53u + 3u * f + 13u));
+            let th = (f32(f) + 0.8 * fj.x) * 2.3999632;
+            let fy = -0.15 + 1.1 * fj.y;
+            let nf = vec3f(cos(th) * sqrt(1.0 - fy * fy), fy, sin(th) * sqrt(1.0 - fy * fy));
+            let reach = dot(u, nf);
+            if (reach > 0.05) {
+                let t = length(e * nf) * (0.70 + 0.26 * fj.z) / reach;
+                if (t < rr) { rr = t; nt = nf; }
+            }
+        }
+        k = 0.88;
         half_h = e.y;
     }
     // (its top kept where the stone's was, some 0.46 r above the centre: stones are set into the ground by up to
@@ -1834,6 +1849,8 @@ fn vs(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
             var own = vec4f(0.0);
             own[stone_k] = 1.0;
             o.basis *= stone_rk(own) / max(stone_rk(rock_weights(AX.a.w, AX.b.w)), vec3f(0.05));
+            // (weathered outside, a stone is greyer than its rock; red sandstone keeps more of its colour)
+            o.basis = mix(vec3f(dot(o.basis, vec3f(0.3, 0.6, 0.1))), o.basis, select(0.40, 0.75, stone_k == 2u));
         }
     }
     // (layer 4 of the plain-colour material: the stones of the low-poly art style)
@@ -2360,6 +2377,17 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
         m.albedo = a.rgb * select(i.basis, vec3f(1.0), bedrock || layer == SURF_LITTER) * i.color.r * select(0.72, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
+        // Loose stones: crusts of lichen, pale grey-green and a little ochre, thickest on the tops (only where moss
+        // could grow too, i.color.g), and a stained foot where rain throws the soil up.
+        if (layer == SURF_ROCK) {
+            let q = i.opos + vec3f(f32(i.seed % 29u));
+            let li = fbm(q.xz * 9.0 + q.yy * 6.0, 3u, 91u) + 0.35 * fbm(q.xz * 1.7 + q.yy * 1.1, 2u, 92u);
+            let crust = smoothstep(0.16, 0.30, li) * smoothstep(-0.1, 0.6, on.y) * smoothstep(0.02, 0.3, i.color.g) * (1.0 - smoothstep(30.0, 70.0, dist));
+            let hue = select(vec3f(0.36, 0.38, 0.31), vec3f(0.40, 0.29, 0.11), fbm(q.xz * 3.0, 2u, 93u) > 0.33);
+            m.albedo = mix(m.albedo, hue * (0.75 + 0.5 * a.a), 0.55 * crust);
+            let foot = 1.0 - smoothstep(0.04, 0.32, i.opos.y + 0.12 * drift);
+            m.albedo *= mix(vec3f(1.0), vec3f(0.62, 0.55, 0.47), 0.7 * foot);
+        }
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
         if (bedrock) {
             // the same world-anchored weathering fields as the rock layer in terrain.wgsl (var1, var2, patch_n there)

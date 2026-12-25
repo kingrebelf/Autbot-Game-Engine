@@ -693,7 +693,7 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         if (noise == 1u) { v = erosion3_3(p0, p1, p2, k, n, oct, s, up); }
         else if (noise == 2u) { v = fbm3_3(p0, p1, p2, k, n, oct, s, true); }
         else if (noise == 3u) { v = vec3f(craters3(p0, k, n, oct, s), craters3(p1, k, n, oct, s), craters3(p2, k, n, oct, s)); }
-        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, vec3f(1.93)); }
+        else if (noise == 4u) { v = alpine3_3(p0, p1, p2, k, n, oct, s); v = v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest; v = vec3f(alpine_top(v.x), alpine_top(v.y), alpine_top(v.z)); }
         else if (noise == 5u) { v = crag3_3(p0, p1, p2, k, n, s); }
         else if (noise == 6u) { v = vec3f(e0.x, e1.x, e2.x); }
         else if (noise == 7u) { v = vec3f(e0.w, e1.w, e2.w); }
@@ -1697,7 +1697,18 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var p3 = (i.rel + cam_off3) / tile_far;
     let d3x = dpdx(i.rel) / tile_far;
     let d3y = dpdy(i.rel) / tile_far;
-    let steep = smoothstep(0.22, 0.40, slope);
+    // Which way the drawn surface really faces, for laying the scans. The normal comes from finer relief than the mesh:
+    // where a crag folds between two vertices the drawn triangle can stand upright while the normal still says gentle
+    // slope, and a scan laid from above then ran down it in streaks.
+    var lay_n = geo_n;
+    if (dist < 400.0) {
+        var tri = cross(d3x, d3y);
+        tri /= max(length(tri), 1e-20);
+        if (dot(tri, geo_n) < 0.0) { tri = -tri; }
+        lay_n = normalize(mix(geo_n, tri, smoothstep(0.02, 0.10, 1.0 - dot(tri, geo_n)) * (1.0 - smoothstep(200.0, 400.0, dist))));
+    }
+    let lay_slope = max(slope, 1.0 - dot(lay_n, up));
+    let steep = smoothstep(0.22, 0.40, lay_slope);
 
     // Large-scale variation and biome masks.
     let var1 = fbm3(wp, 5, 8u, 2u, 21u) * 0.5 + 0.5;
@@ -2044,7 +2055,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         if (forest < 1.0) { g = hblend(g, fl, forest); } else { g = fl; }
     }
     // Bare soil (soil_w, above).
-    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a); g = hblend(g, so, soil_w); }
+    if (soil_w > 0.0) { var so = ground_steep(G_SOIL, ground_layer(G_SOIL, uvf, dxf, dyf, near_w, FAR_SOFT), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT); so.a = vec4f(mix(mix(so.a.rgb, vec3f(dot(so.a.rgb, vec3f(0.3, 0.6, 0.1))), 0.35 * forest) * vec3f(0.74, 0.76, 0.80), mix(mix(vec3f(0.060, 0.070, 0.036) * (0.8 + 0.4 * var2), mix(g.a.rgb, canopy_c, 0.5) * 0.85, 0.5), vec3f(0.135, 0.115, 0.088) * (0.85 + 0.3 * var2), bare_far), smoothstep(35.0, 170.0, dist) * 0.88), so.a.a); g = hblend(g, so, soil_w); }
     // Moss carpets where it is damp and shaded.
     // Moss carpets where it is damp and shaded: wet ground, hollows, the shaded side of slopes.
     // frayed edge: cushions break up into islands over the last half metre
@@ -2084,7 +2095,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // Scree and stream gravel.
     // (peb_w, above)
-    if (peb_w > 0.0) { var pb = ground_steep(peb_l, ground_layer(peb_l, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, geo_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
+    if (peb_w > 0.0) { var pb = ground_steep(peb_l, ground_layer(peb_l, uvf, dxf, dyf, near_w, FAR_SOFT * 4.0), p3, d3x, d3y, lay_n, near_w, steep, FAR_SOFT * 4.0); // damp stones under trees are dark; between the stones it is darker still (they stand a few centimetres proud)
         let gap = mix(1.0, mix(0.52, 1.08, smoothstep(0.25, 0.62, pb.a.a)), near_w);
         pb.a = vec4f(mix(pb.a.rgb * mix(0.62, 0.40, forest) * mix(vec3f(1.0), vec3f(0.92, 0.97, 0.90), forest) * gap, g.a.rgb * 0.9, smoothstep(120.0, 500.0, dist) * 0.6 * (1.0 - 0.75 * alp)), pb.a.a);
         pb.a = vec4f(pb.a.rgb * bs.c.rgb, pb.a.a);
@@ -2125,7 +2136,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         var st_lit = 1.0;
         var st_occ = 1.0;
         var st_soil = 0.0;
-        var st_side = smoothstep(0.05, 0.16, slope);   // 1: rock laid from the side, 0: from above
+        var st_side = smoothstep(0.05, 0.16, lay_slope);   // 1: rock laid from the side, 0: from above
         {
             let dipn = vnoise3(wp, 1, 6u, 45u);
             var yb = h + dipn.x * 6.0;
@@ -2191,7 +2202,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let depth = ground_relief(rk_l) * relief_near * smoothstep(0.5, 0.85, rock_w);
             if (depth > 0.001) {
                 rk_on = clamp(depth / 0.002, 0.0, 1.0);
-                let wx = geo_n.x * geo_n.x / (geo_n.x * geo_n.x + geo_n.z * geo_n.z + 1e-5);
+                let wx = lay_n.x * lay_n.x / (lay_n.x * lay_n.x + lay_n.z * lay_n.z + 1e-5);
                 let w_t = 1.0 - st_side;
                 let w_x = st_side * wx;
                 let w_z = st_side * (1.0 - wx);
@@ -2221,7 +2232,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // there the rock is laid from above instead
         let rside = st_side;
         if (rside < 1.0) { rk0 = ground_layer(rk_l, p3.xz + rk_ot, d3x.xz, d3y.xz, near_w, 1.0); }
-        var rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, geo_n, near_w, rside, 1.0, rk_ox, rk_oz);
+        var rk = ground_steep_o(rk_l, rk0, p3, d3x, d3y, lay_n, near_w, rside, 1.0, rk_ox, rk_oz);
         // the floor of a joint sees a slit of sky
         {
             let cav = 1.0 - 0.55 * rk_on * pow(1.0 - rk_h, 1.5);

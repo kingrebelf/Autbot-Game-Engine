@@ -377,6 +377,11 @@ fn erosion3(p: WPos, k: i32, n: u32, octaves: u32, s: u32, up: vec3f) -> f32 {
     return a;
 }
 
+// The highest summits come in ever more slowly from 1.5 on and stay under 1.93. Twin of alpine_top in procgen.rs.
+fn alpine_top(v: f32) -> f32 {
+    return select(v, 1.93 - 0.43 * 0.43 / (max(v, 1.5) - 1.5 + 0.43), v > 1.5);
+}
+
 // Alpine ranges, 0..1: a ridged multifractal on a warped domain. Twin of alpine3 in procgen.rs.
 fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, s: u32) -> f32 {
     let wl = exp2(f32(n)) / f32(k);
@@ -1660,7 +1665,7 @@ fn terrain_layers_raw(b: u32, p: WPos, up: vec3f) -> LayerSums {
         if (noise == 1u) { v = erosion3(p, k, n, oct, sd, up); }
         else if (noise == 2u) { v = ridged3(p, k, n, oct, sd); }
         else if (noise == 3u) { v = craters3(p, k, n, oct, sd); }
-        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = min(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest, 1.93); }
+        else if (noise == 4u) { v = alpine3(p, k, n, oct, sd); v = alpine_top(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest); }
         else if (noise == 5u) { v = crag3(p, k, n, sd); }
         else if (noise == 6u) { v = em.x; }
         else if (noise == 7u) { v = em.w; }

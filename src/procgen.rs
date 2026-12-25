@@ -416,6 +416,16 @@ pub fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
     a * (1.0 / (1.0 - 0.5f32.powi(octaves as i32)))
 }
 
+/// The highest summits, held under 1.93 (the layer's bound, see its range): they come in ever more slowly from 1.5 on, so
+/// each keeps its point. (Cut off at the bound, they stood there with flat tops.) Twin of alpine_top in planet.wgsl.
+pub fn alpine_top(v: f32) -> f32 {
+    if v > 1.5 {
+        1.93 - 0.43 * 0.43 / (v - 1.5 + 0.43)
+    } else {
+        v
+    }
+}
+
 /// Where a planet's mountains are alpine ranges (1) and where they stay rounded (0), from how rugged the
 /// region is (`rugged_region`). Twin of alpine_region in planet.wgsl.
 pub fn alpine_region(r: f32) -> f32 {
@@ -1710,7 +1720,7 @@ impl BodyData {
                 // line of peaks and cols above the tree line, and the spurs that branch off it stand high too)
                 4 => {
                     let v = alpine3(p, k, n, oct, seed);
-                    (v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest).min(1.93)
+                    alpine_top(v * (1.0 + 0.4 * spur + 0.7 * crest) + 0.22 * crest)
                 }
                 5 => crag3(p, k, n, seed),
                 6 => em.get_or_insert_with(|| crate::earth::sample(up))[0],
