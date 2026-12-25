@@ -11,6 +11,11 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Drops close to the eye are pale smears out of focus, not white sticks. Splashes are small and uneven, few with a crown.
 - Headlights light the fog and rain in their beam only; they glowed all round and bleached the street by day.
 
+### Cliffs and hillsides
+- Cliffs at the edge of canyon country are layered rock walls. They were lit and painted as level ground, so soil and snow ran down them like wax.
+- Hillsides in the middle distance have relief, rock that comes out along its beds, tongues of scree and single bushes. They were soft blots of three colours.
+- Slopes turned from a low sun stay dark. Their bumps caught the light as yellow flecks.
+
 ### River banks and boulders up close
 - Turf and loose stones mix along the edge of a river bank or beach. It was one cut line.
 - Lichen grows on boulders in small round colonies. It lay in wide patches that looked like camouflage and ran down the sides in streaks.

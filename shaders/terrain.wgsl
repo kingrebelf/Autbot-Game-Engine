@@ -19,7 +19,7 @@ fn shape_bil(base: u32, i: vec2u, st: u32, f: vec2f) -> vec4f {
 // The multipliers at grid position g (0..32) of a node. k is the vertex's CDLOD morph: at 1 the grid
 // points are read as the next coarser node has them (every second one), so that the two meet without a
 // step along their shared edge, and a node that splits starts where its parent was.
-fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
+fn shape_cf_node(slot: u32, g: vec2f, k: f32) -> vec3f {
     let base = slot * SHAPE_TEXELS;
     let t = clamp(g * 0.5, vec2f(0.0), vec2f(16.0));
     let i = min(vec2u(t), vec2u(15u));
@@ -28,7 +28,30 @@ fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
         let j = min(vec2u(t * 0.5), vec2u(7u)) * 2u;
         cf = mix(cf, shape_bil(base, j, 2u, (t - vec2f(j)) * 0.5), k);
     }
-    return shape_q(b, cf.xyz);
+    return cf.xyz;
+}
+fn shape_q_node(b: u32, slot: u32, g: vec2f, k: f32) -> ShapeQ {
+    return shape_q(b, shape_cf_node(slot, g, k));
+}
+// The multipliers `d` grid steps away from a vertex at g, whose own fields are cf0. Off the node's edge the fields run
+// on as they came.
+fn shape_q_beside(b: u32, slot: u32, g: vec2f, d: vec2f, k: f32, cf0: vec3f) -> ShapeQ {
+    let n = g + d;
+    var cf = vec3f(0.0);
+    if (any(n < vec2f(0.0)) || any(n > vec2f(32.0))) { cf = 2.0 * cf0 - shape_cf_node(slot, g - d, k); } else { cf = shape_cf_node(slot, n, k); }
+    if (cf0.x >= 0.0) { cf = max(cf, vec3f(0.0)); }
+    return shape_q(b, cf);
+}
+// (where the two neighbours for the normal lie on the node's grid, in steps from the vertex: xy the first, zw the second)
+var<private> g_beside: vec4f = vec4f(0.0);
+fn grid_beside(node: Node, g: vec2f, gp: GridPoint, t1: vec3f, t2: vec3f, eps: f32) -> vec4f {
+    let da = node_grid(node, g + vec2f(1.0, 0.0)).off - gp.off;
+    let db = node_grid(node, g + vec2f(0.0, 1.0)).off - gp.off;
+    let a = vec2f(dot(da, t1), dot(da, t2));
+    let c = vec2f(dot(db, t1), dot(db, t2));
+    let det = a.x * c.y - a.y * c.x;
+    if (abs(det) < 1e-9) { return vec4f(0.0); }
+    return clamp(vec4f(c.y, -a.y, -c.x, a.x) * (eps / det), vec4f(-2.0), vec4f(2.0));
 }
 
 // (vegetation) The gullies (gully in planet.wgsl) are baked per node, order by order, on the node's own 33 x 33 grid
@@ -830,22 +853,26 @@ fn terrain_height3(b: u32, p0: WPos, p1: WPos, p2: WPos, up: vec3f, slot: u32, g
         s_pc *= kp;
     }
     if (shape_on(b)) {
-        // The multipliers of a place change over hundreds of metres: the two neighbours one cell away
-        // use the vertex's own.
-        let q = shape_q_node(b, slot, g, k);
+        // (each neighbour has its own multipliers: where canyon country begins the land rises 270 m within 50, and with
+        // the vertex's own for all three that whole wall was lit and painted as level ground. The vertex's last: they
+        // leave g_kq behind)
+        let cf0 = shape_cf_node(slot, g, k);
+        let q1 = shape_q_beside(b, slot, g, g_beside.xy, k, cf0);
+        let q2 = shape_q_beside(b, slot, g, g_beside.zw, k, cf0);
+        let q = shape_q(b, cf0);
         shape_wl(b, q);
         let cut = s_hr - h;
         h = vec3f(
             shape_apply(b, LayerSums(h.x, s_hr.x, s_mtn.x, s_rug.x, s_carve.x, s_mtn_r.x, s_rug_r.x, s_carve_r.x, s_tc.x, s_pm.x, s_pr.x, s_pbw.x, s_pbt.x, s_pc.x), q),
-            shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q),
-            shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q));
+            shape_apply(b, LayerSums(h.y, s_hr.y, s_mtn.y, s_rug.y, s_carve.y, s_mtn_r.y, s_rug_r.y, s_carve_r.y, s_tc.y, s_pm.y, s_pr.y, s_pbw.y, s_pbt.y, s_pc.y), q1),
+            shape_apply(b, LayerSums(h.z, s_hr.z, s_mtn.z, s_rug.z, s_carve.z, s_mtn_r.z, s_rug_r.z, s_carve_r.z, s_tc.z, s_pm.z, s_pr.z, s_pbw.z, s_pbt.z, s_pc.z), q2));
         // (karst: not near the camera's home site nor from 9 km, see karst_fade)
-        var extra = q.cliff > 2.0 || q.dune > 0.0;
+        var extra = max(q.cliff, max(q1.cliff, q2.cliff)) > 2.0 || max(q.dune, max(q1.dune, q2.dune)) > 0.0;
         if (KARST_CODE && VOLC_CODE && !extra && !g_karst_off && g_kq.x > 0.0) { extra = karst_fade(b, p0) * karst_home(b, p0) > 0.0; }
         if (extra) {
             // (p0 last: g_cany and g_wall are then those of the vertex itself)
-            let e1 = shape_extra(b, p1, q, cut.y, h.y);
-            let e2 = shape_extra(b, p2, q, cut.z, h.z);
+            let e1 = shape_extra(b, p1, q1, cut.y, h.y);
+            let e2 = shape_extra(b, p2, q2, cut.z, h.z);
             h = vec3f(shape_extra(b, p0, q, cut.x, h.x), e1, e2);
         }
     }
@@ -1042,6 +1069,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
         let hd = x0 - upr * dot(x0, upr);
         if (dot(hd, hd) < node.morph_start * node.morph_start * 0.98) {
             g_gully_at = gully_at(node, gp, g);
+            g_beside = grid_beside(node, g, gp, t1, t2, eps);
             h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, 0.0);
             h = h3.x;
         } else {
@@ -1064,6 +1092,7 @@ fn vs_eval(node: Node, vid: u32, gslot: u32, is_shadow: bool) -> VOut {
             }
             eps = max(node.cell * (1.0 + k), 0.5);
             g_gully_at = gully_at(node, gp, g);
+            g_beside = grid_beside(node, g, gp, t1, t2, eps);
             h3 = terrain_height3(b, gp.wp, wpos_add(gp.wp, t1 * eps), wpos_add(gp.wp, t2 * eps), gp.dir, slot, g, k);
             h = h3.x;
         }
@@ -1450,6 +1479,12 @@ fn hblend(base: GroundTex, top: GroundTex, w: f32) -> GroundTex {
     return GroundTex(mix(base.a, top.a, m), mix(base.b, top.b, m), mix(base.w, top.w, m));
 }
 
+// A soft border `w` broken up by `f` (about -1..1) by `k`: only where both sides are present, so nothing appears in the
+// middle of either.
+fn frayed(w: f32, f: f32, k: f32) -> f32 {
+    return mix(w, smoothstep(0.28, 0.72, w + f * min(1.0, 5.0 * w * (1.0 - w))), k);
+}
+
 // The same blend with a harder height term, for layers that stand proud of what they lie on
 // (stones, moss cushions). Returns (mask, unclamped blend value): stone by stone the top layer
 // wins where it is high, and whatever lies between shows through.
@@ -1581,7 +1616,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
     let sin_lat = (up * rot).y;
     season_set(sin_lat, place_temp(biome_mode(b), i.clim.x, sin_lat));
     // (the slope of the ground without the gullies' walls, see VOut::slow)
-    let slope = 1.0 - dot(geo_n, up) - i.slow.z;
+    // (but a wall as steep as a cliff is one, gully or not)
+    let slope_all = 1.0 - dot(geo_n, up);
+    let slope = slope_all - i.slow.z * (1.0 - smoothstep(0.24, 0.42, slope_all));
     let h = i.height;
     let hc = climate_height(b, h, up * rot);
     let flags = body_flags(b);
@@ -1737,6 +1774,28 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // the tussocks stay for as long as they are wider than a couple of pixels, from above as well)
     let fpx = max(length(dpdx(i.rel)), length(dpdy(i.rel)));
     let lump_fade = 1.0 - smoothstep(0.5, 1.25, fpx);
+    // The land between the reach of the scans and the far mountains (8 m and 2 m lumps, for as long as a pixel can hold
+    // them): borders between grass, stones and rock break up into tongues, islands and ledges, scrub into single
+    // bushes, and the slope has relief. With the slow noises alone a hillside was blurred blots of three colours.
+    let mid = smoothstep(40.0, 140.0, dist) * (1.0 - tended.y);
+    var frayed_by = 0.0;
+    var fray_r = 0.0;                // rock comes out along its beds
+    var fray_g = vec3f(0.0);
+    var bush = 0.5;
+    if (mid > 0.0 && fpx < 5.0) {
+        let wa = mid * (1.0 - smoothstep(2.0, 5.0, fpx));
+        let l8 = vnoise3(wp, 1, 3u, 0x541u);
+        frayed_by = 0.55 * wa * l8.x;
+        fray_g = l8.yzw * (0.22 * wa);
+        let wc = mid * (1.0 - smoothstep(0.5, 1.3, fpx));
+        if (wc > 0.0) {
+            let l2 = vnoise3(wp, 1, 1u, 0x542u);
+            frayed_by += 0.6 * wc * l2.x;
+            fray_g += l2.yzw * (0.20 * wc);
+            bush = mix(0.5, smoothstep(-0.05, 0.25, l2.x + 0.35 * l8.x), wc);
+        }
+        fray_r = frayed_by + 0.4 * wa * vnoise_d(vec2f(h * 0.4, var1 * 6.0), 0x543u).x;
+    }
     var lump_g = vec3f(0.0);
     var hollow = 0.0;
     var crown_w = 0.0;
@@ -1822,7 +1881,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     if (bio) { soil_w *= 1.0 - smoothstep(0.35, 0.65, bs.b.w) * (1.0 - smoothstep(0.2, 0.6, forest)); }
     // (biomes with rock pavement show bedrock on level ground too: lava, summits, desert floors)
     // (blown sand lies at its angle of repose: the slip face of a dune is sand, not bedrock)
-    let rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    var rock_w = max(smoothstep(0.23, 0.34, slope + far_rk + (var1 - 0.5) * 0.10 - 0.12 * bs.b.w), step(0.001, bs.e.y) * smoothstep(-0.08, 0.08, (var1 * 0.5 + patch_n * 0.5) * 1.3 - 0.15 - (1.0 - bs.e.y)));
+    rock_w = frayed(rock_w, fray_r, mid);
     // Scree lies in patches at the angle of repose (about 33 to 40 degrees), below the rock that sheds it.
     // (biomes: a shore of mud, peat or bedrock has no strand of sand and gravel)
     let strand = select(1.0, (1.0 - smoothstep(0.08, 0.3, bs.e.z)) * (1.0 - smoothstep(0.3, 0.6, bs.e.y)), bio);
@@ -1848,6 +1908,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
         let pf = smoothstep(25.0, 200.0, dist) * smoothstep(0.02, 0.35, bs.a.w);
         peb_w = max(peb_w, step(0.001, bs.e.x) * smoothstep(-0.10 - 0.14 * pf, 0.10 + 0.14 * pf, (var2 * 0.6 + patch_n * 0.4) * 1.3 - 0.15 - (1.0 - bs.e.x)) * mix(0.9, 0.5, pf) * (1.0 - tended.y));
     }
+    peb_w = frayed(peb_w, frayed_by, mid * (1.0 - 0.6 * smoothstep(0.3, 0.7, bs.b.w)));
     // The rock of the region (rock_kind): bedrock, and the scree and shingle it breaks into.
     var rk_k = vec4f(0.0, 1.0, 0.0, 0.0);
     var rk_red = 0.0;
@@ -2061,7 +2122,7 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let sedge = 0.05 + 0.17 * sfar;
             scrub_w = smoothstep(st - sedge, st + sedge, var1 * 0.55 + patch_n * 0.25 + (tuss * 0.5 + 0.5) * 0.2 + sward * 0.08);
             let sc = bs.f.rgb * (0.72 + 0.56 * var2) * mix(1.0, 0.55 + 0.9 * g.a.a, near_w);
-            g.a = vec4f(mix(g.a.rgb, sc, scrub_w * mix(0.82, 0.50, sfar)), g.a.a);
+            g.a = vec4f(mix(g.a.rgb, sc, scrub_w * mix(0.82, mix(0.50, bush, mid), sfar)), g.a.a);
             lump_g *= 1.0 + 1.4 * scrub_w;
         }
     }
@@ -2663,6 +2724,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
     }
     // hummocks and swells of open ground (crowns hide them under forest, rock has its beds)
     // (a sand sea is smooth between its dunes: wind levels what frost and roots heave up elsewhere)
+    if (mid > 0.0) {
+        let dg = rot * fray_g;
+        n = normalize(n - (dg - up * dot(dg, up)) * (mix(0.35, 1.0, max(rock_w, 0.8 * peb_w)) * (1.0 - forest) * (1.0 - 0.6 * snow_amt) * (1.0 - 0.8 * bs.b.w)));
+    }
     let meso_w = meso_fade * (1.0 - rock_w) * (1.0 - 0.75 * forest) * (1.0 - snow_amt * 0.5) * (1.0 - 0.85 * bs.b.w);
     if (meso_w > 0.0) {
         let dg = rot * meso_g;
@@ -2964,7 +3029,9 @@ fn fs(i: VOut) -> @location(0) vec4f {
     s.ao = ao;
     s.up = normalize(i.up);
     // (on the canopy layer mat.sun is the shadow of the crowns on each other, see terrain_material)
-    s.sun_occ = mat.sun;
+    // (on a far slope that lies turned from the sun its bumps lie in its shade too: they caught the light one by one,
+    // yellow flecks strewn over a dark hillside at sunset)
+    s.sun_occ = mat.sun * mix(1.0, smoothstep(-0.03, 0.06, dot(normalize(i.normal), G.sun_dir.xyz)), smoothstep(40.0, 140.0, dist) * (1.0 - is_canopy));
     // (a triangle of a far node is flat and dips below the round planet between its corners: on low land the
     // dip would put the ground under the sea for the lighting, a dark dot in every triangle seen from orbit)
     s.lift = clamp(i.height - altitude(i.rel), 0.0, 3000.0);
