@@ -15,8 +15,9 @@ const CARD_TEETH: f32 = 8.0;
 // The far sward: beyond the blades, clumps on a lattice FAR times as wide, each a few upright cards cut into blades
 const FAR: i32 = 4;
 const FAR_TEETH: f32 = 8.5; // and up to four more
-// Blades within this distance (m) have three bends, beyond it one
+// Mown blades are drawn up to this distance (m)
 const NEAR_BLADES: f32 = 15.0;
+const SMOOTH_BLADES: f32 = 9.0; // up to this distance a blade bends in five steps, beyond it in one
 // A town's lawns are mown: short blades, drawn this far, on ground where wild grass is cleared (mown_ground)
 const MOWN_FAR: f32 = 26.0;
 const MOWN_TEETH: f32 = 12.0;
@@ -182,7 +183,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     // comes nearer before the cell is worked out again)
     if (dist > reach || (mul == 1 && !tuft_kept(ci, tuft_keep(dist) + 0.3)) || (mul > 1 && dist < G.misc.y * 0.45 - 8.0)) { return out; }
     // (nothing grows on built or paved ground: known from the terrain edits alone, before the heights, the dear part)
-    var grows = vegetation_mask(0u, wp);
+    var grows = grass_mask(0u, wp);
     var mown = false;
     var crop = -1;
     if (grows <= 0.0 && biome_mode(0u)) {
@@ -369,7 +370,7 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
     if (d3 < G.misc.y * 0.38) { list_w[LIST_CARDS + min(atomicAdd(&args_w[5], 1u), 65535u)] = ii; }
     if (!tuft_kept(tuft_cell(ii), tuft_keep(dist) + 0.15)) { return; }
     if (mown && d3 > NEAR_BLADES) { return; }
-    if (d3 < NEAR_BLADES) { list_w[min(atomicAdd(&args_w[1], 1u), LIST_CARDS - 1u)] = ii; } else { list_w[LIST_MID + atomicAdd(&args_w[13], 1u)] = ii; }
+    if (d3 < SMOOTH_BLADES) { list_w[min(atomicAdd(&args_w[1], 1u), LIST_CARDS - 1u)] = ii; } else { list_w[LIST_MID + atomicAdd(&args_w[13], 1u)] = ii; }
 }
 @compute @workgroup_size(64)
 fn gather_far(@builtin(global_invocation_id) gid: vec3u) {
@@ -385,7 +386,7 @@ fn gather_far(@builtin(global_invocation_id) gid: vec3u) {
 
 // ------------------------------------------------------------------ blades
 @vertex
-fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut { return blade_vertex(vid, list[li], 21u); }
+fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut { return blade_vertex(vid, list[li], 33u); }
 @vertex
 fn vs_mid(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) -> VOut { return blade_vertex(vid, list[LIST_MID + li], 9u); }
 
@@ -436,6 +437,8 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     // most blades arch, the long ones nod
     var lean = 0.18 + 0.60 * r3 + 0.55 * r2 * r3;
     var width = (0.0045 + 0.0060 * rand_u(bseed + 4u)) * (0.75 + 0.5 * cb.hue) * (1.0 + (1.0 - keep) * 2.5);
+    // (a real blade is four to eight millimetres wide; further off fewer and wider ones stand for many)
+    width *= mix(0.48, 1.0, smoothstep(2.0, 13.0, length(vec3f(p.x, h, p.y) - G.cam_pos.xyz)));
     if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
     if (cb.mown) {
         // all cut to one height, evenly spread, sinking into the turf where the blades end
@@ -456,8 +459,8 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     // strip layout: quads from the root up, then the tip
     var t = 1.0;
     var s = 0.0;
-    var seg_t = array<f32, 5>(0.0, 0.30, 0.58, 0.82, 1.0);
-    if (nv == 9u) { seg_t = array<f32, 5>(0.0, 0.55, 1.0, 1.0, 1.0); }
+    var seg_t = array<f32, 7>(0.0, 0.20, 0.40, 0.58, 0.75, 0.89, 1.0);
+    if (nv == 9u) { seg_t = array<f32, 7>(0.0, 0.55, 1.0, 1.0, 1.0, 1.0, 1.0); }
     let quads = (nv - 3u) / 6u;
     if (k < quads * 6u) {
         let q = k / 6u;
@@ -478,10 +481,10 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
         let ear_w = select((0.0040 + 0.0065 * cb.hue) * min(tb.tall + 0.3, 1.4), 0.0052 + 0.0022 * r3, crop == 0) * (1.0 + (1.0 - keep) * 2.0);
         // (a stalk never gets thinner than about a pixel, or its seed head would hang in the air)
         w = max(width, length(vec3f(root.x, h, root.y) - G.cam_pos.xyz) * 0.00050);
-        if (nv == 21u) {
-            if (k < 12u) {
+        if (nv == 33u) {
+            if (k < 18u) {
                 t = t * ((ear + 0.06) / 0.58);
-            } else if (k < 18u) {
+            } else if (k < 24u) {
                 // the seed head: a card the fragment shader cuts into a panicle or a spike
                 th = select(0.0, 1.0, t > 0.7);
                 t = mix(ear, 1.0, th);
@@ -520,7 +523,7 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     if (cb.mown) { c = mown_tone(c); }
     if (crop >= 0) { c = crop_color(crop_look(crop), p, bseed, t); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
-    if (crop == 2) { o.form = LEAF_FORM + r3; }
+    if (crop == 2) { o.form = LEAF_FORM + r3; } else if (o.form == 0.0 && !culm) { o.form = 0.02 + 0.96 * rand_u(bseed + 15u); }
     o.t = select(t, th, o.form < 0.0);
     o.side = s;
     return o;
@@ -726,18 +729,36 @@ fn fs(i: VOut) -> @location(0) vec4f {
         alb = mix(alb, i.color * vec3f(1.75, 1.55, 1.70), max(rib * 0.75, vein * 0.35));
         // older leaves yellow from the rim
         alb = mix(alb, vec3f(0.17, 0.14, 0.045), smoothstep(0.72, 1.0, r) * smoothstep(0.45, 1.0, x * 0.6 + i.t * 0.5));
+    } else if (i.card == 0u && i.form > 0.0) {
+        // a blade of grass: a pale keel down its middle, fine ribs beside it, folded so that one half is a shade darker,
+        // the tip withered on some, a brown fleck here and there
+        let fine = 1.0 - smoothstep(0.10, 0.35, fwidth(i.side));
+        if (fine > 0.0) {
+            let x = abs(i.side);
+            let ribs = 0.5 + 0.5 * cos(x * 19.0);
+            var c = i.color * (0.90 + 0.16 * ribs) * (1.0 + 0.10 * sign(i.side));
+            c = mix(c, i.color * vec3f(1.45, 1.35, 1.35), 1.0 - smoothstep(0.05, 0.14, x));
+            let along = i.t + 0.06 * sin(i.side * 7.0 + i.form * 50.0);
+            let wither = 1.0 - 0.55 * smoothstep(0.45, 1.0, i.form);
+            c = mix(c, vec3f(0.19, 0.145, 0.075) * (0.8 + 0.3 * ribs), smoothstep(wither, wither + 0.12, along) * step(0.35, i.form));
+            let fleck = vnoise_d(vec2f(i.side * 1.6 + i.form * 311.0, i.t * 26.0), 41u).x;
+            c = mix(c, vec3f(0.10, 0.070, 0.035), smoothstep(0.62, 0.80, fleck) * 0.7);
+            alb = mix(alb, c, fine);
+        }
     } else if (i.card != 0u) {
         // two overlapping rows of fine blades cut out of the card; each has its own height, lean and tone
         let x = (i.side * 0.5 + 0.5) * i.form;
         var hit = false;
-        for (var r = 0u; r < 2u; r++) {
-            let xr = x + f32(r) * 0.5;
+        // (close by they are three rows of narrow blades: two of broad ones are a comb of spikes)
+        let broad = select(smoothstep(0.03, 0.16, fwidth(x)), 1.0, i.form >= FAR_TEETH);
+        for (var r = 0u; r < select(3u, 2u, broad > 0.9); r++) {
+            let xr = x + f32(r) * select(0.37, 0.5, broad > 0.9);
             let cell = floor(xr);
             let ts = i.card + u32(cell) * 2246822519u + r * 3266489917u;
             let hg = 0.22 + 0.78 * rand_u(ts);
             let u = i.t / hg;
             let c = 0.5 + (rand_u(ts + 1u) - 0.5) * 0.4 + (rand_u(ts + 2u) - 0.5) * 1.6 * u * u;
-            if (u < 1.0 && abs(xr - cell - c) < select(0.26, 0.40, i.form >= FAR_TEETH) * (1.0 - u * 0.85)) {
+            if (u < 1.0 && abs(xr - cell - c) < select(mix(0.13, 0.26, broad), 0.40, i.form >= FAR_TEETH) * (1.0 - mix(u * u, u, broad) * 0.85)) {
                 hit = true;
                 tt = u;
                 alb = i.color * (0.65 + 0.7 * rand_u(ts + 3u));
