@@ -504,7 +504,7 @@ impl Coach {
         // the bonnet's leading edge, down to the grille and the lamps
         self.skin(&mut h, (0.0, sh + 0.02), (0.55, 1.0), (0.03, 0.014), Edge { depth: 0.02, ..STEEL }, 0.0, PAINT, |a| both(self.brow(a.u) - a.p.z, a.u - sh, 0.0));
         // bumper, front
-        self.skin(&mut f, (0.0, self.s_at(l.axle_f)), (0.0, 0.95), (0.024, 0.018), deep, 0.0, PAINT, |a| {
+        self.skin(&mut f, (0.0, self.s_at(l.axle_f)), (0.0, 0.95), (0.024, 0.018), deep, 0.0, BUMPER, |a| {
             let hi = if self.headlamp(a.u, a.p.z) < 0.05 || a.p.y > -l.hl + 0.45 { a.p.z - self.chin(a.u) } else { a.p.z - self.brow(a.u) };
             let hi = hi.max(-self.headlamp(a.u, a.p.z));
             hi.max(arch(&a)).max(-self.grille(a.u, a.p.z)).max(-self.intake(a.u, a.p.z)).max(-self.fog(a.u, a.p.z)).max(a.p.y - l.axle_f)
@@ -535,7 +535,7 @@ impl Coach {
         });
         self.skin(&mut b, (len - 0.34, len), (0.2, 0.95), (0.05, 0.03), RAW, -0.03, PAINT, |a| slab(len - a.u, a.p.z, (0.0, self.plate_r()), (0.33, 0.1), 0.02));
         // bumper, rear
-        self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, PAINT, |a| {
+        self.skin(&mut r, (sr, len), (0.0, 0.9), (0.028, 0.02), deep, 0.0, BUMPER, |a| {
             let t = len - a.u;
             (a.p.z - self.rear_joint(t)).max(arch(&a)).max(l.axle_r - a.p.y).max(-self.valance(t, a.p.z))
         });
@@ -565,10 +565,21 @@ impl Coach {
         let shadow = Edge { gap: 0.0, roll: 0.0, depth: 0.0 };
         // (from afar: the paint behind it, so a panel cut coarsely shows no hole)
         let (behind, m) = if self.coarse < 3.0 { (-0.03, GAP) } else { (-0.014, PAINT) };
-        self.skin(&mut b, (0.0, len), (0.03, 1.0), (0.12, 0.07), shadow, behind, m, |a| {
+        // (what lies behind a bumper goes with it, so that a torn one bares the panel, the beam and the radiator)
+        let nose = |a: &At| both(a.u - 0.98 * l.hw / 0.9, a.p.z - self.chin(a.u) + 0.035, 0.0);
+        let tail = |a: &At| both(len - a.u - 1.0 * l.hw / 0.9, a.p.z - self.rear_joint(len - a.u) + 0.035, 0.0);
+        let whole = self.coarse >= 1.5;
+        let dark = |a: &At| {
             let t = len - a.u;
             (0.01 - self.from_arch(a.p.y, a.p.z)).max(-self.headlamp(a.u, a.p.z) - 0.03).max(-self.taillamp(t, a.p.z) - 0.03).max(-self.grille(a.u, a.p.z) - 0.02)
-        });
+        };
+        self.skin(&mut b, (0.0, len), (0.03, 1.0), (0.12, 0.07), shadow, behind, m, |a| if whole { dark(&a) } else { dark(&a).max(-nose(&a)).max(-tail(&a)) });
+        if !whole {
+            self.skin(&mut f, (0.0, 1.1 * l.hw / 0.9), (0.03, 0.95), (0.12, 0.07), shadow, behind, m, |a| dark(&a).max(nose(&a) - 0.015));
+            self.skin(&mut r, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.12, 0.07), shadow, behind, m, |a| dark(&a).max(tail(&a) - 0.015));
+            self.skin(&mut b, (len - 1.1 * l.hw / 0.9, len), (0.03, 0.95), (0.08, 0.05), shadow, -0.055, PRIMED, |a| dark(&a).max(tail(&a) - 0.03));
+            self.nose_frame(&mut b);
+        }
         self.arches(&mut b);
         self.mouldings(&mut b, sill);
         self.front_face(&mut f);
@@ -609,11 +620,28 @@ impl Coach {
         let bay = l.cowl - 0.02;
         b.sheet(&[0.0, 0.5, 1.0], &[0.0, 0.5, 1.0], DVec3::Z, UNDER, |u, v| DVec3::new(u * 0.62, mix(-l.hl + 0.25, bay, v), l.floor + 0.1));
         b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::Y, UNDER, |u, v| DVec3::new(u * (l.hw - 0.14), bay, mix(l.floor + 0.1, l.belt - 0.02, v)));
-        b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::Y, CAST, |u, v| DVec3::new(u * 0.5, -l.hl + 0.3, mix(l.floor + 0.12, l.nose - 0.1, v)));
+        b.sheet(&grid(0.0, 1.0, self.step(0.12)), &grid(0.0, 1.0, self.step(0.2)), -DVec3::Y, RADIATOR, |u, v| DVec3::new(u * 0.5, -l.hl + 0.3, mix(l.floor + 0.12, l.nose - 0.1, v)));
         b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::X, UNDER, |u, v| {
             let y = mix(-l.hl + 0.25, bay, u);
             DVec3::new(mix(0.62, l.hw * l.hood_edge - 0.05, v), y, mix(l.floor + 0.1, l.shoulder(y) - 0.04, v))
         });
+    }
+
+    /// What a torn front bumper bares: the beam on its two crush cans, the frame round the radiator, the panel the
+    /// bonnet locks into.
+    fn nose_frame(&self, b: &mut Piece) {
+        let l = &self.l;
+        let (id, k) = (DMat3::IDENTITY, l.hw / 0.9);
+        // (bowed as the nose is)
+        let bow = |q: DVec3| DVec3::new(q.x, q.y + 0.16 * (q.x / 0.7).powi(2), q.z);
+        let z = mix(l.floor, l.nose, 0.46);
+        b.lump(DVec3::new(0.0, -l.hl + 0.13, z), DVec3::new(0.64 * k, 0.032, 0.055), id, 0.12, 8, PRIMED, bow);
+        b.lump(DVec3::new(0.45 * k, -l.hl + 0.27, z), DVec3::new(0.04, 0.09, 0.045), id, 0.12, 2, PRIMED, |q| q);
+        b.lump(DVec3::new(0.0, -l.hl + 0.25, l.nose - 0.075), DVec3::new(0.66 * k, 0.05, 0.022), id, 0.15, 6, PLASTIC, bow);
+        b.lump(DVec3::new(0.0, -l.hl + 0.27, l.floor + 0.09), DVec3::new(0.56 * k, 0.04, 0.025), id, 0.15, 6, PLASTIC, |q| q);
+        b.lump(DVec3::new(0.53, -l.hl + 0.29, mix(l.floor, l.nose, 0.5)), DVec3::new(0.03, 0.035, (l.nose - l.floor) * 0.42), id, 0.15, 3, PLASTIC, |q| q);
+        // the dark beside it, as far as the wheel's lining
+        b.sheet(&[0.0, 0.5, 1.0], &[0.0, 1.0], -DVec3::Y, UNDER, |u, v| DVec3::new(mix(0.5, l.hw - 0.09, u), -l.hl + 0.36, mix(l.floor + 0.03, l.nose - 0.05, v)));
     }
 
     /// Handles, mirror, the strip along the sill, the mudflap.

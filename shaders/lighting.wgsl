@@ -266,8 +266,9 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let edge = 0.045 + select(clamp(x * 0.2, 0.0, 0.03), 0.0, axis.w > 3.5);
     let below = max(edge - y, 0.0);
     let on = smoothstep(-0.007, 0.004, edge - y);
-    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12) + 0.002; }
-    return on * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + 0.003;
+    if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + 0.002; }
+    // (little of it on the road just ahead, or that would outshine everything further on)
+    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + 0.003;
 }
 
 fn shade_local(li: LocalLight, albedo: vec3f, n: vec3f, v: vec3f, rel: vec3f, rough: f32, f0: f32, wrap: f32) -> vec3f {

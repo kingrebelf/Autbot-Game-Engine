@@ -31,6 +31,10 @@ pub mod finish {
     pub const BAND: u32 = 20;
     /// glass that has crazed all over but holds together
     pub const CRAZED: u32 = 21;
+    /// a radiator's core: tubes and folded fins
+    pub const RADIATOR: u32 = 22;
+    /// paint on plastic: a bumper cracks and tears to its black plastic, not to steel
+    pub const BUMPER: u32 = 23;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +50,11 @@ const fn car(c: [f32; 3], f: u32) -> Mat {
 }
 
 pub const PAINT: Mat = Mat { col: [1.0; 4], id: M_CAR, layer: finish::PAINT };
+/// The same paint on a bumper's plastic.
+pub const BUMPER: Mat = Mat { layer: finish::BUMPER, ..PAINT };
+/// Pressed steel in primer, behind the bumpers.
+pub const PRIMED: Mat = car([0.075, 0.076, 0.08], finish::PLASTIC);
+pub const RADIATOR: Mat = car([0.09, 0.092, 0.095], finish::RADIATOR);
 pub const PLASTIC: Mat = car([0.022, 0.022, 0.023], finish::PLASTIC);
 pub const GLOSS: Mat = car([0.008, 0.008, 0.009], finish::GLOSS);
 pub const SEAL: Mat = car([0.012, 0.012, 0.012], finish::RUBBER);

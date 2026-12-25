@@ -30,6 +30,8 @@ pub(crate) mod sheet;
 mod skin;
 pub(crate) mod standing;
 pub use frame::LAMPS;
+/// Entity meshes that lie on the road and are blended over it before the glass (renderer.rs, entity.wgsl fs_on_road).
+pub const ON_ROAD: [&str; 2] = ["car:shade", "car:left:Pool"];
 use look::Look;
 #[cfg(test)]
 mod tests;

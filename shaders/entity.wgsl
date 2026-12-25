@@ -141,10 +141,42 @@ fn vs_scene(v: VIn, ii: u32) -> VOut {
 fn vs_glass(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
     var o = vs_ent(v, ii);
     let m = v.flags & 255u;
-    if (!clear_glass(m, (v.flags >> 20u) & 255u) && m != 63u) {
+    let layer = (v.flags >> 20u) & 255u;
+    if ((!clear_glass(m, layer) && m != 63u) || (m == 60u && (layer | 1u) == (CAR_SHADE | 1u))) {
         o.clip = CLIP_NOWHERE;
     }
     return o;
+}
+
+// The dark on the ground under a car, and what ran out of one: blended over the road before the glass, and without
+// depth of their own, or what is worked out from the depths later (the wet road's reflections, the dark in corners)
+// would find a slab standing on the road.
+@vertex
+fn vs_on_road(v: VIn, @builtin(instance_index) ii: u32) -> VOut {
+    return vs_ent(v, ii);
+}
+
+@fragment
+fn fs_on_road(i: VOut) -> @location(0) vec4f {
+    let e = ents[i.ent];
+    let uv = i.uv;
+    let sz = length(e.model[0].xyz);
+    if (((i.flags >> 20u) & 255u) == CAR_SHADE) {
+        // under a car hardly any of the sky is seen: the darkest thing on the road. uv -1..1 over a card half a metre
+        // larger than the car all round, whose half sizes are the instance's colour (src/vehicle/procedural/models.rs)
+        let q = abs(uv) * (e.color.xy + 0.5) - (e.color.xy - 0.28);
+        let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
+        return vec4f(0.0, 0.0, 0.0, e.color.z * (1.0 - smoothstep(-0.25, 0.62, d)));
+    }
+    // coolant and oil on the road: darker and shiny, thin at its ragged edge (uv -1..1)
+    let a = vn(uv * 2.3 * sz + 3.0, 741u) * 0.22 + vn(uv * 7.0 * sz, 742u) * 0.08;
+    let k = 1.0 - smoothstep(0.62, 0.72, length(uv) + a);
+    var s = surface_default();
+    s.albedo = vec3f(0.0);
+    s.n = normalize(i.normal);
+    s.rough = 0.07;
+    s.f0 = 0.03;
+    return vec4f(lit(s, i.rel, i.clip.xy) / 0.63, 0.63 * k);
 }
 
 fn vs_ent(v: VIn, ii: u32) -> VOut {
@@ -2256,7 +2288,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
     var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.8), 0.0, 0.95);
     let mud = vec3f(0.135, 0.115, 0.092);
     switch layer {
-        case 0u: { // paint: colour and flakes under a clear coat
+        case 0u, 23u: { // paint: colour and flakes under a clear coat (23: on a bumper's plastic)
             let flake = e.shade.w;
             let edge = pow(1.0 - nov, 2.0);
             m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake);
@@ -2279,10 +2311,18 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
                 let k = worn * 1.25 + a * 0.75 - 1.05;
                 let primer = clamp(smoothstep(0.0, 0.06, k) + (crack * 0.7 + score) * smoothstep(0.08, 0.5, worn), 0.0, 1.0);
                 let steel = clamp(smoothstep(0.16, 0.22, k) + score * smoothstep(0.35, 0.7, worn) * 0.7, 0.0, 1.0);
-                m.alb = mix(m.alb, vec3f(0.2, 0.2, 0.195), primer);
-                m.alb = mix(m.alb, vec3f(0.16, 0.155, 0.15), steel);
-                m.rough = mix(mix(m.rough, 0.7, primer), 0.38, steel);
-                m.f0 = mix(mix(m.f0, 0.04, primer), 0.45, steel);
+                if (layer == 23u) {
+                    // (a bumper: scuffs and cracks down to black plastic, pale where it was bent)
+                    let bare = clamp(max(primer * 0.55, smoothstep(0.12, 0.2, k)), 0.0, 1.0);
+                    m.alb = mix(m.alb, vec3f(0.03) + 0.05 * crack * (1.0 - steel), bare);
+                    m.rough = mix(m.rough, 0.62, bare);
+                    m.f0 = mix(m.f0, 0.035, bare);
+                } else {
+                    m.alb = mix(m.alb, vec3f(0.2, 0.2, 0.195), primer);
+                    m.alb = mix(m.alb, vec3f(0.16, 0.155, 0.15), steel);
+                    m.rough = mix(mix(m.rough, 0.7, primer), 0.38, steel);
+                    m.f0 = mix(mix(m.f0, 0.04, primer), 0.45, steel);
+                }
                 o.coat.x = 1.0 - max(primer, smoothstep(0.3, 0.9, worn) * 0.5);
             }
         }
@@ -2367,6 +2407,14 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             m.rough = 0.35;
             m.f0 = 0.06;
             film = 0.0;
+        }
+        case 22u: { // a radiator's core: flat tubes, folded fins between them
+            let tube = smoothstep(0.30, 0.42, abs(fract(uv.y * 100.0) - 0.5)) * (1.0 - smoothstep(0.002, 0.007, fw));
+            let fin = (0.5 + 0.5 * sin(uv.x * 9000.0)) * (1.0 - smoothstep(0.0001, 0.0005, fw));
+            m.alb = base * (0.5 + 0.7 * tube + 0.25 * fin) * (1.0 + 0.25 * n1);
+            m.f0 = 0.12;
+            m.rough = 0.5;
+            film *= 0.5;
         }
         default: {}
     }
@@ -2863,26 +2911,7 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var depth = 0.04;
     var alpha = 0.0;
     var add = vec3f(0.0);
-    if (mid == 60u && layer == CAR_SHADE) {
-        // under a car hardly any of the sky is seen: the darkest thing on the road. uv -1..1 over a card half a metre
-        // larger than the car all round, whose half sizes are the instance's colour (src/vehicle/procedural/models.rs)
-        let q = abs(uv) * (e.color.xy + 0.5) - (e.color.xy - 0.28);
-        let d = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0);
-        let k = e.color.z * (1.0 - smoothstep(-0.25, 0.62, d));
-        let under = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
-        return vec4f(under * (1.0 - k), 1.0);
-    }
-    if (mid == 60u && layer == CAR_POOL) {
-        // coolant and oil on the road: darker and shiny, thin at its ragged edge (uv -1..1)
-        let sz = length(e.model[0].xyz);
-        let a = vn(uv * 2.3 * sz + 3.0, 741u) * 0.22 + vn(uv * 7.0 * sz, 742u) * 0.08;
-        let k = 1.0 - smoothstep(0.62, 0.72, length(uv) + a);
-        let under = textureSampleLevel(fb_color, lin_sampler, i.clip.xy / G.screen.xy, 0.0).rgb;
-        s.rough = 0.07;
-        s.f0 = 0.03;
-        let sheen = lit(s, i.rel, i.clip.xy);
-        return vec4f(mix(under, under * vec3f(0.36, 0.38, 0.36) + sheen, k), 1.0);
-    }
+    if (mid == 60u && (layer | 1u) == (CAR_SHADE | 1u)) { discard; }
     if (mid == 60u) {
         // car glass: laminated or toughened, 4-5 mm, faintly green
         tint = vec3f(0.86, 0.92, 0.89);

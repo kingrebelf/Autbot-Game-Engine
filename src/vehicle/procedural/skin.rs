@@ -163,7 +163,7 @@ fn bound(d: &VehicleDef, pieces: Vec<Piece>) -> Visual {
         let tyre: Vec<u32> = wheel.map(|w| w.hub_nodes.iter().chain(&w.tire_nodes).map(|&i| i as u32).collect()).unwrap_or_default();
         let middle = wheel.map(|w| (rest[w.node1] + rest[w.node2]) * 0.5).zip(wheel);
         // (sheet metal, trim and what is fixed to it; a wheel turns, so it hangs on its own nodes)
-        let steel = |m: &Mat| m.id == M_CAR && matches!(m.layer, finish::PAINT | finish::PLASTIC | finish::GAP | finish::UNDER | finish::CHROME | finish::GRILLE | finish::BAND | finish::PLATE);
+        let steel = |m: &Mat| m.id == M_CAR && matches!(m.layer, finish::PAINT | finish::BUMPER | finish::RADIATOR | finish::PLASTIC | finish::GAP | finish::UNDER | finish::CHROME | finish::GRILLE | finish::BAND | finish::PLATE);
         let bend = if wheel.is_none() { Bend::new(&rest, &on, &p.pos, &p.nor, p.mat.iter().map(steel).collect()).map(Arc::new) } else { None };
         let n = if bend.is_some() { 0 } else { p.pos.len() };
         let binds: Vec<_> = (0..n)
