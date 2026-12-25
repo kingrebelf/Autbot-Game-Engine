@@ -93,8 +93,8 @@ it: start there when a flight stutters. `AUTBOT_BENCH_CSV=<file>` writes every t
 shows patterns (a spike every 20 frames, say). A busy machine makes random slow frames: a cause in the engine shows in
 the same frame of every run.
 `AUTBOT_RENDER_WAITS=1` (with `--live` or in the game) prints which code had to wait for the renderer while it was
-drawing: nothing in `Engine::update` should ask for it every frame (`src/render_ahead.rs`). `AUTBOT_RENDER_THREAD=0`
-draws on the main thread, to compare.
+drawing: nothing in `Engine::update` should ask for it every frame (`src/render_ahead.rs`). The setting
+`render_thread=0` draws on the main thread, to compare.
 Where several programs share one graphics card, `AUTBOT_BENCH_LOCK=<file>.lock` lets a benchmark load its world beside
 them and wait for the file's lock (`flock`) only before it measures.
 

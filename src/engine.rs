@@ -2625,7 +2625,8 @@ impl Engine {
         self.renderer.stats.resident_tiles = self.forest.resident_tiles() as u32;
         self.renderer.stats.resident_instances = self.forest.instance_count() as u32;
         self.renderer.perf.follow_tag();
-        self.renderer.run(move |r| {
+        let beside = self.settings.render_thread;
+        self.renderer.run(beside, move |r| {
             let ms = f.select_entities();
             r.perf.cpu("bf ent select", ms);
             let t = crate::perf::Stopwatch::new();

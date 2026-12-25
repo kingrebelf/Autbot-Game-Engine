@@ -87,15 +87,12 @@ impl<T: Send + 'static> Lent<T> {
         });
     }
 
-    /// Do `job` with it on its thread (started when first needed) and return at once.
-    /// `AUTBOT_RENDER_THREAD=0` does it here and now, to compare.
-    pub fn run(&mut self, job: impl FnOnce(&mut T) + Send + 'static) {
+    /// Do `job` with it on its thread (started when first needed) and return at once; or here and now, when not `beside`.
+    pub fn run(&mut self, beside: bool, job: impl FnOnce(&mut T) + Send + 'static) {
         self.wait();
         if let Some(p) = self.failed.lock().unwrap_or_else(|e| e.into_inner()).take() {
             std::panic::resume_unwind(p);
         }
-        static BESIDE: OnceLock<bool> = OnceLock::new();
-        let beside = *BESIDE.get_or_init(|| std::env::var("AUTBOT_RENDER_THREAD").map_or(true, |v| v != "0"));
         if beside && self.thread.is_none() {
             let (jobs, todo) = std::sync::mpsc::channel::<Job<T>>();
             let (done, back) = std::sync::mpsc::channel();
@@ -113,7 +110,7 @@ impl<T: Send + 'static> Lent<T> {
             }
         }
         let job: Job<T> = (self.here.take().expect("waited for above"), Box::new(job));
-        let (thing, failed) = match &self.thread {
+        let (thing, failed) = match self.thread.as_ref().filter(|_| beside) {
             Some(t) => match t.jobs.send(job) {
                 Ok(()) => return,
                 Err(e) => work(e.0),
@@ -161,7 +158,7 @@ mod tests {
     fn whoever_reaches_for_it_sees_the_job_done() {
         let mut l = Lent::new(vec![0]);
         for i in 1..50 {
-            l.run(move |v| {
+            l.run(true, move |v| {
                 std::thread::sleep(std::time::Duration::from_micros(200));
                 v.push(i);
             });
@@ -172,17 +169,20 @@ mod tests {
         }
         l.retain(|x| *x >= 0);
         assert_eq!(*l, (0..50).collect::<Vec<i32>>());
+        // and done at once without the thread
+        l.run(false, |v| v.clear());
+        assert!(l.is_here() && l.is_empty());
     }
 
     #[test]
     fn a_job_that_fails_is_raised_by_the_next_one() {
         let mut l = Lent::new(1);
-        l.run(|_| std::panic::resume_unwind(Box::new("broken")));
+        l.run(true, |_| std::panic::resume_unwind(Box::new("broken")));
         // looking at it works, and says nothing
         assert_eq!(*l, 1);
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.run(|x| *x = 2)));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.run(true, |x| *x = 2)));
         assert_eq!(r.unwrap_err().downcast_ref::<&str>(), Some(&"broken"));
-        l.run(|x| *x = 3);
+        l.run(true, |x| *x = 3);
         assert_eq!(*l, 3);
     }
 
@@ -191,7 +191,7 @@ mod tests {
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let d = done.clone();
         let mut l = Lent::new(());
-        l.run(move |_| {
+        l.run(true, move |_| {
             std::thread::sleep(std::time::Duration::from_millis(20));
             d.store(true, std::sync::atomic::Ordering::SeqCst);
         });
