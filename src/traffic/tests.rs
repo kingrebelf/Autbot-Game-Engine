@@ -368,7 +368,7 @@ fn yields_to_a_pedestrian_at_a_crossing_and_in_the_road() {
     let mid = (geom::xz(xing.points[0]) + geom::xz(xing.points[1])) * 0.5;
     let end = net.lane(l).unwrap().length - 10.0;
     let car = place(&mut sim, &net, (l, (s_x - 120.0).max(5.0)), 11.0, (l, end), Personality::Normal);
-    let ped = Obstacle { id: 1, kind: ObstacleKind::Pedestrian, pos: mid, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.3 };
+    let ped = Obstacle { id: 1, kind: ObstacleKind::Pedestrian, pos: mid, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.3, heading: Vec2::ZERO };
     let mut min_front_gap = f32::MAX;
     for step in 0..400 {
         sim.obstacles = if step < 300 { vec![ped] } else { vec![] };
@@ -388,13 +388,38 @@ fn yields_to_a_pedestrian_at_a_crossing_and_in_the_road() {
     sim.ensure_index(&net);
     let car = place(&mut sim, &net, (l, 20.0), 11.0, (l, end), Personality::Normal);
     let (p, d) = net.lane_point(l, 120.0).unwrap();
-    let walker = Obstacle { id: 2, kind: ObstacleKind::Pedestrian, pos: geom::xz(p) + geom::right(d) * 0.5, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.3 };
+    let walker = Obstacle { id: 2, kind: ObstacleKind::Pedestrian, pos: geom::xz(p) + geom::right(d) * 0.5, vel: Vec2::ZERO, half_len: 0.3, half_width: 0.3, heading: Vec2::ZERO };
     for _ in 0..300 {
         sim.obstacles = vec![walker];
         sim.step(&mut net, 0.1);
     }
     let c = sim.car(car).unwrap();
     assert!(c.s + c.len * 0.5 < 120.0 - 0.5 && c.v < 0.1, "stops for a person in the road (front at {:.1})", c.s + c.len * 0.5);
+}
+
+/// A strange car standing across the lane is an obstacle as wide as it is long: nobody squeezes past its bumper.
+#[test]
+fn stops_for_a_car_across_the_road() {
+    let mut net = build(&[road(&[(-500.0, 0.0), (500.0, 0.0)], "street")]);
+    let mut sim = TrafficSim::new(quiet());
+    sim.ensure_index(&net);
+    let (l, _) = lane_at(&net, (-400.0, 1.0), (1.0, 0.0));
+    let end = net.lane(l).unwrap().length - 10.0;
+    let (p, d) = net.lane_point(l, 120.0).unwrap();
+    // (its middle far enough over the centre line that a car standing along the lane could be passed)
+    for (heading, passes) in [(d, true), (d.perp(), false)] {
+        let mut sim = TrafficSim::new(quiet());
+        sim.ensure_index(&net);
+        let car = place(&mut sim, &net, (l, 20.0), 11.0, (l, end), Personality::Normal);
+        let ob = Obstacle { id: 7, kind: ObstacleKind::Vehicle, pos: geom::xz(p) - geom::right(d) * 2.4, vel: Vec2::ZERO, half_len: 2.25, half_width: 0.9, heading };
+        for _ in 0..300 {
+            sim.obstacles = vec![ob];
+            sim.step(&mut net, 0.1);
+        }
+        let front = sim.car(car).map_or(f32::MAX, |c| c.s + c.len * 0.5);
+        assert_eq!(front > 125.0, passes, "heading {heading:?}: front at {front:.1}");
+        assert!(passes || front < 119.1, "stops short of it: {front:.1}");
+    }
 }
 
 /// People who wait at the kerb, or walk past a crossing on the pavement, do not hold the traffic up; who steps off does.
@@ -408,7 +433,7 @@ fn people_on_the_pavement_do_not_stop_the_traffic() {
     let ends = net.crossing(x).unwrap().points.map(geom::xz);
     let end = net.lane(l).unwrap().length - 10.0;
     let into = (ends[1] - ends[0]).normalize();
-    let ped = |pos: Vec2, vel: Vec2| Obstacle { id: 1, kind: ObstacleKind::Pedestrian, pos, vel, half_len: 0.3, half_width: 0.3 };
+    let ped = |pos: Vec2, vel: Vec2| Obstacle { id: 1, kind: ObstacleKind::Pedestrian, pos, vel, half_len: 0.3, half_width: 0.3, heading: Vec2::ZERO };
     for (obs, stops) in [
         (vec![ped(ends[0] - into * 0.5, Vec2::ZERO), ped(ends[1] + into * 0.5, Vec2::ZERO)], false),
         (vec![ped(ends[0] - into * 0.8, into.perp() * 1.4), ped(ends[1] + into * 0.8, into.perp() * -1.4)], false),

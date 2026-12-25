@@ -1979,6 +1979,7 @@ impl Engine {
                 places_sites.clone_from(sites);
             }
             let places = &*places;
+            let mpp = (fov * 0.5).tan() * 2.0 / height as f32;
             let grounds: Vec<usize> = (0..cosmos.bodies.len().min(stamps.len())).map(|b| Self::ground_id(cosmos, stamps, b)).collect();
             let place = |out: &mut Placed, i: usize, e: &Entity, off: &mut isize| {
                 if e.hidden {
@@ -2030,6 +2031,9 @@ impl Engine {
                 };
                 let wp = kept.wp;
                 let rel = (b2r * wp + center).as_vec3();
+                if crate::architect::signs::too_far(&e.mesh, e.scale, rel.length(), mpp) {
+                    return;
+                }
                 // Meshes of a town are made on other cores when first wanted. A library prop has a lighter one for afar;
                 // until the right one is there the other stands in for it. (Without a stand-in the part is drawn some
                 // frames from now.)

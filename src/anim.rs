@@ -892,7 +892,8 @@ impl Anims {
         let want = model.clip(clip);
         if want != i.clip {
             i.rested = false;
-            i.from = Some((i.clip, i.time, 1.0));
+            // (somebody who has just come has no pose yet to come out of: no first moment with the arms held out)
+            i.from = (i.clip.is_some() || !i.pose.is_empty()).then_some((i.clip, i.time, 1.0));
             // from one gait to another the legs carry on where they were in the stride
             let gait = |c: Option<usize>| c.and_then(|c| model.clips.get(c)).filter(|c| c.speed > 0.0);
             let phase = gait(i.clip).zip(gait(want)).map(|(a, b)| i.time / a.duration.max(1e-3) * b.duration);

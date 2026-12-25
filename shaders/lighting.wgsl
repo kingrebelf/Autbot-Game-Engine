@@ -948,7 +948,7 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let outside = in_room < 1.0 || G.rt_off.w > 0.5;
     var amb = vec3f(0.0);
     var gi = vec4f(0.0);
-    // (what the ground outside sends back; skin and eyes mirror it below)
+    // (what the ground outside sends back; smooth surfaces, skin and eyes mirror it below)
     var ground_irr = vec3f(0.0);
     let sd = sky_day(s.up);
     if (outside) {
@@ -987,8 +987,10 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     // lightning: for a moment the whole cloud base is a cold white lamp
     amb += vec3f(0.72, 0.84, 1.0) * (G.inertial0.w * 5.0 * sky_vis * (0.45 + 0.55 * max(nu.y, 0.0)));
     }
+    var room_e = vec3f(0.0);
     if (in_room > 0.0) {
-        amb = mix(amb, room_light(rel, n, s.up, room_sun), in_room);
+        room_e = room_light(rel, n, s.up, room_sun);
+        amb = mix(amb, room_e, in_room);
     }
     col += albedo * (amb * occ + ss.rgb * s.ao * (1.0 - gi.w) * (1.0 - 0.7 * in_room));
     if (tr > 0.0) {
@@ -1003,16 +1005,28 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     let r = align_to_y(reflect(-v, ns), s.up);
     // (in a room it is the ceiling and walls that shine back, not the clouds: what is left of the sky is what its windows let in)
     var env = vec3f(0.0);
-    if (in_room < 1.0) { env = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors); }
+    var env_coat = vec3f(0.0);
+    var env_sky = vec3f(0.0);
+    if (in_room < 1.0) {
+        env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+        // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
+        // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
+        // Rough ones keep the estimate they always had.)
+        let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
+        env = mix(env_sky, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
+        env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
+    }
     var refl = env * occ * sky_vis * sd;
     if (skin || eye) {
         // (what looks down mirrors the ground, not the horizon: the underside of a nose, the lower half of an eye)
-        refl = mix(ground_alb * ground_irr * sd * occ, refl, smoothstep(-0.25, 0.2, r.y)) * shine;
+        refl = mix(ground_alb * ground_irr * sd * occ, env_sky * occ * sky_vis * sd, smoothstep(-0.25, 0.2, r.y)) * shine;
     }
-    var env_coat = env * sky_vis * sd;
     if (in_room > 0.0) {
         let rr = reflect(-v, n);
-        refl = mix(refl, room_mirror(rel, rr, rough, s.up) * occ, in_room);
+        // (what is matt mirrors the room as one blur, much like the light it gets: no need to look the room up again)
+        var seen = room_e * 0.5;
+        if (rough < 0.6) { seen = room_mirror(rel, rr, rough, s.up); }
+        refl = mix(refl, seen * occ, in_room);
         if (coat > 0.0) { env_coat = mix(env_coat, room_mirror(rel, rr, s.coat.y, s.up), in_room); }
     }
     // Ray-traced reflections (rt.wgsl rt_reflection, GPUs that ray trace with rt_reflections on): every glossy surface
@@ -1081,6 +1095,23 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     return col;
 }
 
+// How much of what a surface of this roughness mirrors in a direction `y` (its height over the horizon, -1..1) lies
+// below the skyline: far houses, trees and hills stand some 3 degrees over the horizon.
+fn below_horizon(y: f32, rough: f32) -> f32 {
+    let w = 0.02 + rough * 0.5;
+    return 1.0 - smoothstep(0.045 - w, 0.045 + w, y);
+}
+
+// What lies below the skyline, seen in a mirror: the lit ground (grey as a street is, a little brown), darker and
+// greener towards the horizon, where walls and trees turn their shaded sides to the eye. `irr`: the light on level
+// ground.
+fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
+    let far = smoothstep(-0.22, 0.0, r.y);
+    let alb = mix(vec3f(0.165, 0.158, 0.145), vec3f(0.062, 0.066, 0.056), far);
+    // (`ground_irr` holds the light as `amb` counts it: irradiance over pi, so times the colour is what one sees)
+    return alb * irr;
+}
+
 // The clear coat (KHR_materials_clearcoat: car paint, varnish) and the sheen (KHR_materials_sheen: velvet, cloth)
 // over a surface: the coat a second, smooth GGX lobe with its own reflection of the sky; the sheen Estevez and
 // Kulla's "Charlie" lobe with Neubelt's visibility, which lights the rim of cloth. `sun_in` is the sun reaching
@@ -1092,10 +1123,12 @@ fn lit_layers(coat: f32, coat_rough: f32, sheen: vec3f, sheen_rough: f32, n: vec
     let noh = max(dot(n, h), 0.0);
     if (coat > 0.0) {
         let rc = clamp(coat_rough, 0.03, 1.0);
-        let a = max(rc * rc, 0.0009);
+        // (the sun is a disc half a degree wide: a coat smoother than that shows the disc, not a point too small for
+        // any pixel)
+        let a = max(rc * rc, 0.0055);
         if (ndl > 0.0) {
             let spec = d_ggx(noh, a) * v_smith(nov, ndl, a) * fresnel(0.04, max(dot(v, h), 0.0));
-            col += sun_in * PI * min(spec, 16.0) * ndl * coat;
+            col += sun_in * PI * min(spec, 60.0) * ndl * coat;
         }
         col += env * occ * env_brdf(0.04, rc, nov) * coat;
     }
