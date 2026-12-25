@@ -407,6 +407,10 @@ pub fn alpine3(p: WPos, k: i32, n: u32, octaves: u32, seed: u32) -> f32 {
         r = r * r * wgt;
         wgt = (r * 2.0).clamp(0.0, 1.0);
         a += b * r;
+        // (rock breaks at every size: from the fourth octave on a high face keeps its ribs, clefts and ledges)
+        if o >= 3 {
+            wgt = wgt.max(0.70 * smoothstep(0.10, 0.35, a));
+        }
         b *= 0.5;
     }
     a * (1.0 / (1.0 - 0.5f32.powi(octaves as i32)))

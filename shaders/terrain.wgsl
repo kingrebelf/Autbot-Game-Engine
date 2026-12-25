@@ -331,6 +331,7 @@ fn alpine3_3(p0: WPos, p1: WPos, p2: WPos, k: i32, n: u32, octaves: u32, s: u32)
         r = r * r * wgt;
         wgt = clamp(r * 2.0, vec3f(0.0), vec3f(1.0));
         a += b * w * r;
+        if (o >= 3u) { wgt = max(wgt, 0.70 * smoothstep(vec3f(0.10), vec3f(0.35), a)); }
         b *= 0.5;
     }
     return a * (1.0 / (1.0 - pow(0.5, f32(octaves))));
@@ -1372,7 +1373,16 @@ fn ground_layer(layer: i32, uvf: vec2f, dxf: vec2f, dyf: vec2f, near_w: f32, sof
     for (var k = 0; k < 4; k++) {
         let w = ws[k];
         if (w <= 0.0) { continue; }
-        let r = ground_read(layer, uvf * sc[k], dxf * sc[k], dyf * sc[k]);
+        // (granite and basalt stand in upright joints: at the size of a cliff they are the blocks of the bedded rock,
+        // turned on their side, for their own scans hold no crack larger than a hand)
+        var r: GroundRead;
+        if (k > 0 && (layer == G_ROCK || layer == G_BASALT)) {
+            r = ground_read(G_LIME, uvf.yx * sc[k], dxf.yx * sc[k], dyf.yx * sc[k]);
+            r.a = vec4f(r.a.rgb * (tone / ground_tone(G_LIME)), r.a.a);
+            r.b = r.b.yxzw;
+        } else {
+            r = ground_read(layer, uvf * sc[k], dxf * sc[k], dyf * sc[k]);
+        }
         col *= mix(vec3f(1.0), r.a.rgb / tone, w);
         nn += (r.b.xy * 2.0 - 1.0) * w;
         hgt += r.a.a * w;
