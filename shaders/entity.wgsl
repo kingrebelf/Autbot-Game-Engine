@@ -1409,11 +1409,13 @@ fn road_mix(uv_in: vec2f, base: vec3f, px: vec2f, lanes: f32, half: f32, use_wea
     if (far < 1.0) {
         let t = ground_grain(S_ASPHALT, uv_in);
         // tar hides them on a new road, years of tyres and frost bring them out
-        // (traffic fills the gaps between them with dust and rubber: from a standing eye they are a fine grain, not gravel)
-        let bare = 0.55 * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
+        // (traffic fills the gaps between them with dust and rubber: from some metres off they are a fine grain, not gravel;
+        // at one's feet each stone shows)
+        let close = 1.0 - smoothstep(0.004, 0.011, sqrt(px.x * px.y));
+        let bare = mix(0.55, 1.0, close) * (0.45 + 0.65 * age) * (1.0 - far) * mix(1.15, 0.6, track);
         b *= mix(vec3f(1.0), t.c, bare);
         rough += (t.rough - 0.85) * 0.7 * bare;
-        slope = 0.6 * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
+        slope = mix(0.6, 1.0, close) * t.g * (0.55 + 0.45 * age) * mix(1.2, 0.4, track) * (1.0 - far);
         ao = mix(1.0, t.ao, bare);
         g_grain = (t.h - 0.55) * 0.004 * near;
     }
@@ -2009,13 +2011,14 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         let cell = vec2f(row, q + past + before);
         let dv = min(abs(f - max(shift, 0.0)), abs(f - 1.0 - min(next, 0.0))) * len;
         let fu = fract(k) * 0.118;
-        let round = 0.0028 * vn(uv * 27.0, 256u) * (1.0 - smoothstep(0.004, 0.02, fw));
+        // split by hand: no edge is straight, and here and there a corner is chipped off
+        let round = (0.0028 * vn(uv * 27.0, 256u) + 0.0022 * vn(uv * 83.0, 256u)) * (1.0 - smoothstep(0.004, 0.02, fw));
         let d = min(min(fu, 0.118 - fu), dv) + round - 0.002 * h1(cell, 257u);
         r = h1(cell, 202u);
         r2 = h1(cell, 203u);
-        stone = joint(d, 0.009, fw);
+        stone = joint(d, 0.006, fw);
         // (rounded along and across on their own: the smaller of the two would crease the top like a hipped roof)
-        dome = smoothstep(-0.002, 0.040, min(fu, 0.118 - fu) + round) * smoothstep(-0.002, 0.045, dv + round);
+        dome = smoothstep(-0.004, 0.030, min(fu, 0.118 - fu) + round) * smoothstep(-0.004, 0.034, dv + round);
     }
     let many = 1.0 - smoothstep(size * 0.6, size * 2.4, fw);
     r = mix(0.5, r, many);
@@ -2030,6 +2033,14 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
         let c = road_cells(uv * 170.0, 259u);
         b *= 1.0 + (c.y - 0.5) * 0.55 * (1.0 - smoothstep(0.0025, 0.006, fw));
     }
+    // the face of the stone itself: crystals, pits and scratches
+    var slope = vec2f(0.0);
+    let skin = 1.0 - smoothstep(0.008, 0.03, fw);
+    if (skin > 0.0) {
+        let t = ground_grain(S_PAVE, uv + vec2f(3.7 * r, 5.1 * r2) * many);
+        b *= max(mix(vec3f(1.0), t.c, 1.5 * skin), vec3f(0.3));
+        slope = t.g * skin * stone;
+    }
     // worn tops shine
     let top = smoothstep(0.55, 1.0, dome) * used;
     b *= 1.0 + 0.14 * top;
@@ -2037,10 +2048,11 @@ fn cobbles(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f) -> Mt {
     let moss = smoothstep(0.25, 0.75, vn(wq * 0.8, 260u) + 0.5 * vn(uv * 5.3, 263u) + 0.40 - 1.1 * used);
     // (sand, grit and dust trodden in up to the shoulders of the stones, not a black gap)
     let grit = 1.0 + 0.5 * n + 0.35 * fbm_aa(uv * 60.0, 2u, 271u, 60.0, fw);
-    let earth = mix(vec3f(0.086, 0.073, 0.057) * grit, vec3f(0.050, 0.060, 0.026), moss);
+    let earth = mix(vec3f(0.062, 0.053, 0.042) * grit, vec3f(0.050, 0.060, 0.026), moss);
     let fill = clamp(1.0 - stone + 0.55 * moss * (1.0 - dome) + 0.35 * smoothstep(0.35, 0.8, -sag) * (1.0 - dome), 0.0, 1.0);
-    var o = mt(mix(b, earth, fill), max(dome * 0.012, 0.0062 + 0.0012 * n) + (r - 0.5) * 0.004 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
-    o.ao = mix(0.58, 1.0, mix(0.7, smoothstep(0.0, 0.6, dome), many));
+    var o = mt(mix(b, earth, fill), max(dome * 0.009, 0.0042 + 0.0012 * n) + (r - 0.5) * 0.004 * many * stone + sag * 0.012 + n * 0.0012, mix(0.93, 0.66 - 0.16 * top, 1.0 - fill));
+    o.ao = mix(0.55, 1.0, mix(0.7, smoothstep(0.0, 0.45, dome), many));
+    o.g = slope * (1.0 - fill);
     street_litter(&o, uv, 0.05 * max(0.4 + 1.1 * vn(wq * 0.17, 310u), 0.0), fw);
     return o;
 }
@@ -2061,8 +2073,11 @@ fn loose_stones(uv: vec2f, n: f32, share: f32, s: u32, fw: f32) -> vec3f {
 // `run`: 1 along a street of beaten earth, 0 where another joins it.
 fn dirt(uv: vec2f, base: vec3f, fw: f32, layer: u32, wq: vec2f, run: f32) -> Mt {
     if ((layer & 6u) == 6u) {
-        // (a bank below a town pavement is kept grass)
-        return lawn_mat(uv, vec3f(0.062, 0.104, 0.040), fw, wq);
+        // (a bank below a town pavement is kept grass, thin and trodden to the earth in places)
+        var o = lawn_mat(uv, vec3f(0.072, 0.100, 0.044), fw, wq);
+        let worn = 0.75 * smoothstep(0.05, 0.6, fbm_aa(wq * 1.7, 4u, 320u, 1.7, fw) + 0.35 * vn(wq * 0.4, 321u));
+        o.alb = mix(o.alb, vec3f(0.092, 0.078, 0.056) * (1.0 + 0.35 * fbm_aa(wq * 14.0, 3u, 322u, 14.0, fw)), worn);
+        return o;
     }
     if ((layer & 8u) == 8u) {
         // bark mulch: chips lying every way, dark between them
