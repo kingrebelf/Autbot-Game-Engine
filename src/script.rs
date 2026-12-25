@@ -1082,7 +1082,9 @@ impl Scripts {
     pub fn update(&mut self, dt: f64, inited: &mut std::collections::HashSet<String>) {
         let jobs: Vec<(String, String, i64)> = {
             let c = self.ctx.borrow();
-            c.entities.iter().filter(|e| !e.script.is_empty()).map(|e| (format!("entity:{}", e.id), e.script.clone(), e.id as i64)).collect()
+            let some = |l: &[Entity]| l.iter().filter(|e| !e.script.is_empty()).map(|e| (format!("entity:{}", e.id), e.script.clone(), e.id as i64)).collect::<Vec<_>>();
+            // (few of a city's things have a script, and looking through all of them takes a while)
+            if c.entities.len() > 4096 { crate::together::chunks(&c.entities, 1024, |_, l| some(l)).into_iter().flatten().collect() } else { some(&c.entities) }
         };
         let globals = self.globals.clone();
         // drop compiled scripts and errors of entities and globals that no longer exist

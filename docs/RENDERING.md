@@ -328,6 +328,8 @@ and take the grain from a texture array.
   reflects about a fifth of what falls on it. Where no ray finds the real surroundings it mirrors a made-up row of houses
   24 m away with a taller one behind it, lit by the real sun and sky; above their roofs, the sky. The rooms behind are
   offices (`office_room`).
+- Glass marked `show: 5` (`Kb::show`) looks into an entrance hall (`hall_room`): one room behind all the panes of a front,
+  with lifts, a desk, columns, seats and plants on planes at set depths. A pane lower than 1.6 m is the light over the doors.
 - **Rooms** (`glass_room`): the ray goes on behind the pane into a box with furniture, cloth and goods; the sun is cast
   through the opening on its floor and walls. No geometry is drawn for it.
 - Try a change without compiling: `AUTBOT_SHADER_DIR=<folder>`. Pictures of fronts in several towns:
@@ -378,9 +380,9 @@ shadows when the `local_shadows` setting is on (the default). `src/local_shadows
   point, pushed off its surface, to a random point of a disc as wide as the light's `size` facing the point, through
   both TLASes (`rt_occluded`: the ground and the entities, then the plants with their leaf cards cut out by texture,
   as the sun's rays). The penumbra is as wide as the light makes it; TAA averages the rays over frames (the shadow
-  denoiser is the sun's only). Within 30 m of the camera a light that looks large from the point (a hearth, a campfire:
-  size over distance above 0.03) gets 4 rays spread evenly over its disc, above 0.05 8 rays, else its wide penumbra
-  crawls with grain; only the first of them tests the plants. The ray stops 0.15 m (or 1.5 times the light's size) short of the light, so the bulb,
+  denoiser is the sun's only). Within 20 m of the camera a light that looks large from the point (a hearth, a campfire:
+  size over distance above 0.03) gets 3 rays spread evenly over its disc, and 3 more where those do not agree, else its
+  wide penumbra crawls with grain; only the first of them tests the plants, and in a furnished room none does. The ray stops 0.15 m (or 1.5 times the light's size) short of the light, so the bulb,
   lamp head or lantern the light sits in does not shadow it. Only passes that bind the TLASes trace (main, glass,
   GI); the stub in lighting.wgsl returns "no answer" elsewhere.
 - **Shadow maps** (every other GPU, or `raytracing` off). The nearest shadow-casting lights whose reach touches the

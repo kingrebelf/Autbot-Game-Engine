@@ -2047,7 +2047,7 @@ fn furnish(pt: &mut Painter, s: &Site, l: &Level, li: usize, st: &StoreySpec, la
             let flame = match it.item.as_str() {
                 "fire_pit" => Some((0.08, 0.0, [size[0] * 0.5, 0.5, size[2] * 0.5])),
                 "forge" => Some((size[1] * 0.8 + 0.06, -0.05, [0.4, 0.25, 0.3])),
-                "hearth" | "cauldron_hearth" => Some((0.14, -size[2] * 0.15, [size[0] * 0.4, 0.42, 0.26])),
+                "hearth" | "cauldron_hearth" => Some((0.14, -size[2] * 0.15, [size[0] * 0.44, 0.6, 0.26])),
                 "stove" | "commercial_line" if old => Some((0.14, -size[2] * 0.15, [size[0] * 0.4, 0.4, 0.26])),
                 _ => None,
             };
