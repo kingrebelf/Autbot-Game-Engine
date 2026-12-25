@@ -3164,9 +3164,10 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
             let flake = e.shade.w;
             let edge = pow(1.0 - nov, 2.0);
             m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake);
-            if (flake > 0.0 && near > 0.0) {
-                let s = h1(uv * 2600.0, 703u);
-                m.alb *= 1.0 + (step(0.93, s) * 2.2 - 0.15) * flake * near;
+            // (grains of 0.4 mm, there only while a pixel can hold one: any further off they were a coarse speckle)
+            let grain = flake * (1.0 - smoothstep(0.0003, 0.0011, fw));
+            if (grain > 0.0) {
+                m.alb *= 1.0 + (step(0.93, h1(uv * 2600.0, 703u)) * 0.8 - 0.056) * grain;
             }
             m.rough = mix(0.5, 0.33, flake);
             m.f0 = mix(0.03, 0.03 + 0.4 * lum(base), flake);
@@ -3274,6 +3275,7 @@ fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32, wo
         }
         case 19u: { m.rough = 0.4; }
         case 20u: { m.rough = 0.35; o.coat = vec2f(1.0, 0.04); }
+        case 24u: { m.alb = base * 0.28; m.rough = 0.7; film *= 0.5; } // a gap between panels, from some way off
         case 21u: { // crazed glass
             m.alb = vec3f(0.42, 0.46, 0.45);
             m.rough = 0.35;
@@ -3474,7 +3476,10 @@ fn shade(i: VOut) -> vec4f {
             m = mt(base, 0.0, 0.1);
             m.f0 = 0.05;
             let lit = f32((u32(max(e.params.w, 0.0)) >> min(layer, 31u)) & 1u);
-            m.emit = base * lit * 6.0;
+            // (streets at night are lit far brighter here, against the sun, than real ones: so are the lamps, or a headlamp
+            // that faces one would look like a white sticker. Head and fog lamps glare most, the red ones a little)
+            let glare = select(1.2, 7.0, layer == 2u || layer == 3u || layer == 9u);
+            m.emit = base * lit * 6.0 * (1.0 + after_dark() * glare);
         }
         case 65u: {
             // lit signs, screens and lamps (src/architect/kit.rs M_GLOW): layer 0..63 brightness, +64 after dark only
