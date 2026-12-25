@@ -4328,8 +4328,10 @@ fn chest_print(p: vec2f, design: u32, fw: f32) -> f32 {
         m = max(smoothstep(e, -e, abs(length(c) - 1.05) - 0.045), inside * smoothstep(e, -e, c.y - hill) * (1.0 - cloth_band(c.y + 0.62, 0.7, 0.05, fw)));
         m = max(m, smoothstep(e, -e, length(c - vec2f(0.42, 0.48)) - 0.15));
     } else if (what == 6u) {
-        let q = vec2f(p.x + p.y * 0.35, p.y - 0.2);
-        m = cloth_band(q.x, 0.62, 0.56, fw) * smoothstep(e, -e, max(abs(q.x) - 0.92, abs(q.y) - 0.75 + 0.35 * step(0.31, q.x) + 0.35 * step(-0.31, q.x)));
+        // (leaning bars side by side, each shorter than the one before)
+        let q = vec2f(p.x - (p.y - 0.2) * 0.35, p.y - 0.2);
+        let bar = clamp(floor(q.x / 0.62 + 1.5), 0.0, 2.0);
+        m = smoothstep(e, -e, max(abs(q.x - (bar - 1.0) * 0.62) - 0.20, max(-0.8 - q.y, q.y - 0.8 + bar * 0.45)));
     } else if (what == 3u) {
         let c = p - vec2f(0.95, 0.72);
         m = max(smoothstep(e, -e, abs(length(c) - 0.24) - 0.03), smoothstep(e, -e, max(abs(c.x) * 0.9 + abs(c.y), 0.0) - 0.13));
