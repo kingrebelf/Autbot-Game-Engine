@@ -1852,6 +1852,12 @@ fn terrain_material(i0: VOut) -> GroundMat {
     var crack = 0.0;      // sun cracks in dry mud and the seams of a salt crust
     if (bio) {
         g.a = vec4f(g.a.rgb * bs.a.rgb, g.a.a);
+        if (tended.y > 0.0) {
+            // mown turf is cut to its pale stems: duller than the meadow, straw in it, uneven from one yard to the next
+            let k = dot(g.a.rgb, vec3f(0.3, 0.6, 0.1));
+            let dull = mix(vec3f(k * 0.98, k * 1.06, k * 0.56), vec3f(k * 1.35, k * 1.12, k * 0.62), smoothstep(0.35, 0.75, var2 * 0.6 + patch_n * 0.4));
+            g.a = vec4f(mix(g.a.rgb, dull, 0.72 * tended.y), g.a.a);
+        }
         // the turf of dry grassland is cured straw and grey thatch with a little green at its roots, not a lawn
         let cured = smoothstep(1.06, 1.18, bs.a.r / max(bs.a.g, 0.05)) * smoothstep(0.2, 0.55, bs.e.w);
         g.a = vec4f(mix(g.a.rgb, dot(g.a.rgb, vec3f(0.3, 0.6, 0.1)) * vec3f(1.40, 1.12, 0.70), 0.75 * cured), g.a.a);
@@ -2626,7 +2632,9 @@ fn terrain_material(i0: VOut) -> GroundMat {
             let t = 0.90 - 0.16 * level;
             // (soil and worn ground hold it best; in turf it is a sheen between the blades)
             let soil = clamp(soil_w + bare_w, 0.0, 1.0);
-            puddle_w = smoothstep(t, t + 0.05, low) * flat * ground_ok * mix(0.55, 1.0, soil) * level;
+            puddle_w = smoothstep(t, t + 0.05, low) * flat * ground_ok * mix(0.55, 1.0, soil) * level
+                // (turf drinks what falls on it: a lawn has wet feet, not a flood; only its worn hollows stand in water)
+                * (1.0 - 0.92 * tended.y * (1.0 - soil));
         }
     }
     if (puddle_w > 0.0) {

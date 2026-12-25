@@ -17,6 +17,9 @@ const FAR: i32 = 4;
 const FAR_TEETH: f32 = 8.5; // and up to four more
 // Blades within this distance (m) have three bends, beyond it one
 const NEAR_BLADES: f32 = 15.0;
+// A town's lawns are mown: short blades, drawn this far, on ground where wild grass is cleared (mown_ground)
+const MOWN_FAR: f32 = 26.0;
+const MOWN_TEETH: f32 = 12.0;
 
 struct VOut {
     @builtin(position) clip: vec4f,
@@ -83,13 +86,16 @@ fn clump_of(ci: vec2i, jitter: vec2f) -> Clump {
     }
     return best;
 }
-struct ClumpBio { out: vec2f, d: f32, tall: f32, hue: f32, seed: u32 }; // out: the way it splays, d: how far from its middle (0..1)
+struct ClumpBio { out: vec2f, d: f32, tall: f32, hue: f32, seed: u32, mown: bool }; // out: the way it splays, d: how far from its middle (0..1)
 fn tuft_clump(w: f32) -> ClumpBio {
     let u = u32(max(w, 0.0));
     let a = f32((u >> 6u) & 127u) * (6.2831853 / 128.0);
-    let s = u >> 13u;
-    return ClumpBio(vec2f(cos(a), sin(a)), f32(u & 63u) / 63.0, rand_u(s * 7u + 1u), rand_u(s * 7u + 2u), s);
-}// How much of its grass a cell this far from the camera keeps, and whether its tuft is one of those kept.
+    let s = (u >> 13u) & 1023u;
+    return ClumpBio(vec2f(cos(a), sin(a)), f32(u & 63u) / 63.0, rand_u(s * 7u + 1u), rand_u(s * 7u + 2u), s, tuft_mown(w));
+}
+// (bit 23 of the clump: a mown lawn)
+fn tuft_mown(w: f32) -> bool { return w >= 8388608.0; }
+// How much of its grass a cell this far from the camera keeps, and whether its tuft is one of those kept.
 fn tuft_keep(dist: f32) -> f32 { return 1.0 - smoothstep(G.misc.y * 0.35, G.misc.y, dist); }
 fn tuft_kept(cell: vec2i, keep: f32) -> bool {
     return f32((hash3(vec3i(cell, PL.grass_cell.w), 0x6a55u) >> 7u) & 0xffu) / 255.0 <= keep;
@@ -149,8 +155,16 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
     // comes nearer before the cell is worked out again)
     if (dist > reach || (mul == 1 && !tuft_kept(ci, tuft_keep(dist) + 0.3)) || (mul > 1 && dist < G.misc.y * 0.45 - 8.0)) { return out; }
     // (nothing grows on built or paved ground: known from the terrain edits alone, before the heights, the dear part)
-    let grows = vegetation_mask(0u, wp);
-    if (grows <= 0.0) { return out; }
+    var grows = vegetation_mask(0u, wp);
+    var mown = false;
+    if (grows <= 0.0) {
+        // (some way further than they are drawn, as above)
+        if (mul > 1 || dist > MOWN_FAR + 6.0) { return out; }
+        grows = mown_ground(0u, wp);
+        if (grows < 0.5) { return out; }
+        grows = 1.0;
+        mown = true;
+    }
     // (the four heights for the slope, 0.6 m away, use this spot's shape multipliers: finding them is the dear part)
     let hq = terrain_height_hq(0u, wp, sp.dir);
     let h = hq.h;
@@ -168,11 +182,15 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         gcl = climate_at(0u, wp, sp.dir, h);
         g_delta = delta_ground(0u, h);
         bs = biome_sample(0u, gcl, max(h - zero_level(0u), 0.0), slope);
-        if (bs.e.z > 0.0) { bs = lawn_ground(bs, lawn(0u, wp, bs)); }
+        if (mown || bs.e.z > 0.0) {
+            let k = lawn(0u, wp, bs);
+            bs = lawn_ground(bs, k);
+            if (mown) { grows = k.y; }
+        }
     } else {
         bs = biome_here(0u, wp, sp.dir, h, slope);
     }
-    let dens_forest = forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x);
+    let dens_forest = select(forest_density_f(0u, wp, sp.dir, h, slope, bs.d.x), 0.0, mown);
     // under trees grass keeps to the light gaps, in clumps, instead of a thin even sprinkle
     let glade = smoothstep(0.56, 0.78, fbm3(wp, 3, 4u, 2u, 6u) * 0.5 + 0.5);
     var amount = mix(1.0, glade * 0.6, smoothstep(0.22, 0.62, dens_forest)) * (1.0 - smoothstep(0.13, 0.23, slope)) * grows;
@@ -226,7 +244,7 @@ fn tuft_make(ci: vec2i, mul: i32, reach: f32) -> Tuft {
         let m = sphere_point(node.uv0, node.info & 7u, (c.at - vec2f(PL.grass_cell.xy)) * node.half);
         let v = (rot * (off - m.off * PL.bodies[0].center.w)).xz;
         let a = u32(fract(atan2(v.y, v.x) / 6.2831853 + 1.0) * 128.0) & 127u;
-        clump = f32(u32(clamp(length(v) / 0.95, 0.0, 1.0) * 63.0) | (a << 6u) | ((c.seed & 0x3ffu) << 13u));
+        clump = f32(u32(clamp(length(v) / 0.95, 0.0, 1.0) * 63.0) | (a << 6u) | ((c.seed & 0x3ffu) << 13u) | select(0u, 1u << 23u, mown));
     }
     out.b = vec4f(nr.x, f32(qs.x | (qs.y << 9u) | (qs.z << 14u) | (qs.w << 19u)), nr.z, clump);
     return out;
@@ -299,9 +317,12 @@ fn gather(@builtin(global_invocation_id) gid: vec3u) {
     let dist = length(rel.xz);
     if (dist > G.misc.y || !in_view(rel, 1.0)) { return; }
     let d3 = length(rel);
+    let mown = tuft_mown(tuft.b.w);
+    if (mown && d3 > MOWN_FAR) { return; }
     // (the cards stand under every tuft, kept or thinned)
     if (d3 < G.misc.y * 0.38) { list_w[LIST_CARDS + min(atomicAdd(&args_w[5], 1u), 65535u)] = ii; }
     if (!tuft_kept(tuft_cell(ii), tuft_keep(dist) + 0.15)) { return; }
+    if (mown && d3 > NEAR_BLADES) { return; }
     if (d3 < NEAR_BLADES) { list_w[min(atomicAdd(&args_w[1], 1u), LIST_CARDS - 1u)] = ii; } else { list_w[LIST_MID + atomicAdd(&args_w[13], 1u)] = ii; }
 }
 @compute @workgroup_size(64)
@@ -349,13 +370,13 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     let bseed = h0 + blade * 7919u;
     if (rand_u(bseed + 20u) < bunch * smoothstep(0.35, 0.9, cb.d)) { return o; }
     // a plant's flowering stems stand over its leaves from early summer until winter breaks them
-    let culm = blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
+    let culm = !cb.mown && blade == 0u && rand_u(bseed + 14u) < (0.16 + 0.75 * cb.hue * cb.tall) * smoothstep(0.6, 1.1, sea.x) * (1.0 - smoothstep(2.9, 3.6, sea.x)) * smoothstep(0.35, 0.8, amount);
     // blades of one tuft share a root and splay outwards, and lean with their clump
     let ang = rand_u(bseed) * 6.283;
     let lay = 0.35 + 0.9 * cb.d;
     let dir = normalize(vec2f(cos(ang), sin(ang)) + cb.out * lay + vec2f(1e-3, 0.0));
     let perp = vec2f(-dir.y, dir.x);
-    let root = p + vec2f(cos(ang), sin(ang)) * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
+    var root = p + vec2f(cos(ang), sin(ang)) * (0.02 + 0.20 * rand_u(bseed + 1u)); // spread over the cell: a sward, with the clumping left to height and colour
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
     let r2 = rand_u(bseed + 2u);
     var height = (0.16 + 0.50 * r2) * mix(0.45, 1.0, keep) * (0.45 + 0.75 * amount) * (0.6 + 0.8 * patch_n) * tb.tall * PL.bodies[0u].tint_a.w * sea.w // (tint_a.w: the body's flora grass_height dial, 1 by default)
@@ -365,6 +386,13 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     var lean = 0.18 + 0.60 * r3 + 0.55 * r2 * r3;
     var width = (0.0045 + 0.0060 * rand_u(bseed + 4u)) * (0.75 + 0.5 * cb.hue) * (1.0 + (1.0 - keep) * 2.5);
     if (culm) { height = height * 1.25 + 0.16 * tb.tall * sea.w; lean *= 0.35; width *= 0.42; }
+    if (cb.mown) {
+        // all cut to one height, evenly spread, sinking into the turf where the blades end
+        root = p + (vec2f(rand_u(bseed + 1u), rand_u(bseed + 5u)) - 0.5) * SPACING * 1.1;
+        height = (0.030 + 0.024 * r2) * (0.75 + 0.35 * amount) * (1.0 - smoothstep(NEAR_BLADES * 0.6, NEAR_BLADES, length(p - G.cam_pos.xz)));
+        lean = 0.25 + 0.9 * r3;
+        width = 0.0022 + 0.0018 * rand_u(bseed + 4u);
+    }
     // strip layout: quads from the root up, then the tip
     var t = 1.0;
     var s = 0.0;
@@ -426,12 +454,18 @@ fn blade_vertex(vid: u32, ii: u32, nv: u32) -> VOut {
     var c = grass_tinted(grass_albedo(p, bseed, t, sea, 1.0), tb.tint) * clump_tone(cb);
     // the seeds ripen from green to straw
     if (culm) { c = mix(c, mix(vec3f(0.112, 0.108, 0.056), vec3f(0.245, 0.205, 0.112), clamp(smoothstep(0.9, 1.9, sea.x) * 0.7 + 0.5 * bunch + 0.4 * (cb.tall - 0.5), 0.0, 1.0)), smoothstep(0.30, 0.72, t)); }
+    if (cb.mown) { c = mown_tone(c); }
     o.color = c * (1.0 + 0.22 * gust * t * min(G.fog.w, 1.5));
     o.t = select(t, th, o.form < 0.0);
     o.side = s;
     return o;
 }
 
+// A mown lawn's blades are cut to their pale stems: duller than the meadow's (terrain.wgsl does the same to the turf under them).
+fn mown_tone(c: vec3f) -> vec3f {
+    let k = dot(c, vec3f(0.3, 0.6, 0.1));
+    return mix(c, vec3f(k * 1.02, k * 1.06, k * 0.56), 0.55) * 0.85;
+}
 // One plant is a shade yellower or bluer, paler or deeper than the next.
 fn clump_tone(cb: ClumpBio) -> vec3f { return mix(vec3f(0.90, 0.98, 1.16), vec3f(1.16, 1.02, 0.80), cb.hue) * (0.84 + 0.32 * rand_u(cb.seed * 7u + 5u)); }
 
@@ -507,13 +541,18 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     let perp = vec2f(-dir.y, dir.x);
     let d = (vec2f(rand_u(cseed + 1u), rand_u(cseed + 2u)) - 0.5) * (SPACING * 1.15);
     let patch_n = vnoise_d(p * 0.35, 33u).x * 0.5 + 0.5;
-    let ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6);
+    var ch = (0.05 + 0.12 * rand_u(cseed + 3u) * rand_u(cseed + 6u)) * (0.55 + 0.6 * amount) * (0.7 + 0.6 * patch_n) * mix(0.35, 1.0, fade) * mix(1.0, tb.tall, 0.6) * mix(1.0, sea.w, 0.6);
     let time = G.cam_pos.w;
-    let wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
+    var wind = (sin(time * 1.8 + p.x * 0.3 + p.y * 0.2) * 0.3 + 0.1 + 1.0 * wind_gust(p, time)) * G.fog.w;
+    if (cb.mown) {
+        ch = (0.026 + 0.022 * rand_u(cseed + 3u)) * (0.75 + 0.35 * amount) * (1.0 - smoothstep(MOWN_FAR * 0.6, MOWN_FAR, length(relc)));
+        wind *= 0.2;
+    }
     let top = dir * (0.5 * rand_u(cseed + 4u) - 0.1) * ch + vec2f(1.0, 0.35) * wind * 0.03;
-    let q = d + perp * s * 0.085 + top * t;
+    let half_w = select(0.085, 0.055, cb.mown);
+    let q = d + perp * s * half_w + top * t;
     // the root follows the slope of the ground under the tuft
-    let wp = vec3f(p.x + q.x, h - (n.x * (d.x + perp.x * s * 0.085) + n.z * (d.y + perp.y * s * 0.085)) / max(n.y, 0.3) - 0.01 + ch * t, p.y + q.y);
+    let wp = vec3f(p.x + q.x, h - (n.x * (d.x + perp.x * s * half_w) + n.z * (d.y + perp.y * s * half_w)) / max(n.y, 0.3) - 0.01 + ch * t, p.y + q.y);
     let rel = wp - G.cam_pos.xyz;
     o.clip = P.view_proj * vec4f(rel, 1.0);
     o.rel = rel;
@@ -525,7 +564,8 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) li: u32) ->
     o.t = t;
     o.side = s;
     o.card = cseed | 1u;
-    o.form = CARD_TEETH;
+    o.form = select(CARD_TEETH, MOWN_TEETH, cb.mown);
+    if (cb.mown) { o.color = mown_tone(o.color); }
     return o;
 }
 
@@ -604,7 +644,7 @@ fn fs(i: VOut) -> @location(0) vec4f {
                 tt = u;
                 alb = i.color * (0.65 + 0.7 * rand_u(ts + 3u));
                 // dead straw and thatch among the green
-                alb = mix(alb, vec3f(0.15, 0.135, 0.07) * (0.45 + 0.6 * rand_u(ts + 5u)), step(0.80, rand_u(ts + 4u)));
+                alb = mix(alb, vec3f(0.15, 0.135, 0.07) * (0.45 + 0.6 * rand_u(ts + 5u)), step(select(0.80, 0.93, i.form == MOWN_TEETH), rand_u(ts + 4u)));
                 alb *= mix(0.50, 1.15, u);
                 break;
             }

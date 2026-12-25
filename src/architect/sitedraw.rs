@@ -107,12 +107,12 @@ pub fn surface_material(s: &str) -> Mat {
         "rubber" => Mat::new(kit::M_ASPHALT, [0.09, 0.09, 0.09]),
         // six-metre slabs
         "concrete" => Mat::new(M_PAVING, [0.56, 0.55, 0.52]).layer(2),
-        "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1),
+        "gravel" => Mat::new(M_DIRT, [0.5, 0.47, 0.42]).layer(1 | 4),
         "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
         "stone_paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
         "grass" => Mat::new(M_GRASS, [0.3, 0.42, 0.2]),
-        "ballast" => Mat::new(M_DIRT, [0.4, 0.38, 0.36]).layer(1),
-        _ => Mat::new(M_DIRT, [0.45, 0.38, 0.3]),
+        "ballast" => Mat::new(M_DIRT, [0.4, 0.38, 0.36]).layer(1 | 4),
+        _ => Mat::new(M_DIRT, [0.45, 0.38, 0.3]).layer(4),
     }
 }
 
