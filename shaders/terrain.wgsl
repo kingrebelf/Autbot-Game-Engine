@@ -1812,7 +1812,8 @@ fn terrain_material(i0: VOut) -> GroundMat {
     // The land between the reach of the scans and the far mountains (8 m and 2 m lumps, for as long as a pixel can hold
     // them): borders between grass, stones and rock break up into tongues, islands and ledges, scrub into single
     // bushes, and the slope has relief. With the slow noises alone a hillside was blurred blots of three colours.
-    let mid = smoothstep(40.0, 140.0, dist) * (1.0 - tended.y);
+    // (not on level grass, which has its own patches, nor under trees: it is read for every pixel of a flight otherwise)
+    let mid = smoothstep(40.0, 140.0, dist) * (1.0 - tended.y) * (1.0 - forest) * max(smoothstep(0.02, 0.06, slope), step(0.001, bs.f.w));
     var frayed_by = 0.0;
     var fray_r = 0.0;                // rock comes out along its beds
     var fray_g = vec3f(0.0);
