@@ -164,7 +164,8 @@ impl Router<'_> {
             // survey-grid roads: an L along the grid if it is buildable
             let corner = Vec2::new(b.x, a.y);
             let pts = vec![a, corner, b];
-            if self.feasible_line(&cls, &al, &pts) {
+            let clear = |(c, r): &(Vec2, f32)| pts.windows(2).all(|w| geom::dist_point_seg(*c, w[0], w[1]).0 >= *r);
+            if field.avoid.iter().all(clear) && self.feasible_line(&cls, &al, &pts) {
                 return Some(pts);
             }
         }

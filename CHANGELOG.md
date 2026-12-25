@@ -12,6 +12,26 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.
 
+### Cities come alive by themselves
+- When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
+  get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it
+  off, and what is made or stopped by hand stays that way. Before, a city of 300,000 stood empty until someone knew the
+  three tools to call.
+- Crowds: up to 400 residents near the player have a body (180 before), and up to 3,000 more within 700 m are drawn as
+  simple walking figures, so a long street or a view from a roof is as full as it should be.
+- A downtown with more jobs than people fills with commuters and visitors, who come by train, bus and car in the morning
+  and leave in the evening.
+- Traffic in a big city is kept round the camera, as dense as the streets there ask for, up to three times as much
+  downtown as in an ordinary quarter, instead of 1,000 cars spread over 600 km of lanes. `traffic_start` has `window`,
+  and `max_cars` is 2,000 by default (1,000 before).
+- The daily life of 128,000 people costs 1 to 3.3 ms a frame on average instead of 13 to 17 (measured without a
+  graphics card on four cores).
+- A crowd no longer wears the same few outfits when you arrive: at most nine people share one while the others are being
+  made, three at a time.
+- `screenshot` waits for the people of a place when the camera or the clock has just jumped.
+- A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
+  player changed about people.
+
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
   crystals, twisted, round and tapering towers, braced and stacked ones, slabs, balconied flats, pencil towers and more,
@@ -113,6 +133,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Cars turning round in a very short dead end no longer block the junction before it for good.
 - Buses brake for their stop and halt beside it; they rolled up to 15 m past it, and nobody got on. The planner puts
   stops clear of side streets, and who waits within 22 m of the door walks to it.
+
 ### Buses
 - Small buses go round a town's bus stops from 5:00 to 23:30, draw in to the kerb, wait and pull out again. The commuters
   at the stop walk to the door and leave with the bus; before, they vanished when it was due and no bus was seen.
@@ -256,6 +277,18 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   to get the town's traffic lights. The roads to an old village have timber signs and no speed limits or power poles.
 - Old timber, clay and rubble houses are never blue or green, and medieval hanging signs are in earth colours.
 - No lanes, arrows or zebra stripes run across a town green: streets that go round a square are not carried on to its middle.
+- **A city planned in a world that has towns and highways already fits in with them.** `plan_city` used to lay its districts
+  over older towns and over the start world's highways, and districts ran into each other: buildings stood on roads and
+  kerbs crossed lanes in more than a hundred places. Now a town under the heart of the city makes way for it, others are
+  gone round and become quarters, main roads lead from town to town without doubling a street, and the highways are laid
+  again round the whole. Ports, works and airports join the city's own roads, and the city's streets are on the minimap.
+- `plan_city` reports `clashes`: anything left standing on a road, kerbs across lanes and doubled roads. `lanes: false`
+  leaves the lane network out.
+- Car parks of big buildings have a drive to the street and marked bays, or are left out. Bare ground between the bigger
+  buildings of a town becomes pocket plazas and small parks with paths, benches and trees. City blocks of four floors and
+  more stand on paving, not on lawn.
+- The name of a public building is written once, over its entrance or along its frieze. A second one in letters as large as
+  a warehouse's ran across the windows.
 
 ### People who look like people
 - Character Studio has a new generator. Bodies and faces come from measured shapes and skin from eighteen photographed

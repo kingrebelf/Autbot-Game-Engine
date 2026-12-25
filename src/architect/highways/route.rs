@@ -192,7 +192,7 @@ impl Pass<'_> {
                 if d < *r {
                     // its own town: only the way straight out
                     let own = ends.iter().any(|e| e.distance(*q) < r * 1.15);
-                    m += if own { 3.0 + 14.0 * (1.0 - d / r) } else { 30.0 };
+                    m += if own { 3.0 + 14.0 * (1.0 - d / r) } else { 200.0 };
                 }
             }
             idx[at] = cells.len() as u32;

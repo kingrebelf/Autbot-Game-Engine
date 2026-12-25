@@ -39,6 +39,11 @@ pub struct Place {
     pub freight: f32,
     /// circles roads keep out of, besides the place itself: [x, z, radius]
     pub keep_clear: Vec<[f32; 3]>,
+    /// the ground of a place of several parts (a city's districts and the roads between them): [x, z, radius]; without
+    /// any it is the circle round `pos`
+    pub parts: Vec<[f32; 3]>,
+    /// older towns that have become quarters of this one
+    pub quarters: Vec<String>,
 }
 
 impl Place {
