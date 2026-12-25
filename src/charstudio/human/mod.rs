@@ -10,11 +10,13 @@ pub mod body;
 pub mod clips;
 pub mod face;
 pub mod glb;
+pub mod groom;
 pub mod pack;
 pub mod profile;
 pub mod rig;
 /// Distance shapes: people no longer use them, the large animals (beasts.rs) are modelled from them.
 pub mod sdf;
+pub mod strands;
 pub mod wear;
 
 use glam::Vec3;
@@ -270,7 +272,7 @@ fn generate_here(r: &profile::Resolved) -> Character {
         let clothes = wear::dress(r, &mut ward);
         let mut all = wear::face_parts(r, &ward);
         all.extend(wear::beard(r, &ward));
-        all.extend(wear::hair(r, &ward, &clothes));
+        all.extend(groom::hair(r, &ward, &clothes));
         all.extend(clothes);
         (all, ward.covered, ward.nrm)
     };
@@ -302,7 +304,8 @@ fn generate_here(r: &profile::Resolved) -> Character {
                     (Mat::Tongue, _) => (120, 0.003),
                     (Mat::Eye, _) => (500, 0.0004),
                     (Mat::Cornea, _) => (250, 0.0003),
-                    (Mat::HairCards, _) => (2_600, 0.004),
+                    // (hair is grown for its level of detail: groom.rs)
+                    (Mat::HairCards, _) => return,
                     (Mat::Beard, _) => (2_600, 0.002),
                     (Mat::Lash | Mat::Brow, _) => (200, 0.001),
                     _ => (1_300, 0.004),

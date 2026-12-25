@@ -18,7 +18,7 @@ pub struct Wardrobe<'a> {
     /// normals of the bare skin per base vertex
     pub nrm: Vec<Vec3>,
     /// how far out what is worn reaches over each skin vertex (metres)
-    out: Vec<f32>,
+    pub(super) out: Vec<f32>,
     /// skin under cloth (well inside its edges)
     pub covered: Vec<bool>,
     unit: f32,

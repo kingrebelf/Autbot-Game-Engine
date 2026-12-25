@@ -305,6 +305,9 @@ pub fn texture(name: &str) -> Option<image::RgbaImage> {
     if base.starts_with("skin_") && !base.ends_with("_n") {
         return skin(p, base, &args);
     }
+    if base == "strands" {
+        return Some(super::strands::atlas());
+    }
     if base == "eye" {
         return eye(p, args.first().and_then(|a| floats(a)));
     }

@@ -87,6 +87,9 @@ fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value 
     let pbr = |r: f32| json!({"baseColorFactor": [c[0], c[1], c[2], 1.0], "metallicFactor": 0.0, "roughnessFactor": r});
     // (alpha: strands are cut out; the renderer dithers the edge, docs/RENDERING.md)
     let strands = |n: &str, r: f32, cut: f32| json!({"name": n, "alphaMode": "MASK", "alphaCutoff": cut, "doubleSided": true, "pbrMetallicRoughness": pbr(r)});
+    // ribbons of the strand atlas (groom.rs): see-through by its alpha, their colour worked out from the hair's own and
+    // the grey in it (scene.rs `gltf_shading`, pbr.wgsl)
+    let grown = |n: &str, r: f32| json!({"name": n, "alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": pbr(r), "extras": {"strands": {"grey": super::groom::GREY}}});
     let mut v = match &p.mat {
         Mat::Skin => json!({"name": "skin", "pbrMetallicRoughness": pbr(rough)}),
         Mat::Eye => json!({"name": "eye", "pbrMetallicRoughness": pbr(0.3)}),
@@ -96,7 +99,7 @@ fn material(p: &Piece, rough: f32, tex: &mut dyn FnMut(&str) -> usize) -> Value 
         Mat::Lash => strands("eyelash", 0.6, 0.35),
         Mat::Brow => strands("eyebrow", 0.65, 0.3),
         Mat::Beard => strands(if p.name == "stubble" { "beard_stubble" } else { "beard" }, 0.6, 0.4),
-        Mat::HairCards => strands("hair_cards", 0.5, 0.4),
+        Mat::HairCards => grown("hair_strands", 0.42),
         Mat::Cloth(k) => {
             let m = super::pack::mean_color(&p.tex);
             let sheen = [0, 1, 2].map(|i| (c[i] * m[i] * 0.35 + 0.01).min(1.0));
