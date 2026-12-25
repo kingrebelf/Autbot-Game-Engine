@@ -505,6 +505,8 @@ pub fn road_material(surface: &str, region: &str) -> Mat {
         "cobbles" => Mat::new(M_COBBLE, [0.44, 0.42, 0.39]).layer(1), // rounded, from the river
         "setts" => Mat::new(M_COBBLE, [0.42, 0.4, 0.38]),
         "stone_paving" | "paving" => Mat::new(M_PAVING, [0.55, 0.52, 0.47]),
+        // sawn grey flags of a modern square
+        "flags" => Mat::new(M_PAVING, [0.47, 0.465, 0.455]).layer(1 | 8),
         "composite" => Mat::new(M_CONCRETE, [0.56, 0.56, 0.57]),
         // cast in six-metre bays
         "concrete" => Mat::new(M_PAVING, [0.55, 0.545, 0.52]).layer(2),
@@ -1060,6 +1062,11 @@ pub fn fence(s: &FenceSpec) -> Mesh {
                     }
                     k.beam(a - d * 0.33 + Vec3::Y * 1.25, a + d * 0.33 + Vec3::Y * 1.25, Vec3::Y, 0.012, 0.05, &Mat::new(M_METAL, [0.09, 0.09, 0.085]));
                 }
+            }
+            // granite edging of a paved place: a hand above the paving (at the height of the posts), down into the ground
+            "edging" => {
+                let m = Mat::new(M_CONCRETE, [0.47 + r.range(-0.03, 0.03); 3]);
+                k.beam(a - Vec3::Y * 0.2, b - Vec3::Y * 0.2, Vec3::Y, 0.18, 0.6, &m);
             }
             // garden walls and board fences: a flat-sided run with a cap
             "brick_wall" | "block_wall" | "mud_wall" | "board" => {
