@@ -1947,7 +1947,7 @@ fn room_light(p: &BuildingPlan, l: &Level, r: &Room, st: &StoreySpec, wall_h: f3
         // as bright as such a room is planned, though the eye makes less of the difference between a dim room and a
         // bright one than a light meter does
         let lux = if r.lux_target > 0.0 { r.lux_target } else { 150.0 }.clamp(30.0, 1000.0);
-        let level = 0.5 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
+        let level = 0.7 * (lux / 500.0).powf(0.45) * if e < 4 { 0.4 } else if e == 4 { 0.75 } else { 1.0 };
         q.flux = r3c(level * w * d);
         let flat = lamps.iter().filter(|l| l.0.item == "ceiling_panel").count() * 2 > lamps.len();
         q.round = if flat { 0.0 } else if e < 4 { 0.9 } else { 0.6 };

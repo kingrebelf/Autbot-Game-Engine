@@ -517,7 +517,7 @@ fn room_mirror(p: vec3f, r: vec3f, rough: f32, up: vec3f, sun: vec3f) -> vec3f {
     if (abs(t3.y) <= t) { paint = select(room_v(base, 2u).rgb * floor_e, room_v(base, 4u).rgb * v0.rgb, d.y > 0.0); }
     let n_lamp = u32(v0.w);
     let n_win = u32(v1.w);
-    let lobe = 0.6 * rough * rough + 0.004;
+    let lobe = 1.5 * rough * rough + 0.004;
     // (a matt wall shows no lamp: the light it gets from it is in room_light)
     let shows = smoothstep(0.75, 0.4, rough);
     for (var k = 0u; k < min(n_lamp, 12u); k++) {
