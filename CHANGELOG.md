@@ -13,6 +13,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Rubble walls differ from house to house in size, shape and colour of their stones. Old brick is less red.
 - Ceiling lights seen through tower windows have clean edges.
 
+### Light like a photograph
+- Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
+  with ray tracing). The light bounced off buildings has their true colour and side.
+- Shade on a clear day is a cool grey instead of navy blue, corners and the feet of walls are darker, leaves and signs less
+  neon, and the finished picture has more contrast.
+- City nights: a dull glow over the town with a few faint stars, street lamps that light the road between them and the
+  fronts, no more glowing posts, and lamps that show as points of light far down the street.
+- The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
+- Clouds are made of billows upon billows, crisp where the sun lights them. A low sun gives warm light and blue shade
+  instead of an even brown.
+- Foam on the waves breaks into a net with crisp edges.
+- Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
+
 ### Shop displays, and cities that keep their windows
 - Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
 - Buildings more than 2 km away keep their rows of windows; only towers did before.
