@@ -131,6 +131,11 @@ class Pack:
 
     def material(self, js, body, i):
         src = js["materials"][i] if i is not None else {}
+        if "skin" in self.item:  # (some light models of the library lost their textures: take them from the full one)
+            js, body = read_glb(os.path.join(self.library, self.item["skin"]))
+            src = next(m for m in js["materials"] if m.get("name") == src.get("name"))
+        elif src.get("pbrMetallicRoughness", {}).get("baseColorFactor", [])[:3] == [0.800000011920929] * 3 and "baseColorTexture" not in src["pbrMetallicRoughness"]:
+            raise ValueError("the model has no textures (name one that has them as `skin`)")
         glass = is_glass(src)
         p = src.get("pbrMetallicRoughness", {})
         out = {"name": "prop%d" % len(self.materials), "pbrMetallicRoughness": {"metallicFactor": p.get("metallicFactor", 1.0) * self.item.get("metal", 1.0), "roughnessFactor": p.get("roughnessFactor", 1.0)}}
@@ -280,7 +285,7 @@ def news(root, cat):
     """Finished things of the library that no entry uses and nobody has looked at yet (tools/props/seen.json)."""
     done, seen_file = finished(root, cat), os.path.join(HERE, "seen.json")
     seen = set(json.load(open(seen_file))) if os.path.exists(seen_file) else set()
-    used = {folder_of(done, p["file"]) for p in cat["props"]}
+    used = {folder_of(done, p["file"]) for p in cat["props"] if "file" in p}
     top = {d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))}
     fresh = sorted({f for f, ok in done.items() if ok} - used - seen) + sorted(top - {"Prop Library"} - seen)
     print("\n".join(fresh) or "nothing new")
@@ -308,6 +313,8 @@ def main():
         pid, was = item["id"], old.get(item["id"])
         if only and pid not in only:
             out += [was] if was else []
+            continue
+        if "item" in item:  # a piece of the engine's own
             continue
         if "same_as" in item:
             twin = next((p for p in out if p["id"] == item["same_as"]), None)

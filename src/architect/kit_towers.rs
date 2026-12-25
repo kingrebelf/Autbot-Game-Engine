@@ -1495,6 +1495,35 @@ fn shrub(k: &mut Kb, p: Vec3, h: f32, tree: bool) {
     lathe(k, Vec3::new(p.x, 0.0, p.z), &[(r * 0.4, p.y + y), (r, p.y + y + r * 0.8), (r * 0.75, p.y + h - r * 0.5), (0.0, p.y + h)], 7, h, true, false, &leaf);
 }
 
+pub const FAR_PUNCHED: u32 = PUNCHED;
+pub const FAR_RIBBON: u32 = RIBBON;
+
+/// The `M_FACADE` layer of an ordinary wall seen from far off: a pattern, clear glass, bays of `BAYS[bay]` metres.
+pub fn far_windows(pattern: u32, bay: usize) -> u32 {
+    pattern | CLEAR << 4 | S_SAME << 7 | (bay as u32) << 10
+}
+
+impl Kb {
+    /// The four walls of a box round `c` with rows of windows, from its foot up to `top` over the middle. The floors
+    /// are counted down from the top. (Far blocks only: two triangles a wall.)
+    pub fn windowed(&mut self, c: Vec3, ax: [Vec3; 3], half: Vec3, top: f32, floor_h: f32, wall: [f32; 3], layer: u32) {
+        let bay = BAYS[(layer >> 10) as usize & 3];
+        let wall = srgb(wall);
+        // rule colours are purer than any real wall; seen from far off, dirt and air take more of it
+        let col = wall.lerp(Vec3::splat(wall.dot(Vec3::new(0.3, 0.59, 0.11))), 0.35) * 0.9;
+        let mut face = (c.x * 3.1 + c.z * 7.3).rem_euclid(900.0).floor();
+        for (n, t, out, long) in [(ax[2], ax[0], half.z, half.x), (ax[0], -ax[2], half.x, half.z), (-ax[2], -ax[0], half.z, half.x), (-ax[0], ax[2], half.x, half.z)] {
+            let bays = (long * 2.0 / bay).round().max(1.0);
+            let v = 64.0 + (-half.y - top) / floor_h + ((half.y + top) / floor_h).round();
+            let p = [(-1.0f32, -half.y, face, v), (1.0, -half.y, face + bays, v), (1.0, top, face + bays, v + (top + half.y) / floor_h), (-1.0, top, face, v + (top + half.y) / floor_h)];
+            let id = p.map(|(s, y, u, v)| self.m.vert_ex(c + n * out + t * (long * s) + Vec3::Y * y, n, col, floor_h / 8.0, [u, v], M_FACADE, 1.0, layer >> 8, layer));
+            self.m.tri(id[0], id[1], id[2]);
+            self.m.tri(id[0], id[2], id[3]);
+            face += bays + 7.0;
+        }
+    }
+}
+
 /// The tower's shape and skin alone, in the building's frame (metres), for the merged blocks of the distance.
 pub fn far_tower(s: &KitSpec) -> Option<Mesh> {
     let tall = matches!(s.form.as_str(), "skyscraper" | "tower_block" | "green_tower") || s.form == "hotel" && s.floors > 12;

@@ -14,6 +14,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   far away, so summits were smooth and stones could hang in the air above them.
 - Snow lies on ledges and in hollows with ragged edges instead of fading in like paint.
 - Red sandstone and its soil weather to buff and grey where it rains, so there are no more orange patches in meadows.
+### Shop displays, and cities that keep their windows
+- Tall shopfronts show dressed figures, shelves of goods and posters, lit from the ceiling of the shop behind them.
+- Buildings more than 2 km away keep their rows of windows; only towers did before.
+- Houses stand in a strip of gravel or bare soil instead of rising straight out of the lawn.
 
 ### Building fronts that look real up close
 - Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
@@ -77,7 +81,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Smooth metal walls and roofs no longer show orange rust streaks; corrugated iron still rusts.
 
 ### Real props in towns
-- Towns are dressed with 59 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
+- Towns are dressed with 68 models from a prop library: benches, lamps, bins, post boxes and shelters along the streets,
   stands before the shops that sell such things, casks at the pub, pallets, drums and reels behind the works, barriers
   and rubble on building sites, cannon and siege engines where a medieval town has them. Each has its years and regions,
   so no parking meter stands in 1700 and no U.S. mail box in France.
@@ -85,6 +89,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   loaded on a side thread when first seen. They are not in the repository: `tools/props/build_pack.py` makes
   `assets/props` from the library, and without it towns look as before. Games take the props they use along.
   See docs/PROPS.md.
+- Old towns, for which the library has little yet, set the engine's own amphorae, barrels, sacks, baskets, hay, pottery,
+  market stands and anvils outside, each beside the trade it belongs to. These need no models.
+- Suburbs have garden tables, potted plants and fewer dustbins. Fruit stands and flower carts keep to town squares.
 - The arms of modern street lamps reach over the road. They pointed at the front gardens.
 
 ### Buses stop at the kerb, and people get on
