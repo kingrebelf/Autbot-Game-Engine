@@ -282,6 +282,61 @@ fn clothes_stay_outside_the_body() {
 }
 
 #[test]
+fn legs_stay_inside_the_hems_over_them_standing_and_walking() {
+    let people = [
+        ("tshirt and trousers", json!({"seed": 21, "sex": "male", "age": 35, "clothing": [{"garment": "tshirt"}, {"garment": "trousers"}, {"garment": "shoes"}]})),
+        ("sweater and jeans", json!({"seed": 33, "sex": "female", "age": 44, "clothing": [{"garment": "sweater"}, {"garment": "jeans"}, {"garment": "shoes"}]})),
+        ("shirt and suit", json!({"seed": 5, "sex": "male", "age": 50, "weight": 0.8, "clothing": [{"garment": "shirt"}, {"garment": "suit"}, {"garment": "trousers"}, {"garment": "shoes"}]})),
+        ("jacket and jeans", json!({"seed": 90, "sex": "male", "age": 28, "clothing": [{"garment": "tshirt"}, {"garment": "jacket"}, {"garment": "jeans"}, {"garment": "shoes"}]})),
+        ("ruth's skirt", json!({"preset": "ruth"})),
+        ("skirt", json!({"seed": 48, "sex": "female", "age": 30, "clothing": [{"garment": "blouse"}, {"garment": "skirt"}, {"garment": "shoes"}]})),
+    ];
+    let (mut bad, mut pairs) = (vec![], 0);
+    for (name, p) in &people {
+        for detail in ["crowd", "standard"] {
+            let mut p = p.clone();
+            p["detail"] = json!(detail);
+            let c = human::generate(&resolve(p));
+            let m = crate::anim::load(&written(&c, &format!("hems_{}_{detail}.glb", name.replace(' ', "_")))).unwrap();
+            let hems = super::hems::Hems::new(&c);
+            for (clip, times) in [("idle", 6), ("walk", 12)] {
+                let i = m.clip(clip).unwrap();
+                for k in 0..times {
+                    let mut pal = vec![];
+                    m.palette(&m.pose(Some(i), m.clips[i].duration * k as f32 / times as f32), &mut pal);
+                    if let Ok(f) = std::env::var("AUTBOT_DUMP_POSES") && *name == "ruth's skirt" && detail == "crowd" {
+                        use std::io::Write;
+                        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(f).unwrap();
+                        for (b, m) in c.body.bones.iter().zip(&pal) {
+                            let q = m.to_scale_rotation_translation().1;
+                            writeln!(f, "{clip}{k} {} {} {} {} {}", b.name, q.x, q.y, q.z, q.w).unwrap();
+                        }
+                    }
+                    let mv = |w: &human::rig::W| {
+                        let (mut r, mut t) = (glam::Mat3::ZERO, Vec3::ZERO);
+                        for j in 0..w.n as usize {
+                            let m = &pal[w.b[j] as usize];
+                            r += glam::Mat3::from_mat4(*m) * w.w[j];
+                            t += m.w_axis.truncate() * w.w[j];
+                        }
+                        (r, t)
+                    };
+                    for (what, of, out, worst) in hems.out(&mv) {
+                        pairs += 1;
+                        // (what a fold of cloth touches, and the corners of a crowd's coarse cloth, are not a leg coming through)
+                        if out * 50 > of && out > 1 || worst > 0.010 {
+                            bad.push(format!("{name} ({detail}), {clip} {k}/{times}: {what}: {out} of {of} vertices, {:.0} mm", worst * 1000.0));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(pairs > 100, "only {pairs} hems looked at");
+    assert!(bad.is_empty(), "{} stances with a leg out through a hem:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
 fn skin_and_inner_layers_are_gone_under_cloth() {
     // what a garment covers well inside its edges is taken out below it, so no pose can push it through
     for c in std::iter::once(person()).chain(hard_cases()) {

@@ -8,6 +8,8 @@
 
 pub mod human;
 #[cfg(test)]
+mod hems;
+#[cfg(test)]
 mod tests;
 
 use crate::engine::Engine;
