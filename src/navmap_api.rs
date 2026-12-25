@@ -1012,14 +1012,11 @@ fn moving_obstacles(e: &mut Engine, agents: &BTreeMap<u32, Agent>) -> Vec<(P2, P
         out.push(([c.x as f32, c.z as f32], [w.x as f32, w.z as f32], 2.2));
     }
     let c = e.scripts.ctx.borrow();
-    let some = |l: &[crate::scene::Entity]| {
-        let fast = l.iter().filter(|x| x.dynamic && x.velocity[0].abs() + x.velocity[2].abs() > 0.5 && !agents.contains_key(&x.id));
-        fast.map(|x| ([x.position[0], x.position[2]], [x.velocity[0], x.velocity[2]], (x.scale[0].max(x.scale[2]) * 0.5).min(4.0))).collect::<Vec<_>>()
-    };
-    if c.entities.len() > 4096 {
-        out.extend(crate::together::chunks(&c.entities, 1024, |_, l| some(l)).into_iter().flatten());
-    } else {
-        out.extend(some(&c.entities));
+    for x in c.entities.iter().filter(|x| x.dynamic && !agents.contains_key(&x.id)) {
+        let sp = x.velocity[0].abs() + x.velocity[2].abs();
+        if sp > 0.5 {
+            out.push(([x.position[0], x.position[2]], [x.velocity[0], x.velocity[2]], (x.scale[0].max(x.scale[2]) * 0.5).min(4.0)));
+        }
     }
     out
 }

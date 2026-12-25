@@ -1972,6 +1972,7 @@ impl Engine {
             moved: bool,
         }
         let (mut quick, fresh): (Vec<Placed>, Vec<(u32, Snapped)>) = {
+            use rayon::prelude::*;
             let (sites, cosmos, stamps, meshes, anim, time) = (&self.sites, &self.cosmos, &self.body_stamps, &self.renderer.ent_meshes, &self.anims.inst, self.time);
             let town = &self.town_meshes;
             let frames = &frames;
@@ -2089,7 +2090,7 @@ impl Engine {
                 out
             };
             const PART: usize = 64;
-            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).enumerate().map(some).collect() } else { crate::together::chunks(&list[..], PART, |part, list| some((part, list))) };
+            let quick = if list.len() < 512 && list.len() < known.len() + 32 { list.chunks(PART).enumerate().map(some).collect() } else { frame_pool().install(|| list.par_chunks(PART).enumerate().map(some).collect()) };
             (quick, fresh.into_inner().unwrap_or_else(|e| e.into_inner()))
         };
         if !fresh.is_empty() {
