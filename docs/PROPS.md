@@ -85,6 +85,7 @@ Add an entry to `props`:
 - `light`: where the lamp hangs. `glow`: how much of its own glow it keeps by day.
 - `metal`: how much of its colour and shine bare metal keeps (0.3 makes old iron of new steel).
 - `parts`: more files to put with the first, each with `at` (metres), `turn` and `tip`. `tip` lays a model on its back.
+- `fade`: how much of the strength of its colours it keeps (0.6 calms down bright orange pine).
 - `atlas`: for a model stored without textures, the start of their names (`..._albedo.jpg`, `_orm.jpg`, `_normal.jpg`).
 - `size`: textures of at most so many pixels, where 512 are too few.
 - `tris`: most triangles close by (10,000 if not given, 5,000 in rooms). Take the library's LOD1, or LOD2 for small things.

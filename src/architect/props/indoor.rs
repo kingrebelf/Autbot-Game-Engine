@@ -196,7 +196,7 @@ impl<'a> Dresser<'a> {
             if !any_or(&w.rooms, &self.r.kind) || has(&w.not, &self.r.kind) || !any_or(&w.tiers, self.tier()) {
                 continue;
             }
-            let fits: Vec<_> = self.of(&w.r#use).into_iter().filter_map(|p| Some((p, fit(p, w, at.size, mounted)?))).filter(|(p, s)| self.clear_of_windows(p.size.y * s, at) && (mounted || p.size.y * s < self.ceiling - 0.05)).collect();
+            let fits: Vec<_> = self.of(&w.r#use).into_iter().filter_map(|p| Some((p, fit(p, w, at.size, mounted)?))).filter(|(p, s)| self.clear_wall(p.size.y * s, at) && (mounted || p.size.y * s < self.ceiling - 0.05)).collect();
             let mut d = Rng::new(self.seed ^ mix(k as u64 + 1 + if w.mixed { 64 * (n as u64 + 1) } else { 0 }));
             if fits.is_empty() || !d.chance(w.chance) {
                 continue;
@@ -207,11 +207,13 @@ impl<'a> Dresser<'a> {
         None
     }
 
-    /// Whether a piece this high here hides no window that the planned one would not.
-    fn clear_of_windows(&self, high: f32, at: &Spot) -> bool {
+    /// Whether a piece this high here hides no window, and nothing on the wall, that the planned one would not.
+    fn clear_wall(&self, high: f32, at: &Spot) -> bool {
         high <= at.size.y * 1.15 || {
             let back = at.q - at.facing * at.size.z * 0.5;
-            !self.windows(back, at.facing, at.size.x * 0.5).any(|sill| sill < high)
+            let o = around(at.q, at.facing, at.size.x, at.size.z, 0.05);
+            let hung = |i: &Item| i.mount_height > at.size.y && i.mount_height - i.height * 0.5 < high && i.kind != "light";
+            !self.windows(back, at.facing, at.size.x * 0.5).any(|sill| sill < high) && !self.l.items.iter().any(|i| i.room == self.r.id && hung(i) && overlap(o, i.rect))
         }
     }
 
@@ -517,7 +519,7 @@ mod tests {
                 assert!(hx * 2.0 <= at.size.x + 1e-3 && z.abs() + hz <= at.size.z * 0.5 + 1e-3, "{} for {} in {}", x.id, it.item, b.building);
             }
         });
-        assert!(n > 100, "{n} pieces");
+        assert!(n > 40, "{n} pieces");
     }
 
     #[test]

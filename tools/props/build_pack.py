@@ -9,7 +9,7 @@ towards -z, foot at y = 0, one primitive per material, textures shrunk to --size
 (assets/props/index.json) holds sizes, solid boxes and what each model was made from; a model is only made again when
 its source or its entry changed. The library is only ever read. Needs Python 3.9+ and Pillow."""
 import argparse, base64, hashlib, io, json, math, os, re, struct, sys, urllib.parse
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.path.join(HERE, "..", "..", "rules", "architect")
@@ -131,6 +131,8 @@ class Pack:
             if max(hi for _, hi in im.getextrema()[:3]) == 0 and kind == "emissive":
                 self.pictures[key] = None
                 return None
+            if "fade" in self.item and kind == "color":
+                im = ImageEnhance.Color(im).enhance(self.item["fade"])
             dark = self.item.get("metal")
             if dark and kind == "color" and metal is not None:
                 where = Image.open(io.BytesIO(self.raw(js, body, metal))).convert("RGB").getchannel("B").resize(im.size)
