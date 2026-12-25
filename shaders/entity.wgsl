@@ -2879,7 +2879,12 @@ fn shade(i: VOut) -> vec4f {
         g_house = vec3f(hashf(i32(hs.x), i32(hs.y), 281u), hashf(i32(hs.z), i32(hs.x), 282u), hashf(i32(hs.y), i32(hs.w), 283u));
         g_age = select(0.5 + 0.5 * sin(dot(base, vec3f(61.0, 97.0, 43.0))), 0.0, indoors);
     }
-    switch mid {
+    g_indoors = select(0.0, 1.0, indoors);
+    var room = false;
+    if (indoors) {
+        room = room_material(&m, mid, (i.flags >> 16u) & 15u, layer, uv, base, px);
+    }
+    switch select(mid, 0u, room) {
         case 33u: { m = brick(uv, base, fw, layer); wall = (layer & 3u) != 3u; }
         case 34u: { m = ashlar(uv, base, fw, (layer & 2u) == 2u); wall = (layer & 2u) == 0u; }
         case 53u: { m = rubble(uv, base, fw); wall = true; }
@@ -2948,7 +2953,6 @@ fn shade(i: VOut) -> vec4f {
         }
         default: {}
     }
-    g_indoors = select(0.0, 1.0, indoors);
     if (wall && !indoors) {
         // (kit_building.rs SILL_STAIN: the strip under a sill carries its height in `ao`)
         let sill = select(0.0, i.ao, ((i.flags >> 16u) & 15u) == 1u);
@@ -2962,8 +2966,8 @@ fn shade(i: VOut) -> vec4f {
         case 45u: { g_film = 0.7; }
         default: {}
     }
-    let dhx = dpdx(m.h);
-    let dhy = dpdy(m.h);
+    let dhx = dpdx(m.h) + dot(g_room_tilt, dux);
+    let dhy = dpdy(m.h) + dot(g_room_tilt, duy);
     // Puddles in the low spots of level roads, cobbles, paving and dirt while the puddles are full (G.wet.y)
     var pw = 0.0;
     let dist = length(i.rel);
@@ -3090,7 +3094,11 @@ fn shade(i: VOut) -> vec4f {
         }
     }
     // car paint (vehicles' material 59, glossy): a clear coat over it
-    if (mid == 59u && layer < 51u) {
+    if (g_room_sheen > 0.0) {
+        shade = SHADE_SHEEN;
+        sh_sheen = (s.albedo * 0.5 + 0.12) * g_room_sheen;
+        sh_layer = vec4f(0.0, 0.0, 0.5, 0.0);
+    } else if (mid == 59u && layer < 51u && !(room && (i.flags & 0xf0000u) != 0u)) {
         shade = SHADE_COAT;
         sh_layer = vec4f(1.0, 0.04, 0.0, 0.0);
     }

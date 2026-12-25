@@ -4,6 +4,17 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Woods with a floor, and animals that have lived
+- Woods have an understorey: seedlings, bushes and thickets between the trunks and trees as far as one sees. Seasonal
+  dry forest used to be a field with a few trees on it.
+- Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
+- Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
+  it stands in small tufts instead of combs.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape
+  hangs in locks. Butterflies have their true size.
+- Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
+- `census` also says where the nearest animal of each kind stands.
+
 ### Crowds and traffic cost less
 - People and cars downtown take less time, and the long stops when a town moves in are gone: nobody searches the whole city's list of objects any
   more for each person on screen, a crowd's poses and distant figures are worked out on all cores, who is outside is
@@ -75,6 +86,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   Shops show shelves and bottles, jars and boxes with labels.
 - Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
   plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
+
+### A real fire hydrant
+- The hydrants of city streets are cast iron now: bolted flanges, a domed bonnet, hose and pumper nozzles with chained
+  caps, and paint that has faded and chipped. Three differently worn ones.
 
 ### Towns keep to their time
 - No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
@@ -151,6 +166,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   loaded on a side thread when first seen. They are not in the repository: `tools/props/build_pack.py` makes
   `assets/props` from the library, and without it towns look as before. Games take the props they use along.
   See docs/PROPS.md.
+- Rooms get models of the library too: beds, dining tables with their chairs, wardrobes, filing cabinets, filled shelves,
+  workbenches, machines, server racks, a 1950s television or steel desk in place of the plain shapes where one fits the
+  planned box, and jukeboxes, radiators, tool chests, boxes and the like along the walls where there is space to spare.
+  `rules/architect/props_indoor.json` has the rules. Without the pack rooms look as before.
 - Old towns, for which the library has little yet, set the engine's own amphorae, barrels, sacks, baskets, hay, pottery,
   market stands and anvils outside, each beside the trade it belongs to. These need no models.
 - Suburbs have garden tables, potted plants and fewer dustbins. Fruit stands and flower carts keep to town squares.
@@ -396,6 +415,10 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
   leaves by its gate and not back through the site, and a street on a slope reaches the main road beside it.
 - Pavements lie 30 cm over the ground beside them, with a grass bank between. Shop fronts, garden paths and drives now rise
   over that bank to the slabs, and shops on a street with pavements stand on paving, not on lawn.
+- The main street of a residential district has two lanes, 13 m with its pavements, not four lanes past the garden gates.
+- Lamps, hydrants and bus stops no longer stand in a street that crosses theirs (one in twenty did): they move along the
+  kerb until they are clear of every road.
+- Hydrants stand on the pavement, just behind the kerb. They stood behind it, on lawns and against fronts.
 - Ceiling lamps no longer hang in the open beside public buildings: seen from the street only their light is there.
 
 ### People who look like people

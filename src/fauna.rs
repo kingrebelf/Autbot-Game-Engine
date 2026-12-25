@@ -858,7 +858,7 @@ pub fn place(key: TileKey, depth: u32, body: &BodyData, stamps: &Stamps, out: &m
                         // most among the flowers (the same patches the flowers grow in, see forest.rs)
                         let flowers = smoothstep(0.50, 0.68, procgen::fbm3(p, 15, 8, 2, body.seed ^ 0xe2) * 0.5 + 0.5);
                         if r0 < gate * hab.insects * (0.22 + 0.78 * flowers) {
-                            push(instance(local(h), BUTTERFLY, rnd(4), 1.0 + 0.4 * rnd(5)), out);
+                            push(instance(local(h), BUTTERFLY, rnd(4), 0.45 + 0.3 * rnd(5)), out);
                         }
                         // motes, now and then (the shader says how many are about: by day, more in the wind)
                         if rnd(11) < 0.9 * hab.motes {

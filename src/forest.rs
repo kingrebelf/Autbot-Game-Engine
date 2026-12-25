@@ -725,9 +725,10 @@ impl Forest {
         out
     }
 
-    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents).
-    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [u32; crate::fauna::CODES] {
-        let mut out = [0u32; crate::fauna::CODES];
+    /// Count the animals of each kind (`fauna::SPECIES` codes) within `radius` of `p` (body frame; for agents), with
+    /// where the nearest of each stands.
+    pub fn fauna_census(&self, p: DVec3, radius: f32) -> [(u32, DVec3); crate::fauna::CODES] {
+        let mut out = [(0u32, DVec3::INFINITY); crate::fauna::CODES];
         for layer in &self.layers {
             let reach = radius as f64 + layer.tile_arc;
             for (key, (_, geo)) in layer.resident.iter() {
@@ -739,7 +740,12 @@ impl Forest {
                 for inst in tile.iter() {
                     let ip = Vec3::from(inst.pos);
                     if let Some(sp) = crate::fauna::kind_of(inst).filter(|_| Vec2::new(ip.x - lp.x, ip.z - lp.z).length() <= radius) {
-                        out[sp as usize] += 1;
+                        let o = &mut out[sp as usize];
+                        o.0 += 1;
+                        let at = geo.origin + geo.frame * ip.as_dvec3();
+                        if at.distance_squared(p) < o.1.distance_squared(p) {
+                            o.1 = at;
+                        }
                     }
                 }
             }
@@ -1298,8 +1304,8 @@ fn generate_plants(key: TileKey, depth: u32, cells: u32, body: &BodyData, stamps
                     // every biome lists its undergrowth, see `vegetation` in biomes.rs)
                     (if arid > 0.4 { ARCH_DRYSTONE } else if frost { ARCH_FROSTBLOCK } else { ARCH_ROCK }, (0.010 + 0.07 * talus * no_sand + 0.05 * rocky + 0.03 * stones) * rests, 0.26, 0.5, 2.2),
                     (ARCH_FERN, if steep { 0.0 } else { (forest * (0.06 + 0.46 * fern_patch) * (0.35 + 0.65 * moist) + riparian * 0.12 + forest * rim0 * 0.22) * cw("fern").min(2.2) }, 0.03, 0.7, 1.5),
-                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.015 + 0.05 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
-                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.03 + 0.05 * thick) + edge * 0.06 + gap_light * 0.16) * cw("sapling") }, 0.0, 0.5, 1.4),
+                    (ARCH_BUSH, if steep { 0.0 } else { (forest * (0.035 + 0.07 * (1.0 - thick)) + edge * 0.24 + gap_light * 0.10 + (1.0 - forest) * (0.006 + 0.05 * scrub)) * thicket * cw("bush") }, 0.05, 0.6, 1.4),
+                    (ARCH_SAPLING, if steep { 0.0 } else { (forest * (0.055 + 0.06 * thick) + edge * 0.06 + gap_light * 0.18) * cw("sapling") }, 0.0, 0.5, 1.4),
                     (ARCH_TWIGS, if steep { 0.0 } else { forest * 0.07 * cw("twigs") }, 0.0, 0.7, 1.6),
                     (ARCH_HERB, if steep { 0.0 } else { (forest * broad * 0.17 + gap_light * 0.14 + (1.0 - forest) * 0.05 + forest * rim0 * 0.12) * green * cw("herb").min(2.0) }, 0.0, 0.7, 1.5),
                     (ARCH_FLOWER, if steep { 0.0 } else { (forest * broad * flower_patch * 0.30 + (1.0 - forest) * flower_patch * 0.06) * cw("flower") }, 0.0, 0.8, 1.3),
