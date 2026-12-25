@@ -111,6 +111,9 @@ pub struct FurnSpec {
     pub colors: Vec<[f32; 3]>,
     #[serde(skip_serializing_if = "is_zero")]
     pub year: i32,
+    /// Height of the ceiling over it in centimetres, for what reaches up there (0: not said).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub head: i32,
 }
 
 fn is_zero(v: &i32) -> bool {
@@ -177,6 +180,8 @@ pub(super) struct F {
     pub w: f32,
     pub h: f32,
     pub d: f32,
+    /// The ceiling's height over it, metres (0: not known).
+    pub head: f32,
     pub analog: bool,
 }
 
@@ -190,7 +195,7 @@ pub fn furniture(s: &FurnSpec) -> Mesh {
         r = Rng::new(s.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 77);
     }
     let [w, h, d] = s.size;
-    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, analog: s.analog };
+    let mut f = F { k: Kb::default(), c, r, e, tier, w, h, d, head: s.head as f32 / 100.0, analog: s.analog };
     match s.item.as_str() {
         "bed_single" | "bed_double" | "bed_king" => f.bed(),
         "crib" => f.crib(),

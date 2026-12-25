@@ -3,7 +3,7 @@
 //! door has the thickness and the soft edge that catch the light, and the gap beside it is a real gap.
 
 use super::piece::{Mat, Piece};
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 use std::collections::HashMap;
 
 /// How a panel's cut edges are finished: drawn back by `gap`, rolled over with radius `roll`, turned in by `depth`.
@@ -130,6 +130,19 @@ impl Panel<'_> {
                         poly.push((v, true));
                     }
                 }
+                // (a corner of the panel within the cell: without a point of its own it would be sliced off)
+                let edge = (0..poly.len()).find(|&k| poly[k].1 && poly[(k + 1) % poly.len()].1);
+                if poly.iter().filter(|x| x.1).count() == 2
+                    && let Some(k) = edge
+                    && let Some(at) = self.corner(&pts[c[0]].at, &pts[c[2]].at, rim[&poly[k].0], rim[&poly[(k + 1) % poly.len()].0])
+                {
+                    let v = self.put(piece, at);
+                    rim.insert(v, at);
+                    // (first in the list: every triangle of the cell starts from it, so a notch comes out right too)
+                    let n = poly.len();
+                    poly.rotate_left((k + 1) % n);
+                    poly.insert(0, (v, true));
+                }
                 for k in 1..poly.len() - 1 {
                     self.tri(piece, poly[0].0, poly[k].0, poly[k + 1].0);
                 }
@@ -173,6 +186,38 @@ impl Panel<'_> {
         }
     }
 
+    /// Where the panel's edge turns a sharp corner within a cell (`c0`, `c1`: its opposite corners) that the edge enters
+    /// at `a` and leaves at `b`: where the edge's directions at those two places meet.
+    fn corner(&self, c0: &At, c1: &At, a: At, b: At) -> Option<At> {
+        let (w, h) = (c1.u - c0.u, c1.v - c0.v);
+        let (eu, ev) = (w * 1e-3, h * 1e-3);
+        // (all in shares of the cell)
+        let slope = |q: At| {
+            let d = |u: f64, v: f64| self.point(q.u + u, q.v + v).d;
+            DVec2::new(d(eu, 0.0) - d(-eu, 0.0), d(0.0, ev) - d(0.0, -ev)).normalize_or_zero()
+        };
+        let (ga, gb) = (slope(a), slope(b));
+        if ga == DVec2::ZERO || gb == DVec2::ZERO || ga.dot(gb) > 0.85 || ga.dot(gb) < -0.95 {
+            return None;
+        }
+        let share = |q: At| DVec2::new((q.u - c0.u) / w, (q.v - c0.v) / h);
+        let (qa, qb) = (share(a), share(b));
+        let (ka, kb, det) = (ga.dot(qa), gb.dot(qb), ga.perp_dot(gb));
+        let x = DVec2::new(ka * gb.y - kb * ga.y, ga.x * kb - gb.x * ka) / det;
+        if !x.is_finite() || x.min_element() < 0.0 || x.max_element() > 1.0 || x.distance(qa).min(x.distance(qb)) < 0.03 {
+            return None;
+        }
+        let at = |q: DVec2| self.point(c0.u + q.x * w, c0.v + q.y * h);
+        let (p, m) = (at(x), at((qa + qb) * 0.5));
+        // (a rounded corner lies between there and the straight cut)
+        if p.d.abs() < 1e-4 {
+            Some(p.at)
+        } else if (p.d < 0.0) != (m.d < 0.0) {
+            Some(self.root(&m, &p))
+        } else {
+            None
+        }
+    }
     fn root(&self, a: &Pt, b: &Pt) -> At {
         let (mut lo, mut hi) = (0.0, 1.0);
         let (mut dl, mut dh) = (a.d, b.d);
