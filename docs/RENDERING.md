@@ -324,6 +324,10 @@ and take the grain from a texture array.
   their own edges from the sun (`sun_shift`, `lap_sun`).
 - **Weather** (`weather`): soot, runs, damp and moss, stronger on some buildings than on others (`g_age`, from the
   colour). A strip of wall under a sill has the tag `SILL_STAIN` (`src/architect/kit_building.rs`) and gets streaks.
+- **The street in office glass** (`facing_houses`): coated glass (offices, by the tint of their panes, and the drawn towers)
+  reflects about a fifth of what falls on it. Where no ray finds the real surroundings it mirrors a made-up row of houses
+  24 m away with a taller one behind it, lit by the real sun and sky; above their roofs, the sky. The rooms behind are
+  offices (`office_room`).
 - **Rooms** (`glass_room`): the ray goes on behind the pane into a box with furniture, cloth and goods; the sun is cast
   through the opening on its floor and walls. No geometry is drawn for it.
 - Try a change without compiling: `AUTBOT_SHADER_DIR=<folder>`. Pictures of fronts in several towns:

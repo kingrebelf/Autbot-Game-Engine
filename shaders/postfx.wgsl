@@ -980,12 +980,14 @@ fn fs_final(i: VOut) -> @location(0) vec4f {
         let navy = day * smoothstep(0.0, 0.10, c.b - c.r) * (1.0 - smoothstep(0.15, 0.55, l0));
         c = mix(c, l0 * vec3f(0.97, 1.0, 1.05), 0.80 * navy);
         // (brown earth under the blue of an evening sky turned purple: its red and blue come down towards the green)
-        // (what leans red, such as a red car in the shade, is only purple when it has more of both than of green: by the
-        // mean of the two it was turned olive. What leans blue, such as a road in the shade, goes by the mean, or it
-        // is left lilac)
-        let reddish = smoothstep(-0.01, 0.04, c.r - c.b);
-        let mag = mix(1.2 * (0.5 * (c.r + c.b) - c.g), 2.0 * (min(c.r, c.b) - c.g), reddish);
-        c += vec3f(-0.5, 0.5, -0.9) * (day * max(mag, 0.0) * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
+        // (what has more red as well as more blue than green gives up its blue, down to its green and no further: turned
+        // towards the green like the rest, a dark red car under the sky came out olive. A road in the shade, which leans
+        // to the blue alone, goes by the mean, or it is left lilac)
+        let both = smoothstep(0.0, 0.03, min(c.r, c.b) - c.g);
+        // (and brick, with less blue than green, is not purple at all)
+        let mag = 1.2 * max(0.5 * (c.r + c.b) - c.g, 0.0) * smoothstep(0.0, 0.03, c.b - c.g);
+        let unpurple = mix(vec3f(-0.5, 0.5, -0.9) * mag, vec3f(0.0, 0.0, -0.9 * max(c.b - c.g, 0.0)), both);
+        c += unpurple * (day * (1.0 - smoothstep(0.30, 0.60, l0)) * (1.0 - smoothstep(0.30, 0.55, sat)));
         c = clamp(c + day * hi * vec3f(0.008, 0.003, -0.006), vec3f(0.0), vec3f(1.0));
     }
     let l = luma(c);
