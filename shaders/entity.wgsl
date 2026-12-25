@@ -155,7 +155,10 @@ fn vs_ent(v: VIn, ii: u32) -> VOut {
     var depth_scale = 1.0;
     // (bit 7 of a glowing part's layer: a light set in the ground, which must stay above the paving round it)
     let ground_light = m == 65u && ((v.flags >> 20u) & 128u) != 0u;
-    if (is_decal(m) || ground_light) {
+    // (the grass bank beside a pavement, layer 4 | 2 in kit.rs `road`, is no sheet on the ground but a slope with its foot
+    // below it: brought forward it would cover the paving that rises over it to a shop's door, yards.rs `lip`)
+    let bank = m == M_DIRT && ((v.flags >> 20u) & 6u) == 6u;
+    if ((is_decal(m) && !bank) || ground_light) {
         if (P.params.y == 0u) {
             // Reverse-Z bias equivalent to 0.3 m + 0.6% of distance. Cap the near-road
             // bias at a common fraction: a crossing spans several narrower road triangles,

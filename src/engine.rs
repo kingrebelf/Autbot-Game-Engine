@@ -1950,8 +1950,8 @@ impl Engine {
                     crate::lights::gpu(l, b2r * wp + center + off, axes, time, e.id)
                 }));
                 let Some(mesh) = mesh else { return };
-                if rel.length() > 400_000.0 {
-                    return; // (too far to draw; its light still counts)
+                if e.unseen || rel.length() > 400_000.0 {
+                    return; // (not to be drawn; its light still counts)
                 }
                 let frame = (b2r * kept.axes).as_mat3();
                 let model = Mat4::from_translation(rel) * Mat4::from_mat3(frame) * kept.local;
@@ -1996,6 +1996,9 @@ impl Engine {
                     let axes = crate::lights::entity_axes(b2r * DMat3::from_cols(ex, eu, ez), e.rotation_quat().as_dquat());
                     let off = axes * (glam::Vec3::from(l.offset) * Vec3::from(e.scale).signum()).as_dvec3();
                     lights.push(crate::lights::gpu(l, b2r * wp + center + off, axes, self.time, e.id));
+                }
+                if e.unseen {
+                    continue;
                 }
                 if let Some(sp) = e.mesh.strip_prefix("tree:") {
                     if let Some(ai) = self.archetypes.iter().position(|a| a.species.name == sp) {
