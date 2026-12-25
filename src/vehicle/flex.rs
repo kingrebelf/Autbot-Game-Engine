@@ -161,6 +161,13 @@ pub struct Visual {
     pub placement: Vec<Placement>,
 }
 
+impl Visual {
+    /// Nothing to draw.
+    pub fn none() -> Visual {
+        Visual { mesh: Mesh { vertices: vec![], indices: vec![] }, chunks: vec![], missing_meshes: vec![], missing_textures: vec![], materials: 0, triangles: 0, placement: vec![] }
+    }
+}
+
 /// A flexbody that did not fit its nodes as read: how far off it was, and what was done about it.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Placement {

@@ -6,20 +6,28 @@
 //! a steering rack and air-filled tyres. So they take every simulation level (levels.rs): full soft body for the
 //! player's car and for cars in a crash, cheaper levels for the rest, with the dents kept.
 //!
-//! What is drawn (skin.rs) is modelled round that cage and bound to its nodes the way BeamNG flexbodies are
-//! (flex.rs): it bends where the metal bends, the glass crazes and the lamps go out.
+//! What is drawn is modelled round that cage: coachwork cut from curved surfaces (sheet.rs, coach.rs), cabin
+//! (fitout.rs), wheels (rims.rs). A whole car is drawn from meshes it shares with every other of its kind, simpler
+//! ones further off (models.rs). Once it is bent it gets a mesh of its own, bound to its nodes the way BeamNG
+//! flexbodies are (skin.rs, flex.rs): it bends where the metal bends, the glass crazes and the lamps go out.
 
 use super::def::*;
 use super::flex::Visual;
 use crate::treegen::Mesh;
 use glam::Vec3;
 use serde_json::json;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
 
+mod coach;
+mod fitout;
 mod frame;
+mod look;
+pub mod models;
+mod piece;
+mod rims;
+mod sheet;
 mod skin;
 pub use frame::LAMPS;
+use look::Look;
 #[cfg(test)]
 mod tests;
 
@@ -52,86 +60,6 @@ pub fn spec(kind: &str) -> Option<Spec> {
     })
 }
 
-/// The car's shape in numbers, in BeamNG's vehicle frame (+X left, +Y back, +Z up, ground at 0): what the frame and
-/// the skin are both built to.
-#[derive(Clone, Copy, Debug)]
-struct Look {
-    hl: f64,
-    hw: f64,
-    /// how square the outline is seen from above: (along, across)
-    corner: (f64, f64),
-    /// underside, bonnet's leading edge, the waistline under the windows, the tail's top edge, the roof
-    floor: f64,
-    nose: f64,
-    belt: f64,
-    deck: f64,
-    top: f64,
-    /// foot of the windscreen, end of the cabin's cage, foot of the rear window
-    cowl: f64,
-    back: f64,
-    tail: f64,
-    /// the roof's front and rear edge, and how much narrower it is than the waist (each side)
-    roof_f: f64,
-    roof_r: f64,
-    tumble: f64,
-    axle_f: f64,
-    axle_r: f64,
-    /// the bonnet's half width as a share of the car's
-    hood_edge: f64,
-    tyre: f64,
-}
-
-impl Look {
-    fn of(kind: &str, s: &Spec) -> Look {
-        let floor = s.wheel_r * 0.75;
-        let belt = floor + s.body_h;
-        let l = Look {
-            hl: s.length * 0.5,
-            hw: s.width * 0.5,
-            corner: (10.0, 3.0),
-            floor,
-            nose: belt - 0.24,
-            belt,
-            deck: belt + 0.02,
-            top: belt + s.cabin_h,
-            cowl: -0.78,
-            back: 1.12,
-            tail: 1.62,
-            roof_f: 0.0,
-            roof_r: 0.92,
-            tumble: 0.17,
-            axle_f: -s.wheelbase * 0.5,
-            axle_r: s.wheelbase * 0.5,
-            hood_edge: 0.84,
-            tyre: 0.205,
-        };
-        match kind {
-            "hatch" => Look { corner: (14.0, 3.2), nose: belt - 0.2, cowl: -0.76, back: 1.25, tail: 1.8, roof_f: -0.08, roof_r: 1.42, tumble: 0.15, tyre: 0.185, ..l },
-            "van" => Look { corner: (16.0, 4.0), nose: belt - 0.3, cowl: -1.62, back: 1.8, tail: 2.32, roof_f: -0.92, roof_r: 2.24, tumble: 0.14, hood_edge: 0.82, tyre: 0.215, ..l },
-            "bus" => Look { corner: (22.0, 5.0), nose: belt - 0.26, cowl: -2.72, back: 2.9, tail: 3.5, roof_f: -1.95, roof_r: 3.44, tumble: 0.13, hood_edge: 0.82, tyre: 0.235, ..l },
-            _ => l,
-        }
-    }
-    /// Half the car's width at `y`, seen from above.
-    fn half_width(&self, y: f64) -> f64 {
-        self.hw * (1.0 - (y / self.hl).abs().min(1.0).powf(self.corner.0)).max(0.0).powf(1.0 / self.corner.1)
-    }
-    /// Where the front (`end` -1) or rear (1) face is, `x` from the middle.
-    fn end_y(&self, x: f64, end: f64) -> f64 {
-        end * self.hl * (1.0 - (x / self.hw).abs().min(1.0).powf(self.corner.1)).max(0.0).powf(1.0 / self.corner.0)
-    }
-    /// Height of the body's shoulder: the bonnet's edge, the waistline, the boot.
-    fn shoulder(&self, y: f64) -> f64 {
-        if y < self.cowl {
-            let t = ((y + self.hl) / (self.cowl + self.hl)).clamp(0.0, 1.0);
-            self.nose + (self.belt - self.nose) * (t * std::f64::consts::FRAC_PI_2).sin().powf(0.85)
-        } else {
-            let t = ((y - self.cowl) / (self.hl - self.cowl)).clamp(0.0, 1.0);
-            self.belt + (self.deck - self.belt) * t + 0.02 * (t * std::f64::consts::PI).sin()
-        }
-    }
-}
-
 /// A built-in car of a kind (one of [`KINDS`]), in BeamNG's vehicle frame (+X left, +Y back, +Z up, the
 /// ground at z = 0 under the wheels).
 pub fn def(kind: &str) -> Option<VehicleDef> {
@@ -152,38 +80,18 @@ pub fn def(kind: &str) -> Option<VehicleDef> {
     Some(d)
 }
 
-const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-
-/// The drawn car in `paints[0]`. Its shape is made once per kind and copied after that.
+/// The drawn car in `paints[0]`, bound to its nodes, as fine as it gets. Its shape is made once per kind and copied
+/// after that. (In the engine cars share meshes while they are whole: [`models`].)
 pub fn visual(d: &VehicleDef, paints: &[[f32; 4]]) -> Visual {
-    static MADE: OnceLock<Mutex<HashMap<String, Arc<Visual>>>> = OnceLock::new();
-    let made = MADE.get_or_init(Default::default);
-    let have = made.lock().unwrap_or_else(|p| p.into_inner()).get(&d.config).cloned();
-    let one = have.unwrap_or_else(|| {
-        let v = Arc::new(skin::near(d, &look(&d.config)));
-        made.lock().unwrap_or_else(|p| p.into_inner()).insert(d.config.clone(), v.clone());
-        v
-    });
-    skin::painted(&one, paints.first().copied().unwrap_or([0.5, 0.5, 0.52, 1.0]))
+    skin::painted(&models::soft_now(&d.config, 0), paints.first().copied().unwrap_or([0.5, 0.5, 0.52, 1.0]))
 }
 
-fn look(kind: &str) -> Look {
-    Look::of(kind, &spec(kind).or_else(|| spec("sedan")).unwrap())
+fn look(kind: &str) -> (Look, Spec) {
+    let s = spec(kind).or_else(|| spec("sedan")).unwrap();
+    (Look::of(kind, &s), s)
 }
 
-/// The car as one simple mesh for distant traffic (traffic/world.rs draws one instance per car), in the car frame
-/// (right, up, back; the ground under its middle at the origin). The paint is white with alpha 1, so the
-/// instance's colour paints it; glass, tyres and lamps keep their colours.
-pub fn far_mesh(kind: &str) -> Option<Mesh> {
-    let s = spec(kind)?;
-    Some(in_car_frame(skin::far(&Look::of(kind, &s), &s)))
-}
-
-/// The same for a car without a body of its own that stands close by: the whole model, undamaged.
-pub fn near_mesh(kind: &str) -> Option<Mesh> {
-    Some(in_car_frame(visual(&def(kind)?, &[WHITE]).mesh))
-}
-
+/// From the frame the cars are made in (left, back, up) to the car frame (right, up, back).
 fn in_car_frame(mut m: Mesh) -> Mesh {
     for v in &mut m.vertices {
         let p = v.pos;

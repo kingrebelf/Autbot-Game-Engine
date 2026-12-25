@@ -1757,6 +1757,189 @@ fn facade(i: VOut, n: vec3f, layer: u32, T_in: vec3f, B_in: vec3f, px: vec2f) ->
     return o;
 }
 
+// ------------------------------------------------------------------ the built-in cars
+
+// Finishes of material 68 (src/vehicle/procedural/piece.rs `finish`): the layer byte.
+const M_CAR: u32 = 68u;
+
+// Digits and letters for number plates, 5 x 7 dots each (rows from the top, 5 bits a row).
+const CAR_FONT: array<vec2u, 31> = array<vec2u, 31>(
+    vec2u(0xa33ae62eu, 0x3u), vec2u(0x884210c4u, 0x3u), vec2u(0xc226422eu, 0x7u), vec2u(0xa306422eu, 0x3u), vec2u(0x11f4a988u, 0x2u), vec2u(0xa3083c3fu, 0x3u),
+    vec2u(0xa317842eu, 0x3u), vec2u(0x8422221fu, 0x0u), vec2u(0xa317462eu, 0x3u), vec2u(0xa10f462eu, 0x3u), vec2u(0x631fc62eu, 0x4u), vec2u(0xe317c62fu, 0x3u),
+    vec2u(0xa210862eu, 0x3u), vec2u(0xe318c62fu, 0x3u), vec2u(0xc217843fu, 0x7u), vec2u(0x4217843fu, 0x0u), vec2u(0xa31e862eu, 0x3u), vec2u(0x631fc631u, 0x4u),
+    vec2u(0x9284211cu, 0x1u), vec2u(0x52519531u, 0x4u), vec2u(0xc2108421u, 0x7u), vec2u(0x631ad771u, 0x4u), vec2u(0x631cd671u, 0x4u), vec2u(0x4217c62fu, 0x0u),
+    vec2u(0x5257c62fu, 0x4u), vec2u(0xe107043eu, 0x3u), vec2u(0x842109fu, 0x1u), vec2u(0x1518c631u, 0x1u), vec2u(0x62a22a31u, 0x4u), vec2u(0x8422a31u, 0x1u),
+    vec2u(0xc222221fu, 0x7u),
+);
+
+// One sign of a plate's font at q (0..1 across, 0..1 down): how much of the dot grid's ink is there, smooth between
+// the dots, so that a threshold gives rounded strokes.
+fn car_sign(k: u32, q: vec2f) -> f32 {
+    let g = CAR_FONT[min(k, 30u)];
+    let p = q * vec2f(5.0, 7.0) - 0.5;
+    let c = floor(p);
+    let f = p - c;
+    var v = 0.0;
+    for (var j = 0; j < 2; j++) {
+        for (var i = 0; i < 2; i++) {
+            let x = i32(c.x) + i;
+            let y = i32(c.y) + j;
+            if (x < 0 || y < 0 || x > 4 || y > 6) { continue; }
+            let b = u32(y * 5 + x);
+            let bit = select((g.x >> b) & 1u, (g.y >> (b - 32u)) & 1u, b >= 32u);
+            v += f32(bit) * select(1.0 - f.x, f.x, i == 1) * select(1.0 - f.y, f.y, j == 1);
+        }
+    }
+    return v;
+}
+
+// A number plate, two letters, two digits, three letters, embossed (uv 0..1 across, 0..1 up).
+fn car_plate(uv: vec2f, seed: u32, fw: f32) -> Mt {
+    let old = 0.5 + 0.5 * vn(uv * vec2f(14.0, 4.0), seed);
+    var ink = 0.0;
+    let x = (uv.x - 0.08) / 0.84 * 7.6;
+    // (a gap after the fourth sign)
+    let k = select(floor(x), floor(x - 0.6), x > 4.0);
+    let left = select(k, k + 0.6, x > 4.0);
+    let q = vec2f((x - left - 0.12) / 0.76, 1.0 - (uv.y - 0.17) / 0.66);
+    if (k >= 0.0 && k < 7.0 && all(q > vec2f(0.0)) && all(q < vec2f(1.0)) && !(x > 4.0 && x < 4.6)) {
+        let r = hash2(i32(k), i32(seed), 911u);
+        let digit = k == 2.0 || k == 3.0;
+        ink = car_sign(select(10u + r % 21u, r % 10u, digit), q);
+    }
+    let w = clamp(fw * 14.0, 0.06, 0.5);
+    let far = smoothstep(0.1, 0.35, fw);
+    let on = mix(smoothstep(0.46 - w, 0.46 + w, ink), 0.35 * step(0.17, uv.y) * step(uv.y, 0.83), far);
+    let rim = max(abs(uv.x - 0.5) * 2.0 - 0.975, abs(uv.y - 0.5) * 2.0 - 0.9);
+    var m = mt(mix(vec3f(0.70, 0.70, 0.66) * (0.8 + 0.2 * old), vec3f(0.012, 0.013, 0.02), max(on, step(0.0, rim) * (1.0 - far))), ink * 0.0008, 0.32);
+    m.f0 = 0.045;
+    return m;
+}
+
+struct Car { m: Mt, coat: vec2f };
+
+// uv: where on the car the point was when it was built, in metres (along, up; from 2 on: the bonnet, windows and roof);
+// amounts in Ent.shade: y dirt, z the plate's number, w flakes in the paint.
+fn car_surface(uv: vec2f, base: vec3f, fw: f32, layer: u32, e: Ent, nov: f32) -> Car {
+    var o: Car;
+    var m = mt(base, 0.0, 0.5);
+    o.coat = vec2f(0.0, 0.03);
+    let near = 1.0 - smoothstep(0.0015, 0.006, fw);
+    // road film: from the sills up in streaks, a haze over the rest
+    let grime = e.shade.y;
+    let side = uv.y < 1.3;
+    let n1 = fbm_aa(uv * vec2f(2.3, 5.0), 4u, 701u, 5.0, fw);
+    let n2 = vn(vec2f(uv.x * 34.0, uv.y * 2.6), 702u) * (1.0 - smoothstep(0.012, 0.04, fw));
+    let low = select(0.0, 1.0 - smoothstep(0.16, 0.30 + 0.34 * grime, uv.y + n1 * 0.09 + n2 * 0.035), side);
+    var film = clamp(low * (0.25 + grime * 0.75) + grime * 0.16 * (0.6 + n1 * 0.8), 0.0, 0.95);
+    let mud = vec3f(0.135, 0.115, 0.092);
+    switch layer {
+        case 0u: { // paint: colour and flakes under a clear coat
+            let flake = e.shade.w;
+            let edge = pow(1.0 - nov, 2.0);
+            m.alb = base * mix(1.0, mix(1.22, 0.55, edge), flake);
+            if (flake > 0.0 && near > 0.0) {
+                let s = h1(uv * 2600.0, 703u);
+                m.alb *= 1.0 + (step(0.93, s) * 2.2 - 0.15) * flake * near;
+            }
+            m.rough = mix(0.5, 0.33, flake);
+            m.f0 = mix(0.03, 0.03 + 0.4 * lum(base), flake);
+            // orange peel: the coat is not quite flat, a few micrometres over some millimetres
+            m.h = vn(uv * 210.0, 704u) * 0.0000045 * (1.0 - smoothstep(0.0012, 0.004, fw)) + vn(uv * 7.0, 705u) * 0.00003;
+            o.coat = vec2f(1.0, 0.035);
+        }
+        case 1u: { // moulded plastic, grained
+            let g = vn(uv * 900.0, 706u) * near;
+            m.h = g * 0.00006;
+            m.alb = base * (1.0 + 0.12 * n1);
+            m.rough = 0.56;
+        }
+        case 2u, 10u: { // rubber, and the tread
+            m.alb = base * (1.0 + 0.2 * n1);
+            m.rough = select(0.6, 0.86, layer == 10u);
+            film = select(film, clamp(0.25 + grime * 0.6 + n1 * 0.15, 0.0, 0.9), layer == 10u);
+        }
+        case 11u: { // a tyre's side: moulded rings, a ribbed band, raised lettering
+            let r = uv.y;
+            let ribs = sin(uv.x * 6.2832 * 190.0) * smoothstep(0.80, 0.83, r) * (1.0 - smoothstep(0.93, 0.96, r));
+            let rings = smoothstep(0.02, 0.0, abs(r - 0.18)) + smoothstep(0.012, 0.0, abs(r - 0.74)) + smoothstep(0.012, 0.0, abs(r - 0.30));
+            var word = 0.0;
+            let a = fract(uv.x * 3.0) * 26.0;
+            let k = floor(a);
+            if (k < 9.0 && r > 0.40 && r < 0.64) {
+                word = smoothstep(0.35, 0.6, car_sign(10u + hash2(i32(k), 7, 912u) % 20u, vec2f((fract(a) - 0.1) / 0.8, (0.64 - r) / 0.24)));
+            }
+            let relief = near * (ribs * 0.4 + rings + word * 1.1);
+            m.h = relief * 0.0007;
+            m.alb = base * (1.0 + 0.25 * word * near + 0.15 * n1);
+            m.rough = 0.66 - 0.1 * word * near;
+            film = clamp(0.10 + grime * 0.6 + n1 * 0.12, 0.0, 0.8);
+        }
+        case 3u, 7u: { // chrome and mirror reflectors
+            m.alb = base * 0.25;
+            m.f0 = 0.68;
+            m.rough = select(0.07, 0.16, layer == 7u);
+            film *= 0.5;
+        }
+        case 4u: { // lacquered alloy
+            m.alb = base * 0.5;
+            m.f0 = clamp(lum(base) * 0.9, 0.05, 0.6);
+            m.rough = 0.32;
+            o.coat = vec2f(0.6, 0.06);
+            film = clamp(0.06 + grime * 0.5 + n1 * 0.08, 0.0, 0.7);
+        }
+        case 5u, 18u: { // gloss black, varnished wood
+            m.rough = 0.12;
+            m.f0 = 0.05;
+        }
+        case 6u, 15u: { m.rough = 0.92; m.f0 = 0.02; }
+        case 8u: { // woven cloth
+            let w = sin(uv.x * 2600.0) * sin(uv.y * 2600.0) * near;
+            m.alb = base * (1.0 + 0.25 * w + 0.1 * n1);
+            m.rough = 0.9;
+            m.f0 = 0.03;
+        }
+        case 9u: { m.h = vn(uv * 420.0, 707u) * 0.00008 * near; m.rough = 0.48; }
+        case 12u: { // turned steel: rings, a skin of rust where the pads do not reach
+            m.alb = base * (0.5 + 0.12 * sin(length(uv) * 2400.0) * near);
+            m.f0 = 0.42;
+            m.rough = 0.34;
+            film = 0.12;
+        }
+        case 13u: { m = car_plate(uv, u32(max(e.shade.z, 0.0)) + 17u, fw); film = clamp(grime * 0.4 * (0.6 + n1), 0.0, 0.6); }
+        case 14u: { m.rough = 1.0; m.f0 = 0.0; film = 0.0; }
+        case 16u: { // glass from outside, the dark of the cabin behind it
+            m.rough = 0.03;
+            m.f0 = 0.055;
+            film *= 0.3;
+        }
+        case 17u: { // a coloured lens: ribs inside, smooth outside
+            let rib = sin(uv.x * 420.0) * near;
+            m.alb = base * (1.1 + 0.35 * rib);
+            m.rough = 0.09;
+            m.f0 = 0.05;
+            film *= 0.5;
+        }
+        case 19u: { m.rough = 0.4; }
+        case 20u: { m.rough = 0.35; o.coat = vec2f(1.0, 0.04); }
+        case 21u: { // crazed glass
+            m.alb = vec3f(0.42, 0.46, 0.45);
+            m.rough = 0.35;
+            m.f0 = 0.06;
+            film = 0.0;
+        }
+        default: {}
+    }
+    m.alb = mix(m.alb, mud * (0.8 + 0.3 * n1), film);
+    m.rough = mix(m.rough, 0.88, sqrt(film));
+    m.f0 = mix(m.f0, 0.03, film);
+    m.h *= 1.0 - film;
+    o.coat.x *= 1.0 - film;
+    o.coat.y = mix(o.coat.y, 0.3, min(film * 2.0, 1.0));
+    o.m = m;
+    return o;
+}
+
 // ------------------------------------------------------------------ fragment
 
 // Textured PBR materials (material 63): shaders/pbr.wgsl replaces this stub where the GPU has texture arrays.
@@ -1880,6 +2063,12 @@ fn shade(i: VOut) -> vec4f {
             let r = f32(layer) / 255.0;
             m = mt(base * 0.35, 0.0, max(r, 0.08));
             m.f0 = 0.55;
+        }
+        case M_CAR: {
+            let c = car_surface(uv, base, fw, layer, e, clamp(-dot(n, normalize(i.rel)), 0.0, 1.0));
+            m = c.m;
+            sh_layer = vec4f(c.coat, 0.0, 0.0);
+            shade = select(0u, SHADE_COAT, c.coat.x > 0.01);
         }
         case M_MARK: {
             let age = 0.57 + 0.26 * vn(uv * 0.065, 199u);
@@ -2068,7 +2257,7 @@ fn shade(i: VOut) -> vec4f {
             default: {}
         }
     }
-    if (plain || mid == 59u) {
+    if (plain || mid == 59u || mid == M_CAR) {
         s.shade = shade;
         s.sss = sh_ext;
         s.coat = vec4f(sh_layer.xyz, curv);
@@ -2085,7 +2274,7 @@ fn shade(i: VOut) -> vec4f {
         }
         // the entity's dirt: dust and grime in patches, most on its lower part, over every layer (rain turns it
         // to mud: lit() darkens and glosses rough, porous things as they get wet)
-        if (e.shade.y > 0.0 && G.shade.z > 0.5) {
+        if (e.shade.y > 0.0 && G.shade.z > 0.5 && mid != M_CAR) {
             dirt_layer(&s, e, i.rel, fwm);
         }
     }
@@ -2205,6 +2394,18 @@ fn fs_glass(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
         // car glass: laminated or toughened, 4-5 mm, faintly green
         tint = vec3f(0.86, 0.92, 0.89);
         thick = 0.0045;
+        if (layer == 9u) {
+            // a laminated windscreen after a knock: it holds, crazed white (src/vehicle/procedural/skin.rs CRAZED)
+            let fw = max(length(vec2f(length(dux), length(duy))), 1e-5);
+            let w = vnoise_d(uv * 9.0, 721u);
+            let q = uv * 26.0 + w.yz * 0.12;
+            let a = abs(vnoise_d(q, 722u).x);
+            let b = abs(vnoise_d(q * 2.7 + 5.0, 723u).x);
+            let line = max(1.0 - smoothstep(0.02, 0.05 + fw * 30.0, a), (1.0 - smoothstep(0.02, 0.06 + fw * 60.0, b)) * 0.7);
+            alpha = clamp(0.16 + line * 0.6, 0.0, 0.9);
+            s.albedo = vec3f(0.55, 0.6, 0.58);
+            s.rough = 0.2;
+        }
     } else if (mid == M_GLASS && layer == 255u) {
         // the kit's clear glass: its colour is what a pane lets through (the fountain's water: a deeper tint)
         tint = clamp(i.color, vec3f(0.05), vec3f(1.0));

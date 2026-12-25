@@ -5,18 +5,41 @@
 use super::driver;
 use super::*;
 
-const PAINTS: [[f32; 3]; 10] = [
-    [0.5, 0.05, 0.04],
-    [0.04, 0.12, 0.45],
-    [0.7, 0.7, 0.7],
-    [0.05, 0.05, 0.05],
-    [0.6, 0.45, 0.05],
-    [0.15, 0.3, 0.12],
-    [0.85, 0.85, 0.82],
-    [0.25, 0.25, 0.28],
-    [0.35, 0.02, 0.15],
-    [0.1, 0.3, 0.5],
+/// Paint (linear RGB) and how many cars in a hundred have it: what stands in a car park is white, black, grey and
+/// silver, some blue and red, and little else.
+const PAINTS: [(f32, [f32; 3]); 16] = [
+    (22.0, [0.78, 0.78, 0.76]),
+    (8.0, [0.66, 0.65, 0.61]),
+    (18.0, [0.007, 0.007, 0.008]),
+    (9.0, [0.045, 0.048, 0.053]),
+    (8.0, [0.105, 0.11, 0.118]),
+    (6.0, [0.2, 0.205, 0.21]),
+    (9.0, [0.40, 0.41, 0.42]),
+    (5.0, [0.012, 0.026, 0.085]),
+    (4.0, [0.022, 0.085, 0.27]),
+    (3.0, [0.31, 0.012, 0.01]),
+    (2.0, [0.105, 0.008, 0.012]),
+    (2.0, [0.016, 0.04, 0.028]),
+    (1.5, [0.2, 0.155, 0.105]),
+    (1.0, [0.055, 0.035, 0.025]),
+    (0.8, [0.42, 0.13, 0.012]),
+    (0.7, [0.20, 0.33, 0.36]),
 ];
+/// Vans: firms buy them white.
+const VAN_PAINTS: [(f32, [f32; 3]); 6] = [(62.0, [0.78, 0.78, 0.76]), (12.0, [0.40, 0.41, 0.42]), (9.0, [0.045, 0.048, 0.053]), (7.0, [0.012, 0.026, 0.085]), (5.0, [0.007, 0.007, 0.008]), (5.0, [0.31, 0.012, 0.01])];
+
+/// `r`: 0 to 1.
+fn paint_of(kind: BodyKind, r: f32) -> [f32; 3] {
+    let list: &[(f32, [f32; 3])] = if kind == BodyKind::Van { &VAN_PAINTS } else { &PAINTS };
+    let mut left = r * list.iter().map(|p| p.0).sum::<f32>();
+    for (share, c) in list {
+        left -= share;
+        if left < 0.0 {
+            return *c;
+        }
+    }
+    list[0].1
+}
 
 /// A new car at a place, without a trip yet.
 pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Personality>) -> Car {
@@ -34,7 +57,7 @@ pub fn new_car(sim: &mut TrafficSim, seg: Seg, s: f32, personality: Option<Perso
     };
     let (len, width) = kind.size();
     let p = pers.params(r);
-    let paint = PAINTS[(sim.rand() * PAINTS.len() as f32) as usize % PAINTS.len()];
+    let paint = paint_of(kind, sim.rand());
     let signals = sim.rand() < p.indicator_use;
     let runs_red = sim.rand() > p.red_compliance;
     Car {

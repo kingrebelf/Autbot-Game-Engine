@@ -298,6 +298,11 @@ fn repaint(e: &mut Engine, id: u32) -> Result<f64, String> {
     let (cols, slots) = v.extra.live.paints(&v.def.paints);
     let (paints, finish) = finish_of(&slots);
     let paints = if paints.is_empty() { cols } else { paints };
+    if v.fit.is_some() {
+        // (a built-in car's paint is a colour per instance)
+        e.vehicles.get_mut(id).ok_or("vehicle gone")?.paints = paints;
+        return Ok(t0.elapsed().as_secs_f64() * 1000.0);
+    }
     let vis = flex::build_with(&e.vehicles.vfs, &v.def, &paints, &finish);
     let name = v.mesh_name.clone();
     let gone: std::collections::HashSet<String> = [name.clone()].into_iter().collect();
