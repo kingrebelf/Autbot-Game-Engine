@@ -1802,7 +1802,10 @@ fn terrain_material(i0: VOut) -> GroundMat {
         // (canyon country is cut in bedded red sandstone, whatever the region's rock)
         rk_k = mix(rk_k, vec4f(0.0, 0.0, 1.0, 0.0), i.mesa.x);
         if (rk_k.z > 0.0) { rk_red = max(smoothstep(-0.30, 0.30, vnoise3(dp, 1, 12u, body_seed(b) ^ 0x55u).x), 0.6 * i.mesa.x); }
+        // (under rain and plants iron-red stone weathers to buff and grey: red scree lay in green meadows like carpets)
+        if (bio) { rk_red *= mix(0.15, 1.0, max(smoothstep(0.25, 0.65, bs.e.w), i.mesa.x)); }
         rk_tint = rock_tint(rk_k, rk_red);
+        if (bio) { rk_tint = mix(rk_tint, vec3f(dot(rk_tint, vec3f(0.3, 0.6, 0.1))) * vec3f(1.04, 1.0, 0.93), 0.45 * rk_k.z * (1.0 - max(smoothstep(0.25, 0.65, bs.e.w), i.mesa.x))); }
     }
     // Sand at the waterline.
     let sand_w = select(0.0, (1.0 - smoothstep(wl + 0.2, wl + 1.3, h + (var2 - 0.5) * 0.6)) * strand, wet_world);

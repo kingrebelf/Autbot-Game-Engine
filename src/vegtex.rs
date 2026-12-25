@@ -770,87 +770,17 @@ fn wood_rings(n: usize) -> Layer {
 // (ground agent) Weathered granite for boulders and loose rock: crystal grain, a grey
 // weathering rind with rusty stains, a few hairline joints and crustose lichen. No cell
 // pattern of cracks: stone that size breaks along a handful of joints, not like dried mud.
-fn rock_surface(n: usize, s: u32) -> Layer {
-    surface(n, 5.0, move |u, v| {
-        let big = pfbm(u, v, 3, 3, 4, s + 1);
-        let mid = pfbm(u, v, 9, 9, 4, s + 2);
-        let fine = pfbm(u, v, 48, 48, 3, s + 3);
-        // crystals: feldspar (pale), quartz (grey, glassy), biotite (dark flecks)
-        let (c1, _, cid) = pworley(u + fine * 0.004, v, 110, 110, s + 4);
-        let (_, _, cid2) = pworley(u, v + fine * 0.004, 64, 64, s + 5);
-        let feld = Vec3::new(0.47, 0.44, 0.40);
-        let quartz = Vec3::new(0.36, 0.36, 0.35);
-        let mut c = mix3(quartz, feld, smoothstep(0.35, 0.65, cid2));
-        let biot = smoothstep(0.88, 0.93, cid) * (1.0 - smoothstep(0.15, 0.4, c1));
-        c = mix3(c, Vec3::new(0.10, 0.095, 0.09), biot * 0.55);
-        c *= 0.86 + 0.28 * cid;
-        // weathering rind: greyer and darker in broad patches, iron staining in streaks
-        let rind = smoothstep(-0.25, 0.45, big + mid * 0.4);
-        c = mix3(c, Vec3::new(0.25, 0.25, 0.245) * (0.8 + 0.4 * cid2), rind * 0.62);
-        let rust = smoothstep(0.25, 0.6, pfbm(u, v, 5, 2, 4, s + 6) + mid * 0.3);
-        c = mix3(c, Vec3::new(0.36, 0.25, 0.15), rust * 0.30);
-        // hairline joints: the zero lines of a smooth field, so they wander and rarely meet
-        let jf = pfbm(u + mid * 0.03, v, 2, 2, 3, s + 7);
-        let joint = (1.0 - smoothstep(0.0, 0.007, jf.abs())) * smoothstep(-0.1, 0.3, pfbm(u, v, 4, 4, 2, s + 8));
-        let jf2 = pfbm(u, v + mid * 0.03, 3, 3, 2, s + 9);
-        let joint2 = (1.0 - smoothstep(0.0, 0.004, jf2.abs())) * smoothstep(0.0, 0.35, pfbm(u, v, 5, 5, 2, s + 10));
-        let crack = (joint + joint2 * 0.7).min(1.0);
-        c = mix3(c, Vec3::new(0.05, 0.048, 0.045), crack * 0.8);
-        // crustose lichen: flat pale discs with a darker rim, a few mustard ones
-        let lich = pworley(u + mid * 0.015, v + big * 0.015, 11, 11, s + 11);
-        let rad = 0.42 * lich.2;
-        let disc = (1.0 - smoothstep(rad * 0.8, rad, lich.0 + fine * 0.05)) * smoothstep(0.5, 0.62, lich.2) * smoothstep(-0.15, 0.25, big);
-        let rim = disc * smoothstep(rad * 0.55, rad * 0.8, lich.0);
-        let lc = mix3(Vec3::new(0.46, 0.49, 0.42), Vec3::new(0.50, 0.40, 0.14), smoothstep(0.90, 0.93, lich.2));
-        c = mix3(c, lc * (0.85 + 0.3 * fine), disc * 0.75);
-        c = mix3(c, c * 0.7, rim * 0.5);
-        // pits where a crystal has weathered out
-        let pit = smoothstep(0.93, 0.97, cid2) * (1.0 - smoothstep(0.2, 0.5, pworley(u, v, 64, 64, s + 5).0));
-        let h = (0.55 + big * 0.10 + mid * 0.14 + fine * 0.06 + (cid - 0.5) * 0.05 - crack * 0.3 - pit * 0.12 + disc * 0.03).clamp(0.0, 1.0);
-        (c, h, 0.80 - 0.18 * (1.0 - smoothstep(0.35, 0.65, cid2)) * (1.0 - rind) + 0.1 * disc)
-    })
-}
-
-pub fn moss_surface(n: usize, cells: i32, s: u32) -> Layer {
-    surface(n, 7.0, move |u, v| {
-        let (f1, _, id) = pworley(u, v, cells, cells, s + 1);
-        let (g1, _, _) = pworley(u, v, cells * 3, cells * 3, s + 2);
-        let big = pfbm(u, v, 3, 3, 4, s + 3) * 0.5 + 0.5;
-        let fuzz = pfbm(u, v, 128, 128, 2, s + 4);
-        let h = ((1.0 - f1 * f1 * 1.3) * 0.6 + (1.0 - g1) * 0.28 + fuzz * 0.1 + big * 0.1).clamp(0.0, 1.0);
-        let mut c = mix3(Vec3::new(0.030, 0.055, 0.014), Vec3::new(0.085, 0.130, 0.030), h * 0.7 + id * 0.3);
-        c = mix3(c, Vec3::new(0.12, 0.13, 0.045), smoothstep(0.55, 0.9, big) * 0.5);
-        c *= 0.85 + 0.3 * fuzz.abs() + 0.15 * (1.0 - g1);
-        (c, h, 0.95)
-    })
-}
-
-/// Rebuild a rock layer's height map (and with it the normal map and cavity shade) so the relief rule
-/// has something to trace: broken faces lying at different levels, open joints between them, broad
-/// swells, weathering pits and grit. Colour and roughness are kept; the old fine height stays as detail.
-fn rock_relief(l: &Layer, bump: f32, s: u32) -> Layer {
-    let n = l.n;
-    let h: Vec<f32> = (0..n * n)
-        .into_par_iter()
-        .map(|i| {
-            let (u, v) = ((i % n) as f32 / n as f32, (i / n) as f32 / n as f32);
-            let (wu, wv) = (pfbm(u, v, 4, 4, 3, s + 1) * 0.06, pfbm(u, v, 4, 4, 3, s + 2) * 0.06);
-            let (f1, f2, id, _) = pworley_v(u + wu * 2.0, v + wv * 2.0, 5, 5, s + 3);
-            let joint = smoothstep(0.0, 0.07, f2 - f1 + pfbm(u, v, 30, 30, 2, s + 7) * 0.03);
-            let facet = 0.26 + 0.60 * id;
-            let lump = pfbm(u, v, 3, 3, 4, s + 4) * 0.16;
-            let pit = smoothstep(0.25, 0.6, pfbm(u, v, 24, 24, 3, s + 5)) * 0.10;
-            let grit = pfbm(u, v, 90, 90, 2, s + 6) * 0.035;
-            ((facet + lump - pit + grit) * (0.62 + 0.38 * joint) * (0.65 + 0.35 * l.a[i][3])).clamp(0.0, 1.0)
-        })
-        .collect();
-    let col: Vec<Vec3> = l.a.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
-    let rough: Vec<f32> = l.b.iter().map(|p| p[2]).collect();
-    finish_surface(n, bump, &col, &h, &rough, None)
-}
-
 pub fn build_surfaces(n: usize) -> Vec<Layer> {
     let bark = move |layer: u32, bump: f32| -> Box<dyn Fn() -> Layer + Send + Sync> { Box::new(move || surface(n, bump, move |u, v| bark_texel(layer, u, v))) };
+    let scan = move |name: &'static str, tone: [f32; 3]| -> Box<dyn Fn() -> Layer + Send + Sync> {
+        Box::new(move || {
+            let mut s = crate::scans::load("ground", name, Some(n as u32)).unwrap_or_else(|| panic!("the scan ground/{name} is missing"));
+            s.recolour(tone);
+            let mut l = s.layer();
+            l.b.iter_mut().for_each(|p| p[2] = 0.7 + 0.3 * p[2]);
+            l
+        })
+    };
     let jobs: Vec<Box<dyn Fn() -> Layer + Send + Sync>> = vec![
         bark(SURF_OAK, bump_for(SURF_RELIEF_M[SURF_OAK as usize], 0.75)),
         bark(SURF_BIRCH, 4.6),
@@ -860,10 +790,11 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         bark(SURF_SPRUCE, bump_for(SURF_RELIEF_M[SURF_SPRUCE as usize], 0.55)),
         Box::new(move || bark_dead(n)),
         Box::new(move || wood_rings(n)),
-        Box::new(move || rock_surface(n, 800)),
-        Box::new(move || moss_surface(n, 20, 900)),
-        Box::new(move || crate::groundtex::rock(n)), // (ground agent) SURF_BEDROCK
-        Box::new(move || crate::groundtex::leaf_litter(n)), // (ground agent) SURF_LITTER
+        // (photo scans, the ones the ground is laid with: a boulder is a piece of the rock it lies on)
+        scan("granite", [0.193, 0.185, 0.172]),
+        scan("moss", [0.064, 0.101, 0.024]),
+        scan("limestone", [0.197, 0.187, 0.171]),
+        scan("litter", [0.112, 0.075, 0.047]),
         Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_PALM as usize], 0.5), palm_texel)),
         Box::new(move || surface(n, 6.0, cactus_texel)),
         Box::new(move || surface(n, 3.0, bamboo_texel)),
@@ -872,8 +803,6 @@ pub fn build_surfaces(n: usize) -> Vec<Layer> {
         Box::new(move || surface(n, bump_for(SURF_RELIEF_M[SURF_FIG as usize], 1.0), fig_texel)),
     ];
     let mut layers: Vec<Layer> = jobs.par_iter().map(|j| j()).collect();
-    // The boulder rock was drawn as a speckled face with hairline cracks: almost no height to trace.
-    layers[SURF_ROCK as usize] = rock_relief(&layers[SURF_ROCK as usize], bump_for(SURF_RELIEF_M[SURF_ROCK as usize], 2.4), 811);
     // Dead wood is painted brighter than its reflectance; the bark layers are authored as albedo.
     for p in layers[SURF_DEAD as usize].a.iter_mut() {
         p[0] *= 0.42;

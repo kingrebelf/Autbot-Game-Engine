@@ -425,27 +425,6 @@ fn humus_canvas(n: usize, s: u32, tint: Vec3) -> Canvas {
     cv
 }
 
-pub(crate) fn leaf_litter(n: usize) -> Layer {
-    let mut cv = humus_canvas(n, 500, Vec3::ONE);
-    let rng = Rng::new(501);
-    // True scale on the 1.7 m near tile: beech and oak leaves 5 to 10 cm, birch 3 to 5 cm, maple up to 12 cm.
-    let kinds = [Fallen::Beech, Fallen::Beech, Fallen::Beech, Fallen::Oak, Fallen::Oak, Fallen::Birch, Fallen::Maple, Fallen::Scrap, Fallen::Scrap];
-    strew_crumbs(&mut cv, &rng, 5000, 0.004);
-    // the compacted, half-rotted layer of earlier years
-    strew_leaves(&mut cv, &rng, 2600, (0.030, 0.052), &kinds, (0.75, 1.0), Vec3::splat(0.80), 7000);
-    for _ in 0..26 {
-        lay_twig(&mut cv, &rng, (0.05, 0.30), (1.0, 2.6));
-    }
-    strew_crumbs(&mut cv, &rng, 2500, 0.006);
-    // last autumn's leaves on top
-    strew_leaves(&mut cv, &rng, 2300, (0.032, 0.058), &kinds, (0.0, 0.7), Vec3::ONE, 17000);
-    for _ in 0..16 {
-        lay_twig(&mut cv, &rng, (0.03, 0.22), (0.9, 2.2));
-    }
-    strew_crumbs(&mut cv, &rng, 1200, 0.008);
-    finish(cv, 7.5, 0.80)
-}
-
 fn needle_litter(n: usize) -> Layer {
     let mut cv = base_canvas(n, 520, Vec3::new(1.05, 0.85, 0.75));
     let rng = Rng::new(521);
@@ -481,92 +460,6 @@ fn needle_litter(n: usize) -> Layer {
 fn smoothstep01(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-/// Bedded, jointed rock. `v` runs up a cliff face in the side projections of
-/// terrain.wgsl, so beds are bands of constant `v`: each bed has its own
-/// hardness (harder beds stand proud as ledges), is cut by its own vertical
-/// joints, and weathers with pits, iron staining and crustose lichen.
-pub(crate) fn rock(n: usize) -> Layer {
-    const BEDS: i32 = 9;
-    surface(n, 9.0, |u, v| {
-        let big = pfbm(u, v, 3, 3, 5, 620);
-        let mid = pfbm(u, v, 13, 13, 4, 621);
-        let fine = pfbm(u, v, 60, 60, 3, 627);
-        let speck = pfbm(u, v, 190, 190, 2, 622);
-        // bedding: jittered band edges, gently undulating
-        let vv = (v + 0.045 * pfbm(u, v, 2, 2, 3, 628) + 0.016 * mid + 0.004 * fine).rem_euclid(1.0) * BEDS as f32;
-        let edge = |i: i32| i as f32 + (hashf(i.rem_euclid(BEDS), 3, 630) - 0.5) * 0.92;
-        let mut bi = vv.floor() as i32;
-        if vv < edge(bi) {
-            bi -= 1;
-        }
-        let (e0, e1) = (edge(bi), edge(bi + 1));
-        let bed = bi.rem_euclid(BEDS);
-        let hb = hashf(bed, 5, 631);
-        // some beds are massive: the bedding plane above them is healed (seen from both sides: the bed
-        // above a healed plane used to draw its half of the seam anyway, a groove with one wall)
-        let is_open = |b: i32| -> f32 { if hashf(b.rem_euclid(BEDS), 7, 632) > 0.4 { 1.0 } else { 0.0 } };
-        let (open, open_lo) = (is_open(bed), is_open(bed - 1));
-        let (d_lo, d_hi) = ((vv - e0) / BEDS as f32, (e1 - vv) / BEDS as f32);
-        let d_bed = (d_lo + (1.0 - open_lo) * 9.0).min(d_hi + (1.0 - open) * 9.0);
-        // joints: each bed breaks into blocks of its own width
-        let blocks = 1 + (hashf(bed, 9, 633) * 2.6) as i32;
-        // joints lean and wander instead of running plumb
-        let lean = (hashf(bed, 15, 640) - 0.5) * 1.6;
-        let uu = (u + hashf(bed, 11, 634) + 0.035 * mid + 0.06 * big + 0.05 * pfbm(u, v, 5, 5, 3, 641) + lean * (vv - e0) / BEDS as f32).rem_euclid(1.0) * blocks as f32;
-        let ji = uu.floor() as i32;
-        let jit = |i: i32| i as f32 + (hashf(i.rem_euclid(blocks), bed, 635) - 0.5) * 0.6;
-        let mut bj = ji;
-        if uu < jit(bj) {
-            bj -= 1;
-        }
-        let d_joint = (uu - jit(bj)).min(jit(bj + 1) - uu) / blocks as f32;
-        let block_id = hashf(bj.rem_euclid(blocks), bed + 40, 636);
-        let wide = 0.6 + 0.9 * (mid * 0.5 + 0.5);
-        let seam = 1.0 - smoothstep01(d_bed / (0.0030 * wide));
-        let joint = (1.0 - smoothstep01(d_joint / (0.0022 * wide))) * smoothstep01((big + 0.35) * 2.0);
-        // hairline fractures running across the beds
-        let (f1, f2, _) = pworley(u + mid * 0.02, v * 0.6 + big * 0.02, 4, 3, 623);
-        let frac = 1.0 - smoothstep01((f2 - f1) / 0.012);
-        // Joints and fractures are not drawn into the tile: a few distinctive cracks repeating every
-        // tile read as a stamped motif across a whole cliff. The shader draws them in world space.
-        let _ = (joint, frac);
-        let crack = seam;
-        // The height map can only carry what its texels resolve (15 mm each on the ground). A groove
-        // two texels wide, or a step from one bed to the next within one texel, comes back from the
-        // bilinear filter as full depth at every texel column and half depth between them wherever it
-        // runs at an angle to the grid, and the relief trace (terrain.wgsl) showed that as a row of
-        // pits one texel apart along every bedding plane. So in the height the seam is at least five
-        // texels wide at half its depth, and a bed reaches its own level over five texels; the colour
-        // keeps the narrow dark line.
-        let groove = 1.0 - smoothstep01(d_bed / (0.0052 * wide.max(1.0)));
-        let ramp = |d: f32| 0.5 - 0.5 * smoothstep01(d / 0.0026);
-        let hb_h = hb + (hashf((bed - 1).rem_euclid(BEDS), 5, 631) - hb) * ramp(d_lo) + (hashf((bed + 1).rem_euclid(BEDS), 5, 631) - hb) * ramp(d_hi);
-        // rounded arrises: blocks fall away towards their edges
-        let round = (-d_bed / 0.012).exp();
-        let pit = smoothstep01((fine * 0.6 + speck * 0.5 - 0.35) * 3.0);
-        // blocks stand proud or have dropped out; each face is slightly out of true
-        let skew = (hashf(bj.rem_euclid(blocks), bed + 80, 642) - 0.5) * ((uu - jit(bj)) / (jit(bj + 1) - jit(bj)).max(0.05) - 0.5);
-        let h = (0.55 + (hb_h - 0.5) * 0.26 + (block_id - 0.5) * 0.0 + skew * 0.0 + big * 0.10 + mid * 0.09 + fine * 0.04 - pit * 0.05 - round * 0.10 - groove * 0.36).clamp(0.0, 1.0);
-        // colour: cool grey beds with warmer and darker ones between, weathered pale on proud faces
-        let mut c = mix3(Vec3::new(0.150, 0.150, 0.150), Vec3::new(0.300, 0.290, 0.270), hb * 0.6 + big * 0.25 + 0.2);
-        c = mix3(c, Vec3::new(0.245, 0.200, 0.150), smoothstep01((hashf(bed, 13, 637) - 0.6) * 4.0) * 0.6);
-        c *= 0.895 + 0.22 * mid + 0.16 * big + 0.08 * speck;
-        // iron staining seeping down from seams, dark damp streaks below ledges
-        let seep = smoothstep01((pfbm(u, v * 0.25, 26, 3, 3, 638) - 0.15) * 2.5) * (1.0 - smoothstep01((vv - e0) / 0.9));
-        c = mix3(c, Vec3::new(0.200, 0.120, 0.060), seep * 0.35 * smoothstep01((big + 0.3) * 2.0));
-        c = mix3(c, c * 0.62, smoothstep01((pfbm(u + mid * 0.02, v * 0.2, 23, 2, 2, 639) - 0.3) * 3.0) * 0.3 * smoothstep01(big + 0.5));
-        c = mix3(c, Vec3::new(0.035, 0.032, 0.029), crack * 0.8);
-        c *= 1.0 - 0.25 * pit;
-        // crustose lichen: pale grey-green rosettes, a few mustard ones
-        let lich = pworley(u + mid * 0.012, v + big * 0.012, 14, 14, 626);
-        let rad = 0.42 * lich.2;
-        let spot = (1.0 - smoothstep01((lich.0 + fine * 0.06 - rad * 0.55) / (rad * 0.35).max(0.01))) * smoothstep01((lich.2 - 0.74) / 0.10) * smoothstep01((big + mid * 0.5 + 0.15) / 0.4) * (1.0 - crack);
-        let lc = if lich.2 > 0.94 { Vec3::new(0.40, 0.29, 0.085) } else { mix3(Vec3::new(0.33, 0.36, 0.29), Vec3::new(0.43, 0.44, 0.39), (lich.2 * 9.0).fract()) };
-        c = mix3(c, lc * (0.8 + 0.3 * speck), spot * 0.45);
-        (c, h, 0.82 - 0.12 * hb + 0.08 * spot)
-    })
 }
 
 #[cfg(test)]

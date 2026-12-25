@@ -2320,15 +2320,15 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         if (bedrock) {
             // (ground agent) outcrops are the terrain's own rock: same world-anchored side
             // projections, tile and dip as the rock layer in terrain.wgsl, so beds run through
-            let tf = 15.3;
+            let tf = 15.3 / 4.0;
             let wpp = (i.rel + (G.cam_pos.xyz - floor(G.cam_pos.xyz / tf) * tf)) / tf;
             let wq = vec3f(wpp.x, wpp.y + wpp.x * 0.17 - wpp.z * 0.11, wpp.z);
             let e1 = dp1 / tf; let e2 = dp2 / tf;
             let f1 = vec3f(e1.x, e1.y + e1.x * 0.17 - e1.z * 0.11, e1.z);
             let f2 = vec3f(e2.x, e2.y + e2.x * 0.17 - e2.z * 0.11, e2.z);
             on = m.normal;
-            px = wq.zy + vec2f(0.37, 0.61); py = wq.xz * 3.0; pz = wq.xy + vec2f(0.37, 0.61);
-            gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz * 3.0; gy2 = f2.xz * 3.0; gz1 = f1.xy; gz2 = f2.xy;
+            px = wq.zy; py = wq.xz; pz = wq.xy;
+            gx1 = f1.zy; gx2 = f2.zy; gy1 = f1.xz; gy2 = f2.xz; gz1 = f1.xy; gz2 = f2.xy;
         }
         // Relief, by the same rule as bark and the terrain's rock: the height map is traced on the
         // projection that faces the surface most squarely, and the point found under the surface is
@@ -2350,29 +2350,16 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
         }
         var w = pow(abs(on), vec3f(4.0));
         w /= (w.x + w.y + w.z);
-        let a0 = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
+        let a = textureSampleGrad(surf_a, veg_samp, px, layer, gx1, gx2) * w.x + textureSampleGrad(surf_a, veg_samp, py, layer, gy1, gy2) * w.y + textureSampleGrad(surf_a, veg_samp, pz, layer, gz1, gz2) * w.z;
         let bx = textureSampleGrad(surf_b, veg_samp, px, layer, gx1, gx2);
         let by = textureSampleGrad(surf_b, veg_samp, py, layer, gy1, gy2);
         let bz = textureSampleGrad(surf_b, veg_samp, pz, layer, gz1, gz2);
-        var b = bx * w.x + by * w.y + bz * w.z;
-        var a = a0;
-        if (bedrock) {
-            // (ground agent) the terrain's near tile (1.7 m) carries the close grain: without it
-            // a 3 m outcrop shows a blurred corner of the 15 m tile and reads as putty
-            let s9 = vec2f(0.37, 0.61);
-            let an = textureSampleGrad(surf_a, veg_samp, (px - s9) * 9.0, layer, gx1 * 9.0, gx2 * 9.0) * w.x + textureSampleGrad(surf_a, veg_samp, py * 3.0, layer, gy1 * 3.0, gy2 * 3.0) * w.y + textureSampleGrad(surf_a, veg_samp, (pz - s9) * 9.0, layer, gz1 * 9.0, gz2 * 9.0) * w.z;
-            // same mix as ground_layer() in terrain.wgsl: near grain tinted by the far tile's colour
-            let nw = 1.0 - smoothstep(18.0, 70.0, length(i.rel));
-            let far_avg = textureSampleLevel(surf_a, veg_samp, px, layer, 5.0) * w.x + textureSampleLevel(surf_a, veg_samp, py, layer, 5.0) * w.y + textureSampleLevel(surf_a, veg_samp, pz, layer, 5.0) * w.z;
-            let near_avg = textureSampleLevel(surf_a, veg_samp, vec2f(0.5), layer, 9.0);
-            let tinted = vec4f(an.rgb * clamp(far_avg.rgb / max(near_avg.rgb, vec3f(0.01)), vec3f(0.6), vec3f(1.6)), an.a);
-            a = mix(a, tinted, nw);
-        }
+        let b = bx * w.x + by * w.y + bz * w.z;
         // (ground agent) rock tone: per-vertex tone, a broad object-space drift so the 2.4 m tile
         // never reads as a pattern, darker rain-streaked sides and paler bleached tops
         let drift = fbm(i.opos.xz * 0.8 + i.opos.yy * 0.6 + vec2f(f32(i.seed % 13u)), 3u, 77u);
         let streak = fbm(vec2f(i.opos.x * 2.6 + i.opos.z * 1.9, i.opos.y * 0.35), 3u, 76u) * (1.0 - abs(on.y));
-        m.albedo = a.rgb * select(i.basis, vec3f(1.0), bedrock || layer == SURF_LITTER) * i.color.r * select(0.36, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
+        m.albedo = a.rgb * select(i.basis, vec3f(1.0), bedrock || layer == SURF_LITTER) * i.color.r * select(0.72, 0.76, bedrock) * (1.0 + 0.22 * drift) * (1.0 - 0.28 * smoothstep(0.0, 0.5, streak)) * mix(0.9, select(1.02, 1.1, bedrock), smoothstep(0.2, 0.9, on.y)); // (ground agent) loose stone: weathered grey, not chalk
         // (ground agent) bedrock carries the terrain rock's own tone (its mean weathering factor), nothing per object
         if (bedrock) {
             // the same world-anchored weathering fields as the rock layer in terrain.wgsl (var1, var2, patch_n there)
@@ -2384,19 +2371,6 @@ fn veg_material(i: VOut, front: bool, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2:
             // strongly coloured beds of the far tile would paint a whole slab face one hue: keep them faint
             let grey = vec3f(dot(a.rgb, vec3f(0.3, 0.6, 0.1)));
             m.albedo = mix(a.rgb, grey * vec3f(1.02, 1.0, 0.96), 0.55) * mix(vec3f(0.80, 0.86, 0.80), vec3f(1.08, 1.05, 1.0), var2) * mix(0.58, 1.05, smoothstep(0.16, 0.66, wth)) * 0.9;
-        }
-        if (!bedrock && layer != SURF_LITTER) {
-            // (ground agent) crisp crystal grain within a few metres: the 2.4 m tile alone goes soft at arm's length
-            // crystals a few millimetres across, each its own tone (pale feldspar, grey quartz, dark
-            // mica flecks), anchored in the world: sharp however close the camera comes
-            let dw = 1.0 - smoothstep(2.0, 6.0, length(i.rel));
-            if (dw > 0.0) {
-                let wpr = wpos_from_rel(0u, i.rel);
-                let c1 = cellular3(wpr, 230, 0u, 91u);
-                let c2 = cellular3(wpr, 64, 0u, 92u);
-                let grain = mix(0.78, 1.20, c1.y) * mix(0.90, 1.10, c2.y) * (1.0 - 0.45 * step(c1.y, 0.11)) * (1.0 - 0.18 * smoothstep(0.35, 0.55, c1.x));
-                m.albedo *= mix(1.0, grain, dw);
-            }
         }
         // (ground agent) heaps of drifted leaves wear the forest floor's own litter texture
         if (layer == SURF_LITTER) { m.albedo = a.rgb * i.color.r; }
