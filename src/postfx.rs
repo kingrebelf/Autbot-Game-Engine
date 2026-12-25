@@ -254,7 +254,7 @@ impl PostFx {
         };
         // (the vol pass reads the scene and the exposure for the crepuscular rays)
         let bg_vol = bg("vol", &hdr, dummy, exposure, dummy_dist, &depth);
-        let bg_vol_apply = bg("vol apply", &vol, dummy, dummy, dummy_dist, dummy_depth);
+        let bg_vol_apply = bg("vol apply", &vol, dummy, dummy, dummy_dist, &depth);
         let motion = view(device, "motion", w, h, MOTION);
         let bg_motion = bg("motion", dummy, dummy, dummy, dummy_dist, &depth);
         let bg_taa = [0, 1].map(|p: usize| bg("taa", &hdr, &hist[1 - p], dummy, dummy_dist, &depth));

@@ -313,7 +313,6 @@ fn bird_hash(c: vec2f, k: f32) -> f32 {
     return fract(sin(dot(c, vec2f(127.1, 311.7)) + k * 74.7) * 43758.5453);
 }
 
-// One bird at `pb` (metres from the eye) flying along `hd`, wings `span` metres across at flap angle `flap`.
 // A jagged line: straight runs between random points, the way a lightning channel kinks.
 fn jag(x: f32, seed: f32) -> f32 {
     let i = floor(x);
@@ -322,6 +321,133 @@ fn jag(x: f32, seed: f32) -> f32 {
     return mix(a, b, x - i) - 0.5;
 }
 
+// ---------------------------------------------------------------- lightning
+// A stroke stands in the world: at its own distance, from the base of the cloud to the ground (engine.rs `strike`).
+// It is drawn on an upright sheet facing the eye, in metres: x across, y above the ground.
+
+// Sideways wander of a channel at `y`: kinks of every size from a few hundred metres down to a few.
+fn bolt_wander(y: f32, seed: f32, big: f32) -> f32 {
+    return big * jag(y / 430.0, seed) + 0.40 * big * jag(y / 140.0, seed + 3.1) + 0.15 * big * jag(y / 47.0, seed + 7.7) + 0.055 * big * jag(y / 15.0, seed + 11.3);
+}
+
+fn bolt_hash(k: f32, seed: f32) -> f32 { return fract(sin(k * 91.7 + seed * 7.13) * 43758.5453); }
+
+// The trunk, over its foot.
+fn bolt_trunk(y: f32, seed: f32) -> f32 { return bolt_wander(y, seed, 230.0) - bolt_wander(0.0, seed, 230.0); }
+
+// Light of a thin channel `d` metres away, seen with pixels `pix` metres wide: the hot core and the glow the eye
+// and the damp air spread round it.
+fn bolt_line(d: f32, w: f32, pix: f32) -> f32 {
+    let r = max(w, 0.65 * pix);
+    let q = d / r;
+    return exp(-q * q) * min(w / r * 1.8, 1.0) + 0.030 * w / (d + 2.0 * r) * exp(-d / 160.0);
+}
+
+// All of a stroke at the place (x, y) of its sheet, `base` metres high. `first` 0..1: the first stroke, whose
+// leader still lights its branches (those after it run down the trunk alone).
+fn bolt(x: f32, y: f32, base: f32, seed: f32, first: f32, pix: f32) -> f32 {
+    if (y < -60.0 || y > base * 1.05 || abs(x) > base * 0.95) { return 0.0; }
+    let e = max(1.5, 0.7 * pix);
+    let c0 = bolt_trunk(y, seed);
+    let sl = (bolt_trunk(y + e, seed) - c0) / e;
+    var out = bolt_line(abs(x - c0) / sqrt(1.0 + sl * sl), 1.7, pix) * 1.0;
+    if (first <= 0.01) { return out; }
+    // branches leave the trunk downwards and outwards, thinner and dimmer the farther they get, and fork again
+    for (var k = 0; k < 11; k++) {
+        let fk = f32(k);
+        let h1 = bolt_hash(fk + 1.0, seed);
+        let h2 = bolt_hash(fk + 21.0, seed);
+        let h3 = bolt_hash(fk + 41.0, seed);
+        let y0 = base * (0.16 + 0.80 * (fk + h1) / 11.0);
+        let long = base * (0.07 + 0.42 * h2 * h2) * min(y0 / base + 0.25, 1.0);
+        let down = y0 - y;
+        if (down < -4.0 || down > long + 4.0) { continue; }
+        let side = select(-1.0, 1.0, bolt_hash(fk + 61.0, seed) > 0.5);
+        let lean = side * (0.35 + 1.05 * h3);
+        let sd = seed + 17.0 + fk * 5.3;
+        let x0 = bolt_trunk(y0, seed);
+        let ease = min(max(down, 0.0) / 60.0, 1.0);
+        let cx = x0 + lean * down * (1.0 - 0.25 * down / long) + (bolt_wander(y, sd, 120.0) - bolt_wander(y0, sd, 120.0)) * ease;
+        let cx1 = x0 + lean * (down - e) * (1.0 - 0.25 * (down - e) / long) + (bolt_wander(y + e, sd, 120.0) - bolt_wander(y0, sd, 120.0)) * ease;
+        let s1 = (cx1 - cx) / e;
+        let u = clamp(down / long, 0.0, 1.0);
+        let dim = first * (0.16 + 0.34 * h2) * pow(1.0 - u, 0.8) * smoothstep(-4.0, 4.0, down);
+        out += dim * bolt_line(abs(x - cx) / sqrt(1.0 + s1 * s1), 1.0, pix);
+        for (var j = 0; j < 2; j++) {
+            let fj = fk * 2.0 + f32(j) + 100.0;
+            let d1 = long * (0.15 + 0.6 * bolt_hash(fj, seed));
+            let l2 = long * (0.18 + 0.35 * bolt_hash(fj + 50.0, seed));
+            let dn = down - d1;
+            if (dn < -3.0 || dn > l2) { continue; }
+            let yb = y0 - d1;
+            let xb = x0 + lean * d1 * (1.0 - 0.25 * d1 / long) + (bolt_wander(yb, sd, 120.0) - bolt_wander(y0, sd, 120.0)) * min(d1 / 60.0, 1.0);
+            let l3 = lean + (bolt_hash(fj + 90.0, seed) - 0.5) * 2.6;
+            let sj = sd + 31.0 + f32(j) * 9.0;
+            let cj = xb + l3 * dn + (bolt_wander(y, sj, 70.0) - bolt_wander(yb, sj, 70.0)) * min(max(dn, 0.0) / 30.0, 1.0);
+            let u2 = clamp(dn / l2, 0.0, 1.0);
+            out += first * 0.20 * (1.0 - u2) * (1.0 - 0.6 * u) * smoothstep(-3.0, 3.0, dn) * bolt_line(abs(x - cj) / sqrt(1.0 + l3 * l3), 0.7, pix);
+        }
+    }
+    return out;
+}
+
+// What a stroke adds to the sky in the direction `dir`. `clear`: how much of the sky behind the cloud shows here.
+fn lightning_sky(dir: vec3f, clear: f32) -> vec3f {
+    let fl = G.inertial0.w;
+    let az = G.inertial1.w;
+    let dist = max(abs(G.swell2.z), 200.0);
+    let seed = floor(G.swell2.w);
+    let age = fract(G.swell2.w);
+    let above = max(G.cam_pos.y - G.light3.x, 0.0);
+    let base = max(CLOUD_BASE - max(G.light3.x, 0.0), 500.0);
+    let sdir = vec2f(sin(az), -cos(az));
+    let hl = max(length(dir.xz), 1e-4);
+    let hd = dir.xz / hl;
+    let ca = dot(hd, sdir);
+    let blue = vec3f(0.72, 0.82, 1.0);
+    var col = vec3f(0.0);
+    // The cloud lit from inside round the stroke: thick billows stay dark in front of it, thin places glow.
+    if (dir.y > 0.0) {
+        let reach = min((base - above) / max(dir.y, 0.03), 40000.0);
+        let hit = dir.xz * reach;
+        let foot = sdir * dist;
+        let r = length(hit - foot);
+        let pw = wpos_from_rel(0u, dir * reach);
+        let a = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(wpos_add(pw, vec3f(seed * 37.0, 0.0, seed * 11.0)), 13u), 0.0);
+        let b = textureSampleLevel(cloud_noise, noise_sampler, tile_uvw(pw, 11u), 1.0);
+        let thin = 1.0 - a.r * 0.75 - (b.g - 0.4) * 0.35;
+        // where in the cloud it burns: a few places along its way, not one round lamp
+        let c1 = foot + (vec2f(bolt_hash(3.0, seed), bolt_hash(4.0, seed)) - 0.5) * 3600.0;
+        let c2 = foot + (vec2f(bolt_hash(5.0, seed), bolt_hash(6.0, seed)) - 0.5) * 6000.0;
+        let k1 = length(hit - c1);
+        let k2 = length(hit - c2);
+        let inside = 1.2 * exp(-r * r / 1.6e6) + 0.9 * exp(-k1 * k1 / 2.6e6) + 0.6 * exp(-k2 * k2 / 4.0e6) + 0.30 * exp(-r / 5000.0);
+        let hush = exp(-length(hit) / 16000.0) * smoothstep(0.0, 0.05, dir.y);
+        col += blue * (fl * 6.0 * inside * (0.12 + 1.5 * thin * thin * thin) * hush * (1.0 - 0.75 * clear));
+    }
+    // all of the sky and the rain in it pale for the moment
+    let near = 0.5 + 0.5 * ca;
+    col += blue * (fl * (0.22 + 0.75 * near * near * near * exp(-dist / 7000.0)) * (0.35 + 0.65 * smoothstep(0.6, 0.0, abs(dir.y - 0.08))));
+    if (G.swell2.z > 0.0 && ca > 0.05) {
+        let x = dist * (hd.x * sdir.y - hd.y * sdir.x) / ca;
+        let far = dist / ca;
+        let y = above + far * dir.y / hl;
+        let pix = G.screen.w * far;
+        let first = select(0.10, 1.0, age < 0.10);
+        // (rain hides the far ones, and takes their blue)
+        let veil = exp(-dist * (0.00010 + 0.00016 * G.style.w));
+        let tint = mix(vec3f(1.0, 0.72, 0.52), vec3f(0.86, 0.90, 1.0), smoothstep(0.15, 0.75, veil));
+        // it comes out of the ragged base of the cloud
+        let frayed = 1.0 - smoothstep(0.80, 0.99, y / base + 0.10 * jag(x / 90.0, seed + 5.0));
+        col += tint * (fl * veil * 90.0 * bolt(x, y, base, seed, first, pix) * frayed);
+        // its glow in the falling rain
+        let gd = abs(x - bolt_trunk(clamp(y, 0.0, base), seed));
+        col += tint * (fl * veil * frayed * (0.55 * exp(-gd / 260.0) + 1.6 * exp(-gd / 45.0)) * smoothstep(-200.0, 100.0, y));
+    }
+    return col;
+}
+
+// One bird at `pb` (metres from the eye) flying along `hd`, wings `span` metres across at flap angle `flap`.
 fn bird_shape(dir: vec3f, pb: vec3f, hd: vec3f, span: f32, flap: f32) -> f32 {
     let d = length(pb);
     let bd = pb / d;
@@ -533,8 +659,6 @@ fn fs(i: VOut) -> @location(0) vec4f {
         }
         col *= 1.0 + 0.06 * bow_i * (1.0 - smoothstep(38.0, 40.5, ang)) - 0.05 * bow_i * smoothstep(42.4, 43.6, ang) * (1.0 - smoothstep(49.2, 50.4, ang));
     }
-    // Lightning: the cloud glows around the strike, and the channel itself shows below the cloud base
-    // as a thin jagged line from the cloud to the ground.
     // thick fog hides the sky too: the same height fog that veils the land, looked through to its top
     let fog_x = max(G.fog.x - 0.0004, 0.0) * G.space.y;
     if (fog_x > 0.0) {
@@ -543,28 +667,13 @@ fn fs(i: VOut) -> @location(0) vec4f {
         let veil = sky_radiance(normalize(vec3f(dir.x, 0.02, dir.z)));
         let sun_amt = pow(max(dot(dir, G.sun_dir.xyz), 0.0), 8.0);
         col = mix(col, veil + G.sun_color.rgb * G.sun_dir.w * 0.25 * sun_amt, 1.0 - exp(-tau));
+        // a pale disc: what of the sun comes straight through, and the bright air close round it
+        let ds = dot(dir, G.sun_true.xyz);
+        let open = cl.a * smoothstep(-0.02, 0.02, G.sun_true.y) * (1.0 - G.style.y);
+        let seen = open * exp(-0.55 * tau);
+        col += G.sun_color.rgb * (seen * (9.0 * smoothstep(0.99985, 0.99993, ds) + 0.9 * exp((ds - 1.0) * 1500.0) + 0.35 * exp((ds - 1.0) * 60.0)));
     }
-    let fl = G.inertial0.w;
-    if (fl > 0.0) {
-        let az = G.inertial1.w;
-        let sdir = vec2f(sin(az), -cos(az));
-        let hd = normalize(dir.xz + vec2f(1e-5, 0.0));
-        let ca = dot(hd, sdir);
-        let near = smoothstep(-0.2, 1.0, ca);
-        let glow = (0.25 + 1.6 * near * near * near) * (0.35 + 0.65 * smoothstep(0.5, 0.0, abs(dir.y - 0.12)));
-        col += vec3f(0.72, 0.84, 1.0) * fl * glow * 3.0 * (1.0 - 0.5 * cl.a);
-        if (ca > 0.9 && dir.y > -0.02 && dir.y < 0.5) {
-            // sideways offset from the strike line, in radians, and the channel's wander with height
-            let dx = hd.x * sdir.y - hd.y * sdir.x;
-            let h = dir.y;
-            let sd = az * 37.0;
-            let path = 0.060 * jag(h * 16.0, sd) + 0.026 * jag(h * 47.0, sd + 3.1) + 0.010 * jag(h * 140.0, sd + 7.7);
-            let wdt = 0.0009 + G.screen.w;
-            let core = 1.0 - smoothstep(wdt * 0.5, wdt * 1.6, abs(dx - path));
-            let halo = exp(-abs(dx - path) * 260.0) * 0.25;
-            col += vec3f(0.85, 0.9, 1.0) * fl * (core * 60.0 + halo * 6.0) * smoothstep(0.5, 0.36, dir.y);
-        }
-    }
+    if (G.inertial0.w > 0.0) { col += lightning_sky(dir, cl.a); }
     if (G.misc.w > 0.0) { col = water_fog(col, dir * 1.0e5); }
     return vec4f(col, 1.0);
 }
