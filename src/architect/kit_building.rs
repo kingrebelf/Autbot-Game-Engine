@@ -13,6 +13,8 @@
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+#[path = "kit_open.rs"]
+mod kit_open;
 #[path = "kit_towers.rs"]
 mod kit_towers;
 pub use kit_towers::{FAR_PUNCHED, FAR_RIBBON, far_tower, far_windows};
@@ -4865,7 +4867,7 @@ fn hall(k: &mut Kb, c: &Cx, r: &mut R) {
     }
     sign_band(k, &st, &Fr::new(Vec3::new(x0, 0.0, z0 + 0.55), Vec3::X), [c.w * 0.5 - (c.w * 0.18).min(9.0), c.w * 0.5 + (c.w * 0.18).min(9.0)], [h - 1.3, h - 0.1], 0.2, r);
     let zs = z0 + front_d;
-    if c.is(&["airport_terminal"]) || s.category != "transport" {
+    if c.is(&["airport_terminal"]) || matches!(s.form.as_str(), "airfield" | "airport") || s.category != "transport" {
         // the gates behind it under a lower roof, glazed all round. (A terminal's rooms fill its whole footprint to the
         // full height, src/architect/terminal.rs: a shell smaller than they are lets their lamps show in the sky)
         let whole = c.is(&["airport_terminal"]);
@@ -9193,6 +9195,11 @@ fn compose_shell(s: &KitSpec) -> Kb {
         "modern_villa" => villa_modern(k, c, r),
         "arcade" => market_hall(k, c, r),
         "marina" => marina(k, c, r),
+        "parking" => kit_open::garage(k, c, r),
+        "vertiport" => kit_open::vertiport(k, c, r),
+        "fountain" => kit_open::fountain_house(k, c, r),
+        "stepwell" => kit_open::stepwell(k, c, r),
+        "airfield" | "airport" => hall(k, c, r),
         _ => match s.building.as_str() {
             "barn" | "tithe_barn" | "boathouse" => barn(k, c, r),
             "smithy" | "latrine_block" => outbuilding(k, c, r),
@@ -9255,7 +9262,7 @@ mod tests {
     use super::*;
 
     /// Forms the canvas draws with its own code (or not as a building at all).
-    const ELSEWHERE: [&str; 13] = ["park", "pitch", "construction_site", "rail_yard", "airfield", "airport", "vertiport", "parking", "fountain", "stepwell", "stone_circle", "mound", "racetrack"];
+    const ELSEWHERE: [&str; 7] = ["park", "pitch", "construction_site", "rail_yard", "stone_circle", "mound", "racetrack"];
 
     /// One spec per building type and style it can plausibly meet.
     fn specs() -> Vec<(String, KitSpec)> {

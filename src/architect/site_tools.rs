@@ -150,6 +150,12 @@ fn neighbours(except: &str) -> Vec<Neighbour> {
     out
 }
 
+/// The roads outside the towns (a town keeps its own clear by its radius): arterials, highways, freight roads.
+fn country_roads() -> Vec<([Vec2; 2], f32)> {
+    let ways = agent::plans_where(|_, p| (p.facility.is_none() && p.buildings.is_empty()).then(|| p.roads.iter().filter(|r| r.class != "path").map(|r| (geom::simplify(&r.xz(), 3.0), r.width_m * 0.5)).collect::<Vec<_>>()));
+    ways.into_iter().flatten().flat_map(|(l, half)| l.windows(2).map(|w| ([w[0], w[1]], half)).collect::<Vec<_>>()).collect()
+}
+
 fn pair(p: &Value, k: &str) -> Option<Vec2> {
     p.get(k).and_then(|v| serde_json::from_value::<[f32; 2]>(v.clone()).ok()).map(Vec2::from)
 }
@@ -241,6 +247,7 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
     let opt = SiteOptions { seed, plan: name.clone(), size: size.clone(), population: people, town: town_name.clone(), town_at: town.map(|t| t.at), industries: parts, beside: if beside == "town" { String::new() } else { beside.clone() }, wind_from_deg: wind };
     let heading = fnum(p, "heading").map(|h| h.rem_euclid(360.0));
     let others = neighbours(&name);
+    let country = country_roads();
     let side_to_town = |o: Vec2, d: Vec2| if town.is_some_and(|t| Vec2::new(-d.y, d.x).dot(t.at - o) < 0.0) { -1.0 } else { 1.0 };
     // ---- where
     // a size nobody asked for may shrink where the land has no room for it
@@ -260,7 +267,7 @@ pub fn plan_site(e: &mut Engine, p: &Value) -> Result<Value, String> {
         let size = size.to_string();
         let g = EngineGround(e);
         let km = fnum(p, "search_km");
-        let read = |c: Vec2, km: f32| Field::read(&g, c, km * 1000.0, (km * 1000.0 / 190.0).clamp(15.0, 90.0));
+        let read = |c: Vec2, km: f32| Field { roads: country.clone(), ..Field::read(&g, c, km * 1000.0, (km * 1000.0 / 190.0).clamp(15.0, 90.0)) };
         Ok(match kind.as_str() {
             "airport" => {
                 let found = match exact {

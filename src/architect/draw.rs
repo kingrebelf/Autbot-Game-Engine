@@ -413,142 +413,16 @@ fn draw_site(pt: &mut Painter, b: &super::settlement::Site) {
         draw_open_site(pt, b);
         return;
     }
-    if !matches!(b.form.as_str(), "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell") {
-        let spec = seated_spec(pt.e, b);
-        let (size, cy) = super::kit::building_box(&spec);
-        let what = if b.landmark { "landmark" } else { "building" };
-        let data = json!({"building": b.building, "label": b.label, "name": b.name, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
-        let pos = Vec3::new(b.obb.c.x, b.floor_y + cy, b.obb.c.y);
-        let name = spec.key();
-        let sp = spec.clone();
-        pt.put_kit(what, name, move || super::kit::building_unit(&sp), pos, [b.angle_deg, 0.0, 0.0], size, b.color, true, data);
-        if b.form == "marina" {
-            draw_marina(pt, b);
-        }
-        return;
-    }
-    let o: Obb = b.obb;
-    let c = o.c;
-    let (w, d) = (b.size[0], b.size[1]);
-    let yaw = b.angle_deg;
-    let base = b.ground_min - 0.6;
-    let body_top = b.floor_y + b.floors as f32 * b.floor_height_m;
-    let roof_h = (b.floor_y + b.height_m - body_top).max(0.0);
-    let data = json!({"building": b.building, "label": b.label, "site": b.id, "tier": b.tier, "floors": b.floors});
+    let spec = seated_spec(pt.e, b);
+    let (size, cy) = super::kit::building_box(&spec);
     let what = if b.landmark { "landmark" } else { "building" };
-    let fp = |k: &str, dflt: f32| b.form_params.get(k).copied().unwrap_or(dflt);
-    let solid = |pt: &mut Painter, pos: Vec3, scale: Vec3, color: [f32; 3], mesh: &str| {
-        pt.put(what, mesh, pos, [yaw, 0.0, 0.0], scale, color, 0.0, true, data.clone());
-    };
-    let at = |lx: f32, lz: f32| o.to_world(Vec2::new(lx, lz));
-    match b.form.as_str() {
-        "round" | "lighthouse" | "windmill" | "mill" | "capsule" | "cylinder_frame" => {
-            let h = body_top - base;
-            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d.min(w)), b.color, "cylinder");
-            if b.roof != "flat" && b.roof != "none" {
-                solid(pt, Vec3::new(c.x, body_top + roof_h.max(w * 0.4) * 0.5, c.y), Vec3::new(w * 1.1, roof_h.max(w * 0.4), d.min(w) * 1.1), b.roof_color, "cone");
-            }
-            if b.form == "windmill" {
-                let hub = Vec3::new(c.x, body_top + 1.0, c.y);
-                let face = o.to_world(Vec2::new(0.0, -w * 0.6)) - c;
-                let p = Vec3::new(face.x, 0.0, face.y) + hub;
-                pt.put(what, "cube", p, [yaw, 0.0, 45.0], Vec3::new(w * 2.2, 0.5, 0.3), [0.4, 0.3, 0.2], 0.0, false, data.clone());
-                pt.put(what, "cube", p, [yaw, 0.0, -45.0], Vec3::new(w * 2.2, 0.5, 0.3), [0.4, 0.3, 0.2], 0.0, false, data.clone());
-            }
-        }
-        "stadium" | "arena" | "bowl" | "half_bowl" | "racetrack" | "enclosure" | "theatre" => {
-            // a ring of stands round an open field
-            let h = (body_top - b.floor_y).max(6.0);
-            let ring = fp("stand_depth_m", (w.min(d) * 0.16).max(6.0));
-            let field_col = if b.form == "racetrack" { [0.3, 0.3, 0.32] } else { [0.3, 0.55, 0.28] };
-            solid(pt, Vec3::new(c.x, b.floor_y - 0.2, c.y), Vec3::new(w, 0.5, d), field_col, "cube");
-            for (lx, lz, sw, sd) in [(0.0, -(d - ring) * 0.5, w, ring), (0.0, (d - ring) * 0.5, w, ring), (-(w - ring) * 0.5, 0.0, ring, d - 2.0 * ring), ((w - ring) * 0.5, 0.0, ring, d - 2.0 * ring)] {
-                if b.form == "half_bowl" && lz > 0.0 {
-                    continue;
-                }
-                let q = at(lx, lz);
-                solid(pt, Vec3::new(q.x, base + (b.floor_y + h - base) * 0.5, q.y), Vec3::new(sw, b.floor_y + h - base, sd), b.color, "cube");
-            }
-        }
-        "dome" | "domes" | "geodesic_dome" | "domed_church" | "mosque" | "sahel_mosque" | "torus_hall" | "shells" => {
-            let h = body_top - base;
-            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d), b.color, "cube");
-            let r = w.min(d) * 0.8;
-            solid(pt, Vec3::new(c.x, body_top, c.y), Vec3::new(r, r * 0.9, r), b.roof_color, "sphere");
-            if b.form == "mosque" || b.form == "sahel_mosque" {
-                let q = at(w * 0.5 - 2.0, -d * 0.5 + 2.0);
-                let mh = fp("minaret_m", (body_top - base) * 2.2);
-                solid(pt, Vec3::new(q.x, base + mh * 0.5, q.y), Vec3::new(3.0, mh, 3.0), b.color, "cylinder");
-            }
-        }
-        "church" | "cathedral" | "temple" | "clock_tower" | "gatehouse" | "castle" | "palace" => {
-            let h = body_top - base;
-            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d), b.color, "cube");
-            roof(pt, what, &data, c, yaw, w, d, body_top, b);
-            // a tower at the front (a keep in the middle for castles)
-            let (tl, ts) = if b.form == "castle" { (0.0, w.min(d) * 0.35) } else { (-d * 0.5 + w.min(d) * 0.2, w.min(d) * 0.4) };
-            let th = fp("tower_m", (body_top - b.floor_y) * if b.form == "cathedral" { 3.0 } else { 2.0 }) + b.floor_y - base;
-            let q = at(0.0, tl);
-            solid(pt, Vec3::new(q.x, base + th * 0.5, q.y), Vec3::new(ts, th, ts), b.color, "cube");
-            if b.form == "church" || b.form == "cathedral" {
-                solid(pt, Vec3::new(q.x, base + th + ts * 0.9, q.y), Vec3::new(ts, ts * 1.8, ts), b.roof_color, "cone");
-            }
-        }
-        "pyramid" | "stepped" | "pagoda" | "temple_east" | "shikhara" | "mound" | "terraced_green" => {
-            let steps = if b.form == "pagoda" { b.floors.max(3) } else { 5 };
-            let total = (b.height_m).max(6.0);
-            let sh = total / steps as f32;
-            for i in 0..steps {
-                let f = 1.0 - i as f32 / steps as f32 * if b.form == "pagoda" { 0.45 } else { 0.85 };
-                let y0 = b.floor_y + i as f32 * sh;
-                let lo = if i == 0 { base } else { y0 };
-                let col = if b.form == "pagoda" && i % 2 == 1 { b.roof_color } else { b.color };
-                solid(pt, Vec3::new(c.x, (lo + y0 + sh) * 0.5, c.y), Vec3::new(w * f, y0 + sh - lo, d * f), col, "cube");
-            }
-        }
-        "needle" | "tower" | "skyscraper" | "tower_block" | "green_tower" | "sculpted" | "arcology" | "tether" => {
-            // a podium and a tower that steps in (setbacks) as it rises
-            let h = body_top - base;
-            let tiers = if h > 120.0 { 3 } else if h > 40.0 { 2 } else { 1 };
-            let mut y = base;
-            for i in 0..tiers {
-                let f = 1.0 - i as f32 * 0.18;
-                let th = if i + 1 == tiers { body_top - y } else { h / tiers as f32 };
-                solid(pt, Vec3::new(c.x, y + th * 0.5, c.y), Vec3::new(w * f, th, d * f), b.color, "cube");
-                y += th;
-            }
-            if b.form == "needle" || b.form == "tether" {
-                solid(pt, Vec3::new(c.x, body_top + roof_h.max(20.0) * 0.5, c.y), Vec3::new(1.5, roof_h.max(20.0), 1.5), [0.8, 0.8, 0.82], "cylinder");
-            }
-        }
-        "stone_circle" => {
-            let n = 12;
-            for i in 0..n {
-                let a = i as f32 / n as f32 * std::f32::consts::TAU;
-                let q = c + Vec2::new(a.cos(), a.sin()) * w * 0.45;
-                let y = pt.e.ground(q.x, q.y);
-                pt.put(what, "cube", Vec3::new(q.x, y + 1.8, q.y), [a.to_degrees(), 0.0, 0.0], Vec3::new(1.2, 4.0, 0.7), b.color, 0.0, true, data.clone());
-            }
-        }
-        "airfield" | "airport" | "vertiport" | "parking" | "fountain" | "stepwell" => {
-            // the runway, pads or water are features; here only the building
-            let h = (body_top - base).max(1.0);
-            let s = if b.form == "airport" || b.form == "airfield" { Vec3::new(w.min(120.0), h, d.min(60.0)) } else { Vec3::new(w, h, d) };
-            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), s, b.color, "cube");
-        }
-        _ => {
-            let h = body_top - base;
-            solid(pt, Vec3::new(c.x, base + h * 0.5, c.y), Vec3::new(w, h, d), b.color, "cube");
-            roof(pt, what, &data, c, yaw, w, d, body_top, b);
-        }
-    }
-    if b.stilts {
-        // the floor stands on posts above the flood line
-        for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let q = at(sx * (w * 0.5 - 0.3), sz * (d * 0.5 - 0.3));
-            let g = pt.e.ground(q.x, q.y).min(b.ground_min) - 1.0;
-            pt.put(what, "cylinder", Vec3::new(q.x, (g + b.floor_y) * 0.5, q.y), [0.0; 3], Vec3::new(0.3, b.floor_y - g, 0.3), [0.35, 0.27, 0.2], 0.0, true, data.clone());
-        }
+    let data = json!({"building": b.building, "label": b.label, "name": b.name, "site": b.id, "tier": b.tier, "floors": b.floors, "kit": {"b": spec}});
+    let pos = Vec3::new(b.obb.c.x, b.floor_y + cy, b.obb.c.y);
+    let name = spec.key();
+    let sp = spec.clone();
+    pt.put_kit(what, name, move || super::kit::building_unit(&sp), pos, [b.angle_deg, 0.0, 0.0], size, b.color, true, data);
+    if b.form == "marina" {
+        draw_marina(pt, b);
     }
 }
 
@@ -729,67 +603,65 @@ fn draw_open_site(pt: &mut Painter, b: &super::settlement::Site) {
             // tracks run along the long side
             let (long, across, along_x) = if w >= d { (w, d, true) } else { (d, w, false) };
             let tracks = ((across - 8.0) / 5.0).floor().clamp(2.0, 8.0) as i32;
-            let rail = [0.35, 0.3, 0.28];
+            let year = if b.year > 0 { b.year } else { pt.year };
+            let tech = super::epoch::tech_of(year);
+            // (models lie along z)
+            let turn = yaw + if along_x { 90.0 } else { 0.0 };
+            let place = |along: f32, off: f32| if along_x { at(along, off) } else { at(off, along) };
+            // `length` metres of something standing on the ground, tipped as the ground falls
+            let lay = |pt: &mut Painter, what: &str, along: f32, off: f32, size: [f32; 3], seed: u64, up: f32, collider: bool| {
+                let item = super::sitekit::SiteItem { kind: what.into(), size, colors: vec![], text: String::new(), year, tech, region: pt.region.clone(), seed };
+                let (name, c, scale) = pt.model(&item);
+                let ends = [-0.5f32, 0.5].map(|k| { let q = place(along + k * size[2], off); Vec3::new(q.x, g(pt, q), q.y) });
+                // which end is which: model z points along the turned axis
+                let fwd = Quat::from_rotation_y(turn.to_radians()) * Vec3::Z;
+                let d = (ends[1] - ends[0]) * (ends[1] - ends[0]).dot(fwd).signum();
+                let pitch = -d.y.atan2(Vec2::new(d.x, d.z).length());
+                let rot = Quat::from_euler(glam::EulerRot::YXZ, turn.to_radians(), pitch, 0.0);
+                let foot = (ends[0] + ends[1]) * 0.5 + Vec3::Y * up;
+                pt.put(what, &name, foot + rot * c, [turn, pitch.to_degrees(), 0.0], scale, [1.0; 3], 0.0, collider, json!({"building": b.building, "site": b.id, "object": what, "foot": c, "kit": {"o": item}}));
+            };
+            let pieces = (long * 0.95 / 14.0).ceil().max(1.0);
+            let piece = long * 0.95 / pieces;
             for t in 0..tracks {
                 let off = (t as f32 - (tracks - 1) as f32 * 0.5) * 5.0;
-                for r in [-0.72f32, 0.72] {
-                    let (lx, lz) = if along_x { (0.0, off + r) } else { (off + r, 0.0) };
-                    let q = at(lx, lz);
-                    let s = if along_x { Vec3::new(long * 0.95, 0.15, 0.08) } else { Vec3::new(0.08, 0.15, long * 0.95) };
-                    pt.put("rail", "cube", Vec3::new(q.x, g(pt, q) + 0.15, q.y), [yaw, 0.0, 0.0], s, rail, 0.0, false, data.clone());
+                for i in 0..pieces as i32 {
+                    lay(pt, "track", (i as f32 + 0.5 - pieces * 0.5) * piece, off, [3.2, 0.35, piece], 0, 0.0, false);
                 }
-                // wagons on some tracks
+                // wagons on some tracks, coupled together
                 let n = (rng.f() * (long / 18.0) * 0.7) as i32;
                 for k in 0..n {
-                    let along = -long * 0.4 + k as f32 * 16.0;
-                    let (lx, lz) = if along_x { (along, off) } else { (off, along) };
-                    let q = at(lx, lz);
-                    let col = [[0.45, 0.2, 0.15], [0.2, 0.3, 0.4], [0.4, 0.4, 0.42], [0.55, 0.45, 0.2]][(k as usize + t as usize) % 4];
-                    let s = if along_x { Vec3::new(14.0, 3.6, 2.9) } else { Vec3::new(2.9, 3.6, 14.0) };
-                    pt.put("wagon", "cube", Vec3::new(q.x, g(pt, q) + 2.1, q.y), [yaw, 0.0, 0.0], s, col, 0.0, true, data.clone());
+                    lay(pt, "wagon", -long * 0.4 + k as f32 * 14.6, off, [2.9, 4.0, 14.0], (rng.f() * 36.0) as u64, 0.34, true);
                 }
             }
-            // a signal box at one end
-            let q = if along_x { at(long * 0.47, across * 0.45) } else { at(across * 0.45, long * 0.47) };
+            // a signal box beside them at one end
+            let q = place(long * 0.44, across * 0.5 - 2.6);
             let y = g(pt, q);
-            pt.put(what, "cube", Vec3::new(q.x, y + 3.0, q.y), [yaw, 0.0, 0.0], Vec3::new(5.0, 6.0, 4.0), b.color, 0.0, true, data.clone());
+            let spec = super::kit::KitSpec {
+                form: "house".into(),
+                category: "industrial".into(),
+                building: "signal_box".into(),
+                era: b.era.clone(),
+                region: b.region.clone(),
+                tier: "middle".into(),
+                wall: "brick".into(),
+                roof_mat: "slate".into(),
+                roof: "hip".into(),
+                w: 6.4,
+                d: 4.4,
+                floors: 2,
+                floor_h: 2.9,
+                roof_h: 1.4,
+                plinth: 0.75,
+                roof_color: b.roof_color,
+                seed: b.seed % 8,
+                ..Default::default()
+            };
+            let (size, cy) = super::kit::building_box(&spec);
+            let sp = spec.clone();
+            pt.put_kit(what, spec.key(), move || super::kit::building_unit(&sp), Vec3::new(q.x, y + 0.3 + cy, q.y), [if along_x { yaw } else { yaw + 90.0 }, 0.0, 0.0], size, b.color, true, json!({"building": b.building, "site": b.id, "part": "signal_box", "kit": {"b": spec}}));
         }
         _ => {}
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn roof(pt: &mut Painter, what: &str, data: &Value, c: Vec2, yaw: f32, w: f32, d: f32, top: f32, b: &super::settlement::Site) {
-    match b.roof.as_str() {
-        "flat" | "none" | "green" | "pads" | "" => {
-            // a parapet line
-            pt.put(what, "cube", Vec3::new(c.x, top + 0.25, c.y), [yaw, 0.0, 0.0], Vec3::new(w + 0.2, 0.5, d + 0.2), if b.roof == "green" { [0.3, 0.5, 0.25] } else { b.roof_color }, 0.0, true, data.clone());
-        }
-        "dome" | "vault" | "curved" | "shells" | "ring" | "canopy" => {
-            let r = w.min(d);
-            pt.put(what, "sphere", Vec3::new(c.x, top, c.y), [yaw, 0.0, 0.0], Vec3::new(r * 0.9, r * 0.5, d.max(r) * 0.9), b.roof_color, 0.0, true, data.clone());
-        }
-        "cone" | "spire" => {
-            let h = (w.min(d) * 0.9).max(2.0);
-            pt.put(what, "cone", Vec3::new(c.x, top + h * 0.5, c.y), [yaw, 0.0, 0.0], Vec3::new(w * 1.05, h, d * 1.05), b.roof_color, 0.0, true, data.clone());
-        }
-        "sawtooth" => {
-            let n = (w / 6.0).ceil().max(1.0) as usize;
-            let o = b.obb;
-            for i in 0..n {
-                let lx = -w * 0.5 + (i as f32 + 0.5) * w / n as f32;
-                let q = o.to_world(Vec2::new(lx, 0.0));
-                let s = w / n as f32 / std::f32::consts::SQRT_2;
-                pt.put(what, "cube", Vec3::new(q.x, top, q.y), [yaw, 0.0, 45.0], Vec3::new(s, s, d), b.roof_color, 0.0, true, data.clone());
-            }
-        }
-        _ => {
-            // gable, hip, thatch, shed: a ridge along the long side at about 40 degrees
-            let (span, along, ry) = if w <= d { (w, d, yaw) } else { (d, w, yaw + 90.0) };
-            let s = span / std::f32::consts::SQRT_2 * 1.04;
-            let rise = if b.roof == "thatch" { 1.0 } else { 0.8 };
-            pt.put(what, "cube", Vec3::new(c.x, top, c.y), [ry, 0.0, 45.0], Vec3::new(s, s * rise, along + 0.4), b.roof_color, 0.0, true, data.clone());
-        }
     }
 }
 

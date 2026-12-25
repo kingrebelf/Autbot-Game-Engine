@@ -3,6 +3,7 @@
 R=$1; L=$2; mkdir -p $L/src/architect/highways $L/rules/architect
 put() { cmp -s "$1" "$2" || cp "$1" "$2"; }
 for f in $R/src/architect/*.rs; do b=$(basename $f); case $b in agent.rs|lod.rs|site_tools.rs|site_traffic.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/$b;; esac; done
+mkdir -p $L/src/architect/props; for f in $R/src/architect/props/*.rs; do put $f $L/src/architect/props/$(basename $f); done
 for f in $R/src/architect/highways/*.rs; do b=$(basename $f); case $b in agent.rs|globe.rs|mod.rs|tests.rs) ;; *) put $f $L/src/architect/highways/$b;; esac; done
 sed -e '/pub mod agent;/d' -e '/pub mod globe;/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' $R/src/architect/highways/mod.rs > /tmp/h.$$; put /tmp/h.$$ $L/src/architect/highways/mod.rs; rm /tmp/h.$$
 sed -e '/pub mod agent;/d' -e '/pub mod lod;/d' -e '/mod site_t/d' -e '/^#\[cfg(test)\]/d' -e '/^mod tests;/d' -e 's/agent::plans_generation()/0/' $R/src/architect/mod.rs > /tmp/m.$$; put /tmp/m.$$ $L/src/architect/mod.rs; rm /tmp/m.$$
