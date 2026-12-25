@@ -11,7 +11,9 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
   traffic has: mostly white, black, grey and silver.
 - Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
-  stay on the road with splinters of lamps and a pool from the radiator; a windscreen crazes and holds.
+  stay on the road with splinters of lamps and a pool from the radiator; a windscreen crazes and holds. A bumper tears
+  like plastic and bares the beam and the radiator behind it.
+- A car parked on a deck, a ramp or a ferry keeps standing on it when you walk away (it sank in to the ground below).
 - Headlamps throw a real beam: brightest under a sharp edge just below level, faint on the road close by, so the road
   is lit evenly and a wall ahead shows the edge. Tail, brake and reversing lamps are as bright as real ones.
 - A car nobody drives that is about to hit a wall becomes a soft body first, so it dents. Before, it stopped unmarked.

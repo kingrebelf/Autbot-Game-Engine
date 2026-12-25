@@ -350,7 +350,8 @@ clear coat, moulded plastic, rubber, chrome, glass, number plates (each car its 
   painted per instance and made in the background when first wanted.
 - **A bent car gets a mesh of its own** once its metal is bent by 2 cm or more, a tyre is flat or a lamp or pane is gone.
   Every vertex blends the movements of the eight nearest nodes (`src/vehicle/bend.rs`), so dents are smooth; crushed
-  steel folds, its paint cracks to primer and bare metal. `vehicle_reset` gives the shared meshes back.
+  steel folds, its paint cracks to primer and bare metal, a bumper's to black plastic. Where a bumper has come off you
+  see the beam, the radiator and its frame. `vehicle_reset` gives the shared meshes back.
 - **Drivers** (`procedural/drivers.rs`): twelve bodies of the character generator, posed once in its `drive` clip and
   shared by all traffic cars within 13 m, where you see through the glass.
 - **Lamps and glass** go with the metal round them (deform groups `glass_front`, `glass_rear`, `glass_left`,
