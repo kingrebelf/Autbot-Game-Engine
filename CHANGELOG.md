@@ -8,6 +8,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
   fronts shimmer, also with the camera at rest, and blurred fine detail.
 - People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
+- No grass is worked out when the camera is too high above the ground to see any.
 
 ### Cities: less work per frame
 - A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
