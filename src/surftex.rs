@@ -32,17 +32,20 @@ pub const S_PAINT: usize = 8; // brushed paint; height = where it holds longest 
 pub const S_GRIME: usize = 9;
 pub const S_METAL: usize = 10; // sheet metal: scuffs, water marks
 pub const S_THATCH: usize = 11; // water reed, the stems along v (scan)
+pub const S_ASPHALT: usize = 12; // rolled asphalt: stones pressed flat, sand and tar between them
+pub const S_PAVE: usize = 13; // concrete walked on for years: sand worn out of the face, the odd stone, pinholes
+pub const S_SOIL: usize = 14; // trodden earth: crumbs, grit, small stones
 /// 64 photographed bricks with half a joint round each, 4 to a row (tools/scans/walls.py): height = 1 on the brick
-pub const S_BRICKS: usize = 12;
+pub const S_BRICKS: usize = 15;
 // whole walls of rough stone and their mortar (scans)
-pub const S_RUBBLE: usize = 13; // field stones in wide joints
-pub const S_SLABS: usize = 14; // slabs and blocks of a castle wall
-pub const S_LEDGES: usize = 15; // thin flat stones, tightly laid
-pub const COUNT: usize = 16;
+pub const S_RUBBLE: usize = 16; // field stones in wide joints
+pub const S_SLABS: usize = 17; // slabs and blocks of a castle wall
+pub const S_LEDGES: usize = 18; // thin flat stones, tightly laid
+pub const COUNT: usize = 19;
 
 /// How many metres of wall one repeat of a layer covers.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.0, 2.4, 0.7, 1.1, 1.3, 7.0, 2.3, 2.0, 0.9, 2.0, 2.5, 1.5];
+pub const TILE_M: [f32; COUNT] = [0.9, 1.1, 1.7, 1.9, 2.0, 2.4, 0.7, 1.1, 1.3, 7.0, 2.3, 2.0, 1.3, 1.6, 1.5, 0.9, 2.0, 2.5, 1.5];
 
 fn sst(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -227,6 +230,100 @@ fn metal(n: usize) -> Layer {
     })
 }
 
+/// One size of stone in a mix, `f` of them along an edge: how much of this spot one covers (0..1), its height and its tone.
+fn stones(u: f32, v: f32, f: i32, share: f32, s: u32) -> (f32, f32, f32) {
+    // (broken stone: the noise takes the round off its outline)
+    let w = 0.30 / f as f32;
+    let wu = (u + w * pfbm(u, v, f * 2, f * 2, 2, s + 1)).rem_euclid(1.0);
+    let wv = (v + w * pfbm(u, v, f * 2, f * 2, 2, s + 2)).rem_euclid(1.0);
+    let (f1, f2, id) = pworley(wu, wv, f, f, s);
+    if id > share {
+        return (0.0, 0.0, 0.0);
+    }
+    let own = (id * 977.0).fract();
+    let size = 0.30 + 0.22 * (id * 391.0).fract();
+    let edge = (size - f1).min((f2 - f1) * 0.6);
+    let on = sst(0.0, 0.07, edge);
+    (on, on * (0.75 + 0.25 * sst(0.0, 0.2, edge)) * (0.7 + 0.3 * own), own)
+}
+
+/// The colour of a chip: mostly greys, some rusty or bluish, the odd one nearly white.
+fn chip(own: f32) -> Vec3 {
+    let hue = (own * 53.0).fract();
+    let tone = 0.62 + 0.55 * (own * 17.0).fract();
+    let c = Vec3::splat(tone);
+    if hue > 0.93 {
+        Vec3::new(1.55, 1.52, 1.45)
+    } else if hue > 0.72 {
+        c * Vec3::new(1.13, 0.98, 0.84)
+    } else if hue < 0.22 {
+        c * Vec3::new(0.93, 1.0, 1.08)
+    } else {
+        c
+    }
+}
+
+// (These three lie on wide open ground: anything that catches the eye would repeat every metre and a half. So nothing
+// larger than a few centimetres is in them; stains, cracks and wear are the shader's.)
+fn asphalt(n: usize) -> Layer {
+    surface(n, 2.6, |u, v| {
+        let sand = pfbm(u, v, 230, 230, 2, 1140);
+        let mid = pfbm(u, v, 40, 40, 3, 1141);
+        // tar and sand, then the fine stones, then the coarse ones on top
+        let mut c = Vec3::splat(0.46) * (1.0 + 0.30 * sand + 0.10 * mid);
+        let mut h = 0.30 + 0.09 * sand + 0.05 * mid;
+        let mut rough = 0.93;
+        for (f, share, s) in [(170, 0.75, 1142), (105, 0.72, 1146)] {
+            let (on, top, own) = stones(u, v, f, share, s);
+            c = mix3(c, chip(own) * (1.0 + 0.10 * sand), on);
+            // (rolled: the tops all end at one level)
+            h = h + (0.42 + 0.26 * top - h) * on;
+            rough += (0.76 + 0.12 * own - rough) * on;
+        }
+        (c, h, rough)
+    })
+}
+
+fn pave(n: usize) -> Layer {
+    surface(n, 1.7, |u, v| {
+        let mid = pfbm(u, v, 26, 26, 4, 1150);
+        let fine = pfbm(u, v, 240, 240, 2, 1151);
+        // the paste has worn away in places and shows the sand
+        let worn = sst(-0.15, 0.35, pfbm(u, v, 9, 9, 5, 1152));
+        let (g1, _, i1) = pworley(u, v, 200, 200, 1153);
+        let grain = (1.0 - sst(0.18, 0.5, g1)) * (0.35 + 0.65 * worn);
+        let (on, top, own) = stones(u, v, 90, 0.16, 1154);
+        let on = on * worn;
+        let hole = pits(u, v, 80, 0.10, 0.30, 1157);
+        let mut c = GREY * (1.0 + 0.07 * mid + 0.08 * fine) * (1.0 + (i1 - 0.5) * 0.55 * grain);
+        c = mix3(c, GREY * chip(own) * 0.95, on * 0.7);
+        c *= 1.0 - 0.45 * hole;
+        (c, 0.5 + 0.05 * mid + 0.05 * fine + 0.12 * grain + 0.10 * top * on - 0.32 * hole, 0.90 - 0.06 * on)
+    })
+}
+
+fn soil(n: usize) -> Layer {
+    surface(n, 4.0, |u, v| {
+        let mid = pfbm(u, v, 14, 14, 5, 1160);
+        let fine = pfbm(u, v, 180, 180, 3, 1161);
+        // crumbs pressed flat, dust in between
+        let (c1, c2, ci) = pworley((u + 0.01 * mid).rem_euclid(1.0), (v + 0.01 * fine).rem_euclid(1.0), 60, 60, 1162);
+        let crumb = sst(0.02, 0.22, c2 - c1) * ci;
+        let mut c = GREY * (1.0 + 0.16 * mid + 0.16 * fine + 0.20 * (crumb - 0.4));
+        let mut h = 0.38 + 0.20 * mid + 0.07 * fine + 0.12 * crumb;
+        let mut rough = 0.95;
+        for (f, share, s) in [(140, 0.30, 1163), (62, 0.13, 1167)] {
+            let (on, top, own) = stones(u, v, f, share, s);
+            // (half buried: the earth lies on their edges)
+            let on = on * sst(0.0, 0.5, top);
+            c = mix3(c, GREY * chip(own) * 1.05, on * 0.85);
+            h += 0.17 * top * on;
+            rough += (0.84 - rough) * on;
+        }
+        (c, h, rough)
+    })
+}
+
 pub fn build(n: usize) -> Vec<Layer> {
     enum Of {
         Noise(fn(usize) -> Layer),
@@ -247,6 +344,9 @@ pub fn build(n: usize) -> Vec<Layer> {
         Noise(grime),
         Noise(metal),
         Scan("thatch"),
+        Noise(asphalt),
+        Noise(pave),
+        Noise(soil),
         Scan("bricks"),
         Scan("rubble"),
         Scan("slabs"),
@@ -291,7 +391,7 @@ mod tests {
     #[test]
     fn the_shader_knows_the_sizes() {
         let src = include_str!("../shaders/entity.wgsl");
-        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH", "S_BRICKS", "S_RUBBLE", "S_SLABS", "S_LEDGES"].iter().enumerate() {
+        for (i, name) in ["S_BRICK", "S_RENDER", "S_STONE", "S_SPLIT", "S_PLASTER", "S_CONCRETE", "S_WOOD", "S_SLATE", "S_PAINT", "S_GRIME", "S_METAL", "S_THATCH", "S_ASPHALT", "S_PAVE", "S_SOIL", "S_BRICKS", "S_RUBBLE", "S_SLABS", "S_LEDGES"].iter().enumerate() {
             assert!(src.contains(&format!("const {name}: i32 = {i};")), "{name}");
         }
         let list = src.split("const SURF_TILE = array<f32, ").nth(1).and_then(|s| s.split('(').nth(1)).and_then(|s| s.split(')').next()).unwrap();

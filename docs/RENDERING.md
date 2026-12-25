@@ -308,7 +308,7 @@ The building kit's materials (`shaders/entity.wgsl`: `brick`, `ashlar`, `rubble`
 `concrete`, `tiles`, `slate`, `thatch`, `metal` ...) work out their own layout (bricks, courses, boards) from UVs in metres,
 and take the grain from a texture array.
 
-- **Surfaces** (`src/surftex.rs`): 16 layers of 1024 x 1024 made at the first start and kept in the texture cache with
+- **Surfaces** (`src/surftex.rs`): 19 layers of 1024 x 1024 made at the first start and kept in the texture cache with
   the leaves (`src/vegtex_gpu.rs`). `wall_tex_a` holds tint and height, `wall_tex_b` slope, roughness and occlusion (group 0,
   bindings 30 to 32). `surf(layer, metres)` reads one; `S_GRIME` is a mask for stains, runs, moss and faults.
 - **Photo scans** (`assets/scans/walls`, all CC0, listed in `assets/scans/SOURCES.json`): plaster, concrete, timber, thatch,
