@@ -263,7 +263,7 @@ fn light_cluster(rel: vec3f) -> i32 {
 
 // The beam of a vehicle's headlamp as a share of its peak (`axis`.w: 2 low beam, 3 high beam, 4 fog lamp). A low beam
 // is brightest just under a sharp edge a little below level (the edge rises towards the kerb) and faint on the road
-// close by, so the lit road looks even; that is what the law asks of one.
+// close by, or that would outshine everything further on, so the lit road looks even; that is what the law asks of one.
 fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let z = dot(d, axis.xyz);
     if (z < 0.2) { return 0.0; }
@@ -280,8 +280,9 @@ fn headlamp(d: vec3f, axis: vec4f) -> f32 {
     let below = max(edge - y, 0.0);
     let on = smoothstep(-0.007, 0.004, edge - y);
     if (axis.w > 3.5) { return on * exp(-(x * x) / 0.8 - below / 0.12 - (below * below) / 0.09) + stray; }
-    // (little of it on the road just ahead, or that would outshine everything further on)
-    return on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
+    // (some spills on the road from the bumper on: a hundredth of the peak ten degrees down)
+    let near = 0.034 * exp(-(x * x) / 0.55 - below / 0.14);
+    return on * near + on * exp(-(below * below) / 0.012) * (0.75 * exp(-(x * x) / 0.023 - below / 0.045) + 0.3 * exp(-(x * x) / 0.25 - below / 0.09)) + stray;
 }
 
 // How much of a lamp's peak goes the way `d` (unit, from the lamp): 1 for a bulb, its cone, or a headlamp's beam.
@@ -1022,12 +1023,20 @@ fn lit(s: Surface, rel: vec3f, frag: vec2f) -> vec3f {
     var env = vec3f(0.0);
     var env_coat = vec3f(0.0);
     if (in_room < 1.0) {
-        let env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
+        var env_sky = sky_env_rough(normalize(vec3f(r.x, max(r.y, 0.02), r.z)), rough) * G.sun_color.w * (1.0 - 0.88 * g_indoors);
         // (below the horizon a smooth surface mirrors the ground, not the sky: the dark line along a car's flank, the
         // street in a shop window's lower half. What stands along the horizon, houses and trees, is dark as well.
         // Rough ones keep the estimate they always had.)
         let env_low = ground_mirror(r, ground_irr) * (1.0 - g_indoors);
-        env = mix(env_sky, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
+        var env_base = env_sky;
+        if (g_street > 0.0) {
+            // (a car in a street mirrors its trees and houses against the sky)
+            let w = reflect(-v, n);
+            let st = street_mirror(rel, w, r.y, min(rough, 0.5), ground_irr, dot(L, w));
+            env_base = mix(env_sky, st.rgb, st.a * (1.0 - smoothstep(0.2, 0.5, rough)));
+            env_sky = mix(env_sky, st.rgb, st.a);
+        }
+        env = mix(env_base, env_low, below_horizon(r.y, rough) * (1.0 - smoothstep(0.2, 0.5, rough)));
         env_coat = mix(env_sky, env_low, below_horizon(r.y, s.coat.y)) * sky_vis * sd;
     }
     var refl = env * occ * sky_vis * sd;
@@ -1108,6 +1117,40 @@ fn ground_mirror(r: vec3f, irr: vec3f) -> vec3f {
     let alb = mix(vec3f(0.165, 0.158, 0.145), vec3f(0.062, 0.066, 0.056), far);
     // (`ground_irr` holds the light as `amb` counts it: irradiance over pi, so times the colour is what one sees)
     return alb * irr;
+}
+
+// How much of a street's trees and houses the surface being lit mirrors where no ray is traced for it, 0..1: the
+// materials of vehicles set it (entity.wgsl), from how built up the land round the camera is (G.world.w).
+var<private> g_street: f32 = 0.0;
+
+// The trees and houses along a street, as a mirror at `rel` shows them in the render-frame direction `d` (`y`: its
+// height over the horizon): a ragged dark line against the sky, on a ring `STREET_RING` metres round the mirror. It
+// is laid out in the world, so it slides over a car that drives by and differs from one parked car to the next.
+// rgb the light, a how much of the sky it hides. `irr` as for ground_mirror, `to_sun` the cosine to the sun.
+const STREET_RING: f32 = 20.0;
+fn street_mirror(rel: vec3f, d: vec3f, y: f32, rough: f32, irr: vec3f, to_sun: f32) -> vec4f {
+    let flat_len = sqrt(max(1.0 - y * y, 1e-4));
+    let high = max(y, 0.0) / flat_len * STREET_RING + 1.0;
+    let blur = 0.35 + rough * 14.0;
+    if (high > 16.0 + blur) { return vec4f(0.0); }
+    let up = local_up(rel);
+    let at = wpos_from_rel(0u, rel + (d - up * dot(d, up)) / flat_len * STREET_RING);
+    let p = vec3f(at.i % vec3i(8192)) + at.f;
+    // (the two axes of the body that lie flattest here)
+    let u = abs(up * body_rot(0u));
+    var q = p.xz;
+    if (u.x > u.y && u.x > u.z) { q = p.yz; } else if (u.z > u.y) { q = p.xy; }
+    let lot = vnoise_d(q * 0.085, 741u).x;
+    let crown = vnoise_d(q * 0.36, 742u).x;
+    let leaf = vnoise_d(q * 1.7 + vec2f(high * 1.3, -high), 743u).x;
+    let tree = smoothstep(-0.12, 0.12, lot + crown * 0.25);
+    let top = mix(4.6 + lot * 2.0, 7.5 + lot * 5.0 + crown * 3.0 + leaf * 0.9, tree) * g_street;
+    let hides = 1.0 - smoothstep(top - blur, top + blur, high);
+    // (seen towards the sun they turn their shade to the mirror)
+    let lit_side = mix(0.85, 0.30, smoothstep(-0.6, 0.6, to_sun));
+    let green = vec3f(0.050, 0.066, 0.027) * (1.0 + 0.55 * leaf);
+    let wall = mix(vec3f(0.30, 0.27, 0.235), vec3f(0.17, 0.10, 0.075), smoothstep(-0.2, 0.2, crown)) * (0.8 + 0.2 * leaf);
+    return vec4f(mix(wall, green, tree) * irr * lit_side, hides);
 }
 
 // The clear coat (KHR_materials_clearcoat: car paint, varnish) and the sheen (KHR_materials_sheen: velvet, cloth)

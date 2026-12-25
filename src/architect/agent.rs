@@ -1049,6 +1049,13 @@ pub fn city_light(x: f32, z: f32) -> f32 {
     1.0 - (-people / 40_000.0).exp()
 }
 
+/// How built up a place is: 1 inside a town or city that stands, 0 from 250 m outside it.
+pub fn built_up(x: f32, z: f32) -> f32 {
+    let plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    let near = plans.values().filter(|s| s.network.is_none() && !s.entities.is_empty()).map(|s| (s.plan.centre[0] - x).hypot(s.plan.centre[1] - z) - s.plan.radius_m).fold(f32::MAX, f32::min);
+    1.0 - crate::noise::smoothstep(0.0, 250.0, near)
+}
+
 /// Look at every settlement plan (name, plan, whether it is built) and the cities' plan lists.
 #[allow(clippy::type_complexity)]
 pub fn with_plans<R>(f: impl FnOnce(&[(&String, &SettlementPlan, bool)], &[(String, Vec<String>)]) -> R) -> R {

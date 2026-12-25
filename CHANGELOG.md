@@ -43,9 +43,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Panels keep sharp corners: no dark chips where a boot lid, a lamp and a bumper meet, a clean recess for the plate.
 - Number plates and tyres are lettered in a real plate font.
 
+### Cars sit in their street
+- In a town, paint, glass and chrome mirror a ragged line of trees and houses against the sky. It slides over a car as
+  it drives by. Traced reflections still show the real street.
+- What you see right through a car is darkened by both panes, and cabins are as dark as real
+  ones, so a windscreen no longer looks as if it were missing.
+- Bumpers meet the wings along a curve down into the wheel arches, rear doors are cut round the arch, and the dark chips
+  at the bonnet's corner and under the bumpers are gone. A van's grey bumpers end in the arches without square steps.
+- Dipped headlights light the road from the bumper on.
+
 ### No hitch when a new car comes into view
 - Car and driver models go to the graphics card in small pieces over several frames, and none is made or copied inside a
   frame any more, bent cars included.
+- Where drivers sit and lamps shine from is worked out in the background at the start. It fell on the frame with the
+  first driver in view: 15 ms on a fast PC, up to 90 on a busy server.
 
 ### Fog, lamplight in the air, and lightning
 - Fog has banks and wisps that drift through it. The `fog` weather lies some 150 m deep under a half-clear sky: near things
