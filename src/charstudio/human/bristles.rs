@@ -156,7 +156,7 @@ fn brow_ink(r: &Resolved) -> ([f32; 3], f32) {
     let l = c.iter().sum::<f32>() / 3.0;
     let k = if l > 0.12 { 0.50 } else { 0.95 };
     // (single hairs with skin between them are never the black of a whole head of hair)
-    ([0, 1, 2].map(|i| (c[i] * k + [0.020, 0.013, 0.009][i]).clamp(0.004, 1.0)), (grey * 1.1 - 0.25).clamp(0.0, 1.0))
+    ([0, 1, 2].map(|i| (c[i] * k + [0.012, 0.008, 0.006][i]).clamp(0.004, 1.0)), (grey * 1.1 - 0.25).clamp(0.0, 1.0))
 }
 
 /// Brows: a few hundred hairs over the edge of the brow bone, upright by the nose, turning over the arch and lying along

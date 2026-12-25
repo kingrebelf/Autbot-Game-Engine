@@ -809,23 +809,23 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     let ink = Ink { grey, age: r.age };
     cap(&h, &mut sink, &ink, r.detail == "crowd");
     match style {
-        "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1700),
+        "buzz" => cropped(&h, &mut sink, &mut rng, &d, &ink, 1480),
         "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 1100);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 930);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         "afro" if r.hair_style == "fade" => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 1100);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 930);
             afro(&h, &mut sink, &mut rng, &d, &ink, true);
         }
         "afro" => afro(&h, &mut sink, &mut rng, &d, &ink, r.hair_style != "afro"),
         "ponytail" | "bun" => {
             locks(&h, &mut sink, &mut rng, &d, &ink);
-            wisps(&h, &mut sink, &mut rng, &d, &ink, 260.0);
+            wisps(&h, &mut sink, &mut rng, &d, &ink, 225.0);
             tail(&h, &mut sink, &mut rng, &d, &ink);
         }
         "short" if h.man => {
-            cropped(&h, &mut sink, &mut rng, &d, &ink, 390);
+            cropped(&h, &mut sink, &mut rng, &d, &ink, 330);
             locks(&h, &mut sink, &mut rng, &d, &ink);
         }
         _ => {
@@ -834,7 +834,7 @@ pub fn hair(r: &Resolved, ward: &Wardrobe, worn: &[Piece]) -> Vec<Piece> {
     }
     // (where the hairline shows, it is fine short hairs with the skin between them)
     if d.n > 0.5 && !matches!(style, "ponytail" | "bun") {
-        wisps(&h, &mut sink, &mut rng, &d, &ink, 260.0);
+        wisps(&h, &mut sink, &mut rng, &d, &ink, 225.0);
     }
     let mut p = sink.p;
     if let Some(rim) = &h.rim {
@@ -1017,7 +1017,7 @@ fn wisps(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink, n: f32
         let u = [rng.f(), rng.f(), rng.f()];
         let bend = Vec3::new(rng.normal(0.25), rng.normal(0.15), rng.normal(0.25));
         let c = Comb { len: if matches!(h.style, "buzz" | "afro" | "fade") { 0.004 + 0.003 * u[0] } else { 0.008 + 0.016 * u[0] * u[0] } * h.k, cut: f32::MIN, lift: 0.06 + 0.12 * u[1], high: 0.0012, hold: 0.05, stiff: 0.6, hug: 0.6, curl: 0.0, pitch: 0.05, clump: 0.0 };
-        let line = even(&h.grow(&r, &c, bend), 4);
+        let line = even(&h.grow(&r, &c, bend), if matches!(h.style, "long" | "bob" | "curly") { 4 } else { 3 });
         let face = line.iter().map(|p| h.out_of(*p).0).collect();
         let w = 0.0065 * h.k * d.wide.sqrt();
         let rib = Ribbon { line, face, lit: vec![], shard: 1.0, wide: [w; 3], tile: if u[2] < 0.6 { strands::crop((u[2] * 5.0) as usize) } else { strands::stubble(0) }, tag: tag(0.5 + 0.2 * u[1], ink.share(r.q, u[0]), u[2]), occl: [0.8, 0.9], round: 0.1 };
@@ -1035,12 +1035,12 @@ fn locks(h: &Head, sink: &mut Sink, rng: &mut Rng, d: &Detail, ink: &Ink) {
     // --- how many, how wide, in what layers
     let lay = |n: usize, lo: f32, hi: f32, wide: f32, kind: u8, occl: [f32; 2], roll: f32| Layer { n, lo, hi, wide, kind, occl, roll };
     let layers: Vec<Layer> = match h.style {
-        "long" => vec![lay(190, 0.0, 0.25, 19.0, 0, [0.30, 0.55], 0.15), lay(310, 0.3, 0.75, 14.0, 0, [0.45, 0.85], 0.30), lay(240, 0.75, 1.0, 11.0, 1, [0.6, 1.0], 0.5), lay(75, 0.8, 1.3, 8.0, 2, [0.7, 1.0], 0.9)],
-        "bob" => vec![lay(210, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(360, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
+        "long" => vec![lay(170, 0.0, 0.25, 19.0, 0, [0.30, 0.55], 0.15), lay(285, 0.3, 0.75, 14.0, 0, [0.45, 0.85], 0.30), lay(240, 0.75, 1.0, 11.0, 1, [0.6, 1.0], 0.5), lay(75, 0.8, 1.3, 8.0, 2, [0.7, 1.0], 0.9)],
+        "bob" => vec![lay(190, 0.0, 0.25, 16.0, 0, [0.30, 0.55], 0.15), lay(335, 0.3, 0.75, 12.0, 0, [0.45, 0.85], 0.35), lay(280, 0.75, 1.0, 8.0, 1, [0.6, 1.0], 0.5), lay(90, 0.8, 1.1, 8.0, 2, [0.7, 1.0], 0.9)],
         "curly" => vec![lay(190, 0.0, 0.3, 12.0, 3, [0.25, 0.5], 0.4), lay(350, 0.3, 1.0, 9.5, 3, [0.4, 0.95], 0.8), lay(110, 0.8, 1.25, 9.0, 4, [0.6, 1.0], 1.2)],
         "ponytail" | "bun" => vec![lay(330, 0.0, 0.5, 11.0, 0, [0.6, 0.6], 0.1), lay(330, 0.5, 1.0, 8.0, 1, [0.8, 0.8], 0.2), lay(70, 1.0, 2.0, 7.0, 2, [0.9, 1.0], 0.7)],
-        "fade" => vec![lay(420, 0.0, 0.5, 8.0, 0, [0.4, 0.8], 0.4), lay(420, 0.5, 1.0, 7.0, 1, [0.55, 1.0], 0.6), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
-        _ => vec![lay(365, 0.0, 0.4, 10.0, 0, [0.4, 0.75], 0.3), lay(500, 0.4, 1.0, 8.0, 1, [0.55, 1.0], 0.5), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
+        "fade" => vec![lay(390, 0.0, 0.5, 8.0, 0, [0.4, 0.8], 0.4), lay(390, 0.5, 1.0, 7.0, 1, [0.55, 1.0], 0.6), lay(60, 0.9, 1.3, 7.0, 2, [0.7, 1.0], 1.0)],
+        _ => vec![lay(325, 0.0, 0.4, 10.0, 0, [0.4, 0.75], 0.3), lay(445, 0.4, 1.0, 8.0, 1, [0.55, 1.0], 0.5), lay(105, 0.8, 1.35, 7.0, 2, [0.7, 1.0], 1.0)],
     };
     let guides_n = ((if long { 130.0 } else if curly { 190.0 } else { 260.0 }) * d.n.powf(0.6)) as usize;
     let top_only = h.style == "fade";
