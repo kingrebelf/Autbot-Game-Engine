@@ -4,19 +4,12 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
-### Streets that look like streets
-- Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
-  wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
-- The stones of the asphalt, the sand in the concrete and the grit of earth roads are textures now: sharp at your feet
-  and fading evenly into the distance, instead of ending in a blur after three metres.
-- Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
-- Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
-- Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
-  and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
-- Paint is worn where the tyres run and is no longer pure white or yellow.
-- Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
-- Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
-- The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
+### Towns keep to their time
+- No more modern cars in a medieval village: all towns of a world share one road network, and traffic looked only at
+  whether one of them was modern. Now cars, parked cars and buses keep out of places from before 1912, and there are
+  fewer of them up to 1960. `any_year: true` in `traffic_start` lets them in.
+- People in towns from before 1900 wear plain dresses, shirts, coats and boots in the colours of plant dyes, not jeans,
+  T-shirts and uniforms.
 
 ### Cities: less work per frame
 - A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
@@ -25,16 +18,6 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Stone and glass of far towers cost less to draw. The picture is the same.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
   a run was disturbed by other programs.
-
-### Building fronts that look real up close
-- Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
-  boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
-  those of real materials, not of paint tubes.
-- Weather shows: soot in clouds, streaks under window sills, damp and moss at the foot of old walls, dust on the glass.
-- Behind the windows are furnished rooms with nets, drapes and blinds, and the sun falls through the window on the floor.
-  Shops show shelves and bottles, jars and boxes with labels.
-- Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
-  plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
 
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
@@ -55,6 +38,30 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - `screenshot` waits for the people of a place when the camera or the clock has just jumped.
 - A scene with a big city no longer holds every resident and lane: they are made again from its plans, with what the
   player changed about people.
+
+### Building fronts that look real up close
+- Walls and roofs of every period and region have surfaces of their own: brick, dressed and rubble stone, plaster, concrete,
+  boards, painted wood, tiles, slate, thatch and metal, with joints that cast shade, chips, stains and dust. Colours are
+  those of real materials, not of paint tubes.
+- Weather shows: soot in clouds, streaks under window sills, damp and moss at the foot of old walls, dust on the glass.
+- Behind the windows are furnished rooms with nets, drapes and blinds, and the sun falls through the window on the floor.
+  Shops show shelves and bottles, jars and boxes with labels.
+- Fronts carry what real ones do: air conditioners, vents, meters, cables, soil pipes, door lamps, letter boxes, iron tie
+  plates on old brick. Clay tiles break the line of the eaves, old timber posts are no longer ruler-straight.
+
+### Streets that look like streets
+- Asphalt is a neutral, stony grey with darker, polished wheel tracks, oil down the middle of the lane, cracks that
+  wander, tar seals, crazed corners, and trenches cut and filled again. Before, it was brown and cloudy with squiggles.
+- The stones of the asphalt, the sand in the concrete and the grit of earth roads are textures now: sharp at your feet
+  and fading evenly into the distance, instead of ending in a blur after three metres.
+- Overlapping pieces of a junction look like one sheet. Stones, stains and cracks belong to the place, not the piece.
+- Streets with a kerb have manholes set in a collar, valve covers, drain grates and, in the Americas, a concrete gutter.
+- Pavements are poured squares, long bays, blocks or flags, as the region has them, with gum, stains, moss in the joints
+  and leaves along the kerb. Kerbs are stones with chipped edges and dirt at their foot.
+- Paint is worn where the tyres run and is no longer pure white or yellow.
+- Setts, river cobbles, gravel tracks and dirt lanes have real stones, ruts and washed edges.
+- Town lawns are mown: short, dull turf with cut blades instead of a green carpet, and no white blotches when it rains.
+- The painted lanes of a wide street stay at most 3.5 m, so its parking lanes show as such.
 
 ### Skylines with towers of their own
 - Towers come in 21 designs instead of one: glass boxes, brick and stone towers with setbacks and crowns, bundled tubes,
