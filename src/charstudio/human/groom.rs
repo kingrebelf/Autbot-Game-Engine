@@ -435,7 +435,8 @@ fn own(r: &Resolved) -> Own {
         whorl: Vec3::new(-side * (0.05 + 0.18 * g.f()), 8.36, -0.02 - 0.10 * g.f()),
         turn: if g.f() < 0.5 { 1.0 } else { -1.0 },
         way: (g.u64() % 4) as usize,
-        fringe: g.f() < if r.age < 14.0 { 0.55 } else { 0.28 },
+        // (curls are not cut to a fringe)
+        fringe: g.f() < if r.age < 14.0 { 0.55 } else { 0.28 } && r.hair_style != "curly",
     }
 }
 
