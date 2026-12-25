@@ -16,7 +16,9 @@
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const DIST: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-const MOTION: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+pub const MOTION: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+/// What the motion texture holds where nothing moves by itself (postfx.wgsl fs_taa).
+const NO_MOTION: f64 = 8.0;
 const BLOOM_MIPS: u32 = 6;
 
 struct Sized {
@@ -33,7 +35,7 @@ struct Sized {
     gi: [wgpu::TextureView; 2],
     gid: [wgpu::TextureView; 2],
     bloom: Vec<wgpu::TextureView>,
-    /// camera motion vectors for an external upscaler (DLSS)
+    /// where things were on screen in the last frame: of the movers for the TAA pass, of everything for DLSS
     motion: wgpu::TextureView,
     bg_motion: wgpu::BindGroup,
     bg_vol: wgpu::BindGroup,
@@ -257,7 +259,7 @@ impl PostFx {
         let bg_vol_apply = bg("vol apply", &vol, dummy, dummy, dummy_dist, dummy_depth);
         let motion = view(device, "motion", w, h, MOTION);
         let bg_motion = bg("motion", dummy, dummy, dummy, dummy_dist, &depth);
-        let bg_taa = [0, 1].map(|p: usize| bg("taa", &hdr, &hist[1 - p], dummy, dummy_dist, &depth));
+        let bg_taa = [0, 1].map(|p: usize| bg("taa", &hdr, &hist[1 - p], &motion, dummy_dist, &depth));
         let bg_gi = [0, 1].map(|p: usize| bg("ssgi", &hist[p], &gi[1 - p], dummy, &gid[1 - p], &depth));
         let bg_bloom_first = [0, 1].map(|p: usize| bg("bloom first", &hist[p], dummy, dummy, dummy_dist, dummy_depth));
         let bg_bloom_mip = bloom.iter().map(|m| bg("bloom mip", m, dummy, dummy, dummy_dist, dummy_depth)).collect();
@@ -281,12 +283,25 @@ impl PostFx {
         &self.t.hist[self.parity()]
     }
 
-    /// Camera motion vectors (written by `run_motion`).
+    /// Motion vectors (`run_motion`, `clear_motion`, movers.rs).
     pub fn motion(&self) -> &wgpu::TextureView {
         &self.t.motion
     }
 
-    /// Write the camera motion vectors (for DLSS).
+    /// A pass over the motion texture. `keep`: over what is there, else where nothing is drawn stays NO_MOTION.
+    pub fn motion_pass<'a>(&self, enc: &'a mut wgpu::CommandEncoder, keep: bool) -> wgpu::RenderPass<'a> {
+        let none = wgpu::Color { r: NO_MOTION, g: NO_MOTION, b: 0.0, a: 0.0 };
+        enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("motion"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &self.t.motion, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(none) }, store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+
+    /// Write the camera's motion for every pixel (for DLSS).
     pub fn run_motion(&mut self, enc: &mut wgpu::CommandEncoder, globals: &wgpu::BindGroup) {
         Self::fullscreen(enc, globals, "motion", &self.p_motion, &self.t.bg_motion, &[&self.t.motion], true);
     }

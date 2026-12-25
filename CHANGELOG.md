@@ -10,10 +10,19 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Fallen leaves are photographed oak, beech, maple and birch leaves, curled and browned, instead of drawn plates.
 - Herbs grow as rosettes of folded leaves in a true green, grass tufts open from one narrow foot, and where grass is thin
   it stands in small tufts instead of combs.
-- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape hangs in locks. Butterflies have their
-  true size.
+- Coats of large animals are worn and greyed in patches, legs are dusty, muscles catch the light. A bison's cape
+  hangs in locks. Butterflies have their true size.
 - Woods seen from the air are heaps of boughs with dark clefts between them. Far crowns used to be smooth pads.
 - `census` also says where the nearest animal of each kind stands.
+
+### Old streets closer to the real thing
+- Thatch is a thick, soft coat that rolls over at the eaves and carries a saddle of straw on the ridge; it is straw-coloured
+  whatever the other roofs of the street are.
+- Houses and shops of up to three floors in old east Asian streets are timber machiya with lattices, tiled eaves and
+  boarded sides, also where the rules ask for brick.
+- Mud walls wear: patches of new plaster, runs from the rain, bare mud bricks where the coat has gone.
+- Rubble walls differ from house to house in size, shape and colour of their stones. Old brick is less red.
+- Ceiling lights seen through tower windows have clean edges.
 
 ### Light like a photograph
 - Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
@@ -58,7 +67,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - Crowds and traffic: single frames of 20 ms and more are gone that came from looking for glass in every model again
   when a new person appeared, and from waiting for a route or a piece of forest that another thread had begun.
 - Threads that make plants, towns, people and textures in the background give way to the frame's own when the processor
-  is busy.
+  is busy. On Windows the frame's threads also go before those of other programs, so a busy PC makes fewer long frames.
 - The minimap finds the people around you in one look through the city's entities, not one look for each of them.
 - No grass is worked out when the camera is too high above the ground to see any.
 - `autbot steady` measures flicker and blur in motion; `tools/frame_cost.py` compares two benchmark runs and says when
@@ -2297,6 +2306,11 @@ in `Cargo.toml` is still 0.1.0.
 - All images in `docs/images/` recaptured, including views from orbit, the moon and the desert planet.
 - Earlier in this cycle: `setup.bat` and `install.ps1`, `CONTRIBUTING.md`, `.gitattributes`, `.editorconfig`,
   `rust-toolchain.toml`, the first `docs/` folder and examples.
+
+### A steadier picture
+- Anti-aliasing no longer shifts the picture by a fraction of a pixel in every frame. That made edges, leaves and window
+  fronts shimmer, also with the camera at rest, and blurred fine detail.
+- People, cars and everything else that moves by itself have smooth edges while they move, and leave no trail.
 
 ### Known problems
 
