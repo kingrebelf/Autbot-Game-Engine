@@ -137,7 +137,7 @@ fn links(at: &[DVec3], p: DVec3) -> [Link; K] {
 }
 
 /// The rotation that best carries `a` onto `b` (Horn 1987), and both middles.
-fn rigid(a: &[Vec3], b: &[Vec3]) -> (Mat3, Vec3, Vec3) {
+pub fn rigid(a: &[Vec3], b: &[Vec3]) -> (Mat3, Vec3, Vec3) {
     let mean = |v: &[Vec3]| v.iter().map(|p| p.as_dvec3()).sum::<DVec3>() / v.len().max(1) as f64;
     let (ca, cb) = (mean(a), mean(b));
     let mut s = DMat3::ZERO;

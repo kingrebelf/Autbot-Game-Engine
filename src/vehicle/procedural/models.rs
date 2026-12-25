@@ -204,51 +204,40 @@ impl Paint {
 
 /// Where a whole car's meshes go, from its nodes.
 pub struct Fit {
-    /// the reference node at rest, and the car frame at rest seen from the frame it was built in
-    origin: DVec3,
-    turn: DMat3,
-    /// nodes of the metal that is seen, and where they are at rest in the car frame as car_frame gives it
-    skin: Vec<(u32, Vec3)>,
+    /// nodes of the metal that is seen, and where they are at rest in the frame the meshes are in
+    nodes: Vec<u32>,
+    rest: Vec<Vec3>,
 }
 
-/// A dent this deep (metres) shows: the car gets a mesh of its own.
-const SHOWS: f32 = 0.022;
+/// A whole car's body as its nodes have it: the car frame's columns, the ground under its middle, and how far
+/// (metres) the metal is off the shape it left the works in.
+pub struct Pose {
+    pub m: DMat3,
+    pub p: DVec3,
+    pub dent: f32,
+}
+
+/// Whether a car needs a mesh of its own: metal bent for good (work done on it, joules) and visibly so (metres). Hard
+/// driving alone makes nodes swing by some centimetres and come back; a whole car's panels do not flutter.
+pub fn shows(s: &Sim, dent: f32) -> bool {
+    s.damage.energy > 60.0 && dent > 0.02
+}
 
 impl Fit {
     pub fn new(d: &VehicleDef) -> Fit {
-        let n = |i: usize| d.nodes.get(d.ref_nodes[i].unwrap_or(0)).map_or(DVec3::ZERO, |n| DVec3::new(-n.pos.x, n.pos.z, n.pos.y));
-        let (r, b, l, u) = (n(0), n(1), n(2), n(3));
-        // as Sim::axes does it
-        let back = (b - r).normalize_or(DVec3::Z);
-        let left0 = (l - r).normalize_or(-DVec3::X);
-        let mut up = left0.cross(back).normalize_or(DVec3::Y);
-        if (u - r).dot(up) < 0.0 {
-            up = -up;
-        }
-        let turn = DMat3::from_cols(-back.cross(up).normalize_or(left0), up, back).transpose();
         let seen = [super::frame::SHELL, super::frame::HOOD, super::frame::BUMPER_F, super::frame::BUMPER_R, super::frame::ROOF];
-        let skin = d
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.groups.iter().any(|g| seen.contains(&g.as_str())))
-            .map(|(i, n)| (i as u32, (turn * (DVec3::new(-n.pos.x, n.pos.z, n.pos.y) - r)).as_vec3()))
-            .collect();
-        Fit { origin: r, turn, skin }
+        let on = |n: &crate::vehicle::def::NodeDef| n.groups.iter().any(|g| seen.contains(&g.as_str()));
+        let (nodes, rest) = d.nodes.iter().enumerate().filter(|(_, n)| on(n)).map(|(i, n)| (i as u32, DVec3::new(-n.pos.x, n.pos.z, n.pos.y).as_vec3())).unzip();
+        Fit { nodes, rest }
     }
 
-    /// Whether the metal has moved so far that the shared mesh is wrong. `local`: the nodes in the car frame.
-    pub fn bent(&self, local: &[Vec3]) -> bool {
-        self.deepest(local) > SHOWS
-    }
-    pub fn deepest(&self, local: &[Vec3]) -> f32 {
-        self.skin.iter().map(|(i, p)| local.get(*i as usize).map_or(0.0, |q| q.distance_squared(*p))).fold(0.0, f32::max).sqrt()
-    }
-
-    /// The body's placement: the car frame (columns `f`, origin `o`, as world.rs `car_frame`) to the frame the mesh is in.
-    pub fn body(&self, f: DMat3, o: DVec3) -> (DMat3, DVec3) {
-        let m = f * self.turn;
-        (m, o - m * self.origin)
+    pub fn pose(&self, s: &Sim) -> Pose {
+        let o = s.x.first().copied().unwrap_or(DVec3::ZERO);
+        let now: Vec<Vec3> = self.nodes.iter().map(|&i| s.x.get(i as usize).map_or(Vec3::ZERO, |x| (*x - o).as_vec3())).collect();
+        let (turn, from, to) = crate::vehicle::bend::rigid(&self.rest, &now);
+        let dent = self.rest.iter().zip(&now).map(|(r, x)| (turn * (*r - from) + to).distance_squared(*x)).fold(0.0, f32::max).sqrt();
+        let m = turn.as_dmat3();
+        Pose { m, p: o + to.as_dvec3() - m * from.as_dvec3(), dent }
     }
 }
 

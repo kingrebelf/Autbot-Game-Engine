@@ -702,10 +702,10 @@ fn chase_camera(e: &mut Engine, id: u32, dt: f64) {
 // ------------------------------------------------------------------ drawing
 
 /// Give a built-in car a mesh of its own once it is bent (and a coarser or finer one as the viewer moves).
-fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, local: &[Vec3], dist: f32) {
+fn own_mesh(r: &mut crate::renderer::Renderer, v: &mut Vehicle, dent: f32, dist: f32) {
     let flat = v.sim.wheels.iter().any(|w| w.punctured);
     let glass = v.sim.deform.version != 0 && !v.sim.deform.fired_list().is_empty();
-    if v.range.is_none() && !flat && !glass && !v.fit.as_ref().is_some_and(|f| f.bent(local)) {
+    if v.range.is_none() && !flat && !glass && !models::shows(&v.sim, dent) {
         return;
     }
     let want = if dist < 16.0 { 0 } else if dist > 22.0 || v.range.is_none() { 1 } else { v.own };
@@ -775,9 +775,9 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
             flex::show_damage(&mut v.vis, |g| s.deform.fired(g));
             let fired = s.deform.fired_list();
             if let Some(fit) = &v.fit {
-                let (m, p) = fit.body(f, o);
+                let q = fit.pose(s);
                 for g in fired.iter().filter(|g| !v.fired.contains(g)) {
-                    fallen.extend(debris::of(&v.config, g).into_iter().map(|(what, at)| (what, p + m * at)));
+                    fallen.extend(debris::of(&v.config, g).into_iter().map(|(what, at)| (what, q.p + q.m * at)));
                 }
                 v.fired = fired.clone();
             }
@@ -787,22 +787,21 @@ pub fn draw(e: &mut Engine, b2r: DMat3, center: DVec3, ents: &mut Vec<EntityDraw
         let (ex, eu, ez) = site.axes_at(wp);
         let to_view = b2r * DMat3::from_cols(ex, eu, ez);
         let place = |m: DMat3, p: DVec3| Mat4::from_translation((to_view * (p - o)).as_vec3() + rel) * Mat4::from_mat3((to_view * m).as_mat3());
-        if v.fit.is_some() {
-            own_mesh(&mut e.renderer, v, &local, rel.length());
-            if let Some(fit) = v.fit.as_ref().filter(|_| f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0)) {
-                let (m, p) = fit.body(f, o);
-                ents.extend(under.draw(models::index(&v.config), place(m, p), rel.length()));
+        let pose = v.fit.as_ref().map(|fit| fit.pose(&v.sim));
+        if let Some(q) = &pose {
+            own_mesh(&mut e.renderer, v, q.dent, rel.length());
+            if f.y_axis.y > 0.8 && v.sim.wheels.iter().any(|w| w.contacts > 0) {
+                ents.extend(under.draw(models::index(&v.config), place(q.m, q.p), rel.length()));
             }
         }
         let paint = models::Paint::of([v.paints[0][0], v.paints[0][1], v.paints[0][2]], super::editor::lamp_mask(v), v.name.strip_prefix("traffic:").and_then(|n| n.parse().ok()).unwrap_or(v.id as u64 + 7));
         let Some(range) = v.range else {
-            let (Some(fit), true) = (&v.fit, rel.length() < 5000.0) else { continue };
+            let (Some(q), true) = (&pose, rel.length() < 5000.0) else { continue };
             let (kind, lod) = (models::index(&v.config), models::level(rel.length()));
             // (far off the wheels go with the body)
             let part = if lod + 1 < models::LEVELS { models::Part::Body } else { models::Part::Whole };
-            let (m, p) = fit.body(f, o);
             if let Some(mesh) = shared.get(&mut e.renderer, kind, part, lod) {
-                ents.push(paint.draw(mesh, place(m, p)));
+                ents.push(paint.draw(mesh, place(q.m, q.p)));
             }
             if part == models::Part::Body {
                 if let Some(mesh) = shared.get(&mut e.renderer, kind, models::Part::Wheel, lod) {

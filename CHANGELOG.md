@@ -4,6 +4,20 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Vehicles modelled like the real ones
+- The built-in cars (saloon, hatchback, van, small bus) have new bodies: pressed panels with shut lines, cut-out windows
+  with seals, lamps with reflectors behind clear covers, grilles, mirrors, wipers, handles, number plates that differ, a
+  cabin you see through the glass, alloy wheels with brake discs, tyres with tread and raised lettering.
+- Car paint is layered (colour, metal flakes, clear coat), with road dirt on the sills. Traffic has the colours real
+  traffic has: mostly white, black, grey and silver.
+- Dents are smooth, crushed metal folds, its paint cracks down to primer and steel. Side windows burst into crumbs that
+  stay on the road with splinters of lamps and a pool from the radiator; a windscreen crazes and holds.
+- Under every car lies the dark that is there in reality, in the shade too.
+- All cars of a kind share their meshes, in four levels of detail; only a bent car has a mesh of its own.
+- 12 kinds of aircraft and 18 kinds of ships are modelled again, from the canoe and the cog to the container ship and the
+  airliner; so are carts, wagons, lorries, trailers, fuel tankers, fire engines, ambulances, railway wagons and airport
+  vehicles of every period.
+
 ### Cities: less work per frame
 - A newly built town no longer stutters while the distant models of its props are being made: the frame does not wait
   for them, and a screenshot or a measurement makes them first.

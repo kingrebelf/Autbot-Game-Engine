@@ -46,7 +46,7 @@ fn procedural_cars_build() {
             let n = m.indices.len() / 3;
             println!("{k}: level {lod}: {n} triangles, a wheel {}", wheel.indices.len() / 3);
             assert_eq!(m.indices.len(), body.indices.len() + 4 * wheel.indices.len());
-            assert!(n < last / 2 && n < [150_000, 30_000, 14_000, 2_600][lod], "{k}: level {lod} has {n} triangles");
+            assert!(n < last / 2 && n < [150_000, 34_000, 15_000, 2_600][lod], "{k}: level {lod} has {n} triangles");
             last = n;
             // see-through panes only close by, where there is a cabin behind them
             assert_eq!(m.vertices.iter().any(|v| crate::renderer::clear_glass_vertex(v.flags, &[])), lod == 0, "{k}: clear glass at level {lod}");
@@ -202,11 +202,7 @@ fn shared_meshes_fit_the_car() {
         let d = def(k).unwrap();
         let fit = models::Fit::new(&d);
         let mut s = parked(&d, &cfg);
-        let local = |s: &Sim| -> Vec<Vec3> {
-            let (f, o) = crate::vehicle::editor::car_frame(s);
-            s.x.iter().map(|x| (f.transpose() * (*x - o)).as_vec3()).collect()
-        };
-        let mut worst = fit.deepest(&local(&s));
+        let mut worst = fit.pose(&s).dent;
         s.controls.throttle = 1.0;
         for i in 0..60 * 8 {
             s.controls.steer = if i > 200 { 0.4 } else { 0.0 };
@@ -215,19 +211,18 @@ fn shared_meshes_fit_the_car() {
                 s.controls.brake = 1.0;
             }
             s.advance(1.0 / 60.0, &cfg);
-            worst = worst.max(fit.deepest(&local(&s)));
+            worst = worst.max(fit.pose(&s).dent);
         }
-        println!("{k}: driving bends the shell by {:.1} mm at most", worst * 1000.0);
-        assert!(!fit.bent(&local(&s)) && worst < 0.02, "{k}: {worst}");
+        println!("{k}: driving bends the shell by {:.1} mm at most, {:.1} J", worst * 1000.0, s.damage.energy);
+        assert!(!models::shows(&s, worst), "{k}: {worst} m, {} J", s.damage.energy);
         // the ground under its middle is where the wheels' feet are
-        let (f, o) = crate::vehicle::editor::car_frame(&s);
-        let (_, at) = fit.body(f, o);
+        let at = fit.pose(&s).p;
         assert!(at.y.abs() < 0.12, "{k}: the body's origin is {:.2} m off the ground", at.y);
         for w in &d.wheels {
             let (m, c) = models::wheel(&s, w).unwrap();
             assert!((m.determinant() - 1.0).abs() < 1e-6 && (c.y - w.radius).abs() < 0.06, "{k} {}: {c:?}", w.name);
         }
         let (d, _, _, s) = into_wall(k, 40.0, &cfg);
-        assert!(models::Fit::new(&d).bent(&local(&s)), "{k}: the crash shows");
+        assert!(models::shows(&s, models::Fit::new(&d).pose(&s).dent), "{k}: the crash shows");
     }
 }

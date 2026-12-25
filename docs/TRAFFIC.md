@@ -200,8 +200,8 @@ spaces. Traffic marks the spaces it uses with ids that have bit 40 set, so they 
 | further | abstract, updated every 0.5 s with the same rules | about 0.6 µs per update |
 
 Cars without a body (abstract and parked ones) within `far_draw_radius` (1500 m, 0 turns it off) are drawn as
-simple instanced cars: one shared mesh per kind (`procedural::far_mesh`: body, cabin, wheels and lamps, about 400 triangles;
-within 45 m the whole model, `procedural::near_mesh`), one instance per car at the simulation's own position and heading, on the ground (road decks
+instanced cars: the meshes every car of a kind shares (`procedural::models`, four levels of detail: up to 13 m, 34 m,
+85 m and beyond), one instance per car at the simulation's own position and heading, on the ground (road decks
 included, from a 2 m height cache filled as cars reach new cells), in its paint, with headlights at night and brake
 lights and indicators. No physics. So a view from above a busy town looks busy. Cost: in a modern town of 8000 at
 17:00 with about 900 cars, 400 to 860 far cars were drawn (one instanced draw per kind), and `traffic_state` reported

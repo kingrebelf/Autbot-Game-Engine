@@ -924,7 +924,18 @@ impl Coach {
         self.house_skin(&mut p, (0.0, self.base.len), (0.0, 1.0), (0.04, 0.05), RAW, 0.0, PAINT, |_| -1.0);
         let us = grid(0.0, self.top.b, 0.3);
         let vs = grid(self.top.yc - self.top.a, self.top.yc + self.top.a, 0.4);
-        Panel { us: &us, vs: &vs, surf: &|x, y| DVec3::new(x, y, self.roof(x, y)), out: &|_| DVec3::Z, inside: &|a| self.top.dist(DVec2::new(a.p.x, a.p.y)) + RAIL - 0.05, edge: RAW, lift: 0.002, mat: PAINT, uv: &|a| [a.p.y as f32, 3.0 + a.p.x as f32] }.cut(&mut p);
+        Panel { us: &us, vs: &vs, surf: &|x, y| DVec3::new(x, y, self.roof(x, y)), out: &|_| DVec3::Z, inside: &|a| self.top.dist(DVec2::new(a.p.x, a.p.y)) + RAIL + 0.03, edge: RAW, lift: 0.002, mat: PAINT, uv: &|a| [a.p.y as f32, 3.0 + a.p.x as f32] }.cut(&mut p);
+        // (the large cells of the deck and the roof stop short of the turn: a hem from it in under them)
+        p.sheet(&grid(0.0, len, 0.22), &[0.0, 1.0], DVec3::Z, PAINT, |s, t| {
+            let a = self.flank(s, 1.0);
+            let q = DVec2::new(a.x, a.y) - self.round.out(DVec2::new(a.x, a.y)) * 0.16 * t;
+            DVec3::new(q.x.max(0.0), q.y, self.deck(q.x, q.y) - 0.001 - 0.006 * t)
+        });
+        p.sheet(&grid(0.0, self.base.len, 0.22), &[0.0, 1.0], DVec3::Z, PAINT, |s, t| {
+            let a = self.house(s, 1.0);
+            let q = DVec2::new(a.x, a.y) - self.top.out(DVec2::new(a.x, a.y)) * 0.16 * t;
+            DVec3::new(q.x.max(0.0), q.y, self.roof(q.x, q.y) - 0.001 - 0.006 * t)
+        });
         self.house_skin(&mut p, (0.0, self.base.len), (0.0, V0), (0.02, 0.04), RAW, 0.012, TINTED, |a| self.windscreen(&a).min(self.rear_window(&a)).min(self.side_window(&a)));
         self.skin(&mut p, (0.0, 1.3), (0.0, 0.95), (0.012, 0.008), RAW, 0.012, GLOSS, |a| self.grille(a.u, a.p.z).min(self.intake(a.u, a.p.z)));
         self.skin(&mut p, (0.3, 1.3), (0.3, 0.95), (0.012, 0.008), RAW, 0.012, lamp([0.32, 0.33, 0.34], 2), |a| self.headlamp(a.u, a.p.z));
