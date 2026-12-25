@@ -18,6 +18,7 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 - After a jump of the camera or the clock the people near by are known at once. In a big city it took seconds, and the street stayed empty that long.
 - After work more people walk past the shops before they go home, and fewer stand about in front of them.
 - The same person made twice at the same moment, such as two drivers, no longer fails with "cannot write characters/cache/...".
+- Groups stand in loose arcs instead of even rings, and people waiting on a pavement no longer all face the street.
 - Nobody stands in a lamp post, a hydrant or a traffic light any more.
 - The cars further off no longer wait up to 10 ms while the roads are copied for the people's pavements.
 
