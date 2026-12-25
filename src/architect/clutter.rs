@@ -625,57 +625,6 @@ impl F {
 
     // -------------------------------------------------------------- green things and ornaments
 
-    /// Leaves springing from `c`: `n` blades about `len` long and `wide` across that arch over by `droop`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn leaves(&mut self, c: Vec3, n: usize, len: f32, wide: f32, droop: f32, green: [f32; 3], spread: f32) {
-        let turn = self.r.range([0.0, TAU]);
-        for i in 0..n {
-            let a = turn + i as f32 * 2.399;
-            let k = ((i as f32 + 0.5) / n as f32).sqrt();
-            let l = len * self.r.range([0.72, 1.08]) * (1.0 - 0.25 * k);
-            let up = 1.25 - k * spread;
-            let m = plain(shade(green, self.r.range([0.72, 1.18])), 0.5);
-            let (dir, side) = (v3(a.cos(), 0.0, a.sin()), v3(-a.sin(), 0.0, a.cos()));
-            let p = |t: f32| c + dir * (l * t * up.cos() + 0.004) + Vec3::Y * (l * t * up.sin() - droop * l * t * t);
-            let w = |t: f32| wide * 0.5 * (PI * (0.1 + 0.9 * t as f32).powf(0.8)).sin().max(0.04);
-            // folded along the rib, so the two halves catch the light apart
-            let q = [0.0f32, 0.35, 0.7, 1.0].map(|t| (p(t), w(t)));
-            let rib = self.k.m.vertices.len() as u32;
-            for (j, (o, w)) in q.iter().enumerate() {
-                let d = (q[(j + 1).min(3)].0 - q[j.max(1) - 1].0).normalize_or(Vec3::Y);
-                let nn = side.cross(d).normalize_or(Vec3::Y);
-                let nn = if nn.y < 0.0 { -nn } else { nn };
-                for face in [1.0f32, -1.0] {
-                    for (s, lift) in [(-1.0f32, 0.35), (0.0, 0.0), (1.0, 0.35)] {
-                        self.k.m.vert_ex(*o + side * s * *w + nn * w * lift, (nn - side * s * 0.45) * face, m.col, 0.0, [s * w, j as f32 * 0.1], m.id, if j == 0 { 0.5 } else { 0.95 }, 0, m.layer);
-                    }
-                }
-            }
-            let out = side.cross(q[1].0 - q[0].0).y > 0.0;
-            for j in 0..3u32 {
-                for f in 0..2u32 {
-                    for h in 0..2u32 {
-                        let b = rib + j * 6 + f * 3 + h;
-                        if (f == 0) == out { self.k.m.quad(b, b + 1, b + 7, b + 6) } else { self.k.m.quad(b, b + 6, b + 7, b + 1) }
-                    }
-                }
-            }
-        }
-    }
-
-    /// A small plant in a pot: a succulent, a trailing one or a leafy one.
-    pub(super) fn little_plant(&mut self, at: Vec3) {
-        let glaze = plain(if self.e < 5 { [0.58, 0.4, 0.3] } else { self.any(&GLAZE) }, 0.5);
-        let r = self.r.range([0.045, 0.06]);
-        self.k.turned(at, &[(r * 0.72, 0.0), (r * 0.98, r * 1.5), (r, r * 1.55), (r, r * 1.75), (r * 0.9, r * 1.75), (r * 0.88, r * 1.5), (0.0, r * 1.5)], 14, [1.0; 2], &glaze);
-        let c = at + Vec3::Y * r * 1.5;
-        match self.r.int(0, 2) {
-            0 => self.leaves(c, 14, r * 1.3, r * 0.55, 0.1, [0.4, 0.5, 0.42], 1.1),
-            1 => self.leaves(c, 11, r * 3.4, r * 0.4, 0.55, [0.3, 0.43, 0.23], 0.9),
-            _ => self.leaves(c, 10, r * 2.6, r * 1.15, 0.45, [0.23, 0.36, 0.2], 0.85),
-        }
-    }
-
     /// A vase of `h` with stems in it: flowers, or dried grass.
     pub(super) fn vase(&mut self, at: Vec3, h: f32) {
         let m = plain(self.any(&GLAZE), 0.3);
@@ -708,6 +657,10 @@ impl F {
         let h = self.r.range([0.05, 0.12]);
         self.k.turned(at, &[(0.03, 0.01), (0.03, h), (0.026, h + 0.004), (0.02, h - 0.004), (0.0, h - 0.006)], 14, [1.0; 2], &wax);
         self.k.post(at, 0.0012, h - 0.006, h + 0.01, 4, &plain([0.1, 0.09, 0.08], 1.0), false);
+        // (alight where there is nothing else to see by)
+        if self.e < 4 {
+            self.wick(at + Vec3::Y * (h + 0.008), 0.034);
+        }
     }
 
     pub(super) fn remote(&mut self, at: Vec3, yaw: f32) {
@@ -821,7 +774,7 @@ impl F {
 
 impl Kb {
     /// A stem: three sides are enough.
-    fn pipe_thin(&mut self, p: &[Vec3], r: f32, m: &Mat) {
+    pub(super) fn pipe_thin(&mut self, p: &[Vec3], r: f32, m: &Mat) {
         self.tube(p, r, 3, m);
     }
 }
