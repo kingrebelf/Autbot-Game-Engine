@@ -4,6 +4,16 @@ User-visible changes, newest first. Versions follow `Cargo.toml`.
 
 ## Unreleased
 
+### Light like a photograph
+- Tower glass mirrors the buildings across the street, with their windows, instead of blotches like a map (graphics cards
+  with ray tracing). The light bounced off buildings has their true colour and side.
+- Shade on a clear day is a cool grey instead of navy blue, corners and the feet of walls are darker, leaves and signs less
+  neon, and the finished picture has more contrast.
+- City nights: a dull glow over the town with a few faint stars, street lamps that light the road between them and the
+  fronts, no more glowing posts, and lamps that show as points of light far down the street.
+- The sky pales towards the horizon and far hills sink into haze. Clouds have ragged edges without the white rims.
+- Bays have no white scribbles of foam far from the shore, and the sea is greyer and less like glass. Rainbows need real rain.
+
 ### Cities come alive by themselves
 - When what `plan_settlement` or `plan_city` builds stands, or a scene with it is loaded, its people move in, its streets
   get lanes, traffic lights and crossings, and traffic starts. No other call is needed. The setting `city_life` turns it

@@ -1258,10 +1258,10 @@ mod tests {
     #[test]
     fn last_frames_list_is_followed_past_changes() {
         use super::*;
-        let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some([i as f32; 4]))).collect();
+        let known: Vec<KnownEnt> = (0..10u32).map(|i| ((i, 0, 3), Some(MeshLook { mean: [i as f32; 4], windows: false }))).collect();
         let mut at = 0;
         // one new at the front, two that left (3 and 4), one new in between
-        let found: Vec<Option<f32>> = [99, 0, 1, 2, 5, 98, 6, 9].iter().map(|&i| find_along(&known, &mut at, (i, 0, 3)).map(|f| f.1.unwrap()[0])).collect();
+        let found: Vec<Option<f32>> = [99, 0, 1, 2, 5, 98, 6, 9].iter().map(|&i| find_along(&known, &mut at, (i, 0, 3)).map(|f| f.1.unwrap().mean[0])).collect();
         assert_eq!(found, [None, Some(0.0), Some(1.0), Some(2.0), Some(5.0), None, Some(6.0), Some(9.0)]);
         // the same mesh with another number of indices is another one
         assert!(find_along(&known, &mut 0, (0, 0, 6)).is_none());

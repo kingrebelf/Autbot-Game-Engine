@@ -526,7 +526,7 @@ mod tests {
     #[test]
     fn the_sun_reddens_as_it_sets() {
         let noon = sun_transmittance(0.0, 1.0);
-        assert!(noon.x > 0.90 && noon.z > 0.70 && noon.x > noon.y && noon.y > noon.z, "{noon}");
+        assert!(noon.x > 0.88 && noon.z > 0.70 && noon.x > noon.y && noon.y > noon.z, "{noon}");
         let low = sun_transmittance(0.0, 0.02);
         assert!(low.x > 1.6 * low.y && low.y > 1.8 * low.z, "{low}");
         // higher up there is less air in the way
